@@ -14,6 +14,7 @@ mod launch;
 mod manager;
 mod page;
 mod policy;
+mod profile;
 
 pub use adapter::{
     AdapterId, AdapterStatus, BoxFut, Cap, Capabilities, IntegratedProbe, IntegratedProvider,
@@ -25,7 +26,10 @@ pub use detect::{
 };
 pub use error::BrowserError;
 pub use manager::{
-    Config, CurrentGeneration, ManagedBrowser, Manager, OpenSpec, SessionInfo, SessionSummary,
-    Settings, Snapshot,
+    Config, CurrentGeneration, ManagedBrowser, Manager, OpenExtras, OpenSpec, ProfileChoice,
+    SessionInfo, SessionSummary, Settings, Snapshot,
 };
 pub use policy::{check_url, origin_of, within_origins};
+pub use profile::{
+    ProfileError, ProfileKind, ProfileLease, ProfileManager, ProfileRecord, valid_name,
+};

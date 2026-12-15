@@ -46,8 +46,7 @@ mod imp {
     use std::os::windows::io::FromRawHandle;
     use std::sync::Arc;
     use windows_sys::Win32::Foundation::{
-        CloseHandle, GENERIC_READ, GENERIC_WRITE, HANDLE, HANDLE_FLAG_INHERIT,
-        SetHandleInformation, WAIT_OBJECT_0,
+        CloseHandle, GENERIC_READ, GENERIC_WRITE, HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation,
     };
     use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
     use windows_sys::Win32::Storage::FileSystem::{
@@ -55,13 +54,14 @@ mod imp {
     };
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
-        SetInformationJobObject, TerminateJobObject,
+        JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
+        QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
     };
     use windows_sys::Win32::System::Pipes::CreatePipe;
     use windows_sys::Win32::System::Threading::{
-        CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, GetExitCodeProcess, INFINITE,
-        PROCESS_INFORMATION, ResumeThread, STARTF_USESTDHANDLES, STARTUPINFOW, WaitForSingleObject,
+        CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, GetExitCodeProcess,
+        PROCESS_INFORMATION, ResumeThread, STARTF_USESTDHANDLES, STARTUPINFOW,
     };
 
     const FOPEN: u8 = 0x01;
@@ -94,12 +94,34 @@ mod imp {
             self.pid
         }
 
-        /// `Some(exit code)` once the browser exited.
+        /// `Some(exit code)` once the browser exited. A browser that restarts itself (a first run of a fresh headed
+        /// profile does) hands its pipes to the new process inside the same job, so the browser lives as long as the
+        /// job has an active process, not as long as the first process.
         pub fn try_wait(&self) -> Option<u32> {
             let mut code = 0u32;
             // SAFETY: valid process handle and out pointer.
             let ok = unsafe { GetExitCodeProcess(self.process.0, &mut code) };
-            (ok != 0 && code != STILL_ACTIVE).then_some(code)
+            if ok == 0 || code == STILL_ACTIVE {
+                return None;
+            }
+            (self.active_processes() == 0).then_some(code)
+        }
+
+        /// Processes of the browser tree that are still running.
+        fn active_processes(&self) -> u32 {
+            // SAFETY: an all-zero accounting record is a valid out buffer for the query.
+            let mut info: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = unsafe { std::mem::zeroed() };
+            // SAFETY: valid job handle, and an out buffer of exactly the size passed.
+            let ok = unsafe {
+                QueryInformationJobObject(
+                    self.job.0,
+                    JobObjectBasicAccountingInformation,
+                    (&raw mut info).cast(),
+                    std::mem::size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32,
+                    std::ptr::null_mut(),
+                )
+            };
+            if ok == 0 { 0 } else { info.ActiveProcesses }
         }
 
         /// Terminates the browser and every process it started.
@@ -108,15 +130,11 @@ mod imp {
             unsafe { TerminateJobObject(self.job.0, 1) };
         }
 
-        /// Resolves when the browser process has exited.
+        /// Resolves when the browser and its whole tree have exited.
         pub async fn wait(&self) {
-            let process = self.process.clone();
-            let _ = tokio::task::spawn_blocking(move || {
-                // SAFETY: valid process handle kept alive by the Arc.
-                let r = unsafe { WaitForSingleObject(process.0, INFINITE) };
-                r == WAIT_OBJECT_0
-            })
-            .await;
+            while self.try_wait().is_none() {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
         }
     }
 

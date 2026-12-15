@@ -117,3 +117,55 @@ async fn input_and_promises_work() {
     browser.close().await;
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn persistent_profile_works_headed_after_headless() {
+    let dir = std::env::temp_dir().join(format!("codemcp-cf-mode-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for headless in [true, false] {
+        let Some(mut opts) = options(headless, &dir) else {
+            eprintln!("SKIPPED: CODEMCP_CAMOUFOX_EXE not set");
+            return;
+        };
+        opts.persistent = true;
+        let browser = Browser::launch(&opts)
+            .await
+            .unwrap_or_else(|e| panic!("launch headless={headless}: {e}"));
+        let page = browser.new_default_page().await.expect("page");
+        page.goto(
+            "data:text/html,<title>mode</title>",
+            Duration::from_secs(20),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("goto headless={headless}: {e}"));
+        assert_eq!(page.evaluate("document.title").await.unwrap(), "mode");
+        browser.close().await;
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_fresh_headed_persistent_profile_keeps_running_through_its_first_start() {
+    // A fresh profile started with a window makes the browser restart itself once and hand its pipes to the new
+    // process; the browser must still count as running and answer.
+    let dir = std::env::temp_dir().join(format!("codemcp-cf-fresh-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let Some(mut opts) = options(false, &dir) else {
+        eprintln!("SKIPPED: CODEMCP_CAMOUFOX_EXE not set");
+        return;
+    };
+    opts.persistent = true;
+    let browser = Browser::launch(&opts).await.expect("launch");
+    let page = browser.new_page_in(None).await.expect("page");
+    page.goto(
+        "data:text/html,<title>fresh</title>",
+        Duration::from_secs(20),
+    )
+    .await
+    .expect("goto");
+    assert_eq!(page.evaluate("document.title").await.unwrap(), "fresh");
+    assert!(browser.is_running());
+    browser.close().await;
+    assert!(!browser.is_running());
+    let _ = std::fs::remove_dir_all(&dir);
+}

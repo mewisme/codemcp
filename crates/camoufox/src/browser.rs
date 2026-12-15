@@ -163,6 +163,13 @@ impl Browser {
         if self.persistent {
             return self.open_in(None).await;
         }
+        let context = self.new_context().await?;
+        self.open_in(Some(context)).await
+    }
+
+    /// Creates an isolated browser context (own cookies, storage and cache) that disappears with the browser.
+    /// Tabs opened with [`Self::new_page_in`] on the same context share that storage, like tabs of one window.
+    pub async fn new_context(&self) -> Result<String> {
         let context = self
             .conn
             .call(
@@ -172,11 +179,26 @@ impl Browser {
                 COMMAND_TIMEOUT,
             )
             .await?;
-        let context_id = context
+        context
             .get("browserContextId")
             .and_then(Value::as_str)
-            .map(str::to_owned);
-        self.open_in(context_id).await
+            .map(str::to_owned)
+            .ok_or_else(|| Error::Protocol("createBrowserContext returned no id".into()))
+    }
+
+    /// Opens a tab in `context` (from [`Self::new_context`]); `None` is the default context.
+    pub async fn new_page_in(&self, context: Option<&str>) -> Result<Page> {
+        self.open_in(context.map(str::to_owned)).await
+    }
+
+    /// Sends a browser-scoped command (cookies, permissions, emulation, downloads ...).
+    pub async fn call(&self, method: &str, params: Value) -> Result<Value> {
+        self.conn.call(None, method, params, COMMAND_TIMEOUT).await
+    }
+
+    /// Subscribes to browser-wide events (downloads, targets).
+    pub fn subscribe(&self) -> tokio::sync::broadcast::Receiver<crate::conn::Event> {
+        self.conn.subscribe()
     }
 
     /// Opens a tab in the default context (the one that owns the persistent profile storage).

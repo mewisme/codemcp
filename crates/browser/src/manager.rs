@@ -10,7 +10,7 @@ use crate::adapter::{
     external_capabilities, integrated_capabilities,
 };
 use crate::detect::{ProbeOutcome, detect_executable, probe_executable};
-use crate::driver::{Conn, launch_camoufox};
+use crate::driver::{CfLaunch, Conn, launch_camoufox};
 use crate::error::BrowserError;
 use crate::launch::{
     CALL, Connection, ExternalLaunch, SharedBrowser, connect_integrated, launch_external,
@@ -18,6 +18,9 @@ use crate::launch::{
 };
 use crate::page::{SNAPSHOT_JS, focus_js, locate_js, valid_ref};
 use crate::policy::{check_url, within_origins};
+use crate::profile::{
+    ProfileError, ProfileKind, ProfileLease, ProfileManager, ProfileRecord, effective_headless,
+};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -101,6 +104,30 @@ pub struct OpenSpec<'a> {
     pub url: Option<&'a str>,
 }
 
+/// Which profile a Camoufox session runs on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ProfileChoice<'a> {
+    /// A disposable profile of this session (the default for `browser_*`).
+    #[default]
+    Private,
+    /// A durable `tool-persisted` profile by opaque id; the caller's principal needs a grant for it.
+    Persisted(&'a str),
+    /// The `managed-agent` profile of a provider account. Only provider and managed-agent code may ask for this: no
+    /// `browser_*` path constructs it.
+    Managed(&'a str),
+}
+
+/// What a session asks for beyond [`OpenSpec`]: its profile and how its window behaves.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct OpenExtras<'a> {
+    /// The profile; `Private` unless named.
+    pub profile: ProfileChoice<'a>,
+    /// A per-session headless (`true`) or headed (`false`) override; refused unless the profile allows it.
+    pub headless: Option<bool>,
+    /// A person signs in by hand: the window is visible whatever the profile prefers.
+    pub login: bool,
+}
+
 /// An installed browser an owner-level runtime chose explicitly for its own sessions (independent of the user's
 /// interactive browser settings). With `user_data_dir` every session is a new tab of the ONE browser that owns that
 /// profile (reused when already running, never a second owner); without it each session gets a throw-away browser.
@@ -127,6 +154,10 @@ pub struct SessionInfo {
     pub adapter: AdapterId,
     /// Provider, for provider sessions.
     pub provider: Option<String>,
+    /// The tab the page address and title describe.
+    pub tab_id: String,
+    /// Opaque profile id (Camoufox sessions).
+    pub profile_id: Option<String>,
 }
 
 /// Registry row for diagnostics (no page content).
@@ -150,8 +181,16 @@ pub struct SessionSummary {
     pub auth_profile: Option<String>,
     /// Task the session serves.
     pub task_id: Option<String>,
-    /// Tab (DevTools target) id.
+    /// Active tab id.
     pub tab_id: String,
+    /// Every tab id of the session (Camoufox sessions have several).
+    pub tab_ids: Vec<String>,
+    /// Opaque profile id (Camoufox sessions).
+    pub profile_id: Option<String>,
+    /// Kind of the profile.
+    pub profile_kind: Option<ProfileKind>,
+    /// Whether the browser runs without a window (Camoufox sessions).
+    pub headless: Option<bool>,
     /// Creation time.
     pub created_ms: u64,
     /// Last operation time.
@@ -175,6 +214,8 @@ struct Session {
     provider: Option<String>,
     auth_profile: Option<String>,
     task_id: Option<String>,
+    profile: Option<(String, ProfileKind)>,
+    headless: Option<bool>,
     allowed_origins: Option<Vec<String>>,
     created_ms: u64,
     last_used_ms: AtomicU64,
@@ -195,6 +236,27 @@ struct Inner {
     launching: AtomicU64,
     /// Browsers that own a persistent profile directory, one per directory.
     shared: tokio::sync::Mutex<HashMap<PathBuf, SharedBrowser>>,
+    profiles: ProfileManager,
+}
+
+/// A started engine connection and what it runs on.
+struct Connected {
+    conn: Conn,
+    profile: Option<(String, ProfileKind)>,
+    headless: Option<bool>,
+}
+
+fn profile_failure(e: ProfileError) -> BrowserError {
+    match e {
+        ProfileError::Unknown => BrowserError::InvalidRequest("no such browser profile".to_owned()),
+        ProfileError::Invalid(m) => BrowserError::InvalidRequest(m),
+        ProfileError::InUse => BrowserError::Capacity(
+            "that browser profile is already open in another session or window".to_owned(),
+        ),
+        ProfileError::Store(m) => {
+            BrowserError::Failed(format!("the browser profile store failed: {m}"))
+        }
+    }
 }
 
 /// Owns every browser session of one gateway.
@@ -231,6 +293,9 @@ impl Manager {
         current: CurrentGeneration,
         integrated: Option<Arc<dyn IntegratedProvider>>,
     ) -> Self {
+        let profiles = ProfileManager::new(cfg.profile_root.clone());
+        // A window or gateway that died left its disposable profiles behind; no live browser owns them any more.
+        profiles.sweep_private();
         Self {
             inner: Arc::new(Inner {
                 settings: RwLock::new(cfg.settings.clone()),
@@ -242,8 +307,15 @@ impl Manager {
                 seq: AtomicU64::new(1),
                 launching: AtomicU64::new(0),
                 shared: tokio::sync::Mutex::new(HashMap::new()),
+                profiles,
             }),
         }
+    }
+
+    /// The profile store: kinds, grants and modes (for the user's own views; never reachable from `browser_*` beyond
+    /// the profiles granted to the caller).
+    pub fn profiles(&self) -> &ProfileManager {
+        &self.inner.profiles
     }
 
     /// The current backend settings.
@@ -427,9 +499,9 @@ impl Manager {
         self.admit(&spec, false)?;
         let id = self.new_id();
         self.inner.launching.fetch_add(1, Ordering::SeqCst);
-        let made = self.connect(&spec, &id, None).await;
+        let made = self.connect(&spec, &id, None, &OpenExtras::default()).await;
         self.inner.launching.fetch_sub(1, Ordering::SeqCst);
-        let conn = made?;
+        let conn = made?.conn;
         conn.shut().await;
         if adapter == AdapterId::Integrated
             && let Some(p) = &self.inner.integrated
@@ -444,7 +516,17 @@ impl Manager {
 
     /// Starts a session for `spec.owner` bound to `spec.generation`, optionally navigating to `spec.url`.
     pub async fn open(&self, spec: OpenSpec<'_>) -> Result<SessionInfo, BrowserError> {
-        self.open_inner(spec, None).await
+        self.open_inner(spec, None, OpenExtras::default()).await
+    }
+
+    /// Like [`Self::open`], with a profile and window mode (Camoufox sessions). Naming a profile or a mode on another
+    /// backend is refused: nothing is silently ignored.
+    pub async fn open_with(
+        &self,
+        spec: OpenSpec<'_>,
+        extras: OpenExtras<'_>,
+    ) -> Result<SessionInfo, BrowserError> {
+        self.open_inner(spec, None, extras).await
     }
 
     /// Starts a session on an installed browser the CALLER chose (`browser`), not the user's interactive browser
@@ -460,14 +542,25 @@ impl Manager {
                 "a managed browser is an installed browser".to_owned(),
             ));
         }
-        self.open_inner(spec, Some(browser)).await
+        self.open_inner(spec, Some(browser), OpenExtras::default())
+            .await
     }
 
     async fn open_inner(
         &self,
         spec: OpenSpec<'_>,
         managed: Option<&ManagedBrowser>,
+        extras: OpenExtras<'_>,
     ) -> Result<SessionInfo, BrowserError> {
+        if spec.adapter != AdapterId::Camoufox
+            && (extras.profile != ProfileChoice::Private
+                || extras.headless.is_some()
+                || extras.login)
+        {
+            return Err(BrowserError::InvalidRequest(
+                "a browser profile or window mode needs the Camoufox backend".to_owned(),
+            ));
+        }
         if let Some(u) = spec.url {
             check_url(u)?;
             if let Some(o) = &spec.allowed_origins
@@ -489,9 +582,13 @@ impl Manager {
         self.admit(&spec, managed.is_some())?;
         let id = self.new_id();
         self.inner.launching.fetch_add(1, Ordering::SeqCst);
-        let made = self.connect(&spec, &id, managed).await;
+        let made = self.connect(&spec, &id, managed, &extras).await;
         self.inner.launching.fetch_sub(1, Ordering::SeqCst);
-        let conn = made?;
+        let Connected {
+            conn,
+            profile,
+            headless,
+        } = made?;
         let (closing, _) = watch::channel(false);
         let session = Arc::new(Session {
             id: id.clone(),
@@ -503,6 +600,8 @@ impl Manager {
             provider: spec.provider.map(str::to_owned),
             auth_profile: spec.auth_profile.map(str::to_owned),
             task_id: spec.task_id.map(str::to_owned),
+            profile,
+            headless,
             allowed_origins: spec.allowed_origins.clone(),
             created_ms: now_ms(),
             last_used_ms: AtomicU64::new(now_ms()),
@@ -626,9 +725,15 @@ impl Manager {
         spec: &OpenSpec<'_>,
         id: &str,
         managed: Option<&ManagedBrowser>,
-    ) -> Result<Conn, BrowserError> {
+        extras: &OpenExtras<'_>,
+    ) -> Result<Connected, BrowserError> {
+        let plain = |conn: Conn| Connected {
+            conn,
+            profile: None,
+            headless: None,
+        };
         if let Some(b) = managed {
-            return self.connect_managed(b, id).await.map(Conn::Cdp);
+            return self.connect_managed(b, id).await.map(Conn::Cdp).map(plain);
         }
         match spec.adapter {
             AdapterId::Integrated => {
@@ -651,7 +756,7 @@ impl Manager {
                         "{e}. The Integrated Browser needs a recent VS Code with its browser debug route; no other browser is started in its place."
                     ))
                 })?;
-                connect_integrated(&ws).await.map(Conn::Cdp)
+                connect_integrated(&ws).await.map(Conn::Cdp).map(plain)
             }
             AdapterId::Camoufox => {
                 let st = self.settings();
@@ -665,11 +770,7 @@ impl Manager {
                                 .to_owned(),
                         )
                     })?;
-                let (dir, keep) = match spec.auth_profile {
-                    Some(p) => (self.inner.cfg.profile_root.join("auth").join(p), true),
-                    None => (self.inner.cfg.profile_root.join(id), false),
-                };
-                launch_camoufox(exe, dir, keep, st.headless).await
+                self.connect_camoufox(spec, extras, exe, st.headless).await
             }
             AdapterId::External => {
                 let st = self.settings();
@@ -701,8 +802,89 @@ impl Manager {
                 })
                 .await
                 .map(Conn::Cdp)
+                .map(plain)
             }
         }
+    }
+
+    /// Resolves the profile and mode of a Camoufox session, takes the profile's lease and starts the browser.
+    async fn connect_camoufox(
+        &self,
+        spec: &OpenSpec<'_>,
+        extras: &OpenExtras<'_>,
+        exe: PathBuf,
+        host_headless: bool,
+    ) -> Result<Connected, BrowserError> {
+        let pm = &self.inner.profiles;
+        let choice = match (extras.profile, spec.auth_profile) {
+            (ProfileChoice::Private, Some(name)) => ProfileChoice::Managed(name),
+            (other, _) => other,
+        };
+        let mode = |default, allow| {
+            effective_headless(default, allow, extras.headless, extras.login, host_headless)
+                .map_err(profile_failure)
+        };
+        let (rec, headless, lease): (Option<ProfileRecord>, bool, ProfileLease) = match choice {
+            ProfileChoice::Private => {
+                if extras.login {
+                    return Err(BrowserError::InvalidRequest(
+                        "a sign-in needs a durable profile; a private profile is deleted when the session ends"
+                            .to_owned(),
+                    ));
+                }
+                let headless = mode(true, true)?;
+                let (pid, dir, lease) = pm.new_private().map_err(profile_failure)?;
+                let conn = self
+                    .start_camoufox(exe, dir, false, headless, lease)
+                    .await?;
+                return Ok(Connected {
+                    conn,
+                    profile: Some((pid, ProfileKind::ToolPrivate)),
+                    headless: Some(headless),
+                });
+            }
+            ProfileChoice::Persisted(pid) => {
+                let rec = pm
+                    .authorize_tool(pid, spec.owner)
+                    .map_err(profile_failure)?;
+                let headless = mode(rec.headless, rec.allow_mode_override)?;
+                let lease = pm.acquire(&rec.id).map_err(profile_failure)?;
+                (Some(rec), headless, lease)
+            }
+            ProfileChoice::Managed(name) => {
+                let rec = pm.managed(name).map_err(profile_failure)?;
+                let headless = mode(rec.headless, rec.allow_mode_override)?;
+                let lease = pm.acquire(&rec.id).map_err(profile_failure)?;
+                (Some(rec), headless, lease)
+            }
+        };
+        let rec = rec.ok_or_else(|| BrowserError::Failed("no profile".to_owned()))?;
+        let dir = pm.dir_of(&rec);
+        let conn = self.start_camoufox(exe, dir, true, headless, lease).await?;
+        Ok(Connected {
+            conn,
+            profile: Some((rec.id, rec.kind)),
+            headless: Some(headless),
+        })
+    }
+
+    async fn start_camoufox(
+        &self,
+        exe: PathBuf,
+        profile: PathBuf,
+        keep_profile: bool,
+        headless: bool,
+        lease: ProfileLease,
+    ) -> Result<Conn, BrowserError> {
+        launch_camoufox(CfLaunch {
+            exe,
+            profile,
+            keep_profile,
+            headless,
+            lease,
+            env: std::collections::BTreeMap::new(),
+        })
+        .await
     }
 
     fn live(&self, s: &Session) -> Result<(), BrowserError> {
@@ -822,6 +1004,8 @@ impl Manager {
         }
         Ok(SessionInfo {
             id: s.id.clone(),
+            tab_id: s.conn.target(),
+            profile_id: s.profile.as_ref().map(|(i, _)| i.clone()),
             url: strip_query(url),
             title: v["title"]
                 .as_str()
@@ -1070,6 +1254,10 @@ impl Manager {
                 auth_profile: s.auth_profile.clone(),
                 task_id: s.task_id.clone(),
                 tab_id: s.conn.target(),
+                tab_ids: s.conn.tab_ids(),
+                profile_id: s.profile.as_ref().map(|(i, _)| i.clone()),
+                profile_kind: s.profile.as_ref().map(|(_, k)| *k),
+                headless: s.headless,
                 created_ms: s.created_ms,
                 last_used_ms: s.last_used_ms.load(Ordering::Relaxed),
                 status: if *s.closing.borrow() {
@@ -1134,6 +1322,7 @@ impl Manager {
     }
 
     /// Closes everything, login-owned contexts included (the gateway is going away).
+    /// (Disposable profiles go with their sessions; durable ones are never touched.)
     pub async fn shutdown(&self) {
         let all: Vec<Arc<Session>> = lock(&self.inner.sessions).drain().map(|(_, s)| s).collect();
         for s in all {
@@ -1282,6 +1471,83 @@ impl Manager {
         for s in gone {
             self.shut(&s).await;
         }
+    }
+
+    /// Ids of the sessions running on a profile (any owner), for the user's own views.
+    pub fn profile_sessions(&self, profile_id: &str) -> Vec<String> {
+        let mut v: Vec<String> = lock(&self.inner.sessions)
+            .values()
+            .filter(|s| s.profile.as_ref().is_some_and(|(i, _)| i == profile_id))
+            .map(|s| s.id.clone())
+            .collect();
+        v.sort();
+        v
+    }
+
+    /// Closes the sessions running on a profile, of one principal or of everyone. Returns their ids.
+    pub async fn close_profile_sessions(
+        &self,
+        profile_id: &str,
+        principal: Option<&str>,
+    ) -> Vec<String> {
+        let gone: Vec<Arc<Session>> = {
+            let mut m = lock(&self.inner.sessions);
+            let ids: Vec<String> = m
+                .values()
+                .filter(|s| {
+                    s.profile.as_ref().is_some_and(|(i, _)| i == profile_id)
+                        && principal.is_none_or(|p| s.owner == p)
+                })
+                .map(|s| s.id.clone())
+                .collect();
+            ids.iter().filter_map(|i| m.remove(i)).collect()
+        };
+        let ids = gone.iter().map(|s| s.id.clone()).collect();
+        for s in gone {
+            self.shut(&s).await;
+        }
+        ids
+    }
+
+    /// Takes a profile away from a principal and ends the sessions that used it. Returns the profile and the ids of
+    /// the sessions that were closed.
+    pub async fn revoke_profile(
+        &self,
+        profile_id: &str,
+        principal: &str,
+    ) -> Result<(ProfileRecord, Vec<String>), ProfileError> {
+        let rec = self.inner.profiles.revoke(profile_id, principal)?;
+        let closed = self
+            .close_profile_sessions(profile_id, Some(principal))
+            .await;
+        Ok((rec, closed))
+    }
+
+    /// Changes a profile's default mode. A running browser keeps its mode: the change applies the next time the profile
+    /// is opened, or now when `restart` is set, which CLOSES its live sessions (open tabs and unsaved page state are
+    /// lost; cookies and storage on disk stay). Returns the profile and the ids of the sessions that were closed.
+    pub async fn set_profile_mode(
+        &self,
+        profile_id: &str,
+        headless: Option<bool>,
+        allow_override: Option<bool>,
+        restart: bool,
+    ) -> Result<(ProfileRecord, Vec<String>), ProfileError> {
+        let rec = self
+            .inner
+            .profiles
+            .set_mode(profile_id, headless, allow_override)?;
+        let closed = if restart {
+            self.close_profile_sessions(profile_id, None).await
+        } else {
+            Vec::new()
+        };
+        Ok((rec, closed))
+    }
+
+    /// Deletes a `tool-persisted` profile and its data (the user confirmed). Refused while a browser owns it.
+    pub fn delete_profile(&self, profile_id: &str) -> Result<(), ProfileError> {
+        self.inner.profiles.delete_persisted(profile_id)
     }
 
     /// Whether a session exists and is still alive (closing the tab or the browser by hand ends it).

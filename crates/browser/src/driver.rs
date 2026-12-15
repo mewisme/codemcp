@@ -3,17 +3,109 @@
 //! The manager talks to this type only, so the page operations have one shape whatever the engine.
 
 use crate::launch::{CALL, Connection};
+use crate::profile::ProfileLease;
 use codemcp_camoufox::{Browser, Page};
 use serde_json::{Value, json};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-/// A Camoufox browser process and the one tab a session owns.
+/// One tab of a Camoufox session. The id is the tab id callers see; it is not the engine target id.
+pub(crate) struct CfTab {
+    pub id: String,
+    pub page: Page,
+}
+
+struct TabSet {
+    list: Vec<Arc<CfTab>>,
+    active: String,
+}
+
+/// A Camoufox browser process and the tabs a session owns.
+#[expect(dead_code, reason = "the tab operations arrive with the tab tools")]
 pub(crate) struct CfConn {
     pub browser: Browser,
-    pub page: Page,
+    /// Context every tab of a private session opens in (one window: tabs share cookies and storage); `None` is the
+    /// default context that owns a persistent profile.
+    context: Option<String>,
+    tabs: Mutex<TabSet>,
+    seq: AtomicU64,
     /// Disposable profile directory removed when the session ends (`None` keeps it).
     pub remove_dir: Option<PathBuf>,
+    /// The right to run a browser on the profile; released when the session is dropped.
+    pub _lease: Option<ProfileLease>,
+}
+
+#[expect(dead_code, reason = "the tab operations arrive with the tab tools")]
+impl CfConn {
+    fn tabs(&self) -> std::sync::MutexGuard<'_, TabSet> {
+        self.tabs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The tab operations act on.
+    pub(crate) fn active_tab(&self) -> Arc<CfTab> {
+        let t = self.tabs();
+        t.list
+            .iter()
+            .find(|x| x.id == t.active)
+            .or_else(|| t.list.first())
+            .cloned()
+            .expect("a Camoufox session always has a tab")
+    }
+
+    pub(crate) fn tab(&self, id: &str) -> Option<Arc<CfTab>> {
+        self.tabs().list.iter().find(|x| x.id == id).cloned()
+    }
+
+    pub(crate) fn tab_list(&self) -> Vec<Arc<CfTab>> {
+        self.tabs().list.clone()
+    }
+
+    pub(crate) fn active_id(&self) -> String {
+        self.active_tab().id.clone()
+    }
+
+    pub(crate) fn set_active(&self, id: &str) -> bool {
+        let mut t = self.tabs();
+        if t.list.iter().any(|x| x.id == id) {
+            t.active = id.to_owned();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Opens one more tab (same window: same storage) and makes it the active one.
+    pub(crate) async fn open_tab(&self) -> Result<Arc<CfTab>, String> {
+        let page = self
+            .browser
+            .new_page_in(self.context.as_deref())
+            .await
+            .map_err(|e| e.to_string())?;
+        let id = format!("t{}", self.seq.fetch_add(1, Ordering::SeqCst));
+        let tab = Arc::new(CfTab {
+            id: id.clone(),
+            page,
+        });
+        let mut t = self.tabs();
+        t.list.push(tab.clone());
+        t.active = id;
+        Ok(tab)
+    }
+
+    /// Forgets a tab (after it was closed); the newest remaining tab becomes active when it was the active one.
+    pub(crate) fn drop_tab(&self, id: &str) {
+        let mut t = self.tabs();
+        t.list.retain(|x| x.id != id);
+        if t.active == id
+            && let Some(last) = t.list.last()
+        {
+            t.active = last.id.clone();
+        }
+    }
 }
 
 /// The engine behind one session.
@@ -35,7 +127,15 @@ impl Conn {
     pub(crate) fn target(&self) -> String {
         match self {
             Self::Cdp(c) => c.target.clone(),
-            Self::Camoufox(c) => c.page.target_id().to_owned(),
+            Self::Camoufox(c) => c.active_id(),
+        }
+    }
+
+    /// Every tab id of the session.
+    pub(crate) fn tab_ids(&self) -> Vec<String> {
+        match self {
+            Self::Cdp(c) => vec![c.target.clone()],
+            Self::Camoufox(c) => c.tab_list().iter().map(|t| t.id.clone()).collect(),
         }
     }
 
@@ -77,6 +177,7 @@ impl Conn {
                     .await
             }
             Self::Camoufox(c) => c
+                .active_tab()
                 .page
                 .evaluate_raw(expression, timeout)
                 .await
@@ -94,6 +195,7 @@ impl Conn {
                     .await
             }
             Self::Camoufox(c) => c
+                .active_tab()
                 .page
                 .goto(url, Duration::from_secs(30))
                 .await
@@ -123,7 +225,8 @@ impl Conn {
                     "mouseReleased" => "mouseup",
                     _ => "mousemove",
                 };
-                c.page
+                c.active_tab()
+                    .page
                     .mouse_event(kind, x, y)
                     .await
                     .map_err(|e| e.to_string())
@@ -143,7 +246,12 @@ impl Conn {
                 )
                 .await
                 .map(|_| ()),
-            Self::Camoufox(c) => c.page.insert_text(text).await.map_err(|e| e.to_string()),
+            Self::Camoufox(c) => c
+                .active_tab()
+                .page
+                .insert_text(text)
+                .await
+                .map_err(|e| e.to_string()),
         }
     }
 
@@ -161,6 +269,7 @@ impl Conn {
                     .map(|_| ())
             }
             Self::Camoufox(c) => c
+                .active_tab()
                 .page
                 .key_event(
                     if down { "keydown" } else { "keyup" },
@@ -194,7 +303,12 @@ impl Conn {
             }
             Self::Camoufox(c) => {
                 use base64::Engine as _;
-                let png = c.page.screenshot(false).await.map_err(|e| e.to_string())?;
+                let png = c
+                    .active_tab()
+                    .page
+                    .screenshot(false)
+                    .await
+                    .map_err(|e| e.to_string())?;
                 Ok(base64::engine::general_purpose::STANDARD.encode(png))
             }
         }
@@ -227,26 +341,31 @@ impl Conn {
     }
 }
 
-/// Starts Camoufox for one session. `profile` is disposable unless `keep_profile`; a kept profile stores cookies and
-/// storage in the default browser context, a disposable one gets an isolated context.
-pub(crate) async fn launch_camoufox(
-    exe: PathBuf,
-    profile: PathBuf,
-    keep_profile: bool,
-    headless: bool,
-) -> Result<Conn, crate::error::BrowserError> {
+/// What starts one Camoufox session.
+pub(crate) struct CfLaunch {
+    pub exe: PathBuf,
+    pub profile: PathBuf,
+    /// A kept profile stores cookies and storage in the default browser context; a disposable one is removed at the end.
+    pub keep_profile: bool,
+    pub headless: bool,
+    pub lease: ProfileLease,
+    pub env: std::collections::BTreeMap<String, String>,
+}
+
+/// Starts Camoufox for one session and opens its first tab.
+pub(crate) async fn launch_camoufox(l: CfLaunch) -> Result<Conn, crate::error::BrowserError> {
     use crate::error::BrowserError;
     let options = codemcp_camoufox::LaunchOptions {
-        executable: exe,
-        profile_dir: profile.clone(),
-        headless,
+        executable: l.exe,
+        profile_dir: l.profile.clone(),
+        headless: l.headless,
         args: Vec::new(),
-        env: std::collections::BTreeMap::new(),
+        env: l.env,
         prefs: Vec::new(),
-        persistent: keep_profile,
+        persistent: l.keep_profile,
         ready_timeout: Duration::from_secs(40),
     };
-    let remove_dir = (!keep_profile).then(|| profile.clone());
+    let remove_dir = (!l.keep_profile).then(|| l.profile.clone());
     let cleanup = || async {
         if let Some(dir) = &remove_dir {
             crate::launch::remove_dir(dir).await;
@@ -261,7 +380,21 @@ pub(crate) async fn launch_camoufox(
             )));
         }
     };
-    let page = match browser.new_page().await {
+    let context = if l.keep_profile {
+        None
+    } else {
+        match browser.new_context().await {
+            Ok(c) => Some(c),
+            Err(e) => {
+                browser.close().await;
+                cleanup().await;
+                return Err(BrowserError::Failed(format!(
+                    "Camoufox opened no window: {e}"
+                )));
+            }
+        }
+    };
+    let page = match browser.new_page_in(context.as_deref()).await {
         Ok(p) => p,
         Err(e) => {
             browser.close().await;
@@ -269,9 +402,19 @@ pub(crate) async fn launch_camoufox(
             return Err(BrowserError::Failed(format!("Camoufox opened no tab: {e}")));
         }
     };
+    let first = Arc::new(CfTab {
+        id: "t1".to_owned(),
+        page,
+    });
     Ok(Conn::Camoufox(CfConn {
         browser,
-        page,
+        context,
+        tabs: Mutex::new(TabSet {
+            active: first.id.clone(),
+            list: vec![first],
+        }),
+        seq: AtomicU64::new(2),
         remove_dir,
+        _lease: Some(l.lease),
     }))
 }

@@ -89,7 +89,7 @@ async fn open_snapshot_click_type_screenshot_close() {
     assert_eq!(m.count(), 0);
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     assert_eq!(
-        std::fs::read_dir(&root).map_or(0, Iterator::count),
+        std::fs::read_dir(root.join("profiles").join("private")).map_or(0, Iterator::count),
         0,
         "profile removed"
     );
