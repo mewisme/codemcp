@@ -329,3 +329,55 @@ fn apply(state: &Mutex<State>, event: &Event) {
         _ => {}
     }
 }
+
+impl Page {
+    /// Evaluates in the main frame and returns the protocol reply untouched (`result`, `exceptionDetails`).
+    pub async fn evaluate_raw(&self, expression: &str, timeout: Duration) -> Result<Value> {
+        let context = self.context().await?;
+        self.conn
+            .call(
+                Some(&self.session_id),
+                "Runtime.evaluate",
+                json!({
+                    "executionContextId": context,
+                    "expression": expression,
+                    "returnByValue": true,
+                }),
+                timeout,
+            )
+            .await
+    }
+
+    /// Dispatches one pointer event; `kind` is `mousemove`, `mousedown` or `mouseup`.
+    pub async fn mouse_event(&self, kind: &str, x: f64, y: f64) -> Result<()> {
+        let (buttons, count) = match kind {
+            "mousedown" => (1, 1),
+            "mouseup" => (0, 1),
+            _ => (0, 0),
+        };
+        self.call(
+            "Page.dispatchMouseEvent",
+            json!({"type": kind, "button": 0, "x": x, "y": y, "modifiers": 0,
+                   "clickCount": count, "buttons": buttons}),
+        )
+        .await
+        .map(drop)
+    }
+
+    /// Dispatches one key event; `kind` is `keydown` or `keyup`.
+    pub async fn key_event(
+        &self,
+        kind: &str,
+        key: &str,
+        code: &str,
+        key_code: u32,
+        text: Option<&str>,
+    ) -> Result<()> {
+        let mut params = json!({"type": kind, "key": key, "code": code, "keyCode": key_code,
+                                "location": 0, "repeat": false});
+        if let Some(text) = text {
+            params["text"] = Value::String(text.to_owned());
+        }
+        self.call("Page.dispatchKeyEvent", params).await.map(drop)
+    }
+}

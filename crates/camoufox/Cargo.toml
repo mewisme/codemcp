@@ -19,5 +19,8 @@ windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Securi
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "process", "io-util", "fs", "net"] }
+
 [lints]
 workspace = true

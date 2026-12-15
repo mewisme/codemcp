@@ -647,6 +647,8 @@ dependencies = [
 name = "codemcp-browser"
 version = "0.3.0"
 dependencies = [
+ "base64",
+ "codemcp-camoufox",
  "codemcp-cloudflare",
  "futures-util",
  "serde",

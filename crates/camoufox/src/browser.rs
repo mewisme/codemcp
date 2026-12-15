@@ -29,6 +29,8 @@ pub struct LaunchOptions {
     pub env: BTreeMap<String, String>,
     /// Firefox preferences written to `user.js`.
     pub prefs: Vec<(String, Value)>,
+    /// The profile keeps cookies and storage: tabs open in the default browser context.
+    pub persistent: bool,
     /// Time allowed for the browser to open its pipe.
     pub ready_timeout: Duration,
 }
@@ -39,6 +41,7 @@ pub struct Browser {
     process: Process,
     version: String,
     user_agent: String,
+    persistent: bool,
 }
 
 impl Browser {
@@ -105,7 +108,7 @@ impl Browser {
             conn.call(
                 None,
                 "Browser.enable",
-                json!({"attachToDefaultContext": false, "userPrefs": prefs}),
+                json!({"attachToDefaultContext": options.persistent, "userPrefs": prefs}),
                 COMMAND_TIMEOUT,
             )
             .await?;
@@ -131,6 +134,7 @@ impl Browser {
             process,
             version: text("version"),
             user_agent: text("userAgent"),
+            persistent: options.persistent,
         })
     }
 
@@ -156,6 +160,9 @@ impl Browser {
 
     /// Opens a tab in a fresh, isolated browser context.
     pub async fn new_page(&self) -> Result<Page> {
+        if self.persistent {
+            return self.open_in(None).await;
+        }
         let context = self
             .conn
             .call(

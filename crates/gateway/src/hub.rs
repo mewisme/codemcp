@@ -467,7 +467,7 @@ impl Hub {
         let backend = match p.get("backend").and_then(Value::as_str) {
             None => self.browser.settings().backend,
             Some(b) => {
-                AdapterId::parse(b).ok_or_else(|| bad("backend must be integrated or external"))?
+                AdapterId::parse(b).ok_or_else(|| bad("backend must be integrated, external or camoufox"))?
             }
         };
         let cur = self.browser.settings();
@@ -479,8 +479,17 @@ impl Hub {
             }
             Some(_) => return Err(bad("externalExecutable must be a path or null")),
         };
+        let camoufox_executable = match p.get("camoufoxExecutable") {
+            None => cur.camoufox_executable,
+            Some(Value::Null) => None,
+            Some(Value::String(s)) if !s.is_empty() && s.len() < 4096 && !s.contains('\0') => {
+                Some(std::path::PathBuf::from(s))
+            }
+            Some(_) => return Err(bad("camoufoxExecutable must be a path or null")),
+        };
         self.browser.configure(codemcp_browser::Settings {
             backend,
+            camoufox_executable,
             external_enabled: p
                 .get("externalEnabled")
                 .and_then(Value::as_bool)

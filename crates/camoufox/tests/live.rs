@@ -13,6 +13,7 @@ fn options(headless: bool, dir: &std::path::Path) -> Option<LaunchOptions> {
         args: vec![],
         env: Default::default(),
         prefs: vec![],
+        persistent: false,
         ready_timeout: Duration::from_secs(30),
     })
 }
@@ -59,5 +60,60 @@ async fn headed_launch_works() {
     assert_eq!(page.evaluate("document.title").await.unwrap(), "headed");
     browser.close().await;
     assert!(!browser.is_running());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn input_and_promises_work() {
+    let dir = std::env::temp_dir().join(format!("codemcp-cf-input-{}", std::process::id()));
+    let Some(opts) = options(true, &dir) else {
+        eprintln!("SKIPPED: CODEMCP_CAMOUFOX_EXE not set");
+        return;
+    };
+    let browser = Browser::launch(&opts).await.expect("launch");
+    let page = browser.new_page().await.expect("page");
+    let html = "data:text/html,<input id=i autofocus><button id=b onclick='document.title=String(7)' style='position:fixed;left:10px;top:10px;width:80px;height:30px'>go</button>";
+    page.goto(html, Duration::from_secs(20))
+        .await
+        .expect("goto");
+    page.click_at(40.0, 25.0).await.expect("click");
+    let mut title = serde_json::Value::Null;
+    for _ in 0..30 {
+        title = page.evaluate("document.title").await.unwrap();
+        if title == "7" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(title, "7");
+    page.evaluate("document.getElementById('i').focus()")
+        .await
+        .unwrap();
+    page.insert_text("abc").await.expect("insert");
+    assert_eq!(
+        page.evaluate("document.getElementById('i').value")
+            .await
+            .unwrap(),
+        "abc"
+    );
+    page.key_event("keydown", "Enter", "Enter", 13, Some("\r"))
+        .await
+        .expect("key");
+    page.key_event("keyup", "Enter", "Enter", 13, None)
+        .await
+        .expect("key up");
+    let promise = page
+        .evaluate_raw(
+            "new Promise(r => setTimeout(() => r('late'), 100))",
+            Duration::from_secs(10),
+        )
+        .await
+        .expect("promise");
+    eprintln!("promise reply: {promise}");
+    assert_eq!(
+        promise.pointer("/result/value").and_then(|v| v.as_str()),
+        Some("late")
+    );
+    browser.close().await;
     let _ = std::fs::remove_dir_all(&dir);
 }

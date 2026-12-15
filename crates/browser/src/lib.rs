@@ -8,6 +8,7 @@
 mod adapter;
 mod cdp;
 mod detect;
+mod driver;
 mod error;
 mod launch;
 mod manager;

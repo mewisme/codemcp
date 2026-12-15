@@ -6,10 +6,11 @@
 //! effect is fenced AGAIN against the live workspace generation, immediately before it is sent to the browser.
 
 use crate::adapter::{
-    AdapterId, AdapterStatus, Cap, Capabilities, IntegratedProvider, external_capabilities,
-    integrated_capabilities,
+    AdapterId, AdapterStatus, Cap, Capabilities, IntegratedProvider, camoufox_capabilities,
+    external_capabilities, integrated_capabilities,
 };
 use crate::detect::{ProbeOutcome, detect_executable, probe_executable};
+use crate::driver::{Conn, launch_camoufox};
 use crate::error::BrowserError;
 use crate::launch::{
     CALL, Connection, ExternalLaunch, SharedBrowser, connect_integrated, launch_external,
@@ -39,6 +40,8 @@ pub struct Settings {
     pub external_executable: Option<PathBuf>,
     /// Run the installed browser without a window (tests, servers). Interactive sign-in needs `false`.
     pub headless: bool,
+    /// The provisioned Camoufox executable, once it is installed.
+    pub camoufox_executable: Option<PathBuf>,
 }
 
 /// Manager settings.
@@ -63,6 +66,7 @@ impl Config {
                 external_enabled: false,
                 external_executable: None,
                 headless: false,
+                camoufox_executable: None,
             },
             max_sessions: 3,
             max_per_owner: 2,
@@ -174,7 +178,7 @@ struct Session {
     allowed_origins: Option<Vec<String>>,
     created_ms: u64,
     last_used_ms: AtomicU64,
-    conn: Connection,
+    conn: Conn,
     op: tokio::sync::Mutex<()>,
     closing: watch::Sender<bool>,
 }
@@ -265,7 +269,28 @@ impl Manager {
         vec![
             self.integrated_status(window_id).await,
             self.external_status(),
+            self.camoufox_status(),
         ]
+    }
+
+    /// State of the Camoufox backend: it is usable exactly when its executable is installed.
+    pub fn camoufox_status(&self) -> AdapterStatus {
+        let installed = self
+            .settings()
+            .camoufox_executable
+            .is_some_and(|p| p.is_file());
+        AdapterStatus {
+            adapter: AdapterId::Camoufox,
+            state: if installed {
+                "available"
+            } else {
+                "unavailable"
+            },
+            reason: (!installed).then(|| {
+                "the Camoufox browser is not installed; install it in Runtimes & Assets".to_owned()
+            }),
+            capabilities: camoufox_capabilities(if installed { Cap::Yes } else { Cap::No }),
+        }
     }
 
     async fn integrated_status(&self, window_id: Option<&str>) -> AdapterStatus {
@@ -454,7 +479,7 @@ impl Manager {
             }
         }
         if let Some(p) = spec.auth_profile
-            && (!valid_ref_name(p) || spec.adapter != AdapterId::External)
+            && (!valid_ref_name(p) || spec.adapter == AdapterId::Integrated)
         {
             return Err(BrowserError::InvalidRequest(
                 "a persistent profile needs the installed-browser backend and a plain profile name"
@@ -601,9 +626,9 @@ impl Manager {
         spec: &OpenSpec<'_>,
         id: &str,
         managed: Option<&ManagedBrowser>,
-    ) -> Result<Connection, BrowserError> {
+    ) -> Result<Conn, BrowserError> {
         if let Some(b) = managed {
-            return self.connect_managed(b, id).await;
+            return self.connect_managed(b, id).await.map(Conn::Cdp);
         }
         match spec.adapter {
             AdapterId::Integrated => {
@@ -626,7 +651,25 @@ impl Manager {
                         "{e}. The Integrated Browser needs a recent VS Code with its browser debug route; no other browser is started in its place."
                     ))
                 })?;
-                connect_integrated(&ws).await
+                connect_integrated(&ws).await.map(Conn::Cdp)
+            }
+            AdapterId::Camoufox => {
+                let st = self.settings();
+                let exe = st
+                    .camoufox_executable
+                    .clone()
+                    .filter(|p| p.is_file())
+                    .ok_or_else(|| {
+                        BrowserError::Unavailable(
+                            "the Camoufox browser is not installed yet. Install it in Runtimes & Assets; nothing else is started in its place."
+                                .to_owned(),
+                        )
+                    })?;
+                let (dir, keep) = match spec.auth_profile {
+                    Some(p) => (self.inner.cfg.profile_root.join("auth").join(p), true),
+                    None => (self.inner.cfg.profile_root.join(id), false),
+                };
+                launch_camoufox(exe, dir, keep, st.headless).await
             }
             AdapterId::External => {
                 let st = self.settings();
@@ -657,6 +700,7 @@ impl Manager {
                     startup: Duration::from_secs(25),
                 })
                 .await
+                .map(Conn::Cdp)
             }
         }
     }
@@ -670,7 +714,7 @@ impl Manager {
         {
             return Err(BrowserError::Stale);
         }
-        if s.conn.cdp.is_closed() {
+        if s.conn.is_closed() {
             return Err(BrowserError::Crashed);
         }
         Ok(())
@@ -729,13 +773,7 @@ impl Manager {
     async fn eval(&self, s: &Session, expression: &str) -> Result<String, BrowserError> {
         let r = s
             .conn
-            .cdp
-            .call(
-                "Runtime.evaluate",
-                json!({"expression": expression, "returnByValue": true, "awaitPromise": false}),
-                Some(&s.conn.page),
-                CALL,
-            )
+            .eval(expression, false, CALL)
             .await
             .map_err(|e| self.failed(s, &e, false))?;
         if r.get("exceptionDetails").is_some() {
@@ -748,7 +786,7 @@ impl Manager {
 
     /// Maps a DevTools failure. A timeout of an effectful step is `Uncertain`: it may have happened.
     fn failed(&self, s: &Session, e: &str, effect: bool) -> BrowserError {
-        if s.conn.cdp.is_closed() {
+        if s.conn.is_closed() {
             BrowserError::Crashed
         } else if e.ends_with("timed out") {
             if effect {
@@ -823,13 +861,7 @@ impl Manager {
             .is_ok();
         let r = s
             .conn
-            .cdp
-            .call(
-                "Page.navigate",
-                json!({"url": url}),
-                Some(&s.conn.page),
-                CALL,
-            )
+            .navigate(url)
             .await
             .map_err(|e| self.failed(&s, &e, true))?;
         if r.get("errorText").is_some() {
@@ -891,17 +923,10 @@ impl Manager {
     }
 
     async fn mouse(&self, s: &Session, kind: &str, x: f64, y: f64) -> Result<(), BrowserError> {
-        let mut p = json!({"type": kind, "x": x, "y": y, "button": "left", "clickCount": 1});
-        if kind == "mouseMoved" {
-            p["button"] = json!("none");
-            p["clickCount"] = json!(0);
-        }
         self.fence_effect(s).await?;
         s.conn
-            .cdp
-            .call("Input.dispatchMouseEvent", p, Some(&s.conn.page), CALL)
+            .mouse(kind, x, y)
             .await
-            .map(|_| ())
             .map_err(|e| self.failed(s, &e, true))
     }
 
@@ -975,25 +1000,14 @@ impl Manager {
         }
         self.fence_effect(&s).await?;
         s.conn
-            .cdp
-            .call(
-                "Input.insertText",
-                json!({"text": text}),
-                Some(&s.conn.page),
-                CALL,
-            )
+            .insert_text(text)
             .await
             .map_err(|e| self.failed(&s, &e, true))?;
         if submit {
-            for kind in ["keyDown", "keyUp"] {
-                let mut p = json!({"type": kind, "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13});
-                if kind == "keyDown" {
-                    p["text"] = json!("\r");
-                }
+            for down in [true, false] {
                 self.fence_effect(&s).await?;
                 s.conn
-                    .cdp
-                    .call("Input.dispatchKeyEvent", p, Some(&s.conn.page), CALL)
+                    .key_enter(down)
                     .await
                     .map_err(|e| self.failed(&s, &e, true))?;
             }
@@ -1011,21 +1025,10 @@ impl Manager {
     ) -> Result<String, BrowserError> {
         let s = self.session(owner, generation, id).await?;
         let _g = self.lock_op(&s).await?;
-        let r = s
-            .conn
-            .cdp
-            .call(
-                "Page.captureScreenshot",
-                json!({"format": "png"}),
-                Some(&s.conn.page),
-                Duration::from_secs(30),
-            )
+        s.conn
+            .screenshot()
             .await
-            .map_err(|e| self.failed(&s, &e, false))?;
-        r["data"]
-            .as_str()
-            .map(str::to_owned)
-            .ok_or_else(|| BrowserError::Failed("no screenshot data".to_owned()))
+            .map_err(|e| self.failed(&s, &e, false))
     }
 
     /// OS process id of a session's browser (for health checks and tests); none for Integrated Browser tabs.
@@ -1066,7 +1069,7 @@ impl Manager {
                 provider: s.provider.clone(),
                 auth_profile: s.auth_profile.clone(),
                 task_id: s.task_id.clone(),
-                tab_id: s.conn.target.clone(),
+                tab_id: s.conn.target(),
                 created_ms: s.created_ms,
                 last_used_ms: s.last_used_ms.load(Ordering::Relaxed),
                 status: if *s.closing.borrow() {
@@ -1077,6 +1080,7 @@ impl Manager {
                 capabilities: match s.adapter {
                     AdapterId::Integrated => integrated_capabilities(Cap::Yes),
                     AdapterId::External => external_capabilities(Cap::Yes),
+                    AdapterId::Camoufox => camoufox_capabilities(Cap::Yes),
                 },
             })
             .collect();
@@ -1191,13 +1195,7 @@ impl Manager {
         let _g = self.lock_op(&s).await?;
         let r = s
             .conn
-            .cdp
-            .call(
-                "Runtime.evaluate",
-                json!({"expression": expression, "returnByValue": true, "awaitPromise": true}),
-                Some(&s.conn.page),
-                timeout,
-            )
+            .eval(expression, true, timeout)
             .await
             .map_err(|e| self.failed(&s, &e, true))?;
         if let Some(ex) = r.get("exceptionDetails") {
@@ -1234,15 +1232,8 @@ impl Manager {
         let _g = self.lock_op(&s).await?;
         self.fence_effect(&s).await?;
         s.conn
-            .cdp
-            .call(
-                "Input.insertText",
-                json!({"text": text}),
-                Some(&s.conn.page),
-                CALL,
-            )
+            .insert_text(text)
             .await
-            .map(|_| ())
             .map_err(|e| self.failed(&s, &e, true))
     }
 
@@ -1256,16 +1247,10 @@ impl Manager {
     ) -> Result<(), BrowserError> {
         let s = self.session(owner, generation, id).await?;
         let _g = self.lock_op(&s).await?;
-        for kind in ["keyDown", "keyUp"] {
-            let mut p =
-                json!({"type": kind, "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13});
-            if kind == "keyDown" {
-                p["text"] = json!("\r");
-            }
+        for down in [true, false] {
             self.fence_effect(&s).await?;
             s.conn
-                .cdp
-                .call("Input.dispatchKeyEvent", p, Some(&s.conn.page), CALL)
+                .key_enter(down)
                 .await
                 .map_err(|e| self.failed(&s, &e, true))?;
         }
@@ -1303,30 +1288,13 @@ impl Manager {
     pub fn is_alive(&self, id: &str) -> bool {
         lock(&self.inner.sessions)
             .get(id)
-            .is_some_and(|s| !s.conn.cdp.is_closed() && !*s.closing.borrow())
+            .is_some_and(|s| !s.conn.is_closed() && !*s.closing.borrow())
     }
 
     /// Whether the session's page still exists: a closed browser ends its connection; a closed editor tab only removes
     /// the target, so the Integrated Browser is asked whether the tab is still there.
     async fn page_exists(&self, s: &Session) -> bool {
-        if s.conn.cdp.is_closed() {
-            return false;
-        }
-        if s.adapter != AdapterId::Integrated && s.conn.pid().is_some() {
-            return true;
-        }
-        match s
-            .conn
-            .cdp
-            .call("Target.getTargets", json!({}), None, Duration::from_secs(5))
-            .await
-        {
-            Ok(v) => v["targetInfos"].as_array().is_some_and(|a| {
-                a.iter()
-                    .any(|t| t["targetId"].as_str() == Some(s.conn.target.as_str()))
-            }),
-            Err(_) => !s.conn.cdp.is_closed(),
-        }
+        s.conn.page_exists(s.adapter == AdapterId::Integrated).await
     }
 
     /// Removes sessions whose browser or tab has gone away (the user closed it) and returns their ids.
