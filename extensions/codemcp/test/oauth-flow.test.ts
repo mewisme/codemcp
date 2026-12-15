@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { ProtocolError } from "@codemcp/protocol";
 import type { UiState } from "../src/ui/models.js";
-import { copyUrl, disableOAuth, enableOAuth, reviewPending, revokeAll, revokeGrant, setMode, setPublicUrl, showClients, switchIngress, testConnection, type OAuthFlowDeps, type OAuthFlowUi } from "../src/ui/oauth-flow.js";
+import { copyUrl, createClient, deleteClient, disableOAuth, enableOAuth, reviewPending, revokeAll, revokeGrant, setMode, setPublicUrl, showClients, switchIngress, testConnection, type OAuthFlowDeps, type OAuthFlowUi } from "../src/ui/oauth-flow.js";
 import { parseGrantPage, parseOAuthStatus, type LocalAuth, type OAuthStatus } from "../src/ui/oauth.js";
 import { GRANT, STATUS } from "./support/oauth.js";
+import { parseRedirectUris } from "../src/ui/oauth-flow.js";
 import { info, snap, state } from "./support/ui-state.js";
 
 /** Test double: a scripted gateway and editor UI that record every call, so what was and was not asked can be asserted. */
-function rig(over: { status?: Record<string, unknown> | undefined; localAuth?: LocalAuth; grants?: unknown[]; pending?: { consentId: string; client: string; remainingText: string; open: boolean }[] } = {}) {
+function rig(over: { status?: Record<string, unknown> | undefined; localAuth?: LocalAuth; grants?: unknown[]; clients?: unknown[]; pending?: { consentId: string; client: string; remainingText: string; open: boolean }[] } = {}) {
   const calls: [string, Record<string, unknown>][] = [];
   const said: string[] = [];
   const asked: { kind: string; title: string; detail: string }[] = [];
@@ -20,7 +21,10 @@ function rig(over: { status?: Record<string, unknown> | undefined; localAuth?: L
   const copied: string[] = [];
   const tests: unknown[] = [];
   const reviewed: string[] = [];
+  const revealed: { title: string; detail: string; copies: { label: string; text: string }[] }[] = [];
+  const clients = over.clients ?? [{ clientId: "cm_app_abc123", name: "Gemini", redirectUris: ["https://gemini.example/cb"], createdMs: 1 }];
   const ui: OAuthFlowUi = {
+    reveal: async (title, detail, copies) => { revealed.push({ title, detail, copies }); },
     choose: async (title, _p, items) => { asked.push({ kind: "choose", title, detail: items.map((i) => i.label).join("|") }); return script.choice as never; },
     confirm: async (title, detail, button) => { asked.push({ kind: "confirm", title, detail: `${detail} [${button}]` }); return script.confirm; },
     input: async (o) => { asked.push({ kind: "input", title: o.title, detail: o.prompt }); if (script.input !== undefined) { const bad = o.validate(script.input); if (bad) return undefined; } return script.input; },
@@ -34,6 +38,9 @@ function rig(over: { status?: Record<string, unknown> | undefined; localAuth?: L
       const e = script.gatewayError?.(m, p);
       if (e) throw e;
       if (m === "oauth.grants") return { grants: facts.grants, total: facts.grants.length };
+      if (m === "oauth.clients") return { clients };
+      if (m === "oauth.clientCreate") return { client: { clientId: "cm_app_new", name: p["name"], redirectUris: p["redirectUris"], createdMs: 2 }, clientSecret: "SECRET_VALUE_123" };
+      if (m === "oauth.clientDelete") return { deleted: true, revoked: 2 };
       if (m === "oauth.test") return { ok: false, checks: [{ id: "metadata.reachable", ok: false, detail: "HTTP 502" }] };
       if (m === "oauth.configure") {
         const base = facts.oauth ?? (parseOAuthStatus({ ...STATUS, enabled: false, state: "not_configured", issuer: "", mcpUrl: "", grants: { active: 0, total: 0 } }) as OAuthStatus);
@@ -49,7 +56,7 @@ function rig(over: { status?: Record<string, unknown> | undefined; localAuth?: L
     consents: { pending: () => over.pending ?? [], review: (id) => { reviewed.push(id); return true; } },
     now: () => 10_000_000,
   };
-  return { d, calls, said, asked, script, copied, tests, reviewed, facts, methods: () => calls.map((c) => c[0]) };
+  return { d, calls, said, asked, script, copied, tests, reviewed, revealed, facts, methods: () => calls.map((c) => c[0]) };
 }
 
 describe("enable and URL", () => {
@@ -254,6 +261,70 @@ describe("authorized clients", () => {
   });
   it("shows only the first parsed page (hostile rows are dropped before the list)", () => {
     expect(parseGrantPage({ grants: [GRANT, { ...GRANT, id: "../etc" }], total: 2 }, 0)?.grants).toHaveLength(1);
+  });
+});
+
+describe("connector clients", () => {
+  it("asks a name (Gemini by default) and the redirect URI, then shows id and secret once with a Copy button each", async () => {
+    const r = rig();
+    const inputs: (string | undefined)[] = ["Gemini", "https://gemini.example/cb https://gemini.example/cb2"];
+    r.d.ui.input = async (o) => { r.asked.push({ kind: "input", title: o.title, detail: o.prompt }); const v = inputs.shift(); if (v !== undefined && o.validate(v)) return undefined; return v; };
+    await createClient(r.d);
+    expect(r.calls).toEqual([["oauth.clientCreate", { name: "Gemini", redirectUris: ["https://gemini.example/cb", "https://gemini.example/cb2"] }]]);
+    expect(r.revealed).toHaveLength(1);
+    expect(r.revealed[0]!.detail).toMatch(/shown only now/);
+    expect(r.revealed[0]!.detail).not.toContain("SECRET_VALUE_123");
+    expect(r.revealed[0]!.copies).toEqual([{ label: "Copy client ID", text: "cm_app_new" }, { label: "Copy secret", text: "SECRET_VALUE_123" }]);
+    // nothing else saw the secret: no info/warn message, no clipboard write, no state, no refresh payload
+    expect(r.said.join("\n")).not.toContain("SECRET_VALUE_123");
+    expect(r.copied).toEqual([]);
+    expect(JSON.stringify(r.d.state())).not.toContain("SECRET_VALUE_123");
+  });
+  it("offers Gemini as the default name", async () => {
+    const r = rig();
+    let seen: string | undefined;
+    r.d.ui.input = async (o) => { seen ??= o.value; return undefined; };
+    await createClient(r.d);
+    expect(seen).toBe("Gemini");
+    expect(r.calls).toEqual([]);
+  });
+  it("creates nothing when either question is dismissed, and refuses a redirect URI the gateway would refuse", async () => {
+    const r = rig();
+    let n = 0;
+    r.d.ui.input = async () => (n++ === 0 ? "Gemini" : undefined);
+    await createClient(r.d);
+    expect(r.calls).toEqual([]);
+    for (const bad of ["", "http://evil.example/cb", "ftp://x/cb", "not a url", "https://u:p@x.example/cb", "https://x.example/cb#f", Array.from({ length: 11 }, (_, i) => `https://x.example/${i}`).join(" ")]) expect(parseRedirectUris(bad).ok, bad).toBe(false);
+    expect(parseRedirectUris("http://127.0.0.1:8080/cb, http://localhost/cb")).toEqual({ ok: true, uris: ["http://127.0.0.1:8080/cb", "http://localhost/cb"] });
+  });
+  it("surfaces a gateway refusal and shows no secret", async () => {
+    const r = rig();
+    r.d.ui.input = async (o) => (o.title.includes("redirect") ? "https://x.example/cb" : "Gemini");
+    r.script.gatewayError = (m) => (m === "oauth.clientCreate" ? new ProtocolError("InvalidRequest", "invalid redirect URI") : undefined);
+    await expect(createClient(r.d)).rejects.toThrow(/invalid redirect URI/);
+    expect(r.revealed).toEqual([]);
+  });
+  it("deletes only after a confirmation naming the client and its consequence; Cancel does nothing", async () => {
+    const r = rig();
+    r.script.confirm = false;
+    await deleteClient(r.d, "cm_app_abc123");
+    expect(r.methods()).toEqual(["oauth.clients"]);
+    expect(r.asked[0]!.title).toBe("Delete Gemini?");
+    expect(r.asked[0]!.detail).toMatch(/stops working immediately/);
+    r.script.confirm = true;
+    await deleteClient(r.d, "cm_app_abc123");
+    expect(r.calls.at(-1)).toEqual(["oauth.clientDelete", { clientId: "cm_app_abc123" }]);
+    expect(r.said.at(-1)).toBe("info: Deleted Gemini and revoked 2 connections.");
+  });
+  it("refuses a malformed id, says when the client is gone, and picks one when no id is given", async () => {
+    const r = rig();
+    await expect(deleteClient(r.d, "../x")).rejects.toThrow(ProtocolError);
+    await deleteClient(r.d, "cm_app_gone");
+    expect(r.said[0]).toMatch(/no longer in the list/);
+    expect(r.methods()).not.toContain("oauth.clientDelete");
+    await deleteClient(r.d);
+    expect(r.asked.at(-1)!.kind).toBe("choose");
+    expect(r.methods()).not.toContain("oauth.clientDelete");
   });
 });
 

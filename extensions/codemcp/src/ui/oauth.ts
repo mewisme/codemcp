@@ -62,6 +62,12 @@ export interface OAuthGrant {
   workspace?: { identity: string; generation: number };
 }
 export interface GrantPage { grants: OAuthGrant[]; total: number; offset: number; dropped: number }
+/** A client the owner created for a connector that cannot register itself (Gemini). The secret is never part of a listed client. */
+export interface OAuthClient { clientId: string; name: string; redirectUris: string[]; createdMs: number }
+export interface ClientList { clients: OAuthClient[]; dropped: number }
+/** The only answer that carries the secret: shown once, kept nowhere. */
+export interface CreatedClient { client: OAuthClient; clientSecret: string }
+export interface DeletedClient { deleted: boolean; revoked: number }
 
 /** A consent request from the gateway. `decisionToken` is returned verbatim to the gateway and shown nowhere. */
 export interface ConsentRequest {
@@ -105,6 +111,8 @@ export interface ConsentAnswer { consentId: string; decisionToken: string; appro
 export const PAGE_SIZE = 20;
 /** The stable-id shape the gateway uses for grants; also what a Control Center button may carry as a target. */
 export const GRANT_ID = /^[A-Za-z0-9._:-]{1,80}$/;
+/** The id of an owner-created client (`cm_app_…`); also what a Control Center button may carry as a target. */
+export const CLIENT_ID = /^[A-Za-z0-9._:-]{1,128}$/;
 const SCOPE = /^[A-Za-z][A-Za-z0-9._:-]{0,31}$/;
 const OPAQUE = /^[A-Za-z0-9._~:+/=-]{1,256}$/;
 const CHECK_ID = /^[A-Za-z0-9._:-]{1,64}$/;
@@ -254,6 +262,46 @@ export function parseGrantPage(raw: unknown, offset: number): GrantPage | undefi
     if (!Array.isArray(rows) || rows.length > 500) return bad("grants");
     const grants = rows.flatMap((g) => { const p = parseGrant(g); return p ? [p] : []; });
     return { grants, total: count(field(o, "total"), "total"), offset, dropped: rows.length - grants.length };
+  });
+}
+
+function parseClient(raw: unknown): OAuthClient | undefined {
+  return parseOr(raw, (r) => {
+    const o = record(r, "client");
+    const clientId = str(field(o, "clientId"), 128, "clientId");
+    if (!CLIENT_ID.test(clientId)) return bad("clientId");
+    const name = str(field(o, "name"), 200, "name");
+    if (name === "") return bad("name");
+    return { clientId, name, redirectUris: list(field(o, "redirectUris"), 10, "redirectUris", (u) => str(u, 2048, "redirectUri")), createdMs: time(field(o, "createdMs"), "createdMs") };
+  });
+}
+
+/** `oauth.clients`: rows the editor cannot read are dropped and counted. Returns undefined when the envelope is unreadable. */
+export function parseClientList(raw: unknown): ClientList | undefined {
+  return parseOr(raw, (r) => {
+    const rows = field(record(r, "clients"), "clients");
+    if (!Array.isArray(rows) || rows.length > 500) return bad("clients");
+    const clients = rows.flatMap((c) => { const p = parseClient(c); return p ? [p] : []; });
+    return { clients, dropped: rows.length - clients.length };
+  });
+}
+
+/** `oauth.clientCreate`: the client and its secret, which must reach the owner once and nowhere else. */
+export function parseCreatedClient(raw: unknown): CreatedClient | undefined {
+  return parseOr(raw, (r) => {
+    const o = record(r, "created");
+    const client = parseClient(field(o, "client"));
+    const secret = str(field(o, "clientSecret"), 512, "clientSecret");
+    if (!client || secret === "") return bad("created");
+    return { client, clientSecret: secret };
+  });
+}
+
+/** `oauth.clientDelete`. */
+export function parseDeletedClient(raw: unknown): DeletedClient | undefined {
+  return parseOr(raw, (r) => {
+    const o = record(r, "deleted");
+    return { deleted: bool(field(o, "deleted"), "deleted"), revoked: count(field(o, "revoked"), "revoked") };
   });
 }
 

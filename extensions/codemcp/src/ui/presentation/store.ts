@@ -6,19 +6,19 @@ import { tr } from "../../i18n.js";
 import { sanitizeDiagnostic } from "@codemcp/protocol";
 import { redactReport } from "../models.js";
 import { PAGE_LIMIT, parseManagedAgent, parseManagedAgentPage, parseManagedStatus } from "../managed.js";
-import { parseGrantPage, parseOAuthStatus, PAGE_SIZE, type OAuthTestResult } from "../oauth.js";
+import { parseClientList, parseGrantPage, parseOAuthStatus, PAGE_SIZE, type OAuthTestResult } from "../oauth.js";
 import { ACTIVITY_PAGE, TelegramClient } from "../telegram.js";
 import type { AgentRow, BrowserStatus, Features, GatewayApproval, GatewayInfo, CapabilitiesFacts, ChangesFacts, LogsFacts, MemoryRow, OperationView, OperationsFacts, PolicyFacts, ProviderRow, SkillRow, UiState, WorkOverview, ApprovalRecord, Pending } from "../models.js";
 import type { Snapshot } from "../status.js";
 import type { TraceView } from "../trace-feed.js";
 import type { RuntimesFacts } from "../../workspace/runtimes-facts.js";
 
-export type Topic = "info" | "providers" | "agents" | "work" | "changes" | "capabilities" | "trace" | "skills" | "memory" | "operations" | "policy" | "approvals" | "oauth" | "oauthGrants" | "managed" | "managedDetail" | "runtimes" | "logs" | "telegram" | "telegramAccounts" | "telegramFeatures" | "telegramNotifications" | "telegramActivity";
-export const TOPICS: readonly Topic[] = ["info", "providers", "agents", "work", "changes", "capabilities", "trace", "skills", "memory", "operations", "policy", "approvals", "oauth", "oauthGrants", "managed", "managedDetail", "runtimes", "logs", "telegram", "telegramAccounts", "telegramFeatures", "telegramNotifications", "telegramActivity"];
+export type Topic = "info" | "providers" | "agents" | "work" | "changes" | "capabilities" | "trace" | "skills" | "memory" | "operations" | "policy" | "approvals" | "oauth" | "oauthGrants" | "oauthClients" | "managed" | "managedDetail" | "runtimes" | "logs" | "telegram" | "telegramAccounts" | "telegramFeatures" | "telegramNotifications" | "telegramActivity";
+export const TOPICS: readonly Topic[] = ["info", "providers", "agents", "work", "changes", "capabilities", "trace", "skills", "memory", "operations", "policy", "approvals", "oauth", "oauthGrants", "oauthClients", "managed", "managedDetail", "runtimes", "logs", "telegram", "telegramAccounts", "telegramFeatures", "telegramNotifications", "telegramActivity"];
 /** The topics that ask the gateway for Telegram facts (the gateway pushes `telegram.changed` when they may have changed). */
 export const TELEGRAM_TOPICS: readonly Topic[] = ["telegram", "telegramAccounts", "telegramFeatures", "telegramNotifications", "telegramActivity"];
 /** How often a visible topic is asked again (milliseconds). Nothing is polled while nothing shows it. */
-export const CADENCE: Record<Topic, number> = { agents: 3000, providers: 5000, info: 5000, work: 5000, changes: 3000, capabilities: 15000, trace: 60000, skills: 15000, memory: 15000, operations: 3000, policy: 15000, approvals: 5000, oauth: 5000, oauthGrants: 5000, managed: 5000, managedDetail: 3000, runtimes: 3000, logs: 3000, telegram: 5000, telegramAccounts: 5000, telegramFeatures: 15000, telegramNotifications: 15000, telegramActivity: 5000 };
+export const CADENCE: Record<Topic, number> = { agents: 3000, providers: 5000, info: 5000, work: 5000, changes: 3000, capabilities: 15000, trace: 60000, skills: 15000, memory: 15000, operations: 3000, policy: 15000, approvals: 5000, oauth: 5000, oauthGrants: 5000, oauthClients: 5000, managed: 5000, managedDetail: 3000, runtimes: 3000, logs: 3000, telegram: 5000, telegramAccounts: 5000, telegramFeatures: 15000, telegramNotifications: 15000, telegramActivity: 5000 };
 
 export interface StoreDeps {
   snapshot(): Snapshot;
@@ -53,6 +53,7 @@ type Data = {
   gatewayApprovals?: GatewayApproval[]; gatewayApprovalsError?: string;
   oauth?: UiState["oauth"]; oauthError?: string;
   oauthGrants?: UiState["oauthGrants"]; oauthGrantsError?: string;
+  oauthClients?: UiState["oauthClients"]; oauthClientsError?: string;
   oauthTest?: OAuthTestResult;
   managed?: UiState["managed"]; managedError?: string;
   managedAgents?: UiState["managedAgents"]; managedAgentsError?: string;
@@ -220,7 +221,7 @@ export class PresentationStore {
     this.ticket.set(topic, t);
     this.lastAsked.set(topic, this.d.now());
     const epoch = this.key();
-    const needsGateway = topic === "info" || topic === "providers" || topic === "operations" || topic === "policy" || topic === "approvals" || topic === "oauth" || topic === "oauthGrants" || topic === "managed" || topic === "managedDetail" || TELEGRAM_TOPICS.includes(topic);
+    const needsGateway = topic === "info" || topic === "providers" || topic === "operations" || topic === "policy" || topic === "approvals" || topic === "oauth" || topic === "oauthGrants" || topic === "oauthClients" || topic === "managed" || topic === "managedDetail" || TELEGRAM_TOPICS.includes(topic);
     if ((needsGateway && !attached) || (!needsGateway && !identity)) return;
     this.stats.fetches++;
     this.stats.byTopic[topic] = (this.stats.byTopic[topic] ?? 0) + 1;
@@ -257,6 +258,7 @@ export class PresentationStore {
       case "approvals": return ["gatewayApprovals", "gatewayApprovalsError"];
       case "oauth": return ["oauth", "oauthError"];
       case "oauthGrants": return ["oauthGrants", "oauthGrantsError"];
+      case "oauthClients": return ["oauthClients", "oauthClientsError"];
       case "managed": return ["managed", "managedError", "managedAgents", "managedAgentsError"];
       case "managedDetail": return ["managedDetail", "managedDetailError"];
       case "runtimes": return ["runtimes", "runtimesError"];
@@ -285,6 +287,7 @@ export class PresentationStore {
       case "approvals": return { gatewayApprovalsError: why };
       case "oauth": return { oauthError: why };
       case "oauthGrants": return { oauthGrantsError: why };
+      case "oauthClients": return { oauthClientsError: why };
       case "managed": return { managedError: why };
       case "managedDetail": return { managedDetailError: why };
       case "runtimes": return { runtimesError: why };
@@ -358,6 +361,10 @@ export class PresentationStore {
           page = parseGrantPage(await this.d.gateway("oauth.grants", { offset, limit: PAGE_SIZE }), offset);
         }
         return page ? { oauthGrants: page } : { oauthGrantsError: "the gateway sent a list of authorized clients this editor could not read" };
+      }
+      case "oauthClients": {
+        const list = parseClientList(await this.d.gateway("oauth.clients", {}));
+        return list ? { oauthClients: list } : { oauthClientsError: "the gateway sent a list of OAuth clients this editor could not read" };
       }
       case "managed": {
         const status = parseManagedStatus(await this.d.gateway("managed.status", {}));

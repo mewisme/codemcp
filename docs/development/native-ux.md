@@ -123,6 +123,7 @@ calls of its own, it uses the same `confirmPick` and notification helpers.
 | Turn OAuth off, change the public URL, No authentication, Revoke, Revoke all (`confirmPick`) | Quick Pick | yes (clients lose access, or the endpoint loses its token) | what stops working and what does not; Cancel is the default | QP |
 | Authorized clients list, pending connection list, authentication mode (`flow.choose`) | Quick Pick | revoke is a chosen action followed by a confirmation | one line per client with identity, scopes and times | Native |
 | OAuth outcome and refusal messages (`flow.info` / `flow.warn`) | notification | no | outcome | Kept |
+| New connector client: name and redirect URI (`showInputBox`), the one-time client ID and secret (`flow.choose`, a line copies its value and the list stays open until Escape), Delete connector client (`confirmPick`) | Input Box / Quick Pick | delete: yes (its connections stop working) | the client ID and secret are shown only once; delete names the client and what stops | Native |
 
 ## `src/ui/telegram-vscode.ts`
 

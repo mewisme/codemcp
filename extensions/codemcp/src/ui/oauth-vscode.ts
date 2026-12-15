@@ -46,5 +46,15 @@ export function vscodeOAuthFlowUi(): OAuthFlowUi {
     info: (m) => flow.info(m),
     warn: (m) => flow.warn(m),
     copy: async (text) => { await vscode.env.clipboard.writeText(text); },
+    async reveal(title, note, copies) {
+      // A native Quick Pick that stays open (it is shown again after each copy) until dismissed, so both values can be copied.
+      const items = copies.map((c, i) => ({ label: c.label, detail: c.text, value: i }));
+      for (;;) {
+        const picked = await flow.choose<number>(title, note, items);
+        const copy = picked === undefined ? undefined : copies[picked];
+        if (!copy) return;
+        await vscode.env.clipboard.writeText(copy.text);
+      }
+    },
   };
 }

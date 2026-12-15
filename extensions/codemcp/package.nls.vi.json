@@ -71,6 +71,8 @@
   "command.oauth.setMode.title": "Chọn cách ứng dụng khách MCP xác thực",
   "command.oauth.revoke.title": "Thu hồi ứng dụng khách MCP đã ủy quyền",
   "command.oauth.revokeAll.title": "Thu hồi tất cả ứng dụng khách MCP đã ủy quyền",
+  "command.oauth.client.create.title": "Tạo OAuth client cho trình kết nối",
+  "command.oauth.client.delete.title": "Xóa OAuth client của trình kết nối",
   "command.managed.enable.title": "Bật tác nhân được quản lý",
   "command.managed.disable.title": "Tắt tác nhân được quản lý",
   "command.managed.check.title": "Kiểm tra mức sẵn sàng của tác nhân được quản lý",

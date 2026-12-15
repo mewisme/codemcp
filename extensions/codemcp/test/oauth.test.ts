@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ProtocolError } from "@codemcp/protocol";
 import { CONSENT, GRANT, STATUS } from "./support/oauth.js";
-import { identityLabel, issuerWouldChange, parseConsentRequest, parseGrantPage, parseOAuthStatus, parseOAuthTest, scopeInfo, validatePublicUrl } from "../src/ui/oauth.js";
+import { identityLabel, issuerWouldChange, parseClientList, parseConsentRequest, parseCreatedClient, parseDeletedClient, parseGrantPage, parseOAuthStatus, parseOAuthTest, scopeInfo, validatePublicUrl } from "../src/ui/oauth.js";
 
 describe("oauth.status parser", () => {
   it("accepts the contract shape", () => {
@@ -44,6 +44,30 @@ describe("oauth.grants and oauth.test parsers", () => {
     expect(parseOAuthTest({ ok: false, checks: [{ id: "metadata.reachable", ok: false, detail: "HTTP 502" }, { id: "pkce", ok: true }] })).toEqual({ ok: false, checks: [{ id: "metadata.reachable", ok: false, detail: "HTTP 502" }, { id: "pkce", ok: true, detail: "" }] });
     expect(parseOAuthTest({ ok: true, checks: [{ id: "has space", ok: true }] })).toBeUndefined();
     expect(parseOAuthTest({ ok: "true", checks: [] })).toBeUndefined();
+  });
+});
+
+const CLIENT = { clientId: "cm_app_abc123", name: "Gemini", redirectUris: ["https://gemini.example/callback"], createdMs: 5 };
+
+describe("owner-created client parsers", () => {
+  it("reads the list and drops and counts rows it cannot read", () => {
+    expect(parseClientList({ clients: [CLIENT, { ...CLIENT, clientId: "bad id!" }, { ...CLIENT, name: "" }, { ...CLIENT, redirectUris: "x" }, "x"] })).toEqual({ clients: [CLIENT], dropped: 4 });
+    expect(parseClientList({ clients: "x" })).toBeUndefined();
+    expect(parseClientList(null)).toBeUndefined();
+  });
+  it("ignores a secret that a list row should never carry", () => {
+    expect(JSON.stringify(parseClientList({ clients: [{ ...CLIENT, clientSecret: "SECRET_LISTED" }] }))).not.toContain("SECRET_LISTED");
+  });
+  it("reads a created client with its secret and rejects a missing or empty secret", () => {
+    expect(parseCreatedClient({ client: CLIENT, clientSecret: "s3cret" })).toEqual({ client: CLIENT, clientSecret: "s3cret" });
+    expect(parseCreatedClient({ client: CLIENT })).toBeUndefined();
+    expect(parseCreatedClient({ client: CLIENT, clientSecret: "" })).toBeUndefined();
+    expect(parseCreatedClient({ client: { ...CLIENT, clientId: 4 }, clientSecret: "x" })).toBeUndefined();
+  });
+  it("reads the delete answer strictly", () => {
+    expect(parseDeletedClient({ deleted: true, revoked: 2 })).toEqual({ deleted: true, revoked: 2 });
+    expect(parseDeletedClient({ deleted: "yes", revoked: 2 })).toBeUndefined();
+    expect(parseDeletedClient({ deleted: true, revoked: -1 })).toBeUndefined();
   });
 });
 

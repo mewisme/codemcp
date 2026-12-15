@@ -3,7 +3,7 @@
 import type { Snapshot } from "./status.js";
 import { computeOverall } from "./status.js";
 import type { ManagedAgent, ManagedAgentPage, ManagedStatus } from "./managed.js";
-import type { GrantPage, LocalAuth, OAuthStatus, OAuthTestResult } from "./oauth.js";
+import type { ClientList, GrantPage, LocalAuth, OAuthStatus, OAuthTestResult } from "./oauth.js";
 import type { AccountView, ActivityPage, FeaturesView, NotificationsView, PairingRequest, TelegramStatus } from "./telegram.js";
 import { tr } from "../i18n.js";
 import type { RuntimesFacts } from "../workspace/runtimes-facts.js";
@@ -268,6 +268,9 @@ export interface UiState {
   /** The page of authorized clients that was asked for. */
   oauthGrants?: GrantPage | undefined;
   oauthGrantsError?: string | undefined;
+  /** The owner-created OAuth clients (`oauth.clients`); never holds a secret. */
+  oauthClients?: ClientList | undefined;
+  oauthClientsError?: string | undefined;
   /** The last Test connection result of this editor session; dropped when the gateway detaches. */
   oauthTest?: OAuthTestResult | undefined;
   /** `managed.status`; the error is why it could not be read. */

@@ -1,7 +1,7 @@
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { parseGrantPage, parseOAuthStatus, type GrantPage, type OAuthStatus } from "../src/ui/oauth.js";
+import { parseClientList, parseGrantPage, parseOAuthStatus, type GrantPage, type OAuthStatus } from "../src/ui/oauth.js";
 import { ACTIONS } from "../src/ui/presentation/actions.js";
 import type { Button } from "../src/ui/presentation/actions.js";
 import type { Block } from "../src/ui/presentation/blocks.js";
@@ -199,6 +199,34 @@ describe("authorized clients", () => {
   });
 });
 
+describe("connector clients section", () => {
+  const clients = parseClientList({ clients: [{ clientId: "cm_app_abc123", name: "Gemini", redirectUris: ["https://gemini.example/cb"], createdMs: 1 }] })!;
+  it("lists each client with a danger Delete button and offers Create client", () => {
+    const st = state({ oauth: status(), oauthGrants: grants([GRANT]), oauthClients: clients });
+    const p = page(st, "clients");
+    const json = JSON.stringify(p);
+    expect(json).toContain("Connectors that need a client ID");
+    expect(json).toContain("cm_app_abc123");
+    expect(json).toContain("https://gemini.example/cb");
+    expect(button(st, "Delete", "clients")).toEqual({ label: "Delete", icon: "trash", action: "oauth.client.delete", target: "cm_app_abc123", danger: true });
+    expect(button(st, "Create client", "clients")).toMatchObject({ action: "oauth.client.create" });
+  });
+  it("shows the empty state and the Create button without any client, and a banner when the list failed", () => {
+    expect(JSON.stringify(page(state({ oauth: status(), oauthGrants: grants([]), oauthClients: parseClientList({ clients: [] })! }), "clients"))).toContain("No connector client");
+    expect(button(state({ oauthClientsError: "boom" }), "Create client", "clients")).toBeDefined();
+    expect(JSON.stringify(page(state({ oauthClientsError: "boom" }), "clients"))).toContain("Connector clients unavailable");
+  });
+  it("is fetched with the authentication page and accepts only listed ids as a delete target", () => {
+    expect(topicsFor("authentication")).toContain("oauthClients");
+    const st = state({ oauthClients: clients });
+    expect(knownTarget("oauthClient", "codemcp.oauth.client.delete", "cm_app_abc123", st)).toBe(true);
+    expect(knownTarget("oauthClient", "codemcp.oauth.client.delete", "cm_app_other", st)).toBe(false);
+    expect(knownTarget("oauthClient", "codemcp.oauth.client.delete", "cm_app_abc123", state())).toBe(false);
+    expect(decodeWebviewMessage({ type: "action", action: "oauth.client.delete" })).toBeUndefined();
+    expect(decodeWebviewMessage({ type: "action", action: "oauth.client.create" })).toEqual({ type: "action", action: "oauth.client.create" });
+  });
+});
+
 describe("what a page button can reach", () => {
   const manifest = JSON.parse(manifestText(join(resolve(dirname(fileURLToPath(import.meta.url)), ".."), "package.json"))) as { contributes: { commands: { command: string; title: string; category: string }[] } };
   const titles = new Map(manifest.contributes.commands.map((c) => [c.command, c]));
@@ -210,7 +238,7 @@ describe("what a page button can reach", () => {
   });
   it("maps every OAuth action onto a contributed command and nothing else", () => {
     const ids = Object.keys(ACTIONS).filter((k) => k.startsWith("oauth."));
-    expect(ids.sort()).toEqual(["oauth.copyUrl", "oauth.disable", "oauth.enable", "oauth.reviewPending", "oauth.revoke", "oauth.revokeAll", "oauth.setMode", "oauth.setPublicUrl", "oauth.switchIngress", "oauth.test"]);
+    expect(ids.sort()).toEqual(["oauth.client.create", "oauth.client.delete", "oauth.copyUrl", "oauth.disable", "oauth.enable", "oauth.reviewPending", "oauth.revoke", "oauth.revokeAll", "oauth.setMode", "oauth.setPublicUrl", "oauth.switchIngress", "oauth.test"]);
     for (const id of ids) { const spec = ACTIONS[id as keyof typeof ACTIONS]; expect(spec.kind === "command" && titles.has(spec.command), id).toBe(true); }
   });
   it("accepts only known modes and listed grants as targets, and the page can name no other thing", () => {

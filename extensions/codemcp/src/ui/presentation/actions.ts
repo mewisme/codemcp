@@ -6,7 +6,7 @@ export const ROUTES = ["overview", "operations", "permissions", "connections", "
 export type Route = (typeof ROUTES)[number];
 export const isRoute = (v: unknown): v is Route => typeof v === "string" && (ROUTES as readonly string[]).includes(v);
 
-export type TargetKind = "agent" | "provider" | "operation" | "mode" | "authMode" | "grant" | "managedAgent" | "change" | "asset" | "kernel" | "log" | "tracePayload" | "tgRequest" | "tgAccount" | "tgAccountRole" | "tgAccountCap" | "tgFeature" | "tgLanguage" | "tgNotifyEvent" | "tgNotifyLevel" | "tgNotifyMode";
+export type TargetKind = "agent" | "provider" | "operation" | "mode" | "authMode" | "grant" | "oauthClient" | "managedAgent" | "change" | "asset" | "kernel" | "log" | "tracePayload" | "tgRequest" | "tgAccount" | "tgAccountRole" | "tgAccountCap" | "tgFeature" | "tgLanguage" | "tgNotifyEvent" | "tgNotifyLevel" | "tgNotifyMode";
 /** The permission presets the gateway knows (`policy.get` lists the same ids); a button may name only one of these. */
 export const MODE_IDS = ["read_only", "ask", "auto_execute", "trusted_workspace", "full_control"] as const;
 export type ModeId = (typeof MODE_IDS)[number];
@@ -80,6 +80,8 @@ export const ACTIONS = {
   "oauth.reviewPending": cmd("codemcp.oauth.reviewPending"),
   "oauth.revoke": cmd("codemcp.oauth.revoke", "grant"),
   "oauth.revokeAll": cmd("codemcp.oauth.revokeAll"),
+  "oauth.client.create": cmd("codemcp.oauth.client.create"),
+  "oauth.client.delete": cmd("codemcp.oauth.client.delete", "oauthClient"),
   "telegram.configureToken": cmd("codemcp.telegram.configureToken"),
   "telegram.removeToken": cmd("codemcp.telegram.removeToken"),
   "telegram.test": cmd("codemcp.telegram.test"),

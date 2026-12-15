@@ -539,6 +539,18 @@
         "icon": "$(trash)"
       },
       {
+        "command": "codemcp.oauth.client.create",
+        "title": "%command.oauth.client.create.title%",
+        "category": "%command.category%",
+        "icon": "$(add)"
+      },
+      {
+        "command": "codemcp.oauth.client.delete",
+        "title": "%command.oauth.client.delete.title%",
+        "category": "%command.category%",
+        "icon": "$(trash)"
+      },
+      {
         "command": "codemcp.telegram.configureToken",
         "title": "%command.telegram.configureToken.title%",
         "category": "%command.category%",

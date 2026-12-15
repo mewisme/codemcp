@@ -631,7 +631,7 @@ export function topicsFor(route: Route, v?: Pick<ViewState, "telegramTab">): Top
     case "browser": return ["providers"];
     case "telegram": return telegramTopics(v?.telegramTab ?? "overview");
     case "connections": return ["info"];
-    case "authentication": return ["info", "oauth", "oauthGrants"];
+    case "authentication": return ["info", "oauth", "oauthGrants", "oauthClients"];
     case "settings": return [];
     case "runtimes": return ["runtimes"];
     case "diagnostics": return ["info", "providers"];

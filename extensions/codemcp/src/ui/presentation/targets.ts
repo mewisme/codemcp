@@ -2,7 +2,7 @@
 // if that thing still exists right now, so a stale page can never reach something that is gone or something it never listed.
 import type { UiState } from "../models.js";
 import { isManagedAgentId } from "../managed.js";
-import { GRANT_ID, isAuthMode, PAGE_SIZE } from "../oauth.js";
+import { CLIENT_ID, GRANT_ID, isAuthMode, PAGE_SIZE } from "../oauth.js";
 import { isModeId, type ActionSpec, type TargetKind } from "./actions.js";
 import { isConnTab } from "./connections-page.js";
 import { isAuthTab } from "./oauth-page.js";
@@ -28,6 +28,7 @@ export function knownTarget(kind: TargetKind, command: string, target: string, s
     case "mode": return isModeId(target);
     case "authMode": return isAuthMode(target);
     case "grant": return GRANT_ID.test(target) && st.oauthGrants?.grants.some((g) => g.id === target) === true;
+    case "oauthClient": return CLIENT_ID.test(target) && st.oauthClients?.clients.some((c) => c.clientId === target) === true;
     case "asset": return st.runtimes?.assets.some((a) => a.id === target) === true;
     case "kernel": return st.runtimes?.kernels.some((k) => k.kernelId === target) === true;
     case "log": return st.logs?.logs.some((l) => l.id === target) === true;

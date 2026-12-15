@@ -7,7 +7,7 @@ import type { UiState } from "./models.js";
 import type { Choice } from "./operations-flow.js";
 import { shown, type PendingConsent } from "./oauth-consent.js";
 import {
-  GRANT_ID, identityLabel, issuerChangeWarning, issuerWouldChange, noAuthRisk, parseGrantPage, parseOAuthTest, scopeInfo, validatePublicUrl, type AuthMode, type OAuthGrant, type OAuthStatus, type OAuthTestResult,
+  CLIENT_ID, GRANT_ID, identityLabel, issuerChangeWarning, issuerWouldChange, noAuthRisk, parseClientList, parseCreatedClient, parseDeletedClient, parseGrantPage, parseOAuthTest, scopeInfo, validatePublicUrl, type AuthMode, type OAuthClient, type OAuthGrant, type OAuthStatus, type OAuthTestResult,
 } from "./oauth.js";
 import { activeWorkspaceIdentity, copyBlockedReason, localAuthOf } from "./presentation/oauth-page.js";
 import { tr } from "../i18n.js";
@@ -21,6 +21,11 @@ export interface OAuthFlowUi {
   info(message: string): void;
   warn(message: string): void;
   copy(text: string): Promise<void>;
+  /**
+   * A native list that shows values the person must see exactly once (a client secret), one line per value; choosing a line copies it.
+   * Resolves when dismissed. Nothing shown here is logged or kept by the caller.
+   */
+  reveal(title: string, note: string, copies: { label: string; text: string }[]): Promise<void>;
 }
 
 export interface ReviewPort {
@@ -247,6 +252,83 @@ export async function showClients(d: OAuthFlowDeps): Promise<void> {
   const g = grants.find((x) => x.id === id);
   if (g?.status !== "active") { d.ui.info(g ? tr("{0} is {1}. Run its connect flow again to reconnect it.", shown(g.clientDisplay, 60), g.status) : tr("That client is no longer listed.")); return; }
   await revokeGrant(d, id);
+}
+
+// ------------------------------------------------------------------------------------------------ connector clients
+
+const MAX_REDIRECTS = 10;
+const LOOPBACK_HOSTS: readonly string[] = ["localhost", "127.0.0.1", "[::1]"];
+
+/** Splits what was typed (separated by spaces, commas or semicolons) into redirect URIs; a reason when one is not acceptable to the gateway. */
+export function parseRedirectUris(text: string): { ok: true; uris: string[] } | { ok: false; reason: string } {
+  const uris = [...new Set(text.split(/[\s,;]+/).filter((u) => u !== ""))];
+  if (uris.length === 0) return { ok: false, reason: tr("Enter the redirect URI the connector shows.") };
+  if (uris.length > MAX_REDIRECTS) return { ok: false, reason: tr("At most {0} redirect URIs.", MAX_REDIRECTS) };
+  for (const raw of uris) {
+    let u: URL;
+    try { u = new URL(raw); } catch { return { ok: false, reason: tr("{0} is not a URL.", shown(raw, 60)) }; }
+    const loopback = u.protocol === "http:" && LOOPBACK_HOSTS.includes(u.hostname);
+    if (u.protocol !== "https:" && !loopback) return { ok: false, reason: tr("A redirect URI must use https (http only for localhost).") };
+    if (u.username !== "" || u.password !== "" || u.hash !== "") return { ok: false, reason: tr("A redirect URI cannot hold credentials or a fragment.") };
+  }
+  return { ok: true, uris };
+}
+
+/**
+ * Creates a client for a connector that cannot register itself (Gemini). The secret exists only in the gateway's answer: it is shown
+ * once through the reveal port and is in no state, snapshot or log. Dismissing any question creates nothing.
+ */
+export async function createClient(d: OAuthFlowDeps): Promise<void> {
+  const name = await d.ui.input({
+    title: tr("CodeMCP: new connector client"),
+    prompt: tr("A name for the connector that will use this client"),
+    value: "Gemini",
+    validate: (v) => (v.trim() === "" ? tr("Enter a name.") : v.trim().length > 100 ? tr("At most 100 characters.") : undefined),
+  });
+  if (name === undefined) return;
+  const typed = await d.ui.input({
+    title: tr("CodeMCP: redirect URI of the connector"),
+    prompt: tr("Paste the redirect URI the connector shows (separate several with spaces)"),
+    validate: (v) => { const r = parseRedirectUris(v); return r.ok ? undefined : r.reason; },
+  });
+  if (typed === undefined) return;
+  const redirects = parseRedirectUris(typed);
+  if (!redirects.ok) return;
+  const created = parseCreatedClient(await d.gateway("oauth.clientCreate", { name: name.trim(), redirectUris: redirects.uris }));
+  if (!created) throw new ProtocolError("InvalidRequest", "the gateway created a client but sent an answer this editor could not read; delete it in the Control Center and create it again");
+  await d.ui.reveal(
+    tr("Client created: {0}", shown(created.client.name, 60)),
+    tr("The secret is shown only now and cannot be shown again. Choose a line to copy it; copy both into the connector before you press Escape."),
+    [{ label: tr("Copy client ID"), text: created.client.clientId }, { label: tr("Copy secret"), text: created.clientSecret }],
+  );
+  await d.refresh();
+}
+
+async function clientList(d: OAuthFlowDeps): Promise<OAuthClient[]> {
+  const list = parseClientList(await d.gateway("oauth.clients", {}));
+  if (!list) throw new ProtocolError("InvalidRequest", "the gateway sent a list of OAuth clients this editor could not read");
+  return list.clients;
+}
+
+/** Deletes a client after a confirmation naming it; its grants stop working. Without an id, asks which. */
+export async function deleteClient(d: OAuthFlowDeps, clientId?: string): Promise<void> {
+  if (clientId !== undefined && !CLIENT_ID.test(clientId)) throw new ProtocolError("InvalidRequest", "that is not a client id");
+  const clients = await clientList(d);
+  let id = clientId;
+  if (id === undefined) {
+    if (clients.length === 0) { d.ui.info(tr("No connector client exists.")); return; }
+    id = await d.ui.choose<string>(tr("CodeMCP: delete a connector client"), tr("Choose a client to delete (Escape does nothing)"), clients.map((c): Choice<string> => ({ label: shown(c.name, 60), description: shown(c.clientId, 100), value: c.clientId })));
+    if (id === undefined) return;
+  }
+  const c = clients.find((x) => x.clientId === id);
+  if (!c) { d.ui.warn(tr("That client is no longer in the list.")); await d.refresh(); return; }
+  const label = shown(c.name, 60);
+  if (!(await d.ui.confirm(tr("Delete {0}?", label), tr("{0} ({1}) is removed and every connection that was approved through it stops working immediately. The connector must be given a new client ID and secret.", label, shown(c.clientId, 100)), tr("Delete client")))) return;
+  const r = parseDeletedClient(await d.gateway("oauth.clientDelete", { clientId: c.clientId }));
+  if (!r) throw new ProtocolError("InvalidRequest", "the gateway sent an answer to deleting the client that this editor could not read");
+  await d.refresh();
+  if (!r.deleted) d.ui.warn(tr("{0} was already gone.", label));
+  else d.ui.info(r.revoked === 1 ? tr("Deleted {0} and revoked 1 connection.", label) : tr("Deleted {0} and revoked {1} connections.", label, r.revoked));
 }
 
 /** Opens the review of the consent that is waiting (asks which when several are). */

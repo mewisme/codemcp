@@ -154,6 +154,33 @@ export function authorizedClients(st: UiState): Block[] {
   return blocks;
 }
 
+/** Clients the owner made for connectors that cannot register themselves (Gemini). The secret is never here: it is shown once when the client is created. */
+export function connectorClients(st: UiState): Block[] {
+  const blocks: Block[] = [
+    { t: "heading", text: tr("Connectors that need a client ID"), level: 2 },
+    { t: "text", small: true, text: tr("Some connectors, such as Gemini, cannot register themselves and ask for an OAuth client ID and secret instead. Create a client here, paste the redirect URI the connector shows, then copy the client ID and secret into the connector. The secret is shown once, when you create the client, and cannot be shown again.") },
+  ];
+  const list = st.oauthClients;
+  if (!list) {
+    blocks.push({ t: "banner", tone: "neutral", icon: st.oauthClientsError ? "warning" : "sync", title: st.oauthClientsError ? tr("Connector clients unavailable") : tr("Checking…"), ...(st.oauthClientsError ? { text: plain(st.oauthClientsError, 200) } : {}) });
+  } else {
+    blocks.push({
+      t: "list", label: tr("Connector clients"),
+      items: list.clients.map((c): Item => ({
+        id: `client.${c.clientId}`,
+        title: shown(c.name, 80),
+        subtitle: shown(c.clientId, 140),
+        meta: [tr("Redirect URIs: {0}", c.redirectUris.map((u) => shown(u, 200)).join(", ") || tr("none")), tr("Created {0}", ago(st.now - c.createdMs))],
+        actions: [{ label: tr("Delete"), icon: "trash", action: "oauth.client.delete", target: c.clientId, danger: true }],
+      })),
+      empty: { title: tr("No connector client"), text: tr("Create one when a connector asks for an OAuth client ID and secret.") },
+    });
+    if (list.dropped > 0) blocks.push({ t: "text", small: true, text: tr("{0} could not be read and are not shown.", list.dropped) });
+  }
+  blocks.push({ t: "buttons", label: tr("Connector client actions"), items: [{ label: tr("Create client"), icon: "add", action: "oauth.client.create", primary: true }] });
+  return blocks;
+}
+
 /** The persistent warning while the local endpoint needs no token. */
 export function noAuthBanner(st: UiState): Block | undefined {
   return localAuthOf(st) === "none"
@@ -256,7 +283,7 @@ export function authenticationBlocks(st: UiState, tab: AuthTab): Block[] {
   blocks.push(tabs(tab, v));
   switch (tab) {
     case "overview": blocks.push(...overviewTab(st, v)); break;
-    case "clients": blocks.push(...authorizedClients(st)); break;
+    case "clients": blocks.push(...authorizedClients(st), ...connectorClients(st)); break;
     case "configuration": blocks.push(...configurationTab(st, v)); break;
     case "diagnostics": blocks.push(...diagnosticsTab(st, v)); break;
   }
