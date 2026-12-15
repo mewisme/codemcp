@@ -129,8 +129,10 @@ function GridTable({ b }: { b: GridBlockData }) {
   const canFilter = plan.search || plan.columns.some((c) => c.filter !== "none");
   React.useEffect(() => {
     if (canFilter) return;
-    table.resetColumnFilters(true);
-    table.resetGlobalFilter(true);
+    // Reset only what is set: an unconditional reset sets state on every mount and re-renders the table into a loop.
+    if (table.atoms.columnFilters.get().length > 0) table.resetColumnFilters(true);
+    const search = table.atoms.globalFilter.get();
+    if (search !== undefined && search !== "") table.resetGlobalFilter(true);
   }, [table, canFilter]);
 
   // Inventories without pagination show every host-supplied row, including rows
