@@ -4,6 +4,10 @@
 import { bad, bool, count, field, list, oneOf, optStr, optTime, parseOr, record, str } from "./wire.js";
 import { t } from "../i18n.js";
 
+/** Where a browser backend opens its chat: the editor's integrated browser or a separate Chrome profile. */
+export const ADAPTERS = ["integrated", "installed"] as const;
+export type Adapter = (typeof ADAPTERS)[number];
+
 export const BACKEND_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 /** An endpoint id never holds a colon: `endpoint:account` is the target of an account button. */
 export const ENDPOINT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,47}$/;
@@ -28,6 +32,16 @@ export type Budget = Partial<Record<BudgetKey, number>>;
 export const MAX_PATH_DENY = 64;
 
 export interface BackendReadiness { id: string; ok: boolean; detail: string }
+/** The settings of a browser backend as the gateway reports them (`backends[].config`); a value the gateway did not send is the empty default. */
+export interface WebConfig {
+  /** The name of the owner's CodeMCP connector as the site lists it. */
+  connectorName: string;
+  connectorAppId: string;
+  adapter: Adapter;
+  userDataDir: string;
+  /** How many agents this backend runs at once; `null` when the gateway did not say. */
+  maxAgents: number | null;
+}
 export interface BackendInfo {
   id: string;
   /** The site or protocol family (`chatgpt-web`, `openai-chat`, ...); display only. */
@@ -43,6 +57,8 @@ export interface BackendInfo {
   capacity: number;
   running: number;
   queued: number;
+  /** The settings of a browser backend; `null` for a model API or a gateway that did not send them. */
+  config: WebConfig | null;
 }
 
 export interface Core {
@@ -99,13 +115,30 @@ const name = (v: unknown, re: RegExp, what: string): string => { const s = str(v
 const oneLine = (v: unknown, max: number, what: string): string => { const s = str(v, max, what); return s === "" || hasControl(s) ? bad(what) : s; };
 const scopes = (v: unknown): string[] => list(v, 16, "scopeCeiling", (s) => str(s, 32, "scopeCeiling"));
 
+function parseWebConfig(raw: unknown): WebConfig | null {
+  if (raw === undefined || raw === null) return null;
+  const o = record(raw, "backend.config");
+  const adapter = field(o, "adapter");
+  const max = field(o, "maxAgents");
+  const maxAgents = max === undefined || max === null ? null : count(max, "config.maxAgents");
+  if (maxAgents !== null && (maxAgents < 1 || maxAgents > 64)) return bad("config.maxAgents");
+  return {
+    connectorName: optStr(field(o, "connectorName"), 256, "config.connectorName"),
+    connectorAppId: optStr(field(o, "connectorAppId"), 256, "config.connectorAppId"),
+    adapter: adapter === undefined || adapter === null ? "integrated" : oneOf(adapter, ADAPTERS, "config.adapter"),
+    userDataDir: optStr(field(o, "userDataDir"), 2048, "config.userDataDir"),
+    maxAgents,
+  };
+}
+
 export function parseBackend(raw: unknown): BackendInfo {
   const o = record(raw, "backend");
   const terms = record(field(o, "terms"), "terms");
+  const kind = oneOf(field(o, "kind"), ["web", "native"] as const, "backend.kind");
   return {
     id: name(field(o, "id"), BACKEND_ID, "backend.id"),
     family: str(field(o, "family"), 64, "backend.family"),
-    kind: oneOf(field(o, "kind"), ["web", "native"] as const, "backend.kind"),
+    kind,
     terms: { grade: optStr(field(terms, "grade"), 32, "terms.grade"), needsAcknowledge: bool(field(terms, "needsAcknowledge"), "terms.needsAcknowledge") },
     scopeCeiling: scopes(field(o, "scopeCeiling")),
     enabled: bool(field(o, "enabled"), "backend.enabled"),
@@ -115,6 +148,7 @@ export function parseBackend(raw: unknown): BackendInfo {
     capacity: count(field(o, "capacity"), "backend.capacity"),
     running: count(field(o, "running"), "backend.running"),
     queued: count(field(o, "queued"), "backend.queued"),
+    config: kind === "web" ? parseWebConfig(field(o, "config")) : null,
   };
 }
 
@@ -271,3 +305,35 @@ export const health = (a: EndpointAccount): { label: string; tone: "ok" | "warn"
 
 /** The scopes a ceiling or an agent may name, in words; unknown ones are shown as they are. */
 export const scopeWords = (xs: readonly string[]): string => (xs.length === 0 ? t("presentation.managed_page.no_permissions") : xs.join(", "));
+
+export function browserLabel(a: Adapter): { label: string; detail: string } {
+  return a === "installed"
+    ? { label: t("ui.managed.chrome_profile_installed_browser"), detail: t("ui.managed.a_separate_chrome_profile_folder_you") }
+    : { label: t("ui.managed.vs_code_integrated_browser"), detail: t("ui.managed.the_editor_s_own_browser_tab") };
+}
+
+// ------------------------------------------------------------------------------------------------ what a person types for a browser backend
+
+/** The connector name rule of the gateway: at most 64 characters, no control characters. */
+export function validateConnectorName(input: string): string | undefined {
+  const s = input.trim();
+  if (s === "") return t("ui.managed_flow.enter_the_name_of_your_connector");
+  if (s.length > 64) return t("ui.managed_flow.use_at_most_64_characters");
+  if (hasControl(s)) return t("ui.managed_flow.use_plain_text_on_one_line");
+  return undefined;
+}
+
+/** The optional connector app id: a plain identifier, or empty for none. */
+export function validateAppId(input: string): string | undefined {
+  const s = input.trim();
+  if (s === "") return undefined;
+  if (s.length > 128 || !/^[A-Za-z0-9_\-:/.]+$/.test(s)) return t("ui.managed_flow.use_letters_digits_and_only_at");
+  return undefined;
+}
+
+export function validateProfileFolder(input: string): string | undefined {
+  const s = input.trim();
+  if (s.length > 1024) return t("ui.managed_flow.that_path_is_too_long");
+  if (hasControl(s)) return t("ui.managed_flow.use_a_plain_path_on_one_label");
+  return undefined;
+}

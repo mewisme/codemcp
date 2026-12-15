@@ -10,7 +10,7 @@ import { decodeWebviewMessage } from "../src/ui/presentation/protocol.js";
 import { PresentationStore, type StoreDeps } from "../src/ui/presentation/store.js";
 import { knownTarget } from "../src/ui/presentation/targets.js";
 import { AGENT, STATUS } from "./support/managed.js";
-import { API_BACKEND, CHILD_AGENT, ENDPOINT, ENDPOINTS, FAILOVER_AGENT, HEALTHY, MULTI, NO_ENDPOINTS, WEB_BACKEND } from "./support/backends.js";
+import { API_BACKEND, CHILD_AGENT, CLAUDE_BACKEND, GEMINI_BACKEND, ENDPOINT, ENDPOINTS, FAILOVER_AGENT, HEALTHY, MULTI, NO_ENDPOINTS, WEB_BACKEND } from "./support/backends.js";
 import { NOW, provider, snap, state } from "./support/ui-state.js";
 
 const status = (raw: Record<string, unknown> = MULTI) => parseManagedStatus(raw)!;
@@ -109,17 +109,36 @@ describe("the Agent backends page", () => {
     const gemini = { ...WEB_BACKEND, id: "gemini-web", family: "gemini-web", enabled: false, ready: false };
     const blocks = page({ managed: status({ ...MULTI, backends: [WEB_BACKEND, gemini, API_BACKEND] }), accounts: [provider({ id: "chatgpt-web", status: "connected_verified", lastVerifiedAt: NOW - 1000 }), provider({ id: "gemini-web", chat: false, privacyMode: "none" })] });
     const items = flat(blocks).flatMap((b) => (b.t === "list" && b.label === "Backends" ? b.items : []));
-    const chatgpt = items.find((i) => i.id === "backend.chatgpt-web")!.section!;
+    const chatgpt = items.find((i) => i.id === "backend.chatgpt-web")!.sections![0]!;
     expect(chatgpt.status).toMatchObject({ label: "Connected", tone: "ok" });
     expect(chatgpt.actions?.map((a) => `${a.action}:${a.target}`)).toEqual(["account.verify:chatgpt-web", "account.disconnect:chatgpt-web", "account.forget:chatgpt-web"]);
     expect(chatgpt.actions?.find((a) => a.action === "account.forget")?.danger).toBe(true);
     expect(chatgpt.meta?.[0]).toContain("Temporary Chat");
     // Gemini has an account like the others, but no chat task can run on it: no chat privacy line.
-    const g = items.find((i) => i.id === "backend.gemini-web")!.section!;
-    expect(g.status.label).toBe("Not connected");
+    const g = items.find((i) => i.id === "backend.gemini-web")!.sections![0]!;
+    expect(g.status?.label).toBe("Not connected");
     expect(g.actions?.map((a) => a.action)).toEqual(["account.login"]);
     expect(g.meta).toBeUndefined();
-    expect(items.find((i) => i.id === "backend.model-api")!.section).toBeUndefined();
+    expect(items.find((i) => i.id === "backend.model-api")!.sections).toBeUndefined();
+  });
+  it("shows the connector name of every browser backend with its own value, and the other settings folded under it", () => {
+    const blocks = page({ managed: status({ ...MULTI, backends: [WEB_BACKEND, CLAUDE_BACKEND, GEMINI_BACKEND, API_BACKEND] }) });
+    const items = flat(blocks).flatMap((b) => (b.t === "list" && b.label === "Backends" ? b.items : []));
+    const connector = (id: string) => items.find((i) => i.id === `backend.${id}`)!.sections!.find((s) => s.title === "Connector")!;
+    expect(connector("chatgpt-web").text).toBe("Connector name: My ChatGPT connector");
+    expect(connector("claude-web").text).toBe("Connector name: CodeMCP");
+    expect(connector("gemini-web")).toMatchObject({ status: { label: "Not set" }, text: expect.stringContaining("No connector name is set yet") });
+    for (const id of ["chatgpt-web", "claude-web", "gemini-web"]) {
+      const c = connector(id);
+      expect(c.actions).toEqual([expect.objectContaining({ action: "backends.setConnector", target: id })]);
+      expect(c.more!.actions.map((a) => [a.action, a.target])).toEqual([["backends.setConnectorAppId", id], ["backends.chooseBrowser", id], ["backends.setProfile", id], ["backends.setConcurrency", id]]);
+    }
+    expect(connector("claude-web").more!.facts).toEqual([{ k: "Connector app ID", v: "Not set" }, { k: "Browser", v: "Chrome profile (installed browser)" }, { k: "Chrome profile folder", v: "C:/profiles/claude" }, { k: "Agents running at once", v: "1" }]);
+    expect(connector("gemini-web").actions![0]!.primary).toBe(true);
+    expect(items.find((i) => i.id === "backend.model-api")!.sections).toBeUndefined();
+  });
+  it("has no flat managed-agents form on any page", () => {
+    for (const route of ["backends", "managed", "settings", "overview"] as const) expect(JSON.stringify(pageOf(route, state({ managed: status() }), freshView())), route).not.toContain("managed.config");
   });
   it("has one Agents home with the two tabs, and no Providers page", () => {
     expect((ROUTES as readonly string[]).includes("providers")).toBe(false);

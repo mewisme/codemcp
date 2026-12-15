@@ -3,8 +3,12 @@ import { AGENT, STATUS } from "./managed.js";
 
 export const WEB_BACKEND = {
   id: "chatgpt-web", family: "chatgpt-web", kind: "web", terms: { grade: "restricted", needsAcknowledge: true }, scopeCeiling: ["read", "write", "execute"],
-  enabled: true, ready: true, readiness: [{ id: "signedIn", ok: true, detail: "signed in" }], lastCheckedMs: 9_940_000, capacity: 2, running: 1, queued: 0, config: {},
+  enabled: true, ready: true, readiness: [{ id: "signedIn", ok: true, detail: "signed in" }], lastCheckedMs: 9_940_000, capacity: 2, running: 1, queued: 0,
+  config: { connectorName: "My ChatGPT connector", connectorAppId: null, adapter: "integrated", userDataDir: "", maxAgents: 2 },
 };
+/** The other two browser backends: same settings, own values (their connector name defaults to CodeMCP). */
+export const CLAUDE_BACKEND = { ...WEB_BACKEND, id: "claude-web", family: "claude-web", config: { connectorName: "CodeMCP", connectorAppId: null, adapter: "installed", userDataDir: "C:/profiles/claude", maxAgents: 1 } };
+export const GEMINI_BACKEND = { ...WEB_BACKEND, id: "gemini-web", family: "gemini-web", enabled: false, ready: false, scopeCeiling: ["read"], config: { connectorName: "", connectorAppId: "app_1", adapter: "integrated", userDataDir: "", maxAgents: 1 } };
 export const API_BACKEND = {
   id: "model-api", family: "model-api", kind: "native", terms: { grade: "api", needsAcknowledge: false }, scopeCeiling: ["read"],
   enabled: true, ready: false, readiness: [{ id: "accounts", ok: false, detail: "no endpoint has a usable account" }], lastCheckedMs: null, capacity: 4, running: 0, queued: 1, config: {},

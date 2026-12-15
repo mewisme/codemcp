@@ -175,7 +175,7 @@ Routine configuration is now edited in Control Center forms (`docs/guides/editor
 | Permission modes | each preset is a deliberate choice with its own confirmation where it widens access |
 | Set HTTPS URL (OAuth) | OAuth backend semantics are unchanged; the existing validated Input Box is kept |
 | Named token / OpenAI key Input Boxes | fallback when the Control Center cannot open |
-| Old commands `managed.configureConnector`, `managed.chooseBrowser`, `managed.setProfile`, `managed.setMaxAgents` | still registered and unchanged (Command Palette and action ids stay); the Managed Agents page uses its form instead of the four buttons |
+| Old commands `managed.configureConnector`, `managed.chooseBrowser`, `managed.setProfile`, `managed.setMaxAgents` | removed; the same settings are per-backend actions on the cards of the Agent backends page |
 
 Converted to page forms: OpenAI tunnel ID, enabled and API key; the whole Named Tunnel configuration; Local MCP; every browser and sign-in-check setting; the managed
 agents connector, app id, browser, profile folder and agents at once; all other `codemcp.*` settings (Settings page).

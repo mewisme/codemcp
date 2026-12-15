@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   addAccount, addEndpoint, addModel, addPathDeny, checkBackend, disableBackend, discoverModels, editEndpoint, enableBackend, moveBackend, removeAccount, removeAccountKey, removeEndpoint, removePathDeny, setAccountKey,
-  setBudget, setScopeCeiling, setWorkloadModels, testEndpoint, toggleClaimGuard, type BackendsFlowDeps, type BackendsFlowUi,
+  chooseBackendBrowser, setBackendConcurrency, setBackendProfile, setConnectorAppId, setConnectorName, setBudget, setScopeCeiling, setWorkloadModels, testEndpoint, toggleClaimGuard, type BackendsFlowDeps, type BackendsFlowUi,
 } from "../src/ui/backends-flow.js";
 import { parseEndpoints } from "../src/ui/backends.js";
 import { EndpointCredentials, keyOfAccount, keyOfHeader } from "../src/ui/endpoint-credentials.js";
 import { isDangerButton } from "../src/ui/danger-buttons.js";
 import { parseManagedStatus } from "../src/ui/managed.js";
 import { t } from "../src/i18n.js";
-import { API_BACKEND, ENDPOINT, ENDPOINTS, HEALTHY, MULTI, WEB_BACKEND } from "./support/backends.js";
+import { API_BACKEND, CLAUDE_BACKEND, GEMINI_BACKEND, ENDPOINT, ENDPOINTS, HEALTHY, MULTI, WEB_BACKEND } from "./support/backends.js";
 import { state } from "./support/ui-state.js";
 
 const SECRET = "sk-LIVE-0123456789";
@@ -105,6 +105,59 @@ describe("turning a backend on and off", () => {
     await checkBackend(r.d, "model-api");
     expect(r.calls).toEqual([["managed.check", { backend: "model-api" }]]);
     expect(r.said[0]).toMatch(/model-api is not ready: accounts: no endpoint has a usable account/);
+  });
+});
+
+describe("the settings of a browser backend are per backend", () => {
+  const three = { ...MULTI, backends: [WEB_BACKEND, CLAUDE_BACKEND, GEMINI_BACKEND, API_BACKEND] };
+  it("edits the connector name of claude-web with a patch addressed to claude-web, asking with its own label", async () => {
+    const r = rig({ status: three });
+    r.script.inputs = ["  Claude connector  "];
+    await setConnectorName(r.d, "claude-web");
+    expect(r.asked[0]).toMatchObject({ kind: "input", title: "Claude Web connector name" });
+    expect(r.calls).toEqual([["managed.configure", { backend: "claude-web", patch: { connectorName: "Claude connector" } }]]);
+    const bad = rig({ status: three });
+    bad.script.inputs = ["x".repeat(65)];
+    await setConnectorName(bad.d, "gemini-web");
+    expect(bad.calls).toEqual([]);
+  });
+  it("asks for the connector name before the terms when a browser backend has none, and sends both in one patch", async () => {
+    const r = rig({ status: three });
+    r.script.inputs = ["My Gemini connector"];
+    await enableBackend(r.d, "gemini-web");
+    expect(r.asked.map((a) => a.kind)).toEqual(["input", "confirm"]);
+    expect(r.asked[0]!.title).toBe("Gemini Web connector name");
+    expect(r.calls).toEqual([["managed.configure", { backend: "gemini-web", patch: { enabled: true, acknowledgeTerms: true, connectorName: "My Gemini connector" } }]]);
+    const dismissed = rig({ status: three });
+    dismissed.script.inputs = [undefined];
+    await enableBackend(dismissed.d, "gemini-web");
+    expect(dismissed.asked.map((a) => a.kind)).toEqual(["input"]);
+    expect(dismissed.calls).toEqual([]);
+  });
+  it("does not ask for a name a backend already has", async () => {
+    const r = rig({ status: { ...three, backends: [{ ...CLAUDE_BACKEND, enabled: false }] } });
+    await enableBackend(r.d, "claude-web");
+    expect(r.asked.map((a) => a.kind)).toEqual(["confirm"]);
+    expect(r.calls).toEqual([["managed.configure", { backend: "claude-web", patch: { enabled: true, acknowledgeTerms: true } }]]);
+  });
+  it("sets the app id, browser, profile folder and concurrency of one backend, and refuses a model API", async () => {
+    const r = rig({ status: three });
+    r.script.inputs = ["app_9:x", ""];
+    await setConnectorAppId(r.d, "claude-web");
+    await setBackendProfile(r.d, "claude-web");
+    r.script.choices = [r.pick("Integrated"), r.pick("3")];
+    await chooseBackendBrowser(r.d, "claude-web");
+    await setBackendConcurrency(r.d, "claude-web");
+    expect(r.calls).toEqual([
+      ["managed.configure", { backend: "claude-web", patch: { connectorAppId: "app_9:x" } }],
+      ["managed.configure", { backend: "claude-web", patch: { userDataDir: null } }],
+      ["managed.configure", { backend: "claude-web", patch: { adapter: "integrated" } }],
+      ["managed.configure", { backend: "claude-web", patch: { maxAgents: 3 } }],
+    ]);
+    const api = rig({ status: three });
+    await setConnectorName(api.d, "model-api");
+    expect(api.calls).toEqual([]);
+    expect(api.said[0]).toMatch(/no browser settings/);
   });
 });
 

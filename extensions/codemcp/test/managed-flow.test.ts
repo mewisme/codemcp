@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
-  agentChoice, cancelAgent, checkReadiness, chooseBrowser, configureConnector, copyResult, disableManaged, enableManaged, setMaxAgents, setProfileFolder, showAgents, validateAppId, validateConnectorName, type ManagedFlowDeps, type ManagedFlowUi,
+  agentChoice, cancelAgent, copyResult, showAgents, type ManagedFlowDeps, type ManagedFlowUi,
 } from "../src/ui/managed-flow.js";
-import { managedTerms, parseManagedAgent, parseManagedStatus, type ManagedStatus } from "../src/ui/managed.js";
+import { parseManagedAgent, parseManagedStatus, type ManagedStatus } from "../src/ui/managed.js";
 import { AGENT, OFF, RESULT, STATUS, agent } from "./support/managed.js";
 import { info, snap, state } from "./support/ui-state.js";
 
@@ -48,141 +48,6 @@ function rig(over: { status?: Record<string, unknown>; agents?: Record<string, u
   };
   return { d, calls, said, asked, script, copied, opened, progress, facts, methods: () => calls.map((c) => c[0]) };
 }
-const off = { ...OFF, config: { ...OFF.config, connectorName: "CodeMCP" } };
-
-describe("enabling managed agents", () => {
-  it("shows the terms with the exact wording, sends nothing before consent, and then sends acknowledgeTerms with the enable", async () => {
-    const r = rig({ status: off });
-    await enableManaged(r.d);
-    const confirm = r.asked.find((a) => a.kind === "confirm")!;
-    expect(confirm.detail).toContain(managedTerms());
-    expect(confirm.detail).toMatch(/\[I understand, enable\]$/);
-    expect(managedTerms()).toBe("Managed agents automate chatgpt.com in a browser. OpenAI's Terms of Use do not permit automated use of ChatGPT. This is your decision and your risk; it can stop working whenever ChatGPT's page changes. CodeMCP never signs in for you and never automates CAPTCHA, MFA or passkeys.");
-    expect(r.calls).toEqual([["managed.configure", { enabled: true, acknowledgeTerms: true }]]);
-    expect(r.said[0]).toMatch(/Managed agents are on/);
-    expect(r.said[0]).toMatch(/Nothing was opened or sent/);
-  });
-  it("sends nothing when the terms are declined or dismissed", async () => {
-    const r = rig({ status: off });
-    r.script.confirm = false;
-    await enableManaged(r.d);
-    expect(r.calls).toEqual([]);
-    expect(r.said).toEqual([]);
-  });
-  it("asks for the connector name first when there is none, and never asks about terms if that is dismissed", async () => {
-    const r = rig({ status: OFF });
-    r.script.inputs = [undefined];
-    await enableManaged(r.d);
-    expect(r.asked.map((a) => a.kind)).toEqual(["input"]);
-    expect(r.calls).toEqual([]);
-    const ok = rig({ status: OFF });
-    ok.script.inputs = ["  My Connector "];
-    await enableManaged(ok.d);
-    expect(ok.calls).toEqual([["managed.configure", { enabled: true, acknowledgeTerms: true, connectorName: "My Connector" }]]);
-  });
-  it("shows what the gateway said when it refuses, and says nothing is on", async () => {
-    const r = rig({ status: off });
-    r.script.gatewayError = (m) => (m === "managed.configure" ? new Error("connectorName must be text\u202e of at most 64 characters") : undefined);
-    await enableManaged(r.d);
-    expect(r.said).toEqual(["warn: Managed agents were not turned on: connectorName must be text⟦U+202E⟧ of at most 64 characters"]);
-  });
-  it("says it is already on without asking anything", async () => {
-    const r = rig();
-    await enableManaged(r.d);
-    expect(r.asked).toEqual([]);
-    expect(r.calls).toEqual([]);
-    expect(r.said).toEqual(["info: Managed agents are already on."]);
-  });
-  it("refuses to guess when the gateway has not reported the state", async () => {
-    const r = rig();
-    r.facts.status = undefined;
-    await enableManaged(r.d);
-    expect(r.calls).toEqual([]);
-    expect(r.said[0]).toMatch(/^warn:/);
-  });
-});
-
-describe("disabling, checking and settings", () => {
-  it("turns off only after a confirmation that says running agents are not stopped by it", async () => {
-    const r = rig({ status: { ...STATUS, agents: { running: 2, queued: 1, total: 5 } } });
-    expect(await disableManaged(r.d)).toBe(true);
-    expect(r.asked[0]!.detail).toMatch(/3 agents are still running or queued and are not stopped by this/);
-    expect(r.calls).toEqual([["managed.configure", { enabled: false }]]);
-    const declined = rig();
-    declined.script.confirm = false;
-    expect(await disableManaged(declined.d)).toBe(false);
-    expect(declined.calls).toEqual([]);
-  });
-  it("checks readiness behind a progress notification and says it is not ready, with the first failing item", async () => {
-    const r = rig();
-    r.facts.status = parseManagedStatus({ ...STATUS, ready: false, readiness: STATUS.readiness.map((x) => (x.id === "signedIn" ? { ...x, ok: false } : x)) });
-    await checkReadiness(r.d);
-    expect(r.progress).toHaveLength(1);
-    expect(r.methods()).toEqual(["managed.check"]);
-    expect(r.said[0]).toBe("warn: Managed agents are not ready: you are not signed in to ChatGPT. Open the Control Center → Managed Agents for each check.");
-  });
-  it("does not run the check while managed agents are off", async () => {
-    const r = rig({ status: off });
-    await checkReadiness(r.d);
-    expect(r.calls).toEqual([]);
-    expect(r.said[0]).toMatch(/Turn managed agents on/);
-  });
-  it("sets the connector and an optional app id, clearing the id when it is left empty", async () => {
-    const r = rig();
-    r.script.inputs = ["Acme MCP", ""];
-    await configureConnector(r.d);
-    expect(r.calls).toEqual([["managed.configure", { connectorName: "Acme MCP", connectorAppId: null }]]);
-    const both = rig();
-    both.script.inputs = ["Acme MCP", "app_123:x/y"];
-    await configureConnector(both.d);
-    expect(both.calls).toEqual([["managed.configure", { connectorName: "Acme MCP", connectorAppId: "app_123:x/y" }]]);
-    const dismissed = rig();
-    dismissed.script.inputs = ["Acme MCP", undefined];
-    await configureConnector(dismissed.d);
-    expect(dismissed.calls).toEqual([]);
-  });
-  it("validates the connector name and app id like the gateway", () => {
-    expect(validateConnectorName("")).toMatch(/Enter/);
-    expect(validateConnectorName("x".repeat(65))).toMatch(/64/);
-    expect(validateConnectorName("a\nb")).toMatch(/one line/);
-    expect(validateConnectorName("Acme")).toBeUndefined();
-    expect(validateAppId("")).toBeUndefined();
-    expect(validateAppId("a b")).toMatch(/letters/);
-    expect(validateAppId("x".repeat(129))).toMatch(/at most 128/);
-  });
-  it("chooses the browser and says to sign in yourself; choosing the current one changes nothing", async () => {
-    const r = rig();
-    r.script.choice = "installed";
-    await chooseBrowser(r.d);
-    expect(r.calls).toEqual([["managed.configure", { adapter: "installed" }]]);
-    expect(r.said[0]).toMatch(/Sign in to ChatGPT there yourself/);
-    const same = rig();
-    same.script.choice = "integrated";
-    await chooseBrowser(same.d);
-    expect(same.calls).toEqual([]);
-    const dismissed = rig();
-    await chooseBrowser(dismissed.d);
-    expect(dismissed.calls).toEqual([]);
-  });
-  it("sets the profile folder as given and clears it when empty", async () => {
-    const r = rig();
-    r.script.inputs = ["  C:\\Users\\me\\chrome profile  "];
-    await setProfileFolder(r.d);
-    expect(r.calls).toEqual([["managed.configure", { userDataDir: "C:\\Users\\me\\chrome profile" }]]);
-    const clear = rig();
-    clear.script.inputs = [""];
-    await setProfileFolder(clear.d);
-    expect(clear.calls).toEqual([["managed.configure", { userDataDir: null }]]);
-  });
-  it("offers 1 to 4 agents and sends the choice", async () => {
-    const r = rig();
-    r.script.choice = 4;
-    await setMaxAgents(r.d);
-    expect(r.asked[0]!.detail).toBe("1|2|3|4");
-    expect(r.calls).toEqual([["managed.configure", { maxAgents: 4 }]]);
-  });
-});
-
 describe("the agents list and cancel", () => {
   it("lists agents with their state and opens the chosen one in the Control Center", async () => {
     const r = rig({ agents: [AGENT, agent({ id: "magent-0002", parentId: "magent-0001", depth: 1, state: "fencing", summary: "Child <b>task</b>" })] });
@@ -202,7 +67,7 @@ describe("the agents list and cancel", () => {
     const none = rig({ agents: [] });
     await showAgents(none.d);
     expect(none.said[0]).toMatch(/No managed agent has run yet/);
-    const offRig = rig({ status: off });
+    const offRig = rig({ status: OFF });
     await showAgents(offRig.d);
     expect(offRig.methods()).toEqual([]);
   });

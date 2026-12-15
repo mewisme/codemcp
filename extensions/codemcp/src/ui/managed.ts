@@ -7,20 +7,21 @@ import { ProtocolError } from "@codemcp/protocol";
 import { t } from "../i18n.js";
 import { ingressLabel } from "./presentation/copy.js";
 import { bad, bool, count, field, list, oneOf, optStr, optTime, parseOr, record, str, time } from "./wire.js";
-import { parseBackends, parseCore, type BackendInfo, type Core } from "./backends.js";
+import { ADAPTERS, parseBackends, parseCore, type Adapter, type BackendInfo, type Core } from "./backends.js";
 
 export const MANAGED_STATES = ["queued", "starting", "working", "completion_pending", "idle", "fencing", "backoff", "completed", "partial", "blocked", "cancelled", "failed", "interrupted", "unknown"] as const;
 export type ManagedState = (typeof MANAGED_STATES)[number];
 export const READINESS_IDS = ["enabled", "browser", "signedIn", "connector", "storage"] as const;
 export type ReadinessId = (typeof READINESS_IDS)[number];
-export const ADAPTERS = ["integrated", "installed"] as const;
-export type Adapter = (typeof ADAPTERS)[number];
 
 /** The stable-id shape of a managed agent; also what a Control Center button may carry as a target. */
 export const AGENT_ID = /^magent-[A-Za-z0-9._:-]{1,72}$/;
 export const isManagedAgentId = (v: unknown): v is string => typeof v === "string" && AGENT_ID.test(v);
 export const PAGE_LIMIT = 100;
 export const MAX_AGENTS_LIMIT = 4;
+
+/** Whether any backend is turned on (a gateway that reports no backends is judged by its first backend's legacy flag). */
+export const anyBackendOn = (s: ManagedStatus): boolean => (s.backends.length > 0 ? s.backends.some((b) => b.enabled) : s.enabled);
 
 export interface ReadinessItem { id: ReadinessId; ok: boolean; detail: string }
 
@@ -307,44 +308,10 @@ export const unreadable = (what: string): ProtocolError => new ProtocolError("In
 
 // ------------------------------------------------------------------------------------------------ words
 
-export const managedTerms = (): string => t("ui.managed.managed_agents_automate_chatgpt_com_in");
 export const managedExplainer = (): string => t("ui.managed.a_managed_agent_is_a_real");
 export const childAttested = (): string => t("ui.managed.reported_by_the_child_agent_through");
 export const untrustedReplyNote = (): string => t("ui.managed.read_from_the_chatgpt_page_it");
 export const approvalByChild = (): string => t("ui.managed.requested_by_an_autonomous_chatgpt_child");
-
-export function browserLabel(a: Adapter): { label: string; detail: string } {
-  return a === "installed"
-    ? { label: t("ui.managed.chrome_profile_installed_browser"), detail: t("ui.managed.a_separate_chrome_profile_folder_you") }
-    : { label: t("ui.managed.vs_code_integrated_browser"), detail: t("ui.managed.the_editor_s_own_browser_tab") };
-}
-
-export const READINESS_LABELS = (config: ManagedConfig): Record<ReadinessId, string> => ({
-  enabled: t("ui.managed.managed_agents_enabled"),
-  browser: config.adapter === "installed" ? t("ui.managed.browser_chrome_profile") : t("ui.managed.browser_vs_code_integrated_browser"),
-  signedIn: t("ui.managed.signed_in_to_chatgpt"),
-  connector: config.connectorName !== "" ? t("ui.managed.connector_verified", { connectorName: config.connectorName }) : t("ui.managed.connector_verified_2"),
-  storage: t("ui.managed.storage"),
-});
-export const READINESS_ORDER: readonly ReadinessId[] = READINESS_IDS;
-
-const PROBLEM_WORDS = (config: ManagedConfig): Record<ReadinessId, string> => ({
-  enabled: t("ui.managed.managed_agents_are_off"),
-  browser: config.adapter === "installed" ? t("ui.managed.the_chrome_profile_browser_is_not") : t("ui.managed.the_integrated_browser_is_not_available"),
-  signedIn: t("ui.managed.you_are_not_signed_in_to"),
-  connector: config.connectorName !== "" ? t("ui.managed.connector_is_not_verified", { connectorName: config.connectorName }) : t("ui.managed.no_connector_is_set"),
-  storage: t("ui.managed.managed_agent_storage_has_a_problem"),
-});
-
-/** The first failing readiness item in words, or undefined when none fails (an item the gateway did not report counts as failing). */
-export function firstProblem(s: ManagedStatus): string | undefined {
-  const words = PROBLEM_WORDS(s.config);
-  for (const id of READINESS_ORDER) {
-    const item = s.readiness.find((r) => r.id === id);
-    if (item === undefined || !item.ok) return words[id];
-  }
-  return undefined;
-}
 
 export interface StateInfo { label: string; meaning: string; tone: "ok" | "warn" | "error" | "neutral"; icon: string; running: boolean; terminal: boolean }
 

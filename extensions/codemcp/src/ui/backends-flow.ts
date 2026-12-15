@@ -7,8 +7,8 @@
 import { t } from "../i18n.js";
 import {
   BUDGET_KEYS, BUDGET_LABEL, FAMILIES, MAX_ACCOUNT_REQUESTS, MAX_ENDPOINTS, MAX_WORKLOAD_MODELS, FAMILY_LABEL, FANOUT_LABEL, FANOUT_MODES, MAX_PATH_DENY, WORKLOADS, WORKLOAD_LABEL, parseDiscovered, parseEndpointTest,
-  termsFor, validateAccountLabel, validateHeaderName, validateBaseUrl, validateEndpointId, validateModelId, validatePathPattern, validateSecret, validateWholeNumber,
-  type BackendInfo, type Budget, type BudgetKey, type Endpoint, type EndpointModel, type EndpointsState, type Family, type ModelRef, type Workload,
+  ADAPTERS, browserLabel, termsFor, validateAppId, validateConnectorName, validateProfileFolder, validateAccountLabel, validateHeaderName, validateBaseUrl, validateEndpointId, validateModelId, validatePathPattern, validateSecret, validateWholeNumber,
+  type Adapter, type BackendInfo, type Budget, type BudgetKey, type Endpoint, type EndpointModel, type EndpointsState, type Family, type ModelRef, type Workload,
 } from "./backends.js";
 import { keyOfAccount, type EndpointCredentials } from "./endpoint-credentials.js";
 import { MAX_AGENTS_LIMIT } from "./managed.js";
@@ -16,6 +16,7 @@ import type { UiState } from "./models.js";
 import { shown } from "./oauth-consent.js";
 import type { Choice } from "./operations-flow.js";
 import { unreadable } from "./managed.js";
+import { providerName } from "./presentation/copy.js";
 
 export interface BackendsFlowUi {
   choose<T>(title: string, placeholder: string, items: Choice<T>[]): Promise<T | undefined>;
@@ -38,6 +39,7 @@ export interface BackendsFlowDeps {
   credentials: Pick<EndpointCredentials, "setKey" | "setHeaderValue" | "removeKey" | "removeHeaderValue" | "dropEndpoint">;
 }
 
+const backendLabel = (b: BackendInfo): string => providerName(b.id);
 const reasonOf = (e: unknown): string => shown(e instanceof Error ? e.message : t("ui.managed_flow.the_request_failed"), 240);
 const DEFAULT_TIMEOUT_MS = 120_000;
 const DEFAULT_CONCURRENCY = 4;
@@ -89,8 +91,14 @@ export async function enableBackend(d: BackendsFlowDeps, id: string | undefined)
   const b = await pickBackend(d, id, t("ui.backends_flow.turn_on_a_backend"), (x) => !x.enabled);
   if (!b) return;
   if (b.enabled) { d.ui.info(t("ui.backends_flow.that_backend_is_already_on")); return; }
+  // A browser backend cannot work without the name of the owner's connector: ask for it before anything else is decided.
+  let name: string | undefined;
+  if (b.config !== null && b.config.connectorName === "") {
+    name = await askConnectorName(d, b, "");
+    if (name === undefined) return;
+  }
   if (b.terms.needsAcknowledge && !(await d.ui.confirm(t("ui.backends_flow.turn_on_backend", { backend: shown(b.id, 64) }), `${termsFor(b)} ${t("ui.backends_flow.nothing_starts_until_an_agent_asks_for_this_backend")}`, t("ui.managed_flow.i_understand_enable")))) return;
-  const out = await call(d, "managed.configure", { backend: b.id, patch: { enabled: true, ...(b.terms.needsAcknowledge ? { acknowledgeTerms: true } : {}) } }, t("ui.backends_flow.the_backend_was_not_turned_on"));
+  const out = await call(d, "managed.configure", { backend: b.id, patch: { enabled: true, ...(b.terms.needsAcknowledge ? { acknowledgeTerms: true } : {}), ...(name !== undefined ? { connectorName: name } : {}) } }, t("ui.backends_flow.the_backend_was_not_turned_on"));
   if (out !== undefined) d.ui.info(t("ui.backends_flow.backend_is_on_use_check_readiness", { backend: shown(b.id, 64) }));
 }
 
@@ -102,6 +110,89 @@ export async function disableBackend(d: BackendsFlowDeps, id: string | undefined
   const detail = `${t("ui.backends_flow.no_new_agent_can_start_on_it")} ${busy > 0 ? t("ui.managed_flow.agents_are_still_running_or_queued", { count: busy }) : t("ui.managed_flow.no_agent_is_running")}`;
   if (!(await d.ui.confirm(t("ui.backends_flow.turn_off_backend", { backend: shown(b.id, 64) }), detail, t("common.turn_off")))) return;
   if ((await call(d, "managed.configure", { backend: b.id, patch: { enabled: false } }, t("ui.backends_flow.the_backend_was_not_turned_off"))) !== undefined) d.ui.info(t("ui.backends_flow.backend_is_off", { backend: shown(b.id, 64) }));
+}
+
+// ------------------------------------------------------------------------------------------------ browser backend settings
+
+async function askConnectorName(d: BackendsFlowDeps, b: BackendInfo, current: string): Promise<string | undefined> {
+  const text = await d.ui.input({
+    title: t("ui.backends_flow.backend_connector_name", { backend: backendLabel(b) }),
+    prompt: t("ui.backends_flow.the_name_of_your_codemcp_connector_as_this_site_lists_it"),
+    ...(current !== "" ? { value: current } : {}),
+    validate: validateConnectorName,
+  });
+  return text === undefined || validateConnectorName(text) !== undefined ? undefined : text.trim();
+}
+
+/** The settings of one browser backend, or undefined (after saying so) for a backend that has none. */
+async function webBackend(d: BackendsFlowDeps, id: string | undefined, title: string): Promise<(BackendInfo & { config: NonNullable<BackendInfo["config"]> }) | undefined> {
+  const b = await pickBackend(d, id, title, (x) => x.config !== null);
+  if (!b) return undefined;
+  if (b.config === null) { d.ui.warn(t("ui.backends_flow.that_backend_has_no_browser_settings")); return undefined; }
+  return { ...b, config: b.config };
+}
+
+/** Sets the name of the owner's CodeMCP connector as the site lists it. */
+export async function setConnectorName(d: BackendsFlowDeps, id: string | undefined): Promise<void> {
+  const b = await webBackend(d, id, t("ui.backends_flow.set_the_connector_name_of_a_backend"));
+  if (!b) return;
+  const name = await askConnectorName(d, b, b.config.connectorName);
+  if (name === undefined) return;
+  if ((await call(d, "managed.configure", { backend: b.id, patch: { connectorName: name } }, t("ui.backends_flow.the_connector_name_was_not_saved"))) !== undefined) d.ui.info(t("ui.backends_flow.backend_connector_is_not_checked_until_you_check_readiness", { backend: shown(b.id, 64), value: shown(name, 64) }));
+}
+
+/** Sets or clears the optional connector app id. */
+export async function setConnectorAppId(d: BackendsFlowDeps, id: string | undefined): Promise<void> {
+  const b = await webBackend(d, id, t("ui.backends_flow.set_the_connector_app_id_of_a_backend"));
+  if (!b) return;
+  const text = await d.ui.input({
+    title: t("ui.backends_flow.backend_connector_app_id", { backend: backendLabel(b) }),
+    prompt: t("ui.managed_flow.an_extra_way_to_recognise_the"),
+    ...(b.config.connectorAppId !== "" ? { value: b.config.connectorAppId } : {}),
+    validate: validateAppId,
+  });
+  if (text === undefined || validateAppId(text) !== undefined) return;
+  const appId = text.trim();
+  if ((await call(d, "managed.configure", { backend: b.id, patch: { connectorAppId: appId === "" ? null : appId } }, t("ui.backends_flow.the_connector_app_id_was_not_saved"))) !== undefined) d.ui.info(appId === "" ? t("ui.backends_flow.backend_has_no_connector_app_id", { backend: shown(b.id, 64) }) : t("ui.backends_flow.backend_connector_app_id_is", { backend: shown(b.id, 64), value: shown(appId, 128) }));
+}
+
+/** Chooses where one backend opens its chat: the editor's integrated browser or a separate Chrome profile. */
+export async function chooseBackendBrowser(d: BackendsFlowDeps, id: string | undefined): Promise<void> {
+  const b = await webBackend(d, id, t("ui.backends_flow.choose_the_browser_of_a_backend"));
+  if (!b) return;
+  const picked = await d.ui.choose<Adapter>(t("ui.backends_flow.backend_browser", { backend: backendLabel(b) }), t("ui.backends_flow.choose_where_this_backend_opens_its_chat"), ADAPTERS.map((a): Choice<Adapter> => ({
+    label: browserLabel(a).label, description: a === b.config.adapter ? t("ui.browser_settings.current") : "", detail: browserLabel(a).detail, value: a,
+  })));
+  if (picked === undefined) return;
+  if (picked === b.config.adapter) { d.ui.info(t("ui.managed_flow.that_browser_is_already_chosen")); return; }
+  if ((await call(d, "managed.configure", { backend: b.id, patch: { adapter: picked } }, t("ui.managed_flow.the_browser_was_not_changed"))) !== undefined) d.ui.info(t("ui.backends_flow.backend_will_use_the_browser", { backend: shown(b.id, 64), label: browserLabel(picked).label }));
+}
+
+/** Sets or clears the Chrome profile folder of one backend (used with the installed browser). */
+export async function setBackendProfile(d: BackendsFlowDeps, id: string | undefined): Promise<void> {
+  const b = await webBackend(d, id, t("ui.backends_flow.set_the_profile_folder_of_a_backend"));
+  if (!b) return;
+  const text = await d.ui.input({
+    title: t("ui.backends_flow.backend_profile_folder", { backend: backendLabel(b) }),
+    prompt: t("ui.managed_flow.the_folder_of_the_one_chrome"),
+    ...(b.config.userDataDir !== "" ? { value: b.config.userDataDir } : {}),
+    validate: validateProfileFolder,
+  });
+  if (text === undefined || validateProfileFolder(text) !== undefined) return;
+  const folder = text.trim();
+  if ((await call(d, "managed.configure", { backend: b.id, patch: { userDataDir: folder === "" ? null : folder } }, t("ui.managed_flow.the_profile_folder_was_not_saved"))) !== undefined) d.ui.info(folder === "" ? t("ui.backends_flow.backend_chooses_its_profile_folder", { backend: shown(b.id, 64) }) : t("ui.backends_flow.backend_profile_folder_is", { backend: shown(b.id, 64), value: shown(folder, 200) }));
+}
+
+/** How many agents one browser backend runs at once. */
+export async function setBackendConcurrency(d: BackendsFlowDeps, id: string | undefined): Promise<void> {
+  const b = await webBackend(d, id, t("ui.backends_flow.set_how_many_agents_a_backend_runs_at_once"));
+  if (!b) return;
+  const picked = await d.ui.choose<number>(t("ui.backends_flow.backend_agents_at_once", { backend: backendLabel(b) }), t("ui.managed_flow.choose_how_many_may_run_at"), Array.from({ length: MAX_AGENTS_LIMIT }, (_, i): Choice<number> => ({
+    label: String(i + 1), description: i + 1 === b.config.maxAgents ? t("ui.browser_settings.current") : "", detail: i === 0 ? t("ui.managed_flow.one_at_a_time") : t("ui.managed_flow.up_to_chat_tabs_at_once", { value: i + 1 }), value: i + 1,
+  })));
+  if (picked === undefined) return;
+  if (picked === b.config.maxAgents) { d.ui.info(t("ui.managed_flow.that_is_already_the_limit")); return; }
+  if ((await call(d, "managed.configure", { backend: b.id, patch: { maxAgents: picked } }, t("ui.managed_flow.the_limit_was_not_changed"))) !== undefined) d.ui.info(t("ui.backends_flow.backend_runs_up_to_agents", { backend: shown(b.id, 64), count: picked }));
 }
 
 /** Runs the non-sending preflight of one backend behind a progress notification and says what it found. */

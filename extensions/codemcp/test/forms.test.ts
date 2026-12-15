@@ -2,7 +2,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { decodeFormSubmit } from "../src/ui/forms/decode.js";
-import { FormHost, type ConfigReading, type FormPorts, type ManagedSettings, type SecretPort } from "../src/ui/forms/host.js";
+import { FormHost, type ConfigReading, type FormPorts, type SecretPort } from "../src/ui/forms/host.js";
 import { FIELDS, FIELD_BY_ID, FORMS, configKeyOf, type SecretId } from "../src/ui/forms/registry.js";
 import type { FieldValue, FormResult, FormSubmit } from "../src/ui/forms/types.js";
 import { decodeWebviewMessage } from "../src/ui/presentation/protocol.js";
@@ -21,7 +21,6 @@ interface Rig {
   secrets: Record<SecretId, { value: string | undefined; calls: string[] }>;
   confirms: string[];
   state: { trusted: boolean; confirm: boolean; failOn?: string; ignoreWrites?: boolean };
-  managed: { settings: ManagedSettings | undefined; patches: Record<string, unknown>[]; refuse?: string };
 }
 
 function rig(): Rig {
@@ -30,7 +29,6 @@ function rig(): Rig {
   const writes: string[] = [];
   const confirms: string[] = [];
   const state: Rig["state"] = { trusted: true, confirm: true };
-  const managed: Rig["managed"] = { settings: { connectorName: "CodeMCP", connectorAppId: "", adapter: "integrated", userDataDir: "", maxAgents: 1 }, patches: [] };
   const secrets: Rig["secrets"] = { "openai.apiKey": { value: undefined, calls: [] }, "cloudflare.named.token": { value: undefined, calls: [] }, "telegram.botToken": { value: undefined, calls: [] } };
   const port = (id: SecretId): SecretPort => ({
     configured: async () => (secrets[id].value ?? "") !== "",
@@ -53,22 +51,11 @@ function rig(): Rig {
       },
     },
     secrets: { "openai.apiKey": port("openai.apiKey"), "cloudflare.named.token": port("cloudflare.named.token"), "telegram.botToken": port("telegram.botToken") },
-    managed: {
-      read: () => managed.settings,
-      apply: async (patch) => {
-        if (managed.refuse !== undefined) throw new Error(managed.refuse);
-        managed.patches.push({ ...patch });
-        if (!managed.settings) return;
-        const next = { ...managed.settings };
-        for (const [k, v] of Object.entries(patch)) (next as Record<string, unknown>)[k] = v === null ? "" : v;
-        managed.settings = next;
-      },
-    },
     trusted: () => state.trusted,
     confirm: async (title) => { confirms.push(title); return state.confirm; },
     log: () => undefined,
   };
-  return { host: new FormHost(ports), user, workspace, writes, secrets, confirms, state, managed };
+  return { host: new FormHost(ports), user, workspace, writes, secrets, confirms, state };
 }
 
 async function submit(r: Rig, formId: string, changes: Record<string, FieldValue>, over: Partial<FormSubmit> = {}, secrets: FormSubmit["secrets"] = {}): Promise<FormResult> {
@@ -304,50 +291,6 @@ describe("changes made elsewhere while a form is open", () => {
   });
 });
 
-describe("managed agents settings (owned by the gateway)", () => {
-  it("shows what the gateway reported, and is read-only while it has not reported", async () => {
-    const r = rig();
-    const f = (await r.host.resolve("managed.config"))!;
-    expect(f.fields.map((x) => [x.id, x.value, x.origin])).toEqual([["managed.connectorName", "CodeMCP", "Gateway"], ["managed.connectorAppId", "", "Gateway"], ["managed.adapter", "integrated", "Gateway"], ["managed.userDataDir", "", "Gateway"], ["managed.maxAgents", 1, "Gateway"]]);
-    r.managed.settings = undefined;
-    const off = (await r.host.resolve("managed.config"))!;
-    expect(off.fields.every((x) => (x.readonlyReason ?? "").includes("not reported"))).toBe(true);
-    expect(off.canSave).toBe(false);
-    const res = await submit(r, "managed.config", { "managed.maxAgents": 2 });
-    expect(res.ok).toBe(false);
-    expect(r.managed.patches).toEqual([]);
-  });
-  it("sends one managed.configure with only the changed keys, empty optional values as null, and confirms the read-back", async () => {
-    const r = rig();
-    const res = await submit(r, "managed.config", { "managed.connectorName": "  My connector ", "managed.maxAgents": 3, "managed.userDataDir": "" });
-    expect(res).toMatchObject({ ok: true, applied: ["managed.connectorName", "managed.maxAgents"] });
-    expect(r.managed.patches).toEqual([{ connectorName: "My connector", maxAgents: 3 }]);
-    const clear = await submit(r, "managed.config", { "managed.connectorAppId": "app_1" });
-    expect(clear.ok).toBe(true);
-    const cleared = await submit(r, "managed.config", { "managed.connectorAppId": "" });
-    expect(cleared.ok).toBe(true);
-    expect(r.managed.patches.at(-1)).toEqual({ connectorAppId: null });
-  });
-  it("refuses wrong values and reports a gateway refusal without saying Saved", async () => {
-    const r = rig();
-    expect((await submit(r, "managed.config", { "managed.maxAgents": 9 })).fieldErrors["managed.maxAgents"]).toMatch(/1 to 4/);
-    expect((await submit(r, "managed.config", { "managed.connectorName": "" })).fieldErrors["managed.connectorName"]).toBeDefined();
-    expect((await submit(r, "managed.config", { "managed.connectorAppId": "bad id!" })).fieldErrors["managed.connectorAppId"]).toBeDefined();
-    expect(r.managed.patches).toEqual([]);
-    r.managed.refuse = "managed agents are not available";
-    const res = await submit(r, "managed.config", { "managed.maxAgents": 2 });
-    expect(res.ok).toBe(false);
-    expect(res.failed["managed.maxAgents"]).toMatch(/not available/);
-  });
-  it("sends nothing merely because the form was opened or resolved", async () => {
-    const r = rig();
-    await r.host.resolve("managed.config");
-    await r.host.resolve("managed.config");
-    expect(r.managed.patches).toEqual([]);
-    expect(r.writes).toEqual([]);
-  });
-});
-
 describe("hostile page messages", () => {
   const base = { type: "form.submit", formId: "settings.general", schemaVersion: 1, revision: "rev", mode: "all", changes: { "ast.downloadGrammars": { base: "0123456789abcdef", value: false } }, secrets: {} };
   it("decodes the exact shape", () => {
@@ -423,10 +366,10 @@ describe("terminal management settings", () => {
 
 describe("the page may ask for a path dialog only for a path field", () => {
   it("accepts a pick for a path field and drops any other field, form or extra key", () => {
-    expect(decodeWebviewMessage({ type: "form.pick", formId: "managed.config", fieldId: "managed.userDataDir" })).toEqual({ type: "form.pick", formId: "managed.config", fieldId: "managed.userDataDir" });
-    expect(decodeWebviewMessage({ type: "form.pick", formId: "managed.config", fieldId: "managed.connectorName" })).toBeUndefined();
-    expect(decodeWebviewMessage({ type: "form.pick", formId: "managed.config", fieldId: "managed.maxAgents" })).toBeUndefined();
-    expect(decodeWebviewMessage({ type: "form.pick", formId: "nope", fieldId: "managed.userDataDir" })).toBeUndefined();
-    expect(decodeWebviewMessage({ type: "form.pick", formId: "managed.config", fieldId: "managed.userDataDir", path: "C:/x" })).toBeUndefined();
+    expect(decodeWebviewMessage({ type: "form.pick", formId: "settings.browser", fieldId: "browser.external.executablePath" })).toEqual({ type: "form.pick", formId: "settings.browser", fieldId: "browser.external.executablePath" });
+    expect(decodeWebviewMessage({ type: "form.pick", formId: "settings.browser", fieldId: "browser.backend" })).toBeUndefined();
+    expect(decodeWebviewMessage({ type: "form.pick", formId: "managed.config", fieldId: "managed.userDataDir" })).toBeUndefined();
+    expect(decodeWebviewMessage({ type: "form.pick", formId: "nope", fieldId: "browser.external.executablePath" })).toBeUndefined();
+    expect(decodeWebviewMessage({ type: "form.pick", formId: "settings.browser", fieldId: "browser.external.executablePath", path: "C:/x" })).toBeUndefined();
   });
 });

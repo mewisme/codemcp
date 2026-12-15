@@ -12,7 +12,7 @@ import { vscodeApprovalUi } from "./approval-vscode.js";
 import { SnapshotRegistry } from "./approval-preview.js";
 import { registerApprovalPreviews } from "./approval-preview-vscode.js";
 import { registerHelpGuides } from "./help-guides.js";
-import { approvalInfo, parseManagedAgent, type ManagedConfig } from "./managed.js";
+import { approvalInfo, parseManagedAgent } from "./managed.js";
 import { OAuthConsent } from "./oauth-consent.js";
 import { OAuthRebind } from "./oauth-rebind.js";
 import { parseChanged, TelegramClient } from "./telegram.js";
@@ -369,8 +369,6 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
   });
 
   // The editable forms: the only ways a form reaches a setting (user level) or a secret (the same SecretStorage keys as before).
-  /** Late-bound: the presentation store (which knows the managed settings the gateway reported) is created with the panels below. */
-  const managedRef: { settings?: () => ManagedConfig | undefined; refresh?: () => Promise<void> } = {};
   const forms = new FormHost({
     config: {
       inspect: (key) => { const i = cfg().inspect(key); return { default: i?.defaultValue, global: i?.globalValue, workspace: i?.workspaceValue, folder: i?.workspaceFolderValue, effective: cfg().get(key) }; },
@@ -380,10 +378,6 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       "openai.apiKey": { configured: async () => ((await context.secrets.get(OPENAI_KEY_SECRET)) ?? "").length > 0, replace: (v) => tunnel.setCredential(v), remove: () => tunnel.removeCredential() },
       "telegram.botToken": { configured: () => telegramCredential.configured(), replace: async (v) => { await telegramCredential.set(v); }, remove: () => telegramCredential.remove() },
       "cloudflare.named.token": { configured: async () => ((await context.secrets.get(CF_TOKEN_SECRET)) ?? "").length > 0, replace: (v) => cloudflare.setNamedToken(v), remove: () => cloudflare.removeNamedToken() },
-    },
-    managed: {
-      read: () => { const c = managedRef.settings?.(); return c === undefined ? undefined : { connectorName: c.connectorName, connectorAppId: c.connectorAppId, adapter: c.adapter, userDataDir: c.userDataDir, maxAgents: c.maxAgents }; },
-      apply: async (patch) => { await coordination.request("managed.configure", patch); await managedRef.refresh?.(); },
     },
     trusted: () => vscode.workspace.isTrusted,
     confirm: (title, detail, button) => confirmPick(title, detail, button),
@@ -464,8 +458,6 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
   hooksTelegram.changed = panels.telegramChanged;
   hooksTelegram.pairing = panels.pairingChanged;
   hooksEndpoints.changed = panels.endpointSecretsChanged;
-  managedRef.settings = panels.managedSettings;
-  managedRef.refresh = panels.refreshManaged;
   const devOrigin = setWebviewDevOrigin(process.env["CODEMCP_WEBVIEW_DEV"], context.extensionMode !== vscode.ExtensionMode.Production);
   if (process.env["CODEMCP_WEBVIEW_DEV"] !== undefined) log(devOrigin !== undefined ? `webview dev server: pages load from ${devOrigin}` : "webview dev server ignored: a Production build, or not a plain http loopback origin with a port");
   if (context.extensionMode !== vscode.ExtensionMode.Production && process.env["CODEMCP_VISUAL_FIXTURE"]) context.subscriptions.push(watchVisualFixture(process.env["CODEMCP_VISUAL_FIXTURE"], panels.force, panels.stats, log));

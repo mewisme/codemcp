@@ -5,13 +5,14 @@
 // (untrusted page text) are separate blocks, and neither is ever interpreted: everything here is neutralised plain text.
 import { t } from "../../i18n.js";
 import { visible } from "../approval-detail.js";
-import { isTerminal, canCancel, canDelete, childAttested, managedExplainer, managedTerms, PAGE_LIMIT, READINESS_LABELS, READINESS_ORDER, resultStatusWord, STATE_INFO, stateMeaning, untrustedReplyNote, firstProblem, type AgentAttempt, type ManagedAgent, type ManagedStatus } from "../managed.js";
+import { anyBackendOn, isTerminal, canCancel, canDelete, childAttested, managedExplainer, PAGE_LIMIT, resultStatusWord, STATE_INFO, stateMeaning, untrustedReplyNote, type AgentAttempt, type ManagedAgent, type ManagedStatus } from "../managed.js";
 import type { UiState } from "../models.js";
 import { shown } from "../oauth-consent.js";
 import { scopeInfo } from "../oauth.js";
 import type { Button } from "./actions.js";
-import type { Badge, Block, Forms, GridRow, Tone } from "./blocks.js";
+import type { Badge, Block, GridRow, Tone } from "./blocks.js";
 import { ago, ingressLabel, plain, providerName } from "./copy.js";
+import { backendBadge } from "./backends-page.js";
 
 const attached = (st: UiState): boolean => st.snapshot.companion.state === "connected" && st.snapshot.link.state === "attached";
 const fixed = (label: string, tone: Tone, icon: string): Badge => ({ label, tone, icon });
@@ -40,12 +41,14 @@ export interface ManagedView {
   running: number;
 }
 
-/** The honest badge: "Ready" only when the gateway says ready, every item passed and storage has no error. */
+/** The honest badge across the backends: "Ready" only when every backend that is on is ready and storage has no error. Nothing here is the first backend's legacy flag. */
 export function managedBadge(s: ManagedStatus): Badge {
-  if (!s.enabled) return fixed(t("presentation.managed_page.not_enabled"), "neutral", "circle-outline");
-  const problem = s.storageError !== undefined ? t("ui.managed.managed_agent_storage_has_a_problem") : firstProblem(s);
-  if (problem !== undefined || !s.ready) return fixed(t("presentation.managed_page.not_ready", { ready: problem ?? t("presentation.managed_page.the_gateway_has_not_verified_every") }), s.storageError !== undefined ? "error" : "warn", s.storageError !== undefined ? "error" : "warning");
-  return fixed(t("common.ready"), "ok", "pass-filled");
+  if (s.storageError !== undefined) return fixed(t("presentation.managed_page.not_ready", { ready: t("ui.managed.managed_agent_storage_has_a_problem") }), "error", "error");
+  const on = s.backends.filter((b) => b.enabled);
+  if (on.length === 0) return fixed(t("presentation.managed_page.no_backend_is_on"), "neutral", "circle-outline");
+  const ready = on.filter((b) => b.ready).length;
+  if (ready === on.length) return fixed(t("presentation.managed_page.backends_ready", { ready, count: on.length }), "ok", "pass-filled");
+  return fixed(t("presentation.managed_page.backends_ready", { ready, count: on.length }), "warn", "warning");
 }
 
 export function managedView(st: UiState): ManagedView {
@@ -58,44 +61,32 @@ export function managedView(st: UiState): ManagedView {
 /** The sidebar's Workspace row: only once the gateway has reported the managed agents state. */
 export function managedRow(st: UiState): { description: string; tooltip: string; tone: Tone; icon: string } | undefined {
   const v = managedView(st);
-  if (v.status === undefined) return undefined;
+  if (v.status === undefined || v.status.backends.length === 0) return undefined;
   const s = v.status;
-  const running = s.enabled ? (s.agents.running === 0 ? t("presentation.managed_page.none_running") : t("common.running_running", { running: s.agents.running })) : "";
-  const queued = s.enabled && s.agents.queued > 0 ? t("presentation.managed_page.queued_queued", { queued: s.agents.queued }) : "";
+  const anyOn = anyBackendOn(s);
+  const running = anyOn ? (s.agents.running === 0 ? t("presentation.managed_page.none_running") : t("common.running_running", { running: s.agents.running })) : "";
+  const queued = anyOn && s.agents.queued > 0 ? t("presentation.managed_page.queued_queued", { queued: s.agents.queued }) : "";
   const description = [v.badge.label, running, queued].filter(Boolean).join(" · ");
-  const tooltip = [t("presentation.managed_page.managed_agents_2", { label: v.badge.label }), s.enabled ? t("presentation.managed_page.running_queued_in_total_2", { running: s.agents.running, queued: s.agents.queued, total: s.agents.total }) : "", t("presentation.managed_page.they_work_on_their_own_in")].filter(Boolean).join(" ");
+  const tooltip = [t("presentation.managed_page.managed_agents_2", { label: v.badge.label }), anyOn ? t("presentation.managed_page.running_queued_in_total_2", { running: s.agents.running, queued: s.agents.queued, total: s.agents.total }) : ""].filter(Boolean).join("\n");
   return { description, tooltip, tone: v.badge.tone, icon: v.badge.tone === "ok" ? (s.agents.running > 0 ? "sync" : "robot") : v.badge.icon };
 }
 
 // ------------------------------------------------------------------------------------------------ setup
 
-function setup(st: UiState, s: ManagedStatus, forms: Forms): Block[] {
+/** The state of every backend in one table; turning one on, signing in and setting its connector all happen on its card in Agent backends. */
+function setup(st: UiState, s: ManagedStatus): Block[] {
   const v = managedView(st);
-  const blocks: Block[] = [{ t: "heading", text: t("presentation.managed_page.setup"), level: 2 }];
-  blocks.push({ t: "banner", tone: v.badge.tone, icon: v.badge.icon, title: t("presentation.managed_page.managed_agents", { label: v.badge.label }), ...(s.enabled ? {} : { text: t("presentation.managed_page.off_nothing_is_automated_until_you") }) });
+  const blocks: Block[] = [{ t: "heading", text: t("presentation.managed_page.backends"), level: 2 }];
+  blocks.push({ t: "banner", tone: v.badge.tone, icon: v.badge.icon, title: t("presentation.managed_page.managed_agents", { label: v.badge.label }), text: t("presentation.managed_page.turn_backends_on_sign_in_and_set_their_connector_names_in_agent_backends"), actions: [{ label: t("presentation.managed_page.open_agent_backends"), icon: "server-environment", route: "backends", primary: s.backends.every((b) => !b.enabled) }] });
   if (s.storageError !== undefined) blocks.push({ t: "banner", tone: "error", icon: "error", title: t("presentation.managed_page.managed_agent_storage_has_a_problem"), text: plain(s.storageError, 300) });
   if (s.storageReset !== undefined) blocks.push({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.managed_page.earlier_managed_agents_were_reset"), text: plain(s.storageReset, 300) });
-  const labels = READINESS_LABELS(s.config);
-  blocks.push({ t: "grid", label: t("presentation.managed_page.readiness_checklist"), head: [t("presentation.managed_page.check"), t("common.status"), t("common.details")],
-    pagination: false,
-    rows: READINESS_ORDER.map((id) => {
-      const item = s.readiness.find((r) => r.id === id);
-      return { id: `readiness.${id}`, cells: [
-        { text: plain(labels[id], 120), strong: true },
-        { text: item === undefined ? t("common.not_reported") : item.ok ? t("presentation.managed_page.passed") : t("common.failed"),
-          tone: item === undefined ? "neutral" as const : item.ok ? "ok" as const : "error" as const },
-        { text: item !== undefined && !item.ok && item.detail !== "" ? plain(item.detail, 300) : "" },
-      ] };
-    }) });
-  blocks.push({ t: "text", small: true, text: s.lastCheckedMs === null ? t("presentation.managed_page.the_sign_in_and_connector_checks") : t("presentation.managed_page.last_checked_check_readiness_opens_a", { checked: ago(st.now - s.lastCheckedMs) }) });
-  const form = forms.get("managed.config");
-  if (form) blocks.push({ t: "form", form });
-  const check: Button = { label: t("presentation.managed_page.check_readiness"), icon: "beaker", action: "managed.check", ...(s.enabled ? { primary: !s.ready } : { disabledReason: t("presentation.managed_page.turn_managed_agents_on_first") }) };
-  blocks.push({ t: "buttons", label: t("presentation.managed_page.managed_agents_setup"), items: [
-    s.enabled ? { label: t("common.disable"), icon: "debug-stop", action: "managed.disable" } : { label: t("common.enable"), icon: "play", action: "managed.enable", primary: true },
-    check,
-  ] });
-  if (!s.enabled) blocks.push({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.managed_page.before_you_turn_it_on"), text: managedTerms() });
+  blocks.push({ t: "grid", label: t("presentation.managed_page.backends"), head: [t("presentation.backends_page.backend"), t("common.status"), t("common.details")], pagination: false, compact: true,
+    rows: s.backends.map((b): GridRow => {
+      const badge = backendBadge(b);
+      const failed = b.enabled && !b.ready ? b.readiness.find((r) => !r.ok) : undefined;
+      return { id: `managed.backend.${b.id}`, cells: [{ text: plain(b.id, 64), strong: true }, { text: badge.label, tone: badge.tone }, { text: failed === undefined ? "" : `${plain(failed.id, 40)}${failed.detail !== "" ? `: ${plain(failed.detail, 240)}` : ""}` }] };
+    }),
+    empty: { title: t("presentation.backends_page.no_backend_to_order"), text: t("presentation.backends_page.the_gateway_reported_no_backend") } });
   return blocks;
 }
 
@@ -301,7 +292,7 @@ function detail(a: ManagedAgent, st: UiState): Block[] {
   return b;
 }
 
-export function managedBlocks(st: UiState, forms: Forms = new Map()): Block[] {
+export function managedBlocks(st: UiState): Block[] {
   const blocks: Block[] = [{ t: "banner", tone: "neutral", icon: "info", title: t("presentation.managed_page.managed_agents_work_on_their_own"), text: managedExplainer() }];
   const v = managedView(st);
   const s = v.status;
@@ -309,7 +300,7 @@ export function managedBlocks(st: UiState, forms: Forms = new Map()): Block[] {
     blocks.push({ t: "banner", tone: v.badge.tone, icon: v.badge.icon, title: t("presentation.managed_page.managed_agents", { label: v.badge.label }), ...(st.managedError ? { text: plain(st.managedError, 240) } : {}), actions: [{ label: t("common.open_diagnostics"), icon: "pulse", route: "diagnostics" }] });
     return blocks;
   }
-  blocks.push(...setup(st, s, forms));
+  blocks.push(...setup(st, s));
   blocks.push(...agentsSection(st, s));
   return blocks;
 }

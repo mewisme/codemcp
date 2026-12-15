@@ -19,14 +19,6 @@ export interface SettingsSection {
 }
 
 const sections: Record<string, readonly SectionSpec[]> = {
-  "managed.config": [
-    { id: "identity", label: () => t("web.forms.sections.identity"), description: () => t("web.forms.sections.how_the_connector_appears_in_chatgpt"),
-      fields: ["managed.connectorName", "managed.connectorAppId"] },
-    { id: "browser", label: () => t("web.forms.sections.browser"), description: () => t("web.forms.sections.choose_where_managed_agents_sign_in"),
-      fields: ["managed.adapter", "managed.userDataDir"] },
-    { id: "execution", label: () => t("web.forms.sections.execution"), description: () => t("web.forms.sections.limits_for_concurrent_managed_agents"),
-      fields: ["managed.maxAgents"] },
-  ],
   "connection.openai": [
     { id: "connection", label: () => t("web.forms.sections.connection"), fields: ["openai.enabled", "openai.tunnelId"] },
     { id: "credential", label: () => t("web.forms.sections.credentials"), fields: ["openai.apiKey"] },

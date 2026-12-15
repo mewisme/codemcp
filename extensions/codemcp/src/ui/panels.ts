@@ -4,8 +4,8 @@ import { terminalManager } from "../workspace/editor.js";
 import { sanitizeDiagnostic } from "@codemcp/protocol";
 import { t } from "../i18n.js";
 import type { Approvals } from "./approvals.js";
-import { cancelAgent, checkReadiness, deleteAgent, chooseBrowser, configureConnector, copyResult, disableManaged, enableManaged, setMaxAgents, setProfileFolder, showAgents, type ManagedFlowDeps } from "./managed-flow.js";
-import { isManagedAgentId, type ManagedConfig } from "./managed.js";
+import { cancelAgent, deleteAgent, copyResult, showAgents, type ManagedFlowDeps } from "./managed-flow.js";
+import { isManagedAgentId } from "./managed.js";
 import { vscodeManagedFlowUi } from "./managed-vscode.js";
 import { registerBackendsCommands, vscodeBackendsFlowUi } from "./backends-vscode.js";
 import type { BackendsFlowDeps } from "./backends-flow.js";
@@ -124,7 +124,7 @@ function idOf(arg: unknown): string | undefined {
 }
 
 /** Registers the three sidebar views, the Control Center and the commands behind both. */
-export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): { refresh(): void; model(name: string): Promise<unknown>; stats(): Record<string, number>; message(raw: unknown): Promise<unknown>; force: PresentationStore["force"]; ops: OpsFlowDeps; statusLines(): string[]; formsChanged(): void; telegramChanged(): void; pairingChanged(): void; managedSettings(): ManagedConfig | undefined; refreshManaged(): Promise<void>; endpointSecretsChanged(): void } {
+export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): { refresh(): void; model(name: string): Promise<unknown>; stats(): Record<string, number>; message(raw: unknown): Promise<unknown>; force: PresentationStore["force"]; ops: OpsFlowDeps; statusLines(): string[]; formsChanged(): void; telegramChanged(): void; pairingChanged(): void; endpointSecretsChanged(): void } {
   let pageHold: { dispose(): void } | undefined;
   const store = new PresentationStore({
     snapshot: d.snapshot,
@@ -416,13 +416,6 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     vscode.commands.registerCommand("codemcp.oauth.client.create", guard(t("ui.panels.create_the_connector_client"), () => createClient(oauthFlow))),
     vscode.commands.registerCommand("codemcp.oauth.client.delete", (arg?: unknown) => guard(t("ui.panels.delete_the_connector_client"), () => deleteClient(oauthFlow, typeof arg === "string" && CLIENT_ID.test(arg) ? arg : undefined))()),
     // Managed agents: native Quick Picks and Input Boxes; the gateway is called only after an explicit answer (see managed-flow.ts).
-    vscode.commands.registerCommand("codemcp.managed.enable", guard(t("ui.panels.turn_managed_agents_on"), () => enableManaged(managedFlow))),
-    vscode.commands.registerCommand("codemcp.managed.disable", guard(t("ui.panels.turn_managed_agents_off"), async () => { await disableManaged(managedFlow); })),
-    vscode.commands.registerCommand("codemcp.managed.check", guard(t("ui.panels.check_managed_agents"), () => checkReadiness(managedFlow))),
-    vscode.commands.registerCommand("codemcp.managed.configureConnector", guard(t("ui.panels.set_the_managed_agents_connector"), () => configureConnector(managedFlow))),
-    vscode.commands.registerCommand("codemcp.managed.chooseBrowser", guard(t("ui.panels.choose_the_managed_agents_browser"), () => chooseBrowser(managedFlow))),
-    vscode.commands.registerCommand("codemcp.managed.setProfile", guard(t("ui.panels.set_the_managed_agents_chrome_profile"), () => setProfileFolder(managedFlow))),
-    vscode.commands.registerCommand("codemcp.managed.setMaxAgents", guard(t("ui.panels.set_how_many_managed_agents_run"), () => setMaxAgents(managedFlow))),
     vscode.commands.registerCommand("codemcp.managed.showAgents", guard(t("ui.panels.list_the_managed_agents"), () => showAgents(managedFlow))),
     vscode.commands.registerCommand("codemcp.managed.cancel", (arg?: unknown) => guard(t("ui.panels.cancel_the_managed_agent"), () => cancelAgent(managedFlow, managedId(arg)))()),
     vscode.commands.registerCommand("codemcp.managed.delete", (arg?: unknown) => guard(t("ui.panels.delete_the_managed_agent"), () => deleteAgent(managedFlow, managedId(arg)))()),
@@ -456,8 +449,6 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     /** The gateway said Telegram facts changed, or the live code did: refetch what is on screen and redraw. */
     telegramChanged: () => { const shown = [...store.watchedTopics()].filter((item) => TELEGRAM_TOPICS.includes(item)); if (shown.length > 0) void store.fetch(shown).catch(() => undefined); },
     pairingChanged: () => store.notePairing(),
-    managedSettings: () => store.state().managed?.config,
-    refreshManaged: () => store.fetch(["managed"]),
     endpointSecretsChanged: () => store.noteEndpointSecrets(),
     force: (patch) => store.force(patch),
     ops,

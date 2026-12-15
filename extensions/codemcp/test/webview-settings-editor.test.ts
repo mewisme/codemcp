@@ -25,17 +25,6 @@ describe("grouped settings editor", () => {
     }
   });
 
-  it("splits managed agents into Identity, Browser, and Execution", () => {
-    const form = FORMS.find((f) => f.id === "managed.config")!;
-    const result = sectionsForForm(formId(form.id), form.fields.map(sample));
-    expect(result.map((s) => s.title)).toEqual(["Identity", "Browser", "Execution"]);
-    expect(result.map((s) => s.fields.map((f) => f.id))).toEqual([
-      ["managed.connectorName", "managed.connectorAppId"],
-      ["managed.adapter", "managed.userDataDir"],
-      ["managed.maxAgents"],
-    ]);
-  });
-
   it("groups meaningful settings and connection sections, including security controls", () => {
     const names: Record<string, string[]> = {
       "settings.runtimes": ["Bun", "Python", "Downloads"],
@@ -52,14 +41,14 @@ describe("grouped settings editor", () => {
   });
 
   it("only renders host-provided fields, including filtered search results", () => {
-    const result = sectionsForForm(formId("managed.config"), [sample("managed.userDataDir"), sample("managed.maxAgents")]);
-    expect(result.map((s) => [s.id, s.fields.length])).toEqual([["browser", 1], ["execution", 1]]);
-    expect(result.every((s) => s.fields.every((f) => f.id !== "managed.connectorName"))).toBe(true);
+    const result = sectionsForForm(formId("settings.browser"), [sample("browser.external.executablePath"), sample("providers.verifyInContext")]);
+    expect(result.map((s) => [s.id, s.fields.length])).toEqual([["installed", 1], ["signin", 1]]);
+    expect(result.every((s) => s.fields.every((f) => f.id !== "browser.backend"))).toBe(true);
   });
 
   it("handles future host fields safely without creating another setting or authority", () => {
-    const unknown = sample("managed.futureSetting");
-    const grouped = sectionsForForm(formId("managed.config"), [unknown]);
+    const unknown = sample("browser.futureSetting");
+    const grouped = sectionsForForm(formId("settings.browser"), [unknown]);
     expect(grouped).toMatchObject([{ id: "other", title: "Other settings", fields: [unknown] }]);
     expect(sectionsForForm(formId("future.form"), [unknown])).toMatchObject([{ id: "main", fields: [unknown] }]);
   });

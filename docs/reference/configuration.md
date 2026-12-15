@@ -134,7 +134,7 @@ Every command is prefixed `CodeMCP:` in the Command Palette. The identifiers are
 | OAuth | `codemcp.oauth.enable`, `.disable`, `.setPublicUrl`, `.switchIngress`, `.setMode`, `.test`, `.copyUrl`, `.reviewPending`, `.showClients`, `.revoke`, `.revokeAll` |
 | Browser and accounts | `codemcp.browser.chooseBackend`, `.chooseInstalled`, `.rescan`, `.test`, `.disableInstalled`, `.closeAll`; `codemcp.account.login`, `.done`, `.verify`, `.disconnect`, `.forget` |
 | Chat tasks | `codemcp.agents.monitor`, `codemcp.agent.openChat`, `.copyPrompt`, `.pasteReply`, `.viewResult`, `.cancel`, `.revive` |
-| Managed agents | `codemcp.managed.enable`, `.disable`, `.check`, `.showAgents`, `.cancel`, `.configureConnector`, `.chooseBrowser`, `.setProfile`, `.setMaxAgents`, `.copyResult` |
+| Managed agents | `codemcp.managed.showAgents`, `.cancel`, `.delete`, `.copyResult` (turning a backend on and its connector name, browser, profile and limit are actions on the backend cards of the Agent backends page) |
 | Agent backends | `codemcp.backends.enable`, `.disable`, `.check`, `.moveUp`, `.moveDown`, `.setScopeCeiling`, `.setBudget`, `.setMaxAgents`, `.setFanout`, `.toggleSpillover`, `.toggleClaimGuard`, `.addPathDeny`, `.removePathDeny`; `codemcp.backends.endpoint.add`, `.edit`, `.test`, `.discover`, `.addModel`, `.addAccount`, `.remove`; `codemcp.backends.account.setKey`, `.removeKey`, `.remove`; `codemcp.backends.routing.setWorkload`, `.setEffort` |
 | Data | `codemcp.memory.manage`, `codemcp.skills.list`, `codemcp.context.debug`, `codemcp.showAuditLog` |
 

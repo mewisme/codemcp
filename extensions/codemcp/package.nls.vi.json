@@ -74,16 +74,9 @@
   "command.oauth.deleteRevoked.title": "Xóa bản ghi ứng dụng khách OAuth đã thu hồi",
   "command.oauth.client.create.title": "Tạo OAuth client cho trình kết nối",
   "command.oauth.client.delete.title": "Xóa OAuth client của trình kết nối",
-  "command.managed.enable.title": "Bật tác nhân được quản lý",
-  "command.managed.disable.title": "Tắt tác nhân được quản lý",
-  "command.managed.check.title": "Kiểm tra mức sẵn sàng của tác nhân được quản lý",
   "command.managed.showAgents.title": "Hiển thị tác nhân được quản lý",
   "command.managed.cancel.title": "Hủy tác nhân được quản lý",
   "command.managed.delete.title": "Xoá tác nhân được quản lý",
-  "command.managed.configureConnector.title": "Đặt trình kết nối của tác nhân được quản lý",
-  "command.managed.chooseBrowser.title": "Chọn trình duyệt cho tác nhân được quản lý",
-  "command.managed.setProfile.title": "Đặt thư mục hồ sơ Chrome cho tác nhân được quản lý",
-  "command.managed.setMaxAgents.title": "Đặt số tác nhân được quản lý chạy cùng lúc",
   "command.managed.copyResult.title": "Sao chép kết quả của tác nhân được quản lý",
   "command.browser.chooseBackend.title": "Trình duyệt: Chọn phần phụ trợ",
   "command.browser.chooseInstalled.title": "Trình duyệt: Chọn trình duyệt đã cài",
@@ -222,5 +215,10 @@
   "command.backends.account.removeKey.title": "Gỡ khóa API của tài khoản endpoint",
   "command.backends.account.remove.title": "Gỡ tài khoản endpoint",
   "command.backends.routing.setWorkload.title": "Đặt mô hình mặc định cho một loại việc",
-  "command.backends.routing.setEffort.title": "Đặt mức nỗ lực mặc định của mô hình"
+  "command.backends.routing.setEffort.title": "Đặt mức nỗ lực mặc định của mô hình",
+  "command.backends.setConnector.title": "Đặt tên trình kết nối của backend tác nhân",
+  "command.backends.setConnectorAppId.title": "Đặt mã ứng dụng trình kết nối của backend tác nhân",
+  "command.backends.chooseBrowser.title": "Chọn trình duyệt của backend tác nhân",
+  "command.backends.setProfile.title": "Đặt thư mục hồ sơ Chrome của backend tác nhân",
+  "command.backends.setConcurrency.title": "Đặt số tác nhân một backend tác nhân chạy cùng lúc"
 }

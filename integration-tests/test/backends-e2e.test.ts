@@ -352,6 +352,27 @@ describe("accounts: the sign-in of every web backend", () => {
     for (const id of ["chatgpt-web", "claude-web", "gemini-web"]) expect(text).toContain(`"account.login","target":"${id}"`);
   });
 
+  it("reads and writes the connector name of every browser backend separately, through backends[].config", async () => {
+    const web = parseManagedStatus(await call("managed.status"))!.backends.filter((b) => b.kind === "web");
+    expect(web.map((b) => b.id).sort()).toEqual(["chatgpt-web", "claude-web", "gemini-web"]);
+    for (const b of web) expect(b.config, b.id).not.toBeNull();
+    const before = Object.fromEntries(web.map((b) => [b.id, b.config!.connectorName]));
+    // The documented defaults: CodeMCP for claude-web and gemini-web, nothing for chatgpt-web.
+    expect([before["claude-web"], before["gemini-web"], before["chatgpt-web"]]).toEqual(["CodeMCP", "CodeMCP", ""]);
+    for (const id of ["claude-web", "gemini-web"]) {
+      const after = parseManagedStatus(await call("managed.configure", { backend: id, patch: { connectorName: `Contract ${id}` } }))!;
+      expect(after.backends.find((b) => b.id === id)!.config!.connectorName).toBe(`Contract ${id}`);
+    }
+    const now = parseManagedStatus(await call("managed.status"))!;
+    expect(Object.fromEntries(now.backends.filter((b) => b.kind === "web").map((b) => [b.id, b.config!.connectorName]))).toEqual({ "chatgpt-web": "", "claude-web": "Contract claude-web", "gemini-web": "Contract gemini-web" });
+    // The page shows each backend's own value, and a patch for one backend never reaches another.
+    const text = JSON.stringify(backendsBlocks(state({ managed: now })));
+    expect(text).toContain("Connector name: Contract claude-web");
+    expect(text).toContain("Connector name: Contract gemini-web");
+    expect(text).toContain("No connector name is set yet");
+    expect((await refused("managed.configure", { backend: "claude-web", patch: { connectorName: "x".repeat(65) } })).code).toBe("InvalidRequest");
+  });
+
   it("refuses a chat on an account that cannot run one, and the old providers.* methods no longer exist", async () => {
     expect((await refused("accounts.chat.open", { provider: "gemini-web", agentId: "a", attempt: 1 })).code).toBe("UnsupportedCapability");
     expect((await refused("providers.list", {})).code).not.toBeUndefined();

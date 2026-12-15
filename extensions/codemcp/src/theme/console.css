@@ -1089,3 +1089,6 @@
 }/* A part of a card with its own state and buttons (the account of a web backend): a full row under the card's text. */
 .cc-item-section { flex: 1 1 100%; display: grid; gap: 6px; min-width: 0; padding-top: 12px; border-top: 1px solid var(--cc-line); }
 .cc-item-section-actions .cc-action-group { container-type: normal; width: max-content; max-width: 100%; }
+/* Folded settings sit in grids whose columns would otherwise grow to the widest button row; the row wraps inside the card instead. */
+.cc-item-section, .cc-item-section [data-slot="collapsible-content"] { grid-template-columns: minmax(0, 1fr); }
+.cc-item-section > *, .cc-item-section [data-slot="collapsible-content"] > * { min-width: 0; }

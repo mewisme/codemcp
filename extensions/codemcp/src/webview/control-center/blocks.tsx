@@ -60,6 +60,24 @@ export function CellView({ c }: { c: Cell }) {
   );
 }
 
+/** The folded settings of a card section: closed until asked for, and the choice survives the page redrawing. */
+function MoreSettings({ more }: { more: NonNullable<NonNullable<HostItem["sections"]>[number]["more"]> }) {
+  const [open, setOpen] = React.useState(() => folded.has(`open:${more.summary}`));
+  return (
+    <Collapsible open={open} onOpenChange={(o) => { setOpen(o); folded.delete(`open:${more.summary}`); if (o) folded.add(`open:${more.summary}`); }}>
+      <CollapsibleTrigger className="flex items-center gap-2 py-1 text-left text-xs font-semibold hover:underline">
+        <MorphChevron open={open} /><span>{more.summary}</span>
+      </CollapsibleTrigger>
+      <CollapsibleContent className="grid gap-2 pt-2">
+        <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
+          {more.facts.map((f) => <React.Fragment key={f.k}><dt className="text-muted-foreground">{f.k}</dt><dd className="m-0 [overflow-wrap:anywhere]">{f.v}</dd></React.Fragment>)}
+        </dl>
+        <div className="cc-item-section-actions"><ActionGroup items={more.actions} /></div>
+      </CollapsibleContent>
+    </Collapsible>
+  );
+}
+
 function ItemRow({ i, actionLayout }: { i: HostItem; actionLayout?: "card" }) {
   const select = i.select;
   const cardActions = actionLayout === "card" && (i.actions?.length ?? 0) > 0;
@@ -85,17 +103,20 @@ function ItemRow({ i, actionLayout }: { i: HostItem; actionLayout?: "card" }) {
           {i.meta?.length ? <ul className="m-0 flex list-none flex-wrap gap-x-3 p-0 text-xs text-muted-foreground">{i.meta.map((m, k) => <li key={k} className="[overflow-wrap:anywhere]">{m}</li>)}</ul> : null}
         </ItemContent>
         {i.actions?.length ? <ItemActions className={cn("max-w-full flex-wrap @md/row:ms-auto", cardActions && "cc-action-card-actions")}><ActionGroup items={i.actions} /></ItemActions> : null}
-        {i.section ? (
-          <section data-slot="item-section" aria-label={i.section.title} className="cc-item-section">
+        {i.sections?.map((sec) => (
+          <section key={sec.title} data-slot="item-section" aria-label={sec.title} className="cc-item-section">
             <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-              <span className="font-semibold leading-5">{i.section.title}</span>
-              <StatusBadge s={i.section.status} />
+              <span className="font-semibold leading-5">{sec.title}</span>
+              {sec.status ? <StatusBadge s={sec.status} /> : null}
             </div>
-            {i.section.text ? <p className="m-0 [overflow-wrap:anywhere]">{i.section.text}</p> : null}
-            {i.section.meta?.length ? <ul className="m-0 flex list-none flex-wrap gap-x-3 p-0 text-xs text-muted-foreground">{i.section.meta.map((m, k) => <li key={k} className="[overflow-wrap:anywhere]">{m}</li>)}</ul> : null}
-            {i.section.actions?.length ? <div className="cc-item-section-actions"><ActionGroup items={i.section.actions} /></div> : null}
+            {sec.text ? <p className="m-0 [overflow-wrap:anywhere]">{sec.text}</p> : null}
+            {sec.meta?.length ? <ul className="m-0 flex list-none flex-wrap gap-x-3 p-0 text-xs text-muted-foreground">{sec.meta.map((m, k) => <li key={k} className="[overflow-wrap:anywhere]">{m}</li>)}</ul> : null}
+            {sec.actions?.length ? <div className="cc-item-section-actions"><ActionGroup items={sec.actions} /></div> : null}
+            {sec.more ? (
+              <MoreSettings more={sec.more} />
+            ) : null}
           </section>
-        ) : null}
+        ))}
       </li>
     </Item>
   );

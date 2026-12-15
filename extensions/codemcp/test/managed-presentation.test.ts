@@ -11,13 +11,15 @@ import { decodeWebviewMessage } from "../src/ui/presentation/protocol.js";
 import { workspaceRows } from "../src/ui/presentation/sidebar.js";
 import { PresentationStore, type StoreDeps } from "../src/ui/presentation/store.js";
 import { applyUi, knownTarget } from "../src/ui/presentation/targets.js";
-import { AGENT, CONFIG, OFF, READY_ITEMS, RESULT, STATUS, agent } from "./support/managed.js";
+import { AGENT, OFF, RESULT, STATUS, agent } from "./support/managed.js";
+import { API_BACKEND, WEB_BACKEND } from "./support/backends.js";
 import { NOW, snap, state } from "./support/ui-state.js";
 import { manifestText } from "./support/manifest.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const status = (over: Record<string, unknown> = {}): ManagedStatus => parseManagedStatus({ ...STATUS, ...over })!;
-const failing = (id: string, over: Record<string, unknown> = {}): ManagedStatus => status({ ready: false, readiness: READY_ITEMS.map((r) => (r.id === id ? { ...r, ok: false, detail: `${id} is broken` } : r)), ...over });
+/** One browser backend that is on and ready, unless the test says otherwise (the legacy flat fields stay what a first-backend view would say). */
+const status = (over: Record<string, unknown> = {}): ManagedStatus => parseManagedStatus({ ...STATUS, backends: [WEB_BACKEND], ...over })!;
+const OFF_STATUS = { ...OFF, backends: [{ ...WEB_BACKEND, enabled: false, ready: false }] };
 const rows = (...raw: Record<string, unknown>[]) => parseManagedAgentPage({ agents: raw, total: raw.length, offset: 0 })!;
 const ag = (over: Record<string, unknown> = {}): ManagedAgent => parseManagedAgent(agent(over))!;
 const page = (st = state()) => pageOf("managed", st, freshView());
@@ -29,29 +31,21 @@ const buttons = (bs: Block[]): Button[] => flat(bs).flatMap((b) => (b.t === "but
 const listOf = (bs: Block[], label: string) => { const l = flat(bs).find((b) => b.t === "list" && b.label === label); return l && l.t === "list" ? l.items : []; };
 const allText = (bs: Block[]): string => JSON.stringify(bs);
 const on = (over: Record<string, unknown> = {}, agents = rows(AGENT)) => state({ managed: status(over), managedAgents: agents });
-const readinessRows = (st: ReturnType<typeof state>) => {
-  const table = flat(page(st).blocks).find((b) => b.t === "grid" && b.label === "Readiness checklist");
+const backendRows = (st: ReturnType<typeof state>) => {
+  const table = flat(page(st).blocks).find((b) => b.t === "grid" && b.label === "Backends");
   return table?.t === "grid" ? table.rows : [];
 };
 
 describe("the setup status is honest", () => {
-  it.each([
-    [OFF, "Not enabled", "neutral"],
-    [STATUS, "Ready", "ok"],
-  ])("%#: %s", (raw, label, tone) => {
-    expect(managedBadge(parseManagedStatus(raw)!)).toMatchObject({ label, tone });
+  it("says no backend is on, and never calls the first backend's flag the managed agents setting", () => {
+    expect(managedBadge(status({ backends: [{ ...WEB_BACKEND, enabled: false, ready: false }] }))).toMatchObject({ label: "No backend is on", tone: "neutral" });
+    expect(managedBadge(status({ backends: [] }))).toMatchObject({ label: "No backend is on" });
+    expect(managedBadge(status({ enabled: false, ready: false }))).toMatchObject({ label: "1 of 1 backends ready", tone: "ok" });
   });
-  it.each([
-    ["enabled", "Not ready: managed agents are off"],
-    ["browser", "Not ready: the Integrated Browser is not available"],
-    ["signedIn", "Not ready: you are not signed in to ChatGPT"],
-    ["connector", "Not ready: connector “CodeMCP” is not verified"],
-    ["storage", "Not ready: managed agent storage has a problem"],
-  ])("a failing %s says %s", (id, label) => {
-    expect(managedBadge(failing(id))).toMatchObject({ label, tone: "warn" });
-  });
-  it("is never Ready when the gateway says it is not, even if every item passed", () => {
-    expect(managedBadge(status({ ready: false })).label).toMatch(/^Not ready/);
+  it("counts the backends that are on and ready, and is Ready only when all of them are", () => {
+    expect(managedBadge(status({ backends: [WEB_BACKEND, { ...API_BACKEND, ready: true }] }))).toMatchObject({ label: "2 of 2 backends ready", tone: "ok" });
+    expect(managedBadge(status({ backends: [WEB_BACKEND, API_BACKEND] }))).toMatchObject({ label: "1 of 2 backends ready", tone: "warn" });
+    expect(managedBadge(status({ backends: [WEB_BACKEND, { ...API_BACKEND, enabled: false }] }))).toMatchObject({ label: "1 of 1 backends ready", tone: "ok" });
   });
   it("is an error, not Ready, while storage reports a problem", () => {
     expect(managedBadge(status({ storageError: "disk full" }))).toMatchObject({ tone: "error", label: "Not ready: managed agent storage has a problem" });
@@ -64,42 +58,17 @@ describe("the setup status is honest", () => {
 });
 
 describe("the Managed agents page: setup", () => {
-  const items = readinessRows;
-  it("lists the five checks in a compact table, retaining failed details and translating known labels", () => {
-    const st = state({ managed: failing("signedIn") });
-    expect(items(st).map((i) => [i.cells[0]?.text, i.cells[1]?.text, i.cells[2]?.text])).toEqual([
-      ["Managed agents enabled", "Passed", ""],
-      ["Browser (VS Code Integrated Browser)", "Passed", ""],
-      ["Signed in to ChatGPT", "Failed", "signedIn is broken"],
-      ["Connector “CodeMCP” verified", "Passed", ""],
-      ["Storage", "Passed", ""],
-    ]);
-    expect(items(state({ managed: status({ config: { ...CONFIG, adapter: "installed" } }) }))[1]!.cells[0]?.text).toBe("Browser (Chrome profile)");
+  it("lists every backend with its state in one table and sends the person to Agent backends to change anything", () => {
+    const st = state({ managed: status({ backends: [WEB_BACKEND, { ...API_BACKEND, enabled: true }] }) });
+    expect(backendRows(st).map((r) => [r.cells[0]?.text, r.cells[1]?.text])).toEqual([["chatgpt-web", "Ready"], ["model-api", "Not ready"]]);
+    expect(buttons(page(st).blocks).find((b) => b.route === "backends")).toBeDefined();
   });
-  it("shows an item the gateway did not report as not reported, never as passed", () => {
-    const st = state({ managed: status({ readiness: READY_ITEMS.filter((r) => r.id !== "connector") }) });
-    expect(items(st)[3]!.cells[1]).toMatchObject({ text: "Not reported", tone: "neutral" });
-  });
-  it("offers Enable with the terms visible while off, and Disable while on", () => {
-    const off = page(state({ managed: parseManagedStatus(OFF) }));
-    expect(buttons(off.blocks).map((b) => b.label)).toContain("Enable");
-    expect(buttons(off.blocks).find((b) => b.label === "Enable")).toMatchObject({ action: "managed.enable", primary: true });
-    expect(allText(off.blocks)).toContain("OpenAI's Terms of Use do not permit automated use of ChatGPT");
-    const check = buttons(off.blocks).find((b) => b.label === "Check readiness")!;
-    expect(check.disabledReason).toBe("Turn managed agents on first.");
-    const running = page(on());
-    expect(buttons(running.blocks).find((b) => b.label === "Disable")?.action).toBe("managed.disable");
-    expect(buttons(running.blocks).find((b) => b.label === "Enable")).toBeUndefined();
-    expect(buttons(running.blocks).find((b) => b.label === "Check readiness")?.disabledReason).toBeUndefined();
-  });
-  it("shows the settings as one editable form (not as facts plus four native prompts), and keeps Enable and Check readiness as they were", () => {
+  it("has no flat managed-agents settings: no form, no Enable, Disable or Check readiness for the first backend", () => {
     const form = { formId: "managed.config", schemaVersion: 1, title: "Managed agents settings", revision: "r", canSave: true, fields: [] };
-    const withForm = pageOf("managed", on(), freshView(), new Map([["managed.config", form]]));
-    expect(withForm.blocks.some((b) => b.t === "form" && b.form.formId === "managed.config")).toBe(true);
-    expect(flat(withForm.blocks).some((b) => b.t === "facts" && b.items.some((i) => i.k === "Connector"))).toBe(false);
-    const labels = buttons(withForm.blocks).map((b) => b.label);
-    expect(labels).toEqual(expect.arrayContaining(["Disable", "Check readiness"]));
-    for (const gone of ["Set connector…", "Choose browser…", "Chrome profile folder…", "Agents at once…"]) expect(labels).not.toContain(gone);
+    const p = pageOf("managed", on(), freshView(), new Map([["managed.config", form]]));
+    expect(p.blocks.some((b) => b.t === "form")).toBe(false);
+    const labels = buttons(p.blocks).map((b) => b.label);
+    for (const gone of ["Enable", "Disable", "Check readiness"]) expect(labels).not.toContain(gone);
   });
   it("surfaces a storage error and a storage reset as banners", () => {
     const text = allText(page(on({ storageError: "disk full", storageReset: "moved aside" })).blocks);
@@ -180,13 +149,13 @@ describe("the Managed agents page: agents", () => {
     expect(pageOf("agents", state({ managed: status(), managedAgents: rows(AGENT) }), freshView()).blocks.some((b) => JSON.stringify(b).includes("magent-"))).toBe(false);
   });
   it("shows no list while managed agents are off and an honest empty state when none ran", () => {
-    expect(listOf(page(state({ managed: parseManagedStatus(OFF) })).blocks, "Managed agents")).toEqual([]);
-    expect(allText(page(state({ managed: parseManagedStatus(OFF) })).blocks)).toContain("there is no list");
+    expect(listOf(page(state({ managed: parseManagedStatus(OFF_STATUS) })).blocks, "Managed agents")).toEqual([]);
+    expect(allText(page(state({ managed: parseManagedStatus(OFF_STATUS) })).blocks)).toContain("there is no list");
     const none = page(state({ managed: status(), managedAgents: rows() }));
     expect(allText(none.blocks)).toContain("No managed agent has run yet");
     const failed = page(state({ managed: status(), managedAgentsError: "list failed" }));
     expect(allText(failed.blocks)).toContain("Managed agents unavailable");
-    expect(readinessRows(state({ managed: status(), managedAgentsError: "list failed" }))).toHaveLength(5); // the setup stays usable
+    expect(backendRows(state({ managed: status(), managedAgentsError: "list failed" }))).toHaveLength(1); // the setup stays usable
   });
   it("counts rows the editor could not read instead of hiding them", () => {
     const withBad = parseManagedAgentPage({ agents: [AGENT, { id: "x" }], total: 2, offset: 0 })!;
@@ -302,18 +271,19 @@ describe("selection, targets and forged messages", () => {
   });
   it("decodes the new messages strictly", () => {
     expect(decodeWebviewMessage({ type: "navigate", route: "managed" })).toEqual({ type: "navigate", route: "managed" });
-    expect(decodeWebviewMessage({ type: "action", action: "managed.enable" })).toEqual({ type: "action", action: "managed.enable" });
     expect(decodeWebviewMessage({ type: "action", action: "managed.cancel", target: "magent-0001" })).toEqual({ type: "action", action: "managed.cancel", target: "magent-0001" });
     expect(decodeWebviewMessage({ type: "action", action: "ui.managed.select", target: "magent-0001" })).toEqual({ type: "action", action: "ui.managed.select", target: "magent-0001" });
     for (const m of [
       { type: "action", action: "managed.cancel" }, { type: "action", action: "managed.copyResult" },
       { type: "action", action: "managed.cancel", target: "magent-1; rm" }, { type: "action", action: "managed.cancel", target: "../x" },
-      { type: "action", action: "managed.enable", acknowledgeTerms: true }, { type: "action", action: "managed.configure" },
-      { type: "action", action: "managed.enable", target: 1 }, { type: "navigate", route: "managed.agents" },
+      { type: "action", action: "managed.enable" }, { type: "action", action: "managed.check" }, { type: "action", action: "managed.configureConnector" },
+      { type: "action", action: "backends.enable", target: "chatgpt-web", acknowledgeTerms: true }, { type: "action", action: "managed.configure" },
+      { type: "action", action: "backends.enable", target: 1 }, { type: "navigate", route: "managed.agents" },
     ]) expect(decodeWebviewMessage(m), JSON.stringify(m)).toBeUndefined();
   });
-  it("never lets the page carry the terms acknowledgement: enabling is a command that asks in the editor", () => {
-    expect(ACTIONS["managed.enable"]).toEqual({ kind: "command", command: "codemcp.managed.enable" });
+  it("never lets the page carry the terms acknowledgement: enabling is a command that asks in the editor, for one named backend", () => {
+    expect(ACTIONS["backends.enable"]).toEqual({ kind: "command", command: "codemcp.backends.enable", target: "backend" });
+    for (const gone of ["managed.enable", "managed.disable", "managed.check", "managed.configureConnector", "managed.chooseBrowser", "managed.setProfile", "managed.setMaxAgents"]) expect(Object.keys(ACTIONS), gone).not.toContain(gone);
     expect(ACTIONS["managed.cancel"]).toEqual({ kind: "command", command: "codemcp.managed.cancel", target: "managedAgent" });
     expect(ACTIONS["managed.copyResult"]).toEqual({ kind: "command", command: "codemcp.managed.copyResult", target: "managedAgent" });
   });
@@ -328,20 +298,20 @@ describe("selection, targets and forged messages", () => {
 describe("the commands", () => {
   const manifest = JSON.parse(manifestText(join(here, "..", "package.json"))) as { contributes: { commands: { command: string; title: string }[]; menus: Record<string, { command: string; when?: string }[]> } };
   const contributed = new Map(manifest.contributes.commands.map((c) => [c.command, c.title]));
-  it("contributes the six managed-agent commands with plain titles, plus the settings the page buttons reach", () => {
-    for (const c of ["enable", "disable", "check", "showAgents", "cancel", "configureConnector"]) expect(contributed.has(`codemcp.managed.${c}`), c).toBe(true);
-    for (const c of ["chooseBrowser", "setProfile", "setMaxAgents", "copyResult", "delete"]) expect(contributed.has(`codemcp.managed.${c}`), c).toBe(true);
-    expect(contributed.get("codemcp.managed.enable")).toBe("Enable Managed Agents");
+  it("contributes the managed-agent commands for agents, and none that silently targets one backend", () => {
+    for (const c of ["showAgents", "cancel", "copyResult", "delete"]) expect(contributed.has(`codemcp.managed.${c}`), c).toBe(true);
+    for (const gone of ["enable", "disable", "check", "configureConnector", "chooseBrowser", "setProfile", "setMaxAgents"]) expect(contributed.has(`codemcp.managed.${gone}`), gone).toBe(false);
+    for (const c of ["setConnector", "setConnectorAppId", "chooseBrowser", "setProfile", "setConcurrency"]) expect(contributed.has(`codemcp.backends.${c}`), c).toBe(true);
     expect(contributed.get("codemcp.managed.cancel")).toBe("Cancel Managed Agent");
   });
   it("reaches only contributed managed commands from the page", () => {
     const managed = Object.entries(ACTIONS).flatMap(([id, spec]) => (id.startsWith("managed.") && spec.kind === "command" ? [spec.command] : []));
-    expect(managed).toHaveLength(10);
+    expect(managed).toHaveLength(3);
     for (const c of managed) expect(contributed.has(c), c).toBe(true);
   });
   it("puts only read-only and navigation commands on the sidebar row's menu", () => {
     const menu = manifest.contributes.menus["view/item/context"]!.filter((m) => m.when?.includes("ws.managed"));
-    expect(menu.map((m) => m.command).sort()).toEqual(["codemcp.managed.check", "codemcp.managed.showAgents"]);
+    expect(menu.map((m) => m.command).sort()).toEqual(["codemcp.managed.showAgents"]);
   });
 });
 
@@ -354,10 +324,10 @@ describe("the navigation and the sidebar", () => {
   it("has no row before the gateway reported, then one row with the state and the running count", () => {
     expect(managedRow(state())).toBeUndefined();
     expect(workspaceRows(state()).map((n) => n.id)).not.toContain("ws.managed");
-    expect(managedRow(state({ managed: parseManagedStatus(OFF) }))).toMatchObject({ description: "Not enabled", tone: "neutral" });
-    expect(managedRow(on({ agents: { running: 2, queued: 1, total: 6 } }))).toMatchObject({ description: "Ready · 2 running · 1 queued", tone: "ok" });
-    expect(managedRow(on({ agents: { running: 0, queued: 0, total: 0 } }))?.description).toBe("Ready · none running");
-    expect(managedRow(on({ ready: false }))?.tone).toBe("warn");
+    expect(managedRow(state({ managed: parseManagedStatus(OFF_STATUS) }))).toMatchObject({ description: "No backend is on", tone: "neutral" });
+    expect(managedRow(on({ agents: { running: 2, queued: 1, total: 6 } }))).toMatchObject({ description: "1 of 1 backends ready · 2 running · 1 queued", tone: "ok" });
+    expect(managedRow(on({ agents: { running: 0, queued: 0, total: 0 } }))?.description).toBe("1 of 1 backends ready · none running");
+    expect(managedRow(on({ backends: [{ ...WEB_BACKEND, ready: false }] }))?.tone).toBe("warn");
     const row = workspaceRows(on()).find((n) => n.id === "ws.managed")!;
     expect(row).toMatchObject({ label: "Managed agents", context: "ws.managed", command: { command: "codemcp.controlCenter.open", args: ["managed"] } });
   });

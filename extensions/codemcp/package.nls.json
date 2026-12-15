@@ -74,16 +74,9 @@
   "command.oauth.deleteRevoked.title": "Delete Revoked OAuth Client Record",
   "command.oauth.client.create.title": "Create OAuth Client for a Connector",
   "command.oauth.client.delete.title": "Delete OAuth Client of a Connector",
-  "command.managed.enable.title": "Enable Managed Agents",
-  "command.managed.disable.title": "Disable Managed Agents",
-  "command.managed.check.title": "Check Managed Agents Readiness",
   "command.managed.showAgents.title": "Show Managed Agents",
   "command.managed.cancel.title": "Cancel Managed Agent",
   "command.managed.delete.title": "Delete Managed Agent",
-  "command.managed.configureConnector.title": "Set Managed Agents Connector",
-  "command.managed.chooseBrowser.title": "Choose Browser for Managed Agents",
-  "command.managed.setProfile.title": "Set Chrome Profile Folder for Managed Agents",
-  "command.managed.setMaxAgents.title": "Set How Many Managed Agents Run at Once",
   "command.managed.copyResult.title": "Copy Managed Agent Result",
   "command.browser.chooseBackend.title": "Browser: Choose Backend",
   "command.browser.chooseInstalled.title": "Browser: Choose Installed Browser",
@@ -222,5 +215,10 @@
   "command.backends.account.removeKey.title": "Remove Endpoint Account API Key",
   "command.backends.account.remove.title": "Remove Endpoint Account",
   "command.backends.routing.setWorkload.title": "Set Default Models for a Kind of Work",
-  "command.backends.routing.setEffort.title": "Set Default Model Effort"
+  "command.backends.routing.setEffort.title": "Set Default Model Effort",
+  "command.backends.setConnector.title": "Set Agent Backend Connector Name",
+  "command.backends.setConnectorAppId.title": "Set Agent Backend Connector App ID",
+  "command.backends.chooseBrowser.title": "Choose Agent Backend Browser",
+  "command.backends.setProfile.title": "Set Agent Backend Chrome Profile Folder",
+  "command.backends.setConcurrency.title": "Set How Many Agents an Agent Backend Runs at Once"
 }

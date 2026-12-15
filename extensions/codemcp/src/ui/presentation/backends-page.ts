@@ -3,11 +3,11 @@
 // their accounts and models, and the default model per workload. Nothing is "Ready" unless the gateway said ready; no API key or
 // header value exists in any block (only "saved" / "sent"), and every text that came from the gateway is neutralised plain text.
 import { t } from "../../i18n.js";
-import { FAMILY_LABEL, FANOUT_LABEL, BUDGET_KEYS, BUDGET_LABEL, WORKLOADS, WORKLOAD_LABEL, claimGuardExplainer, modelsNote, routingExplainer, scopeWords, secretNote, spilloverExplainer, type BackendInfo, type Endpoint, type EndpointAccount, type EndpointModel, type EndpointsState, type ModelRef } from "../backends.js";
+import { browserLabel, FAMILY_LABEL, FANOUT_LABEL, BUDGET_KEYS, BUDGET_LABEL, WORKLOADS, WORKLOAD_LABEL, claimGuardExplainer, modelsNote, routingExplainer, scopeWords, secretNote, spilloverExplainer, type BackendInfo, type Endpoint, type EndpointAccount, type EndpointModel, type EndpointsState, type ModelRef } from "../backends.js";
 import { keyOfAccount, keyOfHeader } from "../endpoint-credentials.js";
 import type { AccountRow, UiState } from "../models.js";
 import type { Button } from "./actions.js";
-import type { Badge, Block, Forms, GridRow, Item, Tone } from "./blocks.js";
+import type { Badge, Block, Forms, GridRow, Item, ItemSection, Tone } from "./blocks.js";
 import { agoBare, loginExplainer, modeWord, plain } from "./copy.js";
 import { accountSummaries } from "./selectors.js";
 
@@ -37,7 +37,7 @@ const firstFailure = (b: BackendInfo): string | undefined => {
 };
 
 /** The sign-in account of a web backend, as the part of its card that carries Sign in, Done, Check, Disconnect and Forget (and, where a chat task can run on it, the privacy mode it was verified in). */
-function accountSection(b: BackendInfo, st: UiState): Item["section"] {
+function accountSection(b: BackendInfo, st: UiState): ItemSection | undefined {
   if (b.kind !== "web") return undefined;
   const s = accountSummaries(st).find((x) => x.id === `account.${b.id}`);
   if (s === undefined) return undefined;
@@ -57,9 +57,37 @@ function accountSection(b: BackendInfo, st: UiState): Item["section"] {
   };
 }
 
+/** The connector of a browser backend: its name as the site lists it, and the other settings folded under it. Every browser backend has the same ones. */
+function connectorSection(b: BackendInfo): ItemSection | undefined {
+  const c = b.config;
+  if (b.kind !== "web" || c === null) return undefined;
+  const name = c.connectorName;
+  return {
+    title: t("presentation.backends_page.connector"),
+    ...(name === "" ? { status: badge(t("common.not_set"), "warn", "warning") } : {}),
+    text: name === "" ? t("presentation.backends_page.no_connector_name_is_set_yet") : t("presentation.backends_page.connector_name_name", { name: plain(name, 64) }),
+    actions: [{ label: t("presentation.backends_page.set_connector_name"), icon: "edit", action: "backends.setConnector", target: b.id, ...(name === "" ? { primary: true } : {}) }],
+    more: {
+      summary: t("presentation.backends_page.more_settings"),
+      facts: [
+        { k: t("presentation.backends_page.connector_app_id"), v: c.connectorAppId === "" ? t("common.not_set") : plain(c.connectorAppId, 128) },
+        { k: t("common.browser"), v: browserLabel(c.adapter).label },
+        { k: t("forms.registry.chrome_profile_folder"), v: c.userDataDir === "" ? t("presentation.backends_page.chosen_by_codemcp") : plain(c.userDataDir, 200) },
+        { k: t("presentation.backends_page.agents_running_at_once"), v: c.maxAgents === null ? t("common.not_reported") : String(c.maxAgents) },
+      ],
+      actions: [
+        { label: t("presentation.backends_page.set_connector_app_id"), icon: "symbol-key", action: "backends.setConnectorAppId", target: b.id, group: "backends.setConnectorAppId" },
+        { label: t("presentation.backends_page.choose_browser"), icon: "browser", action: "backends.chooseBrowser", target: b.id, group: "backends.chooseBrowser" },
+        { label: t("presentation.backends_page.set_profile_folder"), icon: "folder-opened", action: "backends.setProfile", target: b.id, group: "backends.setProfile" },
+        { label: t("presentation.backends_page.set_agents_at_once"), icon: "list-ordered", action: "backends.setConcurrency", target: b.id, group: "backends.setConcurrency" },
+      ],
+    },
+  };
+}
+
 function backendItem(b: BackendInfo, st: UiState): Item {
   const failure = b.enabled && !b.ready ? firstFailure(b) : undefined;
-  const section = accountSection(b, st);
+  const sections = [accountSection(b, st), connectorSection(b)].flatMap((x) => (x === undefined ? [] : [x]));
   const actions: Button[] = [
     b.enabled ? { label: t("common.disable"), icon: "debug-stop", action: "backends.disable", target: b.id } : { label: t("common.enable"), icon: "play", action: "backends.enable", target: b.id, primary: true },
     { label: t("presentation.managed_page.check_readiness"), icon: "beaker", action: "backends.check", target: b.id, ...(b.enabled ? {} : { disabledReason: t("presentation.backends_page.turn_the_backend_on_first") }) },
@@ -81,7 +109,7 @@ function backendItem(b: BackendInfo, st: UiState): Item {
       b.lastCheckedMs === null ? t("presentation.backends_page.not_checked_yet") : t("presentation.backends_page.checked_ago", { ago: agoBare(st.now - b.lastCheckedMs) }),
     ],
     ...(failure !== undefined ? { text: failure } : {}),
-    ...(section !== undefined ? { section } : {}),
+    ...(sections.length > 0 ? { sections } : {}),
     actions,
   };
 }

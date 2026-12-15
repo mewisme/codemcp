@@ -13,6 +13,16 @@ export interface Badge { label: string; tone: Tone; icon: string }
 
 export interface Card { title: string; status: string; tone: Tone; icon: string; text?: string; route: Route }
 
+export interface ItemSection {
+  title: string;
+  status?: Badge;
+  text?: string;
+  meta?: string[];
+  actions?: Button[];
+  /** Settings that matter less: shown folded under the section, as facts with their own buttons. */
+  more?: { summary: string; facts: { k: string; v: string }[]; actions: Button[] };
+}
+
 export interface Item {
   id: string;
   title: string;
@@ -26,8 +36,8 @@ export interface Item {
   selected?: boolean;
   /** A transfer the host is measuring: `value` is 0..100 of bytes really received; `text` says it in words. */
   progress?: { value: number; text: string };
-  /** A part of the card with its own heading, state and buttons (the sign-in account of a web backend), drawn under the item's text. */
-  section?: { title: string; status: Badge; text?: string; meta?: string[]; actions?: Button[] };
+  /** Parts of the card, each with its own heading, state and buttons (the account of a web backend, its connector), drawn under the item's text in order. */
+  sections?: ItemSection[];
 }
 
 /** A table cell: words always, an icon and a tone only as extra cues. */

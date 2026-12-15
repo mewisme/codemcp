@@ -2,8 +2,6 @@
 // which secret a field stands for, what values it accepts, and which changes need a confirmation. The page only ever sees
 // field ids; it cannot name a setting key, a secret, a command or a gateway method. Pure data and checks (no `vscode`), so
 // the decoder, the host and the tests share it.
-import { validateAppId, validateConnectorName, validateProfileFolder } from "../managed-flow.js";
-import { MAX_AGENTS_LIMIT } from "../managed.js";
 import { t } from "../../i18n.js";
 import { BUN_CHANNELS, LIMITS, normalizeBunTag } from "../../workspace/runtime-settings.js";
 import { REVEAL_POLICIES, TERMINAL_LIMITS } from "../../workspace/terminal-manager.js";
@@ -16,11 +14,8 @@ export type SecretId = "openai.apiKey" | "cloudflare.named.token" | "telegram.bo
 export type Storage =
   | { kind: "config"; /** Key under the `codemcp.` section. */ key: string; /** Declared `scope: machine`: only the user level counts, a workspace value is never written or read. */ machine: boolean; default: FieldValue }
   | { kind: "secret"; secret: SecretId }
-  /** A setting the gateway owns (managed agents); written only through its own `managed.configure`. */
-  | { kind: "managed"; key: ManagedKey; default: FieldValue };
 
-export const MANAGED_KEYS = ["connectorName", "connectorAppId", "adapter", "userDataDir", "maxAgents"] as const;
-export type ManagedKey = (typeof MANAGED_KEYS)[number];
+
 
 export interface FieldDef {
   id: string;
@@ -132,11 +127,6 @@ export const FIELDS: readonly FieldDef[] = [
   { id: "browser.headless", kind: "boolean", get label() { return t("forms.registry.run_the_installed_browser_without_a"); }, get help() { return t("forms.registry.for_tests_and_servers_interactive_sign"); }, storage: config("browser.headless", false), impact: "live" },
   { id: "providers.verifyInContext", kind: "boolean", get label() { return t("forms.registry.check_chat_sign_in_inside_my"); }, get help() { return t("forms.registry.let_check_read_inside_your_own"); }, storage: config("providers.verifyInContext", true), impact: "live" },
 
-  { id: "managed.connectorName", kind: "text", get label() { return t("forms.registry.connector_name"); }, get help() { return t("forms.registry.the_name_of_your_codemcp_connector"); }, storage: { kind: "managed", key: "connectorName", default: "" }, impact: "live", maxLength: 64, check: (v) => validateConnectorName(asString(v)) },
-  { id: "managed.connectorAppId", kind: "text", get label() { return t("forms.registry.connector_app_id_optional"); }, get help() { return t("forms.registry.an_extra_way_to_recognise_the"); }, storage: { kind: "managed", key: "connectorAppId", default: "" }, impact: "live", maxLength: 128, check: (v) => validateAppId(asString(v)) },
-  { id: "managed.adapter", kind: "select", get label() { return t("forms.registry.browser_for_managed_agents"); }, get help() { return t("forms.registry.where_managed_agents_open_chatgpt_sign"); }, storage: { kind: "managed", key: "adapter", default: "integrated" }, impact: "live", options: [{ value: "integrated", get label() { return t("forms.registry.integrated_browser_in_the_editor"); } }, { value: "installed", get label() { return t("forms.registry.installed_chrome_profile"); } }] },
-  { id: "managed.userDataDir", kind: "text", get label() { return t("forms.registry.chrome_profile_folder"); }, get help() { return t("forms.registry.the_one_chrome_profile_managed_agents"); }, storage: { kind: "managed", key: "userDataDir", default: "" }, impact: "live", pick: "folder", maxLength: 1024, check: (v) => validateProfileFolder(asString(v)) },
-  { id: "managed.maxAgents", kind: "number", get label() { return t("forms.registry.managed_agents_running_at_once"); }, get help() { return t("forms.registry.how_many_may_run_at_the"); }, storage: { kind: "managed", key: "maxAgents", default: 1 }, impact: "live", min: 1, max: MAX_AGENTS_LIMIT, integer: true, step: 1 },
 
   { id: "cloudflare.named.originPort", kind: "readonly", get label() { return t("forms.registry.named_tunnel_origin_port"); }, help: "", storage: config("cloudflare.named.originPort", 8788), impact: "live", get legacy() { return t("forms.registry.no_longer_used_codemcp_answers_cloudflare"); } },
   { id: "cloudflare.cloudflaredPath", kind: "readonly", get label() { return t("forms.registry.cloudflared_path"); }, help: "", storage: config("cloudflare.cloudflaredPath", ""), impact: "live", get legacy() { return t("forms.registry.no_longer_used_codemcp_connects_to"); } },
@@ -197,11 +187,6 @@ export const FORMS: readonly FormDef[] = [
     ],
   },
   { id: "settings.providers", get title() { return t("forms.registry.sign_in_checks"); }, get description() { return t("forms.registry.signing_in_is_always_done_by"); }, fields: ["providers.verifyInContext"], confirms: [] },
-  {
-    id: "managed.config", get title() { return t("forms.registry.managed_agents_settings"); }, confirms: [],
-    get description() { return t("forms.registry.turning_managed_agents_on_or_off"); },
-    fields: ["managed.connectorName", "managed.connectorAppId", "managed.adapter", "managed.userDataDir", "managed.maxAgents"],
-  },
   { id: "settings.legacy", get title() { return t("forms.registry.no_longer_used"); }, get description() { return t("forms.registry.these_keys_are_ignored_they_are"); }, fields: ["cloudflare.named.originPort", "cloudflare.cloudflaredPath", "cloudflare.cloudflaredSha256"], confirms: [] },
 ];
 

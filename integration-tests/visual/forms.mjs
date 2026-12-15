@@ -285,20 +285,16 @@ try {
     return r;
   });
 
-  await check("Managed Agents: the settings form shows what the gateway reported and saves through it, starting nothing", async () => {
+  await check("Managed Agents has no flat settings form: every browser backend carries its own connector name on its card in Agent backends", async () => {
     await go("Managed Agents");
+    const none = await withPage((p) => p.eval(`!document.querySelector('[data-form="managed.config"]')`));
+    assert(none, "the managed page has no managed.config form");
+    await go("Agent backends");
     return withPage(async (p) => {
-      await waitUntil(p, `!!document.querySelector('[data-form="managed.config"]')`, 15000, "the managed form");
-      const before = await p.eval(`document.querySelector('${sel("managed.config", "managed.maxAgents")}').value`);
-      assert(before === "1" || before === "2", `maxAgents shows the gateway value: ${before}`);
-      const next = before === "1" ? "2" : "1";
-      await focusAndType(p, sel("managed.config", "managed.maxAgents"), next);
-      await p.eval(`document.querySelector('[data-key="save:managed.config"]').click()`);
-      await waitUntil(p, `!!document.querySelector('[data-form="managed.config"] [role=status].text-success')`, 15000, "Saved");
-      const after = await p.eval(`document.querySelector('${sel("managed.config", "managed.maxAgents")}').value`);
-      assert(after === next, `the value read back from the gateway is ${after}`);
-      const running = await p.eval(`document.body.innerText.includes('Managed agents: Not enabled') || document.body.innerText.includes('Off.')`);
-      return { before, after, stillOff: running };
+      await waitUntil(p, `document.body.innerText.includes('Connector name') || document.body.innerText.includes('No connector name is set yet')`, 15000, "a connector section on the backend cards");
+      const cards = await p.eval(`[...document.querySelectorAll('[data-slot="item-section"][aria-label="Connector"]')].length`);
+      assert(cards >= 3, `chatgpt-web, claude-web and gemini-web each show a connector: ${cards}`);
+      return { cards };
     });
   });
 

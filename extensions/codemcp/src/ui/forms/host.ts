@@ -6,7 +6,7 @@
 // the first failure and says which fields were applied and which were not.
 import { createHash } from "node:crypto";
 import { sanitizeDiagnostic } from "@codemcp/protocol";
-import { checkSecret, FIELD_BY_ID, FIELDS, FORM_BY_ID, FORM_SCHEMA_VERSION, fieldsOf, type FieldDef, type FormDef, type ManagedKey, type SecretId } from "./registry.js";
+import { checkSecret, FIELD_BY_ID, FIELDS, FORM_BY_ID, FORM_SCHEMA_VERSION, fieldsOf, type FieldDef, type FormDef, type SecretId } from "./registry.js";
 import type { FieldValue, FormResult, FormSubmit, ResolvedField, ResolvedForm } from "./types.js";
 import { t } from "../../i18n.js";
 
@@ -24,18 +24,8 @@ export interface SecretPort {
   remove(): Promise<void>;
 }
 
-/** The managed agents settings as the gateway last reported them (`undefined`: not reported, so not editable now). */
-export type ManagedSettings = Record<Exclude<ManagedKey, "maxAgents">, string> & { maxAgents: number };
-
-export interface ManagedPort {
-  read(): ManagedSettings | undefined;
-  /** Sends one `managed.configure` with exactly these keys and then refreshes what `read` returns. A refusal throws. */
-  apply(patch: Partial<Record<ManagedKey, string | number | null>>): Promise<void>;
-}
-
 export interface FormPorts {
   config: ConfigPort;
-  managed: ManagedPort;
   secrets: Record<SecretId, SecretPort>;
   trusted(): boolean;
   confirm(title: string, detail: string, button: string): Promise<boolean>;
@@ -72,7 +62,6 @@ function savedPartly(saved: number, left: number): string {
 }
 
 interface Current { value: FieldValue; invalid?: string; origin: string; rev: string; unavailable?: string }
-const notReported = (): string => t("forms.host.the_gateway_has_not_reported_these");
 
 export class FormHost {
   private readonly versions = new Map<SecretId, number>();
@@ -83,12 +72,6 @@ export class FormHost {
   secretChanged(id: SecretId): void { this.versions.set(id, (this.versions.get(id) ?? 0) + 1); }
 
   private read(f: FieldDef): Current {
-    if (f.storage.kind === "managed") {
-      const m = this.d.managed.read();
-      if (!m) return { value: f.storage.default, origin: t("common.not_reported"), rev: digest("unavailable"), unavailable: notReported() };
-      const v = m[f.storage.key];
-      return { value: v, origin: t("common.gateway"), rev: digest(v) };
-    }
     if (f.storage.kind !== "config") throw new Error("not a setting");
     const r = this.d.config.inspect(f.storage.key);
     if (f.legacy !== undefined) {
@@ -256,18 +239,6 @@ export class FormHost {
         ids: [id],
         run: () => this.d.config.update(st.key, same(c.value, st.default) ? undefined : c.value),
         verify: () => (same(this.read(f).value, c.value) ? undefined : t("forms.host.another_settings_level_overrides_this_value")),
-      });
-    }
-    // The gateway's own settings go in one `managed.configure` (the gateway checks the whole patch and applies it or refuses it).
-    const managed = changes.flatMap(([id, c]) => { const f = FIELD_BY_ID.get(id); return f?.storage.kind === "managed" ? [{ id, key: f.storage.key, value: c.value, empty: f.storage.default === "" }] : []; });
-    if (managed.length > 0) {
-      plan.push({
-        ids: managed.map((m) => m.id),
-        run: () => this.d.managed.apply(Object.fromEntries(managed.map((m) => [m.key, typeof m.value === "string" && m.empty && m.value.trim() === "" ? null : typeof m.value === "string" ? m.value.trim() : m.value]))),
-        verify: () => {
-          const now = this.d.managed.read();
-          return managed.every((m) => same(now?.[m.key], typeof m.value === "string" ? m.value.trim() : m.value)) ? undefined : t("forms.host.the_gateway_did_not_report_the");
-        },
       });
     }
     for (const [i, step] of plan.entries()) {

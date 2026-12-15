@@ -712,24 +712,6 @@
         "icon": "$(clock)"
       },
       {
-        "command": "codemcp.managed.enable",
-        "title": "%command.managed.enable.title%",
-        "category": "%command.category%",
-        "icon": "$(play)"
-      },
-      {
-        "command": "codemcp.managed.disable",
-        "title": "%command.managed.disable.title%",
-        "category": "%command.category%",
-        "icon": "$(debug-stop)"
-      },
-      {
-        "command": "codemcp.managed.check",
-        "title": "%command.managed.check.title%",
-        "category": "%command.category%",
-        "icon": "$(beaker)"
-      },
-      {
         "command": "codemcp.managed.showAgents",
         "title": "%command.managed.showAgents.title%",
         "category": "%command.category%",
@@ -740,30 +722,6 @@
         "title": "%command.managed.cancel.title%",
         "category": "%command.category%",
         "icon": "$(stop-circle)"
-      },
-      {
-        "command": "codemcp.managed.configureConnector",
-        "title": "%command.managed.configureConnector.title%",
-        "category": "%command.category%",
-        "icon": "$(plug)"
-      },
-      {
-        "command": "codemcp.managed.chooseBrowser",
-        "title": "%command.managed.chooseBrowser.title%",
-        "category": "%command.category%",
-        "icon": "$(browser)"
-      },
-      {
-        "command": "codemcp.managed.setProfile",
-        "title": "%command.managed.setProfile.title%",
-        "category": "%command.category%",
-        "icon": "$(folder-opened)"
-      },
-      {
-        "command": "codemcp.managed.setMaxAgents",
-        "title": "%command.managed.setMaxAgents.title%",
-        "category": "%command.category%",
-        "icon": "$(list-ordered)"
       },
       {
         "command": "codemcp.managed.delete",
@@ -818,6 +776,36 @@
         "title": "%command.backends.setBudget.title%",
         "category": "%command.category%",
         "icon": "$(dashboard)"
+      },
+      {
+        "command": "codemcp.backends.setConnector",
+        "title": "%command.backends.setConnector.title%",
+        "category": "%command.category%",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "codemcp.backends.setConnectorAppId",
+        "title": "%command.backends.setConnectorAppId.title%",
+        "category": "%command.category%",
+        "icon": "$(symbol-key)"
+      },
+      {
+        "command": "codemcp.backends.chooseBrowser",
+        "title": "%command.backends.chooseBrowser.title%",
+        "category": "%command.category%",
+        "icon": "$(browser)"
+      },
+      {
+        "command": "codemcp.backends.setProfile",
+        "title": "%command.backends.setProfile.title%",
+        "category": "%command.category%",
+        "icon": "$(folder-opened)"
+      },
+      {
+        "command": "codemcp.backends.setConcurrency",
+        "title": "%command.backends.setConcurrency.title%",
+        "category": "%command.category%",
+        "icon": "$(list-ordered)"
       },
       {
         "command": "codemcp.backends.setMaxAgents",
@@ -1596,11 +1584,6 @@
           "command": "codemcp.managed.showAgents",
           "when": "view == codemcp.workspace && viewItem == ws.managed",
           "group": "1_managed@1"
-        },
-        {
-          "command": "codemcp.managed.check",
-          "when": "view == codemcp.workspace && viewItem == ws.managed",
-          "group": "1_managed@2"
         },
         {
           "command": "codemcp.restartGateway",

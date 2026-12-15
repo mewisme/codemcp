@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  AGENT_ID, MANAGED_STATES, STATE_INFO, approvalInfo, cancelOutcome, canCancel, firstProblem, isTerminal, parseManagedAgent, parseManagedAgentPage, parseManagedCancel, parseManagedCheck, parseManagedStatus,
+  AGENT_ID, MANAGED_STATES, STATE_INFO, approvalInfo, cancelOutcome, canCancel, isTerminal, parseManagedAgent, parseManagedAgentPage, parseManagedCancel, parseManagedCheck, parseManagedStatus,
 } from "../src/ui/managed.js";
 import { AGENT, CONFIG, OFF, READY_ITEMS, RESULT, STATUS, agent } from "./support/managed.js";
 
@@ -93,15 +93,6 @@ describe("parsing managed agents", () => {
 });
 
 describe("the words", () => {
-  it("names the first failing readiness item, in the order the checklist shows them", () => {
-    const s = (items: unknown[], over: Record<string, unknown> = {}) => parseManagedStatus({ ...STATUS, readiness: items, ...over })!;
-    expect(firstProblem(s(READY_ITEMS))).toBeUndefined();
-    expect(firstProblem(s(READY_ITEMS.map((r) => (r.id === "signedIn" ? { ...r, ok: false } : r))))).toBe("you are not signed in to ChatGPT");
-    expect(firstProblem(s(READY_ITEMS.map((r) => (r.id === "connector" ? { ...r, ok: false } : r))))).toBe("connector “CodeMCP” is not verified");
-    expect(firstProblem(s(READY_ITEMS.map((r) => (r.id === "browser" || r.id === "connector" ? { ...r, ok: false } : r))))).toBe("the Integrated Browser is not available");
-    expect(firstProblem(s(READY_ITEMS.map((r) => (r.id === "browser" ? { ...r, ok: false } : r)), { config: { ...CONFIG, adapter: "installed" } }))).toBe("the Chrome profile browser is not available");
-    expect(firstProblem(s(READY_ITEMS.filter((r) => r.id !== "storage")))).toBe("managed agent storage has a problem"); // an item the gateway did not report is not a pass
-  });
   it("never uses the word needs-you for a managed agent, and gives every state a meaning", () => {
     for (const s of MANAGED_STATES) {
       expect(STATE_INFO[s].label.toLowerCase()).not.toContain("needs");
