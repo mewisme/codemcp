@@ -550,7 +550,6 @@ export interface Messages {
   "presentation.copy.waiting_to_start": undefined;
   "presentation.copy.you_send_the_prompt_in_the": undefined;
   "presentation.logs_blocks.a_log_appears_here_when_a": undefined;
-  "presentation.logs_blocks.a_log_is_a_masked_copy": undefined;
   "presentation.logs_blocks.another_workspace": undefined;
   "presentation.logs_blocks.automatic_removal_is_off_logs_are": undefined;
   "presentation.logs_blocks.checking_the_execution_logs": undefined;

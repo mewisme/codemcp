@@ -104,6 +104,5 @@ export function logsBlocks(st: UiState): Block[] {
   blocks.push({ t: "buttons", label: t("presentation.logs_blocks.log_actions"), items: clearLogsButtons(facts) });
   const hours = Math.max(1, Math.round(facts.retentionMs / 3_600_000));
   blocks.push({ t: "text", small: true, text: facts.autoCleanup ? (t("presentation.logs_blocks.finished_logs_are_removed_automatically_hours", { count: hours })) : t("presentation.logs_blocks.automatic_removal_is_off_logs_are") });
-  blocks.push({ t: "text", small: true, text: t("presentation.logs_blocks.a_log_is_a_masked_copy") });
   return blocks;
 }

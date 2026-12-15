@@ -547,7 +547,6 @@
   "presentation.copy.waiting_to_start": "Đang chờ bắt đầu",
   "presentation.copy.you_send_the_prompt_in_the": "Bạn tự gửi lời nhắc trong trang riêng của nhà cung cấp.",
   "presentation.logs_blocks.a_log_appears_here_when_a": "Một nhật ký sẽ xuất hiện ở đây khi một lệnh, tiến trình, lượt chạy kiểm thử hoặc ô eval bắt đầu.",
-  "presentation.logs_blocks.a_log_is_a_masked_copy": "Nhật ký là bản sao đã che bí mật của đầu vào và đầu ra của một lượt chạy, được giữ trong thư mục riêng và mở chỉ đọc bên cạnh trình soạn thảo. Xóa nhật ký sẽ xóa cùng lúc những nhật ký của không gian làm việc này hoặc của mọi không gian làm việc; nó không bao giờ dừng một lượt chạy (nhật ký của lượt chạy còn đang chạy sẽ bắt đầu lại từ trống), và không bao giờ đóng hay thay đổi terminal. Nhật ký không bao giờ được đưa cho các công cụ AI.",
   "presentation.logs_blocks.another_workspace": "Không gian làm việc khác",
   "presentation.logs_blocks.automatic_removal_is_off_logs_are": "Tự động xóa đang tắt: nhật ký được giữ cho đến khi bạn xóa. Chỉ giới hạn về số lượng và dung lượng mới xóa các nhật ký cũ.",
   "presentation.logs_blocks.checking_the_execution_logs": "Đang kiểm tra các nhật ký thực thi…",

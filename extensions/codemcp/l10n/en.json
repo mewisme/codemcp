@@ -549,7 +549,6 @@
   "presentation.copy.waiting_to_start": "Waiting to start",
   "presentation.copy.you_send_the_prompt_in_the": "You send the prompt in the provider's own page.",
   "presentation.logs_blocks.a_log_appears_here_when_a": "A log appears here when a command, process, test run or eval cell starts.",
-  "presentation.logs_blocks.a_log_is_a_masked_copy": "A log is a masked copy of a run's input and output, kept in a private folder and opened read-only beside your editor. Clear logs removes those of this workspace or of all workspaces at once; it never stops a run (a log of a run that is still going starts again from empty), and it never closes or changes a terminal. Logs are never given to AI tools.",
   "presentation.logs_blocks.another_workspace": "Another workspace",
   "presentation.logs_blocks.automatic_removal_is_off_logs_are": "Automatic removal is off: logs are kept until you clear them. Only the limits on count and size remove older ones.",
   "presentation.logs_blocks.checking_the_execution_logs": "Checking the execution logs…",
