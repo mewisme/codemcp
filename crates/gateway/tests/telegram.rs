@@ -1197,12 +1197,14 @@ async fn each_chat_gets_a_command_list_in_the_bots_language_that_follows_permiss
         "{names:?}"
     );
     assert!(list.commands.iter().all(|c| c.1.chars().count() >= 3));
-    assert!(
+    // The menu button is set right after the list, not atomically with it.
+    until("the chat menu button", || async {
         r.fake
             .recorded_calls()
             .iter()
             .any(|(m, a)| m == "setChatMenuButton" && a["chat_id"] == 111)
-    );
+    })
+    .await;
     // Turning a capability on adds the command without any restart.
     ok(
         &r.w1,
