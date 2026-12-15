@@ -1193,6 +1193,39 @@ impl Manager {
         Ok(CancelOutcome { state, effects })
     }
 
+    /// Owner removes an agent that never ran: no attempt was ever started (it is queued, or it
+    /// ended while still queued) and it has no children. Anything that ran is a record of real
+    /// work and is refused with `not_deletable`; an agent with children with `has_children`.
+    pub fn delete_unrun(&self, controller: &str, agent_id: &str) -> Result<(), ManagedError> {
+        self.run(false, |c| {
+            let a = c.load(agent_id)?;
+            if a.controller != controller {
+                return Err(ManagedError::NotFound);
+            }
+            if a.attempt != 0 || !(a.state == AgentState::Queued || a.state.is_terminal()) {
+                return Err(conflict("not_deletable"));
+            }
+            let children: i64 = c.tx.query_row(
+                "SELECT COUNT(*) FROM agents WHERE parent_id = ?1",
+                params![agent_id],
+                |r| r.get(0),
+            )?;
+            if children > 0 {
+                return Err(conflict("has_children"));
+            }
+            for table in ["events", "journal", "attempts"] {
+                c.tx.execute(
+                    &format!("DELETE FROM {table} WHERE agent_id = ?1"),
+                    params![agent_id],
+                )?;
+            }
+            c.tx.execute("DELETE FROM agents WHERE id = ?1", params![agent_id])?;
+            c.mem.forget(agent_id);
+            Ok::<_, ManagedError>(())
+        })?;
+        Ok(())
+    }
+
     // ---- runtime reports -------------------------------------------------------------------
 
     /// The runtime started the process of an attempt; `resource` is its opaque reference

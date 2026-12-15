@@ -1234,6 +1234,19 @@ impl ManagedRuntime {
         Ok(json!({"agentId": id, "state": state, "confirmed": state == "cancelled"}))
     }
 
+    /// `agents.managed.delete`: the owner removes an agent that never ran. The manager refuses
+    /// anything else (an agent that ran, or one that has children), so a record of work stays.
+    pub fn owner_delete(&self, id: &str) -> Result<Value, ProtocolError> {
+        let m = self.manager_or_err()?;
+        let v = m.owner_get(id).ok_or_else(|| {
+            ProtocolError::new(ErrorCode::InvalidRequest, "no such managed agent")
+        })?;
+        let controller = v["controller"].as_str().unwrap_or_default().to_owned();
+        m.delete_unrun(&controller, id)
+            .map_err(crate::managed_tools::managed_error)?;
+        Ok(json!({"agentId": id, "deleted": true}))
+    }
+
     /// Waits (bounded) for an agent to leave `fencing`; returns the state it is in.
     pub async fn settle_state(&self, id: &str, bound: Duration) -> String {
         let Some(m) = &self.manager else {

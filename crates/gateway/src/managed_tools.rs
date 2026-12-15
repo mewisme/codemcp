@@ -1228,6 +1228,10 @@ impl Hub {
                 let id = p.get("agentId").and_then(Value::as_str).unwrap_or("");
                 rt.owner_cancel(id).await
             }
+            "agents.managed.delete" => {
+                let id = p.get("agentId").and_then(Value::as_str).unwrap_or("");
+                rt.owner_delete(id)
+            }
             _ => Err(ProtocolError::new(
                 ErrorCode::UnknownMethod,
                 "unknown method",

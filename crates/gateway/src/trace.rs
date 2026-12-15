@@ -197,6 +197,19 @@ impl Hub {
         }
     }
 
+    /// Adds `clientName` (the OAuth client's display name) to every call object whose principal is an OAuth grant.
+    /// The stored call keeps only the opaque principal; the name is looked up now, so a renamed or deleted grant
+    /// shows what the grant list shows today.
+    fn name_clients(&self, v: &mut Value) {
+        let Some(oauth) = self.oauth_manager() else {
+            return;
+        };
+        let names = oauth.client_names();
+        if !names.is_empty() {
+            annotate_client_names(v, &names);
+        }
+    }
+
     /// Handles one `trace.*` request from `window`.
     pub(crate) async fn trace_call(
         self: &Arc<Self>,
@@ -226,17 +239,21 @@ impl Hub {
             "trace.list" => {
                 let f = filter(p, self.scope_of(window, p)?)?;
                 let s = Arc::clone(&store);
-                blocking(move || s.list(&f))
+                let mut out = blocking(move || s.list(&f))
                     .await?
-                    .map_err(|e| store_err(&e))
+                    .map_err(|e| store_err(&e))?;
+                self.name_clients(&mut out);
+                Ok(out)
             }
             "trace.get" => {
                 let span = text(p, "spanId")?.ok_or_else(|| bad("spanId is required"))?;
                 let s = Arc::clone(&store);
-                blocking(move || s.get(&span))
+                let mut out = blocking(move || s.get(&span))
                     .await?
                     .map_err(|e| store_err(&e))?
-                    .ok_or_else(|| ProtocolError::new(ErrorCode::InvalidRequest, "unknown call"))
+                    .ok_or_else(|| ProtocolError::new(ErrorCode::InvalidRequest, "unknown call"))?;
+                self.name_clients(&mut out);
+                Ok(out)
             }
             "trace.payload" => {
                 let span = text(p, "spanId")?.ok_or_else(|| bad("spanId is required"))?;
@@ -499,4 +516,53 @@ pub const COVERAGE: &[(&str, Family)] = &[
 /// The family of a tool, if it is classified.
 pub fn family(tool: &str) -> Option<Family> {
     COVERAGE.iter().find(|(n, _)| *n == tool).map(|(_, f)| *f)
+}
+
+/// Adds `clientName` to every object in `v` whose `principal` is a key of `names`.
+fn annotate_client_names(v: &mut Value, names: &HashMap<String, String>) {
+    match v {
+        Value::Object(o) => {
+            let name = o
+                .get("principal")
+                .and_then(Value::as_str)
+                .and_then(|p| names.get(p))
+                .cloned();
+            if let Some(name) = name {
+                o.insert("clientName".into(), json!(name));
+            }
+            for child in o.values_mut() {
+                annotate_client_names(child, names);
+            }
+        }
+        Value::Array(a) => {
+            for child in a {
+                annotate_client_names(child, names);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_only_the_calls_of_a_known_oauth_client() {
+        let names = HashMap::from([("oauth:aaaa".to_string(), "ChatGPT".to_string())]);
+        let mut v = json!({
+            "calls": [
+                {"spanId": "a", "principal": "oauth:aaaa"},
+                {"spanId": "b", "principal": "oauth:bbbb"},
+                {"spanId": "c", "principal": "local-token"}
+            ],
+            "call": {"principal": "oauth:aaaa", "children": [{"principal": "oauth:aaaa"}]}
+        });
+        annotate_client_names(&mut v, &names);
+        assert_eq!(v["calls"][0]["clientName"], "ChatGPT");
+        assert!(v["calls"][1].get("clientName").is_none());
+        assert!(v["calls"][2].get("clientName").is_none());
+        assert_eq!(v["call"]["clientName"], "ChatGPT");
+        assert_eq!(v["call"]["children"][0]["clientName"], "ChatGPT");
+    }
 }

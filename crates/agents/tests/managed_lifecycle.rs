@@ -2151,3 +2151,41 @@ fn calls_of_the_child_never_move_the_absolute_ceiling() {
     );
     assert_eq!(reason(&r.m, &c.id).as_deref(), Some("ceiling"));
 }
+
+#[test]
+fn only_an_agent_that_never_ran_can_be_deleted() {
+    let r = rig();
+    let b = backend("b", 1, false);
+    let ran = launch(&r.m, req(CTRL, &b, "running"));
+    let queued = r.m.spawn(req(CTRL, &b, "queued")).unwrap();
+    assert_eq!(queued.state, AgentState::Queued);
+
+    // The agent that started an attempt is a record of work.
+    assert!(matches!(
+        r.m.delete_unrun(CTRL, &ran.id),
+        Err(ManagedError::Conflict(c)) if c == "not_deletable"
+    ));
+    // Another controller cannot tell it exists.
+    assert!(matches!(
+        r.m.delete_unrun("someone-else", &queued.agent_id),
+        Err(ManagedError::NotFound)
+    ));
+    // A queued agent can go, and then it is gone for good.
+    r.m.delete_unrun(CTRL, &queued.agent_id).unwrap();
+    assert!(matches!(
+        r.m.delete_unrun(CTRL, &queued.agent_id),
+        Err(ManagedError::NotFound)
+    ));
+    assert_eq!(state(&r.m, &ran.id), "working");
+}
+
+#[test]
+fn a_cancelled_queued_agent_can_be_deleted_too() {
+    let r = rig();
+    let b = backend("b", 1, false);
+    r.m.spawn(req(CTRL, &b, "running")).unwrap();
+    let queued = r.m.spawn(req(CTRL, &b, "queued")).unwrap();
+    r.m.cancel(CTRL, &queued.agent_id).unwrap();
+    assert_eq!(state(&r.m, &queued.agent_id), "cancelled");
+    r.m.delete_unrun(CTRL, &queued.agent_id).unwrap();
+}

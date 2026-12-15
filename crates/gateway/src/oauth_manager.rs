@@ -940,6 +940,18 @@ impl OAuthManager {
         })
     }
 
+    /// Display names of the OAuth clients by principal id (`oauth:` + 16 hex), for labelling calls in
+    /// the history. Empty while OAuth is not running; a grant deleted from history has no name.
+    pub fn client_names(&self) -> std::collections::HashMap<String, String> {
+        let Ok(server) = self.server() else {
+            return std::collections::HashMap::new();
+        };
+        all_grants(&server)
+            .into_iter()
+            .map(|g| (server.principal_id(&g.client_id, &g.id), g.client_display))
+            .collect()
+    }
+
     fn server(&self) -> Result<Arc<OAuthServer>, ProtocolError> {
         self.st()
             .live
