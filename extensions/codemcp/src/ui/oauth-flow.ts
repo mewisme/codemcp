@@ -305,7 +305,6 @@ export async function createClient(d: OAuthFlowDeps): Promise<void> {
   const name = await d.ui.input({
     title: t("ui.oauth_flow.codemcp_new_connector_client"),
     prompt: t("ui.oauth_flow.a_name_for_the_connector_that"),
-    value: "Gemini",
     validate: (v) => (v.trim() === "" ? t("ui.oauth_flow.enter_a_name") : v.trim().length > 100 ? t("ui.oauth_flow.at_most_100_characters") : undefined),
   });
   if (name === undefined) return;
