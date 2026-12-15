@@ -48,6 +48,7 @@ async fn a_person_watches_and_controls_a_headless_session() {
     let root = std::env::temp_dir().join(format!("cm-viewer-live-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let mut cfg = Config::new(root.clone());
+    cfg.settings.allow_private_network = true;
     cfg.settings.camoufox_executable = Some(exe);
     cfg.settings.headless = true;
     let m = Manager::new(cfg, Arc::new(|| Some(1)), None);

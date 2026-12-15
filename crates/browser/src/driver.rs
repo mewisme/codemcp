@@ -474,6 +474,8 @@ pub(crate) struct CfLaunch {
     pub lease: ProfileLease,
     pub main_world: bool,
     pub env: std::collections::BTreeMap<String, String>,
+    /// The filtering proxy every connection of the browser goes through (none: direct).
+    pub proxy: Option<std::net::SocketAddr>,
 }
 
 /// Starts the browser, makes its window context and blocks downloads. Cleans up after itself on failure.
@@ -496,7 +498,7 @@ async fn start_browser(
         headless: l.headless,
         args: Vec::new(),
         env,
-        prefs: Vec::new(),
+        prefs: proxy_prefs(l.proxy),
         persistent: l.keep_profile,
         ready_timeout: Duration::from_secs(40),
     };
@@ -646,4 +648,32 @@ pub(crate) async fn shared_conn(
             )))
         }
     }
+}
+
+/// The Firefox preferences that send every connection (loopback and names alike) through the filtering proxy, which
+/// resolves names itself and connects to the address it checked.
+fn proxy_prefs(proxy: Option<std::net::SocketAddr>) -> Vec<(String, Value)> {
+    let Some(addr) = proxy else {
+        return Vec::new();
+    };
+    let (host, port) = (addr.ip().to_string(), i64::from(addr.port()));
+    vec![
+        ("network.proxy.type".to_owned(), json!(1)),
+        ("network.proxy.http".to_owned(), json!(host)),
+        ("network.proxy.http_port".to_owned(), json!(port)),
+        ("network.proxy.ssl".to_owned(), json!(host)),
+        ("network.proxy.ssl_port".to_owned(), json!(port)),
+        ("network.proxy.no_proxies_on".to_owned(), json!("")),
+        (
+            "network.proxy.allow_hijacking_localhost".to_owned(),
+            json!(true),
+        ),
+        ("network.proxy.failover_direct".to_owned(), json!(false)),
+        ("network.dns.disablePrefetch".to_owned(), json!(true)),
+        ("network.predictor.enabled".to_owned(), json!(false)),
+        (
+            "network.http.speculative-parallel-limit".to_owned(),
+            json!(0),
+        ),
+    ]
 }

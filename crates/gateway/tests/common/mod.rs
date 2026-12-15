@@ -39,6 +39,8 @@ pub fn cfg(dir: &std::path::Path) -> Config {
         openai_base_url: "https://api.openai.com".to_owned(),
         browser_path: None,
         browser_headless: true,
+        // The fixtures serve their pages from loopback; the default policy refuses it, so the fixture config says otherwise.
+        browser_allow_private: true,
         account_ttl: Duration::from_secs(3600),
         account_origins: std::collections::HashMap::new(),
     }

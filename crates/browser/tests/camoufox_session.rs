@@ -37,6 +37,7 @@ async fn open_snapshot_click_type_screenshot_close() {
     };
     let root = std::env::temp_dir().join(format!("cm-camoufox-{}", std::process::id()));
     let mut cfg = Config::new(root.clone());
+    cfg.settings.allow_private_network = true;
     cfg.settings.camoufox_executable = Some(exe.into());
     cfg.settings.headless = true;
     let m = Manager::new(cfg, Arc::new(|| Some(1)), None);

@@ -45,6 +45,7 @@ fn exe() -> Option<PathBuf> {
 
 fn manager(root: &Path, exe: PathBuf, host_headless: bool) -> Manager {
     let mut cfg = Config::new(root.to_path_buf());
+    cfg.settings.allow_private_network = true;
     cfg.settings.camoufox_executable = Some(exe);
     cfg.settings.headless = host_headless;
     cfg.max_sessions = 6;

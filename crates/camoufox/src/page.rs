@@ -26,6 +26,8 @@ pub(crate) struct State {
     /// `(frame id, execution context id)` of default contexts.
     pub(crate) contexts: Vec<(String, String)>,
     pub(crate) commits: Vec<(u64, String, String)>,
+    /// `(seq, frame id, navigation id, error)` of navigations the browser gave up on (refused by a guard, unreachable).
+    pub(crate) aborts: Vec<(u64, String, String, String)>,
     pub(crate) lifecycle: Vec<(u64, String, String)>,
     /// Sequence number of the latest same-document navigation (history API, fragment).
     pub(crate) same_doc_seq: u64,
@@ -180,14 +182,29 @@ impl Page {
             // Same-document navigation: nothing commits.
             return Ok(self.url());
         };
-        let commit = self
+        let outcome = self
             .wait_for("navigation commit", timeout, |s| {
-                s.commits
+                if let Some((seq, _, _)) = s
+                    .commits
                     .iter()
                     .find(|(seq, f, n)| *seq > started && f == &frame && n == &navigation)
-                    .map(|(seq, _, _)| *seq)
+                {
+                    return Some(Ok(*seq));
+                }
+                s.aborts
+                    .iter()
+                    .find(|(_, f, n, _)| f == &frame && n == &navigation)
+                    .map(|(_, _, _, e)| Err(e.clone()))
             })
             .await?;
+        let commit = match outcome {
+            Ok(seq) => seq,
+            Err(e) => {
+                return Err(Error::Protocol(format!(
+                    "the navigation was not completed ({e})"
+                )));
+            }
+        };
         self.wait_for("load event", timeout, |s| {
             s.lifecycle
                 .iter()
@@ -345,6 +362,17 @@ fn apply(state: &Mutex<State>, event: &Event) -> Option<DialogInfo> {
         "Page.frameAttached" => {
             if p.get("parentFrameId").and_then(Value::as_str).is_none() {
                 s.main_frame = Some(str_field(p, "frameId"));
+            }
+        }
+        "Page.navigationAborted" => {
+            s.aborts.push((
+                seq,
+                str_field(p, "frameId"),
+                str_field(p, "navigationId"),
+                str_field(p, "errorText"),
+            ));
+            if s.aborts.len() > 64 {
+                s.aborts.remove(0);
             }
         }
         "Page.navigationCommitted" => {

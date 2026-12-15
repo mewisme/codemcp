@@ -1767,6 +1767,8 @@ pub fn grant_label(tool: &str, args: &Value) -> Option<&'static str> {
         | "browser_export_storage_state"
         | "browser_import_local_storage"
         | "browser_import_cookies"
+        | "browser_export_har"
+        | "browser_emulate"
         | "browser_close_tab" => None,
         _ => {
             let _ = args;
@@ -1785,17 +1787,11 @@ pub fn grant_scope(tool: &str, args: &Value, hash: impl Fn(&Value) -> String) ->
     })
 }
 
-/// Whether the arguments of a tool can carry credentials (kept out of traces).
+/// Whether a tool's arguments or result can carry credentials or page content, so the trace keeps neither (it records that
+/// the call happened, how long it took and how it ended). Every browser tool: arguments are typed text, scripts, cookies
+/// and storage values; results are the text, addresses and requests of web pages.
 pub fn carries_secrets(tool: &str) -> bool {
-    matches!(
-        tool,
-        "browser_import_local_storage"
-            | "browser_import_cookies"
-            | "browser_export_storage_state"
-            | "browser_evaluate"
-            | "browser_init_script"
-            | "browser_upload"
-    )
+    tool.starts_with("browser_")
 }
 
 /// The time budget of a call (milliseconds), where the tool carries its own timeout.

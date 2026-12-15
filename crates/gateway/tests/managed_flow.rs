@@ -62,7 +62,7 @@ async fn flow(
             .win
             .request(
                 "browser.configure",
-                json!({"backend": "camoufox", "camoufoxExecutable": exe, "headless": true}),
+                json!({"backend": "camoufox", "camoufoxExecutable": exe, "headless": true, "allowPrivateNetwork": true}),
             )
             .await;
         assert!(r.error.is_none(), "{:?}", r.error);

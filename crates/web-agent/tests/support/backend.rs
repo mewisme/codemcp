@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub fn manager(tag: &str) -> Option<(Manager, AdapterId)> {
     let root = std::env::temp_dir().join(format!("cm-web-{tag}-{}", std::process::id()));
     let mut cfg = Config::new(root);
+    cfg.settings.allow_private_network = true;
     cfg.settings.headless = true;
     let adapter = if let Some(exe) = std::env::var_os("CODEMCP_CAMOUFOX_EXE") {
         cfg.settings.camoufox_executable = Some(exe.into());

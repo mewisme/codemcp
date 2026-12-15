@@ -58,6 +58,8 @@ Câu hỏi cấp quyền hoặc cho phép effect được hiển thị bằng **
 | Hijack session | Session gắn principal và workspace generation; caller khác thấy missing; handoff fence mọi effect mới, close session cancel queued operation | `real_browser.rs`, `browser_http.rs` |
 | Web page độc hại | Snapshot/screenshot untrusted; action effectful cần approval, allowed origin chặn redirect, không type/read password field | `real_browser.rs` |
 | Cookie/credential/profile | Không đọc/log/trả cookie/storage/token hoặc copy giữa profile; provider sign-in dùng storage editor hoặc profile riêng per-provider, xóa bằng **Forget** | `providers_http.rs` |
+| Đích đến (SEC-01) | Browser không bao giờ tới địa chỉ private, loopback, link-local, metadata hay nội bộ trừ khi owner bật `allowPrivateNetwork`; gateway resolve và kiểm tên, và với Camoufox mọi kết nối đi qua proxy lọc chỉ kết nối tới địa chỉ đã kiểm (gồm redirect, sub-resource, pop-up, rebinding) | `crates/browser/tests/camoufox_net_policy.rs`, `crates/browser/src/proxy.rs`, `crates/gateway/tests/browser_security.rs` |
+| Tool browser đặc quyền và trace (SEC-02, SEC-03) | Evaluate, init script, import/export cookie và storage, upload, HAR, emulate đều hỏi mỗi lần và không bao giờ có session grant; approval gắn với đúng lời gọi; không tham số hay kết quả browser nào (text trang, text đã gõ, cookie, token) được lưu trong trace; gõ và nhấn phím vào ô password bị từ chối | `crates/gateway/tests/browser_security.rs` |
 | Installed browser | Off mặc định; scan chỉ đọc; probe binary user-writable phải có consent; Integrated lỗi không tự fallback | `discovery.rs` |
 | Chat output | Provider reply là `authority:none`, có provenance, không tự gọi tool/edit/commit/approve, không khởi động program/model API | `conversation.rs`, `agents.test.ts` |
 | Terms | Chat web unattended của ChatGPT, Claude và Gemini trái điều khoản; các backend web managed opt-in là ngoại lệ do owner tự bật kèm cảnh báo, mỗi backend một lần xác nhận (đối chiếu 09/12 và 15/12/2026) | [Provider terms](provider-terms.md) |
@@ -157,6 +159,7 @@ Mask/filter chạy **trước** enqueue/write: key/pattern secret, JWT/token/pri
 
 | Rủi ro | Vì sao còn | Hướng giảm thiểu |
 | --- | --- | --- |
+| Lọc mạng riêng | Proxy chỉ áp dụng cho Camoufox; backend Integrated và installed đã deprecated chỉ kiểm khi điều hướng và ở địa chỉ cuối; session khởi động khi `allowPrivateNetwork` bật vẫn không lọc cho tới khi đóng; một phán quyết được dùng lại 5 giây | Giữ `allowPrivateNetwork` tắt; đóng session sau khi tắt |
 | Browser DevTools port | Browser local có TCP loopback không auth; `--remote-debugging-pipe` không dùng portable trên Windows nếu không unsafe handle inheritance | Không chạy phần mềm local không đáng tin cùng OS account |
 | Process cùng user | Process user đã chạy có thể đọc IPC token file thuộc cùng user, dù không takeover window đã connect | Chỉ duyệt command đã hiểu |
 | Instruction/skill độc hại | `AGENTS.md` và skill body do workspace cung cấp, được gửi tới client như dữ liệu | Không tin instruction từ repo lạ |

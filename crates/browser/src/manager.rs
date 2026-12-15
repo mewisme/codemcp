@@ -17,10 +17,11 @@ use crate::launch::{
     open_shared, record_name,
 };
 use crate::page::{ElementRef, focus_js, locate_js, snapshot_js, valid_ref};
-use crate::policy::{check_url, within_origins};
+use crate::policy::{NetGuard, check_url, within_origins};
 use crate::profile::{
     ProfileError, ProfileKind, ProfileLease, ProfileManager, ProfileRecord, effective_headless,
 };
+use crate::proxy::PinProxy;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -47,6 +48,8 @@ pub struct Settings {
     pub camoufox_executable: Option<PathBuf>,
     /// The mode a private Camoufox session starts in when the caller names none: without a window (`true`) or with one.
     pub private_headless: bool,
+    /// Let browser tools reach private, loopback, link-local and internal destinations (off by default; owner-only).
+    pub allow_private_network: bool,
 }
 
 /// Manager settings.
@@ -73,6 +76,7 @@ impl Config {
                 headless: false,
                 camoufox_executable: None,
                 private_headless: true,
+                allow_private_network: false,
             },
             max_sessions: 3,
             max_per_owner: 2,
@@ -345,6 +349,10 @@ struct Inner {
     /// The Camoufox browser of each durable provider profile (by profile id), shared by the sessions using it.
     cf_shared: tokio::sync::Mutex<HashMap<String, Arc<CfShared>>>,
     profiles: ProfileManager,
+    /// The destination policy (SEC-01).
+    net: Arc<NetGuard>,
+    /// The filtering proxy, started with the first browser that needs it.
+    proxy: tokio::sync::OnceCell<PinProxy>,
 }
 
 /// A started engine connection and what it runs on.
@@ -402,6 +410,7 @@ impl Manager {
         integrated: Option<Arc<dyn IntegratedProvider>>,
     ) -> Self {
         let profiles = ProfileManager::new(cfg.profile_root.clone());
+        let net = Arc::new(NetGuard::new(cfg.settings.allow_private_network));
         // A window or gateway that died left its disposable profiles behind; no live browser owns them any more.
         profiles.sweep_private();
         Self {
@@ -416,6 +425,8 @@ impl Manager {
                 launching: AtomicU64::new(0),
                 shared: tokio::sync::Mutex::new(HashMap::new()),
                 cf_shared: tokio::sync::Mutex::new(HashMap::new()),
+                net,
+                proxy: tokio::sync::OnceCell::new(),
                 profiles,
             }),
         }
@@ -438,6 +449,9 @@ impl Manager {
 
     /// Applies new settings; sessions that are already open keep their backend.
     pub fn configure(&self, settings: Settings) {
+        self.inner
+            .net
+            .set_allow_private(settings.allow_private_network);
         *self
             .inner
             .settings
@@ -672,12 +686,14 @@ impl Manager {
         }
         if let Some(u) = spec.url {
             check_url(u)?;
-            if let Some(o) = &spec.allowed_origins
-                && !within_origins(u, o)
-            {
-                return Err(BrowserError::Denied(
-                    "that address is outside the origins this session may use".to_owned(),
-                ));
+            match &spec.allowed_origins {
+                Some(o) if !within_origins(u, o) => {
+                    return Err(BrowserError::Denied(
+                        "that address is outside the origins this session may use".to_owned(),
+                    ));
+                }
+                Some(_) => {}
+                None => self.inner.net.check(u).await?,
             }
         }
         if let Some(p) = spec.auth_profile
@@ -1031,6 +1047,7 @@ impl Manager {
             lease,
             main_world,
             env: std::collections::BTreeMap::new(),
+            proxy: self.filter_proxy().await?,
         })
         .await?;
         let Join::Joined = shared.join(headless, main_world) else {
@@ -1061,8 +1078,32 @@ impl Manager {
             lease,
             main_world,
             env: std::collections::BTreeMap::new(),
+            proxy: self.filter_proxy().await?,
         })
         .await
+    }
+
+    /// The filtering proxy a new Camoufox browser is pointed at (none while private networks are allowed: the browser then
+    /// connects directly).
+    async fn filter_proxy(&self) -> Result<Option<std::net::SocketAddr>, BrowserError> {
+        if self.inner.net.allows_private() {
+            return Ok(None);
+        }
+        let proxy = self
+            .inner
+            .proxy
+            .get_or_try_init(|| PinProxy::start(self.inner.net.clone()))
+            .await
+            .map_err(|_| {
+                BrowserError::Failed("the destination filter could not start".to_owned())
+            })?;
+        Ok(Some(proxy.addr()))
+    }
+
+    /// The destination policy, for tests that need one local origin next to refused ones.
+    #[doc(hidden)]
+    pub fn net_guard(&self) -> &NetGuard {
+        &self.inner.net
     }
 
     pub(crate) fn live(&self, s: &Session) -> Result<(), BrowserError> {
@@ -1180,13 +1221,23 @@ impl Manager {
             .await?;
         let v: Value = serde_json::from_str(&v).unwrap_or_default();
         let url = v["url"].as_str().unwrap_or("");
-        if let Some(allowed) = &s.allowed_origins
-            && !within_origins(url, allowed)
-        {
-            self.close(&s.owner, &s.id).await;
-            return Err(BrowserError::Denied(
-                "the page left the origins this session may use; the session was closed".to_owned(),
-            ));
+        match &s.allowed_origins {
+            Some(allowed) if !within_origins(url, allowed) => {
+                self.close(&s.owner, &s.id).await;
+                return Err(BrowserError::Denied(
+                    "the page left the origins this session may use; the session was closed"
+                        .to_owned(),
+                ));
+            }
+            Some(_) => {}
+            // The address the page ENDED on (after redirects and scripts) is judged again: a page that landed on a
+            // private destination is blanked and refused.
+            None => {
+                if let Err(e) = self.inner.net.check(url).await {
+                    let _ = s.conn.navigate("about:blank").await;
+                    return Err(e);
+                }
+            }
         }
         Ok(SessionInfo {
             id: s.id.clone(),
@@ -1238,6 +1289,9 @@ impl Manager {
         s: &Session,
         url: &str,
     ) -> Result<SessionInfo, BrowserError> {
+        if s.allowed_origins.is_none() {
+            self.inner.net.check(url).await?;
+        }
         self.fence_effect(s).await?;
         // Mark the current document: the new one will not carry the mark, which tells "the new page is loaded" apart
         // from "the old page is still the one reporting `complete`" (a same-URL navigation or a not-yet-committed one).

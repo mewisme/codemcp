@@ -12,10 +12,17 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+/// The tests serve their pages from loopback, which the default policy refuses: the flag is enabled here, explicitly.
+fn open_cfg(root: std::path::PathBuf) -> Config {
+    let mut c = Config::new(root);
+    c.settings.allow_private_network = true;
+    c
+}
+
 fn manager(tag: &str) -> Manager {
     let root = std::env::temp_dir().join(format!("cm-mp-root-{tag}-{}", std::process::id()));
     let current: CurrentGeneration = Arc::new(|| Some(1));
-    Manager::new(Config::new(root), current, None)
+    Manager::new(open_cfg(root), current, None)
 }
 
 fn spec(owner: &str) -> OpenSpec<'_> {

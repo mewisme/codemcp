@@ -178,7 +178,7 @@ async fn rig(tag: &str, ttl: Duration) -> Option<Rig> {
         let r = w
             .request(
                 "browser.configure",
-                json!({"backend": "camoufox", "camoufoxExecutable": exe, "headless": true}),
+                json!({"backend": "camoufox", "camoufoxExecutable": exe, "headless": true, "allowPrivateNetwork": true}),
             )
             .await;
         assert!(r.error.is_none(), "{:?}", r.error);

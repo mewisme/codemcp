@@ -201,6 +201,7 @@ fn transfer_json(t: &Transfer) -> Value {
 impl Hub {
     /// Creates the hub around an opened coordinator.
     pub fn new(coord: Coordinator, cfg: Config, token: String, recovered: bool) -> Arc<Self> {
+        let cfg_allow_private = cfg.browser_allow_private;
         let (cfg_profiles, cfg_browser, cfg_headless) = (
             cfg.state_dir.join("browser-profiles"),
             cfg.browser_path.clone(),
@@ -229,6 +230,7 @@ impl Hub {
                 // Room for the person's own sessions next to up to four managed agent tabs.
                 b.max_sessions = 8;
                 b.settings.headless = cfg_headless;
+                b.settings.allow_private_network = cfg_allow_private;
                 if cfg_browser.is_some() {
                     b.settings.backend = AdapterId::External;
                     b.settings.external_enabled = true;
@@ -498,7 +500,14 @@ impl Hub {
             }
             Some(_) => return Err(bad("camoufoxExecutable must be a path or null")),
         };
+        // Owner-only (this is an owner IPC method, never an MCP tool): off unless the owner says so, and it must be a boolean.
+        let allow_private_network = match p.get("allowPrivateNetwork") {
+            None => cur.allow_private_network,
+            Some(Value::Bool(b)) => *b,
+            Some(_) => return Err(bad("allowPrivateNetwork must be true or false")),
+        };
         self.browser.configure(codemcp_browser::Settings {
+            allow_private_network,
             backend,
             camoufox_executable,
             private_headless: p
@@ -754,6 +763,7 @@ impl Hub {
             "backend": s.backend.as_str(),
             "externalEnabled": s.external_enabled,
             "privateHeadless": s.private_headless,
+            "allowPrivateNetwork": s.allow_private_network,
             "adapters": status.iter().map(codemcp_browser::AdapterStatus::to_json).collect::<Vec<_>>(),
             "sessions": self.browser.summaries().iter().map(|x| json!({
                 "id": x.id, "adapter": x.adapter.as_str(), "provider": x.provider, "taskId": x.task_id,

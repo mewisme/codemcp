@@ -548,6 +548,21 @@ impl Manager {
             invalid("unknown key; use a name like Enter, Escape, Tab, ArrowDown, Backspace, F5 or one character")
         })?;
         self.with_tab(t, |s, tab| async move {
+            // A character would be typed into whatever has focus: never into a password field (sign in yourself).
+            if k.key.chars().count() == 1 {
+                let focus = self
+                    .eval(
+                        &s,
+                        "(() => { const a = document.activeElement; return a && a.tagName === 'INPUT' && String(a.type).toLowerCase() === 'password' ? 'password' : 'ok'; })()",
+                    )
+                    .await?;
+                if focus == "password" {
+                    return Err(BrowserError::Refused(
+                        "typing into password fields is refused: sign in yourself in the browser window"
+                            .to_owned(),
+                    ));
+                }
+            }
             self.effect(&s, tab.page.press_key(&k)).await?;
             Ok(json!({"pressed": k.key}))
         })

@@ -111,6 +111,7 @@ async fn the_selected_browser_status_follows_its_probe() {
     let exe = fake("status", "exit");
     let cur: codemcp_browser::CurrentGeneration = Arc::new(|| Some(1));
     let mut cfg = Config::new(root("status-profiles"));
+    cfg.settings.allow_private_network = true;
     cfg.settings.backend = AdapterId::External;
     cfg.settings.external_enabled = true;
     cfg.settings.external_executable = Some(exe.clone());

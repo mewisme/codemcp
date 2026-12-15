@@ -44,6 +44,7 @@ fn exe() -> Option<PathBuf> {
 
 fn manager(root: &Path, exe: PathBuf) -> Manager {
     let mut cfg = Config::new(root.to_path_buf());
+    cfg.settings.allow_private_network = true;
     cfg.settings.camoufox_executable = Some(exe);
     cfg.settings.headless = true;
     cfg.max_sessions = 6;
@@ -338,6 +339,7 @@ async fn window_mode_follows_the_profile_and_overrides_need_permission() {
     let root = temp_root("mode");
     // A host that can show windows: only then do the modes differ.
     let mut cfg = Config::new(root.clone());
+    cfg.settings.allow_private_network = true;
     cfg.settings.camoufox_executable = Some(exe);
     cfg.settings.headless = false;
     let m = Manager::new(cfg, Arc::new(|| Some(1)), None);

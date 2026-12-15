@@ -27,6 +27,9 @@ pub struct Config {
     pub browser_path: Option<PathBuf>,
     /// Run browser sessions without a visible window.
     pub browser_headless: bool,
+    /// Test fixtures only: start with private-network destinations allowed. There is no environment variable for it; the
+    /// owner turns it on through `browser.configure {allowPrivateNetwork}`.
+    pub browser_allow_private: bool,
     /// How long a provider verification stays recent when no sign-in tab is open to renew it.
     pub account_ttl: Duration,
     /// Test-only: replaces a provider's origin and sign-in address with a local mock page (id -> (origin, login url)).
@@ -71,6 +74,7 @@ impl Config {
                 std::env::var("CODEMCP_BROWSER_HEADLESS").as_deref(),
                 Ok("1" | "true")
             ),
+            browser_allow_private: false,
             account_ttl: Duration::from_millis(crate::accounts::DEFAULT_TTL_MS),
             account_origins: std::collections::HashMap::new(),
         })

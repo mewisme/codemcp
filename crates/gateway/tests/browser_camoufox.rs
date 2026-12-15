@@ -139,7 +139,7 @@ async fn tools_flow(exe: String) {
     let cfgr = w
         .request(
             "browser.configure",
-            json!({"backend": "camoufox", "camoufoxExecutable": exe, "headless": true}),
+            json!({"backend": "camoufox", "camoufoxExecutable": exe, "headless": true, "allowPrivateNetwork": true}),
         )
         .await;
     assert!(cfgr.error.is_none(), "{cfgr:?}");
@@ -419,7 +419,7 @@ async fn profiles_flow(exe: String) {
     w.activate().await;
     w.request(
         "browser.configure",
-        json!({"backend": "camoufox", "camoufoxExecutable": exe, "headless": true}),
+        json!({"backend": "camoufox", "camoufoxExecutable": exe, "headless": true, "allowPrivateNetwork": true}),
     )
     .await;
     let m = endpoint_of(&dir);

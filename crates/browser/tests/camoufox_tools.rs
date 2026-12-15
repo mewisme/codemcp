@@ -109,6 +109,7 @@ async fn env(tag: &str, max: usize) -> Option<Env> {
     let root = std::env::temp_dir().join(format!("cm-tools-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let mut cfg = Config::new(root.clone());
+    cfg.settings.allow_private_network = true;
     cfg.settings.camoufox_executable = Some(exe.into());
     cfg.settings.headless = true;
     cfg.max_sessions = max;
