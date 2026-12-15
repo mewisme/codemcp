@@ -25,7 +25,9 @@ use super::{
 use crate::hub::Hub;
 use crate::managed::config::backend_config_path;
 use codemcp_agents::managed::{AttemptPhase, BackendInfo, BackendKind, ExitInfo};
-use codemcp_browser::{AdapterId, ManagedBrowser, OpenSpec, SessionInfo};
+use codemcp_browser::{
+    AdapterId, ManagedBrowser, OpenExtras, OpenSpec, ProfileChoice, SessionInfo,
+};
 use codemcp_web_agent::{
     BootstrapInput, BootstrapTools, Driver, DriverError, DriverOptions, ErrorCode as DriverCode,
     Phase, PhaseFn, PreflightReport, SessionTab, SiteAdapter, TurnRequest, TurnResult,
@@ -137,10 +139,10 @@ impl WebBackend {
     }
 
     fn browser_choice(&self, hub: &Hub, cfg: &WebConfig) -> (AdapterId, ManagedBrowser) {
-        let adapter = if cfg.adapter == "installed" {
-            AdapterId::External
-        } else {
-            AdapterId::Integrated
+        let adapter = match cfg.adapter.as_str() {
+            "camoufox" => AdapterId::Camoufox,
+            "installed" => AdapterId::External,
+            _ => AdapterId::Integrated,
         };
         (
             adapter,
@@ -181,10 +183,22 @@ impl WebBackend {
             allowed_origins: None,
             url: None,
         };
-        let r = if adapter == AdapterId::External {
-            hub.browser.open_managed(spec, &choice).await
-        } else {
-            hub.browser.open(spec).await
+        let r = match adapter {
+            AdapterId::External => hub.browser.open_managed(spec, &choice).await,
+            // The provider's durable `managed-agent` profile: the account the person signed in to. Nothing else
+            // starts in its place when Camoufox is missing or the profile is busy.
+            AdapterId::Camoufox => {
+                hub.browser
+                    .open_with(
+                        spec,
+                        OpenExtras {
+                            profile: ProfileChoice::Managed(self.profile.id),
+                            ..OpenExtras::default()
+                        },
+                    )
+                    .await
+            }
+            AdapterId::Integrated => hub.browser.open(spec).await,
         };
         r.map_err(|e| e.to_string())
     }

@@ -143,15 +143,27 @@ struct Rig {
     base: String,
 }
 
+/// Camoufox (the provider's `managed-agent` profile) when CODEMCP_CAMOUFOX_EXE is set, else the machine's Chrome/Edge.
+fn camoufox_exe() -> Option<String> {
+    std::env::var("CODEMCP_CAMOUFOX_EXE").ok()
+}
+
 async fn rig(tag: &str, ttl: Duration) -> Option<Rig> {
-    let exe = codemcp_browser::detect_executable(None).or_else(|| {
-        println!("SKIPPED: no Chrome/Edge/Chromium installed");
+    let camoufox = camoufox_exe();
+    let exe = if camoufox.is_some() {
         None
-    })?;
+    } else {
+        Some(codemcp_browser::detect_executable(None).or_else(|| {
+            println!(
+                "SKIPPED: no Camoufox (CODEMCP_CAMOUFOX_EXE) and no Chrome/Edge/Chromium installed"
+            );
+            None
+        })?)
+    };
     let dir = temp_state_dir(tag);
     let base = mock_provider();
     let mut c = cfg(&dir);
-    c.browser_path = Some(exe);
+    c.browser_path = exe;
     c.account_ttl = ttl;
     c.account_origins = HashMap::from([
         ("chatgpt-web".to_owned(), (base.clone(), format!("{base}/"))),
@@ -162,6 +174,15 @@ async fn rig(tag: &str, ttl: Duration) -> Option<Rig> {
     let w = Client::connect(&dir, "wa", window()).await;
     w.register("/proj/a").await;
     w.activate().await;
+    if let Some(exe) = camoufox {
+        let r = w
+            .request(
+                "browser.configure",
+                json!({"backend": "camoufox", "camoufoxExecutable": exe, "headless": true}),
+            )
+            .await;
+        assert!(r.error.is_none(), "{:?}", r.error);
+    }
     Some(Rig { g, w, dir, base })
 }
 
@@ -213,7 +234,14 @@ async fn sign_in_is_verified_in_context_survives_the_tab_and_ages_without_openin
     // Sign in: a tab opens in the chosen backend, in the provider's own profile.
     let login = r.call("accounts.login", "chatgpt-web").await;
     assert_eq!(login["status"], "login_in_progress", "{login}");
-    assert_eq!(login["adapter"], "external");
+    assert_eq!(
+        login["adapter"],
+        if camoufox_exe().is_some() {
+            "camoufox"
+        } else {
+            "external"
+        }
+    );
     assert_eq!(login["loginTabOpen"], true);
     assert!(r.dir.join("browser-profiles/auth/chatgpt-web").exists());
     assert_eq!(

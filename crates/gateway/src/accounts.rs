@@ -8,7 +8,16 @@
 //! booleans about the page. Closing the tab keeps the profile but ages the verification: after the TTL the status is
 //! `unknown_stale`, never silently `connected`.
 
-use codemcp_browser::{AdapterId, BrowserError, Manager, OpenSpec};
+mod auto;
+
+pub use auto::{
+    CredentialBroker, CredentialError, Credentials, FlowOutcome, FormFlow, LoginFlow, Secret,
+    UserAction, WindowBroker, unsupported_reason,
+};
+
+use codemcp_browser::{
+    AdapterId, BrowserError, Manager, OpenExtras, OpenSpec, ProfileChoice, SessionInfo,
+};
 use codemcp_web_agent::sites::{chatgpt::ChatGpt, claude::Claude, gemini::Gemini};
 use codemcp_web_agent::{AuthEvidence, ChallengeProbe, SessionTab, SiteAdapter, eval_json};
 use serde_json::{Value, json};
@@ -402,6 +411,8 @@ pub struct Accounts {
     gates: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     ttl_ms: u64,
     verify_in_context: AtomicBool,
+    /// Reviewed automatic sign-ins by account (none in production, see [`auto`]).
+    flows: Mutex<HashMap<&'static str, Arc<dyn LoginFlow>>>,
     /// Test-only origin overrides (a local mock page); empty in production.
     overrides: HashMap<String, (String, String)>,
 }
@@ -427,6 +438,7 @@ impl Accounts {
             gates: Mutex::default(),
             ttl_ms,
             verify_in_context: AtomicBool::new(true),
+            flows: Mutex::default(),
             overrides,
         }
     }
@@ -588,6 +600,7 @@ impl Accounts {
         v["loginTabOpen"] = json!(tab);
         v["ttlMs"] = json!(self.ttl_ms);
         v["capabilities"] = chat_capabilities(p);
+        v["autoLogin"] = self.auto_login_json(p);
         v
     }
 
@@ -604,6 +617,30 @@ impl Accounts {
         json!({"providers": ACCOUNTS.iter().map(|p| self.describe(m, p, now)).collect::<Vec<_>>()})
     }
 
+    /// Opens a provider session on `adapter`. Camoufox runs it in the provider's durable `managed-agent` profile (the
+    /// one the managed agents use too), visibly when `login`; the other backends keep their own profile handling.
+    async fn open_provider(
+        m: &Manager,
+        adapter: AdapterId,
+        spec: OpenSpec<'_>,
+        login: bool,
+    ) -> Result<SessionInfo, BrowserError> {
+        match (adapter, spec.provider) {
+            (AdapterId::Camoufox, Some(provider)) => {
+                m.open_with(
+                    spec,
+                    OpenExtras {
+                        profile: ProfileChoice::Managed(provider),
+                        login,
+                        ..OpenExtras::default()
+                    },
+                )
+                .await
+            }
+            _ => m.open(spec).await,
+        }
+    }
+
     /// Opens (or reuses) the person's sign-in tab for a provider. The person authenticates by hand.
     pub async fn login(&self, m: &Manager, window: &str, id: &str) -> Result<Value, AccountError> {
         let p = account(id).ok_or(AccountError::Unknown)?;
@@ -616,14 +653,18 @@ impl Accounts {
         let settings = m.settings();
         let adapter = settings.backend;
         // The mock-origin test mode (never set outside tests) runs without a window.
-        if adapter == AdapterId::External && settings.headless && self.overrides.is_empty() {
+        let windowed = self.overrides.is_empty();
+        if adapter != AdapterId::Integrated && settings.headless && windowed {
             return Err(AccountError::NeedsUser(
-                "the installed browser is set to run without a window; signing in needs a visible window".to_owned(),
+                "the browser is set to run without a window; signing in needs a visible window"
+                    .to_owned(),
             ));
         }
         let url = self.login_url(p);
-        let session = m
-            .open(OpenSpec {
+        let session = Self::open_provider(
+            m,
+            adapter,
+            OpenSpec {
                 owner: USER_OWNER,
                 workspace: "",
                 generation: None,
@@ -635,19 +676,22 @@ impl Accounts {
                 task_id: None,
                 allowed_origins: None,
                 url: Some(&url),
-            })
-            .await
-            .map_err(AccountError::Browser)?;
+            },
+            // A person signs in by hand: Camoufox shows its window whatever the profile prefers afterwards.
+            windowed,
+        )
+        .await
+        .map_err(AccountError::Browser)?;
         self.logins
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(id.to_owned(), session.id);
         self.update(id, |r| {
             r.adapter = Some(adapter.as_str().to_owned());
-            r.profile_ref = Some(if adapter == AdapterId::External {
-                p.id.to_owned()
-            } else {
+            r.profile_ref = Some(if adapter == AdapterId::Integrated {
                 "editor".to_owned()
+            } else {
+                p.id.to_owned()
             });
             r.status = Status::LoginInProgress;
             r.last_error_code = None;
@@ -897,14 +941,16 @@ impl Accounts {
                 ));
             }
         }
-        if tab && m.settings().backend == AdapterId::External {
+        if tab && m.settings().backend != AdapterId::Integrated {
             return Err(AccountError::NeedsUser(
                 "the sign-in tab still uses this provider's profile; finish it (Done) before a chat can open".to_owned(),
             ));
         }
         let adapter = m.settings().backend;
-        let session = m
-            .open(OpenSpec {
+        let session = Self::open_provider(
+            m,
+            adapter,
+            OpenSpec {
                 owner: USER_OWNER,
                 workspace: spec.workspace,
                 generation: Some(spec.generation),
@@ -915,9 +961,11 @@ impl Accounts {
                 task_id: Some(spec.agent_id),
                 allowed_origins: Some(vec![self.origin(p)]),
                 url: Some(&self.chat_start(p)),
-            })
-            .await
-            .map_err(AccountError::Browser)?;
+            },
+            false,
+        )
+        .await
+        .map_err(AccountError::Browser)?;
         let script = mode_script_for(p.id).ok_or(AccountError::Unknown)?;
         let seen = match m
             .observe(USER_OWNER, Some(spec.generation), &session.id, script)

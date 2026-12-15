@@ -64,6 +64,23 @@ impl WebBackend {
                         json!({}),
                     );
                 }
+            } else if cfg.adapter == "camoufox" {
+                let installed = hub
+                    .browser
+                    .settings()
+                    .camoufox_executable
+                    .is_some_and(|p| p.is_file());
+                if !installed {
+                    return (
+                        item(
+                            "browser",
+                            false,
+                            "browser unavailable: the Camoufox browser is not installed (install it in Runtimes & Assets); nothing else is started in its place",
+                        ),
+                        not_checked("browser unavailable"),
+                        json!({}),
+                    );
+                }
             } else if codemcp_browser::detect_executable(cfg.chrome_path.as_deref().map(Path::new))
                 .is_none()
             {

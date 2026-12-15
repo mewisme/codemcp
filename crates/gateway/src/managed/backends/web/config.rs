@@ -26,7 +26,8 @@ pub struct WebConfig {
     pub connector_name: String,
     /// Optional app id of the connector, used as an extra way to recognise its mention chip.
     pub connector_app_id: Option<String>,
-    /// `integrated` (the editor's Integrated Browser, default) or `installed` (an installed Chrome).
+    /// `camoufox` (CodeMCP's Camoufox browser on the provider's own durable profile), `integrated` (the editor's
+    /// Integrated Browser, default until the legacy backends are removed) or `installed` (an installed Chrome).
     pub adapter: String,
     /// Agents that may run at once (1..=4).
     pub max_agents: usize,
@@ -34,7 +35,7 @@ pub struct WebConfig {
     pub response_grace_ms: u64,
     /// Time a final answer without a completion waits for a late `agent_complete`.
     pub no_completion_grace_ms: u64,
-    /// Absolute path of the ONE persistent browser profile (installed adapter only).
+    /// Absolute path of the ONE persistent browser profile (installed adapter only; Camoufox keeps its own).
     pub user_data_dir: Option<String>,
     /// Absolute path of the browser program (installed adapter only; default: the first installed browser).
     pub chrome_path: Option<String>,
@@ -155,8 +156,8 @@ impl WebConfig {
         }
         if let Some(v) = p.get("adapter") {
             match v.as_str() {
-                Some(a @ ("integrated" | "installed")) => c.adapter = a.to_owned(),
-                _ => return bad("adapter must be integrated or installed"),
+                Some(a @ ("integrated" | "installed" | "camoufox")) => c.adapter = a.to_owned(),
+                _ => return bad("adapter must be camoufox, integrated or installed"),
             }
         }
         if let Some(v) = p.get("maxAgents") {

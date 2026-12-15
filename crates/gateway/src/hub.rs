@@ -581,7 +581,7 @@ impl Hub {
 
     /// The person's provider sign-in operations (an editor user action, never an MCP tool).
     async fn accounts_call(
-        &self,
+        self: &Arc<Self>,
         window: &str,
         method: &str,
         p: &Value,
@@ -616,6 +616,14 @@ impl Hub {
                 .map_err(fail),
             "accounts.verify" => self.accounts.verify(&self.browser, id).await.map_err(fail),
             "accounts.finish" => self.accounts.finish(&self.browser, id).await.map_err(fail),
+            // Sign in without the person (credentials fetched from this window for this use only).
+            "accounts.autoLogin" => {
+                let broker = crate::accounts::WindowBroker::new(Arc::clone(self), window);
+                self.accounts
+                    .auto_login(&self.browser, &broker, id)
+                    .await
+                    .map_err(fail)
+            }
             "accounts.disconnect" => self
                 .accounts
                 .disconnect(&self.browser, id)
