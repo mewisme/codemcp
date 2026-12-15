@@ -1,8 +1,8 @@
 <h1 align="center">CodeMCP cho Visual Studio Code</h1>
 
 <p align="center">
-  <a href="https://marketplace.visualstudio.com/items?itemName=mewisme.codemcp"><img src="https://img.shields.io/visual-studio-marketplace/v/mewisme.codemcp?style=flat-square&amp;label=VS%20Marketplace" alt="Phiên bản VS Marketplace"></a>
-  <a href="https://marketplace.visualstudio.com/items?itemName=mewisme.codemcp"><img src="https://img.shields.io/visual-studio-marketplace/i/mewisme.codemcp?style=flat-square&amp;label=VS%20Installs" alt="Lượt cài đặt VS Marketplace"></a>
+  <a href="https://marketplace.visualstudio.com/items?itemName=mewisme.codemcp"><img src="https://vsmarketplacebadges.dev/version-short/mewisme.codemcp.svg?style=flat-square&amp;label=VS%20Marketplace" alt="Phiên bản VS Marketplace"></a>
+  <a href="https://marketplace.visualstudio.com/items?itemName=mewisme.codemcp"><img src="https://vsmarketplacebadges.dev/installs-short/mewisme.codemcp.svg?style=flat-square&amp;label=VS%20Installs" alt="Lượt cài đặt VS Marketplace"></a>
   <a href="https://open-vsx.org/extension/mewisme/codemcp"><img src="https://img.shields.io/open-vsx/v/mewisme/codemcp?style=flat-square&amp;label=Open%20VSX" alt="Phiên bản Open VSX"></a>
   <a href="https://open-vsx.org/extension/mewisme/codemcp"><img src="https://img.shields.io/open-vsx/dt/mewisme/codemcp?style=flat-square&amp;label=OVSX%20Downloads" alt="Lượt tải Open VSX"></a>
 </p>
