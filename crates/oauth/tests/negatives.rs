@@ -137,7 +137,7 @@ async fn invalid_requests_redirect_with_state_and_iss() {
     p.resource = Some("https://other.example/mcp".into());
     expect_redirect_error(&h, p, "invalid_target", Some("st4te")).await;
     let mut p = params(CIMD, CB);
-    p.state = Some("s".repeat(513));
+    p.state = Some("s".repeat(8193));
     expect_redirect_error(&h, p, "invalid_request", None).await;
     let mut p = params(CIMD, CB);
     p.state = Some("bad\nstate".into());

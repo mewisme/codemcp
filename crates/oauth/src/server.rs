@@ -33,7 +33,8 @@ const DCR_BODY_LIMIT: usize = 8 * 1024;
 const DCR_MAX_REDIRECTS: usize = 5;
 const DCR_UNUSED_TTL_MS: i64 = 3_600_000;
 const USED_CODE_RETENTION_MS: i64 = 10 * 60_000;
-const MAX_STATE_LEN: usize = 512;
+// Opaque to the server and only echoed back; Gemini sends about 2,400 characters.
+const MAX_STATE_LEN: usize = 8192;
 const SUBJECT: &str = "owner";
 const ACCESS_PREFIX: &str = "cm_at_";
 const REFRESH_PREFIX: &str = "cm_rt_";

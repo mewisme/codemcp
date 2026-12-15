@@ -281,7 +281,7 @@ describe("authorized clients", () => {
 });
 
 describe("connector clients", () => {
-  it("asks a name (Gemini by default) and the redirect URI, then shows id and secret once with a Copy button each", async () => {
+  it("asks a name and the redirect URI, then shows id and secret once with a Copy button each", async () => {
     const r = rig();
     const inputs: (string | undefined)[] = ["Gemini", "https://gemini.example/cb https://gemini.example/cb2"];
     r.d.ui.input = async (o) => { r.asked.push({ kind: "input", title: o.title, detail: o.prompt }); const v = inputs.shift(); if (v !== undefined && o.validate(v)) return undefined; return v; };
@@ -296,12 +296,12 @@ describe("connector clients", () => {
     expect(r.copied).toEqual([]);
     expect(JSON.stringify(r.d.state())).not.toContain("SECRET_VALUE_123");
   });
-  it("offers Gemini as the default name", async () => {
+  it("does not suggest a connector name", async () => {
     const r = rig();
-    let seen: string | undefined;
-    r.d.ui.input = async (o) => { seen ??= o.value; return undefined; };
+    let seen: string | undefined = "unset";
+    r.d.ui.input = async (o) => { seen = o.value; return undefined; };
     await createClient(r.d);
-    expect(seen).toBe("Gemini");
+    expect(seen).toBeUndefined();
     expect(r.calls).toEqual([]);
   });
   it("creates nothing when either question is dismissed, and refuses a redirect URI the gateway would refuse", async () => {

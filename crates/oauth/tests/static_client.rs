@@ -128,3 +128,24 @@ fn creation_is_validated_and_secrets_are_not_stored() {
     let listed = serde_json::to_string(&h.server.list_static_clients()).unwrap();
     assert!(!listed.contains(&a.client_secret) && !listed.contains(&b.client_secret));
 }
+
+#[tokio::test]
+async fn a_long_opaque_state_is_echoed_back_unchanged() {
+    // Gemini sends a state of about 2,400 characters.
+    let h = harness();
+    let made = h
+        .server
+        .create_static_client("Connector", &[REDIRECT.to_owned()])
+        .unwrap();
+    let state = "g".repeat(2500);
+    let mut p = params(&made.client.client_id, REDIRECT);
+    p.state = Some(state.clone());
+    let pc = h.server.begin_authorization(p, binding()).await.unwrap();
+    h.server
+        .decide(&pc.id, &pc.decision_token, approve_all(&["read"]))
+        .unwrap();
+    let BrowserPoll::Redirect(u) = h.server.poll_browser(&pc.id, SECRET) else {
+        panic!()
+    };
+    assert_eq!(q(&u)["state"], state);
+}
