@@ -208,8 +208,15 @@ exports.run = async function run() {
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args, _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } } }) });
       return (await r.json()).result;
     };
-    const listed = await call("browser_list", {});
-    assert.equal(listed.structuredContent.backend, "integrated", "the Integrated Browser is the default backend");
+    // Camoufox is the default backend. The Integrated Browser is now a deprecated choice a person saved; this section runs it that
+    // way, and the pages come from loopback, which the default destination policy refuses, so the owner switch is turned on here.
+    assert.equal((await call("browser_list", {})).structuredContent.backend, "camoufox", "Camoufox is the default backend");
+    const settings = vscode.workspace.getConfiguration("codemcp");
+    await settings.update("browser.backend", "integrated", vscode.ConfigurationTarget.Global);
+    await vscode.commands.executeCommand("_codemcp.gatewayRequest", "browser.configure", { allowPrivateNetwork: true });
+    let listed = await call("browser_list", {});
+    for (let i = 0; i < 40 && listed.structuredContent.backend !== "integrated"; i++) { await new Promise((r) => setTimeout(r, 250)); listed = await call("browser_list", {}); }
+    assert.equal(listed.structuredContent.backend, "integrated", "a saved Integrated Browser choice is kept");
     const [integrated, installed] = listed.structuredContent.adapters;
     assert.equal(installed.state, "disabled", "installed browsers are off by default");
     globalThis.__cmBrowserBackend = listed.structuredContent.available ? "integrated" : "unavailable:" + integrated.state;
@@ -260,6 +267,8 @@ exports.run = async function run() {
         server.close();
       }
     }
+    await settings.update("browser.backend", undefined, vscode.ConfigurationTarget.Global);
+    await vscode.commands.executeCommand("_codemcp.gatewayRequest", "browser.configure", { allowPrivateNetwork: false });
   }
 
   // The installed-browser backend end to end: the user's settings (written like the user would) reach the gateway and the
@@ -274,6 +283,7 @@ exports.run = async function run() {
     };
     const cfg = vscode.workspace.getConfiguration("codemcp");
     const G = vscode.ConfigurationTarget.Global;
+    await vscode.commands.executeCommand("_codemcp.gatewayRequest", "browser.configure", { allowPrivateNetwork: true });
     const server = http.createServer((req, res) => { res.setHeader("content-type", "text/html"); res.end("<title>Ext</title><p>installed browser page</p>"); });
     await new Promise((r) => server.listen(0, "127.0.0.1", r));
     const base = "http://127.0.0.1:" + server.address().port;
@@ -301,7 +311,8 @@ exports.run = async function run() {
     } finally {
       await vscode.commands.executeCommand("_codemcp.testApprovalDecision", undefined);
       await cfg.update("browser.external.enabled", false, G);
-      await cfg.update("browser.backend", "integrated", G);
+      await cfg.update("browser.backend", undefined, G);
+      await vscode.commands.executeCommand("_codemcp.gatewayRequest", "browser.configure", { allowPrivateNetwork: false });
       server.close();
     }
   }
