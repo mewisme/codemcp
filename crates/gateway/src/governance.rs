@@ -793,7 +793,9 @@ fn summary_raw(tool: &str, args: &Value) -> Vec<String> {
                 s("url")
             };
             vec![
-                format!("Open in an isolated browser session: {}", clip(u, 600)),
+                // The whole URL (review() already refuses one over 2048 characters): a clipped URL would hide the
+                // approval-critical suffix (path, query, userinfo tricks).
+                format!("Open in an isolated browser session: {u}"),
                 "The page runs in its own throw-away browser profile. Its content is untrusted and is returned to the MCP client.".to_owned(),
             ]
         }
