@@ -131,8 +131,8 @@ describe("status notices and semantic reference tables", () => {
     expect(css).toContain("grid-template-columns: 32px minmax(60px, 78px) 32px");
     expect(css).toContain(".cc-number-stepper .cc-field-number");
     expect(css).toContain(".cc-field-controls-switch");
-    expect(switchUi).toContain('size-4 data-[state=checked]:translate-x-4');
-    expect(switchUi).toContain('h-5 w-9');
+    expect(switchUi).toContain('size-[16px] data-[state=checked]:translate-x-[16px]');
+    expect(switchUi).toContain('h-[20px] w-[36px]');
   });
 
   it("draws facts and other read-only tables with the same accessible shadcn table design", () => {

@@ -1,14 +1,14 @@
 // One field of a form: its label, control, help, origin, impact and the states the host reports (invalid, read-only, conflict).
 // Controls are controlled by the draft store, keyed by field id, so a host refresh never remounts an input or cuts an IME composition.
 import * as React from "react";
-import { CircleAlert, Info, Minus, Plus, RotateCcw, Trash2, TriangleAlert, Undo2, X } from "lucide-react";
+import { CircleAlert, FolderOpen, Info, Minus, Plus, RotateCcw, Trash2, TriangleAlert, Undo2, X } from "lucide-react";
 import type { FieldValue, ResolvedField, ResolvedForm } from "@/ui/forms/types";
 import { t } from "@/lib/i18n";
 import { cn } from "cn";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { FieldDescription, FieldLabel } from "@/components/ui/field";
+import { FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -18,6 +18,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { fieldText, impactText, sameValue, shownValue, splitEntries, type Draft } from "@/webview/control-center/forms/logic";
+import { send } from "@/lib/bridge";
+import { onFormPicked } from "@/lib/host-state";
 import { formsStore, submitForm } from "@/webview/control-center/forms/session";
 
 interface ControlProps { form: ResolvedForm; d: Draft; f: ResolvedField; id: string; desc: string | undefined; disabled: boolean }
@@ -77,6 +79,29 @@ function TagsControl({ form, d, f, id, desc, disabled }: ControlProps) {
   );
 }
 
+/** A path field: the text input plus a button that opens the editor's dialog; the dialog's choice lands in the same draft. */
+function PathControl({ form, d, f, id, desc, disabled }: ControlProps) {
+  const current = formsStore.current(d, f);
+  React.useEffect(() => onFormPicked((p) => {
+    if (p.formId === form.formId && p.fieldId === f.id) formsStore.setValue(form.formId, f, p.value, p.value);
+  }), [form.formId, f]);
+  const label = f.pick === "folder" ? t("web.forms.fields.choose_folder", { label: f.label }) : t("web.forms.fields.choose_file", { label: f.label });
+  return (
+    <div className="flex w-full items-stretch gap-1.5">
+      <Input id={id} data-key={`field:${form.formId}:${f.id}`} className="cc-field-input flex-1" type="text" autoComplete="off" spellCheck={false} value={d.raw[f.id] ?? fieldText(current)} disabled={disabled} aria-describedby={desc} aria-invalid={d.errors[f.id] !== undefined ? true : undefined}
+        {...(f.placeholder !== undefined ? { placeholder: f.placeholder } : {})} {...(f.maxLength !== undefined ? { maxLength: f.maxLength } : {})}
+        onChange={(e) => formsStore.setValue(form.formId, f, e.currentTarget.value, e.currentTarget.value)} onKeyDown={onEnterSave(form)} />
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button type="button" size="icon-sm" variant="outline" className="h-auto w-[2.375rem] self-stretch shrink-0" disabled={disabled} data-key={`pick:${form.formId}:${f.id}`} aria-label={label}
+            onClick={() => send({ type: "form.pick", formId: form.formId, fieldId: f.id })}><FolderOpen className="size-4" aria-hidden="true" /></Button>
+        </TooltipTrigger>
+        <TooltipContent>{label}</TooltipContent>
+      </Tooltip>
+    </div>
+  );
+}
+
 function Control(p: ControlProps) {
   const { form, d, f, id, desc, disabled } = p;
   const formId = form.formId;
@@ -127,11 +152,12 @@ function Control(p: ControlProps) {
       );
     }
     case "number": {
-      const stepped = f.integer === true && f.min !== undefined && f.max !== undefined && f.max - f.min <= 64;
+      const step = f.integer === true && f.min !== undefined && f.max !== undefined ? (f.step ?? (f.max - f.min <= 64 ? 1 : undefined)) : undefined;
+      const stepped = step !== undefined;
       const numeric = typeof current === "number" ? current : undefined;
       const adjust = (delta: number): void => {
         if (numeric === undefined || disabled) return;
-        const value = Math.min(f.max ?? numeric, Math.max(f.min ?? numeric, numeric + delta));
+        const value = Math.min(f.max ?? numeric, Math.max(f.min ?? numeric, numeric + delta * (step ?? 1)));
         if (value !== numeric) formsStore.setValue(formId, f, value, String(value));
       };
       return (
@@ -175,8 +201,8 @@ function Control(p: ControlProps) {
     case "readonly":
       return <span id={id} className="[overflow-wrap:anywhere]">{fieldText(f.value) === "" ? t("web.legacy.forms.not_set") : fieldText(f.value)}</span>;
     case "text": case "url":
-      return (
-        <Input id={id} data-key={key} className="cc-field-input" style={{ width: `min(100%, max(16rem, ${Math.min(70, Math.max(24, (d.raw[f.id] ?? fieldText(current)).length + 8, (f.placeholder ?? "").length))}ch))` }} type={f.kind === "url" ? "url" : "text"} autoComplete="off" spellCheck={false} value={d.raw[f.id] ?? fieldText(current)} disabled={disabled} aria-describedby={desc} aria-invalid={invalid}
+      return f.pick !== undefined ? <PathControl {...p} /> : (
+        <Input id={id} data-key={key} className="cc-field-input" style={{ width: "100%" }} type={f.kind === "url" ? "url" : "text"} autoComplete="off" spellCheck={false} value={d.raw[f.id] ?? fieldText(current)} disabled={disabled} aria-describedby={desc} aria-invalid={invalid}
           {...(f.placeholder !== undefined ? { placeholder: f.placeholder } : {})} {...(f.maxLength !== undefined ? { maxLength: f.maxLength } : {})}
           onChange={(e) => formsStore.setValue(formId, f, e.currentTarget.value, e.currentTarget.value)} onKeyDown={onEnterSave(form)} />
       );
@@ -203,9 +229,8 @@ export function FieldRow({ form, d, f }: { form: ResolvedForm; d: Draft; f: Reso
   const formId = form.formId;
   const id = safeId(`ff-${formId}-${f.id}`);
   const err = d.errors[f.id];
-  const helpId = f.help ? `${id}-help` : undefined;
   const errId = err ? `${id}-err` : undefined;
-  const desc = [helpId, errId].filter((x): x is string => x !== undefined).join(" ");
+  const desc = errId ?? "";
   const disabled = f.readonlyReason !== undefined || d.pending;
   const dirty = formsStore.dirtyField(formId, f);
   const isSwitch = f.kind === "boolean";
@@ -215,12 +240,8 @@ export function FieldRow({ form, d, f }: { form: ResolvedForm; d: Draft; f: Reso
     f.defaultValue !== undefined && !sameValue(formsStore.current(d, f), f.defaultValue) && !d.pending;
   const configured = f.secret?.configured === true;
   const pendingRemove = d.removeSecret.has(f.id);
-  const metadata = f.kind !== "secret" &&
-    (f.defaultValue !== undefined || f.origin !== undefined || f.help !== undefined);
-  // Keep safety-critical explanations visible even before the info popover opens.
-  const fullHelp = f.kind === "secret" || f.id === "logs.logInput" ||
-    f.id.startsWith("cloudflare.named.allowed") || f.id === "cloudflare.named.scopes" ||
-    f.id === "browser.external.enabled" || f.id === "ast.downloadGrammars";
+  // The explanation lives in the info card beside the label (help, effect, default, source); nothing repeats it under the label.
+  const metadata = f.defaultValue !== undefined || f.origin !== undefined || f.help !== undefined;
 
   return (
     <div data-field={f.id} data-kind={f.kind} data-dirty={dirty ? "true" : undefined}
@@ -248,10 +269,6 @@ export function FieldRow({ form, d, f }: { form: ResolvedForm; d: Draft; f: Reso
             </Popover>
           ) : null}
         </div>
-        {f.help ? (
-          <FieldDescription id={helpId} className={cn("cc-setting-help", fullHelp && "cc-setting-help-full")}
-            title={f.help}>{f.help}</FieldDescription>
-        ) : null}
       </div>
 
       <div className={cn("cc-field-controls", isSwitch && "cc-field-controls-switch")}>
@@ -261,7 +278,7 @@ export function FieldRow({ form, d, f }: { form: ResolvedForm; d: Draft; f: Reso
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button type="button" size="icon-sm" variant="ghost" data-key={`reset:${formId}:${f.id}`}
-                  aria-label={t("web.legacy.forms.reset_to_default")} className="cc-field-reset"
+                  aria-label={t("web.legacy.forms.reset_to_default")} className="cc-field-reset h-[2.375rem] w-[2.375rem]"
                   onClick={() => formsStore.resetToDefault(formId, f)}><RotateCcw aria-hidden="true" /></Button>
               </TooltipTrigger>
               <TooltipContent>{t("web.legacy.forms.reset_to_default")}</TooltipContent>

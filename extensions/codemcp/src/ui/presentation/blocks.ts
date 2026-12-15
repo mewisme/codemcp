@@ -1,6 +1,6 @@
 // The shapes the host and the Control Center page exchange. Types only, no imports of runtime code, so the page bundle and
 // the host share one definition.
-import type { FormResult, FormCancel, FormSubmit, ResolvedForm } from "../forms/types.js";
+import type { FormResult, FormCancel, FormPick, FormPicked, FormSubmit, ResolvedForm } from "../forms/types.js";
 import type { ActionId, Button, Route } from "./actions.js";
 
 /** The forms a page shows, by form id, as the host resolved them just before the page was built. */
@@ -47,7 +47,7 @@ export type Block =
   | { t: "metrics"; label: string; items: { label: string; value: string; icon?: string; tone?: Tone }[] }
   | { t: "list"; label: string; items: Item[]; layout?: "rows" | "tiles"; empty?: { title: string; text: string; actions?: Button[] } }
   | { t: "split"; label: string; primary: Block[]; detail: Block[] }
-  | { t: "settingsGroups"; query: string; groups: { id: string; title: string; forms: ResolvedForm[] }[] }
+  | { t: "settingsGroups"; query: string; /** The search box: drawn in the same card as the category list. */ head: Block[]; groups: { id: string; title: string; forms: ResolvedForm[] }[] }
   | { t: "facts"; items: { k: string; v: string }[] }
   | { t: "buttons"; label: string; items: Button[]; layout?: "equal" | "related" | "fluid" }
   | { t: "disclosure"; summary: string; blocks: Block[]; open?: boolean }
@@ -57,7 +57,7 @@ export type Block =
   | { t: "pre"; label: string; text: string }
   | { t: "terms"; items: { term: string; text: string }[] }
   | { t: "table"; label: string; head: string[]; rows: (string | Cell)[][] }
-  | { t: "grid"; label: string; head: string[]; rows: GridRow[]; /** Index of the column to emphasise (the current one). */ highlightCol?: number; /** Disable pagination for concise reference inventories; all rows are displayed. */ pagination?: boolean; empty?: { title: string; text: string }; /** Density hint for shorter grids; both compact and regular grids keep readable column minimums and horizontal scroll. */ compact?: boolean; /** Prefer roomier one-line columns for log-like data (all table cells remain on one line). */ nowrap?: boolean }
+  | { t: "grid"; label: string; head: string[]; rows: GridRow[]; /** Index of the column to emphasise (the current one). */ highlightCol?: number; /** Disable pagination for concise reference inventories; all rows are displayed. */ pagination?: boolean; empty?: { title: string; text: string }; /** Density hint for shorter grids; both compact and regular grids keep readable column minimums and horizontal scroll. */ compact?: boolean; /** Prefer roomier one-line columns for log-like data (all table cells remain on one line). */ nowrap?: boolean; /** The rows are only the newest part of a longer list the host keeps: `total` rows exist, and `more` is sent when the person pages past what is loaded. Filtering and sorting belong to the host then (the grid offers neither). */ remote?: { total: number; more: Button }; /** Rows whose cell in column `col` is one of `values` start hidden by that column's filter; the person can show them again. */ hideByDefault?: { col: number; values: string[] } }
   | { t: "radios"; label: string; hint?: string; action: ActionId; items: { id: string; label: string; text: string; checked: boolean }[] }
   | { t: "search"; label: string; value: string }
   /** An editable form the host described (values, constraints, where each value comes from); never carries a secret value. */
@@ -86,12 +86,15 @@ export interface Shell {
   chips: { label: string; status: string; tone: Tone; icon: string; route: Route }[];
   /** Grouped destinations (Core, Integrations, Advanced); exactly one item is current. */
   nav: NavGroup[];
+  /** The shell of a details tab: only the page, no header, no navigation. */
+  detail?: true;
 }
 
 export type HostMessage =
   | { type: "state"; seq: number; shell: Shell; page: Page }
   | { type: "notice"; level: "info" | "error"; text: string }
-  | FormResult;
+  | FormResult
+  | FormPicked;
 
 export type WebviewMessage =
   | { type: "ready" }
@@ -99,4 +102,5 @@ export type WebviewMessage =
   | { type: "action"; action: ActionId; target?: string }
   | { type: "filter"; value: string }
   | FormSubmit
-  | FormCancel;
+  | FormCancel
+  | FormPick;

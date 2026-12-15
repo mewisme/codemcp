@@ -79,6 +79,7 @@
   "command.managed.check.title": "Kiểm tra mức sẵn sàng của tác nhân được quản lý",
   "command.managed.showAgents.title": "Hiển thị tác nhân được quản lý",
   "command.managed.cancel.title": "Hủy tác nhân được quản lý",
+  "command.managed.delete.title": "Xoá tác nhân được quản lý",
   "command.managed.configureConnector.title": "Đặt trình kết nối của tác nhân được quản lý",
   "command.managed.chooseBrowser.title": "Chọn trình duyệt cho tác nhân được quản lý",
   "command.managed.setProfile.title": "Đặt thư mục hồ sơ Chrome cho tác nhân được quản lý",

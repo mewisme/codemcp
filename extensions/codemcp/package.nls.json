@@ -79,6 +79,7 @@
   "command.managed.check.title": "Check Managed Agents Readiness",
   "command.managed.showAgents.title": "Show Managed Agents",
   "command.managed.cancel.title": "Cancel Managed Agent",
+  "command.managed.delete.title": "Delete Managed Agent",
   "command.managed.configureConnector.title": "Set Managed Agents Connector",
   "command.managed.chooseBrowser.title": "Choose Browser for Managed Agents",
   "command.managed.setProfile.title": "Set Chrome Profile Folder for Managed Agents",

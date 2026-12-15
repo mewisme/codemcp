@@ -2,7 +2,7 @@
 // error text, the message is dropped); whether a value is acceptable (a hostname, a port) is decided by the host at save time
 // with a message the person can read. Field ids must be listed by the form in the registry, with the declared kind.
 import { FORM_BY_ID, fieldsOf, type FieldDef } from "./registry.js";
-import type { FieldValue, FormCancel, FormChange, FormSubmit, SecretChange } from "./types.js";
+import type { FieldValue, FormCancel, FormChange, FormPick, FormSubmit, SecretChange } from "./types.js";
 
 /** The most the page may send for one form message, serialised. */
 export const MAX_FORM_BYTES = 64 * 1024;
@@ -71,3 +71,20 @@ export function decodeFormCancel(raw: object): FormCancel | undefined {
   return typeof formId === "string" && FORM_BY_ID.has(formId) ? { type: "form.cancel", formId } : undefined;
 }
 
+
+/** A pick request names a text field the registry marks as a path; anything else is dropped. */
+export function decodeFormPick(raw: object): FormPick | undefined {
+  if (!only(raw, ["type", "formId", "fieldId"])) return undefined;
+  const formId: unknown = Reflect.get(raw, "formId");
+  const fieldId: unknown = Reflect.get(raw, "fieldId");
+  if (typeof formId !== "string" || typeof fieldId !== "string") return undefined;
+  const form = FORM_BY_ID.get(formId);
+  const f = form ? fieldsOf(form).find((x) => x.id === fieldId) : undefined;
+  return f?.pick !== undefined && f.kind === "text" && f.legacy === undefined ? { type: "form.pick", formId, fieldId } : undefined;
+}
+
+/** What kind of path a field holds, when the registry says it holds one. */
+export function pickKindOf(formId: string, fieldId: string): "file" | "folder" | undefined {
+  const form = FORM_BY_ID.get(formId);
+  return form ? fieldsOf(form).find((x) => x.id === fieldId)?.pick : undefined;
+}

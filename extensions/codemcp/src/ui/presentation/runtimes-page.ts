@@ -95,7 +95,7 @@ function bunBlocks(f: RuntimesFacts, a: AssetFact, now: number): Block[] {
       { k: t("presentation.runtimes_page.publisher_signature"), v: p.signed ? t("presentation.runtimes_page.signed") : t("presentation.runtimes_page.not_signed_this_proves_the_bytes") },
       { k: t("presentation.pages.source"), v: plain(p.source, 60) },
       { k: t("presentation.runtimes_page.release_asset"), v: t("presentation.runtimes_page.value_in_value2", { value: plain(p.assetName, 60), value2: plain(p.tag, 40) }) },
-      { k: t("presentation.runtimes_page.sha_256_of_the_archive"), v: `${plain(p.archiveSha256.slice(0, 16), 20)}…` },
+      { k: t("presentation.runtimes_page.sha_256_of_the_archive"), v: plain(p.archiveSha256, 64) },
       ...(p.stale ? [{ k: t("presentation.runtimes_page.standing_in"), v: t("presentation.runtimes_page.an_earlier_install_is_in_use") }] : []),
     ] });
   }
@@ -162,7 +162,6 @@ function pendingItems(f: RuntimesFacts, now: number): Item[] {
 function unavailable(f: RuntimesFacts): string[] {
   const out: string[] = [];
   if (!f.trusted) out.push(t("presentation.runtimes_page.this_workspace_is_not_trusted_so"));
-  if (!f.activation) out.push(t("presentation.runtimes_page.no_workspace_is_active_on_this"));
   for (const r of f.runtimes) {
     if (r.state === "ready") continue;
     const why = r.state === "disabled" ? t("presentation.runtimes_page.it_is_turned_off_in_settings") : r.state === "unsupported" ? t("presentation.runtimes_page.this_platform_is_not_supported") : r.state === "provisioning" ? t("presentation.runtimes_page.it_is_still_being_installed") : r.reason !== undefined ? plain(r.reason, 200) : t("presentation.runtimes_page.it_could_not_be_checked");
@@ -171,23 +170,15 @@ function unavailable(f: RuntimesFacts): string[] {
   return out;
 }
 
-function summary(f: RuntimesFacts): { tone: Tone; icon: string; title: string; text: string } {
+/** What is wrong or partly wrong; undefined when both runtimes are ready (nothing to say then). */
+function summary(f: RuntimesFacts): { tone: Tone; icon: string; title: string; text: string } | undefined {
   const bun = f.runtimes.find((r) => r.runtime === "bun");
   const py = f.runtimes.find((r) => r.runtime === "python");
   const ready = [bun, py].filter((r) => r?.state === "ready").length;
-  if (ready === 2) return { tone: "ok", icon: "pass-filled", title: t("presentation.runtimes_page.javascript_typescript_and_python_are_ready"), text: t("presentation.runtimes_page.eval_can_start_kernels_for_both") };
+  if (ready === 2) return undefined;
   if (ready === 1) return { tone: "warn", icon: "info", title: bun?.state === "ready" ? t("presentation.runtimes_page.javascript_and_typescript_are_ready_python") : t("presentation.runtimes_page.python_is_ready_javascript_and_typescript"), text: t("presentation.runtimes_page.the_list_below_says_why") };
   return { tone: "warn", icon: "warning", title: t("presentation.runtimes_page.eval_has_no_runtime_it_can"), text: t("presentation.runtimes_page.the_list_below_says_why_and") };
 }
-
-const help = (): Block => ({ t: "disclosure", summary: t("presentation.runtimes_page.what_you_should_know"), open: true, blocks: [{ t: "terms", items: [
-  { term: t("presentation.runtimes_page.eval_runs_code_with_your_permissions"), text: t("presentation.runtimes_page.code_an_mcp_client_sends_to") },
-  { term: t("presentation.runtimes_page.where_bun_comes_from"), text: t("presentation.runtimes_page.bun_is_downloaded_from_the_official") },
-  { term: t("presentation.runtimes_page.python_is_optional"), text: t("presentation.runtimes_page.codemcp_uses_a_python_3_you") },
-  { term: t("presentation.runtimes_page.packages_you_install"), text: t("presentation.runtimes_page.installing_packages_from_a_project_pip") },
-  { term: t("presentation.runtimes_page.remote_windows"), text: t("presentation.runtimes_page.in_wsl_ssh_and_dev_containers") },
-  { term: t("presentation.runtimes_page.offline"), text: t("presentation.runtimes_page.without_a_network_an_installed_version") },
-] }] });
 
 export function runtimesBlocks(st: UiState, forms: Forms): Block[] {
   const f = st.runtimes;
@@ -201,11 +192,10 @@ export function runtimesBlocks(st: UiState, forms: Forms): Block[] {
     });
   } else {
     const s = summary(f);
-    blocks.push({ t: "banner", ...s });
+    if (s) blocks.push({ t: "banner", ...s });
     if (f.settings.problems.length > 0) blocks.push({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.runtimes_page.some_settings_were_ignored"), text: f.settings.problems.map((p) => plain(p, 200)).join(" ") });
-    blocks.push({ t: "heading", text: t("presentation.runtimes_page.what_is_unavailable_and_why"), level: 2 });
     const un = unavailable(f);
-    blocks.push(un.length === 0 ? { t: "text", text: t("presentation.runtimes_page.nothing_every_runtime_is_ready_and") } : { t: "steps", label: t("presentation.runtimes_page.unavailable_now"), bullets: true, items: un });
+    if (un.length > 0) blocks.push({ t: "heading", text: t("presentation.runtimes_page.what_is_unavailable_and_why"), level: 2 }, { t: "steps", label: t("presentation.runtimes_page.unavailable_now"), bullets: true, items: un });
     blocks.push({ t: "text", small: true, text: t("presentation.runtimes_page.this_host", { host: plain(f.platform, 30), value: f.remote !== null ? ` · ${t("ui.models.remote_remotename", { remoteName: plain(f.remote, 30) })}` : ` · ${t("common.local")}` }) });
     for (const a of f.assets) blocks.push(...bunBlocks(f, a, st.now));
     blocks.push(...pythonBlocks(f));
@@ -217,13 +207,12 @@ export function runtimesBlocks(st: UiState, forms: Forms): Block[] {
       ...(f.grammars.invalid > 0 ? [{ k: t("presentation.runtimes_page.damaged"), v: String(f.grammars.invalid) }] : []),
       { k: t("presentation.runtimes_page.downloads"), v: f.grammars.downloadsAllowed ? t("presentation.runtimes_page.allowed_after_you_approve_each_one_label") : t("presentation.runtimes_page.off_setting_codemcp_ast_downloadgrammars") },
     ] });
-    blocks.push({ t: "heading", text: t("presentation.runtimes_page.active_eval_kernels"), level: 2 });
-    blocks.push({ t: "list", label: t("presentation.runtimes_page.active_eval_kernels"), items: kernelItems(f), empty: { title: t("presentation.runtimes_page.no_kernels"), text: f.activation ? t("presentation.runtimes_page.a_kernel_starts_when_an_mcp") : t("presentation.runtimes_page.no_workspace_is_active_on_this_2") } });
-    blocks.push({ t: "heading", text: t("presentation.runtimes_page.downloads_in_progress"), level: 2 });
-    blocks.push({ t: "list", label: t("presentation.runtimes_page.downloads_in_progress"), items: pendingItems(f, st.now), empty: { title: t("presentation.runtimes_page.no_downloads_running"), text: t("presentation.runtimes_page.downloads_also_appear_on_the_operations") } });
+    const kernels = kernelItems(f);
+    if (kernels.length > 0) blocks.push({ t: "heading", text: t("presentation.runtimes_page.active_eval_kernels"), level: 2 }, { t: "list", label: t("presentation.runtimes_page.active_eval_kernels"), items: kernels });
+    const pending = pendingItems(f, st.now);
+    if (pending.length > 0) blocks.push({ t: "heading", text: t("presentation.runtimes_page.downloads_in_progress"), level: 2 }, { t: "list", label: t("presentation.runtimes_page.downloads_in_progress"), items: pending });
   }
   const form = forms.get("settings.runtimes");
   if (form) blocks.push({ t: "heading", text: t("presentation.pages.settings"), level: 2 }, { t: "form", form });
-  blocks.push(help());
   return blocks;
 }

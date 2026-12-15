@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ACTIONS, ACTION_IDS, ROUTES, type Button } from "../src/ui/presentation/actions.js";
+import { ACTIONS, ACTION_IDS, ROUTES, isDetailRoute, type Button } from "../src/ui/presentation/actions.js";
 import type { Block } from "../src/ui/presentation/blocks.js";
 import { ago, plain, truncate } from "../src/ui/presentation/copy.js";
 import { freshView, pageOf, shellOf, topicsFor } from "../src/ui/presentation/pages.js";
@@ -119,12 +119,11 @@ describe("connections tell absent, off, retrying and rejected apart", () => {
     expect(by(snap({ openai: { enabled: true, tunnelId: "t", hasCredential: true, state: "authFailed", rejectedStatus: 401 } }), "openai")).toMatchObject({ status: "Credentials rejected", health: "blocked" });
     expect(by(snap({ openai: { enabled: true, tunnelId: "t", hasCredential: true, state: "connected" } }), "openai")).toMatchObject({ status: "Connected", health: "connected" });
   });
-  it("cloudflare named and quick; quick is flagged as development only and public while running", () => {
+  it("cloudflare named and quick; quick is public while running", () => {
     expect(by(snap(), "cloudflare-named").status).toBe("Not set up");
     const running = snap({ cloudflare: { namedEnabled: false, hasNamedToken: true, named: { configured: false }, quick: { configured: true, state: "ready", routesReady: true, url: "https://x.trycloudflare.com/?token=SECRETSECRETSECRETSECRETSECRET" } } });
     expect(by(running, "cloudflare-named").status).toBe("Off");
     const q = by(running, "cloudflare-quick");
-    expect(q.title).toContain("development only");
     expect(q.status).toBe("Running (public URL)");
     expect(q.tone).toBe("warn");
     expect(by(snap(), "cloudflare-quick").actions[0]).toMatchObject({ action: "cloudflare.startQuick" });
@@ -296,20 +295,17 @@ describe("every Control Center page is built from state, never from demo content
   it("tools pages are unavailable-honest, bounded and filterable", () => {
     const rows = Array.from({ length: 250 }, (_, i) => traceCall({ firstSeq: 1000 - i, spanId: `sp-${String(i).padStart(32, "0")}`, tool: i % 2 ? "read_file" : "run_command", principal: i % 2 ? "alice" : "bob" }));
     // With nothing selected the list has the whole page (no split); with a selected call it sits beside its details.
-    const grid = (st: ReturnType<typeof state>): { rows: unknown[] } | undefined => {
-      const blocks = pageOf("tools.activity", st, freshView()).blocks;
-      const split = blocks.find((b) => b.t === "split");
-      return (split && split.t === "split" ? split.primary : blocks).find((b) => b.t === "grid") as { rows: unknown[] } | undefined;
-    };
+    const grid = (st: ReturnType<typeof state>): { rows: unknown[]; remote?: { total: number } } | undefined => pageOf("tools.activity", st, freshView()).blocks.find((b) => b.t === "grid") as { rows: unknown[]; remote?: { total: number } } | undefined;
     // Every row the feed holds is drawn (the feed pages by cursor): the old fixed ceiling of 100 rows is gone.
     expect(grid(state({ trace: traceView({ rows, total: 600, hasMore: true }) }))?.rows.length).toBe(250);
-    expect(JSON.stringify(pageOf("tools.activity", state({ trace: traceView({ rows, total: 600, hasMore: true }) }), freshView()))).toContain("Showing 250 of 600 matching calls.");
+    // The grid is told how many calls exist, so its pager counts every page and asks for the rest as it is reached.
+    expect(grid(state({ trace: traceView({ rows, total: 600, hasMore: true }) }))?.remote).toMatchObject({ total: 600, more: { action: "ui.trace.more" } });
     expect(JSON.stringify(pageOf("tools.activity", state({ trace: undefined }), freshView()))).toContain("has not answered");
     expect(JSON.stringify(pageOf("tools.memory", state({ memory: undefined }), freshView()))).toContain("Memory unavailable");
     expect(JSON.stringify(pageOf("tools.skills", state({ skills: undefined, skillsError: "host gone" }), freshView()))).toContain("host gone");
   });
   it("every page opens with the destinations in the same groups and order, and exactly one is current", () => {
-    for (const route of ROUTES) {
+    for (const route of ROUTES.filter((r) => !isDetailRoute(r))) {
       const shell = shellOf(state(), route);
       expect(shell.nav.map((g) => [g.label, g.items.map((n) => n.route)])).toEqual([
         ["Core", ["overview", "operations", "permissions", "connections", "authentication"]],

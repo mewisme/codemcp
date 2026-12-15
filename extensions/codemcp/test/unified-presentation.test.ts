@@ -14,7 +14,7 @@ describe("Unified Webview layouts", () => {
     const groups = new Map([["settings.general", form("settings.general", "General")], ["settings.runtimes", form("settings.runtimes", "Runtimes")]]);
     const page = settingsBlocks("", groups);
     const layout = page.find((b) => b.t === "settingsGroups");
-    expect(layout).toMatchObject({ t: "settingsGroups", query: "", groups: [
+    expect(layout).toMatchObject({ t: "settingsGroups", query: "", head: [{ t: "search" }], groups: [
       { id: "settings.general", title: "General" }, { id: "settings.runtimes", title: "Runtimes" },
     ] });
     expect(page.some((b) => b.t === "form")).toBe(false);

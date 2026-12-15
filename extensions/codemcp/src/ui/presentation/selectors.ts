@@ -7,7 +7,7 @@ import { cloudflareNamedHealth, cloudflareQuickHealth, nativeHealth, openaiHealt
 import { computeOverall, type Snapshot } from "../status.js";
 import type { Button } from "./actions.js";
 import type { Tone } from "./blocks.js";
-import { ago, devOnlySuffix, ingressLabel, kindLabel, modeFallbacks, modeWord, plain, providerName, span, stateLabel } from "./copy.js";
+import { ago, ingressLabel, kindLabel, modeFallbacks, modeWord, plain, providerName, span, stateLabel } from "./copy.js";
 
 
 export interface Summary {
@@ -275,7 +275,7 @@ export function connectionSummaries(s: Snapshot): Summary[] {
       else out.push({ ...n0, status: st === "retrying" ? t("common.reconnecting") : t("common.connecting"), tone: "warn", health: "degraded", icon: "sync", actions: [reconnect, off] });
     }
     const qh = cloudflareQuickHealth(c);
-    const q0: Omit<Summary, "status" | "tone" | "health" | "icon" | "actions"> = { id: "cloudflare-quick", title: `${t("ui.models.cloudflare_quick_tunnel")}${devOnlySuffix()}`, detail: safe(qh.detail, 200) };
+    const q0: Omit<Summary, "status" | "tone" | "health" | "icon" | "actions"> = { id: "cloudflare-quick", title: t("ui.models.cloudflare_quick_tunnel"), detail: safe(qh.detail, 200) };
     out.push(c.quick.configured
       ? { ...q0, status: qh.health === "connected" ? t("presentation.selectors.running_public_url") : qh.health === "blocked" ? t("common.error") : t("common.starting_2"), tone: qh.health === "blocked" ? "error" : "warn", health: qh.health, icon: "globe", actions: [{ label: t("common.stop"), icon: "debug-stop", action: "cloudflare.stopQuick", primary: true }] }
       : { ...q0, status: t("common.not_running"), tone: "neutral", health: "inactive", icon: "circle-outline", actions: [{ label: t("presentation.connections_page.start"), icon: "play", action: "cloudflare.startQuick" }] });

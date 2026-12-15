@@ -22,7 +22,6 @@ export function modeWord(id: string): string | undefined {
 }
 
 /** The suffix the development-only connection title carries; stripped where the title is shown in a short list. */
-export const devOnlySuffix = (): string => t("presentation.copy.development_only");
 
 export const manualChatNote = (): string => t("presentation.copy.codemcp_does_not_send_messages_for");
 export const manualChatSteps = (): string[] => [

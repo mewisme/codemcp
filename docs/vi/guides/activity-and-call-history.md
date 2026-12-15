@@ -46,7 +46,7 @@ Retention: call đã hoàn tất mặc định **30 ngày** (chọn 7/30/90/365)
 
 Danh sách hiển thị ngay khi có call, **không cần Refresh hoặc polling**. **Pause display** chỉ đóng băng phần nhìn; recording/stream vẫn hoạt động và UI đếm số call mới. **Resume** bắt kịp. Ẩn tab sẽ unsubscribe; mở lại resume từ cursor cũ hoặc hiện banner **History gap** nếu không replay được, rồi reload store.
 
-**Open live log** mở output channel có một dòng mỗi event khi nó đang mở, **không chứa payload input/output**. Danh sách được phân trang bằng cursor, **Load older calls** cho phép xem lịch sử cũ; bộ đếm dùng toàn store, không chỉ page đang hiển thị.
+**Open live log** mở output channel có một dòng mỗi event khi nó đang mở, **không chứa payload input/output**. 100 call mới nhất được đọc trước; bộ phân trang đếm mọi call trong store và khi chuyển tới trang chưa tải thì đọc tiếp 100 call tiếp theo theo cursor, nên xem được toàn bộ lịch sử. Chip trạng thái, phạm vi và ô tìm kiếm lọc ngay ở gateway nên áp dụng cho mọi trang, không chỉ phần đã tải. Mỗi call mở chi tiết (input, output, thay đổi, timeline, artifact) trong một tab riêng. Cột Caller hiện tên ứng dụng khách OAuth nếu gateway biết, nếu không thì hiện transport tương ứng. Bộ đếm dùng toàn store, không chỉ page đang hiển thị.
 
 ## Chi tiết, export và xóa
 

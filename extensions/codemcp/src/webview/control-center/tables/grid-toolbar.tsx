@@ -4,7 +4,6 @@ import { type Column, type ReactTable, Subscribe } from "@tanstack/react-table";
 import { ListFilter, X } from "lucide-react";
 import * as React from "react";
 import { DataTableFacetedFilter } from "@/components/data-table/data-table-faceted-filter";
-import { DataTableViewOptions } from "@/components/data-table/data-table-view-options";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -78,7 +77,7 @@ export function GridToolbar({ table, plan, collapsed, label }: { table: GridTabl
   const selects = columns.filter((c) => c.columnDef.meta?.variant === "select");
   const texts = columns.filter((c) => c.columnDef.meta?.variant === "text");
   // Wide: chips inline, text boxes (long lists only) in the disclosure. Narrow: all of it in the disclosure.
-  const showDisclosure = collapsed ? columns.length > 0 || plan.sort || plan.view : texts.length > 0;
+  const showDisclosure = collapsed ? columns.length > 0 || plan.sort : texts.length > 0;
 
   const reset = (): void => { table.resetColumnFilters(true); table.resetGlobalFilter(true); };
 
@@ -114,7 +113,6 @@ export function GridToolbar({ table, plan, collapsed, label }: { table: GridTabl
             {collapsed ? <SortControl table={table} /> : null}
             {collapsed ? selects.map((c) => <div key={c.id} className="flex min-w-0"><SelectFilter column={c} /></div>) : null}
             {texts.map((c) => <TextFilter key={c.id} column={c} />)}
-            {collapsed && plan.view ? <DataTableViewOptions table={table} /> : null}
           </PopoverContent>
         </Popover>
       ) : null}
@@ -126,7 +124,6 @@ export function GridToolbar({ table, plan, collapsed, label }: { table: GridTabl
           </Button>
         ) : null)}
       </table.Subscribe>
-      {!collapsed && plan.view ? <div className="ms-auto"><DataTableViewOptions table={table} /></div> : null}
     </div>
   );
 }

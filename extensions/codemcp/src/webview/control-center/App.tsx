@@ -96,6 +96,28 @@ export function App() {
   }
 
   const { shell, page } = snap;
+  // The tab of one item (a managed agent, a tool call): the page alone, with nothing of the Control Center around it.
+  if (shell.detail === true) {
+    return (
+      <TooltipProvider delayDuration={400}>
+        <div className="@container/app cc-shell">
+          <FormsLifecycle />
+          <main id="main" aria-labelledby="page-title" className={cn("cc-content", `page-${page.route.replace(/\./g, "-")}`)}>
+            <div className="cc-content-inner">
+              <div className="cc-page-heading">
+                <h1 id="page-title" ref={title} tabIndex={-1} className="cc-page-title outline-none">{page.title}</h1>
+              </div>
+              <Blocks blocks={page.blocks} />
+            </div>
+          </main>
+          <div role="status" aria-live="polite" className={cn("cc-toast", !notice && "sr-only", notice?.level === "error" && TONE_TEXT.error)}>
+            {notice?.text}
+          </div>
+        </div>
+      </TooltipProvider>
+    );
+  }
+
   const currentGroup = shell.nav.find((g) => g.items.some((n) => n.route === page.route || (page.route.startsWith("tools.") && n.route === "tools.activity")));
 
   return (

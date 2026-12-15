@@ -275,9 +275,10 @@ export class FormsStore {
       this.secretText.delete(skey(r.formId, id));
     }
     for (const id of r.conflicts) d.conflicts.add(id);
-    d.status = { ok: r.ok, text: r.message };
+    // A save that worked says nothing: the draft clears and the field shows the stored value. Only a failure is announced.
+    d.status = r.ok ? undefined : { ok: false, text: r.message };
     this.emit();
-    return { level: r.ok ? "info" : "error", text: r.message };
+    return r.ok ? undefined : { level: "error", text: r.message };
   }
 
   setFormError(formId: string, text: string | undefined): void {

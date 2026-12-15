@@ -20,7 +20,7 @@ import {
   DropdownMenuContent,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { ChevronDown, ChevronUp, ChevronsUpDown, EyeOff } from "lucide-react";
+import { ChevronDown, ChevronUp, ChevronsUpDown } from "lucide-react";
 
 interface DataTableColumnHeaderProps<
   TData extends RowData,
@@ -36,7 +36,7 @@ export function DataTableColumnHeader<TData extends RowData, TValue>({
   className,
   ...props
 }: DataTableColumnHeaderProps<TData, TValue>) {
-  if (!column.getCanSort() && !column.getCanHide()) {
+  if (!column.getCanSort()) {
     return (
       <div title={label} className={cn("truncate", className)}>
         {label}
@@ -48,7 +48,6 @@ export function DataTableColumnHeader<TData extends RowData, TValue>({
     <Subscribe
       source={column.table.store}
       selector={(state) => ({
-        isVisible: state.columnVisibility[column.id] !== false,
         sortDirection: getSortDirection(state.sorting, column.id),
       })}
     >
@@ -57,7 +56,6 @@ export function DataTableColumnHeader<TData extends RowData, TValue>({
           column={column}
           label={label}
           className={className}
-          isVisible={headerState.isVisible}
           sortDirection={headerState.sortDirection}
           {...props}
         />
@@ -71,7 +69,6 @@ interface DataTableColumnHeaderMenuProps<
   TValue,
 > extends DataTableColumnHeaderProps<TData, TValue> {
   label: string;
-  isVisible: boolean;
   sortDirection: SortDirection | "none";
 }
 
@@ -79,7 +76,6 @@ function DataTableColumnHeaderMenu<TData extends RowData, TValue>({
   column,
   label,
   className,
-  isVisible,
   sortDirection,
   ...props
 }: DataTableColumnHeaderMenuProps<TData, TValue>) {
@@ -147,17 +143,6 @@ function DataTableColumnHeaderMenu<TData extends RowData, TValue>({
               {t("web.data_table.column_header.descending")}
             </DropdownMenuCheckboxItem>
           </>
-        )}
-        {column.getCanHide() && (
-          <DropdownMenuCheckboxItem
-            className="[&_svg]:text-muted-foreground"
-            checked={!isVisible}
-            onClick={() => column.toggleVisibility(false)}
-          >
-            <EyeOff
-            />
-            {t("web.data_table.column_header.hide")}
-          </DropdownMenuCheckboxItem>
         )}
       </DropdownMenuContent>
     </DropdownMenu>

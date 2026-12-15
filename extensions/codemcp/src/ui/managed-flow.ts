@@ -9,7 +9,7 @@ import type { UiState } from "./models.js";
 import { shown } from "./oauth-consent.js";
 import type { Choice } from "./operations-flow.js";
 import {
-  AGENT_ID, browserLabel, managedTerms, MAX_AGENTS_LIMIT, PAGE_LIMIT, STATE_INFO, ADAPTERS, canCancel, cancelOutcome, firstProblem, isTerminal, parseManagedAgent, parseManagedAgentPage, parseManagedCancel, parseManagedCheck, unreadable,
+  AGENT_ID, browserLabel, managedTerms, MAX_AGENTS_LIMIT, PAGE_LIMIT, STATE_INFO, ADAPTERS, canCancel, canDelete, cancelOutcome, firstProblem, isTerminal, parseManagedAgent, parseManagedAgentPage, parseManagedCancel, parseManagedCheck, parseManagedDelete, unreadable,
   type Adapter, type ManagedAgent, type ManagedStatus,
 } from "./managed.js";
 import { agentTitle } from "./presentation/managed-page.js";
@@ -260,6 +260,26 @@ export async function cancelAgent(d: ManagedFlowDeps, agentId: string | undefine
   const outcome = cancelOutcome(out);
   if (outcome.confirmed) d.ui.info(outcome.text);
   else d.ui.warn(outcome.text);
+}
+
+/** Removes one agent that never ran, after a confirmation. The gateway refuses anything else, so the page cannot delete a record of real work. */
+export async function deleteAgent(d: ManagedFlowDeps, agentId: string | undefined): Promise<void> {
+  let id = agentId;
+  if (id === undefined) {
+    const deletable = (await agentList(d)).filter((a) => canDelete(a));
+    if (deletable.length === 0) { d.ui.info(t("ui.managed_flow.no_managed_agent_can_be_deleted")); return; }
+    id = deletable.length === 1 ? deletable[0]?.id : await d.ui.choose<string>(t("ui.managed_flow.codemcp_delete_a_managed_agent"), t("ui.managed_flow.choose_an_agent_that_has_not_run"), deletable.map((a) => agentChoice(a, d.now())));
+    if (id === undefined) return;
+  }
+  const agent = await agentGet(d, id);
+  if (!agent) { d.ui.warn(t("ui.managed_flow.that_managed_agent_no_longer_exists")); await d.refresh(); return; }
+  if (!canDelete(agent)) { d.ui.warn(t("ui.managed_flow.only_an_agent_that_has_not_run")); return; }
+  const title = agentTitle(agent, 60);
+  if (!(await d.ui.confirm(t("ui.managed_flow.delete_the_managed_agent", { title }), t("ui.managed_flow.it_has_not_run_it_is_removed"), t("ui.managed_flow.delete_agent")))) return;
+  const out = parseManagedDelete(await d.gateway("agents.managed.delete", { agentId: agent.id }));
+  await d.refresh();
+  if (!out) { d.ui.warn(t("ui.managed_flow.delete_was_sent_but_the_gateway")); return; }
+  d.ui.info(t("ui.managed_flow.the_managed_agent_was_deleted"));
 }
 
 /** Copies the canonical result (what the child reported through agent_complete); never the untrusted ChatGPT reply. */

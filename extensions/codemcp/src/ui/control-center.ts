@@ -10,9 +10,9 @@ import { displayLanguage } from "./language.js";
 import { escapeHtml } from "./approval-detail.js";
 import { legacyPageHtml, legacyWebview } from "../webview-legacy/host/page.js";
 import { isManagedAgentId } from "./managed.js";
-import { ACTIONS, isRoute, type ActionId, type Route } from "./presentation/actions.js";
+import { ACTIONS, isDetailRoute, isRoute, type ActionId, type DetailRoute, type Route } from "./presentation/actions.js";
 import type { HostMessage } from "./presentation/blocks.js";
-import { freshView, pageOf, shellOf, topicsFor, type ViewState } from "./presentation/pages.js";
+import { detailShell, freshView, pageOf, shellOf, topicsFor, type ViewState } from "./presentation/pages.js";
 import { decodeWebviewMessage } from "./presentation/protocol.js";
 import type { PresentationStore } from "./presentation/store.js";
 import { applyUi, knownTarget } from "./presentation/targets.js";
@@ -23,9 +23,12 @@ import type { PairingView } from "./telegram.js";
 import { SETTINGS_FORMS } from "./presentation/settings-page.js";
 import type { FormHost } from "./forms/host.js";
 import { isStatusFilter, isTraceTab, type TraceFeed } from "./trace-feed.js";
-import type { FormSubmit, ResolvedForm } from "./forms/types.js";
+import type { FormPick, FormSubmit, ResolvedForm } from "./forms/types.js";
+import { pickKindOf } from "./forms/decode.js";
 
 export const CONTROL_CENTER_TYPE = "codemcp.controlCenter";
+/** The tab that shows the details of one item (a managed agent, a tool call) opened from a table row. Never restored on reload. */
+export const DETAIL_TYPE = "codemcp.detail";
 const TARGET = /^[A-Za-z0-9._:-]{1,80}$/;
 
 export interface ControlCenterDeps {
@@ -34,6 +37,8 @@ export interface ControlCenterDeps {
   log(line: string): void;
   /** Runs an extension command by id (the same ones the sidebar and the Command Palette use). */
   run(command: string, ...args: unknown[]): Thenable<unknown>;
+  /** Opens the details tab for one item chosen in a table (only the Control Center itself uses this). */
+  openDetail?(route: DetailRoute, target: string): void;
   /** Resolves forms and applies saves; the page never reaches settings or secrets any other way. */
   forms: FormHost;
   /** The live call history the Activity page shows; the page only asks it to select, filter, pause or page. */
@@ -79,11 +84,28 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
   /** Posts run one at a time: a form is resolved asynchronously, and two redraws must never cross. */
   private chain: Promise<void> = Promise.resolve();
 
-  constructor(private readonly d: ControlCenterDeps) {}
+  /** `main` is the Control Center; `detail` is the tab of one item, which shows one detail route and nothing else. */
+  constructor(private readonly d: ControlCenterDeps, private readonly kind: "main" | "detail" = "main") {
+    if (kind === "detail") this.route = "managed.detail";
+  }
 
   /** Opens or reveals the tab. `route` and `target` come from callers outside this class and are validated here. */
   open(route?: unknown, target?: unknown): void {
-    if (isRoute(route)) this.route = route;
+    if (this.kind === "detail") {
+      if (!isDetailRoute(route) || typeof target !== "string") return;
+      if (route === "managed.detail") {
+        if (!isManagedAgentId(target)) return;
+        this.view = { ...this.view, selectedManaged: target };
+        this.d.store.setManagedSelected(target);
+      } else {
+        if (!TARGET.test(target)) return;
+        this.d.trace.open(target);
+      }
+      this.route = route;
+    } else {
+      // A detail route is only ever shown by the details tab.
+      if (isRoute(route) && !isDetailRoute(route)) this.route = route;
+    }
     if (this.route === "agents" && typeof target === "string") this.selectAgent(target);
     if (this.route === "managed" && typeof target === "string") this.selectManaged(target);
     if (this.route === "connections" && isConnTab(target)) this.view = { ...this.view, connTab: target };
@@ -94,13 +116,13 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
       this.show();
       return;
     }
-    this.attach(vscode.window.createWebviewPanel(CONTROL_CENTER_TYPE, "CodeMCP", { viewColumn: vscode.ViewColumn.Active, preserveFocus: false }, this.options()));
+    this.attach(vscode.window.createWebviewPanel(this.kind === "detail" ? DETAIL_TYPE : CONTROL_CENTER_TYPE, "CodeMCP", { viewColumn: vscode.ViewColumn.Active, preserveFocus: false }, this.options()));
   }
 
   /** Restores the tab after a window reload: only the section is remembered, nothing else is stored in the page. */
   deserializeWebviewPanel(panel: vscode.WebviewPanel, state: unknown): Thenable<void> {
     const route: unknown = typeof state === "object" && state !== null ? Reflect.get(state, "route") : undefined;
-    if (isRoute(route)) this.route = route;
+    if (isRoute(route) && !isDetailRoute(route)) this.route = route;
     if (this.panel) { panel.dispose(); return Promise.resolve(); }
     panel.webview.options = this.options();
     this.attach(panel);
@@ -139,6 +161,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     this.pairingHold = undefined;
     for (const s of this.subs) s.dispose();
     this.subs = [];
+    if (this.kind === "detail" && this.route === "tools.call") this.d.trace.select(undefined);
     this.panel = undefined;
     this.lastSig = "";
   }
@@ -183,11 +206,12 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     const panel = this.panel;
     if (!panel?.visible) return;
     const st = this.d.store.state();
-    const shell = shellOf(st, route);
+    const shell = this.kind === "detail" ? detailShell() : shellOf(st, route);
     const page = pageOf(route, st, view, forms, route === "telegram" && view.telegramTab === "pairing" ? { pairing: this.d.telegram.pairing() } : {});
     const sig = JSON.stringify([shell, page]);
     if (!force && sig === this.lastSig) return;
     this.lastSig = sig;
+    if (this.kind === "detail") panel.title = `CodeMCP: ${page.title}`.slice(0, 80);
     void panel.webview.postMessage({ type: "state", seq: ++this.seq, shell, page } satisfies HostMessage);
   }
 
@@ -199,6 +223,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
   }
 
   private navigate(route: Route): void {
+    if (this.kind === "detail" || isDetailRoute(route)) return;
     this.route = route;
     this.show();
   }
@@ -240,8 +265,19 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
         return;
       case "form.submit": await this.submit(m); return;
       case "form.cancel": this.post(true); return;
+      case "form.pick": await this.pick(m); return;
       case "action": await this.act(m.action, m.target); return;
     }
+  }
+
+  /** Opens the editor's own file or folder dialog for a path field; only a path the person chose goes back, and it is still checked at save. */
+  private async pick(m: FormPick): Promise<void> {
+    const kind = pickKindOf(m.formId, m.fieldId);
+    if (kind === undefined) return;
+    const chosen = await vscode.window.showOpenDialog({ canSelectFiles: kind === "file", canSelectFolders: kind === "folder", canSelectMany: false, openLabel: t("ui.control_center.select") });
+    const uri = chosen?.[0];
+    if (uri === undefined) return;
+    void this.panel?.webview.postMessage({ type: "form.picked", formId: m.formId, fieldId: m.fieldId, value: uri.scheme === "file" ? uri.fsPath : uri.path } satisfies HostMessage);
   }
 
   private async submit(m: FormSubmit): Promise<void> {
@@ -258,7 +294,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     const known = (span: string): boolean => { const v = tunnel.view(); return v.rows.some((r) => r.spanId === span) || v.detail?.children.some((r) => r.spanId === span) === true || v.detail?.call.spanId === span; };
     switch (ui) {
       case "select-trace":
-        if (target !== undefined && known(target)) tunnel.select(target); else this.notice("error", t("ui.control_center.that_item_is_no_longer_available"));
+        if (target !== undefined && known(target)) { if (this.kind === "main") this.d.openDetail?.("tools.call", target); else tunnel.select(target); } else this.notice("error", t("ui.control_center.that_item_is_no_longer_available"));
         return true;
       case "trace-tab": if (isTraceTab(target)) tunnel.setTab(target); return true;
       case "trace-status": if (isStatusFilter(target)) tunnel.setFilter({ status: target }); return true;
@@ -273,6 +309,11 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     const spec = ACTIONS[action];
     const st = this.d.store.state();
     if (spec.kind === "ui") {
+      if (this.kind === "main" && spec.ui === "select-managed") {
+        if (target !== undefined && isManagedAgentId(target) && st.managedAgents?.agents.some((a) => a.id === target) === true) this.d.openDetail?.("managed.detail", target);
+        else this.notice("error", t("ui.control_center.that_item_is_no_longer_available"));
+        return;
+      }
       if (this.traceUi(spec.ui, target)) return;
       const next = applyUi(spec.ui, target, st, this.view);
       if (next) {

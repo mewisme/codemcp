@@ -207,7 +207,7 @@ function render(b: Block): Node {
       return h("ul", { class: b.layout === "tiles" ? "list tile-list" : "list", "aria-label": b.label }, ...b.items.map(item));
     }
     case "split": return splitView(b, render);
-    case "settingsGroups": return settingsLayout(b, requestDraw);
+    case "settingsGroups": return h("div", {}, ...b.head.map(render), settingsLayout(b, requestDraw));
     case "facts": return h("dl", { class: "facts" }, ...b.items.flatMap((f) => [h("dt", {}, f.k), h("dd", {}, f.v)]));
     case "buttons": return h("div", { class: `buttons${b.layout === "equal" ? " equal-actions" : " fluid-actions"}${b.layout === "related" ? " related-actions" : ""}${b.layout === undefined && b.items.length === 1 && b.items[0]?.primary !== true ? " compact-actions" : ""}`, role: "group", "aria-label": b.label }, ...b.items.map(button));
     case "disclosure": {

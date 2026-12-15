@@ -211,4 +211,35 @@ describe("the call history feed", () => {
     feed.select("sp-tail");
     expect(feed.view().live).toBeUndefined();
   });
+
+  it("reads the newest 100 calls first, then older ones by cursor, one request at a time", async () => {
+    const calls = (from: number, n: number) => Array.from({ length: n }, (_, i) => wire(traceCall({ spanId: `sp-${from - i}`, firstSeq: from - i, lastSeq: from - i })));
+    let held: (v: Record<string, unknown>) => void = () => undefined;
+    const r = rig({ ...gateway(), "trace.list": (p) => (p["cursor"] === undefined ? list(calls(300, 100), { total: 300, nextCursor: 201 }) : new Promise<Record<string, unknown>>((res) => { held = res; })) });
+    r.feed.acquire();
+    await r.flush();
+    expect(r.requests.find((q) => q.method === "trace.list")?.payload["limit"]).toBe(100);
+    expect(r.feed.view().rows).toHaveLength(100);
+    expect(r.feed.view().total).toBe(300);
+    // the page may ask for the next batch again and again while one is on its way: only one request goes out
+    void r.feed.loadMore();
+    void r.feed.loadMore();
+    await r.flush();
+    expect(r.requests.filter((q) => q.method === "trace.list" && q.payload["cursor"] === 201)).toHaveLength(1);
+    held(list(calls(200, 100), { total: 300, nextCursor: 101 }));
+    await r.flush();
+    expect(r.feed.view().rows).toHaveLength(200);
+    expect(r.feed.view().rows[0]?.spanId).toBe("sp-300");
+  });
+
+  it("names the caller of a call that arrives live from a name the gateway gave the same caller earlier", async () => {
+    const named = wire(traceCall({ spanId: "sp-old", firstSeq: 1, lastSeq: 1, principal: "oauth:aaaa" }));
+    named["clientName"] = "ChatGPT";
+    const r = rig({ ...gateway(), "trace.list": () => list([named]) });
+    r.feed.acquire();
+    await r.flush();
+    r.feed.handle(batch(5, 6, [ev(6, "call.received", traceCall({ spanId: "sp-new", firstSeq: 6, lastSeq: 6, principal: "oauth:aaaa" }))]));
+    expect(r.feed.view().rows.map((x) => [x.spanId, x.clientName])).toEqual([["sp-new", "ChatGPT"], ["sp-old", "ChatGPT"]]);
+    expect(asCall({ ...wire(), clientName: 3 })?.clientName).toBeNull();
+  });
 });

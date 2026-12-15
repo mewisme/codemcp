@@ -9,6 +9,8 @@ import { traceCall, traceView } from "./support/trace.js";
 
 const SPAN = "sp-0123456789abcdef0123456789abcdef";
 const explorer = (t: ReturnType<typeof traceView>, extra: Parameters<typeof state>[0] = {}): Block[] => pageOf("tools.activity", state({ trace: t, ...extra }), freshView()).blocks;
+/** The details tab of the call chosen in the feed (the details no longer sit beside the list). */
+const callTab = (t: ReturnType<typeof traceView>, extra: Parameters<typeof state>[0] = {}): Block[] => pageOf("tools.call", state({ trace: t, ...extra }), freshView()).blocks;
 const text = (b: Block[]): string => JSON.stringify(b);
 const buttons = (b: Block[]): Button[] => {
   const out: Button[] = [];
@@ -27,11 +29,10 @@ describe("Activity & Data explorer", () => {
   it("says what was not captured instead of showing an empty detail", () => {
     const call = traceCall({ spanId: SPAN, tool: "read_file", input: { state: "omitted_sensitive", bytes: null }, output: { state: "omitted_sensitive", bytes: null } });
     const t = traceView({ rows: [call], total: 1, selected: SPAN, tab: "output", detail: { call, events: [], payloads: [], children: [] } });
-    const s = text(explorer(t));
-    expect(s).toContain("Withheld: credential content");
-    const split = explorer(t).find((b) => b.t === "split");
-    const grid = split && split.t === "split" ? split.primary.find((b) => b.t === "grid") : undefined;
+    expect(text(callTab(t))).toContain("Withheld: credential content");
+    const grid = explorer(t).find((b) => b.t === "grid");
     expect(grid && grid.t === "grid" && grid.rows.length).toBe(1);
+    expect(explorer(t).some((b) => b.t === "split")).toBe(false);
   });
 
   it("metadata-only capture is announced and the list is labelled accordingly", () => {
@@ -58,7 +59,7 @@ describe("Activity & Data explorer", () => {
     const call = traceCall({ spanId: SPAN });
     const evil = "<img src=x onerror=alert(1)>\u202e\u0007 done";
     const t = traceView({ rows: [call], total: 1, selected: SPAN, tab: "output", detail: { call, events: [], payloads: [{ kind: "output", state: "captured", bytes: evil.length, originalBytes: evil.length, redactions: 0 }], children: [] }, excerpts: { output: { text: evil, truncated: false, state: "captured", totalBytes: evil.length, originalBytes: evil.length, redactions: 0 } } });
-    const pre = explorer(t).flatMap((b) => (b.t === "split" ? b.detail : [])).find((b) => b.t === "pre");
+    const pre = callTab(t).find((b) => b.t === "pre");
     expect(pre && pre.t === "pre" && pre.text).toContain("<img src=x onerror=alert(1)>");
     expect(pre && pre.t === "pre" && (pre.text.includes("\u0007") || pre.text.includes("\u202e"))).toBe(false);
   });
@@ -66,28 +67,28 @@ describe("Activity & Data explorer", () => {
   it("a shell command says its file changes cannot be fully observed; an edit lists the recorded ones with a comparison button", () => {
     const run = traceCall({ spanId: SPAN, tool: "run_command", operationId: "op-9" });
     const detail = (c: typeof run) => ({ call: c, events: [], payloads: [], children: [] });
-    const cmd = text(explorer(traceView({ rows: [run], total: 1, selected: SPAN, tab: "changes", detail: detail(run) })));
+    const cmd = text(callTab(traceView({ rows: [run], total: 1, selected: SPAN, tab: "changes", detail: detail(run) })));
     expect(cmd).toContain("cannot observe completely");
     const edit = traceCall({ spanId: SPAN, tool: "edit_file", operationId: "op-7" });
     const st = { changes: { records: 1, trackedFiles: 1, trackedLines: 1, drafts: [], recent: [{ id: "c1", operationId: "op-7", tool: "edit_file", at: 1, evidence: "verified" as const, state: "done", caller: "alice", files: [{ root: 0, path: "src/a.ts", kind: "modify", added: 2, removed: 1, dirty: false, saved: true, verified: true, tracked: true }] }] } };
-    const b = explorer(traceView({ rows: [edit], total: 1, selected: SPAN, tab: "changes", detail: detail(edit) }), st);
+    const b = callTab(traceView({ rows: [edit], total: 1, selected: SPAN, tab: "changes", detail: detail(edit) }), st);
     expect(buttons(b).some((x) => x.action === "change.diff" && x.target === "0:src/a.ts")).toBe(true);
   });
 
   it("a call that started a process names it and says the call ending is not the process ending", () => {
     const call = traceCall({ spanId: SPAN, tool: "process_start", resourceId: "proc-9" });
     const t = traceView({ rows: [call], total: 1, selected: SPAN, detail: { call, events: [], payloads: [], children: [] } });
-    const s = text(explorer(t));
+    const s = text(callTab(t));
     expect(s).toContain("proc-9");
     expect(s).toContain("has its own lifetime");
-    expect(buttons(explorer(t)).some((b) => b.route === "operations")).toBe(true);
+    expect(buttons(callTab(t)).some((b) => b.route === "operations")).toBe(true);
   });
 
   it("every control it draws is an allowlisted action with a target the page protocol accepts", () => {
     const call = traceCall({ spanId: SPAN });
     const t = traceView({ rows: [call], total: 99, hasMore: true, selected: SPAN, detail: { call, events: [], payloads: [{ kind: "input", state: "captured", bytes: 1, originalBytes: 1, redactions: 0 }], children: [traceCall({ spanId: "sp-ffffffffffffffffffffffffffffffff" })] } });
     for (const tab of ["overview", "input", "output", "changes", "timeline", "artifacts"] as const) {
-      for (const b of buttons(explorer({ ...t, tab }))) {
+      for (const b of [...buttons(explorer({ ...t, tab })), ...buttons(callTab({ ...t, tab }))]) {
         if (b.action === undefined) continue;
         expect(isActionId(b.action), b.action).toBe(true);
         const msg = decodeWebviewMessage({ type: "action", action: b.action, ...(b.target !== undefined ? { target: b.target } : {}) });
@@ -100,10 +101,9 @@ describe("Activity & Data explorer", () => {
   it("keeps six Call details sections and one contextual Open in editor action per artifact", () => {
     const call = traceCall({ spanId: SPAN, tool: "edit_file" });
     const t = traceView({ rows: [call], total: 1, selected: SPAN, tab: "artifacts", detail: { call, events: [], payloads: [{ kind: "input", state: "captured", bytes: 2048, originalBytes: 2048, redactions: 0 }], children: [] } });
-    const split = explorer(t).find((b) => b.t === "split");
-    if (split?.t !== "split") throw Error("Missing call detail");
-    const tabs = split.detail.find((b) => b.t === "filters");
-    const list = split.detail.find((b) => b.t === "list");
+    const detail = callTab(t);
+    const tabs = detail.find((b) => b.t === "filters");
+    const list = detail.find((b) => b.t === "list");
     expect(tabs?.t === "filters" ? tabs.items.map((x) => x.target) : []).toEqual(["overview", "input", "output", "changes", "timeline", "artifacts"]);
     expect(list?.t === "list" ? list.items[0]?.actions?.[0]?.action : undefined).toBe("trace.openPayload");
   });

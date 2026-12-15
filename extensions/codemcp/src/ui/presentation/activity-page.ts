@@ -128,7 +128,20 @@ function filters(trace: TraceView): Block[] {
   ];
 }
 
-function rowOf(c: TraceCall, selected: boolean, now: number): GridRow {
+/** Who made the call, in words: the OAuth client's name when the gateway knows it, else what the principal id stands for. */
+export function callerName(c: Pick<TraceCall, "principal" | "clientName">): string {
+  if (c.clientName !== null) return c.clientName;
+  const p = c.principal;
+  if (p === "local-token") return t("presentation.activity_page.caller_local_mcp_token");
+  if (p === "local-none") return t("presentation.activity_page.caller_local_mcp_no_authentication");
+  if (p === "quick-tunnel") return t("presentation.activity_page.caller_cloudflare_quick_tunnel");
+  if (p === "openai-tunnel") return t("presentation.activity_page.caller_openai_secure_tunnel");
+  if (p.startsWith("access:")) return p.slice("access:".length);
+  if (p.startsWith("oauth:")) return t("presentation.activity_page.caller_oauth_client");
+  return p;
+}
+
+function rowOf(c: TraceCall, now: number): GridRow {
   const s = statusWord(c.status);
   const cell = (text: string, extra: Partial<Cell> = {}): Cell => ({ text, ...extra });
   const data = c.input.state === "captured" && c.output.state === "captured" ? t("presentation.activity_page.captured") : c.input.state === "disabled_by_policy" ? t("presentation.activity_page.metadata_only") : c.input.state === "omitted_sensitive" || c.output.state === "omitted_sensitive" ? t("presentation.activity_page.withheld") : c.input.state === "redacted" || c.output.state === "redacted" ? t("presentation.activity_page.masked") : captureWord(isOpen(c) ? c.input.state : c.output.state === "unavailable" ? c.input.state : c.output.state);
@@ -137,13 +150,12 @@ function rowOf(c: TraceCall, selected: boolean, now: number): GridRow {
     cells: [
       cell(now - c.startedMs < 45_000 ? agoBare(0) : t("ui.oauth_flow.when_ago", { when: agoBare(now - c.startedMs) }), { strong: true }),
       cell(plain(c.tool, 40) + (c.parentOperationId ? t("presentation.activity_page.from_eval") : "")),
-      cell(plain(c.agentId ? `${c.principal} / ${c.agentId}` : c.principal, 50)),
+      cell(plain(c.agentId ? `${callerName(c)} / ${c.agentId}` : callerName(c), 50)),
       cell(s.text, { icon: s.icon, tone: s.tone }),
       cell(durationWord(c)),
       cell(data),
     ],
-    select: { label: selected ? t("presentation.activity_page.hide_details") : t("common.details"), icon: selected ? "chevron-down" : "chevron-right", action: "ui.trace.select", target: c.spanId },
-    selected,
+    select: { label: t("common.details"), icon: "chevron-right", action: "ui.trace.select", target: c.spanId },
   };
 }
 
@@ -170,7 +182,7 @@ function overview(st: UiState, trace: TraceView, d: NonNullable<TraceView["detai
     { k: t("presentation.activity_page.tool"), v: plain(c.tool, 60) },
     { k: t("common.status"), v: s.text },
     { k: t("presentation.activity_page.result_code"), v: c.outcome === null ? t("presentation.activity_page.not_finished") : c.outcome === "ok" ? t("presentation.activity_page.ok") : plain(c.outcome, 40) },
-    { k: t("common.caller"), v: plain(c.principal, 60) },
+    { k: t("common.caller"), v: c.principal.startsWith("oauth:") ? `${callerName(c)} (${plain(c.principal, 60)})` : callerName(c) },
     { k: t("presentation.activity_page.reached_codemcp_through"), v: ingressWord(c.ingress) },
     { k: t("presentation.activity_page.category"), v: plain(c.category, 20) },
     { k: t("presentation.activity_page.approval"), v: approvalWord(c.approval) },
@@ -245,7 +257,6 @@ function detail(st: UiState, trace: TraceView): Block[] {
   if (d === undefined) return [{ t: "text", text: t("common.loading") }];
   const tabLabel = (x: TraceTab): string => x === "overview" ? t("common.overview") : x === "input" ? t("presentation.activity_page.input") : x === "output" ? t("presentation.activity_page.output") : x === "changes" ? t("presentation.activity_page.changes") : x === "timeline" ? t("presentation.activity_page.timeline") : t("presentation.activity_page.artifacts");
   const blocks: Block[] = [
-    { t: "heading", text: t("presentation.activity_page.call_call", { call: plain(d.call.tool, 50) }), level: 3 },
     { t: "filters", label: t("presentation.activity_page.call_details"), items: TRACE_TABS.map((x) => ({ label: tabLabel(x), action: "ui.trace.tab" as const, target: x, active: trace.tab === x })) },
   ];
   switch (trace.tab) {
@@ -271,16 +282,19 @@ export function traceExplorer(st: UiState): Block[] {
   if (tunnel === undefined) return [{ t: "banner", tone: "neutral", icon: "sync", title: t("presentation.activity_page.call_history"), text: t("presentation.activity_page.the_gateway_has_not_answered_yet") }];
   const blocks: Block[] = [...header(tunnel), ...controls(tunnel), ...filters(tunnel)];
   if (tunnel.stream === "unavailable") return blocks;
-  const rows = tunnel.rows.map((c) => rowOf(c, c.spanId === tunnel.selected, st.now));
+  const rows = tunnel.rows.map((c) => rowOf(c, st.now));
   const list: Block[] = [
-    { t: "grid", label: t("presentation.activity_page.tool_calls"), nowrap: true, head: [t("presentation.activity_page.when"), t("presentation.activity_page.tool"), t("common.caller"), t("common.status"), t("presentation.activity_page.duration"), t("presentation.activity_page.data")], rows, empty: tunnel.loaded
+    { t: "grid", label: t("presentation.activity_page.tool_calls"), nowrap: true, head: [t("presentation.activity_page.when"), t("presentation.activity_page.tool"), t("common.caller"), t("common.status"), t("presentation.activity_page.duration"), t("presentation.activity_page.data")], rows, remote: { total: tunnel.total, more: { label: t("presentation.activity_page.load_older_calls"), icon: "arrow-down", action: "ui.trace.more", target: "older" } }, empty: tunnel.loaded
       ? (tunnel.text !== "" || tunnel.status !== "all" ? { title: t("presentation.activity_page.no_call_matches"), text: t("presentation.activity_page.nothing_in_the_history_matches_this") } : { title: t("presentation.activity_page.no_tool_calls_yet"), text: tunnel.health?.policy?.mode === "metadata_only" ? t("presentation.activity_page.calls_will_be_listed_here_as") : t("presentation.activity_page.calls_will_appear_here_as_they") })
       : { title: t("common.loading"), text: t("presentation.activity_page.reading_the_history") } },
   ];
-  list.push({ t: "text", small: true, text: t("presentation.activity_page.showing_of_matching_calls", { count: rows.length, total: tunnel.total }) });
-  if (tunnel.hasMore) list.push({ t: "buttons", label: t("presentation.activity_page.older_calls"), items: [{ label: t("presentation.activity_page.load_older_calls"), icon: "arrow-down", action: "ui.trace.more", target: "older" }] });
-  // The details only take room once a call is chosen; until then the list has the whole page.
-  if (tunnel.selected === undefined) blocks.push(...list);
-  else blocks.push({ t: "split", label: t("presentation.activity_page.tool_calls_and_details"), primary: list, detail: detail(st, tunnel) });
+  blocks.push(...list);
   return blocks;
+}
+
+/** The details tab of one call: its own page; the feed holds the call chosen for it. */
+export function traceCallPage(st: UiState): { title: string; blocks: Block[] } {
+  const tunnel = st.trace;
+  if (tunnel === undefined || tunnel.selected === undefined) return { title: t("presentation.activity_page.tool_calls"), blocks: [{ t: "text", text: t("common.loading") }] };
+  return { title: tunnel.detail === undefined ? t("presentation.activity_page.tool_calls") : t("presentation.activity_page.call_call", { call: plain(tunnel.detail.call.tool, 50) }), blocks: detail(st, tunnel) };
 }

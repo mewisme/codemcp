@@ -7,8 +7,8 @@ import type { Button, Route } from "./actions.js";
 import { integrationStateWord, loginExplainer, manualChatNote, manualChatSteps, modeWord, plain, plainFull, ago, truncate } from "./copy.js";
 import type { Badge, Block, Forms, GridRow, Item, NavGroup, Page, Shell, Tone } from "./blocks.js";
 import { operationsPage, permissionsPage } from "./pages-core.js";
-import { managedBlocks } from "./managed-page.js";
-import { traceExplorer } from "./activity-page.js";
+import { managedBlocks, managedDetailPage } from "./managed-page.js";
+import { traceCallPage, traceExplorer } from "./activity-page.js";
 import { authenticationBlocks, oauthView, type AuthTab } from "./oauth-page.js";
 import { connectionsBlocks, type ConnTab } from "./connections-page.js";
 import { telegramBlocks, telegramTopics, type TelegramEphemeral, type TelegramTab } from "./telegram-page.js";
@@ -63,6 +63,8 @@ export function titleOf(route: Route): string {
     case "tools.capabilities": return t("presentation.pages.capabilities");
     case "tools.skills": return t("presentation.pages.skills");
     case "tools.memory": return t("presentation.pages.memory");
+    case "managed.detail": return t("presentation.pages.managed_agents");
+    case "tools.call": return t("presentation.activity_page.tool_calls");
   }
 }
 /** The sections of "Tools & Data": one nav entry opens the first, tabs on each page switch between them. */
@@ -364,15 +366,14 @@ function browser(st: UiState, forms: Forms): Block[] {
     ] });
   }
   const acts: Button[] = [
-    { label: t("presentation.pages.choose_backend"), icon: "settings-gear", action: "browser.chooseBackend", primary: true },
-    { label: t("presentation.pages.test"), icon: "beaker", action: "browser.test" },
-    { label: t("presentation.pages.choose_installed_browser"), icon: "folder-opened", action: "browser.chooseInstalled" },
-    { label: t("presentation.pages.rescan_installed_browsers"), icon: "refresh", action: "browser.rescan" },
-    { label: t("presentation.pages.turn_installed_browsers_off"), icon: "circle-slash", action: "browser.disableInstalled" },
+    { label: t("presentation.pages.choose_backend"), icon: "settings-gear", action: "browser.chooseBackend", primary: true, group: "backend" },
+    { label: t("presentation.pages.test"), icon: "beaker", action: "browser.test", group: "backend" },
+    { label: t("presentation.pages.choose_installed_browser"), icon: "folder-opened", action: "browser.chooseInstalled", group: "installed" },
+    { label: t("presentation.pages.rescan_installed_browsers"), icon: "refresh", action: "browser.rescan", group: "installed" },
+    { label: t("presentation.pages.turn_installed_browsers_off"), icon: "circle-slash", action: "browser.disableInstalled", group: "installed" },
     ...(b && b.sessions.length > 0 ? [{ label: t("presentation.pages.close_all_sessions"), icon: "close-all", action: "browser.closeAll" as const, danger: true }] : []),
   ];
-  blocks.push({ t: "buttons", label: t("presentation.pages.browser_actions"), items: acts.filter((b, i) => i < 2 || b.action === "browser.closeAll") });
-  blocks.push({ t: "disclosure", summary: t("presentation.pages.advanced"), blocks: [{ t: "buttons", label: t("presentation.pages.browser_actions"), items: acts.slice(2).filter((b) => b.action !== "browser.closeAll") }] });
+  blocks.push({ t: "buttons", label: t("presentation.pages.browser_actions"), items: acts });
   const form = forms.get("settings.browser");
   if (form) blocks.push({ t: "heading", text: t("presentation.pages.settings"), level: 2 }, { t: "form", form });
   return blocks;
@@ -387,7 +388,8 @@ const CHECK_ICON: Record<Health, string> = { connected: "pass", degraded: "warni
 function diagnostics(st: UiState): Block[] {
   const checks = diagnosticsChecks(st);
   const bad = checks.filter((c) => c.health === "blocked" || c.health === "degraded");
-  const blocks: Block[] = [{ t: "banner", tone: bad.some((c) => c.health === "blocked") ? "error" : bad.length ? "warn" : "ok", icon: bad.length ? "warning" : "pass-filled", title: bad.length === 0 ? t("presentation.pages.no_problems_found") : t("presentation.pages.to_look_at", { issues: bad.length }), text: bad.length ? bad.map((c) => c.name).join(", ") : t("presentation.pages.every_check_below_passed_or_is") }];
+  const blocks: Block[] = [];
+  if (bad.length > 0) blocks.push({ t: "banner", tone: bad.some((c) => c.health === "blocked") ? "error" : "warn", icon: "warning", title: t("presentation.pages.to_look_at", { issues: bad.length }), text: bad.map((c) => c.name).join(", ") });
   blocks.push({ t: "table", label: t("presentation.pages.checks"), head: [t("presentation.managed_page.check"), t("common.state"), t("presentation.pages.detail")], rows: checks.map((c) => [c.name, { text: healthWord(c.health), tone: CHECK_TONE[c.health], icon: CHECK_ICON[c.health], strong: true }, plainFull(redactReport(c.detail))]) });
   const fb = fallbacks(checks);
   if (fb.length) blocks.push({ t: "heading", text: t("presentation.pages.expected_fallbacks"), level: 2 }, { t: "steps", label: t("presentation.pages.fallbacks"), items: fb });
@@ -582,8 +584,9 @@ function skills(st: UiState): Block[] {
   const blocks: Block[] = [tabs("tools.skills")];
   if (!st.skills) return [...blocks, unavailable(t("presentation.pages.skills"), st.skillsError)];
   blocks.push({ t: "grid", label: t("presentation.pages.skills"), pagination: false,
-    head: [t("presentation.pages.skill"), t("presentation.activity_page.scope"), t("presentation.pages.description"), t("presentation.pages.visibility"), t("presentation.pages.invocation"), t("common.details")],
-    rows: st.skills.list.map((s): GridRow => ({
+    head: [t("presentation.pages.skill"), t("presentation.activity_page.scope"), t("presentation.pages.description"), t("presentation.pages.visibility"), t("presentation.pages.invocation"), t("common.details"), t("common.status")],
+    hideByDefault: { col: 6, values: [t("presentation.pages.problem")] },
+    rows: [...st.skills.list.map((s): GridRow => ({
       id: `skill.${s.scope}.${s.name}`,
       cells: [
         { text: plain(s.name, 80), strong: true },
@@ -592,13 +595,22 @@ function skills(st: UiState): Block[] {
         { text: s.userInvocable ? t("common.available") : t("presentation.pages.hidden_from_the_menu") },
         { text: s.disableModelInvocation ? t("presentation.pages.manual_only") : t("common.available") },
         { text: s.shadows.length ? t("ui.manage.hides_hides", { hides: s.shadows.map((x) => plain(x, 30)).join(", ") }) : "" },
+        { text: t("presentation.pages.loaded") },
       ],
-    })),
+    })), ...st.skills.problems.map((p, i): GridRow => ({
+      id: `skill.bad.${i}`,
+      cells: [
+        { text: plain(p.location.split(/[\\/]/).pop() ?? p.location, 80), strong: true },
+        { text: p.location.startsWith("~/") ? "personal" : "project" },
+        { text: plain(redactReport(p.reason), 220) },
+        { text: "" },
+        { text: "" },
+        { text: "" },
+        { text: t("presentation.pages.problem"), tone: "warn", icon: "warning" },
+      ],
+    }))],
     empty: { title: t("presentation.pages.no_skills_found"), text: t("presentation.pages.codemcp_looks_in_github_skills_claude") },
   });
-  if (st.skills.problems.length > 0) blocks.push({ t: "list", label: t("presentation.pages.problems"),
-    items: st.skills.problems.map((p, i): Item => ({ id: `skill.bad.${i}`, title: t("presentation.pages.a_skill_was_not_loaded"),
-      subtitle: plain(redactReport(p.reason), 200), status: { label: t("presentation.pages.problem"), tone: "warn", icon: "warning" } })) });
   return blocks;
 }
 
@@ -619,7 +631,7 @@ export function pageOf(route: Route, st: UiState, v: ViewState, forms: Forms = n
       case "operations": return operationsPage(st, v);
       case "permissions": return permissionsPage(st);
       case "agents": return agents(st, v);
-      case "managed": return managedBlocks(st, v.selectedManaged, forms);
+      case "managed": return managedBlocks(st, forms);
       case "providers": return providers(st, forms);
       case "browser": return browser(st, forms);
       case "telegram": return telegramBlocks(st, v.telegramTab, forms, eph, v.telegramActivityType);
@@ -635,10 +647,16 @@ export function pageOf(route: Route, st: UiState, v: ViewState, forms: Forms = n
       case "tools.capabilities": return capabilities(st);
       case "tools.skills": return skills(st);
       case "tools.memory": return memory(st);
+      case "managed.detail": return managedDetailPage(st, v.selectedManaged).blocks;
+      case "tools.call": return traceCallPage(st).blocks;
     }
   })();
-  return { route, title: titleOf(route), blocks };
+  const title = route === "managed.detail" ? managedDetailPage(st, v.selectedManaged).title : route === "tools.call" ? traceCallPage(st).title : titleOf(route);
+  return { route, title, blocks };
 }
+
+/** The shell of a details tab: the page alone. */
+export const detailShell = (): Shell => ({ headline: "", tone: "neutral", chips: [], nav: [], detail: true });
 
 /** Which remote facts a page needs: the host fetches only these while it is shown. */
 export function topicsFor(route: Route, v?: Pick<ViewState, "telegramTab">): Topic[] {
@@ -647,7 +665,9 @@ export function topicsFor(route: Route, v?: Pick<ViewState, "telegramTab">): Top
     case "operations": return ["operations", "approvals", "logs"];
     case "permissions": return ["policy"];
     case "agents": return ["agents", "providers"];
-    case "managed": return ["managed", "managedDetail"];
+    case "managed": return ["managed"];
+    case "managed.detail": return ["managed", "managedDetail"];
+    case "tools.call": return ["trace", "changes", "logs"];
     case "providers": return ["providers"];
     case "browser": return ["providers"];
     case "telegram": return telegramTopics(v?.telegramTab ?? "overview");

@@ -5,12 +5,12 @@
 // (untrusted page text) are separate blocks, and neither is ever interpreted: everything here is neutralised plain text.
 import { t } from "../../i18n.js";
 import { visible } from "../approval-detail.js";
-import { isTerminal, canCancel, childAttested, managedExplainer, managedTerms, PAGE_LIMIT, READINESS_LABELS, READINESS_ORDER, resultStatusWord, STATE_INFO, untrustedReplyNote, firstProblem, type ManagedAgent, type ManagedStatus } from "../managed.js";
+import { isTerminal, canCancel, canDelete, childAttested, managedExplainer, managedTerms, PAGE_LIMIT, READINESS_LABELS, READINESS_ORDER, resultStatusWord, STATE_INFO, untrustedReplyNote, firstProblem, type ManagedAgent, type ManagedStatus } from "../managed.js";
 import type { UiState } from "../models.js";
 import { shown } from "../oauth-consent.js";
 import { scopeInfo } from "../oauth.js";
 import type { Button } from "./actions.js";
-import type { Badge, Block, Forms, Item, Tone } from "./blocks.js";
+import type { Badge, Block, Forms, GridRow, Tone } from "./blocks.js";
 import { ago, ingressLabel, plain } from "./copy.js";
 
 const attached = (st: UiState): boolean => st.snapshot.companion.state === "connected" && st.snapshot.link.state === "attached";
@@ -121,28 +121,23 @@ export function inTreeOrder(agents: readonly ManagedAgent[]): ManagedAgent[] {
 
 export const stateBadge = (a: ManagedAgent): Badge => { const i = STATE_INFO[a.state]; return fixed(i.label, i.tone, i.icon); };
 
-function agentItem(a: ManagedAgent, st: UiState, selected: boolean): Item {
+function agentRow(a: ManagedAgent, st: UiState): GridRow {
   const info = STATE_INFO[a.state];
-  const meta = [
-    info.meaning,
-    t("presentation.managed_page.attempt_turn", { attempt: a.attempt, turn: a.turn }),
-    a.lastCompletedResponseMs === null ? t("presentation.managed_page.no_completed_response_yet") : t("presentation.managed_page.last_completed_response_2", { response: ago(st.now - a.lastCompletedResponseMs) }),
-    ...(a.statusReason !== "" ? [t("presentation.managed_page.reason_reason", { reason: plain(a.statusReason, 200) })] : []),
-    ...(a.claimedVia !== null ? [t("presentation.managed_page.connected_through", { through: ingressLabel(a.claimedVia.via) })] : []),
-    ...(a.parentId !== null ? [t("presentation.managed_page.subagent_of_2", { parentId: a.parentId })] : []),
-  ];
   return {
     id: `managed.${a.id}`,
-    title: `${a.depth > 0 ? "↳ " : ""}${agentTitle(a, 4096)}`,
-    subtitle: t("presentation.managed_page.chatgpt_web_managed_autonomous_updated", { updated: ago(st.now - a.updatedMs) }),
-    status: stateBadge(a),
-    meta,
-    selected,
+    cells: [
+      { text: `${a.depth > 0 ? "↳ " : ""}${agentTitle(a, 120)}`, strong: true },
+      { text: info.label, tone: info.tone, icon: info.icon },
+      { text: t("presentation.managed_page.attempt_turn", { attempt: a.attempt, turn: a.turn }) },
+      { text: ago(st.now - a.updatedMs) },
+      { text: a.lastCompletedResponseMs === null ? "" : ago(st.now - a.lastCompletedResponseMs) },
+    ],
     select: { label: t("common.details"), action: "ui.managed.select", target: a.id },
+    ...(canDelete(a) ? { actions: [{ label: t("ui.manage.delete"), icon: "trash", action: "managed.delete" as const, target: a.id, danger: true }] } : {}),
   };
 }
 
-function agentsSection(st: UiState, s: ManagedStatus, selected: string | undefined): Block[] {
+function agentsSection(st: UiState, s: ManagedStatus): Block[] {
   const blocks: Block[] = [{ t: "heading", text: t("presentation.managed_page.managed_agents_autonomous"), level: 2 }];
   blocks.push({ t: "text", text: t("presentation.managed_page.these_work_on_their_own_in") });
   blocks.push({ t: "banner", tone: "neutral", icon: "comment-discussion", title: t("presentation.managed_page.chat_tasks_are_a_separate_thing"), text: t("presentation.managed_page.chat_tasks_you_send_and_paste"), actions: [{ label: t("presentation.managed_page.open_chat_tasks"), icon: "comment-discussion", route: "agents" }] });
@@ -164,8 +159,9 @@ function agentsSection(st: UiState, s: ManagedStatus, selected: string | undefin
     ],
   });
   const ordered = inTreeOrder(page.agents);
-  blocks.push({ t: "list", label: t("common.managed_agents"), items: ordered.map((a) => agentItem(a, st, a.id === selected)), empty: { title: t("presentation.managed_page.no_managed_agent_has_run_yet"), text: t("presentation.managed_page.an_mcp_client_starts_one_with") } });
-  blocks.push({ t: "text", small: true, text: page.total === 0 ? t("presentation.managed_page.no_agents") : `${t("common.showing_of", { count: page.agents.length, total: page.total })}${page.total > PAGE_LIMIT ? ` ${t("presentation.managed_page.older_agents_are_not_listed")}` : ""}${page.dropped > 0 ? ` ${t("presentation.managed_page.could_not_be_read_and_are", { dropped: page.dropped })}` : ""}` });
+  blocks.push({ t: "grid", label: t("common.managed_agents"), head: [t("common.managed_agent"), t("common.state"), t("presentation.managed_page.attempt_and_turn"), t("common.updated"), t("presentation.managed_page.last_completed_response")], rows: ordered.map((a) => agentRow(a, st)), empty: { title: t("presentation.managed_page.no_managed_agent_has_run_yet"), text: t("presentation.managed_page.an_mcp_client_starts_one_with") } });
+  // Said only when the list is cut: older agents are not listed or some rows could not be read.
+  if (page.total > PAGE_LIMIT || page.dropped > 0) blocks.push({ t: "text", small: true, text: `${t("common.showing_of", { count: page.agents.length, total: page.total })}${page.total > PAGE_LIMIT ? ` ${t("presentation.managed_page.older_agents_are_not_listed")}` : ""}${page.dropped > 0 ? ` ${t("presentation.managed_page.could_not_be_read_and_are", { dropped: page.dropped })}` : ""}` });
   return blocks;
 }
 
@@ -227,13 +223,14 @@ function detail(a: ManagedAgent, st: UiState): Block[] {
   const actions: Button[] = [
     ...(canCancel(a.state) ? [{ label: t("ui.managed_flow.cancel_agent"), icon: "stop-circle", action: "managed.cancel" as const, target: a.id, danger: true }] : []),
     ...(a.result !== null ? [{ label: t("presentation.managed_page.copy_result"), icon: "copy", action: "managed.copyResult" as const, target: a.id }] : []),
+    ...(canDelete(a) ? [{ label: t("ui.manage.delete"), icon: "trash", action: "managed.delete" as const, target: a.id, danger: true }] : []),
     { label: t("presentation.managed_page.open_in_operations"), icon: "pulse", route: "operations" as const },
   ];
   b.push({ t: "buttons", label: t("presentation.managed_page.managed_agent_actions"), items: actions });
   return b;
 }
 
-export function managedBlocks(st: UiState, selected: string | undefined, forms: Forms = new Map()): Block[] {
+export function managedBlocks(st: UiState, forms: Forms = new Map()): Block[] {
   const blocks: Block[] = [{ t: "banner", tone: "neutral", icon: "info", title: t("presentation.managed_page.managed_agents_work_on_their_own"), text: managedExplainer() }];
   const v = managedView(st);
   const s = v.status;
@@ -242,17 +239,14 @@ export function managedBlocks(st: UiState, selected: string | undefined, forms: 
     return blocks;
   }
   blocks.push(...setup(st, s, forms));
-  const entries = st.managedAgents?.agents ?? [];
-  const effectiveSelection = selected ?? inTreeOrder(entries)[0]?.id;
-  const section = agentsSection(st, s, effectiveSelection);
-  const listAt = section.findIndex((b) => b.t === "list" && b.label === t("common.managed_agents"));
-  if (listAt < 0) return [...blocks, ...section];
-  blocks.push(...section.slice(0, listAt));
-  const list = entries;
-  const chosen = effectiveSelection === undefined ? undefined : (st.managedDetail?.id === effectiveSelection ? st.managedDetail : list.find((a) => a.id === effectiveSelection));
-  const details: Block[] = [];
-  if (selected !== undefined && chosen === undefined && s.enabled) details.push({ t: "banner", tone: st.managedDetailError ? "warn" : "neutral", icon: st.managedDetailError ? "warning" : "sync", title: st.managedDetailError ? t("presentation.managed_page.details_unavailable") : t("presentation.managed_page.loading_details"), ...(st.managedDetailError ? { text: plain(st.managedDetailError, 240) } : {}) });
-  if (chosen) details.push(...detail(chosen, st));
-  blocks.push({ t: "split", label: t("common.managed_agents"), primary: section.slice(listAt), detail: details });
+  blocks.push(...agentsSection(st, s));
   return blocks;
+}
+
+/** The details tab of one managed agent: its own page, built from the agent the gateway returned for that id. */
+export function managedDetailPage(st: UiState, selected: string | undefined): { title: string; blocks: Block[] } {
+  const chosen = selected === undefined ? undefined : (st.managedDetail?.id === selected ? st.managedDetail : st.managedAgents?.agents.find((a) => a.id === selected));
+  if (chosen) return { title: agentTitle(chosen, 80), blocks: detail(chosen, st) };
+  const failed = st.managedDetailError !== undefined;
+  return { title: t("presentation.pages.managed_agents"), blocks: [{ t: "banner", tone: failed ? "warn" : "neutral", icon: failed ? "warning" : "sync", title: failed ? t("presentation.managed_page.details_unavailable") : t("presentation.managed_page.loading_details"), ...(failed ? { text: plain(st.managedDetailError ?? "", 240) } : {}) }] };
 }

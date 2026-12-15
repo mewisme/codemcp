@@ -112,7 +112,7 @@ export function buildColumns(plan: GridPlan, nowrap: boolean): GridColumnDef[] {
     size: c.size,
     minSize: 120,
     enableSorting: c.sortable,
-    enableHiding: c.index !== 0,
+    enableHiding: false,
     enableColumnFilter: c.filter !== "none",
     sortFn: (a, b, id) => compareText(String(a.getValue(id)), String(b.getValue(id))),
     meta: { label: c.label, variant: c.filter === "select" ? "select" : c.filter === "text" ? "text" : undefined, options: c.options },

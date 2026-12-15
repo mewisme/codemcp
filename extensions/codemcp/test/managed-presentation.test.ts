@@ -20,7 +20,10 @@ const status = (over: Record<string, unknown> = {}): ManagedStatus => parseManag
 const failing = (id: string, over: Record<string, unknown> = {}): ManagedStatus => status({ ready: false, readiness: READY_ITEMS.map((r) => (r.id === id ? { ...r, ok: false, detail: `${id} is broken` } : r)), ...over });
 const rows = (...raw: Record<string, unknown>[]) => parseManagedAgentPage({ agents: raw, total: raw.length, offset: 0 })!;
 const ag = (over: Record<string, unknown> = {}): ManagedAgent => parseManagedAgent(agent(over))!;
-const page = (st = state(), selected?: string) => pageOf("managed", st, { ...freshView(), ...(selected !== undefined ? { selectedManaged: selected } : {}) });
+const page = (st = state()) => pageOf("managed", st, freshView());
+/** The details tab of one agent: its own page, not a pane beside the list. */
+const detailPage = (st = state(), selected = "magent-0001") => pageOf("managed.detail", st, { ...freshView(), selectedManaged: selected });
+const gridOf = (bs: Block[]) => { const g = flat(bs).find((b) => b.t === "grid" && b.label === "Managed agents"); return g && g.t === "grid" ? g : undefined; };
 const flat = (bs: Block[]): Block[] => bs.flatMap((b) => b.t === "disclosure" ? [b, ...flat(b.blocks)] : b.t === "split" ? [b, ...flat(b.primary), ...flat(b.detail)] : [b]);
 const buttons = (bs: Block[]): Button[] => flat(bs).flatMap((b) => (b.t === "buttons" ? b.items : b.t === "banner" ? (b.actions ?? []) : b.t === "list" ? b.items.flatMap((i) => i.actions ?? []) : []));
 const listOf = (bs: Block[], label: string) => { const l = flat(bs).find((b) => b.t === "list" && b.label === label); return l && l.t === "list" ? l.items : []; };
@@ -113,10 +116,9 @@ describe("the Managed agents page: setup", () => {
 describe("the Managed agents page: agents", () => {
   it("shows every state as its own word with its one-line meaning, and never needs-your-action", () => {
     for (const s of MANAGED_STATES) {
-      const [item] = listOf(page(on({}, rows(agent({ state: s })))).blocks, "Managed agents");
-      expect(item!.status?.label, s).toBe(STATE_INFO[s].label);
-      expect(item!.meta![0], s).toBe(STATE_INFO[s].meaning);
-      expect(JSON.stringify(item), s).not.toMatch(/needs your action|needs you/i);
+      const row = gridOf(page(on({}, rows(agent({ state: s })))).blocks)?.rows[0];
+      expect(row!.cells[1], s).toMatchObject({ text: STATE_INFO[s].label, tone: STATE_INFO[s].tone });
+      expect(JSON.stringify(row), s).not.toMatch(/needs your action|needs you/i);
     }
   });
   it("shows a Dashboardcn distribution of gateway-reported agent states, not a redundant one-line facts card", () => {
@@ -135,21 +137,34 @@ describe("the Managed agents page: agents", () => {
 
   it("lists parents before their children, labels each as managed (autonomous) and shows attempt, turn, response time, retry reason and ingress", () => {
     const st = on({}, rows(agent({ id: "magent-0003", parentId: "magent-0001", depth: 1, state: "backoff", statusReason: "attempt lost", attempt: 2, turn: 3, summary: "child" }), agent({ id: "magent-0002", summary: "other root" }), AGENT));
-    const items = listOf(page(st).blocks, "Managed agents");
-    expect(items.map((i) => i.title)).toEqual(["other root", "Audit the build scripts", "↳ child"]);
-    const child = items.find((i) => i.title === "↳ child")!;
-    expect(child.subtitle).toMatch(/ChatGPT Web · managed \(autonomous\)/);
-    expect(child.meta).toEqual(expect.arrayContaining(["Attempt 2 · turn 3", "Reason: attempt lost", "Connected through: OpenAI tunnel", "Subagent of magent-0001", "Last completed response 1m ago"]));
-    expect(child.status).toMatchObject({ label: "Recovering: waiting to retry", tone: "warn" });
+    const rowsOf = gridOf(page(st).blocks)!.rows;
+    expect(rowsOf.map((r) => r.cells[0]!.text)).toEqual(["other root", "Audit the build scripts", "↳ child"]);
+    const child = rowsOf.find((r) => r.cells[0]!.text === "↳ child")!;
+    expect(child.cells[1]).toMatchObject({ text: "Recovering: waiting to retry", tone: "warn" });
+    expect(child.cells[2]!.text).toBe("Attempt 2 · turn 3");
+    expect(child.cells[4]!.text).toBe("1m ago");
     expect(child.select).toEqual({ label: "Details", action: "ui.managed.select", target: "magent-0003" });
+    // the reason and the parent are on the details tab, not crowded into the table
+    const tab = JSON.stringify(detailPage(st, "magent-0003").blocks);
+    expect(tab).toContain("attempt lost");
+    expect(tab).toContain("magent-0001");
   });
-  it("retains a long managed-agent summary in the selected detail", () => {
+  it("keeps a long managed-agent summary whole in the details tab", () => {
     const title = "Analyze workspace metadata and report results ".repeat(14);
-    const blocks = page(on({}, rows(agent({ summary: title })))).blocks;
-    const items = listOf(blocks, "Managed agents");
-    expect(items[0]?.title).toBe(title.trim());
-    const split = blocks.find((b) => b.t === "split");
-    expect(split?.t === "split" ? split.detail[0] : undefined).toMatchObject({ t: "heading", text: title.trim() });
+    const st = on({}, rows(agent({ summary: title })));
+    expect(gridOf(page(st).blocks)!.rows[0]!.cells[0]!.text.length).toBeGreaterThan(0);
+    expect(detailPage(st).blocks[0]).toMatchObject({ t: "heading", text: title.trim() });
+  });
+  it("offers Delete only for an agent that never ran, as a row action and in its details", () => {
+    const never = on({}, rows(agent({ state: "queued", attempt: 0 }), agent({ id: "magent-0002", state: "working", attempt: 1 }), agent({ id: "magent-0003", state: "cancelled", attempt: 0 }), agent({ id: "magent-0004", state: "failed", attempt: 2 })));
+    const g = gridOf(page(never).blocks)!;
+    const del = (id: string) => g.rows.find((r) => r.id === `managed.${id}`)!.actions;
+    expect(del("magent-0001")).toEqual([{ label: "Delete", icon: "trash", action: "managed.delete", target: "magent-0001", danger: true }]);
+    expect(del("magent-0003")?.[0]).toMatchObject({ action: "managed.delete" });
+    expect(del("magent-0002")).toBeUndefined();
+    expect(del("magent-0004")).toBeUndefined();
+    expect(buttons(detailPage(never).blocks).some((b) => b.action === "managed.delete")).toBe(true);
+    expect(buttons(detailPage(never, "magent-0002").blocks).some((b) => b.action === "managed.delete")).toBe(false);
   });
   it("orders children after their parent and treats a child whose parent is not listed as a root", () => {
     const a = ag({ id: "magent-1" }), b = ag({ id: "magent-2", parentId: "magent-1", depth: 1 }), c = ag({ id: "magent-3", parentId: "magent-9", depth: 1 }), d = ag({ id: "magent-4", parentId: "magent-2", depth: 2 });
@@ -180,7 +195,7 @@ describe("the Managed agents page: agents", () => {
 
 describe("the details of one agent", () => {
   const completed = (extra: Record<string, unknown> = {}) => on({}, rows(agent({ state: "completed", result: RESULT, ...extra })));
-  const detailOf = (st: ReturnType<typeof state>) => page(st, "magent-0001").blocks;
+  const detailOf = (st: ReturnType<typeof state>) => detailPage(st).blocks;
   const block = (bs: Block[], label: string) => flat(bs).find((b) => (b.t === "pre" || b.t === "steps") && b.label === label);
 
   it("shows progress, checkpoint, journal and events from the agent", () => {
@@ -200,7 +215,7 @@ describe("the details of one agent", () => {
     expect(JSON.stringify(result)).not.toContain("UNTRUSTED-REPLY-TEXT");
     expect(reply && reply.t === "pre" ? reply.text : "").toBe("UNTRUSTED-REPLY-TEXT");
     // the reply lives only inside a collapsed disclosure named for what it is
-    const outside = bs.flatMap((b) => b.t === "split" ? [...b.primary, ...b.detail.filter((x) => x.t !== "disclosure")] : b.t === "disclosure" ? [] : [b]);
+    const outside = bs.filter((b) => b.t !== "disclosure");
     expect(JSON.stringify(outside)).not.toContain("UNTRUSTED-REPLY-TEXT");
     const d = flat(bs).find((b) => b.t === "disclosure" && b.summary === "Last visible ChatGPT reply (untrusted, not the result)");
     expect(d && d.t === "disclosure" ? d.open : "missing").toBeUndefined();
@@ -231,7 +246,7 @@ describe("the details of one agent", () => {
   it("neutralises hostile text: bidi and control characters are escaped, and nothing is markup", () => {
     const hostile = "<img src=x onerror=alert(1)>\u202e evil\u0007";
     const st = completed({ summary: hostile, result: { ...RESULT, summary: hostile, resultMarkdown: `${hostile}\n\u2066hidden\u2069` }, lastVisibleReply: { text: hostile, atMs: 1, untrusted: true }, statusReason: hostile, progress: { hasCheckpoint: false, reasoning: [hostile] }, scopes: ["read"] });
-    const text = allText(page(st, "magent-0001").blocks);
+    const text = allText(detailPage(st).blocks);
     // eslint-disable-next-line no-control-regex
     expect(text).not.toMatch(/[\u202e\u2066\u2069\u0007]|\\u0007/);
     expect(text).toContain("⟦U+202E⟧");
@@ -248,21 +263,21 @@ describe("the details of one agent", () => {
     const out = clip(long, MAX_SHOWN_RESULT);
     expect(out.cut).toBe(true);
     expect(out.text).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])/);
-    const bs = page(completed({ result: { ...RESULT, resultMarkdown: "x".repeat(MAX_SHOWN_RESULT + 5) } }), "magent-0001").blocks;
+    const bs = detailPage(completed({ result: { ...RESULT, resultMarkdown: "x".repeat(MAX_SHOWN_RESULT + 5) } })).blocks;
     const pre = block(bs, "Result");
     expect(pre && pre.t === "pre" ? pre.text.length : 0).toBe(MAX_SHOWN_RESULT);
     expect(allText(bs)).toContain("Copy result copies all of it");
   });
   it("falls back to the list row until the details arrive, then prefers them", () => {
     const st = state({ managed: status(), managedAgents: rows(AGENT) });
-    expect(allText(page(st, "magent-0001").blocks)).toContain("Audit the build scripts");
+    expect(allText(detailPage(st).blocks)).toContain("Audit the build scripts");
     const withDetail = state({ managed: status(), managedAgents: rows(AGENT), managedDetail: ag({ progress: { hasCheckpoint: true, reasoning: ["Fresh line"] } }) });
-    expect(allText(page(withDetail, "magent-0001").blocks)).toContain("Fresh line");
-    expect(allText(page(state({ managed: status(), managedAgents: rows(), managedDetailError: "no such managed agent" }), "magent-0001").blocks)).toContain("Details unavailable");
+    expect(allText(detailPage(withDetail).blocks)).toContain("Fresh line");
+    expect(allText(detailPage(state({ managed: status(), managedAgents: rows(), managedDetailError: "no such managed agent" })).blocks)).toContain("Details unavailable");
   });
   it("words the provenance of a result the gateway did not call child-attested", () => {
     const st = completed({ result: { ...RESULT, provenance: "verified-by-oracle" } });
-    const text = allText(page(st, "magent-0001").blocks);
+    const text = allText(detailPage(st).blocks);
     expect(text).not.toContain("Reported by the child agent through agent_complete.");
     expect(text).toContain("CodeMCP has not verified this result");
   });
@@ -302,8 +317,9 @@ describe("selection, targets and forged messages", () => {
     expect(ACTIONS["managed.copyResult"]).toEqual({ kind: "command", command: "codemcp.managed.copyResult", target: "managedAgent" });
   });
   it("fetches the managed facts for the page and for no other", () => {
-    expect(topicsFor("managed")).toEqual(["managed", "managedDetail"]);
-    for (const r of ROUTES.filter((x) => x !== "managed")) expect(topicsFor(r), r).not.toContain("managed");
+    expect(topicsFor("managed")).toEqual(["managed"]);
+    expect(topicsFor("managed.detail")).toEqual(["managed", "managedDetail"]);
+    for (const r of ROUTES.filter((x) => x !== "managed" && x !== "managed.detail")) expect(topicsFor(r), r).not.toContain("managed");
   });
 });
 
@@ -312,13 +328,13 @@ describe("the commands", () => {
   const contributed = new Map(manifest.contributes.commands.map((c) => [c.command, c.title]));
   it("contributes the six managed-agent commands with plain titles, plus the settings the page buttons reach", () => {
     for (const c of ["enable", "disable", "check", "showAgents", "cancel", "configureConnector"]) expect(contributed.has(`codemcp.managed.${c}`), c).toBe(true);
-    for (const c of ["chooseBrowser", "setProfile", "setMaxAgents", "copyResult"]) expect(contributed.has(`codemcp.managed.${c}`), c).toBe(true);
+    for (const c of ["chooseBrowser", "setProfile", "setMaxAgents", "copyResult", "delete"]) expect(contributed.has(`codemcp.managed.${c}`), c).toBe(true);
     expect(contributed.get("codemcp.managed.enable")).toBe("Enable Managed Agents");
     expect(contributed.get("codemcp.managed.cancel")).toBe("Cancel Managed Agent");
   });
   it("reaches only contributed managed commands from the page", () => {
     const managed = Object.entries(ACTIONS).flatMap(([id, spec]) => (id.startsWith("managed.") && spec.kind === "command" ? [spec.command] : []));
-    expect(managed).toHaveLength(9);
+    expect(managed).toHaveLength(10);
     for (const c of managed) expect(contributed.has(c), c).toBe(true);
   });
   it("puts only read-only and navigation commands on the sidebar row's menu", () => {

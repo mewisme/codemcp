@@ -15,8 +15,6 @@ export const TEXT_FILTER_MIN_ROWS = 25;
 export const PAGINATION_MIN_ROWS = 10;
 /** A column with more distinct values than this is searched, not picked from. */
 export const SELECT_MAX_VALUES = 12;
-/** The view-columns menu only for wide tables. */
-export const VIEW_MIN_COLUMNS = 5;
 
 export type FilterKind = "select" | "text" | "none";
 
@@ -27,6 +25,8 @@ export interface GridInput {
   highlightCol?: number;
   compact?: boolean;
   nowrap?: boolean;
+  hideByDefault?: { col: number; values: string[] };
+  remote?: { total: number };
 }
 
 export interface SelectOption { label: string; value: string; count: number }
@@ -53,7 +53,8 @@ export interface GridPlan {
   sort: boolean;
   search: boolean;
   pagination: boolean;
-  view: boolean;
+  /** The filter a table starts with: every value of the column except the ones the host hides by default. */
+  defaultFilter?: { id: string; values: string[] };
   /** True when the table has anything at all above the grid (search, filters, column menu). */
   toolbar: boolean;
 }
@@ -109,9 +110,10 @@ function columnSize(label: string, values: Iterable<string>, first: boolean, com
   for (const v of values) longest = Math.max(longest, v.length);
   // Stable readable column minima: shrinking the Webview scrolls the grid rather than
   // squeezing headings or host payload values into multiple lines.
-  const body = Math.min(longest, 88);
+  // Long text wraps inside a column of at most about 40 characters; only a nowrap grid keeps a long value on one line.
+  const body = Math.min(longest, nowrap ? 88 : 40);
   const chars = Math.max(label.length + 3, body);
-  return clamp(chars * 7 + 32, first ? 160 : 120, nowrap ? 760 : compact ? 600 : 640);
+  return clamp(chars * 7 + 32, first ? 140 : 100, nowrap ? 760 : compact ? 300 : 330);
 }
 
 /** How the actions of one row are offered: nothing, the single button itself, or a menu of them. */
@@ -124,19 +126,23 @@ export function planGrid(input: GridInput): GridPlan {
   const { head, rows } = input;
   const compact = input.compact === true;
   const nowrap = input.nowrap === true;
-  const many = rows.length >= SEARCH_MIN_ROWS;
+  const remote = input.remote !== undefined;
+  // A remote list is filtered and ordered by the host; the grid only pages it.
+  const many = !remote && rows.length >= SEARCH_MIN_ROWS;
   const columns = head.map((label, index): ColumnPlan => {
     const counts = distinctValues(rows, index);
     const values = [...counts.keys()];
-    const lowCardinality = many && counts.size >= 2 && counts.size <= SELECT_MAX_VALUES && counts.size <= rows.length / 2;
-    const filter: FilterKind = lowCardinality ? "select" : rows.length >= TEXT_FILTER_MIN_ROWS && counts.size >= 2 ? "text" : "none";
+    // A column the host hides rows by is always a pick list, so the hidden rows can be brought back.
+    const forced = !remote && input.hideByDefault?.col === index && counts.size >= 2 && counts.size <= SELECT_MAX_VALUES;
+    const lowCardinality = forced || (many && counts.size >= 2 && counts.size <= SELECT_MAX_VALUES && counts.size <= rows.length / 2);
+    const filter: FilterKind = remote ? "none" : lowCardinality ? "select" : rows.length >= TEXT_FILTER_MIN_ROWS && counts.size >= 2 ? "text" : "none";
     return {
       id: columnIdOf(index),
       index,
       label,
       filter,
       options: filter === "select" ? values.map((v) => ({ label: v, value: v, count: counts.get(v) ?? 0 })) : [],
-      sortable: rows.length >= 2 && counts.size >= 2 && !mixesUnits(values),
+      sortable: !remote && rows.length >= 2 && counts.size >= 2 && !mixesUnits(values),
       size: columnSize(label, values, index === 0, compact, nowrap),
       highlighted: input.highlightCol === index,
     };
@@ -150,17 +156,20 @@ export function planGrid(input: GridInput): GridPlan {
     actionsSize = inline.length === 0 ? 120 : clamp(longest * 7 + 56, 120, 240);
   }
   const search = many;
-  const view = head.length >= VIEW_MIN_COLUMNS;
+  const hide = input.hideByDefault;
+  const hidden = hide ? columns[hide.col] : undefined;
+  const shown = hidden && hidden.filter === "select" ? hidden.options.map((o) => o.value).filter((v) => !hide!.values.includes(v)) : [];
+  const defaultFilter = hidden && hidden.filter === "select" && shown.length > 0 && shown.length < hidden.options.length ? { id: hidden.id, values: shown } : undefined;
   return {
     columns,
     ids: rowIds(rows),
     hasActions: withActions.length > 0,
     actionsSize,
-    sort: rows.length >= 2,
+    sort: !remote && rows.length >= 2,
     search,
-    pagination: rows.length > PAGINATION_MIN_ROWS,
-    view,
-    toolbar: search || view || columns.some((c) => c.filter !== "none"),
+    pagination: remote || rows.length > PAGINATION_MIN_ROWS,
+    ...(defaultFilter ? { defaultFilter } : {}),
+    toolbar: search || columns.some((c) => c.filter !== "none"),
   };
 }
 
@@ -179,6 +188,9 @@ export interface RowSummary {
 }
 
 /** What to tell about the rows: only counts the page really has (rows loaded, rows matching the filters), never a total. */
+/** The most rows a remote list shows as not yet loaded; a longer history is paged to this far. */
+export const REMOTE_MAX_ROWS = 100_000;
+
 export function summarizeRows(loaded: number, matching: number, pageIndex: number, pageSize: number): RowSummary {
   const from = matching === 0 ? 0 : pageIndex * pageSize + 1;
   const to = matching === 0 ? 0 : Math.min(matching, (pageIndex + 1) * pageSize);

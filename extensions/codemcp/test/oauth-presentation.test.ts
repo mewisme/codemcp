@@ -47,7 +47,7 @@ describe("Connections page", () => {
   it("lists the four transports and leaves OAuth to the Authentication page", () => {
     const p = pageOf("connections", state({ oauth: status() }), freshView());
     const grid = p.blocks.find((b) => b.t === "grid" && b.label === "Connections");
-    expect(grid?.t === "grid" ? grid.rows.map((r) => r.cells[0]!.text) : []).toEqual(["Local MCP", "OpenAI Secure Tunnel", "Cloudflare Named Tunnel", "Cloudflare Quick Tunnel (development only)"]);
+    expect(grid?.t === "grid" ? grid.rows.map((r) => r.cells[0]!.text) : []).toEqual(["Local MCP", "OpenAI Secure Tunnel", "Cloudflare Named Tunnel", "Cloudflare Quick Tunnel"]);
     expect(grid?.t === "grid" ? grid.rows.every((r) => r.actions?.[0]?.action === "ui.connections.tab") : false).toBe(true);
     expect(JSON.stringify(p)).not.toMatch(/Authorized clients|Copy MCP URL|discovery/i);
     expect(buttons(p.blocks).some((b) => b.route === "authentication")).toBe(true);
@@ -76,7 +76,6 @@ describe("Authentication page", () => {
   });
   it("labels the self-test as discovery and never as a client sign-in", () => {
     expect(button(state({ oauth: status() }), "Run discovery check")).toBeDefined();
-    expect(JSON.stringify(page(state({ oauth: status() })))).toContain("does not prove that a client");
   });
   it("shows one section at a time, always with the section chips first after any warning", () => {
     for (const tab of ["overview", "clients", "configuration", "diagnostics"] as const) {
@@ -191,9 +190,8 @@ describe("authorized clients", () => {
     expect(applyUi("oauth-page", "sideways", st, freshView())).toBeUndefined();
     expect(applyUi("oauth-page", undefined, st, freshView())).toBeUndefined();
   });
-  it("explains Reconnect and has Revoke all only when something is active", () => {
+  it("has Revoke all only when something is active", () => {
     const st = state({ oauth: status(), oauthGrants: grants([GRANT]) });
-    expect(JSON.stringify(page(st, "clients"))).toContain("run its own connect flow again");
     expect(button(st, "Revoke all", "clients")?.disabledReason).toBeUndefined();
     const blocks = page(st, "clients").blocks;
     const bulkIndex = blocks.findIndex((b) => b.t === "buttons" && b.label === "Authorized clients actions");

@@ -420,3 +420,13 @@ describe("terminal management settings", () => {
     expect((props["codemcp.terminal.reveal"] as unknown as { enum: string[] }).enum).toEqual([...REVEAL_POLICIES]);
   });
 });
+
+describe("the page may ask for a path dialog only for a path field", () => {
+  it("accepts a pick for a path field and drops any other field, form or extra key", () => {
+    expect(decodeWebviewMessage({ type: "form.pick", formId: "managed.config", fieldId: "managed.userDataDir" })).toEqual({ type: "form.pick", formId: "managed.config", fieldId: "managed.userDataDir" });
+    expect(decodeWebviewMessage({ type: "form.pick", formId: "managed.config", fieldId: "managed.connectorName" })).toBeUndefined();
+    expect(decodeWebviewMessage({ type: "form.pick", formId: "managed.config", fieldId: "managed.maxAgents" })).toBeUndefined();
+    expect(decodeWebviewMessage({ type: "form.pick", formId: "nope", fieldId: "managed.userDataDir" })).toBeUndefined();
+    expect(decodeWebviewMessage({ type: "form.pick", formId: "managed.config", fieldId: "managed.userDataDir", path: "C:/x" })).toBeUndefined();
+  });
+});

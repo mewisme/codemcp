@@ -69,7 +69,8 @@ export function operationsPage(st: UiState, v: ViewState): Block[] {
   } else if (view.state === "loading") {
     blocks.push({ t: "banner", tone: "neutral", icon: "sync", title: t("presentation.pages_core.checking_operations"), text: t("presentation.pages_core.waiting_for_the_gateway_to_say") });
   } else {
-    blocks.push({
+    // Idle and unblocked is the normal state: it gets no banner of its own.
+    if (view.running > 0 || view.blocking > 0 || view.unknown > 0) blocks.push({
       t: "banner", tone: view.unknown > 0 ? "error" : view.blocking > 0 ? "warn" : "neutral", icon: view.running > 0 ? "sync" : "pass",
       title: view.total === 0 ? t("presentation.pages_core.no_operations_yet") : view.running === 0 ? t("presentation.pages_core.nothing_is_running") : t("presentation.pages_core.operations_are_running", { count: view.running }),
       text: `${view.blocking === 0 ? t("presentation.pages_core.nothing_blocks_deactivate") : t("presentation.pages_core.operations_block_deactivate", { count: view.blocking })}${view.unknown > 0 ? ` ${t("presentation.pages_core.ended_with_an_unknown_outcome", { unknown: view.unknown })}` : ""}`,
@@ -179,9 +180,5 @@ export function permissionsPage(st: UiState): Block[] {
   });
   blocks.push({ t: "text", small: true,
     text: t("presentation.pages_core.allow_runs_ask_opens_a_prompt") });
-  blocks.push({ t: "heading", text: t("presentation.pages_core.still_restricted_in_every_mode"), level: 2 });
-  blocks.push({ t: "steps", label: t("presentation.pages_core.restrictions_that_apply_in_every_mode"), bullets: true, items: p.restrictions.slice(0, 12).map((r) => plain(r, 240)) });
-  blocks.push({ t: "heading", text: t("presentation.pages_core.connections_and_scopes"), level: 2 });
-  blocks.push({ t: "text", text: t("presentation.pages_core.the_mode_only_decides_whether_a") });
   return blocks;
 }

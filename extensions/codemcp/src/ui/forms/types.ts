@@ -28,7 +28,11 @@ export interface ResolvedField {
   options?: FieldOption[];
   min?: number;
   max?: number;
+  /** A text field that holds a path: the page offers a button that opens the editor's own dialog for it. */
+  pick?: "file" | "folder";
   integer?: boolean;
+  /** What the − / + buttons of a whole-number field add or remove. */
+  step?: number;
   maxLength?: number;
   maxItems?: number;
   /** Secret field: only whether one is stored. */
@@ -70,6 +74,12 @@ export interface FormSubmit {
 }
 
 export interface FormCancel { type: "form.cancel"; formId: string }
+
+/** The page asks the host to open a file or folder dialog for one path field. It names the field, never a path. */
+export interface FormPick { type: "form.pick"; formId: string; fieldId: string }
+
+/** The host's answer to a pick the person completed: the chosen path (a cancelled dialog sends nothing). */
+export interface FormPicked { type: "form.picked"; formId: string; fieldId: string; value: string }
 
 /** The host's answer to a submit. `ok` is true only when every requested change was applied and read back. */
 export interface FormResult {

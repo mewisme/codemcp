@@ -277,6 +277,16 @@ export function parseManagedAgentPage(raw: unknown): ManagedAgentPage | undefine
   });
 }
 
+export function parseManagedDelete(raw: unknown): { agentId: string } | undefined {
+  return parseOr(raw, (r) => {
+    const o = record(r, "delete");
+    const agentId = str(field(o, "agentId"), 80, "agentId");
+    if (!AGENT_ID.test(agentId)) return bad("agentId");
+    if (!bool(field(o, "deleted"), "deleted")) return bad("deleted");
+    return { agentId };
+  });
+}
+
 export function parseManagedCancel(raw: unknown): ManagedCancel | undefined {
   return parseOr(raw, (r) => {
     const o = record(r, "cancel");
@@ -354,6 +364,8 @@ export const isRunning = (s: ManagedState): boolean => STATE_INFO[s].running;
 export const isTerminal = (s: ManagedState): boolean => STATE_INFO[s].terminal;
 /** Cancel is offered for every state that is not already over. */
 export const canCancel = (s: ManagedState): boolean => !STATE_INFO[s].terminal;
+/** An agent that never ran (the gateway never started an attempt) may be removed; one that ran is kept as a record. */
+export const canDelete = (a: Pick<ManagedAgent, "state" | "attempt">): boolean => a.attempt === 0 && (a.state === "queued" || STATE_INFO[a.state].terminal);
 
 export function resultStatusWord(status: string): string | undefined {
   switch (status) {

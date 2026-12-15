@@ -6,7 +6,7 @@ import { t } from "../../i18n.js";
 import type { UiState } from "../models.js";
 import { shown } from "../oauth-consent.js";
 import {
-  identityLabel, MODE_LABELS, noAuthRisk, oauthTroubleshooting, PAGE_SIZE, reconnectGuidance, scopeInfo, type AuthMode, type LocalAuth, type OAuthGrant, type OAuthStatus,
+  identityLabel, MODE_LABELS, noAuthRisk, oauthTroubleshooting, PAGE_SIZE, scopeInfo, type AuthMode, type LocalAuth, type OAuthGrant, type OAuthStatus,
 } from "../oauth.js";
 import type { Button } from "./actions.js";
 import type { Badge, Block, GridRow, Item, Tone } from "./blocks.js";
@@ -164,14 +164,14 @@ export function authorizedClients(st: UiState): Block[] {
   });
   const from = page.total === 0 ? 0 : page.offset + 1;
   const to = page.offset + page.grants.length;
-  blocks.push({ t: "text", small: true, text: page.total === 0 ? t("presentation.oauth_page.no_clients") : `${t("presentation.oauth_page.showing_of", { from, value: to, total: page.total })}${page.dropped > 0 ? ` ${t("presentation.managed_page.could_not_be_read_and_are", { dropped: page.dropped })}` : ""}` });
+  // Said only when the list is cut: another page exists or some rows could not be read.
+  if (page.total > PAGE_SIZE || page.dropped > 0) blocks.push({ t: "text", small: true, text: `${t("presentation.oauth_page.showing_of", { from, value: to, total: page.total })}${page.dropped > 0 ? ` ${t("presentation.managed_page.could_not_be_read_and_are", { dropped: page.dropped })}` : ""}` });
   if (page.total > PAGE_SIZE) {
     blocks.push({ t: "buttons", label: t("presentation.oauth_page.authorized_clients_pages"), items: [
       { label: t("presentation.oauth_page.previous"), icon: "chevron-left", action: "ui.oauth.page", target: "prev", ...(page.offset <= 0 ? { disabledReason: t("presentation.oauth_page.this_is_the_first_page") } : {}) },
       { label: t("presentation.oauth_page.next"), icon: "chevron-right", action: "ui.oauth.page", target: "next", ...(to >= page.total ? { disabledReason: t("presentation.oauth_page.this_is_the_last_page") } : {}) },
     ] });
   }
-  blocks.push({ t: "text", small: true, text: reconnectGuidance() });
   return blocks;
 }
 
@@ -249,7 +249,6 @@ function overviewTab(st: UiState, v: OAuthView): Block[] {
       { k: t("presentation.oauth_page.published_through"), v: ingressText(s) },
       { k: t("presentation.oauth_page.mcp_url_give_this_to_the"), v: s.mcpUrl !== "" ? plain(s.mcpUrl, 240) : t("presentation.oauth_page.not_available_yet") },
       { k: t("presentation.oauth_page.permissions_offered"), v: s.scopesOffered.length > 0 ? s.scopesOffered.map((x) => `${scopeInfo(x).word}${scopeInfo(x).high ? ` ${t("presentation.managed_page.high_risk")}` : ""}`).join(", ") : t("common.not_reported") },
-      { k: t("presentation.oauth_page.authorized_clients"), v: t("presentation.oauth_page.active_of", { active: s.grants.active, total: s.grants.total }) },
     ] });
     if (s.issuerChanged) blocks.push({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.oauth_page.the_public_url_changed"), text: t("presentation.oauth_page.clients_approved_for_the_earlier_url") });
   }
@@ -259,7 +258,6 @@ function overviewTab(st: UiState, v: OAuthView): Block[] {
     { label: t("presentation.oauth_page.copy_mcp_url"), icon: "copy", action: "oauth.copyUrl", ...(v.copyBlocked !== undefined ? { disabledReason: v.copyBlocked } : { primary: true }) },
     { label: t("presentation.oauth_page.run_discovery_check"), icon: "beaker", action: "oauth.test", ...(s?.enabled === true ? {} : { disabledReason: t("presentation.oauth_page.turn_oauth_on_first") }) },
   ] });
-  blocks.push({ t: "text", small: true, text: t("presentation.oauth_page.a_discovery_check_only_proves_codemcp") });
   return blocks;
 }
 

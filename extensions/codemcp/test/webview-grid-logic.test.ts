@@ -32,11 +32,9 @@ describe("grid model: columns from head and rows", () => {
     expect(mid.columns[1]!.filter).toBe("select");
   });
 
-  it("paginates only past 10 rows and offers the column menu only for wide tables", () => {
+  it("paginates only past 10 rows", () => {
     expect(planGrid({ label: "T", head: ["A"], rows: many(10, (i) => [`${i}`]) }).pagination).toBe(false);
     expect(planGrid({ label: "T", head: ["A"], rows: many(11, (i) => [`${i}`]) }).pagination).toBe(true);
-    expect(planGrid({ label: "T", head: ["A", "B", "C", "D"], rows: many(3, () => ["", "", "", ""]) }).view).toBe(false);
-    expect(planGrid({ label: "T", head: ["A", "B", "C", "D", "E"], rows: many(3, () => ["", "", "", "", ""]) }).view).toBe(true);
   });
 
   it("does not sort a column that has nothing to order, and flags the highlighted column", () => {
@@ -57,13 +55,13 @@ describe("grid model: columns from head and rows", () => {
     expect(actionLayout([{ label: "a", action: "data.refresh" }, { label: "b", action: "data.refresh" }])).toBe("menu");
   });
 
-  it("keeps all table columns wide enough for one-line values regardless of compact mode", () => {
+  it("caps a wrapping column near 40 characters and lets only a nowrap grid keep a long value on one line", () => {
     const long = "x".repeat(60);
     const rows = [row("a", long, "1"), row("b", "short", "2")];
     const nowrap = planGrid({ label: "T", head: ["A", "B"], rows, nowrap: true }).columns[0]!.size;
     const wrapping = planGrid({ label: "T", head: ["A", "B"], rows }).columns[0]!.size;
-    expect(wrapping).toBeGreaterThanOrEqual(440);
-    expect(nowrap).toBe(wrapping);
+    expect(wrapping).toBeLessThanOrEqual(330);
+    expect(nowrap).toBeGreaterThanOrEqual(440);
   });
 });
 
@@ -119,5 +117,35 @@ describe("grid model: what the table says about its rows", () => {
     expect(clampPageIndex(1, 30, 20)).toBe(1);
     expect(clampPageIndex(3, 0, 20)).toBe(0);
     expect(clampPageIndex(-1, 30, 20)).toBe(0);
+  });
+});
+describe("grid model: rows hidden by default", () => {
+  it("starts with every value shown except the hidden ones, and keeps that column a pick list even for a short table", () => {
+    const rows = [row("a", "1", "x", "Loaded"), row("b", "2", "y", "Loaded"), row("c", "3", "z", "Problem")];
+    const plan = planGrid({ label: "T", head: ["A", "B", "C"], rows, hideByDefault: { col: 2, values: ["Problem"] } });
+    expect(plan.columns[2]!.filter).toBe("select");
+    expect(plan.defaultFilter).toEqual({ id: plan.columns[2]!.id, values: ["Loaded"] });
+    expect(plan.toolbar).toBe(true);
+  });
+
+  it("hides nothing when the column has only the hidden value or no hidden value", () => {
+    const allBad = planGrid({ label: "T", head: ["A", "B"], rows: [row("a", "x", "Problem"), row("b", "y", "Problem")], hideByDefault: { col: 1, values: ["Problem"] } });
+    expect(allBad.defaultFilter).toBeUndefined();
+    const none = planGrid({ label: "T", head: ["A", "B"], rows: [row("a", "x", "Loaded"), row("b", "y", "Other")], hideByDefault: { col: 1, values: ["Problem"] } });
+    expect(none.defaultFilter).toBeUndefined();
+  });
+});
+
+describe("grid model: a remote list is only paged", () => {
+  it("offers no filter, sort or search over rows the host filters and orders, and always pages", () => {
+    const rows = many(30, (i) => [`call ${i}`, i % 2 ? "Done" : "Failed"]);
+    const plan = planGrid({ label: "T", head: ["Call", "Status"], rows, remote: { total: 900 } });
+    expect(plan.columns.map((c) => [c.filter, c.sortable])).toEqual([["none", false], ["none", false]]);
+    expect(plan.search).toBe(false);
+    expect(plan.sort).toBe(false);
+    expect(plan.toolbar).toBe(false);
+    expect(plan.pagination).toBe(true);
+    const few = planGrid({ label: "T", head: ["Call"], rows: [row("a", "x")], remote: { total: 1 } });
+    expect(few.pagination).toBe(true);
   });
 });

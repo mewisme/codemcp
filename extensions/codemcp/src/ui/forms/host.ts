@@ -105,7 +105,7 @@ export class FormHost {
   }
 
   private async field(f: FieldDef, blocked: string | undefined): Promise<ResolvedField> {
-    const base = { id: f.id, kind: f.kind, label: f.label, ...(f.help !== "" ? { help: f.help } : {}), impact: f.impact, ...(f.placeholder !== undefined ? { placeholder: f.placeholder } : {}), ...(f.options ? { options: f.options } : {}), ...(f.min !== undefined ? { min: f.min } : {}), ...(f.max !== undefined ? { max: f.max } : {}), ...(f.integer ? { integer: true } : {}), ...(f.maxLength !== undefined ? { maxLength: f.maxLength } : {}), ...(f.maxItems !== undefined ? { maxItems: f.maxItems } : {}), ...(f.showWhen ? { showWhen: f.showWhen } : {}) };
+    const base = { id: f.id, kind: f.kind, label: f.label, ...(f.help !== "" ? { help: f.help } : {}), impact: f.impact, ...(f.placeholder !== undefined ? { placeholder: f.placeholder } : {}), ...(f.options ? { options: f.options } : {}), ...(f.min !== undefined ? { min: f.min } : {}), ...(f.max !== undefined ? { max: f.max } : {}), ...(f.pick !== undefined ? { pick: f.pick } : {}), ...(f.integer ? { integer: true } : {}), ...(f.step !== undefined ? { step: f.step } : {}), ...(f.maxLength !== undefined ? { maxLength: f.maxLength } : {}), ...(f.maxItems !== undefined ? { maxItems: f.maxItems } : {}), ...(f.showWhen ? { showWhen: f.showWhen } : {}) };
     if (f.storage.kind === "secret") {
       const s = await this.secretRev(f.storage.secret);
       return { ...base, rev: s.rev, secret: { configured: s.configured }, ...(blocked !== undefined ? { readonlyReason: blocked } : {}) };

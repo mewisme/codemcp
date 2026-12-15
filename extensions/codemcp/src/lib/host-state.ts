@@ -2,7 +2,7 @@
 // last accepted snapshot (a stale or replayed `seq` is ignored) and the last notice; React reads it with useSyncExternalStore.
 import { useSyncExternalStore } from "react";
 import type { HostMessage, Page, Shell } from "@/ui/presentation/blocks";
-import type { FormResult } from "@/ui/forms/types";
+import type { FormPicked, FormResult } from "@/ui/forms/types";
 
 export interface Snapshot { shell: Shell; page: Page }
 export interface Notice { id: number; level: "info" | "error"; text: string }
@@ -16,6 +16,8 @@ const formListeners = new Set<(r: FormResult) => void>();
 const emit = (): void => { for (const l of [...listeners]) l(); };
 const subscribe = (l: () => void): (() => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
 
+const pickListeners = new Set<(p: FormPicked) => void>();
+export function onFormPicked(l: (p: FormPicked) => void): () => void { pickListeners.add(l); return () => { pickListeners.delete(l); }; }
 export function onFormResult(l: (r: FormResult) => void): () => void { formListeners.add(l); return () => { formListeners.delete(l); }; }
 export const useSnapshot = (): Snapshot | undefined => useSyncExternalStore(subscribe, () => snapshot);
 export const useNotice = (): Notice | undefined => useSyncExternalStore(subscribe, () => notice);
@@ -37,4 +39,5 @@ export function receive(data: unknown): void {
     emit();
   } else if (m.type === "notice") announce(m.level, m.text);
   else if (m.type === "form.result") for (const l of [...formListeners]) l(m);
+  else if (m.type === "form.picked" && typeof m.value === "string" && m.value.length <= 4096) for (const l of [...pickListeners]) l(m);
 }

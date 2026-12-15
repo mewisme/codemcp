@@ -17,7 +17,7 @@ export const isStatusFilter = (v: unknown): v is StatusFilter => typeof v === "s
 export interface CaptureField { state: string; bytes: number | null }
 export interface TraceCall {
   firstSeq: number; spanId: string; traceId: string; parentOperationId: string | null; operationId: string | null;
-  tool: string; category: string; principal: string; ingress: string; workspace: string | null; generation: number | null;
+  tool: string; category: string; principal: string; /** The OAuth client's display name, when the gateway could name the caller. */ clientName: string | null; ingress: string; workspace: string | null; generation: number | null;
   agentId: string | null; attempt: number | null; startedMs: number; finishedMs: number | null; status: string; outcome: string | null;
   approval: string | null; mode: string | null; durationMs: number | null; summary: string;
   input: CaptureField; output: CaptureField; delivery: string; lastSeq: number; epoch: number;
@@ -73,8 +73,10 @@ export interface FeedDeps {
   log(line: string): void;
 }
 
-const MAX_ROWS = 400;
-const PAGE = 50;
+/** The most calls kept in memory; older ones are read again from the gateway when the person pages back to them. */
+const MAX_ROWS = 5000;
+/** Calls read per request: the newest 100 up front, and 100 more each time the person pages past what is loaded. */
+const PAGE = 100;
 const EXCERPT = 4096;
 const OPEN = new Set(["received", "awaiting_approval", "dispatched", "running"]);
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -93,7 +95,7 @@ export function asCall(raw: unknown): TraceCall | undefined {
   if (firstSeq === null || spanId === null || str(o["tool"]) === null) return undefined;
   return {
     firstSeq, spanId, traceId: str(o["traceId"]) ?? "", parentOperationId: str(o["parentOperationId"]), operationId: str(o["operationId"]),
-    tool: str(o["tool"]) ?? "", category: str(o["category"]) ?? "", principal: str(o["principal"]) ?? "", ingress: str(o["ingress"]) ?? "",
+    tool: str(o["tool"]) ?? "", category: str(o["category"]) ?? "", principal: str(o["principal"]) ?? "", clientName: str(o["clientName"]), ingress: str(o["ingress"]) ?? "",
     workspace: str(o["workspace"]), generation: num(o["generation"]), agentId: str(o["agentId"]), attempt: num(o["attempt"]),
     startedMs: num(o["startedMs"]) ?? 0, finishedMs: num(o["finishedMs"]), status: str(o["status"]) ?? "unknown", outcome: str(o["outcome"]),
     approval: str(o["approval"]), mode: str(o["mode"]), durationMs: num(o["durationMs"]), summary: str(o["summary"]) ?? "",
@@ -111,7 +113,7 @@ export function matches(c: TraceCall, status: StatusFilter, text: string): boole
   if (status === "completed" && c.status !== "completed") return false;
   const t = text.trim().toLowerCase();
   if (t === "") return true;
-  return [c.tool, c.principal, c.operationId ?? "", c.agentId ?? "", c.summary].some((x) => x.toLowerCase().includes(t));
+  return [c.tool, c.principal, c.clientName ?? "", c.operationId ?? "", c.agentId ?? "", c.summary].some((x) => x.toLowerCase().includes(t));
 }
 
 const emptyCounts = (): TraceCounts => ({ all: 0, running: 0, failed: 0, denied: 0 });
@@ -129,6 +131,8 @@ export class TraceFeed {
   private text = "";
   private status: StatusFilter = "all";
   private rows: TraceCall[] = [];
+  private readonly clientNames = new Map<string, string>();
+  private loadingMore = false;
   private total = 0;
   private counts = emptyCounts();
   private next: number | undefined;
@@ -307,9 +311,10 @@ export class TraceFeed {
       this.rows[i] = call;
       return;
     }
-    this.rows.push(call);
+    const name = call.clientName ?? this.clientNames.get(call.principal) ?? null;
+    this.rows.push(name === call.clientName ? call : { ...call, clientName: name });
     this.rows.sort((a, b) => b.firstSeq - a.firstSeq);
-    if (this.rows.length > MAX_ROWS) { this.rows.length = MAX_ROWS; }
+    if (this.rows.length > MAX_ROWS) { this.rows.length = MAX_ROWS; this.next = this.rows.at(-1)?.firstSeq; }
   }
 
   private schedule(key: string, ms: number, fn: () => void): void {
@@ -327,6 +332,7 @@ export class TraceFeed {
     try {
       const r = await this.d.request("trace.list", this.query());
       const calls = (Array.isArray(r["calls"]) ? (r["calls"] as unknown[]) : []).flatMap((c) => { const x = asCall(c); return x ? [x] : []; });
+      this.learnNames(calls);
       this.rows = calls;
       this.total = num(r["total"]) ?? calls.length;
       this.counts = readCounts(r["counts"]);
@@ -339,6 +345,11 @@ export class TraceFeed {
       this.error = e instanceof Error ? e.message : "request failed";
     }
     this.emit();
+  }
+
+  /** A call that arrives live has no client name yet; the name of the same caller seen in a read is used until the next read. */
+  private learnNames(calls: readonly TraceCall[]): void {
+    for (const c of calls) if (c.clientName !== null) this.clientNames.set(c.principal, c.clientName);
   }
 
   private async refreshCounts(): Promise<void> {
@@ -361,16 +372,20 @@ export class TraceFeed {
 
   /** Older calls than those shown (the list is paged by cursor, never capped at a fixed last-N). */
   async loadMore(): Promise<void> {
-    if (this.next === undefined) return;
+    // The page asks again for every batch it needs; a request already on its way answers for them all.
+    if (this.next === undefined || this.loadingMore) return;
+    this.loadingMore = true;
     try {
       const r = await this.d.request("trace.list", this.query({ cursor: this.next }));
       const calls = (Array.isArray(r["calls"]) ? (r["calls"] as unknown[]) : []).flatMap((c) => { const x = asCall(c); return x ? [x] : []; });
+      this.learnNames(calls);
       for (const c of calls) if (!this.rows.some((x) => x.spanId === c.spanId)) this.rows.push(c);
       this.rows.sort((a, b) => b.firstSeq - a.firstSeq);
       this.next = num(r["nextCursor"]) ?? undefined;
       if (this.rows.length > MAX_ROWS) { this.rows.length = MAX_ROWS; this.next = this.rows.at(-1)?.firstSeq; }
       if (this.paused) this.frozen = { rows: [...this.rows], total: this.total, counts: this.counts };
     } catch (e) { this.error = e instanceof Error ? e.message : "request failed"; }
+    this.loadingMore = false;
     this.emit();
   }
 
@@ -403,6 +418,11 @@ export class TraceFeed {
     this.pausedSpans.clear();
     this.frozen = undefined;
     this.emit();
+  }
+
+  /** Chooses a call for the details tab: unlike `select`, choosing the call that is already chosen keeps it. */
+  open(span: string): void {
+    if (this.selected !== span) this.select(span);
   }
 
   select(span: string | undefined): void {

@@ -54,11 +54,10 @@ describe("the page is a route of the existing Center", () => {
 });
 
 describe("every state the host can report", () => {
-  it("no host: says so, shows no stale facts, offers no action, still shows the help", () => {
+  it("no host: says so, shows no stale facts, offers no action", () => {
     const bs = page();
     expect(banners(bs)[0]).toMatchObject({ tone: "warn", title: "The workspace host is not connected" });
     expect(buttons(bs)).toEqual([]);
-    expect(text(bs)).toContain("Eval runs code with your permissions");
     expect(text(bs)).not.toContain("Ready");
   });
 
@@ -69,11 +68,11 @@ describe("every state the host can report", () => {
 
   it("ready: Bun's installed tag, size, verification label exactly as recorded, and the last known good", () => {
     const bs = page(facts({ assets: [asset({ previous: { ...ACTIVE, tag: "bun-v1.4.4", version: "1.4.4" }, can: { ...none, retry: "alreadyReady" }, lastCheckedAt: NOW - 60_000 })] }));
-    expect(banners(bs)[0]).toMatchObject({ tone: "ok", title: "JavaScript, TypeScript and Python are ready" });
+    expect(banners(bs)).toEqual([]);
     expect(facts_(bs)).toMatchObject({
       Status: "Ready", Channel: "Latest release", "Installed version": "1.4.5 (release bun-v1.4.5)", Size: "99 MB",
       "Last known good": "1.4.4 (release bun-v1.4.4)", "Publisher signature": expect.stringContaining("Not signed"),
-      Source: "github.com/oven-sh/bun", "Release asset": "bun-windows-x64.zip in bun-v1.4.5", "SHA-256 of the archive": "abababababababab…",
+      Source: "github.com/oven-sh/bun", "Release asset": "bun-windows-x64.zip in bun-v1.4.5", "SHA-256 of the archive": "ab".repeat(32),
       Verification: expect.stringContaining("github-digest"),
     });
     expect(button(bs, "Roll back").disabledReason).toBeUndefined();
@@ -154,10 +153,10 @@ describe("every state the host can report", () => {
     expect(text(gone)).toContain("Python cannot run: no Python 3.9 or newer was found.");
   });
 
-  it("an untrusted workspace and a host with no active workspace are stated as reasons", () => {
+  it("an untrusted workspace is stated as a reason; a host with no active workspace is not a problem and says nothing", () => {
     const bs = page(facts({ trusted: false, activation: false }));
     expect(text(bs)).toContain("This workspace is not trusted");
-    expect(text(bs)).toContain("No workspace is active on this host");
+    expect(text(bs)).not.toContain("No workspace is active on this host");
     expect(list(bs, "Active eval kernels")).toEqual([]);
   });
 
@@ -200,10 +199,6 @@ describe("what the page never shows", () => {
     for (const word of ["bridge", "workpool", "completion(", "agent("]) expect(all).not.toContain(word);
   });
 
-  it("states the trust decisions the person must know", () => {
-    const all = text(page(facts()));
-    for (const s of ["not a sandbox", "official oven-sh/bun GitHub release", "SHA-256", "supply-chain decision", "never installs one for you", "Linux builds of Bun", "Without a network"]) expect(all, s).toContain(s);
-  });
 });
 
 describe("the actions the page offers are allowlisted, validated, and never carry a path", () => {

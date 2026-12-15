@@ -46,7 +46,7 @@ Retention: finished calls are kept 30 days (7/30/90/365), at most 50,000 calls a
 
 The list updates as calls happen: no Refresh, no polling. **Pause display** freezes what is drawn (recording and the stream go on; the button shows how many calls arrived); **Resume** catches up. Hiding the tab unsubscribes; coming back resumes from the last position, or tells you in a *History gap* banner what could not be replayed (the list is then reloaded from the store). **Open live log** opens an output channel that appends one line per event while it is open (no input or output text in it).
 
-The list is paged by cursor from the store, so history beyond the last few hundred calls is reachable ("Load older calls"). Counts are over the whole store, not the visible page.
+The newest 100 calls are read first; the pager counts every call in the store, and paging past the loaded rows reads the next 100 by cursor, so all history is reachable. The status and scope chips and the search box filter in the gateway, so they apply to every page, not only to what is loaded. A call opens its details (input, output, changes, timeline, artifacts) in its own tab. The Caller column shows the OAuth client name when the gateway knows it, otherwise what the transport stands for. Counts are over the whole store, not the visible page.
 
 ## Details, export and clearing
 

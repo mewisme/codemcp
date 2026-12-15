@@ -88,7 +88,7 @@ describe("the Operations page", () => {
   });
   it("an empty list says nothing is running and still offers the disabled actions with their reason", () => {
     const b = page(state({ operations: operations([]) }));
-    expect(banners(b)).toContain("No operations yet");
+    expect(banners(b)).not.toContain("No operations yet");
     const g = grid(b, "Operations");
     expect(g.rows).toEqual([]);
     expect(g.empty?.title).toBe("No operations");
@@ -218,13 +218,6 @@ describe("the Permissions page", () => {
     expect(g.rows.find((r) => r.id === "matrix.execute")!.cells.slice(1, -1).map((c) => c.text)).toEqual(["Deny", "Ask", "Auto", "Auto", "Auto"]);
     expect(g.rows.find((r) => r.id === "matrix.execute")!.cells.at(-1)?.text).toContain("Run commands");
     for (const r of g.rows) for (const c of r.cells.slice(1, -1)) { expect(c.icon, c.text).toBeTruthy(); expect(["Allow", "Deny", "Ask", "Auto"]).toContain(c.text); }
-  });
-
-  it("lists what is still restricted in every mode and explains scopes and ingress", () => {
-    const json = JSON.stringify(pageOf("permissions", state({ policy: policy("full_control") }), freshView()).blocks);
-    expect(json).toContain("Credential files and other protected paths are still refused.");
-    expect(json).toContain("Still restricted in every mode");
-    expect(json).toContain("a tunnel or key with narrow scopes stays narrow, even in Full Control");
   });
 
   it("warns about Full Control before it is chosen and loudly once it is on", () => {

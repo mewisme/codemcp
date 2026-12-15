@@ -422,7 +422,6 @@ export const oauthTroubleshooting = (): string[] => [
   t("ui.oauth.a_refresh_token_expired_the_client"),
 ];
 
-export const reconnectGuidance = (): string => t("ui.oauth.to_reconnect_a_client_that_was");
 
 /** Validates the stable public URL like the gateway: an https origin only (host and optional port; no credentials, path, query or fragment). Returns the origin or a reason. */
 export function validatePublicUrl(input: string): { ok: true; origin: string } | { ok: false; reason: string } {

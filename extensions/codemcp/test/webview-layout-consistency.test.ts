@@ -90,7 +90,7 @@ describe("shared Webview layout across every host route", () => {
     expect(grid).toContain("<DataTable table={table}");
     expect(grid).not.toContain("<GridCards");
     expect(grid).toContain("const BANDS = [640, 768]");
-    expect(model).toContain("const body = Math.min(longest, 88)");
+    expect(model).toContain("const body = Math.min(longest, nowrap ? 88 : 40)");
     expect(columns).toContain("whitespace-nowrap");
     expect(columns).not.toContain("whitespace-normal [overflow-wrap:anywhere]");
     expect(table).toContain("regionLabel");
@@ -131,7 +131,6 @@ describe("shared Webview layout across every host route", () => {
   it("shows the active navigation item without an extra selection stripe and increases small reading text", () => {
     expect(css).toContain('.cc-nav-link[aria-current="page"] { box-shadow: none');
     expect(css).toContain(".cc-shell { font-size: max(14px");
-    expect(css).toContain(".cc-setting-help");
     expect(css).toContain(".cc-settings-section-fields");
   });
 

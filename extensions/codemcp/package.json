@@ -766,6 +766,12 @@
         "icon": "$(list-ordered)"
       },
       {
+        "command": "codemcp.managed.delete",
+        "title": "%command.managed.delete.title%",
+        "category": "%command.category%",
+        "icon": "$(trash)"
+      },
+      {
         "command": "codemcp.managed.copyResult",
         "title": "%command.managed.copyResult.title%",
         "category": "%command.category%",

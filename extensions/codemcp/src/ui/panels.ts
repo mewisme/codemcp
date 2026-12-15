@@ -4,14 +4,14 @@ import { terminalManager } from "../workspace/editor.js";
 import { sanitizeDiagnostic } from "@codemcp/protocol";
 import { t } from "../i18n.js";
 import type { Approvals } from "./approvals.js";
-import { cancelAgent, checkReadiness, chooseBrowser, configureConnector, copyResult, disableManaged, enableManaged, setMaxAgents, setProfileFolder, showAgents, type ManagedFlowDeps } from "./managed-flow.js";
+import { cancelAgent, checkReadiness, deleteAgent, chooseBrowser, configureConnector, copyResult, disableManaged, enableManaged, setMaxAgents, setProfileFolder, showAgents, type ManagedFlowDeps } from "./managed-flow.js";
 import { isManagedAgentId, type ManagedConfig } from "./managed.js";
 import { vscodeManagedFlowUi } from "./managed-vscode.js";
 import { copyUrl, createClient, deleteClient, deleteRevokedGrant, disableOAuth, enableOAuth, reviewPending, revokeAll, revokeGrant, setMode as setAuthMode, setPublicUrl, showClients, switchIngress, testConnection, type OAuthFlowDeps } from "./oauth-flow.js";
 import type { OAuthConsent } from "./oauth-consent.js";
 import { AUTH_MODES, CLIENT_ID, GRANT_ID, isAuthMode, MODE_LABELS, type AuthMode } from "./oauth.js";
 import { vscodeOAuthFlowUi } from "./oauth-vscode.js";
-import { ControlCenter, CONTROL_CENTER_TYPE } from "./control-center.js";
+import { ControlCenter, CONTROL_CENTER_TYPE, type ControlCenterDeps } from "./control-center.js";
 import type { TraceFeed } from "./trace-feed.js";
 import type { FormHost } from "./forms/host.js";
 import { aboutText, diagnosticsText, type AgentRow, type Features, type OperationView, type ProviderRow } from "./models.js";
@@ -146,7 +146,9 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
   const watch = store.watch([]);
   const syncWatch = (): void => { watch.set((Object.keys(trees) as Name[]).filter((n) => views[n].visible).flatMap((n) => SHOWS[n])); };
 
-  const center = new ControlCenter({ store, extensionUri: d.extensionUri, log: d.log, forms: d.forms, trace: d.trace, telegram: { pairing: () => d.telegram.pairing.current(), watchPairing: () => d.telegram.pairing.watch() }, run: (command, ...args) => vscode.commands.executeCommand(command, ...args) });
+  const centerDeps: ControlCenterDeps = { store, extensionUri: d.extensionUri, log: d.log, forms: d.forms, trace: d.trace, telegram: { pairing: () => d.telegram.pairing.current(), watchPairing: () => d.telegram.pairing.watch() }, run: (command, ...args) => vscode.commands.executeCommand(command, ...args) };
+  const detail = new ControlCenter(centerDeps, "detail");
+  const center = new ControlCenter({ ...centerDeps, openDetail: (route, target) => detail.open(route, target) });
   const redraw = (changed: ReadonlySet<Topic | "snapshot">): void => {
     for (const n of Object.keys(trees) as Name[]) if (changed.has("snapshot") || SHOWS[n].some((item) => changed.has(item))) trees[n].refresh();
     if (changed.has("agents")) { const rows = store.state().agents; if (rows) void closeFinishedChats({ gateway: d.gateway }, rows, closedChats); }
@@ -222,7 +224,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     ui: vscodeManagedFlowUi(),
     state: () => store.state(),
     refresh: () => store.fetch(["managed", "managedDetail"]),
-    openAgent: (id) => center.open("managed", id),
+    openAgent: (id) => detail.open("managed.detail", id),
     now: () => Date.now(),
   };
   /** The agent id a command was run with: a Control Center button's target, a sidebar row's ref, or nothing (a Command Palette run). */
@@ -257,6 +259,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     watch,
     store.onDidChange(redraw),
     center,
+    detail,
     d.trace.onDidChange(() => store.noteTrace()),
     { dispose: () => { pageHold?.dispose(); pageHold = undefined; } },
     vscode.window.registerWebviewPanelSerializer(CONTROL_CENTER_TYPE, center),
@@ -408,6 +411,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     vscode.commands.registerCommand("codemcp.managed.setMaxAgents", guard(t("ui.panels.set_how_many_managed_agents_run"), () => setMaxAgents(managedFlow))),
     vscode.commands.registerCommand("codemcp.managed.showAgents", guard(t("ui.panels.list_the_managed_agents"), () => showAgents(managedFlow))),
     vscode.commands.registerCommand("codemcp.managed.cancel", (arg?: unknown) => guard(t("ui.panels.cancel_the_managed_agent"), () => cancelAgent(managedFlow, managedId(arg)))()),
+    vscode.commands.registerCommand("codemcp.managed.delete", (arg?: unknown) => guard(t("ui.panels.delete_the_managed_agent"), () => deleteAgent(managedFlow, managedId(arg)))()),
     vscode.commands.registerCommand("codemcp.managed.copyResult", (arg?: unknown) => guard(t("ui.panels.copy_the_managed_agent_s_result"), () => copyResult(managedFlow, managedId(arg)))()),
   );
   syncWatch();

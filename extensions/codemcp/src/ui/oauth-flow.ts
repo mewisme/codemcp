@@ -177,7 +177,7 @@ export async function testConnection(d: OAuthFlowDeps): Promise<void> {
   d.setTest(result);
   await d.refresh();
   const failed = result.checks.filter((c) => !c.ok).map((c) => c.id.replace(/[._:-]+/g, " "));
-  if (result.ok && failed.length === 0) d.ui.info(t("ui.oauth_flow.oauth_test_passed_checks", { count: result.checks.length }));
+  if (result.ok && failed.length === 0) d.ui.info(t("ui.oauth_flow.oauth_test_passed_checks", { count: result.checks.length, list: result.checks.map((c) => c.id.replace(/[._:-]+/g, " ")).join("; ") }));
   else d.ui.warn(failed.length ? t("ui.oauth_flow.oauth_test_failed_open_the_control", { detail: failed.slice(0, 4).join(", ") }) : t("ui.oauth_flow.oauth_test_failed_open_the_control_2"));
 }
 
