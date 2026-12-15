@@ -186,3 +186,26 @@ agents connector, app id, browser, profile folder and agents at once; all other 
 | --- | --- | --- | --- | --- |
 | Compare a recorded change with HEAD (`codemcp.changes.openDiff`, reached only from the Changes page) | editor tab | no (opens the built-in diff; nothing is staged, committed or edited) | the file name and the two sides | Native diff editor |
 | The built-in Git extension is missing (`showInformationMessage`) | notification | no | the file is opened instead of a comparison | Kept |
+
+## Browser hub (`src/ui/browser-hub-flow.ts`, commands in `src/ui/browser-hub-vscode.ts`)
+
+Every button of the Browser page (Profiles, Sessions, Settings) is a command that asks first when it ends or deletes something: the question is asked on the page when the page started it (`runWithSurface`), otherwise by the editor's own dialogs. Nothing is sent to the gateway before the answer.
+
+| Purpose | Kind | Destructive | User is told | Decision |
+| --- | --- | --- | --- | --- |
+| Create a profile (`input` for the name, `choose` for the mode) | Input Box, Quick Pick | no | nothing is created before both are answered | Native |
+| Delete a profile (`confirm`) | dialog | yes (deletes cookies and sign-ins, closes the open sessions) | that it cannot be undone and how many sessions close | QP |
+| Change the mode of a profile (`choose`, then `confirm` when sessions are open) | Quick Pick, dialog | yes only when the sessions are restarted | pages and unsaved state in them are lost | QP |
+| Give a caller access to a profile (`choose` known callers or type an id) | Quick Pick, Input Box | no | who may open the profile with the browser tools | Native |
+| Take a caller's access away (`confirm`) | dialog | yes (closes that caller's open sessions on the profile) | how many sessions close | QP |
+| Close a session, close a tab, restart a session in the other mode (`confirm`) | dialog | yes (the page state is lost) | what is lost; a restart also says the agent must open the browser again | QP |
+| Use Camoufox for the browser tools, set the mode of private sessions | Quick Pick, notification | no | what changes and that open sessions keep their mode | Native |
+| Outcome and refusal messages (`ui.info` / `ui.warn`) | notification | no | outcome | Kept |
+
+## `src/ui/browser-viewer-vscode.ts`
+
+The viewer is a dedicated editor tab (`codemcp.browserViewer`), created only for a session the Browser page listed. It shows no prompt of its own; the only notification is that the viewer is not part of a `--legacy` build.
+
+| Purpose | Kind | Destructive | User is told | Decision |
+| --- | --- | --- | --- | --- |
+| The viewer is not part of the legacy build (`showWarningMessage`) | notification | no | why nothing opened | Kept |

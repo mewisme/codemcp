@@ -66,7 +66,7 @@ if (legacy) {
   cpSync(join(dir, "src", "webview-legacy", "media", "approval-detail.css"), join(dir, "dist", "webview", "approval-detail.css"));
 } else {
   // One Vite build per page (see vite.config.mts): a single script each, no shared chunks.
-  ["control-center", "approval-detail"].forEach((entry, i) => {
+  ["control-center", "approval-detail", "browser-viewer"].forEach((entry, i) => {
     execFileSync(process.execPath, [join(dir, "node_modules", "vite", "bin", "vite.js"), "build", "--config", "vite.config.mts"], { cwd: dir, stdio: "inherit", env: { ...process.env, CODEMCP_ENTRY: entry, ...(i > 0 ? { CODEMCP_KEEP_OUT: "1" } : {}), VITE_CONFIG_NATIVE_IGNORE_WARNING: "true" } });
   });
 }

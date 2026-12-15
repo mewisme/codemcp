@@ -4,11 +4,12 @@
 import { aboutRows, diagnosticsChecks, elapsed, fallbacks, gatewayVersionMismatch, healthWord, redactReport, type Health, type UiState } from "../models.js";
 import { t } from "../../i18n.js";
 import type { Button, Route } from "./actions.js";
-import { integrationStateWord, manualChatNote, manualChatSteps, plain, plainFull, ago, truncate } from "./copy.js";
+import { manualChatNote, manualChatSteps, plain, plainFull, ago, truncate } from "./copy.js";
 import type { Badge, Block, Forms, GridRow, Item, NavGroup, Page, Shell, Tone } from "./blocks.js";
 import { operationsPage, permissionsPage } from "./pages-core.js";
 import { managedBlocks, managedDetailPage } from "./managed-page.js";
 import { backendsBlocks, type BackendsTab } from "./backends-page.js";
+import { browserBlocks, type BrowserTab } from "./browser-page.js";
 import { traceCallPage, traceExplorer } from "./activity-page.js";
 import { authenticationBlocks, oauthView, type AuthTab } from "./oauth-page.js";
 import { connectionsBlocks, type ConnTab } from "./connections-page.js";
@@ -35,13 +36,15 @@ export interface ViewState {
   /** Connections page: the transport being shown. */
   connTab: ConnTab;
   backendsTab: BackendsTab;
+  /** Browser page: the section being shown. */
+  browserTab: BrowserTab;
   /** Settings page: the search words. */
   settingsQuery: string;
   /** Telegram page: the section being shown, and the activity type filter (`all` or a type present on the page). */
   telegramTab: TelegramTab;
   telegramActivityType: string;
 }
-export const freshView = (): ViewState => ({ agentFilter: "all", activityFilter: "", opKind: "all", opState: "all", oauthOffset: 0, authTab: "overview", connTab: "overview", backendsTab: "backends", settingsQuery: "", telegramTab: "overview", telegramActivityType: "all" });
+export const freshView = (): ViewState => ({ agentFilter: "all", activityFilter: "", opKind: "all", opState: "all", oauthOffset: 0, authTab: "overview", connTab: "overview", backendsTab: "backends", browserTab: "overview", settingsQuery: "", telegramTab: "overview", telegramActivityType: "all" });
 
 export function titleOf(route: Route): string {
   switch (route) {
@@ -326,34 +329,6 @@ function agents(st: UiState, v: ViewState): Block[] {
   return blocks;
 }
 
-// ------------------------------------------------------------------------------------------------ browser
-
-function browser(st: UiState, forms: Forms): Block[] {
-  const s = browserSummary(st);
-  const b = st.browser;
-  const blocks: Block[] = [{ t: "banner", tone: s.tone, icon: s.icon, title: `${s.title}: ${s.status}`, ...(s.detail ? { text: s.detail } : {}) }];
-  blocks.push({ t: "text", text: t("presentation.pages.the_integrated_browser_the_editor_s") });
-  if (b) {
-    blocks.push({ t: "facts", items: [
-      { k: t("presentation.pages.backend"), v: b.backend === "external" ? t("presentation.pages.installed_browser_you_chose_it") : t("presentation.pages.integrated_browser_default") },
-      ...b.adapters.map((a) => ({ k: a.adapter === "integrated" ? t("common.integrated_browser") : t("common.installed_browser"), v: `${integrationStateWord(a.state)}${a.reason ? `: ${plain(a.reason, 120)}` : ""}` })),
-      { k: t("presentation.pages.open_sessions"), v: String(b.sessions.length) },
-    ] });
-  }
-  const acts: Button[] = [
-    { label: t("presentation.pages.choose_backend"), icon: "settings-gear", action: "browser.chooseBackend", primary: true, group: "backend" },
-    { label: t("presentation.pages.test"), icon: "beaker", action: "browser.test", group: "backend" },
-    { label: t("presentation.pages.choose_installed_browser"), icon: "folder-opened", action: "browser.chooseInstalled", group: "installed" },
-    { label: t("presentation.pages.rescan_installed_browsers"), icon: "refresh", action: "browser.rescan", group: "installed" },
-    { label: t("presentation.pages.turn_installed_browsers_off"), icon: "circle-slash", action: "browser.disableInstalled", group: "installed" },
-    ...(b && b.sessions.length > 0 ? [{ label: t("presentation.pages.close_all_sessions"), icon: "close-all", action: "browser.closeAll" as const, danger: true }] : []),
-  ];
-  blocks.push({ t: "buttons", label: t("presentation.pages.browser_actions"), items: acts });
-  const form = forms.get("settings.browser");
-  if (form) blocks.push({ t: "heading", text: t("presentation.pages.settings"), level: 2 }, { t: "form", form });
-  return blocks;
-}
-
 // ------------------------------------------------------------------------------------------------ diagnostics
 
 const CHECK_TONE: Record<Health, Tone> = { connected: "ok", degraded: "warn", blocked: "error", inactive: "neutral", unsupported: "neutral", notConfigured: "neutral" };
@@ -608,7 +583,7 @@ export function pageOf(route: Route, st: UiState, v: ViewState, forms: Forms = n
       case "agents": return agents(st, v);
       case "managed": return [agentTabs("managed"), ...managedBlocks(st)];
       case "backends": return backendsBlocks(st, v.backendsTab, forms);
-      case "browser": return browser(st, forms);
+      case "browser": return browserBlocks(st, v.browserTab);
       case "telegram": return telegramBlocks(st, v.telegramTab, forms, eph, v.telegramActivityType);
       case "connections": return connectionsBlocks(st, v.connTab, forms);
       case "authentication": return authenticationBlocks(st, v.authTab);
@@ -644,7 +619,7 @@ export function topicsFor(route: Route, v?: Pick<ViewState, "telegramTab">): Top
     case "backends": return ["managed", "endpoints", "accounts"];
     case "managed.detail": return ["managed", "managedDetail"];
     case "tools.call": return ["trace", "changes", "logs"];
-    case "browser": return ["accounts"];
+    case "browser": return ["accounts", "browserHub"];
     case "telegram": return telegramTopics(v?.telegramTab ?? "overview");
     case "connections": return ["info"];
     case "authentication": return ["info", "oauth", "oauthGrants", "oauthClients"];

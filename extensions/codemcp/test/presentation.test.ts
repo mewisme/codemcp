@@ -260,13 +260,6 @@ describe("every Control Center page is built from state, never from demo content
     const needs = split?.t === "split" ? split.primary.find((b) => b.t === "list") : undefined;
     expect(needs && needs.t === "list" && needs.items.map((i) => i.id)).toEqual(["agent.b"]);
   });
-  it("browser page: external only after explicit steps; close-all only when sessions exist", () => {
-    const none = JSON.stringify(pageOf("browser", state(), freshView()));
-    expect(none).toContain("never a fallback");
-    expect(none).not.toContain("browser.closeAll");
-    const some = JSON.stringify(pageOf("browser", state({ browser: { backend: "integrated", externalEnabled: false, adapters: [], sessions: [{ id: "s", adapter: "integrated" }] } }), freshView()));
-    expect(some).toContain("browser.closeAll");
-  });
   it("no page carries a token, key, URL query, bearer string or local path", () => {
     const st = state({
       snapshot: snap({ link: { state: "failed", reason: "cannot start C:\\Users\\mew\\AppData\\x\\gateway.exe token=abcdefghijklmnopqrstuvwxyz0123456789ABCDEF https://x.example.com/p?secret=1" }, openai: { enabled: true, tunnelId: "tun_1", hasCredential: true, state: "connected" }, cloudflare: { namedEnabled: false, hasNamedToken: true, named: { configured: false }, quick: { configured: true, state: "ready", routesReady: true, url: "https://x.trycloudflare.com/?t=abcdefghijklmnopqrstuvwxyz0123456789ABCDEF" } } }),

@@ -38,6 +38,7 @@ import { registerManagement } from "./manage.js";
 import { OpenAiTunnel, validateKey, validateTunnelId } from "./tunnel.js";
 import { CAMOUFOX, createAssetManager } from "../workspace/assets/index.js";
 import { CamoufoxAssets } from "./camoufox-assets.js";
+import { BrowserViewers } from "./browser-viewer-vscode.js";
 import { registerPanels } from "./panels.js";
 import { StatusBar } from "./view.js";
 import { t } from "../i18n.js";
@@ -356,13 +357,14 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       externalEnabled: c.get<boolean>("browser.external.enabled", false),
       externalExecutable: exe === "" ? null : exe,
       headless: c.get<boolean>("browser.headless", false),
+      privateHeadless: c.get<string>("browser.privateMode", "headless") !== "headed",
       verifyInContext: c.get<boolean>("providers.verifyInContext", true),
     };
     const key = `${link.pid}:${JSON.stringify(payload)}`;
     if (!force && key === browserSyncedFor) return;
     browserSyncedFor = key;
     void coordination.request("accounts.configure", { verifyInContext: payload.verifyInContext }).catch((err: unknown) => { browserSyncedFor = ""; log(`provider settings were not applied: ${problem(err)}`); });
-    void coordination.request("browser.configure", { backend: payload.backend, externalEnabled: payload.externalEnabled, externalExecutable: payload.externalExecutable, headless: payload.headless }).catch((err: unknown) => { browserSyncedFor = ""; log(`browser settings were not applied: ${problem(err)}`); });
+    void coordination.request("browser.configure", { backend: payload.backend, externalEnabled: payload.externalEnabled, externalExecutable: payload.externalExecutable, headless: payload.headless, privateHeadless: payload.privateHeadless }).catch((err: unknown) => { browserSyncedFor = ""; log(`browser settings were not applied: ${problem(err)}`); });
   };
 
   // The browser program (Camoufox) is provisioned here, in the half that owns the gateway: its own manager and storage, separate from
@@ -448,7 +450,15 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
   );
   registerTrace(context, { feed, request: (method, payload) => coordination.request(method, payload), log });
 
+  // The viewer tabs of browser sessions: frames arrive as window-only gateway events and go to the tab of their stream alone.
+  const viewers = new BrowserViewers({ extensionUri: context.extensionUri, request: (method, payload) => coordination.request(method, payload), log });
+  context.subscriptions.push(
+    viewers,
+    coordination.onGatewayEvent((method, payload) => { if (method.startsWith("viewer.")) viewers.handleEvent(method, payload); }),
+    coordination.onLink((up) => { if (!up) viewers.detached(); }),
+  );
   const panels = registerPanels(context, {
+    viewer: viewers,
     extensionUri: context.extensionUri,
     forms,
     trace: feed,

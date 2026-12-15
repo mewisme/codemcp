@@ -6,6 +6,8 @@ import { isManagedAgentId } from "../managed.js";
 import { CLIENT_ID, GRANT_ID, isAuthMode, PAGE_SIZE } from "../oauth.js";
 import { isModeId, type ActionSpec, type TargetKind } from "./actions.js";
 import { isBackendsTab } from "./backends-page.js";
+import { isBrowserTab } from "./browser-page.js";
+import { grantRef, PROFILE_ID, SESSION_ID, TAB_ID } from "../browser-hub.js";
 import { isConnTab } from "./connections-page.js";
 import { isAuthTab } from "./oauth-page.js";
 import { activityTypeFor, isTelegramTab } from "./telegram-page.js";
@@ -48,6 +50,10 @@ export function knownTarget(kind: TargetKind, command: string, target: string, s
     case "tgNotifyEvent": { const p = pair(target); return p !== undefined && notifies(st, p[0]) && st.telegramNotifications?.catalog.some((c) => c.id === p[1] && c.supported) === true; }
     case "tgNotifyLevel": { const p = pair(target); return p !== undefined && isLevel(p[1]) && notifies(st, p[0]); }
     case "tgNotifyMode": { const p = pair(target); return p !== undefined && isMode(p[1]) && notifies(st, p[0]); }
+    case "browserProfile": return PROFILE_ID.test(target) && st.browserHub?.profiles.some((p) => p.profileId === target && p.kind === "tool-persisted") === true;
+    case "browserGrant": { const p = pair(target); return p !== undefined && PROFILE_ID.test(p[0]) && st.browserHub?.profiles.some((x) => x.profileId === p[0] && x.kind === "tool-persisted" && x.grants.some((g) => grantRef(g) === p[1])) === true; }
+    case "browserSession": return SESSION_ID.test(target) && st.browserHub?.sessions.some((s) => s.sessionId === target) === true;
+    case "browserTab": { const p = pair(target); return p !== undefined && SESSION_ID.test(p[0]) && TAB_ID.test(p[1]) && st.browserHub?.sessions.some((s) => s.sessionId === p[0] && s.tabIds.includes(p[1])) === true; }
     case "backend": return isBackendId(target) && st.managed?.backends.some((b) => b.id === target) === true;
     case "endpoint": return isEndpointId(target) && st.endpoints?.endpoints.some((e) => e.id === target) === true;
     case "endpointAccount": { const p = pair(target); return p !== undefined && st.endpoints?.endpoints.some((e) => e.id === p[0] && e.accounts.some((a) => a.label === p[1])) === true; }
@@ -76,6 +82,7 @@ export function applyUi(ui: Extract<ActionSpec, { kind: "ui" }>["ui"], target: s
     case "connections-tab": return isConnTab(target) ? { ...view, connTab: target } : undefined;
     case "backends-tab": return isBackendsTab(target) ? { ...view, backendsTab: target } : undefined;
     case "telegram-tab": return isTelegramTab(target) ? { ...view, telegramTab: target } : undefined;
+    case "browser-tab": return isBrowserTab(target) ? { ...view, browserTab: target } : undefined;
     case "telegram-activity-filter": { const t = activityTypeFor(st, target); return t !== undefined ? { ...view, telegramActivityType: t } : undefined; }
     case "telegram-activity-page": {
       const page = st.telegramActivity;

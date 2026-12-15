@@ -13,6 +13,7 @@ import type { LogInfo } from "../workspace/exec-log.js";
 
 /** What `inspect.logs` answers: whether new runs are being logged, the active workspace, and the logs kept so far, newest first. */
 import type { TraceView } from "./trace-feed.js";
+import type { BrowserHub } from "./browser-hub.js";
 export interface LogsFacts { enabled: boolean; /** The workspace this window has active (never shown); a log is "this workspace's" when its `workspace` equals it. */ currentWorkspace: string | null; /** Whether finished logs are removed automatically after `retentionMs`. */ autoCleanup: boolean; retentionMs: number; /** Whether new runs can be logged at all; `ok: false` carries why (the private folder could not be made or secured). Absent from an older host. */ storage?: { ok: boolean; reason?: string | undefined } | undefined; logs: LogInfo[] }
 
 /** What a component can honestly be. `unsupported` = cannot work here; `notConfigured` = never set up. */
@@ -80,6 +81,8 @@ export interface AccountRow {
 export interface BrowserStatus {
   backend: string;
   externalEnabled: boolean;
+  /** The mode a private Camoufox session starts in when the caller names none. */
+  privateHeadless?: boolean;
   adapters: { adapter: string; state: string; reason?: string | null }[];
   sessions: { id: string; adapter: string; provider?: string | null; taskId?: string | null }[];
 }
@@ -247,6 +250,9 @@ export interface UiState {
   agentsError?: string | undefined;
   trace?: TraceView | undefined;
   browser?: BrowserStatus | undefined;
+  /** The Browser hub: profiles, sessions and the Camoufox program (`profiles.list`, `browser.sessions`); the error is why it could not be read. */
+  browserHub?: BrowserHub | undefined;
+  browserHubError?: string | undefined;
   accounts?: AccountRow[] | undefined;
   accountsError?: string | undefined;
   work?: WorkOverview | undefined;

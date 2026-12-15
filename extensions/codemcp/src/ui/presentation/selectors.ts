@@ -28,7 +28,7 @@ export interface Summary {
 
 /** Text that came from outside this module (a failure reason, a provider message): flat, bounded, and without paths, URL queries or token-like strings. */
 const safe = (text: string, max: number): string => plain(redactReport(text), max);
-const attached = (s: Snapshot): boolean => s.companion.state === "connected" && s.link.state === "attached";
+export const attached = (s: Snapshot): boolean => s.companion.state === "connected" && s.link.state === "attached";
 
 // ------------------------------------------------------------------------------------------------ workspace and gateway
 
@@ -131,8 +131,8 @@ export function browserSummary(st: UiState): Summary {
   if (!attached(s)) return { ...base, status: t("presentation.copy.not_tested_in_this_window"), detail: t("presentation.selectors.the_gateway_is_not_attached_so"), tone: "neutral", health: "degraded", icon: "browser", actions: [to] };
   const b: BrowserStatus | undefined = st.browser;
   if (!b) return { ...base, status: t("presentation.copy.not_tested_in_this_window"), detail: st.accountsError ? safe(st.accountsError, 200) : t("presentation.selectors.waiting_for_the_gateway"), tone: "neutral", health: "degraded", icon: "browser", actions: [to] };
-  const chosen = b.adapters.find((a) => a.adapter === (b.backend === "external" ? "external" : "integrated"));
-  const label = b.backend === "external" ? t("common.installed_browser") : t("common.integrated_browser");
+  const chosen = b.adapters.find((a) => a.adapter === (b.backend === "external" || b.backend === "camoufox" ? b.backend : "integrated"));
+  const label = b.backend === "camoufox" ? t("presentation.browser_page.camoufox") : b.backend === "external" ? t("common.installed_browser") : t("common.integrated_browser");
   const reason = chosen?.reason ? safe(chosen.reason, 160) : undefined;
   switch (chosen?.state) {
     case "available": return { ...base, title: label, status: b.backend === "external" ? t("presentation.selectors.available_you_chose_it") : t("common.available"), ...(reason ? { detail: reason } : {}), tone: "ok", health: "connected", icon: "browser", actions: [to] };

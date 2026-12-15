@@ -10,14 +10,14 @@ export const DETAIL_ROUTES = ["managed.detail", "tools.call"] as const;
 export type DetailRoute = (typeof DETAIL_ROUTES)[number];
 export const isDetailRoute = (v: unknown): v is DetailRoute => typeof v === "string" && (DETAIL_ROUTES as readonly string[]).includes(v);
 
-export type TargetKind = "agent" | "account" | "operation" | "mode" | "authMode" | "grant" | "oauthClient" | "managedAgent" | "backend" | "endpoint" | "endpointAccount" | "workload" | "change" | "asset" | "kernel" | "log" | "tracePayload" | "tgRequest" | "tgAccount" | "tgAccountRole" | "tgAccountCap" | "tgFeature" | "tgLanguage" | "tgNotifyEvent" | "tgNotifyLevel" | "tgNotifyMode";
+export type TargetKind = "agent" | "account" | "operation" | "mode" | "authMode" | "grant" | "oauthClient" | "managedAgent" | "backend" | "endpoint" | "endpointAccount" | "workload" | "change" | "asset" | "kernel" | "log" | "tracePayload" | "tgRequest" | "tgAccount" | "tgAccountRole" | "tgAccountCap" | "tgFeature" | "tgLanguage" | "tgNotifyEvent" | "tgNotifyLevel" | "tgNotifyMode" | "browserProfile" | "browserGrant" | "browserSession" | "browserTab";
 /** The permission presets the gateway knows (`policy.get` lists the same ids); a button may name only one of these. */
 export const MODE_IDS = ["read_only", "ask", "auto_execute", "trusted_workspace", "full_control"] as const;
 export type ModeId = (typeof MODE_IDS)[number];
 export const isModeId = (v: unknown): v is ModeId => typeof v === "string" && (MODE_IDS as readonly string[]).includes(v);
 export type ActionSpec =
   | { kind: "command"; command: string; target?: TargetKind }
-  | { kind: "ui"; ui: "select-agent" | "filter-agents" | "filter-activity" | "select-trace" | "trace-tab" | "trace-status" | "trace-scope" | "trace-live" | "trace-more" | "select-operation" | "filter-operation-kind" | "filter-operation-state" | "oauth-page" | "select-managed" | "auth-tab" | "backends-tab" | "connections-tab" | "telegram-tab" | "telegram-activity-filter" | "telegram-activity-page" };
+  | { kind: "ui"; ui: "select-agent" | "filter-agents" | "filter-activity" | "select-trace" | "trace-tab" | "trace-status" | "trace-scope" | "trace-live" | "trace-more" | "select-operation" | "filter-operation-kind" | "filter-operation-state" | "oauth-page" | "select-managed" | "auth-tab" | "backends-tab" | "connections-tab" | "telegram-tab" | "browser-tab" | "telegram-activity-filter" | "telegram-activity-page" };
 
 const cmd = (command: string, target?: TargetKind): ActionSpec => (target ? { kind: "command", command, target } : { kind: "command", command });
 
@@ -61,6 +61,17 @@ export const ACTIONS = {
   "browser.test": cmd("codemcp.browser.test"),
   "browser.disableInstalled": cmd("codemcp.browser.disableInstalled"),
   "browser.closeAll": cmd("codemcp.browser.closeAll"),
+  "browser.profile.create": cmd("codemcp.browser.profile.create"),
+  "browser.profile.delete": cmd("codemcp.browser.profile.delete", "browserProfile"),
+  "browser.profile.setMode": cmd("codemcp.browser.profile.setMode", "browserProfile"),
+  "browser.profile.grant": cmd("codemcp.browser.profile.grant", "browserProfile"),
+  "browser.profile.revoke": cmd("codemcp.browser.profile.revoke", "browserGrant"),
+  "browser.session.close": cmd("codemcp.browser.session.close", "browserSession"),
+  "browser.session.closeTab": cmd("codemcp.browser.session.closeTab", "browserTab"),
+  "browser.session.restart": cmd("codemcp.browser.session.restart", "browserSession"),
+  "browser.viewer.open": cmd("codemcp.browser.viewer.open", "browserSession"),
+  "browser.useCamoufox": cmd("codemcp.browser.useCamoufox"),
+  "browser.setPrivateMode": cmd("codemcp.browser.setPrivateMode"),
   "openai.setCredential": cmd("codemcp.openai.setCredential"),
   "openai.removeCredential": cmd("codemcp.openai.removeCredential"),
   "openai.enable": cmd("codemcp.openai.enable"),
@@ -180,6 +191,7 @@ export const ACTIONS = {
   "ui.connections.tab": { kind: "ui", ui: "connections-tab" },
   "ui.backends.tab": { kind: "ui", ui: "backends-tab" },
   "ui.telegram.tab": { kind: "ui", ui: "telegram-tab" },
+  "ui.browser.tab": { kind: "ui", ui: "browser-tab" },
   "ui.telegram.activityFilter": { kind: "ui", ui: "telegram-activity-filter" },
   "ui.telegram.activityPage": { kind: "ui", ui: "telegram-activity-page" },
 } as const satisfies Record<string, ActionSpec>;

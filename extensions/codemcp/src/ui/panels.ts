@@ -8,6 +8,8 @@ import { cancelAgent, deleteAgent, copyResult, showAgents, type ManagedFlowDeps 
 import { isManagedAgentId } from "./managed.js";
 import { vscodeManagedFlowUi } from "./managed-vscode.js";
 import { registerBackendsCommands, vscodeBackendsFlowUi } from "./backends-vscode.js";
+import { registerBrowserHubCommands, vscodeBrowserHubUi } from "./browser-hub-vscode.js";
+import type { BrowserHubDeps } from "./browser-hub-flow.js";
 import type { BackendsFlowDeps } from "./backends-flow.js";
 import type { EndpointCredentials } from "./endpoint-credentials.js";
 import { copyUrl, createClient, deleteClient, deleteRevokedGrant, disableOAuth, enableOAuth, reviewPending, revokeAll, revokeGrant, setMode as setAuthMode, setPublicUrl, showClients, switchIngress, testConnection, type OAuthFlowDeps } from "./oauth-flow.js";
@@ -57,6 +59,8 @@ export interface PanelDeps {
   endpointCredentials: EndpointCredentials;
   log(line: string): void;
   extensionUri: vscode.Uri;
+  /** The viewer tab of a browser session (created only by it, for a session the Browser hub listed). */
+  viewer: { show(sessionId: string): void };
   /** The editable forms of the Control Center (settings and secrets behind trusted ports). */
   forms: FormHost;
   /** The live call history of the Activity page. */
@@ -236,6 +240,22 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     refresh: () => store.fetch(["managed", "endpoints"]),
     credentials: d.endpointCredentials,
   };
+  const browserHubFlow: BrowserHubDeps = {
+    gateway: d.gateway,
+    ui: vscodeBrowserHubUi(),
+    state: () => store.state(),
+    refresh: () => store.fetch(["browserHub"]),
+    // The callers the editor has seen: recent tool calls and the owners of open sessions (a profile is shared with one of them).
+    principals: () => {
+      const seen = new Map<string, string>();
+      for (const c of d.trace.view().rows) if (c.principal !== "") seen.set(c.principal, c.clientName ?? c.principal);
+      for (const s of store.state().browserHub?.sessions ?? []) if (!seen.has(s.owner)) seen.set(s.owner, s.owner);
+      return [...seen].map(([id, label]) => ({ id, label }));
+    },
+    setting: <T>(key: string) => vscode.workspace.getConfiguration("codemcp").get<T>(key),
+    update: (key, value) => Promise.resolve(vscode.workspace.getConfiguration("codemcp").update(key, value, vscode.ConfigurationTarget.Global)),
+    openViewer: (sessionId) => { d.viewer.show(sessionId); return Promise.resolve(); },
+  };
   const managedFlow: ManagedFlowDeps = {
     gateway: d.gateway,
     ui: vscodeManagedFlowUi(),
@@ -282,6 +302,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     { dispose: () => { pageHold?.dispose(); pageHold = undefined; } },
     vscode.window.registerWebviewPanelSerializer(CONTROL_CENTER_TYPE, center),
     ...registerBackendsCommands(backendsFlow, guard),
+    ...registerBrowserHubCommands(browserHubFlow, guard),
     ...registerTelegramCommands({
       client: d.telegram.client,
       credential: d.telegram.credential,

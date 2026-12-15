@@ -23,7 +23,10 @@ const grep = (re: RegExp): string[] => sources.filter((p) => re.test(readFileSyn
 
 describe("excluded designs stay excluded", () => {
   it("has no embedded Chromium screencast or Webview browser renderer", () => {
-    expect(grep(/startScreencast|screencastFrame|Page\.screencast|createWebviewPanel\([^)]*(browser|chromium)/i)).toEqual([]);
+    // The Camoufox runtime streams the frames of a headless tab to the viewer tab over its Juggler pipe (crates/camoufox/src/screencast.rs and the
+    // viewer built on it); that is the one screencast there is. A DevTools (Chromium) screencast, or a Webview that renders a browser, stays excluded.
+    const camoufoxViewer = /crates[\\/](camoufox[\\/]src[\\/]|browser[\\/]src[\\/]viewer\.rs)/;
+    expect(grep(/startScreencast|screencastFrame|Page\.screencast|createWebviewPanel\([^)]*(browser|chromium)/i).filter((p) => !camoufoxViewer.test(p))).toEqual([]);
   });
 
   it("downloads no browser runtime and bundles none", () => {

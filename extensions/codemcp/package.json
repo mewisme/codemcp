@@ -946,6 +946,72 @@
         "icon": "$(circle-slash)"
       },
       {
+        "command": "codemcp.browser.profile.create",
+        "title": "%command.browser.profile.create.title%",
+        "category": "%command.category%",
+        "icon": "$(plus)"
+      },
+      {
+        "command": "codemcp.browser.profile.delete",
+        "title": "%command.browser.profile.delete.title%",
+        "category": "%command.category%",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "codemcp.browser.profile.setMode",
+        "title": "%command.browser.profile.setMode.title%",
+        "category": "%command.category%",
+        "icon": "$(window)"
+      },
+      {
+        "command": "codemcp.browser.profile.grant",
+        "title": "%command.browser.profile.grant.title%",
+        "category": "%command.category%",
+        "icon": "$(key)"
+      },
+      {
+        "command": "codemcp.browser.profile.revoke",
+        "title": "%command.browser.profile.revoke.title%",
+        "category": "%command.category%",
+        "icon": "$(close)"
+      },
+      {
+        "command": "codemcp.browser.session.close",
+        "title": "%command.browser.session.close.title%",
+        "category": "%command.category%",
+        "icon": "$(close)"
+      },
+      {
+        "command": "codemcp.browser.session.closeTab",
+        "title": "%command.browser.session.closeTab.title%",
+        "category": "%command.category%",
+        "icon": "$(close)"
+      },
+      {
+        "command": "codemcp.browser.session.restart",
+        "title": "%command.browser.session.restart.title%",
+        "category": "%command.category%",
+        "icon": "$(debug-restart)"
+      },
+      {
+        "command": "codemcp.browser.viewer.open",
+        "title": "%command.browser.viewer.open.title%",
+        "category": "%command.category%",
+        "icon": "$(eye)"
+      },
+      {
+        "command": "codemcp.browser.useCamoufox",
+        "title": "%command.browser.useCamoufox.title%",
+        "category": "%command.category%",
+        "icon": "$(check)"
+      },
+      {
+        "command": "codemcp.browser.setPrivateMode",
+        "title": "%command.browser.setPrivateMode.title%",
+        "category": "%command.category%",
+        "icon": "$(window)"
+      },
+      {
         "command": "codemcp.terminals.open",
         "title": "%command.terminals.open.title%",
         "category": "%command.category%",
@@ -1142,13 +1208,15 @@
             "type": "string",
             "enum": [
               "integrated",
-              "external"
+              "external",
+              "camoufox"
             ],
             "default": "integrated",
             "scope": "machine",
             "enumDescriptions": [
               "%config.browser.backend.enum.0%",
-              "%config.browser.backend.enum.1%"
+              "%config.browser.backend.enum.1%",
+              "%config.browser.backend.enum.2%"
             ],
             "description": "%config.browser.backend.description%"
           },
@@ -1169,6 +1237,20 @@
             "default": false,
             "scope": "machine",
             "description": "%config.browser.headless.description%"
+          },
+          "codemcp.browser.privateMode": {
+            "type": "string",
+            "enum": [
+              "headless",
+              "headed"
+            ],
+            "default": "headless",
+            "scope": "machine",
+            "enumDescriptions": [
+              "%config.browser.privateMode.enum.0%",
+              "%config.browser.privateMode.enum.1%"
+            ],
+            "description": "%config.browser.privateMode.description%"
           },
           "codemcp.providers.verifyInContext": {
             "type": "boolean",

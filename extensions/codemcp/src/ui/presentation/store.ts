@@ -2,6 +2,7 @@
 // result is applied only if nothing newer was asked for and the gateway is still the one it was asked of; listeners hear about
 // a topic only when its content really changed. When the gateway detaches, everything fetched from it is dropped at once, so no
 // view can keep showing a state that is no longer true.
+import { parseHub, type BrowserHub } from "../browser-hub.js";
 import { t } from "../../i18n.js";
 import { sanitizeDiagnostic } from "@codemcp/protocol";
 import { redactReport } from "../models.js";
@@ -15,12 +16,12 @@ import type { Snapshot } from "../status.js";
 import type { TraceView } from "../trace-feed.js";
 import type { RuntimesFacts } from "../../workspace/runtimes-facts.js";
 
-export type Topic = "info" | "accounts" | "agents" | "work" | "changes" | "capabilities" | "trace" | "skills" | "memory" | "operations" | "policy" | "approvals" | "oauth" | "oauthGrants" | "oauthClients" | "managed" | "managedDetail" | "endpoints" | "runtimes" | "logs" | "telegram" | "telegramAccounts" | "telegramFeatures" | "telegramNotifications" | "telegramActivity";
-export const TOPICS: readonly Topic[] = ["info", "accounts", "agents", "work", "changes", "capabilities", "trace", "skills", "memory", "operations", "policy", "approvals", "oauth", "oauthGrants", "oauthClients", "managed", "managedDetail", "endpoints", "runtimes", "logs", "telegram", "telegramAccounts", "telegramFeatures", "telegramNotifications", "telegramActivity"];
+export type Topic = "info" | "accounts" | "agents" | "work" | "changes" | "capabilities" | "trace" | "skills" | "memory" | "operations" | "policy" | "approvals" | "oauth" | "oauthGrants" | "oauthClients" | "managed" | "managedDetail" | "endpoints" | "runtimes" | "browserHub" | "logs" | "telegram" | "telegramAccounts" | "telegramFeatures" | "telegramNotifications" | "telegramActivity";
+export const TOPICS: readonly Topic[] = ["info", "accounts", "agents", "work", "changes", "capabilities", "trace", "skills", "memory", "operations", "policy", "approvals", "oauth", "oauthGrants", "oauthClients", "managed", "managedDetail", "endpoints", "runtimes", "browserHub", "logs", "telegram", "telegramAccounts", "telegramFeatures", "telegramNotifications", "telegramActivity"];
 /** The topics that ask the gateway for Telegram facts (the gateway pushes `telegram.changed` when they may have changed). */
 export const TELEGRAM_TOPICS: readonly Topic[] = ["telegram", "telegramAccounts", "telegramFeatures", "telegramNotifications", "telegramActivity"];
 /** How often a visible topic is asked again (milliseconds). Nothing is polled while nothing shows it. */
-export const CADENCE: Record<Topic, number> = { agents: 3000, accounts: 5000, info: 5000, work: 5000, changes: 3000, capabilities: 15000, trace: 60000, skills: 15000, memory: 15000, operations: 3000, policy: 15000, approvals: 5000, oauth: 5000, oauthGrants: 5000, oauthClients: 5000, managed: 5000, managedDetail: 3000, endpoints: 2000, runtimes: 3000, logs: 3000, telegram: 5000, telegramAccounts: 5000, telegramFeatures: 15000, telegramNotifications: 15000, telegramActivity: 5000 };
+export const CADENCE: Record<Topic, number> = { agents: 3000, accounts: 5000, info: 5000, work: 5000, changes: 3000, capabilities: 15000, trace: 60000, skills: 15000, memory: 15000, operations: 3000, policy: 15000, approvals: 5000, oauth: 5000, oauthGrants: 5000, oauthClients: 5000, managed: 5000, managedDetail: 3000, endpoints: 2000, runtimes: 3000, browserHub: 3000, logs: 3000, telegram: 5000, telegramAccounts: 5000, telegramFeatures: 15000, telegramNotifications: 15000, telegramActivity: 5000 };
 
 export interface StoreDeps {
   snapshot(): Snapshot;
@@ -48,6 +49,7 @@ const err = (e: unknown): string => redactReport(sanitizeDiagnostic(e instanceof
 type Data = {
   info?: GatewayInfo; infoError?: string;
   browser?: BrowserStatus; accounts?: AccountRow[]; accountsError?: string;
+  browserHub?: BrowserHub; browserHubError?: string;
   agents?: AgentRow[]; agentsError?: string;
   work?: WorkOverview; workError?: string;
   changes?: ChangesFacts; changesError?: string;
@@ -249,7 +251,7 @@ export class PresentationStore {
     Object.assign(this.data, patch);
     // A running operation's duration and last-update time move on every poll; they are not a change worth redrawing for
     // (the pages show ages coarsely and derive them from the start time).
-    const quiet = topic === "operations" ? (k: string, v: unknown): unknown => (k === "durationMs" || k === "updatedAt" ? undefined : v) : topic === "runtimes" ? (k: string, v: unknown): unknown => (k === "ageMs" || k === "idleMs" ? undefined : v) : topic === "telegram" ? (k: string, v: unknown): unknown => (k === "lastSuccessAtMs" ? undefined : v) : undefined;
+    const quiet = topic === "operations" ? (k: string, v: unknown): unknown => (k === "durationMs" || k === "updatedAt" ? undefined : v) : topic === "runtimes" ? (k: string, v: unknown): unknown => (k === "ageMs" || k === "idleMs" ? undefined : v) : topic === "telegram" ? (k: string, v: unknown): unknown => (k === "lastSuccessAtMs" ? undefined : v) : topic === "browserHub" ? (k: string, v: unknown): unknown => (k === "lastUsedMs" ? undefined : v) : undefined;
     const next = JSON.stringify(this.keys(topic).map((k) => (this.data as Record<string, unknown>)[k] ?? null), quiet);
     if (this.sig.get(topic) !== next) { this.sig.set(topic, next); changed.add(topic); }
   }
@@ -275,6 +277,7 @@ export class PresentationStore {
       case "managedDetail": return ["managedDetail", "managedDetailError"];
       case "endpoints": return ["endpoints", "endpointsError"];
       case "runtimes": return ["runtimes", "runtimesError"];
+      case "browserHub": return ["browserHub", "browserHubError"];
       case "logs": return ["logs", "logsError"];
       case "telegram": return ["telegram", "telegramPending", "telegramError"];
       case "telegramAccounts": return ["telegramAccounts", "telegramAccountsError"];
@@ -305,6 +308,7 @@ export class PresentationStore {
       case "managedDetail": return { managedDetailError: why };
       case "endpoints": return { endpointsError: why };
       case "runtimes": return { runtimesError: why };
+      case "browserHub": return { browserHubError: why };
       case "logs": return { logsError: why };
       case "telegram": return { telegramError: why };
       case "telegramAccounts": return { telegramAccountsError: why };
@@ -397,6 +401,12 @@ export class PresentationStore {
         // A half that cannot read its own manager must not hide the host's facts: the page then simply lacks that row.
         const local = await this.d.localAssets?.().catch(() => undefined);
         return { runtimes: local ? { ...host, assets: [...host.assets, ...local.assets], pending: [...host.pending, ...local.pending] } : host };
+      }
+      case "browserHub": {
+        // The engine facts come from this half (the gateway and the Asset Manager live here); a page that cannot read one still shows the other.
+        const [profiles, sessions, status, local] = await Promise.all([this.d.gateway("profiles.list", {}), this.d.gateway("browser.sessions", {}), this.d.gateway("browser.status", {}).catch(() => undefined), this.d.localAssets?.().catch(() => undefined)]);
+        const hub = parseHub(profiles, sessions, status as unknown as BrowserStatus | undefined, local?.assets.find((a) => a.id === "camoufox"));
+        return hub ? { browserHub: hub } : { browserHubError: "the gateway sent browser profiles or sessions this editor could not read" };
       }
       case "logs": {
         const r = await this.d.host("inspect.logs", {});
