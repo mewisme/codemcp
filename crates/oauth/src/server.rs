@@ -988,9 +988,9 @@ impl OAuthServer {
         redirect_uris: &[String],
     ) -> Result<NewStaticClient, OAuthError> {
         let invalid = |m: &str| OAuthError::InvalidRequest(m.to_owned());
-        let name = sanitize_display(name, 100);
+        let mut name = sanitize_display(name, 100);
         if name.is_empty() {
-            return Err(invalid("name is required"));
+            "Unnamed client".clone_into(&mut name);
         }
         if redirect_uris.is_empty() || redirect_uris.len() > MAX_REDIRECT_URIS {
             return Err(invalid("redirect_uris needs 1 to 10 entries"));

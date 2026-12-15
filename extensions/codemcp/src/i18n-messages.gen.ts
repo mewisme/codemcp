@@ -2112,7 +2112,6 @@ export interface Messages {
   "ui.oauth_flow.deleted_and_revoked_connections": { label: Arg; revoked: Arg };
   "ui.oauth_flow.deleted_revoked_client": { name: Arg };
   "ui.oauth_flow.denied_approved_for_another_workspace": undefined;
-  "ui.oauth_flow.enter_a_name": undefined;
   "ui.oauth_flow.enter_the_redirect_uri_the_connector": undefined;
   "ui.oauth_flow.every_active_client": undefined;
   "ui.oauth_flow.expires_expires": { expires: Arg };

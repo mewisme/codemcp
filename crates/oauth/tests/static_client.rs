@@ -105,7 +105,8 @@ async fn deleting_the_client_revokes_its_grants_and_unredeemed_codes() {
 fn creation_is_validated_and_secrets_are_not_stored() {
     let h = harness();
     let uri = |s: &str| vec![s.to_owned()];
-    assert!(h.server.create_static_client("", &uri(REDIRECT)).is_err());
+    let unnamed = h.server.create_static_client("  ", &uri(REDIRECT)).unwrap();
+    assert_eq!(unnamed.client.name, "Unnamed client");
     assert!(h.server.create_static_client("x", &[]).is_err());
     assert!(
         h.server
