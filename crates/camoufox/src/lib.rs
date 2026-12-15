@@ -4,11 +4,16 @@
 //! browser's inherited pipe pair (see [`spawn`]).
 
 pub mod browser;
+pub mod config;
 pub mod conn;
 pub mod error;
+pub mod keys;
+pub mod observe;
 pub mod page;
+pub mod page_ops;
 pub mod spawn;
 
 pub use browser::{Browser, LaunchOptions};
+pub use config::CamouConfig;
 pub use error::{Error, Result};
 pub use page::Page;

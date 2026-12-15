@@ -2,6 +2,7 @@
 
 use crate::conn::{Connection, Event};
 use crate::error::{Error, Result};
+use crate::observe::{DialogInfo, Observed};
 use base64::Engine as _;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
@@ -12,24 +13,30 @@ use tokio::sync::Notify;
 pub const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Default)]
-struct State {
-    main_frame: Option<String>,
-    url: String,
+pub(crate) struct State {
+    pub(crate) main_frame: Option<String>,
+    pub(crate) url: String,
     /// `(frame id, execution context id)` of default contexts.
-    contexts: Vec<(String, String)>,
-    commits: Vec<(u64, String, String)>,
-    lifecycle: Vec<(u64, String, String)>,
-    seq: u64,
-    detached: bool,
+    pub(crate) contexts: Vec<(String, String)>,
+    pub(crate) commits: Vec<(u64, String, String)>,
+    pub(crate) lifecycle: Vec<(u64, String, String)>,
+    /// Sequence number of the latest same-document navigation (history API, fragment).
+    pub(crate) same_doc_seq: u64,
+    pub(crate) seq: u64,
+    pub(crate) detached: bool,
+    pub(crate) obs: Observed,
 }
 
 /// A page (tab) of one browser.
 pub struct Page {
-    conn: Arc<Connection>,
-    session_id: String,
+    pub(crate) conn: Arc<Connection>,
+    pub(crate) session_id: String,
     target_id: String,
-    state: Arc<Mutex<State>>,
+    pub(crate) state: Arc<Mutex<State>>,
     changed: Arc<Notify>,
+    /// What to do with a dialog: 0 = alert and beforeunload accepted, confirm and prompt dismissed; 1 = accept all;
+    /// 2 = dismiss all. A dialog blocks the page, so one is always answered.
+    pub(crate) dialog_mode: Arc<std::sync::atomic::AtomicU8>,
 }
 
 impl Page {
@@ -37,13 +44,23 @@ impl Page {
         let state = Arc::new(Mutex::new(State::default()));
         let changed = Arc::new(Notify::new());
         let mut events = conn.subscribe();
+        let dialog_mode = Arc::new(std::sync::atomic::AtomicU8::new(0));
         let (s, st, ch) = (session_id.clone(), state.clone(), changed.clone());
+        let (dm, c) = (dialog_mode.clone(), Arc::downgrade(&conn));
         tokio::spawn(async move {
             loop {
                 match events.recv().await {
                     Ok(event) if event.session_id == s => {
-                        apply(&st, &event);
+                        let dialog = apply(&st, &event);
                         ch.notify_waiters();
+                        if let Some(d) = dialog {
+                            answer_dialog(
+                                &c,
+                                &s,
+                                &d,
+                                dm.load(std::sync::atomic::Ordering::Relaxed),
+                            );
+                        }
                     }
                     Ok(_) => {}
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
@@ -59,6 +76,7 @@ impl Page {
             target_id,
             state,
             changed,
+            dialog_mode,
         }
     }
 
@@ -83,7 +101,7 @@ impl Page {
             .await
     }
 
-    async fn wait_for<T>(
+    pub(crate) async fn wait_for<T>(
         &self,
         what: &str,
         timeout: Duration,
@@ -146,7 +164,7 @@ impl Page {
         Ok(self.url())
     }
 
-    async fn context(&self) -> Result<String> {
+    pub(crate) async fn context(&self) -> Result<String> {
         self.wait_for("execution context", Duration::from_secs(10), |s| {
             let frame = s.main_frame.as_ref()?;
             s.contexts
@@ -281,11 +299,12 @@ fn str_field(params: &Value, key: &str) -> String {
         .to_owned()
 }
 
-fn apply(state: &Mutex<State>, event: &Event) {
+fn apply(state: &Mutex<State>, event: &Event) -> Option<DialogInfo> {
     let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
     s.seq += 1;
     let seq = s.seq;
     let p = &event.params;
+    let dialog = s.obs.apply(&event.method, p);
     match event.method.as_str() {
         "Page.frameAttached" => {
             if p.get("parentFrameId").and_then(Value::as_str).is_none() {
@@ -305,6 +324,7 @@ fn apply(state: &Mutex<State>, event: &Event) {
         "Page.sameDocumentNavigation" => {
             if s.main_frame.as_deref() == Some(str_field(p, "frameId").as_str()) {
                 s.url = str_field(p, "url");
+                s.same_doc_seq = seq;
             }
         }
         "Page.eventFired" => {
@@ -328,6 +348,28 @@ fn apply(state: &Mutex<State>, event: &Event) {
         "Runtime.executionContextsCleared" => s.contexts.clear(),
         _ => {}
     }
+    dialog
+}
+
+/// Answers a dialog in the background (the page is blocked until someone does).
+fn answer_dialog(conn: &std::sync::Weak<Connection>, session: &str, d: &DialogInfo, mode: u8) {
+    let Some(conn) = conn.upgrade() else { return };
+    let accept = match mode {
+        1 => true,
+        2 => false,
+        _ => matches!(d.kind.as_str(), "alert" | "beforeunload"),
+    };
+    let (session, id) = (session.to_owned(), d.id.clone());
+    tokio::spawn(async move {
+        let _ = conn
+            .call(
+                Some(&session),
+                "Page.handleDialog",
+                json!({"dialogId": id, "accept": accept}),
+                COMMAND_TIMEOUT,
+            )
+            .await;
+    });
 }
 
 impl Page {

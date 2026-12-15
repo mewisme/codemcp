@@ -42,6 +42,7 @@ pub struct Browser {
     version: String,
     user_agent: String,
     persistent: bool,
+    downloads: Arc<std::sync::Mutex<Vec<Value>>>,
 }
 
 impl Browser {
@@ -129,12 +130,15 @@ impl Browser {
                 .unwrap_or_default()
                 .to_owned()
         };
+        let downloads = Arc::new(std::sync::Mutex::new(Vec::new()));
+        track_downloads(&conn, downloads.clone());
         Ok(Self {
             conn,
             process,
             version: text("version"),
             user_agent: text("userAgent"),
             persistent: options.persistent,
+            downloads,
         })
     }
 
@@ -249,6 +253,51 @@ impl Browser {
         Ok(Page::attach(self.conn.clone(), session, target))
     }
 
+    /// Downloads the browser reported (newest last, bounded): `uuid`, `url`, `suggestedFileName`, `state`.
+    pub fn downloads(&self) -> Vec<Value> {
+        self.downloads
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Where and whether downloads of a context are saved (`behavior`: `saveToDisk` into `dir`, or `cancel`).
+    pub async fn set_download_behavior(
+        &self,
+        context: Option<&str>,
+        behavior: &str,
+        dir: Option<&std::path::Path>,
+    ) -> Result<()> {
+        let mut opts = json!({"behavior": behavior});
+        if let Some(d) = dir {
+            opts["downloadsDir"] = json!(d.to_string_lossy());
+        }
+        let mut p = json!({"downloadOptions": opts});
+        if let Some(c) = context {
+            p["browserContextId"] = json!(c);
+        }
+        self.call("Browser.setDownloadOptions", p).await.map(drop)
+    }
+
+    /// Every cookie of a context (`None` is the default context). The values are credentials: never show them to a model.
+    pub async fn cookies(&self, context: Option<&str>) -> Result<Vec<Value>> {
+        let p = context.map_or_else(|| json!({}), |c| json!({"browserContextId": c}));
+        let r = self.call("Browser.getCookies", p).await?;
+        Ok(r.get("cookies")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default())
+    }
+
+    /// Adds cookies to a context.
+    pub async fn set_cookies(&self, context: Option<&str>, cookies: Vec<Value>) -> Result<()> {
+        let mut p = json!({"cookies": cookies});
+        if let Some(c) = context {
+            p["browserContextId"] = json!(c);
+        }
+        self.call("Browser.setCookies", p).await.map(drop)
+    }
+
     /// Closes the browser: polite request first, then the whole process tree.
     pub async fn close(&self) {
         self.conn.send_close().await;
@@ -273,6 +322,45 @@ impl Drop for Browser {
     fn drop(&mut self) {
         self.process.kill_tree();
     }
+}
+
+/// Keeps a bounded list of the downloads the browser reports.
+fn track_downloads(conn: &Arc<Connection>, list: Arc<std::sync::Mutex<Vec<Value>>>) {
+    let mut events = conn.subscribe();
+    tokio::spawn(async move {
+        loop {
+            match events.recv().await {
+                Ok(e) if e.method == "Browser.downloadCreated" => {
+                    let mut l = list
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if l.len() >= 100 {
+                        l.remove(0);
+                    }
+                    let mut d = e.params.clone();
+                    d["state"] = json!("started");
+                    l.push(d);
+                }
+                Ok(e) if e.method == "Browser.downloadFinished" => {
+                    let id = e.params.get("uuid").cloned();
+                    let mut l = list
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if let Some(d) = l.iter_mut().find(|d| d.get("uuid") == id.as_ref()) {
+                        let failed = e.params.get("canceled").and_then(Value::as_bool)
+                            == Some(true)
+                            || e.params
+                                .get("error")
+                                .and_then(Value::as_str)
+                                .is_some_and(|x| !x.is_empty());
+                        d["state"] = json!(if failed { "failed" } else { "finished" });
+                    }
+                }
+                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(_) => break,
+            }
+        }
+    });
 }
 
 fn write_user_js(options: &LaunchOptions) -> Result<()> {
