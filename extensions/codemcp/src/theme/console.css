@@ -73,6 +73,9 @@
 
 /* Workbench chrome */
 .cc-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -137,12 +140,12 @@
 }
 .cc-sidebar-inner {
   position: sticky;
-  top: 0;
+  top: 58px;
   display: flex;
   flex-direction: column;
   gap: 20px;
   padding: 22px 14px 28px;
-  max-height: 100dvh;
+  max-height: calc(100dvh - 58px);
   overflow-y: auto;
 }
 .cc-nav-group-title {

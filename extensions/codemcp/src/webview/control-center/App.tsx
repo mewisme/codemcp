@@ -66,6 +66,7 @@ export function App() {
   const notice = useNotice();
   const title = React.useRef<HTMLHeadingElement>(null);
   const route = snap?.page.route;
+  const shownRoute = React.useRef<string | undefined>(undefined);
 
   React.useEffect(() => {
     if (route === undefined) return;
@@ -75,7 +76,11 @@ export function App() {
 
   React.useEffect(() => {
     const req = takeFocusRequest();
-    if (req === undefined) return;
+    // Moving focus to the page title scrolls to the top. That is right when another page opens, wrong for an action
+    // (toggle, save, refresh, row button) that keeps the same page: the reader stays where they are.
+    const changed = shownRoute.current !== route;
+    if (snap) shownRoute.current = route;
+    if (req === undefined || (req === "title" && !changed)) return;
     const target = req === "detail"
       ? document.querySelector<HTMLElement>("[aria-label][data-detail] h3, [data-detail] h2, [data-detail] h3")
       : null;
