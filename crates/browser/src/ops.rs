@@ -104,6 +104,21 @@ fn coerce(raw: &str, ty: Option<&str>) -> Option<Value> {
     }
 }
 
+/// Emulation settings of `browser_emulate`; `None` leaves a setting alone.
+#[derive(Debug, Clone, Default)]
+pub struct Emulation {
+    /// `dark`, `light` or `no-preference`.
+    pub color_scheme: Option<String>,
+    /// `reduce` or `no-preference`.
+    pub reduced_motion: Option<String>,
+    /// `screen` or `print`.
+    pub media: Option<String>,
+    /// IANA time zone id.
+    pub timezone: Option<String>,
+    /// BCP 47 locale.
+    pub locale: Option<String>,
+}
+
 /// One property of an extraction schema: name, `x-ref` and JSON type.
 type SchemaField = (String, Option<String>, Option<String>);
 
@@ -1110,6 +1125,105 @@ impl Manager {
             Ok(())
         })
         .await
+    }
+
+    /// Emulation for a tab and its window: colour scheme, reduced motion, media type, time zone and locale. Colour, motion and media apply to the tab; the rest to the
+    /// whole session. `None` fields stay as they are.
+    pub async fn emulate(&self, t: &Tgt<'_>, e: &Emulation) -> Result<Value, BrowserError> {
+        for (name, val) in [("timezoneId", &e.timezone), ("locale", &e.locale)] {
+            if let Some(v) = val
+                && (v.is_empty()
+                    || v.len() > 64
+                    || !v.bytes().all(|b| {
+                        b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'-' | b'+')
+                    }))
+            {
+                return Err(invalid(&format!(
+                    "{name} is a plain identifier such as Asia/Tokyo or en-US"
+                )));
+            }
+        }
+        self.with_tab(t, |s, tab| async move {
+            let c = cf(&s)?;
+            let with_ctx = |mut p: Value| {
+                if let Some(id) = c.context() {
+                    p["browserContextId"] = json!(id);
+                }
+                p
+            };
+            self.fence_effect(&s).await?;
+            let mut applied = Vec::new();
+            let mut media = Map::new();
+            if let Some(v) = &e.color_scheme {
+                media.insert("colorScheme".into(), json!(v));
+                applied.push("colorScheme");
+            }
+            if let Some(v) = &e.reduced_motion {
+                media.insert("reducedMotion".into(), json!(v));
+                applied.push("reducedMotion");
+            }
+            if let Some(v) = &e.media {
+                media.insert("type".into(), json!(v));
+                applied.push("media");
+            }
+            if !media.is_empty() {
+                self.effect(&s, tab.page.set_emulated_media(Value::Object(media))).await?;
+            }
+            if let Some(z) = &e.timezone {
+                self.effect(&s, c.browser.call("Browser.setTimezoneOverride", with_ctx(json!({"timezoneId": z})))).await?;
+                applied.push("timezoneId");
+            }
+            if let Some(l) = &e.locale {
+                self.effect(&s, c.browser.call("Browser.setLocaleOverride", with_ctx(json!({"locale": l})))).await?;
+                applied.push("locale");
+            }
+            Ok(json!({"applied": applied, "note": "applies to new documents and to pages that read it after this call"}))
+        })
+        .await
+    }
+
+    /// The tab's recorded requests as a HAR 1.2 document, without query strings, cookies or credential headers. The
+    /// gateway writes it to a host artifact.
+    pub async fn har(&self, t: &Tgt<'_>) -> Result<Value, BrowserError> {
+        let s = self.session(t.owner, t.generation, t.session).await?;
+        let c = cf(&s)?;
+        let tab = match t.tab {
+            Some(id) => c
+                .tab(id)
+                .ok_or_else(|| invalid("no such tab in this session"))?,
+            None => c.active_tab(),
+        };
+        let requests = tab.page.observed(|o| o.requests());
+        let strip = |u: &str| u.split(['?', '#']).next().unwrap_or("").to_owned();
+        let pairs = |h: &Value| -> Vec<Value> {
+            h.as_object()
+                .into_iter()
+                .flatten()
+                .map(|(k, v)| json!({"name": k, "value": v}))
+                .collect()
+        };
+        let entries: Vec<Value> = requests
+            .iter()
+            .map(|r| {
+                let at = r["atMs"].as_u64().unwrap_or(0);
+                let done = r["finishedAtMs"].as_u64().unwrap_or(at);
+                json!({
+                    "startedDateTime": format!("+{at}ms"),
+                    "time": done.saturating_sub(at),
+                    "request": {"method": r["method"], "url": strip(r["url"].as_str().unwrap_or("")), "httpVersion": r["protocol"].as_str().unwrap_or(""),
+                                "headers": pairs(&r["requestHeaders"]), "queryString": [], "cookies": [], "headersSize": -1, "bodySize": -1},
+                    "response": {"status": r["status"].as_u64().unwrap_or(0), "statusText": r["statusText"].as_str().unwrap_or(""),
+                                 "httpVersion": r["protocol"].as_str().unwrap_or(""), "headers": pairs(&r["responseHeaders"]), "cookies": [],
+                                 "content": {"size": r["bodySize"].as_u64().unwrap_or(0), "mimeType": r["responseHeaders"]["content-type"].as_str().unwrap_or("")},
+                                 "redirectURL": "", "headersSize": -1, "bodySize": r["bodySize"].as_i64().unwrap_or(-1)},
+                    "cache": {}, "timings": {"send": 0, "wait": done.saturating_sub(at), "receive": 0},
+                    "_failed": r["failed"],
+                })
+            })
+            .collect();
+        Ok(
+            json!({"log": {"version": "1.2", "creator": {"name": "codemcp", "version": "1"}, "pages": [], "entries": entries}}),
+        )
     }
 
     /// Downloads the session's browser reported.

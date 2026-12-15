@@ -82,6 +82,8 @@ Nhóm `browser_*` điều khiển **Camoufox** (Firefox tăng cường riêng t�
 | `browser_list` | (cũ) | read | không | session cùng tab và profile, và các profile đã lưu được cấp cho caller |
 | `browser_console`, `browser_network`, `browser_downloads` | (mở rộng) | read | không | vòng sự kiện: console, lỗi, hộp thoại; request không kèm query string hay header thông tin xác thực; download bị chặn |
 | `browser_dialog` | (mở rộng) | control | có | cách trả lời hộp thoại (hộp thoại không bao giờ chặn trang) |
+| `browser_emulate` | (mở rộng) | control | có | bảng màu, giảm chuyển động, media, múi giờ, locale (không cung cấp geolocation, xem giới hạn) |
+| `browser_export_har` | (mở rộng) | write | có | HAR 1.2 của các request tab đã ghi, ghi vào thư mục exports; không có query string, cookie hay header thông tin xác thực |
 
 Mỗi lời gọi gắn với caller, generation của workspace, session và tab, được chặn lại trước từng tác động, bị hủy khi session đóng và trả về kết quả có giới hạn. Nội dung trang là không tin cậy: kết quả bắt đầu bằng `[UNTRUSTED WEB CONTENT ...]` và structured result mang `untrusted: true`. Ref phần tử gắn với một tab và một snapshot: số ref tiếp nối giữa các snapshot; snapshot mới, `browser_actionables`, điều hướng hoặc tải lại làm ref cũ lỗi ("take a new browser_snapshot"). Chỉ nhận URL `http` và `https` không kèm thông tin đăng nhập.
 
@@ -99,7 +101,8 @@ Mỗi lời gọi gắn với caller, generation của workspace, session và ta
 - *Chỉ document trên cùng.* Snapshot, ref, click và extract không đi vào iframe.
 - *Download bị chặn và được báo cáo.* Mọi context được tạo với download behaviour `cancel`, nên không gì trang phát ra rơi vào thư mục của người dùng; `browser_downloads` chỉ liệt kê tên và trạng thái. Lưu download cần hợp đồng artifact nhận biết thông tin xác thực, hiện chưa có.
 - *`browser_extract` mang tính xác định:* thuộc tính trỏ tới ref bằng `x-ref` (string, number, integer, boolean); không có trích xuất bằng model.
-- *Chưa chuyển:* các tính năng chỉ có ở REST của Camofox (nhóm tab và thống kê, YouTube transcript, SERP fallback, plugin, telemetry) không nằm trong 31 hợp đồng tool và chưa có hợp đồng giới hạn, an toàn cho model ở đây. Chặn/sửa request mạng, xuất HAR, cấp quyền và giả lập thiết bị có trong Juggler (`Network.setRequestInterception`, `Browser.grantPermissions`, `Browser.setGeolocationOverride`, ...) nhưng chưa mở thành tool ở bản này; quan sát mạng là chỉ-đọc. Sự kiện WebSocket và worker được ghi nội bộ (`observe.rs`), chưa thành tool.
+- *Chưa chuyển:* các tính năng chỉ có ở REST của Camofox (nhóm tab và thống kê, YouTube transcript, SERP fallback, plugin, telemetry) không nằm trong 31 hợp đồng tool và chưa có hợp đồng giới hạn, an toàn cho model ở đây. Chặn/sửa request (`Network.setRequestInterception`) có trong Juggler nhưng chưa có hợp đồng tool giới hạn, có thể phê duyệt ở đây; quan sát mạng là chỉ-đọc (`browser_network`, `browser_export_har`). Sự kiện WebSocket và worker được ghi nội bộ (`observe.rs`), chưa thành tool.
+- *Không cung cấp geolocation.* Khi đã cấp quyền `geo` và đặt `Browser.setGeolocationOverride`, lời gọi `navigator.geolocation.getCurrentPosition` từ world cô lập không trả kết quả cũng không báo lỗi trong thời hạn trên Camoufox 152.0.4-beta.30; Camoufox giả lập vị trí qua cấu hình khởi động (khóa `geolocation:*`), tool theo từng session không đổi được.
 - *Chặn mạng riêng chưa nằm ở lớp này.* `policy.rs` nhận mọi host http(s), kể cả loopback; chưa có kiểm tra DNS rebinding.
 
 ## Luồng approval

@@ -30,7 +30,7 @@ pub use manager::{
     Config, CurrentGeneration, ManagedBrowser, Manager, OpenExtras, OpenSpec, Pick, ProfileChoice,
     SessionInfo, SessionSummary, Settings, Snapshot, Tgt,
 };
-pub use ops::{MAX_RESULT_BYTES, MAX_TABS};
+pub use ops::{Emulation, MAX_RESULT_BYTES, MAX_TABS};
 pub use policy::{check_url, origin_of, within_origins};
 pub use profile::{
     ProfileError, ProfileKind, ProfileLease, ProfileManager, ProfileRecord, valid_name,

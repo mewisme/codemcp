@@ -1,0 +1,1 @@
+Saves the network requests a tab recorded as a HAR file in the user's browser exports folder and returns only its name and the request count. Query strings, cookies and credential headers are left out. Subject to the permission mode.

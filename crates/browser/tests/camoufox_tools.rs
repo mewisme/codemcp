@@ -4,7 +4,8 @@
 #![allow(missing_docs)]
 
 use codemcp_browser::{
-    AdapterId, BrowserError, Config, Manager, OpenExtras, OpenSpec, Pick, SessionInfo, Tgt,
+    AdapterId, BrowserError, Config, Emulation, Manager, OpenExtras, OpenSpec, Pick, SessionInfo,
+    Tgt,
 };
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -572,6 +573,76 @@ async fn input_reading_and_script_tools() {
             .unwrap()
             .ends_with("/alert")
             && r["status"] == 200)
+    );
+
+    // Emulation: colour scheme, time zone and locale are what the page sees after a reload.
+    assert!(
+        e.m.emulate(
+            &t,
+            &Emulation {
+                timezone: Some("../etc".into()),
+                ..Emulation::default()
+            }
+        )
+        .await
+        .is_err(),
+        "a time zone is a plain identifier"
+    );
+    let em =
+        e.m.emulate(
+            &t,
+            &Emulation {
+                color_scheme: Some("dark".into()),
+                timezone: Some("Asia/Tokyo".into()),
+                locale: Some("fr-FR".into()),
+                ..Emulation::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(em["applied"].as_array().unwrap().len(), 3, "{em}");
+    e.m.refresh(&t).await.unwrap();
+    let sees = |expr: &'static str| {
+        let (m, id) = (e.m.clone(), id.clone());
+        async move {
+            m.evaluate(
+                &Tgt::new("o", Some(1), &id),
+                expr,
+                Duration::from_secs(10),
+                false,
+            )
+            .await
+            .unwrap()["value"]
+                .clone()
+        }
+    };
+    assert_eq!(
+        sees("matchMedia('(prefers-color-scheme: dark)').matches").await,
+        true
+    );
+    assert_eq!(
+        sees("Intl.DateTimeFormat().resolvedOptions().timeZone").await,
+        "Asia/Tokyo"
+    );
+    assert_eq!(sees("navigator.language").await, "fr-FR");
+
+    // HAR: requests without query strings, cookies or credential headers.
+    let har = e.m.har(&t).await.unwrap();
+    let entries = har["log"]["entries"].as_array().unwrap();
+    assert!(
+        entries.iter().any(|x| x["request"]["url"]
+            .as_str()
+            .unwrap_or("")
+            .ends_with("/alert")
+            && x["response"]["status"] == 200),
+        "{har}"
+    );
+    let dump = har.to_string();
+    assert!(
+        !dump.contains("\"cookie\"")
+            && !dump.contains("set-cookie")
+            && !dump.contains("authorization"),
+        "no credential header in a HAR"
     );
 
     // A download is blocked and reported: nothing lands on disk.

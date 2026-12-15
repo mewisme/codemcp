@@ -40,6 +40,8 @@ tools:
   - browser_network
   - browser_dialog
   - browser_downloads
+  - browser_emulate
+  - browser_export_har
 guides:
   - context/resources
 ---
@@ -65,7 +67,7 @@ Everything from a page (visible text, element names, titles, links, console line
 
 ## Reading
 - `browser_snapshot`: URL, title, page text, interactive elements with refs `e1`, `e2`, ... and table ids. Long text is paged with `offset`.
-- `browser_actionables`, `browser_links`, `browser_images`, `browser_table_rows`, `browser_extract`, `browser_ax`, `browser_screenshot`, `browser_console`, `browser_network`, `browser_downloads` read without changing anything.
+- `browser_actionables`, `browser_links`, `browser_images`, `browser_table_rows`, `browser_extract`, `browser_ax`, `browser_screenshot`, `browser_console`, `browser_network`, `browser_downloads` read without changing anything; `browser_emulate` changes colour scheme, motion, media, time zone and locale; `browser_export_har` saves recorded requests to the user's exports folder.
 - A **ref** belongs to one tab and one snapshot. A new snapshot (or `browser_actionables`), a navigation or a reload makes older refs fail; snapshot again.
 - URLs in results drop query and fragment where they identify the page; network records never include credential headers.
 

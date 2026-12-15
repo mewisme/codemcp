@@ -541,6 +541,8 @@ pub const COVERAGE: &[(&str, Family)] = &[
     ("browser_network", Family::Browser),
     ("browser_dialog", Family::Browser),
     ("browser_downloads", Family::Browser),
+    ("browser_emulate", Family::Browser),
+    ("browser_export_har", Family::Browser),
 ];
 
 /// The family of a tool, if it is classified.

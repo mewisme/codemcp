@@ -1,0 +1,1 @@
+Changes how a session presents itself: `colorScheme`, `reducedMotion` and `media` for the tab, `timezoneId` and `locale` for the whole session. They apply to documents loaded or read after the call (reload to be sure). Geolocation is not offered. Subject to the permission mode.

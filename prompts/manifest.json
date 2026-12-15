@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "digest": "0846831bf184eb3b3c26ca5615bf4fbf2f3b299d0d8f586108bc63a852ffe113",
+  "digest": "c958e15f84a35cb869be3ec7edd129b65bfd96acc046155e415af2d694ed2238",
   "tools": [
     {
       "name": "agent_cancel",
@@ -143,9 +143,19 @@
       "bytes": 162
     },
     {
+      "name": "browser_emulate",
+      "revision": "00d29663ad74394462762054538a8fd77c6c35b7b935bf6109889549afc9b5c1",
+      "bytes": 278
+    },
+    {
       "name": "browser_evaluate",
       "revision": "d2e86baf44f5b14f4f07935b6966dcb059a77feec5f06f469af0508706fe80f6",
       "bytes": 363
+    },
+    {
+      "name": "browser_export_har",
+      "revision": "faf7fcf59eb6c3369c07d7fccc1774ee4859ae2095202174056a2fa3dd4e4bb5",
+      "bytes": 233
     },
     {
       "name": "browser_export_storage_state",
@@ -768,14 +778,16 @@
         "browser_console",
         "browser_network",
         "browser_dialog",
-        "browser_downloads"
+        "browser_downloads",
+        "browser_emulate",
+        "browser_export_har"
       ],
       "guides": [
         "context/resources"
       ],
       "template": false,
-      "revision": "cca00228bd92adde5ebd1a9b6d36d03ba2d31fae4a84737fc4515ada2e271659",
-      "bytes": 5594
+      "revision": "6e364e231f68ffd657325f046b3b60d74c94170f4d7b51edd5f742771fe8842c",
+      "bytes": 5747
     },
     {
       "id": "code/navigation",

@@ -85,6 +85,8 @@ The `browser_*` tools drive **Camoufox** (a privacy-hardened Firefox) over its J
 | `browser_list` | (legacy) | read | no | sessions with tabs and profiles, and the saved profiles granted to the caller |
 | `browser_console`, `browser_network`, `browser_downloads` | (extension) | read | no | event rings: console, errors, dialogs; requests without query strings or credential headers; blocked downloads |
 | `browser_dialog` | (extension) | control | yes | how dialogs are answered (a dialog never blocks the page) |
+| `browser_emulate` | (extension) | control | yes | colour scheme, reduced motion, media, time zone, locale (geolocation is not offered, see the limits) |
+| `browser_export_har` | (extension) | write | yes | HAR 1.2 of the tab's recorded requests written to the exports folder; no query strings, cookies or credential headers |
 
 Every call is bound to the caller, the workspace generation, the session and the tab, is fenced again before each side effect, is cancelled when the session closes and returns bounded output. Page content is untrusted: results start with an `[UNTRUSTED WEB CONTENT ...]` notice and structured results carry `untrusted: true`. Element references are bound to one tab and one snapshot: reference numbers continue across snapshots, a snapshot, `browser_actionables`, a navigation or a reload makes older references fail with "take a new browser_snapshot". Only `http` and `https` URLs without credentials are accepted.
 
@@ -102,7 +104,8 @@ Every call is bound to the caller, the workspace generation, the session and the
 - *Top document only.* Snapshots, refs, clicks and extraction do not enter iframes.
 - *Downloads are blocked and reported.* Every context is created with download behaviour `cancel`, so nothing a page serves lands in a person's folders; `browser_downloads` lists name and state only. Saving a download needs a credential-aware artifact contract that is not provided.
 - *`browser_extract` is deterministic:* properties name refs with `x-ref` (string, number, integer, boolean); there is no model-based extraction.
-- *Not ported:* the REST-only features of Camofox (tab groups and stats, YouTube transcript, SERP fallbacks, plugins, telemetry) are not part of the 31 tool contracts and have no designed, bounded model-facing contract here. Network interception, HAR export, permission grants and device emulation exist in Juggler (`Network.setRequestInterception`, `Browser.grantPermissions`, `Browser.setGeolocationOverride`, ...) but are not exposed as tools in this release; network observation is read-only. WebSocket and worker events are recorded internally (`observe.rs`) and not yet a tool.
+- *Not ported:* the REST-only features of Camofox (tab groups and stats, YouTube transcript, SERP fallbacks, plugins, telemetry) are not part of the 31 tool contracts and have no designed, bounded model-facing contract here. Request interception (`Network.setRequestInterception`) exists in Juggler but has no bounded, approvable tool contract here; network observation is read-only (`browser_network`, `browser_export_har`). WebSocket and worker events are recorded internally (`observe.rs`) and are not yet a tool.
+- *Geolocation is not offered.* With the `geo` permission granted and `Browser.setGeolocationOverride` set, `navigator.geolocation.getCurrentPosition` called from the isolated world neither resolved nor failed within its timeout on Camoufox 152.0.4-beta.30; Camoufox spoofs location through its launch configuration (`geolocation:*` keys), which a per-session tool cannot change.
 - *Private-network blocking is not in this layer.* `policy.rs` accepts any http(s) host, including loopback; there is no DNS-rebinding check yet.
 
 ## Approval flow

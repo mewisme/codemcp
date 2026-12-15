@@ -155,6 +155,8 @@ pub const TABLE: &[(&str, Delegation)] = &[
     ("browser_network", Delegation::Denied),
     ("browser_dialog", Delegation::Denied),
     ("browser_downloads", Delegation::Denied),
+    ("browser_emulate", Delegation::Denied),
+    ("browser_export_har", Delegation::Denied),
 ];
 
 /// How a tool relates to the path policy of a managed agent. The host enforces the policy at the file boundary for
@@ -191,7 +193,9 @@ pub const PATH_CLASSES: &[(&str, PathClass)] = &[
     ("browser_dialog", PathClass::Unconfinable),
     ("browser_downloads", PathClass::Unconfinable),
     ("browser_drag", PathClass::Unconfinable),
+    ("browser_emulate", PathClass::Unconfinable),
     ("browser_evaluate", PathClass::Unconfinable),
+    ("browser_export_har", PathClass::Unconfinable),
     ("browser_export_storage_state", PathClass::Unconfinable),
     ("browser_extract", PathClass::Unconfinable),
     ("browser_forward", PathClass::Unconfinable),
