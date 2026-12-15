@@ -284,6 +284,8 @@ pub(crate) struct Session {
     pub(crate) ref_seq: AtomicU64,
     /// Latest snapshot generation per tab (element references are valid for exactly that one).
     pub(crate) gens: Mutex<HashMap<String, u64>>,
+    /// The live viewer whose person holds exclusive control; agent operations are refused meanwhile.
+    pub(crate) human: Mutex<Option<String>>,
 }
 
 impl Session {
@@ -374,7 +376,7 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
@@ -712,6 +714,7 @@ impl Manager {
             snap_seq: AtomicU64::new(0),
             ref_seq: AtomicU64::new(0),
             gens: Mutex::default(),
+            human: Mutex::default(),
         });
         lock(&self.inner.sessions).insert(id.clone(), session.clone());
         if let Some(u) = spec.url
@@ -1054,7 +1057,15 @@ impl Manager {
         }
         tokio::select! {
             g = s.op.lock() => {
-                if *s.closing.borrow() { Err(BrowserError::Cancelled) } else { Ok(g) }
+                if *s.closing.borrow() {
+                    Err(BrowserError::Cancelled)
+                } else if lock(&s.human).is_some() {
+                    Err(BrowserError::Denied(
+                        "a person is controlling this browser from the editor; ask them to release control".to_owned(),
+                    ))
+                } else {
+                    Ok(g)
+                }
             }
             _ = rx.changed() => Err(BrowserError::Cancelled),
         }
@@ -1540,6 +1551,11 @@ impl Manager {
         v
     }
 
+    /// A session by id, whoever owns it (only for the editor user's own window: never exposed to MCP callers).
+    pub(crate) fn session_by_id(&self, id: &str) -> Option<Arc<Session>> {
+        lock(&self.inner.sessions).get(id).cloned()
+    }
+
     /// Open sessions of everyone (editor-user view and tests).
     pub fn count(&self) -> usize {
         lock(&self.inner.sessions).len()
@@ -1598,7 +1614,7 @@ impl Manager {
     }
 
     async fn shut(&self, s: &Session) {
-        let _ = s.closing.send(true);
+        s.closing.send_replace(true);
         s.conn.shut().await;
         if s.adapter == AdapterId::Integrated
             && let Some(p) = &self.inner.integrated

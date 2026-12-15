@@ -88,6 +88,8 @@ pub struct Hub {
     pub audit: crate::governance::Audit,
     /// Durable trace of tool calls (private to the trusted UI) and its live subscribers.
     pub trace: crate::trace::Tracing,
+    /// Live views of browser sessions, per signed-in window.
+    pub viewers: crate::viewer::Viewers,
     /// Managed browser sessions (local to the gateway's machine; closed whenever the workspace generation changes).
     pub browser: codemcp_browser::Manager,
     /// Account sign-in records and the user-led sign-in flow.
@@ -221,6 +223,7 @@ impl Hub {
             recovered,
             audit: crate::governance::Audit::default(),
             trace,
+            viewers: crate::viewer::Viewers::default(),
             browser: {
                 let mut b = codemcp_browser::Config::new(cfg_profiles);
                 // Room for the person's own sessions next to up to four managed agent tabs.
@@ -316,6 +319,7 @@ impl Hub {
             let _ = g.coord.window_gone(window);
         }
         self.trace_forget(window);
+        self.viewer_forget(window);
         self.broadcast();
     }
 
@@ -376,7 +380,11 @@ impl Hub {
         let id = self.next_id("g");
         let method = req.method.as_deref().unwrap_or("");
         let out = match method {
-            "workspace.update" => self.workspace_update(window, &req.payload),
+            "workspace.update" => {
+                let r = self.workspace_update(window, &req.payload);
+                self.viewer_recheck(window);
+                r
+            }
             "workspace.hostState" => self.host_state(window, &req.payload),
             "coordinator.getState" => Ok(self.snapshot_json()),
             "coordinator.activate" => self.activate(window),
@@ -414,6 +422,7 @@ impl Hub {
             "browser.probe" => self.browser_probe(&req.payload).await,
             "browser.sessions" => Ok(self.browser_sessions()),
             m if m.starts_with("profiles.") => self.profiles_call(window, m, &req.payload).await,
+            m if m.starts_with("viewer.") => self.viewer_call(window, m, &req.payload).await,
             "tunnel.openai.configure" => self.tunnel_configure(&req.payload),
             "tunnel.openai.clear" => self.tunnels().map(|t| t.clear()),
             "tunnel.openai.status" => self.tunnels().map(|t| t.status()),

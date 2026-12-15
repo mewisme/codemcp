@@ -33,6 +33,7 @@ pub mod tools;
 pub mod trace;
 pub mod tunnel;
 pub mod tunnel_http;
+pub mod viewer;
 #[cfg(windows)]
 pub mod winsec;
 

@@ -11,9 +11,11 @@ pub mod keys;
 pub mod observe;
 pub mod page;
 pub mod page_ops;
+pub mod screencast;
 pub mod spawn;
 
 pub use browser::{Browser, LaunchOptions};
 pub use config::CamouConfig;
 pub use error::{Error, Result};
 pub use page::Page;
+pub use screencast::{Screencast, ScreencastFrame, ScreencastOptions};

@@ -177,7 +177,7 @@ impl Hub {
         self.trace.subs().remove(window);
     }
 
-    fn window_workspace(&self, window: &str) -> Option<String> {
+    pub(crate) fn window_workspace(&self, window: &str) -> Option<String> {
         let mut g = self.lock();
         g.coord
             .snapshot()

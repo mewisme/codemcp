@@ -39,7 +39,7 @@ impl Hub {
         v
     }
 
-    fn audit_owner(&self, method: &str, window: &str, profile_id: &str, outcome: &str) {
+    pub(crate) fn audit_owner(&self, method: &str, window: &str, profile_id: &str, outcome: &str) {
         self.audit.record(AuditEvent {
             seq: 0,
             at_unix_ms: now_ms(),
