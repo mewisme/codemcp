@@ -47,7 +47,7 @@ export function ChartBlock({ b }: { b: Extract<Block, { t: "chart" }> }) {
             </ul>
           </div>
         )
-        : <DistributionBar segments={b.items.map((it) => ({ name: it.label, value: it.value }))} showValues valueFormatter={(v) => String(v)} />}
+        : <DistributionBar segments={b.items.map((it) => ({ name: it.label, value: it.value, color: TONE_COLOR[toneOf(it.tone)] }))} showValues valueFormatter={(v) => String(v)} />}
       <p className="sr-only">{b.summary}</p>
     </figure>
   );

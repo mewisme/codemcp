@@ -119,6 +119,20 @@ describe("the Managed agents page: agents", () => {
       expect(JSON.stringify(item), s).not.toMatch(/needs your action|needs you/i);
     }
   });
+  it("shows a Dashboardcn distribution of gateway-reported agent states, not a redundant one-line facts card", () => {
+    const st = on({ agents: { running: 2, queued: 1, total: 11 } });
+    const blocks = page(st).blocks;
+    const chart = blocks.find((b) => b.t === "chart" && b.label === "Agents");
+    expect(chart).toMatchObject({ t: "chart", kind: "shares", summary: "2 running, 1 queued, 11 in total" });
+    if (chart?.t !== "chart") throw new Error("Agent distribution missing");
+    expect(chart.items.map((it) => [it.label, it.value, it.tone])).toEqual([
+      ["Running", 2, "ok"],
+      ["Queued", 1, "warn"],
+      ["Not running", 8, "neutral"],
+    ]);
+    expect(blocks.some((b) => b.t === "facts" && b.items.some((i) => i.k === "Agents"))).toBe(false);
+  });
+
   it("lists parents before their children, labels each as managed (autonomous) and shows attempt, turn, response time, retry reason and ingress", () => {
     const st = on({}, rows(agent({ id: "magent-0003", parentId: "magent-0001", depth: 1, state: "backoff", statusReason: "attempt lost", attempt: 2, turn: 3, summary: "child" }), agent({ id: "magent-0002", summary: "other root" }), AGENT));
     const items = listOf(page(st).blocks, "Managed agents");

@@ -78,8 +78,10 @@ export function App() {
     const target = req === "detail"
       ? document.querySelector<HTMLElement>("[aria-label][data-detail] h3, [data-detail] h2, [data-detail] h3")
       : null;
-    const el = target ?? title.current;
-    if (el) { el.setAttribute("tabindex", "-1"); el.focus({ preventScroll: false }); }
+    // If a details panel has not rendered yet, do not fall back to the top
+    // heading: that would yank a scrolled master/detail view to the top.
+    const el = req === "detail" ? target : title.current;
+    if (el) { el.setAttribute("tabindex", "-1"); el.focus({ preventScroll: req === "detail" }); }
   }, [snap]);
 
   if (!snap) {

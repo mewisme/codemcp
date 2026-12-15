@@ -25,6 +25,14 @@ describe("shared Webview layout across every host route", () => {
     expect(css).toContain(".cc-section-title::before, .cc-section-title::after { display: none; }");
   });
 
+  it("keeps the selected managed-agent row in view instead of focusing the page heading", () => {
+    const press = source("components/app/press.ts");
+    const app = source("webview/control-center/App.tsx");
+    expect(press).toContain('b.action === "ui.managed.select" ? undefined');
+    expect(app).toContain('const el = req === "detail" ? target : title.current');
+    expect(app).toContain('el.focus({ preventScroll: req === "detail" })');
+  });
+
   it("aligns the active tab underline with the shared separator", () => {
     const blocks = source("webview/control-center/blocks.tsx");
     expect(blocks).not.toContain("after:bottom-0");

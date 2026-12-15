@@ -152,7 +152,17 @@ function agentsSection(st: UiState, s: ManagedStatus, selected: string | undefin
     blocks.push({ t: "banner", tone: "neutral", icon: st.managedAgentsError ? "warning" : "sync", title: st.managedAgentsError ? tr("Managed agents unavailable") : tr("Checking…"), ...(st.managedAgentsError ? { text: plain(st.managedAgentsError, 240) } : {}) });
     return blocks;
   }
-  blocks.push({ t: "facts", items: [{ k: tr("Agents"), v: tr("{0} running, {1} queued, {2} in total", s.agents.running, s.agents.queued, s.agents.total) }] });
+  // Separate active, queued and remaining states; the remainder is not
+  // necessarily completed (it may be failed, stopped or recovering).
+  blocks.push({
+    t: "chart", kind: "shares", label: tr("Agents"),
+    summary: tr("{0} running, {1} queued, {2} in total", s.agents.running, s.agents.queued, s.agents.total),
+    items: [
+      { label: tr("Running"), value: s.agents.running, tone: "ok" },
+      { label: tr("Queued"), value: s.agents.queued, tone: "warn" },
+      { label: tr("Not running"), value: Math.max(0, s.agents.total - s.agents.running - s.agents.queued), tone: "neutral" },
+    ],
+  });
   const ordered = inTreeOrder(page.agents);
   blocks.push({ t: "list", label: tr("Managed agents"), items: ordered.map((a) => agentItem(a, st, a.id === selected)), empty: { title: tr("No managed agent has run yet"), text: tr("An MCP client starts one with agent_spawn using the chatgpt-web provider and unattended automation. It appears here.") } });
   blocks.push({ t: "text", small: true, text: page.total === 0 ? tr("No agents.") : `${tr("Showing {0} of {1}.", page.agents.length, page.total)}${page.total > PAGE_LIMIT ? ` ${tr("Older agents are not listed.")}` : ""}${page.dropped > 0 ? ` ${tr("{0} could not be read and are not shown.", page.dropped)}` : ""}` });

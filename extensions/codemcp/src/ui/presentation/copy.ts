@@ -89,7 +89,7 @@ export function span(ms: number, running: boolean): string {
     if (s < 3600) return tr("{0} min", Math.floor(s / 60));
     return tr("{0} h {1} min", Math.floor(s / 3600), Math.floor((s % 3600) / 60));
   }
-  if (s < 1) return tr("under 1 s");
+  if (ms < 1000) return tr("{0} ms", Math.max(0, Math.floor(ms)));
   if (s < 60) return tr("{0} s", s);
   if (s < 3600) return tr("{0} min {1} s", Math.floor(s / 60), s % 60);
   return tr("{0} h {1} min", Math.floor(s / 3600), Math.floor((s % 3600) / 60));

@@ -479,26 +479,48 @@ function changes(st: UiState): Block[] {
     { k: tr("Lines tracked"), v: String(c.trackedLines) },
   ] });
   blocks.push({ t: "heading", text: tr("Recent edits"), level: 2 });
-  blocks.push({ t: "list", label: tr("Recent edits"), items: c.recent.slice(0, MAX_ROWS).map((r): Item => {
+  const recent: GridRow[] = c.recent.slice(0, MAX_ROWS).map((r) => {
     const who = r.agentId !== undefined ? tr("{0} (managed agent {1})", plain(r.caller, 40), plain(r.agentId, 30)) : plain(r.caller, 40);
-    const shown = r.files.slice(0, 3);
+    const evidence = r.state === "partial"
+      ? { label: tr("Partly applied"), tone: "error" as const, icon: "error" }
+      : (EVIDENCE[r.evidence] ?? EVIDENCE["observed"]!);
+    const paths = r.files.slice(0, 8).map((f) =>
+      `${plain(f.path, 120)} (+${f.added} −${f.removed})${f.dirty === true ? ` · ${tr("unsaved in the editor")}` : ""}${f.tracked ? "" : ` · ${tr("lines not tracked")}`}`,
+    ).join(" · ");
     return {
       id: `change.${r.id}`,
-      title: tr("{0}: {1} file(s)", plain(r.tool, 40), r.files.length + (r.filesOmitted ?? 0)),
-      subtitle: tr("{0} · {1}", who, ago(st.now - r.at)),
-      status: r.state === "partial" ? { label: tr("Partly applied"), tone: "error", icon: "error" } : (EVIDENCE[r.evidence] ?? EVIDENCE["observed"]!),
-      meta: r.files.slice(0, 8).map((f) => `${plain(f.path, 120)} (+${f.added} −${f.removed})${f.dirty === true ? ` · ${tr("unsaved in the editor")}` : ""}${f.tracked ? "" : ` · ${tr("lines not tracked")}`}`),
-      actions: shown.filter((f) => f.kind === "modify" || f.kind === "create").map((f): Button => ({ label: tr("Diff {0}", plain(base(f.path), 40)), icon: "diff", action: "change.diff", target: `${f.root}:${f.path}` })),
+      cells: [
+        { text: tr("{0}: {1} file(s)", plain(r.tool, 40), r.files.length + (r.filesOmitted ?? 0)), strong: true },
+        { text: who },
+        { text: ago(st.now - r.at) },
+        { text: evidence.label, icon: evidence.icon, tone: evidence.tone },
+        { text: paths },
+      ],
+      actions: r.files.slice(0, 3).filter((f) => f.kind === "modify" || f.kind === "create")
+        .map((f): Button => ({ label: tr("Diff {0}", plain(base(f.path), 40)), icon: "diff", action: "change.diff", target: `${f.root}:${f.path}` })),
     };
-  }), empty: { title: tr("No recorded edits"), text: tr("Nothing has been edited through CodeMCP tools in this session.") } });
+  });
+  blocks.push({ t: "grid", label: tr("Recent edits"),
+    head: [tr("Tool"), tr("Caller"), tr("Time"), tr("Status"), tr("Changed files")],
+    rows: recent, compact: true, nowrap: true,
+    empty: { title: tr("No recorded edits"), text: tr("Nothing has been edited through CodeMCP tools in this session.") },
+  });
   blocks.push({ t: "heading", text: tr("Commit drafts"), level: 2 });
-  blocks.push({ t: "list", label: tr("Commit drafts"), items: c.drafts.map((d): Item => ({
-    id: `draft.${d.id}`,
-    title: tr("Draft {0}", plain(d.id, 40)),
-    subtitle: tr("{0} · expires in {1}", d.agent ? tr("{0} (managed agent {1})", plain(d.caller, 40), plain(d.agent.agentId, 30)) : plain(d.caller, 40), elapsed(d.expiresInMs)),
-    status: { label: tr("{0} of {1} file(s) selected", d.selectedFiles, d.files), tone: d.selectedFiles > 0 ? "ok" : "neutral", icon: "git-commit" },
-    meta: [tr("Hunks: {0} own, {1} another caller's, {2} to review, {3} unattributed", d.own, d.other, d.review, d.unattributed)],
-  })), empty: { title: tr("No drafts"), text: tr("A caller makes a draft to commit only its own changes. Making a commit still asks you every time; a draft alone changes nothing.") } });
+  blocks.push({
+    t: "grid", label: tr("Commit drafts"), pagination: false, compact: true,
+    head: [tr("Commit drafts"), tr("Caller"), tr("Expires in"), tr("Status"), tr("Details")],
+    rows: c.drafts.map((d): GridRow => ({
+      id: `draft.${d.id}`,
+      cells: [
+        { text: tr("Draft {0}", plain(d.id, 40)), strong: true },
+        { text: d.agent ? tr("{0} (managed agent {1})", plain(d.caller, 40), plain(d.agent.agentId, 30)) : plain(d.caller, 40) },
+        { text: elapsed(d.expiresInMs) },
+        { text: tr("{0} of {1} file(s) selected", d.selectedFiles, d.files), tone: d.selectedFiles > 0 ? "ok" : "neutral" },
+        { text: tr("Hunks: {0} own, {1} another caller's, {2} to review, {3} unattributed", d.own, d.other, d.review, d.unattributed) },
+      ],
+    })),
+    empty: { title: tr("No drafts"), text: tr("A caller makes a draft to commit only its own changes. Making a commit still asks you every time; a draft alone changes nothing.") },
+  });
   return blocks;
 }
 

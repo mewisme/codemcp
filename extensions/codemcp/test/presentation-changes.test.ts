@@ -1,7 +1,7 @@
 // The Changes and Capabilities pages: what they claim, what they refuse to claim, and which buttons they may carry.
 import { describe, expect, it } from "vitest";
 import { ACTIONS, ROUTES, type Button } from "../src/ui/presentation/actions.js";
-import type { Block, Item } from "../src/ui/presentation/blocks.js";
+import type { Block } from "../src/ui/presentation/blocks.js";
 import { pageOf, freshView, topicsFor } from "../src/ui/presentation/pages.js";
 import { knownTarget } from "../src/ui/presentation/targets.js";
 import type { ChangesFacts } from "../src/ui/models.js";
@@ -15,8 +15,7 @@ const changes = (): ChangesFacts => ({
   ],
   drafts: [{ id: "draft-1", caller: "alice", agent: null, root: 0, expiresInMs: 600_000, files: 3, selectedFiles: 1, own: 1, other: 1, review: 1, unattributed: 2 }],
 });
-const items = (blocks: Block[], label: string): Item[] => (blocks.find((b) => b.t === "list" && b.label === label) as { items: Item[] } | undefined)?.items ?? [];
-const walkButtons = (blocks: Block[]): Button[] => blocks.flatMap((b) => (b.t === "list" ? b.items.flatMap((i) => i.actions ?? []) : b.t === "buttons" ? b.items : []));
+const walkButtons = (blocks: Block[]): Button[] => blocks.flatMap((b) => (b.t === "grid" ? b.rows.flatMap((r) => r.actions ?? []) : b.t === "buttons" ? b.items : []));
 
 describe("Changes page", () => {
   it("is a tab of Tools and Data and fetches only the changes", () => {
@@ -26,13 +25,21 @@ describe("Changes page", () => {
     expect(p.blocks[0]).toMatchObject({ t: "tabs" });
   });
 
-  it("separates a verified edit from one that was not confirmed, and shows unsaved and untracked files", () => {
-    const rows = items(pageOf("tools.changes", state({ changes: changes() }), freshView()).blocks, "Recent edits");
-    expect(rows[0]!.status).toMatchObject({ label: "Verified edit", tone: "ok" });
-    expect(rows[0]!.meta!.join(" ")).toContain("unsaved in the editor");
-    expect(rows[1]!.status).toMatchObject({ label: "Not confirmed", tone: "warn" });
-    expect(rows[1]!.meta!.join(" ")).toContain("lines not tracked");
-    expect(rows[1]!.subtitle).toContain("managed agent ag-1");
+  it("shows edits in one sortable DataTable, preserving provenance, unsaved and untracked paths", () => {
+    const blocks = pageOf("tools.changes", state({ changes: changes() }), freshView()).blocks;
+    const g = blocks.find((b) => b.t === "grid" && b.label === "Recent edits");
+    expect(g?.t).toBe("grid");
+    if (g?.t !== "grid") throw new Error("Recent edits table is missing");
+    expect(g.head).toEqual(["Tool", "Caller", "Time", "Status", "Changed files"]);
+    expect(g.compact).toBe(true);
+    expect(g.nowrap).toBe(true);
+    const rows = g.rows;
+    expect(rows[0]?.cells[3]).toMatchObject({ text: "Verified edit", tone: "ok" });
+    expect(rows[0]?.cells[4]?.text).toContain("unsaved in the editor");
+    expect(rows[1]?.cells[3]).toMatchObject({ text: "Not confirmed", tone: "warn" });
+    expect(rows[1]?.cells[4]?.text).toContain("lines not tracked");
+    expect(rows[1]?.cells[1]?.text).toContain("managed agent ag-1");
+    expect(blocks.some((b) => b.t === "list" && b.label === "Recent edits")).toBe(false);
   });
 
   it("offers a diff only for files it lists, through one allowlisted action that names a listed file", () => {
@@ -49,10 +56,16 @@ describe("Changes page", () => {
     expect(ACTIONS["change.diff"]).toEqual({ kind: "command", command: "codemcp.changes.openDiff", target: "change" });
   });
 
-  it("says drafts change nothing and shows how much is ambiguous", () => {
-    const rows = items(pageOf("tools.changes", state({ changes: changes() }), freshView()).blocks, "Commit drafts");
-    expect(rows).toHaveLength(1);
-    expect(rows[0]!.meta!.join(" ")).toContain("1 own, 1 another caller's, 1 to review, 2 unattributed");
+  it("displays commit drafts in a non-paginated DataTable without changing anything", () => {
+    const blocks = pageOf("tools.changes", state({ changes: changes() }), freshView()).blocks;
+    const table = blocks.find((b) => b.t === "grid" && b.label === "Commit drafts");
+    expect(table?.t).toBe("grid");
+    if (table?.t !== "grid") throw new Error("Draft grid missing");
+    expect(table.pagination).toBe(false);
+    expect(table.head).toEqual(["Commit drafts", "Caller", "Expires in", "Status", "Details"]);
+    expect(table.rows).toHaveLength(1);
+    expect(table.rows[0]?.cells[4]?.text).toContain("1 own, 1 another caller's, 1 to review, 2 unattributed");
+    expect(table.rows[0]?.actions).toBeUndefined();
   });
 
   it("is an honest empty and unavailable page", () => {

@@ -103,7 +103,7 @@ describe("the Operations page", () => {
     const g = grid(b, "Operations");
     expect(g.head).toEqual(["Operation", "Kind", "Caller", "Reached through", "State", "Time", "Cancellation", "Confirmed"]);
     expect(rowOf(g, "p1").cells.map((c) => c.text)).toEqual(["run_command: npm test", "Process", "alice", "Local MCP", "Running", "2 min", "None requested", "Not applicable"]);
-    expect(rowOf(g, "c1").cells.map((c) => c.text)).toEqual(["edit_apply: apply proposal", "Tool call", "bob", "OpenAI tunnel", "Completed", "under 1 s", "Not needed", "Confirmed"]);
+    expect(rowOf(g, "c1").cells.map((c) => c.text)).toEqual(["edit_apply: apply proposal", "Tool call", "bob", "OpenAI tunnel", "Completed", "800 ms", "Not needed", "Confirmed"]);
     // every state carries an icon and a word, not colour alone
     for (const r of g.rows) expect(r.cells[4]!.icon).toBeTruthy();
   });
