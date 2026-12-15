@@ -117,15 +117,16 @@ export async function chooseInstalledBrowser(d: BrowserSettingsDeps): Promise<bo
 
 /** Chooses between the Integrated Browser and the installed browser as the backend for new sessions. */
 export async function chooseBackend(d: BrowserSettingsDeps): Promise<boolean> {
-  const current = d.setting<string>("browser.backend") ?? "integrated";
+  const current = d.setting<string>("browser.backend") ?? "camoufox";
   const key = await d.ui.pick(
     [
-      { key: "integrated", label: t("common.integrated_browser"), description: current === "integrated" ? t("ui.browser_settings.current_default") : t("ui.browser_settings.default"), detail: t("ui.browser_settings.the_editor_s_own_browser_tab") },
-      { key: "external", label: t("common.installed_browser"), description: current === "external" ? t("ui.browser_settings.current") : t("ui.browser_settings.off_until_you_choose_one_label"), detail: t("ui.browser_settings.a_chromium_based_browser_you_enabled") },
+      { key: "camoufox", label: t("forms.registry.camoufox_installed_by_codemcp"), description: current === "camoufox" ? t("ui.browser_settings.current_default") : t("ui.browser_settings.default"), detail: t("ui.managed.camoufox_browser_detail") },
+      { key: "integrated", label: t("forms.registry.integrated_browser_in_the_editor_deprecated"), description: current === "integrated" ? t("ui.browser_settings.current") : "", detail: t("ui.browser_settings.the_editor_s_own_browser_tab") },
+      { key: "external", label: t("forms.registry.installed_browser_deprecated"), description: current === "external" ? t("ui.browser_settings.current") : t("ui.browser_settings.off_until_you_choose_one_label"), detail: t("ui.browser_settings.a_chromium_based_browser_you_enabled") },
     ],
     t("ui.browser_settings.which_browser_should_codemcp_use"),
   );
-  if (key !== "integrated" && key !== "external") return false;
+  if (key !== "camoufox" && key !== "integrated" && key !== "external") return false;
   if (key === "external" && !(d.setting<boolean>("browser.external.enabled") ?? false)) {
     d.ui.warn(t("ui.browser_settings.installed_browsers_are_off_use_choose"));
     return false;
@@ -151,5 +152,5 @@ export async function testBackend(d: BrowserSettingsDeps): Promise<{ ok: boolean
 /** Turns installed browsers off (no confirmation needed to stop allowing something). */
 export async function disableInstalled(d: BrowserSettingsDeps): Promise<void> {
   await d.update("browser.external.enabled", false);
-  if ((d.setting<string>("browser.backend") ?? "integrated") === "external") await d.update("browser.backend", "integrated");
+  if ((d.setting<string>("browser.backend") ?? "camoufox") === "external") await d.update("browser.backend", "camoufox");
 }

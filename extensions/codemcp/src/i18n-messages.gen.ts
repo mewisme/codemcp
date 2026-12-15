@@ -192,9 +192,10 @@ export interface Messages {
   "forms.registry.how_long_a_looked_up_latest": undefined;
   "forms.registry.how_long_an_approval_prompt_may": undefined;
   "forms.registry.how_many_terminals_of_finished_commands": undefined;
+  "forms.registry.installed_browser_deprecated": undefined;
   "forms.registry.installed_browser_program": undefined;
   "forms.registry.installed_only_never_download": undefined;
-  "forms.registry.integrated_browser_in_the_editor": undefined;
+  "forms.registry.integrated_browser_in_the_editor_deprecated": undefined;
   "forms.registry.keep_a_failed_terminal_for_minutes": undefined;
   "forms.registry.keep_a_finished_log_for_hours": undefined;
   "forms.registry.keep_a_private_log_of_everything": undefined;
@@ -444,6 +445,7 @@ export interface Messages {
   "presentation.backends_page.backends_unavailable": undefined;
   "presentation.backends_page.browser_chat": undefined;
   "presentation.backends_page.budget_per_agent": undefined;
+  "presentation.backends_page.camoufox_is_not_installed_yet": undefined;
   "presentation.backends_page.capabilities": undefined;
   "presentation.backends_page.changed_by_you": undefined;
   "presentation.backends_page.chat_privacy_mode": { mode: Arg };
@@ -477,6 +479,7 @@ export interface Messages {
   "presentation.backends_page.how_agents_are_placed": undefined;
   "presentation.backends_page.images": undefined;
   "presentation.backends_page.in_flight_of_max": { inFlight: Arg };
+  "presentation.backends_page.install_camoufox_in_runtimes_assets": undefined;
   "presentation.backends_page.it_is_already_first": undefined;
   "presentation.backends_page.it_is_already_last": undefined;
   "presentation.backends_page.kind_of_work": undefined;
@@ -1729,6 +1732,7 @@ export interface Messages {
   "ui.activate.activate_this_window": undefined;
   "ui.activate.active_mcp_tools_run_in_this": undefined;
   "ui.activate.another_window_switch_to_it_to": undefined;
+  "ui.activate.browser_backend_deprecated": { value: Arg };
   "ui.activate.choose_an_installed_browser": undefined;
   "ui.activate.choose_the_browser_backend": undefined;
   "ui.activate.choose_where_mcp_tools_may_run": undefined;
@@ -2381,12 +2385,14 @@ export interface Messages {
   "ui.managed.a_separate_chrome_profile_folder_you": undefined;
   "ui.managed.a_turn_is_done_the_parent": undefined;
   "ui.managed.blocked": undefined;
+  "ui.managed.camoufox_browser": undefined;
+  "ui.managed.camoufox_browser_detail": undefined;
   "ui.managed.cancel_requested_but_the_outcome_is": undefined;
   "ui.managed.cancel_requested_not_confirmed_the_agent": { value: Arg };
   "ui.managed.cancel_requested_not_confirmed_yet_the": undefined;
   "ui.managed.cancelled_codemcp_confirmed_the_agent_ended": undefined;
   "ui.managed.cancelled_codemcp_confirmed_the_attempt_ended": undefined;
-  "ui.managed.chrome_profile_installed_browser": undefined;
+  "ui.managed.chrome_profile_installed_browser_deprecated": undefined;
   "ui.managed.codemcp_could_not_verify_how_the": undefined;
   "ui.managed.finishing": undefined;
   "ui.managed.idle": undefined;
@@ -2413,7 +2419,7 @@ export interface Messages {
   "ui.managed.the_editor_s_own_browser_tab": undefined;
   "ui.managed.the_gateway_sent_this_editor_could": { what: Arg };
   "ui.managed.the_old_attempt_s_access_was": undefined;
-  "ui.managed.vs_code_integrated_browser": undefined;
+  "ui.managed.vs_code_integrated_browser_deprecated": undefined;
   "ui.managed.waiting_for_a_free_slot_only": undefined;
   "ui.managed.working": undefined;
   "ui.managed_flow.a_list_of_managed_agents": undefined;

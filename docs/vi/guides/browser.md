@@ -2,12 +2,13 @@
 
 **Ngôn ngữ:** [English](../../guides/browser.md) · **Tiếng Việt**.
 
-CodeMCP cung cấp `browser_open`, `browser_navigate`, `browser_snapshot`, `browser_screenshot`, `browser_click`, `browser_type`, `browser_list`, `browser_close` cho MCP client. Trình duyệt cũng được dùng cho đăng nhập provider và chat tab của người dùng. Có đúng **hai backend, không fallback tự động**. Không backend nào dùng được → trả `Unavailable` đúng thực tế, các tool khác không bị ảnh hưởng.
+CodeMCP cung cấp `browser_open`, `browser_navigate`, `browser_snapshot`, `browser_screenshot`, `browser_click`, `browser_type`, `browser_list`, `browser_close` cho MCP client. Trình duyệt cũng được dùng cho đăng nhập provider và chat tab của người dùng. Camoufox là mặc định; Integrated Browser và installed browser chỉ còn là lựa chọn không dùng nữa cho người đã lưu chúng, và **không có fallback giữa bất kỳ loại nào**. Không backend nào dùng được → trả `Unavailable` đúng thực tế, các tool khác không bị ảnh hưởng.
 
 | Backend | Cơ chế | Khi nào dùng |
 | --- | --- | --- |
-| **Integrated Browser** (mặc định) | Tab trình duyệt của VS Code qua debug type `editor-browser` công khai và CDP proxy loopback | Luôn dùng trừ khi bạn chọn backend khác |
-| **Installed browser** (opt-in) | Browser Chromium đã cài trên máy, **bạn tự chọn** trong Settings | Chỉ khi `codemcp.browser.backend=external`, `external.enabled=true` và đã chọn executable |
+| **Camoufox** (mặc định) | Trình duyệt Camoufox riêng của CodeMCP, cài trong Runtimes & Assets; mỗi tài khoản provider giữ hồ sơ đăng nhập riêng | Luôn dùng trừ khi bạn đã lưu lựa chọn khác |
+| **Integrated Browser** (không dùng nữa) | Tab trình duyệt của VS Code qua debug type `editor-browser` công khai và CDP proxy loopback | Chỉ khi trước đó bạn đã lưu `codemcp.browser.backend=integrated`; bạn được cảnh báo và không có gì bị migrate |
+| **Installed browser** (không dùng nữa, opt-in) | Browser Chromium đã cài trên máy, **bạn tự chọn** trong Settings | Chỉ khi `codemcp.browser.backend=external`, `external.enabled=true` và đã chọn executable |
 
 Không có embedded Webview renderer, screencast Chromium (chế độ xem trực tiếp duy nhất là viewer Camoufox bên dưới), browser tải về hoặc fallback ngầm. Integrated Browser lỗi cũng **không tự mở installed browser**.
 
@@ -40,7 +41,7 @@ Tuyến debug của browser dùng `editor-browser` + request `requestCDPProxy` c
 
 ## Settings
 
-- `codemcp.browser.backend`: `integrated` (mặc định) hoặc `external`.
+- `codemcp.browser.backend`: `camoufox` (mặc định), hoặc `integrated` / `external` (không dùng nữa).
 - `codemcp.browser.external.enabled`: mặc định false.
 - `codemcp.browser.external.executablePath`, `codemcp.browser.headless`, `codemcp.providers.verifyInContext`.
 - Command Palette: **CodeMCP: Choose Browser Backend**, **Choose Installed Browser**, **Rescan Installed Browsers**, **Test Browser**, **Turn Installed Browsers Off**.

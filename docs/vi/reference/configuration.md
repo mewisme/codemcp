@@ -25,7 +25,7 @@ Cấu hình CodeMCP ngay trong VS Code: **Control Center → Settings** sửa m�
 | `codemcp.cloudflare.named.allowedCallers` | string[] | `[]` | machine | Email hoặc service-token client ID được phép gọi; danh sách trống **chặn tất cả**. |
 | `codemcp.cloudflare.named.scopes` | string[] | `["read"]` | machine | Những nhóm tool được công bố qua Named Tunnel. |
 | `codemcp.cloudflare.named.allowedOrigins` | string[] | `[]` | machine | Các browser origin được phép truy cập ngoài hostname tunnel. |
-| `codemcp.browser.backend` | `integrated` \| `external` \| `camoufox` | `integrated` | machine | `integrated` (mặc định), `external` hoặc `camoufox` (trình duyệt Camoufox cài trong Runtimes & Assets); không tự fallback giữa các backend. |
+| `codemcp.browser.backend` | `camoufox` \| `integrated` \| `external` | `camoufox` | machine | `camoufox` (mặc định, trình duyệt Camoufox cài trong Runtimes & Assets); `integrated` và `external` **không dùng nữa**: người đã lưu một trong hai giữ nguyên lựa chọn (kèm cảnh báo), không có gì được sao chép từ hồ sơ của họ và chúng sẽ bị gỡ; không tự fallback giữa các backend. |
 | `codemcp.browser.privateMode` | `headless` \| `headed` | `headless` | machine | Chế độ mà phiên Camoufox riêng tư bắt đầu khi công cụ không yêu cầu chế độ nào. Phiên đang mở giữ nguyên chế độ. |
 | `codemcp.browser.external.enabled` | boolean | `false` | machine | Cho phép CodeMCP khởi động installed browser mà bạn đã chọn. |
 | `codemcp.browser.external.executablePath` | string | `""` | machine | Đường dẫn chương trình browser; dùng **Choose Installed Browser…** để chọn bản vượt qua DevTools probe. |

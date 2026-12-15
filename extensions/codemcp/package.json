@@ -1207,16 +1207,16 @@
           "codemcp.browser.backend": {
             "type": "string",
             "enum": [
+              "camoufox",
               "integrated",
-              "external",
-              "camoufox"
+              "external"
             ],
-            "default": "integrated",
+            "default": "camoufox",
             "scope": "machine",
             "enumDescriptions": [
+              "%config.browser.backend.enum.2%",
               "%config.browser.backend.enum.0%",
-              "%config.browser.backend.enum.1%",
-              "%config.browser.backend.enum.2%"
+              "%config.browser.backend.enum.1%"
             ],
             "description": "%config.browser.backend.description%"
           },

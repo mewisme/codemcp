@@ -122,6 +122,9 @@ export class Coordination {
     client.handle("host.exec", (p) => this.execute(p));
     client.handle("host.cancel", (p) => this.d.bridgeCall("cancel", { operationId: p["operationId"], generation: p["generation"] }, 5000));
     client.handle("ui.approve", (p) => this.d.approve(p));
+    // Automatic sign-in asks the window for credentials. No account is reviewed for it, so nothing is stored or offered: the answer is
+    // always "unavailable" and no password UI exists. (The contract is docs/development/accounts-auto-login.md.)
+    client.handle("accounts.credentials.get", () => Promise.resolve({ status: "unavailable" }));
     const withdraw = this.d.withdraw;
     if (withdraw) client.handle("ui.approve.withdraw", (p) => Promise.resolve({ withdrawn: typeof p["approvalId"] === "string" && withdraw(p["approvalId"]) }));
     const consent = this.d.oauthConsent;

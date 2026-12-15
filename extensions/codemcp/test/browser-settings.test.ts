@@ -78,7 +78,7 @@ describe("browser settings", () => {
     expect(await chooseBackend(on.d)).toBe(true);
     expect(on.updates).toEqual([["browser.backend", "external"]]);
     await disableInstalled(on.d);
-    expect(on.updates.slice(1)).toEqual([["browser.external.enabled", false], ["browser.backend", "integrated"]]);
+    expect(on.updates.slice(1)).toEqual([["browser.external.enabled", false], ["browser.backend", "camoufox"]]);
   });
 
   it("reports a failed test without hiding the reason and never leaks a path", async () => {

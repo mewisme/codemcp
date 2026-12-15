@@ -301,7 +301,7 @@ impl FormFlow {
     /// Waits (a few seconds) for the page to show something other than `was`.
     async fn next_kind(&self, tab: &dyn Tab, was: &str) -> Result<String, TabError> {
         let mut now = was.to_owned();
-        for _ in 0..40 {
+        for _ in 0..24 {
             tokio::time::sleep(Duration::from_millis(250)).await;
             now = self.kind(tab).await?;
             if now != was && now != "unknown" {

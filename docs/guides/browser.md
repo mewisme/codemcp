@@ -4,13 +4,14 @@
 
 CodeMCP gives MCP clients a small set of browser tools (`browser_open`, `browser_navigate`, `browser_snapshot`,
 `browser_screenshot`, `browser_click`, `browser_type`, `browser_list`, `browser_close`) and uses the same browser for
-the person's provider sign-in and chat tabs. There are exactly **two** backends and **no fallback between them**
+the person's provider sign-in and chat tabs. Camoufox is the default; the Integrated Browser and an installed browser remain only as deprecated choices for people who saved them, and there is **no fallback between any of them**
 If neither is usable the tools return a truthful `Unavailable` and nothing else is affected.
 
 | Backend | What it is | When it is used |
 | --- | --- | --- |
-| **Integrated Browser** (default) | The editor's own browser tab, driven through the public `editor-browser` debug session and its loopback CDP proxy. Needs an editor that ships it. | Always, unless you chose the other backend. |
-| **Installed browser** (explicit opt-in) | A Chromium-based browser already installed on this machine that **you** chose in Settings. | Only when `codemcp.browser.backend` is `external`, `codemcp.browser.external.enabled` is on and a browser was chosen. |
+| **Camoufox** (default) | CodeMCP's own Camoufox browser, installed in Runtimes & Assets. Each provider account keeps its own sign-in profile. | Always, unless you saved another choice. |
+| **Integrated Browser** (deprecated) | The editor's own browser tab, driven through the public `editor-browser` debug session and its loopback CDP proxy. Needs an editor that ships it. | Only when you saved `codemcp.browser.backend` = `integrated` earlier; you are warned and nothing is migrated. |
+| **Installed browser** (deprecated, explicit opt-in) | A Chromium-based browser already installed on this machine that **you** chose in Settings. | Only when `codemcp.browser.backend` is `external`, `codemcp.browser.external.enabled` is on and a browser was chosen. |
 
 There is no embedded Webview renderer, no Chromium screencast (the only live view is the Camoufox viewer below), no downloaded browser and no silent fallback. An installed
 browser is never started because the Integrated Browser failed; the tools say what is wrong instead.
@@ -44,7 +45,7 @@ The built-in browser's debug route is `editor-browser` plus the debug adapter's 
 
 ## Settings
 
-`codemcp.browser.backend` (`integrated` default | `external`), `codemcp.browser.external.enabled` (default off),
+`codemcp.browser.backend` (`camoufox` default | deprecated `integrated` | deprecated `external`), `codemcp.browser.external.enabled` (default off),
 `codemcp.browser.external.executablePath`, `codemcp.browser.headless`, `codemcp.providers.verifyInContext`. Commands:
 *CodeMCP: Choose Browser Backend*, *Choose Installed Browser*, *Rescan Installed Browsers*, *Test Browser*, *Turn
 Installed Browsers Off*. Nothing starts a browser by itself: scanning reads the file system, and probing a

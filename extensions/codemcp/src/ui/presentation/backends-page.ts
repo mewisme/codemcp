@@ -57,16 +57,23 @@ function accountSection(b: BackendInfo, st: UiState): ItemSection | undefined {
   };
 }
 
+/** A backend on Camoufox whose program is not installed yet: one button to Runtimes & Assets, where it is installed (no second install UI). */
+function camoufoxMissing(adapter: string, st: UiState): Button[] {
+  const a = st.browserHub?.camoufox;
+  if (adapter !== "camoufox" || a?.state === "ready" || a?.state === "installed") return [];
+  return [{ label: t("presentation.backends_page.install_camoufox_in_runtimes_assets"), icon: "cloud-download", route: "runtimes" }];
+}
+
 /** The connector of a browser backend: its name as the site lists it, and the other settings folded under it. Every browser backend has the same ones. */
-function connectorSection(b: BackendInfo): ItemSection | undefined {
+function connectorSection(b: BackendInfo, st: UiState): ItemSection | undefined {
   const c = b.config;
   if (b.kind !== "web" || c === null) return undefined;
   const name = c.connectorName;
   return {
     title: t("presentation.backends_page.connector"),
     ...(name === "" ? { status: badge(t("common.not_set"), "warn", "warning") } : {}),
-    text: name === "" ? t("presentation.backends_page.no_connector_name_is_set_yet") : t("presentation.backends_page.connector_name_name", { name: plain(name, 64) }),
-    actions: [{ label: t("presentation.backends_page.set_connector_name"), icon: "edit", action: "backends.setConnector", target: b.id, ...(name === "" ? { primary: true } : {}) }],
+    text: (name === "" ? t("presentation.backends_page.no_connector_name_is_set_yet") : t("presentation.backends_page.connector_name_name", { name: plain(name, 64) })) + (camoufoxMissing(c.adapter, st).length > 0 ? " " + t("presentation.backends_page.camoufox_is_not_installed_yet") : ""),
+    actions: [{ label: t("presentation.backends_page.set_connector_name"), icon: "edit", action: "backends.setConnector", target: b.id, ...(name === "" ? { primary: true } : {}) }, ...camoufoxMissing(c.adapter, st)],
     more: {
       summary: t("presentation.backends_page.more_settings"),
       facts: [
@@ -87,7 +94,7 @@ function connectorSection(b: BackendInfo): ItemSection | undefined {
 
 function backendItem(b: BackendInfo, st: UiState): Item {
   const failure = b.enabled && !b.ready ? firstFailure(b) : undefined;
-  const sections = [accountSection(b, st), connectorSection(b)].flatMap((x) => (x === undefined ? [] : [x]));
+  const sections = [accountSection(b, st), connectorSection(b, st)].flatMap((x) => (x === undefined ? [] : [x]));
   const actions: Button[] = [
     b.enabled ? { label: t("common.disable"), icon: "debug-stop", action: "backends.disable", target: b.id } : { label: t("common.enable"), icon: "play", action: "backends.enable", target: b.id, primary: true },
     { label: t("presentation.managed_page.check_readiness"), icon: "beaker", action: "backends.check", target: b.id, ...(b.enabled ? {} : { disabledReason: t("presentation.backends_page.turn_the_backend_on_first") }) },

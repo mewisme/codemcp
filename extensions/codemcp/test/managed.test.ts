@@ -10,6 +10,12 @@ describe("parsing the managed status", () => {
     expect(s).toMatchObject({ enabled: true, ready: true, lastCheckedMs: 9_940_000, agents: { running: 1, queued: 0, total: 3 }, config: { adapter: "integrated", maxAgents: 2, connectorName: "CodeMCP", connectorAppId: "", userDataDir: "" } });
     expect(s.readiness.map((r) => r.id)).toEqual(["enabled", "storage", "browser", "signedIn", "connector"]);
   });
+  it("reads the Camoufox adapter and defaults a missing adapter to it", () => {
+    expect(parseManagedStatus({ ...STATUS, config: { ...CONFIG, adapter: "camoufox" } })!.config?.adapter).toBe("camoufox");
+    const rest: Record<string, unknown> = { ...CONFIG };
+    delete rest["adapter"];
+    expect(parseManagedStatus({ ...STATUS, config: rest })!.config?.adapter).toBe("camoufox");
+  });
   it.each([
     ["not an object", 7], ["null", null], ["an array", []],
     ["enabled as a string", { ...STATUS, enabled: "yes" }],

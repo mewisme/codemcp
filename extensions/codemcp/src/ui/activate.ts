@@ -347,13 +347,21 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
 
   /** Tells the gateway which backend to use and whether (and which) installed browser the user turned on. */
   let browserSyncedFor = "";
+  let deprecatedBrowserShown = false;
   const syncBrowser = (force = false): void => {
     const link = rt.snapshot().link;
     if (link.state !== "attached") { browserSyncedFor = ""; return; }
     const c = cfg();
     const exe = c.get<string>("browser.external.executablePath", "").trim();
+    // A person who chose the Integrated or installed browser keeps it (nothing is migrated or copied); they are told it is deprecated, once per window.
+    const saved = c.inspect<string>("browser.backend");
+    const chosen = saved?.workspaceFolderValue ?? saved?.workspaceValue ?? saved?.globalValue;
+    if (!deprecatedBrowserShown && (chosen === "integrated" || chosen === "external")) {
+      deprecatedBrowserShown = true;
+      void vscode.window.showWarningMessage(t("ui.activate.browser_backend_deprecated", { value: chosen }));
+    }
     const payload = {
-      backend: c.get<string>("browser.backend", "integrated"),
+      backend: c.get<string>("browser.backend", "camoufox"),
       externalEnabled: c.get<boolean>("browser.external.enabled", false),
       externalExecutable: exe === "" ? null : exe,
       headless: c.get<boolean>("browser.headless", false),

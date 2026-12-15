@@ -133,6 +133,21 @@ describe("the Agent backends page", () => {
     expect(g.meta).toBeUndefined();
     expect(items.find((i) => i.id === "backend.model-api")!.sections).toBeUndefined();
   });
+  it("shows a Camoufox backend with a link to Runtimes & Assets until the program is installed, and no second install control", () => {
+    const camoufox = { ...WEB_BACKEND, config: { ...WEB_BACKEND.config, adapter: "camoufox" } };
+    const connector = (hub?: unknown) => {
+      const blocks = page({ managed: status({ ...MULTI, backends: [camoufox, API_BACKEND] }), ...(hub === undefined ? {} : { browserHub: hub as never }) });
+      const items = flat(blocks).flatMap((b) => (b.t === "list" && b.label === "Backends" ? b.items : []));
+      return items.find((i) => i.id === "backend.chatgpt-web")!.sections!.find((x) => x.title === "Connector")!;
+    };
+    const missing = connector();
+    expect(missing.text).toContain("Camoufox is not installed yet");
+    expect(missing.actions!.map((a) => [a.label, a.route])).toContainEqual(["Install Camoufox in Runtimes & Assets", "runtimes"]);
+    expect(missing.more!.facts).toContainEqual({ k: "Browser", v: "Camoufox (installed by CodeMCP)" });
+    const ready = connector({ profiles: [], sessions: [], limits: { maxSessions: 8, maxPerOwner: 2, maxTabs: 10 }, camoufox: { id: "camoufox", state: "ready" } });
+    expect(ready.text).not.toContain("not installed");
+    expect(ready.actions!.every((a) => a.route === undefined)).toBe(true);
+  });
   it("shows the connector name of every browser backend with its own value, and the other settings folded under it", () => {
     const blocks = page({ managed: status({ ...MULTI, backends: [WEB_BACKEND, CLAUDE_BACKEND, GEMINI_BACKEND, API_BACKEND] }) });
     const items = flat(blocks).flatMap((b) => (b.t === "list" && b.label === "Backends" ? b.items : []));
@@ -145,7 +160,7 @@ describe("the Agent backends page", () => {
       expect(c.actions).toEqual([expect.objectContaining({ action: "backends.setConnector", target: id })]);
       expect(c.more!.actions.map((a) => [a.action, a.target])).toEqual([["backends.setConnectorAppId", id], ["backends.chooseBrowser", id], ["backends.setProfile", id], ["backends.setConcurrency", id]]);
     }
-    expect(connector("claude-web").more!.facts).toEqual([{ k: "Connector app ID", v: "Not set" }, { k: "Browser", v: "Chrome profile (installed browser)" }, { k: "Chrome profile folder", v: "C:/profiles/claude" }, { k: "Agents running at once", v: "1" }]);
+    expect(connector("claude-web").more!.facts).toEqual([{ k: "Connector app ID", v: "Not set" }, { k: "Browser", v: "Chrome profile (installed browser, deprecated)" }, { k: "Chrome profile folder", v: "C:/profiles/claude" }, { k: "Agents running at once", v: "1" }]);
     expect(connector("gemini-web").actions![0]!.primary).toBe(true);
     expect(items.find((i) => i.id === "backend.model-api")!.sections).toBeUndefined();
   });

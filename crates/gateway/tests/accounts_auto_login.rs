@@ -220,8 +220,9 @@ impl Rig {
                         continue;
                     }
                     walk(&p, out);
-                } else if let Ok(t) = std::fs::read_to_string(&p) {
-                    out.push_str(&t);
+                } else if let Ok(b) = std::fs::read(&p) {
+                    // Binary stores (the trace and audit databases) are searched too.
+                    out.push_str(&String::from_utf8_lossy(&b));
                 }
             }
         }

@@ -28,7 +28,7 @@ Machine scope means the value is read from user (machine) settings and is not ta
 | `codemcp.cloudflare.named.allowedCallers` | string[] | `[]` | machine | Emails or service-token client IDs allowed to call tools. An empty list denies everyone |
 | `codemcp.cloudflare.named.scopes` | string[] | `["read"]` | machine | Tool categories exposed through the Named Tunnel |
 | `codemcp.cloudflare.named.allowedOrigins` | string[] | `[]` | machine | Browser origins allowed to call the tunnel besides its own hostname |
-| `codemcp.browser.backend` | `integrated` \| `external` \| `camoufox` | `integrated` | machine | Browser used by browser tools and account sign-in; `camoufox` is the Camoufox browser installed under Runtimes & Assets. No fallback between them ([browser.md](../guides/browser.md)) |
+| `codemcp.browser.backend` | `camoufox` \| `integrated` \| `external` | `camoufox` | machine | Browser used by browser tools and account sign-in; `camoufox` (default) is the Camoufox browser installed under Runtimes & Assets. `integrated` and `external` are **deprecated**: a person who saved one keeps it (with a warning), nothing is copied from their profile, and they will be removed. No fallback between them ([browser.md](../guides/browser.md)) |
 | `codemcp.browser.privateMode` | `headless` \| `headed` | `headless` | machine | The mode a private Camoufox session starts in when the tool names none. A session that is open keeps its mode |
 | `codemcp.browser.external.enabled` | boolean | `false` | machine | Allow CodeMCP to start an installed browser that you chose |
 | `codemcp.browser.external.executablePath` | string | `""` | machine | The installed browser program (use **Choose Installed Browser…** to pick one that passed a DevTools probe) |

@@ -141,7 +141,7 @@ function parseConfig(raw: unknown): ManagedConfig {
     enabled: bool(field(o, "enabled"), "config.enabled"),
     connectorName: optStr(field(o, "connectorName"), 256, "connectorName"),
     connectorAppId: optStr(field(o, "connectorAppId"), 256, "connectorAppId"),
-    adapter: adapter === undefined || adapter === null ? "integrated" : oneOf(adapter, ADAPTERS, "adapter"),
+    adapter: adapter === undefined || adapter === null ? "camoufox" : oneOf(adapter, ADAPTERS, "adapter"),
     maxAgents,
     userDataDir: optStr(field(o, "userDataDir"), 2048, "userDataDir"),
     chromePath: optStr(field(o, "chromePath"), 2048, "chromePath"),

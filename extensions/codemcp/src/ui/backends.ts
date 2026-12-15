@@ -4,8 +4,8 @@
 import { bad, bool, count, field, list, oneOf, optStr, optTime, parseOr, record, str } from "./wire.js";
 import { t } from "../i18n.js";
 
-/** Where a browser backend opens its chat: the editor's integrated browser or a separate Chrome profile. */
-export const ADAPTERS = ["integrated", "installed"] as const;
+/** Where a browser backend opens its chat: CodeMCP's Camoufox browser (default), or the legacy editor Integrated Browser / a separate Chrome profile. */
+export const ADAPTERS = ["camoufox", "integrated", "installed"] as const;
 export type Adapter = (typeof ADAPTERS)[number];
 
 export const BACKEND_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
@@ -125,7 +125,7 @@ function parseWebConfig(raw: unknown): WebConfig | null {
   return {
     connectorName: optStr(field(o, "connectorName"), 256, "config.connectorName"),
     connectorAppId: optStr(field(o, "connectorAppId"), 256, "config.connectorAppId"),
-    adapter: adapter === undefined || adapter === null ? "integrated" : oneOf(adapter, ADAPTERS, "config.adapter"),
+    adapter: adapter === undefined || adapter === null ? "camoufox" : oneOf(adapter, ADAPTERS, "config.adapter"),
     userDataDir: optStr(field(o, "userDataDir"), 2048, "config.userDataDir"),
     maxAgents,
   };
@@ -307,9 +307,10 @@ export const health = (a: EndpointAccount): { label: string; tone: "ok" | "warn"
 export const scopeWords = (xs: readonly string[]): string => (xs.length === 0 ? t("presentation.managed_page.no_permissions") : xs.join(", "));
 
 export function browserLabel(a: Adapter): { label: string; detail: string } {
+  if (a === "camoufox") return { label: t("ui.managed.camoufox_browser"), detail: t("ui.managed.camoufox_browser_detail") };
   return a === "installed"
-    ? { label: t("ui.managed.chrome_profile_installed_browser"), detail: t("ui.managed.a_separate_chrome_profile_folder_you") }
-    : { label: t("ui.managed.vs_code_integrated_browser"), detail: t("ui.managed.the_editor_s_own_browser_tab") };
+    ? { label: t("ui.managed.chrome_profile_installed_browser_deprecated"), detail: t("ui.managed.a_separate_chrome_profile_folder_you") }
+    : { label: t("ui.managed.vs_code_integrated_browser_deprecated"), detail: t("ui.managed.the_editor_s_own_browser_tab") };
 }
 
 // ------------------------------------------------------------------------------------------------ what a person types for a browser backend

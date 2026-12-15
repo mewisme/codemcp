@@ -26,8 +26,9 @@ pub struct WebConfig {
     pub connector_name: String,
     /// Optional app id of the connector, used as an extra way to recognise its mention chip.
     pub connector_app_id: Option<String>,
-    /// `camoufox` (CodeMCP's Camoufox browser on the provider's own durable profile), `integrated` (the editor's
-    /// Integrated Browser, default until the legacy backends are removed) or `installed` (an installed Chrome).
+    /// `camoufox` (default: CodeMCP's Camoufox browser on the provider's own durable profile), or the deprecated
+    /// `integrated` (the editor's Integrated Browser) and `installed` (an installed Chrome), kept for configurations that
+    /// name them until they are removed.
     pub adapter: String,
     /// Agents that may run at once (1..=4).
     pub max_agents: usize,
@@ -49,7 +50,7 @@ impl WebConfig {
             terms_acknowledged_ms: None,
             connector_name: profile.default_connector_name.to_owned(),
             connector_app_id: profile.default_connector_app_id.map(str::to_owned),
-            adapter: "integrated".to_owned(),
+            adapter: "camoufox".to_owned(),
             max_agents: 2,
             response_grace_ms: DEFAULT_RESPONSE_GRACE_MS,
             no_completion_grace_ms: DEFAULT_NO_COMPLETION_GRACE_MS,
@@ -410,6 +411,26 @@ fn validate_user_data_dir_exists(path: &Path) -> Result<(), ConfigError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn camoufox_is_the_default_and_a_saved_legacy_choice_is_kept() {
+        let p = SiteProfile::chatgpt();
+        assert_eq!(WebConfig::defaults(&p).adapter, "camoufox");
+        let dir = std::env::temp_dir().join(format!("cm-web-cfg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("chatgpt-web.json");
+        for legacy in ["integrated", "installed"] {
+            std::fs::write(&file, json!({"adapter": legacy}).to_string()).unwrap();
+            assert_eq!(
+                WebConfig::load(&file, &p).adapter,
+                legacy,
+                "an explicit choice is kept, never switched"
+            );
+        }
+        std::fs::write(&file, "{}").unwrap();
+        assert_eq!(WebConfig::load(&file, &p).adapter, "camoufox");
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn enabling_needs_the_acknowledgement_and_unknown_keys_are_refused() {
