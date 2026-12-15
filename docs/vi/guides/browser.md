@@ -45,7 +45,7 @@ Không tự khởi động installed browser: scan chỉ đọc file system, pro
 
 ## Provider tabs
 
-ChatGPT Web và Claude Chat qua đường chat task thường do **người dùng thao tác**. CodeMCP chỉ đọc một vài boolean (composer/login form/challenge có đang hiện không, host) để báo privacy mode/sign-in status. Không trích xuất nội dung hội thoại. Xem [Chat tasks](chat-tasks-and-managed-agents.md) và [Điều khoản](../concepts/provider-terms.md).
+ChatGPT Web và Claude Web qua đường chat task thường do **người dùng thao tác**. CodeMCP chỉ đọc một vài boolean (composer/login form/challenge có đang hiện không, host) để báo privacy mode/sign-in status. Không trích xuất nội dung hội thoại. Xem [Chat tasks](chat-tasks-and-managed-agents.md) và [Điều khoản](../concepts/provider-terms.md).
 
 ## Managed ChatGPT Web driver
 

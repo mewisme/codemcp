@@ -20,6 +20,20 @@ fn doc(name: &str) -> &'static str {
 /// envelope, so tool implementations never see them.
 pub const CALL_META_KEYS: [&str; 2] = ["idempotencyKey", "intent"];
 
+/// The provider id `claude-web` was `claude-chat` before 0.3.0. Tool input still accepts the old spelling for one
+/// release; this is the only place that rewrites it, so approvals, traces and every output say `claude-web`.
+const LEGACY_CLAUDE_CHAT: &str = "claude-chat";
+
+/// Rewrites the deprecated provider id in the input of a tool that takes a provider.
+pub fn normalize_provider_alias(tool: &str, args: &mut serde_json::Value) {
+    if matches!(tool, "agent_spawn" | "review_assist")
+        && let Some(p) = args.get_mut("provider")
+        && p.as_str() == Some(LEGACY_CLAUDE_CHAT)
+    {
+        *p = json!("claude-web");
+    }
+}
+
 /// Tools that are really implemented. A tool that is not here does not exist; there are no success-reporting stubs.
 /// Effectful tools additionally accept [`CALL_META_KEYS`].
 pub fn tools() -> Vec<ToolDef> {
@@ -542,7 +556,7 @@ fn catalogue() -> Vec<ToolDef> {
             name: "agent_spawn",
             title: "Start a browser chat task",
             description: doc("agent_spawn"),
-            input_schema: json!({"type": "object", "properties": {"policy": {"type": "object", "additionalProperties": false, "description": "Restrictions for the managed agent beyond its scopes, fixed for its lifetime and enforced by CodeMCP on every call it makes: tools.allow lists the only tools it may call, tools.deny lists tools it never may; paths.read and paths.write are gitignore-style globs relative to the workspace root (for example src/**/*.ts) that the files it reads and writes must match, paths.deny always wins. With paths set, tools that run commands or reach files by other means are refused. Shown in full in the approval.", "properties": {"tools": {"type": "object", "additionalProperties": false, "properties": {"allow": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 64}}, "deny": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 64}}}}, "paths": {"type": "object", "additionalProperties": false, "properties": {"read": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 256}}, "write": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 256}}, "deny": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 256}}}}}}, "provider": {"type": "string", "minLength": 1, "maxLength": 64, "description": "chatgpt-web or claude-chat for a chat task; for an unattended agent the id of a managed agent backend (chatgpt-web)."}, "prompt": {"type": "string", "minLength": 1, "maxLength": 16384, "description": "What the person has to send. Do not include secrets or private code you have no right to share with the provider."}, "automation": {"type": "string", "enum": ["interactive", "unattended"], "description": "interactive (default) waits for the person. unattended runs a managed agent on the backend named in provider (chatgpt-web, when the owner enabled managed agents); claude-chat unattended is blocked by its terms."}, "scopes": {"type": "array", "minItems": 1, "maxItems": 4, "items": {"type": "string", "enum": ["read", "write", "execute", "network"]}, "description": "Unattended only: the tool categories the managed agent may use (a subset of yours; control is never delegated). Default: read only. execute and network hand the agent your own rights for those tools."}, "parentId": {"type": "string", "minLength": 1, "maxLength": 64, "description": "Make this a child of one of your tasks (one child level)."}, "outputSchema": {"type": "object", "description": "JSON Schema of the reply. The person is shown that the reply must be only a JSON value; a wrong reply fails the task and the validated value is returned as resultJson."}, "timeoutMs": {"type": "integer", "minimum": 1000, "maximum": 7200000, "description": "How long a turn waits for the reply. Default 1800000."}, "idempotencyKey": {"type": "string", "minLength": 1, "maxLength": 128, "description": "Retrying with the same key returns the same task instead of creating another."}}, "required": ["provider", "prompt"], "additionalProperties": false}),
+            input_schema: json!({"type": "object", "properties": {"model": {"type": "string", "minLength": 1, "maxLength": 128, "description": "Model id on a model API backend (as that backend lists it); ignored by other backends. Omit to let the owner's routing choose."}, "effort": {"type": "string", "minLength": 1, "maxLength": 32, "description": "Reasoning effort to request from a model API backend; passed through as the provider names it."}, "workload": {"type": "string", "enum": ["light", "coding", "reasoning", "multimodal"], "description": "Kind of work, for the owner's model routing on a model API backend."}, "budget": {"type": "object", "additionalProperties": false, "description": "Ceilings for an agent on a model API backend: turns, tool calls, tokens and wall-clock seconds. Conservative defaults apply and are shown in the approval.", "properties": {"maxTurns": {"type": "integer", "minimum": 1, "maximum": 200}, "maxToolCalls": {"type": "integer", "minimum": 1, "maximum": 1000}, "maxTokens": {"type": "integer", "minimum": 1000, "maximum": 20000000}, "maxWallSeconds": {"type": "integer", "minimum": 10, "maximum": 14400}}}, "policy": {"type": "object", "additionalProperties": false, "description": "Restrictions for the managed agent beyond its scopes, fixed for its lifetime and enforced by CodeMCP on every call it makes: tools.allow lists the only tools it may call, tools.deny lists tools it never may; paths.read and paths.write are gitignore-style globs relative to the workspace root (for example src/**/*.ts) that the files it reads and writes must match, paths.deny always wins. With paths set, tools that run commands or reach files by other means are refused. Shown in full in the approval.", "properties": {"tools": {"type": "object", "additionalProperties": false, "properties": {"allow": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 64}}, "deny": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 64}}}}, "paths": {"type": "object", "additionalProperties": false, "properties": {"read": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 256}}, "write": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 256}}, "deny": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 256}}}}}}, "provider": {"type": "string", "minLength": 1, "maxLength": 64, "description": "chatgpt-web or claude-web for a chat task; for an unattended agent the id of a managed agent backend; omit it for an unattended agent to use the first enabled backend of the owner's routing order."}, "prompt": {"type": "string", "minLength": 1, "maxLength": 16384, "description": "What the person has to send. Do not include secrets or private code you have no right to share with the provider."}, "automation": {"type": "string", "enum": ["interactive", "unattended"], "description": "interactive (default) waits for the person. unattended runs a managed agent on the backend named in provider (chatgpt-web, when the owner enabled managed agents); claude-web unattended is blocked by its terms."}, "scopes": {"type": "array", "minItems": 1, "maxItems": 4, "items": {"type": "string", "enum": ["read", "write", "execute", "network"]}, "description": "Unattended only: the tool categories the managed agent may use (a subset of yours; control is never delegated). Default: read only. execute and network hand the agent your own rights for those tools."}, "parentId": {"type": "string", "minLength": 1, "maxLength": 64, "description": "Make this a child of one of your tasks (one child level)."}, "outputSchema": {"type": "object", "description": "JSON Schema of the reply. The person is shown that the reply must be only a JSON value; a wrong reply fails the task and the validated value is returned as resultJson."}, "timeoutMs": {"type": "integer", "minimum": 1000, "maximum": 7200000, "description": "How long a turn waits for the reply. Default 1800000."}, "idempotencyKey": {"type": "string", "minLength": 1, "maxLength": 128, "description": "Retrying with the same key returns the same task instead of creating another."}}, "required": ["prompt"], "additionalProperties": false}),
             category: Category::Control,
         },
         ToolDef {
@@ -591,7 +605,7 @@ fn catalogue() -> Vec<ToolDef> {
             name: "review_assist",
             title: "Start reviewer agents",
             description: doc("review_assist"),
-            input_schema: json!({"type": "object", "properties": {"reviewId": {"type": "string", "minLength": 1, "maxLength": 100}, "provider": {"type": "string", "enum": ["chatgpt-web", "claude-chat"]}, "focus": {"type": "string", "maxLength": 500, "description": "What to look at closest. Your own words; sent as the last paragraph of the reviewer prompt."}}, "required": ["reviewId", "provider"], "additionalProperties": false}),
+            input_schema: json!({"type": "object", "properties": {"reviewId": {"type": "string", "minLength": 1, "maxLength": 100}, "provider": {"type": "string", "enum": ["chatgpt-web", "claude-web"]}, "focus": {"type": "string", "maxLength": 500, "description": "What to look at closest. Your own words; sent as the last paragraph of the reviewer prompt."}}, "required": ["reviewId", "provider"], "additionalProperties": false}),
             category: Category::Control,
         },
         ToolDef {
@@ -805,4 +819,46 @@ pub fn prompts() -> Vec<PromptDef> {
                 .collect(),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_old_claude_id_is_rewritten_before_validation_and_approval() {
+        let reg = codemcp_mcp::Registry::new(tools(), Vec::new()).unwrap();
+        for (tool, mut args) in [
+            (
+                "agent_spawn",
+                json!({"provider": "claude-chat", "prompt": "x"}),
+            ),
+            (
+                "review_assist",
+                json!({"reviewId": "r1", "provider": "claude-chat"}),
+            ),
+        ] {
+            if tool == "review_assist" {
+                assert!(
+                    reg.validate(tool, &args).is_err(),
+                    "{tool}: the schema lists only the new id"
+                );
+            }
+            normalize_provider_alias(tool, &mut args);
+            assert_eq!(args["provider"], "claude-web");
+            reg.validate(tool, &args).unwrap();
+            let shown =
+                crate::governance::summary(tool, &args, &crate::governance::NoBackends).join(" ");
+            assert!(
+                shown.contains("claude-web") && !shown.contains("claude-chat"),
+                "{shown}"
+            );
+        }
+        let mut other = json!({"provider": "chatgpt-web"});
+        normalize_provider_alias("agent_spawn", &mut other);
+        assert_eq!(other["provider"], "chatgpt-web");
+        let mut unrelated = json!({"provider": "claude-chat"});
+        normalize_provider_alias("read_file", &mut unrelated);
+        assert_eq!(unrelated["provider"], "claude-chat");
+    }
 }

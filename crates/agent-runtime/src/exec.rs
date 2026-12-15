@@ -104,15 +104,16 @@ pub(crate) struct Env<'a> {
 pub(crate) enum Finished {
     /// All results in `tool_use` order; the run continues.
     Results(Vec<ContentBlock>),
-    /// The port accepted the completion tool.
-    Completed,
+    /// The port accepted the completion tool; results of all calls (calls that did not run
+    /// get an error result) so the transcript stays well formed.
+    Completed(Vec<ContentBlock>),
     /// Stop with this reason.
     Stop(Stop),
 }
 
 enum Outcome {
     Done(ContentBlock),
-    Ends,
+    Ends(ContentBlock),
     Unknown(String, String),
 }
 
@@ -120,7 +121,7 @@ fn outcome(call: &ToolCall, r: ToolResult) -> Outcome {
     match r {
         ToolResult::Ok { content, ends_run } => {
             if ends_run {
-                Outcome::Ends
+                Outcome::Ends(ContentBlock::tool_result_text(&call.id, content))
             } else {
                 Outcome::Done(ContentBlock::tool_result_text(&call.id, content))
             }
@@ -176,7 +177,10 @@ impl Env<'_> {
                     self.sink.event("tool", &call.name);
                     match outcome(call, self.port.call(call.clone(), self.cancel).await) {
                         Outcome::Done(b) => results[i] = Some(b),
-                        Outcome::Ends => completed = true,
+                        Outcome::Ends(b) => {
+                            results[i] = Some(b);
+                            completed = true;
+                        }
                         Outcome::Unknown(t, m) => unknown = Some((t, m)),
                     }
                     if completed || unknown.is_some() {
@@ -218,7 +222,10 @@ impl Env<'_> {
                     for (idx, o) in outs {
                         match o {
                             Outcome::Done(b) => results[idx] = Some(b),
-                            Outcome::Ends => completed = true,
+                            Outcome::Ends(b) => {
+                                results[idx] = Some(b);
+                                completed = true;
+                            }
                             Outcome::Unknown(t, m) => {
                                 unknown.get_or_insert((t, m));
                             }
@@ -235,7 +242,20 @@ impl Env<'_> {
             return Finished::Stop(Stop::ToolFateUnknown { tool, message });
         }
         if completed {
-            return Finished::Completed;
+            let filled = results
+                .into_iter()
+                .zip(&slots)
+                .map(|(r, slot)| {
+                    r.unwrap_or_else(|| match slot {
+                        Slot::Run { call, .. } => error_block(
+                            &call.id,
+                            "not run: the run was already complete".to_owned(),
+                        ),
+                        Slot::Resolved(b) => b.clone(),
+                    })
+                })
+                .collect();
+            return Finished::Completed(filled);
         }
         if self.cancel.is_cancelled() {
             return Finished::Stop(Stop::Cancelled);

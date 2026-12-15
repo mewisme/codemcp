@@ -108,7 +108,7 @@ async fn rig(tag: &str, ttl: Duration) -> Option<Rig> {
     c.provider_ttl = ttl;
     c.provider_origins = HashMap::from([
         ("chatgpt-web".to_owned(), (base.clone(), format!("{base}/"))),
-        ("claude-chat".to_owned(), (base.clone(), format!("{base}/"))),
+        ("claude-web".to_owned(), (base.clone(), format!("{base}/"))),
     ]);
     let g = start(c).await.unwrap();
     let w = Client::connect(&dir, "wa", window()).await;
@@ -248,9 +248,9 @@ async fn providers_do_not_share_profiles_and_disconnect_and_forget_do_what_they_
     );
 
     // The other provider has its OWN profile: it is not signed in even though the page is the same.
-    r.call("providers.login", "claude-chat").await;
-    assert!(r.dir.join("browser-profiles/auth/claude-chat").exists());
-    let other = r.call("providers.verify", "claude-chat").await;
+    r.call("providers.login", "claude-web").await;
+    assert!(r.dir.join("browser-profiles/auth/claude-web").exists());
+    let other = r.call("providers.verify", "claude-web").await;
     assert_eq!(other["status"], "login_in_progress", "{other}");
     assert_eq!(other["lastErrorCode"], "login_screen");
     assert_eq!(
@@ -259,17 +259,17 @@ async fn providers_do_not_share_profiles_and_disconnect_and_forget_do_what_they_
     );
 
     // Disconnect ends CodeMCP's use (tab closed, verification forgotten) but keeps the profile.
-    let d = r.call("providers.disconnect", "claude-chat").await;
+    let d = r.call("providers.disconnect", "claude-web").await;
     assert_eq!(d["status"], "not_connected");
     assert_eq!(r.hub().browser.count(), 0);
-    assert!(r.dir.join("browser-profiles/auth/claude-chat").exists());
+    assert!(r.dir.join("browser-profiles/auth/claude-web").exists());
 
     // Forget also deletes the profile CodeMCP owns, and only that provider's.
     let f = r.call("providers.forget", "chatgpt-web").await;
     assert_eq!(f["status"], "not_connected");
     assert_eq!(f["profileDeleted"], true);
     assert!(!r.dir.join("browser-profiles/auth/chatgpt-web").exists());
-    assert!(r.dir.join("browser-profiles/auth/claude-chat").exists());
+    assert!(r.dir.join("browser-profiles/auth/claude-web").exists());
     assert_eq!(r.call("providers.nope", "x").await["code"], "UnknownMethod");
     assert_eq!(
         r.call("providers.login", "claude-code-web").await["error"],

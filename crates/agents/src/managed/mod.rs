@@ -39,7 +39,7 @@ pub use manager::{
 };
 pub use model::{
     AgentId, AgentState, AttemptPhase, BackendInfo, BackendKind, CompleteInput, Completion,
-    CompletionStatus, SessionKey, allowed_transition, sha256_hex,
+    CompletionStatus, MAX_OPTIONS_BYTES, SessionKey, allowed_transition, sha256_hex,
 };
 pub use policy::{Limits, PolicyError, RecoveryPolicy};
 pub use routing::{AgentPolicy, AttemptUsage, CapacityFn, Route};

@@ -48,6 +48,9 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 
 ### Changed
 
+- **`claude-chat` is now `claude-web`** (shown as Claude Web). Tool input still accepts `provider: "claude-chat"` as a deprecated
+  alias for one release; everything CodeMCP shows or records says `claude-web`. Existing chat tasks and the saved sign-in carry
+  over, so nobody has to sign in again.
 - **Commands run in the bundled bash engine first.** With `shell` absent or `auto`, `run_command` uses the embedded bash engine, also
   on Windows, and only a host without the worker falls back to PowerShell 7, Windows PowerShell and cmd (Windows) or `/bin/sh`.
   `shell: "native"` keeps the platform shell; `embedded` still requires the engine. The approval prompt names this rule and approves

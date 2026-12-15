@@ -82,7 +82,7 @@ impl Config {
                 "OpenAI Terms of Use, effective 2026-01-01",
             )),
             Arc::new(ChatBackend::new(
-                "claude-chat",
+                "claude-web",
                 "Anthropic Consumer Terms, effective 2025-10-08",
             )),
         ])
@@ -227,6 +227,9 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// The schema version this build writes.
+const SCHEMA_VERSION: i64 = 2;
+
 impl Engine {
     /// Opens the database, marks anything that was waiting or running as interrupted (never resumed) and prunes old history.
     pub fn open(
@@ -238,7 +241,7 @@ impl Engine {
         let conn = Connection::open(path)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         let v: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if v > 1 {
+        if v > SCHEMA_VERSION {
             return Err(AgentError::Conflict(
                 "the agent database was written by a newer version".into(),
             ));
@@ -251,9 +254,20 @@ impl Engine {
                 "INSERT INTO meta VALUES('workspace_identity', ?1)",
                 [identity],
             )?;
-            tx.pragma_update(None, "user_version", 1)?;
+            tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             tx.commit()?;
         } else {
+            if v < 2 {
+                // 0.3.0 renamed the provider id claude-chat to claude-web. Only the id changes: the saved sign-in
+                // (profile_ref values) is untouched, so nobody signs in again.
+                let tx = conn.unchecked_transaction()?;
+                tx.execute(
+                    "UPDATE agents SET provider='claude-web' WHERE provider='claude-chat'",
+                    [],
+                )?;
+                tx.pragma_update(None, "user_version", 2)?;
+                tx.commit()?;
+            }
             let stored: Option<String> = conn
                 .query_row(
                     "SELECT value FROM meta WHERE key='workspace_identity'",
@@ -426,7 +440,7 @@ impl Engine {
             .ok_or_else(|| bad("prompt is required (at most 16 KiB)"))?;
         let provider = args["provider"]
             .as_str()
-            .ok_or_else(|| bad("provider is required (chatgpt-web or claude-chat)"))?;
+            .ok_or_else(|| bad("provider is required (chatgpt-web or claude-web)"))?;
         let backend = self
             .backend(provider)
             .ok_or_else(|| bad("unknown provider"))?;

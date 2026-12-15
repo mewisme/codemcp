@@ -36,7 +36,7 @@ export interface GatewayInfo {
 export interface AgentRow {
   agentId: string;
   state: string;
-  /** chatgpt-web or claude-chat: the provider's web chat the task is a conversation in. */
+  /** chatgpt-web or claude-web: the provider's web chat the task is a conversation in. */
   provider: string;
   parentId?: string | null;
   controller?: string;

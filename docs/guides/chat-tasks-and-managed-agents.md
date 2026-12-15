@@ -7,7 +7,7 @@ Two different capabilities share this page: **chat tasks**, which you carry out 
 ## Chat tasks (browser conversation agents)
 
 CodeMCP lets an MCP client create **chat tasks**: a task is a conversation in a provider's own web chat, **ChatGPT Web**
-(`chatgpt.com`) or **Claude Chat** (`claude.ai`). It is not Claude Code on the web, not a CLI or TUI, not `codex exec`
+(`chatgpt.com`) or **Claude Web** (`claude.ai`). It is not Claude Code on the web, not a CLI or TUI, not `codex exec`
 and not a model API; no program is ever started for a task. The engine is Rust (`crates/agents`), runs on the
 workspace host through the native module and keeps one SQLite database per workspace identity in the extension's
 private storage (never inside the project).
@@ -18,7 +18,7 @@ private storage (never inside the project).
   [provider-terms.md](../concepts/provider-terms.md)). So a task waits (`needs_user_action`, MCP status `input_required`) until the
   person opens a private chat from the **Chat Tasks** view, sends the prompt in the provider's page and pastes the
   reply back. CodeMCP never types into the chat and never reads a reply from a page.
-- **Chat tasks never run unattended.** `automation: "unattended"` for `claude-chat` is recorded as `provider_blocked`
+- **Chat tasks never run unattended.** `automation: "unattended"` for `claude-web` is recorded as `provider_blocked`
   (error `blocked_by_terms`) and nothing runs. For `chatgpt-web` it selects the separate, opt-in **managed agent**
   described at the end of this page (off by default, against OpenAI's terms as written); the interactive task above
   stays person-mediated and is never shown as autonomous.
@@ -107,8 +107,8 @@ ChatGPT **Temporary Chat** in a managed browser tab, typed into by script, whose
 Driving the consumer ChatGPT page by script is **against OpenAI's Terms of Use as written** (see
 [provider-terms.md](../concepts/provider-terms.md)): it may stop working, may get the account restricted, and breaks whenever
 ChatGPT's page changes. It is **off by default**. Turning it on (`managed.configure` with `enabled: true`) requires
-`acknowledgeTerms: true`; the acknowledgement time is stored. Claude Chat is not a managed backend (an unattended
-`claude-chat` spawn is still recorded `provider_blocked` by the chat-task engine). No CLI agent is ever started.
+`acknowledgeTerms: true`; the acknowledgement time is stored. Claude Web is not a managed backend (an unattended
+`claude-web` spawn is still recorded `provider_blocked` by the chat-task engine). No CLI agent is ever started.
 
 ### Prerequisites (checked, cached 60 s, forced by `managed.check`)
 

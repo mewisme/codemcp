@@ -111,7 +111,7 @@ Commit tool gọi Git bằng argv (không qua shell string), dùng Git tuyệt �
 
 ## Chat task: typed result và revival
 
-- `agent_spawn` tạo browser chat task cho `chatgpt-web` hoặc `claude-chat`, hỗ trợ `outputSchema` (JSON Schema). Người dùng được yêu cầu phản hồi **chỉ một JSON value**, reply sai schema làm task thất bại và giữ raw text; reply hợp lệ trả `resultJson`. `automation:"unattended"` bị từ chối `provider_blocked` với Claude, và là managed agent opt-in với ChatGPT. Reply là **untrusted data** ([Chat tasks](../guides/chat-tasks-and-managed-agents.md)).
+- `agent_spawn` tạo browser chat task cho `chatgpt-web` hoặc `claude-web` (id cũ `claude-chat` vẫn được chấp nhận như bí danh đã lỗi thời trong một bản phát hành), hỗ trợ `outputSchema` (JSON Schema). Người dùng được yêu cầu phản hồi **chỉ một JSON value**, reply sai schema làm task thất bại và giữ raw text; reply hợp lệ trả `resultJson`. `automation:"unattended"` bị từ chối `provider_blocked` với Claude, và là managed agent opt-in với ChatGPT. Reply là **untrusted data** ([Chat tasks](../guides/chat-tasks-and-managed-agents.md)).
 - `agent_revive` tạo **conversation mới** cho task failed/interrupted/uncertain trong activation hiện tại, không replay prompt cũ; attempt cũ bị supersede không thể đổi task state.
 - `review_assist` tạo chat task để user tự gửi masked diff vào private chat và dán findings về; CodeMCP không tự gửi.
 

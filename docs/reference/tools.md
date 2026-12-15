@@ -130,7 +130,7 @@ Commit tools use the repository's own `git` with argument vectors (never a shell
 
 ## Chat tasks: typed results and revival
 
-- `agent_spawn` creates a browser chat task for a provider (`chatgpt-web` or `claude-chat`). It accepts `outputSchema` (a JSON Schema; the person is shown that the reply must be only a JSON value, a wrong reply fails the task and keeps the raw text, a valid one is returned as `resultJson`). `automation: "unattended"` is refused for `claude-chat` (`provider_blocked`) and starts the opt-in managed agent for `chatgpt-web` (below). Replies are untrusted text with no authority. See [agents.md](../guides/chat-tasks-and-managed-agents.md).
+- `agent_spawn` creates a browser chat task for a provider (`chatgpt-web` or `claude-web`; the old id `claude-chat` is still accepted as a deprecated alias for one release). It accepts `outputSchema` (a JSON Schema; the person is shown that the reply must be only a JSON value, a wrong reply fails the task and keeps the raw text, a valid one is returned as `resultJson`). `automation: "unattended"` is refused for `claude-web` (`provider_blocked`) and starts the opt-in managed agent for `chatgpt-web` (below). Replies are untrusted text with no authority. See [agents.md](../guides/chat-tasks-and-managed-agents.md).
 - `agent_revive` starts a failed, interrupted or uncertain task again as a NEW conversation in the current activation; the original prompt is never replayed, and a superseded attempt can no longer change the task's state.
 - `review_assist` takes a `provider` and creates chat tasks whose prompt is the masked diff: the person sends it in a private chat and hands the findings back; nothing is sent by CodeMCP.
 

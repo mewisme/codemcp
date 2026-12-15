@@ -8,7 +8,7 @@ use rusqlite::{Connection, OptionalExtension, Row, Transaction, named_params, pa
 use std::path::Path;
 
 /// Highest schema version this build understands.
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
 /// Terminal agents kept.
 pub const KEEP_TERMINAL: usize = 200;
 /// Longest retention of a terminal agent.
@@ -130,8 +130,13 @@ CREATE TABLE attempt_usage (
 );
 ";
 
+/// Version 3: what a spawn asked of its backend (model, effort, workload, budget), as JSON.
+pub const SCHEMA_V3: &str = "
+ALTER TABLE agents ADD COLUMN options_json TEXT;
+";
+
 /// Migration `n` (1-based) upgrades a database from version `n-1`.
-const MIGRATIONS: [&str; 2] = [SCHEMA_V1, SCHEMA_V2];
+const MIGRATIONS: [&str; 3] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3];
 
 /// Why the store could not be opened or used.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -245,6 +250,8 @@ pub(crate) struct AgentRow {
     pub candidates: Vec<BackendInfo>,
     /// Extra restrictions beyond the scopes; fixed at spawn.
     pub policy: Option<AgentPolicy>,
+    /// What the spawn asked of the backend; fixed at spawn.
+    pub options: Option<serde_json::Value>,
 }
 
 /// A persisted attempt.
@@ -267,7 +274,7 @@ const AGENT_COLS: &str = "id, parent_id, root_id, depth, controller, backend_jso
     state, revision, attempt, max_attempts, turn, turn_first_attempt, created_ms, updated_ms, \
     state_since_ms, last_activity_ms, last_completed_response_ms, status_reason, idempotency_key, \
     completion_json, checkpoint, checkpoint_rev, reasoning_json, backoff_until_ms, fence_next, \
-    parent_session_hash, completion_history_json, candidates_json, policy_json";
+    parent_session_hash, completion_history_json, candidates_json, policy_json, options_json";
 
 const ATTEMPT_COLS: &str = "agent_id, attempt, claim_hash, claim_expires_ms, claimed_ms, state, \
     started_ms, resource_json, backend_id, route_json";
@@ -285,6 +292,7 @@ fn agent_from_row(r: &Row<'_>) -> rusqlite::Result<AgentRow> {
     let history_json: String = r.get(33)?;
     let candidates_json: String = r.get(34)?;
     let policy_json: Option<String> = r.get(35)?;
+    let options_json: Option<String> = r.get(36)?;
     let backend: BackendInfo = serde_json::from_str(&backend_json).map_err(|_| bad())?;
     let mut candidates: Vec<BackendInfo> =
         serde_json::from_str(&candidates_json).map_err(|_| bad())?;
@@ -331,6 +339,10 @@ fn agent_from_row(r: &Row<'_>) -> rusqlite::Result<AgentRow> {
         completion_history: serde_json::from_str(&history_json).map_err(|_| bad())?,
         candidates,
         policy: match policy_json {
+            Some(j) => Some(serde_json::from_str(&j).map_err(|_| bad())?),
+            None => None,
+        },
+        options: match options_json {
             Some(j) => Some(serde_json::from_str(&j).map_err(|_| bad())?),
             None => None,
         },
@@ -382,16 +394,20 @@ pub(crate) fn insert_agent(tx: &Transaction<'_>, a: &AgentRow) -> rusqlite::Resu
         Some(p) => Some(serde_json::to_string(p).map_err(|_| bad())?),
         None => None,
     };
+    let options_json = match &a.options {
+        Some(o) => Some(serde_json::to_string(o).map_err(|_| bad())?),
+        None => None,
+    };
     tx.execute(
         "INSERT INTO agents (id, parent_id, root_id, depth, controller, backend_id, backend_json,
             workspace_identity, generation, scopes, task_prompt_hash, task_prompt, turn_message,
             summary, state, revision, attempt, max_attempts, turn, turn_first_attempt, created_ms,
             updated_ms, state_since_ms, last_activity_ms, idempotency_key, parent_session_hash,
-            candidates_json, policy_json)
+            candidates_json, policy_json, options_json)
          VALUES (:id, :parent_id, :root_id, :depth, :controller, :backend_id, :backend_json,
             :workspace, :generation, :scopes, :hash, :prompt, :turn_message, :summary, :state,
             :revision, :attempt, :max_attempts, :turn, :turn_first, :created, :updated, :since,
-            :activity, :idem, :parent_session, :candidates, :policy)",
+            :activity, :idem, :parent_session, :candidates, :policy, :options)",
         named_params! {
             ":id": a.id, ":parent_id": a.parent_id, ":root_id": a.root_id, ":depth": a.depth,
             ":controller": a.controller, ":backend_id": a.backend.id, ":backend_json": backend_json,
@@ -403,7 +419,7 @@ pub(crate) fn insert_agent(tx: &Transaction<'_>, a: &AgentRow) -> rusqlite::Resu
             ":created": a.created_ms, ":updated": a.updated_ms, ":since": a.state_since_ms,
             ":activity": a.last_activity_ms, ":idem": a.idempotency_key,
             ":parent_session": a.parent_session_hash,
-            ":candidates": candidates_json, ":policy": policy_json,
+            ":candidates": candidates_json, ":policy": policy_json, ":options": options_json,
         },
     )?;
     Ok(())

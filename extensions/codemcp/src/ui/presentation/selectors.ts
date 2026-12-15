@@ -83,7 +83,7 @@ export function gatewaySummary(s: Snapshot): Summary {
 
 // ------------------------------------------------------------------------------------------------ providers and browser
 
-const ORDER = ["chatgpt-web", "claude-chat"];
+const ORDER = ["chatgpt-web", "claude-web"];
 
 export function providerSummary(p: ProviderRow, now: number): Summary {
   const name = providerName(p.id);

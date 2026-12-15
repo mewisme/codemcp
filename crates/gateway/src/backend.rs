@@ -798,10 +798,11 @@ impl HubBackend {
             .get("tool")
             .and_then(Value::as_str)
             .ok_or_else(|| bad("tool is required"))?;
-        let args = p.get("args").cloned().unwrap_or_else(|| json!({}));
+        let mut args = p.get("args").cloned().unwrap_or_else(|| json!({}));
         if !args.is_object() {
             return Err(bad("args must be an object"));
         }
+        crate::tools::normalize_provider_alias(name, &mut args);
         if is_bridge_refused(name) {
             return Err(bad(
                 "eval and the eval session tools cannot be called from code running in eval",
@@ -1231,6 +1232,10 @@ fn failure(e: ProtocolError) -> ToolFailure {
 }
 
 impl Backend for HubBackend {
+    fn normalize_args(&self, tool: &str, args: &mut Value) {
+        crate::tools::normalize_provider_alias(tool, args);
+    }
+
     fn call_tool<'a>(
         &'a self,
         ctx: &'a CallCtx,

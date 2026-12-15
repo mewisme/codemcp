@@ -29,7 +29,7 @@ Two different capabilities share the `agent_*` tools. They are never merged.
 | Availability | always | off by default; the owner must opt in (Settings > Managed agents, acknowledging that automating ChatGPT is against OpenAI's terms) and the backend must be ready (signed in, connector found) |
 | Result | the pasted reply, untrusted | the child's `agent_complete` report, `provenance: "child-attested"`, unverified |
 
-`claude-chat` with `unattended` is recorded `provider_blocked` (`blocked_by_terms`) and nothing runs. No CLI or program is ever started for any task.
+`claude-web` with `unattended` is recorded `provider_blocked` (`blocked_by_terms`) and nothing runs. No CLI or program is ever started for any task.
 
 ## Trust
 
@@ -80,7 +80,7 @@ If you are not a managed child, never call these four tools.
 
 Chat task, person-mediated:
 ```
-agent_spawn {provider: "claude-chat", prompt: "Review this design note: ...", intent: "second opinion"}
+agent_spawn {provider: "claude-web", prompt: "Review this design note: ...", intent: "second opinion"}
 agent_wait {agentId: "..."}   -> waitingForPerson: true; tell the user to open the Chat Tasks view
 (later) agent_wait / agent_get -> untrusted reply text
 ```
@@ -96,7 +96,7 @@ A cell can use `agent(...)`, `wait([...])` and `workpool(...)`. `agent()` calls 
 | --- | --- |
 | `needs_user_action` | waiting for the person to send the prompt and paste the reply |
 | `awaiting_login` | the provider page is signed out; the person signs in from the Providers view |
-| `provider_blocked` | `claude-chat` unattended: terms forbid it |
+| `provider_blocked` | `claude-web` unattended: terms forbid it |
 | `claim rejected` | forged, expired, replayed or fenced claim, or no MCP session |
 | `interrupted` | workspace changed or editor restarted; use `agent_revive` (chat task) or spawn again (managed) |
 | `uncertain` | outcome unknown; revive as a new conversation |

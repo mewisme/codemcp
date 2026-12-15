@@ -8,8 +8,9 @@ use super::journal::{
 use super::model::{
     AgentId, AgentState, AttemptPhase, BackendInfo, CompleteInput, Completion, CompletionStatus,
     MAX_CHECKPOINT_BYTES, MAX_COMPLETION_BODY_BYTES, MAX_COMPLETION_SUMMARY_BYTES,
-    MAX_PROMPT_BYTES, MAX_REASONING_BYTES, MAX_SUMMARY_CHARS, PROVENANCE, REASONING_RING,
-    ReasoningEntry, SessionKey, allowed_transition, normalize_scopes, random_secret, sha256_hex,
+    MAX_OPTIONS_BYTES, MAX_PROMPT_BYTES, MAX_REASONING_BYTES, MAX_SUMMARY_CHARS, PROVENANCE,
+    REASONING_RING, ReasoningEntry, SessionKey, allowed_transition, normalize_scopes,
+    random_secret, sha256_hex,
 };
 use super::policy::{Limits, RecoveryPolicy};
 use super::routing::{AgentPolicy, AttemptUsage, CapacityFn, Route};
@@ -111,6 +112,9 @@ pub enum Effect {
         parent_id: Option<String>,
         /// Depth in the agent tree (0 for a root).
         depth: i64,
+        /// What the spawn asked of the backend (model, effort, workload, budget): opaque to the manager, fixed
+        /// at spawn, at most [`MAX_OPTIONS_BYTES`] of JSON.
+        options: Option<Value>,
     },
     /// Continue the SAME provider chat of a bound attempt with a follow-up message. The attempt,
     /// its session binding and claim stay; only the turn changed.
@@ -251,6 +255,9 @@ pub struct SpawnRequest {
     /// Extra restrictions (tools, paths), fixed for the life of the agent. A child agent's
     /// effective policy is this one narrowed by its parent's.
     pub policy: Option<AgentPolicy>,
+    /// What the spawn asks of the backend (model, effort, workload, budget). Opaque to the manager; fixed for the
+    /// life of the agent and handed to every attempt. At most [`MAX_OPTIONS_BYTES`] of JSON.
+    pub options: Option<Value>,
     /// The task (<= 16 KiB).
     pub task_prompt: String,
     /// Same key from the same controller returns the same agent.

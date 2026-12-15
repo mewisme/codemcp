@@ -88,10 +88,10 @@ describe("guided chat flow", () => {
 
   it("sign-in and disconnect ask first and say what happens", async () => {
     const h = harness({ confirms: [false, true] });
-    await providerLogin(h.d, { id: "claude-chat", name: "Claude Chat" });
+    await providerLogin(h.d, { id: "claude-web", name: "Claude Web" });
     expect(h.calls).toEqual([]);
     expect(h.asked[0]!.detail).toContain("never sees or stores your password");
-    await providerDisconnect(h.d, { id: "claude-chat", name: "Claude Chat" });
-    expect(h.calls).toEqual([{ target: "gateway", method: "providers.disconnect", payload: { provider: "claude-chat" } }]);
+    await providerDisconnect(h.d, { id: "claude-web", name: "Claude Web" });
+    expect(h.calls).toEqual([{ target: "gateway", method: "providers.disconnect", payload: { provider: "claude-web" } }]);
   });
 });

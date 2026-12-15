@@ -58,6 +58,7 @@ fn req(prompt: &str, followup: bool) -> SpawnRequest {
         backend: backend(followup),
         fallbacks: Vec::new(),
         policy: None,
+        options: None,
         scopes: vec![Category::Read],
         task_prompt: prompt.into(),
         idempotency_key: None,
@@ -249,7 +250,7 @@ fn the_schema_is_created_at_the_current_version_and_newer_ones_fail_closed() {
     let version: i64 = c
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 2);
+    assert_eq!(version, 3);
     let columns = |table: &str| -> Vec<String> {
         c.prepare(&format!("SELECT name FROM pragma_table_info('{table}')"))
             .unwrap()

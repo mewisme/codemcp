@@ -204,6 +204,7 @@ impl Hub {
             cfg.browser_path.clone(),
             cfg.browser_headless,
         );
+        crate::providers::migrate_legacy_profiles(&cfg_profiles);
         let trace = crate::trace::Tracing::open(&cfg.state_dir);
         let provider_store = cfg.state_dir.join("providers.json");
         let policy_store = cfg.state_dir.join("permissions.json");

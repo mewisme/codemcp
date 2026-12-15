@@ -6,7 +6,7 @@ CodeMCP is operated from the editor: three native sidebar views, the **Control C
 Quick Pick confirmations, the status bar and Settings. There is no CLI, TUI or admin website. The threat model of the Control Center page is in
 [security](../concepts/security.md#control-center-forms).
 
-**What a person does, always.** CodeMCP never sends a message to ChatGPT Web or Claude Chat. For each chat task you open the
+**What a person does, always.** CodeMCP never sends a message to ChatGPT Web or Claude Web. For each chat task you open the
 provider's chat, send the prompt yourself and paste the reply back; every surface that mentions chat tasks says so, and
 nothing is labelled automatic.
 
@@ -16,7 +16,7 @@ nothing is labelled automatic.
 | --- | --- | --- |
 | Workspace | the workspace and whether it is active here, in another window or not at all; the gateway (`Ready`, `Ready, limited`, `Starting…`, `Reconnecting…`, `Unavailable`, `Stopped`); **Managed agents** (once the gateway has reported: its state and how many run); **Permissions** (the current mode); **Operations** (what is running and how many approvals wait); **Open Control Center** | title bar: Activate Here / Deactivate, Reconcile (only when blocked), Control Center; menu: Choose Workspace, Copy Diagnostics, Settings; gateway row menu: Copy Local MCP Connection, Restart Gateway… |
 | Chat Tasks | one row per chat task: its purpose (sanitized, truncated), what it waits for, provider; tasks that need you come first and show the next step as a verb row under them | Open chat, Paste reply, Log in (when sign-in is needed), Copy prompt, Cancel…, Start again…, Show reply |
-| Providers | ChatGPT Web and Claude Chat with one short state; the browser row; a verb row (`Log in`, `Done signing in`, `Check sign-in`, `Log in again`) while a step is open | Log in, Done signing in, Check sign-in, Disconnect, Forget sign-in data…; browser row menu: Choose backend, Test, installed-browser commands, Close all sessions |
+| Providers | ChatGPT Web and Claude Web with one short state; the browser row; a verb row (`Log in`, `Done signing in`, `Check sign-in`, `Log in again`) while a step is open | Log in, Done signing in, Check sign-in, Disconnect, Forget sign-in data…; browser row menu: Choose backend, Test, installed-browser commands, Close all sessions |
 
 Clicking a status row **only opens the matching Control Center page**. No row restarts, cancels, disconnects, forgets,
 signs in or deletes; those are verbs with their own confirmation.

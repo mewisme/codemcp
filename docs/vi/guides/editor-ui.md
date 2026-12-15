@@ -4,7 +4,7 @@
 
 CodeMCP được thao tác từ chính editor: **ba Sidebar view** gốc, **Control Center** (tab trong editor), Quick Picks/confirmation, status bar và Settings. Không có CLI/TUI/admin website riêng. Threat model của form Control Center ở [Security](../concepts/security.md).
 
-**Chat task luôn do người dùng thao tác:** CodeMCP không tự gửi message vào ChatGPT/Claude Chat theo đường chat task thông thường. Bạn mở chat, tự gửi prompt và dán reply, mọi màn hình ghi rõ điều này; chỉ **managed agent** riêng có opt-in mới tự động.
+**Chat task luôn do người dùng thao tác:** CodeMCP không tự gửi message vào ChatGPT/Claude Web theo đường chat task thông thường. Bạn mở chat, tự gửi prompt và dán reply, mọi màn hình ghi rõ điều này; chỉ **managed agent** riêng có opt-in mới tự động.
 
 ## Sidebar (Activity Bar → CodeMCP): ba view
 
@@ -12,7 +12,7 @@ CodeMCP được thao tác từ chính editor: **ba Sidebar view** gốc, **Cont
 | --- | --- | --- |
 | **Workspace** | Workspace active tại đây/nơi khác/chưa active; gateway `Ready`/`Ready, limited`/`Starting…`/`Reconnecting…`/`Unavailable`/`Stopped`; trạng thái và số managed agents, permission mode, Operations và số approval chờ, Open Control Center | Header: Activate Here, Deactivate, Reconcile (khi blocked), Control Center; menu: Choose Workspace, Copy Diagnostics, Settings; Gateway: Copy Local MCP Connection, Restart Gateway… |
 | **Chat Tasks** | Mỗi chat task một dòng: mục đích được sanitize/cắt ngắn, yêu cầu người dùng tiếp theo, provider. Task cần bạn xuất hiện trước, kèm dòng hành động | Open chat, Paste reply, Log in, Copy prompt, Cancel…, Start again…, Show reply |
-| **Providers** | Trạng thái tóm tắt ChatGPT Web/Claude Chat, browser backend, bước đăng nhập đang mở (Log in, Done signing in, Check sign-in, Log in again) | Log in, Done signing in, Check sign-in, Disconnect, Forget sign-in data; browser backend chooser, Test, installed browser, Close sessions |
+| **Providers** | Trạng thái tóm tắt ChatGPT Web/Claude Web, browser backend, bước đăng nhập đang mở (Log in, Done signing in, Check sign-in, Log in again) | Log in, Done signing in, Check sign-in, Disconnect, Forget sign-in data; browser backend chooser, Test, installed browser, Close sessions |
 
 Click **dòng trạng thái chỉ mở trang Control Center**, không tự restart/cancel/disconnect/forget/sign-in/delete. Những hành động này có nút riêng và confirmation. Empty/failure state giải thích tại sao và bước tiếp theo: `No chat tasks yet` + help, `Chat tasks unavailable` + reason, `Gateway unavailable` thay vì provider state giả khi chưa kết nối gateway.
 

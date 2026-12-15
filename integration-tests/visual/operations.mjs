@@ -195,7 +195,7 @@ try {
   await check("a provider that runs a bot check still loads: the Claude sign-in page is not stuck on the security verification", async () => {
     await runCommand(ed, "CodeMCP: Log in to Provider");
     await sleep(1200);
-    await answerPick(ed, "Claude Chat", 10000);
+    await answerPick(ed, "Claude Web", 10000);
     await sleep(15000);
     const list = await (await fetch(`http://127.0.0.1:${ed.port}/json/list`)).json();
     const tgt = list.find((x) => x.type === "page" && x.url.startsWith("https://claude.ai"));

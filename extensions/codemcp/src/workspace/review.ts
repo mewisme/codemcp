@@ -256,7 +256,7 @@ export async function reviewAssist(a: Args, c: ToolCtx, env: ExecutionEnvelope, 
   const r = c.reviews.get(env, typeof a["reviewId"] === "string" ? a["reviewId"] : "");
   if (r.assist.length > 0) throw new ProtocolError("Conflict", "reviewer agents were already started for this review");
   const provider = typeof a["provider"] === "string" ? a["provider"] : "";
-  if (provider === "") throw new ProtocolError("InvalidRequest", "provider is required (chatgpt-web or claude-chat)");
+  if (provider === "") throw new ProtocolError("InvalidRequest", "provider is required (chatgpt-web or claude-web)");
   const focus = typeof a["focus"] === "string" ? a["focus"].trim().slice(0, 500) : "";
   for (const part of chunks(maskSecrets(r.diffText, []))) {
     // The focus (the caller's own words) is the last paragraph; everything before it is fixed instructions and data.

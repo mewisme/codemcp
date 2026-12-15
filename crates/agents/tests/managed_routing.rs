@@ -47,6 +47,7 @@ fn req(first: &BackendInfo, rest: &[BackendInfo], prompt: &str) -> SpawnRequest 
         fallbacks: rest.to_vec(),
         scopes: vec![Category::Read, Category::Write],
         policy: None,
+        options: None,
         task_prompt: prompt.into(),
         idempotency_key: None,
     }
@@ -334,4 +335,38 @@ fn a_claim_is_pending_from_the_spawn_until_it_is_used_or_expires() {
     assert_eq!(m.claims_pending(), 1);
     clock.advance_secs(3600);
     assert_eq!(m.claims_pending(), 0, "an unused claim expires");
+}
+
+#[test]
+fn spawn_options_reach_every_attempt_and_an_oversized_object_is_refused() {
+    let (m, clock) = rig();
+    let a = backend("a", 1);
+    let mut r = req(&a, &[], "task");
+    r.options = Some(json!({"model": "m-1", "budget": {"maxTurns": 5}}));
+    let out = m.spawn(r).unwrap();
+    let options = |effects: &[Effect]| {
+        effects.iter().find_map(|e| match e {
+            Effect::SpawnAttempt { options, .. } => options.clone(),
+            _ => None,
+        })
+    };
+    assert_eq!(
+        options(&out.effects),
+        Some(json!({"model": "m-1", "budget": {"maxTurns": 5}}))
+    );
+    let (id, ..) = spawned(&out.effects).unwrap();
+    m.attempt_exited(&id, 1, ExitInfo::default()).unwrap();
+    clock.advance_secs(60);
+    assert_eq!(
+        options(&m.tick().unwrap()),
+        Some(json!({"model": "m-1", "budget": {"maxTurns": 5}})),
+        "a retry runs with the same options"
+    );
+
+    let mut big = req(&a, &[], "task");
+    big.options = Some(json!({"note": "x".repeat(MAX_OPTIONS_BYTES + 1)}));
+    assert!(matches!(m.spawn(big), Err(ManagedError::Invalid(_))));
+    let mut not_object = req(&a, &[], "task");
+    not_object.options = Some(json!("model"));
+    assert!(matches!(m.spawn(not_object), Err(ManagedError::Invalid(_))));
 }

@@ -180,8 +180,8 @@ describe("operations: chat tasks", () => {
   it("lists active tasks of all principals without prompt text and cancels as the owner", async () => {
     agents = [
       { agentId: "a1", provider: "chatgpt", state: "working", controller: "alice", generation: 1, createdAtUnixMs: 10, updatedAtUnixMs: 20, promptPreview: "SECRET PROMPT" },
-      { agentId: "a2", provider: "claude-chat", state: "completed", controller: "bob", generation: 1, createdAtUnixMs: 10, updatedAtUnixMs: 20, promptPreview: "x" },
-      { agentId: "a3", provider: "claude-chat", state: "queued", controller: "bob", generation: 0, createdAtUnixMs: 10, updatedAtUnixMs: 20, promptPreview: "x" },
+      { agentId: "a2", provider: "claude-web", state: "completed", controller: "bob", generation: 1, createdAtUnixMs: 10, updatedAtUnixMs: 20, promptPreview: "x" },
+      { agentId: "a3", provider: "claude-web", state: "queued", controller: "bob", generation: 0, createdAtUnixMs: 10, updatedAtUnixMs: 20, promptPreview: "x" },
     ];
     const snap = await snapshot();
     const chats = snap.filter((r) => r.kind === "chat_task");

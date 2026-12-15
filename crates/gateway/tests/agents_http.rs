@@ -238,7 +238,7 @@ async fn a_denied_spawn_never_reaches_the_host_and_tasks_follow_the_active_windo
     let denied = tool(
         &m,
         "agent_spawn",
-        json!({"provider": "claude-chat", "prompt": "x"}),
+        json!({"provider": "claude-web", "prompt": "x"}),
         true,
     )
     .await;

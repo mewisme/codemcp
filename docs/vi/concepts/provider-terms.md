@@ -7,7 +7,7 @@ Các điều khoản được đối chiếu với trang chính thức vào **09
 | Nhà cung cấp | Trang | Điều khoản liên quan | Mức hỗ trợ |
 | --- | --- | --- | --- |
 | ChatGPT Web | `chatgpt.com` | [OpenAI Terms of Use](https://openai.com/policies/terms-of-use), hiệu lực 01/01/2026: cấm tự động/chương trình trích xuất dữ liệu hoặc Output, né rate limit hay biện pháp bảo vệ | `blocked_by_terms` với chat tự động hoặc thu thập output; `interactive_chat` và `interactive_login` được hỗ trợ |
-| Claude Chat | `claude.ai` | [Anthropic Consumer Terms](https://www.anthropic.com/legal/consumer-terms), hiệu lực 08/10/2025: cấm truy cập tự động/phi con người trừ trường hợp API key hoặc được cho phép rõ ràng; cấm scraping và vượt biện pháp bảo vệ | `blocked_by_terms` với chat tự động/thu thập output; `interactive_chat` và `interactive_login` được hỗ trợ |
+| Claude Web | `claude.ai` | [Anthropic Consumer Terms](https://www.anthropic.com/legal/consumer-terms), hiệu lực 08/10/2025: cấm truy cập tự động/phi con người trừ trường hợp API key hoặc được cho phép rõ ràng; cấm scraping và vượt biện pháp bảo vệ | `blocked_by_terms` với chat tự động/thu thập output; `interactive_chat` và `interactive_login` được hỗ trợ |
 
 **Chế độ riêng tư (theo tài liệu trợ giúp chính thức cùng ngày):**
 
@@ -25,4 +25,4 @@ Các điều khoản được đối chiếu với trang chính thức vào **09
 
 CodeMCP có **managed agent** tùy chọn: script có thể nhập nội dung vào ChatGPT Temporary Chat và đọc tool call qua connector của bạn. OpenAI Terms of Use (01/01/2026) cấm trích xuất tự động dữ liệu/Output và vượt hạn chế; không tìm thấy ngoại lệ riêng cho Temporary Chat. Vì vậy **theo câu chữ hiện hành, hoạt động này không phù hợp với điều khoản**.
 
-Tính năng này không được OpenAI hỗ trợ, **mặc định tắt**, chỉ bật khi người dùng xác nhận cảnh báo qua `acknowledgeTerms`; có thể hỏng bất kỳ lúc nào giao diện web đổi. Ngoại lệ không thay đổi phân loại: chat task thông thường vẫn `interactive_chat`; Claude Chat unattended vẫn `blocked_by_terms` và không phải backend managed. Xem [Chat tasks và managed agents](../guides/chat-tasks-and-managed-agents.md).
+Tính năng này không được OpenAI hỗ trợ, **mặc định tắt**, chỉ bật khi người dùng xác nhận cảnh báo qua `acknowledgeTerms`; có thể hỏng bất kỳ lúc nào giao diện web đổi. Ngoại lệ không thay đổi phân loại: chat task thông thường vẫn `interactive_chat`; Claude Web unattended vẫn `blocked_by_terms` và không phải backend managed. Xem [Chat tasks và managed agents](../guides/chat-tasks-and-managed-agents.md).

@@ -663,3 +663,70 @@ async fn error_after_a_tool_ran_continues_with_the_next_request() {
     assert_eq!(port.call_names(), ["write", "complete"]);
     assert_eq!(a.request(1).messages, a.request(2).messages);
 }
+
+#[tokio::test]
+async fn follow_up_run_continues_the_transcript_with_fresh_budgets() {
+    let thinking = ContentBlock::Thinking {
+        text: "plan".into(),
+        signature: Some("sig-9".into()),
+        redacted: false,
+    };
+    let mut first_turn = vec![StreamEvent::BlockDone {
+        index: 0,
+        block: thinking.clone(),
+    }];
+    first_turn.extend(tool_use(1, "t1", "read", p("a")));
+    first_turn.push(StreamEvent::Done {
+        stop_reason: StopReason::ToolUse,
+    });
+    let client = ScriptedClient::new(vec![
+        Script::Events(first_turn),
+        calls(&[("t2", "complete", p("x"))]),
+        calls(&[("t3", "read", p("b"))]),
+        calls(&[("t4", "complete", p("y"))]),
+    ]);
+    let port = complete_port();
+    let route = static_route(client.clone(), None);
+    let mut i1 = input(route.clone());
+    i1.budget.max_turns = 2;
+    i1.budget.max_tool_calls = 2;
+    let first = lp()
+        .run(i1, &port, &RecSink::default(), &CancellationToken::new())
+        .await;
+    assert_eq!(first.stop, Stop::Completed);
+    // user task, assistant(thinking+call), results, assistant(complete call), its result
+    assert_eq!(first.messages.len(), 5);
+    assert_eq!(tool_result_ids(&first.messages[4]), ["t2"]);
+
+    let mut i2 = input(route);
+    i2.task = "now do more".into();
+    i2.checkpoint = Some("ignored".into());
+    i2.budget.max_turns = 2;
+    i2.budget.max_tool_calls = 2;
+    i2.history = first.messages.clone();
+    let second = lp()
+        .run(i2, &port, &RecSink::default(), &CancellationToken::new())
+        .await;
+    assert_eq!(second.stop, Stop::Completed);
+    assert_eq!(second.turns, 2);
+    assert_eq!(second.tool_calls, 2);
+
+    let req = client.request(2);
+    assert_eq!(
+        req.messages[..5],
+        first.messages[..4]
+            .iter()
+            .cloned()
+            .chain([{
+                // the last user message of the first run also carries the follow-up text
+                let mut m = first.messages[4].clone();
+                m.content.push(ContentBlock::text("now do more"));
+                m
+            }])
+            .collect::<Vec<_>>()[..]
+    );
+    assert_eq!(req.messages[1].content[0], thinking);
+    assert_eq!(req.messages[0].content, vec![ContentBlock::text("do it")]);
+    // The follow-up run's transcript extends the seeded one.
+    assert_eq!(second.messages[..5], req.messages[..5]);
+}

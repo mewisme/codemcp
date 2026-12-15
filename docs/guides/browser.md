@@ -63,7 +63,7 @@ user-writable program needs your confirmation naming the file. Installed browser
 
 ## Providers
 
-ChatGPT Web and Claude Chat are used only through the person: the provider tab is opened for them, and what is read
+ChatGPT Web and Claude Web are used only through the person: the provider tab is opened for them, and what is read
 from a page is limited to a few yes/no facts (composer visible, login form visible, challenge visible, host) to show the
 privacy mode and the sign-in status. See [agents.md](chat-tasks-and-managed-agents.md) and [provider-terms.md](../concepts/provider-terms.md).
 

@@ -243,6 +243,7 @@ impl Ctx<'_> {
             workspace_identity: a.workspace_identity.clone(),
             parent_id: a.parent_id.clone(),
             depth: a.depth,
+            options: a.options.clone(),
         });
         Ok(())
     }

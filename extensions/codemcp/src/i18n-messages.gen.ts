@@ -495,7 +495,7 @@ export interface Messages {
   "presentation.copy.chatgpt_web": undefined;
   "presentation.copy.check_sign_in": undefined;
   "presentation.copy.checks_again_later_until_a_check": undefined;
-  "presentation.copy.claude_chat": undefined;
+  "presentation.copy.claude_web": undefined;
   "presentation.copy.closes_the_browser_session_your_saved": undefined;
   "presentation.copy.code_cell": undefined;
   "presentation.copy.code_kernel": undefined;

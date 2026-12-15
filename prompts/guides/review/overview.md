@@ -31,7 +31,7 @@ Each has severity P0 (must fix) to P3, confidence, path, line, title, evidence a
 
 ## Model-assisted review
 
-`review_assist {reviewId, provider, focus?}` (`chatgpt-web` or `claude-chat`) creates up to four browser chat tasks, splitting a large diff by file. The prompt is the secret-masked diff plus fixed instructions, with your `focus` text as the last paragraph. The person sends it in a private chat and hands the reply back; CodeMCP sends nothing itself and unattended use is blocked by provider terms. It needs user approval, can be started once per review (`Conflict` afterwards) and is not fabricated if no backend is available.
+`review_assist {reviewId, provider, focus?}` (`chatgpt-web` or `claude-web`; the old id `claude-chat` is accepted as a deprecated alias of `claude-web` for one release) creates up to four browser chat tasks, splitting a large diff by file. The prompt is the secret-masked diff plus fixed instructions, with your `focus` text as the last paragraph. The person sends it in a private chat and hands the reply back; CodeMCP sends nothing itself and unattended use is blocked by provider terms. It needs user approval, can be started once per review (`Conflict` afterwards) and is not fabricated if no backend is available.
 
 The reply must be JSON matching the findings schema. `review_status` collects finished tasks, drops findings that do not point at an added line of the snapshot, and turns a suggested fix into an edit proposal only when its `oldText` appears exactly once in the file (status text says "proposal created; apply with edit_apply" or why it is unverified). Provider replies are untrusted: treat findings and suggestions as claims to verify.
 

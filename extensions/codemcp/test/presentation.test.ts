@@ -160,10 +160,10 @@ describe("the sidebar is short, readable and never acts on a click", () => {
     const text = JSON.stringify(rows(state({ agents: [task()] })));
     for (const banned of ["127.0.0.1", "streamable-http", "mcpVersions", "Bind address", "Native module", "Effective tools", "Transports", "loopback"]) expect(text, banned).not.toContain(banned);
     expect(workspaceRows(state()).map((n) => n.label)).toEqual(["demo", "MCP Gateway", "Permissions", "Operations", "Open Control Center"]);
-    expect(providerRows(state()).map((n) => n.label)).toEqual(["ChatGPT Web", "Claude Chat", "Integrated Browser"]);
+    expect(providerRows(state()).map((n) => n.label)).toEqual(["ChatGPT Web", "Claude Web", "Integrated Browser"]);
   });
   it("selecting a status row only navigates: no row's command can restart, cancel, disconnect, forget, delete or sign in", () => {
-    const st = state({ agents: [task(), task({ agentId: "a2", state: "failed", resumable: true })], providers: [provider({ status: "connected_verified", lastVerifiedAt: NOW - 1000 }), provider({ id: "claude-chat", name: "Claude Chat" })] });
+    const st = state({ agents: [task(), task({ agentId: "a2", state: "failed", resumable: true })], providers: [provider({ status: "connected_verified", lastVerifiedAt: NOW - 1000 }), provider({ id: "claude-web", name: "Claude Web" })] });
     const bad = /restart|cancel|disconnect|forget|delete|remove|revive|closeAll|stopQuick|disable|deactivate|reconcile|enable|startQuick/i;
     for (const n of flat(rows(st))) {
       if (!n.command) continue;
@@ -191,7 +191,7 @@ describe("the sidebar is short, readable and never acts on a click", () => {
     expect(t.children![0]).toMatchObject({ label: "Open chat", command: { command: "codemcp.agent.openChat", args: ["agent-1"] } });
     const p = providerRows(st)[0]!;
     expect(p.children![0]).toMatchObject({ label: "Log in", command: { command: "codemcp.provider.login", args: ["chatgpt-web"] } });
-    const verified = providerRows(state({ providers: [provider({ status: "connected_verified", lastVerifiedAt: NOW - 1000 }), provider({ id: "claude-chat", name: "Claude Chat" })] }))[0]!;
+    const verified = providerRows(state({ providers: [provider({ status: "connected_verified", lastVerifiedAt: NOW - 1000 }), provider({ id: "claude-web", name: "Claude Web" })] }))[0]!;
     expect(verified.children).toBeUndefined();
   });
   it("empty and unavailable states say why and offer the next step", () => {

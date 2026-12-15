@@ -1547,7 +1547,7 @@ mod tests {
             !g.covers(&env(
                 "agent_spawn",
                 Category::Control,
-                json!({"prompt": "a", "provider": "claude-chat"}),
+                json!({"prompt": "a", "provider": "claude-web"}),
                 1
             )),
             "a grant for one provider never covers another"
@@ -1681,7 +1681,7 @@ mod tests {
         assert!(shown[0].contains("⟦U+200B⟧"));
         let read = summary(
             "agent_spawn",
-            &json!({"provider": "claude-chat", "prompt": "p".repeat(5000)}),
+            &json!({"provider": "claude-web", "prompt": "p".repeat(5000)}),
         );
         assert!(read[0].contains("characters not shown"));
         let w = summary(
@@ -1887,7 +1887,7 @@ mod tests {
             );
         }
         let a = json!({"provider": "chatgpt-web", "prompt": "x"});
-        let b = json!({"provider": "claude-chat", "prompt": "x"});
+        let b = json!({"provider": "claude-web", "prompt": "x"});
         assert_ne!(
             grant_scope("agent_spawn", &a),
             grant_scope("agent_spawn", &b)
@@ -1899,11 +1899,11 @@ mod tests {
         );
         let assist = summary(
             "review_assist",
-            &json!({"reviewId": "r1", "provider": "claude-chat"}),
+            &json!({"reviewId": "r1", "provider": "claude-web"}),
         )
         .join(" ");
         assert!(
-            assist.contains("claude-chat") && assist.contains("YOU would send"),
+            assist.contains("claude-web") && assist.contains("YOU would send"),
             "{assist}"
         );
         assert!(review("agent_revive", &json!({"message": "z".repeat(1501)})).is_err());

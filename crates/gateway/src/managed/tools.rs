@@ -502,6 +502,7 @@ impl ManagedRuntime {
                 fallbacks,
                 scopes,
                 policy,
+                options: spawn_options(a)?,
                 task_prompt: prompt.to_owned(),
                 idempotency_key: env.idempotency_key.clone(),
             })
@@ -693,6 +694,48 @@ impl ManagedRuntime {
             }
         });
     }
+}
+
+/// What an `agent_spawn` asks of the backend beyond its scopes: `model`, `effort`, `workload` and `budget` (turn,
+/// tool call, token and wall-clock ceilings). Validated here; a backend that has no use for an option ignores it.
+fn spawn_options(a: &Value) -> Result<Option<Value>, ProtocolError> {
+    let mut out = serde_json::Map::new();
+    for (key, max) in [("model", 128usize), ("effort", 32)] {
+        if let Some(v) = a.get(key).filter(|v| !v.is_null()) {
+            let s = v
+                .as_str()
+                .filter(|s| !s.is_empty() && s.len() <= max && !s.chars().any(char::is_control))
+                .ok_or_else(|| invalid(&format!("{key} must be a short text")))?;
+            out.insert(key.to_owned(), json!(s));
+        }
+    }
+    if let Some(v) = a.get("workload").filter(|v| !v.is_null()) {
+        let s = v.as_str().unwrap_or("");
+        if !["light", "coding", "reasoning", "multimodal"].contains(&s) {
+            return Err(invalid(
+                "workload must be light, coding, reasoning or multimodal",
+            ));
+        }
+        out.insert("workload".to_owned(), json!(s));
+    }
+    if let Some(b) = a.get("budget").filter(|v| !v.is_null()) {
+        let obj = b
+            .as_object()
+            .ok_or_else(|| invalid("budget must be an object"))?;
+        let mut clean = serde_json::Map::new();
+        for (k, v) in obj {
+            if !["maxTurns", "maxToolCalls", "maxTokens", "maxWallSeconds"].contains(&k.as_str()) {
+                return Err(invalid("unknown budget field"));
+            }
+            let n = v
+                .as_u64()
+                .filter(|n| *n >= 1)
+                .ok_or_else(|| invalid("budget values must be positive whole numbers"))?;
+            clean.insert(k.clone(), json!(n));
+        }
+        out.insert("budget".to_owned(), Value::Object(clean));
+    }
+    Ok((!out.is_empty()).then_some(Value::Object(out)))
 }
 
 fn crate_now() -> i64 {

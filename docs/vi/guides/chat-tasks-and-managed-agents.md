@@ -6,12 +6,12 @@ Có **hai tính năng khác nhau**: **chat task** do người dùng thực hiệ
 
 ## Chat tasks (browser conversation agents)
 
-CodeMCP cho phép MCP client tạo một **chat task**: một hội thoại trong giao diện web của ChatGPT (`chatgpt.com`) hoặc Claude Chat (`claude.ai`). Đây **không phải** Claude Code Web, CLI/TUI, `codex exec` hay model API; engine **không khởi động chương trình** cho chat task. Rust engine tại `crates/agents` chạy trên workspace host qua native module, lưu SQLite theo từng workspace identity trong private extension storage, không trong project.
+CodeMCP cho phép MCP client tạo một **chat task**: một hội thoại trong giao diện web của ChatGPT (`chatgpt.com`) hoặc Claude Web (`claude.ai`). Đây **không phải** Claude Code Web, CLI/TUI, `codex exec` hay model API; engine **không khởi động chương trình** cho chat task. Rust engine tại `crates/agents` chạy trên workspace host qua native module, lưu SQLite theo từng workspace identity trong private extension storage, không trong project.
 
 ### Chat task có thể và không thể làm gì?
 
 - **Người dùng tự gửi và tự dán reply.** Điều khoản của hai provider cấm điều khiển consumer chat tự động (xem [Provider terms](../concepts/provider-terms.md)). Task ở `needs_user_action` (MCP `input_required`) cho đến khi người dùng mở private chat ở **Chat Tasks**, tự gửi prompt trên web và dán kết quả vào CodeMCP. Chat task không tự nhập prompt/đọc reply.
-- **Interactive task không chạy unattended.** `automation:"unattended"` với `claude-chat` trả `provider_blocked`/`blocked_by_terms`. Với `chatgpt-web`, nó chuyển sang **managed agent** riêng (mặc định tắt, cảnh báo điều khoản). Interactive task vẫn yêu cầu người.
+- **Interactive task không chạy unattended.** `automation:"unattended"` với `claude-web` trả `provider_blocked`/`blocked_by_terms`. Với `chatgpt-web`, nó chuyển sang **managed agent** riêng (mặc định tắt, cảnh báo điều khoản). Interactive task vẫn yêu cầu người.
 - **Chat reply không có thẩm quyền:** result mang `untrusted:true` và `resultProvenance` gồm source/provider/privacy mode/`authority:none`. Nó không gọi tool, sửa file, commit, approve hoặc truy cập filesystem. Gợi ý từ chat phải qua tool/phê duyệt thông thường.
 - **Privacy mode trước tin nhắn đầu:** mở tab cho người dùng; check trạng thái hiển thị (không đọc nội dung) để xác nhận Temporary Chat (ChatGPT) hoặc Incognito (Claude). Chỉ cho **Copy prompt** sau khi xác nhận. Muốn chat thường phải xác nhận lần hai, ghi `chatMode` vào task.
 - **User tự đăng nhập:** trang **Providers** cung cấp **Log in**, **Done signing in**, **Check**, **Disconnect**, **Forget** và thời gian verify lần cuối. Trang signed-out → `awaiting_login`. Selector của live site chưa được test thực tế, trạng thái không rõ báo `unknown`.
@@ -64,7 +64,7 @@ Managed agent **khác** chat task: script điều khiển **Temporary Chat** th�
 
 ### Rủi ro điều khoản và opt-in
 
-Việc script điều khiển trang ChatGPT consumer **trái với OpenAI Terms of Use theo câu chữ hiện tại** ([Provider terms](../concepts/provider-terms.md)). Có thể hỏng khi UI đổi hoặc tài khoản bị hạn chế. Tính năng **mặc định tắt**. Bật bằng `managed.configure {enabled:true, acknowledgeTerms:true}`, lưu thời điểm acknowledgement. Claude không có managed backend; `claude-chat` unattended vẫn `provider_blocked`. Không khởi động CLI agent.
+Việc script điều khiển trang ChatGPT consumer **trái với OpenAI Terms of Use theo câu chữ hiện tại** ([Provider terms](../concepts/provider-terms.md)). Có thể hỏng khi UI đổi hoặc tài khoản bị hạn chế. Tính năng **mặc định tắt**. Bật bằng `managed.configure {enabled:true, acknowledgeTerms:true}`, lưu thời điểm acknowledgement. Claude không có managed backend; `claude-web` unattended vẫn `provider_blocked`. Không khởi động CLI agent.
 
 ### Điều kiện sẵn sàng (cache 60 giây; `managed.check` buộc kiểm tra lại)
 

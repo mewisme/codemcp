@@ -44,7 +44,7 @@ try {
   await shot("04-cc-overview-real-dark-1440x900");
 
   // ---- fixtures: states a machine cannot reach on demand
-  const fx = { agents, browser: browserOk, providers: [prov("chatgpt-web", "ChatGPT Web", "connected_verified", { lastVerifiedAt: NOW - 600_000 }), prov("claude-chat", "Claude Chat", "unknown_stale", { lastVerifiedAt: NOW - 7_200_000 })] };
+  const fx = { agents, browser: browserOk, providers: [prov("chatgpt-web", "ChatGPT Web", "connected_verified", { lastVerifiedAt: NOW - 600_000 }), prov("claude-web", "Claude Web", "unknown_stale", { lastVerifiedAt: NOW - 7_200_000 })] };
   await setFixture(ed, fx);
   await shot("05-sidebar-fx-mixed-dark-1440x900");
   for (const w of [220, 280, 340, 480]) {

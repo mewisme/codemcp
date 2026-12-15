@@ -30,6 +30,7 @@ impl ManagedRuntime {
                     claim_secret,
                     workspace_identity,
                     parent_id,
+                    options,
                     ..
                 } => {
                     let spec = AttemptSpec {
@@ -42,6 +43,7 @@ impl ManagedRuntime {
                         workspace_identity,
                         parent_id,
                         generation: None,
+                        options,
                     };
                     handles.push(tokio::spawn(async move { me.run_attempt(spec).await }));
                 }

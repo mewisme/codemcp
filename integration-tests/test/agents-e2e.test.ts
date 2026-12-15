@@ -138,7 +138,7 @@ describe("browser chat tasks through the whole chain", () => {
     expect(last).toMatchObject({ resultType: "complete", taskId });
     expect(["completed", "working"]).toContain(last["status"]);
 
-    const plain = await rpc(ep, "tools/call", { name: "agent_spawn", arguments: { provider: "claude-chat", prompt: "second" } }, false);
+    const plain = await rpc(ep, "tools/call", { name: "agent_spawn", arguments: { provider: "claude-web", prompt: "second" } }, false);
     expect(plain["result"].resultType).toBe("complete");
     const agentId = plain["result"].structuredContent.agentId as string;
     expect(plain["result"].structuredContent._task).toBeUndefined();
@@ -172,7 +172,7 @@ describe("browser chat tasks through the whole chain", () => {
     expect(c.isError).toBe(false);
     const done = await client.callTool({ name: "agent_wait", arguments: { agentId, timeoutMs: 15000 } });
     expect((done.structuredContent as any).state).toBe("cancelled");
-    const blocked = await client.callTool({ name: "agent_spawn", arguments: { provider: "claude-chat", prompt: "alone", automation: "unattended" } });
+    const blocked = await client.callTool({ name: "agent_spawn", arguments: { provider: "claude-web", prompt: "alone", automation: "unattended" } });
     expect((blocked.structuredContent as any)).toMatchObject({ state: "provider_blocked", error: "blocked_by_terms" });
     const none = await client.callTool({ name: "agent_get", arguments: { agentId: "agent-doesnotexist" } });
     expect(none.isError).toBe(true);

@@ -41,6 +41,12 @@ impl Manager {
         if let Some(p) = &req.policy {
             p.validate()?;
         }
+        if let Some(o) = &req.options {
+            let text = serde_json::to_string(o).unwrap_or_default();
+            if !o.is_object() || text.len() > MAX_OPTIONS_BYTES {
+                return Err(invalid("spawn options must be a small JSON object"));
+            }
+        }
         let scopes = normalize_scopes(&req.scopes);
         let (outcome, effects) = self.run(true, |c| {
             if let Some(key) = &req.idempotency_key {
@@ -176,6 +182,7 @@ impl Manager {
                 completion_history: Vec::new(),
                 candidates: candidates.clone(),
                 policy,
+                options: req.options.clone(),
             };
             insert_agent(c.tx, &a)?;
             record_event(c.tx, &a.id, c.now, "state", "admitted")?;

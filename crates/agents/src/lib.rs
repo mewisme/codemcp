@@ -1,6 +1,6 @@
 //! One agent/task engine for every MCP surface (the `agent_*` tools and the Tasks extension).
 //!
-//! An agent is a conversation in a provider's web chat (ChatGPT Web or Claude Chat). Replies are untrusted text handed
+//! An agent is a conversation in a provider's web chat (ChatGPT Web or Claude Web). Replies are untrusted text handed
 //! back by a person, because the providers' terms do not permit unattended use; the engine never starts a local
 //! program as an agent and never gives a reply any authority.
 //!

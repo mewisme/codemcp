@@ -624,17 +624,17 @@ async fn spawn_is_gated_by_the_opt_in_the_readiness_and_the_provider() {
         .await;
     assert!(!is_error(&r), "{}", text(&r));
     assert_eq!(h.log.count("agent_spawn"), 1);
-    // claude-chat is not a managed backend: an unattended spawn on it is refused before anyone is asked, and it is
+    // claude-web is not a managed backend: an unattended spawn on it is refused before anyone is asked, and it is
     // never shown as an ordinary chat task.
     let prompts_before = h.log.prompts.lock().unwrap().len();
     let r = parent
         .call(
             "agent_spawn",
-            json!({"provider": "claude-chat", "prompt": "alone", "automation": "unattended"}),
+            json!({"provider": "claude-web", "prompt": "alone", "automation": "unattended"}),
         )
         .await;
     assert!(is_error(&r));
-    assert!(text(&r).contains("claude-chat"), "{}", text(&r));
+    assert!(text(&r).contains("claude-web"), "{}", text(&r));
     assert_eq!(h.log.count("agent_spawn"), 1, "nothing reached the host");
     assert_eq!(
         h.log.prompts.lock().unwrap().len(),

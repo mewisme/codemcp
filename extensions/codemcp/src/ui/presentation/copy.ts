@@ -6,7 +6,7 @@ import { t } from "../../i18n.js";
 
 export function providerName(id: string): string {
   if (id === "chatgpt-web") return t("presentation.copy.chatgpt_web");
-  if (id === "claude-chat") return t("presentation.copy.claude_chat");
+  if (id === "claude-web") return t("presentation.copy.claude_web");
   return plain(id, 40);
 }
 

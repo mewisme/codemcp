@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 
 /// Largest stored task prompt, and largest follow-up message.
 pub const MAX_PROMPT_BYTES: usize = 16 * 1024;
+/// Largest serialized spawn options object.
+pub const MAX_OPTIONS_BYTES: usize = 4 * 1024;
 /// Largest summary derived from the prompt, in characters.
 pub const MAX_SUMMARY_CHARS: usize = 512;
 /// Largest checkpoint text.

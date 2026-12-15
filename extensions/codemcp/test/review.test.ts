@@ -220,10 +220,10 @@ describe("reviewer agents", () => {
     changed();
     const id = sc(await run("review_diff", {}))["reviewId"] as string;
     withEngine = false;
-    await expect(run("review_assist", { reviewId: id, provider: "claude-chat" })).rejects.toMatchObject({ code: "UnsupportedCapability" });
+    await expect(run("review_assist", { reviewId: id, provider: "claude-web" })).rejects.toMatchObject({ code: "UnsupportedCapability" });
     expect(sc(await run("review_status", { reviewId: id }))["mode"]).toBe("static-only");
     withEngine = true;
-    const started = await run("review_assist", { reviewId: id, provider: "claude-chat" });
+    const started = await run("review_assist", { reviewId: id, provider: "claude-web" });
     await handBack(started, "this is prose, not the findings document");
     const done = await finishAgents(id);
     expect(sc(done)["verdict"]).toBe("incomplete");

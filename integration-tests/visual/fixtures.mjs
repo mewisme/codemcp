@@ -3,17 +3,17 @@
 export const NOW = Date.now();
 export const agents = [
   { agentId: "task-a1", state: "needs_user_action", provider: "chatgpt-web", promptPreview: "Summarise the open pull requests and list anything blocking the release", createdAtUnixMs: NOW - 540_000, updatedAtUnixMs: NOW - 120_000, attempt: 1 },
-  { agentId: "task-a2", state: "needs_user_action", provider: "claude-chat", promptPreview: "Review the retry logic in the sync client", chatMode: "incognito-chat", createdAtUnixMs: NOW - 900_000, updatedAtUnixMs: NOW - 300_000, attempt: 1 },
+  { agentId: "task-a2", state: "needs_user_action", provider: "claude-web", promptPreview: "Review the retry logic in the sync client", chatMode: "incognito-chat", createdAtUnixMs: NOW - 900_000, updatedAtUnixMs: NOW - 300_000, attempt: 1 },
   { agentId: "task-a3", state: "awaiting_login", provider: "chatgpt-web", promptPreview: "Draft release notes from the changelog", createdAtUnixMs: NOW - 60_000, updatedAtUnixMs: NOW - 60_000, attempt: 1 },
-  { agentId: "task-a4", state: "completed", provider: "claude-chat", promptPreview: "Explain the failing integration test", chatMode: "incognito-chat", resultJson: { summary: "x" }, result: "x", createdAtUnixMs: NOW - 7_200_000, updatedAtUnixMs: NOW - 3_600_000, attempt: 1 },
+  { agentId: "task-a4", state: "completed", provider: "claude-web", promptPreview: "Explain the failing integration test", chatMode: "incognito-chat", resultJson: { summary: "x" }, result: "x", createdAtUnixMs: NOW - 7_200_000, updatedAtUnixMs: NOW - 3_600_000, attempt: 1 },
   { agentId: "task-a5", state: "provider_blocked", provider: "chatgpt-web", promptPreview: "Run this unattended every night", automation: "unattended", createdAtUnixMs: NOW - 86_400_000, updatedAtUnixMs: NOW - 86_400_000, attempt: 1 },
-  { agentId: "task-a6", state: "interrupted", provider: "claude-chat", promptPreview: "Compare the two caching strategies", resumable: true, createdAtUnixMs: NOW - 172_800_000, updatedAtUnixMs: NOW - 172_000_000, attempt: 2 },
+  { agentId: "task-a6", state: "interrupted", provider: "claude-web", promptPreview: "Compare the two caching strategies", resumable: true, createdAtUnixMs: NOW - 172_800_000, updatedAtUnixMs: NOW - 172_000_000, attempt: 2 },
 ];
 export const prov = (id, name, status, extra = {}) => ({ id, name, status, lastVerifiedAt: null, privacyMode: id === "chatgpt-web" ? "temporary-chat-unpersonalized" : "incognito-chat", ttlMs: 3_600_000, ...extra });
 export const browserOk = { backend: "integrated", externalEnabled: false, adapters: [{ adapter: "integrated", state: "available" }, { adapter: "external", state: "disabled", reason: "off until you choose a browser" }], sessions: [] };
 export const tcall = (i) => { const tool = ["read_file", "search_text", "run_command", "edit_file", "git_status"][i % 5]; const status = i === 2 ? "denied" : i === 7 ? "failed" : "completed"; return { firstSeq: 100 - i, spanId: `sp-${String(i).padStart(32, "0")}`, traceId: "tr-fx", parentOperationId: null, operationId: status === "denied" ? null : `op-${i}`, tool, category: ["read", "read", "execute", "write", "read"][i % 5], principal: ["chatgpt-connector", "claude-desktop"][i % 2], ingress: "local-http", workspace: status === "denied" ? null : "ws-fx", generation: 1, agentId: null, attempt: null, startedMs: NOW - i * 45_000, finishedMs: NOW - i * 45_000 + 120, status, outcome: status === "completed" ? "ok" : status === "denied" ? "ApprovalDenied" : "Conflict", approval: i % 5 === 2 || i % 5 === 3 ? "once" : "none", mode: null, durationMs: 120 + i * 7, summary: tool, input: { state: "redacted", bytes: 80 }, output: { state: status === "denied" ? "not_applicable" : "captured", bytes: 900 }, delivery: "not_tracked", lastSeq: 120 - i, epoch: 1 }; };
 export const trace = { stream: "live", paused: false, newCount: 0, scope: "workspace", text: "", status: "all", rows: Array.from({ length: 14 }, (_, i) => tcall(i)), total: 14, counts: { all: 14, running: 0, failed: 1, denied: 1 }, hasMore: false, loaded: true, tab: "overview", excerpts: {}, health: { available: true, state: "ok", calls: 14, events: 42, indexBytes: 65536, payloadBytes: 40960, policy: { mode: "safe_full", debugExpiresMs: null, ttlDays: 30, maxBytes: 268435456, maxCalls: 50000, maxPayloadBytes: 262144 } } };
-export const fx = { agents, browser: browserOk, providers: [prov("chatgpt-web", "ChatGPT Web", "connected_verified", { lastVerifiedAt: NOW - 600_000 }), prov("claude-chat", "Claude Chat", "unknown_stale", { lastVerifiedAt: NOW - 7_200_000 })] };
+export const fx = { agents, browser: browserOk, providers: [prov("chatgpt-web", "ChatGPT Web", "connected_verified", { lastVerifiedAt: NOW - 600_000 }), prov("claude-web", "Claude Web", "unknown_stale", { lastVerifiedAt: NOW - 7_200_000 })] };
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------
 // Rich fixtures: enough rows on every page for the tables to show sorting, filters, pages and row actions. Every list is built by a
@@ -170,7 +170,7 @@ const AGENT_PROMPTS = [
 export const richAgents = Array.from({ length: 16 }, (_, i) => {
   const state = at(AGENT_STATES, i);
   return {
-    agentId: `task-${pad(i + 1)}`, state, provider: i % 3 === 2 ? "claude-chat" : "chatgpt-web", promptPreview: at(AGENT_PROMPTS, i * 3 + (i >> 1)),
+    agentId: `task-${pad(i + 1)}`, state, provider: i % 3 === 2 ? "claude-web" : "chatgpt-web", promptPreview: at(AGENT_PROMPTS, i * 3 + (i >> 1)),
     ...(i % 3 !== 1 ? { chatMode: i % 3 === 2 ? "incognito-chat" : "temporary-chat-unpersonalized" } : {}), ...(state === "completed" || state === "idle" ? { resultJson: { summary: "ok" }, result: "A short reply the person pasted back." } : {}),
     ...(state === "interrupted" || state === "failed" || state === "uncertain" ? { resumable: true } : {}), ...(state === "failed" ? { error: "The chat page did not load within 60 s." } : {}), ...(i % 5 === 4 ? { parentId: "task-001" } : {}),
     ...(state === "provider_blocked" ? { automation: "unattended" } : {}), createdAtUnixMs: NOW - (i + 1) * 40 * MIN, updatedAtUnixMs: NOW - (i + 1) * 17 * MIN, attempt: 1 + (i % 3 === 1 ? 1 : 0),
@@ -178,13 +178,13 @@ export const richAgents = Array.from({ length: 16 }, (_, i) => {
 });
 export const richProviders = [
   prov("chatgpt-web", "ChatGPT Web", "connected_verified", { lastVerifiedAt: NOW - 600_000, loginTabOpen: false }),
-  prov("claude-chat", "Claude Chat", "unknown_stale", { lastVerifiedAt: NOW - 7_200_000 }),
+  prov("claude-web", "Claude Web", "unknown_stale", { lastVerifiedAt: NOW - 7_200_000 }),
 ];
 export const richBrowser = {
   backend: "integrated", externalEnabled: true,
   adapters: [{ adapter: "integrated", state: "available" }, { adapter: "external", state: "available", reason: null }],
   sessions: [
-    { id: "bs-0001", adapter: "integrated", provider: "chatgpt-web", taskId: "task-001" }, { id: "bs-0002", adapter: "integrated", provider: "claude-chat", taskId: "task-003" },
+    { id: "bs-0001", adapter: "integrated", provider: "chatgpt-web", taskId: "task-001" }, { id: "bs-0002", adapter: "integrated", provider: "claude-web", taskId: "task-003" },
     { id: "bs-0003", adapter: "external", provider: null, taskId: null }, { id: "bs-0004", adapter: "integrated", provider: null, taskId: "task-006" },
   ],
 };

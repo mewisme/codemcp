@@ -341,6 +341,7 @@ pub fn input(route: Arc<dyn RouteSource>) -> RunInput {
         effort: None,
         thinking: None,
         max_output_tokens: 1024,
+        history: Vec::new(),
     }
 }
 

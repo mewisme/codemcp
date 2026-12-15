@@ -47,7 +47,20 @@ pub struct ProviderDef {
     pub privacy_label: &'static str,
 }
 
-/// The two providers. Claude Chat is NOT Claude Code on the web.
+/// The id the Claude provider had before 0.3.0 (`claude-web` now).
+const LEGACY_CLAUDE_CHAT: &str = "claude-chat";
+
+/// Moves the browser profile saved under the old Claude id to the new one, so an existing sign-in keeps working. Only a
+/// whole directory rename, and only when the new one does not exist yet; a failure leaves everything as it was.
+pub fn migrate_legacy_profiles(profile_root: &std::path::Path) {
+    let auth = profile_root.join("auth");
+    let (old, new) = (auth.join(LEGACY_CLAUDE_CHAT), auth.join("claude-web"));
+    if old.is_dir() && !new.exists() {
+        let _ = std::fs::rename(&old, &new);
+    }
+}
+
+/// The two providers. Claude Web is NOT Claude Code on the web.
 pub const PROVIDERS: [ProviderDef; 2] = [
     ProviderDef {
         id: "chatgpt-web",
@@ -63,8 +76,8 @@ pub const PROVIDERS: [ProviderDef; 2] = [
         privacy_label: "Temporary Chat",
     },
     ProviderDef {
-        id: "claude-chat",
-        name: "Claude Chat",
+        id: "claude-web",
+        name: "Claude Web",
         origin: "https://claude.ai",
         login_url: "https://claude.ai/login",
         unattended_grade: "blocked_by_terms",
@@ -167,13 +180,22 @@ impl AuthRecord {
     }
 
     fn from_json(v: &Value) -> Option<Self> {
-        let provider = v["provider"].as_str()?.to_owned();
+        // 0.3.0 renamed claude-chat to claude-web; a record saved under the old id is the same provider.
+        let current = |id: &str| {
+            if id == LEGACY_CLAUDE_CHAT {
+                "claude-web"
+            } else {
+                id
+            }
+            .to_owned()
+        };
+        let provider = current(v["provider"].as_str()?);
         super::providers::provider(&provider)?;
         let s = |k: &str| v[k].as_str().map(str::to_owned);
         Some(Self {
             provider,
             adapter: s("adapter"),
-            profile_ref: s("profileRef"),
+            profile_ref: s("profileRef").map(|r| current(&r)),
             status: Status::parse(v["status"].as_str().unwrap_or("")),
             last_verified_at: v["lastVerifiedAt"].as_u64(),
             verification_method: s("verificationMethod"),
@@ -281,7 +303,7 @@ const CLAUDE_MODE_SCRIPT: &str = r#"(() => {
 fn mode_script_for(id: &str) -> Option<&'static str> {
     match id {
         "chatgpt-web" => Some(CHATGPT_MODE_SCRIPT),
-        "claude-chat" => Some(CLAUDE_MODE_SCRIPT),
+        "claude-web" => Some(CLAUDE_MODE_SCRIPT),
         _ => None,
     }
 }
@@ -289,7 +311,7 @@ fn mode_script_for(id: &str) -> Option<&'static str> {
 fn script_for(id: &str) -> Option<&'static str> {
     match id {
         "chatgpt-web" => Some(CHATGPT_SCRIPT),
-        "claude-chat" => Some(CLAUDE_SCRIPT),
+        "claude-web" => Some(CLAUDE_SCRIPT),
         _ => None,
     }
 }
@@ -1080,16 +1102,44 @@ mod tests {
     }
 
     #[test]
+    fn a_state_saved_under_the_old_claude_id_loads_as_claude_web() {
+        let d = dir("legacy");
+        let path = d.join("providers.json");
+        std::fs::write(
+            &path,
+            r#"{"records":[{"provider":"claude-chat","adapter":"external","profileRef":"claude-chat","status":"connected_verified","lastVerifiedAt":7}]}"#,
+        )
+        .unwrap();
+        let p = Providers::open(path, DEFAULT_TTL_MS, HashMap::new());
+        let r = p.record("claude-web");
+        assert_eq!(r.status, Status::ConnectedVerified);
+        assert_eq!(r.last_verified_at, Some(7));
+        assert_eq!(r.profile_ref.as_deref(), Some("claude-web"));
+
+        let root = d.join("profiles");
+        std::fs::create_dir_all(root.join("auth/claude-chat")).unwrap();
+        std::fs::write(root.join("auth/claude-chat/Cookies"), "x").unwrap();
+        migrate_legacy_profiles(&root);
+        assert!(root.join("auth/claude-web/Cookies").exists());
+        assert!(!root.join("auth/claude-chat").exists());
+        // A profile that already exists under the new id is never replaced.
+        std::fs::create_dir_all(root.join("auth/claude-chat")).unwrap();
+        migrate_legacy_profiles(&root);
+        assert!(root.join("auth/claude-chat").exists());
+        assert!(root.join("auth/claude-web/Cookies").exists());
+    }
+
+    #[test]
     fn records_persist_without_secrets_and_ignore_garbage() {
         let d = dir("store");
         let path = d.join("providers.json");
         let p = Providers::open(path.clone(), DEFAULT_TTL_MS, HashMap::new());
-        p.update("claude-chat", |r| {
+        p.update("claude-web", |r| {
             r.status = Status::ConnectedVerified;
             r.last_verified_at = Some(42);
             r.verification_method = Some("in-context-ui".to_owned());
             r.adapter = Some("external".to_owned());
-            r.profile_ref = Some("claude-chat".to_owned());
+            r.profile_ref = Some("claude-web".to_owned());
         })
         .unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
@@ -1100,16 +1150,13 @@ mod tests {
             );
         }
         let again = Providers::open(path.clone(), DEFAULT_TTL_MS, HashMap::new());
-        assert_eq!(
-            again.record("claude-chat").status,
-            Status::ConnectedVerified
-        );
-        assert_eq!(again.record("claude-chat").last_verified_at, Some(42));
+        assert_eq!(again.record("claude-web").status, Status::ConnectedVerified);
+        assert_eq!(again.record("claude-web").last_verified_at, Some(42));
         assert_eq!(again.record("chatgpt-web").status, Status::NotConnected);
         std::fs::write(&path, "{ not json").unwrap();
         let broken = Providers::open(path.clone(), DEFAULT_TTL_MS, HashMap::new());
         assert_eq!(
-            broken.record("claude-chat").status,
+            broken.record("claude-web").status,
             Status::NotConnected,
             "a corrupt file is never trusted"
         );
@@ -1140,8 +1187,8 @@ mod tests {
         }
         assert!(
             provider("claude-code-web").is_none(),
-            "Claude Chat is not Claude Code on the web"
+            "Claude Web is not Claude Code on the web"
         );
-        assert_eq!(provider("claude-chat").unwrap().origin, "https://claude.ai");
+        assert_eq!(provider("claude-web").unwrap().origin, "https://claude.ai");
     }
 }

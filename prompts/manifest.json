@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "digest": "1811a5c2dff4190be1242523d9b9a546aca73bc7bfddb9360aed78d2baf2deea",
+  "digest": "ff9c1aa1c78b03f2575f29a0717509a69b6d56b8c66baf5cb3fbc6d8f9265f09",
   "tools": [
     {
       "name": "agent_cancel",
@@ -54,8 +54,8 @@
     },
     {
       "name": "agent_spawn",
-      "revision": "c50a57865b556a786a1d6036f0d9d0b88d3337276c1b8ef28ecbddf416ed1801",
-      "bytes": 758
+      "revision": "a07a6f1af1d20154104b3d2020bc9bde2c84cdde0d172a56f4fab3ffebc9d602",
+      "bytes": 843
     },
     {
       "name": "agent_wait",
@@ -533,8 +533,8 @@
         "eval/tools"
       ],
       "template": false,
-      "revision": "96767196558222c5bfa2b5975df940ea874e24144b5b9d748215db802f4f304a",
-      "bytes": 10457
+      "revision": "ff0df240cc91f1134835e1256389762e6df4d7c2ba27faf8f01f13779a3656cd",
+      "bytes": 10454
     },
     {
       "id": "ast/search",
@@ -994,8 +994,8 @@
         "git/draft"
       ],
       "template": false,
-      "revision": "0ccfc573ff4432e7dc1a8be5892e8fc6821a8f964744ae64b469548ab4556602",
-      "bytes": 3329
+      "revision": "c9512f92b094bf2bcad6edba8e61dfc1bda12b642e29ce75246b1eedfbf56b93",
+      "bytes": 3420
     },
     {
       "id": "status",

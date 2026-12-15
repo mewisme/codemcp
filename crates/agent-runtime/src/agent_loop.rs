@@ -42,6 +42,10 @@ pub struct RunInput {
     pub thinking: Option<ThinkingConfig>,
     /// Output cap per request.
     pub max_output_tokens: u32,
+    /// Transcript of an earlier run (`RunOutcome::messages`). When non-empty the run starts
+    /// from it and appends `task` as a new user message; `checkpoint` is then ignored and
+    /// the budget, nudge and counters start fresh. Empty for a first run.
+    pub history: Vec<Message>,
 }
 
 /// Why the run ended.
@@ -83,6 +87,9 @@ pub struct RunOutcome {
     pub turns: u32,
     /// Tool calls dispatched to the port.
     pub tool_calls: u32,
+    /// The full in-memory transcript at the end of the run (assistant blocks verbatim,
+    /// elided placeholders as they stand). Pass it as `RunInput::history` to continue.
+    pub messages: Vec<Message>,
 }
 
 /// Loop tuning (everything else is in [`RunInput`]).
@@ -191,8 +198,12 @@ impl AgentLoop {
         cancel: &CancellationToken,
     ) -> RunOutcome {
         let mut acc = Counters::default();
-        let stop = self.drive(&input, port, sink, cancel, &mut acc).await;
+        let mut messages = Vec::new();
+        let stop = self
+            .drive(&input, port, sink, cancel, &mut acc, &mut messages)
+            .await;
         RunOutcome {
+            messages,
             stop,
             usage_total: acc.usage,
             turns: acc.turns,
@@ -224,16 +235,22 @@ impl AgentLoop {
         sink: &dyn RunSink,
         cancel: &CancellationToken,
         acc: &mut Counters,
+        messages: &mut Vec<Message>,
     ) -> Stop {
         if let Err(e) = input.budget.validate() {
             return Stop::InvalidBudget(e);
         }
         let started = self.clock.now();
-        let first = match &input.checkpoint {
-            Some(c) => format!("{}\n\n{c}", input.task),
-            None => input.task.clone(),
-        };
-        let mut messages = vec![Message::user_text(first)];
+        if input.history.is_empty() {
+            let first = match &input.checkpoint {
+                Some(c) => format!("{}\n\n{c}", input.task),
+                None => input.task.clone(),
+            };
+            messages.push(Message::user_text(first));
+        } else {
+            messages.clone_from(&input.history);
+            push_user_text(messages, &input.task);
+        }
         let mut nudged = false;
         let mut last_label: Option<RouteLabel> = None;
 
@@ -248,15 +265,7 @@ impl AgentLoop {
             let specs: Vec<ToolSpec> = tools.iter().map(|t| t.spec.clone()).collect();
 
             let turn = match self
-                .request(
-                    input,
-                    &specs,
-                    &mut messages,
-                    sink,
-                    cancel,
-                    acc,
-                    &mut last_label,
-                )
+                .request(input, &specs, messages, sink, cancel, acc, &mut last_label)
                 .await
             {
                 Ok(t) => t,
@@ -296,7 +305,7 @@ impl AgentLoop {
                 }
                 nudged = true;
                 sink.event("nudge", "asked the model to call the completion tool");
-                push_user_text(&mut messages, NUDGE_MESSAGE);
+                push_user_text(messages, NUDGE_MESSAGE);
                 continue;
             }
             let env = Env {
@@ -310,7 +319,10 @@ impl AgentLoop {
             };
             match env.run(calls, &tools, &mut acc.tool_calls).await {
                 Finished::Results(r) => messages.push(Message::tool_results(r)),
-                Finished::Completed => return Stop::Completed,
+                Finished::Completed(r) => {
+                    messages.push(Message::tool_results(r));
+                    return Stop::Completed;
+                }
                 Finished::Stop(s) => return s,
             }
         }

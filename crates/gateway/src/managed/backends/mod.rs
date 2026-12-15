@@ -118,6 +118,8 @@ pub struct AttemptSpec {
     pub parent_id: Option<String>,
     /// Workspace generation of the agent.
     pub generation: Option<u64>,
+    /// What the spawn asked of the backend (`model`, `effort`, `workload`, `budget`), fixed for the agent's life.
+    pub options: Option<Value>,
 }
 
 /// What a finished turn left behind.

@@ -129,7 +129,7 @@ async fn a_task_waits_for_the_person_and_the_reply_is_untrusted_text_with_proven
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn unattended_use_is_blocked_by_the_providers_terms_and_nothing_runs() {
     let r = rig("blocked", |_| {});
-    for provider in ["chatgpt-web", "claude-chat"] {
+    for provider in ["chatgpt-web", "claude-web"] {
         let a = r
             .engine
             .spawn("alice", &json!({"provider": provider, "prompt": "do it by yourself", "automation": "unattended"}))
@@ -167,7 +167,7 @@ async fn unattended_use_is_blocked_by_the_providers_terms_and_nothing_runs() {
             ),
             Err(AgentError::Invalid(_))
         ),
-        "Claude Chat is not Claude Code on the web, and there is no CLI or API provider"
+        "Claude Web is not Claude Code on the web, and there is no CLI or API provider"
     );
 }
 
@@ -179,7 +179,7 @@ async fn typed_replies_are_validated_and_a_wrong_one_fails_with_the_text_kept() 
         r.engine
             .spawn(
                 "alice",
-                &json!({"provider": "claude-chat", "prompt": "judge it", "outputSchema": schema}),
+                &json!({"provider": "claude-web", "prompt": "judge it", "outputSchema": schema}),
             )
             .unwrap()["agentId"]
             .as_str()
@@ -215,7 +215,7 @@ async fn typed_replies_are_validated_and_a_wrong_one_fails_with_the_text_kept() 
     );
     let wrong = spawn_typed();
     wait_state(&r, &wrong, "needs_user_action").await;
-    // claude-chat and chatgpt-web have one slot each: the second claude task waited for the first one to finish
+    // claude-web and chatgpt-web have one slot each: the second claude task waited for the first one to finish
     dispatch(
         &r.engine,
         "monitor_deliver",
@@ -243,7 +243,7 @@ async fn each_provider_has_one_slot_and_a_waiting_task_holds_it_until_it_ends() 
     let r = rig("slots", |_| {});
     let first = spawn(&r, "chatgpt-web", "one");
     let second = spawn(&r, "chatgpt-web", "two");
-    let other = spawn(&r, "claude-chat", "three");
+    let other = spawn(&r, "claude-web", "three");
     wait_state(&r, &first, "needs_user_action").await;
     wait_state(&r, &other, "needs_user_action").await;
     assert_eq!(
@@ -331,7 +331,7 @@ async fn other_principals_cannot_see_or_cancel_a_task_and_the_editor_user_can_ac
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn reviving_starts_a_new_conversation_and_never_resumes_or_resubmits() {
     let r = rig("revive", |_| {});
-    let a = spawn(&r, "claude-chat", "original prompt");
+    let a = spawn(&r, "claude-web", "original prompt");
     wait_state(&r, &a, "needs_user_action").await;
     dispatch(
         &r.engine,
@@ -427,7 +427,7 @@ async fn a_turn_that_gets_no_reply_in_time_fails_and_follow_ups_use_the_same_cha
             .unwrap()
             .contains("No reply arrived")
     );
-    let a = spawn(&r, "claude-chat", "first question");
+    let a = spawn(&r, "claude-web", "first question");
     wait_state(&r, &a, "needs_user_action").await;
     dispatch(
         &r.engine,
@@ -479,4 +479,34 @@ fn the_engine_and_its_backends_never_start_a_program() {
             assert!(!src.contains(needle), "{name} mentions {needle}");
         }
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_task_stored_under_the_old_claude_id_reads_as_claude_web_after_the_upgrade() {
+    let r = rig("legacy-id", |_| {});
+    let a = spawn(&r, "claude-web", "asked before the rename");
+    {
+        // What a 0.2.x database holds: the old id and schema version 1.
+        let db = rusqlite::Connection::open(&r.path).unwrap();
+        db.execute("UPDATE agents SET provider='claude-chat'", [])
+            .unwrap();
+        db.pragma_update(None, "user_version", 1).unwrap();
+    }
+    let e2 = Engine::open(
+        &r.path,
+        "ws1:AAA",
+        Config::chat(),
+        tokio::runtime::Handle::current(),
+    )
+    .unwrap();
+    e2.bind(1);
+    assert_eq!(
+        e2.get("alice", &a, false).unwrap()["provider"],
+        "claude-web"
+    );
+    let db = rusqlite::Connection::open(&r.path).unwrap();
+    let v: i64 = db
+        .query_row("PRAGMA user_version", [], |x| x.get(0))
+        .unwrap();
+    assert_eq!(v, 2);
 }

@@ -97,6 +97,9 @@ pub trait Backend: Send + Sync {
         tool: &'a ToolDef,
         args: Value,
     ) -> BoxFuture<'a, Result<ToolOutput, ToolFailure>>;
+    /// Rewrites deprecated input spellings before schema validation, so the call, its approval and its trace only
+    /// ever see the current ones.
+    fn normalize_args(&self, _tool: &str, _args: &mut Value) {}
     /// Reads a registered resource; returns MCP `contents` entries.
     fn read_resource<'a>(
         &'a self,
@@ -711,13 +714,14 @@ impl McpServer {
                 ),
             );
         }
-        let args = params
+        let mut args = params
             .get("arguments")
             .cloned()
             .unwrap_or_else(|| json!({}));
         if !args.is_object() {
             return err(200, id, -32602, "arguments must be an object", None);
         }
+        self.backend.normalize_args(name, &mut args);
         if let Err(m) = self.registry.validate(name, &args) {
             return err(200, id, -32602, &format!("invalid arguments: {m}"), None);
         }
