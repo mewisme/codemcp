@@ -145,3 +145,11 @@ no debugging flag, `node scripts/dev-chrome.mjs login`) is `profile_in_use`: it 
 launched. Closing a managed tab closes that tab only; the profile directory is never deleted or recreated, and a browser
 this gateway started is stopped only when the gateway shuts down. The same explicit-port launch is used for every installed
 browser session.
+
+**Camoufox backend.** With `adapter: "camoufox"` a managed backend runs on CodeMCP's Camoufox browser, in the provider's own durable
+`managed-agent` profile (one per account, kept under the gateway's browser-profile folder, never reachable from the `browser_*` tools). The
+attempts of one account are windows of the ONE Camoufox browser that owns that profile, which closes with its last attempt and frees the
+profile. **Sign in** opens that profile in a visible window whatever the profile's window preference says; after that, managed attempts follow
+the preference (a background window or a visible one). A running profile keeps the window mode it started with: a visible sign-in is refused while
+attempts run in the background, and the reverse, instead of changing what you see. Nothing else is started when Camoufox is missing or
+the profile is in use. The Integrated Browser and installed Chrome stay as explicit choices until they are removed.
