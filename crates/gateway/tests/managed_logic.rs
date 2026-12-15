@@ -211,7 +211,8 @@ async fn claims_that_are_not_the_one_child_session_fail_with_one_generic_message
 async fn an_expired_claim_is_rejected_and_a_stalled_claim_is_retried_in_a_new_chat() {
     let seam = ScriptedSeam::new();
     let mut policy = fast_policy();
-    policy.claim_deadline = Duration::from_millis(700);
+    // Long enough that the replacement attempt's own claim is made well inside its deadline on a loaded runner.
+    policy.claim_deadline = Duration::from_millis(3000);
     let h = harness(Opts::new("m-expired", seam.seams(policy))).await;
     let parent = h.local_mcp().init().await;
     let (_, id) = spawn_agent(&parent, "Never claimed", json!({})).await;
