@@ -616,9 +616,11 @@ async fn form_of(req: Request) -> Result<Vec<(String, String)>, Response> {
     let Some(bytes) = small_body(body).await else {
         return Err(oauth_error(413, "invalid_request", "request too large"));
     };
-    Ok(url::form_urlencoded::parse(&bytes)
+    let mut form: Vec<(String, String)> = url::form_urlencoded::parse(&bytes)
         .map(|(k, v)| (k.into_owned(), v.into_owned()))
-        .collect())
+        .collect();
+    apply_basic_auth(&parts.headers, &mut form)?;
+    Ok(form)
 }
 
 async fn token_post(

@@ -12,11 +12,13 @@ use crate::error::{ConfigError, OAuthError};
 use crate::redirect::{
     is_loopback_redirect, redirect_matches, validate_cimd_id, validate_redirect_uri,
 };
-use crate::store::{ClientRow, GrantSeed, NewTokens, RevokedRow, RotateOutcome, RotateReq, Store};
+use crate::store::{
+    ClientRow, GrantSeed, NewTokens, RevokedRow, RotateOutcome, RotateReq, StaticClientRow, Store,
+};
 use crate::types::{
     AuthorizeError, AuthorizeParams, BrowserBinding, BrowserPoll, ClientIdentity, Decision,
-    GrantView, Page, PendingConsent, PendingView, RevokedGrant, TokenResult, VerifiedToken,
-    VerifyError,
+    GrantView, NewStaticClient, Page, PendingConsent, PendingView, RevokedGrant, StaticClientView,
+    TokenResult, VerifiedToken, VerifyError,
 };
 use crate::util::{
     RateLimiter, b64url, ct_eq, enc, hex, pkce_challenge, rand_bytes, remote_key, sanitize_display,
@@ -235,7 +237,10 @@ impl OAuthServer {
             "grant_types_supported",
             json!(["authorization_code", "refresh_token"]),
         );
-        put("token_endpoint_auth_methods_supported", json!(["none"]));
+        put(
+            "token_endpoint_auth_methods_supported",
+            json!(["none", "client_secret_basic", "client_secret_post"]),
+        );
         put(
             "revocation_endpoint_auth_methods_supported",
             json!(["none"]),
@@ -329,36 +334,32 @@ impl OAuthServer {
                 redirect_uris.push(s.to_owned());
             }
         }
+        // RFC 7591 §3.2.1: the server may answer with the values it actually supports. Every client is issued a
+        // public client (PKCE, no secret), whatever authentication method it asked for.
         match obj.get("token_endpoint_auth_method") {
-            None | Some(Value::Null) => {}
-            Some(Value::String(s)) if s == "none" => {}
-            _ => {
-                return Err(meta_err(
-                    "only token_endpoint_auth_method none is supported",
-                ));
-            }
+            None | Some(Value::Null | Value::String(_)) => {}
+            _ => return Err(meta_err("token_endpoint_auth_method must be a string")),
         }
         let grant_types = match obj.get("grant_types") {
-            None | Some(Value::Null) => {
-                vec!["authorization_code".to_owned(), "refresh_token".to_owned()]
-            }
-            Some(Value::Array(a)) if !a.is_empty() && a.len() <= 2 => {
-                let mut g = Vec::new();
+            None | Some(Value::Null) => Vec::new(),
+            Some(Value::Array(a)) if a.len() <= 20 => {
+                let mut g: Vec<String> = Vec::new();
                 for v in a {
-                    match v.as_str() {
-                        Some(s @ ("authorization_code" | "refresh_token")) => g.push(s.to_owned()),
-                        _ => return Err(meta_err("unsupported grant_types")),
+                    if let Some(s @ ("authorization_code" | "refresh_token")) = v.as_str()
+                        && !g.iter().any(|x| x == s)
+                    {
+                        g.push(s.to_owned());
                     }
                 }
                 g
             }
-            _ => return Err(meta_err("unsupported grant_types")),
+            _ => return Err(meta_err("grant_types must be an array")),
         };
-        match obj.get("response_types") {
-            None | Some(Value::Null) => {}
-            Some(Value::Array(a)) if a.len() == 1 && a[0].as_str() == Some("code") => {}
-            _ => return Err(meta_err("response_types must be [\"code\"]")),
-        }
+        let grant_types = if grant_types.is_empty() {
+            vec!["authorization_code".to_owned(), "refresh_token".to_owned()]
+        } else {
+            grant_types
+        };
         let raw_name = match obj.get("client_name") {
             None | Some(Value::Null) => String::new(),
             Some(Value::String(s)) if s.len() <= 1000 => s.clone(),
@@ -371,11 +372,11 @@ impl OAuthServer {
         let scope = match obj.get("scope") {
             None | Some(Value::Null) => None,
             Some(Value::String(s)) if s.len() <= 1024 => {
-                let list = dedupe_scopes(s);
-                if list.iter().any(|x| !self.cfg.scopes_supported.contains(x)) {
-                    return Err(meta_err("unknown scope"));
-                }
-                Some(list.join(" "))
+                let list: Vec<String> = dedupe_scopes(s)
+                    .into_iter()
+                    .filter(|x| self.cfg.scopes_supported.contains(x))
+                    .collect();
+                (!list.is_empty()).then(|| list.join(" "))
             }
             _ => return Err(meta_err("scope is invalid")),
         };
@@ -442,6 +443,13 @@ impl OAuthServer {
                 name,
                 redirect_uris: meta.redirect_uris,
                 identity: ClientIdentity::CimdVerifiedDocument { host },
+            });
+        }
+        if let Some(row) = self.store.get_static_client(client_id).map_err(|_| bad())? {
+            return Ok(Resolved {
+                name: sanitize_display(&row.name, 100),
+                redirect_uris: row.redirect_uris,
+                identity: ClientIdentity::Known(sanitize_display(&row.name, 100)),
             });
         }
         let row = self
@@ -794,6 +802,19 @@ impl OAuthServer {
         if !self.token_remote_limit.allow(&rkey, now) || !self.token_limit.allow(&key, now) {
             return token_err(429, "slow_down", "too many requests");
         }
+        // An owner-created client must prove its secret on every grant; every other client is public.
+        match self.store.get_static_client(client_id) {
+            Ok(None) => {}
+            Ok(Some(row)) => {
+                let Ok(secret) = get("client_secret") else {
+                    return bad("repeated parameter");
+                };
+                if !secret.is_some_and(|s| ct_eq(&row.secret_hash, &sha256_hex(s))) {
+                    return token_err(401, "invalid_client", "client authentication failed");
+                }
+            }
+            Err(_) => return token_err(500, "server_error", "internal error"),
+        }
         match grant_type {
             Some("authorization_code") => self.grant_code(form, client_id, now),
             Some("refresh_token") => self.grant_refresh(form, client_id, now),
@@ -954,6 +975,67 @@ impl OAuthServer {
             .revoked_grants(revoked.into_iter().collect())
             .into_iter()
             .next())
+    }
+
+    // ---- owner-created clients --------------------------------------------------------------
+
+    /// Creates a client the owner pastes into a connector that cannot register itself. The secret is returned once;
+    /// only its hash is stored.
+    pub fn create_static_client(
+        &self,
+        name: &str,
+        redirect_uris: &[String],
+    ) -> Result<NewStaticClient, OAuthError> {
+        let invalid = |m: &str| OAuthError::InvalidRequest(m.to_owned());
+        let name = sanitize_display(name, 100);
+        if name.is_empty() {
+            return Err(invalid("name is required"));
+        }
+        if redirect_uris.is_empty() || redirect_uris.len() > MAX_REDIRECT_URIS {
+            return Err(invalid("redirect_uris needs 1 to 10 entries"));
+        }
+        let mut uris: Vec<String> = Vec::new();
+        for u in redirect_uris {
+            validate_redirect_uri(u).map_err(|e| OAuthError::InvalidRedirectUri(e.to_owned()))?;
+            if !uris.contains(u) {
+                uris.push(u.clone());
+            }
+        }
+        let secret = b64url(&rand_bytes::<32>()?);
+        let row = StaticClientRow {
+            client_id: format!("cm_app_{}", hex(&rand_bytes::<16>()?)),
+            name,
+            redirect_uris: uris,
+            secret_hash: sha256_hex(&secret),
+            created_ms: self.clock.now_ms(),
+        };
+        if !self.store.insert_static_client(&row)? {
+            return Err(OAuthError::Capacity);
+        }
+        Ok(NewStaticClient {
+            client: static_view(row),
+            client_secret: secret,
+        })
+    }
+
+    /// Owner-created clients, oldest first (no secrets).
+    pub fn list_static_clients(&self) -> Vec<StaticClientView> {
+        self.store
+            .list_static_clients()
+            .unwrap_or_default()
+            .into_iter()
+            .map(static_view)
+            .collect()
+    }
+
+    /// Deletes an owner-created client, revokes its grants and drops its unredeemed codes. `None` when unknown.
+    pub fn delete_static_client(&self, client_id: &str) -> Option<Vec<RevokedGrant>> {
+        let rows = self
+            .store
+            .delete_static_client(client_id, self.clock.now_ms())
+            .ok()??;
+        self.st().codes.retain(|_, c| c.client_id != client_id);
+        Some(self.revoked_grants(rows))
     }
 
     // ---- resource server --------------------------------------------------------------------
@@ -1121,6 +1203,15 @@ impl OAuthServer {
         self.authz_remote_limit.prune(now);
         self.authz_global_limit.prune(now);
         let _ = self.store.sweep(now);
+    }
+}
+
+fn static_view(r: StaticClientRow) -> StaticClientView {
+    StaticClientView {
+        client_id: r.client_id,
+        name: r.name,
+        redirect_uris: r.redirect_uris,
+        created_ms: r.created_ms,
     }
 }
 

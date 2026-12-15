@@ -110,36 +110,53 @@ async fn registration_input_is_bounded_and_validated() {
         reg(with("redirect_uris", json!([5]))).await,
         Err(OAuthError::InvalidRedirectUri(_))
     ));
+    // A client that asks for more than is supported is answered with what is supported (RFC 7591 §3.2.1).
     for m in [
         "client_secret_basic",
         "client_secret_post",
         "private_key_jwt",
         "client_secret_jwt",
     ] {
-        assert!(
-            matches!(
-                reg(with("token_endpoint_auth_method", json!(m))).await,
-                Err(OAuthError::InvalidClientMetadata(_))
-            ),
-            "{m}"
+        let r = reg(with("token_endpoint_auth_method", json!(m)))
+            .await
+            .unwrap();
+        assert_eq!(r["token_endpoint_auth_method"], "none", "{m}");
+        assert!(r.get("client_secret").is_none(), "{m}");
+    }
+    assert!(matches!(
+        reg(with("token_endpoint_auth_method", json!(5))).await,
+        Err(OAuthError::InvalidClientMetadata(_))
+    ));
+    let r = reg(with(
+        "grant_types",
+        json!([
+            "authorization_code",
+            "urn:ietf:params:oauth:grant-type:jwt-bearer",
+            "password"
+        ]),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(r["grant_types"], json!(["authorization_code"]));
+    for g in [json!(["password"]), json!([])] {
+        let r = reg(with("grant_types", g)).await.unwrap();
+        assert_eq!(
+            r["grant_types"],
+            json!(["authorization_code", "refresh_token"])
         );
     }
     assert!(matches!(
-        reg(with("grant_types", json!(["password"]))).await,
+        reg(with("grant_types", json!("authorization_code"))).await,
         Err(OAuthError::InvalidClientMetadata(_))
     ));
-    assert!(matches!(
-        reg(with("grant_types", json!([]))).await,
-        Err(OAuthError::InvalidClientMetadata(_))
-    ));
-    assert!(matches!(
-        reg(with("response_types", json!(["token"]))).await,
-        Err(OAuthError::InvalidClientMetadata(_))
-    ));
-    assert!(matches!(
-        reg(with("scope", json!("read root"))).await,
-        Err(OAuthError::InvalidClientMetadata(_))
-    ));
+    let r = reg(with("response_types", json!(["code", "id_token"])))
+        .await
+        .unwrap();
+    assert_eq!(r["response_types"], json!(["code"]));
+    let r = reg(with("scope", json!("read root"))).await.unwrap();
+    assert_eq!(r["scope"], "read");
+    let r = reg(with("scope", json!("root"))).await.unwrap();
+    assert!(r.get("scope").is_none());
     assert!(matches!(
         reg(with("client_name", json!(5))).await,
         Err(OAuthError::InvalidClientMetadata(_))

@@ -138,6 +138,9 @@ impl Hub {
             "oauth.grants" => o.grants(p),
             "oauth.revoke" => o.revoke(p),
             "oauth.revokeAll" => o.revoke_all(),
+            "oauth.clients" => o.clients(),
+            "oauth.clientCreate" => o.client_create(p),
+            "oauth.clientDelete" => o.client_delete(p),
             _ => Err(ProtocolError::new(
                 ErrorCode::UnknownMethod,
                 "unknown method",

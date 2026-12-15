@@ -50,6 +50,13 @@ local endpoint, and a connection's principal (`oauth:<id>`) is distinct per gran
 
 * Clients register themselves with a metadata document URL (CIMD) or dynamic client registration. Both are labelled in the
   prompt: a metadata document proves only its host, a dynamically registered name and redirect URI are unverified.
+  Registration is lenient: a client that asks for a client secret, other grant types or unknown scopes is answered with what
+  CodeMCP supports (a public client with PKCE and no secret), not refused.
+* Connectors that cannot register themselves and ask for an OAuth client ID and secret (for example Gemini's custom MCP
+  connector) use an **owner-created client**: in the OAuth page choose *Create client*, enter the redirect URI the connector
+  shows, then paste the client ID and secret into the connector. The secret is shown once and only its hash is stored. Such a
+  client authenticates with `client_secret_basic` or `client_secret_post` on every token request and appears as a *Known
+  client* in the approval page. Deleting it revokes its grants.
 * Access tokens last one hour; refresh tokens rotate, and reuse of an old refresh token or authorization code revokes the
   whole grant.
 * A grant is valid for the workspace it was approved for. After you switch workspaces its calls fail with
@@ -76,6 +83,9 @@ local endpoint, and a connection's principal (`oauth:<id>`) is distinct per gran
 | `oauth.grants` | `{offset?, limit?}` | `{grants: [{id, clientId, clientDisplay, identity, scopes, createdMs, lastUsedMs, expiresMs, status, workspace}], total}` |
 | `oauth.revoke` | `{grantId}` | `{revoked}` |
 | `oauth.revokeAll` | `{}` | `{revoked}` |
+| `oauth.clients` | `{}` | `{clients: [{clientId, name, redirectUris, createdMs}]}` (never secrets) |
+| `oauth.clientCreate` | `{name, redirectUris}` | `{client, clientSecret}`; the secret is in this response only |
+| `oauth.clientDelete` | `{clientId}` | `{deleted, revoked}` |
 | `ingress.setLocalAuth` | `{mode: "bearer" \| "none", acknowledge?}` | `{mode}` |
 
 The window answers `ui.oauth.consent` (sent by the gateway) with `{consentId, decisionToken, approve, scopes}`. Status never
@@ -129,7 +139,8 @@ and torn down at every launch.
   route.
 * `devLoopback` (development) allows `http://127.0.0.1:<port>` or `http://localhost:<port>` as the origin and also accepts
   that local name in `Host`; leave it off in production.
-* Not supported: client secrets, the implicit and password grants, OpenID Connect ID tokens, per-client scope policies.
+* Not supported: client secrets for self-registered clients (only owner-created clients have one), the implicit and password
+  grants, OpenID Connect ID tokens, per-client scope policies.
 * Verification status: the server, the consent path and the ingress rules are tested end to end against a real gateway with
   a test window double (`crates/gateway/tests/oauth_http.rs`), and the same flow through the embedded tunnel against a mock
   Edge (`crates/gateway/tests/oauth_tunnel.rs`). **Not verified**: a real public HTTPS origin, a real Cloudflare route, and the

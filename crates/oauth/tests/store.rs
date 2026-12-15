@@ -47,11 +47,11 @@ fn migration_sets_version_and_is_idempotent() {
     let v: i64 = c
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(v, 1);
+    assert_eq!(v, SCHEMA_VERSION);
     let tables: i64 = c
-        .query_row("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('meta','clients','grants','tokens')", [], |r| r.get(0))
+        .query_row("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('meta','clients','grants','tokens','static_clients')", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(tables, 4);
+    assert_eq!(tables, 5);
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
 

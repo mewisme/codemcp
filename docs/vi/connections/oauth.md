@@ -30,6 +30,8 @@ Scope OAuth **không nâng permission mode**. Workspace Trust, permission mode, 
 ## Cách hoạt động
 
 - Client có thể tự định danh bằng **Client ID Metadata Document (CIMD)** hoặc **Dynamic Client Registration**. Consent phân biệt chúng: tài liệu metadata chỉ xác thực được host chứa tài liệu; tên tự khai và redirect URI của dynamic registration **chưa được xác minh**.
+- Đăng ký client khá linh hoạt: client xin client secret, grant type khác hoặc scope lạ vẫn được chấp nhận và nhận lại đúng những gì CodeMCP hỗ trợ (public client dùng PKCE, không secret).
+- Connector không tự đăng ký được và đòi OAuth client ID + secret (ví dụ connector MCP tuỳ chỉnh của Gemini) dùng **client do chủ máy tạo**: ở trang OAuth chọn *Create client*, nhập redirect URI mà connector hiển thị, rồi dán client ID và secret vào connector. Secret chỉ hiện một lần, chỉ lưu hash. Client này xác thực bằng `client_secret_basic` hoặc `client_secret_post` ở mọi yêu cầu token và hiện là *Known client* trong trang approve. Xoá client sẽ thu hồi các grant của nó.
 - Access token tồn tại **1 giờ**; refresh token được xoay vòng. Dùng lại refresh token cũ hoặc authorization code đã dùng sẽ **thu hồi toàn bộ grant**.
 - Grant thuộc workspace được duyệt. Nếu chuyển workspace, request nhận `WorkspaceChanged` ("kết nối được duyệt cho workspace khác; hãy duyệt việc chuyển nó sang workspace này trong VS Code rồi thử lại") và cửa sổ đang giữ workspace mở một trang hỏi grant có được đi theo bạn không. **Approve** chuyển grant sang workspace này: quyền, token và hạn dùng không đổi, client chỉ cần thử lại. **Deny**, đóng trang, Escape, hết hạn hoặc workspace đổi giữa chừng thì grant ở nguyên chỗ cũ và một phút sau mới hỏi lại. Quay về workspace cũ mà chưa chuyển thì grant lại dùng được ở đó.
 - Nếu không có window active/không thể liên lạc, consent bị từ chối ngay. Timeout, câu trả lời sai request hoặc workspace đổi lúc đang hỏi đều dẫn tới từ chối.
@@ -46,6 +48,9 @@ Scope OAuth **không nâng permission mode**. Workspace Trust, permission mode, 
 | `oauth.grants` | `{offset?,limit?}` | Danh sách grant được phân trang, kèm tổng số |
 | `oauth.revoke` | `{grantId}` | `{revoked}` |
 | `oauth.revokeAll` | `{}` | `{revoked}` |
+| `oauth.clients` | `{}` | `{clients: [{clientId, name, redirectUris, createdMs}]}` (không bao giờ có secret) |
+| `oauth.clientCreate` | `{name, redirectUris}` | `{client, clientSecret}`; secret chỉ có trong phản hồi này |
+| `oauth.clientDelete` | `{clientId}` | `{deleted, revoked}` |
 | `ingress.setLocalAuth` | `{mode:"bearer"\|"none",acknowledge?}` | `{mode}` |
 
 `oauth.status.state` gồm `not_configured` (cả khi disabled), `starting`, `ready`, `unreachable` (self-test thất bại), `awaiting_approval`, `error`. `grants` có `active`/`total`. `oauth.grants` trả `id`, `clientId`, `clientDisplay`, `identity`, `scopes`, thời điểm tạo/lần sử dụng/hết hạn, `status`, `workspace`.
@@ -79,7 +84,7 @@ Named Tunnel ở `access` **không thể** vận chuyển OAuth. Khi đó OAuth 
 - **Waiting for approval** không kết thúc: cửa sổ không active, consent đóng hoặc timeout; yêu cầu bị deny sau tối đa 2 phút.
 - **Port busy:** port OAuth loopback được cố định; chọn port khác trong cấu hình, chỉnh route nếu dùng proxy thủ công.
 - `devLoopback` chỉ dành cho phát triển: cho phép issuer `http://127.0.0.1:<port>` hoặc `http://localhost:<port>` và Host local, không bật production.
-- Chưa hỗ trợ: client secrets, implicit/password grant, OpenID Connect ID token, chính sách scope riêng cho từng client.
+- Chưa hỗ trợ: client secret cho client tự đăng ký (chỉ client do chủ máy tạo mới có), implicit/password grant, OpenID Connect ID token, chính sách scope riêng cho từng client.
 - **Kiểm thử:** server, consent và ingress được test end-to-end với gateway thật + test window double (`crates/gateway/tests/oauth_http.rs`), qua tunnel giả lập (`oauth_tunnel.rs`). **Chưa xác minh** với HTTPS public host, Cloudflare route thật hoặc connector ChatGPT/Claude thật do môi trường test không có tài khoản/domain.
 
 ## Thao tác trong editor

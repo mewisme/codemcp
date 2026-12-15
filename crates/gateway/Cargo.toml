@@ -43,6 +43,7 @@ serde_json.workspace = true
 sha2 = "0.11"
 toml = "1.2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "io-util", "net"] }
+base64 = "0.23.1"
 
 [target.'cfg(windows)'.dependencies]
 widestring = "1"
@@ -58,7 +59,6 @@ axum = { version = "0.8", default-features = false, features = ["http1", "tokio"
 rand = "0.10"
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
 rmcp = { version = "3.12.1", default-features = false, features = ["client", "transport-streamable-http-client-reqwest", "reqwest"] }
-base64 = "0.23.1"
 
 [lints]
 workspace = true

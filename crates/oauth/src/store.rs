@@ -16,7 +16,7 @@ use crate::error::StoreError;
 use crate::types::{ClientIdentity, GrantStatus, GrantView, WorkspaceBinding};
 
 /// Newest schema version this build understands.
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 
 const SCHEMA_V1: &str = "
 CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
@@ -38,6 +38,16 @@ CREATE TABLE tokens(
 CREATE INDEX tokens_grant ON tokens(grant_id);
 CREATE INDEX tokens_expiry ON tokens(expires_ms);
 ";
+
+/// Owner-created confidential clients: they never expire and authenticate with a secret (only its hash is stored).
+const SCHEMA_V2: &str = "
+CREATE TABLE static_clients(
+  client_id TEXT PRIMARY KEY, name TEXT NOT NULL, redirect_uris TEXT NOT NULL,
+  secret_hash TEXT NOT NULL, created_ms INTEGER NOT NULL) WITHOUT ROWID;
+";
+
+/// Most owner-created clients kept at once.
+const MAX_STATIC_CLIENTS: i64 = 50;
 
 /// Registered (DCR) client lifetime after first use.
 const USED_CLIENT_TTL_MS: i64 = 30 * 24 * 3_600_000;
@@ -69,6 +79,16 @@ pub(crate) struct ClientRow {
     pub name: String,
     pub redirect_uris: Vec<String>,
     pub scope: Option<String>,
+}
+
+/// An owner-created client with its secret hash.
+#[derive(Debug, Clone)]
+pub(crate) struct StaticClientRow {
+    pub client_id: String,
+    pub name: String,
+    pub redirect_uris: Vec<String>,
+    pub secret_hash: String,
+    pub created_ms: i64,
 }
 
 /// Immutable facts of a grant created at the first token exchange.
@@ -215,6 +235,17 @@ fn grant_from_row(r: &Row<'_>, o: usize) -> rusqlite::Result<GrantRow> {
     })
 }
 
+fn static_client_from_row(r: &Row<'_>) -> rusqlite::Result<StaticClientRow> {
+    let uris: String = r.get(2)?;
+    Ok(StaticClientRow {
+        client_id: r.get(0)?,
+        name: r.get(1)?,
+        redirect_uris: serde_json::from_str(&uris).unwrap_or_default(),
+        secret_hash: r.get(3)?,
+        created_ms: r.get(4)?,
+    })
+}
+
 fn revoke_grant_tx(tx: &Transaction<'_>, id: &str, now: i64) -> rusqlite::Result<bool> {
     let n = tx.execute(
         "UPDATE grants SET revoked_ms = ?1 WHERE id = ?2 AND revoked_ms IS NULL",
@@ -276,6 +307,12 @@ impl Store {
             let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
             tx.execute_batch(SCHEMA_V1)?;
             tx.pragma_update(None, "user_version", 1)?;
+            tx.commit()?;
+        }
+        if v < 2 {
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            tx.execute_batch(SCHEMA_V2)?;
+            tx.pragma_update(None, "user_version", 2)?;
             tx.commit()?;
         }
         Ok(Self {

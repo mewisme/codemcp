@@ -311,6 +311,29 @@ impl Default for Page {
     }
 }
 
+/// An owner-created client (never carries the secret).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StaticClientView {
+    /// Client identifier.
+    pub client_id: String,
+    /// Display name.
+    pub name: String,
+    /// Registered redirect URIs.
+    pub redirect_uris: Vec<String>,
+    /// Creation time.
+    pub created_ms: i64,
+}
+
+/// A freshly created owner client; the only time the secret is available.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewStaticClient {
+    /// The stored client.
+    pub client: StaticClientView,
+    /// Client secret, shown once.
+    pub client_secret: String,
+}
+
 /// A grant that was revoked, with the principal id its tokens authenticate as (so the gateway can fence what it
 /// controlled).
 #[derive(Debug, Clone, PartialEq, Eq)]

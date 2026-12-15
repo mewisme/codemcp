@@ -961,7 +961,24 @@ impl OAuthManager {
         let all = all_grants(&server);
         let offset = n("offset").unwrap_or(0);
         let limit = n("limit").unwrap_or(50).min(200);
-        let grants: Vec<&GrantView> = all.iter().skip(offset).take(limit).collect();
+        // The editor reads `identity` as a plain kind string ("cimd" | "dynamic" | "known").
+        let grants: Vec<Value> = all
+            .iter()
+            .skip(offset)
+            .take(limit)
+            .map(|g| {
+                let mut v = serde_json::to_value(g).unwrap_or(Value::Null);
+                let kind = match &g.identity {
+                    ClientIdentity::CimdVerifiedDocument { .. } => "cimd",
+                    ClientIdentity::DynamicUnverified => "dynamic",
+                    ClientIdentity::Known(_) => "known",
+                };
+                if let Some(o) = v.as_object_mut() {
+                    o.insert("identity".to_owned(), json!(kind));
+                }
+                v
+            })
+            .collect();
         Ok(json!({"grants": grants, "total": all.len()}))
     }
 
@@ -990,6 +1007,58 @@ impl OAuthManager {
             }
         }
         Ok(json!({"revoked": revoked}))
+    }
+
+    /// `oauth.clients`: owner-created clients (never their secrets).
+    pub fn clients(&self) -> Result<Value, ProtocolError> {
+        let server = self.server()?;
+        Ok(json!({"clients": server.list_static_clients()}))
+    }
+
+    /// `oauth.clientCreate`: creates a client for connectors that cannot register themselves. The secret is in
+    /// this response only.
+    pub fn client_create(&self, p: &Value) -> Result<Value, ProtocolError> {
+        let server = self.server()?;
+        let name = p
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|s| s.len() <= 200)
+            .ok_or_else(|| bad("name is required"))?;
+        let uris: Vec<String> = p
+            .get("redirectUris")
+            .and_then(Value::as_array)
+            .filter(|a| a.len() <= 10)
+            .ok_or_else(|| bad("redirectUris is required"))?
+            .iter()
+            .map(|u| u.as_str().map(str::to_owned))
+            .collect::<Option<_>>()
+            .ok_or_else(|| bad("redirectUris must be strings"))?;
+        let created = server
+            .create_static_client(name, &uris)
+            .map_err(|e| bad(&e.to_string()))?;
+        Ok(json!({"client": created.client, "clientSecret": created.client_secret}))
+    }
+
+    /// `oauth.clientDelete`: removes the client and revokes every grant it holds.
+    pub fn client_delete(&self, p: &Value) -> Result<Value, ProtocolError> {
+        let server = self.server()?;
+        let id = p
+            .get("clientId")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty() && s.len() <= 128)
+            .ok_or_else(|| bad("clientId is required"))?;
+        let Some(revoked) = server.delete_static_client(id) else {
+            return Ok(json!({"deleted": false, "revoked": 0}));
+        };
+        for g in &revoked {
+            self.bindings.forget(&g.principal);
+        }
+        if let Some(hub) = self.hub.upgrade() {
+            for g in &revoked {
+                hub.on_principal_revoked(&g.principal);
+            }
+        }
+        Ok(json!({"deleted": true, "revoked": revoked.len()}))
     }
 
     /// `oauth.revokeAll`.

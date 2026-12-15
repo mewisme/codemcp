@@ -482,7 +482,10 @@ async fn discovery_documents_have_the_exact_fields() {
         assert_eq!(v["revocation_endpoint"], format!("{}/revoke", e.issuer));
         assert_eq!(v["code_challenge_methods_supported"], json!(["S256"]));
         assert_eq!(v["response_types_supported"], json!(["code"]));
-        assert_eq!(v["token_endpoint_auth_methods_supported"], json!(["none"]));
+        assert_eq!(
+            v["token_endpoint_auth_methods_supported"],
+            json!(["none", "client_secret_basic", "client_secret_post"])
+        );
         assert_eq!(v["authorization_response_iss_parameter_supported"], true);
         assert_eq!(v["client_id_metadata_document_supported"], true);
     }
@@ -725,6 +728,7 @@ async fn full_flow_scoped_calls_rotation_and_revocation() {
     assert_eq!(grants["grants"][0]["clientDisplay"], "Claude");
     assert_eq!(grants["grants"][0]["scopes"], json!(["read"]));
     assert_eq!(grants["grants"][0]["status"], "active");
+    assert_eq!(grants["grants"][0]["identity"], "dynamic");
     for blob in [st.to_string(), grants.to_string()] {
         for secret in [&access, &refresh, &code] {
             assert!(!blob.contains(secret.as_str()));
