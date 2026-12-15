@@ -275,3 +275,45 @@ async fn history_input_events_and_observation_rings_work() {
     browser.close().await;
     let _ = std::fs::remove_dir_all(d);
 }
+
+#[tokio::test]
+async fn cookies_set_by_domain_or_url_are_visible_to_the_page() {
+    let d = dir("cookies");
+    let Some(opts) = options(&d, &CamouConfig::new()) else {
+        println!("SKIPPED: CODEMCP_CAMOUFOX_EXE not set");
+        return;
+    };
+    let port = site().await;
+    let browser = Browser::launch(&opts).await.expect("launch");
+    let ctx = browser.new_context().await.expect("context");
+    let soon = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as f64
+        + 3600.0;
+    browser
+        .set_cookies(
+            Some(&ctx),
+            vec![
+                json!({"name": "by_url", "value": "1", "url": format!("http://127.0.0.1:{port}/")}),
+                json!({"name": "by_domain", "value": "2", "domain": "127.0.0.1", "path": "/", "expires": soon}),
+                json!({"name": "session", "value": "3", "domain": "127.0.0.1", "path": "/"}),
+            ],
+        )
+        .await
+        .expect("set cookies");
+    let page = browser.new_page_in(Some(&ctx)).await.expect("page");
+    page.goto(
+        &format!("http://127.0.0.1:{port}/two"),
+        Duration::from_secs(20),
+    )
+    .await
+    .unwrap();
+    let seen = page.evaluate("document.cookie").await.unwrap();
+    let stored = browser.cookies(Some(&ctx)).await.unwrap();
+    eprintln!("COOKIES {seen} / {stored:?}");
+    assert!(seen.as_str().unwrap().contains("by_url=1"), "{seen}");
+    assert!(seen.as_str().unwrap().contains("by_domain=2"), "{seen}");
+    browser.close().await;
+    let _ = std::fs::remove_dir_all(d);
+}

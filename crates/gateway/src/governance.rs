@@ -29,6 +29,7 @@ pub fn is_own_stop(tool: &str) -> bool {
         tool,
         "agent_cancel"
             | "browser_close"
+            | "browser_close_tab"
             | "process_cancel"
             | "test_cancel"
             | "experiment_cancel"
@@ -263,7 +264,7 @@ pub fn review(tool: &str, args: &Value, backends: &dyn UnattendedReview) -> Resu
             fits("the destination path", s("to"), 4096)
         }
         "browser_type" => fits("the text", s("text"), 300),
-        "browser_open" | "browser_navigate" => fits("the URL", s("url"), 2048),
+        "browser_open" => fits("the URL", s("url"), 2048),
         "agent_send" | "agent_revive" => fits("the message", s("message"), 1500),
         "review_assist" => fits("the focus", s("focus"), 500),
         "experiment_prepare" => {
@@ -292,6 +293,7 @@ pub fn review(tool: &str, args: &Value, backends: &dyn UnattendedReview) -> Resu
             fits("the task prompt", s("prompt"), 4000)
         }
         "agent_spawn" => Ok(()),
+        t if t.starts_with("browser_") => crate::browser_tools::review(t, args),
         _ => Ok(()),
     }
 }
@@ -523,9 +525,17 @@ pub fn grant_label(tool: &str, args: &Value) -> Option<&'static str> {
         "agent_spawn" => Some("Allow chat tasks for this provider for the session"),
         "agent_send" => Some("Allow messages to this task for the session"),
         "agent_revive" | "review_assist" | "experiment_prepare" | "experiment_run" => None,
-        "browser_open" | "browser_navigate" => Some("Allow this site for the session"),
+        // A persisted profile, a mode override or main-world access is never covered by a grant for a plain site visit.
+        "browser_open"
+            if ["profileId", "headless", "mainWorld"]
+                .iter()
+                .any(|k| args.get(*k).is_some()) =>
+        {
+            None
+        }
         "browser_click" => Some("Allow clicks in this browser session"),
         "browser_type" => None,
+        t if t.starts_with("browser_") => crate::browser_tools::grant_label(t, args),
         _ => Some("Allow for this session"),
     }
 }
@@ -543,11 +553,18 @@ fn grant_scope(tool: &str, args: &Value) -> String {
         "agent_spawn" => args_hash(&json!([g("backend"), g("automation")])),
         "agent_send" => args_hash(&json!([g("agentId")])),
         "browser_click" => args_hash(&json!([g("sessionId")])),
-        "browser_open" | "browser_navigate" => {
+        "browser_open" | "browser_navigate" | "browser_new_tab" => {
             let url = args
                 .get("url")
                 .and_then(Value::as_str)
-                .unwrap_or("")
+                .map(str::to_owned)
+                .or_else(|| {
+                    crate::browser_tools::expand_macro(
+                        args.get("macro").and_then(Value::as_str)?,
+                        args.get("query").and_then(Value::as_str).unwrap_or(""),
+                    )
+                })
+                .unwrap_or_default()
                 .to_ascii_lowercase();
             let origin: String = url.split("://").nth(1).map_or(String::new(), |r| {
                 format!(
@@ -556,8 +573,17 @@ fn grant_scope(tool: &str, args: &Value) -> String {
                     r.split(['/', '?', '#']).next().unwrap_or("")
                 )
             });
+            if tool == "browser_open" {
+                return args_hash(&json!([
+                    origin,
+                    g("profileId"),
+                    g("headless"),
+                    g("mainWorld")
+                ]));
+            }
             args_hash(&json!(origin))
         }
+        t if t.starts_with("browser_") => args_hash(&json!([g("sessionId")])),
         _ => String::from("*"),
     }
 }
@@ -845,17 +871,41 @@ fn summary_raw(tool: &str, args: &Value, backends: &dyn UnattendedReview) -> Vec
             ),
             "Nothing is sent by CodeMCP. The prompt only leaves this machine if YOU send it in the provider's chat; the reply is untrusted text with no authority.".to_owned(),
         ],
-        "browser_open" | "browser_navigate" => {
+        "browser_open" => {
             let u = if s("url").is_empty() {
                 "(blank page)"
             } else {
                 s("url")
             };
-            vec![
+            let mut lines = vec![
                 // The whole URL (review() already refuses one over 2048 characters): a clipped URL would hide the
                 // approval-critical suffix (path, query, userinfo tricks).
-                format!("Open in an isolated browser session: {u}"),
-                "The page runs in its own throw-away browser profile. Its content is untrusted and is returned to the MCP client.".to_owned(),
+                format!("Open in a browser session: {u}"),
+            ];
+            if s("profileId").is_empty() {
+                lines.push("The page runs in its own throw-away browser profile. Its content is untrusted and is returned to the MCP client.".to_owned());
+            } else {
+                lines.push(format!("It uses the saved browser profile {}: its cookies and sign-ins are available to the page and to everything this session does.", s("profileId")));
+            }
+            match args.get("headless").and_then(Value::as_bool) {
+                Some(false) => lines.push("A browser window will open on this computer.".to_owned()),
+                Some(true) => lines.push("The browser runs without a window.".to_owned()),
+                None => {}
+            }
+            if args.get("mainWorld").and_then(Value::as_bool) == Some(true) {
+                lines.push("Scripts of this session may run in the page's own JavaScript world, where the page can observe and tamper with them.".to_owned());
+            }
+            lines
+        }
+        "browser_navigate" => {
+            let u = if s("url").is_empty() {
+                crate::browser_tools::expand_macro(s("macro"), s("query")).unwrap_or_default()
+            } else {
+                s("url").to_owned()
+            };
+            vec![
+                format!("Navigate browser session {}{} to: {u}", s("sessionId"), args.get("tabId").and_then(Value::as_str).map_or(String::new(), |t| format!(" tab {t}"))),
+                "The page's content is untrusted and is returned to the MCP client.".to_owned(),
             ]
         }
         "browser_click" => vec![format!(
@@ -899,6 +949,8 @@ fn summary_raw(tool: &str, args: &Value, backends: &dyn UnattendedReview) -> Vec
             format!("To: {}", s("to")),
             format!("Workspace root index: {root}"),
         ],
+        t if t.starts_with("browser_") => crate::browser_tools::summary(t, args)
+            .unwrap_or_else(|| vec![format!("Tool: {t}")]),
         _ => vec![format!("Tool: {tool}")],
     }
 }

@@ -928,6 +928,31 @@ impl Manager {
         if cookies.is_empty() || cookies.len() > 2000 {
             return Err(invalid("import 1-2000 cookies"));
         }
+        // Camoufox drops a cookie whose expiry is -1 or lies beyond its lifetime cap: a session cookie carries no
+        // expiry at all, and a persistent one is cut to just under the 400 days Firefox allows.
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0.0, |d| d.as_secs_f64());
+        let cookies: Vec<Value> = cookies
+            .into_iter()
+            .map(|mut c| {
+                let expires = c.get("expires").and_then(Value::as_f64);
+                if let Some(o) = c.as_object_mut() {
+                    match expires {
+                        Some(e) if e > now => {
+                            o.insert(
+                                "expires".into(),
+                                json!(e.min(now + 399.0 * 86_400.0).floor()),
+                            );
+                        }
+                        _ => {
+                            o.remove("expires");
+                        }
+                    }
+                }
+                c
+            })
+            .collect();
         let n = cookies.len();
         let s = self.session(t.owner, t.generation, t.session).await?;
         let _g = self.lock_op(&s).await?;

@@ -411,6 +411,17 @@ pub(crate) async fn launch_camoufox(l: CfLaunch) -> Result<Conn, crate::error::B
             }
         }
     };
+    // Downloads are blocked (and reported): nothing a page serves may land in the person's own folders.
+    if let Err(e) = browser
+        .set_download_behavior(context.as_deref(), "cancel", None)
+        .await
+    {
+        browser.close().await;
+        cleanup().await;
+        return Err(BrowserError::Failed(format!(
+            "Camoufox could not block downloads: {e}"
+        )));
+    }
     let page = match browser.new_page_in(context.as_deref()).await {
         Ok(p) => p,
         Err(e) => {

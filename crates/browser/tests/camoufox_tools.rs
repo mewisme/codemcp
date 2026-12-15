@@ -70,13 +70,20 @@ async fn site() -> u16 {
                     )
                 } else if path.starts_with("/consent") {
                     ("text/html", b"<title>consent</title><div id=cookie-banner><button id=accept-cookies onclick=\"document.title='accepted';this.parentNode.remove()\">Accept all</button></div>".to_vec())
+                } else if path.starts_with("/dl") {
+                    ("application/octet-stream", b"payload".to_vec())
                 } else if path.starts_with("/alert") {
                     ("text/html", b"<title>alert</title><button onclick=\"alert('careful');document.title='after-alert'\">warn</button>".to_vec())
                 } else {
                     ("text/html", MAIN.as_bytes().to_vec())
                 };
+                let extra = if path.starts_with("/dl") {
+                    "Content-Disposition: attachment; filename=\"x.bin\"\r\n"
+                } else {
+                    ""
+                };
                 let head = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    "HTTP/1.1 200 OK\r\nContent-Type: {ctype}\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n",
                     body.len()
                 );
                 let _ = s.write_all(head.as_bytes()).await;
@@ -567,6 +574,26 @@ async fn input_reading_and_script_tools() {
             && r["status"] == 200)
     );
 
+    // A download is blocked and reported: nothing lands on disk.
+    let _ = e.m.navigate_in(&t, &format!("{}/dl", e.base)).await;
+    let mut state = Value::Null;
+    for _ in 0..40 {
+        let d = e.m.downloads(&t).await.unwrap();
+        if let Some(x) = d["downloads"].as_array().and_then(|a| a.first())
+            && x["state"] != "started"
+        {
+            state = x.clone();
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(state["name"], "x.bin", "{state}");
+    assert_eq!(
+        state["state"], "failed",
+        "a blocked download is reported as not completed"
+    );
+    let _ = e.m.navigate_in(&t, &format!("{}/two", e.base)).await;
+
     // A session without main-world access refuses it, and keeps working.
     e.m.close("o", &id).await;
     let plain = open(&e, "/", false).await;
@@ -678,7 +705,7 @@ async fn uploads_storage_and_cancellation() {
         .as_array()
         .unwrap()
         .iter()
-        .map(|c| json!({"name": c["name"], "value": c["value"], "url": format!("{origin}/")}))
+        .map(|c| json!({"name": c["name"], "value": c["value"], "domain": "127.0.0.1", "path": "/", "secure": false, "httpOnly": false, "expires": if c["name"] == "sid" { json!(-1.0) } else { json!(4102444800.0) }}))
         .collect();
     assert_eq!(e.m.import_cookies(&tb, cookies).await.unwrap(), 1);
     e.m.navigate_in(&tb, &format!("{origin}/two"))
