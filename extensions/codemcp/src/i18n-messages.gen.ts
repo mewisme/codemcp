@@ -1157,6 +1157,7 @@ export interface Messages {
   "presentation.pages_core.yes": undefined;
   "presentation.pages_core.you_codemcp_only_noticed_it_and": undefined;
   "presentation.runtimes_page.a_cell_is_running": undefined;
+  "presentation.runtimes_page.a_large_download": undefined;
   "presentation.runtimes_page.a_path_is_set_it_is": undefined;
   "presentation.runtimes_page.a_virtual_environment": undefined;
   "presentation.runtimes_page.active_eval_kernels": undefined;
@@ -1166,11 +1167,16 @@ export interface Messages {
   "presentation.runtimes_page.an_interpreter_codemcp_found": undefined;
   "presentation.runtimes_page.automatic_downloads_are_off": undefined;
   "presentation.runtimes_page.being_installed": undefined;
+  "presentation.runtimes_page.browser_camoufox": undefined;
   "presentation.runtimes_page.build_for_this_machine": undefined;
   "presentation.runtimes_page.built_in": undefined;
   "presentation.runtimes_page.bun_actions": undefined;
   "presentation.runtimes_page.bun_download": undefined;
   "presentation.runtimes_page.bun_is_not_available_on_this": undefined;
+  "presentation.runtimes_page.camoufox_actions": undefined;
+  "presentation.runtimes_page.camoufox_download": undefined;
+  "presentation.runtimes_page.camoufox_is_not_available_on_this": undefined;
+  "presentation.runtimes_page.camoufox_needs_about_0_3_to_0_7": undefined;
   "presentation.runtimes_page.cancel_download": undefined;
   "presentation.runtimes_page.cannot_run": { value: Arg; why: Arg };
   "presentation.runtimes_page.cell_s_waiting": { queued: Arg };
@@ -1214,6 +1220,7 @@ export interface Messages {
   "presentation.runtimes_page.not_supported_here": undefined;
   "presentation.runtimes_page.nothing_is_installed_yet": undefined;
   "presentation.runtimes_page.nothing_is_installed_yet_so_javascript": undefined;
+  "presentation.runtimes_page.nothing_is_installed_yet_so_the_browser": undefined;
   "presentation.runtimes_page.off_setting_codemcp_ast_downloadgrammars": undefined;
   "presentation.runtimes_page.offline_or_github_could_not_be": undefined;
   "presentation.runtimes_page.publisher_signature": undefined;
@@ -1261,6 +1268,7 @@ export interface Messages {
   "presentation.runtimes_page.value_kernel": { value: Arg };
   "presentation.runtimes_page.value_mb": { value: Arg };
   "presentation.runtimes_page.value_of_value2_pct": { pct: Arg; value2: Arg; value: Arg };
+  "presentation.runtimes_page.value_of_value2_unpacked_pct": { pct: Arg; value2: Arg; value: Arg };
   "presentation.runtimes_page.value_release_release": { release: Arg; value: Arg };
   "presentation.runtimes_page.value_s": { value: Arg };
   "presentation.runtimes_page.verification": undefined;
@@ -2682,6 +2690,7 @@ export interface Messages {
   "ui.runtimes_flow.an_install_is_already_running_wait": undefined;
   "ui.runtimes_flow.bun": undefined;
   "ui.runtimes_flow.bun_is_turned_off_in_settings": undefined;
+  "ui.runtimes_flow.camoufox": undefined;
   "ui.runtimes_flow.download_again": { subject: Arg };
   "ui.runtimes_flow.go_back_to_the_earlier": { subject: Arg };
   "ui.runtimes_flow.its_running_cell_is_interrupted_and": undefined;

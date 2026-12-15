@@ -29,7 +29,8 @@ import type { TelegramCredential } from "./telegram-credential.js";
 import type { PairingFeed } from "./telegram-pairing.js";
 import type { TelegramReview } from "./telegram-review.js";
 import { registerTelegramCommands, vscodeTelegramFlowUi } from "./telegram-vscode.js";
-import { runtimeAction, type RuntimesFlowDeps } from "./runtimes-flow.js";
+import type { LocalAssetFacts } from "./camoufox-assets.js";
+import { runtimeAction, type LocalAssets, type RuntimesFlowDeps } from "./runtimes-flow.js";
 import type { RuntimeAction } from "../workspace/runtimes-facts.js";
 import { chooseMode, setMode, stopOperation, type Choice, type FlowDeps as OpsFlowDeps } from "./operations-flow.js";
 import { askInput, choosePick, confirmPick, pickItem, vscodeFlowUi } from "./flow-vscode.js";
@@ -43,6 +44,8 @@ export interface PanelDeps {
   gateway(method: string, payload: Record<string, unknown>): Promise<Record<string, unknown>>;
   /** Request to this window's workspace host. */
   host(method: string, payload: Record<string, unknown>): Promise<Record<string, unknown>>;
+  /** The Camoufox program this half downloads: its row on the Runtimes page and the buttons of that row. */
+  camoufox: LocalAssets & { facts(): Promise<LocalAssetFacts> };
   identity(): string | undefined;
   approvals(): Approvals | undefined;
   /** The consent requests waiting in this window. */
@@ -130,6 +133,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     snapshot: d.snapshot,
     gateway: d.gateway,
     host: d.host,
+    localAssets: () => d.camoufox.facts(),
     identity: d.identity,
     approvals: () => ({ pending: d.approvals()?.pendingList() ?? [], history: d.approvals()?.history ?? [] }),
     features: d.features,
@@ -244,6 +248,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
   const managedId = (arg: unknown): string | undefined => { const id = idOf(arg); return id !== undefined && isManagedAgentId(id) ? id : undefined; };
   const runtimesFlow: RuntimesFlowDeps = {
     host: d.host,
+    local: d.camoufox,
     ui: { confirm: (message, detail, button) => confirmPick(message, detail, button), info: (m) => { void vscode.window.showInformationMessage(t("common.codemcp_codemcp", { codemcp: m })); }, warn: (m) => { void vscode.window.showWarningMessage(t("common.codemcp_codemcp", { codemcp: m })); } },
     facts: () => store.state().runtimes,
     refresh: () => store.fetch(["runtimes", "operations"]),

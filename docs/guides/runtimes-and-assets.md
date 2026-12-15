@@ -13,6 +13,7 @@ host is not connected the page says so instead of showing the last thing it knew
 | --- | --- |
 | Summary and **What is unavailable, and why** | Which runtimes are ready, and one line for everything that is not: platform not supported, runtime missing or turned off, workspace not trusted, no active workspace. Also the host's platform and, in a remote window, the remote kind (WSL, SSH, container) |
 | JavaScript and TypeScript (Bun) | Status, release channel, the installed release tag and version, size, when it was installed and last checked, the **last known good** version kept for roll back, the download's phase, bytes and speed while it runs, and the verification (below). Warnings for offline, GitHub's rate limit (with when to retry), a failed install (with its code) and an unsupported platform |
+| Browser (Camoufox) | The Camoufox program the browser tools run on: status, the pinned release, its real installed size, the build for this machine, the last known good version, and measured download and unpacking progress. Before it is installed, how large it is. Warnings for offline, GitHub's rate limit, a failed install and a platform it has no build for |
 | Python | Version and where it was found (your setting, the active environment, the project's virtual environment or the system Python), never a path. When none is usable: why, and that CodeMCP never installs Python |
 | Syntax grammars | How many are built in, downloaded and verified, not installed or damaged, and whether downloads are allowed |
 | Active eval kernels | One row per live kernel of the active workspace: runtime, whether a cell is running or it is idle, how long it exists. No code, no session name, no path, no owner |
@@ -60,6 +61,10 @@ download has actually ended.
 All of them apply right away, without reloading the window: the runtimes are probed again, a changed channel or version installs
 in the background (unless automatic downloads are off), and a runtime that was turned off has its kernels stopped. A value that is
 not valid is ignored, the page says which and why, and the previous valid choice stays.
+
+## The Camoufox browser
+
+Camoufox is a separate, large download (about 0.3 to 0.7 GB depending on the platform, up to 1.3 GB on disk once unpacked), kept in its own private storage in the extension's global storage and never in the VSIX or your project. It is owned by the same extension host that runs the gateway, apart from the Bun manager, and uses the same checks: the release is pinned (`v152.0.4-beta.30`), only GitHub's published SHA-256 is accepted, the archive is unpacked only if every entry is a plain file or directory inside the install (no links, no escapes, size and count limits), the program must report the release version before it is used, and the previous install is kept so **Roll back…** works. A download that drops continues from where it stopped; **Cancel download** removes what was fetched. Builds exist for Windows x64, Linux x64 and arm64 (glibc), and macOS x64 and arm64; on any other system the page says so and nothing is downloaded. Background installation follows `codemcp.assets.autoDownload`; with it off, **Retry** installs on demand. Once an install is ready the gateway is told where the program is; if it is removed, the gateway is told it is gone.
 
 ## Good to know
 

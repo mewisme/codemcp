@@ -31,15 +31,19 @@ function stateBadge(a: AssetFact, enabled: boolean): Badge {
   }
 }
 
+/** Phases that have a byte count worth showing: the download itself and the unpacking of a large archive. */
+const measured = (p: NonNullable<AssetFact["progress"]>): boolean => p.phase === "downloading" || p.phase === "extracting";
+
 /** The measured fraction when the host knows the total size, else only the words (never an invented percentage). */
 function progressOf(p: NonNullable<AssetFact["progress"]>): { value: number; text: string } | undefined {
-  return p.totalBytes === undefined || p.totalBytes <= 0 ? undefined : { value: Math.min(100, Math.floor((p.receivedBytes * 100) / p.totalBytes)), text: progressText(p) };
+  return p.totalBytes === undefined || p.totalBytes <= 0 || !measured(p) ? undefined : { value: Math.min(100, Math.floor((p.receivedBytes * 100) / p.totalBytes)), text: progressText(p) };
 }
 
 function progressText(p: NonNullable<AssetFact["progress"]>): string {
-  if (p.phase !== "downloading") return "";
+  if (!measured(p)) return "";
   if (p.totalBytes === undefined || p.totalBytes <= 0) return t("presentation.runtimes_page.received", { value: mb(p.receivedBytes) });
   const pct = Math.min(100, Math.floor((p.receivedBytes * 100) / p.totalBytes));
+  if (p.phase === "extracting") return t("presentation.runtimes_page.value_of_value2_unpacked_pct", { value: mb(p.receivedBytes), value2: mb(p.totalBytes), pct });
   const base = t("presentation.runtimes_page.value_of_value2_pct", { value: mb(p.receivedBytes), value2: mb(p.totalBytes), pct });
   return p.bytesPerSecond === undefined ? base : `${base} · ${t("presentation.runtimes_page.value_s", { value: mb(p.bytesPerSecond) })}`;
 }
@@ -61,28 +65,45 @@ function runtimeBadge(r: RuntimeFact | undefined): Badge {
 
 const sourceWords = (s: string | undefined): string => (s === "configured" ? t("presentation.runtimes_page.the_interpreter_you_chose_in_settings") : s === "active-env" ? t("presentation.runtimes_page.the_active_environment") : s === "project" ? t("presentation.runtimes_page.the_project_s_virtual_environment") : s === "system" ? t("presentation.runtimes_page.the_system_python") : t("presentation.runtimes_page.an_interpreter_codemcp_found"));
 
-function bunBlocks(f: RuntimesFacts, a: AssetFact, now: number): Block[] {
-  const enabled = f.settings.bun.enabled;
+/** The words that differ per downloaded program; everything else on its row is the same. */
+interface AssetCopy {
+  heading(): string;
+  notAvailable(): string;
+  nothingInstalled(): string;
+  actions(): string;
+}
+
+const ASSET_COPY: Record<string, AssetCopy> = {
+  bun: { heading: () => t("presentation.runtimes_page.javascript_and_typescript_bun"), notAvailable: () => t("presentation.runtimes_page.bun_is_not_available_on_this"), nothingInstalled: () => t("presentation.runtimes_page.nothing_is_installed_yet_so_javascript"), actions: () => t("presentation.runtimes_page.bun_actions") },
+  camoufox: { heading: () => t("presentation.runtimes_page.browser_camoufox"), notAvailable: () => t("presentation.runtimes_page.camoufox_is_not_available_on_this"), nothingInstalled: () => t("presentation.runtimes_page.nothing_is_installed_yet_so_the_browser"), actions: () => t("presentation.runtimes_page.camoufox_actions") },
+};
+
+/** One downloaded program: its state, the install on disk, how it was verified and the buttons that act on it. */
+function assetBlocks(f: RuntimesFacts, a: AssetFact, now: number): Block[] {
+  const copy = ASSET_COPY[a.id] ?? { heading: () => plain(a.id, 30), notAvailable: () => t("presentation.runtimes_page.not_available_on_this_platform"), nothingInstalled: () => t("presentation.runtimes_page.nothing_is_installed_yet"), actions: () => plain(a.id, 30) };
+  const isBun = a.id === "bun";
+  const enabled = !isBun || f.settings.bun.enabled;
   const badge = stateBadge(a, enabled);
-  const blocks: Block[] = [{ t: "heading", text: t("presentation.runtimes_page.javascript_and_typescript_bun"), level: 2 }];
-  const bunRuntime = f.runtimes.find((r) => r.runtime === "bun");
-  if (a.state === "unsupported") blocks.push({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.runtimes_page.bun_is_not_available_on_this"), text: a.unsupportedReason !== undefined ? plain(a.unsupportedReason, 200) : t("presentation.runtimes_page.the_official_release_has_no_build") });
+  const blocks: Block[] = [{ t: "heading", text: copy.heading(), level: 2 }];
+  const bunRuntime = isBun ? f.runtimes.find((r) => r.runtime === "bun") : undefined;
+  if (a.id === "camoufox" && a.active === undefined && a.state !== "unsupported") blocks.push({ t: "banner", tone: "neutral", icon: "info", title: t("presentation.runtimes_page.a_large_download"), text: t("presentation.runtimes_page.camoufox_needs_about_0_3_to_0_7") });
+  if (a.state === "unsupported") blocks.push({ t: "banner", tone: "warn", icon: "warning", title: copy.notAvailable(), text: a.unsupportedReason !== undefined ? plain(a.unsupportedReason, 200) : t("presentation.runtimes_page.the_official_release_has_no_build") });
   else if (a.error !== undefined && a.error.code === "rate_limited") {
     const when = a.error.retryAtMs !== undefined ? t("presentation.runtimes_page.github_allows_another_try_in_about", { about: elapsed(Math.max(0, a.error.retryAtMs - now)) }) : "";
     blocks.push({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.runtimes_page.github_s_rate_limit_was_reached"), text: `${t("presentation.runtimes_page.the_release_could_not_be_looked", { value: a.active ? t("presentation.runtimes_page.the_installed_version_keeps_working") : t("presentation.runtimes_page.nothing_is_installed_yet") })}${when}` });
   } else if (a.offline === true || (a.error !== undefined && (a.error.code === "network" || a.error.code === "timeout"))) {
-    blocks.push({ t: "banner", tone: "warn", icon: "debug-disconnect", title: t("presentation.runtimes_page.offline_or_github_could_not_be"), text: a.active ? t("presentation.runtimes_page.the_installed_version_keeps_working_codemcp") : t("presentation.runtimes_page.nothing_is_installed_yet_so_javascript") });
+    blocks.push({ t: "banner", tone: "warn", icon: "debug-disconnect", title: t("presentation.runtimes_page.offline_or_github_could_not_be"), text: a.active ? t("presentation.runtimes_page.the_installed_version_keeps_working_codemcp") : copy.nothingInstalled() });
   } else if (a.state === "failed" && a.error !== undefined) {
     blocks.push({ t: "banner", tone: "error", icon: "error", title: t("presentation.runtimes_page.the_install_failed"), text: t("presentation.runtimes_page.value_code_code", { value: plain(a.error.message, 240), code: plain(a.error.code, 40) }) });
   }
   const facts: { k: string; v: string }[] = [
     { k: t("common.status"), v: badge.label },
-    { k: t("presentation.runtimes_page.channel"), v: a.channel === "pinned" && f.settings.bun.tag !== "" ? t("common.failure_detail", { failure: channelWords(a.channel), detail: f.settings.bun.tag }) : channelWords(a.channel) },
+    { k: t("presentation.runtimes_page.channel"), v: a.channel === "pinned" && isBun && f.settings.bun.tag !== "" ? t("common.failure_detail", { failure: channelWords(a.channel), detail: f.settings.bun.tag }) : a.channel === "pinned" && a.active !== undefined ? t("common.failure_detail", { failure: channelWords(a.channel), detail: plain(a.active.tag, 40) }) : channelWords(a.channel) },
     { k: t("presentation.runtimes_page.installed_version"), v: a.active ? t("presentation.runtimes_page.value_release_release", { value: plain(a.active.version, 20), release: plain(a.active.tag, 30) }) : t("common.none_2") },
   ];
   if (a.active) facts.push({ k: t("presentation.logs_blocks.size"), v: mb(a.active.size) }, { k: t("presentation.runtimes_page.installed"), v: ago(now - a.active.installedAt) });
   if (a.target !== undefined) facts.push({ k: t("presentation.runtimes_page.build_for_this_machine"), v: plain(a.target, 30) });
-  if (a.progress !== undefined && a.progress.phase === "downloading") facts.push({ k: t("presentation.runtimes_page.download"), v: progressText(a.progress) });
+  if (a.progress !== undefined && measured(a.progress)) facts.push({ k: a.progress.phase === "extracting" ? t("presentation.runtimes_page.unpacking") : t("presentation.runtimes_page.download"), v: progressText(a.progress) });
   if (a.lastCheckedAt !== undefined) facts.push({ k: t("presentation.runtimes_page.last_update_check"), v: ago(now - a.lastCheckedAt) });
   facts.push({ k: t("presentation.runtimes_page.last_known_good"), v: a.previous ? t("presentation.runtimes_page.value_release_release", { value: plain(a.previous.version, 20), release: plain(a.previous.tag, 30) }) : t("presentation.runtimes_page.no_earlier_version_is_kept") });
   if (a.installedCount > 0) facts.push({ k: t("presentation.runtimes_page.versions_on_disk"), v: String(a.installedCount) });
@@ -101,7 +122,7 @@ function bunBlocks(f: RuntimesFacts, a: AssetFact, now: number): Block[] {
   }
   const reason = (act: keyof AssetFact["can"]): string | undefined => { const r = a.can[act]; return r === null ? undefined : refusalWords(r); };
   const btn = (label: string, icon: string, action: Button["action"], act: keyof AssetFact["can"], extra: Partial<Button> = {}): Button => ({ label, icon, ...(action !== undefined ? { action } : {}), target: a.id, ...extra, ...(reason(act) !== undefined ? { disabledReason: reason(act)! } : {}) });
-  blocks.push({ t: "buttons", label: t("presentation.runtimes_page.bun_actions"), layout: "equal", items: [
+  blocks.push({ t: "buttons", label: copy.actions(), layout: "equal", items: [
     btn(t("presentation.runtimes_page.retry"), "debug-restart", "runtimes.retry", "retry", { primary: a.state === "failed" || a.state === "cancelled" || a.state === "missing" }),
     btn(t("presentation.runtimes_page.reinstall"), "cloud-download", "runtimes.reinstall", "reinstall"),
     btn(t("presentation.runtimes_page.roll_back"), "history", "runtimes.rollback", "rollback"),
@@ -144,14 +165,14 @@ function kernelItems(f: RuntimesFacts): Item[] {
 
 function pendingItems(f: RuntimesFacts, now: number): Item[] {
   return f.pending.map((p: PendingFact): Item => {
-    const downloading = p.progress !== undefined && p.progress.phase === "downloading" ? p.progress : undefined;
-    const measured = downloading === undefined ? undefined : progressOf(downloading);
+    const shown = p.progress !== undefined && measured(p.progress) ? p.progress : undefined;
+    const bar = shown === undefined ? undefined : progressOf(shown);
     const started = t("presentation.runtimes_page.started_started", { started: ago(now - p.startedAt) });
     return {
       id: `pending.${p.id}`,
-      title: p.id === "bun" ? t("presentation.runtimes_page.bun_download") : t("presentation.runtimes_page.download_of", { value: plain(p.id, 30) }),
-      subtitle: downloading === undefined || measured !== undefined ? started : `${started} · ${progressText(downloading)}`,
-      ...(measured !== undefined ? { progress: measured } : {}),
+      title: p.id === "bun" ? t("presentation.runtimes_page.bun_download") : p.id === "camoufox" ? t("presentation.runtimes_page.camoufox_download") : t("presentation.runtimes_page.download_of", { value: plain(p.id, 30) }),
+      subtitle: shown === undefined || bar !== undefined ? started : `${started} · ${progressText(shown)}`,
+      ...(bar !== undefined ? { progress: bar } : {}),
       status: p.state === "terminating" ? { label: t("presentation.copy.stopping"), tone: "warn", icon: "sync" } : { label: t("common.running"), tone: "neutral", icon: "sync" },
       ...(p.state === "terminating" ? {} : { actions: [{ label: t("presentation.runtimes_page.cancel_download"), icon: "close", action: "runtimes.cancelInstall" as const, target: p.id }] }),
     };
@@ -196,7 +217,7 @@ export function runtimesBlocks(st: UiState, forms: Forms): Block[] {
     if (f.settings.problems.length > 0) blocks.push({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.runtimes_page.some_settings_were_ignored"), text: f.settings.problems.map((p) => plain(p, 200)).join(" ") });
     const un = unavailable(f);
     if (un.length > 0) blocks.push({ t: "heading", text: t("presentation.runtimes_page.what_is_unavailable_and_why"), level: 2 }, { t: "steps", label: t("presentation.runtimes_page.unavailable_now"), bullets: true, items: un });
-    for (const a of f.assets) blocks.push(...bunBlocks(f, a, st.now));
+    for (const a of f.assets) blocks.push(...assetBlocks(f, a, st.now));
     blocks.push(...pythonBlocks(f));
     if (f.grammars) blocks.push({ t: "heading", text: t("presentation.runtimes_page.syntax_grammars"), level: 2 }, { t: "facts", items: [
       { k: t("presentation.runtimes_page.languages"), v: String(f.grammars.total) },

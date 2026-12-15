@@ -10,6 +10,7 @@ Trang **Control Center → Advanced → Runtimes & Assets** hoặc card trên Ov
 | --- | --- |
 | Summary và **What is unavailable, and why** | Runtime ready/chưa ready, platform unsupported, missing/disabled runtime, untrusted workspace, không active workspace; platform và loại remote (WSL/SSH/container) |
 | JavaScript/TypeScript (Bun) | State, release channel, tag/version đang cài, dung lượng, thời gian cài/check, **last known good** để rollback, giai đoạn tải, byte/speed và trạng thái xác minh. Cảnh báo offline, GitHub rate limit (khi nào retry), install failed, unsupported platform |
+| Browser (Camoufox) | Chương trình Camoufox mà các browser tool chạy trên đó: trạng thái, release được pin, dung lượng thật sau khi cài, bản dựng cho máy này, bản last known good, tiến độ tải và giải nén đo được. Trước khi cài, nêu dung lượng cần tải. Cảnh báo offline, GitHub rate limit, cài lỗi và nền tảng không có bản dựng |
 | Python | Version và nguồn tìm thấy (setting, environment active, project venv hoặc system), **không lộ path**; nêu lý do nếu không có và rằng CodeMCP không cài Python |
 | Syntax grammars | Số grammar builtin, downloaded/verified, chưa cài/hỏng, có cho phép tải không |
 | Active eval kernels | Mỗi kernel của active workspace có runtime, running/idle và tuổi; không lộ code, session name, path hoặc owner |
@@ -47,6 +48,10 @@ Download đang chạy là **operation** (loại `Program download`) trên Operat
 | `codemcp.assets.maxCacheSizeMB` | `600` | Dọn version cũ vượt giới hạn, giữ active và previous |
 
 Setting có hiệu lực tức thì không cần reload. Runtime được probe lại; đổi channel/version sẽ cài nền (trừ khi autoDownload tắt); runtime bị tắt thì kernel dừng. Giá trị sai bị bỏ qua và báo lý do, lựa chọn hợp lệ trước được giữ.
+
+## Trình duyệt Camoufox
+
+Camoufox là một bản tải riêng và lớn (khoảng 0,3–0,7 GB tùy nền tảng, tối đa 1,3 GB trên đĩa sau khi giải nén), lưu trong private storage riêng của extension, không bao giờ nằm trong VSIX hay project. Nó do chính extension host chạy gateway quản lý, tách khỏi Bun manager, với cùng các kiểm tra: release được pin (`v152.0.4-beta.30`), chỉ nhận SHA-256 do GitHub công bố, chỉ giải nén khi mọi entry là file/thư mục thường nằm trong thư mục cài (không link, không thoát đường dẫn, có giới hạn dung lượng và số lượng), chương trình phải báo đúng version của release trước khi dùng, và bản trước được giữ lại để **Roll back…**. Tải bị ngắt sẽ tiếp tục từ chỗ dừng; **Cancel download** xóa phần đã tải. Có bản dựng cho Windows x64, Linux x64/arm64 (glibc) và macOS x64/arm64; hệ khác thì trang báo rõ và không tải gì. Cài nền theo `codemcp.assets.autoDownload`; tắt thì dùng **Retry** để cài khi cần. Khi bản cài sẵn sàng, gateway được báo vị trí chương trình; nếu bị xóa, gateway được báo là không còn.
 
 ## Lưu ý
 

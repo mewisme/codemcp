@@ -26,6 +26,8 @@ export interface StoreDeps {
   snapshot(): Snapshot;
   gateway(method: string, payload: Record<string, unknown>): Promise<Record<string, unknown>>;
   host(method: string, payload: Record<string, unknown>): Promise<Record<string, unknown>>;
+  /** The downloaded programs this half owns (Camoufox); their rows join the workspace host's on the Runtimes page. */
+  localAssets?(): Promise<{ assets: RuntimesFacts["assets"]; pending: RuntimesFacts["pending"] }>;
   identity(): string | undefined;
   approvals(): { pending: Pending[]; history: ApprovalRecord[] };
   features(): Features;
@@ -390,7 +392,12 @@ export class PresentationStore {
           return { managed: status, managedAgentsError: err(e) };
         }
       }
-      case "runtimes": return { runtimes: (await this.d.host("inspect.runtimes", {})) as unknown as RuntimesFacts };
+      case "runtimes": {
+        const host = (await this.d.host("inspect.runtimes", {})) as unknown as RuntimesFacts;
+        // A half that cannot read its own manager must not hide the host's facts: the page then simply lacks that row.
+        const local = await this.d.localAssets?.().catch(() => undefined);
+        return { runtimes: local ? { ...host, assets: [...host.assets, ...local.assets], pending: [...host.pending, ...local.pending] } : host };
+      }
       case "logs": {
         const r = await this.d.host("inspect.logs", {});
         return { logs: { enabled: r["enabled"] !== false, currentWorkspace: typeof r["currentWorkspace"] === "string" ? r["currentWorkspace"] : null, autoCleanup: r["autoCleanup"] !== false, retentionMs: typeof r["retentionMs"] === "number" ? r["retentionMs"] : 24 * 60 * 60_000, logs: Array.isArray(r["logs"]) ? (r["logs"] as LogsFacts["logs"]) : [], ...(typeof r["storage"] === "object" && r["storage"] !== null ? { storage: r["storage"] as NonNullable<LogsFacts["storage"]> } : {}) } };

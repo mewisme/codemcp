@@ -36,6 +36,8 @@ import { CloudflareTunnels, type NamedSettings } from "./cloudflare.js";
 import { LocalHttp, type LocalDescriptor } from "./local-http.js";
 import { registerManagement } from "./manage.js";
 import { OpenAiTunnel, validateKey, validateTunnelId } from "./tunnel.js";
+import { CAMOUFOX, createAssetManager } from "../workspace/assets/index.js";
+import { CamoufoxAssets } from "./camoufox-assets.js";
 import { registerPanels } from "./panels.js";
 import { StatusBar } from "./view.js";
 import { t } from "../i18n.js";
@@ -363,6 +365,21 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     void coordination.request("browser.configure", { backend: payload.backend, externalEnabled: payload.externalEnabled, externalExecutable: payload.externalExecutable, headless: payload.headless }).catch((err: unknown) => { browserSyncedFor = ""; log(`browser settings were not applied: ${problem(err)}`); });
   };
 
+  // The browser program (Camoufox) is provisioned here, in the half that owns the gateway: its own manager and storage, separate from
+  // the workspace half's Bun manager. The gateway is told where the program is whenever the install or the gateway link changes.
+  const camoufox = new CamoufoxAssets({
+    manager: createAssetManager({
+      root: join(context.globalStorageUri.fsPath, "browser"),
+      definitions: [CAMOUFOX],
+      allowNetwork: () => cfg().get<boolean>("assets.autoDownload", true),
+    }),
+    gatewayLink: () => { const l = rt.snapshot().link; return l.state === "attached" ? String(l.pid) : undefined; },
+    configureGateway: async (executable) => { await coordination.request("browser.configure", { camoufoxExecutable: executable }); },
+    log,
+  });
+  context.subscriptions.push({ dispose: () => camoufox.dispose() }, rt.onDidChange(() => { void camoufox.sync(); }));
+  camoufox.start();
+
   registerManagement(context, {
     call: (method, payload) => bridge.call(method, payload),
     identity: () => coordination.view().windows.find((w) => w.windowId === windowInstanceId)?.workspaceIdentity ?? undefined,
@@ -438,6 +455,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     snapshot,
     gateway: (method, payload) => coordination.request(method, payload),
     host: (method, payload) => bridge.call(method, payload),
+    camoufox,
     identity: () => coordination.view().windows.find((w) => w.windowId === windowInstanceId)?.workspaceIdentity ?? undefined,
     approvals: () => approvals.current,
     oauthConsent: oauth.consent,

@@ -2,10 +2,19 @@
 // are checked first, anything that discards something asks through a native Quick Pick, and only then does the workspace host
 // get the request, which checks everything again against its live state. Free of `vscode` so the rules can be tested.
 import { t } from "../i18n.js";
+import type { AssetAction } from "../workspace/runtimes-asset.js";
 import type { RuntimeAction, RuntimeActResult, RefusalReason, RuntimesFacts } from "../workspace/runtimes-facts.js";
+
+/** The programs this half of the extension downloads itself (Camoufox): their facts come from here and their buttons are answered here, not by the workspace host. */
+export interface LocalAssets {
+  owns(target: string): boolean;
+  act(action: AssetAction, target: string): Promise<RuntimeActResult>;
+}
 
 export interface RuntimesFlowDeps {
   host(method: string, payload: Record<string, unknown>): Promise<Record<string, unknown>>;
+  /** Downloaded programs owned by this half; any action on one of them never reaches `host`. */
+  local?: LocalAssets;
   ui: {
     confirm(message: string, detail: string, button: string): Promise<boolean>;
     info(message: string): void;
@@ -30,7 +39,7 @@ export function refusalWords(r: RefusalReason): string {
   }
 }
 
-const ASSET_NAME: Record<string, () => string> = { bun: () => t("ui.runtimes_flow.bun") };
+const ASSET_NAME: Record<string, () => string> = { bun: () => t("ui.runtimes_flow.bun"), camoufox: () => t("ui.runtimes_flow.camoufox") };
 const assetName = (id: string): string => ASSET_NAME[id]?.() ?? id;
 
 /** The sentence for what the host did. */
@@ -106,7 +115,7 @@ export async function runtimeAction(d: RuntimesFlowDeps, action: RuntimeAction, 
     const q = detail[action];
     if (q && !(await d.ui.confirm(q[0], q[1], q[2]))) return "cancelled";
   }
-  const raw = await d.host("runtimes.act", { action, target });
+  const raw: Record<string, unknown> = action !== "stopKernel" && action !== "resetKernel" && d.local?.owns(target) === true ? { ...(await d.local.act(action, target)) } : await d.host("runtimes.act", { action, target });
   const res = decode(raw);
   await d.refresh();
   if (!res) {

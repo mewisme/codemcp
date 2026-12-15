@@ -340,3 +340,103 @@ describe("the flow behind each button", () => {
     expect(resultWords({ ok: false, code: "refused", reason: "noPrevious" }, "Bun")).toContain("no earlier version");
   });
 });
+
+describe("the Camoufox row", () => {
+  const CAM = "Browser (Camoufox)";
+  const camActive = { tag: "v152.0.4-beta.30", version: "152.0.4-beta.30", size: 981_226_456, installedAt: NOW - 3600_000 };
+  const cam = (over: { [K in keyof AssetFact]?: AssetFact[K] | undefined } = {}): AssetFact =>
+    asset({ id: "camoufox", channel: "pinned", target: "win-x64", active: camActive, provenance: { ...PROVENANCE, source: "github.com/daijro/camoucat", tag: camActive.tag, assetName: "camoufox-152.0.4-beta.30-win.x86_64.zip" }, ...over });
+  const withCam = (c: AssetFact, extra: Partial<RuntimesFacts> = {}): Block[] => page(facts({ assets: [asset(), c], ...extra }));
+
+  it("shows its own section after Bun's, with the real installed size and the pinned release", () => {
+    const bs = withCam(cam());
+    const headings = bs.flatMap((b) => (b.t === "heading" && b.level === 2 ? [b.text] : []));
+    expect(headings.indexOf("JavaScript and TypeScript (Bun)")).toBeLessThan(headings.indexOf(CAM));
+    expect(facts_(bs, CAM)).toMatchObject({ Status: "Ready", Channel: "Pinned version: v152.0.4-beta.30", "Installed version": "152.0.4-beta.30 (release v152.0.4-beta.30)", Size: "936 MB", "Build for this machine": "win-x64" });
+    expect(text(bs)).toContain("github.com/daijro/camoucat");
+    expect(Object.keys(facts_(bs, CAM))).not.toContain("Reported by the runtime");
+  });
+
+  it("its buttons name Camoufox as the target and use the same commands as Bun's", () => {
+    const bs = withCam(cam());
+    const mine = flat(bs).filter((b) => b.t === "buttons" && b.label === "Camoufox actions");
+    expect(mine).toHaveLength(1);
+    const items = (mine[0] as Extract<Block, { t: "buttons" }>).items;
+    expect(items.map((i) => [i.label, i.action, i.target])).toEqual([["Retry", "runtimes.retry", "camoufox"], ["Reinstall", "runtimes.reinstall", "camoufox"], ["Roll back", "runtimes.rollback", "camoufox"], ["Clean up", "runtimes.cleanup", "camoufox"]]);
+    expect(items.find((i) => i.label === "Retry")?.disabledReason).toMatch(/installed and ready/);
+    expect(items.find((i) => i.label === "Roll back")?.disabledReason).toMatch(/no earlier version/);
+  });
+
+  it("not installed: says how large it is before anything is downloaded", () => {
+    const bs = withCam(cam({ state: "missing", active: undefined, provenance: undefined, installedCount: 0, can: { retry: null, reinstall: null, rollback: "noPrevious", cleanup: null } }));
+    expect(banners(bs).find((b) => b.title === "A large download")?.text).toMatch(/0\.3 to 0\.7 GB.*1\.3 GB.*never inside a project/);
+    expect(facts_(bs, CAM)).toMatchObject({ Status: "Not installed", "Installed version": "None" });
+    expect(button(bs, "Retry")).toBeDefined();
+  });
+
+  it("automatic downloads off: says so and still offers an install on demand", () => {
+    const bs = withCam(cam({ state: "disabled", active: undefined, provenance: undefined, installedCount: 0, can: { retry: null, reinstall: null, rollback: "noPrevious", cleanup: null } }));
+    expect(facts_(bs, CAM).Status).toBe("Automatic downloads are off");
+    const retry = (flat(bs).find((b) => b.t === "buttons" && b.label === "Camoufox actions") as Extract<Block, { t: "buttons" }>).items.find((i) => i.label === "Retry")!;
+    expect(retry.disabledReason).toBeUndefined();
+  });
+
+  it("unsupported: names Camoufox, gives the manager's reason, shows no large-download notice and no working button", () => {
+    const bs = withCam(cam({ state: "unsupported", active: undefined, provenance: undefined, installedCount: 0, target: undefined, unsupportedReason: "camoufox has no build for this system (linux x64 musl)", can: { retry: "unsupported", reinstall: "unsupported", rollback: "unsupported", cleanup: "unsupported" } }));
+    const un = banners(bs).find((b) => b.title === "Camoufox is not available on this platform");
+    expect(un?.text).toContain("linux x64 musl");
+    expect(banners(bs).some((b) => b.title === "A large download")).toBe(false);
+    const items = (flat(bs).find((b) => b.t === "buttons" && b.label === "Camoufox actions") as Extract<Block, { t: "buttons" }>).items;
+    expect(items.every((i) => i.disabledReason !== undefined)).toBe(true);
+  });
+
+  it("offline with nothing installed: says the browser tools cannot run until a download succeeds", () => {
+    const bs = withCam(cam({ state: "failed", offline: true, active: undefined, provenance: undefined, installedCount: 0, error: { code: "network", message: "the network request failed" }, can: { retry: null, reinstall: null, rollback: "noPrevious", cleanup: null } }));
+    expect(banners(bs).find((b) => b.title === "Offline or GitHub could not be reached")?.text).toBe("Nothing is installed yet, so the browser tools cannot run until a download succeeds.");
+  });
+
+  it("a failed install says why and keeps the integrity code visible", () => {
+    const bs = withCam(cam({ state: "failed", error: { code: "digest_mismatch", message: "the downloaded file does not match the SHA-256 GitHub published for it" } }));
+    expect(banners(bs).find((b) => b.title === "The install failed")?.text).toContain("digest_mismatch");
+  });
+
+  it("the download and the unpacking each show measured progress, in the row and in the running list", () => {
+    const down = withCam(cam({ state: "downloading", progress: { phase: "downloading", receivedBytes: 200 * 1024 * 1024, totalBytes: 493 * 1024 * 1024, bytesPerSecond: 40 * 1024 * 1024 }, can: { retry: "busy", reinstall: "busy", rollback: "busy", cleanup: "busy" } }), { pending: [{ id: "camoufox", summary: "Installing camoufox", state: "running", startedAt: NOW - 5000, progress: { phase: "downloading", receivedBytes: 200 * 1024 * 1024, totalBytes: 493 * 1024 * 1024, bytesPerSecond: 40 * 1024 * 1024 } }] });
+    expect(facts_(down, CAM)).toMatchObject({ Status: "Downloading", Download: "200 MB of 493 MB (40%) · 40 MB/s" });
+    const it1 = list(down, "Downloads in progress")[0]!;
+    expect(it1).toMatchObject({ title: "Camoufox download", progress: { value: 40 } });
+    expect(it1.actions).toEqual([{ label: "Cancel download", icon: "close", action: "runtimes.cancelInstall", target: "camoufox" }]);
+    const unpack = withCam(cam({ state: "extracting", progress: { phase: "extracting", receivedBytes: 500 * 1024 * 1024, totalBytes: 1000 * 1024 * 1024 }, can: { retry: "busy", reinstall: "busy", rollback: "busy", cleanup: "busy" } }), { pending: [{ id: "camoufox", summary: "Installing camoufox", state: "running", startedAt: NOW - 5000, progress: { phase: "extracting", receivedBytes: 500 * 1024 * 1024, totalBytes: 1000 * 1024 * 1024 } }] });
+    expect(facts_(unpack, CAM)).toMatchObject({ Status: "Unpacking", Unpacking: "500 MB of 1000 MB unpacked (50%)" });
+    expect(list(unpack, "Downloads in progress")[0]!.progress).toEqual({ value: 50, text: "500 MB of 1000 MB unpacked (50%)" });
+  });
+
+  it("the Vietnamese page has the same row, in Vietnamese", async () => {
+    const { setLanguage } = await import("../src/i18n.js");
+    setLanguage("vi");
+    try {
+      const bs = withCam(cam({ state: "missing", active: undefined, provenance: undefined, installedCount: 0 }));
+      expect(text(bs)).toContain("Trình duyệt (Camoufox)");
+      expect(text(bs)).toContain("Thao tác với Camoufox");
+      expect(text(bs)).toContain("Một bản tải lớn");
+    } finally {
+      setLanguage("en");
+    }
+  });
+
+  it("the page's buttons are known targets, and the store adds the row without hiding the host's facts", async () => {
+    const st = state({ runtimes: facts({ assets: [asset(), cam()] }) });
+    expect(knownTarget("asset", "codemcp.runtimes.retry", "camoufox", st)).toBe(true);
+    const base = { snapshot: () => snap(), gateway: () => Promise.resolve({}), identity: () => "ws1:x", approvals: () => ({ pending: [], history: [] }), features: () => state().features, now: () => NOW, setTimeout: () => 0, clearTimeout: () => undefined, log: () => undefined };
+    const host = () => Promise.resolve({ ...facts() } as unknown as Record<string, unknown>);
+    const row = { assets: [cam()], pending: [{ id: "camoufox", summary: "s", state: "running", startedAt: NOW }] };
+    const both = new PresentationStore({ ...base, host, localAssets: () => Promise.resolve(row) } as StoreDeps);
+    await both.fetch(["runtimes"]);
+    expect(both.state().runtimes?.assets.map((a) => a.id)).toEqual(["bun", "camoufox"]);
+    expect(both.state().runtimes?.pending.map((p) => p.id)).toEqual(["camoufox"]);
+    const broken = new PresentationStore({ ...base, host, localAssets: () => Promise.reject(new Error("manager gone")) } as StoreDeps);
+    await broken.fetch(["runtimes"]);
+    expect(broken.state().runtimes?.assets.map((a) => a.id)).toEqual(["bun"]);
+    expect(broken.state().runtimesError).toBeUndefined();
+  });
+});
