@@ -70,7 +70,7 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 
 - An OAuth grant is refused for a deleted owner-created client, and deleting one purges its pending consents and unredeemed codes.
 - An empty heartbeat file read mid-write is read as unknown instead of epoch 0.
-- Workspace actions no longer overflow their card; the Radix switch thumb, number steppers and form control alignment are corrected.
+- Workspace and Needs Your Attention card actions use the same full-label buttons and no longer overflow their card; the Radix switch thumb, number steppers and form control alignment are corrected.
 - Dependencies: `ecdsa` updated to 0.17.1 (RUSTSEC-2026-0675, P-521 prehash nonce reuse; the Access JWT verifier only verifies) and
   the `vsce` `minimatch` override raised to 11.0.10 or newer.
 
