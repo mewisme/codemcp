@@ -25,7 +25,8 @@ Cấu hình CodeMCP ngay trong VS Code: **Control Center → Settings** sửa m�
 | `codemcp.cloudflare.named.allowedCallers` | string[] | `[]` | machine | Email hoặc service-token client ID được phép gọi; danh sách trống **chặn tất cả**. |
 | `codemcp.cloudflare.named.scopes` | string[] | `["read"]` | machine | Những nhóm tool được công bố qua Named Tunnel. |
 | `codemcp.cloudflare.named.allowedOrigins` | string[] | `[]` | machine | Các browser origin được phép truy cập ngoài hostname tunnel. |
-| `codemcp.browser.backend` | `integrated` \| `external` | `integrated` | machine | `integrated` (mặc định) hoặc `external`; không tự fallback giữa hai backend. |
+| `codemcp.browser.backend` | `integrated` \| `external` \| `camoufox` | `integrated` | machine | `integrated` (mặc định), `external` hoặc `camoufox` (trình duyệt Camoufox cài trong Runtimes & Assets); không tự fallback giữa các backend. |
+| `codemcp.browser.privateMode` | `headless` \| `headed` | `headless` | machine | Chế độ mà phiên Camoufox riêng tư bắt đầu khi công cụ không yêu cầu chế độ nào. Phiên đang mở giữ nguyên chế độ. |
 | `codemcp.browser.external.enabled` | boolean | `false` | machine | Cho phép CodeMCP khởi động installed browser mà bạn đã chọn. |
 | `codemcp.browser.external.executablePath` | string | `""` | machine | Đường dẫn chương trình browser; dùng **Choose Installed Browser…** để chọn bản vượt qua DevTools probe. |
 | `codemcp.browser.headless` | boolean | `false` | machine | Chạy installed browser ẩn cửa sổ; đăng nhập tương tác cần hiển thị. |
@@ -111,7 +112,7 @@ Trong Command Palette, lệnh có tiền tố `CodeMCP:`. Các identifier đư�
 | OpenAI Tunnel | `codemcp.openai.setCredential`, `.removeCredential`, `.enable`, `.disable`, `.test`, `.reconnect` |
 | Cloudflare | `codemcp.cloudflare.setNamedToken`, `.removeNamedToken`, `.startQuick`, `.stopQuick`, `.named.enable`, `.named.disable`, `.named.reconnect` |
 | OAuth | `codemcp.oauth.enable`, `.disable`, `.setPublicUrl`, `.switchIngress`, `.setMode`, `.test`, `.copyUrl`, `.reviewPending`, `.showClients`, `.revoke`, `.revokeAll` |
-| Browser và accounts | `codemcp.browser.chooseBackend`, `.chooseInstalled`, `.rescan`, `.test`, `.disableInstalled`, `.closeAll`; `codemcp.account.login`, `.done`, `.verify`, `.disconnect`, `.forget` |
+| Browser và accounts | `codemcp.browser.chooseBackend`, `.chooseInstalled`, `.rescan`, `.test`, `.disableInstalled`, `.closeAll`, `.useCamoufox`, `.setPrivateMode`, `.profile.create` / `.delete` / `.setMode` / `.grant` / `.revoke`, `.session.close` / `.closeTab` / `.restart`, `.viewer.open`; `codemcp.account.login`, `.done`, `.verify`, `.disconnect`, `.forget` |
 | Chat tasks | `codemcp.agents.monitor`, `codemcp.agent.openChat`, `.copyPrompt`, `.pasteReply`, `.viewResult`, `.cancel`, `.revive` |
 | Managed agents | `codemcp.managed.showAgents`, `.cancel`, `.delete`, `.copyResult` (bật backend và đặt connector name, browser, profile, giới hạn là các action trên thẻ backend ở trang Agent backends) |
 | Agent backends | `codemcp.backends.enable`, `.disable`, `.check`, `.moveUp`, `.moveDown`, `.setScopeCeiling`, `.setBudget`, `.setMaxAgents`, `.setFanout`, `.toggleSpillover`, `.toggleClaimGuard`, `.addPathDeny`, `.removePathDeny`; `codemcp.backends.endpoint.add`, `.edit`, `.test`, `.discover`, `.addModel`, `.addAccount`, `.remove`; `codemcp.backends.account.setKey`, `.removeKey`, `.remove`; `codemcp.backends.routing.setWorkload`, `.setEffort` |

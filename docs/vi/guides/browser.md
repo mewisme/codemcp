@@ -9,7 +9,22 @@ CodeMCP cung cấp `browser_open`, `browser_navigate`, `browser_snapshot`, `brow
 | **Integrated Browser** (mặc định) | Tab trình duyệt của VS Code qua debug type `editor-browser` công khai và CDP proxy loopback | Luôn dùng trừ khi bạn chọn backend khác |
 | **Installed browser** (opt-in) | Browser Chromium đã cài trên máy, **bạn tự chọn** trong Settings | Chỉ khi `codemcp.browser.backend=external`, `external.enabled=true` và đã chọn executable |
 
-Không có embedded Webview renderer, screencast, browser tải về hoặc fallback ngầm. Integrated Browser lỗi cũng **không tự mở installed browser**.
+Không có embedded Webview renderer, screencast Chromium (chế độ xem trực tiếp duy nhất là viewer Camoufox bên dưới), browser tải về hoặc fallback ngầm. Integrated Browser lỗi cũng **không tự mở installed browser**.
+
+## Trang Browser và chế độ xem trực tiếp
+
+Trang **Browser** của Control Center (Integrations, Browser) là trung tâm điều khiển của trình duyệt Camoufox, gồm bốn tab:
+
+- **Overview**: Camoufox có chạy được ngay không (đã cài kèm phiên bản, đang cài, lỗi, offline hoặc không có cho nền tảng này; không bao giờ báo sẵn sàng nếu Asset Manager chưa báo), liên kết tới **Runtimes & Assets** để cài, sửa và rollback, cùng số hồ sơ, phiên, thẻ và chế độ xem trực tiếp. Việc đăng nhập nhà cung cấp vẫn nằm ở **Agent backends**.
+- **Profiles**: tạo, xóa, đổi chế độ và chia sẻ hồ sơ *của công cụ*. Công cụ trình duyệt chỉ mở được hồ sơ sau khi bạn cấp quyền cho bên gọi của nó. Thu hồi quyền sẽ đóng các phiên của bên gọi đó trên hồ sơ, xóa hồ sơ sẽ xóa cookie và phiên đăng nhập trong đó; mỗi thao tác đều hỏi trước. Hồ sơ của backend tác nhân chỉ hiển thị để xem: công cụ trình duyệt không dùng được và trang này không thay đổi chúng.
+- **Sessions**: mọi phiên đang mở với chủ sở hữu, loại hồ sơ, chế độ, thẻ, chế độ xem trực tiếp và việc bạn có đang điều khiển hay không. Bạn có thể **mở chế độ xem**, đóng một phiên hoặc một thẻ, hoặc khởi động lại phiên ở chế độ còn lại. Trình duyệt đang chạy không đổi được chế độ, nên khởi động lại sẽ đóng các phiên của hồ sơ: các trang, biểu mẫu và trạng thái chưa lưu trong đó sẽ mất và tác nhân phải mở lại trình duyệt. Phiên riêng tư không có hồ sơ để khởi động lại; hãy đóng nó.
+- **Settings**: chọn Camoufox làm trình duyệt của các công cụ (`codemcp.browser.backend` = `camoufox`), chế độ mà phiên riêng tư bắt đầu (`codemcp.browser.privateMode`, mặc định không cửa sổ) và các giới hạn cố định của gateway.
+
+**Mở chế độ xem** mở một thẻ soạn thảo riêng cho phiên đó (không phải một trang của Control Center). Phiên có cửa sổ riêng hiển thị một thẻ thông tin với thao tác **Đưa cửa sổ lên trước**; không có hình ảnh nào được truyền. Phiên không cửa sổ được truyền dưới dạng ảnh của thẻ: mặc định 8 ảnh mỗi giây ở 960 x 600, không bao giờ quá 15 ảnh mỗi giây hay 1280 x 800, mỗi ảnh phải được xác nhận mới gửi ảnh tiếp và có giới hạn băng thông. Chỉ thẻ đã mở luồng mới nhận ảnh, mỗi cửa sổ có tối đa 2 chế độ xem và gateway tối đa 4, và không ảnh nào bị ghi log, trace, audit hay ghi ra đĩa (nhật ký audit chỉ ghi việc một chế độ xem được mở, điều khiển hoặc đóng). Luồng kết thúc khi bạn đóng hoặc ẩn thẻ, khi phiên kết thúc, khi cửa sổ mất kết nối gateway và khi không gian làm việc của cửa sổ thay đổi; thẻ sẽ nói rõ lý do.
+
+**Giành quyền điều khiển** cho phép bạn nhấp và gõ trong ảnh. Khi bạn giữ quyền, các lệnh trình duyệt của tác nhân bị từ chối (một người đang điều khiển trình duyệt này), và bạn không giành được quyền khi tác nhân đang giữa một thao tác. Con trỏ và bàn phím được ánh xạ từ ảnh sang trang theo kích thước thấy lần cuối; đây không phải phát lại chính xác từng điểm ảnh. Khi bạn trả quyền, các tham chiếu phần tử mà tác nhân đang giữ bị thu hồi, nên nó phải xem lại trang trước thao tác tiếp theo. **Shift+Escape** trả quyền điều khiển bằng bàn phím.
+
+Gateway và trình duyệt của nó chạy trên máy lưu trữ extension. Ở cửa sổ remote đó là máy remote: chế độ xem hiển thị ảnh từ máy đó, và cửa sổ trình duyệt có giao diện sẽ mở trên màn hình của máy đó, có thể không phải màn hình bạn đang nhìn.
 
 ## Backend chạy được ở đâu?
 

@@ -12,8 +12,23 @@ If neither is usable the tools return a truthful `Unavailable` and nothing else 
 | **Integrated Browser** (default) | The editor's own browser tab, driven through the public `editor-browser` debug session and its loopback CDP proxy. Needs an editor that ships it. | Always, unless you chose the other backend. |
 | **Installed browser** (explicit opt-in) | A Chromium-based browser already installed on this machine that **you** chose in Settings. | Only when `codemcp.browser.backend` is `external`, `codemcp.browser.external.enabled` is on and a browser was chosen. |
 
-There is no embedded Webview renderer, no screencast, no downloaded browser and no silent fallback. An installed
+There is no embedded Webview renderer, no Chromium screencast (the only live view is the Camoufox viewer below), no downloaded browser and no silent fallback. An installed
 browser is never started because the Integrated Browser failed; the tools say what is wrong instead.
+
+## The Browser page and the live viewer
+
+The **Browser** page of the Control Center (Integrations, Browser) is the hub of the Camoufox browser. It has four tabs:
+
+- **Overview**: whether Camoufox can run now (installed with its version, being installed, failed, offline, or not available on this platform; it never says ready unless the Asset Manager did), a link to **Runtimes & Assets** for install, repair and rollback, and counts of profiles, sessions, tabs and live views. Signing in to a provider stays under **Agent backends**.
+- **Profiles**: create, delete, change the mode of and share *tool* profiles. A browser tool can open a profile only after you give its caller access. Taking access away closes that caller's sessions on the profile, and deleting a profile deletes its cookies and sign-ins; each asks first. The profiles of agent backends are listed read-only: no browser tool can use them and nothing here changes them.
+- **Sessions**: every open session with its owner, kind of profile, mode, tabs, live views and whether you control it. **Open the viewer**, close a session or one tab, or restart a session in the other mode. A running browser cannot change its mode, so a restart closes the profile's sessions: the pages, forms and unsaved state in them are lost and the agent has to open the browser again. A private session has no profile to restart on; close it instead.
+- **Settings**: Camoufox as the engine of the browser tools (`codemcp.browser.backend` = `camoufox`), the mode private sessions start in (`codemcp.browser.privateMode`, headless by default) and the gateway's fixed limits.
+
+**Open the viewer** opens a dedicated editor tab for that session (never a page of the Control Center). A session that has a window of its own shows a card with a **Focus window** action; nothing is streamed. A headless session is streamed as pictures of the tab: 8 a second at 960 x 600 by default, never more than 15 a second or 1280 x 800, one picture per acknowledgement and within a byte budget. Only the tab that opened the stream receives the pictures, a window has at most 2 views and the gateway 4, and no picture is ever logged, traced, audited or written to disk (the audit trail records only that a view was opened, controlled or closed). The stream ends when you close or hide the tab, when the session ends, when the window loses the gateway and when the window's workspace changes, and the tab says why.
+
+**Take control** lets you click and type in the picture. While you hold control the agent's browser calls are refused (a person is controlling this browser), and you cannot take control while the agent is in the middle of an action. Pointer and keyboard are mapped from the picture to the page with the sizes last seen; this is not a pixel-perfect replay. When you release control the element references the agent held are retired, so it must look at the page again before its next action. **Shift+Escape** releases control from the keyboard.
+
+The gateway and its browser run on the machine that hosts the extension. In a remote window that is the remote host: the viewer shows pictures from there, and a headed window opens on that host's display, which may not be the screen you are looking at.
 
 ## Where each backend works
 
