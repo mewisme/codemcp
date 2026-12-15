@@ -14,6 +14,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { Blocks } from "@/webview/control-center/blocks";
 import { loadState, saveState } from "@/lib/bridge";
 import { FormsLifecycle } from "@/webview/control-center/forms/lifecycle";
+import { PageDialog } from "@/webview/control-center/page-dialog";
 
 /** Compact navigation keeps the whole label available to the user through a Radix tooltip. */
 function NavButton({ n }: { n: NavItem }) {
@@ -102,6 +103,7 @@ export function App() {
       <TooltipProvider delayDuration={400}>
         <div className="@container/app cc-shell">
           <FormsLifecycle />
+          <PageDialog />
           <main id="main" aria-labelledby="page-title" className={cn("cc-content", `page-${page.route.replace(/\./g, "-")}`)}>
             <div className="cc-content-inner">
               <div className="cc-page-heading">
@@ -123,6 +125,7 @@ export function App() {
   return (
     <TooltipProvider delayDuration={400}>
       <div className="@container/app cc-shell">
+        <PageDialog />
         <FormsLifecycle />
         <header className="cc-topbar">
           <div className="cc-brand">

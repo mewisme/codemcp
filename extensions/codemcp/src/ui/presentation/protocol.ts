@@ -3,6 +3,7 @@
 // here, field by field; anything else is dropped. It cannot name a command, a gateway method, a path or a URL.
 import { ACTIONS, isActionId, isRoute } from "./actions.js";
 import { decodeFormCancel, decodeFormPick, decodeFormSubmit } from "../forms/decode.js";
+import { decodeDialogAnswer } from "../dialog-types.js";
 import type { WebviewMessage } from "./blocks.js";
 
 const TARGET = /^[A-Za-z0-9._:-]{1,80}$/;
@@ -34,6 +35,10 @@ export function decodeWebviewMessage(raw: unknown): WebviewMessage | undefined {
     case "form.submit": return decodeFormSubmit(raw);
     case "form.cancel": return decodeFormCancel(raw);
     case "form.pick": return decodeFormPick(raw);
+    case "dialog.confirm":
+    case "dialog.input":
+    case "dialog.pick":
+    case "dialog.copy": return decodeDialogAnswer(raw);
     default:
       return undefined;
   }

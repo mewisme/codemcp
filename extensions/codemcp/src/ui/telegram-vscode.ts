@@ -4,7 +4,7 @@
 // scripts only, no command URIs, no forms, and it closes when the request settles.
 import * as vscode from "vscode";
 import { openThemedPage } from "./approval-vscode.js";
-import { confirmPick, vscodeFlowUi } from "./flow-vscode.js";
+import { askInput, confirmPick, vscodeFlowUi } from "./flow-vscode.js";
 import {
   cancelCode, configureToken, generateCode, openBotFather, openTelegram, reconnect, regenerateCode, removeToken, removeWebhook, reviewRequest, revokeAccount,
   setEnabled, setLanguage, setLevel, setMode, setPairingAllowed, setQuietHours, setRole, testConnection, toggleCapability, toggleEnabled, toggleEvent, toggleFeature, toggleNotifications,
@@ -33,9 +33,7 @@ export function vscodeTelegramFlowUi(): TelegramFlowUi {
   return {
     choose: (title, placeholder, items) => flow.choose(title, placeholder, items),
     confirm: (title, detail, button) => confirmPick(title, detail, button),
-    async input(o) {
-      return vscode.window.showInputBox({ title: o.title, prompt: o.prompt, ...(o.value !== undefined ? { value: o.value } : {}), password: o.password === true, ignoreFocusOut: true, validateInput: (v) => o.validate(v) });
-    },
+    input: (o) => askInput(o),
     info: (m) => flow.info(m),
     warn: (m) => flow.warn(m),
     openExternal: async (url) => vscode.env.openExternal(vscode.Uri.parse(url, true)),

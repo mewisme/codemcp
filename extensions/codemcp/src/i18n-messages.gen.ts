@@ -2600,6 +2600,14 @@ export interface Messages {
   "web.control_center.blocks.title": undefined;
   "web.control_center.blocks.value": undefined;
   "web.control_center.chart_blocks.steps_recorded": { count: Arg };
+  "web.control_center.dialog.cancel": undefined;
+  "web.control_center.dialog.close": undefined;
+  "web.control_center.dialog.copied": undefined;
+  "web.control_center.dialog.copy": undefined;
+  "web.control_center.dialog.filter": undefined;
+  "web.control_center.dialog.hide": undefined;
+  "web.control_center.dialog.ok": undefined;
+  "web.control_center.dialog.show": undefined;
   "web.data_table.column_header.ascending": undefined;
   "web.data_table.column_header.descending": undefined;
   "web.data_table.faceted_filter.clear_filter": undefined;

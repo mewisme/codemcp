@@ -1,6 +1,6 @@
 
-import { t } from "../i18n.js";// The vscode-free shape of a Quick Pick confirmation: what is shown and which line means "do nothing".
-// Cancel, Escape and a dismissed picker all resolve to nothing; the confirming line is never the default of a yes/no question.
+import { t } from "../i18n.js";// The vscode-free shape of a Quick Pick with several answers: what is shown and which line means "do nothing".
+// Cancel, Escape and a dismissed picker all resolve to nothing.
 
 export const CANCEL_LABEL = "Cancel";
 
@@ -13,15 +13,6 @@ export function detailSentences(detail: string): string[] {
 }
 
 const cancelLine = (): PickLine => ({ label: t("ui.confirm_pick.cancel"), description: t("ui.confirm_pick.do_nothing"), detail: t("ui.confirm_pick.nothing_changes"), value: CANCEL_LABEL });
-
-/** Yes/no: Cancel first (the default), then the one confirming button. */
-export function confirmLines(detail: string, button: string): PickLine[] {
-  return [
-    ...detailSentences(detail).map((label): PickLine => ({ label, separator: true })),
-    cancelLine(),
-    { label: button, ...(detail !== "" ? { detail } : {}), value: button },
-  ];
-}
 
 /** Several named answers: the first button is the default; Cancel is always last. */
 export function choiceLines(detail: string, buttons: readonly string[]): PickLine[] {

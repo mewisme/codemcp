@@ -212,12 +212,14 @@ in order, re-checked against the files and repository as they are now, and puts 
 
 ## Interaction conventions
 
-- **Questions are Quick Pick confirmations, never OS-style modal dialogs.** Restart gateway, Disconnect, Forget sign-in data,
-  Open sign-in tab, Cancel a chat task, Close browser sessions, Import/Adopt memories, Copy connection, and the Quick Tunnel and
-  Named Tunnel warnings all use one shared adapter (`confirmPick` / `choosePick`). The title is the question, information
-  lines state what will happen and what will not (Quick Tunnel states its public exposure, Restart states that tasks are marked
-  interrupted and the token changes, Forget states what is deleted), **Cancel is the first and default line**, and the
-  confirming line is never preselected. Escape and Cancel do nothing; clicking elsewhere does not decide (`ignoreFocusOut`).
+- **Confirmations are modal dialogs.** Restart gateway, Disconnect, Forget sign-in data, Open sign-in tab, Cancel a chat task,
+  Close browser sessions, Import/Adopt memories, Copy connection, and the Quick Tunnel and Named Tunnel warnings all use one
+  shared adapter (`confirmPick`). The title is the question, the detail states what will happen and what will not (Quick Tunnel
+  states its public exposure, Restart states that tasks are marked interrupted and the token changes, Forget states what is
+  deleted), and the buttons are Cancel and the one confirming button. Escape and Cancel do nothing. When the Control Center
+  page started the action, the dialog opens on the page (a Radix alert dialog over it, and a dialog with a field for typed
+  values); from the Command Palette or a status bar item it is the editor's own modal dialog. A question with several
+  answers is still a Quick Pick (`choosePick`) with Cancel last.
 - **Approvals** are a themed page with the exact subject, diffs, plan groups and a `STALE` line when things moved; the decision
   is made on that page, never in a Quick Pick or a notification.
 - **Notifications report outcomes** (a copy happened, a count, a failure with its reason) and never ask anything.

@@ -3,7 +3,7 @@ import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { Approvals, type ApprovalDeps, type ApprovalRequest } from "../src/ui/approvals.js";
-import { answerOf, CANCEL_LABEL, choiceLines, confirmLines, detailSentences } from "../src/ui/confirm-pick.js";
+import { answerOf, CANCEL_LABEL, choiceLines, detailSentences } from "../src/ui/confirm-pick.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const src = join(here, "..", "src");
@@ -15,7 +15,7 @@ function files(dir: string): string[] {
 const rel = (f: string): string => relative(join(here, ".."), f).replace(/\\/g, "/");
 
 /** Files that may use `{ modal: true }`; every entry needs a justification in the inventory. */
-const MODAL_ALLOW_LIST: string[] = [];
+const MODAL_ALLOW_LIST: string[] = ["src/ui/flow-vscode.ts"];
 
 describe("native UX conventions", () => {
   it("never opens an OS-style modal outside the allow-list", () => {
@@ -29,11 +29,12 @@ describe("native UX conventions", () => {
     expect(missing).toEqual([]);
   });
 
-  it("confirms with Cancel first and never preselects the confirming line", () => {
-    const lines = confirmLines("It stops the task. Nothing is undone.", "Cancel task").filter((l) => l.separator !== true);
-    expect(lines.map((l) => l.label)).toEqual([CANCEL_LABEL, "Cancel task"]);
-    expect(lines[0]?.value).toBe(CANCEL_LABEL);
-    expect(lines[1]?.detail).toBe("It stops the task. Nothing is undone.");
+  it("asks a yes/no question only through confirmPick", () => {
+    const callers = files(src).filter((f) => /showWarningMessage\([^)]*modal:\s*true/.test(readFileSync(f, "utf8"))).map(rel);
+    expect(callers).toEqual(["src/ui/flow-vscode.ts"]);
+  });
+
+  it("treats Cancel and dismissal as no answer", () => {
     expect(answerOf(CANCEL_LABEL)).toBeUndefined();
     expect(answerOf(undefined)).toBeUndefined();
     expect(answerOf("Cancel task")).toBe("Cancel task");

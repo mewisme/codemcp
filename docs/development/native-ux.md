@@ -4,12 +4,25 @@
 
 Every call of `showWarningMessage`, `showInformationMessage`, `showErrorMessage`, `showQuickPick` and `showInputBox` in
 `extensions/codemcp/src`, and what was decided for it. Rule: a question that changes something or exposes something is a
-Quick Pick confirmation (`confirmPick` / `choosePick` in `src/ui/flow-vscode.ts`, lines in `src/ui/confirm-pick.ts`): the title
-is the question, the detail says what happens and what does not, Cancel is the first and default line for yes/no,
-Escape or dismissal does nothing, and `ignoreFocusOut` is on so a stray click decides nothing. A message that only reports an
-outcome stays a non-modal notification. No call uses `{ modal: true }`; `test/native-ux.test.ts` fails when one appears.
+confirmation dialog (`confirmPick` in `src/ui/flow-vscode.ts`): the title is the question, the detail says what happens and
+what does not, the buttons are Cancel and the one confirming button, Escape or dismissal does nothing. A question with
+several answers is a Quick Pick (`choosePick`, lines in `src/ui/confirm-pick.ts`, Cancel last, `ignoreFocusOut` on). A message
+that only reports an outcome stays a non-modal notification. `{ modal: true }` appears only in `src/ui/flow-vscode.ts`
+(`nativeDialogs`); `test/native-ux.test.ts` fails when it appears elsewhere.
 
-Legend: **Kept** = non-modal notification; **QP** = converted to a Quick Pick confirmation; **Input** = Input Box (already native, not modal); **Native** = already a Quick Pick.
+Where a dialog is shown: a command or form save that the Control Center page started (`ControlCenter.act` / `submit`) runs inside
+`runWithSurface` (`src/ui/page-dialogs.ts`), so its `confirmPick` and `askInput` calls are asked on the page, as a Radix
+`AlertDialog` (confirmation) or `Dialog` (typed value) over it (`src/webview/control-center/page-dialog.tsx`). The host builds
+the question and settles it; the page answers once with the dialog id (`dialog.confirm` / `dialog.input`, decoded in
+`src/ui/dialog-types.ts`). A hidden, reloaded or closed page refuses every open dialog. The same command run from the Command
+Palette, a status bar item or a hidden page uses the editor's own modal dialog and Input Box.
+
+Short lists of one-of-N choices (workspace, browser backend, capture mode, retention, export, clear scope, task and provider
+pickers) go through `pickItem` in `src/ui/flow-vscode.ts`: a Quick Pick, or the page's list dialog when the page started the
+command. Long, searchable or browse-only lists stay Quick Picks: the memory, skills and chat-task managers (`manage.ts`) and the
+help guides. Input Boxes of the Cloudflare and OpenAI tunnels and "start again" use `askInput` like the others.
+
+Legend: **Kept** = non-modal notification; **QP** = confirmation dialog (`confirmPick`, formerly a Quick Pick); **Input** = typed value (`askInput`: Input Box, or the page's dialog when the page asked); **Native** = a Quick Pick.
 
 ## `src/ui/activate.ts`
 
@@ -69,7 +82,7 @@ Reached from the Activity page ([guide](../guides/activity-and-call-history.md))
 | --- | --- | --- | --- | --- |
 | Capture settings (mode, keep for, storage limit: three Quick Picks) | Quick Pick | no (applies to new calls; nothing stored changes) | what each mode stores and that credentials are never stored | Native |
 | Export call history (what goes into the file, then a save dialog) | Quick Pick | no | what the file contains, that secrets are masked but not guaranteed to be gone, that nothing is uploaded | Native |
-| Clear call history (scope Quick Pick, then `confirmPick`) | Quick Pick | yes (deletes finished calls; running calls are kept and nothing is stopped) | what is deleted, what is kept, that exports are not touched; Cancel is the default | QP |
+| Clear call history (scope Quick Pick, then `confirmPick`) | dialog | yes (deletes finished calls; running calls are kept and nothing is stopped) | what is deleted, what is kept, that exports are not touched; Cancel is the default | QP |
 | Export, clear, settings, open content: result and failure | notification | no | how many calls, or `could not <verb>: reason` | Kept |
 
 ## Runtimes & Assets (`src/ui/runtimes-flow.ts`, commands in `src/ui/panels.ts`)
@@ -79,8 +92,8 @@ calls of its own, it uses the same `confirmPick` and notification helpers.
 
 | Purpose | Kind | Destructive | User is told | Decision |
 | --- | --- | --- | --- | --- |
-| Reinstall Bun, Roll back, Clean up (`confirmPick`) | Quick Pick | replaces the active version, switches it, deletes older versions | what is downloaded and checked, what is kept; Cancel is the default | QP |
-| Stop or Reset an eval kernel (`confirmPick`) | Quick Pick | yes (running cell interrupted, variables lost, processes ended) | what is lost and that no file is undone | QP |
+| Reinstall Bun, Roll back, Clean up (`confirmPick`) | dialog | replaces the active version, switches it, deletes older versions | what is downloaded and checked, what is kept; Cancel is the default | QP |
+| Stop or Reset an eval kernel (`confirmPick`) | dialog | yes (running cell interrupted, variables lost, processes ended) | what is lost and that no file is undone | QP |
 | Retry, Cancel download | none | no (starts or stops a download; what is installed is untouched) | outcome in a notification | Kept |
 | Outcome and refusal (`info` / `warn`) | notification | no | what the host did or why it refused; a stop is called confirmed only when the host confirmed it | Kept |
 
@@ -120,31 +133,31 @@ calls of its own, it uses the same `confirmPick` and notification helpers.
 | OAuth connection request (`createWebviewPanel`, opened at once; later requests queue behind the open one) | themed page | grants access | client identity, redirect, permissions, workspace, countdown; Deny is focused, Escape and closing deny; there is no notification gate and no Quick Pick fallback | Page |
 | Why a connection was denied (workspace changed, expired, page could not open) | notification | no | the reason and to start again from the client | Kept |
 | Public URL (`showInputBox`) | Input Box | no | an https origin only, nothing is published | Input |
-| Turn OAuth off, change the public URL, No authentication, Revoke, Revoke all (`confirmPick`) | Quick Pick | yes (clients lose access, or the endpoint loses its token) | what stops working and what does not; Cancel is the default | QP |
+| Turn OAuth off, change the public URL, No authentication, Revoke, Revoke all (`confirmPick`) | dialog | yes (clients lose access, or the endpoint loses its token) | what stops working and what does not; Cancel is the default | QP |
 | Authorized clients list, pending connection list, authentication mode (`flow.choose`) | Quick Pick | revoke is a chosen action followed by a confirmation | one line per client with identity, scopes and times | Native |
 | OAuth outcome and refusal messages (`flow.info` / `flow.warn`) | notification | no | outcome | Kept |
 | New connector client: name and redirect URI (`showInputBox`), the one-time client ID and secret (`flow.choose`, a line copies its value and the list stays open until Escape), Delete connector client (`confirmPick`) | Input Box / Quick Pick | delete: yes (its connections stop working) | the client ID and secret are shown only once; delete names the client and what stops | Native |
 
 ## `src/ui/telegram-vscode.ts`
 
-Reuses the flow, Quick Pick confirmation and themed-page helpers of the OAuth and approval pages.
+Reuses the flow, confirmation dialog and themed-page helpers of the OAuth and approval pages.
 
 | Purpose | Kind | Destructive | User is told | Decision |
 | --- | --- | --- | --- | --- |
 | Telegram pairing review (`createWebviewPanel`, opened at once; later requests queue behind the open one) | themed page | pairs an account | Telegram name, username, numeric user id, private chat id, language, request time, expiry and "Not available from Telegram" for the device; Deny is focused, Escape does nothing; closing, expiry or a lost gateway leaves the request pending (never approves, never denies) | Page |
 | Bot token, quiet hours (`showInputBox`) | Input Box | no | what the value is for; the token field is a password box and the token is never shown again | Input |
-| Remove token, revoke an account, regenerate a code with requests waiting, enable a sensitive or effectful feature (`confirmPick`) | Quick Pick | yes (the account or capability stops working or starts working) | what changes; Cancel is the default | QP |
+| Remove token, revoke an account, regenerate a code with requests waiting, enable a sensitive or effectful feature (`confirmPick`) | dialog | yes (the account or capability stops working or starts working) | what changes; Cancel is the default | QP |
 | Role and mode choices (`flow.choose`) | Quick Pick | no | one line per choice | Native |
 | Outcome and refusal messages (`flow.info` / `flow.warn`, `showErrorMessage` when a command fails) | notification | no | outcome, never the token or a pairing code | Kept |
 
 ## `src/ui/managed-vscode.ts`
 
-Reuses the OAuth Input Box, Quick Pick and notification helpers and adds one progress notification; it has no modal and no webview.
+Reuses the OAuth Input Box, Quick Pick and notification helpers and adds one progress notification; it has no webview of its own.
 
 | Purpose | Kind | Destructive | User is told | Decision |
 | --- | --- | --- | --- | --- |
-| Turn on managed agents (`confirmPick`, the terms) | Quick Pick | yes (automates chatgpt.com against OpenAI's terms) | the exact terms text; Cancel is the default; only "I understand, enable" sends the acknowledgement | QP |
-| Turn off managed agents, Cancel a managed agent (`confirmPick`) | Quick Pick | yes (running agents are not stopped by turning off; cancel closes the tab) | what stops and what does not; the outcome afterwards is the gateway's, never "stopped" unless confirmed | QP |
+| Turn on managed agents (`confirmPick`, the terms) | dialog | yes (automates chatgpt.com against OpenAI's terms) | the exact terms text; Cancel is the default; only "I understand, enable" sends the acknowledgement | QP |
+| Turn off managed agents, Cancel a managed agent (`confirmPick`) | dialog | yes (running agents are not stopped by turning off; cancel closes the tab) | what stops and what does not; the outcome afterwards is the gateway's, never "stopped" unless confirmed | QP |
 | Connector name and app id, Chrome profile folder (`showInputBox`) | Input Box | no | what each value is for; empty clears the optional ones | Input |
 | Browser, agents at once, agent lists (`flow.choose`) | Quick Pick | no | one line per choice or agent with state and attempt | Native |
 | Check readiness (`withProgress`) | notification with progress | no (opens a Temporary Chat, sends nothing) | that no message is sent and it takes about 30 seconds | Native |

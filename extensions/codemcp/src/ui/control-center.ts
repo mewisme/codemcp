@@ -26,6 +26,8 @@ import type { FormHost } from "./forms/host.js";
 import { isStatusFilter, isTraceTab, type TraceFeed } from "./trace-feed.js";
 import type { FormPick, FormSubmit, ResolvedForm } from "./forms/types.js";
 import { pickKindOf } from "./forms/decode.js";
+import { nativeDialogs } from "./flow-vscode.js";
+import { PageDialogs, runWithSurface } from "./page-dialogs.js";
 
 export const CONTROL_CENTER_TYPE = "codemcp.controlCenter";
 /** The tab that shows the details of one item (a managed agent, a tool call) opened from a table row. Never restored on reload. */
@@ -86,6 +88,13 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
   private handled = 0;
   /** Posts run one at a time: a form is resolved asynchronously, and two redraws must never cross. */
   private chain: Promise<void> = Promise.resolve();
+  /** The questions of the commands and saves this page starts are asked on the page while it is visible. */
+  private readonly dialogs = new PageDialogs({
+    post: (m) => { void this.panel?.webview.postMessage(m satisfies HostMessage); },
+    visible: () => this.panel?.visible === true,
+    native: nativeDialogs,
+    copy: (text) => Promise.resolve(vscode.env.clipboard.writeText(text)),
+  });
 
   /** `main` is the Control Center; `detail` is the tab of one item, which shows one detail route and nothing else. */
   constructor(private readonly d: ControlCenterDeps, private readonly kind: "main" | "detail" = "main") {
@@ -149,7 +158,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     this.syncHold();
     this.subs.push(
       panel.webview.onDidReceiveMessage((raw: unknown) => { void this.onMessage(raw); }),
-      panel.onDidChangeViewState(() => { this.watch?.set(panel.visible ? topicsFor(this.route, this.view) : []); this.syncHold(); if (panel.visible) { void this.d.store.fetch(topicsFor(this.route, this.view)); this.post(true); } }),
+      panel.onDidChangeViewState(() => { if (!panel.visible) this.dialogs.closeAll(); this.watch?.set(panel.visible ? topicsFor(this.route, this.view) : []); this.syncHold(); if (panel.visible) { void this.d.store.fetch(topicsFor(this.route, this.view)); this.post(true); } }),
       panel.onDidDispose(() => this.release()),
       this.d.store.onDidChange(() => this.schedule()),
     );
@@ -162,6 +171,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     this.watch = undefined;
     this.pairingHold?.dispose();
     this.pairingHold = undefined;
+    this.dialogs.closeAll();
     for (const s of this.subs) s.dispose();
     this.subs = [];
     if (this.kind === "detail" && this.route === "tools.call") this.d.trace.select(undefined);
@@ -259,7 +269,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     if (!m) { this.dropped++; this.d.log("control center: a malformed page message was dropped"); return; }
     this.handled++;
     switch (m.type) {
-      case "ready": this.show(); return;
+      case "ready": this.dialogs.closeAll(); this.show(); return;
       case "navigate": this.navigate(m.route); return;
       case "filter":
         if (this.route === "tools.activity") { this.d.trace.setFilter({ text: m.value }); return; }
@@ -270,6 +280,10 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
       case "form.cancel": this.post(true); return;
       case "form.pick": await this.pick(m); return;
       case "action": await this.act(m.action, m.target); return;
+      case "dialog.confirm":
+      case "dialog.input":
+      case "dialog.pick":
+      case "dialog.copy": this.dialogs.answer(m); return;
     }
   }
 
@@ -284,7 +298,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
   }
 
   private async submit(m: FormSubmit): Promise<void> {
-    const result = await this.d.forms.submit(m);
+    const result = await runWithSurface(this.dialogs.surface, () => this.d.forms.submit(m));
     // The result goes first, so the page settles its draft before the fresh values arrive.
     void this.panel?.webview.postMessage(result satisfies HostMessage);
     await this.d.store.fetch(topicsFor(this.route, this.view)).catch(() => undefined);
@@ -341,7 +355,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
       arg = target;
     }
     try {
-      await (arg === undefined ? this.d.run(spec.command) : this.d.run(spec.command, arg));
+      await runWithSurface(this.dialogs.surface, () => (arg === undefined ? this.d.run(spec.command) : this.d.run(spec.command, arg)));
     } catch (e) {
       this.notice("error", t("ui.control_center.could_not_complete_that", { detail: e instanceof Error ? e.message : t("common.request_failed") }));
     }

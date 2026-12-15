@@ -122,7 +122,7 @@ Với `edit_apply`/`git_commit_apply`, proposal/plan nằm ở workspace host ch
 
 ## Quy ước tương tác
 
-- **Confirmation thông thường dùng Quick Pick**, không OS-style modal. Restart, Disconnect, Forget sign-in, Open sign-in tab, Cancel chat task, Close browser, Import/Adopt memory, Copy connection, Quick/Named Tunnel warning… dùng `confirmPick`/`choosePick`. Title đặt câu hỏi, dòng detail nói rõ điều làm và không làm, **Cancel đứng đầu/mặc định**, confirm không auto select; Escape/click ngoài không quyết định (`ignoreFocusOut`).
+- **Confirmation dùng hộp thoại modal.** Restart, Disconnect, Forget sign-in, Open sign-in tab, Cancel chat task, Close browser, Import/Adopt memory, Copy connection, Quick/Named Tunnel warning… dùng `confirmPick`. Title đặt câu hỏi, detail nói rõ điều làm và không làm, hai nút là Cancel và nút xác nhận duy nhất; Escape/Cancel không làm gì. Khi hành động bắt đầu từ trang Control Center, hộp thoại mở ngay trên trang (Radix alert dialog phủ lên trang, và dialog có ô nhập cho giá trị gõ vào); từ Command Palette hoặc status bar thì là modal của editor. Câu hỏi nhiều đáp án vẫn là Quick Pick (`choosePick`), Cancel đứng cuối.
 - **Approval quyết định ở themed page** có full subject, diffs, plan groups, đánh dấu STALE; không quyết định trong Quick Pick hoặc notification.
 - **Notification chỉ báo kết quả**, không dùng đặt câu hỏi.
 - **Input Box chỉ thu text** (memory, pasted reply, token), giải thích đích dữ liệu.

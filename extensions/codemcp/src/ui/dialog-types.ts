@@ -1,0 +1,59 @@
+// The messages of the dialogs the Control Center page shows on the host's behalf (type-only; the page imports it too). The host
+// asks, the page shows a modal dialog and answers with the id it was given. A dialog never carries a command, a path or a URL.
+
+/** One line of a choice: information (`separator`) or something to pick. The page answers with the line's index only. */
+export interface DialogLine { label: string; description?: string; detail?: string; separator?: true }
+
+export type DialogOpen =
+  | { type: "dialog.open"; id: string; kind: "confirm"; title: string; detail: string; button: string; danger: boolean }
+  | { type: "dialog.open"; id: string; kind: "input"; title: string; prompt: string; value: string; password: boolean }
+  | { type: "dialog.open"; id: string; kind: "choose"; title: string; note: string; items: DialogLine[] }
+  /** Values to copy once (a client secret): the page shows the label and the text and asks the host to copy by index. */
+  | { type: "dialog.open"; id: string; kind: "reveal"; title: string; note: string; items: { label: string; text: string }[] };
+/** The host rejected a typed value; the dialog stays open and shows `text`. */
+export interface DialogInvalid { type: "dialog.invalid"; id: string; text: string }
+/** The host settled the dialog (answered, cancelled, page hidden): the page removes it. */
+export interface DialogClose { type: "dialog.close"; id: string }
+
+export interface DialogConfirm { type: "dialog.confirm"; id: string; accepted: boolean }
+/** `value: null` is Cancel or Escape. */
+export interface DialogInput { type: "dialog.input"; id: string; value: string | null }
+/** A choice: the picked line's index, or `null` for Cancel, Escape or Close. */
+export interface DialogPick { type: "dialog.pick"; id: string; index: number | null }
+/** Copy one value of a `reveal` dialog; the host writes the clipboard, the page never does. */
+export interface DialogCopy { type: "dialog.copy"; id: string; index: number }
+
+export type DialogHostMessage = DialogOpen | DialogInvalid | DialogClose;
+export type DialogAnswer = DialogConfirm | DialogInput | DialogPick | DialogCopy;
+
+/** The longest text a person can type into an input dialog. */
+export const DIALOG_INPUT_LIMIT = 4096;
+const ID = /^d[0-9]{1,9}$/;
+const only = (o: object, keys: string[]): boolean => Object.keys(o).every((k) => keys.includes(k));
+const index = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0 && v < 1000;
+
+/** Strict decoder of what the page may answer: the exact shape or nothing. */
+export function decodeDialogAnswer(raw: object): DialogAnswer | undefined {
+  const type: unknown = Reflect.get(raw, "type");
+  const id: unknown = Reflect.get(raw, "id");
+  if (typeof id !== "string" || !ID.test(id)) return undefined;
+  if (type === "dialog.confirm") {
+    const accepted: unknown = Reflect.get(raw, "accepted");
+    return only(raw, ["type", "id", "accepted"]) && typeof accepted === "boolean" ? { type, id, accepted } : undefined;
+  }
+  if (type === "dialog.input") {
+    const value: unknown = Reflect.get(raw, "value");
+    if (!only(raw, ["type", "id", "value"])) return undefined;
+    if (value === null) return { type, id, value: null };
+    return typeof value === "string" && value.length <= DIALOG_INPUT_LIMIT ? { type, id, value } : undefined;
+  }
+  if (type === "dialog.pick") {
+    const i: unknown = Reflect.get(raw, "index");
+    return only(raw, ["type", "id", "index"]) && (i === null || index(i)) ? { type, id, index: i } : undefined;
+  }
+  if (type === "dialog.copy") {
+    const i: unknown = Reflect.get(raw, "index");
+    return only(raw, ["type", "id", "index"]) && index(i) ? { type, id, index: i } : undefined;
+  }
+  return undefined;
+}

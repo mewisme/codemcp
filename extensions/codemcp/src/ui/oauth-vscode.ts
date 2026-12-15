@@ -2,7 +2,8 @@
 // the OAuth setup commands (rules in oauth-flow.ts). The page is created like the approval page: local assets, strict CSP, a
 // fresh nonce, scripts only, no command URIs, no forms, and it closes when the request settles.
 import * as vscode from "vscode";
-import { confirmPick, vscodeFlowUi } from "./flow-vscode.js";
+import { askInput, confirmPick, nativeDialogs, vscodeFlowUi } from "./flow-vscode.js";
+import { currentSurface } from "./page-dialogs.js";
 import { openThemedPage } from "./approval-vscode.js";
 import { consentHtml, type ConsentUi } from "./oauth-consent.js";
 import { rebindHtml, type RebindUi } from "./oauth-rebind.js";
@@ -40,21 +41,10 @@ export function vscodeOAuthFlowUi(): OAuthFlowUi {
   return {
     choose: (title, placeholder, items) => flow.choose(title, placeholder, items),
     confirm: (title, detail, button) => confirmPick(title, detail, button),
-    async input(o) {
-      return vscode.window.showInputBox({ title: o.title, prompt: o.prompt, ...(o.value !== undefined ? { value: o.value } : {}), ignoreFocusOut: true, validateInput: (v) => o.validate(v) });
-    },
+    input: (o) => askInput(o),
     info: (m) => flow.info(m),
     warn: (m) => flow.warn(m),
     copy: async (text) => { await vscode.env.clipboard.writeText(text); },
-    async reveal(title, note, copies) {
-      // A native Quick Pick that stays open (it is shown again after each copy) until dismissed, so both values can be copied.
-      const items = copies.map((c, i) => ({ label: c.label, detail: c.text, value: i }));
-      for (;;) {
-        const picked = await flow.choose<number>(title, note, items);
-        const copy = picked === undefined ? undefined : copies[picked];
-        if (!copy) return;
-        await vscode.env.clipboard.writeText(copy.text);
-      }
-    },
+    reveal: (title, note, copies) => (currentSurface() ?? nativeDialogs).reveal(title, note, copies),
   };
 }

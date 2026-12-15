@@ -1,5 +1,5 @@
 {
   "extends": "../../../../tsconfig.base.json",
   "compilerOptions": { "outDir": "../../dist-types/webview-legacy", "rootDir": "..", "lib": ["ES2022", "DOM"], "types": [], "noEmit": false, "emitDeclarationOnly": true, "resolveJsonModule": true },
-  "include": ["./*.ts", "../ui/presentation/blocks.ts", "../ui/presentation/actions.ts", "../ui/forms/types.ts", "../lib/i18n.ts", "../i18n-core.ts", "../i18n-messages.gen.ts", "../../l10n/*.json"]
+  "include": ["./*.ts", "../ui/presentation/blocks.ts", "../ui/presentation/actions.ts", "../ui/forms/types.ts", "../ui/dialog-types.ts", "../lib/i18n.ts", "../i18n-core.ts", "../i18n-messages.gen.ts", "../../l10n/*.json"]
 }

@@ -4,7 +4,7 @@
 import * as vscode from "vscode";
 import { sanitizeDiagnostic } from "@codemcp/protocol";
 import { t } from "../i18n.js";
-import { confirmPick } from "./flow-vscode.js";
+import { confirmPick, pickItem } from "./flow-vscode.js";
 import type { TraceFeed, TraceCall } from "./trace-feed.js";
 
 export const TRACE_SCHEME = "codemcp-trace";
@@ -83,7 +83,7 @@ export function registerTrace(context: vscode.ExtensionContext, d: TraceCommandD
 
   const configure = (): Promise<void> => guard(t("ui.trace_vscode.change_capture_settings"), async () => {
     const cur = (await d.request("trace.policy.get", {})) as { mode?: string; ttlDays?: number; maxBytes?: number };
-    const what = await vscode.window.showQuickPick([
+    const what = await pickItem([
       { label: t("presentation.activity_page.capture_mode"), description: cur.mode === "metadata_only" ? t("presentation.activity_page.metadata_only") : cur.mode === "debug" ? t("ui.trace_vscode.debug") : t("presentation.activity_page.safe_full_trace"), key: "mode" },
       { label: t("ui.trace_vscode.keep_history_for"), description: t("ui.trace_vscode.value_days", { value: cur.ttlDays ?? 30 }), key: "ttl" },
       { label: t("ui.trace_vscode.storage_limit"), description: t("common.value_mib", { value: Math.round((cur.maxBytes ?? 0) / 1048576) }), key: "size" },
@@ -91,7 +91,7 @@ export function registerTrace(context: vscode.ExtensionContext, d: TraceCommandD
     if (!what) return;
     let patch: Record<string, unknown> | undefined;
     if (what.key === "mode") {
-      const m = await vscode.window.showQuickPick([
+      const m = await pickItem([
         { label: t("presentation.activity_page.safe_full_trace"), detail: t("ui.trace_vscode.stores_the_input_and_the_result"), key: "safe_full" },
         { label: t("presentation.activity_page.metadata_only"), detail: t("ui.trace_vscode.lists_calls_who_what_tool_outcome"), key: "metadata_only" },
         { label: t("ui.trace_vscode.debug_capture_for_30_minutes"), detail: t("ui.trace_vscode.allows_much_larger_payloads_for_a"), key: "debug" },
@@ -99,11 +99,11 @@ export function registerTrace(context: vscode.ExtensionContext, d: TraceCommandD
       if (!m) return;
       patch = m.key === "debug" ? { mode: "debug", debugMinutes: 30 } : { mode: m.key };
     } else if (what.key === "ttl") {
-      const when = await vscode.window.showQuickPick([7, 30, 90, 365].map((n) => ({ label: t("ui.trace_vscode.value_days", { value: n }), n })), { title: t("ui.trace_vscode.codemcp_keep_history_for"), placeHolder: t("ui.trace_vscode.older_finished_calls_are_removed_automatically") });
+      const when = await pickItem([7, 30, 90, 365].map((n) => ({ label: t("ui.trace_vscode.value_days", { value: n }), n })), { title: t("ui.trace_vscode.codemcp_keep_history_for"), placeHolder: t("ui.trace_vscode.older_finished_calls_are_removed_automatically") });
       if (!when) return;
       patch = { ttlDays: when.n };
     } else {
-      const s = await vscode.window.showQuickPick([64, 256, 1024, 4096].map((n) => ({ label: t("common.value_mib", { value: n }), n })), { title: t("ui.trace_vscode.codemcp_storage_limit"), placeHolder: t("ui.trace_vscode.when_the_history_is_larger_the") });
+      const s = await pickItem([64, 256, 1024, 4096].map((n) => ({ label: t("common.value_mib", { value: n }), n })), { title: t("ui.trace_vscode.codemcp_storage_limit"), placeHolder: t("ui.trace_vscode.when_the_history_is_larger_the") });
       if (!s) return;
       patch = { maxBytes: s.n * 1048576 };
     }
@@ -115,7 +115,7 @@ export function registerTrace(context: vscode.ExtensionContext, d: TraceCommandD
   const exportHistory = (): Promise<void> => guard(t("ui.trace_vscode.export_the_history"), async () => {
     const v = d.feed.view();
     const scopeWord = v.scope === "workspace" ? t("ui.trace_vscode.this_workspace") : t("ui.trace_vscode.all_workspaces");
-    const mode = await vscode.window.showQuickPick([
+    const mode = await pickItem([
       { label: t("ui.trace_vscode.calls_only_metadata"), detail: t("ui.trace_vscode.who_called_which_tool_when_the"), payloads: false },
       { label: t("ui.trace_vscode.calls_with_stored_input_and_output"), detail: t("ui.trace_vscode.also_writes_the_stored_content_which"), payloads: true },
     ], { title: t("ui.trace_vscode.codemcp_export_call_history", { scopeWord }), placeHolder: t("ui.trace_vscode.what_goes_into_the_file_nothing") });
@@ -129,7 +129,7 @@ export function registerTrace(context: vscode.ExtensionContext, d: TraceCommandD
   });
 
   const clearHistory = (): Promise<void> => guard(t("ui.trace_vscode.clear_the_history"), async () => {
-    const scope = await vscode.window.showQuickPick([
+    const scope = await pickItem([
       { label: t("ui.trace_vscode.finished_calls_of_this_workspace"), key: "workspace" },
       { label: t("ui.trace_vscode.finished_calls_of_all_workspaces"), key: "all" },
     ], { title: t("ui.trace_vscode.codemcp_clear_call_history"), placeHolder: t("ui.trace_vscode.running_calls_are_never_stopped_or") });

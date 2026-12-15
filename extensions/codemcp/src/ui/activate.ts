@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import * as vscode from "vscode";
 import { ProtocolError, sanitizeDiagnostic, type FolderUri } from "@codemcp/protocol";
-import { confirmPick } from "./flow-vscode.js";
+import { askInput, confirmPick, pickItem } from "./flow-vscode.js";
 import { Approvals } from "./approvals.js";
 import { createApprovalPrompt } from "./approval-detail.js";
 import { vscodeApprovalUi } from "./approval-vscode.js";
@@ -324,7 +324,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     ui: {
       pick: async (items, placeholder) => {
         const shown: (vscode.QuickPickItem & { key: string })[] = items.map((i) => ({ label: i.label, key: i.key, ...(i.description !== undefined ? { description: i.description } : {}), ...(i.detail !== undefined ? { detail: i.detail } : {}) }));
-        return (await vscode.window.showQuickPick(shown, { placeHolder: placeholder, matchOnDescription: true }))?.key;
+        return (await pickItem(shown, { placeHolder: placeholder, matchOnDescription: true }))?.key;
       },
       confirm: (message, detail, button) => confirmPick(message, detail, button),
       info: (m) => void vscode.window.showInformationMessage(t("common.codemcp_codemcp", { codemcp: m })),
@@ -502,7 +502,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       items.push({ label: `${w.isHolder ? "$(record)" : "$(circle-large-outline)"} ${w.label}`, description: `${w.environment} · ${w.editor}`, detail: t("ui.activate.another_window_switch_to_it_to"), action: "info" });
     }
     if (v.state === "blocked") items.unshift({ label: t("ui.activate.debug_restart_reconcile_blocked_workspace"), detail: t("ui.activate.confirm_that_the_interrupted_operation_is"), action: "reconcile" });
-    const chosen = await vscode.window.showQuickPick(items, { title: t("ui.activate.codemcp_active_workspace"), placeHolder: t("ui.activate.choose_where_mcp_tools_may_run") });
+    const chosen = await pickItem(items, { title: t("ui.activate.codemcp_active_workspace"), placeHolder: t("ui.activate.choose_where_mcp_tools_may_run") });
     if (!chosen) return;
     if (chosen.action === "here") await run(t("ui.activate.activate_this_window"), () => coordination.activate());
     else if (chosen.action === "none") {
@@ -560,7 +560,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     vscode.commands.registerCommand("codemcp.cloudflare.setNamedToken", async () => {
       // The Control Center form is the primary path; the secure input box below stays as the fallback when the page cannot open.
       if (await openInCenter("connections", "named")) return;
-      const token = await vscode.window.showInputBox({ title: t("ui.activate.codemcp_cloudflare_named_tunnel_token"), prompt: t("ui.activate.the_run_token_of_your_named"), password: true, ignoreFocusOut: true, validateInput: (v) => (v.trim().length < 20 ? t("ui.activate.that_does_not_look_like_a") : undefined) });
+      const token = await askInput({ title: t("ui.activate.codemcp_cloudflare_named_tunnel_token"), prompt: t("ui.activate.the_run_token_of_your_named"), password: true, validate: (v) => (v.trim().length < 20 ? t("ui.activate.that_does_not_look_like_a") : undefined) });
       if (!token) return;
       await run(t("ui.activate.store_the_tunnel_token"), async () => { await cloudflare.setNamedToken(token); return {}; });
     }),
@@ -585,12 +585,12 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       if (await openInCenter("connections", "openai")) return;
       let id = cfg().get<string>("openai.tunnelId", "").trim();
       if (validateTunnelId(id)) {
-        const entered = await vscode.window.showInputBox({ title: t("ui.activate.codemcp_openai_tunnel_id"), prompt: t("ui.activate.the_tunnel_id_from_your_openai"), validateInput: (v) => validateTunnelId(v.trim()) });
+        const entered = await askInput({ title: t("ui.activate.codemcp_openai_tunnel_id"), prompt: t("ui.activate.the_tunnel_id_from_your_openai"), validate: (v) => validateTunnelId(v.trim()) });
         if (!entered) return;
         id = entered.trim();
         await cfg().update("openai.tunnelId", id, vscode.ConfigurationTarget.Global);
       }
-      const key = await vscode.window.showInputBox({ title: t("ui.activate.codemcp_openai_tunnel_api_key"), prompt: t("ui.activate.stored_in_the_editor_s_secret"), password: true, ignoreFocusOut: true, validateInput: (v) => validateKey(v.trim()) });
+      const key = await askInput({ title: t("ui.activate.codemcp_openai_tunnel_api_key"), prompt: t("ui.activate.stored_in_the_editor_s_secret"), password: true, validate: (v) => validateKey(v.trim()) });
       if (!key) return;
       await cfg().update("openai.enabled", true, vscode.ConfigurationTarget.Global);
       await run(t("ui.activate.store_the_tunnel_key"), async () => { await tunnel.setCredential(key); return {}; });

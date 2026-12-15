@@ -4,9 +4,11 @@
 
 Tài liệu này kiểm kê các lời gọi `showWarningMessage`, `showInformationMessage`, `showErrorMessage`, `showQuickPick` và `showInputBox` trong `extensions/codemcp/src`, cùng lý do chọn giao diện.
 
-**Quy tắc:** quyết định làm thay đổi hoặc công khai dữ liệu phải là xác nhận **Quick Pick** (`confirmPick`/`choosePick` tại `src/ui/flow-vscode.ts`, văn bản trong `src/ui/confirm-pick.ts`). Tiêu đề là câu hỏi; phần detail nêu rõ điều sẽ/không xảy ra; **Cancel mặc định và đứng đầu** cho yes/no; Escape/đóng bỏ qua không thực hiện; `ignoreFocusOut` bật để click ngoài không vô tình quyết định. Thông báo chỉ đưa ra kết quả vẫn là notification không modal. Không được dùng `{modal:true}`, và `test/native-ux.test.ts` bảo vệ điều này.
+**Quy tắc:** quyết định làm thay đổi hoặc công khai dữ liệu phải là **hộp thoại xác nhận** (`confirmPick` tại `src/ui/flow-vscode.ts`). Tiêu đề là câu hỏi; phần detail nêu rõ điều sẽ/không xảy ra; hai nút là Cancel và nút xác nhận duy nhất; Escape/đóng bỏ qua không thực hiện. Câu hỏi nhiều đáp án vẫn là Quick Pick (`choosePick`, văn bản trong `src/ui/confirm-pick.ts`, Cancel cuối, `ignoreFocusOut` bật). Thông báo chỉ đưa ra kết quả vẫn là notification không modal. `{modal:true}` chỉ xuất hiện trong `src/ui/flow-vscode.ts` (`nativeDialogs`), và `test/native-ux.test.ts` bảo vệ điều này.
 
-**Ký hiệu:** **Kept** = thông báo không modal; **QP** = xác nhận bằng Quick Pick; **Input** = Input Box; **Native** = Quick Pick đã có sẵn; **Page** = Webview riêng.
+**Nơi hiển thị hộp thoại:** lệnh hoặc lần lưu form do trang Control Center khởi động (`ControlCenter.act`/`submit`) chạy trong `runWithSurface` (`src/ui/page-dialogs.ts`), nên `confirmPick` và `askInput` của nó được hỏi ngay trên trang bằng Radix `AlertDialog` (xác nhận) hoặc `Dialog` (nhập giá trị) phủ lên trang (`src/webview/control-center/page-dialog.tsx`). Host dựng và quyết định câu hỏi; trang chỉ trả lời một lần kèm id (`dialog.confirm`/`dialog.input`, giải mã ở `src/ui/dialog-types.ts`). Trang bị ẩn, tải lại hoặc đóng sẽ từ chối mọi hộp thoại đang mở. Cùng lệnh đó chạy từ Command Palette, status bar hoặc khi trang bị ẩn thì dùng modal và Input Box của editor.
+
+**Ký hiệu:** **Kept** = thông báo không modal; **QP** = hộp thoại xác nhận (`confirmPick`, trước đây là Quick Pick); **Input** = nhập giá trị (`askInput`: Input Box, hoặc hộp thoại trên trang khi trang hỏi); **Native** = Quick Pick; **Page** = Webview riêng.
 
 ## `src/ui/activate.ts`
 

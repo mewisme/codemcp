@@ -29,7 +29,7 @@ import { registerTelegramCommands, vscodeTelegramFlowUi } from "./telegram-vscod
 import { runtimeAction, type RuntimesFlowDeps } from "./runtimes-flow.js";
 import type { RuntimeAction } from "../workspace/runtimes-facts.js";
 import { chooseMode, setMode, stopOperation, type Choice, type FlowDeps as OpsFlowDeps } from "./operations-flow.js";
-import { choosePick, confirmPick, vscodeFlowUi } from "./flow-vscode.js";
+import { askInput, choosePick, confirmPick, pickItem, vscodeFlowUi } from "./flow-vscode.js";
 import { registerLogs } from "./logs.js";
 import type { Snapshot } from "./status.js";
 import { closeFinishedChats, copyPrompt, openPrivateChat, pasteReply, providerDisconnect, providerDone, providerForget, providerLogin, providerVerify, type FlowDeps, type ProviderRef, type TaskRef } from "./task-flow.js";
@@ -173,7 +173,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     ui: {
       confirm: (message, detail, button) => confirmPick(message, detail, button),
       choose: (message, detail, buttons) => choosePick(message, detail, buttons),
-      paste: (title, prompt) => Promise.resolve(vscode.window.showInputBox({ title, prompt, ignoreFocusOut: true })),
+      paste: (title, prompt) => askInput({ title, prompt }),
       copy: (text) => Promise.resolve(vscode.env.clipboard.writeText(text)),
       info: (m) => { void vscode.window.showInformationMessage(m); },
       warn: (m) => { void vscode.window.showWarningMessage(m); },
@@ -194,7 +194,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     if (eligible.length === 0) { void vscode.window.showInformationMessage(t("ui.panels.codemcp_no_chat_task_needs_that")); return undefined; }
     if (eligible.length === 1) return eligible[0];
     const now = Date.now();
-    const pick = await vscode.window.showQuickPick(eligible.map((r) => { const s = agentSummary(r, now); return { label: s.purpose, description: `${s.status} · ${s.providerName}`, row: r }; }), { title, placeHolder: t("ui.panels.choose_a_chat_task") });
+    const pick = await pickItem(eligible.map((r) => { const s = agentSummary(r, now); return { label: s.purpose, description: `${s.status} · ${s.providerName}`, row: r }; }), { title, placeHolder: t("ui.panels.choose_a_chat_task") });
     return pick?.row;
   };
   const taskRef = (r: AgentRow): TaskRef => ({ agentId: r.agentId, provider: r.provider, attempt: r.attempt ?? 1 });
@@ -207,7 +207,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
       return row ? { id: row.id, name: row.name } : undefined;
     }
     if (rows.length === 0) throw new Error(t("ui.panels.the_gateway_has_not_reported_any"));
-    const pick = await vscode.window.showQuickPick(rows.map((r) => ({ label: providerName(r.id), description: r.status.replace(/_/g, " "), ref: { id: r.id, name: r.name } })), { title, placeHolder: t("ui.panels.choose_a_provider") });
+    const pick = await pickItem(rows.map((r) => ({ label: providerName(r.id), description: r.status.replace(/_/g, " "), ref: { id: r.id, name: r.name } })), { title, placeHolder: t("ui.panels.choose_a_provider") });
     return pick?.ref;
   };
   const oauthFlow: OAuthFlowDeps = {
@@ -296,7 +296,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
       const identity = d.identity();
       const r = await pickTask(arg, (x) => x.resumable === true, t("ui.panels.start_a_chat_task_again"));
       if (!r || !identity) return;
-      const message = await vscode.window.showInputBox({ title: t("ui.panels.start_again_as_a_new_conversation", { value: taskTitle(r) }), prompt: t("ui.panels.a_new_attempt_opens_a_new"), ignoreFocusOut: true });
+      const message = await askInput({ title: t("ui.panels.start_again_as_a_new_conversation", { value: taskTitle(r) }), prompt: t("ui.panels.a_new_attempt_opens_a_new") });
       if (message === undefined || message.trim() === "") return;
       await d.host("agents.monitor", { identity, revive: r.agentId, message });
       await after(["agents"])();
@@ -324,7 +324,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
       const ok = await confirmPick(t("ui.panels.close_every_codemcp_browser_session"), t("ui.panels.open_pages_are_discarded_nothing_is"), t("ui.panels.close_sessions"));
       if (ok) { await d.gateway("browser.closeAll", {}); await after(["providers"])(); }
     })),
-    // Operations: the Stop button, the sidebar and the Command Palette all end up here; the gateway is asked only after the Quick Pick confirmation.
+    // Operations: the Stop button, the sidebar and the Command Palette all end up here; the gateway is asked only after the confirmation dialog.
     vscode.commands.registerCommand("codemcp.operations.stop", (arg?: unknown) => guard(t("ui.panels.stop_the_operation"), async () => {
       await store.fetch(["operations"]);
       const facts = store.state().operations;

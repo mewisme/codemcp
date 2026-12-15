@@ -2,6 +2,7 @@
 // the host share one definition.
 import type { FormResult, FormCancel, FormPick, FormPicked, FormSubmit, ResolvedForm } from "../forms/types.js";
 import type { ActionId, Button, Route } from "./actions.js";
+import type { DialogAnswer, DialogHostMessage } from "../dialog-types.js";
 
 /** The forms a page shows, by form id, as the host resolved them just before the page was built. */
 export type Forms = ReadonlyMap<string, ResolvedForm>;
@@ -94,7 +95,8 @@ export type HostMessage =
   | { type: "state"; seq: number; shell: Shell; page: Page }
   | { type: "notice"; level: "info" | "error"; text: string }
   | FormResult
-  | FormPicked;
+  | FormPicked
+  | DialogHostMessage;
 
 export type WebviewMessage =
   | { type: "ready" }
@@ -103,4 +105,5 @@ export type WebviewMessage =
   | { type: "filter"; value: string }
   | FormSubmit
   | FormCancel
-  | FormPick;
+  | FormPick
+  | DialogAnswer;

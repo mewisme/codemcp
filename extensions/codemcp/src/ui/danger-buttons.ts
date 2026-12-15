@@ -1,0 +1,31 @@
+// Which confirming buttons end, remove or cut off something: the page shows their dialog with a danger icon and a danger button
+// (a confirmation of a destructive action should look different from an ordinary one). A button is matched by comparing its text with
+// `t(...)` of the same key; the list is built per call because the language can change.
+import { t } from "../i18n.js";
+
+const dangerous = (): Set<string> => new Set([
+  t("common.restart_gateway"),
+  t("common.remove_token"),
+  t("common.turn_off"),
+  t("common.cancel_task"),
+  t("common.disconnect"),
+  t("forms.host.remove"),
+  t("presentation.copy.forget"),
+  t("presentation.activity_page.clear_history"),
+  t("presentation.telegram_page.remove_webhook"),
+  t("ui.managed_flow.cancel_agent"),
+  t("ui.managed_flow.delete_agent"),
+  t("ui.oauth_flow.change_url"),
+  t("ui.oauth_flow.revoke_all_clients"),
+  t("ui.oauth_flow.revoke_client"),
+  t("ui.oauth_flow.switch_address"),
+  t("ui.oauth_flow.turn_oauth_off"),
+  t("ui.oauth_flow.turn_off_authentication"),
+  t("ui.panels.close_sessions"),
+  t("ui.telegram_flow.revoke_account"),
+]);
+
+/** Whether the confirming `button` of a question belongs to a destructive action. */
+export function isDangerButton(button: string): boolean {
+  return dangerous().has(button);
+}
