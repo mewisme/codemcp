@@ -2,7 +2,7 @@
 
 import type * as React from "react";
 
-import { tr } from "@/lib/i18n";
+import { t } from "@/lib/i18n";
 
 import { type Column, type RowData, Subscribe } from "@tanstack/react-table";
 
@@ -126,7 +126,7 @@ function DataTableFacetedFilterContent<TData extends RowData, TValue>({
                   <FacetedBadgeList className="min-w-0 flex-nowrap">
                     {selected.length > 2 ? (
                       <FacetedBadge>
-                        <bdi>{tr("{0} selected", selected.length)}</bdi>
+                        <bdi>{t("web.data_table.faceted_filter.selected", { count: selected.length })}</bdi>
                       </FacetedBadge>
                     ) : (
                       selected.map((item) => (
@@ -147,13 +147,13 @@ function DataTableFacetedFilterContent<TData extends RowData, TValue>({
         </Button>
       </FacetedTrigger>
       <FacetedContent
-        aria-label={tr("Filter {0}", title ?? "")}
+        aria-label={t("web.data_table.faceted_filter.filter_filter", { filter: title ?? "" })}
         dir={dir}
         className="w-auto max-w-80 min-w-50"
       >
         <FacetedInput placeholder={title} />
         <FacetedList className="max-h-full">
-          <FacetedEmpty>{tr("No match")}</FacetedEmpty>
+          <FacetedEmpty>{t("web.data_table.faceted_filter.no_match")}</FacetedEmpty>
           <FacetedGroup className="max-h-75 scroll-py-1 overflow-x-hidden overflow-y-auto">
             {options.map((option) => (
               <FacetedItem key={option.value} value={option.value}>
@@ -167,7 +167,7 @@ function DataTableFacetedFilterContent<TData extends RowData, TValue>({
               </FacetedItem>
             ))}
           </FacetedGroup>
-          <FacetedClear>{tr("Clear filter")}</FacetedClear>
+          <FacetedClear>{t("web.data_table.faceted_filter.clear_filter")}</FacetedClear>
         </FacetedList>
       </FacetedContent>
     </Faceted>

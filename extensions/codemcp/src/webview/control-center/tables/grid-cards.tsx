@@ -4,7 +4,7 @@ import { FlexRender, type ReactTable } from "@tanstack/react-table";
 import { cn } from "cn";
 import { ActionGroup } from "@/components/app/action-button";
 import type { DataTableFeatures } from "@/lib/data-table-features";
-import { tr } from "@/lib/i18n";
+import { t } from "@/lib/i18n";
 import type { GridRow } from "@/ui/presentation/blocks";
 import { ACTIONS_COLUMN, columnIdOf } from "./grid-model";
 
@@ -13,7 +13,7 @@ export function GridCards({ table, label, emptyText }: { table: ReactTable<DataT
     <table.Subscribe selector={(s) => s}>
       {() => {
         const rows = table.getRowModel().rows;
-        if (rows.length === 0) return <p role="status" className="rounded-md border p-4 text-center text-xs text-muted-foreground">{emptyText ?? tr("No results")}</p>;
+        if (rows.length === 0) return <p role="status" className="rounded-md border p-4 text-center text-xs text-muted-foreground">{emptyText ?? t("web.common.no_results")}</p>;
         const head = columnIdOf(0);
         return (
           <ul aria-label={label} className="m-0 flex list-none flex-col gap-2 p-0">
@@ -35,7 +35,7 @@ export function GridCards({ table, label, emptyText }: { table: ReactTable<DataT
                       ))}
                     </dl>
                   ) : null}
-                  {actions.length > 0 ? <ActionGroup items={actions} label={tr("Actions for {0}", row.original.cells[0]?.text ?? row.id)} /> : null}
+                  {actions.length > 0 ? <ActionGroup items={actions} label={t("web.tables.grid_cards.actions_for", { value: row.original.cells[0]?.text ?? row.id })} /> : null}
                 </li>
               );
             })}

@@ -3,7 +3,7 @@
 import * as RechartsPrimitive from "recharts";
 import { cn } from "cn";
 import * as React from "react";
-import { tr } from "@/lib/i18n";
+import { t } from "@/lib/i18n";
 
 // Format: { THEME_NAME: CSS_SELECTOR }
 const THEMES = { light: "", dark: ".dark" } as const;
@@ -138,7 +138,7 @@ function LoadingIndicator({ isLoading }: { isLoading: boolean }) {
     <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
       <div className="text-primary bg-background flex items-center justify-center gap-2 rounded-md border px-2 py-0.5 text-sm">
         <div className="border-border border-t-primary h-3 w-3 animate-spin rounded-full border" />
-        <span>{tr("Loading…")}</span>
+        <span>{t("web.evilcharts.recharts_chart.loading")}</span>
       </div>
     </div>
   );

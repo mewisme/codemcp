@@ -1,5 +1,5 @@
 // The pure part of the grid table: what the host sent (head, rows) becomes a plan of columns and features. No React, no
-// DOM, no translation: the page draws the plan and says the words (tr() calls live in the .tsx files).
+// DOM, no translation: the page draws the plan and says the words (t() calls live in the .tsx files).
 import type { Button } from "@/ui/presentation/actions";
 import type { GridRow } from "@/ui/presentation/blocks";
 

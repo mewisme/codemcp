@@ -10,7 +10,7 @@ import {
 import { cn } from "cn";
 import * as React from "react";
 
-import { tr } from "@/lib/i18n";
+import { t } from "@/lib/i18n";
 
 import type { DataTableFeatures } from "@/lib/data-table-features";
 
@@ -135,7 +135,7 @@ function DataTableColumnHeaderMenu<TData extends RowData, TValue>({
             >
               <ChevronUp
               />
-              {tr("Ascending")}
+              {t("web.data_table.column_header.ascending")}
             </DropdownMenuCheckboxItem>
             <DropdownMenuCheckboxItem
               className="[&_svg]:text-muted-foreground"
@@ -144,7 +144,7 @@ function DataTableColumnHeaderMenu<TData extends RowData, TValue>({
             >
               <ChevronDown
               />
-              {tr("Descending")}
+              {t("web.data_table.column_header.descending")}
             </DropdownMenuCheckboxItem>
           </>
         )}
@@ -156,7 +156,7 @@ function DataTableColumnHeaderMenu<TData extends RowData, TValue>({
           >
             <EyeOff
             />
-            {tr("Hide")}
+            {t("web.data_table.column_header.hide")}
           </DropdownMenuCheckboxItem>
         )}
       </DropdownMenuContent>

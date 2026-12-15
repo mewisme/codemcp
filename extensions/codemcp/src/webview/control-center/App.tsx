@@ -1,6 +1,6 @@
 import * as React from "react";
 import type { NavItem, Shell } from "@/ui/presentation/blocks";
-import { tr } from "@/lib/i18n";
+import { t } from "@/lib/i18n";
 import { useNotice, useSnapshot } from "@/lib/host-state";
 import { cn } from "cn";
 import { Codicon } from "@/components/app/codicon";
@@ -45,7 +45,7 @@ function CompactNav({ shell, route }: { shell: Shell; route: string }) {
         const n = shell.nav.flatMap((g) => g.items).find((x) => x.route === r);
         if (n) press({ label: n.label, route: n.route });
       }}>
-        <SelectTrigger className="w-full" aria-label={tr("Control Center sections")} data-key="nav-picker"><SelectValue /></SelectTrigger>
+        <SelectTrigger className="w-full" aria-label={t("web.common.control_center_sections")} data-key="nav-picker"><SelectValue /></SelectTrigger>
         <SelectContent>
           {shell.nav.map((g) => (
             <SelectGroup key={g.label}>
@@ -87,7 +87,7 @@ export function App() {
   if (!snap) {
     return (
       <div role="status" aria-busy="true" className="@container/app cc-shell grid min-h-screen content-start gap-4 p-5">
-        <p className="m-0 flex items-center gap-2 text-sm"><Spinner />{tr("Loading…")}</p>
+        <p className="m-0 flex items-center gap-2 text-sm"><Spinner />{t("web.evilcharts.recharts_chart.loading")}</p>
         <Skeleton aria-hidden="true" className="h-7 w-48 max-w-full" />
         <Skeleton aria-hidden="true" className="h-24 w-full max-w-3xl" />
         <Skeleton aria-hidden="true" className="h-24 w-full max-w-3xl" />
@@ -107,7 +107,7 @@ export function App() {
             <span aria-hidden="true" className="cc-brand-mark"><Codicon name="symbol-method" /></span>
             <span className="cc-brand-title">CodeMCP</span>
           </div>
-          <ul aria-label={tr("Status")} className="cc-header-status">
+          <ul aria-label={t("web.legacy.control_center.status")} className="cc-header-status">
             {shell.chips.filter((c, i) => i < 2 || (i === 2 && c.tone === "warn")).map((c) => (
               <li key={c.label} className="min-w-0 max-w-full">
                 <button type="button" data-key={`chip:${c.label}`} title={`${c.label}: ${c.status}`}
@@ -124,7 +124,7 @@ export function App() {
 
         <CompactNav shell={shell} route={page.route} />
         <div className="cc-body">
-          <nav aria-label={tr("Control Center sections")} className="cc-sidebar">
+          <nav aria-label={t("web.common.control_center_sections")} className="cc-sidebar">
             <div className="cc-sidebar-inner">
               {shell.nav.map((g, i) => (
                 <section key={g.label} aria-labelledby={`nav-group-${i}`}>

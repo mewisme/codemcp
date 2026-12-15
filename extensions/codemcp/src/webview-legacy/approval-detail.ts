@@ -7,7 +7,7 @@
 //     (closing a pairing review leaves the request pending; only the Deny button denies it).
 // The extension host decides whether a message counts. The page holds no data of its own and shows a countdown that the host
 // does not rely on.
-import { tr } from "./i18n.js";
+import { t } from "./i18n.js";
 type Choice = "allowOnce" | "allowSession" | "deny" | "approve";
 type Outgoing = { type: "decide"; choice: Choice; scopes?: string[] } | { type: "openPreview"; previewId: string };
 declare function acquireVsCodeApi(): { postMessage(m: Outgoing): void };
@@ -69,7 +69,7 @@ syncApprove();
 const until = Number(countdown?.dataset["expires"] ?? "0");
 const tick = (): void => {
   const s = Math.max(0, Math.ceil((until - Date.now()) / 1000));
-  if (countdown) countdown.textContent = s === 0 ? tr("0 s (expired)") : s >= 60 ? tr("{0} min {1} s", Math.floor(s / 60), String(s % 60).padStart(2, "0")) : tr("{0} s", s);
+  if (countdown) countdown.textContent = s === 0 ? t("web.legacy.approval_detail.n_0_s_expired") : s >= 60 ? t("web.common.value_min_min_s", { value: Math.floor(s / 60), min: String(s % 60).padStart(2, "0") }) : t("web.common.value_s", { value: s });
   if (s === 0) {
     expired = true;
     syncApprove();

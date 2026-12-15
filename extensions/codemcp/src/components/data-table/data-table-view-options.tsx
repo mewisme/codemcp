@@ -8,7 +8,7 @@ import {
 import { cn } from "cn";
 import * as React from "react";
 
-import { tr } from "@/lib/i18n";
+import { t } from "@/lib/i18n";
 
 import type { DataTableFeatures } from "@/lib/data-table-features";
 
@@ -62,25 +62,25 @@ export function DataTableViewOptions<TData extends RowData>({
         >
           <FacetedTrigger asChild>
             <Button
-              aria-label={tr("Choose columns")}
+              aria-label={t("web.data_table.view_options.choose_columns")}
               variant="outline"
               className="ms-auto"
               disabled={disabled}
             >
               <Settings2 className="text-muted-foreground" />
-              {tr("Columns")}
+              {t("web.data_table.view_options.columns")}
             </Button>
           </FacetedTrigger>
           <FacetedContent
-            aria-label={tr("Columns")}
+            aria-label={t("web.data_table.view_options.columns")}
             dir={dir}
             align="center"
             className={cn("w-44", className)}
             {...props}
           >
-            <FacetedInput placeholder={tr("Find a column")} />
+            <FacetedInput placeholder={t("web.data_table.view_options.find_a_column")} />
             <FacetedList>
-              <FacetedEmpty>{tr("No column found")}</FacetedEmpty>
+              <FacetedEmpty>{t("web.data_table.view_options.no_column_found")}</FacetedEmpty>
               <FacetedGroup>
                 {columns.map((column) => (
                   <FacetedItem

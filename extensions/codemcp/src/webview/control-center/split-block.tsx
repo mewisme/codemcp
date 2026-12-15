@@ -1,6 +1,6 @@
 import * as React from "react";
 import type { Block } from "@/ui/presentation/blocks";
-import { tr } from "@/lib/i18n";
+import { t } from "@/lib/i18n";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { useWidthBand } from "@/webview/control-center/tables/use-width-band";
 
@@ -28,7 +28,7 @@ export function SplitBlock({ b, render }: { b: Extract<Block, { t: "split" }>; r
         >
           {/* overflow stays visible so a sticky save bar inside the details still sticks to the page, not to the pane */}
           <ResizablePanel id="master" minSize={MASTER_MIN} className="pe-3" style={{ overflow: "visible" }}>{render(b.primary)}</ResizablePanel>
-          <ResizableHandle aria-label={tr("Resize the details panel")} className="w-1 rounded bg-border hover:bg-ring focus-visible:bg-ring data-[separator=active]:bg-ring" />
+          <ResizableHandle aria-label={t("web.legacy.control_center.resize_the_details_panel")} className="w-1 rounded bg-border hover:bg-ring focus-visible:bg-ring data-[separator=active]:bg-ring" />
           <ResizablePanel id="detail" minSize={DETAIL_MIN} className="ps-3" style={{ overflow: "visible" }}>{render(b.detail)}</ResizablePanel>
         </ResizablePanelGroup>
       ) : (

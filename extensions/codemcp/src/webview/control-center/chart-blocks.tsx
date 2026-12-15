@@ -2,7 +2,7 @@
 // components only draw them. Each carries its words too: the chart a text summary, the timeline a title, time and state.
 import * as React from "react";
 import type { Block } from "@/ui/presentation/blocks";
-import { tr } from "@/lib/i18n";
+import { t } from "@/lib/i18n";
 import { cn } from "cn";
 import { Codicon } from "@/components/app/codicon";
 import { TONE_TEXT, toneOf } from "@/components/app/tone";
@@ -78,7 +78,7 @@ export function TimelineBlock({ b }: { b: Extract<Block, { t: "timeline" }> }) {
           {it.status ? <TimelineContent className={cn("text-xs", TONE_TEXT[toneOf(it.tone)])}>{it.status}</TimelineContent> : null}
         </TimelineItem>
       ))}
-      <span className="sr-only">{tr("{0} steps recorded", b.items.length)}</span>
+      <span className="sr-only">{t("web.control_center.chart_blocks.steps_recorded", { count: b.items.length })}</span>
     </Timeline>
   );
 }

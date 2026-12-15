@@ -11,7 +11,7 @@ import { DataTableColumnHeader } from "@/components/data-table/data-table-column
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import type { DataTableFeatures } from "@/lib/data-table-features";
-import { tr } from "@/lib/i18n";
+import { t } from "@/lib/i18n";
 import type { Cell, GridRow } from "@/ui/presentation/blocks";
 import { ACTIONS_COLUMN, actionLayout, cellText, compareText, type GridPlan } from "./grid-model";
 
@@ -65,9 +65,9 @@ export function RowActions({ row }: { row: GridRow }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button type="button" size="sm" variant="secondary" aria-label={tr("Actions for {0}", name)}>
+        <Button type="button" size="sm" variant="secondary" aria-label={t("web.tables.grid_cards.actions_for", { value: name })}>
           <EllipsisVertical aria-hidden="true" />
-          <span className="whitespace-nowrap">{tr("Actions")}</span>
+          <span className="whitespace-nowrap">{t("web.legacy.control_center.actions")}</span>
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-auto max-w-72 min-w-48">
@@ -98,7 +98,7 @@ export function buildColumns(plan: GridPlan, nowrap: boolean): GridColumnDef[] {
     header: ({ column }) => (
       <div className="flex min-w-0 items-center whitespace-nowrap">
         <DataTableColumnHeader column={column} label={c.label} className={c.highlighted ? "font-bold underline underline-offset-4" : undefined} />
-        {c.highlighted ? <span className="sr-only">{tr("(current)")}</span> : null}
+        {c.highlighted ? <span className="sr-only">{t("web.tables.grid_columns.current")}</span> : null}
       </div>
     ),
     cell: ({ row }) => {
@@ -120,14 +120,14 @@ export function buildColumns(plan: GridPlan, nowrap: boolean): GridColumnDef[] {
   if (plan.hasActions) {
     columns.push({
       id: ACTIONS_COLUMN,
-      header: () => <div className="whitespace-nowrap">{tr("Actions")}</div>,
+      header: () => <div className="whitespace-nowrap">{t("web.legacy.control_center.actions")}</div>,
       cell: ({ row }) => <RowActions row={row.original} />,
       size: plan.actionsSize,
       minSize: 64,
       enableSorting: false,
       enableHiding: false,
       enableColumnFilter: false,
-      meta: { label: tr("Actions") },
+      meta: { label: t("web.legacy.control_center.actions") },
     });
   }
   return columns;

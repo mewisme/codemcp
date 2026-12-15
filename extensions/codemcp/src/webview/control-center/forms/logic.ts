@@ -8,7 +8,7 @@
 // person typed lives only in this store's memory (never in the saved page state, never drawn back as text) and is dropped on
 // save, cancel, leaving the section and closing the page.
 import type { FieldValue, FormResult, FormSubmit, ResolvedField, ResolvedForm } from "../../../ui/forms/types";
-import { tr } from "../../../lib/i18n";
+import { t } from "../../../lib/i18n";
 
 export interface Draft {
   server: ResolvedForm | undefined;
@@ -45,10 +45,10 @@ function validValue(v: unknown): v is FieldValue {
 export const fieldText = (v: FieldValue | undefined): string => (typeof v === "string" ? v : typeof v === "number" ? String(v) : Array.isArray(v) ? v.join("\n") : "");
 
 export const shownValue = (v: FieldValue | undefined): string =>
-  v === undefined || v === "" || (Array.isArray(v) && v.length === 0) ? tr("none") : typeof v === "boolean" ? (v ? tr("on") : tr("off")) : Array.isArray(v) ? v.join(", ") : String(v);
+  v === undefined || v === "" || (Array.isArray(v) && v.length === 0) ? t("web.legacy.forms.none") : typeof v === "boolean" ? (v ? t("web.legacy.forms.on") : t("web.legacy.forms.off")) : Array.isArray(v) ? v.join(", ") : String(v);
 
 export const impactText = (i: ResolvedField["impact"]): string =>
-  i === "live" ? tr("Applies at once") : i === "reconnect" ? tr("Reconnects the connection") : tr("Applies when the gateway next starts");
+  i === "live" ? t("web.legacy.forms.applies_at_once") : i === "reconnect" ? t("web.legacy.forms.reconnects_the_connection") : t("web.legacy.forms.applies_when_the_gateway_next_starts");
 
 export class FormsStore {
   private readonly drafts = new Map<string, Draft>();
@@ -241,7 +241,7 @@ export class FormsStore {
     const form = d?.server;
     if (!d || !form || d.pending || !form.canSave) return { kind: "idle" };
     const shown = form.fields.filter((f) => this.visible(form, f));
-    if (shown.some((f) => d.bad.has(f.id))) { d.formError = tr("Fix the marked fields first."); this.emit(false); return { kind: "blocked" }; }
+    if (shown.some((f) => d.bad.has(f.id))) { d.formError = t("web.legacy.forms.fix_the_marked_fields_first"); this.emit(false); return { kind: "blocked" }; }
     const changes: FormSubmit["changes"] = {};
     const secrets: FormSubmit["secrets"] = {};
     for (const f of shown) {

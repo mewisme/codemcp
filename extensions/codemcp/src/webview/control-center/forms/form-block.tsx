@@ -3,7 +3,7 @@
 import * as React from "react";
 import { CircleAlert, CircleCheck, Save, TriangleAlert } from "lucide-react";
 import type { ResolvedForm } from "@/ui/forms/types";
-import { tr } from "@/lib/i18n";
+import { t } from "@/lib/i18n";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
@@ -81,15 +81,15 @@ export function FormBlock({ form }: { form: ResolvedForm }) {
                 className={cn(!canSave && "opacity-50")}
                 onClick={() => { if (canSave) submitForm(form.formId, "all"); }}>
                 {d.pending ? <Spinner /> : <Save aria-hidden="true" />}
-                <span>{d.pending ? tr("Saving…") : tr("Save changes")}</span>
+                <span>{d.pending ? t("web.legacy.forms.saving") : t("web.legacy.forms.save_changes")}</span>
               </Button>
               <Button type="button" variant="secondary" data-key={`cancel:${form.formId}`}
                 aria-disabled={canCancel ? undefined : true} className={cn(!canCancel && "opacity-50")}
-                onClick={() => { if (canCancel) cancelForm(form.formId); }}>{tr("Cancel")}</Button>
+                onClick={() => { if (canCancel) cancelForm(form.formId); }}>{t("web.legacy.forms.cancel")}</Button>
             </ButtonGroup>
             {d.conflicts.size > 0 && canSave ? (
               <Button type="button" variant="secondary" data-key={`save-some:${form.formId}`} className="max-w-full"
-                onClick={() => submitForm(form.formId, "nonConflicting")}>{tr("Save only the fields that did not change elsewhere")}</Button>
+                onClick={() => submitForm(form.formId, "nonConflicting")}>{t("web.legacy.forms.save_only_the_fields_that_did")}</Button>
             ) : null}
           </div>
         </div>

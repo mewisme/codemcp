@@ -8,7 +8,7 @@ import * as React from "react";
 import type { DataTableFeatures } from "@/lib/data-table-features";
 
 import { DEFAULT_PAGE_SIZE_OPTIONS } from "@/lib/data-table-utils";
-import { tr } from "@/lib/i18n";
+import { t } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -102,7 +102,7 @@ function DataTablePaginationContent<TData extends RowData>({
             id={pageSizeLabelId}
             className="text-xs font-medium whitespace-nowrap"
           >
-            {tr("Rows per page")}
+            {t("web.data_table.pagination.rows_per_page")}
           </p>
           <Select
             value={`${pageSize}`}
@@ -125,11 +125,11 @@ function DataTablePaginationContent<TData extends RowData>({
           </Select>
         </div>
         <div className="flex items-center justify-center text-xs font-medium whitespace-nowrap">
-          {tr("Page {0} of {1}", pageIndex + 1, pageCount)}
+          {t("web.data_table.pagination.page_page_of_pagecount", { page: pageIndex + 1, pageCount })}
         </div>
         <div className="flex items-center gap-2">
           <Button
-            aria-label={tr("Go to first page")}
+            aria-label={t("web.data_table.pagination.go_to_first_page")}
             variant="outline"
             size="icon"
             className="hidden @lg:flex"
@@ -139,7 +139,7 @@ function DataTablePaginationContent<TData extends RowData>({
             <ChevronsLeft className="rtl:rotate-180" />
           </Button>
           <Button
-            aria-label={tr("Go to previous page")}
+            aria-label={t("web.data_table.pagination.go_to_previous_page")}
             variant="outline"
             size="icon"
             onClick={() => table.previousPage()}
@@ -148,7 +148,7 @@ function DataTablePaginationContent<TData extends RowData>({
             <ChevronLeft className="rtl:rotate-180" />
           </Button>
           <Button
-            aria-label={tr("Go to next page")}
+            aria-label={t("web.data_table.pagination.go_to_next_page")}
             variant="outline"
             size="icon"
             onClick={() => table.nextPage()}
@@ -157,7 +157,7 @@ function DataTablePaginationContent<TData extends RowData>({
             <ChevronRight className="rtl:rotate-180" />
           </Button>
           <Button
-            aria-label={tr("Go to last page")}
+            aria-label={t("web.data_table.pagination.go_to_last_page")}
             variant="outline"
             size="icon"
             className="hidden @lg:flex"

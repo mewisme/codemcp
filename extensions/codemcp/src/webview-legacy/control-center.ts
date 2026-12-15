@@ -6,14 +6,14 @@ import type { Button } from "../ui/presentation/actions.js";
 import { h, icon } from "./dom.js";
 import { settingsLayout } from "./settings-layout.js";
 import { compactNavigation } from "./navigation.js";
-import { tr } from "./i18n.js";
+import { t } from "./i18n.js";
 import { applyResult, configureForms, hasUnsavedEdits, purgeSecrets, renderForm, restoreDrafts, snapshotDrafts } from "./forms.js";
 
 declare function acquireVsCodeApi(): { postMessage(m: WebviewMessage): void; getState(): unknown; setState(s: unknown): void };
 const api = acquireVsCodeApi();
 
 const TONES: readonly string[] = ["ok", "warn", "error", "neutral"];
-const tone = (t: Tone | undefined): string => (t !== undefined && TONES.includes(t) ? t : "neutral");
+const tone = (item: Tone | undefined): string => (item !== undefined && TONES.includes(item) ? item : "neutral");
 const send = (m: WebviewMessage): void => api.postMessage(m);
 
 let current: { shell: Shell; page: Page } | undefined;
@@ -72,7 +72,7 @@ function cellOf(c: Cell): HTMLElement {
 function grid(b: Extract<Block, { t: "grid" }>): Node {
   if (b.rows.length === 0 && b.empty) return h("section", { class: "empty" }, h("div", { class: "title" }, b.empty.title), h("p", { class: "text" }, b.empty.text));
   const withActions = b.rows.some((r) => (r.actions?.length ?? 0) > 0);
-  const head = h("tr", {}, ...b.head.map((c, i) => h("th", { scope: "col", class: b.highlightCol === i ? "current" : undefined }, c)), withActions ? h("th", { scope: "col" }, tr("Actions")) : undefined);
+  const head = h("tr", {}, ...b.head.map((c, i) => h("th", { scope: "col", class: b.highlightCol === i ? "current" : undefined }, c)), withActions ? h("th", { scope: "col" }, t("web.legacy.control_center.actions")) : undefined);
   const rows = b.rows.map((r) => {
     const first = r.cells[0];
     const rowHeader = h("th", { scope: "row" }, r.select !== undefined
@@ -94,7 +94,7 @@ const DETAIL_MIN = 280;
 function splitView(b: Extract<Block, { t: "split" }>, render: (b: Block) => Node): Node {
   const master = h("div", { class: "master-pane" }, ...b.primary.map(render));
   const detail = h("div", { class: "detail-pane" }, ...b.detail.map(render));
-  const handle = h("div", { class: "splitter", role: "separator", tabindex: "0", "aria-orientation": "vertical", "aria-label": tr("Resize the details panel") });
+  const handle = h("div", { class: "splitter", role: "separator", tabindex: "0", "aria-orientation": "vertical", "aria-label": t("web.legacy.control_center.resize_the_details_panel") });
   const section = h("section", { class: "master-detail", "aria-label": b.label }, master, handle, detail);
   const apply = (width: number): void => {
     const max = Math.max(MASTER_MIN, section.getBoundingClientRect().width - DETAIL_MIN);
@@ -142,16 +142,16 @@ function radios(b: Extract<Block, { t: "radios" }>): Node {
 
 /** A short non-secret value with a Copy button. The host decided what the text is; it is only ever drawn as text. */
 function copyRow(b: Extract<Block, { t: "copy" }>): Node {
-  const btn = h("button", { type: "button", class: "btn", "data-key": `copy:${b.label}` }, icon("copy"), h("span", {}, tr("Copy")));
+  const btn = h("button", { type: "button", class: "btn", "data-key": `copy:${b.label}` }, icon("copy"), h("span", {}, t("web.legacy.control_center.copy")));
   btn.addEventListener("click", () => {
-    const done = (): void => notice("info", tr("Copied: {0}", b.label));
+    const done = (): void => notice("info", t("web.legacy.control_center.copied_label", { label: b.label }));
     const fallback = (): void => {
-      const t = h("textarea", { "aria-hidden": "true", style: "position:fixed;opacity:0" });
-      t.value = b.text;
-      document.body.append(t);
-      t.select();
-      try { document.execCommand("copy"); done(); } catch { notice("error", tr("Could not copy. Select the text and copy it yourself.")); }
-      t.remove();
+      const item = h("textarea", { "aria-hidden": "true", style: "position:fixed;opacity:0" });
+      item.value = b.text;
+      document.body.append(item);
+      item.select();
+      try { document.execCommand("copy"); done(); } catch { notice("error", t("web.legacy.control_center.could_not_copy_select_the_text")); }
+      item.remove();
       btn.focus();
     };
     if (navigator.clipboard) navigator.clipboard.writeText(b.text).then(done, fallback); else fallback();
@@ -170,7 +170,7 @@ function qr(b: Extract<Block, { t: "qr" }>): Node {
 /** Counted down by one timer for the whole page from an absolute time, so a redraw never restarts it. */
 const countdownText = (until: number): string => {
   const s = Math.max(0, Math.ceil((until - Date.now()) / 1000));
-  return s === 0 ? tr("Expired") : s >= 60 ? tr("{0} min {1} s", Math.floor(s / 60), String(s % 60).padStart(2, "0")) : tr("{0} s", s);
+  return s === 0 ? t("web.legacy.control_center.expired") : s >= 60 ? t("web.common.value_min_min_s", { value: Math.floor(s / 60), min: String(s % 60).padStart(2, "0") }) : t("web.common.value_s", { value: s });
 };
 function countdown(b: Extract<Block, { t: "countdown" }>): Node {
   return h("p", { class: "text countdown-row" }, h("span", { class: "copy-label" }, b.label), " ", h("strong", { class: "countdown", "data-expires": String(Math.trunc(b.expiresAtMs)), role: "timer" }, countdownText(b.expiresAtMs)));
@@ -223,7 +223,7 @@ function render(b: Block): Node {
       }));
     case "pre": return h("pre", { class: "pre", tabindex: "0", role: "region", "aria-label": b.label }, b.text);
     case "steps": return h(b.bullets === true ? "ul" : "ol", { class: "steps", "aria-label": b.label }, ...b.items.map((s) => h("li", {}, s)));
-    case "terms": return h("dl", { class: "terms" }, ...b.items.flatMap((t) => [h("dt", {}, t.term), h("dd", {}, t.text)]));
+    case "terms": return h("dl", { class: "terms" }, ...b.items.flatMap((item) => [h("dt", {}, item.term), h("dd", {}, item.text)]));
     case "table":
       return h("div", { class: "table-wrap" }, h("table", {}, h("caption", { class: "sr-only" }, b.label), h("thead", {}, h("tr", {}, ...b.head.map((c) => h("th", { scope: "col" }, c)))), h("tbody", {}, ...b.rows.map((r) => h("tr", {}, ...r.map((c) => h("td", {}, typeof c === "string" ? c : cellOf(c))))))));
     case "grid": return grid(b);
@@ -234,17 +234,17 @@ function render(b: Block): Node {
     case "radios": return radios(b);
     case "search": {
       const input = h("input", { type: "search", id: "filter", class: "search", value: b.value, "data-key": "search", autocomplete: "off", spellcheck: "false" });
-      let t: number | undefined;
-      input.addEventListener("input", () => { if (t !== undefined) clearTimeout(t); t = setTimeout(() => send({ type: "filter", value: input.value.slice(0, 64) }), 250); });
+      let item: number | undefined;
+      input.addEventListener("input", () => { if (item !== undefined) clearTimeout(item); item = setTimeout(() => send({ type: "filter", value: input.value.slice(0, 64) }), 250); });
       return h("div", { class: "searchbox" }, h("label", { for: "filter" }, b.label), input);
     }
     // Newer block kinds the old renderer has no picture for: the same facts as plain text.
     case "chart": return h("div", { class: "chart-text" }, h("p", { class: "text" }, b.summary), h("ul", { class: "meta", "aria-label": b.label }, ...b.items.map((i) => h("li", {}, `${i.label}: ${i.value}`))));
     case "timeline": return b.items.length === 0 && b.empty ? h("section", { class: "empty" }, h("div", { class: "title" }, b.empty.title), h("p", { class: "text" }, b.empty.text)) : h("ol", { class: "steps", "aria-label": b.label }, ...b.items.map((i) => h("li", {}, `${i.time} ${i.title}${i.status !== undefined ? ` (${i.status})` : ""}`)));
     case "tabs":
-      return h("nav", { class: "tabs", "aria-label": b.label }, ...b.items.map((t) => {
-        const el = h("button", { type: "button", class: "tab", "aria-current": t.active ? "page" : undefined, "data-key": `tab:${t.route}` }, t.label);
-        el.addEventListener("click", () => press({ label: t.label, route: t.route }));
+      return h("nav", { class: "tabs", "aria-label": b.label }, ...b.items.map((item) => {
+        const el = h("button", { type: "button", class: "tab", "aria-current": item.active ? "page" : undefined, "data-key": `tab:${item.route}` }, item.label);
+        el.addEventListener("click", () => press({ label: item.label, route: item.route }));
         return el;
       }));
   }
@@ -275,12 +275,12 @@ function draw(state: { shell: Shell; page: Page }): void {
   lastFormSet = formSet;
   const header = h("header", { class: "top" },
     h("p", { class: "brand" }, icon("plug"), "CodeMCP"),
-    h("ul", { class: "chips", "aria-label": tr("Status") }, ...shell.chips.filter((c, i) => i < 2 || (i === 2 && c.tone === "warn")).map((c) => {
+    h("ul", { class: "chips", "aria-label": t("web.legacy.control_center.status") }, ...shell.chips.filter((c, i) => i < 2 || (i === 2 && c.tone === "warn")).map((c) => {
       const el = h("button", { type: "button", class: `chip-status ${tone(c.tone)}`, "data-key": `chip:${c.label}`, title: `${c.label}: ${c.status}` }, icon(c.icon), h("span", { class: "k" }, c.label), h("span", { class: "v" }, c.status));
       el.addEventListener("click", () => press({ label: c.label, route: c.route }));
       return h("li", {}, el);
     })));
-  const nav = h("nav", { class: "nav", "aria-label": tr("Control Center sections") },
+  const nav = h("nav", { class: "nav", "aria-label": t("web.common.control_center_sections") },
     ...shell.nav.map((g, i) => h("div", { class: "nav-section" },
       h("p", { class: "nav-group", id: `nav-group-${i}` }, g.label),
       h("ul", { "aria-labelledby": `nav-group-${i}` }, ...g.items.map(navButton)))));

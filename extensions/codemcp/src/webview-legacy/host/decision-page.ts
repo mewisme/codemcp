@@ -1,7 +1,6 @@
 // The legacy decision pages (approval, OAuth consent, OAuth rebind, Telegram pairing review): the previous hand-written markup that
 // src/webview-legacy/approval-detail.ts drives. Built only into a `bundle.mjs --legacy` package, as a rollback for the React page.
 // It renders the same model the React page does, so the facts, texts and gates are identical.
-import { bundleJson } from "../../i18n.js";
 import type { DecisionView, FactView, SectionView } from "../../ui/decision-model.js";
 import type { PageContext } from "../../ui/decision-page.js";
 import { escapeHtml, visible } from "../../ui/escape.js";
@@ -42,6 +41,5 @@ export function legacyDecisionHtml(ctx: PageContext, v: DecisionView): string {
 <p class="hint">${e(v.countdown.before)}<span id="countdown" data-expires="${Math.trunc(v.countdown.expiresAtUnixMs)}">${e(v.countdown.initial)}</span>${e(v.countdown.after)}</p>
 <div class="actions">${buttons}</div>
 <p class="hint">${e(v.footer)}</p></main>
-<script nonce="${ctx.nonce}" type="application/json" id="l10n">${bundleJson()}</script>
 <script nonce="${ctx.nonce}" src="${ctx.js}"></script></body></html>`;
 }

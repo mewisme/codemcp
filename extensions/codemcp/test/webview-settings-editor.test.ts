@@ -118,8 +118,8 @@ describe("status notices and semantic reference tables", () => {
   it("renders Title and Value headers with normal-weight values on all read-only tables", () => {
     const blocks = source("webview/control-center/blocks.tsx");
     const css = source("theme/console.css");
-    expect(blocks).toContain('<TableHead>{tr("Title")}</TableHead>');
-    expect(blocks).toContain('<TableHead>{tr("Value")}</TableHead>');
+    expect(blocks).toContain('<TableHead>{t("web.control_center.blocks.title")}</TableHead>');
+    expect(blocks).toContain('<TableHead>{t("web.control_center.blocks.value")}</TableHead>');
     expect(css).toContain('.cc-facts .cc-fact-value { font-weight: 400; }');
   });
 

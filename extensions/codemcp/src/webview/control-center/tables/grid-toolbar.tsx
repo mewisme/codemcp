@@ -12,7 +12,7 @@ import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { DataTableFeatures } from "@/lib/data-table-features";
-import { tr } from "@/lib/i18n";
+import { t } from "@/lib/i18n";
 import type { GridRow } from "@/ui/presentation/blocks";
 import type { GridPlan } from "./grid-model";
 
@@ -30,7 +30,7 @@ function TextFilter({ column }: { column: GridColumn }) {
     <Subscribe source={column.table.atoms.columnFilters} selector={() => column.getFilterValue()}>
       {(value) => (
         <div className="flex min-w-0 flex-col gap-1">
-          <Label htmlFor={id} className="text-xs text-muted-foreground">{tr("{0} contains", label)}</Label>
+          <Label htmlFor={id} className="text-xs text-muted-foreground">{t("web.tables.grid_toolbar.contains", { label })}</Label>
           <Input id={id} value={filterValueText(value)} onChange={(e) => column.setFilterValue(e.target.value || undefined)} className="w-full" />
         </div>
       )}
@@ -53,17 +53,17 @@ function SortControl({ table }: { table: GridTable }) {
         const first = sorting[0];
         return (
           <div className="flex min-w-0 flex-col gap-1">
-            <span className="text-xs text-muted-foreground">{tr("Sort by")}</span>
+            <span className="text-xs text-muted-foreground">{t("web.tables.grid_toolbar.sort_by")}</span>
             <div className="flex flex-wrap items-center gap-2">
               <Select value={first?.id ?? HOST_ORDER} onValueChange={(v) => table.setSorting(v === HOST_ORDER ? [] : [{ id: v, desc: first?.desc ?? false }])}>
-                <SelectTrigger aria-label={tr("Sort by")} className="min-w-0 flex-1"><SelectValue /></SelectTrigger>
+                <SelectTrigger aria-label={t("web.tables.grid_toolbar.sort_by")} className="min-w-0 flex-1"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value={HOST_ORDER}>{tr("Order given")}</SelectItem>
+                  <SelectItem value={HOST_ORDER}>{t("web.tables.grid_toolbar.order_given")}</SelectItem>
                   {sortable.map((c) => <SelectItem key={c.id} value={c.id}>{c.columnDef.meta?.label ?? c.id}</SelectItem>)}
                 </SelectContent>
               </Select>
               <Button type="button" variant="outline" size="sm" aria-pressed={first?.desc === true} disabled={first === undefined} onClick={() => first !== undefined && table.setSorting([{ id: first.id, desc: !first.desc }])}>
-                {first?.desc === true ? tr("Descending") : tr("Ascending")}
+                {first?.desc === true ? t("web.data_table.column_header.descending") : t("web.data_table.column_header.ascending")}
               </Button>
             </div>
           </div>
@@ -83,14 +83,14 @@ export function GridToolbar({ table, plan, collapsed, label }: { table: GridTabl
   const reset = (): void => { table.resetColumnFilters(true); table.resetGlobalFilter(true); };
 
   return (
-    <div data-slot="grid-toolbar" role="group" aria-label={tr("Table tools for {0}", label)} className="flex w-full min-w-0 flex-wrap items-center gap-2">
+    <div data-slot="grid-toolbar" role="group" aria-label={t("web.tables.grid_toolbar.table_tools_for", { label })} className="flex w-full min-w-0 flex-wrap items-center gap-2">
       {plan.search ? (
         <Subscribe source={table.atoms.globalFilter} selector={(g) => filterValueText(g)}>
           {(value) => (
             <Input
               type="search"
-              aria-label={tr("Search the loaded rows of {0}", label)}
-              placeholder={tr("Search loaded rows")}
+              aria-label={t("web.tables.grid_toolbar.search_the_loaded_rows_of", { label })}
+              placeholder={t("web.tables.grid_toolbar.search_loaded_rows")}
               value={value}
               onChange={(e) => table.setGlobalFilter(e.target.value)}
               className="min-w-0 flex-1 basis-40 @md:max-w-64"
@@ -104,7 +104,7 @@ export function GridToolbar({ table, plan, collapsed, label }: { table: GridTabl
           <PopoverTrigger asChild>
             <Button type="button" variant="outline">
               <ListFilter aria-hidden="true" />
-              {tr("Filters")}
+              {t("web.tables.grid_toolbar.filters")}
               <table.Subscribe selector={(s) => s.columnFilters.length + (collapsed && s.sorting.length > 0 ? 1 : 0)}>
                 {(n) => (n > 0 ? <Badge variant="secondary">{n}</Badge> : null)}
               </table.Subscribe>
@@ -122,7 +122,7 @@ export function GridToolbar({ table, plan, collapsed, label }: { table: GridTabl
         {(filtered) => (filtered ? (
           <Button type="button" variant="ghost" onClick={reset}>
             <X aria-hidden="true" />
-            {tr("Reset filters")}
+            {t("web.tables.grid_toolbar.reset_filters")}
           </Button>
         ) : null)}
       </table.Subscribe>

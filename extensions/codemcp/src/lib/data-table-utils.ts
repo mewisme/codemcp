@@ -8,7 +8,7 @@ import type {
 } from "@tanstack/react-table";
 
 import { clamp } from "@/lib/headless";
-import { tr } from "@/lib/i18n";
+import { t } from "@/lib/i18n";
 
 import type { DataTableFeatures } from "@/lib/data-table-features";
 import type {
@@ -507,17 +507,17 @@ export function getResultStatusText<TData extends RowData>(
     (!table.options.manualPagination || (pageCount >= 0 && pageCount <= 1)
       ? table.getRowCount()
       : null);
-  if (rowCount === 0 || pageCount === 0) return tr("No results");
+  if (rowCount === 0 || pageCount === 0) return t("web.common.no_results");
   if (pageCount < 0) {
     if (rowCount !== null) {
-      return tr("{0}, page {1}", countResults(rowCount), pageNumber);
+      return t("web.lib.data_table_utils.value_page_pagenumber", { value: countResults(rowCount), pageNumber });
     }
-    return table.getRowCount() === 0 ? tr("No results") : tr("Page {0}", pageNumber);
+    return table.getRowCount() === 0 ? t("web.common.no_results") : t("web.lib.data_table_utils.page_pagenumber", { pageNumber });
   }
-  const page = tr("{0} of {1}", pageNumber, formatCount(pageCount));
-  if (rowCount === null) return tr("Page {0}", page);
+  const page = t("web.lib.data_table_utils.pagenumber_of_value", { pageNumber, value: formatCount(pageCount) });
+  if (rowCount === null) return t("web.lib.data_table_utils.page_pagenumber", { pageNumber: page });
   if (pageCount <= 1) return countResults(rowCount);
-  return tr("{0}, page {1}", countResults(rowCount), page);
+  return t("web.lib.data_table_utils.value_page_pagenumber", { value: countResults(rowCount), pageNumber: page });
 }
 
 export function getColumnPinningStyle<TData extends RowData>(
@@ -639,7 +639,7 @@ function stringifyFilterDate(value: unknown) {
 }
 
 function countResults(count: number) {
-  return count === 1 ? tr("1 result") : tr("{0} results", formatCount(count));
+  return count === 1 ? t("web.lib.data_table_utils.n_1_result") : t("web.lib.data_table_utils.value_results", { value: formatCount(count) });
 }
 
 function formatCount(count: number) {

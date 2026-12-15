@@ -4,7 +4,7 @@ import * as React from "react";
 import type { Block, Cell, Item as HostItem } from "@/ui/presentation/blocks";
 import { send } from "@/lib/bridge";
 import { announce } from "@/lib/host-state";
-import { tr } from "@/lib/i18n";
+import { t } from "@/lib/i18n";
 import { cn } from "cn";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -34,7 +34,7 @@ import { noticePoints } from "@/webview/control-center/notice-format";
 import { SplitBlock } from "@/webview/control-center/split-block";
 
 const folded = new Set<string>();
-const toneClass = (t: Cell["tone"]): string => (toneOf(t) === "neutral" ? "" : TONE_TEXT[toneOf(t)]);
+const toneClass = (item: Cell["tone"]): string => (toneOf(item) === "neutral" ? "" : TONE_TEXT[toneOf(item)]);
 
 /** Status heading and supporting ideas are always visually distinct.
  * Bullets appear only for multiple ideas; the host's words stay plain text. */
@@ -92,17 +92,17 @@ function ItemRow({ i }: { i: HostItem }) {
 /** A short non-secret value with a Copy button. */
 function CopyRow({ b }: { b: Extract<Block, { t: "copy" }> }) {
   const copy = (): void => {
-    const done = (): void => announce("info", tr("Copied: {0}", b.label));
+    const done = (): void => announce("info", t("web.legacy.control_center.copied_label", { label: b.label }));
     const fallback = (): void => {
-      const t = document.createElement("textarea");
-      t.value = b.text;
-      t.setAttribute("aria-hidden", "true");
-      t.style.position = "fixed";
-      t.style.opacity = "0";
-      document.body.append(t);
-      t.select();
-      try { document.execCommand("copy"); done(); } catch { announce("error", tr("Could not copy. Select the text and copy it yourself.")); }
-      t.remove();
+      const item = document.createElement("textarea");
+      item.value = b.text;
+      item.setAttribute("aria-hidden", "true");
+      item.style.position = "fixed";
+      item.style.opacity = "0";
+      document.body.append(item);
+      item.select();
+      try { document.execCommand("copy"); done(); } catch { announce("error", t("web.legacy.control_center.could_not_copy_select_the_text")); }
+      item.remove();
     };
     if (navigator.clipboard) navigator.clipboard.writeText(b.text).then(done, fallback); else fallback();
   };
@@ -111,7 +111,7 @@ function CopyRow({ b }: { b: Extract<Block, { t: "copy" }> }) {
       <span data-slot="copy-label" className="text-xs text-muted-foreground">{b.label}</span>
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <code data-slot="copy-text" className="min-w-0 flex-1 rounded-md border bg-muted px-2 py-1 font-mono text-xs [overflow-wrap:anywhere]" aria-hidden={b.concealed === true ? "true" : undefined}>{b.text}</code>
-        <Button type="button" size="sm" variant="secondary" data-key={`copy:${b.label}`} onClick={copy}><Codicon name="copy" /><span>{tr("Copy")}</span></Button>
+        <Button type="button" size="sm" variant="secondary" data-key={`copy:${b.label}`} onClick={copy}><Codicon name="copy" /><span>{t("web.legacy.control_center.copy")}</span></Button>
       </div>
     </div>
   );
@@ -119,11 +119,11 @@ function CopyRow({ b }: { b: Extract<Block, { t: "copy" }> }) {
 
 const countdownText = (until: number): string => {
   const s = Math.max(0, Math.ceil((until - Date.now()) / 1000));
-  return s === 0 ? tr("Expired") : s >= 60 ? tr("{0} min {1} s", Math.floor(s / 60), String(s % 60).padStart(2, "0")) : tr("{0} s", s);
+  return s === 0 ? t("web.legacy.control_center.expired") : s >= 60 ? t("web.common.value_min_min_s", { value: Math.floor(s / 60), min: String(s % 60).padStart(2, "0") }) : t("web.common.value_s", { value: s });
 };
 function Countdown({ b }: { b: Extract<Block, { t: "countdown" }> }) {
   const [, tick] = React.useReducer((x: number) => x + 1, 0);
-  React.useEffect(() => { const t = setInterval(tick, 1000); return () => clearInterval(t); }, []);
+  React.useEffect(() => { const item = setInterval(tick, 1000); return () => clearInterval(item); }, []);
   return <p className="my-1"><span className="text-xs text-muted-foreground">{b.label}</span> <strong role="timer">{countdownText(b.expiresAtMs)}</strong></p>;
 }
 
@@ -222,10 +222,10 @@ export function BlockView({ b }: { b: Block }): React.ReactNode {
     case "settingsGroups": return <SettingsGroupsBlock b={b} />;
     case "facts":
       return (
-        <div role="region" aria-label={tr("Details")} tabIndex={0} className="cc-static-table cc-facts my-3 rounded-md border focus-visible:ring-2 focus-visible:ring-ring">
+        <div role="region" aria-label={t("web.control_center.blocks.details")} tabIndex={0} className="cc-static-table cc-facts my-3 rounded-md border focus-visible:ring-2 focus-visible:ring-ring">
           <Table>
-            <caption className="sr-only">{tr("Details")}</caption>
-            <TableHeader><TableRow><TableHead>{tr("Title")}</TableHead><TableHead>{tr("Value")}</TableHead></TableRow></TableHeader>
+            <caption className="sr-only">{t("web.control_center.blocks.details")}</caption>
+            <TableHeader><TableRow><TableHead>{t("web.control_center.blocks.title")}</TableHead><TableHead>{t("web.control_center.blocks.value")}</TableHead></TableRow></TableHeader>
             <TableBody>{b.items.map((f, i) => (
               <TableRow key={i} className="cc-fact-pair">
                 <TableHead scope="row" className="cc-fact-label">{f.k}</TableHead>
@@ -263,8 +263,8 @@ export function BlockView({ b }: { b: Block }): React.ReactNode {
       return <Tag aria-label={b.label} className={cn("my-2 grid gap-1 pl-5", b.bullets === true ? "list-disc" : "list-decimal")}>{b.items.map((s, k) => <li key={k} className="[overflow-wrap:anywhere]">{s}</li>)}</Tag>;
     }
     case "terms":
-      return <dl className="cc-terms">{b.items.map((t) => (
-        <div key={t.term} className="cc-term"><dt>{t.term}</dt><dd>{t.text}</dd></div>
+      return <dl className="cc-terms">{b.items.map((item) => (
+        <div key={item.term} className="cc-term"><dt>{item.term}</dt><dd>{item.text}</dd></div>
       ))}</dl>;
     case "table":
       return (

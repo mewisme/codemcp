@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react"
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { Card } from "@/components/ui/card";
-import { tr } from "@/lib/i18n";
+import { t } from "@/lib/i18n";
 import { Code, Facts, Managed, Notice, PermissionList, Pick, Previews } from "./blocks";
 import { secondsLeft, type DecisionController } from "@/ui/decision-controller";
 import type { DecisionView, SectionView } from "@/ui/decision-model";
@@ -19,7 +19,7 @@ function Section({ s, c, labels }: { s: SectionView; c: DecisionController; labe
   }
 }
 
-const format = (s: number): string => (s === 0 ? tr("0 s (expired)") : s >= 60 ? tr("{0} min {1} s", Math.floor(s / 60), String(s % 60).padStart(2, "0")) : tr("{0} s", s));
+const format = (s: number): string => (s === 0 ? t("web.legacy.approval_detail.n_0_s_expired") : s >= 60 ? t("web.common.value_min_min_s", { value: Math.floor(s / 60), min: String(s % 60).padStart(2, "0") }) : t("web.common.value_s", { value: s }));
 
 /** The countdown the host does not rely on: at zero it only takes Allow and Approve away. */
 function Countdown({ view, c }: { view: DecisionView; c: DecisionController }) {

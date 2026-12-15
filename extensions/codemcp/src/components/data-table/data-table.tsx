@@ -1,7 +1,7 @@
 "use client";
 
 import { contains } from "@/lib/headless";
-import { tr } from "@/lib/i18n";
+import { t } from "@/lib/i18n";
 import {
   type Cell,
   type Column,
@@ -265,7 +265,7 @@ function DataTableBody<TData extends RowData>({
                 colSpan={table.getVisibleLeafColumns().length || 1}
                 className="h-24 text-center"
               >
-                {emptyText ?? tr("No results")}
+                {emptyText ?? t("web.common.no_results")}
               </TableCell>
             </TableRow>
           </TableBody>

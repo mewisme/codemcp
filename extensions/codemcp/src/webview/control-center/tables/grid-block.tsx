@@ -17,7 +17,7 @@ import * as React from "react";
 import { useDataTable } from "@/hooks/use-data-table";
 import { DataTable } from "@/components/data-table/data-table";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
-import { tr } from "@/lib/i18n";
+import { t } from "@/lib/i18n";
 import type { ReactTable, Row } from "@tanstack/react-table";
 import type { DataTableFeatures } from "@/lib/data-table-features";
 import type { Block, GridRow } from "@/ui/presentation/blocks";
@@ -38,7 +38,7 @@ export function GridBlock({ b }: { b: GridBlockData }) {
     return (
       <Empty className="border" role="status">
         <EmptyHeader>
-          <EmptyTitle>{b.empty?.title ?? tr("Nothing to list")}</EmptyTitle>
+          <EmptyTitle>{b.empty?.title ?? t("web.tables.grid_block.nothing_to_list")}</EmptyTitle>
           <EmptyDescription>{b.empty?.text ?? b.label}</EmptyDescription>
         </EmptyHeader>
       </Empty>
@@ -54,12 +54,12 @@ function RowsSummary({ table, loaded }: { table: ReactTable<DataTableFeatures, G
         const s = summarizeRows(loaded, matching, pageIndex, pageSize);
         const paged = matching > pageSize;
         const text = matching === 0
-          ? tr("No loaded row matches")
+          ? t("web.tables.grid_block.no_loaded_row_matches")
           : paged
-            ? (s.filtered ? tr("Showing {0}-{1} of {2} matching rows ({3} loaded)", s.from, s.to, matching, loaded) : tr("Showing {0}-{1} of {2} loaded rows", s.from, s.to, matching))
+            ? (s.filtered ? t("web.tables.grid_block.showing_of_matching_rows_loaded", { from: s.from, value: s.to, matching, loaded }) : t("web.tables.grid_block.showing_of_loaded_rows_2", { from: s.from, value: s.to, matching }))
             : s.filtered
-              ? tr("Showing {0} of {1} loaded rows", matching, loaded)
-              : loaded === 1 ? tr("Showing 1 loaded row") : tr("Showing {0} loaded rows", loaded);
+              ? t("web.tables.grid_block.showing_of_loaded_rows", { matching, loaded })
+              : t("web.tables.grid_block.showing_loaded_rows", { count: loaded });
         return <span>{text}</span>;
       }}
     </table.Subscribe>
@@ -118,7 +118,7 @@ function GridTable({ b }: { b: GridBlockData }) {
     <div ref={wrap} data-slot="grid-block" className={`cc-grid-block @container/grid flex w-full min-w-0 flex-col gap-2 ${b.compact === true ? "[&_td]:align-top" : ""}`}>
       {plan.toolbar ? <GridToolbar table={table} plan={plan} collapsed={collapsed} label={b.label} /> : null}
       <DataTable table={table} regionLabel={b.label} pagination={b.pagination ?? plan.pagination} summary={summary}
-        emptyText={tr("No loaded row matches")} rowClassName={markedRow} />
+        emptyText={t("web.tables.grid_block.no_loaded_row_matches")} rowClassName={markedRow} />
     </div>
   );
 }
