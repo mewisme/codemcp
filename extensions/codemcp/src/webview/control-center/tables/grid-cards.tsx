@@ -23,13 +23,13 @@ export function GridCards({ table, label, emptyText }: { table: ReactTable<DataT
               const rest = cells.filter((c) => c.column.id !== head && c.column.id !== ACTIONS_COLUMN && (c.getValue() !== "" || row.original.cells[Number(c.column.id.slice(1))]?.icon !== undefined));
               const actions = row.original.actions ?? [];
               return (
-                <li key={row.id} data-id={row.id} className={cn("flex min-w-0 flex-col gap-2 rounded-md border p-3 text-xs", row.original.selected === true && "border-ring bg-accent")}>
+                <li key={row.id} data-id={row.id} className={cn("flex min-w-0 flex-col gap-3 rounded-lg border border-border/70 bg-card p-4 text-sm shadow-sm", row.original.selected === true && "border-ring bg-accent")}>
                   {first !== undefined ? <div className="min-w-0 text-sm"><FlexRender cell={first} /></div> : null}
                   {rest.length > 0 ? (
                     <dl className="m-0 grid gap-x-3 gap-y-1 [grid-template-columns:minmax(0,max-content)_minmax(0,1fr)]">
                       {rest.map((c) => (
                         <div key={c.id} className="col-span-2 grid grid-cols-subgrid items-baseline">
-                          <dt className="text-muted-foreground [overflow-wrap:anywhere]">{c.column.columnDef.meta?.label ?? c.column.id}</dt>
+                          <dt className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{c.column.columnDef.meta?.label ?? c.column.id}</dt>
                           <dd className="m-0 min-w-0"><FlexRender cell={c} /></dd>
                         </div>
                       ))}

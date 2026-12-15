@@ -8,7 +8,6 @@ import { tr } from "@/lib/i18n";
 import { cn } from "cn";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from "@/components/ui/item";
@@ -40,7 +39,7 @@ export function CellView({ c }: { c: Cell }) {
   return (
     <span className={cn("inline-flex min-w-0 items-center gap-1", toneClass(c.tone), c.strong === true && "font-semibold")}>
       {c.icon !== undefined ? <Codicon name={c.icon} /> : null}
-      <span className="[overflow-wrap:anywhere]">{c.text}</span>
+      <span className="whitespace-nowrap">{c.text}</span>
     </span>
   );
 }
@@ -49,13 +48,13 @@ function ItemRow({ i }: { i: HostItem }) {
   const select = i.select;
   const progressId = React.useId();
   return (
-    <Item asChild variant="outline" className={cn("@container/row items-start gap-x-3 gap-y-2 p-3 text-[length:1em]", i.selected === true && "border-ring bg-accent")}>
+    <Item asChild variant="outline" className={cn("@container/row items-start gap-x-4 gap-y-3 text-[length:1em]", i.selected === true && "border-ring bg-accent")}>
       <li data-id={i.id}>
         <ItemContent className="min-w-0 basis-56 gap-0">
-          <ItemTitle className="line-clamp-none w-full flex-wrap text-[length:1em] leading-normal">
+          <ItemTitle className="cc-item-title line-clamp-none w-full flex-wrap items-center gap-x-2 gap-y-1 text-[length:1em] leading-normal">
             {select !== undefined
-              ? <button type="button" className="text-left font-semibold text-[var(--vscode-textLink-foreground)] [overflow-wrap:anywhere] hover:underline" data-key={keyOf(select)} aria-current={i.selected === true ? "true" : undefined} title={i.title} onClick={() => press(select)}>{i.title}</button>
-              : <span className="font-semibold [overflow-wrap:anywhere]">{i.title}</span>}
+              ? <button type="button" className="min-w-0 text-left font-semibold leading-5 text-[var(--vscode-textLink-foreground)] [overflow-wrap:anywhere] hover:underline" data-key={keyOf(select)} aria-current={i.selected === true ? "true" : undefined} title={i.title} onClick={() => press(select)}>{i.title}</button>
+              : <span className="min-w-0 font-semibold leading-5 [overflow-wrap:anywhere]">{i.title}</span>}
             {i.status ? <StatusBadge s={i.status} /> : null}
           </ItemTitle>
           {i.subtitle ? <ItemDescription className="line-clamp-none [overflow-wrap:anywhere]">{i.subtitle}</ItemDescription> : null}
@@ -92,7 +91,7 @@ function CopyRow({ b }: { b: Extract<Block, { t: "copy" }> }) {
     if (navigator.clipboard) navigator.clipboard.writeText(b.text).then(done, fallback); else fallback();
   };
   return (
-    <div data-slot="copy-row" className="my-2 grid gap-1">
+    <div data-slot="copy-row" className="cc-copy-row grid gap-1.5">
       <span data-slot="copy-label" className="text-xs text-muted-foreground">{b.label}</span>
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <code data-slot="copy-text" className="min-w-0 flex-1 rounded-md border bg-muted px-2 py-1 font-mono text-xs [overflow-wrap:anywhere]" aria-hidden={b.concealed === true ? "true" : undefined}>{b.text}</code>
@@ -127,8 +126,8 @@ function SearchBox({ b }: { b: Extract<Block, { t: "search" }> }) {
 function Disclosure({ b }: { b: Extract<Block, { t: "disclosure" }> }) {
   const [open, setOpen] = React.useState(() => (b.open === true && !folded.has(`closed:${b.summary}`)) || folded.has(`open:${b.summary}`));
   return (
-    <Collapsible open={open} onOpenChange={(o) => { setOpen(o); folded.delete(`open:${b.summary}`); folded.delete(`closed:${b.summary}`); folded.add(`${o ? "open" : "closed"}:${b.summary}`); }} className="my-2 rounded-md border">
-      <CollapsibleTrigger className="flex w-full items-center gap-2 px-3 py-2 text-left font-semibold">
+    <Collapsible open={open} onOpenChange={(o) => { setOpen(o); folded.delete(`open:${b.summary}`); folded.delete(`closed:${b.summary}`); folded.add(`${o ? "open" : "closed"}:${b.summary}`); }} className="cc-disclosure">
+      <CollapsibleTrigger className="flex w-full items-center gap-2 px-3 py-2 text-left font-semibold hover:bg-accent/40">
         <MorphChevron open={open} /><span className="[overflow-wrap:anywhere]">{b.summary}</span>
       </CollapsibleTrigger>
       <CollapsibleContent className="px-3 pb-3"><Blocks blocks={b.blocks} /></CollapsibleContent>
@@ -138,41 +137,55 @@ function Disclosure({ b }: { b: Extract<Block, { t: "disclosure" }> }) {
 
 export function BlockView({ b }: { b: Block }): React.ReactNode {
   switch (b.t) {
-    case "heading": return b.level === 2 ? <h2 className="mt-5 mb-2 text-base font-semibold">{b.text}</h2> : <h3 className="mt-4 mb-1.5 font-semibold [overflow-wrap:anywhere]">{b.text}</h3>;
-    case "text": return <p className={cn("my-1.5 [overflow-wrap:anywhere]", b.small === true && "text-xs text-muted-foreground", toneClass(b.tone))}>{b.text}</p>;
+    case "heading": return b.level === 2 ? <h2 className="cc-section-title">{b.text}</h2> : <h3 className="cc-subsection-title">{b.text}</h3>;
+    case "text": return <p className={cn("cc-copy", b.small === true && "text-xs text-muted-foreground", toneClass(b.tone))}>{b.text}</p>;
     case "banner":
       // A notice with no action is a state report (SystemNoticeBanner); a failure or something to act on keeps the full Alert.
       if (b.tone !== "error" && !b.actions?.length) {
-        return <SystemNoticeBanner className="my-3" tone={b.tone === "warn" ? "warning" : b.tone === "ok" ? "success" : "info"} icon={<Codicon name={b.icon} />}><strong className="font-semibold">{b.title}</strong>{b.text ? <span>{` ${b.text}`}</span> : null}</SystemNoticeBanner>;
+        return <SystemNoticeBanner className="cc-alert cc-system-notice" tone={b.tone === "warn" ? "warning" : b.tone === "ok" ? "success" : "info"} icon={<Codicon name={b.icon} />}><strong className="font-semibold">{b.title}</strong>{b.text ? <span>{` ${b.text}`}</span> : null}</SystemNoticeBanner>;
       }
       return (
-        <Alert className="my-3">
-          <Codicon name={b.icon} className={toneClass(b.tone)} />
-          <AlertTitle className={cn("[overflow-wrap:anywhere]", toneClass(b.tone))}>{b.title}</AlertTitle>
-          {b.text ? <AlertDescription className="[overflow-wrap:anywhere]">{b.text}</AlertDescription> : null}
-          {b.actions?.length ? <div className="col-span-full mt-2"><ActionGroup items={b.actions} /></div> : null}
+        <Alert className="cc-alert cc-alert-with-actions" data-tone={b.tone}>
+          <div className="cc-alert-message">
+            <span className={cn("cc-alert-icon", toneClass(b.tone))} aria-hidden="true"><Codicon name={b.icon} /></span>
+            <div className="cc-alert-copy">
+              <AlertTitle className={cn("[overflow-wrap:anywhere]", toneClass(b.tone))}>{b.title}</AlertTitle>
+              {b.text ? <AlertDescription className="[overflow-wrap:anywhere]">{b.text}</AlertDescription> : null}
+            </div>
+          </div>
+          {b.actions?.length ? <div className="cc-alert-actions"><ActionGroup items={b.actions} /></div> : null}
         </Alert>
       );
     case "metrics":
       return (
-        <div role="group" aria-label={b.label} className="my-3 grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr))]">
+        <div role="group" aria-label={b.label} className="cc-metric-grid">
           {b.items.map((m) => (
-            <Card key={m.label} className="gap-1 p-3">
-              <span className="flex items-center gap-1 text-xs text-muted-foreground">{m.icon ? <Codicon name={m.icon} /> : null}<span className="[overflow-wrap:anywhere]">{m.label}</span></span>
-              <strong className={cn("text-lg [overflow-wrap:anywhere]", toneClass(m.tone))}>{m.value}</strong>
-            </Card>
+            <div key={m.label} className="cc-metric-card">
+              <span className="cc-metric-label">
+                {m.icon ? <Codicon name={m.icon} /> : null}
+                <span className="[overflow-wrap:anywhere]">{m.label}</span>
+              </span>
+              <strong className={cn("cc-metric-value", toneClass(m.tone))}>{m.value}</strong>
+            </div>
           ))}
         </div>
       );
     case "cards":
       return (
-        <ul aria-label={b.label} className="m-0 my-3 grid list-none gap-2 p-0 [grid-template-columns:repeat(auto-fill,minmax(min(100%,13rem),1fr))]">
+        <ul aria-label={b.label} className="cc-feature-grid">
           {b.items.map((c) => (
-            <li key={c.route}>
-              <button type="button" data-key={`card:${c.route}`} onClick={() => press({ label: c.title, route: c.route })} className="flex h-full w-full flex-col items-start gap-1 rounded-md border bg-card p-3 text-left hover:bg-accent">
-                <span className="flex items-center gap-2 font-semibold"><Codicon name={c.icon} /><span className="[overflow-wrap:anywhere]">{c.title}</span></span>
-                <ToneStatus tone={c.tone}>{c.status}</ToneStatus>
-                {c.text ? <span className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{c.text}</span> : null}
+            <li key={c.route} className="min-w-0">
+              <button type="button" data-key={`card:${c.route}`}
+                onClick={() => press({ label: c.title, route: c.route })} className="cc-feature-card">
+                <span className="cc-feature-head">
+                  <span className="cc-feature-icon"><Codicon name={c.icon} /></span>
+                  <span className="cc-feature-title">{c.title}</span>
+                  <Codicon name="chevron-right" className="cc-feature-arrow" />
+                </span>
+                <span className="cc-feature-details">
+                  <ToneStatus tone={c.tone}>{c.status}</ToneStatus>
+                  {c.text ? <span className="cc-feature-description">{c.text}</span> : null}
+                </span>
               </button>
             </li>
           ))}
@@ -188,10 +201,17 @@ export function BlockView({ b }: { b: Block }): React.ReactNode {
           </section>
         );
       }
-      return <ul aria-label={b.label} className={cn("m-0 my-3 grid list-none gap-2 p-0", b.layout === "tiles" && "[grid-template-columns:repeat(auto-fill,minmax(min(100%,18rem),1fr))]")}>{b.items.map((i) => <ItemRow key={i.id} i={i} />)}</ul>;
+      return <ul aria-label={b.label} className={cn("cc-list", b.layout === "tiles" && "[grid-template-columns:repeat(auto-fill,minmax(min(100%,18rem),1fr))]")}>{b.items.map((i) => <ItemRow key={i.id} i={i} />)}</ul>;
     case "split": return <SplitBlock b={b} render={(x) => <Blocks blocks={x} />} />;
     case "settingsGroups": return <SettingsGroupsBlock b={b} />;
-    case "facts": return <dl className="my-3 grid grid-cols-1 gap-x-4 gap-y-1 @md:[grid-template-columns:minmax(0,max-content)_minmax(0,1fr)]">{b.items.flatMap((f) => [<dt key={`k${f.k}`} className="text-muted-foreground">{f.k}</dt>, <dd key={`v${f.k}`} className="m-0 [overflow-wrap:anywhere]">{f.v}</dd>])}</dl>;
+    case "facts":
+      return (
+        <dl className="cc-facts">
+          {b.items.map((f, i) => (
+            <div className="cc-fact-pair" key={i}><dt>{f.k}</dt><dd>{f.v}</dd></div>
+          ))}
+        </dl>
+      );
     case "buttons": return <ActionGroup items={b.items} label={b.label} className="my-3" />;
     case "disclosure": return <Disclosure b={b} />;
     case "filters": {
@@ -199,9 +219,9 @@ export function BlockView({ b }: { b: Block }): React.ReactNode {
       const active = b.items.find((f) => f.active);
       return (
         <ToggleGroup type="single" variant="outline" size="sm" spacing={1} aria-label={b.label} value={active === undefined ? "" : `${active.action}:${active.target}`}
-          onValueChange={(v) => { const f = b.items.find((x) => `${x.action}:${x.target}` === v); if (f !== undefined) press({ label: f.label, action: f.action, target: f.target }); }} className="my-2 w-full flex-wrap">
+          onValueChange={(v) => { const f = b.items.find((x) => `${x.action}:${x.target}` === v); if (f !== undefined) press({ label: f.label, action: f.action, target: f.target }); }} className="cc-segments">
           {b.items.map((f) => (
-            <ToggleGroupItem key={`${f.action}:${f.target}`} value={`${f.action}:${f.target}`} data-key={`${f.action}:${f.target}`} className="h-auto min-h-6 max-w-full py-1 text-left whitespace-normal [overflow-wrap:anywhere]">
+            <ToggleGroupItem key={`${f.action}:${f.target}`} value={`${f.action}:${f.target}`} data-key={`${f.action}:${f.target}`} className="h-8 min-h-8 max-w-full px-2.5 py-1 text-left whitespace-nowrap">
               {`${f.label}${f.count !== undefined ? ` (${f.count})` : ""}`}
             </ToggleGroupItem>
           ))}
@@ -219,17 +239,19 @@ export function BlockView({ b }: { b: Block }): React.ReactNode {
       const Tag = b.bullets === true ? "ul" : "ol";
       return <Tag aria-label={b.label} className={cn("my-2 grid gap-1 pl-5", b.bullets === true ? "list-disc" : "list-decimal")}>{b.items.map((s, k) => <li key={k} className="[overflow-wrap:anywhere]">{s}</li>)}</Tag>;
     }
-    case "terms": return <dl className="my-2 grid gap-1">{b.items.flatMap((t) => [<dt key={`k${t.term}`} className="font-semibold">{t.term}</dt>, <dd key={`v${t.term}`} className="m-0 mb-1 text-muted-foreground [overflow-wrap:anywhere]">{t.text}</dd>])}</dl>;
+    case "terms":
+      return <dl className="cc-terms">{b.items.map((t) => (
+        <div key={t.term} className="cc-term"><dt>{t.term}</dt><dd>{t.text}</dd></div>
+      ))}</dl>;
     case "table":
       return (
-        <ScrollArea role="region" aria-label={b.label} tabIndex={0} className="my-3 rounded-md border">
-          <Table>
+        <div role="region" aria-label={b.label} tabIndex={0} className="cc-static-table my-3 rounded-md border focus-visible:ring-2 focus-visible:ring-ring">
+          <Table className="w-max min-w-full table-auto">
             <caption className="sr-only">{b.label}</caption>
             <TableHeader><TableRow>{b.head.map((c) => <TableHead key={c} scope="col">{c}</TableHead>)}</TableRow></TableHeader>
-            <TableBody>{b.rows.map((r, ri) => <TableRow key={ri}>{r.map((c, ci) => <TableCell key={ci} className="whitespace-normal [overflow-wrap:anywhere]">{typeof c === "string" ? c : <CellView c={c} />}</TableCell>)}</TableRow>)}</TableBody>
+            <TableBody>{b.rows.map((r, ri) => <TableRow key={ri}>{r.map((c, ci) => <TableCell key={ci} className="whitespace-nowrap">{typeof c === "string" ? c : <CellView c={c} />}</TableCell>)}</TableRow>)}</TableBody>
           </Table>
-          <ScrollBar orientation="horizontal" />
-        </ScrollArea>
+        </div>
       );
     case "grid": return <GridBlock b={b} />;
     case "chart": return <ChartBlock b={b} />;
@@ -240,14 +262,17 @@ export function BlockView({ b }: { b: Block }): React.ReactNode {
     case "countdown": return <Countdown b={b} />;
     case "radios":
       return (
-        <fieldset className="my-3 min-w-0 border-0 p-0">
-          <legend className="font-semibold">{b.label}</legend>
-          {b.hint !== undefined ? <p className="my-1 text-xs text-muted-foreground">{b.hint}</p> : null}
-          <RadioGroup value={b.items.find((i) => i.checked)?.id ?? ""} onValueChange={(v) => send({ type: "action", action: b.action, target: v })} className="mt-1 gap-2">
+        <fieldset className="cc-choice-fieldset">
+          <legend className="cc-subsection-title">{b.label}</legend>
+          {b.hint !== undefined ? <p className="cc-choice-hint">{b.hint}</p> : null}
+          <RadioGroup value={b.items.find((i) => i.checked)?.id ?? ""} onValueChange={(v) => send({ type: "action", action: b.action, target: v })} className="cc-choice-list">
             {b.items.map((it) => (
-              <div key={it.id} className="flex items-start gap-2">
-                <RadioGroupItem value={it.id} id={`radio-${it.id}`} data-key={`radio:${it.id}`} aria-describedby={`radio-${it.id}-text`} className="mt-0.5" />
-                <Label htmlFor={`radio-${it.id}`} className="grid gap-0.5 font-normal"><span className="font-semibold">{it.label}</span><span id={`radio-${it.id}-text`} className="text-muted-foreground">{it.text}</span></Label>
+              <div key={it.id} className={cn("cc-choice-option", it.checked && "cc-choice-selected")}>
+                <RadioGroupItem value={it.id} id={`radio-${it.id}`} data-key={`radio:${it.id}`} aria-describedby={`radio-${it.id}-text`} className="mt-1 shrink-0" />
+                <Label htmlFor={`radio-${it.id}`} className="cc-choice-label">
+                  <span className="font-semibold">{it.label}</span>
+                  <span id={`radio-${it.id}-text`} className="text-muted-foreground">{it.text}</span>
+                </Label>
               </div>
             ))}
           </RadioGroup>
@@ -257,10 +282,10 @@ export function BlockView({ b }: { b: Block }): React.ReactNode {
     case "tabs":
       // The panel of a tab is the page itself (the host navigates), so the triggers carry no aria-controls to a panel that is not here.
       return (
-        <Tabs value={b.items.find((x) => x.active)?.route ?? ""} onValueChange={(route) => { const x = b.items.find((y) => y.route === route); if (x !== undefined) press({ label: x.label, route: x.route }); }} className="my-2">
+        <Tabs value={b.items.find((x) => x.active)?.route ?? ""} onValueChange={(route) => { const x = b.items.find((y) => y.route === route); if (x !== undefined) press({ label: x.label, route: x.route }); }} className="cc-tabs">
           <TabsList variant="line" aria-label={b.label} className="group-data-horizontal/tabs:h-auto w-full flex-wrap justify-start border-b p-0">
             {b.items.map((x) => (
-              <TabsTrigger key={x.route} value={x.route} data-key={`tab:${x.route}`} aria-controls={undefined} className="h-auto max-w-full flex-none px-3 py-1.5 text-[length:1em] whitespace-normal [overflow-wrap:anywhere] after:bottom-0">{x.label}</TabsTrigger>
+              <TabsTrigger key={x.route} value={x.route} data-key={`tab:${x.route}`} aria-controls={undefined} className="h-auto max-w-full flex-none px-3 py-1.5 text-[length:1em] whitespace-nowrap">{x.label}</TabsTrigger>
             ))}
           </TabsList>
         </Tabs>

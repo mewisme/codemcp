@@ -211,11 +211,13 @@ describe("the Permissions page", () => {
 
   it("shows the capability matrix with the current column marked in words, and a word plus an icon for every value", () => {
     const g = grid(pageOf("permissions", state({ policy: policy("auto_execute") }), freshView()).blocks, "Capabilities by permission mode");
-    expect(g.head).toEqual(["Capability", "Read Only", "Ask for Approval", "Auto Execute (current)", "Trusted Workspace", "Full Control"]);
+    expect(g.head).toEqual(["Capability", "Read Only", "Ask for Approval", "Auto Execute (current)", "Trusted Workspace", "Full Control", "Details"]);
+    expect(g.pagination).toBe(false);
     expect(g.highlightCol).toBe(3);
     expect(g.rows.map((r) => r.cells[0]!.text)).toEqual(["Read", "Write", "Execute", "Network", "Control"]);
-    expect(g.rows.find((r) => r.id === "matrix.execute")!.cells.slice(1).map((c) => c.text)).toEqual(["Deny", "Ask", "Auto", "Auto", "Auto"]);
-    for (const r of g.rows) for (const c of r.cells.slice(1)) { expect(c.icon, c.text).toBeTruthy(); expect(["Allow", "Deny", "Ask", "Auto"]).toContain(c.text); }
+    expect(g.rows.find((r) => r.id === "matrix.execute")!.cells.slice(1, -1).map((c) => c.text)).toEqual(["Deny", "Ask", "Auto", "Auto", "Auto"]);
+    expect(g.rows.find((r) => r.id === "matrix.execute")!.cells.at(-1)?.text).toContain("Run commands");
+    for (const r of g.rows) for (const c of r.cells.slice(1, -1)) { expect(c.icon, c.text).toBeTruthy(); expect(["Allow", "Deny", "Ask", "Auto"]).toContain(c.text); }
   });
 
   it("lists what is still restricted in every mode and explains scopes and ingress", () => {
@@ -227,10 +229,11 @@ describe("the Permissions page", () => {
 
   it("warns about Full Control before it is chosen and loudly once it is on", () => {
     const off = pageOf("permissions", state({ policy: policy("ask") }), freshView()).blocks;
-    expect(banners(off)).toContain("About Full Control");
-    expect(JSON.stringify(off)).toContain("Choosing it asks you to confirm.");
+    expect(banners(off)).toEqual(["Current mode: Ask for Approval"]);
+    expect(JSON.stringify(off)).toContain("Choosing Full Control asks you to confirm.");
     const on = pageOf("permissions", state({ policy: policy("full_control") }), freshView()).blocks;
-    expect(banners(on)).toEqual(expect.arrayContaining(["Current mode: Full Control", "Full Control is on"]));
+    expect(banners(on)).toEqual(["Current mode: Full Control"]);
+    expect(JSON.stringify(on)).toContain("Full Control removes the approval prompts");
     expect(on.find((b) => b.t === "banner")).toMatchObject({ tone: "warn" });
   });
 
@@ -254,18 +257,18 @@ describe("the Permissions page", () => {
 });
 
 describe("the Overview and the sidebar share one set of summaries", () => {
-  it("overview states workspace, gateway, mode with its meaning, operations, approvals, connections and one next step", () => {
-    const st = state({ policy: policy("ask"), operations: operations([operation(), operation({ id: "p2" })]), gatewayApprovals: [{ approvalId: "a", tool: "edit_apply", principal: "alice", ingress: "http", createdAt: NOW, expiresAt: NOW + 1 }] });
+  it("shows actionable readiness without duplicating header status in dashboard metrics", () => {
+    const st = state({ policy: policy("ask"), operations: operations([operation(), operation({ id: "p2" })]),
+      gatewayApprovals: [{ approvalId: "a", tool: "edit_apply", principal: "alice", ingress: "http", createdAt: NOW, expiresAt: NOW + 1 }] });
     const blocks = pageOf("overview", st, freshView()).blocks;
-    const facts = Object.fromEntries((blocks.find((b): b is Extract<Block, { t: "metrics" }> => b.t === "metrics")!).items.map((f) => [f.label, f.value]));
-    expect(facts["Active workspace"]).toBe("demo: Active in this window");
-    expect(facts["Gateway"]).toBe("Ready");
-    expect(facts["Permission mode"]).toBe("Ask for Approval");
-    expect(facts["Operations"]).toBe("2 running");
-    expect(facts["Approvals waiting"]).toBe("1");
-    expect(facts["Connections"]).toMatch(/^\d+ \/ \d+$/);
+    expect(blocks.some((b) => b.t === "metrics")).toBe(false);
+    const ready = blocks.find((b) => b.t === "banner");
+    expect(ready?.t === "banner" ? ready.text : "").toContain("Ask for Approval");
+    const core = blocks.find((b) => b.t === "cards" && b.label === "Core");
+    expect(core?.t === "cards" ? core.items.map((i) => [i.title, i.status]) : []).toEqual([
+      ["Operations", "2 running"], ["Permissions", "Ask for Approval"], ["Connections", expect.stringContaining("connected")],
+    ]);
     expect(blocks.some((b) => b.t === "heading" && b.text === "Next step")).toBe(false);
-    expect(blocks.some((b) => b.t === "buttons" && b.label === "Next step")).toBe(false);
     expect(nextAction(st)).toMatchObject({ route: "operations", primary: true });
   });
   it("shows Activate here only once when this workspace is inactive", () => {
@@ -288,21 +291,24 @@ describe("the Overview and the sidebar share one set of summaries", () => {
       expect(blocks.some((b) => b.t === "heading" && b.text === "Next step")).toBe(false);
     }
   });
-  it("with nothing to do it omits the empty next-step section, and unknown facts are never zero", () => {
+  it("omits redundant dashboard metrics and never reports unknown state as zero", () => {
     const quiet = pageOf("overview", state({ policy: policy("ask"), operations: operations([]), gatewayApprovals: [] }), freshView()).blocks;
     expect(quiet.some((b) => b.t === "heading" && b.text === "Next step")).toBe(false);
     expect(quiet.some((b) => b.t === "buttons" && b.label === "Next step")).toBe(false);
-    const unknown = Object.fromEntries((pageOf("overview", state({ policy: undefined, operations: undefined }), freshView()).blocks.find((b): b is Extract<Block, { t: "metrics" }> => b.t === "metrics")!).items.map((f) => [f.label, f.value]));
-    expect(unknown["Permission mode"]).toBe("Checking…");
-    expect(unknown["Operations"]).toBe("Checking…");
-    const detached = Object.fromEntries((pageOf("overview", state({ snapshot: snap({ link: { state: "stopped" } }) }), freshView()).blocks.find((b): b is Extract<Block, { t: "metrics" }> => b.t === "metrics")!).items.map((f) => [f.label, f.value]));
-    expect(detached["Operations"]).toContain("Unknown");
+    const core = pageOf("overview", state({ policy: undefined, operations: undefined }), freshView()).blocks
+      .find((b) => b.t === "cards" && b.label === "Core");
+    expect(core?.t === "cards" ? core.items.find((i) => i.route === "permissions")?.status : "").toBe("Checking…");
+    expect(core?.t === "cards" ? core.items.find((i) => i.route === "operations")?.status : "").toBe("Checking…");
+    const detached = pageOf("overview", state({ snapshot: snap({ link: { state: "stopped" } }) }), freshView()).blocks;
+    const detachedCore = detached.find((b) => b.t === "cards" && b.label === "Core");
+    expect(detachedCore?.t === "cards" ? detachedCore.items.find((i) => i.route === "operations")?.status : "").not.toBe("0 running");
   });
-  it("unknown outcomes and waiting approvals reach the attention list; the vocabulary is spelled out", () => {
+  it("surfaces unknown outcomes and waiting approvals without a duplicate glossary", () => {
     const st = state({ operations: operations([operation({ state: "unknown", outcome: "unknown", blocking: false })]), gatewayApprovals: [{ approvalId: "a", tool: "x", principal: "p", ingress: "http", createdAt: NOW, expiresAt: NOW + 1 }] });
     expect(readiness(st).attention.map((a) => a.id)).toEqual(["approvals-waiting", "operations-unknown"]);
     const json = JSON.stringify(pageOf("overview", st, freshView()));
-    for (const t of ["MCP client", "Provider", "Chat task", "Browser", "CodeMCP"]) expect(json).toContain(`"term":"${t}"`);
+    expect(json).toContain("Needs your attention");
+    expect(json).not.toContain("Words used in CodeMCP");
     expect(json).toContain("Chat Tasks");
   });
   it("sidebar rows and the header chips read the same numbers", () => {

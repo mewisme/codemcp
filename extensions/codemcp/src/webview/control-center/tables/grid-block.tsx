@@ -16,22 +16,20 @@
 import * as React from "react";
 import { useDataTable } from "@/hooks/use-data-table";
 import { DataTable } from "@/components/data-table/data-table";
-import { DataTablePagination } from "@/components/data-table/data-table-pagination";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { tr } from "@/lib/i18n";
 import type { ReactTable, Row } from "@tanstack/react-table";
 import type { DataTableFeatures } from "@/lib/data-table-features";
 import type { Block, GridRow } from "@/ui/presentation/blocks";
 import { buildColumns } from "./grid-columns";
-import { GridCards } from "./grid-cards";
 import { ACTIONS_COLUMN, clampPageIndex, columnIdOf, DEFAULT_PAGE_SIZE, PAGE_SIZES, planGrid, summarizeRows, tableKey } from "./grid-model";
 import { GridToolbar } from "./grid-toolbar";
 import { useWidthBand } from "./use-width-band";
 
 type GridBlockData = Extract<Block, { t: "grid" }>;
 
-/** Below 28rem (the container's own width) columns cannot stay legible: rows stack as cards. From 40rem the identity and action columns stay in view while the rest scrolls. */
-const BANDS = [448, 640] as const;
+/** Only the toolbar adapts to narrow widths. Columns keep useful minimum widths and scroll together. */
+const BANDS = [640, 768] as const;
 
 const markedRow = (row: Row<DataTableFeatures, GridRow>): string | undefined => (row.original.selected === true ? "bg-accent" : undefined);
 
@@ -71,7 +69,7 @@ function RowsSummary({ table, loaded }: { table: ReactTable<DataTableFeatures, G
 function GridTable({ b }: { b: GridBlockData }) {
   const wrap = React.useRef<HTMLDivElement>(null);
   const band = useWidthBand(wrap, BANDS);
-  const stacked = band === 0;
+  const collapsed = band === 0;
   const pinned = band >= 2;
 
   const plan = planGrid(b);
@@ -84,7 +82,7 @@ function GridTable({ b }: { b: GridBlockData }) {
     data: b.rows,
     columns,
     getRowId: (_row, index) => plan.ids[index] ?? String(index),
-    config: { id: tableKey(b), enableGlobalFilter: plan.search, defaultPageSize: DEFAULT_PAGE_SIZE, pageSizeOptions: [...PAGE_SIZES] },
+    config: { id: tableKey(b), enableGlobalFilter: plan.search, defaultPageSize: b.pagination === false ? Math.max(DEFAULT_PAGE_SIZE, b.rows.length) : DEFAULT_PAGE_SIZE, pageSizeOptions: [...PAGE_SIZES] },
   });
 
   React.useEffect(() => {
@@ -99,6 +97,14 @@ function GridTable({ b }: { b: GridBlockData }) {
     table.resetGlobalFilter(true);
   }, [table, canFilter]);
 
+  // Inventories without pagination show every host-supplied row, including rows
+  // added by a live snapshot after the table initially mounted.
+  React.useEffect(() => {
+    if (b.pagination !== false) return;
+    const size = Math.max(DEFAULT_PAGE_SIZE, b.rows.length);
+    if (table.atoms.pagination.get().pageSize !== size) table.setPageSize(size);
+  }, [table, b.pagination, b.rows.length]);
+
   // Rows can shrink between snapshots: never stay on a page that no longer exists.
   const matching = table.getRowCount();
   React.useEffect(() => {
@@ -108,18 +114,11 @@ function GridTable({ b }: { b: GridBlockData }) {
   });
 
   const summary = <RowsSummary table={table} loaded={b.rows.length} />;
-  const collapsed = stacked;
   return (
-    <div ref={wrap} data-slot="grid-block" className={`@container/grid flex w-full min-w-0 flex-col gap-2 ${b.compact === true ? "[&_td]:align-top" : ""}`}>
+    <div ref={wrap} data-slot="grid-block" className={`cc-grid-block @container/grid flex w-full min-w-0 flex-col gap-2 ${b.compact === true ? "[&_td]:align-top" : ""}`}>
       {plan.toolbar ? <GridToolbar table={table} plan={plan} collapsed={collapsed} label={b.label} /> : null}
-      {stacked ? (
-        <>
-          <GridCards table={table} label={b.label} emptyText={tr("No loaded row matches")} />
-          {plan.pagination ? <DataTablePagination table={table}>{summary}</DataTablePagination> : <div className="p-1 text-xs text-muted-foreground">{summary}</div>}
-        </>
-      ) : (
-        <DataTable table={table} regionLabel={b.label} pagination={plan.pagination} summary={summary} emptyText={tr("No loaded row matches")} rowClassName={markedRow} />
-      )}
+      <DataTable table={table} regionLabel={b.label} pagination={b.pagination ?? plan.pagination} summary={summary}
+        emptyText={tr("No loaded row matches")} rowClassName={markedRow} />
     </div>
   );
 }

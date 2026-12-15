@@ -1,6 +1,7 @@
 import * as React from "react";
 import type { Button as HostButton } from "@/ui/presentation/actions";
 import { Button } from "@/components/ui/button";
+import { ButtonGroup } from "@/components/ui/button-group";
 import { Codicon } from "@/components/app/codicon";
 import { keyOf, press } from "@/components/app/press";
 
@@ -9,7 +10,7 @@ import { keyOf, press } from "@/components/app/press";
 export function ActionButton({ b, className }: { b: HostButton; className?: string }) {
   const reasonId = React.useId();
   const reason = b.disabledReason;
-  const variant = b.danger === true ? "destructive" : b.primary === true ? "default" : "secondary";
+  const variant = b.danger === true ? "destructive" : b.primary === true ? "default" : "outline";
   const btn = (
     <Button
       type="button"
@@ -19,11 +20,11 @@ export function ActionButton({ b, className }: { b: HostButton; className?: stri
       title={b.label}
       aria-disabled={reason !== undefined ? true : undefined}
       aria-describedby={reason !== undefined ? reasonId : undefined}
-      className={`h-auto min-h-7 max-w-full py-1 text-center whitespace-normal ${reason !== undefined ? "opacity-50 cursor-not-allowed " : ""}${className ?? ""}`}
+      className={`min-w-0 max-w-full gap-2 whitespace-nowrap ${reason !== undefined ? "opacity-50 cursor-not-allowed " : ""}${className ?? ""}`}
       onClick={() => press(b)}
     >
       {b.icon !== undefined ? <Codicon name={b.icon} /> : null}
-      <span className="min-w-0 [overflow-wrap:anywhere]">{b.label}</span>
+      <span className="min-w-0 truncate">{b.label}</span>
     </Button>
   );
   if (reason === undefined) return btn;
@@ -35,12 +36,31 @@ export function ActionButton({ b, className }: { b: HostButton; className?: stri
   );
 }
 
-/** A wrapping group of buttons: one row while it fits, whole buttons wrap as the container narrows, and a label wraps only when its button alone is wider than the container. */
+/** Adjacent related actions form a shadcn ButtonGroup. Destructive and disabled
+ * actions remain separate so permission explanations and danger cues stay clear. */
 export function ActionGroup({ items, label, className }: { items: HostButton[]; label?: string; className?: string }) {
   if (items.length === 0) return null;
+  const clusters: HostButton[][] = [];
+  let joined: HostButton[] = [];
+  const flush = (): void => { if (joined.length > 0) { clusters.push(joined); joined = []; } };
+  for (const b of items) {
+    if (b.danger === true || b.disabledReason !== undefined) {
+      flush();
+      clusters.push([b]);
+    } else {
+      joined.push(b);
+    }
+  }
+  flush();
   return (
-    <div role="group" aria-label={label} className={`flex flex-wrap items-start gap-2 ${className ?? ""}`}>
-      {items.map((b) => <ActionButton key={keyOf(b)} b={b} />)}
+    <div role="group" aria-label={label} className={`@container/actions cc-action-group ${className ?? ""}`}>
+      {clusters.map((cluster, i) =>
+        cluster.length > 1 ? (
+          <ButtonGroup key={i}>
+            {cluster.map((b) => <ActionButton key={keyOf(b)} b={b} />)}
+          </ButtonGroup>
+        ) : <ActionButton key={keyOf(cluster[0]!)} b={cluster[0]!} />,
+      )}
     </div>
   );
 }

@@ -57,12 +57,13 @@ describe("grid model: columns from head and rows", () => {
     expect(actionLayout([{ label: "a", action: "data.refresh" }, { label: "b", action: "data.refresh" }])).toBe("menu");
   });
 
-  it("keeps a nowrap column wide enough for its text and a wrapping one capped", () => {
+  it("keeps all table columns wide enough for one-line values regardless of compact mode", () => {
     const long = "x".repeat(60);
     const rows = [row("a", long, "1"), row("b", "short", "2")];
     const nowrap = planGrid({ label: "T", head: ["A", "B"], rows, nowrap: true }).columns[0]!.size;
     const wrapping = planGrid({ label: "T", head: ["A", "B"], rows }).columns[0]!.size;
-    expect(nowrap).toBeGreaterThan(wrapping);
+    expect(wrapping).toBeGreaterThanOrEqual(440);
+    expect(nowrap).toBe(wrapping);
   });
 });
 

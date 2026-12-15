@@ -57,7 +57,7 @@ export type Block =
   | { t: "pre"; label: string; text: string }
   | { t: "terms"; items: { term: string; text: string }[] }
   | { t: "table"; label: string; head: string[]; rows: (string | Cell)[][] }
-  | { t: "grid"; label: string; head: string[]; rows: GridRow[]; /** Index of the column to emphasise (the current one). */ highlightCol?: number; empty?: { title: string; text: string }; /** Columns shrink and wrap to the width of the page instead of the table scrolling sideways: for short tables whose last column holds the controls. */ compact?: boolean; /** Cells stay on one line and the table scrolls sideways, for lists whose rows are scanned rather than read. */ nowrap?: boolean }
+  | { t: "grid"; label: string; head: string[]; rows: GridRow[]; /** Index of the column to emphasise (the current one). */ highlightCol?: number; /** Disable pagination for concise reference inventories; all rows are displayed. */ pagination?: boolean; empty?: { title: string; text: string }; /** Density hint for shorter grids; both compact and regular grids keep readable column minimums and horizontal scroll. */ compact?: boolean; /** Prefer roomier one-line columns for log-like data (all table cells remain on one line). */ nowrap?: boolean }
   | { t: "radios"; label: string; hint?: string; action: ActionId; items: { id: string; label: string; text: string; checked: boolean }[] }
   | { t: "search"; label: string; value: string }
   /** An editable form the host described (values, constraints, where each value comes from); never carries a secret value. */

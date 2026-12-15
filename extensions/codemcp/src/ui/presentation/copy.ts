@@ -104,6 +104,33 @@ export const vocabulary = (): { term: string; text: string }[] => [
   { term: tr("Browser"), text: tr("A runtime adapter CodeMCP drives for browser tools: the editor's Integrated Browser, or an installed browser you turned on.") },
 ];
 
+/** UI wording for known gateway/runtime states. Never display raw protocol snake_case
+ * as English UI in Vietnamese; an unknown future state remains visible verbatim. */
+export function integrationStateWord(state: string): string {
+  switch (state) {
+    case "available": return tr("Available");
+    case "unavailable": case "unsupported": return tr("Unavailable");
+    case "disabled": return tr("Off");
+    case "requires_user_action": return tr("Needs your action");
+    case "not_configured": return tr("Not configured");
+    case "ready": return tr("Ready");
+    case "running": return tr("Running");
+    case "starting": return tr("Starting…");
+    case "stopped": return tr("Stopped");
+    case "connected": return tr("Connected");
+    case "connecting": return tr("Connecting…");
+    case "reconnecting": case "retrying": return tr("Reconnecting…");
+    case "failed": return tr("Failed");
+    case "auth_failed": return tr("Token refused");
+    case "waiting_for_remote_config": return tr("Waiting for remote configuration");
+    case "stopping": return tr("Stopping");
+    case "not_tested": return tr("Not tested in this window");
+    case "unknown": return tr("Unknown");
+    case "error": return tr("Error");
+    default: return plain(state.replace(/_/g, " "), 80);
+  }
+}
+
 /** The operation kind as a word, or undefined for a kind this table does not know. */
 function knownKind(k: string): string | undefined {
   switch (k) {

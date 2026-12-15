@@ -440,8 +440,13 @@ export function policyView(st: UiState): PolicyView {
   if (!attached(st.snapshot)) return { state: "unavailable", reason: tr("This window is not attached to the gateway, so the permission mode is not known. Nothing is assumed.") };
   const p = st.policy;
   if (!p) return st.policyError ? { state: "unavailable", reason: safe(st.policyError, 200) } : { state: "loading" };
-  const meaning = p.modes.find((m) => m.id === p.mode)?.description ?? modeFallbacks()[p.mode]?.text ?? "";
-  return { state: "ready", mode: p.mode, label: plain(p.label, 40), meaning: plain(meaning, 200), isDefault: p.mode === p.default, fullControl: p.mode === "full_control", policy: p };
+  // The gateway owns the mode decision, but its English labels are protocol
+  // descriptions, not localized UI copy. Use translated, ID-keyed wording for
+  // known modes and preserve the literal gateway text for unknown future modes.
+  const preset = modeFallbacks()[p.mode];
+  const meaning = preset?.text ?? p.modes.find((m) => m.id === p.mode)?.description ?? "";
+  return { state: "ready", mode: p.mode, label: preset?.label ?? plain(p.label, 40),
+    meaning: plain(meaning, 200), isDefault: p.mode === p.default, fullControl: p.mode === "full_control", policy: p };
 }
 
 /** The mode in a few words, for rows and tooltips. */

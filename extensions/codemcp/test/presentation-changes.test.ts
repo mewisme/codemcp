@@ -71,21 +71,28 @@ describe("Capabilities page", () => {
       { id: "host.trust", label: "Workspace trust", source: "editor", state: "degraded", reason: "not trusted" },
       { id: "host.changes", label: "Change journal", source: "workspace-host", state: "available" },
     ], parseCache: null } });
-    const rows = items(pageOf("tools.capabilities", st, freshView()).blocks, "Capabilities");
-    expect(rows.map((r) => [r.id, r.status!.label])).toEqual([["cap.host.native", "Unavailable"], ["cap.host.trust", "Degraded"], ["cap.host.changes", "Available"]]);
-    expect(rows[0]!.text).toContain("unavailable");
+    const g = pageOf("tools.capabilities", st, freshView()).blocks.find((b) => b.t === "grid" && b.label === "Capabilities");
+    expect(g?.t).toBe("grid");
+    if (g?.t !== "grid") return;
+    const rows = g.rows.filter((r) => r.id.startsWith("cap.host."));
+    expect(rows.map((r) => [r.id, r.cells[2]!.text])).toEqual([["cap.host.native", "Unavailable"], ["cap.host.trust", "Degraded"], ["cap.host.changes", "Available"]]);
+    expect(rows[0]!.cells[4]!.text).toContain("unavailable");
+    expect(g.pagination).toBe(false);
   });
 
   it("keeps the domains apart and says the list grants nothing", () => {
     const blocks = pageOf("tools.capabilities", state({ capabilities: { rows: [], parseCache: null } }), freshView()).blocks;
-    const headings = blocks.filter((b) => b.t === "heading").map((b) => (b as { text: string }).text);
-    expect(headings).toEqual(["Connections", "Authentication", "Tools", "Capabilities", "Help for models", "Agents", "Operations"]);
-    expect(JSON.stringify(blocks)).toContain("grants nothing");
+    const g = blocks.find((b) => b.t === "grid" && b.label === "Capabilities");
+    expect(g?.t).toBe("grid");
+    if (g?.t !== "grid") return;
+    expect(g.head).toEqual(["Group", "Capability", "Status", "Source", "Details"]);
+    expect(g.rows.map((r) => r.cells[0]?.text)).toEqual(expect.arrayContaining(["Connections", "Tools"]));
+    expect(JSON.stringify(blocks)).toContain("do not grant access");
   });
 
   it("shows a gateway that has not answered as missing, not as ready", () => {
     const blocks = pageOf("tools.capabilities", state({ info: undefined }), freshView()).blocks;
-    expect(items(blocks, "Connections")).toEqual([]);
-    expect(items(blocks, "Tools")).toEqual([]);
+    const g = blocks.find((b) => b.t === "grid" && b.label === "Capabilities");
+    expect(g?.t === "grid" ? g.rows.some((r) => r.cells[0]?.text === "Tools" || r.cells[0]?.text === "Connections") : true).toBe(false);
   });
 });

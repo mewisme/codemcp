@@ -4,8 +4,8 @@
 import { aboutRows, diagnosticsChecks, elapsed, fallbacks, gatewayVersionMismatch, healthWord, redactReport, type Health, type UiState } from "../models.js";
 import { tr } from "../../i18n.js";
 import type { Button, Route } from "./actions.js";
-import { devOnlySuffix, loginExplainer, manualChatNote, manualChatSteps, modeWord, vocabulary, plain, plainFull, ago, truncate } from "./copy.js";
-import type { Badge, Block, Forms, Item, NavGroup, Page, Shell, Tone } from "./blocks.js";
+import { integrationStateWord, loginExplainer, manualChatNote, manualChatSteps, modeWord, plain, plainFull, ago, truncate } from "./copy.js";
+import type { Badge, Block, Forms, GridRow, Item, NavGroup, Page, Shell, Tone } from "./blocks.js";
 import { operationsPage, permissionsPage } from "./pages-core.js";
 import { managedBlocks } from "./managed-page.js";
 import { traceExplorer } from "./activity-page.js";
@@ -130,21 +130,9 @@ export function shellOf(st: UiState, route: Route): Shell {
 function overview(st: UiState): Block[] {
   const r = readiness(st);
   const w = workspaceSummary(st.snapshot);
-  const g = gatewaySummary(st.snapshot);
   const blocks: Block[] = [{ t: "banner", tone: r.tone, icon: r.tone === "ok" ? "pass-filled" : r.tone === "error" ? "error" : "info", title: r.headline, text: r.detail }];
   const pv = policyView(st);
-  const ops = operationsView(st);
-  const waiting = approvalsWaiting(st);
   const conn = connectionSummaries(st.snapshot);
-  const connected = conn.filter((c) => c.health === "connected").length;
-  blocks.push({ t: "metrics", label: tr("At a glance"), items: [
-    { label: tr("Active workspace"), value: `${w.title}: ${w.status}`, icon: w.icon, tone: w.tone },
-    { label: tr("Gateway"), value: g.status, icon: g.icon, tone: g.tone },
-    { label: tr("Permission mode"), value: pv.state === "ready" ? pv.label : pv.state === "loading" ? tr("Checking…") : tr("Unknown (the gateway has not said)"), icon: "shield" },
-    { label: tr("Operations"), value: ops.state === "ready" ? tr("{0} running", ops.running) : ops.state === "loading" ? tr("Checking…") : tr("Unknown (the gateway has not said)"), icon: "pulse", tone: ops.state === "ready" && ops.blocking > 0 ? "warn" : "neutral" },
-    { label: tr("Approvals waiting"), value: String(waiting), icon: "bell", tone: waiting > 0 ? "warn" : "neutral" },
-    { label: tr("Connections"), value: `${connected} / ${conn.length}`, icon: "plug" },
-  ] });
   const next = nextAction(st);
   if (next && !r.attention.some((s) => s.actions.some((a) => a.action === next.action && a.route === next.route && a.target === next.target))) {
     blocks.push({ t: "heading", text: tr("Next step"), level: 2 });
@@ -164,9 +152,9 @@ function overview(st: UiState): Block[] {
   const opsStatus = operationsStatus(st);
   blocks.push({ t: "heading", text: tr("Core"), level: 2 });
   blocks.push({ t: "cards", label: tr("Core"), items: [
-    { title: tr("Operations"), route: "operations", icon: "pulse", status: opsStatus.status, tone: opsStatus.tone, text: tr("What MCP clients are running, and how to stop it.") },
-    { title: tr("Permissions"), route: "permissions", icon: "shield", status: modeWords(pv), tone: pv.state === "ready" && pv.fullControl ? "warn" : "neutral", text: tr("What may run without asking you first.") },
-    { title: tr("Connections"), route: "connections", icon: "plug", status: conn.map((c) => `${c.title.replace(devOnlySuffix(), "")}: ${c.status}`).slice(0, 2).join(" · "), tone: conn.some((c) => c.tone === "error") ? "error" : "neutral", text: tr("Local MCP, OpenAI Secure Tunnel and Cloudflare tunnels: how MCP clients reach CodeMCP.") },
+    { title: tr("Operations"), route: "operations", icon: "pulse", status: opsStatus.status, tone: opsStatus.tone },
+    { title: tr("Permissions"), route: "permissions", icon: "shield", status: modeWords(pv), tone: pv.state === "ready" && pv.fullControl ? "warn" : "neutral" },
+    { title: tr("Connections"), route: "connections", icon: "plug", status: tr("{0} / {1} connected", conn.filter((c) => c.health === "connected").length, conn.length), tone: conn.some((c) => c.tone === "error") ? "error" : "neutral" },
   ] });
   blocks.push({ t: "heading", text: tr("Integrations"), level: 2 });
   blocks.push({ t: "cards", label: tr("Integrations"), items: [
@@ -174,13 +162,11 @@ function overview(st: UiState): Block[] {
     { title: tr("Providers"), route: "providers", icon: "account", status: new Set(providers.map((p) => p.status)).size === 1 ? `${providers.map((p) => p.title).join(tr(" and "))}: ${providers[0]!.status}` : providers.map((p) => `${p.title}: ${p.status}`).join(" · "), tone: providers.some((p) => p.tone === "error") ? "error" : providers.some((p) => p.tone === "warn") ? "warn" : "neutral", text: tr("Sign in to ChatGPT Web or Claude Chat.") },
     { title: tr("Browser"), route: "browser", icon: "browser", status: `${browser.title}: ${browser.status}`, tone: browser.tone, text: tr("Integrated Browser by default; an installed browser only if you turn it on.") },
   ] });
-  blocks.push({ t: "heading", text: tr("Advanced"), level: 2 });
-  blocks.push({ t: "cards", label: tr("Advanced"), items: [
+  blocks.push({ t: "disclosure", summary: tr("Advanced"), open: false, blocks: [{ t: "cards", label: tr("Advanced"), items: [
     { title: tr("Tools & Data"), route: "tools.activity", icon: "tools", status: tr("Activity, reviews, skills, memory"), tone: "neutral", text: tr("Everything that used to have its own list in the sidebar.") },
     { title: tr("Runtimes & Assets"), route: "runtimes", icon: "server-process", status: runtimesStatus(st), tone: st.runtimes?.runtimes.every((r) => r.state === "ready") === true ? "ok" : "neutral", text: tr("What eval runs on, the programs CodeMCP downloaded and the running kernels.") },
     { title: tr("Diagnostics"), route: "diagnostics", icon: "debug-alt", status: issues === 0 ? tr("No problems found") : tr("{0} to look at", issues), tone: issues === 0 ? "ok" : "warn", text: tr("Versions, protocol, native module and recent requests.") },
-  ] });
-  blocks.push({ t: "disclosure", summary: tr("Words used in CodeMCP"), open: false, blocks: [{ t: "terms", items: vocabulary() }] });
+  ] }] });
   return blocks;
 }
 
@@ -237,17 +223,30 @@ function providers(st: UiState, forms: Forms): Block[] {
   const blocks: Block[] = [{ t: "banner", tone: "neutral", icon: "info", title: tr("You sign in yourself"), text: tr("CodeMCP opens the provider's sign-in page; you log in, including any code or passkey. It never reads cookies, passwords or page text. Until a check succeeds the state stays not verified.") }];
   const list = providerSummaries(st);
   blocks.push({
-    t: "list", label: tr("Providers"), layout: "tiles",
-    items: list.map((p): Item => {
+    t: "grid", label: tr("Providers"), pagination: false,
+    head: [tr("Provider"), tr("Status"), tr("Sign-in"), tr("Details")],
+    rows: list.map((p): GridRow => {
       const row = st.providers?.find((r) => `provider.${r.id}` === p.id);
       const known = row !== undefined && row.status !== "not_connected";
       const mode = row?.privacyMode ? (modeWord(row.privacyMode) ?? plain(row.privacyMode, 40)) : undefined;
       const id = p.id.slice("provider.".length);
-      const extra: Button[] = known && st.providers ? [{ label: tr("Disconnect"), icon: "debug-disconnect", action: "provider.disconnect", target: id }, { label: tr("Forget sign-in data"), icon: "trash", action: "provider.forget", target: id, danger: true }] : [];
-      return itemOf(p, { meta: [...(row ? [tr("Chats open in {0}", mode ?? tr("a private chat")), tr("Unattended use is blocked by the provider's terms; you send each prompt")] : [])], actions: [...p.actions, ...extra] });
+      const extra: Button[] = known && st.providers ? [
+        { label: tr("Disconnect"), icon: "debug-disconnect", action: "provider.disconnect", target: id },
+        { label: tr("Forget sign-in data"), icon: "trash", action: "provider.forget", target: id, danger: true },
+      ] : [];
+      return {
+        id: p.id, cells: [
+          { text: p.title, strong: true },
+          { text: p.status, tone: p.tone },
+          { text: mode ?? tr("Not set") },
+          { text: p.detail ?? tr("You sign in yourself") },
+        ],
+        actions: [...p.actions, ...extra],
+      };
     }),
   });
-  blocks.push({ t: "disclosure", summary: tr("What do these buttons do?"), open: true, blocks: [{ t: "terms", items: loginExplainer() }] });
+  blocks.push({ t: "text", small: true, text: tr("Unattended use is blocked by the provider's terms; you send each prompt") });
+  blocks.push({ t: "disclosure", summary: tr("What do these buttons do?"), open: false, blocks: [{ t: "terms", items: loginExplainer() }] });
   const form = forms.get("settings.providers");
   if (form) blocks.push({ t: "form", form });
   return blocks;
@@ -261,7 +260,7 @@ function browser(st: UiState, forms: Forms): Block[] {
   if (b) {
     blocks.push({ t: "facts", items: [
       { k: tr("Backend"), v: b.backend === "external" ? tr("Installed browser (you chose it)") : tr("Integrated Browser (default)") },
-      ...b.adapters.map((a) => ({ k: a.adapter === "integrated" ? tr("Integrated Browser") : tr("Installed browser"), v: `${a.state.replace(/_/g, " ")}${a.reason ? `: ${plain(a.reason, 120)}` : ""}` })),
+      ...b.adapters.map((a) => ({ k: a.adapter === "integrated" ? tr("Integrated Browser") : tr("Installed browser"), v: `${integrationStateWord(a.state)}${a.reason ? `: ${plain(a.reason, 120)}` : ""}` })),
       { k: tr("Open sessions"), v: String(b.sessions.length) },
     ] });
   }
@@ -405,34 +404,51 @@ function changes(st: UiState): Block[] {
 }
 
 const CAP_TONE: Record<string, Tone> = { available: "ok", degraded: "warn", unavailable: "error", disabled: "neutral" };
-const CAP_ICON: Record<string, string> = { available: "pass", degraded: "warning", unavailable: "error", disabled: "circle-slash" };
-
-/** Read-only inventory, grouped by what each thing is: Connections, Authentication, Tools, Capabilities, Agents, Operations. */
+/** Shared capability table: source, state and explanation are visible without opening a card. */
 function capabilities(st: UiState): Block[] {
   const blocks: Block[] = [tabs("tools.capabilities")];
-  const row = (id: string, label: string, state: "available" | "degraded" | "unavailable" | "disabled", source: string, reason?: string): Item => ({
-    id: `cap.${id}`, title: label, subtitle: tr("Source: {0}", source), status: { label: state === "available" ? tr("Available") : state === "degraded" ? tr("Degraded") : state === "disabled" ? tr("Off") : tr("Unavailable"), tone: CAP_TONE[state]!, icon: CAP_ICON[state]! },
-    ...(reason ? { text: plain(redactReport(reason), 240) } : {}),
-  });
-  const i = st.info;
-  const section = (title: string, items: Item[], emptyText: string): void => {
-    blocks.push({ t: "heading", text: title, level: 2 }, { t: "list", label: title, items, empty: { title: tr("Nothing to show"), text: emptyText } });
+  const rows: GridRow[] = [];
+  const add = (group: string, id: string, label: string,
+    state: "available" | "degraded" | "unavailable" | "disabled",
+    source: string, reason?: string): void => {
+    rows.push({ id: `cap.${id}`, cells: [
+      { text: group }, { text: label, strong: true },
+      { text: state === "available" ? tr("Available") : state === "degraded" ? tr("Degraded") : state === "disabled" ? tr("Off") : tr("Unavailable"), tone: CAP_TONE[state]! },
+      { text: source }, { text: reason ? plain(redactReport(reason), 240) : "" },
+    ] });
   };
-  blocks.push({ t: "text", small: true, text: tr("What CodeMCP can do right now and where each fact comes from. This list grants nothing: the gateway decides, call by call, which tools a client may use.") });
-  section(tr("Connections"), i ? [
-    row("conn.local", tr("Local MCP HTTP"), i.bindAddress === null ? "disabled" : "available", tr("gateway"), i.bindAddress === null ? tr("Off: no listening socket.") : tr("Loopback only.")),
-    ...i.transports.map((t) => row(`conn.${t}`, plain(t, 40), "available", tr("gateway"))),
-  ] : [], i ? "" : tr("The gateway has not answered yet."));
+  const i = st.info;
+  if (i) {
+    add(tr("Connections"), "conn.local", tr("Local MCP HTTP"), i.bindAddress === null ? "disabled" : "available",
+      tr("gateway"), i.bindAddress === null ? tr("Off: no listening socket.") : tr("Loopback only."));
+    i.transports.forEach((t) => add(tr("Connections"), `conn.${t}`, plain(t, 40), "available", tr("gateway")));
+    add(tr("Tools"), "tools.count", tr("{0} MCP tools", i.toolCount), "available", tr("gateway"), tr("Each call is checked against the permission mode and approvals."));
+  }
   const oa = st.oauth;
-  section(tr("Authentication"), oa ? [row("auth.oauth", tr("OAuth for MCP clients"), oa.enabled ? (oa.state === "ready" ? "available" : "degraded") : "disabled", tr("gateway"), oa.enabled ? undefined : tr("Off."))] : [], tr("The gateway has not answered yet."));
-  section(tr("Tools"), i ? [row("tools.count", tr("{0} MCP tools", i.toolCount), "available", tr("gateway"), tr("Each call is checked against the permission mode and approvals."))] : [], tr("The gateway has not answered yet."));
+  if (oa) add(tr("Authentication"), "auth.oauth", tr("OAuth for MCP clients"),
+    oa.enabled ? (oa.state === "ready" ? "available" : "degraded") : "disabled",
+    tr("gateway"), oa.enabled ? undefined : tr("Off."));
   const cap = st.capabilities;
-  section(tr("Capabilities"), cap ? cap.rows.map((r) => row(r.id, plain(r.label, 80), r.state, r.source === "native-module" ? tr("native module") : r.source === "editor" ? tr("editor") : tr("workspace host"), r.reason)) : [], st.capabilitiesError ? plain(redactReport(st.capabilitiesError), 200) : tr("The workspace host has not answered yet."));
-  blocks.push({ t: "heading", text: tr("Help for models"), level: 2 }, { t: "text", small: true, text: tr("Tool descriptions are short; longer guides are read on demand by the model as codemcp://help/... resources. You can read the same guides here. Reading them grants nothing.") }, { t: "buttons", label: tr("Help"), items: [{ label: tr("Open a help guide"), icon: "book", action: "help.openGuide" }] });
+  if (cap) for (const r of cap.rows) add(tr("Capabilities"), r.id, plain(r.label, 80), r.state,
+    r.source === "native-module" ? tr("native module") : r.source === "editor" ? tr("editor") : tr("workspace host"), r.reason);
   const m = st.managed;
-  section(tr("Agents"), m ? [row("agents.managed", tr("Managed agents"), m.enabled ? (m.ready ? "available" : "degraded") : "disabled", tr("gateway"), m.enabled ? (m.ready ? undefined : tr("Not ready: see the Managed Agents page.")) : tr("Off."))] : [], tr("Open the Managed Agents page to check them."));
+  if (m) add(tr("Agents"), "agents.managed", tr("Managed agents"),
+    m.enabled ? (m.ready ? "available" : "degraded") : "disabled", tr("gateway"),
+    m.enabled ? (m.ready ? undefined : tr("Not ready: see the Managed Agents page.")) : tr("Off."));
   const o = operationsView(st);
-  section(tr("Operations"), o.state === "ready" ? [row("ops.registry", tr("Operations registry"), "available", tr("gateway"), tr("{0} running", o.running))] : [], tr("The gateway has not answered yet."));
+  if (o.state === "ready") add(tr("Operations"), "ops.registry", tr("Operations registry"),
+    "available", tr("gateway"), tr("{0} running", o.running));
+
+  blocks.push({ t: "text", small: true,
+    text: tr("Listed capabilities do not grant access; the gateway enforces permissions.") });
+  blocks.push({ t: "grid", label: tr("Capabilities"), pagination: false,
+    head: [tr("Group"), tr("Capability"), tr("Status"), tr("Source"), tr("Details")], rows,
+    empty: { title: tr("Nothing to show"), text: tr("The gateway has not answered yet.") } });
+  if (st.capabilitiesError) blocks.push(unavailable(tr("Capabilities"), st.capabilitiesError));
+  blocks.push({ t: "disclosure", summary: tr("Help for models"), open: false, blocks: [
+    { t: "text", small: true, text: tr("Tool descriptions are short; longer guides are read on demand by the model as codemcp://help/... resources. You can read the same guides here. Reading them grants nothing.") },
+    { t: "buttons", label: tr("Help"), items: [{ label: tr("Open a help guide"), icon: "book", action: "help.openGuide" }] },
+  ] });
   if (cap?.parseCache) {
     const p = cap.parseCache;
     blocks.push({ t: "disclosure", summary: tr("Syntax parse cache (diagnostics)"), blocks: [{ t: "facts", items: [
@@ -445,10 +461,24 @@ function capabilities(st: UiState): Block[] {
 function skills(st: UiState): Block[] {
   const blocks: Block[] = [tabs("tools.skills")];
   if (!st.skills) return [...blocks, unavailable(tr("Skills"), st.skillsError)];
-  blocks.push({ t: "list", label: tr("Skills"), items: [
-    ...st.skills.list.slice(0, MAX_ROWS).map((s): Item => ({ id: `skill.${s.scope}.${s.name}`, title: plain(s.name, 60), subtitle: truncate(plain(s.description, 200), 160), status: { label: s.scope, tone: "neutral", icon: "book" }, meta: [...(s.shadows.length ? [tr("Hides: {0}", s.shadows.map((x) => plain(x, 30)).join(", "))] : []), ...(s.userInvocable ? [] : [tr("Hidden from the / menu")]), ...(s.disableModelInvocation ? [tr("Manual only")] : [])] })),
-    ...st.skills.problems.map((p, i): Item => ({ id: `skill.bad.${i}`, title: tr("A skill was not loaded"), subtitle: plain(redactReport(p.reason), 200), status: { label: tr("Problem"), tone: "warn", icon: "warning" } })),
-  ], empty: { title: tr("No skills found"), text: tr("CodeMCP looks in .github/skills, .claude/skills, .agents/skills and the personal equivalents.") } });
+  blocks.push({ t: "grid", label: tr("Skills"), pagination: false,
+    head: [tr("Skill"), tr("Scope"), tr("Description"), tr("Visibility"), tr("Invocation"), tr("Details")],
+    rows: st.skills.list.map((s): GridRow => ({
+      id: `skill.${s.scope}.${s.name}`,
+      cells: [
+        { text: plain(s.name, 80), strong: true },
+        { text: plain(s.scope, 50) },
+        { text: plain(s.description, 220) },
+        { text: s.userInvocable ? tr("Available") : tr("Hidden from the / menu") },
+        { text: s.disableModelInvocation ? tr("Manual only") : tr("Available") },
+        { text: s.shadows.length ? tr("Hides: {0}", s.shadows.map((x) => plain(x, 30)).join(", ")) : "" },
+      ],
+    })),
+    empty: { title: tr("No skills found"), text: tr("CodeMCP looks in .github/skills, .claude/skills, .agents/skills and the personal equivalents.") },
+  });
+  if (st.skills.problems.length > 0) blocks.push({ t: "list", label: tr("Problems"),
+    items: st.skills.problems.map((p, i): Item => ({ id: `skill.bad.${i}`, title: tr("A skill was not loaded"),
+      subtitle: plain(redactReport(p.reason), 200), status: { label: tr("Problem"), tone: "warn", icon: "warning" } })) });
   return blocks;
 }
 

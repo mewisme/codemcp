@@ -152,13 +152,16 @@ export function permissionsPage(st: UiState): Block[] {
     return blocks;
   }
   const p = view.policy;
-  blocks.push({ t: "banner", tone: view.fullControl ? "warn" : "neutral", icon: view.fullControl ? "warning" : "shield", title: tr("Current mode: {0}", view.label), text: view.meaning });
-  blocks.push({ t: "radios", label: tr("Permission mode"), hint: tr("Applies to this workspace right away. Full Control asks you to confirm first; the others do not."), action: "permissions.setMode", items: p.modes.map((m) => ({ id: m.id, label: plain(m.label, 40), text: plain(m.description, 200), checked: m.id === p.mode })) });
   blocks.push({
-    t: "banner", tone: "warn", icon: "warning",
-    title: view.fullControl ? tr("Full Control is on") : tr("About Full Control"),
-    text: `${fullControlWarning()}${view.fullControl ? "" : ` ${tr("Choosing it asks you to confirm.")}`}`,
+    t: "banner", tone: view.fullControl ? "warn" : "neutral",
+    icon: view.fullControl ? "warning" : "shield",
+    title: tr("Current mode: {0}", view.label),
+    text: view.fullControl ? `${view.meaning} ${fullControlWarning()}` : `${view.meaning} ${tr("Choosing Full Control asks you to confirm.")}`,
   });
+  blocks.push({ t: "radios", label: tr("Permission mode"),
+    hint: tr("Applies to this workspace right away. Full Control asks you to confirm first; the others do not."),
+    action: "permissions.setMode",
+    items: p.modes.map((m) => ({ id: m.id, label: plain(modeFallbacks()[m.id]?.label ?? m.label, 40), text: plain(modeFallbacks()[m.id]?.text ?? m.description, 200), checked: m.id === p.mode })) });
   const reset: Button = { label: tr("Reset to default (Ask for Approval)"), icon: "discard", action: "permissions.reset" };
   if (view.isDefault) reset.disabledReason = tr("Already using the default, Ask for Approval.");
   blocks.push({ t: "buttons", label: tr("Permission actions"), items: [reset] });
@@ -170,14 +173,12 @@ export function permissionsPage(st: UiState): Block[] {
     return v ? { text: v.word, icon: v.icon, tone: value === "deny" ? "error" : value === "allow" ? "ok" : "warn" } : { text: tr("Unknown"), icon: "question", tone: "neutral" };
   };
   blocks.push({
-    t: "grid", label: tr("Capabilities by permission mode"), highlightCol: col,
-    head: [tr("Capability"), ...p.modes.map((m) => (m.id === p.mode ? tr("{0} (current)", plain(m.label, 40)) : plain(m.label, 40)))],
-    rows: CATEGORIES.map((c): GridRow => ({ id: `matrix.${c}`, cells: [{ text: categoryWord(c), strong: true }, ...p.modes.map((m) => verdict(p.matrix[m.id]?.[c]))] })),
+    t: "grid", label: tr("Capabilities by permission mode"), highlightCol: col, pagination: false,
+    head: [tr("Capability"), ...p.modes.map((m) => (m.id === p.mode ? tr("{0} (current)", plain(modeFallbacks()[m.id]?.label ?? m.label, 40)) : plain(modeFallbacks()[m.id]?.label ?? m.label, 40))), tr("Details")],
+    rows: CATEGORIES.map((c): GridRow => ({ id: `matrix.${c}`, cells: [{ text: categoryWord(c), strong: true }, ...p.modes.map((m) => verdict(p.matrix[m.id]?.[c])), { text: categoryHelp(c) }] })),
   });
-  blocks.push({ t: "terms", items: CATEGORIES.map((c) => ({ term: categoryWord(c), text: categoryHelp(c) })) });
-  blocks.push({ t: "text", small: true, text: tr("Allow runs. Ask opens a prompt in the editor. Auto runs without a prompt. Deny is refused.") });
-  blocks.push({ t: "heading", text: tr("In effect now"), level: 2 }, { t: "facts", items: CATEGORIES.map((c) => ({ k: categoryWord(c), v: verdict(p.effective[c]).text })) });
-
+  blocks.push({ t: "text", small: true,
+    text: tr("Allow runs. Ask opens a prompt in the editor. Auto runs without a prompt. Deny is refused.") });
   blocks.push({ t: "heading", text: tr("Still restricted in every mode"), level: 2 });
   blocks.push({ t: "steps", label: tr("Restrictions that apply in every mode"), bullets: true, items: p.restrictions.slice(0, 12).map((r) => plain(r, 240)) });
   blocks.push({ t: "heading", text: tr("Connections and scopes"), level: 2 });

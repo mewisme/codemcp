@@ -107,10 +107,11 @@ const clamp = (n: number, lo: number, hi: number): number => Math.max(lo, Math.m
 function columnSize(label: string, values: Iterable<string>, first: boolean, compact: boolean, nowrap: boolean): number {
   let longest = 0;
   for (const v of values) longest = Math.max(longest, v.length);
-  // Wrapping cells ask for less: long text breaks into lines instead of widening the table.
-  const body = Math.min(longest, nowrap ? 64 : compact ? 24 : 32);
-  const chars = Math.max(label.length + 5, body);
-  return clamp(chars * 7 + 24, first ? 120 : 88, nowrap ? 460 : first ? 280 : 320);
+  // Stable readable column minima: shrinking the Webview scrolls the grid rather than
+  // squeezing headings or host payload values into multiple lines.
+  const body = Math.min(longest, 88);
+  const chars = Math.max(label.length + 3, body);
+  return clamp(chars * 7 + 32, first ? 160 : 120, nowrap ? 760 : compact ? 600 : 640);
 }
 
 /** How the actions of one row are offered: nothing, the single button itself, or a menu of them. */

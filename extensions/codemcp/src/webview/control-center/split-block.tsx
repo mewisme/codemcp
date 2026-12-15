@@ -19,7 +19,7 @@ export function SplitBlock({ b, render }: { b: Extract<Block, { t: "split" }>; r
   const section = React.useRef<HTMLElement>(null);
   const wide = useWidthBand(section, SIDE_BY_SIDE) === 1;
   return (
-    <section ref={section} aria-label={b.label} className="my-2">
+    <section ref={section} aria-label={b.label} className="cc-split">
       {wide ? (
         <ResizablePanelGroup
           orientation="horizontal"

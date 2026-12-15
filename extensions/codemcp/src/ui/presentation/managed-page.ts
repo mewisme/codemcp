@@ -76,11 +76,17 @@ function setup(st: UiState, s: ManagedStatus, forms: Forms): Block[] {
   if (s.storageError !== undefined) blocks.push({ t: "banner", tone: "error", icon: "error", title: tr("Managed agent storage has a problem"), text: plain(s.storageError, 300) });
   if (s.storageReset !== undefined) blocks.push({ t: "banner", tone: "warn", icon: "warning", title: tr("Earlier managed agents were reset"), text: plain(s.storageReset, 300) });
   const labels = READINESS_LABELS(s.config);
-  blocks.push({ t: "list", label: tr("Readiness checklist"), items: READINESS_ORDER.map((id): Item => {
-    const item = s.readiness.find((r) => r.id === id);
-    const status = item === undefined ? fixed(tr("Not reported"), "neutral", "question") : item.ok ? fixed(tr("Passed"), "ok", "pass") : fixed(tr("Failed"), "error", "error");
-    return { id: `readiness.${id}`, title: plain(labels[id], 120), status, ...(item !== undefined && item.detail !== "" ? { text: plain(item.detail, 300) } : {}) };
-  }) });
+  blocks.push({ t: "grid", label: tr("Readiness checklist"), head: [tr("Check"), tr("Status"), tr("Details")],
+    pagination: false,
+    rows: READINESS_ORDER.map((id) => {
+      const item = s.readiness.find((r) => r.id === id);
+      return { id: `readiness.${id}`, cells: [
+        { text: plain(labels[id], 120), strong: true },
+        { text: item === undefined ? tr("Not reported") : item.ok ? tr("Passed") : tr("Failed"),
+          tone: item === undefined ? "neutral" as const : item.ok ? "ok" as const : "error" as const },
+        { text: item !== undefined && !item.ok && item.detail !== "" ? plain(item.detail, 300) : "" },
+      ] };
+    }) });
   blocks.push({ t: "text", small: true, text: s.lastCheckedMs === null ? tr("The sign-in and connector checks have not run yet. Check readiness opens a Temporary Chat without sending a message.") : tr("Last checked {0}. Check readiness opens a Temporary Chat without sending a message and can take about 30 seconds.", ago(st.now - s.lastCheckedMs)) });
   const form = forms.get("managed.config");
   if (form) blocks.push({ t: "form", form });

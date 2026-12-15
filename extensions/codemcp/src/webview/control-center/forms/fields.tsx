@@ -1,7 +1,7 @@
 // One field of a form: its label, control, help, origin, impact and the states the host reports (invalid, read-only, conflict).
 // Controls are controlled by the draft store, keyed by field id, so a host refresh never remounts an input or cuts an IME composition.
 import * as React from "react";
-import { CircleAlert, CircleCheck, CircleDashed, RotateCcw, Trash2, TriangleAlert, Undo2, X } from "lucide-react";
+import { CircleAlert, RotateCcw, Trash2, TriangleAlert, Undo2, X } from "lucide-react";
 import type { FieldValue, ResolvedField, ResolvedForm } from "@/ui/forms/types";
 import { tr } from "@/lib/i18n";
 import { cn } from "cn";
@@ -84,7 +84,7 @@ function Control(p: ControlProps) {
   const invalid = d.errors[f.id] !== undefined ? true : undefined;
   switch (f.kind) {
     case "boolean":
-      return <Switch id={id} data-key={key} checked={current === true} disabled={disabled} aria-describedby={desc} aria-invalid={invalid} onCheckedChange={(v) => formsStore.setValue(formId, f, v)} />;
+      return <Switch id={id} data-key={key} className="cc-field-switch" checked={current === true} disabled={disabled} aria-describedby={desc} aria-invalid={invalid} onCheckedChange={(v) => formsStore.setValue(formId, f, v)} />;
     case "select": {
       const options = f.options ?? [];
       const value = typeof current === "string" ? current : "";
@@ -127,7 +127,7 @@ function Control(p: ControlProps) {
     }
     case "number":
       return (
-        <Input id={id} data-key={key} type="number" inputMode="numeric" value={d.raw[f.id] ?? fieldText(current)} disabled={disabled} aria-describedby={desc} aria-invalid={invalid}
+        <Input id={id} data-key={key} className="cc-field-input cc-field-number" type="number" inputMode="numeric" value={d.raw[f.id] ?? fieldText(current)} disabled={disabled} aria-describedby={desc} aria-invalid={invalid}
           {...(f.min !== undefined ? { min: f.min } : {})} {...(f.max !== undefined ? { max: f.max } : {})} step={f.integer === true ? 1 : "any"}
           onChange={(e) => {
             const raw = e.currentTarget.value;
@@ -145,7 +145,7 @@ function Control(p: ControlProps) {
       );
     case "secret":
       return (
-        <Input id={id} data-key={key} type="password" autoComplete="new-password" spellCheck={false} value={formsStore.secretOf(formId, f.id)} disabled={disabled} aria-describedby={desc} aria-invalid={invalid}
+        <Input id={id} data-key={key} className="cc-field-input" style={{ width: `min(100%, max(16rem, ${Math.min(66, Math.max(26, (f.placeholder ?? "").length))}ch))` }} type="password" autoComplete="new-password" spellCheck={false} value={formsStore.secretOf(formId, f.id)} disabled={disabled} aria-describedby={desc} aria-invalid={invalid}
           placeholder={f.secret?.configured === true ? tr("Enter a new value to replace the stored one") : tr("Enter the value to store")}
           {...(f.maxLength !== undefined ? { maxLength: f.maxLength } : {})} onChange={(e) => formsStore.setSecret(formId, f, e.currentTarget.value)} onKeyDown={onEnterSave(form)} />
       );
@@ -153,7 +153,7 @@ function Control(p: ControlProps) {
       return <span id={id} className="[overflow-wrap:anywhere]">{fieldText(f.value) === "" ? tr("Not set") : fieldText(f.value)}</span>;
     case "text": case "url":
       return (
-        <Input id={id} data-key={key} type={f.kind === "url" ? "url" : "text"} autoComplete="off" spellCheck={false} value={d.raw[f.id] ?? fieldText(current)} disabled={disabled} aria-describedby={desc} aria-invalid={invalid}
+        <Input id={id} data-key={key} className="cc-field-input" style={{ width: `min(100%, max(16rem, ${Math.min(70, Math.max(24, (d.raw[f.id] ?? fieldText(current)).length + 8, (f.placeholder ?? "").length))}ch))` }} type={f.kind === "url" ? "url" : "text"} autoComplete="off" spellCheck={false} value={d.raw[f.id] ?? fieldText(current)} disabled={disabled} aria-describedby={desc} aria-invalid={invalid}
           {...(f.placeholder !== undefined ? { placeholder: f.placeholder } : {})} {...(f.maxLength !== undefined ? { maxLength: f.maxLength } : {})}
           onChange={(e) => formsStore.setValue(formId, f, e.currentTarget.value, e.currentTarget.value)} onKeyDown={onEnterSave(form)} />
       );
@@ -204,8 +204,8 @@ export function FieldRow({ form, d, f }: { form: ResolvedForm; d: Draft; f: Reso
   );
 
   return (
-    <div data-field={f.id} data-dirty={dirty ? "true" : undefined}
-      className={cn("grid gap-x-6 gap-y-2 border-b py-3 last:border-b-0 @xl/form:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]", f.showWhen !== undefined && "border-l-2 pl-3")}>
+    <div data-field={f.id} data-kind={f.kind} data-dirty={dirty ? "true" : undefined}
+      className={cn("cc-field-row grid gap-x-6 gap-y-3 border-b py-4 last:border-b-0", f.showWhen !== undefined && "border-l-2 pl-3")}>
       <div className="grid min-w-0 content-start gap-1">
         {label}
         {f.help !== undefined ? <FieldDescription id={helpId} className="[overflow-wrap:anywhere]">{f.help}</FieldDescription> : null}
@@ -214,12 +214,12 @@ export function FieldRow({ form, d, f }: { form: ResolvedForm; d: Draft; f: Reso
           {meta.length > 0 ? <span className="[overflow-wrap:anywhere]">{meta.join(" · ")}</span> : null}
         </div>
       </div>
-      <div className={cn("grid min-w-0 content-start gap-2", isSwitch && "justify-items-start")}>
+      <div className={cn("cc-field-controls grid min-w-0 content-start gap-2", isSwitch && "justify-items-end")}>
         <Control form={form} d={d} f={f} id={id} desc={desc} disabled={disabled} />
         {f.kind === "secret" ? (
           <div className="flex flex-wrap items-center gap-2">
-            <Badge variant={configured ? "secondary" : "outline"} className="h-auto gap-1 text-xs">
-              {configured ? <CircleCheck aria-hidden="true" /> : <CircleDashed aria-hidden="true" />}
+            <Badge variant={configured ? "secondary" : "outline"} className="h-auto items-center gap-1.5 text-xs">
+              <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-current opacity-70" />
               <span>{configured ? tr("Stored") : tr("Not stored")}</span>
             </Badge>
             {pendingRemove ? <span className="text-xs text-muted-foreground">{tr("It will be removed when you save.")}</span> : null}

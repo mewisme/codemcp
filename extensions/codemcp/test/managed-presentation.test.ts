@@ -26,6 +26,10 @@ const buttons = (bs: Block[]): Button[] => flat(bs).flatMap((b) => (b.t === "but
 const listOf = (bs: Block[], label: string) => { const l = flat(bs).find((b) => b.t === "list" && b.label === label); return l && l.t === "list" ? l.items : []; };
 const allText = (bs: Block[]): string => JSON.stringify(bs);
 const on = (over: Record<string, unknown> = {}, agents = rows(AGENT)) => state({ managed: status(over), managedAgents: agents });
+const readinessRows = (st: ReturnType<typeof state>) => {
+  const table = flat(page(st).blocks).find((b) => b.t === "grid" && b.label === "Readiness checklist");
+  return table?.t === "grid" ? table.rows : [];
+};
 
 describe("the setup status is honest", () => {
   it.each([
@@ -57,21 +61,21 @@ describe("the setup status is honest", () => {
 });
 
 describe("the Managed agents page: setup", () => {
-  const items = (st: ReturnType<typeof state>) => listOf(page(st).blocks, "Readiness checklist");
-  it("lists the five checks with ok or fail words and the gateway's detail, using the connector and browser names", () => {
+  const items = readinessRows;
+  it("lists the five checks in a compact table, retaining failed details and translating known labels", () => {
     const st = state({ managed: failing("signedIn") });
-    expect(items(st).map((i) => [i.title, i.status?.label, i.text])).toEqual([
-      ["Managed agents enabled", "Passed", "managed ChatGPT Web agents are on"],
-      ["Browser (VS Code Integrated Browser)", "Passed", "Integrated Browser is available"],
+    expect(items(st).map((i) => [i.cells[0]?.text, i.cells[1]?.text, i.cells[2]?.text])).toEqual([
+      ["Managed agents enabled", "Passed", ""],
+      ["Browser (VS Code Integrated Browser)", "Passed", ""],
       ["Signed in to ChatGPT", "Failed", "signedIn is broken"],
-      ["Connector “CodeMCP” verified", "Passed", "connector verified"],
-      ["Storage", "Passed", "the managed agent database is open"],
+      ["Connector “CodeMCP” verified", "Passed", ""],
+      ["Storage", "Passed", ""],
     ]);
-    expect(items(state({ managed: status({ config: { ...CONFIG, adapter: "installed" } }) }))[1]!.title).toBe("Browser (Chrome profile)");
+    expect(items(state({ managed: status({ config: { ...CONFIG, adapter: "installed" } }) }))[1]!.cells[0]?.text).toBe("Browser (Chrome profile)");
   });
   it("shows an item the gateway did not report as not reported, never as passed", () => {
     const st = state({ managed: status({ readiness: READY_ITEMS.filter((r) => r.id !== "connector") }) });
-    expect(items(st)[3]!.status).toMatchObject({ label: "Not reported", tone: "neutral" });
+    expect(items(st)[3]!.cells[1]).toMatchObject({ text: "Not reported", tone: "neutral" });
   });
   it("offers Enable with the terms visible while off, and Disable while on", () => {
     const off = page(state({ managed: parseManagedStatus(OFF) }));
@@ -152,7 +156,7 @@ describe("the Managed agents page: agents", () => {
     expect(allText(none.blocks)).toContain("No managed agent has run yet");
     const failed = page(state({ managed: status(), managedAgentsError: "list failed" }));
     expect(allText(failed.blocks)).toContain("Managed agents unavailable");
-    expect(listOf(failed.blocks, "Readiness checklist")).toHaveLength(5); // the setup stays usable
+    expect(readinessRows(state({ managed: status(), managedAgentsError: "list failed" }))).toHaveLength(5); // the setup stays usable
   });
   it("counts rows the editor could not read instead of hiding them", () => {
     const withBad = parseManagedAgentPage({ agents: [AGENT, { id: "x" }], total: 2, offset: 0 })!;

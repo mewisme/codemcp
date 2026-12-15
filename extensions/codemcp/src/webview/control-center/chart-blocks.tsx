@@ -30,7 +30,7 @@ function Donut({ b }: { b: Extract<Block, { t: "chart" }> }) {
 export function ChartBlock({ b }: { b: Extract<Block, { t: "chart" }> }) {
   const total = b.items.reduce((n, i) => n + i.value, 0);
   return (
-    <figure role="group" aria-label={b.label} className="@container/chart my-3 rounded-md border bg-card p-3">
+    <figure role="group" aria-label={b.label} className="@container/chart cc-chart rounded-lg border bg-card">
       <figcaption className="mb-2 text-xs font-semibold text-muted-foreground">{`${b.label} (${total})`}</figcaption>
       {b.kind === "donut"
         ? (

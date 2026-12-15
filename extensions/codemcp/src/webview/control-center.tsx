@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "@/theme/globals.css";
+import "@/theme/console.css";
 import "@/lib/nonce";
 import { receive } from "@/lib/host-state";
 import { send } from "@/lib/bridge";

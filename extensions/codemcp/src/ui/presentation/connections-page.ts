@@ -5,8 +5,8 @@
 import { tr } from "../../i18n.js";
 import type { UiState } from "../models.js";
 import type { CfSlotView } from "../cloudflare.js";
-import type { Block, Forms, Item } from "./blocks.js";
-import { plain } from "./copy.js";
+import type { Block, Forms, GridRow } from "./blocks.js";
+import { integrationStateWord, plain } from "./copy.js";
 import { noAuthBanner } from "./oauth-page.js";
 import { connectionSummaries, type Summary } from "./selectors.js";
 
@@ -47,16 +47,22 @@ export function namedStateWord(c: { namedEnabled: boolean; hasNamedToken: boolea
 
 function overview(st: UiState): Block[] {
   const all = connectionSummaries(st.snapshot);
-  const items: Item[] = all.flatMap((s) => {
+  const rows: GridRow[] = all.flatMap((s) => {
     const tab = (Object.keys(SUMMARY_ID) as (keyof typeof SUMMARY_ID)[]).find((k) => SUMMARY_ID[k] === s.id);
     if (!tab) return [];
     return [{
-      id: s.id, title: s.title, status: { label: s.status, tone: s.tone, icon: s.icon }, ...(s.detail && s.detail.trim().toLowerCase() !== s.status.trim().toLowerCase() ? { text: s.detail } : {}),
-      actions: [{ label: s.health === "notConfigured" ? tr("Set up") : tr("Configure"), icon: s.health === "notConfigured" ? "gear" : "edit", action: "ui.connections.tab", target: tab, primary: s.health === "notConfigured" }],
+      id: s.id,
+      cells: [
+        { text: s.title, strong: true },
+        { text: s.status, tone: s.tone },
+        { text: s.detail && s.detail.trim().toLowerCase() !== s.status.trim().toLowerCase() ? plain(s.detail, 200) : "" },
+      ],
+      actions: [{ label: s.health === "notConfigured" ? tr("Set up") : tr("Configure"), icon: "settings-gear", action: "ui.connections.tab", target: tab }],
     }];
   });
   return [
-    { t: "list", label: tr("Connections"), layout: "tiles", items, empty: { title: tr("The gateway has not reported its connections"), text: tr("Connections appear once the gateway is attached.") } },
+    { t: "grid", label: tr("Connections"), head: [tr("Connection"), tr("Status"), tr("Details")], rows,
+      pagination: false, empty: { title: tr("The gateway has not reported its connections"), text: tr("Connections appear once the gateway is attached.") } },
     { t: "buttons", label: tr("Related"), layout: "related", items: [{ label: tr("MCP client sign-in"), icon: "key", route: "authentication" }, { label: tr("Chat providers"), icon: "account", route: "providers" }] },
   ];
 }
@@ -125,7 +131,7 @@ function quick(st: UiState): Block[] {
   const q = st.snapshot.cloudflare?.quick;
   const blocks: Block[] = [...banner(s)];
   blocks.push({ t: "facts", items: [
-    { k: tr("State"), v: q?.configured === true ? (q.state ?? tr("Starting")).replace(/_/g, " ") : tr("Not running") },
+    { k: tr("State"), v: q?.configured === true ? integrationStateWord(q.state ?? "starting") : tr("Not running") },
     { k: tr("Temporary address"), v: q?.url !== undefined ? plain(q.url, 200) : tr("None") },
   ] });
   blocks.push({ t: "banner", tone: "warn", icon: "warning", title: tr("Development only"), text: tr("Anyone who has the temporary address AND the access token can read files of the active workspace. It has no uptime guarantee, is read-only and does not offer OAuth.") });

@@ -113,7 +113,7 @@ export function DataTable<TData extends RowData>({
         aria-label={regionLabel}
         tabIndex={regionLabel !== undefined ? 0 : undefined}
         className={cn(
-          "isolate max-w-full rounded-md border outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          "isolate max-w-full min-w-0 rounded-md border outline-none focus-visible:ring-2 focus-visible:ring-ring",
           stickyHeader
             ? "max-h-[min(80vh,56rem)] min-h-0 scroll-pt-10 overflow-auto [&>[data-slot=table-container]]:overflow-visible"
             : "overflow-x-auto",
@@ -161,7 +161,7 @@ function DataTableLayout<TData extends RowData>({
     <table.Subscribe selector={selectLayoutState}>
       {() => (
         <Table
-          className="table-fixed"
+          className="table-fixed whitespace-nowrap"
           style={getColumnSizingStyle(table)}
           {...props}
         >

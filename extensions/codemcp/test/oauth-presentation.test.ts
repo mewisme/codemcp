@@ -46,8 +46,9 @@ describe("the OAuth badge never claims more than the gateway said", () => {
 describe("Connections page", () => {
   it("lists the four transports and leaves OAuth to the Authentication page", () => {
     const p = pageOf("connections", state({ oauth: status() }), freshView());
-    const list = p.blocks.find((b) => b.t === "list" && b.label === "Connections");
-    expect(list && list.t === "list" ? list.items.map((i) => i.title) : []).toEqual(["Local MCP", "OpenAI Secure Tunnel", "Cloudflare Named Tunnel", "Cloudflare Quick Tunnel (development only)"]);
+    const grid = p.blocks.find((b) => b.t === "grid" && b.label === "Connections");
+    expect(grid?.t === "grid" ? grid.rows.map((r) => r.cells[0]!.text) : []).toEqual(["Local MCP", "OpenAI Secure Tunnel", "Cloudflare Named Tunnel", "Cloudflare Quick Tunnel (development only)"]);
+    expect(grid?.t === "grid" ? grid.rows.every((r) => r.actions?.[0]?.action === "ui.connections.tab") : false).toBe(true);
     expect(JSON.stringify(p)).not.toMatch(/Authorized clients|Copy MCP URL|discovery/i);
     expect(buttons(p.blocks).some((b) => b.route === "authentication")).toBe(true);
   });

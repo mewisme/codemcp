@@ -25,21 +25,26 @@ describe("Unified Webview layouts", () => {
     expect(layout).toMatchObject({ t: "settingsGroups", groups: [] });
     expect(page.some((b) => b.t === "banner")).toBe(true);
   });
-  it("presents connections and providers as uniform integration tiles", () => {
+  it("presents connections and providers as uniform compact non-paginated data tables", () => {
     for (const route of ["connections", "providers"] as const) {
       const page = pageOf(route, state(), freshView());
-      expect(page.blocks.some((b) => b.t === "list" && b.layout === "tiles")).toBe(true);
+      const table = page.blocks.find((b) => b.t === "grid" && b.label === (route === "connections" ? "Connections" : "Providers"));
+      expect(table?.t).toBe("grid");
+      if (table?.t === "grid") {
+        expect(table.pagination).toBe(false);
+        expect(table.rows.every((r) => r.actions?.length)).toBe(true);
+      }
     }
   });
   it("does not duplicate transport navigation", () => {
     const blocks = pageOf("connections", state(), freshView()).blocks;
     expect(blocks.some((b) => b.t === "filters")).toBe(false);
     expect(blocks.some((b) => b.t === "buttons" && b.layout === "related")).toBe(true);
-    const list = blocks.find((b) => b.t === "list");
-    expect(list?.t).toBe("list");
-    if (list?.t === "list") {
-      expect(list.items).toHaveLength(4);
-      expect(list.items.every((i) => i.select === undefined && i.actions?.length === 1)).toBe(true);
+    const table = blocks.find((b) => b.t === "grid" && b.label === "Connections");
+    expect(table?.t).toBe("grid");
+    if (table?.t === "grid") {
+      expect(table.rows).toHaveLength(4);
+      expect(table.rows.every((r) => r.select === undefined && r.actions?.[0]?.action === "ui.connections.tab")).toBe(true);
     }
   });
   it("preserves long task titles in list and selected detail", () => {

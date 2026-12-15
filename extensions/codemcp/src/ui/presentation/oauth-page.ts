@@ -10,7 +10,7 @@ import {
 } from "../oauth.js";
 import type { Button } from "./actions.js";
 import type { Badge, Block, Item, Tone } from "./blocks.js";
-import { ago, plain } from "./copy.js";
+import { ago, integrationStateWord, plain } from "./copy.js";
 
 const attached = (st: UiState): boolean => st.snapshot.companion.state === "connected" && st.snapshot.link.state === "attached";
 export const localAuthOf = (st: UiState): LocalAuth | undefined => st.info?.localAuth;
@@ -42,7 +42,7 @@ export function oauthBadge(s: OAuthStatus): Badge {
 
 /** Which way the origin is published, in words. */
 export function ingressText(s: OAuthStatus): string {
-  const t = s.tunnel !== undefined ? ` ${tr("(tunnel {0})", plain(s.tunnel.state.replace(/_/g, " "), 40))}` : "";
+  const t = s.tunnel !== undefined ? ` ${tr("(tunnel {0})", integrationStateWord(s.tunnel.state))}` : "";
   switch (s.ingress) {
     case "named": return `${tr("Your Named Tunnel")}${t}`;
     case "quick": return `${tr("A Quick Tunnel started for OAuth")}${t}${tr(": development only, the address changes on every restart")}`;

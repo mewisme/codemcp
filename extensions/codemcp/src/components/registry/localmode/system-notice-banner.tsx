@@ -21,7 +21,7 @@ export function SystemNoticeBanner({ tone = "info", icon, action, className, chi
       data-slot="system-notice-banner"
       data-tone={tone}
       className={cn(
-        "flex w-full flex-wrap items-start gap-2 rounded-md border px-3 py-1.5 text-xs",
+        "flex w-full min-w-0 items-start gap-2.5 rounded-md border px-3 py-2.5 text-sm leading-5",
         tone === "warning" && "border-warning/40 bg-warning/10 text-foreground",
         tone === "success" && "border-success/40 bg-success/10 text-foreground",
         tone === "info" && "border-border bg-muted/40 text-muted-foreground",
@@ -29,9 +29,9 @@ export function SystemNoticeBanner({ tone = "info", icon, action, className, chi
       )}
       {...props}
     >
-      {icon ? <span aria-hidden="true" className={cn("mt-0.5 shrink-0", tone === "warning" && "text-warning", tone === "success" && "text-success")}>{icon}</span> : null}
-      <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">{children}</span>
-      {action ? <span className="shrink-0">{action}</span> : null}
+      {icon ? <span aria-hidden="true" className={cn("inline-flex size-5 shrink-0 items-center justify-center leading-none", tone === "warning" && "text-warning", tone === "success" && "text-success")}>{icon}</span> : null}
+      <span className="min-w-0 flex-1 leading-5 [overflow-wrap:anywhere]">{children}</span>
+      {action ? <span className="shrink-0 self-center">{action}</span> : null}
     </div>
   );
 }

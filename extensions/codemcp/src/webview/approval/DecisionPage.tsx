@@ -60,17 +60,17 @@ export function DecisionPage({ view, controller: c }: { view: DecisionView; cont
   const a = view.actions;
   const btn = "h-auto min-h-8 max-w-full whitespace-normal px-3 py-1 text-center [overflow-wrap:anywhere]";
   return (
-    <div className="@container/decision flex h-dvh min-h-0 w-full min-w-0 flex-col text-[length:var(--vscode-font-size,13px)]">
-      <main aria-labelledby="decision-title" tabIndex={0} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-3 py-4 @lg/decision:px-6">
-        <div className="mx-auto flex w-full max-w-4xl min-w-0 flex-col gap-4">
-          <h1 id="decision-title" className="m-0 text-[length:1.5em] font-semibold leading-tight [overflow-wrap:anywhere]">{view.title}</h1>
+    <div className="@container/decision cc-decision-page flex h-dvh min-h-0 w-full min-w-0 flex-col">
+      <main aria-labelledby="decision-title" tabIndex={0} className="cc-decision-content min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
+        <div className="cc-decision-body mx-auto flex w-full max-w-4xl min-w-0 flex-col">
+          <h1 id="decision-title" className="m-0 text-2xl font-semibold leading-tight tracking-[-0.03em] [overflow-wrap:anywhere]">{view.title}</h1>
           {view.lead !== undefined && <p className="m-0 font-semibold">{view.lead}</p>}
           {view.sections.map((s, i) => <Section key={i} s={s} c={c} labels={view.labels} />)}
           <p className="m-0 text-muted-foreground">{view.footer}</p>
         </div>
       </main>
       <Separator />
-      <footer className="max-h-[55%] shrink-0 overflow-y-auto bg-background px-3 py-3 @lg/decision:px-6">
+      <footer className="cc-decision-footer max-h-[55%] shrink-0 overflow-y-auto">
         <div className="mx-auto flex w-full max-w-4xl min-w-0 flex-col gap-2">
           {/* The buttons come first: when the page is short the footer scrolls, and what scrolls away is the text, never a decision. */}
           <div className="flex flex-wrap items-center gap-2">

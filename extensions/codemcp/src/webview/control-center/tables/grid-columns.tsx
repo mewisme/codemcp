@@ -17,17 +17,17 @@ import { ACTIONS_COLUMN, actionLayout, cellText, compareText, type GridPlan } fr
 
 export type GridColumnDef = ColumnDef<DataTableFeatures, GridRow>;
 
-/** Text this long or shorter stays on one line when the host asked for that; longer text wraps rather than being cut. */
-const NOWRAP_MAX = 64;
+/** Very long host values stay one line; the title reveals the original value if space is bounded. */
+const NOWRAP_MAX = 88;
 
 export function GridCell({ c, nowrap }: { c: Cell | undefined; nowrap: boolean }) {
   if (c === undefined || (c.text === "" && c.icon === undefined)) return null;
   const tone = toneOf(c.tone);
-  const oneLine = nowrap && c.text.length <= NOWRAP_MAX;
+  const title = c.text.length > NOWRAP_MAX || !nowrap ? c.text : undefined;
   return (
-    <span className={cn("inline-flex max-w-full min-w-0 items-center gap-1 align-middle", tone !== "neutral" && TONE_TEXT[tone], c.strong === true && "font-semibold", oneLine ? "whitespace-nowrap" : "whitespace-normal [overflow-wrap:anywhere]")}>
+    <span title={title} className={cn("inline-flex max-w-full min-w-0 items-center gap-1 align-middle whitespace-nowrap", tone !== "neutral" && TONE_TEXT[tone], c.strong === true && "font-semibold")}>
       {c.icon !== undefined ? <Codicon name={c.icon} /> : null}
-      {c.text !== "" ? <span>{c.text}</span> : null}
+      {c.text !== "" ? <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">{c.text}</span> : null}
     </span>
   );
 }
@@ -44,14 +44,14 @@ export function RowHeaderCell({ row, nowrap }: { row: GridRow; nowrap: boolean }
         data-key={keyOf(sel)}
         title={first?.text ?? sel.label}
         aria-current={marked ? "true" : undefined}
-        className="max-w-full rounded-sm text-left font-semibold whitespace-normal text-[var(--vscode-textLink-foreground)] [overflow-wrap:anywhere] hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none aria-[current=true]:underline"
+        className="block max-w-full min-w-0 overflow-hidden text-ellipsis whitespace-nowrap rounded-sm text-left font-semibold text-[var(--vscode-textLink-foreground)] hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none aria-[current=true]:underline"
         onClick={() => press(sel)}
       >
         {first?.text ?? sel.label}
       </button>
     )
     : <GridCell c={first} nowrap={nowrap} />;
-  return <span className={cn("flex min-w-0 items-center", marked && "-ms-2 border-s-2 border-ring ps-1.5")}>{content}</span>;
+  return <span className={cn("flex w-full min-w-0 items-center", marked && "-ms-2 border-s-2 border-ring ps-1.5")}>{content}</span>;
 }
 
 /** The host's buttons of one row: a lone button inline, several in a menu whose disabled entries say why. */
@@ -96,7 +96,7 @@ export function buildColumns(plan: GridPlan, nowrap: boolean): GridColumnDef[] {
     id: c.id,
     accessorFn: (r) => cellText(r, c.index),
     header: ({ column }) => (
-      <div className="flex min-w-0 items-center">
+      <div className="flex min-w-0 items-center whitespace-nowrap">
         <DataTableColumnHeader column={column} label={c.label} className={c.highlighted ? "font-bold underline underline-offset-4" : undefined} />
         {c.highlighted ? <span className="sr-only">{tr("(current)")}</span> : null}
       </div>
@@ -110,7 +110,7 @@ export function buildColumns(plan: GridPlan, nowrap: boolean): GridColumnDef[] {
       return c.highlighted ? <span className="-m-2 block bg-accent/50 p-2">{cell}</span> : cell;
     },
     size: c.size,
-    minSize: 64,
+    minSize: 120,
     enableSorting: c.sortable,
     enableHiding: c.index !== 0,
     enableColumnFilter: c.filter !== "none",
@@ -120,7 +120,7 @@ export function buildColumns(plan: GridPlan, nowrap: boolean): GridColumnDef[] {
   if (plan.hasActions) {
     columns.push({
       id: ACTIONS_COLUMN,
-      header: () => <div className="truncate">{tr("Actions")}</div>,
+      header: () => <div className="whitespace-nowrap">{tr("Actions")}</div>,
       cell: ({ row }) => <RowActions row={row.original} />,
       size: plan.actionsSize,
       minSize: 64,

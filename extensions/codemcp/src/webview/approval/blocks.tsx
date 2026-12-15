@@ -28,9 +28,9 @@ export function Facts({ facts, label }: { facts: FactView[]; label?: string }) {
 
 export function Notice({ role, children }: { role: "alert" | "note"; children: string }) {
   return (
-    <Alert role={role} className={cn("flex items-start gap-2 font-medium", role === "alert" && "border-l-4 border-l-warning")}>
-      <Codicon name={role === "alert" ? "warning" : "info"} className={role === "alert" ? "text-warning" : ""} />
-      <span className="min-w-0 [overflow-wrap:anywhere]">{children}</span>
+    <Alert role={role} className={cn("cc-decision-notice flex items-start gap-2 font-medium", role === "alert" && "border-l-4 border-l-warning")}>
+      <Codicon name={role === "alert" ? "warning" : "info"} className={cn("cc-decision-notice-icon", role === "alert" && "text-warning")} />
+      <span className="min-w-0 leading-5 [overflow-wrap:anywhere]">{children}</span>
     </Alert>
   );
 }
@@ -111,7 +111,7 @@ export function Pick({ s, c, labels }: { s: Of<"pick">; c: DecisionController; l
               />
               <Label htmlFor={id} className="block min-w-0 flex-1 text-[length:1em] font-normal leading-normal [overflow-wrap:anywhere]">
                 <strong>{r.word}</strong>
-                {r.high && <Badge variant="outline" className="mx-1 align-middle text-warning"><Codicon name="warning" />{labels.highRisk}</Badge>}
+                {r.high && <Badge variant="outline" className="mx-1 align-middle text-warning">{labels.highRisk}</Badge>}
                 {" — "}{r.help}
                 {r.requested && <span className="ms-1 text-muted-foreground">{labels.askedFor}</span>}
               </Label>
@@ -132,7 +132,7 @@ export function PermissionList({ s, labels }: { s: Of<"list">; labels: DecisionV
         {s.rows.map((r, i) => (
           <li key={i} className="[overflow-wrap:anywhere]">
             <strong>{r.word}</strong>
-            {r.high && <Badge variant="outline" className="mx-1 align-middle text-warning"><Codicon name="warning" />{labels.highRisk}</Badge>}
+            {r.high && <Badge variant="outline" className="mx-1 align-middle text-warning">{labels.highRisk}</Badge>}
             {" — "}{r.help}
           </li>
         ))}

@@ -3,7 +3,6 @@
 import * as React from "react";
 import type { Block } from "@/ui/presentation/blocks";
 import { tr } from "@/lib/i18n";
-import { cn } from "cn";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { FormBlock } from "@/webview/control-center/forms/form-block";
 
@@ -37,11 +36,11 @@ export function SettingsGroupsBlock({ b }: { b: Groups }) {
   }
   return (
     <div className="@container/settings my-3 grid gap-x-6 gap-y-3 @2xl/settings:grid-cols-[minmax(10rem,13rem)_minmax(0,1fr)]">
-      <nav aria-label={tr("Settings")} className="flex min-w-0 flex-wrap gap-1.5 @2xl/settings:flex-col @2xl/settings:flex-nowrap @2xl/settings:gap-1">
+      <nav aria-label={tr("Settings")} className="cc-settings-nav">
         {b.groups.map((g) => (
           <button key={g.id} type="button" data-key={`settings:${g.id}`} aria-current={active?.id === g.id ? "page" : undefined}
             onClick={() => { selected = g.id; setChoice(g.id); }}
-            className={cn("rounded-md border border-transparent px-2.5 py-1 text-left [overflow-wrap:anywhere] hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring", active?.id === g.id && "bg-[var(--vscode-list-activeSelectionBackground)] font-semibold text-[var(--vscode-list-activeSelectionForeground)]")}>
+            className="[overflow-wrap:anywhere] focus-visible:ring-2 focus-visible:ring-ring">
             {g.title}
           </button>
         ))}

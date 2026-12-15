@@ -1,5 +1,6 @@
 /.local/
 # build / tooling output
+/.local-build.log
 target/
 node_modules/
 .vscode-test/
