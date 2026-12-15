@@ -9,6 +9,32 @@ restrictively, or could not be reviewed: never installed). All licences are MIT.
 changes are in `extensions/codemcp/src/components/registry/PROVENANCE.md`; `test/webview-registry-usage.test.ts` keeps the adoption honest.
 Vendored items are listed individually; other items are grouped by reason.
 
+## Grouped Settings Editor
+
+All host-described configuration forms use the same **Grouped Settings Editor**: `webview/control-center/forms/form-block.tsx` renders shadcn/Radix `Card`, `CardHeader`, `CardContent` sections; `forms/sections.ts` groups only fields that the host actually supplied. This covers Managed Agents, OpenAI/Cloudflare/Local connections, Telegram tokens, General Settings, Runtimes, Terminal, Logs, Browser, Providers and deprecated read-only settings. A section that has no visible fields is omitted; unknown future fields remain in an `Other settings` section.
+
+`forms/fields.tsx` renders the accessible Radix `ToggleGroup` for short single-choice options, bounded `+ / −` number steppers, end-aligned switches and content-sized inputs. An info `Popover` exposes field defaults, setting origin and impact without repeating metadata in every row. Important security guidance stays readable without disclosure. Reset is an icon-only button, visible only when the field differs from its default. `Save / Cancel` uses the existing ButtonGroup and appears only for dirty/pending forms. CSS in `theme/console.css` uses container queries for VS Code's sidebar, split editor and full editor.
+
+**Authority is unchanged:** the Webview never defines setting keys, storage locations, permissions, confirmation rules or secret values. Source of truth remains `ui/forms/registry.ts`, `FormHost`, the existing `FormsStore` revision/conflict/IME rules and the typed `form.submit` message. Secret fields are never restored/persisted. New forms automatically get an ungrouped shadcn Card until a semantic grouping is added; `test/webview-settings-editor.test.ts` ensures every known form field maps exactly once.
+
+## Shared notices and reference tables
+
+The Control Center renders all `banner` blocks using one accessible notice body in
+`webview/control-center/blocks.tsx`, for both LocalMode status notices and
+actionable shadcn Alerts. The title and description are on separate lines; when
+`notice-format.ts` detects multiple sentences or distinct `·`-delimited ideas,
+the description is displayed as a compact, dotted list. Single-sentence notices
+remain short paragraphs. No notice is parsed as HTML or Markdown; the host still
+controls every word and action. Sentence boundaries are locale-aware, so version
+numbers and addresses stay intact.
+
+The `table` and `facts` blocks now share shadcn semantic Table primitives,
+the `cc-static-table` appearance and larger 13.5px reading text. Label/value
+facts use row-header semantics (`th scope="row"`) instead of a separate visual
+list implementation. Both variants keep a focusable horizontally scrollable
+region with unbroken cell content. Interactive Dice DataTables retain their own
+sorting/filtering behavior and styling.
+
 ## Totals
 
 | Source | Items | used | applicable-alternative | not-applicable | blocked |
@@ -53,7 +79,7 @@ Morphicons (not a registry): npm package `morphicons` 2.0.2, MIT, https://github
 | not-applicable | alert-dialog | removed: every confirmation is a host decision (a VS Code modal or an approval page); the Webview never asks twice |
 | not-applicable | avatar | removed: the host sends no images (Telegram accounts have names only; no network image loads in the CSP) |
 | not-applicable | breadcrumb | removed: the pages are flat (tools and data are `tabs`); a trail would repeat the page title |
-| not-applicable | button-group | removed: host buttons are independent actions that wrap (ActionGroup), not one joined segmented control |
+| used (local variant) | button-group | components/ui/button-group.tsx: adjacent related actions and dirty-form Save / Cancel; risky/disabled actions stay separate |
 | not-applicable | context-menu | removed: no action lives only behind a right click; row actions are visible buttons or a menu button |
 | not-applicable | hover-card | removed: no preview content exists to show on hover; tooltips carry the only hover text |
 | not-applicable | pagination | removed: the table pager (components/data-table/data-table-pagination.tsx) serves; the host pages nothing else |

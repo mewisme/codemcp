@@ -1,7 +1,7 @@
 // One field of a form: its label, control, help, origin, impact and the states the host reports (invalid, read-only, conflict).
 // Controls are controlled by the draft store, keyed by field id, so a host refresh never remounts an input or cuts an IME composition.
 import * as React from "react";
-import { CircleAlert, RotateCcw, Trash2, TriangleAlert, Undo2, X } from "lucide-react";
+import { CircleAlert, Info, Minus, Plus, RotateCcw, Trash2, TriangleAlert, Undo2, X } from "lucide-react";
 import type { FieldValue, ResolvedField, ResolvedForm } from "@/ui/forms/types";
 import { tr } from "@/lib/i18n";
 import { cn } from "cn";
@@ -11,9 +11,10 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { fieldText, impactText, sameValue, shownValue, splitEntries, type Draft } from "@/webview/control-center/forms/logic";
@@ -90,19 +91,19 @@ function Control(p: ControlProps) {
       const value = typeof current === "string" ? current : "";
       if (options.length >= 2 && options.length <= 3) {
         return (
-          <RadioGroup id={id} value={value} disabled={disabled} aria-labelledby={`${id}-label`} aria-describedby={desc} onValueChange={(v) => formsStore.setValue(formId, f, v)} className="flex flex-wrap gap-x-4 gap-y-2">
-            {options.map((o, i) => (
-              <div key={o.value} className="flex items-center gap-2">
-                <RadioGroupItem value={o.value} id={`${id}-choice-${i}`} data-key={`${key}:${o.value}`} />
-                <Label htmlFor={`${id}-choice-${i}`} className="font-normal">{o.label}</Label>
-              </div>
+          <ToggleGroup type="single" id={id} value={value} disabled={disabled} size="sm" spacing={0} variant="outline"
+            aria-labelledby={`${id}-label`} aria-describedby={desc} className="cc-form-segmented"
+            onValueChange={(v) => { if (v !== "" && v !== value) formsStore.setValue(formId, f, v); }}>
+            {options.map((o) => (
+              <ToggleGroupItem key={o.value} value={o.value} data-key={`${key}:${o.value}`}
+                aria-label={o.label} className="cc-form-segmented-option">{o.label}</ToggleGroupItem>
             ))}
-          </RadioGroup>
+          </ToggleGroup>
         );
       }
       return (
         <Select value={value} disabled={disabled} onValueChange={(v) => formsStore.setValue(formId, f, v)}>
-          <SelectTrigger id={id} data-key={key} className="w-full" aria-describedby={desc} aria-invalid={invalid}><SelectValue /></SelectTrigger>
+          <SelectTrigger id={id} data-key={key} className="cc-field-select" aria-describedby={desc} aria-invalid={invalid}><SelectValue /></SelectTrigger>
           <SelectContent>{options.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}</SelectContent>
         </Select>
       );
@@ -125,18 +126,40 @@ function Control(p: ControlProps) {
         </div>
       );
     }
-    case "number":
+    case "number": {
+      const stepped = f.integer === true && f.min !== undefined && f.max !== undefined && f.max - f.min <= 64;
+      const numeric = typeof current === "number" ? current : undefined;
+      const adjust = (delta: number): void => {
+        if (numeric === undefined || disabled) return;
+        const value = Math.min(f.max ?? numeric, Math.max(f.min ?? numeric, numeric + delta));
+        if (value !== numeric) formsStore.setValue(formId, f, value, String(value));
+      };
       return (
-        <Input id={id} data-key={key} className="cc-field-input cc-field-number" type="number" inputMode="numeric" value={d.raw[f.id] ?? fieldText(current)} disabled={disabled} aria-describedby={desc} aria-invalid={invalid}
-          {...(f.min !== undefined ? { min: f.min } : {})} {...(f.max !== undefined ? { max: f.max } : {})} step={f.integer === true ? 1 : "any"}
-          onChange={(e) => {
-            const raw = e.currentTarget.value;
-            const n = e.currentTarget.valueAsNumber;
-            if (raw.trim() === "" || !Number.isFinite(n)) formsStore.setBad(formId, f, raw, tr("Enter a number."));
-            else formsStore.setValue(formId, f, n, raw);
-          }}
-          onKeyDown={onEnterSave(form)} />
+        <div className={cn("cc-number-control", stepped && "cc-number-stepper")}>
+          {stepped ? (
+            <Button type="button" size="icon-sm" variant="outline" aria-label={tr("Decrease {0}", f.label)}
+              disabled={disabled || numeric === undefined || numeric <= (f.min ?? numeric)}
+              onClick={() => adjust(-1)}><Minus aria-hidden="true" /></Button>
+          ) : null}
+          <Input id={id} data-key={key} className="cc-field-input cc-field-number" type="number" inputMode="numeric"
+            value={d.raw[f.id] ?? fieldText(current)} disabled={disabled} aria-describedby={desc} aria-invalid={invalid}
+            {...(f.min !== undefined ? { min: f.min } : {})} {...(f.max !== undefined ? { max: f.max } : {})}
+            step={f.integer === true ? 1 : "any"}
+            onChange={(e) => {
+              const raw = e.currentTarget.value;
+              const n = e.currentTarget.valueAsNumber;
+              if (raw.trim() === "" || !Number.isFinite(n)) formsStore.setBad(formId, f, raw, tr("Enter a number."));
+              else formsStore.setValue(formId, f, n, raw);
+            }}
+            onKeyDown={onEnterSave(form)} />
+          {stepped ? (
+            <Button type="button" size="icon-sm" variant="outline" aria-label={tr("Increase {0}", f.label)}
+              disabled={disabled || numeric === undefined || numeric >= (f.max ?? numeric)}
+              onClick={() => adjust(1)}><Plus aria-hidden="true" /></Button>
+          ) : null}
+        </div>
       );
+    }
     case "tags": return <TagsControl {...p} />;
     case "textarea":
       return (
@@ -180,64 +203,91 @@ export function FieldRow({ form, d, f }: { form: ResolvedForm; d: Draft; f: Reso
   const formId = form.formId;
   const id = safeId(`ff-${formId}-${f.id}`);
   const err = d.errors[f.id];
-  const helpId = f.help !== undefined ? `${id}-help` : undefined;
-  const metaId = `${id}-meta`;
-  const errId = err !== undefined ? `${id}-err` : undefined;
-  const desc = [helpId, metaId, errId].filter((x): x is string => x !== undefined).join(" ");
+  const helpId = f.help ? `${id}-help` : undefined;
+  const errId = err ? `${id}-err` : undefined;
+  const desc = [helpId, errId].filter((x): x is string => x !== undefined).join(" ");
   const disabled = f.readonlyReason !== undefined || d.pending;
   const dirty = formsStore.dirtyField(formId, f);
   const isSwitch = f.kind === "boolean";
-  const group = f.kind === "multiselect" || f.kind === "tags" || (f.kind === "select" && (f.options?.length ?? 0) >= 2 && (f.options?.length ?? 0) <= 3);
-  const labelFor = f.kind === "readonly" || group ? undefined : id;
-
-  const meta: string[] = [];
-  if (f.kind !== "readonly" && f.kind !== "secret" && f.defaultValue !== undefined) meta.push(tr("Default: {0}", shownValue(f.defaultValue)));
-  if (f.origin !== undefined && f.kind !== "secret") meta.push(tr("Set in: {0}", f.origin));
-
-  const canReset = f.kind !== "readonly" && f.kind !== "secret" && f.readonlyReason === undefined && f.defaultValue !== undefined && !sameValue(formsStore.current(d, f), f.defaultValue) && !d.pending;
+  const grouped = f.kind === "multiselect" || f.kind === "tags" || (f.kind === "select" && (f.options?.length ?? 0) >= 2 && (f.options?.length ?? 0) <= 3);
+  const labelFor = f.kind === "readonly" || grouped ? undefined : id;
+  const canReset = f.kind !== "readonly" && f.kind !== "secret" && f.readonlyReason === undefined &&
+    f.defaultValue !== undefined && !sameValue(formsStore.current(d, f), f.defaultValue) && !d.pending;
   const configured = f.secret?.configured === true;
   const pendingRemove = d.removeSecret.has(f.id);
-  const label = (
-    <FieldLabel id={`${id}-label`} {...(labelFor !== undefined ? { htmlFor: labelFor } : {})} className="[overflow-wrap:anywhere]">
-      {f.label}{dirty ? <span className="font-normal text-muted-foreground"> {tr("(edited)")}</span> : null}
-    </FieldLabel>
-  );
+  const metadata = f.kind !== "secret" &&
+    (f.defaultValue !== undefined || f.origin !== undefined || f.help !== undefined);
+  // Keep safety-critical explanations visible even before the info popover opens.
+  const fullHelp = f.kind === "secret" || f.id === "logs.logInput" ||
+    f.id.startsWith("cloudflare.named.allowed") || f.id === "cloudflare.named.scopes" ||
+    f.id === "browser.external.enabled" || f.id === "ast.downloadGrammars";
 
   return (
     <div data-field={f.id} data-kind={f.kind} data-dirty={dirty ? "true" : undefined}
-      className={cn("cc-field-row grid gap-x-6 gap-y-3 border-b py-4 last:border-b-0", f.showWhen !== undefined && "border-l-2 pl-3")}>
-      <div className="grid min-w-0 content-start gap-1">
-        {label}
-        {f.help !== undefined ? <FieldDescription id={helpId} className="[overflow-wrap:anywhere]">{f.help}</FieldDescription> : null}
-        <div id={metaId} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-          {f.kind !== "readonly" ? <Badge variant="outline" className="h-auto text-xs whitespace-normal" data-impact={f.impact}>{impactText(f.impact)}</Badge> : null}
-          {meta.length > 0 ? <span className="[overflow-wrap:anywhere]">{meta.join(" · ")}</span> : null}
+      className={cn("cc-field-row", f.showWhen && "cc-field-conditional")}>
+      <div className="cc-setting-copy">
+        <div className="cc-setting-label-line">
+          <FieldLabel id={`${id}-label`} {...(labelFor ? { htmlFor: labelFor } : {})}>
+            {f.label}{dirty ? <span className="cc-setting-edited">{tr("(edited)")}</span> : null}
+          </FieldLabel>
+          {metadata ? (
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button variant="ghost" size="icon-xs" type="button" className="cc-setting-info"
+                  aria-label={tr("Details for {0}", f.label)}><Info aria-hidden="true" /></Button>
+              </PopoverTrigger>
+              <PopoverContent align="start" className="cc-setting-info-popover">
+                <p className="m-0 font-semibold">{f.label}</p>
+                {f.help ? <p className="m-0 [overflow-wrap:anywhere]">{f.help}</p> : null}
+                <dl className="cc-setting-metadata">
+                  {f.kind !== "readonly" ? <div><dt>{tr("Effect")}</dt><dd>{impactText(f.impact)}</dd></div> : null}
+                  {f.defaultValue !== undefined ? <div><dt>{tr("Default")}</dt><dd>{shownValue(f.defaultValue)}</dd></div> : null}
+                  {f.origin ? <div><dt>{tr("Source")}</dt><dd>{f.origin}</dd></div> : null}
+                </dl>
+              </PopoverContent>
+            </Popover>
+          ) : null}
         </div>
+        {f.help ? (
+          <FieldDescription id={helpId} className={cn("cc-setting-help", fullHelp && "cc-setting-help-full")}
+            title={f.help}>{f.help}</FieldDescription>
+        ) : null}
       </div>
-      <div className={cn("cc-field-controls grid min-w-0 content-start gap-2", isSwitch && "justify-items-end")}>
-        <Control form={form} d={d} f={f} id={id} desc={desc} disabled={disabled} />
+
+      <div className={cn("cc-field-controls", isSwitch && "cc-field-controls-switch")}>
+        <div className="cc-field-control-line">
+          <Control form={form} d={d} f={f} id={id} desc={desc} disabled={disabled} />
+          {canReset ? (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button type="button" size="icon-sm" variant="ghost" data-key={`reset:${formId}:${f.id}`}
+                  aria-label={tr("Reset to default")} className="cc-field-reset"
+                  onClick={() => formsStore.resetToDefault(formId, f)}><RotateCcw aria-hidden="true" /></Button>
+              </TooltipTrigger>
+              <TooltipContent>{tr("Reset to default")}</TooltipContent>
+            </Tooltip>
+          ) : null}
+        </div>
         {f.kind === "secret" ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge variant={configured ? "secondary" : "outline"} className="h-auto items-center gap-1.5 text-xs">
+          <div className="cc-setting-secret-tools">
+            <Badge variant={configured ? "secondary" : "outline"} className="gap-1.5 text-xs">
               <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-current opacity-70" />
               <span>{configured ? tr("Stored") : tr("Not stored")}</span>
             </Badge>
             {pendingRemove ? <span className="text-xs text-muted-foreground">{tr("It will be removed when you save.")}</span> : null}
             {configured && !d.pending ? (
-              <Button type="button" size="sm" variant="destructive" data-key={`secret-remove:${formId}:${f.id}`} onClick={() => formsStore.toggleRemoveSecret(formId, f)}>
-                {pendingRemove ? <Undo2 aria-hidden="true" /> : <Trash2 aria-hidden="true" />}<span>{pendingRemove ? tr("Keep the stored value") : tr("Remove")}</span>
+              <Button type="button" size="sm" variant="destructive" data-key={`secret-remove:${formId}:${f.id}`}
+                onClick={() => formsStore.toggleRemoveSecret(formId, f)}>
+                {pendingRemove ? <Undo2 aria-hidden="true" /> : <Trash2 aria-hidden="true" />}
+                <span>{pendingRemove ? tr("Keep the stored value") : tr("Remove")}</span>
               </Button>
             ) : null}
           </div>
         ) : null}
-        {f.invalid !== undefined ? <p role="alert" className="m-0 text-xs text-destructive [overflow-wrap:anywhere]">{f.invalid}</p> : null}
-        {f.readonlyReason !== undefined ? <p className="m-0 text-xs text-muted-foreground [overflow-wrap:anywhere]">{f.readonlyReason}</p> : null}
-        {err !== undefined ? <p id={errId} role="alert" className="m-0 flex items-start gap-1.5 text-xs text-destructive [overflow-wrap:anywhere]"><CircleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" /><span>{err}</span></p> : null}
-        {d.conflicts.has(f.id) ? <Conflict form={form} f={f} /> : canReset ? (
-          <div>
-            <Button type="button" size="sm" variant="ghost" data-key={`reset:${formId}:${f.id}`} onClick={() => formsStore.resetToDefault(formId, f)}><RotateCcw aria-hidden="true" /><span>{tr("Reset to default")}</span></Button>
-          </div>
-        ) : null}
+        {f.invalid ? <p role="alert" className="cc-setting-validation text-destructive">{f.invalid}</p> : null}
+        {f.readonlyReason ? <p className="cc-setting-validation text-muted-foreground">{f.readonlyReason}</p> : null}
+        {err ? <p id={errId} role="alert" className="cc-setting-validation text-destructive"><CircleAlert aria-hidden="true" className="size-4 shrink-0" />{err}</p> : null}
+        {d.conflicts.has(f.id) ? <Conflict form={form} f={f} /> : null}
       </div>
     </div>
   );

@@ -35,6 +35,7 @@
     "src/ui/decision-controller.ts",
     "vite.config.mts",
     "test/webview-forms-logic.test.ts",
-    "test/webview-grid-logic.test.ts"
+    "test/webview-grid-logic.test.ts",
+    "test/webview-settings-editor.test.ts"
   ]
 }

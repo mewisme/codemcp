@@ -141,7 +141,14 @@ function overview(st: UiState): Block[] {
   const choose: Button = { label: tr("Choose workspace"), icon: "list-selection", action: "workspace.pick" };
   const wsListed = r.attention.some((a) => a.id === "workspace");
   if (r.attention.length) blocks.push({ t: "heading", text: tr("Needs your attention"), level: 2 }, { t: "list", label: tr("Needs your attention"), items: r.attention.map((a) => itemOf(a, a.id === "workspace" ? { actions: [...a.actions, choose] } : {})) });
-  if (!wsListed) blocks.push({ t: "heading", text: tr("This workspace"), level: 2 }, { t: "list", label: tr("Workspace"), items: [itemOf(w, { actions: [...w.actions, choose] })] });
+  // Keep the active workspace as a dedicated card with full-size actions.
+  // When it needs attention the same card is already shown above; do not
+  // duplicate activation/reconciliation buttons or a second workspace card.
+  if (!wsListed) blocks.push(
+    { t: "heading", text: tr("This workspace"), level: 2 },
+    { t: "list", label: tr("Workspace"), items: [itemOf(w, { actions: [...w.actions, choose] })] },
+  );
+
   const others = st.snapshot.coordination.windows.filter((x) => x.windowId !== st.snapshot.coordination.youId);
   if (others.length) blocks.push({ t: "facts", items: others.map((o) => ({ k: plain(o.label, 40), v: `${o.isHolder ? tr("Active") : tr("Not active")} · ${plain(o.environment, 30)}${o.hostConnected ? "" : ` · ${tr("workspace host disconnected")}`}` })) });
   const agents = st.agents ? agentSummaries(st.agents, st.now) : undefined;
@@ -150,23 +157,115 @@ function overview(st: UiState): Block[] {
   const browser = browserSummary(st);
   const issues = diagnosticsChecks(st).filter((c) => c.health === "blocked" || c.health === "degraded").length;
   const opsStatus = operationsStatus(st);
-  blocks.push({ t: "heading", text: tr("Core"), level: 2 });
-  blocks.push({ t: "cards", label: tr("Core"), items: [
-    { title: tr("Operations"), route: "operations", icon: "pulse", status: opsStatus.status, tone: opsStatus.tone },
-    { title: tr("Permissions"), route: "permissions", icon: "shield", status: modeWords(pv), tone: pv.state === "ready" && pv.fullControl ? "warn" : "neutral" },
-    { title: tr("Connections"), route: "connections", icon: "plug", status: tr("{0} / {1} connected", conn.filter((c) => c.health === "connected").length, conn.length), tone: conn.some((c) => c.tone === "error") ? "error" : "neutral" },
-  ] });
-  blocks.push({ t: "heading", text: tr("Integrations"), level: 2 });
-  blocks.push({ t: "cards", label: tr("Integrations"), items: [
-    { title: tr("Chat Tasks"), route: "agents", icon: "comment-discussion", status: !agents ? tr("Not loaded yet") : agents.length === 0 ? tr("No chat tasks yet") : needs > 0 ? (needs === 1 ? tr("1 needs you") : tr("{0} need you", needs)) : tr("Nothing waiting for you"), tone: needs > 0 ? "warn" : "neutral", text: tr("Workflows your MCP clients start. You send each prompt yourself.") },
-    { title: tr("Providers"), route: "providers", icon: "account", status: new Set(providers.map((p) => p.status)).size === 1 ? `${providers.map((p) => p.title).join(tr(" and "))}: ${providers[0]!.status}` : providers.map((p) => `${p.title}: ${p.status}`).join(" · "), tone: providers.some((p) => p.tone === "error") ? "error" : providers.some((p) => p.tone === "warn") ? "warn" : "neutral", text: tr("Sign in to ChatGPT Web or Claude Chat.") },
-    { title: tr("Browser"), route: "browser", icon: "browser", status: `${browser.title}: ${browser.status}`, tone: browser.tone, text: tr("Integrated Browser by default; an installed browser only if you turn it on.") },
-  ] });
-  blocks.push({ t: "disclosure", summary: tr("Advanced"), open: false, blocks: [{ t: "cards", label: tr("Advanced"), items: [
-    { title: tr("Tools & Data"), route: "tools.activity", icon: "tools", status: tr("Activity, reviews, skills, memory"), tone: "neutral", text: tr("Everything that used to have its own list in the sidebar.") },
-    { title: tr("Runtimes & Assets"), route: "runtimes", icon: "server-process", status: runtimesStatus(st), tone: st.runtimes?.runtimes.every((r) => r.state === "ready") === true ? "ok" : "neutral", text: tr("What eval runs on, the programs CodeMCP downloaded and the running kernels.") },
-    { title: tr("Diagnostics"), route: "diagnostics", icon: "debug-alt", status: issues === 0 ? tr("No problems found") : tr("{0} to look at", issues), tone: issues === 0 ? "ok" : "warn", text: tr("Versions, protocol, native module and recent requests.") },
-  ] }] });
+
+  // A single compact Dice UI table covers Core, Integrations and Advanced;
+  // workspace management stays in its own card. Host actions remain unchanged.
+  const summaryRows: GridRow[] = [
+    {
+      id: "overview.operations",
+      cells: [
+        { text: tr("Operations"), strong: true },
+        { text: tr("Core") },
+        { text: opsStatus.status, tone: opsStatus.tone },
+        { text: tr("Running MCP operations and approvals.") },
+      ],
+      select: { label: tr("Details"), route: "operations" },
+    },
+    {
+      id: "overview.permissions",
+      cells: [
+        { text: tr("Permissions"), strong: true },
+        { text: tr("Core") },
+        { text: modeWords(pv), tone: pv.state === "ready" && pv.fullControl ? "warn" : "neutral" },
+        { text: tr("Control what tools can do.") },
+      ],
+      select: { label: tr("Details"), route: "permissions" },
+    },
+    {
+      id: "overview.connections",
+      cells: [
+        { text: tr("Connections"), strong: true },
+        { text: tr("Core") },
+        { text: tr("{0} / {1} connected", conn.filter((c) => c.health === "connected").length, conn.length),
+          tone: conn.some((c) => c.tone === "error") ? "error" : "neutral" },
+        { text: tr("MCP transports and tunnels.") },
+      ],
+      select: { label: tr("Details"), route: "connections" },
+    },
+    {
+      id: "overview.agents",
+      cells: [
+        { text: tr("Chat Tasks"), strong: true },
+        { text: tr("Integrations") },
+        { text: !agents ? tr("Not loaded yet") : agents.length === 0 ? tr("No chat tasks yet")
+          : needs > 0 ? (needs === 1 ? tr("1 needs you") : tr("{0} need you", needs))
+          : tr("Nothing waiting for you"), tone: needs > 0 ? "warn" : "neutral" },
+        { text: tr("Workflows your MCP clients start. You send each prompt yourself.") },
+      ],
+      select: { label: tr("Details"), route: "agents" },
+    },
+    {
+      id: "overview.providers",
+      cells: [
+        { text: tr("Providers"), strong: true },
+        { text: tr("Integrations") },
+        { text: tr("{0} / {1} connected", providers.filter((p) => p.health === "connected").length, providers.length),
+          tone: providers.some((p) => p.tone === "error") ? "error"
+            : providers.some((p) => p.tone === "warn") ? "warn" : "neutral" },
+        { text: providers.map((p) => `${p.title}: ${p.status}`).join(" · ") },
+      ],
+      select: { label: tr("Details"), route: "providers" },
+    },
+    {
+      id: "overview.browser",
+      cells: [
+        { text: tr("Browser"), strong: true },
+        { text: tr("Integrations") },
+        { text: browser.status, tone: browser.tone },
+        { text: browser.title },
+      ],
+      select: { label: tr("Details"), route: "browser" },
+    },
+  ];
+  // Advanced items share the same Overview table, group and column layout.
+  summaryRows.push(
+    {
+      id: "overview.tools",
+      cells: [
+        { text: tr("Tools & Data"), strong: true },
+        { text: tr("Advanced") },
+        { text: "" },
+        { text: tr("Activity, reviews, skills, memory") },
+      ],
+      select: { label: tr("Details"), route: "tools.activity" },
+    },
+    {
+      id: "overview.runtimes",
+      cells: [
+        { text: tr("Runtimes & Assets"), strong: true },
+        { text: tr("Advanced") },
+        { text: runtimesStatus(st),
+          tone: st.runtimes?.runtimes.every((r) => r.state === "ready") === true ? "ok" : "neutral" },
+        { text: tr("What eval runs on, the programs CodeMCP downloaded and the running kernels.") },
+      ],
+      select: { label: tr("Details"), route: "runtimes" },
+    },
+    {
+      id: "overview.diagnostics",
+      cells: [
+        { text: tr("Diagnostics"), strong: true },
+        { text: tr("Advanced") },
+        { text: issues === 0 ? tr("No problems found") : tr("{0} to look at", issues),
+          tone: issues === 0 ? "ok" : "warn" },
+        { text: tr("Versions, protocol, native module and recent requests.") },
+      ],
+      select: { label: tr("Details"), route: "diagnostics" },
+    },
+  );
+  blocks.push({
+    t: "grid", label: tr("Overview"), pagination: false, compact: true,
+    head: [tr("Name"), tr("Group"), tr("Status"), tr("Details")], rows: summaryRows,
+  });
   return blocks;
 }
 

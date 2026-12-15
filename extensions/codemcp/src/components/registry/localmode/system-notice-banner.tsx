@@ -30,7 +30,7 @@ export function SystemNoticeBanner({ tone = "info", icon, action, className, chi
       {...props}
     >
       {icon ? <span aria-hidden="true" className={cn("inline-flex size-5 shrink-0 items-center justify-center leading-none", tone === "warning" && "text-warning", tone === "success" && "text-success")}>{icon}</span> : null}
-      <span className="min-w-0 flex-1 leading-5 [overflow-wrap:anywhere]">{children}</span>
+      <div className="min-w-0 flex-1 leading-5 [overflow-wrap:anywhere]">{children}</div>
       {action ? <span className="shrink-0 self-center">{action}</span> : null}
     </div>
   );

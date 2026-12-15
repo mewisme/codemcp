@@ -87,7 +87,7 @@ describe("shared Webview layout across every host route", () => {
     expect(fields).toContain("cc-field-input");
     expect(css).toContain('.cc-field-row[data-kind="boolean"]');
     expect(css).toContain("grid-template-columns: minmax(0,1fr) max-content");
-    expect(css).toContain("@container form (min-width: 650px)");
+    expect(css).toContain("@container form (min-width: 620px)");
   });
 
   it("joins related actions into a proper group and does not join danger or disabled actions", () => {
@@ -102,7 +102,8 @@ describe("shared Webview layout across every host route", () => {
   it("shows the active navigation item without an extra selection stripe and increases small reading text", () => {
     expect(css).toContain('.cc-nav-link[aria-current="page"] { box-shadow: none');
     expect(css).toContain(".cc-shell { font-size: max(14px");
-    expect(css).toContain('.cc-form-fields [data-field] [data-slot="field-description"]');
+    expect(css).toContain(".cc-setting-help");
+    expect(css).toContain(".cc-settings-section-fields");
   });
 
   it("does not move secret, permission, or approval decisions into presentation", () => {

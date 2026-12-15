@@ -264,10 +264,29 @@ describe("the Overview and the sidebar share one set of summaries", () => {
     expect(blocks.some((b) => b.t === "metrics")).toBe(false);
     const ready = blocks.find((b) => b.t === "banner");
     expect(ready?.t === "banner" ? ready.text : "").toContain("Ask for Approval");
-    const core = blocks.find((b) => b.t === "cards" && b.label === "Core");
-    expect(core?.t === "cards" ? core.items.map((i) => [i.title, i.status]) : []).toEqual([
+    const summary = blocks.find((b) => b.t === "grid" && b.label === "Overview");
+    expect(summary?.t).toBe("grid");
+    if (summary?.t !== "grid") throw new Error("Overview table is missing");
+    expect(summary.head).toEqual(["Name", "Group", "Status", "Details"]);
+    expect(summary.pagination).toBe(false);
+    expect(summary.rows.some((r) => r.id === "workspace" || r.cells[1]?.text === "This workspace")).toBe(false);
+    const workspaceCard = blocks.find((b) => b.t === "list" && b.label === "Workspace");
+    expect(workspaceCard?.t === "list" ? workspaceCard.items : []).toHaveLength(1);
+    expect(summary.rows.filter((r) => r.cells[1]?.text === "Core").map((r) => [r.cells[0]?.text, r.cells[2]?.text])).toEqual([
       ["Operations", "2 running"], ["Permissions", "Ask for Approval"], ["Connections", expect.stringContaining("connected")],
     ]);
+    expect(summary.rows.filter((r) => r.cells[1]?.text === "Integrations").map((r) => r.cells[0]?.text)).toEqual([
+      "Chat Tasks", "Providers", "Browser",
+    ]);
+    expect(summary.rows.filter((r) => r.select).map((r) => r.select?.route)).toEqual([
+      "operations", "permissions", "connections", "agents", "providers", "browser",
+      "tools.activity", "runtimes", "diagnostics",
+    ]);
+    expect(blocks.some((b) => b.t === "cards")).toBe(false);
+    expect(summary.rows.filter((r) => r.cells[1]?.text === "Advanced").map((r) => r.cells[0]?.text)).toEqual(["Tools & Data", "Runtimes & Assets", "Diagnostics"]);
+    expect(blocks.some((b) => b.t === "disclosure" && b.summary === "Advanced")).toBe(false);
+    expect(workspaceCard?.t === "list" ? workspaceCard.items[0]?.actions?.some((a) => a.action === "workspace.pick") : false).toBe(true);
+    expect(blocks.some((b) => b.t === "heading" && b.text === "This workspace")).toBe(true);
     expect(blocks.some((b) => b.t === "heading" && b.text === "Next step")).toBe(false);
     expect(nextAction(st)).toMatchObject({ route: "operations", primary: true });
   });
@@ -277,6 +296,7 @@ describe("the Overview and the sidebar share one set of summaries", () => {
     const attention = blocks.find((b) => b.t === "list" && b.label === "Needs your attention");
     expect(attention?.t === "list" ? attention.items.find((i) => i.id === "workspace")?.actions?.map((a) => a.action) : []).toEqual(["workspace.activate", "workspace.pick"]);
     expect(allButtons(blocks).filter((b) => b.action === "workspace.activate")).toHaveLength(1);
+    expect(blocks.some((b) => b.t === "list" && b.label === "Workspace")).toBe(false);
     expect(blocks.some((b) => b.t === "heading" && b.text === "Next step")).toBe(false);
     expect(blocks.some((b) => b.t === "buttons" && b.label === "Next step")).toBe(false);
     expect(nextAction(st)).toMatchObject({ action: "workspace.activate" });
@@ -295,13 +315,13 @@ describe("the Overview and the sidebar share one set of summaries", () => {
     const quiet = pageOf("overview", state({ policy: policy("ask"), operations: operations([]), gatewayApprovals: [] }), freshView()).blocks;
     expect(quiet.some((b) => b.t === "heading" && b.text === "Next step")).toBe(false);
     expect(quiet.some((b) => b.t === "buttons" && b.label === "Next step")).toBe(false);
-    const core = pageOf("overview", state({ policy: undefined, operations: undefined }), freshView()).blocks
-      .find((b) => b.t === "cards" && b.label === "Core");
-    expect(core?.t === "cards" ? core.items.find((i) => i.route === "permissions")?.status : "").toBe("Checking…");
-    expect(core?.t === "cards" ? core.items.find((i) => i.route === "operations")?.status : "").toBe("Checking…");
-    const detached = pageOf("overview", state({ snapshot: snap({ link: { state: "stopped" } }) }), freshView()).blocks;
-    const detachedCore = detached.find((b) => b.t === "cards" && b.label === "Core");
-    expect(detachedCore?.t === "cards" ? detachedCore.items.find((i) => i.route === "operations")?.status : "").not.toBe("0 running");
+    const summary = (st: ReturnType<typeof state>) => pageOf("overview", st, freshView()).blocks
+      .find((b) => b.t === "grid" && b.label === "Overview");
+    const loading = summary(state({ policy: undefined, operations: undefined }));
+    expect(loading?.t === "grid" ? loading.rows.find((r) => r.id === "overview.permissions")?.cells[2]?.text : "").toBe("Checking…");
+    expect(loading?.t === "grid" ? loading.rows.find((r) => r.id === "overview.operations")?.cells[2]?.text : "").toBe("Checking…");
+    const detached = summary(state({ snapshot: snap({ link: { state: "stopped" } }) }));
+    expect(detached?.t === "grid" ? detached.rows.find((r) => r.id === "overview.operations")?.cells[2]?.text : "").not.toBe("0 running");
   });
   it("surfaces unknown outcomes and waiting approvals without a duplicate glossary", () => {
     const st = state({ operations: operations([operation({ state: "unknown", outcome: "unknown", blocking: false })]), gatewayApprovals: [{ approvalId: "a", tool: "x", principal: "p", ingress: "http", createdAt: NOW, expiresAt: NOW + 1 }] });

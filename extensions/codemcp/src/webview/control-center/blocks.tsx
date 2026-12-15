@@ -30,10 +30,26 @@ import { TONE_TEXT, toneOf } from "@/components/app/tone";
 import { FormBlock } from "@/webview/control-center/forms/form-block";
 import { SettingsGroupsBlock } from "@/webview/control-center/forms/settings-groups";
 import { GridBlock } from "@/webview/control-center/tables/grid-block";
+import { noticePoints } from "@/webview/control-center/notice-format";
 import { SplitBlock } from "@/webview/control-center/split-block";
 
 const folded = new Set<string>();
 const toneClass = (t: Cell["tone"]): string => (toneOf(t) === "neutral" ? "" : TONE_TEXT[toneOf(t)]);
+
+/** Status heading and supporting ideas are always visually distinct.
+ * Bullets appear only for multiple ideas; the host's words stay plain text. */
+function NoticeBody({ title, text: details }: { title?: string; text?: string }) {
+  const points = details === undefined ? [] : noticePoints(details);
+  return (
+    <div className="cc-notice-copy">
+      {title ? <strong className="cc-notice-title">{title}</strong> : null}
+      {points.length > 1 ? (
+        <ul className="cc-notice-points">{points.map((point, i) => <li key={i}>{point}</li>)}</ul>
+      ) : points.length === 1 ? <p className="cc-notice-detail">{points[0]}</p> : null}
+    </div>
+  );
+}
+
 
 export function CellView({ c }: { c: Cell }) {
   return (
@@ -142,7 +158,7 @@ export function BlockView({ b }: { b: Block }): React.ReactNode {
     case "banner":
       // A notice with no action is a state report (SystemNoticeBanner); a failure or something to act on keeps the full Alert.
       if (b.tone !== "error" && !b.actions?.length) {
-        return <SystemNoticeBanner className="cc-alert cc-system-notice" tone={b.tone === "warn" ? "warning" : b.tone === "ok" ? "success" : "info"} icon={<Codicon name={b.icon} />}><strong className="font-semibold">{b.title}</strong>{b.text ? <span>{` ${b.text}`}</span> : null}</SystemNoticeBanner>;
+        return <SystemNoticeBanner className="cc-alert cc-system-notice" tone={b.tone === "warn" ? "warning" : b.tone === "ok" ? "success" : "info"} icon={<Codicon name={b.icon} />}><NoticeBody title={b.title} text={b.text} /></SystemNoticeBanner>;
       }
       return (
         <Alert className="cc-alert cc-alert-with-actions" data-tone={b.tone}>
@@ -150,7 +166,7 @@ export function BlockView({ b }: { b: Block }): React.ReactNode {
             <span className={cn("cc-alert-icon", toneClass(b.tone))} aria-hidden="true"><Codicon name={b.icon} /></span>
             <div className="cc-alert-copy">
               <AlertTitle className={cn("[overflow-wrap:anywhere]", toneClass(b.tone))}>{b.title}</AlertTitle>
-              {b.text ? <AlertDescription className="[overflow-wrap:anywhere]">{b.text}</AlertDescription> : null}
+              {b.text ? <AlertDescription className="cc-notice-description"><NoticeBody text={b.text} /></AlertDescription> : null}
             </div>
           </div>
           {b.actions?.length ? <div className="cc-alert-actions"><ActionGroup items={b.actions} /></div> : null}
@@ -206,11 +222,17 @@ export function BlockView({ b }: { b: Block }): React.ReactNode {
     case "settingsGroups": return <SettingsGroupsBlock b={b} />;
     case "facts":
       return (
-        <dl className="cc-facts">
-          {b.items.map((f, i) => (
-            <div className="cc-fact-pair" key={i}><dt>{f.k}</dt><dd>{f.v}</dd></div>
-          ))}
-        </dl>
+        <div role="region" aria-label={tr("Details")} tabIndex={0} className="cc-static-table cc-facts my-3 rounded-md border focus-visible:ring-2 focus-visible:ring-ring">
+          <Table>
+            <caption className="sr-only">{tr("Details")}</caption>
+            <TableBody>{b.items.map((f, i) => (
+              <TableRow key={i} className="cc-fact-pair">
+                <TableHead scope="row" className="cc-fact-label">{f.k}</TableHead>
+                <TableCell className="cc-fact-value">{f.v}</TableCell>
+              </TableRow>
+            ))}</TableBody>
+          </Table>
+        </div>
       );
     case "buttons": return <ActionGroup items={b.items} label={b.label} className="my-3" />;
     case "disclosure": return <Disclosure b={b} />;
