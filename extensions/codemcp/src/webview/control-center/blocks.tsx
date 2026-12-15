@@ -64,7 +64,7 @@ function ItemRow({ i }: { i: HostItem }) {
   const select = i.select;
   const progressId = React.useId();
   return (
-    <Item asChild variant="outline" className={cn("@container/row items-start gap-x-4 gap-y-3 text-[length:1em]", i.selected === true && "border-ring bg-accent")}>
+    <Item asChild variant="outline" className={cn("@container/row items-start gap-x-4 gap-y-3 text-[length:1em]", i.id === "workspace" && "cc-workspace-item", i.selected === true && "border-ring bg-accent")}>
       <li data-id={i.id}>
         <ItemContent className="min-w-0 basis-56 gap-0">
           <ItemTitle className="cc-item-title line-clamp-none w-full flex-wrap items-center gap-x-2 gap-y-1 text-[length:1em] leading-normal">
@@ -83,7 +83,7 @@ function ItemRow({ i }: { i: HostItem }) {
           {i.text ? <p className="my-1 [overflow-wrap:anywhere]">{i.text}</p> : null}
           {i.meta?.length ? <ul className="m-0 flex list-none flex-wrap gap-x-3 p-0 text-xs text-muted-foreground">{i.meta.map((m, k) => <li key={k} className="[overflow-wrap:anywhere]">{m}</li>)}</ul> : null}
         </ItemContent>
-        {i.actions?.length ? <ItemActions className="max-w-full flex-wrap @md/row:ms-auto"><ActionGroup items={i.actions} /></ItemActions> : null}
+        {i.actions?.length ? <ItemActions className={cn("max-w-full flex-wrap @md/row:ms-auto", i.id === "workspace" && "cc-workspace-actions")}><ActionGroup items={i.actions} /></ItemActions> : null}
       </li>
     </Item>
   );

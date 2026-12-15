@@ -33,6 +33,21 @@ describe("shared Webview layout across every host route", () => {
     expect(app).toContain('el.focus({ preventScroll: req === "detail" })');
   });
 
+  it("keeps Workspace action buttons horizontal with full labels, and stacks them on narrow Webviews", () => {
+    const blocks = source("webview/control-center/blocks.tsx");
+    const actions = source("components/app/action-button.tsx");
+    expect(blocks).toContain('i.id === "workspace" && "cc-workspace-item"');
+    expect(blocks).toContain('i.id === "workspace" && "cc-workspace-actions"');
+    expect(actions).toContain("<span className=\"min-w-0 truncate\">{b.label}</span>");
+    expect(css).toContain(".cc-workspace-actions .cc-action-group {");
+    expect(css).toContain("min-width: max-content;");
+    expect(css).toContain('@container row (max-width: 700px)');
+    expect(css).toContain(".cc-workspace-actions .cc-action-group > * {");
+    expect(css).toContain("flex-direction: column;");
+    expect(css).toContain("justify-content: center;");
+    expect(css).toContain("white-space: normal;");
+  });
+
   it("aligns the active tab underline with the shared separator", () => {
     const blocks = source("webview/control-center/blocks.tsx");
     expect(blocks).not.toContain("after:bottom-0");

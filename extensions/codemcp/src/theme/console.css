@@ -946,3 +946,79 @@
   color: var(--foreground);
 }
 .cc-facts .cc-fact-value { font-weight: 500; }
+/* Workspace actions: the card owns the available width. Never let the generic
+   item flex layout squeeze Deactivate/Choose Workspace down to icon-only. */
+.cc-workspace-actions {
+  flex: 0 0 auto;
+  width: max-content;
+  max-width: none;
+  flex-wrap: nowrap;
+  align-self: center;
+  margin-inline-start: auto;
+}
+.cc-workspace-actions .cc-action-group {
+  width: max-content;
+  max-width: none;
+  min-width: max-content;
+  flex-wrap: nowrap;
+  align-items: center;
+}
+.cc-workspace-actions :is([data-slot="button"], [data-slot="button-group"]) {
+  flex: none;
+  min-width: max-content;
+  max-width: none;
+}
+.cc-workspace-actions [data-slot="button"] > span {
+  min-width: max-content;
+  overflow: visible;
+  text-overflow: clip;
+}
+/* Container queries follow VS Code's actual Webview width, not screen width.
+   Below the two-column breakpoint each action gets its own full-width row. */
+@container row (max-width: 700px) {
+  .cc-workspace-item > [data-slot="item-content"] {
+    flex: 1 1 100%;
+    width: 100%;
+  }
+  .cc-workspace-actions {
+    flex: 1 1 100%;
+    width: 100%;
+    max-width: 100%;
+    margin-inline-start: 0;
+  }
+  .cc-workspace-actions .cc-action-group {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    gap: 8px;
+  }
+  .cc-workspace-actions .cc-action-group > * {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+  .cc-workspace-actions [data-slot="button-group"] {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+  .cc-workspace-actions [data-slot="button"] {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    height: auto;
+    min-height: 32px;
+    justify-content: center;
+    white-space: normal;
+  }
+  .cc-workspace-actions [data-slot="button"] > span {
+    min-width: 0;
+    white-space: normal;
+  }
+}
