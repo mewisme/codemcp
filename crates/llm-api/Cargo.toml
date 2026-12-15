@@ -1,0 +1,26 @@
+[package]
+name = "codemcp-llm-api"
+description = "Provider-neutral LLM API clients (OpenAI Chat Completions, OpenAI Responses, Anthropic Messages)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+async-trait = "0.1"
+bytes = "1"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "stream"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["sync", "time"] }
+tokio-util = "0.7"
+url = "2"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["net", "io-util", "sync", "time", "rt-multi-thread", "macros"] }
+
+[lints]
+workspace = true

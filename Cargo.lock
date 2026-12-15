@@ -578,9 +578,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "codemcp-agent-runtime"
+version = "0.3.0"
+dependencies = [
+ "async-trait",
+ "codemcp-llm-api",
+ "futures-util",
+ "jsonschema",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
 name = "codemcp-agents"
 version = "0.3.0"
 dependencies = [
+ "codemcp-path-policy",
  "codemcp-protocol",
  "getrandom 0.4.4",
  "jsonschema",
@@ -723,6 +739,7 @@ dependencies = [
  "codemcp-mcp",
  "codemcp-oauth",
  "codemcp-openai-tunnel",
+ "codemcp-path-policy",
  "codemcp-prompts",
  "codemcp-protocol",
  "codemcp-shell-worker",
@@ -747,6 +764,22 @@ dependencies = [
  "url",
  "widestring",
  "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "codemcp-llm-api"
+version = "0.3.0"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "futures-util",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tokio-util",
+ "url",
 ]
 
 [[package]]
@@ -781,6 +814,7 @@ dependencies = [
  "codemcp-ast",
  "codemcp-edit",
  "codemcp-memory",
+ "codemcp-path-policy",
  "codemcp-protocol",
  "codemcp-shell-engine",
  "codemcp-vcs",
@@ -825,6 +859,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "codemcp-path-policy"
+version = "0.3.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "codemcp-prompts"
 version = "0.3.0"
 dependencies = [
@@ -836,6 +879,7 @@ dependencies = [
 name = "codemcp-protocol"
 version = "0.3.0"
 dependencies = [
+ "codemcp-path-policy",
  "serde",
  "serde_json",
  "thiserror",
