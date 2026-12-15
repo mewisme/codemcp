@@ -5,7 +5,8 @@ import { describe, expect, it } from "vitest";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const source = (path: string): string => readFileSync(join(root, "src", path), "utf8");
-const css = source("theme/console.css");
+// The checkout may use CRLF line endings (Windows); the assertions below are written with LF.
+const css = source("theme/console.css").replace(/\r\n/g, "\n");
 
 describe("shared Webview layout across every host route", () => {
   it("renders each host route through the same shell and page heading", () => {

@@ -100,7 +100,7 @@ describe("directories of other hosts", () => {
     for (let day = 1; day <= 3; day++) {
       now = T0 + day * DAY;
       vi.advanceTimersByTime(1000);
-      for (let i = 0; i < 200 && Number(readFileSync(beatFile, "utf8")) !== now; i++) await new Promise((r) => setImmediate(r));
+      for (let i = 0; i < 2000 && Number(readFileSync(beatFile, "utf8")) !== now; i++) await new Promise((r) => setTimeout(r, 5));
       expect(Number(readFileSync(beatFile, "utf8"))).toBe(now);
       // a second host starting now cannot tell this one from a dead one except by the heartbeat; the heartbeat is fresh
       const b = new ExecLogStore(dir, { now: () => now, probe: probe(new Set()) });

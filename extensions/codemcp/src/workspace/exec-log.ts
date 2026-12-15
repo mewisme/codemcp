@@ -435,7 +435,9 @@ export class ExecLogStore {
     if (owner === undefined) return this.now() - statSync(p).mtimeMs > STALE_DIR_MS;
     let beat: number | undefined;
     try {
-      const n = Number(readFileSync(join(p, BEAT_FILE), "utf8"));
+      // An empty file is a heartbeat caught between its truncate and its write, not the epoch: Number("") is 0.
+      const text = readFileSync(join(p, BEAT_FILE), "utf8").trim();
+      const n = text === "" ? Number.NaN : Number(text);
       if (Number.isFinite(n)) beat = n;
     } catch {
       beat = undefined;

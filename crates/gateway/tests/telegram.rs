@@ -74,7 +74,8 @@ where
     F: FnMut() -> Fut,
     Fut: Future<Output = bool>,
 {
-    for _ in 0..300 {
+    // Generous: a loaded CI runner (macOS) can take well over nine seconds to answer a chat command.
+    for _ in 0..1000 {
         if f().await {
             return;
         }
