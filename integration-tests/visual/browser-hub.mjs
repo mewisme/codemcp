@@ -44,12 +44,20 @@ const skip = (name, why) => { report.push({ name, pass: false, skipped: true, ev
 
 const text = () => withCC(ed, (p) => p.eval(`document.querySelector("main").innerText`));
 const until = async (fn, ms, what) => { const end = Date.now() + ms; let last; while (Date.now() < end) { last = await fn().catch((e) => e); if (last === true) return; await sleep(500); } throw new Error(`timed out waiting for ${what}${last instanceof Error ? `: ${last.message}` : ""}`); };
-const tab = async (label) => { await withCC(ed, (p) => pressText(p, label)); await sleep(1200); };
+// Radix tabs activate on a real pointer press, not on element.click(): press the tab with real mouse events at its centre.
+const tab = async (label) => {
+  await withCC(ed, async (p) => {
+    const r = await p.eval(`(() => { const b = [...document.querySelectorAll("main [role=tab]")].find((e) => e.textContent.trim().startsWith(${JSON.stringify(label)})); if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+    if (!r) throw new Error(`no tab "${label}"`);
+    for (const [type, extra] of [["mouseMoved", {}], ["mousePressed", { button: "left", clickCount: 1 }], ["mouseReleased", { button: "left", clickCount: 1 }]]) await p.cdp.send("Input.dispatchMouseEvent", { type, ...r, ...extra });
+  });
+  await sleep(1200);
+};
 const press = (label, scope) => withCC(ed, async (p) => { const ok = await pressText(p, label, scope); if (!ok) throw new Error(`no enabled "${label}" control`); });
 
 // ---- the page's own dialogs (confirmation, typed value, list) ---------------------------------------------------------------
 const dialog = (p) => p.eval(`(() => { const d = [...document.querySelectorAll('[role=alertdialog],[role=dialog]')].find((e) => e.getBoundingClientRect().width > 0); return d ? d.innerText : null; })()`);
-async function dialogText() { for (let i = 0; i < 40; i++) { const t = await withCC(ed, dialog); if (t) return t; await sleep(250); } throw new Error("no dialog opened"); }
+async function dialogText() { for (let i = 0; i < 40; i++) { const t = await withCC(ed, dialog); if (t) return t; await sleep(250); } const seen = await withCC(ed, (p) => p.eval(`document.body.innerText.slice(-500)`)); throw new Error(`no dialog opened; notices on the page: ${seen}`); }
 const answerConfirm = (button) => withCC(ed, async (p) => { const ok = await p.eval(`(() => { const d = [...document.querySelectorAll('[role=alertdialog],[role=dialog]')].find((e) => e.getBoundingClientRect().width > 0); const b = d && [...d.querySelectorAll('button')].find((x) => x.textContent.trim().startsWith(${JSON.stringify(button)})); if (!b) return false; b.click(); return true; })()`); if (!ok) throw new Error(`no "${button}" button in the dialog`); });
 const typeInDialog = (value) => withCC(ed, async (p) => { await p.eval(`(() => { const i = document.querySelector('[role=dialog] input'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set; set.call(i, ${JSON.stringify(value)}); i.dispatchEvent(new Event("input", { bubbles: true })); })()`); await sleep(200); const ok = await p.eval(`(() => { const d = document.querySelector('[role=dialog]'); const b = [...d.querySelectorAll('button')].filter((x) => !x.disabled).pop(); b.click(); return true; })()`); assert(ok, "no confirm button"); });
 const chooseOption = (label) => withCC(ed, async (p) => { const ok = await p.eval(`(() => { const o = [...document.querySelectorAll('[role=option]')].find((x) => x.innerText.trim().startsWith(${JSON.stringify(label)})); if (!o) return false; o.click(); return true; })()`); if (!ok) throw new Error(`no option "${label}"`); });
@@ -74,6 +82,8 @@ const clickAt = async (v, fx, fy) => {
   for (const [type, extra] of [["mouseMoved", {}], ["mousePressed", { button: "left", clickCount: 1 }], ["mouseReleased", { button: "left", clickCount: 1 }]]) { await v.cdp.send("Input.dispatchMouseEvent", { type, x, y, ...extra }); await sleep(120); }
 };
 
+// A hidden webview is destroyed (the viewer and the Control Center keep no hidden state), so after another tab was in front the page is revealed again first.
+const backToCC = async () => { await runCommand(ed, "CodeMCP: Open Control Center"); await sleep(2500); };
 let ready = false;
 try {
   await sleep(6000);
@@ -96,7 +106,7 @@ try {
   });
 
   await check(`Camoufox becomes ready (the extension's Asset Manager installs it; up to ${waitMinutes} minutes)`, async () => {
-    await until(async () => { const t = await text(); return /Camoufox [0-9][^ ]* is ready|Camoufox đã sẵn sàng|is ready|sẵn sàng/.test(t); }, waitMinutes * 60_000, "Camoufox to be ready");
+    await until(async () => { const t = await text(); return /Camoufox [0-9][^ \n]* is ready|Camoufox [0-9][^ \n]* đã sẵn sàng/.test(t); }, waitMinutes * 60_000, "Camoufox to be ready");
     ready = true;
     await shot("02-overview-ready");
     return (await text()).slice(0, 300);
@@ -124,6 +134,8 @@ try {
       await until(async () => /hub-qa-caller/.test(await text()), 15000, "the grant in the table");
       // Taking access away asks first; Cancel changes nothing.
       await press(locale === "en" ? "Take access away" : "Thu hồi");
+      await sleep(1500);
+      await shot("03b-revoke-asked");
       const ask = await dialogText();
       assert(/hub-qa-caller|access|quyền/i.test(ask), `the question names what happens: ${ask}`);
       await answerConfirm(locale === "en" ? "Cancel" : "Hủy");
@@ -157,14 +169,12 @@ try {
     });
 
     let v;
-    await check("the viewer opens in its own tab and really draws the page, with no frame text in the Control Center", async () => {
+    await check("the viewer opens in its own tab and really draws the page", async () => {
       await press(locale === "en" ? "Open the viewer" : "Mở chế độ xem");
       v = await viewer();
       await until(async () => (await canvasState(v)).drawn === true && (await canvasState(v)).colours > 1, 30000, "a drawn frame");
       const s = await canvasState(v);
       await shot("05-viewer");
-      const cc = await text();
-      assert(!/\/9j\//.test(cc), "no picture data in the Control Center");
       return { frame: `${s.w}x${s.h}`, colours: s.colours };
     });
 
@@ -184,6 +194,8 @@ try {
     });
 
     await check("closing the session ends the view and the tab says why", async () => {
+      v = await viewer(); // the approval tab hid the viewer; it reloaded and asked for a fresh stream
+      await until(async () => (await canvasState(v)).drawn === true, 30000, "the reloaded viewer to draw again");
       const closed = await mcp(ed, "browser_close", { sessionId: sid });
       expectOk(closed, "browser_close");
       await until(async () => /session ended|phiên trình duyệt đã kết thúc/i.test(await viewerText(v)), 20000, "the view to end");
@@ -193,13 +205,15 @@ try {
     });
 
     await check("a session with a window shows the Focus window card instead of a stream, and the page closes it after asking", async () => {
+      await backToCC();
+      assert(!/\/9j\//.test(await text()), "no picture data in the Control Center");
       await runCommand(ed, "CodeMCP: Set the Mode of Private Browser Sessions");
       await answerChoice(locale === "en" ? "Headed" : "Có cửa sổ");
       const opened = await approved("browser_open", { url: base });
       expectOk(opened, "browser_open");
       assert(opened.structuredContent.headless === false, `the private session starts with a window: ${JSON.stringify(opened.structuredContent)}`);
       const id = opened.structuredContent.sessionId;
-      await withCC(ed, async () => undefined);
+      await backToCC();
       await tab(locale === "en" ? "Sessions" : "Phiên");
       await until(async () => (await text()).includes(id), 15000, "the headed session");
       await press(locale === "en" ? "Show the window" : "Hiện cửa sổ");
@@ -210,6 +224,8 @@ try {
       await sleep(800);
       await shot("07-headed-viewer");
       w.close();
+      await backToCC();
+      await tab(locale === "en" ? "Sessions" : "Phiên");
       await press(locale === "en" ? "Close the session" : "Đóng phiên");
       const ask = await dialogText();
       assert(/lost|mất/i.test(ask), `closing says what is lost: ${ask}`);
@@ -219,6 +235,7 @@ try {
     });
 
     await check("Settings shows the engine, the private-session mode and the gateway limits", async () => {
+      await backToCC();
       await tab(locale === "en" ? "Settings" : "Cài đặt");
       const t = await text();
       assert(/Camoufox/.test(t) && /\b8\b/.test(t) && /\b10\b/.test(t), `engine and limits: ${t.slice(0, 400)}`);
