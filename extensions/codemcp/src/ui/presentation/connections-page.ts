@@ -2,7 +2,7 @@
 // Cloudflare Named, Cloudflare Quick, Local MCP) with its real state, and one detail screen each with the form that edits it.
 // Sign-in for MCP clients (OAuth) is not here: it lives under Authentication. Every state word comes from the gateway's own
 // answer; nothing is shown as verified that was only configured.
-import { tr } from "../../i18n.js";
+import { t } from "../../i18n.js";
 import type { UiState } from "../models.js";
 import type { CfSlotView } from "../cloudflare.js";
 import type { Block, Forms, GridRow } from "./blocks.js";
@@ -13,7 +13,7 @@ import { connectionSummaries, type Summary } from "./selectors.js";
 export const CONN_TABS = ["overview", "openai", "named", "quick", "local"] as const;
 export type ConnTab = (typeof CONN_TABS)[number];
 export const isConnTab = (v: unknown): v is ConnTab => typeof v === "string" && (CONN_TABS as readonly string[]).includes(v);
-const tabLabel = (t: ConnTab): string => (t === "overview" ? tr("Overview") : t === "openai" ? tr("OpenAI") : t === "named" ? tr("Cloudflare Named") : t === "quick" ? tr("Cloudflare Quick") : tr("Local MCP"));
+const tabLabel = (conn: ConnTab): string => (conn === "overview" ? t("common.overview") : conn === "openai" ? t("presentation.connections_page.openai") : conn === "named" ? t("presentation.connections_page.cloudflare_named") : conn === "quick" ? t("presentation.connections_page.cloudflare_quick") : t("common.local_mcp"));
 const SUMMARY_ID: Record<Exclude<ConnTab, "overview">, string> = { openai: "openai", named: "cloudflare-named", quick: "cloudflare-quick", local: "local" };
 
 /** The forms a tab edits (the host resolves exactly these while the tab is shown). */
@@ -22,7 +22,7 @@ export const FORM_OF_TAB: Partial<Record<ConnTab, string>> = { openai: "connecti
 /** The Dashboard route example. A hint for the Cloudflare Dashboard only: the native connector answers requests in the gateway and never dials it. */
 export const DASHBOARD_SERVICE_HINT = "http://127.0.0.1:53138";
 
-const tabs = (tab: ConnTab): Block => ({ t: "filters", label: tr("Connections"), items: CONN_TABS.map((id) => ({ label: tabLabel(id), action: "ui.connections.tab" as const, target: id, active: id === tab })) });
+const tabs = (tab: ConnTab): Block => ({ t: "filters", label: t("presentation.connections_page.connections"), items: CONN_TABS.map((id) => ({ label: tabLabel(id), action: "ui.connections.tab" as const, target: id, active: id === tab })) });
 
 function banner(s: Summary | undefined): Block[] {
   return s ? [{ t: "banner", tone: s.tone, icon: s.icon, title: `${s.title}: ${s.status}`, ...(s.detail ? { text: s.detail } : {}) }] : [];
@@ -30,18 +30,18 @@ function banner(s: Summary | undefined): Block[] {
 
 /** The word for the Named Tunnel's real state, kept apart from "the public app works": the connector can be ready while nothing was tried end to end. */
 export function namedStateWord(c: { namedEnabled: boolean; hasNamedToken: boolean; blocker?: string | undefined; stale?: boolean | undefined; named: CfSlotView }): string {
-  if (c.stale === true && c.named.state === undefined) return tr("Unavailable (the gateway did not answer)");
-  if (!c.namedEnabled) return c.hasNamedToken ? tr("Configured, off") : tr("Not set up");
-  if (c.blocker) return tr("Needs attention");
+  if (c.stale === true && c.named.state === undefined) return t("presentation.connections_page.unavailable_the_gateway_did_not_answer");
+  if (!c.namedEnabled) return c.hasNamedToken ? t("presentation.connections_page.configured_off") : t("presentation.connections_page.not_set_up");
+  if (c.blocker) return t("presentation.connections_page.needs_attention");
   switch (c.named.state) {
-    case "ready": return c.named.routesReady === true ? tr("Ready (connector registered, routes received)") : tr("Waiting for remote configuration");
-    case "waiting_for_remote_config": return tr("Waiting for remote configuration");
-    case "auth_failed": return tr("Auth failed (token refused)");
-    case "failed": return tr("Unavailable (failed)");
-    case "retrying": return tr("Connecting (retrying)");
-    case "connecting": return tr("Connecting");
-    case "stopping": case "stopped": return tr("Stopped");
-    case undefined: return tr("Configured");
+    case "ready": return c.named.routesReady === true ? t("presentation.connections_page.ready_connector_registered_routes_received") : t("presentation.connections_page.waiting_for_remote_configuration");
+    case "waiting_for_remote_config": return t("presentation.connections_page.waiting_for_remote_configuration");
+    case "auth_failed": return t("presentation.connections_page.auth_failed_token_refused");
+    case "failed": return t("presentation.connections_page.unavailable_failed");
+    case "retrying": return t("presentation.connections_page.connecting_retrying");
+    case "connecting": return t("presentation.connections_page.connecting");
+    case "stopping": case "stopped": return t("common.stopped");
+    case undefined: return t("presentation.connections_page.configured");
   }
 }
 
@@ -57,13 +57,13 @@ function overview(st: UiState): Block[] {
         { text: s.status, tone: s.tone },
         { text: s.detail && s.detail.trim().toLowerCase() !== s.status.trim().toLowerCase() ? plain(s.detail, 200) : "" },
       ],
-      actions: [{ label: s.health === "notConfigured" ? tr("Set up") : tr("Configure"), icon: "settings-gear", action: "ui.connections.tab", target: tab }],
+      actions: [{ label: s.health === "notConfigured" ? t("presentation.connections_page.set_up") : t("presentation.connections_page.configure"), icon: "settings-gear", action: "ui.connections.tab", target: tab }],
     }];
   });
   return [
-    { t: "grid", label: tr("Connections"), head: [tr("Connection"), tr("Status"), tr("Details")], rows,
-      pagination: false, empty: { title: tr("The gateway has not reported its connections"), text: tr("Connections appear once the gateway is attached.") } },
-    { t: "buttons", label: tr("Related"), layout: "related", items: [{ label: tr("MCP client sign-in"), icon: "key", route: "authentication" }, { label: tr("Chat providers"), icon: "account", route: "providers" }] },
+    { t: "grid", label: t("presentation.connections_page.connections"), head: [t("presentation.connections_page.connection"), t("common.status"), t("common.details")], rows,
+      pagination: false, empty: { title: t("presentation.connections_page.the_gateway_has_not_reported_its"), text: t("presentation.connections_page.connections_appear_once_the_gateway_is") } },
+    { t: "buttons", label: t("presentation.connections_page.related"), layout: "related", items: [{ label: t("presentation.connections_page.mcp_client_sign_in"), icon: "key", route: "authentication" }, { label: t("presentation.connections_page.chat_providers"), icon: "account", route: "providers" }] },
   ];
 }
 
@@ -72,17 +72,17 @@ function openai(st: UiState, forms: Forms): Block[] {
   const o = st.snapshot.openai;
   const blocks: Block[] = [...banner(s)];
   if (o) blocks.push({ t: "facts", items: [
-    { k: tr("Tunnel ID"), v: o.tunnelId !== "" ? plain(o.tunnelId, 128) : tr("Not set") },
-    { k: tr("API key"), v: o.hasCredential ? tr("Stored (never shown)") : tr("Not stored") },
-    { k: tr("Connection"), v: o.state ?? (o.enabled ? tr("Not reported yet") : tr("Off")) },
+    { k: t("forms.registry.tunnel_id_2"), v: o.tunnelId !== "" ? plain(o.tunnelId, 128) : t("common.not_set") },
+    { k: t("forms.registry.api_key"), v: o.hasCredential ? t("presentation.connections_page.stored_never_shown") : t("presentation.connections_page.not_stored") },
+    { k: t("presentation.connections_page.connection"), v: o.state ?? (o.enabled ? t("presentation.connections_page.not_reported_yet") : t("common.off")) },
   ] });
   const form = forms.get("connection.openai");
   if (form) blocks.push({ t: "form", form });
-  blocks.push({ t: "buttons", label: tr("OpenAI tunnel actions"), items: [
-    { label: tr("Test connection"), icon: "beaker", action: "openai.test", ...(o?.enabled === true ? {} : { disabledReason: tr("Turn the tunnel on and save first.") }) },
-    { label: tr("Reconnect"), icon: "debug-restart", action: "openai.reconnect", ...(o?.enabled === true ? {} : { disabledReason: tr("Turn the tunnel on and save first.") }) },
+  blocks.push({ t: "buttons", label: t("presentation.connections_page.openai_tunnel_actions"), items: [
+    { label: t("presentation.connections_page.test_connection"), icon: "beaker", action: "openai.test", ...(o?.enabled === true ? {} : { disabledReason: t("presentation.connections_page.turn_the_tunnel_on_and_save") }) },
+    { label: t("common.reconnect"), icon: "debug-restart", action: "openai.reconnect", ...(o?.enabled === true ? {} : { disabledReason: t("presentation.connections_page.turn_the_tunnel_on_and_save") }) },
   ] });
-  blocks.push({ t: "text", small: true, text: tr("The connection is outbound only. OpenAI authenticates with your API key; OAuth is not needed for it.") });
+  blocks.push({ t: "text", small: true, text: t("presentation.connections_page.the_connection_is_outbound_only_openai") });
   return blocks;
 }
 
@@ -95,34 +95,34 @@ function named(st: UiState, forms: Forms): Block[] {
   const blocks: Block[] = [...banner(s)];
   if (c) {
     blocks.push({ t: "facts", items: [
-      { k: tr("State"), v: namedStateWord(c) },
-      { k: tr("Tunnel token"), v: c.hasNamedToken ? tr("Stored (never shown)") : tr("Not stored") },
-      { k: tr("Cloudflare region"), v: c.named.edgeLocation !== undefined ? plain(c.named.edgeLocation, 40) : tr("Not connected") },
-      { k: tr("Route configuration from Cloudflare"), v: c.named.routesReady === true ? tr("Received") : tr("Not received yet") },
-      { k: tr("Hostname the gateway is serving"), v: c.named.hostname !== undefined ? plain(c.named.hostname, 253) : tr("None") },
+      { k: t("common.state"), v: namedStateWord(c) },
+      { k: t("forms.registry.tunnel_token"), v: c.hasNamedToken ? t("presentation.connections_page.stored_never_shown") : t("presentation.connections_page.not_stored") },
+      { k: t("presentation.connections_page.cloudflare_region"), v: c.named.edgeLocation !== undefined ? plain(c.named.edgeLocation, 40) : t("common.not_connected") },
+      { k: t("presentation.connections_page.route_configuration_from_cloudflare"), v: c.named.routesReady === true ? t("presentation.activity_page.received") : t("presentation.connections_page.not_received_yet") },
+      { k: t("presentation.connections_page.hostname_the_gateway_is_serving"), v: c.named.hostname !== undefined ? plain(c.named.hostname, 253) : t("common.none_2") },
     ] });
     if (c.named.hostname !== undefined && configured !== "" && c.named.hostname.toLowerCase() !== configured.toLowerCase()) {
-      blocks.push({ t: "banner", tone: "warn", icon: "warning", title: tr("The running tunnel uses a different hostname"), text: tr("The setting and what the gateway serves differ. Save again or use Reconnect so they match, and make the Dashboard route use the same hostname.") });
+      blocks.push({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.connections_page.the_running_tunnel_uses_a_different"), text: t("presentation.connections_page.the_setting_and_what_the_gateway") });
     }
-    if (c.named.lastError) blocks.push({ t: "banner", tone: "error", icon: "error", title: tr("Last connection error"), text: plain(c.named.lastError, 240) });
+    if (c.named.lastError) blocks.push({ t: "banner", tone: "error", icon: "error", title: t("presentation.connections_page.last_connection_error"), text: plain(c.named.lastError, 240) });
   }
   if (form) blocks.push({ t: "form", form });
-  blocks.push({ t: "buttons", label: tr("Named tunnel actions"), items: [{ label: tr("Reconnect"), icon: "debug-restart", action: "cloudflare.named.reconnect", ...(c?.namedEnabled === true ? {} : { disabledReason: tr("Turn the Named Tunnel on and save first.") }) }] });
+  blocks.push({ t: "buttons", label: t("presentation.connections_page.named_tunnel_actions"), items: [{ label: t("common.reconnect"), icon: "debug-restart", action: "cloudflare.named.reconnect", ...(c?.namedEnabled === true ? {} : { disabledReason: t("presentation.connections_page.turn_the_named_tunnel_on_and") }) }] });
   // Always visible: this is the Service URL the Cloudflare Dashboard route asks for. It is the OAuth loopback origin when the gateway has one.
-  blocks.push({ t: "copy", label: tr("Service URL for the Cloudflare Dashboard route"), text: st.oauth?.localOriginUrl !== undefined && st.oauth.localOriginUrl !== "" ? st.oauth.localOriginUrl : DASHBOARD_SERVICE_HINT });
-  blocks.push({ t: "text", small: true, text: tr("Ready means the connector is registered and Cloudflare sent its routes. It does not prove that your public hostname answers end to end; try it from a client.") });
+  blocks.push({ t: "copy", label: t("presentation.connections_page.service_url_for_the_cloudflare_dashboard"), text: st.oauth?.localOriginUrl !== undefined && st.oauth.localOriginUrl !== "" ? st.oauth.localOriginUrl : DASHBOARD_SERVICE_HINT });
+  blocks.push({ t: "text", small: true, text: t("presentation.connections_page.ready_means_the_connector_is_registered") });
   const guide: Block[] = configured === ""
-    ? [{ t: "text", text: tr("Enter and save the public hostname to see the Dashboard route to create.") }]
+    ? [{ t: "text", text: t("presentation.connections_page.enter_and_save_the_public_hostname") }]
     : [
-      { t: "steps", label: tr("Cloudflare Dashboard route"), items: [
-        tr("In the Cloudflare Dashboard open your tunnel and add a Public Hostname route."),
-        tr("Hostname: use exactly the value below."),
-        tr("Service: any HTTP value works. The example below is a compatibility hint only."),
+      { t: "steps", label: t("presentation.connections_page.cloudflare_dashboard_route"), items: [
+        t("presentation.connections_page.in_the_cloudflare_dashboard_open_your"),
+        t("presentation.connections_page.hostname_use_exactly_the_value_below"),
+        t("presentation.connections_page.service_any_http_value_works_the"),
       ] },
-      { t: "copy", label: tr("Public hostname"), text: configured },
-      { t: "text", small: true, text: tr("CodeMCP answers Cloudflare requests inside the gateway. Nothing listens on this address and the connector never contacts it; it only has to be a valid value in the Dashboard.") },
+      { t: "copy", label: t("forms.registry.public_hostname"), text: configured },
+      { t: "text", small: true, text: t("presentation.connections_page.codemcp_answers_cloudflare_requests_inside_the") },
     ];
-  blocks.push({ t: "disclosure", summary: tr("Cloudflare Dashboard route"), open: configured !== "" && c?.named.routesReady !== true, blocks: guide });
+  blocks.push({ t: "disclosure", summary: t("presentation.connections_page.cloudflare_dashboard_route"), open: configured !== "" && c?.named.routesReady !== true, blocks: guide });
   return blocks;
 }
 
@@ -131,13 +131,13 @@ function quick(st: UiState): Block[] {
   const q = st.snapshot.cloudflare?.quick;
   const blocks: Block[] = [...banner(s)];
   blocks.push({ t: "facts", items: [
-    { k: tr("State"), v: q?.configured === true ? integrationStateWord(q.state ?? "starting") : tr("Not running") },
-    { k: tr("Temporary address"), v: q?.url !== undefined ? plain(q.url, 200) : tr("None") },
+    { k: t("common.state"), v: q?.configured === true ? integrationStateWord(q.state ?? "starting") : t("common.not_running") },
+    { k: t("presentation.connections_page.temporary_address"), v: q?.url !== undefined ? plain(q.url, 200) : t("common.none_2") },
   ] });
-  blocks.push({ t: "banner", tone: "warn", icon: "warning", title: tr("Development only"), text: tr("Anyone who has the temporary address AND the access token can read files of the active workspace. It has no uptime guarantee, is read-only and does not offer OAuth.") });
-  blocks.push({ t: "buttons", label: tr("Quick tunnel actions"), items: q?.configured === true
-    ? [{ label: tr("Stop"), icon: "debug-stop", action: "cloudflare.stopQuick", primary: true }]
-    : [{ label: tr("Start"), icon: "play", action: "cloudflare.startQuick" }] });
+  blocks.push({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.connections_page.development_only"), text: t("presentation.connections_page.anyone_who_has_the_temporary_address") });
+  blocks.push({ t: "buttons", label: t("presentation.connections_page.quick_tunnel_actions"), items: q?.configured === true
+    ? [{ label: t("common.stop"), icon: "debug-stop", action: "cloudflare.stopQuick", primary: true }]
+    : [{ label: t("presentation.connections_page.start"), icon: "play", action: "cloudflare.startQuick" }] });
   return blocks;
 }
 
@@ -148,7 +148,7 @@ function local(st: UiState, forms: Forms): Block[] {
   if (ban) blocks.push(ban);
   const form = forms.get("connection.local");
   if (form) blocks.push({ t: "form", form });
-  blocks.push({ t: "buttons", label: tr("Local MCP actions"), items: s?.actions.filter((a) => a.action === "gateway.copyConnection") ?? [] });
+  blocks.push({ t: "buttons", label: t("presentation.connections_page.local_mcp_actions"), items: s?.actions.filter((a) => a.action === "gateway.copyConnection") ?? [] });
   return blocks;
 }
 

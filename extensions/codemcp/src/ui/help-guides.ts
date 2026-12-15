@@ -2,7 +2,7 @@
 // path; the document lives in a `codemcp-help:` virtual provider, so nothing is written to disk, the workspace is not touched
 // and opening a guide grants, downloads and starts nothing. Guides are model-facing text and stay English.
 import * as vscode from "vscode";
-import { tr } from "../i18n.js";
+import { t } from "../i18n.js";
 import { helpGuide, helpGuides } from "../workspace/help.js";
 
 export const HELP_SCHEME = "codemcp-help";
@@ -15,20 +15,20 @@ const idOf = (uri: vscode.Uri): string => uri.path.replace(/^\//, "").replace(/\
 /** Registers the virtual document provider and the `codemcp.help.openGuide` command (argument: a guide id; none opens a picker). */
 export function registerHelpGuides(): vscode.Disposable {
   const provider = vscode.workspace.registerTextDocumentContentProvider(HELP_SCHEME, {
-    provideTextDocumentContent: (uri) => openableGuides().find((g) => g.id === idOf(uri))?.body ?? tr("This help guide does not exist."),
+    provideTextDocumentContent: (uri) => openableGuides().find((g) => g.id === idOf(uri))?.body ?? t("ui.help_guides.this_help_guide_does_not_exist"),
   });
   const command = vscode.commands.registerCommand("codemcp.help.openGuide", async (id?: unknown) => {
     let chosen: string | undefined;
     if (typeof id === "string") {
       chosen = openableGuides().find((g) => g.id === id)?.id;
       if (chosen === undefined) {
-        void vscode.window.showErrorMessage(tr("CodeMCP: there is no help guide with that id."));
+        void vscode.window.showErrorMessage(t("ui.help_guides.codemcp_there_is_no_help_guide"));
         return;
       }
     } else {
       const pick = await vscode.window.showQuickPick(
         openableGuides().map((g) => ({ label: g.title, description: g.id, detail: g.summary, id: g.id })),
-        { title: tr("CodeMCP help guides"), placeHolder: tr("Open a guide (read-only text; it grants nothing)"), matchOnDescription: true, matchOnDetail: true },
+        { title: t("ui.help_guides.codemcp_help_guides"), placeHolder: t("ui.help_guides.open_a_guide_read_only_text"), matchOnDescription: true, matchOnDetail: true },
       );
       chosen = pick?.id;
     }

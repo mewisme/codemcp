@@ -1,7 +1,7 @@
 // What happens when the person stops an operation, deactivates, reconciles or changes the permission mode. Free of `vscode`
 // so the rules can be tested: every one of these asks through a native Quick Pick (never a modal), the gateway is called only
 // after an explicit choice, dismissing or Cancel does nothing, and no message claims more than the gateway reported.
-import { tr } from "../i18n.js";
+import { t } from "../i18n.js";
 import type { OperationView } from "./models.js";
 import { isModeId, MODE_IDS, type ModeId } from "./presentation/actions.js";
 import { fullControlWarning, modeFallbacks } from "./presentation/copy.js";
@@ -38,8 +38,8 @@ const sep = <T>(label: string): Choice<T> => ({ label, separator: true });
 function item<T>(r: OperationRow): Choice<T> {
   return {
     label: `${r.kindLabel}: ${r.title}`,
-    description: tr("caller {0} · {1} · {2}", r.caller, r.terminal ? tr("ended") : tr("running {0}", r.duration), r.stateLabel),
-    detail: r.canStop ? tr("CodeMCP can stop this.") : tr("CodeMCP cannot stop this: {0}", r.stopReason ?? tr("no reason was given")),
+    description: t("ui.operations_flow.caller_caller_value_statelabel", { caller: r.caller, value: r.terminal ? t("ui.log_viewer.ended") : t("ui.operations_flow.running_duration", { duration: r.duration }), stateLabel: r.stateLabel }),
+    detail: r.canStop ? t("ui.operations_flow.codemcp_can_stop_this") : t("ui.operations_flow.codemcp_cannot_stop_this", { detail: r.stopReason ?? t("ui.operations_flow.no_reason_was_given") }),
   };
 }
 
@@ -66,21 +66,21 @@ export type StopOutcome = "stopped" | "requested" | "cancelled" | "refused";
 export async function stopOperation(d: FlowDeps, op: OperationView): Promise<StopOutcome> {
   const r = operationRow(op, d.now());
   if (!r.canStop) {
-    d.ui.warn(tr("CodeMCP cannot stop “{0}”: {1}", r.title, r.stopReason ?? tr("it cannot be stopped")));
+    d.ui.warn(t("ui.operations_flow.codemcp_cannot_stop", { title: r.title, detail: r.stopReason ?? t("ui.operations_flow.it_cannot_be_stopped") }));
     return "refused";
   }
-  const go = await d.ui.choose<boolean>(tr("Stop {0}?", r.kindLabel.toLowerCase()), tr("Cancel keeps it running. Dismissing this does nothing."), [
-    { label: tr("Cancel"), description: tr("Keep it running"), value: false },
-    { label: tr("Stop {0}", r.kindLabel.toLowerCase()), description: tr("{0} · caller {1} · running {2}", r.title, r.caller, r.duration), detail: tr("CodeMCP asks it to end and then tells you whether the end was actually observed."), value: true },
+  const go = await d.ui.choose<boolean>(t("ui.operations_flow.stop_stop_2", { stop: r.kindLabel.toLowerCase() }), t("ui.operations_flow.cancel_keeps_it_running_dismissing_this"), [
+    { label: t("ui.confirm_pick.cancel"), description: t("ui.operations_flow.keep_it_running"), value: false },
+    { label: t("ui.operations_flow.stop_stop", { stop: r.kindLabel.toLowerCase() }), description: t("ui.operations_flow.caller_running", { title: r.title, caller: r.caller, duration: r.duration }), detail: t("ui.operations_flow.codemcp_asks_it_to_end_and"), value: true },
   ]);
   if (go !== true) return "cancelled";
   const res = await d.gateway("operations.stop", { id: op.id });
   await d.refresh();
   if (res["confirmed"] === true) {
-    d.ui.info(tr("Stopped: {0}.", r.title));
+    d.ui.info(t("ui.operations_flow.stopped_title", { title: r.title }));
     return "stopped";
   }
-  d.ui.info(tr("Stop requested for “{0}”. It is not confirmed yet: the Operations page shows it as requested until its end is observed.", r.title));
+  d.ui.info(t("ui.operations_flow.stop_requested_for_it_is_not", { title: r.title }));
   return "requested";
 }
 
@@ -93,20 +93,20 @@ async function offerBlockers(d: FlowDeps, c: FlowCoordination, list: OperationVi
   const rows = list.map((o) => operationRow(o, d.now()));
   const eligible = rows.filter((r) => r.canStop);
   const pick = await d.ui.choose<"stop" | "open" | "cancel">(
-    rows.length === 1 ? tr("Deactivate is blocked by 1 running operation") : tr("Deactivate is blocked by {0} running operations", rows.length),
-    tr("Nothing has been stopped. Choose what to do."),
+    t("ui.operations_flow.deactivate_is_blocked_by_running_operations", { count: rows.length }),
+    t("ui.operations_flow.nothing_has_been_stopped_choose_what"),
     [
-      { label: tr("Stop eligible & Deactivate"), description: eligible.length > 0 ? tr("{0} of {1} can be stopped by CodeMCP ({2})", eligible.length, rows.length, byKind(eligible)) : tr("None of them can be stopped by CodeMCP"), value: "stop" },
-      { label: tr("Open Operations"), description: tr("Look at each one in the Control Center"), value: "open" },
-      { label: tr("Cancel"), description: tr("Stay active"), value: "cancel" },
-      sep(tr("Blocking operations")),
+      { label: t("ui.operations_flow.stop_eligible_deactivate"), description: eligible.length > 0 ? t("ui.operations_flow.of_can_be_stopped_by_codemcp", { count: eligible.length, count2: rows.length, value: byKind(eligible) }) : t("ui.operations_flow.none_of_them_can_be_stopped"), value: "stop" },
+      { label: t("ui.operations_flow.open_operations"), description: t("ui.operations_flow.look_at_each_one_in_the"), value: "open" },
+      { label: t("ui.confirm_pick.cancel"), description: t("ui.operations_flow.stay_active"), value: "cancel" },
+      sep(t("ui.operations_flow.blocking_operations")),
       ...rows.map((r) => item<"stop" | "open" | "cancel">(r)),
     ],
   );
   if (pick === "open") { d.openOperations(); return "opened"; }
   if (pick !== "stop") return "cancelled";
   if (eligible.length === 0) {
-    d.ui.warn(tr("None of the blocking operations can be stopped by CodeMCP, so Deactivate stays blocked. Open Operations to see why each one cannot be stopped."));
+    d.ui.warn(t("ui.operations_flow.none_of_the_blocking_operations_can"));
     return "blocked";
   }
   return deactivate(d, c, true);
@@ -122,13 +122,13 @@ async function deactivate(d: FlowDeps, c: FlowCoordination, stopEligible: boolea
     await d.refresh();
     const list = await blockers(d);
     if (list && list.length > 0) {
-      if (stopEligible) d.ui.warn(list.length === 1 ? tr("Deactivate did not complete: 1 operation is still running or could not be stopped. This window is still active.") : tr("Deactivate did not complete: {0} operations are still running or could not be stopped. This window is still active.", list.length));
+      if (stopEligible) d.ui.warn(t("ui.operations_flow.deactivate_did_not_complete_operations_are", { count: list.length }));
       return offerBlockers(d, c, list);
     }
     throw e;
   }
   await d.refresh();
-  if (stopEligible) d.ui.info(tr("Stopped what CodeMCP could stop and deactivated this workspace."));
+  if (stopEligible) d.ui.info(t("ui.operations_flow.stopped_what_codemcp_could_stop_and"));
   return "deactivated";
 }
 
@@ -144,18 +144,18 @@ export async function stopEligibleAndDeactivate(d: FlowDeps, c: FlowCoordination
   const eligible = rows.filter((r) => r.canStop);
   const stuck = rows.filter((r) => !r.canStop);
   const go = await d.ui.choose<boolean>(
-    tr("Stop eligible operations and deactivate?"),
-    tr("Cancel keeps everything as it is. Dismissing this does nothing."),
+    t("ui.operations_flow.stop_eligible_operations_and_deactivate"),
+    t("ui.operations_flow.cancel_keeps_everything_as_it_is"),
     [
-      { label: tr("Cancel"), description: tr("Keep everything running and stay active"), value: false },
+      { label: t("ui.confirm_pick.cancel"), description: t("ui.operations_flow.keep_everything_running_and_stay_active"), value: false },
       {
-        label: tr("Stop eligible & Deactivate"),
-        description: eligible.length === 0 ? tr("Nothing to stop; deactivate this workspace") : tr("Stop {0} ({1}), then deactivate", eligible.length, byKind(eligible)),
-        detail: stuck.length > 0 ? tr("{0} cannot be stopped by CodeMCP and will keep Deactivate blocked until they end.", stuck.length) : tr("Unknown outcomes are never cleared by this."),
+        label: t("ui.operations_flow.stop_eligible_deactivate"),
+        description: eligible.length === 0 ? t("ui.operations_flow.nothing_to_stop_deactivate_this_workspace") : t("ui.operations_flow.stop_then_deactivate", { count: eligible.length, value: byKind(eligible) }),
+        detail: stuck.length > 0 ? t("ui.operations_flow.cannot_be_stopped_by_codemcp_and", { count: stuck.length }) : t("ui.operations_flow.unknown_outcomes_are_never_cleared_by"),
         value: true,
       },
-      ...(eligible.length > 0 ? [sep<boolean>(tr("Will be stopped")), ...eligible.map((r) => item<boolean>(r))] : []),
-      ...(stuck.length > 0 ? [sep<boolean>(tr("Cannot be stopped by CodeMCP")), ...stuck.map((r) => item<boolean>(r))] : []),
+      ...(eligible.length > 0 ? [sep<boolean>(t("ui.operations_flow.will_be_stopped")), ...eligible.map((r) => item<boolean>(r))] : []),
+      ...(stuck.length > 0 ? [sep<boolean>(t("ui.operations_flow.cannot_be_stopped_by_codemcp")), ...stuck.map((r) => item<boolean>(r))] : []),
     ],
   );
   if (go !== true) return "cancelled";
@@ -177,23 +177,23 @@ export async function reconcileFlow(d: FlowDeps, c: FlowCoordination): Promise<R
   }
   const rows = unknown.map((o) => operationRow(o, d.now()));
   const ok = await d.ui.choose<boolean>(
-    tr("Reconcile this workspace?"),
-    tr("Only continue after you checked for yourself. CodeMCP cannot verify it for you."),
+    t("ui.operations_flow.reconcile_this_workspace"),
+    t("ui.operations_flow.only_continue_after_you_checked_for"),
     [
-      { label: tr("Cancel"), description: tr("Leave the workspace as it is"), value: false },
+      { label: t("ui.confirm_pick.cancel"), description: t("ui.operations_flow.leave_the_workspace_as_it_is"), value: false },
       {
-        label: tr("I checked: Reconcile workspace"),
-        description: rows.length > 0 ? (rows.length === 1 ? tr("1 unknown outcome will be marked reconciled by you, not stopped") : tr("{0} unknown outcomes will be marked reconciled by you, not stopped", rows.length)) : tr("No unknown operation is listed; the workspace is blocked by an interrupted run"),
-        detail: tr("Make sure no command or process started through CodeMCP is still running and that nothing it changed is half done."),
+        label: t("ui.operations_flow.i_checked_reconcile_workspace"),
+        description: rows.length > 0 ? (t("ui.operations_flow.unknown_outcomes_will_be_marked_reconciled", { count: rows.length })) : t("ui.operations_flow.no_unknown_operation_is_listed_the"),
+        detail: t("ui.operations_flow.make_sure_no_command_or_process"),
         value: true,
       },
-      ...(rows.length > 0 ? [sep<boolean>(tr("Operations with an unknown outcome")), ...rows.map((r) => item<boolean>(r))] : []),
+      ...(rows.length > 0 ? [sep<boolean>(t("ui.operations_flow.operations_with_an_unknown_outcome")), ...rows.map((r) => item<boolean>(r))] : []),
     ],
   );
   if (ok !== true) return "cancelled";
   await c.reconcile(true);
   await d.refresh();
-  d.ui.info(tr("Workspace reconciled. The unknown outcomes are recorded as reconciled by you; CodeMCP did not stop or verify anything."));
+  d.ui.info(t("ui.operations_flow.workspace_reconciled_the_unknown_outcomes_are"));
   return "reconciled";
 }
 
@@ -205,9 +205,9 @@ export type ModeOutcome = "set" | "cancelled";
 export async function setMode(d: FlowDeps, mode: ModeId): Promise<ModeOutcome> {
   const label = modeFallbacks()[mode]?.label ?? mode;
   if (mode === "full_control") {
-    const go = await d.ui.choose<boolean>(tr("Turn on Full Control?"), tr("Cancel is the default. Dismissing this changes nothing."), [
-      { label: tr("Cancel"), description: tr("Keep the current permission mode"), value: false },
-      { label: tr("Enable Full Control"), description: tr("Nothing will ask you before it runs"), detail: fullControlWarning(), value: true },
+    const go = await d.ui.choose<boolean>(t("ui.operations_flow.turn_on_full_control"), t("ui.operations_flow.cancel_is_the_default_dismissing_this"), [
+      { label: t("ui.confirm_pick.cancel"), description: t("ui.operations_flow.keep_the_current_permission_mode"), value: false },
+      { label: t("ui.operations_flow.enable_full_control"), description: t("ui.operations_flow.nothing_will_ask_you_before_it"), detail: fullControlWarning(), value: true },
     ]);
     if (go !== true) return "cancelled";
     await d.gateway("policy.set", { mode, confirmed: true });
@@ -215,16 +215,16 @@ export async function setMode(d: FlowDeps, mode: ModeId): Promise<ModeOutcome> {
     await d.gateway("policy.set", { mode });
   }
   await d.refresh();
-  d.ui.info(tr("Permission mode: {0}.", label));
+  d.ui.info(t("ui.operations_flow.permission_mode", { label }));
   return "set";
 }
 
 /** The Command Palette entry: the five presets in one list. */
 export async function chooseMode(d: FlowDeps, current: string | undefined): Promise<ModeId | undefined> {
   const fallback = modeFallbacks();
-  const pick = await d.ui.choose<ModeId>(tr("Permission mode"), tr("What may MCP clients do in this workspace without asking?"), MODE_IDS.map((id) => ({
-    label: `${fallback[id]?.label ?? id}${id === current ? ` ${tr("(current)")}` : ""}`,
-    description: id === "ask" ? tr("default") : undefined,
+  const pick = await d.ui.choose<ModeId>(t("common.permission_mode"), t("ui.operations_flow.what_may_mcp_clients_do_in"), MODE_IDS.map((id) => ({
+    label: `${fallback[id]?.label ?? id}${id === current ? ` ${t("ui.operations_flow.current")}` : ""}`,
+    description: id === "ask" ? t("ui.browser_settings.default") : undefined,
     detail: fallback[id]?.text,
     value: id,
   } as Choice<ModeId>)));

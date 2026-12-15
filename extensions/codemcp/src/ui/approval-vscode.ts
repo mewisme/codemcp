@@ -6,7 +6,7 @@ import type { ApprovalUi, DetailModel, PageContext } from "./approval-detail.js"
 import { detailHtml } from "./approval-detail.js";
 import { PREVIEW_SCHEME, type SnapshotRegistry } from "./approval-preview.js";
 import { showPreview } from "./approval-preview-vscode.js";
-import { tr } from "../i18n.js";
+import { t } from "../i18n.js";
 import { displayLanguage } from "./language.js";
 import { legacyWebview } from "../webview-legacy/host/page.js";
 
@@ -78,7 +78,7 @@ export function openThemedPage(extensionUri: vscode.Uri, viewType: string, title
 export function vscodeApprovalUi(extensionUri: vscode.Uri, registry: SnapshotRegistry): ApprovalUi {
   return {
     openDetail(model: DetailModel, onMessage, signal) {
-      const page = openThemedPage(extensionUri, APPROVAL_DETAIL_TYPE, tr("CodeMCP approval"), (ctx) => detailHtml(ctx, model), onMessage, signal);
+      const page = openThemedPage(extensionUri, APPROVAL_DETAIL_TYPE, t("ui.approval_vscode.codemcp_approval"), (ctx) => detailHtml(ctx, model), onMessage, signal);
       return { panel: page.token, closed: page.closed, openPreview: (target) => showPreview(registry, target, page.panel) };
     },
 

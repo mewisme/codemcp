@@ -5,7 +5,7 @@
  * Nothing in this module starts a browser by itself and nothing picks one for the user.
  */
 import { sanitizeDiagnostic } from "@codemcp/protocol";
-import { tr } from "../i18n.js";
+import { t } from "../i18n.js";
 
 export interface BrowserSettingsUi {
   /** Shows a list; resolves to the chosen item's key, or undefined when dismissed. */
@@ -60,9 +60,9 @@ function candidates(reply: Record<string, unknown>): Candidate[] {
 }
 
 export function describeCandidate(c: Candidate): { label: string; description: string } {
-  const where = c.trust === "system" ? tr("system install") : tr("user-writable location");
-  const state = c.probe.state === "ok" ? tr("DevTools probe passed") : c.probe.state === "failed" ? tr("probe failed: {0}", c.probe.reason ?? tr("unknown")) : tr("not probed yet");
-  return { label: `${c.name}${c.version ? ` ${c.version}` : ""}${c.selected ? `  ${tr("(selected)")}` : ""}`, description: `${where} · ${state}` };
+  const where = c.trust === "system" ? t("ui.browser_settings.system_install") : t("ui.browser_settings.user_writable_location");
+  const state = c.probe.state === "ok" ? t("ui.browser_settings.devtools_probe_passed") : c.probe.state === "failed" ? t("ui.browser_settings.probe_failed", { detail: c.probe.reason ?? t("common.unknown") }) : t("ui.browser_settings.not_probed_yet");
+  return { label: `${c.name}${c.version ? ` ${c.version}` : ""}${c.selected ? `  ${t("ui.browser_settings.selected")}` : ""}`, description: `${where} · ${state}` };
 }
 
 /** Lists the installed browsers the gateway found (nothing is started). */
@@ -78,40 +78,40 @@ export async function rescan(d: BrowserSettingsDeps): Promise<Candidate[]> {
 export async function chooseInstalledBrowser(d: BrowserSettingsDeps): Promise<boolean> {
   const list = await rescan(d);
   if (list.length === 0) {
-    d.ui.warn(tr("CodeMCP found no installed Chromium-based browser. You can still use the editor's Integrated Browser."));
+    d.ui.warn(t("ui.browser_settings.codemcp_found_no_installed_chromium_based"));
     return false;
   }
   const key = await d.ui.pick(
     list.map((c) => ({ key: c.id, ...describeCandidate(c), detail: c.vendor })),
-    tr("Choose the installed browser CodeMCP may start (it is tested first)"),
+    t("ui.browser_settings.choose_the_installed_browser_codemcp_may"),
   );
   const chosen = list.find((c) => c.id === key);
   if (!chosen) return false;
   let consent = false;
   if (chosen.trust !== "system") {
     consent = await d.ui.confirm(
-      tr("Run {0} once to test it?", chosen.name),
-      tr("This program is in a location your own processes can modify. CodeMCP will start it once, headless, in a throw-away profile to see whether it can be driven, then stop it."),
-      tr("Test it"),
+      t("ui.browser_settings.run_once_to_test_it", { name: chosen.name }),
+      t("ui.browser_settings.this_program_is_in_a_location"),
+      t("ui.browser_settings.test_it"),
     );
     if (!consent) return false;
   }
   const result = await d.gateway("browser.probe", { id: chosen.id, consent });
   if (result["ok"] !== true) {
-    d.ui.warn(tr("{0} cannot be used: {1}", chosen.name, sanitizeDiagnostic(str(result["reason"]) ?? tr("the DevTools probe failed"))));
+    d.ui.warn(t("ui.browser_settings.cannot_be_used", { name: chosen.name, used: sanitizeDiagnostic(str(result["reason"]) ?? t("ui.browser_settings.the_devtools_probe_failed")) }));
     return false;
   }
   const path = str(result["path"]);
   if (!path) return false;
   const go = await d.ui.confirm(
-    tr("Let CodeMCP start {0}?", chosen.name),
-    tr("Installed browsers are off by default. If you continue, CodeMCP may start this browser with its own private profile when you ask it to (never your normal profile, never because the Integrated Browser failed). You can turn this off any time in Settings."),
-    tr("Use this browser"),
+    t("ui.browser_settings.let_codemcp_start", { name: chosen.name }),
+    t("ui.browser_settings.installed_browsers_are_off_by_default"),
+    t("ui.browser_settings.use_this_browser"),
   );
   if (!go) return false;
   await d.update("browser.external.executablePath", path);
   await d.update("browser.external.enabled", true);
-  d.ui.info(tr("CodeMCP will use {0} when the installed browser is selected as the backend.", chosen.name));
+  d.ui.info(t("ui.browser_settings.codemcp_will_use_when_the_installed", { name: chosen.name }));
   return true;
 }
 
@@ -120,14 +120,14 @@ export async function chooseBackend(d: BrowserSettingsDeps): Promise<boolean> {
   const current = d.setting<string>("browser.backend") ?? "integrated";
   const key = await d.ui.pick(
     [
-      { key: "integrated", label: tr("Integrated Browser"), description: current === "integrated" ? tr("current · default") : tr("default"), detail: tr("The editor's own browser tab. Needs a VS Code that ships it.") },
-      { key: "external", label: tr("Installed browser"), description: current === "external" ? tr("current") : tr("off until you choose one"), detail: tr("A Chromium-based browser you enabled and selected. Never used as a fallback.") },
+      { key: "integrated", label: t("common.integrated_browser"), description: current === "integrated" ? t("ui.browser_settings.current_default") : t("ui.browser_settings.default"), detail: t("ui.browser_settings.the_editor_s_own_browser_tab") },
+      { key: "external", label: t("common.installed_browser"), description: current === "external" ? t("ui.browser_settings.current") : t("ui.browser_settings.off_until_you_choose_one_label"), detail: t("ui.browser_settings.a_chromium_based_browser_you_enabled") },
     ],
-    tr("Which browser should CodeMCP use?"),
+    t("ui.browser_settings.which_browser_should_codemcp_use"),
   );
   if (key !== "integrated" && key !== "external") return false;
   if (key === "external" && !(d.setting<boolean>("browser.external.enabled") ?? false)) {
-    d.ui.warn(tr("Installed browsers are off. Use “Choose Installed Browser…” first; nothing is started until you do."));
+    d.ui.warn(t("ui.browser_settings.installed_browsers_are_off_use_choose"));
     return false;
   }
   await d.update("browser.backend", key);
@@ -139,11 +139,11 @@ export async function testBackend(d: BrowserSettingsDeps): Promise<{ ok: boolean
   const r = await d.gateway("browser.test", {});
   const adapter = str(r["adapter"]) ?? "browser";
   if (r["ok"] === true) {
-    const message = adapter === "integrated" ? tr("The Integrated Browser opened and closed a test tab.") : tr("The installed browser opened and closed a test tab.");
+    const message = adapter === "integrated" ? t("ui.browser_settings.the_integrated_browser_opened_and_closed") : t("ui.browser_settings.the_installed_browser_opened_and_closed");
     d.ui.info(message);
     return { ok: true, message };
   }
-  const message = tr("The {0} is not usable: {1}", adapter === "integrated" ? tr("Integrated Browser") : tr("installed browser"), sanitizeDiagnostic(str(r["message"]) ?? tr("unknown reason")));
+  const message = t("ui.browser_settings.the_is_not_usable", { value: adapter === "integrated" ? t("common.integrated_browser") : t("ui.browser_settings.installed_browser"), usable: sanitizeDiagnostic(str(r["message"]) ?? t("ui.browser_settings.unknown_reason")) });
   d.ui.warn(message);
   return { ok: false, message };
 }

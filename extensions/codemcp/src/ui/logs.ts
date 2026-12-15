@@ -3,7 +3,7 @@
 // printed: opening or clearing one never touches the run or its terminal, so neither asks first.
 import * as vscode from "vscode";
 import { sanitizeDiagnostic } from "@codemcp/protocol";
-import { tr } from "../i18n.js";
+import { t } from "../i18n.js";
 import type { FlowUi } from "./operations-flow.js";
 import { LOG_SCHEME, LogViewer, logChoices, logIdOf, logUri, resolveLog } from "./log-viewer.js";
 import type { LogInfo } from "../workspace/exec-log.js";
@@ -15,7 +15,7 @@ export interface LogsDeps {
   refresh(): Promise<void>;
 }
 
-const err = (e: unknown): string => sanitizeDiagnostic(e instanceof Error ? e.message : tr("request failed"));
+const err = (e: unknown): string => sanitizeDiagnostic(e instanceof Error ? e.message : t("common.request_failed"));
 
 /** A log id, an operation or process id (a button or a sidebar row), or nothing (a Command Palette run). */
 function argOf(arg: unknown): string | undefined {
@@ -50,7 +50,7 @@ export function registerLogs(context: vscode.ExtensionContext, d: LogsDeps): voi
     clearTimeout: (h) => clearTimeout(h as NodeJS.Timeout),
   });
   const guard = (what: string, fn: () => Promise<void>) => async (): Promise<void> => {
-    try { await fn(); } catch (e) { void vscode.window.showErrorMessage(tr("CodeMCP: could not {0}: {1}", what, err(e))); }
+    try { await fn(); } catch (e) { void vscode.window.showErrorMessage(t("common.codemcp_could_not", { what, detail: err(e) })); }
   };
   const list = async (): Promise<LogInfo[]> => {
     const r = await d.host("inspect.logs", {});
@@ -63,10 +63,10 @@ export function registerLogs(context: vscode.ExtensionContext, d: LogsDeps): voi
     const restarted = typeof r["restarted"] === "number" ? r["restarted"] : 0;
     viewer.clearedAll();
     void vscode.window.showInformationMessage(removed === 0 && restarted === 0
-      ? tr("CodeMCP: there were no logs to clear.")
+      ? t("ui.logs.codemcp_there_were_no_logs_to")
       : scope === "all"
-        ? tr("CodeMCP: logs of all workspaces cleared: {0} removed, {1} of runs still going emptied (they keep recording). No run was stopped.", removed, restarted)
-        : tr("CodeMCP: logs of this workspace cleared: {0} removed, {1} of runs still going emptied (they keep recording). No run was stopped.", removed, restarted));
+        ? t("ui.logs.codemcp_logs_of_all_workspaces_cleared", { removed, restarted })
+        : t("ui.logs.codemcp_logs_of_this_workspace_cleared", { removed, restarted }));
     await d.refresh().catch(() => undefined);
   };
 
@@ -82,34 +82,34 @@ export function registerLogs(context: vscode.ExtensionContext, d: LogsDeps): voi
     }),
     vscode.workspace.onDidCloseTextDocument((doc) => { const id = idOfDoc(doc); if (id !== undefined) viewer.closed(id); }),
     vscode.window.onDidChangeVisibleTextEditors((editors) => viewer.visibleChanged(editors.flatMap((e) => { const id = idOfDoc(e.document); return id === undefined ? [] : [id]; }))),
-    vscode.commands.registerCommand("codemcp.logs.open", (arg?: unknown) => guard(tr("open the log"), async () => {
+    vscode.commands.registerCommand("codemcp.logs.open", (arg?: unknown) => guard(t("ui.logs.open_the_log"), async () => {
       const logs = await list();
       const wanted = argOf(arg);
       let log: LogInfo | undefined;
       if (wanted !== undefined) {
         log = resolveLog(logs, wanted);
-        if (!log) { void vscode.window.showInformationMessage(tr("CodeMCP: no log is stored for this run. It may have been cleared or have expired, or logging was off; the run itself is not affected.")); return; }
+        if (!log) { void vscode.window.showInformationMessage(t("ui.logs.codemcp_no_log_is_stored_for")); return; }
       } else {
-        if (logs.length === 0) { void vscode.window.showInformationMessage(tr("CodeMCP: there are no execution logs yet.")); return; }
-        const id = await d.ui.choose<string>(tr("Open an execution log"), tr("Choose a log. It opens read-only beside your editor."), logChoices(logs, Date.now()));
+        if (logs.length === 0) { void vscode.window.showInformationMessage(t("ui.logs.codemcp_there_are_no_execution_logs")); return; }
+        const id = await d.ui.choose<string>(t("ui.logs.open_an_execution_log"), t("ui.logs.choose_a_log_it_opens_read"), logChoices(logs, Date.now()));
         log = logs.find((l) => l.id === id);
         if (!log) return;
       }
       await viewer.open(log.id);
     })()),
-    vscode.commands.registerCommand("codemcp.logs.clear", (arg?: unknown) => guard(tr("clear the logs"), async () => {
+    vscode.commands.registerCommand("codemcp.logs.clear", (arg?: unknown) => guard(t("ui.logs.clear_the_logs"), async () => {
       const given = argOf(arg);
       if (given === "workspace" || given === "all") { await clear(given); return; }
       const r = await d.host("inspect.logs", {});
       const logs = Array.isArray(r["logs"]) ? (r["logs"] as LogInfo[]) : [];
       const here = typeof r["currentWorkspace"] === "string" ? logs.filter((l) => l.workspace === r["currentWorkspace"]).length : 0;
-      const scope = await d.ui.choose<"workspace" | "all">(tr("Clear execution logs"), tr("Choose what to clear. No run is stopped and no terminal is changed."), [
-        { label: tr("Logs of this workspace"), description: tr("{0} logs", here), value: "workspace" },
-        { label: tr("Logs of all workspaces"), description: tr("{0} logs", logs.length), value: "all" },
+      const scope = await d.ui.choose<"workspace" | "all">(t("ui.logs.clear_execution_logs"), t("ui.logs.choose_what_to_clear_no_run"), [
+        { label: t("ui.logs.logs_of_this_workspace"), description: t("ui.logs.here_logs", { here }), value: "workspace" },
+        { label: t("ui.logs.logs_of_all_workspaces"), description: t("ui.logs.here_logs", { here: logs.length }), value: "all" },
       ]);
       if (scope !== undefined) await clear(scope);
     })()),
-    vscode.commands.registerCommand("codemcp.logs.clearWorkspace", guard(tr("clear the logs"), () => clear("workspace"))),
-    vscode.commands.registerCommand("codemcp.logs.clearAll", guard(tr("clear the logs"), () => clear("all"))),
+    vscode.commands.registerCommand("codemcp.logs.clearWorkspace", guard(t("ui.logs.clear_the_logs"), () => clear("workspace"))),
+    vscode.commands.registerCommand("codemcp.logs.clearAll", guard(t("ui.logs.clear_the_logs"), () => clear("all"))),
   );
 }

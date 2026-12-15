@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
 import { sanitizeDiagnostic } from "@codemcp/protocol";
 import { confirmPick } from "./flow-vscode.js";
-import { tr } from "../i18n.js";
+import { t } from "../i18n.js";
 
 export interface ManageDeps {
   /** Calls the workspace host (bound to this window). */
@@ -12,13 +12,13 @@ export interface ManageDeps {
 
 type Mem = { id: string; scope: string; kind: string; text: string; source: string; principal: string; confidence: number; verified: boolean; createdAtUnixMs: number };
 
-const problem = (e: unknown): string => sanitizeDiagnostic(e instanceof Error ? e.message : tr("request failed"));
+const problem = (e: unknown): string => sanitizeDiagnostic(e instanceof Error ? e.message : t("common.request_failed"));
 
 async function guarded(what: string, fn: () => Promise<void>): Promise<void> {
   try {
     await fn();
   } catch (e) {
-    void vscode.window.showErrorMessage(tr("CodeMCP: could not {0}: {1}", what, problem(e)));
+    void vscode.window.showErrorMessage(t("common.codemcp_could_not", { what, detail: problem(e) }));
   }
 }
 
@@ -26,7 +26,7 @@ async function guarded(what: string, fn: () => Promise<void>): Promise<void> {
 export function registerManagement(context: vscode.ExtensionContext, d: ManageDeps): void {
   const mem = async (method: string, args: Record<string, unknown> = {}): Promise<Record<string, unknown>> => {
     const identity = d.identity();
-    if (!identity) throw new Error(tr("this window is not attached to the gateway yet"));
+    if (!identity) throw new Error(t("ui.manage.this_window_is_not_attached_to"));
     return d.call("memory.call", { identity, method, args });
   };
 
@@ -34,52 +34,52 @@ export function registerManagement(context: vscode.ExtensionContext, d: ManageDe
     const list = (await mem("list", { limit: 100 }))["memories"] as Mem[];
     type Item = vscode.QuickPickItem & { action: "add" | "export" | "import" | "adopt" | "mem"; m?: Mem };
     const items: Item[] = [
-      { label: tr("$(add) Add a memory"), action: "add" },
-      { label: tr("$(export) Export memory to a file"), action: "export" },
-      { label: tr("$(cloud-download) Import memory from a file"), action: "import" },
-      { label: tr("$(history) Adopt memory from another workspace's database"), action: "adopt" },
+      { label: t("ui.manage.add_add_a_memory"), action: "add" },
+      { label: t("ui.manage.export_export_memory_to_a_file"), action: "export" },
+      { label: t("ui.manage.cloud_download_import_memory_from_a"), action: "import" },
+      { label: t("ui.manage.history_adopt_memory_from_another_workspace"), action: "adopt" },
       { label: "", kind: vscode.QuickPickItemKind.Separator, action: "mem" },
-      ...list.map((m): Item => ({ label: `${m.verified ? "$(verified)" : "$(question)"} ${m.text.replace(/\s+/g, " ").slice(0, 80)}`, description: `${m.scope} · ${m.kind}`, detail: `${m.verified ? tr("verified by you") : tr("UNVERIFIED claim from {0} ({1}), confidence {2}", m.source, m.principal, m.confidence)} · ${new Date(m.createdAtUnixMs).toLocaleString()}`, action: "mem", m })),
+      ...list.map((m): Item => ({ label: `${m.verified ? "$(verified)" : "$(question)"} ${m.text.replace(/\s+/g, " ").slice(0, 80)}`, description: `${m.scope} · ${m.kind}`, detail: `${m.verified ? t("ui.manage.verified_by_you") : t("ui.manage.unverified_claim_from_confidence", { source: m.source, principal: m.principal, confidence: m.confidence })} · ${new Date(m.createdAtUnixMs).toLocaleString()}`, action: "mem", m })),
     ];
-    const pick = await vscode.window.showQuickPick(items, { title: tr("CodeMCP memory (private to this workspace, never stored in the project)"), placeHolder: list.length ? tr("Select a memory to edit, verify or delete") : tr("No memories yet") });
+    const pick = await vscode.window.showQuickPick(items, { title: t("ui.manage.codemcp_memory_private_to_this_workspace"), placeHolder: list.length ? t("ui.manage.select_a_memory_to_edit_verify") : t("ui.manage.no_memories_yet") });
     if (!pick) return;
     if (pick.action === "add") {
-      const text = await vscode.window.showInputBox({ title: tr("Add a memory"), prompt: tr("Credentials and secrets are refused"), ignoreFocusOut: true });
+      const text = await vscode.window.showInputBox({ title: t("ui.manage.add_a_memory"), prompt: t("ui.manage.credentials_and_secrets_are_refused"), ignoreFocusOut: true });
       if (text) await mem("save", { text, kind: "fact", confidence: 1 });
     } else if (pick.action === "export") {
       const doc = await mem("export");
-      const uri = await vscode.window.showSaveDialog({ title: tr("Export CodeMCP memory"), filters: { JSON: ["json"] }, saveLabel: tr("Export") });
+      const uri = await vscode.window.showSaveDialog({ title: t("ui.manage.export_codemcp_memory"), filters: { JSON: ["json"] }, saveLabel: t("common.export") });
       if (uri) await vscode.workspace.fs.writeFile(uri, new TextEncoder().encode(JSON.stringify(doc, null, 2)));
     } else if (pick.action === "import") {
-      const picked = await vscode.window.showOpenDialog({ title: tr("Import CodeMCP memory"), canSelectMany: false, filters: { JSON: ["json"] }, openLabel: tr("Import") });
+      const picked = await vscode.window.showOpenDialog({ title: t("ui.manage.import_codemcp_memory"), canSelectMany: false, filters: { JSON: ["json"] }, openLabel: t("ui.manage.import") });
       const file = picked?.[0];
       if (!file) return;
       const bytes = await vscode.workspace.fs.readFile(file);
-      if (bytes.byteLength > 8 * 1024 * 1024) throw new Error(tr("the file is too large to be a memory export"));
+      if (bytes.byteLength > 8 * 1024 * 1024) throw new Error(t("ui.manage.the_file_is_too_large_to"));
       const doc = JSON.parse(new TextDecoder().decode(bytes)) as unknown;
-      const ok = await confirmPick(tr("Import memories into this workspace?"), tr("Entries are re-checked (credentials are skipped), added as unverified imports, and nothing existing changes."), tr("Import"));
+      const ok = await confirmPick(t("ui.manage.import_memories_into_this_workspace"), t("ui.manage.entries_are_re_checked_credentials_are"), t("ui.manage.import"));
       if (ok) {
         const r = await mem("import", { document: doc });
-        void vscode.window.showInformationMessage(tr("CodeMCP: imported {0} memories, skipped {1}.", String(r["added"]), String(r["skipped"])));
+        void vscode.window.showInformationMessage(t("ui.manage.codemcp_imported_memories_skipped", { imported: String(r["added"]), skipped: String(r["skipped"]) }));
       }
     } else if (pick.action === "adopt") {
-      const picked = await vscode.window.showOpenDialog({ title: tr("Memory database of the previous workspace (memory.sqlite)"), canSelectMany: false, openLabel: tr("Adopt") });
+      const picked = await vscode.window.showOpenDialog({ title: t("ui.manage.memory_database_of_the_previous_workspace"), canSelectMany: false, openLabel: t("ui.manage.adopt") });
       const file = picked?.[0];
       if (!file) return;
-      const ok = await confirmPick(tr("Copy durable memories from that database into this workspace?"), tr("The other database is only read."), tr("Adopt"));
+      const ok = await confirmPick(t("ui.manage.copy_durable_memories_from_that_database"), t("ui.manage.the_other_database_is_only_read"), t("ui.manage.adopt"));
       if (ok) {
         const r = await mem("adopt", { path: file.fsPath });
-        void vscode.window.showInformationMessage(tr("CodeMCP: adopted {0} memories, skipped {1}.", String(r["added"]), String(r["skipped"])));
+        void vscode.window.showInformationMessage(t("ui.manage.codemcp_adopted_memories_skipped", { adopted: String(r["added"]), skipped: String(r["skipped"]) }));
       }
     } else if (pick.m) {
       const m = pick.m;
-      const editLabel = tr("Edit text");
-      const verifyLabel = tr("Verify as correct");
-      const deleteLabel = tr("Delete");
+      const editLabel = t("ui.manage.edit_text");
+      const verifyLabel = t("ui.manage.verify_as_correct");
+      const deleteLabel = t("ui.manage.delete");
       const act = await vscode.window.showQuickPick([m.verified ? editLabel : verifyLabel, ...(m.verified ? [] : [editLabel]), deleteLabel], { title: m.text.slice(0, 80) });
       if (act === verifyLabel) await mem("update", { id: m.id, verified: true, confidence: 1 });
       else if (act === editLabel) {
-        const text = await vscode.window.showInputBox({ title: tr("Edit memory (your edit makes it a verified fact)"), value: m.text, ignoreFocusOut: true });
+        const text = await vscode.window.showInputBox({ title: t("ui.manage.edit_memory_your_edit_makes_it"), value: m.text, ignoreFocusOut: true });
         if (text && text !== m.text) await mem("update", { id: m.id, text, verified: true, confidence: 1 });
       } else if (act === deleteLabel) await mem("delete", { id: m.id });
     }
@@ -89,26 +89,26 @@ export function registerManagement(context: vscode.ExtensionContext, d: ManageDe
     const r = await d.call("skills.list", {});
     const list = r["skills"] as { name: string; description: string; scope: string; location: string; shadows: string[]; userInvocable: boolean; disableModelInvocation: boolean }[];
     const problems = r["problems"] as { location: string; reason: string }[];
-    const items: vscode.QuickPickItem[] = list.map((s) => ({ label: `$(book) ${s.name}`, description: `${s.scope} · ${s.location}${s.userInvocable ? "" : ` · ${tr("hidden from / menu")}`}${s.disableModelInvocation ? ` · ${tr("manual only")}` : ""}`, detail: `${s.description}${s.shadows.length ? `\n${tr("Hides: {0}", s.shadows.join(", "))}` : ""}` }));
-    for (const p of problems) items.push({ label: `$(warning) ${p.location}`, description: tr("not loaded"), detail: p.reason });
-    await vscode.window.showQuickPick(items, { title: tr("CodeMCP skills (project overrides personal; the same list MCP clients see)"), placeHolder: items.length ? tr("Skills found") : tr("No skills found in .github/skills, .claude/skills, .agents/skills or the personal equivalents") });
+    const items: vscode.QuickPickItem[] = list.map((s) => ({ label: `$(book) ${s.name}`, description: `${s.scope} · ${s.location}${s.userInvocable ? "" : ` · ${t("ui.manage.hidden_from_menu")}`}${s.disableModelInvocation ? ` · ${t("ui.manage.manual_only")}` : ""}`, detail: `${s.description}${s.shadows.length ? `\n${t("ui.manage.hides_hides", { hides: s.shadows.join(", ") })}` : ""}` }));
+    for (const p of problems) items.push({ label: `$(warning) ${p.location}`, description: t("ui.manage.not_loaded"), detail: p.reason });
+    await vscode.window.showQuickPick(items, { title: t("ui.manage.codemcp_skills_project_overrides_personal_the"), placeHolder: items.length ? t("ui.manage.skills_found") : t("ui.manage.no_skills_found_in_github_skills") });
   };
 
   type Agent = { agentId: string; state: string; provider: string; statusMessage?: string; parentId?: string; controller?: string; turnCount?: number; attempt?: number };
   const agents = async (): Promise<void> => {
     const identity = d.identity();
-    if (!identity) throw new Error(tr("this window is not attached to the gateway yet"));
+    if (!identity) throw new Error(t("ui.manage.this_window_is_not_attached_to"));
     const list = (await d.call("agents.monitor", { identity }))["agents"] as Agent[];
     const active = (a: Agent): boolean => ["queued", "starting", "working", "awaiting_login", "needs_user_action"].includes(a.state);
     const items = list.map((a) => ({
       label: `${active(a) ? "$(sync~spin)" : a.state === "failed" || a.state === "interrupted" || a.state === "provider_blocked" ? "$(error)" : "$(check)"} ${a.agentId}`,
-      description: `${a.state} · ${a.provider}${a.parentId ? ` · ${tr("child of {0}", a.parentId)}` : ""}`,
-      detail: `${a.statusMessage ?? ""} · ${tr("started by {0}", a.controller ?? tr("unknown"))}`,
+      description: `${a.state} · ${a.provider}${a.parentId ? ` · ${t("ui.manage.child_of", { parentId: a.parentId })}` : ""}`,
+      detail: `${a.statusMessage ?? ""} · ${t("ui.manage.started_by", { value: a.controller ?? t("common.unknown") })}`,
       a,
     }));
-    const pick = await vscode.window.showQuickPick(items, { title: tr("CodeMCP chat tasks (every task of this workspace, whoever created it)"), placeHolder: items.length ? tr("Select an unfinished task to cancel it (open its chat from the Agent Tasks view)") : tr("No chat tasks yet") });
+    const pick = await vscode.window.showQuickPick(items, { title: t("ui.manage.codemcp_chat_tasks_every_task_of"), placeHolder: items.length ? t("ui.manage.select_an_unfinished_task_to_cancel") : t("common.no_chat_tasks_yet") });
     if (!pick || !active(pick.a)) return;
-    const ok = await confirmPick(tr("Cancel task {0}?", pick.a.agentId), tr("It stops waiting for you; nothing was sent by CodeMCP."), tr("Cancel task"));
+    const ok = await confirmPick(t("ui.manage.cancel_task", { agentId: pick.a.agentId }), t("ui.manage.it_stops_waiting_for_you_nothing"), t("common.cancel_task"));
     if (ok) await d.call("agents.monitor", { identity, cancel: pick.a.agentId });
   };
 
@@ -118,17 +118,17 @@ export function registerManagement(context: vscode.ExtensionContext, d: ManageDe
     const ch = (channel ??= vscode.window.createOutputChannel("CodeMCP Context"));
     ch.clear();
     const sources = r["sources"] as { id: string; bytes: number; budget: number; truncated: boolean; cached: boolean; ms: number; origin: string }[];
-    ch.appendLine(tr("Context selection: {0} of {1} bytes; dropped: {2}", String(r["totalBytes"]), String(r["maxBytes"]), (r["droppedSources"] as string[]).join(", ") || tr("none")));
-    for (const s of sources) ch.appendLine(`- ${s.id}: ${tr("{0}/{1} bytes", s.bytes, s.budget)}${s.truncated ? ` ${tr("(truncated)")}` : ""}, ${s.cached ? tr("cache hit") : tr("computed")}, ${tr("{0} ms", s.ms)} — ${s.origin}`);
-    ch.appendLine(`\n${tr("----- what an MCP client receives from project_context -----")}\n`);
+    ch.appendLine(t("ui.manage.context_selection_of_bytes_dropped", { selection: String(r["totalBytes"]), value: String(r["maxBytes"]), dropped: (r["droppedSources"] as string[]).join(", ") || t("common.none") }));
+    for (const s of sources) ch.appendLine(`- ${s.id}: ${t("ui.manage.bytes_budget_bytes", { bytes: s.bytes, budget: s.budget })}${s.truncated ? ` ${t("ui.manage.truncated")}` : ""}, ${s.cached ? t("ui.manage.cache_hit") : t("ui.manage.computed")}, ${t("common.value_ms", { value: s.ms })} — ${s.origin}`);
+    ch.appendLine(`\n${t("ui.manage.what_an_mcp_client_receives_from")}\n`);
     ch.appendLine(String(r["text"]));
     ch.show(true);
   };
 
   context.subscriptions.push(
-    vscode.commands.registerCommand("codemcp.memory.manage", () => guarded(tr("manage memory"), manage)),
-    vscode.commands.registerCommand("codemcp.agents.monitor", () => guarded(tr("show agents"), agents)),
-    vscode.commands.registerCommand("codemcp.skills.list", () => guarded(tr("list skills"), skills)),
-    vscode.commands.registerCommand("codemcp.context.debug", () => guarded(tr("build the context preview"), debugContext)),
+    vscode.commands.registerCommand("codemcp.memory.manage", () => guarded(t("ui.manage.manage_memory"), manage)),
+    vscode.commands.registerCommand("codemcp.agents.monitor", () => guarded(t("ui.manage.show_agents"), agents)),
+    vscode.commands.registerCommand("codemcp.skills.list", () => guarded(t("ui.manage.list_skills"), skills)),
+    vscode.commands.registerCommand("codemcp.context.debug", () => guarded(t("ui.manage.build_the_context_preview"), debugContext)),
   );
 }

@@ -2,7 +2,7 @@
 // summaries as the sidebar. Only the facts of the page being shown are included (the host fetches nothing else), and no token,
 // key, cookie, URL query or local path is ever put in a block.
 import { aboutRows, diagnosticsChecks, elapsed, fallbacks, gatewayVersionMismatch, healthWord, redactReport, type Health, type UiState } from "../models.js";
-import { tr } from "../../i18n.js";
+import { t } from "../../i18n.js";
 import type { Button, Route } from "./actions.js";
 import { integrationStateWord, loginExplainer, manualChatNote, manualChatSteps, modeWord, plain, plainFull, ago, truncate } from "./copy.js";
 import type { Badge, Block, Forms, GridRow, Item, NavGroup, Page, Shell, Tone } from "./blocks.js";
@@ -43,26 +43,26 @@ export const freshView = (): ViewState => ({ agentFilter: "all", activityFilter:
 
 export function titleOf(route: Route): string {
   switch (route) {
-    case "overview": return tr("Overview");
-    case "operations": return tr("Operations");
-    case "permissions": return tr("Permissions");
-    case "connections": return tr("Connections");
-    case "authentication": return tr("Authentication");
-    case "settings": return tr("Settings");
-    case "runtimes": return tr("Runtimes & Assets");
-    case "agents": return tr("Chat Tasks");
-    case "managed": return tr("Managed Agents");
-    case "providers": return tr("Providers");
-    case "browser": return tr("Browser");
-    case "telegram": return tr("Telegram");
-    case "diagnostics": return tr("Diagnostics");
-    case "about": return tr("About");
-    case "tools.activity": return tr("Activity & Approvals");
-    case "tools.reviews": return tr("Reviews & Experiments");
-    case "tools.changes": return tr("Changes");
-    case "tools.capabilities": return tr("Capabilities");
-    case "tools.skills": return tr("Skills");
-    case "tools.memory": return tr("Memory");
+    case "overview": return t("common.overview");
+    case "operations": return t("common.operations");
+    case "permissions": return t("common.permissions");
+    case "connections": return t("presentation.connections_page.connections");
+    case "authentication": return t("presentation.pages.authentication");
+    case "settings": return t("presentation.pages.settings");
+    case "runtimes": return t("presentation.pages.runtimes_assets");
+    case "agents": return t("presentation.pages.chat_tasks_2");
+    case "managed": return t("presentation.pages.managed_agents");
+    case "providers": return t("presentation.pages.providers");
+    case "browser": return t("common.browser");
+    case "telegram": return t("presentation.pages.telegram");
+    case "diagnostics": return t("common.diagnostics");
+    case "about": return t("presentation.pages.about");
+    case "tools.activity": return t("presentation.pages.activity_approvals");
+    case "tools.reviews": return t("presentation.pages.reviews_experiments");
+    case "tools.changes": return t("presentation.activity_page.changes");
+    case "tools.capabilities": return t("presentation.pages.capabilities");
+    case "tools.skills": return t("presentation.pages.skills");
+    case "tools.memory": return t("presentation.pages.memory");
   }
 }
 /** The sections of "Tools & Data": one nav entry opens the first, tabs on each page switch between them. */
@@ -81,18 +81,18 @@ function itemOf(s: Summary, extra: Partial<Item> = {}): Item {
 /** "3 running" / "Nothing running", the same words wherever operations are summarised. */
 function operationsStatus(st: UiState): { status: string; tone: Tone; icon: string } {
   const o = operationsView(st);
-  if (o.state === "unavailable") return { status: tr("Unavailable"), tone: "neutral", icon: "warning" };
-  if (o.state === "loading") return { status: tr("Checking…"), tone: "neutral", icon: "sync" };
-  if (o.unknown > 0) return { status: o.unknown === 1 ? tr("1 unknown outcome") : tr("{0} unknown outcomes", o.unknown), tone: "error", icon: "question" };
-  return o.running > 0 ? { status: tr("{0} running", o.running), tone: o.blocking > 0 ? "warn" : "neutral", icon: "sync" } : { status: tr("Nothing running"), tone: "ok", icon: "pass" };
+  if (o.state === "unavailable") return { status: t("common.unavailable"), tone: "neutral", icon: "warning" };
+  if (o.state === "loading") return { status: t("common.checking"), tone: "neutral", icon: "sync" };
+  if (o.unknown > 0) return { status: t("presentation.pages.unknown_outcomes", { count: o.unknown }), tone: "error", icon: "question" };
+  return o.running > 0 ? { status: t("common.running_running", { running: o.running }), tone: o.blocking > 0 ? "warn" : "neutral", icon: "sync" } : { status: t("presentation.pages.nothing_running"), tone: "ok", icon: "pass" };
 }
 
 /** One line for the Runtimes & Assets card: only what the workspace host reported. */
 function runtimesStatus(st: UiState): string {
   const f = st.runtimes;
-  if (!f) return tr("Open it to check");
+  if (!f) return t("presentation.pages.open_it_to_check");
   const ready = f.runtimes.filter((r) => r.state === "ready").length;
-  return tr("{0} of {1} runtimes ready", ready, f.runtimes.length);
+  return t("presentation.pages.of_runtimes_ready", { ready, count: f.runtimes.length });
 }
 
 export function shellOf(st: UiState, route: Route): Shell {
@@ -106,21 +106,21 @@ export function shellOf(st: UiState, route: Route): Shell {
   const pv = policyView(st);
   const ops = operationsStatus(st);
   const waiting = approvalsWaiting(st);
-  const item = (to: Route, icon: string, badge?: number, badgeLabel?: string): NavGroup["items"][number] => ({ route: to, label: to === "tools.activity" ? tr("Tools & Data") : titleOf(to), icon, active: to === route || (to === "tools.activity" && isTools(route)), ...(badge ? { badge, ...(badgeLabel ? { badgeLabel } : {}) } : {}) });
+  const item = (to: Route, icon: string, badge?: number, badgeLabel?: string): NavGroup["items"][number] => ({ route: to, label: to === "tools.activity" ? t("presentation.pages.tools_data") : titleOf(to), icon, active: to === route || (to === "tools.activity" && isTools(route)), ...(badge ? { badge, ...(badgeLabel ? { badgeLabel } : {}) } : {}) });
   return {
     headline: r.headline,
     tone: r.tone,
     chips: [
-      { label: tr("Workspace"), status: w.status, tone: w.tone, icon: w.icon, route: "overview" },
-      { label: tr("Gateway"), status: g.status, tone: g.tone, icon: g.icon, route: g.health === "connected" ? "connections" : "diagnostics" },
-      { label: tr("Mode"), status: modeWords(pv), tone: pv.state === "ready" && pv.fullControl ? "warn" : "neutral", icon: pv.state === "ready" && pv.fullControl ? "warning" : "shield", route: "permissions" },
-      { label: tr("Operations"), status: ops.status, tone: ops.tone, icon: ops.icon, route: "operations" },
-      { label: tr("Providers"), status: providers.every((x) => x.health === "connected") ? tr("Connected") : p.status, tone: p.tone, icon: p.icon, route: "providers" },
+      { label: t("common.workspace"), status: w.status, tone: w.tone, icon: w.icon, route: "overview" },
+      { label: t("common.gateway"), status: g.status, tone: g.tone, icon: g.icon, route: g.health === "connected" ? "connections" : "diagnostics" },
+      { label: t("presentation.pages.mode"), status: modeWords(pv), tone: pv.state === "ready" && pv.fullControl ? "warn" : "neutral", icon: pv.state === "ready" && pv.fullControl ? "warning" : "shield", route: "permissions" },
+      { label: t("common.operations"), status: ops.status, tone: ops.tone, icon: ops.icon, route: "operations" },
+      { label: t("presentation.pages.providers"), status: providers.every((x) => x.health === "connected") ? t("common.connected") : p.status, tone: p.tone, icon: p.icon, route: "providers" },
     ],
     nav: [
-      { label: tr("Core"), items: [item("overview", "home"), item("operations", "pulse", waiting, waiting === 1 ? tr("1 approval waiting") : tr("{0} approvals waiting", waiting)), item("permissions", "shield"), item("connections", "plug"), item("authentication", "key", oauthView(st).pending, oauthView(st).pending === 1 ? tr("1 OAuth connection awaiting approval") : tr("{0} OAuth connections awaiting approval", oauthView(st).pending))] },
-      { label: tr("Integrations"), items: [item("agents", "comment-discussion", needs, needs === 1 ? tr("1 needs you") : tr("{0} need you", needs)), item("managed", "robot"), item("providers", "account"), item("browser", "browser"), item("telegram", "comment", st.telegram?.counts.pending, (st.telegram?.counts.pending ?? 0) === 1 ? tr("1 pairing request awaiting review") : tr("{0} pairing requests awaiting review", st.telegram?.counts.pending ?? 0))] },
-      { label: tr("Advanced"), items: [item("settings", "settings-gear"), item("runtimes", "server-process"), item("tools.activity", "tools"), item("diagnostics", "debug-alt"), item("about", "info")] },
+      { label: t("presentation.pages.core"), items: [item("overview", "home"), item("operations", "pulse", waiting, t("common.approvals_waiting", { count: waiting })), item("permissions", "shield"), item("connections", "plug"), item("authentication", "key", oauthView(st).pending, t("presentation.pages.oauth_connections_awaiting_approval", { count: oauthView(st).pending }))] },
+      { label: t("presentation.pages.integrations"), items: [item("agents", "comment-discussion", needs, t("presentation.pages.need_you", { count: needs })), item("managed", "robot"), item("providers", "account"), item("browser", "browser"), item("telegram", "comment", st.telegram?.counts.pending, (st.telegram?.counts.pending ?? 0) === 1 ? t("presentation.pages.n_1_pairing_request_awaiting_review") : t("presentation.pages.pairing_requests_awaiting_review", { value: st.telegram?.counts.pending ?? 0 }))] },
+      { label: t("presentation.pages.advanced"), items: [item("settings", "settings-gear"), item("runtimes", "server-process"), item("tools.activity", "tools"), item("diagnostics", "debug-alt"), item("about", "info")] },
     ],
   };
 }
@@ -135,22 +135,22 @@ function overview(st: UiState): Block[] {
   const conn = connectionSummaries(st.snapshot);
   const next = nextAction(st);
   if (next && !r.attention.some((s) => s.actions.some((a) => a.action === next.action && a.route === next.route && a.target === next.target))) {
-    blocks.push({ t: "heading", text: tr("Next step"), level: 2 });
-    blocks.push({ t: "buttons", label: tr("Next step"), items: [{ ...next, primary: true }] });
+    blocks.push({ t: "heading", text: t("presentation.pages.next_step"), level: 2 });
+    blocks.push({ t: "buttons", label: t("presentation.pages.next_step"), items: [{ ...next, primary: true }] });
   }
-  const choose: Button = { label: tr("Choose workspace"), icon: "list-selection", action: "workspace.pick" };
+  const choose: Button = { label: t("presentation.pages.choose_workspace"), icon: "list-selection", action: "workspace.pick" };
   const wsListed = r.attention.some((a) => a.id === "workspace");
-  if (r.attention.length) blocks.push({ t: "heading", text: tr("Needs your attention"), level: 2 }, { t: "list", label: tr("Needs your attention"), items: r.attention.map((a) => itemOf(a, a.id === "workspace" ? { actions: [...a.actions, choose] } : {})) });
+  if (r.attention.length) blocks.push({ t: "heading", text: t("presentation.pages.needs_your_attention"), level: 2 }, { t: "list", label: t("presentation.pages.needs_your_attention"), items: r.attention.map((a) => itemOf(a, a.id === "workspace" ? { actions: [...a.actions, choose] } : {})) });
   // Keep the active workspace as a dedicated card with full-size actions.
   // When it needs attention the same card is already shown above; do not
   // duplicate activation/reconciliation buttons or a second workspace card.
   if (!wsListed) blocks.push(
-    { t: "heading", text: tr("This workspace"), level: 2 },
-    { t: "list", label: tr("Workspace"), items: [itemOf(w, { actions: [...w.actions, choose] })] },
+    { t: "heading", text: t("common.this_workspace"), level: 2 },
+    { t: "list", label: t("common.workspace"), items: [itemOf(w, { actions: [...w.actions, choose] })] },
   );
 
   const others = st.snapshot.coordination.windows.filter((x) => x.windowId !== st.snapshot.coordination.youId);
-  if (others.length) blocks.push({ t: "facts", items: others.map((o) => ({ k: plain(o.label, 40), v: `${o.isHolder ? tr("Active") : tr("Not active")} · ${plain(o.environment, 30)}${o.hostConnected ? "" : ` · ${tr("workspace host disconnected")}`}` })) });
+  if (others.length) blocks.push({ t: "facts", items: others.map((o) => ({ k: plain(o.label, 40), v: `${o.isHolder ? t("common.active") : t("presentation.pages.not_active")} · ${plain(o.environment, 30)}${o.hostConnected ? "" : ` · ${t("presentation.pages.workspace_host_disconnected")}`}` })) });
   const agents = st.agents ? agentSummaries(st.agents, st.now) : undefined;
   const needs = agents?.filter((a) => a.group === "needs").length ?? 0;
   const providers = providerSummaries(st);
@@ -164,67 +164,67 @@ function overview(st: UiState): Block[] {
     {
       id: "overview.operations",
       cells: [
-        { text: tr("Operations"), strong: true },
-        { text: tr("Core") },
+        { text: t("common.operations"), strong: true },
+        { text: t("presentation.pages.core") },
         { text: opsStatus.status, tone: opsStatus.tone },
-        { text: tr("Running MCP operations and approvals.") },
+        { text: t("presentation.pages.running_mcp_operations_and_approvals") },
       ],
-      select: { label: tr("Details"), route: "operations" },
+      select: { label: t("common.details"), route: "operations" },
     },
     {
       id: "overview.permissions",
       cells: [
-        { text: tr("Permissions"), strong: true },
-        { text: tr("Core") },
+        { text: t("common.permissions"), strong: true },
+        { text: t("presentation.pages.core") },
         { text: modeWords(pv), tone: pv.state === "ready" && pv.fullControl ? "warn" : "neutral" },
-        { text: tr("Control what tools can do.") },
+        { text: t("presentation.pages.control_what_tools_can_do") },
       ],
-      select: { label: tr("Details"), route: "permissions" },
+      select: { label: t("common.details"), route: "permissions" },
     },
     {
       id: "overview.connections",
       cells: [
-        { text: tr("Connections"), strong: true },
-        { text: tr("Core") },
-        { text: tr("{0} / {1} connected", conn.filter((c) => c.health === "connected").length, conn.length),
+        { text: t("presentation.connections_page.connections"), strong: true },
+        { text: t("presentation.pages.core") },
+        { text: t("presentation.pages.connected", { count: conn.filter((c) => c.health === "connected").length, count2: conn.length }),
           tone: conn.some((c) => c.tone === "error") ? "error" : "neutral" },
-        { text: tr("MCP transports and tunnels.") },
+        { text: t("presentation.pages.mcp_transports_and_tunnels") },
       ],
-      select: { label: tr("Details"), route: "connections" },
+      select: { label: t("common.details"), route: "connections" },
     },
     {
       id: "overview.agents",
       cells: [
-        { text: tr("Chat Tasks"), strong: true },
-        { text: tr("Integrations") },
-        { text: !agents ? tr("Not loaded yet") : agents.length === 0 ? tr("No chat tasks yet")
-          : needs > 0 ? (needs === 1 ? tr("1 needs you") : tr("{0} need you", needs))
-          : tr("Nothing waiting for you"), tone: needs > 0 ? "warn" : "neutral" },
-        { text: tr("Workflows your MCP clients start. You send each prompt yourself.") },
+        { text: t("presentation.pages.chat_tasks_2"), strong: true },
+        { text: t("presentation.pages.integrations") },
+        { text: !agents ? t("presentation.pages.not_loaded_yet") : agents.length === 0 ? t("common.no_chat_tasks_yet")
+          : needs > 0 ? (t("presentation.pages.need_you", { count: needs }))
+          : t("presentation.pages.nothing_waiting_for_you"), tone: needs > 0 ? "warn" : "neutral" },
+        { text: t("presentation.pages.workflows_your_mcp_clients_start_you") },
       ],
-      select: { label: tr("Details"), route: "agents" },
+      select: { label: t("common.details"), route: "agents" },
     },
     {
       id: "overview.providers",
       cells: [
-        { text: tr("Providers"), strong: true },
-        { text: tr("Integrations") },
-        { text: tr("{0} / {1} connected", providers.filter((p) => p.health === "connected").length, providers.length),
+        { text: t("presentation.pages.providers"), strong: true },
+        { text: t("presentation.pages.integrations") },
+        { text: t("presentation.pages.connected", { count: providers.filter((p) => p.health === "connected").length, count2: providers.length }),
           tone: providers.some((p) => p.tone === "error") ? "error"
             : providers.some((p) => p.tone === "warn") ? "warn" : "neutral" },
         { text: providers.map((p) => `${p.title}: ${p.status}`).join(" · ") },
       ],
-      select: { label: tr("Details"), route: "providers" },
+      select: { label: t("common.details"), route: "providers" },
     },
     {
       id: "overview.browser",
       cells: [
-        { text: tr("Browser"), strong: true },
-        { text: tr("Integrations") },
+        { text: t("common.browser"), strong: true },
+        { text: t("presentation.pages.integrations") },
         { text: browser.status, tone: browser.tone },
         { text: browser.title },
       ],
-      select: { label: tr("Details"), route: "browser" },
+      select: { label: t("common.details"), route: "browser" },
     },
   ];
   // Advanced items share the same Overview table, group and column layout.
@@ -232,39 +232,39 @@ function overview(st: UiState): Block[] {
     {
       id: "overview.tools",
       cells: [
-        { text: tr("Tools & Data"), strong: true },
-        { text: tr("Advanced") },
+        { text: t("presentation.pages.tools_data"), strong: true },
+        { text: t("presentation.pages.advanced") },
         { text: "" },
-        { text: tr("Activity, reviews, skills, memory") },
+        { text: t("presentation.pages.activity_reviews_skills_memory") },
       ],
-      select: { label: tr("Details"), route: "tools.activity" },
+      select: { label: t("common.details"), route: "tools.activity" },
     },
     {
       id: "overview.runtimes",
       cells: [
-        { text: tr("Runtimes & Assets"), strong: true },
-        { text: tr("Advanced") },
+        { text: t("presentation.pages.runtimes_assets"), strong: true },
+        { text: t("presentation.pages.advanced") },
         { text: runtimesStatus(st),
           tone: st.runtimes?.runtimes.every((r) => r.state === "ready") === true ? "ok" : "neutral" },
-        { text: tr("What eval runs on, the programs CodeMCP downloaded and the running kernels.") },
+        { text: t("presentation.pages.what_eval_runs_on_the_programs") },
       ],
-      select: { label: tr("Details"), route: "runtimes" },
+      select: { label: t("common.details"), route: "runtimes" },
     },
     {
       id: "overview.diagnostics",
       cells: [
-        { text: tr("Diagnostics"), strong: true },
-        { text: tr("Advanced") },
-        { text: issues === 0 ? tr("No problems found") : tr("{0} to look at", issues),
+        { text: t("common.diagnostics"), strong: true },
+        { text: t("presentation.pages.advanced") },
+        { text: issues === 0 ? t("presentation.pages.no_problems_found") : t("presentation.pages.to_look_at", { issues }),
           tone: issues === 0 ? "ok" : "warn" },
-        { text: tr("Versions, protocol, native module and recent requests.") },
+        { text: t("presentation.pages.versions_protocol_native_module_and_recent") },
       ],
-      select: { label: tr("Details"), route: "diagnostics" },
+      select: { label: t("common.details"), route: "diagnostics" },
     },
   );
   blocks.push({
-    t: "grid", label: tr("Overview"), pagination: false, compact: true,
-    head: [tr("Name"), tr("Group"), tr("Status"), tr("Details")], rows: summaryRows,
+    t: "grid", label: t("common.overview"), pagination: false, compact: true,
+    head: [t("presentation.pages.name"), t("presentation.pages.group"), t("common.status"), t("common.details")], rows: summaryRows,
   });
   return blocks;
 }
@@ -272,80 +272,80 @@ function overview(st: UiState): Block[] {
 // ------------------------------------------------------------------------------------------------ agents
 
 const FILTERS: (AgentGroup | "all")[] = ["all", "needs", "active", "blocked", "finished"];
-const filterLabel = (f: AgentGroup | "all"): string => (f === "all" ? tr("All") : groupLabel(f));
+const filterLabel = (f: AgentGroup | "all"): string => (f === "all" ? t("common.all") : groupLabel(f));
 
 function agentDetail(a: AgentSummary): Block[] {
   const b: Block[] = [{ t: "heading", text: a.purpose, level: 3 }];
   b.push({ t: "banner", tone: a.tone, icon: a.icon, title: a.status, ...(a.detail ? { text: a.detail } : {}) });
   b.push({ t: "facts", items: [
-    { k: tr("Provider"), v: a.providerName },
-    { k: tr("Chat mode"), v: a.mode ?? tr("No chat opened yet") },
-    { k: tr("Attempt"), v: String(a.attempt) },
-    ...(a.updated ? [{ k: tr("Updated"), v: a.updated }] : []),
-    { k: tr("Task id"), v: plain(a.agentId, 40) },
-    ...(a.parentId ? [{ k: tr("Subtask of"), v: plain(a.parentId, 40) }] : []),
-    { k: tr("Reply"), v: a.hasResult ? tr("Stored as untrusted text (it cannot run tools, edit files or commit)") : tr("None yet") },
+    { k: t("presentation.copy.provider"), v: a.providerName },
+    { k: t("presentation.pages.chat_mode"), v: a.mode ?? t("presentation.pages.no_chat_opened_yet") },
+    { k: t("ui.approval_detail.attempt"), v: String(a.attempt) },
+    ...(a.updated ? [{ k: t("common.updated"), v: a.updated }] : []),
+    { k: t("presentation.pages.task_id"), v: plain(a.agentId, 40) },
+    ...(a.parentId ? [{ k: t("presentation.pages_core.subtask_of"), v: plain(a.parentId, 40) }] : []),
+    { k: t("presentation.pages.reply"), v: a.hasResult ? t("presentation.pages.stored_as_untrusted_text_it_cannot") : t("presentation.managed_page.none_yet") },
   ] });
-  if (a.actions.length || a.hasResult) b.push({ t: "buttons", label: tr("Task actions"), items: [...a.actions.filter((x) => x.action !== undefined && x.action !== "ui.agent.select"), ...(a.hasResult ? [{ label: tr("View reply"), icon: "eye", action: "agent.viewResult" as const, target: a.agentId }] : [])] });
-  b.push({ t: "steps", label: tr("How a chat task works"), items: manualChatSteps() });
+  if (a.actions.length || a.hasResult) b.push({ t: "buttons", label: t("presentation.pages.task_actions"), items: [...a.actions.filter((x) => x.action !== undefined && x.action !== "ui.agent.select"), ...(a.hasResult ? [{ label: t("presentation.pages.view_reply"), icon: "eye", action: "agent.viewResult" as const, target: a.agentId }] : [])] });
+  b.push({ t: "steps", label: t("presentation.pages.how_a_chat_task_works"), items: manualChatSteps() });
   return b;
 }
 
 function agents(st: UiState, v: ViewState): Block[] {
-  const blocks: Block[] = [{ t: "banner", tone: "neutral", icon: "info", title: tr("You send the messages"), text: manualChatNote() }];
+  const blocks: Block[] = [{ t: "banner", tone: "neutral", icon: "info", title: t("presentation.pages.you_send_the_messages"), text: manualChatNote() }];
   if (!st.agents) {
-    blocks.push({ t: "banner", tone: "warn", icon: "warning", title: tr("Chat tasks are unavailable"), text: st.agentsError ? plain(redactReport(st.agentsError), 200) : tr("The workspace host has not answered yet."), actions: [{ label: tr("Open diagnostics"), icon: "pulse", route: "diagnostics" }] });
+    blocks.push({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.pages.chat_tasks_are_unavailable"), text: st.agentsError ? plain(redactReport(st.agentsError), 200) : t("presentation.pages.the_workspace_host_has_not_answered"), actions: [{ label: t("common.open_diagnostics"), icon: "pulse", route: "diagnostics" }] });
     return blocks;
   }
   const all = agentSummaries(st.agents, st.now);
   if (all.length === 0) {
-    blocks.push({ t: "list", label: tr("Chat tasks"), items: [], empty: { title: tr("No chat tasks yet"), text: tr("When an MCP client starts a chat task it appears here and waits for you. Nothing is sent to ChatGPT or Claude unless you send it yourself."), actions: [{ label: tr("Set up a provider"), icon: "account", route: "providers" }] } });
+    blocks.push({ t: "list", label: t("presentation.pages.chat_tasks"), items: [], empty: { title: t("common.no_chat_tasks_yet"), text: t("presentation.pages.when_an_mcp_client_starts_a"), actions: [{ label: t("presentation.pages.set_up_a_provider"), icon: "account", route: "providers" }] } });
     return blocks;
   }
   const count = (f: AgentGroup | "all"): number => (f === "all" ? all.length : all.filter((a) => a.group === f).length);
-  blocks.push({ t: "filters", label: tr("Show"), items: FILTERS.map((f) => ({ label: filterLabel(f), count: count(f), action: "ui.agent.filter" as const, target: f, active: v.agentFilter === f })) });
+  blocks.push({ t: "filters", label: t("presentation.pages.show"), items: FILTERS.map((f) => ({ label: filterLabel(f), count: count(f), action: "ui.agent.filter" as const, target: f, active: v.agentFilter === f })) });
   const shown = all.filter((a) => v.agentFilter === "all" || a.group === v.agentFilter);
   const selected = shown.find((a) => a.agentId === v.selectedAgent) ?? shown[0];
   const taskList: Block = {
-    t: "list", label: tr("Chat tasks"),
-    items: shown.slice(0, MAX_ROWS).map((a): Item => ({ id: a.id, title: a.purpose, subtitle: `${a.providerName}${a.updated ? ` · ${a.updated}` : ""}`, status: badge(a), selected: a.agentId === selected?.agentId, select: { label: tr("Details"), action: "ui.agent.select", target: a.agentId }, ...(a.actions[0]?.primary === true ? { actions: [a.actions[0]] } : {}) })),
-    empty: { title: tr("Nothing in this group"), text: tr("Choose another group above.") },
+    t: "list", label: t("presentation.pages.chat_tasks"),
+    items: shown.slice(0, MAX_ROWS).map((a): Item => ({ id: a.id, title: a.purpose, subtitle: `${a.providerName}${a.updated ? ` · ${a.updated}` : ""}`, status: badge(a), selected: a.agentId === selected?.agentId, select: { label: t("common.details"), action: "ui.agent.select", target: a.agentId }, ...(a.actions[0]?.primary === true ? { actions: [a.actions[0]] } : {}) })),
+    empty: { title: t("presentation.pages.nothing_in_this_group"), text: t("presentation.pages.choose_another_group_above") },
   };
-  const more: Block[] = shown.length > MAX_ROWS ? [{ t: "text", small: true, text: tr("Showing {0} of {1}.", MAX_ROWS, shown.length) }] : [];
-  blocks.push({ t: "split", label: tr("Chat tasks"), primary: [taskList, ...more], detail: selected ? agentDetail(selected) : [] });
+  const more: Block[] = shown.length > MAX_ROWS ? [{ t: "text", small: true, text: t("common.showing_of", { count: MAX_ROWS, total: shown.length }) }] : [];
+  blocks.push({ t: "split", label: t("presentation.pages.chat_tasks"), primary: [taskList, ...more], detail: selected ? agentDetail(selected) : [] });
   return blocks;
 }
 
 // ------------------------------------------------------------------------------------------------ providers and browser
 
 function providers(st: UiState, forms: Forms): Block[] {
-  const blocks: Block[] = [{ t: "banner", tone: "neutral", icon: "info", title: tr("You sign in yourself"), text: tr("CodeMCP opens the provider's sign-in page; you log in, including any code or passkey. It never reads cookies, passwords or page text. Until a check succeeds the state stays not verified.") }];
+  const blocks: Block[] = [{ t: "banner", tone: "neutral", icon: "info", title: t("presentation.pages.you_sign_in_yourself"), text: t("presentation.pages.codemcp_opens_the_provider_s_sign") }];
   const list = providerSummaries(st);
   blocks.push({
-    t: "grid", label: tr("Providers"), pagination: false,
-    head: [tr("Provider"), tr("Status"), tr("Sign-in"), tr("Details")],
+    t: "grid", label: t("presentation.pages.providers"), pagination: false,
+    head: [t("presentation.copy.provider"), t("common.status"), t("presentation.pages.sign_in"), t("common.details")],
     rows: list.map((p): GridRow => {
       const row = st.providers?.find((r) => `provider.${r.id}` === p.id);
       const known = row !== undefined && row.status !== "not_connected";
       const mode = row?.privacyMode ? (modeWord(row.privacyMode) ?? plain(row.privacyMode, 40)) : undefined;
       const id = p.id.slice("provider.".length);
       const extra: Button[] = known && st.providers ? [
-        { label: tr("Disconnect"), icon: "debug-disconnect", action: "provider.disconnect", target: id },
-        { label: tr("Forget sign-in data"), icon: "trash", action: "provider.forget", target: id, danger: true },
+        { label: t("common.disconnect"), icon: "debug-disconnect", action: "provider.disconnect", target: id },
+        { label: t("presentation.pages.forget_sign_in_data"), icon: "trash", action: "provider.forget", target: id, danger: true },
       ] : [];
       return {
         id: p.id, cells: [
           { text: p.title, strong: true },
           { text: p.status, tone: p.tone },
-          { text: mode ?? tr("Not set") },
-          { text: p.detail ?? tr("You sign in yourself") },
+          { text: mode ?? t("common.not_set") },
+          { text: p.detail ?? t("presentation.pages.you_sign_in_yourself") },
         ],
         actions: [...p.actions, ...extra],
       };
     }),
   });
-  blocks.push({ t: "text", small: true, text: tr("Unattended use is blocked by the provider's terms; you send each prompt") });
-  blocks.push({ t: "disclosure", summary: tr("What do these buttons do?"), open: false, blocks: [{ t: "terms", items: loginExplainer() }] });
+  blocks.push({ t: "text", small: true, text: t("presentation.pages.unattended_use_is_blocked_by_the") });
+  blocks.push({ t: "disclosure", summary: t("presentation.pages.what_do_these_buttons_do"), open: false, blocks: [{ t: "terms", items: loginExplainer() }] });
   const form = forms.get("settings.providers");
   if (form) blocks.push({ t: "form", form });
   return blocks;
@@ -355,26 +355,26 @@ function browser(st: UiState, forms: Forms): Block[] {
   const s = browserSummary(st);
   const b = st.browser;
   const blocks: Block[] = [{ t: "banner", tone: s.tone, icon: s.icon, title: `${s.title}: ${s.status}`, ...(s.detail ? { text: s.detail } : {}) }];
-  blocks.push({ t: "text", text: tr("The Integrated Browser (the editor's own browser tab) is the default. An installed Chrome, Edge or other Chromium browser is used only after you turn it on, choose it and it passes a connection test. It is never a fallback: if the chosen one cannot be used, browser tools say so.") });
+  blocks.push({ t: "text", text: t("presentation.pages.the_integrated_browser_the_editor_s") });
   if (b) {
     blocks.push({ t: "facts", items: [
-      { k: tr("Backend"), v: b.backend === "external" ? tr("Installed browser (you chose it)") : tr("Integrated Browser (default)") },
-      ...b.adapters.map((a) => ({ k: a.adapter === "integrated" ? tr("Integrated Browser") : tr("Installed browser"), v: `${integrationStateWord(a.state)}${a.reason ? `: ${plain(a.reason, 120)}` : ""}` })),
-      { k: tr("Open sessions"), v: String(b.sessions.length) },
+      { k: t("presentation.pages.backend"), v: b.backend === "external" ? t("presentation.pages.installed_browser_you_chose_it") : t("presentation.pages.integrated_browser_default") },
+      ...b.adapters.map((a) => ({ k: a.adapter === "integrated" ? t("common.integrated_browser") : t("common.installed_browser"), v: `${integrationStateWord(a.state)}${a.reason ? `: ${plain(a.reason, 120)}` : ""}` })),
+      { k: t("presentation.pages.open_sessions"), v: String(b.sessions.length) },
     ] });
   }
   const acts: Button[] = [
-    { label: tr("Choose backend"), icon: "settings-gear", action: "browser.chooseBackend", primary: true },
-    { label: tr("Test"), icon: "beaker", action: "browser.test" },
-    { label: tr("Choose installed browser"), icon: "folder-opened", action: "browser.chooseInstalled" },
-    { label: tr("Rescan installed browsers"), icon: "refresh", action: "browser.rescan" },
-    { label: tr("Turn installed browsers off"), icon: "circle-slash", action: "browser.disableInstalled" },
-    ...(b && b.sessions.length > 0 ? [{ label: tr("Close all sessions"), icon: "close-all", action: "browser.closeAll" as const, danger: true }] : []),
+    { label: t("presentation.pages.choose_backend"), icon: "settings-gear", action: "browser.chooseBackend", primary: true },
+    { label: t("presentation.pages.test"), icon: "beaker", action: "browser.test" },
+    { label: t("presentation.pages.choose_installed_browser"), icon: "folder-opened", action: "browser.chooseInstalled" },
+    { label: t("presentation.pages.rescan_installed_browsers"), icon: "refresh", action: "browser.rescan" },
+    { label: t("presentation.pages.turn_installed_browsers_off"), icon: "circle-slash", action: "browser.disableInstalled" },
+    ...(b && b.sessions.length > 0 ? [{ label: t("presentation.pages.close_all_sessions"), icon: "close-all", action: "browser.closeAll" as const, danger: true }] : []),
   ];
-  blocks.push({ t: "buttons", label: tr("Browser actions"), items: acts.filter((b, i) => i < 2 || b.action === "browser.closeAll") });
-  blocks.push({ t: "disclosure", summary: tr("Advanced"), blocks: [{ t: "buttons", label: tr("Browser actions"), items: acts.slice(2).filter((b) => b.action !== "browser.closeAll") }] });
+  blocks.push({ t: "buttons", label: t("presentation.pages.browser_actions"), items: acts.filter((b, i) => i < 2 || b.action === "browser.closeAll") });
+  blocks.push({ t: "disclosure", summary: t("presentation.pages.advanced"), blocks: [{ t: "buttons", label: t("presentation.pages.browser_actions"), items: acts.slice(2).filter((b) => b.action !== "browser.closeAll") }] });
   const form = forms.get("settings.browser");
-  if (form) blocks.push({ t: "heading", text: tr("Settings"), level: 2 }, { t: "form", form });
+  if (form) blocks.push({ t: "heading", text: t("presentation.pages.settings"), level: 2 }, { t: "form", form });
   return blocks;
 }
 
@@ -387,27 +387,27 @@ const CHECK_ICON: Record<Health, string> = { connected: "pass", degraded: "warni
 function diagnostics(st: UiState): Block[] {
   const checks = diagnosticsChecks(st);
   const bad = checks.filter((c) => c.health === "blocked" || c.health === "degraded");
-  const blocks: Block[] = [{ t: "banner", tone: bad.some((c) => c.health === "blocked") ? "error" : bad.length ? "warn" : "ok", icon: bad.length ? "warning" : "pass-filled", title: bad.length === 0 ? tr("No problems found") : tr("{0} to look at", bad.length), text: bad.length ? bad.map((c) => c.name).join(", ") : tr("Every check below passed or is intentionally off.") }];
-  blocks.push({ t: "table", label: tr("Checks"), head: [tr("Check"), tr("State"), tr("Detail")], rows: checks.map((c) => [c.name, { text: healthWord(c.health), tone: CHECK_TONE[c.health], icon: CHECK_ICON[c.health], strong: true }, plainFull(redactReport(c.detail))]) });
+  const blocks: Block[] = [{ t: "banner", tone: bad.some((c) => c.health === "blocked") ? "error" : bad.length ? "warn" : "ok", icon: bad.length ? "warning" : "pass-filled", title: bad.length === 0 ? t("presentation.pages.no_problems_found") : t("presentation.pages.to_look_at", { issues: bad.length }), text: bad.length ? bad.map((c) => c.name).join(", ") : t("presentation.pages.every_check_below_passed_or_is") }];
+  blocks.push({ t: "table", label: t("presentation.pages.checks"), head: [t("presentation.managed_page.check"), t("common.state"), t("presentation.pages.detail")], rows: checks.map((c) => [c.name, { text: healthWord(c.health), tone: CHECK_TONE[c.health], icon: CHECK_ICON[c.health], strong: true }, plainFull(redactReport(c.detail))]) });
   const fb = fallbacks(checks);
-  if (fb.length) blocks.push({ t: "heading", text: tr("Expected fallbacks"), level: 2 }, { t: "steps", label: tr("Fallbacks"), items: fb });
+  if (fb.length) blocks.push({ t: "heading", text: t("presentation.pages.expected_fallbacks"), level: 2 }, { t: "steps", label: t("presentation.pages.fallbacks"), items: fb });
   const i = st.info;
   if (i) {
-    blocks.push({ t: "heading", text: tr("Gateway"), level: 2 }, { t: "facts", items: [
-      { k: tr("Version"), v: tr("{0} (protocol {1})", i.version, i.protocolVersion) },
-      { k: tr("Local MCP HTTP"), v: i.bindAddress === null ? tr("Off (no listening socket)") : tr("{0} (loopback only)", plain(i.bindAddress, 40)) },
-      { k: tr("MCP versions"), v: i.mcpVersions.join(", ") },
-      { k: tr("Transports"), v: i.transports.join(", ") },
-      { k: tr("Tools"), v: String(i.toolCount) },
-      { k: tr("Recent requests"), v: tr("{0} ({1} not ok)", i.metrics.total, i.metrics.errors) },
-      { k: tr("Uptime"), v: elapsed(i.uptimeMs) },
+    blocks.push({ t: "heading", text: t("common.gateway"), level: 2 }, { t: "facts", items: [
+      { k: t("common.version"), v: t("ui.models.protocol", { version: i.version, protocolVersion: i.protocolVersion }) },
+      { k: t("presentation.pages.local_mcp_http"), v: i.bindAddress === null ? t("presentation.pages.off_no_listening_socket") : t("presentation.pages.loopback_only", { value: plain(i.bindAddress, 40) }) },
+      { k: t("presentation.pages.mcp_versions"), v: i.mcpVersions.join(", ") },
+      { k: t("presentation.pages.transports"), v: i.transports.join(", ") },
+      { k: t("presentation.pages.tools"), v: String(i.toolCount) },
+      { k: t("presentation.pages.recent_requests"), v: t("presentation.pages.total_errors_not_ok", { total: i.metrics.total, errors: i.metrics.errors }) },
+      { k: t("presentation.pages.uptime"), v: elapsed(i.uptimeMs) },
     ] });
   }
-  blocks.push({ t: "buttons", label: tr("Diagnostics actions"), items: [
-    { label: tr("Copy diagnostics"), icon: "copy", action: "diagnostics.copy", primary: true },
-    { label: tr("Refresh"), icon: "refresh", action: "data.refresh" },
-    { label: tr("Open settings"), icon: "gear", action: "settings.open" },
-    { label: tr("Restart gateway"), icon: "debug-restart", action: "gateway.restart", danger: true },
+  blocks.push({ t: "buttons", label: t("presentation.pages.diagnostics_actions"), items: [
+    { label: t("presentation.pages.copy_diagnostics"), icon: "copy", action: "diagnostics.copy", primary: true },
+    { label: t("presentation.pages_core.refresh"), icon: "refresh", action: "data.refresh" },
+    { label: t("common.open_settings"), icon: "gear", action: "settings.open" },
+    { label: t("common.restart_gateway"), icon: "debug-restart", action: "gateway.restart", danger: true },
   ] });
   return blocks;
 }
@@ -418,107 +418,107 @@ function about(st: UiState): Block[] {
   const a = st.features.about;
   const version = a?.version ?? st.snapshot.componentVersion;
   const commit = a && a.commit !== "unknown" ? ` · ${a.commit}${a.dirty ? "+" : ""}` : "";
-  const blocks: Block[] = [{ t: "banner", tone: "neutral", icon: "info", title: `CodeMCP ${version}${commit}`, text: tr("Gives MCP clients controlled access to the one active workspace of this editor.") }];
-  if (gatewayVersionMismatch(st)) blocks.push({ t: "banner", tone: "warn", icon: "warning", title: tr("The gateway is a different version"), text: tr("The extension and the gateway must be the same version. Reload the window or reinstall the extension."), actions: [{ label: tr("Open diagnostics"), icon: "pulse", route: "diagnostics" }] });
-  blocks.push({ t: "facts", items: aboutRows(st).map((r) => ({ k: r.k, v: plain(r.k === tr("Repository") ? r.v : redactReport(r.v), 240) })) });
-  blocks.push({ t: "buttons", label: tr("About actions"), items: [
-    { label: tr("Copy About info"), icon: "copy", action: "about.copy", primary: true },
-    { label: tr("Open diagnostics"), icon: "pulse", route: "diagnostics" },
-    { label: tr("Open settings"), icon: "gear", action: "settings.open" },
+  const blocks: Block[] = [{ t: "banner", tone: "neutral", icon: "info", title: `CodeMCP ${version}${commit}`, text: t("presentation.pages.gives_mcp_clients_controlled_access_to") }];
+  if (gatewayVersionMismatch(st)) blocks.push({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.pages.the_gateway_is_a_different_version"), text: t("presentation.pages.the_extension_and_the_gateway_must"), actions: [{ label: t("common.open_diagnostics"), icon: "pulse", route: "diagnostics" }] });
+  blocks.push({ t: "facts", items: aboutRows(st).map((r) => ({ k: r.k, v: plain(r.k === t("ui.models.repository") ? r.v : redactReport(r.v), 240) })) });
+  blocks.push({ t: "buttons", label: t("presentation.pages.about_actions"), items: [
+    { label: t("presentation.pages.copy_about_info"), icon: "copy", action: "about.copy", primary: true },
+    { label: t("common.open_diagnostics"), icon: "pulse", route: "diagnostics" },
+    { label: t("common.open_settings"), icon: "gear", action: "settings.open" },
   ] });
   return blocks;
 }
 
 // ------------------------------------------------------------------------------------------------ tools and data
 
-const tabs = (route: Route): Block => ({ t: "tabs", label: tr("Tools and data"), items: MORE.map((m) => ({ label: titleOf(m.route), route: m.route, active: m.route === route })) });
-const unavailable = (what: string, why: string | undefined): Block => ({ t: "banner", tone: "warn", icon: "warning", title: tr("{0} unavailable", what), text: why ? plain(redactReport(why), 200) : tr("The host has not answered yet.") });
+const tabs = (route: Route): Block => ({ t: "tabs", label: t("presentation.pages.tools_and_data"), items: MORE.map((m) => ({ label: titleOf(m.route), route: m.route, active: m.route === route })) });
+const unavailable = (what: string, why: string | undefined): Block => ({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.pages.unavailable", { what }), text: why ? plain(redactReport(why), 200) : t("presentation.pages.the_host_has_not_answered_yet") });
 
 function activity(st: UiState): Block[] {
   const blocks: Block[] = [tabs("tools.activity")];
-  blocks.push({ t: "heading", text: tr("Tool calls"), level: 2 });
+  blocks.push({ t: "heading", text: t("presentation.activity_page.tool_calls"), level: 2 });
   blocks.push(...traceExplorer(st));
   const pend = st.approvals.pending;
-  blocks.push({ t: "heading", text: tr("Approval queue"), level: 2 });
-  blocks.push({ t: "list", label: tr("Approval queue"), items: pend.map((p, i): Item => ({ id: `pending.${i}`, title: plain(p.tool, 60), subtitle: tr("{0} · waiting {1}", plain(p.principal, 40), elapsed(st.now - p.sinceUnixMs)), status: { label: tr("Waiting for you"), tone: "warn", icon: "bell" } })), empty: { title: tr("Nothing waiting"), text: tr("What asks first depends on the permission mode. A request that asks opens in the editor and is listed here until you answer.") } });
-  blocks.push({ t: "heading", text: tr("Recent decisions in this window"), level: 2 });
-  blocks.push({ t: "table", label: tr("Recent approvals"), head: [tr("Tool"), tr("Decision"), tr("Caller"), tr("Time")], rows: st.approvals.history.slice(0, 30).map((h) => [plain(h.tool, 40), { text: h.result, icon: h.result === "allowOnce" || h.result === "allowSession" ? "pass" : h.result === "expired" ? "clock" : "circle-slash", tone: h.result === "allowOnce" || h.result === "allowSession" ? "ok" : "warn" }, plain(h.principal, 40), new Date(h.atUnixMs).toLocaleTimeString()]) });
+  blocks.push({ t: "heading", text: t("presentation.pages.approval_queue"), level: 2 });
+  blocks.push({ t: "list", label: t("presentation.pages.approval_queue"), items: pend.map((p, i): Item => ({ id: `pending.${i}`, title: plain(p.tool, 60), subtitle: t("presentation.pages_core.value_waiting_waiting", { value: plain(p.principal, 40), waiting: elapsed(st.now - p.sinceUnixMs) }), status: { label: t("common.waiting_for_you"), tone: "warn", icon: "bell" } })), empty: { title: t("presentation.pages.nothing_waiting"), text: t("presentation.pages.what_asks_first_depends_on_the") } });
+  blocks.push({ t: "heading", text: t("presentation.pages.recent_decisions_in_this_window"), level: 2 });
+  blocks.push({ t: "table", label: t("presentation.pages.recent_approvals"), head: [t("presentation.activity_page.tool"), t("presentation.pages.decision"), t("common.caller"), t("common.time")], rows: st.approvals.history.slice(0, 30).map((h) => [plain(h.tool, 40), { text: h.result, icon: h.result === "allowOnce" || h.result === "allowSession" ? "pass" : h.result === "expired" ? "clock" : "circle-slash", tone: h.result === "allowOnce" || h.result === "allowSession" ? "ok" : "warn" }, plain(h.principal, 40), new Date(h.atUnixMs).toLocaleTimeString()]) });
   return blocks;
 }
 
 function reviews(st: UiState): Block[] {
   const blocks: Block[] = [tabs("tools.reviews")];
   const w = st.work;
-  if (!w) return [...blocks, unavailable(tr("Reviews and experiments"), st.workError)];
+  if (!w) return [...blocks, unavailable(t("presentation.pages.reviews_and_experiments"), st.workError)];
   const items: Item[] = [];
   for (const r of w.reviews) {
     const blocking = (r.counts["P0"] ?? 0) + (r.counts["P1"] ?? 0) > 0;
-    items.push({ id: `review.${r.id}`, title: tr("Review {0}", plain(r.id, 30)), subtitle: plain(r.description, 120), status: { label: blocking ? tr("Has blocking findings") : tr("No blocking findings"), tone: blocking ? "error" : "ok", icon: blocking ? "error" : "pass" }, meta: [r.mode === "static-only" ? tr("Static checks only: no model reviewed this change") : tr("Reviewer agents: {0} started, {1} collected, {2} failed", r.reviewers.started, r.reviewers.collected, r.reviewers.failed), ["P0", "P1", "P2", "P3"].map((s) => `${s}: ${r.counts[s] ?? 0}`).join("  ")] });
+    items.push({ id: `review.${r.id}`, title: t("presentation.pages.review_review", { review: plain(r.id, 30) }), subtitle: plain(r.description, 120), status: { label: blocking ? t("presentation.pages.has_blocking_findings") : t("presentation.pages.no_blocking_findings"), tone: blocking ? "error" : "ok", icon: blocking ? "error" : "pass" }, meta: [r.mode === "static-only" ? t("presentation.pages.static_checks_only_no_model_reviewed") : t("presentation.pages.reviewer_agents_started_collected_failed", { started: r.reviewers.started, collected: r.reviewers.collected, failed: r.reviewers.failed }), ["P0", "P1", "P2", "P3"].map((s) => `${s}: ${r.counts[s] ?? 0}`).join("  ")] });
   }
   for (const e of w.experiments) {
-    items.push({ id: `experiment.${e.id}`, title: `${plain(e.name, 40)} (${plain(e.id, 20)})`, subtitle: e.metric.direction === "min" ? tr("{0}, lower is better", plain(e.metric.name, 40)) : tr("{0}, higher is better", plain(e.metric.name, 40)), status: { label: tr("Experiment"), tone: "neutral", icon: "beaker" }, meta: e.labels.map((l) => (l.median !== null ? tr("{0}: {1}, {2}/{3} measured, median {4}", plain(l.label, 30), l.state, l.measured, l.expected, Number(l.median.toPrecision(4))) : tr("{0}: {1}, {2}/{3} measured", plain(l.label, 30), l.state, l.measured, l.expected))) });
+    items.push({ id: `experiment.${e.id}`, title: `${plain(e.name, 40)} (${plain(e.id, 20)})`, subtitle: e.metric.direction === "min" ? t("presentation.pages.lower_is_better", { value: plain(e.metric.name, 40) }) : t("presentation.pages.higher_is_better", { value: plain(e.metric.name, 40) }), status: { label: t("presentation.pages.experiment"), tone: "neutral", icon: "beaker" }, meta: e.labels.map((l) => (l.median !== null ? t("presentation.pages.measured_median", { value: plain(l.label, 30), state: l.state, measured: l.measured, expected: l.expected, median: Number(l.median.toPrecision(4)) }) : t("presentation.pages.measured", { value: plain(l.label, 30), state: l.state, measured: l.measured, expected: l.expected }))) });
   }
-  blocks.push({ t: "list", label: tr("Reviews and experiments"), items, empty: { title: tr("No reviews or experiments"), text: tr("MCP clients start them; they are kept in memory for this workspace session.") } });
+  blocks.push({ t: "list", label: t("presentation.pages.reviews_and_experiments"), items, empty: { title: t("presentation.pages.no_reviews_or_experiments"), text: t("presentation.pages.mcp_clients_start_them_they_are") } });
   return blocks;
 }
 
 const EVIDENCE: Record<string, Badge> = {
-  verified: { label: tr("Verified edit"), tone: "ok", icon: "verified" },
-  observed: { label: tr("Not confirmed"), tone: "warn", icon: "question" },
+  verified: { label: t("presentation.pages.verified_edit"), tone: "ok", icon: "verified" },
+  observed: { label: t("presentation.pages.not_confirmed"), tone: "warn", icon: "question" },
 };
 
 function changes(st: UiState): Block[] {
   const blocks: Block[] = [tabs("tools.changes")];
   const c = st.changes;
-  if (!c) return [...blocks, unavailable(tr("Changes"), st.changesError)];
-  blocks.push({ t: "text", small: true, text: tr("Edits CodeMCP applied for a caller in this workspace session, read back from the editor. They are kept in memory only and never contain source text. Edits by commands, by you or before this window loaded are not listed: they show as unattributed when a caller drafts a commit.") });
+  if (!c) return [...blocks, unavailable(t("presentation.activity_page.changes"), st.changesError)];
+  blocks.push({ t: "text", small: true, text: t("presentation.pages.edits_codemcp_applied_for_a_caller") });
   blocks.push({ t: "facts", items: [
-    { k: tr("Recorded edits"), v: String(c.records) },
-    { k: tr("Files tracked line by line"), v: String(c.trackedFiles) },
-    { k: tr("Lines tracked"), v: String(c.trackedLines) },
+    { k: t("presentation.pages.recorded_edits"), v: String(c.records) },
+    { k: t("presentation.pages.files_tracked_line_by_line"), v: String(c.trackedFiles) },
+    { k: t("presentation.pages.lines_tracked"), v: String(c.trackedLines) },
   ] });
-  blocks.push({ t: "heading", text: tr("Recent edits"), level: 2 });
+  blocks.push({ t: "heading", text: t("presentation.pages.recent_edits"), level: 2 });
   const recent: GridRow[] = c.recent.slice(0, MAX_ROWS).map((r) => {
-    const who = r.agentId !== undefined ? tr("{0} (managed agent {1})", plain(r.caller, 40), plain(r.agentId, 30)) : plain(r.caller, 40);
+    const who = r.agentId !== undefined ? t("presentation.pages.managed_agent", { value: plain(r.caller, 40), agent: plain(r.agentId, 30) }) : plain(r.caller, 40);
     const evidence = r.state === "partial"
-      ? { label: tr("Partly applied"), tone: "error" as const, icon: "error" }
+      ? { label: t("presentation.pages.partly_applied"), tone: "error" as const, icon: "error" }
       : (EVIDENCE[r.evidence] ?? EVIDENCE["observed"]!);
     const paths = r.files.slice(0, 8).map((f) =>
-      `${plain(f.path, 120)} (+${f.added} −${f.removed})${f.dirty === true ? ` · ${tr("unsaved in the editor")}` : ""}${f.tracked ? "" : ` · ${tr("lines not tracked")}`}`,
+      `${plain(f.path, 120)} (+${f.added} −${f.removed})${f.dirty === true ? ` · ${t("presentation.pages.unsaved_in_the_editor")}` : ""}${f.tracked ? "" : ` · ${t("presentation.pages.lines_not_tracked")}`}`,
     ).join(" · ");
     return {
       id: `change.${r.id}`,
       cells: [
-        { text: tr("{0}: {1} file(s)", plain(r.tool, 40), r.files.length + (r.filesOmitted ?? 0)), strong: true },
+        { text: t("presentation.pages.value_detail_file_s", { value: plain(r.tool, 40), detail: r.files.length + (r.filesOmitted ?? 0) }), strong: true },
         { text: who },
         { text: ago(st.now - r.at) },
         { text: evidence.label, icon: evidence.icon, tone: evidence.tone },
         { text: paths },
       ],
       actions: r.files.slice(0, 3).filter((f) => f.kind === "modify" || f.kind === "create")
-        .map((f): Button => ({ label: tr("Show diff"), icon: "diff", action: "change.diff", target: `${f.root}:${f.path}` })),
+        .map((f): Button => ({ label: t("presentation.pages.show_diff"), icon: "diff", action: "change.diff", target: `${f.root}:${f.path}` })),
     };
   });
-  blocks.push({ t: "grid", label: tr("Recent edits"),
-    head: [tr("Tool"), tr("Caller"), tr("Time"), tr("Status"), tr("Changed files")],
+  blocks.push({ t: "grid", label: t("presentation.pages.recent_edits"),
+    head: [t("presentation.activity_page.tool"), t("common.caller"), t("common.time"), t("common.status"), t("presentation.activity_page.changed_files")],
     rows: recent, compact: true, nowrap: true,
-    empty: { title: tr("No recorded edits"), text: tr("Nothing has been edited through CodeMCP tools in this session.") },
+    empty: { title: t("presentation.pages.no_recorded_edits"), text: t("presentation.pages.nothing_has_been_edited_through_codemcp") },
   });
-  blocks.push({ t: "heading", text: tr("Commit drafts"), level: 2 });
+  blocks.push({ t: "heading", text: t("presentation.pages.commit_drafts"), level: 2 });
   blocks.push({
-    t: "grid", label: tr("Commit drafts"), pagination: false, compact: true,
-    head: [tr("Commit drafts"), tr("Caller"), tr("Expires in"), tr("Status"), tr("Details")],
+    t: "grid", label: t("presentation.pages.commit_drafts"), pagination: false, compact: true,
+    head: [t("presentation.pages.commit_drafts"), t("common.caller"), t("presentation.pages.expires_in"), t("common.status"), t("common.details")],
     rows: c.drafts.map((d): GridRow => ({
       id: `draft.${d.id}`,
       cells: [
-        { text: tr("Draft {0}", plain(d.id, 40)), strong: true },
-        { text: d.agent ? tr("{0} (managed agent {1})", plain(d.caller, 40), plain(d.agent.agentId, 30)) : plain(d.caller, 40) },
+        { text: t("presentation.pages.draft_draft", { draft: plain(d.id, 40) }), strong: true },
+        { text: d.agent ? t("presentation.pages.managed_agent", { value: plain(d.caller, 40), agent: plain(d.agent.agentId, 30) }) : plain(d.caller, 40) },
         { text: elapsed(d.expiresInMs) },
-        { text: tr("{0} of {1} file(s) selected", d.selectedFiles, d.files), tone: d.selectedFiles > 0 ? "ok" : "neutral" },
-        { text: tr("Hunks: {0} own, {1} another caller's, {2} to review, {3} unattributed", d.own, d.other, d.review, d.unattributed) },
+        { text: t("presentation.pages.of_file_s_selected", { selectedFiles: d.selectedFiles, files: d.files }), tone: d.selectedFiles > 0 ? "ok" : "neutral" },
+        { text: t("presentation.pages.hunks_own_another_caller_s_to", { own: d.own, other: d.other, review: d.review, unattributed: d.unattributed }) },
       ],
     })),
-    empty: { title: tr("No drafts"), text: tr("A caller makes a draft to commit only its own changes. Making a commit still asks you every time; a draft alone changes nothing.") },
+    empty: { title: t("presentation.pages.no_drafts"), text: t("presentation.pages.a_caller_makes_a_draft_to") },
   });
   return blocks;
 }
@@ -533,46 +533,46 @@ function capabilities(st: UiState): Block[] {
     source: string, reason?: string): void => {
     rows.push({ id: `cap.${id}`, cells: [
       { text: group }, { text: label, strong: true },
-      { text: state === "available" ? tr("Available") : state === "degraded" ? tr("Degraded") : state === "disabled" ? tr("Off") : tr("Unavailable"), tone: CAP_TONE[state]! },
+      { text: state === "available" ? t("common.available") : state === "degraded" ? t("presentation.pages.degraded") : state === "disabled" ? t("common.off") : t("common.unavailable"), tone: CAP_TONE[state]! },
       { text: source }, { text: reason ? plain(redactReport(reason), 240) : "" },
     ] });
   };
   const i = st.info;
   if (i) {
-    add(tr("Connections"), "conn.local", tr("Local MCP HTTP"), i.bindAddress === null ? "disabled" : "available",
-      tr("gateway"), i.bindAddress === null ? tr("Off: no listening socket.") : tr("Loopback only."));
-    i.transports.forEach((t) => add(tr("Connections"), `conn.${t}`, plain(t, 40), "available", tr("gateway")));
-    add(tr("Tools"), "tools.count", tr("{0} MCP tools", i.toolCount), "available", tr("gateway"), tr("Each call is checked against the permission mode and approvals."));
+    add(t("presentation.connections_page.connections"), "conn.local", t("presentation.pages.local_mcp_http"), i.bindAddress === null ? "disabled" : "available",
+      t("presentation.pages.gateway"), i.bindAddress === null ? t("presentation.pages.off_no_listening_socket_2") : t("presentation.pages.loopback_only_2"));
+    i.transports.forEach((item) => add(t("presentation.connections_page.connections"), `conn.${item}`, plain(item, 40), "available", t("presentation.pages.gateway")));
+    add(t("presentation.pages.tools"), "tools.count", t("presentation.pages.mcp_tools", { toolCount: i.toolCount }), "available", t("presentation.pages.gateway"), t("presentation.pages.each_call_is_checked_against_the"));
   }
   const oa = st.oauth;
-  if (oa) add(tr("Authentication"), "auth.oauth", tr("OAuth for MCP clients"),
+  if (oa) add(t("presentation.pages.authentication"), "auth.oauth", t("presentation.pages.oauth_for_mcp_clients"),
     oa.enabled ? (oa.state === "ready" ? "available" : "degraded") : "disabled",
-    tr("gateway"), oa.enabled ? undefined : tr("Off."));
+    t("presentation.pages.gateway"), oa.enabled ? undefined : t("presentation.pages.off"));
   const cap = st.capabilities;
-  if (cap) for (const r of cap.rows) add(tr("Capabilities"), r.id, plain(r.label, 80), r.state,
-    r.source === "native-module" ? tr("native module") : r.source === "editor" ? tr("editor") : tr("workspace host"), r.reason);
+  if (cap) for (const r of cap.rows) add(t("presentation.pages.capabilities"), r.id, plain(r.label, 80), r.state,
+    r.source === "native-module" ? t("presentation.pages.native_module") : r.source === "editor" ? t("presentation.pages.editor") : t("presentation.pages.workspace_host"), r.reason);
   const m = st.managed;
-  if (m) add(tr("Agents"), "agents.managed", tr("Managed agents"),
-    m.enabled ? (m.ready ? "available" : "degraded") : "disabled", tr("gateway"),
-    m.enabled ? (m.ready ? undefined : tr("Not ready: see the Managed Agents page.")) : tr("Off."));
+  if (m) add(t("presentation.managed_page.agents"), "agents.managed", t("common.managed_agents"),
+    m.enabled ? (m.ready ? "available" : "degraded") : "disabled", t("presentation.pages.gateway"),
+    m.enabled ? (m.ready ? undefined : t("presentation.pages.not_ready_see_the_managed_agents")) : t("presentation.pages.off"));
   const o = operationsView(st);
-  if (o.state === "ready") add(tr("Operations"), "ops.registry", tr("Operations registry"),
-    "available", tr("gateway"), tr("{0} running", o.running));
+  if (o.state === "ready") add(t("common.operations"), "ops.registry", t("presentation.pages.operations_registry"),
+    "available", t("presentation.pages.gateway"), t("common.running_running", { running: o.running }));
 
   blocks.push({ t: "text", small: true,
-    text: tr("Listed capabilities do not grant access; the gateway enforces permissions.") });
-  blocks.push({ t: "grid", label: tr("Capabilities"), pagination: false,
-    head: [tr("Group"), tr("Capability"), tr("Status"), tr("Source"), tr("Details")], rows,
-    empty: { title: tr("Nothing to show"), text: tr("The gateway has not answered yet.") } });
-  if (st.capabilitiesError) blocks.push(unavailable(tr("Capabilities"), st.capabilitiesError));
-  blocks.push({ t: "disclosure", summary: tr("Help for models"), open: false, blocks: [
-    { t: "text", small: true, text: tr("Tool descriptions are short; longer guides are read on demand by the model as codemcp://help/... resources. You can read the same guides here. Reading them grants nothing.") },
-    { t: "buttons", label: tr("Help"), items: [{ label: tr("Open a help guide"), icon: "book", action: "help.openGuide" }] },
+    text: t("presentation.pages.listed_capabilities_do_not_grant_access") });
+  blocks.push({ t: "grid", label: t("presentation.pages.capabilities"), pagination: false,
+    head: [t("presentation.pages.group"), t("common.capability"), t("common.status"), t("presentation.pages.source"), t("common.details")], rows,
+    empty: { title: t("presentation.pages.nothing_to_show"), text: t("presentation.activity_page.the_gateway_has_not_answered_yet") } });
+  if (st.capabilitiesError) blocks.push(unavailable(t("presentation.pages.capabilities"), st.capabilitiesError));
+  blocks.push({ t: "disclosure", summary: t("presentation.pages.help_for_models"), open: false, blocks: [
+    { t: "text", small: true, text: t("presentation.pages.tool_descriptions_are_short_longer_guides") },
+    { t: "buttons", label: t("presentation.pages.help"), items: [{ label: t("presentation.pages.open_a_help_guide"), icon: "book", action: "help.openGuide" }] },
   ] });
   if (cap?.parseCache) {
     const p = cap.parseCache;
-    blocks.push({ t: "disclosure", summary: tr("Syntax parse cache (diagnostics)"), blocks: [{ t: "facts", items: [
-      { k: tr("Requests answered from the cache"), v: String(p.hits) }, { k: tr("Parses"), v: tr("{0} ({1} incremental)", p.parses, p.incremental) }, { k: tr("Entries"), v: String(p.entries) }, { k: tr("Estimated memory"), v: tr("{0} KiB", Math.round(p.retainedBytes / 1024)) }, { k: tr("Evictions"), v: String(p.evictions) },
+    blocks.push({ t: "disclosure", summary: t("presentation.pages.syntax_parse_cache_diagnostics"), blocks: [{ t: "facts", items: [
+      { k: t("presentation.pages.requests_answered_from_the_cache"), v: String(p.hits) }, { k: t("presentation.pages.parses"), v: t("presentation.pages.incremental", { parses: p.parses, incremental: p.incremental }) }, { k: t("presentation.pages.entries"), v: String(p.entries) }, { k: t("presentation.pages.estimated_memory"), v: t("common.value_kib", { value: Math.round(p.retainedBytes / 1024) }) }, { k: t("presentation.pages.evictions"), v: String(p.evictions) },
     ] }] });
   }
   return blocks;
@@ -580,34 +580,34 @@ function capabilities(st: UiState): Block[] {
 
 function skills(st: UiState): Block[] {
   const blocks: Block[] = [tabs("tools.skills")];
-  if (!st.skills) return [...blocks, unavailable(tr("Skills"), st.skillsError)];
-  blocks.push({ t: "grid", label: tr("Skills"), pagination: false,
-    head: [tr("Skill"), tr("Scope"), tr("Description"), tr("Visibility"), tr("Invocation"), tr("Details")],
+  if (!st.skills) return [...blocks, unavailable(t("presentation.pages.skills"), st.skillsError)];
+  blocks.push({ t: "grid", label: t("presentation.pages.skills"), pagination: false,
+    head: [t("presentation.pages.skill"), t("presentation.activity_page.scope"), t("presentation.pages.description"), t("presentation.pages.visibility"), t("presentation.pages.invocation"), t("common.details")],
     rows: st.skills.list.map((s): GridRow => ({
       id: `skill.${s.scope}.${s.name}`,
       cells: [
         { text: plain(s.name, 80), strong: true },
         { text: plain(s.scope, 50) },
         { text: plain(s.description, 220) },
-        { text: s.userInvocable ? tr("Available") : tr("Hidden from the / menu") },
-        { text: s.disableModelInvocation ? tr("Manual only") : tr("Available") },
-        { text: s.shadows.length ? tr("Hides: {0}", s.shadows.map((x) => plain(x, 30)).join(", ")) : "" },
+        { text: s.userInvocable ? t("common.available") : t("presentation.pages.hidden_from_the_menu") },
+        { text: s.disableModelInvocation ? t("presentation.pages.manual_only") : t("common.available") },
+        { text: s.shadows.length ? t("ui.manage.hides_hides", { hides: s.shadows.map((x) => plain(x, 30)).join(", ") }) : "" },
       ],
     })),
-    empty: { title: tr("No skills found"), text: tr("CodeMCP looks in .github/skills, .claude/skills, .agents/skills and the personal equivalents.") },
+    empty: { title: t("presentation.pages.no_skills_found"), text: t("presentation.pages.codemcp_looks_in_github_skills_claude") },
   });
-  if (st.skills.problems.length > 0) blocks.push({ t: "list", label: tr("Problems"),
-    items: st.skills.problems.map((p, i): Item => ({ id: `skill.bad.${i}`, title: tr("A skill was not loaded"),
-      subtitle: plain(redactReport(p.reason), 200), status: { label: tr("Problem"), tone: "warn", icon: "warning" } })) });
+  if (st.skills.problems.length > 0) blocks.push({ t: "list", label: t("presentation.pages.problems"),
+    items: st.skills.problems.map((p, i): Item => ({ id: `skill.bad.${i}`, title: t("presentation.pages.a_skill_was_not_loaded"),
+      subtitle: plain(redactReport(p.reason), 200), status: { label: t("presentation.pages.problem"), tone: "warn", icon: "warning" } })) });
   return blocks;
 }
 
 function memory(st: UiState): Block[] {
   const blocks: Block[] = [tabs("tools.memory")];
-  if (!st.memory) return [...blocks, unavailable(tr("Memory"), st.memoryError ?? tr("Memory needs the native module.")), { t: "buttons", label: tr("Memory actions"), items: [{ label: tr("Open diagnostics"), icon: "pulse", route: "diagnostics" }] }];
-  blocks.push({ t: "text", small: true, text: tr("Memory is private to this workspace and never stored in the project. Entries from an MCP client stay unverified until you verify them.") });
-  blocks.push({ t: "buttons", label: tr("Memory actions"), items: [{ label: tr("Manage memory"), icon: "edit", action: "memory.manage", primary: true }] });
-  blocks.push({ t: "list", label: tr("Memories"), items: st.memory.slice(0, MAX_ROWS).map((m): Item => ({ id: `memory.${m.id}`, title: truncate(plain(m.text, 200), 120), subtitle: `${plain(m.kind, 30)} · ${ago(st.now - m.createdAtUnixMs)}`, status: m.verified ? { label: tr("Verified by you"), tone: "ok", icon: "verified" } : { label: tr("Unverified claim from {0}", plain(m.source, 30)), tone: "warn", icon: "question" } })), empty: { title: tr("No memories"), text: tr("Nothing is remembered for this workspace yet.") } });
+  if (!st.memory) return [...blocks, unavailable(t("presentation.pages.memory"), st.memoryError ?? t("presentation.pages.memory_needs_the_native_module")), { t: "buttons", label: t("presentation.pages.memory_actions"), items: [{ label: t("common.open_diagnostics"), icon: "pulse", route: "diagnostics" }] }];
+  blocks.push({ t: "text", small: true, text: t("presentation.pages.memory_is_private_to_this_workspace") });
+  blocks.push({ t: "buttons", label: t("presentation.pages.memory_actions"), items: [{ label: t("presentation.pages.manage_memory"), icon: "edit", action: "memory.manage", primary: true }] });
+  blocks.push({ t: "list", label: t("presentation.pages.memories"), items: st.memory.slice(0, MAX_ROWS).map((m): Item => ({ id: `memory.${m.id}`, title: truncate(plain(m.text, 200), 120), subtitle: `${plain(m.kind, 30)} · ${ago(st.now - m.createdAtUnixMs)}`, status: m.verified ? { label: t("presentation.pages.verified_by_you"), tone: "ok", icon: "verified" } : { label: t("presentation.pages.unverified_claim_from", { value: plain(m.source, 30) }), tone: "warn", icon: "question" } })), empty: { title: t("presentation.pages.no_memories"), text: t("presentation.pages.nothing_is_remembered_for_this_workspace") } });
   return blocks;
 }
 

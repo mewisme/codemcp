@@ -1,7 +1,7 @@
 // The Runtimes & Assets page: what the eval tool runs on and what CodeMCP downloaded for it, exactly as the workspace host's
 // Asset Manager and Eval manager report it. Nothing is guessed: a fact the host did not send is shown as unknown, and a host that
 // is not connected gets a plain statement instead of the last thing it said. No path, code, token or kernel owner is ever shown.
-import { tr } from "../../i18n.js";
+import { t } from "../../i18n.js";
 import { elapsed } from "../models.js";
 import type { UiState } from "../models.js";
 import { refusalWords } from "../runtimes-flow.js";
@@ -11,23 +11,23 @@ import type { Badge, Block, Forms, Item, Tone } from "./blocks.js";
 import { ago, agoBare, plain } from "./copy.js";
 
 const MiB = 1024 * 1024;
-const mb = (bytes: number): string => (bytes >= 10 * MiB ? tr("{0} MB", Math.round(bytes / MiB)) : tr("{0} MB", (bytes / MiB).toFixed(1)));
+const mb = (bytes: number): string => (bytes >= 10 * MiB ? t("presentation.runtimes_page.value_mb", { value: Math.round(bytes / MiB) }) : t("presentation.runtimes_page.value_mb", { value: (bytes / MiB).toFixed(1) }));
 
 function stateBadge(a: AssetFact, enabled: boolean): Badge {
-  if (!enabled) return { label: tr("Turned off in settings"), tone: "neutral", icon: "circle-slash" };
+  if (!enabled) return { label: t("presentation.runtimes_page.turned_off_in_settings"), tone: "neutral", icon: "circle-slash" };
   switch (a.state) {
-    case "ready": return a.offline === true ? { label: tr("Ready (offline)"), tone: "warn", icon: "warning" } : { label: tr("Ready"), tone: "ok", icon: "pass" };
-    case "installed": return { label: tr("Installed"), tone: "ok", icon: "pass" };
-    case "missing": return { label: tr("Not installed"), tone: "neutral", icon: "circle-outline" };
-    case "resolving": return { label: tr("Looking up the release"), tone: "neutral", icon: "sync" };
-    case "downloading": return { label: tr("Downloading"), tone: "neutral", icon: "cloud-download" };
-    case "verifying": return { label: tr("Verifying the download"), tone: "neutral", icon: "sync" };
-    case "extracting": return { label: tr("Unpacking"), tone: "neutral", icon: "sync" };
-    case "smokeTesting": return { label: tr("Testing the program"), tone: "neutral", icon: "sync" };
-    case "failed": return { label: tr("Install failed"), tone: "error", icon: "error" };
-    case "cancelled": return { label: tr("Download cancelled"), tone: "warn", icon: "circle-slash" };
-    case "unsupported": return { label: tr("Not available on this platform"), tone: "warn", icon: "warning" };
-    case "disabled": return { label: tr("Automatic downloads are off"), tone: "warn", icon: "circle-slash" };
+    case "ready": return a.offline === true ? { label: t("presentation.runtimes_page.ready_offline"), tone: "warn", icon: "warning" } : { label: t("common.ready"), tone: "ok", icon: "pass" };
+    case "installed": return { label: t("presentation.runtimes_page.installed"), tone: "ok", icon: "pass" };
+    case "missing": return { label: t("presentation.runtimes_page.not_installed"), tone: "neutral", icon: "circle-outline" };
+    case "resolving": return { label: t("presentation.runtimes_page.looking_up_the_release"), tone: "neutral", icon: "sync" };
+    case "downloading": return { label: t("presentation.runtimes_page.downloading"), tone: "neutral", icon: "cloud-download" };
+    case "verifying": return { label: t("presentation.runtimes_page.verifying_the_download"), tone: "neutral", icon: "sync" };
+    case "extracting": return { label: t("presentation.runtimes_page.unpacking"), tone: "neutral", icon: "sync" };
+    case "smokeTesting": return { label: t("presentation.runtimes_page.testing_the_program"), tone: "neutral", icon: "sync" };
+    case "failed": return { label: t("presentation.runtimes_page.install_failed"), tone: "error", icon: "error" };
+    case "cancelled": return { label: t("presentation.runtimes_page.download_cancelled"), tone: "warn", icon: "circle-slash" };
+    case "unsupported": return { label: t("presentation.runtimes_page.not_available_on_this_platform"), tone: "warn", icon: "warning" };
+    case "disabled": return { label: t("presentation.runtimes_page.automatic_downloads_are_off"), tone: "warn", icon: "circle-slash" };
   }
 }
 
@@ -38,74 +38,74 @@ function progressOf(p: NonNullable<AssetFact["progress"]>): { value: number; tex
 
 function progressText(p: NonNullable<AssetFact["progress"]>): string {
   if (p.phase !== "downloading") return "";
-  if (p.totalBytes === undefined || p.totalBytes <= 0) return tr("{0} received", mb(p.receivedBytes));
+  if (p.totalBytes === undefined || p.totalBytes <= 0) return t("presentation.runtimes_page.received", { value: mb(p.receivedBytes) });
   const pct = Math.min(100, Math.floor((p.receivedBytes * 100) / p.totalBytes));
-  const base = tr("{0} of {1} ({2}%)", mb(p.receivedBytes), mb(p.totalBytes), pct);
-  return p.bytesPerSecond === undefined ? base : `${base} · ${tr("{0}/s", mb(p.bytesPerSecond))}`;
+  const base = t("presentation.runtimes_page.value_of_value2_pct", { value: mb(p.receivedBytes), value2: mb(p.totalBytes), pct });
+  return p.bytesPerSecond === undefined ? base : `${base} · ${t("presentation.runtimes_page.value_s", { value: mb(p.bytesPerSecond) })}`;
 }
 
-const runtimeName = (r: "python" | "bun"): string => (r === "python" ? tr("Python") : tr("JavaScript and TypeScript (Bun)"));
+const runtimeName = (r: "python" | "bun"): string => (r === "python" ? t("presentation.runtimes_page.python") : t("presentation.runtimes_page.javascript_and_typescript_bun"));
 
-const channelWords = (c: string): string => (c === "latest" ? tr("Latest release") : c === "pinned" ? tr("Pinned version") : c === "installed" ? tr("Installed only (never download)") : c === "compatible" ? tr("Compatible versions") : plain(c, 20));
+const channelWords = (c: string): string => (c === "latest" ? t("forms.registry.latest_release") : c === "pinned" ? t("forms.registry.pinned_version") : c === "installed" ? t("forms.registry.installed_only_never_download") : c === "compatible" ? t("presentation.runtimes_page.compatible_versions") : plain(c, 20));
 
 function runtimeBadge(r: RuntimeFact | undefined): Badge {
-  if (!r) return { label: tr("Unknown"), tone: "neutral", icon: "question" };
+  if (!r) return { label: t("common.unknown_2"), tone: "neutral", icon: "question" };
   switch (r.state) {
-    case "ready": return { label: tr("Ready"), tone: "ok", icon: "pass" };
-    case "provisioning": return { label: tr("Being installed"), tone: "neutral", icon: "sync" };
-    case "unavailable": return { label: tr("Not available"), tone: "warn", icon: "warning" };
-    case "unsupported": return { label: tr("Not supported here"), tone: "warn", icon: "warning" };
-    case "disabled": return { label: tr("Turned off in settings"), tone: "neutral", icon: "circle-slash" };
+    case "ready": return { label: t("common.ready"), tone: "ok", icon: "pass" };
+    case "provisioning": return { label: t("presentation.runtimes_page.being_installed"), tone: "neutral", icon: "sync" };
+    case "unavailable": return { label: t("common.not_available"), tone: "warn", icon: "warning" };
+    case "unsupported": return { label: t("presentation.runtimes_page.not_supported_here"), tone: "warn", icon: "warning" };
+    case "disabled": return { label: t("presentation.runtimes_page.turned_off_in_settings"), tone: "neutral", icon: "circle-slash" };
   }
 }
 
-const sourceWords = (s: string | undefined): string => (s === "configured" ? tr("the interpreter you chose in settings") : s === "active-env" ? tr("the active environment") : s === "project" ? tr("the project's virtual environment") : s === "system" ? tr("the system Python") : tr("an interpreter CodeMCP found"));
+const sourceWords = (s: string | undefined): string => (s === "configured" ? t("presentation.runtimes_page.the_interpreter_you_chose_in_settings") : s === "active-env" ? t("presentation.runtimes_page.the_active_environment") : s === "project" ? t("presentation.runtimes_page.the_project_s_virtual_environment") : s === "system" ? t("presentation.runtimes_page.the_system_python") : t("presentation.runtimes_page.an_interpreter_codemcp_found"));
 
 function bunBlocks(f: RuntimesFacts, a: AssetFact, now: number): Block[] {
   const enabled = f.settings.bun.enabled;
   const badge = stateBadge(a, enabled);
-  const blocks: Block[] = [{ t: "heading", text: tr("JavaScript and TypeScript (Bun)"), level: 2 }];
+  const blocks: Block[] = [{ t: "heading", text: t("presentation.runtimes_page.javascript_and_typescript_bun"), level: 2 }];
   const bunRuntime = f.runtimes.find((r) => r.runtime === "bun");
-  if (a.state === "unsupported") blocks.push({ t: "banner", tone: "warn", icon: "warning", title: tr("Bun is not available on this platform"), text: a.unsupportedReason !== undefined ? plain(a.unsupportedReason, 200) : tr("The official release has no build for this platform, so nothing is downloaded.") });
+  if (a.state === "unsupported") blocks.push({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.runtimes_page.bun_is_not_available_on_this"), text: a.unsupportedReason !== undefined ? plain(a.unsupportedReason, 200) : t("presentation.runtimes_page.the_official_release_has_no_build") });
   else if (a.error !== undefined && a.error.code === "rate_limited") {
-    const when = a.error.retryAtMs !== undefined ? tr(" GitHub allows another try in about {0}.", elapsed(Math.max(0, a.error.retryAtMs - now))) : "";
-    blocks.push({ t: "banner", tone: "warn", icon: "warning", title: tr("GitHub's rate limit was reached"), text: `${tr("The release could not be looked up. {0}", a.active ? tr("The installed version keeps working.") : tr("Nothing is installed yet."))}${when}` });
+    const when = a.error.retryAtMs !== undefined ? t("presentation.runtimes_page.github_allows_another_try_in_about", { about: elapsed(Math.max(0, a.error.retryAtMs - now)) }) : "";
+    blocks.push({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.runtimes_page.github_s_rate_limit_was_reached"), text: `${t("presentation.runtimes_page.the_release_could_not_be_looked", { value: a.active ? t("presentation.runtimes_page.the_installed_version_keeps_working") : t("presentation.runtimes_page.nothing_is_installed_yet") })}${when}` });
   } else if (a.offline === true || (a.error !== undefined && (a.error.code === "network" || a.error.code === "timeout"))) {
-    blocks.push({ t: "banner", tone: "warn", icon: "debug-disconnect", title: tr("Offline or GitHub could not be reached"), text: a.active ? tr("The installed version keeps working. CodeMCP tries again later, or use Retry.") : tr("Nothing is installed yet, so JavaScript and TypeScript cannot run until a download succeeds.") });
+    blocks.push({ t: "banner", tone: "warn", icon: "debug-disconnect", title: t("presentation.runtimes_page.offline_or_github_could_not_be"), text: a.active ? t("presentation.runtimes_page.the_installed_version_keeps_working_codemcp") : t("presentation.runtimes_page.nothing_is_installed_yet_so_javascript") });
   } else if (a.state === "failed" && a.error !== undefined) {
-    blocks.push({ t: "banner", tone: "error", icon: "error", title: tr("The install failed"), text: tr("{0} (code: {1})", plain(a.error.message, 240), plain(a.error.code, 40)) });
+    blocks.push({ t: "banner", tone: "error", icon: "error", title: t("presentation.runtimes_page.the_install_failed"), text: t("presentation.runtimes_page.value_code_code", { value: plain(a.error.message, 240), code: plain(a.error.code, 40) }) });
   }
   const facts: { k: string; v: string }[] = [
-    { k: tr("Status"), v: badge.label },
-    { k: tr("Channel"), v: a.channel === "pinned" && f.settings.bun.tag !== "" ? tr("{0}: {1}", channelWords(a.channel), f.settings.bun.tag) : channelWords(a.channel) },
-    { k: tr("Installed version"), v: a.active ? tr("{0} (release {1})", plain(a.active.version, 20), plain(a.active.tag, 30)) : tr("None") },
+    { k: t("common.status"), v: badge.label },
+    { k: t("presentation.runtimes_page.channel"), v: a.channel === "pinned" && f.settings.bun.tag !== "" ? t("common.failure_detail", { failure: channelWords(a.channel), detail: f.settings.bun.tag }) : channelWords(a.channel) },
+    { k: t("presentation.runtimes_page.installed_version"), v: a.active ? t("presentation.runtimes_page.value_release_release", { value: plain(a.active.version, 20), release: plain(a.active.tag, 30) }) : t("common.none_2") },
   ];
-  if (a.active) facts.push({ k: tr("Size"), v: mb(a.active.size) }, { k: tr("Installed"), v: ago(now - a.active.installedAt) });
-  if (a.target !== undefined) facts.push({ k: tr("Build for this machine"), v: plain(a.target, 30) });
-  if (a.progress !== undefined && a.progress.phase === "downloading") facts.push({ k: tr("Download"), v: progressText(a.progress) });
-  if (a.lastCheckedAt !== undefined) facts.push({ k: tr("Last update check"), v: ago(now - a.lastCheckedAt) });
-  facts.push({ k: tr("Last known good"), v: a.previous ? tr("{0} (release {1})", plain(a.previous.version, 20), plain(a.previous.tag, 30)) : tr("No earlier version is kept") });
-  if (a.installedCount > 0) facts.push({ k: tr("Versions on disk"), v: String(a.installedCount) });
-  if (bunRuntime?.state === "ready" && bunRuntime.version !== undefined) facts.push({ k: tr("Reported by the runtime"), v: plain(bunRuntime.version, 20) });
+  if (a.active) facts.push({ k: t("presentation.logs_blocks.size"), v: mb(a.active.size) }, { k: t("presentation.runtimes_page.installed"), v: ago(now - a.active.installedAt) });
+  if (a.target !== undefined) facts.push({ k: t("presentation.runtimes_page.build_for_this_machine"), v: plain(a.target, 30) });
+  if (a.progress !== undefined && a.progress.phase === "downloading") facts.push({ k: t("presentation.runtimes_page.download"), v: progressText(a.progress) });
+  if (a.lastCheckedAt !== undefined) facts.push({ k: t("presentation.runtimes_page.last_update_check"), v: ago(now - a.lastCheckedAt) });
+  facts.push({ k: t("presentation.runtimes_page.last_known_good"), v: a.previous ? t("presentation.runtimes_page.value_release_release", { value: plain(a.previous.version, 20), release: plain(a.previous.tag, 30) }) : t("presentation.runtimes_page.no_earlier_version_is_kept") });
+  if (a.installedCount > 0) facts.push({ k: t("presentation.runtimes_page.versions_on_disk"), v: String(a.installedCount) });
+  if (bunRuntime?.state === "ready" && bunRuntime.version !== undefined) facts.push({ k: t("presentation.runtimes_page.reported_by_the_runtime"), v: plain(bunRuntime.version, 20) });
   blocks.push({ t: "facts", items: facts });
   if (a.provenance !== undefined) {
     const p = a.provenance;
     blocks.push({ t: "facts", items: [
-      { k: tr("Verification"), v: p.level === "github-digest" ? tr("GitHub's published SHA-256 of the release asset matched the downloaded archive ({0}).", p.level) : plain(p.level, 40) },
-      { k: tr("Publisher signature"), v: p.signed ? tr("Signed") : tr("Not signed: this proves the bytes match what GitHub serves for the release, not who built them") },
-      { k: tr("Source"), v: plain(p.source, 60) },
-      { k: tr("Release asset"), v: tr("{0} in {1}", plain(p.assetName, 60), plain(p.tag, 40)) },
-      { k: tr("SHA-256 of the archive"), v: `${plain(p.archiveSha256.slice(0, 16), 20)}…` },
-      ...(p.stale ? [{ k: tr("Standing in"), v: tr("An earlier install is in use because the network could not be used") }] : []),
+      { k: t("presentation.runtimes_page.verification"), v: p.level === "github-digest" ? t("presentation.runtimes_page.github_s_published_sha_256_of", { level: p.level }) : plain(p.level, 40) },
+      { k: t("presentation.runtimes_page.publisher_signature"), v: p.signed ? t("presentation.runtimes_page.signed") : t("presentation.runtimes_page.not_signed_this_proves_the_bytes") },
+      { k: t("presentation.pages.source"), v: plain(p.source, 60) },
+      { k: t("presentation.runtimes_page.release_asset"), v: t("presentation.runtimes_page.value_in_value2", { value: plain(p.assetName, 60), value2: plain(p.tag, 40) }) },
+      { k: t("presentation.runtimes_page.sha_256_of_the_archive"), v: `${plain(p.archiveSha256.slice(0, 16), 20)}…` },
+      ...(p.stale ? [{ k: t("presentation.runtimes_page.standing_in"), v: t("presentation.runtimes_page.an_earlier_install_is_in_use") }] : []),
     ] });
   }
   const reason = (act: keyof AssetFact["can"]): string | undefined => { const r = a.can[act]; return r === null ? undefined : refusalWords(r); };
   const btn = (label: string, icon: string, action: Button["action"], act: keyof AssetFact["can"], extra: Partial<Button> = {}): Button => ({ label, icon, ...(action !== undefined ? { action } : {}), target: a.id, ...extra, ...(reason(act) !== undefined ? { disabledReason: reason(act)! } : {}) });
-  blocks.push({ t: "buttons", label: tr("Bun actions"), layout: "equal", items: [
-    btn(tr("Retry"), "debug-restart", "runtimes.retry", "retry", { primary: a.state === "failed" || a.state === "cancelled" || a.state === "missing" }),
-    btn(tr("Reinstall"), "cloud-download", "runtimes.reinstall", "reinstall"),
-    btn(tr("Roll back"), "history", "runtimes.rollback", "rollback"),
-    btn(tr("Clean up"), "trash", "runtimes.cleanup", "cleanup", { danger: true }),
+  blocks.push({ t: "buttons", label: t("presentation.runtimes_page.bun_actions"), layout: "equal", items: [
+    btn(t("presentation.runtimes_page.retry"), "debug-restart", "runtimes.retry", "retry", { primary: a.state === "failed" || a.state === "cancelled" || a.state === "missing" }),
+    btn(t("presentation.runtimes_page.reinstall"), "cloud-download", "runtimes.reinstall", "reinstall"),
+    btn(t("presentation.runtimes_page.roll_back"), "history", "runtimes.rollback", "rollback"),
+    btn(t("presentation.runtimes_page.clean_up"), "trash", "runtimes.cleanup", "cleanup", { danger: true }),
   ] });
   return blocks;
 }
@@ -113,29 +113,29 @@ function bunBlocks(f: RuntimesFacts, a: AssetFact, now: number): Block[] {
 function pythonBlocks(f: RuntimesFacts): Block[] {
   const r = f.runtimes.find((x) => x.runtime === "python");
   const badge = runtimeBadge(r);
-  const blocks: Block[] = [{ t: "heading", text: tr("Python"), level: 2 }];
-  if (r?.state === "unavailable") blocks.push({ t: "banner", tone: "warn", icon: "warning", title: tr("Python is not available"), text: `${r.reason !== undefined ? `${plain(r.reason, 240).replace(/\.$/, "")}.` : tr("No usable Python was found.")} ${tr("CodeMCP never installs Python. Install Python 3 yourself or choose an interpreter in settings.")}` });
+  const blocks: Block[] = [{ t: "heading", text: t("presentation.runtimes_page.python"), level: 2 }];
+  if (r?.state === "unavailable") blocks.push({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.runtimes_page.python_is_not_available"), text: `${r.reason !== undefined ? `${plain(r.reason, 240).replace(/\.$/, "")}.` : t("presentation.runtimes_page.no_usable_python_was_found")} ${t("presentation.runtimes_page.codemcp_never_installs_python_install_python")}` });
   blocks.push({ t: "facts", items: [
-    { k: tr("Status"), v: badge.label },
+    { k: t("common.status"), v: badge.label },
     ...(r?.state === "ready" ? [
-      { k: tr("Version"), v: plain(r.version ?? tr("unknown"), 20) },
-      { k: tr("Found in"), v: `${sourceWords(r.source)}${r.venv === true && r.source !== "project" && r.source !== "active-env" ? ` (${tr("a virtual environment")})` : ""}` },
+      { k: t("common.version"), v: plain(r.version ?? t("common.unknown"), 20) },
+      { k: t("presentation.runtimes_page.found_in"), v: `${sourceWords(r.source)}${r.venv === true && r.source !== "project" && r.source !== "active-env" ? ` (${t("presentation.runtimes_page.a_virtual_environment")})` : ""}` },
     ] : []),
-    ...(r?.state === "disabled" && r.reason !== undefined ? [{ k: tr("Why"), v: tr("turned off in the codemcp.eval.python.enabled setting") }] : []),
-    { k: tr("Interpreter setting"), v: f.settings.python.customInterpreter ? tr("A path is set; it is the only candidate that is tried") : tr("Empty: found automatically") },
+    ...(r?.state === "disabled" && r.reason !== undefined ? [{ k: t("presentation.runtimes_page.why"), v: t("presentation.runtimes_page.turned_off_in_the_codemcp_eval") }] : []),
+    { k: t("presentation.runtimes_page.interpreter_setting"), v: f.settings.python.customInterpreter ? t("presentation.runtimes_page.a_path_is_set_it_is") : t("presentation.runtimes_page.empty_found_automatically") },
   ] });
   return blocks;
 }
 
 function kernelItems(f: RuntimesFacts): Item[] {
   return f.kernels.map((k: KernelFact): Item => {
-    const stopBtn: Button = { label: tr("Stop"), icon: "stop-circle", action: "runtimes.stopKernel", target: k.kernelId, danger: true };
-    const resetBtn: Button = { label: tr("Reset"), icon: "discard", action: "runtimes.resetKernel", target: k.kernelId };
-    const state: Badge = k.cellRunning ? { label: tr("A cell is running"), tone: "warn", icon: "sync" } : k.state === "starting" ? { label: tr("Starting"), tone: "neutral", icon: "sync" } : { label: tr("Idle"), tone: "ok", icon: "pass" };
+    const stopBtn: Button = { label: t("common.stop"), icon: "stop-circle", action: "runtimes.stopKernel", target: k.kernelId, danger: true };
+    const resetBtn: Button = { label: t("presentation.runtimes_page.reset"), icon: "discard", action: "runtimes.resetKernel", target: k.kernelId };
+    const state: Badge = k.cellRunning ? { label: t("presentation.runtimes_page.a_cell_is_running"), tone: "warn", icon: "sync" } : k.state === "starting" ? { label: t("common.starting"), tone: "neutral", icon: "sync" } : { label: t("ui.managed.idle"), tone: "ok", icon: "pass" };
     return {
       id: `kernel.${k.kernelId}`,
-      title: tr("{0} kernel", runtimeName(k.runtime)),
-      subtitle: `${tr("age {0}", agoBare(k.ageMs))}${k.cellRunning ? "" : ` · ${tr("idle {0}", agoBare(k.idleMs))}`}${k.persistent ? "" : ` · ${tr("single use")}`}${k.queued > 0 ? ` · ${tr("{0} cell(s) waiting", k.queued)}` : ""}`,
+      title: t("presentation.runtimes_page.value_kernel", { value: runtimeName(k.runtime) }),
+      subtitle: `${t("presentation.runtimes_page.age_age", { age: agoBare(k.ageMs) })}${k.cellRunning ? "" : ` · ${t("presentation.runtimes_page.idle_idle", { idle: agoBare(k.idleMs) })}`}${k.persistent ? "" : ` · ${t("presentation.runtimes_page.single_use")}`}${k.queued > 0 ? ` · ${t("presentation.runtimes_page.cell_s_waiting", { queued: k.queued })}` : ""}`,
       status: state,
       actions: [resetBtn, stopBtn],
     };
@@ -146,14 +146,14 @@ function pendingItems(f: RuntimesFacts, now: number): Item[] {
   return f.pending.map((p: PendingFact): Item => {
     const downloading = p.progress !== undefined && p.progress.phase === "downloading" ? p.progress : undefined;
     const measured = downloading === undefined ? undefined : progressOf(downloading);
-    const started = tr("started {0}", ago(now - p.startedAt));
+    const started = t("presentation.runtimes_page.started_started", { started: ago(now - p.startedAt) });
     return {
       id: `pending.${p.id}`,
-      title: p.id === "bun" ? tr("Bun download") : tr("Download of {0}", plain(p.id, 30)),
+      title: p.id === "bun" ? t("presentation.runtimes_page.bun_download") : t("presentation.runtimes_page.download_of", { value: plain(p.id, 30) }),
       subtitle: downloading === undefined || measured !== undefined ? started : `${started} · ${progressText(downloading)}`,
       ...(measured !== undefined ? { progress: measured } : {}),
-      status: p.state === "terminating" ? { label: tr("Stopping"), tone: "warn", icon: "sync" } : { label: tr("Running"), tone: "neutral", icon: "sync" },
-      ...(p.state === "terminating" ? {} : { actions: [{ label: tr("Cancel download"), icon: "close", action: "runtimes.cancelInstall" as const, target: p.id }] }),
+      status: p.state === "terminating" ? { label: t("presentation.copy.stopping"), tone: "warn", icon: "sync" } : { label: t("common.running"), tone: "neutral", icon: "sync" },
+      ...(p.state === "terminating" ? {} : { actions: [{ label: t("presentation.runtimes_page.cancel_download"), icon: "close", action: "runtimes.cancelInstall" as const, target: p.id }] }),
     };
   });
 }
@@ -161,12 +161,12 @@ function pendingItems(f: RuntimesFacts, now: number): Item[] {
 /** The statements of what cannot be used right now and why, each one a fact the host reported. */
 function unavailable(f: RuntimesFacts): string[] {
   const out: string[] = [];
-  if (!f.trusted) out.push(tr("This workspace is not trusted, so eval and the other tools that run code stay off until you trust the folder."));
-  if (!f.activation) out.push(tr("No workspace is active on this host, so no kernels run. They start when an MCP client uses eval in the active workspace."));
+  if (!f.trusted) out.push(t("presentation.runtimes_page.this_workspace_is_not_trusted_so"));
+  if (!f.activation) out.push(t("presentation.runtimes_page.no_workspace_is_active_on_this"));
   for (const r of f.runtimes) {
     if (r.state === "ready") continue;
-    const why = r.state === "disabled" ? tr("it is turned off in settings") : r.state === "unsupported" ? tr("this platform is not supported") : r.state === "provisioning" ? tr("it is still being installed") : r.reason !== undefined ? plain(r.reason, 200) : tr("it could not be checked");
-    out.push(tr("{0} cannot run: {1}.", runtimeName(r.runtime), why));
+    const why = r.state === "disabled" ? t("presentation.runtimes_page.it_is_turned_off_in_settings") : r.state === "unsupported" ? t("presentation.runtimes_page.this_platform_is_not_supported") : r.state === "provisioning" ? t("presentation.runtimes_page.it_is_still_being_installed") : r.reason !== undefined ? plain(r.reason, 200) : t("presentation.runtimes_page.it_could_not_be_checked");
+    out.push(t("presentation.runtimes_page.cannot_run", { value: runtimeName(r.runtime), why }));
   }
   return out;
 }
@@ -175,18 +175,18 @@ function summary(f: RuntimesFacts): { tone: Tone; icon: string; title: string; t
   const bun = f.runtimes.find((r) => r.runtime === "bun");
   const py = f.runtimes.find((r) => r.runtime === "python");
   const ready = [bun, py].filter((r) => r?.state === "ready").length;
-  if (ready === 2) return { tone: "ok", icon: "pass-filled", title: tr("JavaScript, TypeScript and Python are ready"), text: tr("Eval can start kernels for both.") };
-  if (ready === 1) return { tone: "warn", icon: "info", title: bun?.state === "ready" ? tr("JavaScript and TypeScript are ready; Python is not") : tr("Python is ready; JavaScript and TypeScript are not"), text: tr("The list below says why.") };
-  return { tone: "warn", icon: "warning", title: tr("Eval has no runtime it can use right now"), text: tr("The list below says why and what you can do.") };
+  if (ready === 2) return { tone: "ok", icon: "pass-filled", title: t("presentation.runtimes_page.javascript_typescript_and_python_are_ready"), text: t("presentation.runtimes_page.eval_can_start_kernels_for_both") };
+  if (ready === 1) return { tone: "warn", icon: "info", title: bun?.state === "ready" ? t("presentation.runtimes_page.javascript_and_typescript_are_ready_python") : t("presentation.runtimes_page.python_is_ready_javascript_and_typescript"), text: t("presentation.runtimes_page.the_list_below_says_why") };
+  return { tone: "warn", icon: "warning", title: t("presentation.runtimes_page.eval_has_no_runtime_it_can"), text: t("presentation.runtimes_page.the_list_below_says_why_and") };
 }
 
-const help = (): Block => ({ t: "disclosure", summary: tr("What you should know"), open: true, blocks: [{ t: "terms", items: [
-  { term: tr("Eval runs code with your permissions"), text: tr("Code an MCP client sends to eval runs as you, in a kept process on this machine. It is not a sandbox: it can read and change your files and use the network. Unless the permission mode lets it run without asking, you approve the exact code first.") },
-  { term: tr("Where Bun comes from"), text: tr("Bun is downloaded from the official oven-sh/bun GitHub release into CodeMCP's private storage and checked against the SHA-256 GitHub publishes for that release. That proves the bytes match what GitHub serves; it is not a signature by the Bun team. Downloading it is a supply-chain decision you can turn off in settings.") },
-  { term: tr("Python is optional"), text: tr("CodeMCP uses a Python 3 you already installed and never installs one for you. Choose an interpreter in settings or let it find one.") },
-  { term: tr("Packages you install"), text: tr("Installing packages from a project (pip, bun add) runs their install code with your permissions, in a kernel's own folder or, only when asked explicitly, in the project's environment.") },
-  { term: tr("Remote windows"), text: tr("In WSL, SSH and dev containers the programs run on the remote machine, so Linux builds of Bun are downloaded there, never the Windows one. The numbers on this page describe that host.") },
-  { term: tr("Offline"), text: tr("Without a network, an installed version keeps working. A missing one is not downloaded; turn on automatic downloads or use Retry when you are online again.") },
+const help = (): Block => ({ t: "disclosure", summary: t("presentation.runtimes_page.what_you_should_know"), open: true, blocks: [{ t: "terms", items: [
+  { term: t("presentation.runtimes_page.eval_runs_code_with_your_permissions"), text: t("presentation.runtimes_page.code_an_mcp_client_sends_to") },
+  { term: t("presentation.runtimes_page.where_bun_comes_from"), text: t("presentation.runtimes_page.bun_is_downloaded_from_the_official") },
+  { term: t("presentation.runtimes_page.python_is_optional"), text: t("presentation.runtimes_page.codemcp_uses_a_python_3_you") },
+  { term: t("presentation.runtimes_page.packages_you_install"), text: t("presentation.runtimes_page.installing_packages_from_a_project_pip") },
+  { term: t("presentation.runtimes_page.remote_windows"), text: t("presentation.runtimes_page.in_wsl_ssh_and_dev_containers") },
+  { term: t("presentation.runtimes_page.offline"), text: t("presentation.runtimes_page.without_a_network_an_installed_version") },
 ] }] });
 
 export function runtimesBlocks(st: UiState, forms: Forms): Block[] {
@@ -196,34 +196,34 @@ export function runtimesBlocks(st: UiState, forms: Forms): Block[] {
     const gone = st.snapshot.companion.state !== "connected";
     blocks.push({
       t: "banner", tone: "warn", icon: "debug-disconnect",
-      title: st.runtimesError !== undefined ? tr("The runtimes could not be read") : tr("The workspace host is not connected"),
-      text: st.runtimesError !== undefined ? plain(st.runtimesError, 240) : gone ? tr("Runtimes and downloads belong to the host that owns the workspace. Nothing is shown until it answers; the settings below still apply when it does.") : tr("Waiting for the workspace host. Nothing is assumed to be installed or ready."),
+      title: st.runtimesError !== undefined ? t("presentation.runtimes_page.the_runtimes_could_not_be_read") : t("presentation.runtimes_page.the_workspace_host_is_not_connected"),
+      text: st.runtimesError !== undefined ? plain(st.runtimesError, 240) : gone ? t("presentation.runtimes_page.runtimes_and_downloads_belong_to_the") : t("presentation.runtimes_page.waiting_for_the_workspace_host_nothing"),
     });
   } else {
     const s = summary(f);
     blocks.push({ t: "banner", ...s });
-    if (f.settings.problems.length > 0) blocks.push({ t: "banner", tone: "warn", icon: "warning", title: tr("Some settings were ignored"), text: f.settings.problems.map((p) => plain(p, 200)).join(" ") });
-    blocks.push({ t: "heading", text: tr("What is unavailable, and why"), level: 2 });
+    if (f.settings.problems.length > 0) blocks.push({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.runtimes_page.some_settings_were_ignored"), text: f.settings.problems.map((p) => plain(p, 200)).join(" ") });
+    blocks.push({ t: "heading", text: t("presentation.runtimes_page.what_is_unavailable_and_why"), level: 2 });
     const un = unavailable(f);
-    blocks.push(un.length === 0 ? { t: "text", text: tr("Nothing: every runtime is ready and a workspace is active.") } : { t: "steps", label: tr("Unavailable now"), bullets: true, items: un });
-    blocks.push({ t: "text", small: true, text: tr("This host: {0}{1}.", plain(f.platform, 30), f.remote !== null ? ` · ${tr("remote ({0})", plain(f.remote, 30))}` : ` · ${tr("local")}`) });
+    blocks.push(un.length === 0 ? { t: "text", text: t("presentation.runtimes_page.nothing_every_runtime_is_ready_and") } : { t: "steps", label: t("presentation.runtimes_page.unavailable_now"), bullets: true, items: un });
+    blocks.push({ t: "text", small: true, text: t("presentation.runtimes_page.this_host", { host: plain(f.platform, 30), value: f.remote !== null ? ` · ${t("ui.models.remote_remotename", { remoteName: plain(f.remote, 30) })}` : ` · ${t("common.local")}` }) });
     for (const a of f.assets) blocks.push(...bunBlocks(f, a, st.now));
     blocks.push(...pythonBlocks(f));
-    if (f.grammars) blocks.push({ t: "heading", text: tr("Syntax grammars"), level: 2 }, { t: "facts", items: [
-      { k: tr("Languages"), v: String(f.grammars.total) },
-      { k: tr("Built in"), v: String(f.grammars.linked) },
-      { k: tr("Downloaded and verified"), v: String(f.grammars.installed) },
-      { k: tr("Not installed"), v: String(f.grammars.notInstalled) },
-      ...(f.grammars.invalid > 0 ? [{ k: tr("Damaged"), v: String(f.grammars.invalid) }] : []),
-      { k: tr("Downloads"), v: f.grammars.downloadsAllowed ? tr("Allowed after you approve each one") : tr("Off (setting codemcp.ast.downloadGrammars)") },
+    if (f.grammars) blocks.push({ t: "heading", text: t("presentation.runtimes_page.syntax_grammars"), level: 2 }, { t: "facts", items: [
+      { k: t("presentation.runtimes_page.languages"), v: String(f.grammars.total) },
+      { k: t("presentation.runtimes_page.built_in"), v: String(f.grammars.linked) },
+      { k: t("presentation.runtimes_page.downloaded_and_verified"), v: String(f.grammars.installed) },
+      { k: t("presentation.runtimes_page.not_installed"), v: String(f.grammars.notInstalled) },
+      ...(f.grammars.invalid > 0 ? [{ k: t("presentation.runtimes_page.damaged"), v: String(f.grammars.invalid) }] : []),
+      { k: t("presentation.runtimes_page.downloads"), v: f.grammars.downloadsAllowed ? t("presentation.runtimes_page.allowed_after_you_approve_each_one_label") : t("presentation.runtimes_page.off_setting_codemcp_ast_downloadgrammars") },
     ] });
-    blocks.push({ t: "heading", text: tr("Active eval kernels"), level: 2 });
-    blocks.push({ t: "list", label: tr("Active eval kernels"), items: kernelItems(f), empty: { title: tr("No kernels"), text: f.activation ? tr("A kernel starts when an MCP client runs code with eval and stops after it was idle for a while.") : tr("No workspace is active on this host.") } });
-    blocks.push({ t: "heading", text: tr("Downloads in progress"), level: 2 });
-    blocks.push({ t: "list", label: tr("Downloads in progress"), items: pendingItems(f, st.now), empty: { title: tr("No downloads running"), text: tr("Downloads also appear on the Operations page, where they can be stopped.") } });
+    blocks.push({ t: "heading", text: t("presentation.runtimes_page.active_eval_kernels"), level: 2 });
+    blocks.push({ t: "list", label: t("presentation.runtimes_page.active_eval_kernels"), items: kernelItems(f), empty: { title: t("presentation.runtimes_page.no_kernels"), text: f.activation ? t("presentation.runtimes_page.a_kernel_starts_when_an_mcp") : t("presentation.runtimes_page.no_workspace_is_active_on_this_2") } });
+    blocks.push({ t: "heading", text: t("presentation.runtimes_page.downloads_in_progress"), level: 2 });
+    blocks.push({ t: "list", label: t("presentation.runtimes_page.downloads_in_progress"), items: pendingItems(f, st.now), empty: { title: t("presentation.runtimes_page.no_downloads_running"), text: t("presentation.runtimes_page.downloads_also_appear_on_the_operations") } });
   }
   const form = forms.get("settings.runtimes");
-  if (form) blocks.push({ t: "heading", text: tr("Settings"), level: 2 }, { t: "form", form });
+  if (form) blocks.push({ t: "heading", text: t("presentation.pages.settings"), level: 2 }, { t: "form", form });
   blocks.push(help());
   return blocks;
 }

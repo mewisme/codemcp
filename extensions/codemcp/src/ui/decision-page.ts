@@ -5,7 +5,6 @@
 //   - every text of the model passes `visible` (control and bidirectional characters shown as escapes), every text of the shell
 //     passes `escapeHtml`;
 //   - the model travels as `<script type="application/json" id="model">` with `<` escaped, so no model text can end the element.
-import { bundleJson } from "../i18n.js";
 import type { DecisionView } from "./decision-model.js";
 import { escapeHtml, visible } from "./escape.js";
 import { legacyWebview } from "../webview-legacy/host/page.js";
@@ -46,7 +45,6 @@ export function decisionHtml(ctx: PageContext, v: DecisionView): string {
 <html lang="${escapeHtml(ctx.lang ?? "en")}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(visible(v.title))}</title><link rel="stylesheet" href="${ctx.icons}"><link rel="stylesheet" href="${ctx.css}"></head>
 <body data-page="${escapeHtml(v.page)}"><div id="app"></div>
-<script nonce="${ctx.nonce}" type="application/json" id="l10n">${bundleJson()}</script>
 <script nonce="${ctx.nonce}" type="application/json" id="model">${modelJson(v)}</script>
 <script nonce="${ctx.nonce}" type="module" src="${ctx.js}"></script></body></html>`;
 }

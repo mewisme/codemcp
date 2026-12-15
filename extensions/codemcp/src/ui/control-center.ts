@@ -5,7 +5,7 @@
 import { randomBytes } from "node:crypto";
 import * as vscode from "vscode";
 import { sanitizeDiagnostic } from "@codemcp/protocol";
-import { bundleJson, tr } from "../i18n.js";
+import { t } from "../i18n.js";
 import { displayLanguage } from "./language.js";
 import { escapeHtml } from "./approval-detail.js";
 import { legacyPageHtml, legacyWebview } from "../webview-legacy/host/page.js";
@@ -59,9 +59,8 @@ export function pageHtml(webview: Pick<vscode.Webview, "cspSource" | "asWebviewU
   const csp = [`default-src 'none'`, `style-src ${webview.cspSource} 'nonce-${nonce}'`, `font-src ${webview.cspSource}`, `script-src 'nonce-${nonce}'`, `img-src ${webview.cspSource} data:`, `form-action 'none'`, `base-uri 'none'`].join("; ");
   return `<!doctype html>
 <html lang="${escapeHtml(lang)}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escapeHtml(tr("CodeMCP Control Center"))}</title><link rel="stylesheet" href="${icons}"><link rel="stylesheet" href="${css}"></head>
-<body><div id="app" aria-busy="true"><p>${escapeHtml(tr("Loading…"))}</p></div>
-<script nonce="${nonce}" type="application/json" id="l10n">${bundleJson()}</script>
+<title>${escapeHtml(t("ui.control_center.codemcp_control_center"))}</title><link rel="stylesheet" href="${icons}"><link rel="stylesheet" href="${css}"></head>
+<body><div id="app" aria-busy="true"><p>${escapeHtml(t("common.loading"))}</p></div>
 <script nonce="${nonce}" type="module" src="${js}"></script></body></html>`;
 }
 
@@ -71,7 +70,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
   private view: ViewState = freshView();
   private seq = 0;
   private lastSig = "";
-  private watch: { set(t: ReturnType<typeof topicsFor>): void; dispose(): void } | undefined;
+  private watch: { set(returnType: ReturnType<typeof topicsFor>): void; dispose(): void } | undefined;
   private subs: vscode.Disposable[] = [];
   private pending: ReturnType<typeof setTimeout> | undefined;
   private pairingHold: { dispose(): void } | undefined;
@@ -255,17 +254,17 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
 
   /** The Activity explorer's own controls: they change the feed (selection, filter, pause, paging), never the workspace. */
   private traceUi(ui: string, target: string | undefined): boolean {
-    const t = this.d.trace;
-    const known = (span: string): boolean => { const v = t.view(); return v.rows.some((r) => r.spanId === span) || v.detail?.children.some((r) => r.spanId === span) === true || v.detail?.call.spanId === span; };
+    const tunnel = this.d.trace;
+    const known = (span: string): boolean => { const v = tunnel.view(); return v.rows.some((r) => r.spanId === span) || v.detail?.children.some((r) => r.spanId === span) === true || v.detail?.call.spanId === span; };
     switch (ui) {
       case "select-trace":
-        if (target !== undefined && known(target)) t.select(target); else this.notice("error", tr("That item is no longer available."));
+        if (target !== undefined && known(target)) tunnel.select(target); else this.notice("error", t("ui.control_center.that_item_is_no_longer_available"));
         return true;
-      case "trace-tab": if (isTraceTab(target)) t.setTab(target); return true;
-      case "trace-status": if (isStatusFilter(target)) t.setFilter({ status: target }); return true;
-      case "trace-scope": if (target === "workspace" || target === "all") t.setFilter({ scope: target }); return true;
-      case "trace-live": if (target === "pause") t.pause(); else if (target === "resume") t.resume(); return true;
-      case "trace-more": void t.loadMore(); return true;
+      case "trace-tab": if (isTraceTab(target)) tunnel.setTab(target); return true;
+      case "trace-status": if (isStatusFilter(target)) tunnel.setFilter({ status: target }); return true;
+      case "trace-scope": if (target === "workspace" || target === "all") tunnel.setFilter({ scope: target }); return true;
+      case "trace-live": if (target === "pause") tunnel.pause(); else if (target === "resume") tunnel.resume(); return true;
+      case "trace-more": void tunnel.loadMore(); return true;
       default: return false;
     }
   }
@@ -289,18 +288,18 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
         }
         this.post(true);
       }
-      else this.notice("error", tr("That item is no longer available."));
+      else this.notice("error", t("ui.control_center.that_item_is_no_longer_available"));
       return;
     }
     let arg: string | undefined;
     if ("target" in spec) {
-      if (!target || !knownTarget(spec.target, spec.command, target, st)) { this.notice("error", tr("That item is no longer available. The view was refreshed.")); void this.d.store.fetch(topicsFor(this.route, this.view)); return; }
+      if (!target || !knownTarget(spec.target, spec.command, target, st)) { this.notice("error", t("ui.control_center.that_item_is_no_longer_available_2")); void this.d.store.fetch(topicsFor(this.route, this.view)); return; }
       arg = target;
     }
     try {
       await (arg === undefined ? this.d.run(spec.command) : this.d.run(spec.command, arg));
     } catch (e) {
-      this.notice("error", tr("Could not complete that: {0}", e instanceof Error ? e.message : tr("request failed")));
+      this.notice("error", t("ui.control_center.could_not_complete_that", { detail: e instanceof Error ? e.message : t("common.request_failed") }));
     }
     await this.d.store.fetch(topicsFor(this.route, this.view)).catch(() => undefined);
     this.post(true);

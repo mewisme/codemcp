@@ -4,7 +4,7 @@ import type { Link } from "./supervisor.js";
 import type { CloudflareView } from "./cloudflare.js";
 import type { TunnelView } from "./tunnel.js";
 import type { LocalHttpView } from "./local-http.js";
-import { tr } from "../i18n.js";
+import { t } from "../i18n.js";
 
 export type Severity = "ok" | "warn" | "error" | "pending";
 
@@ -40,37 +40,37 @@ export interface Overall {
 export function computeOverall(s: Snapshot): Overall {
   switch (s.companion.state) {
     case "missing":
-      return { severity: "error", label: tr("workspace companion missing"), detail: s.companion.reason };
+      return { severity: "error", label: t("ui.status.workspace_companion_missing"), detail: s.companion.reason };
     case "incompatible":
-      return { severity: "error", label: tr("version mismatch"), detail: s.companion.reason };
+      return { severity: "error", label: t("ui.status.version_mismatch"), detail: s.companion.reason };
     case "disconnected":
-      return { severity: "error", label: tr("workspace disconnected"), detail: s.companion.reason };
+      return { severity: "error", label: t("ui.status.workspace_disconnected"), detail: s.companion.reason };
     case "connecting":
-      return { severity: "pending", label: tr("connecting"), detail: tr("Waiting for the workspace companion.") };
+      return { severity: "pending", label: t("ui.models.connecting"), detail: t("ui.status.waiting_for_the_workspace_companion") };
     case "connected":
       break;
   }
   switch (s.link.state) {
-    case "failed": return { severity: "error", label: tr("gateway unavailable"), detail: s.link.reason };
-    case "connecting": return { severity: "pending", label: tr("starting gateway"), detail: tr("Attaching to the CodeMCP gateway.") };
-    case "reconnecting": return { severity: "warn", label: tr("reconnecting to gateway"), detail: tr("Attempt {0}: {1}", s.link.attempt, s.link.reason) };
-    case "stopped": return { severity: "warn", label: tr("gateway stopped"), detail: tr("The gateway link is stopped.") };
+    case "failed": return { severity: "error", label: t("ui.status.gateway_unavailable"), detail: s.link.reason };
+    case "connecting": return { severity: "pending", label: t("ui.status.starting_gateway"), detail: t("ui.status.attaching_to_the_codemcp_gateway") };
+    case "reconnecting": return { severity: "warn", label: t("ui.status.reconnecting_to_gateway"), detail: t("presentation.selectors.attempt_attempt_reason", { attempt: s.link.attempt, reason: s.link.reason }) };
+    case "stopped": return { severity: "warn", label: t("ui.status.gateway_stopped"), detail: t("presentation.selectors.the_gateway_link_is_stopped") };
     case "attached": break;
   }
   if (s.companion.hello.native.state === "unavailable") {
-    return { severity: "warn", label: tr("degraded (native module unavailable)"), detail: s.companion.hello.native.reason ?? tr("native module unavailable") };
+    return { severity: "warn", label: t("ui.status.degraded_native_module_unavailable"), detail: s.companion.hello.native.reason ?? t("ui.status.native_module_unavailable") };
   }
   const c = s.coordination;
   switch (c.state) {
     case "blocked":
-      return { severity: "error", label: tr("blocked: reconciliation needed"), detail: tr("The active workspace is blocked ({0}). Effects of a running operation are unknown; reconcile to continue.", c.blockedReason ?? tr("unknown")) };
+      return { severity: "error", label: t("ui.status.blocked_reconciliation_needed"), detail: t("ui.status.the_active_workspace_is_blocked_effects", { value: c.blockedReason ?? t("common.unknown") }) };
     case "transferring":
-      return { severity: "pending", label: tr("handing off"), detail: tr("The active workspace is being handed to another window.") };
+      return { severity: "pending", label: t("ui.status.handing_off"), detail: t("ui.status.the_active_workspace_is_being_handed") };
     case "active":
       return c.role === "holder"
-        ? { severity: "ok", label: tr("active here"), detail: tr("This window is the active workspace; MCP tools run here.") }
-        : { severity: "ok", label: tr("inactive"), detail: c.holderLabel ? tr("Another window ({0}) is the active workspace.", c.holderLabel) : tr("Another window is the active workspace.") };
+        ? { severity: "ok", label: t("ui.status.active_here"), detail: t("ui.status.this_window_is_the_active_workspace") }
+        : { severity: "ok", label: t("ui.models.inactive"), detail: c.holderLabel ? t("ui.status.another_window_is_the_active_workspace", { holderLabel: c.holderLabel }) : t("ui.status.another_window_is_the_active_workspace_2") };
     default:
-      return { severity: "ok", label: tr("no active workspace"), detail: tr("Connected. Use “Activate Here” to let MCP clients use this workspace.") };
+      return { severity: "ok", label: t("ui.models.no_active_workspace"), detail: t("ui.status.connected_use_activate_here_to_let") };
   }
 }

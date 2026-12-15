@@ -1,5 +1,5 @@
 import * as vscode from "vscode";
-import { tr } from "../i18n.js";
+import { t } from "../i18n.js";
 
 interface GitApi {
   toGitUri(uri: vscode.Uri, ref: string): vscode.Uri;
@@ -13,9 +13,9 @@ interface GitApi {
 export async function openChangeDiff(ref: string): Promise<void> {
   const m = /^(\d{1,2}):(.{1,4096})$/.exec(ref);
   const segs = m?.[2]?.split("/") ?? [];
-  if (!m || segs.some((s) => s === "" || s === "." || s === ".." || s.includes("\\"))) throw new Error(tr("that is not a path in this workspace"));
+  if (!m || segs.some((s) => s === "" || s === "." || s === ".." || s.includes("\\"))) throw new Error(t("ui.change_diff.that_is_not_a_path_in"));
   const folder = vscode.workspace.workspaceFolders?.[Number(m[1])];
-  if (!folder) throw new Error(tr("that workspace folder is no longer open"));
+  if (!folder) throw new Error(t("ui.change_diff.that_workspace_folder_is_no_longer"));
   const file = vscode.Uri.joinPath(folder.uri, ...segs);
   let api: GitApi | undefined;
   try {
@@ -25,9 +25,9 @@ export async function openChangeDiff(ref: string): Promise<void> {
     api = undefined;
   }
   if (!api) {
-    void vscode.window.showInformationMessage(tr("CodeMCP: the built-in Git extension is not available, so the file is opened instead of a comparison."));
+    void vscode.window.showInformationMessage(t("ui.change_diff.codemcp_the_built_in_git_extension"));
     await vscode.window.showTextDocument(file, { preview: true });
     return;
   }
-  await vscode.commands.executeCommand("vscode.diff", api.toGitUri(file, "HEAD"), file, tr("{0} (HEAD ↔ working tree)", segs[segs.length - 1] ?? ""));
+  await vscode.commands.executeCommand("vscode.diff", api.toGitUri(file, "HEAD"), file, t("ui.change_diff.head_working_tree", { value: segs[segs.length - 1] ?? "" }));
 }

@@ -7,7 +7,7 @@ import { openThemedPage } from "./approval-vscode.js";
 import { consentHtml, type ConsentUi } from "./oauth-consent.js";
 import { rebindHtml, type RebindUi } from "./oauth-rebind.js";
 import type { OAuthFlowUi } from "./oauth-flow.js";
-import { tr } from "../i18n.js";
+import { t } from "../i18n.js";
 
 export const OAUTH_CONSENT_TYPE = "codemcp.oauthConsent";
 export const OAUTH_REBIND_TYPE = "codemcp.oauthRebind";
@@ -15,12 +15,12 @@ export const OAUTH_REBIND_TYPE = "codemcp.oauthRebind";
 export function vscodeRebindUi(extensionUri: vscode.Uri): RebindUi {
   return {
     openDetail(model, onMessage, signal) {
-      const page = openThemedPage(extensionUri, OAUTH_REBIND_TYPE, tr("CodeMCP OAuth connection"), (ctx) => rebindHtml(ctx, model), onMessage, signal);
+      const page = openThemedPage(extensionUri, OAUTH_REBIND_TYPE, t("ui.oauth_vscode.codemcp_oauth_connection"), (ctx) => rebindHtml(ctx, model), onMessage, signal);
       return { panel: page.token, closed: page.closed };
     },
     inform(level, text) {
-      if (level === "warn") void vscode.window.showWarningMessage(tr("CodeMCP: {0}", text));
-      else void vscode.window.showInformationMessage(tr("CodeMCP: {0}", text));
+      if (level === "warn") void vscode.window.showWarningMessage(t("common.codemcp_codemcp", { codemcp: text }));
+      else void vscode.window.showInformationMessage(t("common.codemcp_codemcp", { codemcp: text }));
     },
   };
 }
@@ -28,10 +28,10 @@ export function vscodeRebindUi(extensionUri: vscode.Uri): RebindUi {
 export function vscodeConsentUi(extensionUri: vscode.Uri): ConsentUi {
   return {
     openDetail(model, onMessage, signal) {
-      const page = openThemedPage(extensionUri, OAUTH_CONSENT_TYPE, tr("CodeMCP OAuth connection"), (ctx) => consentHtml(ctx, model), onMessage, signal);
+      const page = openThemedPage(extensionUri, OAUTH_CONSENT_TYPE, t("ui.oauth_vscode.codemcp_oauth_connection"), (ctx) => consentHtml(ctx, model), onMessage, signal);
       return { panel: page.token, closed: page.closed, reveal: () => { page.panel.reveal(undefined, false); } };
     },
-    inform(text) { void vscode.window.showWarningMessage(tr("CodeMCP: {0}", text)); },
+    inform(text) { void vscode.window.showWarningMessage(t("common.codemcp_codemcp", { codemcp: text })); },
   };
 }
 

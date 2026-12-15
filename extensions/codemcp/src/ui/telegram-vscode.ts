@@ -11,19 +11,19 @@ import {
   failureText, type TelegramFlowDeps, type TelegramFlowUi,
 } from "./telegram-flow.js";
 import { reviewHtml, type ReviewUi } from "./telegram-review.js";
-import { tr } from "../i18n.js";
+import { t } from "../i18n.js";
 
 export const TELEGRAM_REVIEW_TYPE = "codemcp.telegramReview";
 
 export function vscodeReviewUi(extensionUri: vscode.Uri): ReviewUi {
   return {
     openDetail(model, onMessage, signal) {
-      const page = openThemedPage(extensionUri, TELEGRAM_REVIEW_TYPE, tr("CodeMCP Telegram pairing"), (ctx) => reviewHtml(ctx, model), onMessage, signal);
+      const page = openThemedPage(extensionUri, TELEGRAM_REVIEW_TYPE, t("ui.telegram_vscode.codemcp_telegram_pairing"), (ctx) => reviewHtml(ctx, model), onMessage, signal);
       return { panel: page.token, closed: page.closed, reveal: () => { page.panel.reveal(undefined, false); } };
     },
     say(level, text) {
-      if (level === "warn") void vscode.window.showWarningMessage(tr("CodeMCP: {0}", text));
-      else void vscode.window.showInformationMessage(tr("CodeMCP: {0}", text));
+      if (level === "warn") void vscode.window.showWarningMessage(t("common.codemcp_codemcp", { codemcp: text }));
+      else void vscode.window.showInformationMessage(t("common.codemcp_codemcp", { codemcp: text }));
     },
   };
 }
@@ -48,41 +48,41 @@ const idOf = (arg: unknown): string | undefined => (typeof arg === "string" ? ar
 /** Registers every `codemcp.telegram.*` command. Each is reached by a Control Center button (with the id of the thing it is about) or the Command Palette. */
 export function registerTelegramCommands(d: TelegramFlowDeps): vscode.Disposable[] {
   const guard = (what: string, fn: () => Promise<void>) => async (): Promise<void> => {
-    try { await fn(); } catch (e) { void vscode.window.showErrorMessage(tr("CodeMCP: could not {0}: {1}", what, failureText(e))); }
+    try { await fn(); } catch (e) { void vscode.window.showErrorMessage(t("common.codemcp_could_not", { what, detail: failureText(e) })); }
   };
   /** A command that needs the id of what it acts on: only the Control Center supplies it, and the flow re-checks it against the gateway's facts. */
   const withId = (what: string, fn: (id: string) => Promise<void>) => (arg?: unknown): Promise<void> => guard(what, async () => {
     const id = idOf(arg);
-    if (id === undefined) throw new Error(tr("choose it in the Control Center under Telegram"));
+    if (id === undefined) throw new Error(t("ui.telegram_vscode.choose_it_in_the_control_center"));
     await fn(id);
   })();
   const reg = (id: string, fn: (arg?: unknown) => Promise<void> | void): vscode.Disposable => vscode.commands.registerCommand(`codemcp.telegram.${id}`, fn);
   return [
-    reg("configureToken", guard(tr("set the Telegram bot token"), () => configureToken(d))),
-    reg("removeToken", guard(tr("remove the Telegram bot token"), () => removeToken(d))),
-    reg("test", guard(tr("test the Telegram connection"), () => testConnection(d))),
-    reg("enable", guard(tr("turn Telegram on"), () => setEnabled(d, true))),
-    reg("disable", guard(tr("turn Telegram off"), () => setEnabled(d, false))),
-    reg("reconnect", guard(tr("reconnect Telegram"), () => reconnect(d))),
-    reg("removeWebhook", guard(tr("remove the Telegram webhook"), () => removeWebhook(d))),
-    reg("openBotFather", guard(tr("open BotFather"), () => openBotFather(d))),
-    reg("pairing.generate", guard(tr("create a pairing code"), () => generateCode(d))),
-    reg("pairing.regenerate", guard(tr("create a new pairing code"), () => regenerateCode(d))),
-    reg("pairing.cancel", guard(tr("cancel the pairing code"), () => cancelCode(d))),
-    reg("pairing.openTelegram", guard(tr("open Telegram"), () => openTelegram(d))),
-    reg("language.set", withId(tr("change the bot language"), (l) => setLanguage(d, l))),
-    reg("pairing.allow", guard(tr("allow new pairing"), () => setPairingAllowed(d, true))),
-    reg("pairing.disallow", guard(tr("stop new pairing"), () => setPairingAllowed(d, false))),
-    reg("review", withId(tr("review the pairing request"), (id) => reviewRequest(d, id))),
-    reg("account.setRole", withId(tr("change the role"), (t) => setRole(d, t))),
-    reg("account.toggleEnabled", withId(tr("change the account"), (id) => toggleEnabled(d, id))),
-    reg("account.revoke", withId(tr("revoke the account"), (id) => revokeAccount(d, id))),
-    reg("account.toggleCapability", withId(tr("change the permission"), (t) => toggleCapability(d, t))),
-    reg("feature.toggle", withId(tr("change the feature"), (id) => toggleFeature(d, id))),
-    reg("notify.toggleGlobal", guard(tr("change Telegram notifications"), () => toggleNotifications(d))),
-    reg("notify.toggleEvent", withId(tr("change the notification"), (t) => toggleEvent(d, t))),
-    reg("notify.setLevel", withId(tr("change the detail level"), (t) => setLevel(d, t))),
-    reg("notify.setMode", withId(tr("change the delivery mode"), (t) => setMode(d, t))),
-    reg("notify.quietHours", withId(tr("set quiet hours"), (id) => setQuietHours(d, id))),
+    reg("configureToken", guard(t("ui.telegram_vscode.set_the_telegram_bot_token"), () => configureToken(d))),
+    reg("removeToken", guard(t("ui.telegram_vscode.remove_the_telegram_bot_token"), () => removeToken(d))),
+    reg("test", guard(t("ui.telegram_vscode.test_the_telegram_connection"), () => testConnection(d))),
+    reg("enable", guard(t("ui.telegram_vscode.turn_telegram_on"), () => setEnabled(d, true))),
+    reg("disable", guard(t("ui.telegram_vscode.turn_telegram_off"), () => setEnabled(d, false))),
+    reg("reconnect", guard(t("ui.telegram_vscode.reconnect_telegram"), () => reconnect(d))),
+    reg("removeWebhook", guard(t("ui.telegram_vscode.remove_the_telegram_webhook"), () => removeWebhook(d))),
+    reg("openBotFather", guard(t("ui.telegram_vscode.open_botfather"), () => openBotFather(d))),
+    reg("pairing.generate", guard(t("ui.telegram_vscode.create_a_pairing_code"), () => generateCode(d))),
+    reg("pairing.regenerate", guard(t("ui.telegram_vscode.create_a_new_pairing_code"), () => regenerateCode(d))),
+    reg("pairing.cancel", guard(t("ui.telegram_vscode.cancel_the_pairing_code"), () => cancelCode(d))),
+    reg("pairing.openTelegram", guard(t("ui.telegram_vscode.open_telegram"), () => openTelegram(d))),
+    reg("language.set", withId(t("ui.telegram_vscode.change_the_bot_language"), (l) => setLanguage(d, l))),
+    reg("pairing.allow", guard(t("ui.telegram_vscode.allow_new_pairing"), () => setPairingAllowed(d, true))),
+    reg("pairing.disallow", guard(t("ui.telegram_vscode.stop_new_pairing"), () => setPairingAllowed(d, false))),
+    reg("review", withId(t("ui.telegram_vscode.review_the_pairing_request"), (id) => reviewRequest(d, id))),
+    reg("account.setRole", withId(t("ui.telegram_vscode.change_the_role"), (item) => setRole(d, item))),
+    reg("account.toggleEnabled", withId(t("ui.telegram_vscode.change_the_account"), (id) => toggleEnabled(d, id))),
+    reg("account.revoke", withId(t("ui.telegram_vscode.revoke_the_account"), (id) => revokeAccount(d, id))),
+    reg("account.toggleCapability", withId(t("ui.telegram_vscode.change_the_permission"), (item) => toggleCapability(d, item))),
+    reg("feature.toggle", withId(t("ui.telegram_vscode.change_the_feature"), (id) => toggleFeature(d, id))),
+    reg("notify.toggleGlobal", guard(t("ui.telegram_vscode.change_telegram_notifications"), () => toggleNotifications(d))),
+    reg("notify.toggleEvent", withId(t("ui.telegram_vscode.change_the_notification"), (item) => toggleEvent(d, item))),
+    reg("notify.setLevel", withId(t("ui.telegram_vscode.change_the_detail_level"), (item) => setLevel(d, item))),
+    reg("notify.setMode", withId(t("ui.telegram_vscode.change_the_delivery_mode"), (item) => setMode(d, item))),
+    reg("notify.quietHours", withId(t("ui.telegram_vscode.set_quiet_hours"), (id) => setQuietHours(d, id))),
   ];
 }

@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import { computeOverall, type Snapshot } from "./status.js";
-import { tr } from "../i18n.js";
+import { t } from "../i18n.js";
 
 /** Status bar item reflecting the real overall state. */
 export class StatusBar implements vscode.Disposable {
@@ -16,13 +16,13 @@ export class StatusBar implements vscode.Disposable {
   update(s: Snapshot, lines: readonly string[] = []): void {
     const o = computeOverall(s);
     const icon = o.severity === "ok" ? "$(plug)" : o.severity === "pending" ? "$(sync~spin)" : o.severity === "warn" ? "$(warning)" : "$(error)";
-    this.item.text = `${icon} ${tr("CodeMCP: {0}", o.label)}`;
+    this.item.text = `${icon} ${t("common.codemcp_codemcp", { codemcp: o.label })}`;
     this.item.tooltip = [o.detail, ...lines].join("\n");
     this.item.backgroundColor =
       o.severity === "error" ? new vscode.ThemeColor("statusBarItem.errorBackground")
       : o.severity === "warn" ? new vscode.ThemeColor("statusBarItem.warningBackground")
       : undefined;
-    this.item.accessibilityInformation = { label: tr("CodeMCP {0}", o.label), role: "button" };
+    this.item.accessibilityInformation = { label: t("ui.view.codemcp_label", { label: o.label }), role: "button" };
   }
 
   dispose(): void {

@@ -3,7 +3,7 @@
 // content, and a settled request's documents are emptied and their tabs closed.
 import * as vscode from "vscode";
 import { PREVIEW_SCHEME, snapshotIdOf, type PreviewTarget, type SnapshotRegistry } from "./approval-preview.js";
-import { tr } from "../i18n.js";
+import { t } from "../i18n.js";
 
 const uriOf = (registry: SnapshotRegistry, snapshot: string): vscode.Uri => {
   const path = registry.pathOf(snapshot);
@@ -18,14 +18,14 @@ export function registerApprovalPreviews(registry: SnapshotRegistry): vscode.Dis
     onDidChange: changed.event,
     provideTextDocumentContent(uri) {
       const id = snapshotIdOf(uri.path);
-      return (id === undefined ? undefined : registry.text(id)) ?? tr("Preview expired. The approval request it belonged to has ended.");
+      return (id === undefined ? undefined : registry.text(id)) ?? t("ui.approval_preview_vscode.preview_expired_the_approval_request_it");
     },
   };
   const revoked = registry.onDidRevoke((ids) => {
     const dead = new Set(ids.map((i) => i.id));
     // Close the tabs of the settled request; anything already open elsewhere re-reads and shows the expiry text.
-    const tabs = vscode.window.tabGroups.all.flatMap((g) => g.tabs).filter((t) => {
-      const input = t.input;
+    const tabs = vscode.window.tabGroups.all.flatMap((g) => g.tabs).filter((item) => {
+      const input = item.input;
       const uris = input instanceof vscode.TabInputText ? [input.uri] : input instanceof vscode.TabInputTextDiff ? [input.original, input.modified] : [];
       return uris.some((u) => u.scheme === PREVIEW_SCHEME && dead.has(snapshotIdOf(u.path) ?? ""));
     });

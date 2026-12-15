@@ -3,7 +3,7 @@
 // This file is free of `vscode` (the editor side is in logs.ts) so the rules can be tested: the text comes from the workspace
 // host's `inspect.logRead` (bounded pages, assembled here; a clear starts the read again), a running log is re-read about once a second only while its document is visible and the document is
 // told to redraw only when the text really changed, and a log that was cleared or has expired shows one line instead of an error.
-import { tr } from "../i18n.js";
+import { t } from "../i18n.js";
 import type { LogInfo } from "../workspace/exec-log.js";
 import { agoBare } from "./presentation/copy.js";
 import { sourceWord } from "./presentation/logs-blocks.js";
@@ -22,8 +22,8 @@ export function logIdOf(scheme: string, path: string): string | undefined {
   return m && ID.test(m[1]!) ? m[1] : undefined;
 }
 
-const gone = (): string => `# ${tr("This log was cleared or has expired. Nothing is stored for it any more. The run it belonged to was not affected.")}\n`;
-const unavailable = (): string => `# ${tr("The workspace host did not answer, so this log cannot be read right now. Open it again from Operations once the host is back.")}\n`;
+const gone = (): string => `# ${t("ui.log_viewer.this_log_was_cleared_or_has")}\n`;
+const unavailable = (): string => `# ${t("ui.log_viewer.the_workspace_host_did_not_answer")}\n`;
 
 export interface ViewerEnv {
   host(method: string, payload: Record<string, unknown>): Promise<Record<string, unknown>>;
@@ -138,7 +138,7 @@ export class LogViewer {
       stamp = this.stamp(id);
       loaded = await this.load(id);
     } while (stamp !== this.stamp(id) && ++tries < 2); // cleared or closed while it loaded: read it again
-    if (loaded.gone) { this.env.info(tr("CodeMCP: that log was cleared or has expired.")); return false; }
+    if (loaded.gone) { this.env.info(t("ui.log_viewer.codemcp_that_log_was_cleared_or")); return false; }
     this.handoff.set(id, loaded);
     try {
       await this.env.show(id);
@@ -228,7 +228,7 @@ export function resolveLog(logs: readonly LogInfo[], arg: string): LogInfo | und
 export function logChoices(logs: readonly LogInfo[], now: number): Choice<string>[] {
   return logs.slice(0, 50).map((l) => ({
     label: `${sourceWord(l.source)}: ${l.title}`,
-    description: `${l.state === "running" ? tr("running") : l.status ?? tr("ended")} · ${agoBare(now - l.startedAt)}`,
+    description: `${l.state === "running" ? t("ui.log_viewer.running") : l.status ?? t("ui.log_viewer.ended")} · ${agoBare(now - l.startedAt)}`,
     value: l.id,
   }));
 }

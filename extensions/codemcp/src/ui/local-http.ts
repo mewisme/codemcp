@@ -1,5 +1,5 @@
 import { sanitizeDiagnostic } from "@codemcp/protocol";
-import { tr } from "../i18n.js";
+import { t } from "../i18n.js";
 
 /** What the gateway says about the loopback MCP endpoint (never carries the token). */
 export interface LocalHttpActual {
@@ -132,10 +132,10 @@ export class LocalHttp {
    * if the gateway published its descriptor. Returns whether anything was written.
    */
   async copyConnection(confirm: () => Promise<boolean>, write: (text: string) => Promise<void>): Promise<boolean> {
-    if (!this.d.setting() || this.current.actual?.enabled !== true) throw new Error(tr("Turn on Local MCP HTTP first."));
+    if (!this.d.setting() || this.current.actual?.enabled !== true) throw new Error(t("ui.local_http.turn_on_local_mcp_http_first"));
     if (!(await confirm())) return false;
     const ep = await this.d.descriptor();
-    if (!ep) throw new Error(tr("the gateway has not published its local endpoint yet"));
+    if (!ep) throw new Error(t("ui.local_http.the_gateway_has_not_published_its"));
     await write(JSON.stringify({ type: "http", url: ep.url, headers: { Authorization: `Bearer ${ep.token}` } }, null, 2));
     return true;
   }

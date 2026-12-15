@@ -2,7 +2,7 @@
 // says plainly what was not (withheld, masked, cut, switched off), never an invented "no data". Everything drawn is
 // sanitized text; every control is an allowlisted action; clicking a row only selects it. Live state, pause and the stream
 // belong to the feed (trace-feed.ts); this file only turns its view into blocks.
-import { tr } from "../../i18n.js";
+import { t } from "../../i18n.js";
 import type { UiState } from "../models.js";
 import { isOpen, STATUS_FILTERS, TRACE_TABS, type Excerpt, type StatusFilter, type TraceCall, type TraceTab, type TraceView } from "../trace-feed.js";
 import type { Button } from "./actions.js";
@@ -15,187 +15,187 @@ const SHOWN_EXCERPT = 4096;
 
 export function statusWord(status: string): { text: string; tone: Tone; icon: string } {
   switch (status) {
-    case "completed": return { text: tr("Completed"), tone: "ok", icon: "pass" };
-    case "failed": return { text: tr("Failed"), tone: "error", icon: "error" };
-    case "denied": return { text: tr("Refused"), tone: "warn", icon: "circle-slash" };
-    case "cancelled": return { text: tr("Cancelled"), tone: "neutral", icon: "debug-stop" };
-    case "unknown": return { text: tr("Outcome unknown"), tone: "error", icon: "question" };
-    case "awaiting_approval": return { text: tr("Waiting for approval"), tone: "warn", icon: "bell" };
-    case "dispatched": case "running": return { text: tr("Running"), tone: "neutral", icon: "sync" };
-    case "received": return { text: tr("Received"), tone: "neutral", icon: "sync" };
+    case "completed": return { text: t("common.completed"), tone: "ok", icon: "pass" };
+    case "failed": return { text: t("common.failed"), tone: "error", icon: "error" };
+    case "denied": return { text: t("presentation.activity_page.refused"), tone: "warn", icon: "circle-slash" };
+    case "cancelled": return { text: t("common.cancelled"), tone: "neutral", icon: "debug-stop" };
+    case "unknown": return { text: t("common.outcome_unknown"), tone: "error", icon: "question" };
+    case "awaiting_approval": return { text: t("presentation.activity_page.waiting_for_approval"), tone: "warn", icon: "bell" };
+    case "dispatched": case "running": return { text: t("common.running"), tone: "neutral", icon: "sync" };
+    case "received": return { text: t("presentation.activity_page.received"), tone: "neutral", icon: "sync" };
     default: return { text: plain(status, 24), tone: "neutral", icon: "question" };
   }
 }
 
 export function captureWord(state: string): string {
   switch (state) {
-    case "captured": return tr("Captured");
-    case "partially_captured": return tr("Partly captured");
-    case "redacted": return tr("Captured, secrets masked");
-    case "omitted_sensitive": return tr("Withheld: credential content");
-    case "disabled_by_policy": return tr("Not captured: capture is metadata only");
-    case "unavailable": return tr("Not available");
-    case "capped": return tr("Cut at the size limit");
-    case "dropped_backpressure": return tr("Lost: the recorder was busy");
-    case "storage_failure": return tr("Lost: storage failed");
-    case "not_applicable": return tr("None for this call");
+    case "captured": return t("presentation.activity_page.captured");
+    case "partially_captured": return t("presentation.activity_page.partly_captured");
+    case "redacted": return t("presentation.activity_page.captured_secrets_masked");
+    case "omitted_sensitive": return t("presentation.activity_page.withheld_credential_content");
+    case "disabled_by_policy": return t("presentation.activity_page.not_captured_capture_is_metadata_only");
+    case "unavailable": return t("common.not_available");
+    case "capped": return t("presentation.activity_page.cut_at_the_size_limit");
+    case "dropped_backpressure": return t("presentation.activity_page.lost_the_recorder_was_busy");
+    case "storage_failure": return t("presentation.activity_page.lost_storage_failed");
+    case "not_applicable": return t("presentation.activity_page.none_for_this_call");
     default: return plain(state, 40);
   }
 }
 
-const bytesWord = (n: number): string => (n < 1024 ? tr("{0} B", n) : n < 1024 * 1024 ? tr("{0} KiB", Math.round(n / 1024)) : tr("{0} MiB", (n / (1024 * 1024)).toFixed(1)));
-const approvalWord = (a: string | null): string => (a === null || a === "none" ? tr("None needed") : a === "once" ? tr("Allowed once") : a === "session" ? tr("Allowed for the session") : a === "auto" ? tr("Allowed by the mode") : a === "denied" ? tr("Denied") : plain(a, 20));
-const ingressWord = (i: string): string => (i === "local-http" ? tr("Local HTTP") : i === "openai-tunnel" ? tr("OpenAI tunnel") : i === "cloudflare-named" ? tr("Cloudflare named tunnel") : i === "cloudflare-quick" ? tr("Cloudflare quick tunnel") : i === "local" ? tr("This editor") : plain(i, 30));
-const durationWord = (c: TraceCall): string => (c.durationMs === null ? "-" : c.durationMs < 1000 ? tr("{0} ms", c.durationMs) : tr("{0} s", (c.durationMs / 1000).toFixed(1)));
+const bytesWord = (n: number): string => (n < 1024 ? t("presentation.activity_page.value_b", { value: n }) : n < 1024 * 1024 ? t("common.value_kib", { value: Math.round(n / 1024) }) : t("common.value_mib", { value: (n / (1024 * 1024)).toFixed(1) }));
+const approvalWord = (a: string | null): string => (a === null || a === "none" ? t("presentation.activity_page.none_needed") : a === "once" ? t("presentation.activity_page.allowed_once") : a === "session" ? t("presentation.activity_page.allowed_for_the_session") : a === "auto" ? t("presentation.activity_page.allowed_by_the_mode") : a === "denied" ? t("presentation.activity_page.denied") : plain(a, 20));
+const ingressWord = (i: string): string => (i === "local-http" ? t("presentation.activity_page.local_http") : i === "openai-tunnel" ? t("common.openai_tunnel") : i === "cloudflare-named" ? t("presentation.activity_page.cloudflare_named_tunnel") : i === "cloudflare-quick" ? t("presentation.activity_page.cloudflare_quick_tunnel") : i === "local" ? t("presentation.activity_page.this_editor") : plain(i, 30));
+const durationWord = (c: TraceCall): string => (c.durationMs === null ? "-" : c.durationMs < 1000 ? t("common.value_ms", { value: c.durationMs }) : t("common.value_s", { value: (c.durationMs / 1000).toFixed(1) }));
 const when = (ms: number): string => new Date(ms).toISOString().replace("T", " ").replace(/\.\d+Z$/, " UTC");
 
-function streamLine(t: TraceView): { text: string; tone: Tone } {
-  switch (t.stream) {
-    case "live": return { text: t.paused ? tr("Live, display paused") : tr("Live"), tone: t.paused ? "warn" : "ok" };
-    case "connecting": return { text: tr("Connecting…"), tone: "neutral" };
-    case "reconnecting": return { text: tr("Reconnecting…"), tone: "warn" };
-    case "disconnected": return { text: tr("Disconnected: showing what was loaded"), tone: "warn" };
-    case "unavailable": return { text: tr("Recording is not available"), tone: "error" };
-    case "idle": return { text: tr("Not connected"), tone: "neutral" };
+function streamLine(trace: TraceView): { text: string; tone: Tone } {
+  switch (trace.stream) {
+    case "live": return { text: trace.paused ? t("presentation.activity_page.live_display_paused") : t("presentation.activity_page.live"), tone: trace.paused ? "warn" : "ok" };
+    case "connecting": return { text: t("common.connecting"), tone: "neutral" };
+    case "reconnecting": return { text: t("common.reconnecting"), tone: "warn" };
+    case "disconnected": return { text: t("presentation.activity_page.disconnected_showing_what_was_loaded"), tone: "warn" };
+    case "unavailable": return { text: t("presentation.activity_page.recording_is_not_available"), tone: "error" };
+    case "idle": return { text: t("common.not_connected"), tone: "neutral" };
   }
 }
 
 function modeWord(mode: string | undefined): string {
-  return mode === "metadata_only" ? tr("Metadata only") : mode === "debug" ? tr("Time-limited debug capture") : tr("Safe full trace");
+  return mode === "metadata_only" ? t("presentation.activity_page.metadata_only") : mode === "debug" ? t("presentation.activity_page.time_limited_debug_capture") : t("presentation.activity_page.safe_full_trace");
 }
 
 function gapText(reason: string): string {
   switch (reason) {
-    case "retention": return tr("Some events older than the retention limit were removed before this page caught up. The list was reloaded from what is kept.");
-    case "cleared": return tr("The history was cleared. The list was reloaded.");
-    case "replay_limit": return tr("More events arrived while this page was away than can be replayed. The list was reloaded from the store.");
-    case "missed_events": return tr("Some live events did not arrive. The list was reloaded from the store.");
-    default: return tr("The live feed could not be continued exactly. The list was reloaded from the store.");
+    case "retention": return t("presentation.activity_page.some_events_older_than_the_retention");
+    case "cleared": return t("presentation.activity_page.the_history_was_cleared_the_list");
+    case "replay_limit": return t("presentation.activity_page.more_events_arrived_while_this_page");
+    case "missed_events": return t("presentation.activity_page.some_live_events_did_not_arrive");
+    default: return t("presentation.activity_page.the_live_feed_could_not_be");
   }
 }
 
-function header(t: TraceView): Block[] {
+function header(trace: TraceView): Block[] {
   const blocks: Block[] = [];
-  const h = t.health;
-  if (t.stream === "unavailable" || h?.available === false) {
-    blocks.push({ t: "banner", tone: "error", icon: "warning", title: tr("Call history is not being recorded"), text: plain(h?.reason ?? t.error ?? tr("The gateway's trace store could not be opened."), 200) });
+  const h = trace.health;
+  if (trace.stream === "unavailable" || h?.available === false) {
+    blocks.push({ t: "banner", tone: "error", icon: "warning", title: t("presentation.activity_page.call_history_is_not_being_recorded"), text: plain(h?.reason ?? trace.error ?? t("presentation.activity_page.the_gateway_s_trace_store_could"), 200) });
     return blocks;
   }
-  if (h && h.state === "degraded") blocks.push({ t: "banner", tone: "warn", icon: "warning", title: tr("Recording is degraded"), text: tr("{0} events were lost ({1}). Calls still run normally; this history has gaps.", h.dropped ?? 0, plain(h.lastError ?? tr("the recorder was busy"), 120)) });
-  if (h?.recoveredFromCorruption) blocks.push({ t: "banner", tone: "warn", icon: "warning", title: tr("The history database was damaged"), text: tr("It was set aside and a new one started. The damaged files were kept, not deleted.") });
-  if (t.gap) blocks.push({ t: "banner", tone: "warn", icon: "info", title: tr("History gap"), text: gapText(t.gap.reason) });
-  if (h?.policy?.mode === "metadata_only") blocks.push({ t: "banner", tone: "neutral", icon: "eye-closed", title: tr("Capture is metadata only"), text: tr("Calls are listed, but their input and output are not stored. Change this under Capture settings.") });
-  if (h?.policy?.mode === "debug") blocks.push({ t: "banner", tone: "warn", icon: "debug", title: tr("Debug capture is on"), text: h.policy.debugExpiresMs ? tr("Larger payloads are stored until {0}. Credentials are still never stored.", when(h.policy.debugExpiresMs)) : tr("Larger payloads are stored. Credentials are still never stored.") });
+  if (h && h.state === "degraded") blocks.push({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.activity_page.recording_is_degraded"), text: t("presentation.activity_page.events_were_lost_calls_still_run", { value: h.dropped ?? 0, value2: plain(h.lastError ?? t("presentation.activity_page.the_recorder_was_busy"), 120) }) });
+  if (h?.recoveredFromCorruption) blocks.push({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.activity_page.the_history_database_was_damaged"), text: t("presentation.activity_page.it_was_set_aside_and_a") });
+  if (trace.gap) blocks.push({ t: "banner", tone: "warn", icon: "info", title: t("presentation.activity_page.history_gap"), text: gapText(trace.gap.reason) });
+  if (h?.policy?.mode === "metadata_only") blocks.push({ t: "banner", tone: "neutral", icon: "eye-closed", title: t("presentation.activity_page.capture_is_metadata_only"), text: t("presentation.activity_page.calls_are_listed_but_their_input") });
+  if (h?.policy?.mode === "debug") blocks.push({ t: "banner", tone: "warn", icon: "debug", title: t("presentation.activity_page.debug_capture_is_on"), text: h.policy.debugExpiresMs ? t("presentation.activity_page.larger_payloads_are_stored_until_credentials", { until: when(h.policy.debugExpiresMs) }) : t("presentation.activity_page.larger_payloads_are_stored_credentials_are") });
   return blocks;
 }
 
-function controls(t: TraceView): Block[] {
-  const s = streamLine(t);
-  const h = t.health;
+function controls(trace: TraceView): Block[] {
+  const s = streamLine(trace);
+  const h = trace.health;
   const facts: { k: string; v: string }[] = [
-    { k: tr("Live feed"), v: s.text },
-    { k: tr("Capture mode"), v: modeWord(h?.policy?.mode) },
+    { k: t("presentation.activity_page.live_feed"), v: s.text },
+    { k: t("presentation.activity_page.capture_mode"), v: modeWord(h?.policy?.mode) },
   ];
-  if (h?.available !== false && h?.calls !== undefined) facts.push({ k: tr("Stored"), v: tr("{0} calls, {1}", h.calls, bytesWord((h.indexBytes ?? 0) + (h.payloadBytes ?? 0))) });
-  if (h?.policy) facts.push({ k: tr("Kept for"), v: tr("{0} days, at most {1} calls", h.policy.ttlDays, h.policy.maxCalls.toLocaleString("en-US")) });
+  if (h?.available !== false && h?.calls !== undefined) facts.push({ k: t("presentation.activity_page.stored"), v: t("presentation.activity_page.calls_calls_value", { calls: h.calls, value: bytesWord((h.indexBytes ?? 0) + (h.payloadBytes ?? 0)) }) });
+  if (h?.policy) facts.push({ k: t("presentation.activity_page.kept_for"), v: t("presentation.activity_page.days_at_most_calls", { ttlDays: h.policy.ttlDays, most: h.policy.maxCalls.toLocaleString("en-US") }) });
   const items: Button[] = [
-    t.paused ? { label: t.newCount > 0 ? tr("Resume ({0} new)", t.newCount) : tr("Resume"), icon: "debug-continue", action: "ui.trace.live", target: "resume", primary: true } : { label: tr("Pause display"), icon: "debug-pause", action: "ui.trace.live", target: "pause" },
-    { label: tr("Capture settings"), icon: "settings-gear", action: "trace.configure" },
-    { label: tr("Export"), icon: "export", action: "trace.export" },
-    { label: tr("Clear history"), icon: "trash", action: "trace.clear", danger: true },
-    { label: tr("Open live log"), icon: "output", action: "audit.open" },
+    trace.paused ? { label: trace.newCount > 0 ? t("presentation.activity_page.resume_new", { newCount: trace.newCount }) : t("presentation.activity_page.resume"), icon: "debug-continue", action: "ui.trace.live", target: "resume", primary: true } : { label: t("presentation.activity_page.pause_display"), icon: "debug-pause", action: "ui.trace.live", target: "pause" },
+    { label: t("presentation.activity_page.capture_settings"), icon: "settings-gear", action: "trace.configure" },
+    { label: t("common.export"), icon: "export", action: "trace.export" },
+    { label: t("presentation.activity_page.clear_history"), icon: "trash", action: "trace.clear", danger: true },
+    { label: t("presentation.activity_page.open_live_log"), icon: "output", action: "audit.open" },
   ];
   return [
     { t: "facts", items: facts },
-    { t: "buttons", label: tr("Activity actions"), items },
-    { t: "text", small: true, text: tr("Pausing only freezes what is drawn; recording and the live feed go on. Clearing removes finished calls only and never stops or changes a running one.") },
+    { t: "buttons", label: t("presentation.activity_page.activity_actions"), items },
+    { t: "text", small: true, text: t("presentation.activity_page.pausing_only_freezes_what_is_drawn") },
   ];
 }
 
 function statusLabel(f: StatusFilter): string {
-  return f === "all" ? tr("All") : f === "running" ? tr("Running") : f === "failed" ? tr("Failed or unknown") : f === "denied" ? tr("Refused") : tr("Completed");
+  return f === "all" ? t("common.all") : f === "running" ? t("common.running") : f === "failed" ? t("presentation.activity_page.failed_or_unknown") : f === "denied" ? t("presentation.activity_page.refused") : t("common.completed");
 }
 
-function filters(t: TraceView): Block[] {
-  const count = (f: StatusFilter): number | undefined => (f === "all" ? t.counts.all : f === "running" ? t.counts.running : f === "failed" ? t.counts.failed : f === "denied" ? t.counts.denied : undefined);
+function filters(trace: TraceView): Block[] {
+  const count = (f: StatusFilter): number | undefined => (f === "all" ? trace.counts.all : f === "running" ? trace.counts.running : f === "failed" ? trace.counts.failed : f === "denied" ? trace.counts.denied : undefined);
   return [
-    { t: "filters", label: tr("Scope"), items: [
-      { label: tr("This workspace"), action: "ui.trace.scope", target: "workspace", active: t.scope === "workspace" },
-      { label: tr("All workspaces"), action: "ui.trace.scope", target: "all", active: t.scope === "all" },
+    { t: "filters", label: t("presentation.activity_page.scope"), items: [
+      { label: t("common.this_workspace"), action: "ui.trace.scope", target: "workspace", active: trace.scope === "workspace" },
+      { label: t("presentation.activity_page.all_workspaces"), action: "ui.trace.scope", target: "all", active: trace.scope === "all" },
     ] },
-    { t: "filters", label: tr("Status"), items: STATUS_FILTERS.map((f) => { const c = count(f); return { label: statusLabel(f), ...(c === undefined ? {} : { count: c }), action: "ui.trace.status" as const, target: f, active: t.status === f }; }) },
-    { t: "search", label: tr("Search calls (tool, caller, operation, agent)"), value: t.text },
+    { t: "filters", label: t("common.status"), items: STATUS_FILTERS.map((f) => { const c = count(f); return { label: statusLabel(f), ...(c === undefined ? {} : { count: c }), action: "ui.trace.status" as const, target: f, active: trace.status === f }; }) },
+    { t: "search", label: t("presentation.activity_page.search_calls_tool_caller_operation_agent"), value: trace.text },
   ];
 }
 
 function rowOf(c: TraceCall, selected: boolean, now: number): GridRow {
   const s = statusWord(c.status);
   const cell = (text: string, extra: Partial<Cell> = {}): Cell => ({ text, ...extra });
-  const data = c.input.state === "captured" && c.output.state === "captured" ? tr("Captured") : c.input.state === "disabled_by_policy" ? tr("Metadata only") : c.input.state === "omitted_sensitive" || c.output.state === "omitted_sensitive" ? tr("Withheld") : c.input.state === "redacted" || c.output.state === "redacted" ? tr("Masked") : captureWord(isOpen(c) ? c.input.state : c.output.state === "unavailable" ? c.input.state : c.output.state);
+  const data = c.input.state === "captured" && c.output.state === "captured" ? t("presentation.activity_page.captured") : c.input.state === "disabled_by_policy" ? t("presentation.activity_page.metadata_only") : c.input.state === "omitted_sensitive" || c.output.state === "omitted_sensitive" ? t("presentation.activity_page.withheld") : c.input.state === "redacted" || c.output.state === "redacted" ? t("presentation.activity_page.masked") : captureWord(isOpen(c) ? c.input.state : c.output.state === "unavailable" ? c.input.state : c.output.state);
   return {
     id: c.spanId,
     cells: [
-      cell(now - c.startedMs < 45_000 ? agoBare(0) : tr("{0} ago", agoBare(now - c.startedMs)), { strong: true }),
-      cell(plain(c.tool, 40) + (c.parentOperationId ? tr(" (from eval)") : "")),
+      cell(now - c.startedMs < 45_000 ? agoBare(0) : t("ui.oauth_flow.when_ago", { when: agoBare(now - c.startedMs) }), { strong: true }),
+      cell(plain(c.tool, 40) + (c.parentOperationId ? t("presentation.activity_page.from_eval") : "")),
       cell(plain(c.agentId ? `${c.principal} / ${c.agentId}` : c.principal, 50)),
       cell(s.text, { icon: s.icon, tone: s.tone }),
       cell(durationWord(c)),
       cell(data),
     ],
-    select: { label: selected ? tr("Hide details") : tr("Details"), icon: selected ? "chevron-down" : "chevron-right", action: "ui.trace.select", target: c.spanId },
+    select: { label: selected ? t("presentation.activity_page.hide_details") : t("common.details"), icon: selected ? "chevron-down" : "chevron-right", action: "ui.trace.select", target: c.spanId },
     selected,
   };
 }
 
 function excerptBlocks(label: string, kind: "input" | "output" | "error", c: TraceCall, ex: Excerpt | undefined, field: { state: string; bytes: number | null }): Block[] {
   const blocks: Block[] = [];
-  blocks.push({ t: "text", small: true, text: tr("{0}: {1}", label, captureWord(field.state)) + (ex && ex.redactions > 0 ? tr(" ({0} masked)", ex.redactions) : "") });
+  blocks.push({ t: "text", small: true, text: t("common.failure_detail", { failure: label, detail: captureWord(field.state) }) + (ex && ex.redactions > 0 ? t("presentation.activity_page.redactions_masked", { redactions: ex.redactions }) : "") });
   if (ex === undefined) {
-    if (field.state === "captured" || field.state === "redacted" || field.state === "capped" || field.state === "partially_captured") blocks.push({ t: "text", small: true, text: tr("Loading…") });
+    if (field.state === "captured" || field.state === "redacted" || field.state === "capped" || field.state === "partially_captured") blocks.push({ t: "text", small: true, text: t("common.loading") });
     return blocks;
   }
   const shown = clip(ex.text, SHOWN_EXCERPT);
   blocks.push({ t: "pre", label, text: shown.text });
   const more = ex.truncated || shown.cut;
-  if (ex.originalBytes > ex.totalBytes) blocks.push({ t: "text", small: true, text: tr("Stored {0} of {1}. The rest was cut at the size limit or masked.", bytesWord(ex.totalBytes), bytesWord(ex.originalBytes)) });
-  blocks.push({ t: "buttons", label: tr("Payload actions"), items: [{ label: more ? tr("Open full text ({0})", bytesWord(ex.totalBytes)) : tr("Open in editor"), icon: "go-to-file", action: "trace.openPayload", target: `${c.spanId}:${kind}` }] });
+  if (ex.originalBytes > ex.totalBytes) blocks.push({ t: "text", small: true, text: t("presentation.activity_page.stored_of_the_rest_was_cut", { stored: bytesWord(ex.totalBytes), value: bytesWord(ex.originalBytes) }) });
+  blocks.push({ t: "buttons", label: t("presentation.activity_page.payload_actions"), items: [{ label: more ? t("presentation.activity_page.open_full_text", { value: bytesWord(ex.totalBytes) }) : t("presentation.activity_page.open_in_editor"), icon: "go-to-file", action: "trace.openPayload", target: `${c.spanId}:${kind}` }] });
   return blocks;
 }
 
-function overview(st: UiState, t: TraceView, d: NonNullable<TraceView["detail"]>): Block[] {
+function overview(st: UiState, trace: TraceView, d: NonNullable<TraceView["detail"]>): Block[] {
   const c = d.call;
   const s = statusWord(c.status);
   const blocks: Block[] = [];
   blocks.push({ t: "facts", items: [
-    { k: tr("Tool"), v: plain(c.tool, 60) },
-    { k: tr("Status"), v: s.text },
-    { k: tr("Result code"), v: c.outcome === null ? tr("Not finished") : c.outcome === "ok" ? tr("ok") : plain(c.outcome, 40) },
-    { k: tr("Caller"), v: plain(c.principal, 60) },
-    { k: tr("Reached CodeMCP through"), v: ingressWord(c.ingress) },
-    { k: tr("Category"), v: plain(c.category, 20) },
-    { k: tr("Approval"), v: approvalWord(c.approval) },
-    ...(c.mode ? [{ k: tr("Permission mode"), v: plain(c.mode, 30) }] : []),
-    { k: tr("Started"), v: when(c.startedMs) },
-    { k: tr("Duration"), v: durationWord(c) },
-    ...(c.operationId ? [{ k: tr("Operation"), v: plain(c.operationId, 60) }] : [{ k: tr("Operation"), v: tr("None: the call was refused before it reached a workspace") }]),
-    ...(c.workspace ? [{ k: tr("Workspace generation"), v: c.generation === null ? tr("Unknown") : String(c.generation) }] : []),
-    ...(c.agentId ? [{ k: tr("Managed agent"), v: tr("{0}, attempt {1}", plain(c.agentId, 40), c.attempt ?? "?") }] : []),
-    ...(c.parentOperationId ? [{ k: tr("Made by eval operation"), v: plain(c.parentOperationId, 60) }] : []),
-    ...(c.resourceId ? [{ k: tr("Started"), v: tr("{0}. This call has ended; what it started has its own lifetime (see Operations).", plain(c.resourceId, 60)) }] : []),
-    { k: tr("Input"), v: captureWord(c.input.state) },
-    { k: tr("Output"), v: captureWord(c.output.state) },
-    { k: tr("Delivery to the AI client"), v: tr("Not observable: CodeMCP records what it returned, not whether the client received it.") },
+    { k: t("presentation.activity_page.tool"), v: plain(c.tool, 60) },
+    { k: t("common.status"), v: s.text },
+    { k: t("presentation.activity_page.result_code"), v: c.outcome === null ? t("presentation.activity_page.not_finished") : c.outcome === "ok" ? t("presentation.activity_page.ok") : plain(c.outcome, 40) },
+    { k: t("common.caller"), v: plain(c.principal, 60) },
+    { k: t("presentation.activity_page.reached_codemcp_through"), v: ingressWord(c.ingress) },
+    { k: t("presentation.activity_page.category"), v: plain(c.category, 20) },
+    { k: t("presentation.activity_page.approval"), v: approvalWord(c.approval) },
+    ...(c.mode ? [{ k: t("common.permission_mode"), v: plain(c.mode, 30) }] : []),
+    { k: t("common.started"), v: when(c.startedMs) },
+    { k: t("presentation.activity_page.duration"), v: durationWord(c) },
+    ...(c.operationId ? [{ k: t("presentation.activity_page.operation"), v: plain(c.operationId, 60) }] : [{ k: t("presentation.activity_page.operation"), v: t("presentation.activity_page.none_the_call_was_refused_before") }]),
+    ...(c.workspace ? [{ k: t("presentation.activity_page.workspace_generation"), v: c.generation === null ? t("common.unknown_2") : String(c.generation) }] : []),
+    ...(c.agentId ? [{ k: t("common.managed_agent"), v: t("presentation.activity_page.value_attempt_attempt", { value: plain(c.agentId, 40), attempt: c.attempt ?? "?" }) }] : []),
+    ...(c.parentOperationId ? [{ k: t("presentation.activity_page.made_by_eval_operation"), v: plain(c.parentOperationId, 60) }] : []),
+    ...(c.resourceId ? [{ k: t("common.started"), v: t("presentation.activity_page.this_call_has_ended_what_it", { value: plain(c.resourceId, 60) }) }] : []),
+    { k: t("presentation.activity_page.input"), v: captureWord(c.input.state) },
+    { k: t("presentation.activity_page.output"), v: captureWord(c.output.state) },
+    { k: t("presentation.activity_page.delivery_to_the_ai_client"), v: t("presentation.activity_page.not_observable_codemcp_records_what_it") },
   ] });
-  if (c.status === "unknown") blocks.push({ t: "text", tone: "error", text: tr("CodeMCP lost track of how this call ended (for example the gateway restarted while it ran). It may or may not have taken effect. Check outside CodeMCP.") });
+  if (c.status === "unknown") blocks.push({ t: "text", tone: "error", text: t("presentation.activity_page.codemcp_lost_track_of_how_this") });
   const actions: Button[] = [];
   const log = c.operationId ? logOf(st.logs?.logs, { id: c.operationId, kind: "call" }) : undefined;
   if (log) actions.push(openLogButton(log));
   const resourceLog = c.resourceId ? logOf(st.logs?.logs, { id: c.resourceId, kind: "process" }) : undefined;
   if (resourceLog && resourceLog.id !== log?.id) actions.push(openLogButton(resourceLog));
-  if (c.operationId && (isOpen(c) || c.resourceId)) actions.push({ label: tr("Open Operations"), icon: "list-flat", route: "operations" });
-  if (actions.length > 0) blocks.push({ t: "buttons", label: tr("Call actions"), items: actions });
-  if (d.children.length > 0) blocks.push({ t: "list", label: tr("Calls made by this call"), items: d.children.slice(0, 50).map((k) => { const ks = statusWord(k.status); return { id: k.spanId, title: plain(k.tool, 50), subtitle: tr("{0} · {1}", ks.text, durationWord(k)), status: { label: ks.text, tone: ks.tone, icon: ks.icon }, select: { label: tr("Details"), icon: "chevron-right", action: "ui.trace.select" as const, target: k.spanId } }; }) });
-  void t;
+  if (c.operationId && (isOpen(c) || c.resourceId)) actions.push({ label: t("ui.operations_flow.open_operations"), icon: "list-flat", route: "operations" });
+  if (actions.length > 0) blocks.push({ t: "buttons", label: t("presentation.activity_page.call_actions"), items: actions });
+  if (d.children.length > 0) blocks.push({ t: "list", label: t("presentation.activity_page.calls_made_by_this_call"), items: d.children.slice(0, 50).map((k) => { const ks = statusWord(k.status); return { id: k.spanId, title: plain(k.tool, 50), subtitle: t("presentation.activity_page.text_value", { text: ks.text, value: durationWord(k) }), status: { label: ks.text, tone: ks.tone, icon: ks.icon }, select: { label: t("common.details"), icon: "chevron-right", action: "ui.trace.select" as const, target: k.spanId } }; }) });
+  void trace;
   return blocks;
 }
 
@@ -205,13 +205,13 @@ function changes(st: UiState, d: NonNullable<TraceView["detail"]>): Block[] {
   const recs = c.operationId ? (st.changes?.recent ?? []).filter((r) => r.operationId === c.operationId) : [];
   if (recs.length === 0) {
     const text = c.tool === "run_command" || c.tool === "process_start" || c.tool === "eval" || c.tool === "test_run"
-      ? tr("A program can change files outside the editor, which CodeMCP cannot observe completely. No complete list of changed files exists for this call.")
-      : st.changes === undefined ? tr("Change records are loading or unavailable.") : tr("No change record is kept for this call. Records live in the workspace host's memory and end when the workspace is released.");
+      ? t("presentation.activity_page.a_program_can_change_files_outside")
+      : st.changes === undefined ? t("presentation.activity_page.change_records_are_loading_or_unavailable") : t("presentation.activity_page.no_change_record_is_kept_for");
     blocks.push({ t: "text", text });
     return blocks;
   }
   for (const r of recs) {
-    blocks.push({ t: "list", label: tr("Changed files"), items: r.files.slice(0, 50).map((f) => ({ id: `${r.id}:${f.root}:${f.path}`, title: plain(f.path, 100), subtitle: tr("{0} · +{1} −{2} · {3}", f.kind, f.added, f.removed, f.verified ? tr("verified on disk") : f.saved ? tr("saved") : tr("not saved")), actions: [{ label: tr("Open comparison"), icon: "git-compare", action: "change.diff" as const, target: `${f.root}:${f.path}` }] })) });
+    blocks.push({ t: "list", label: t("presentation.activity_page.changed_files"), items: r.files.slice(0, 50).map((f) => ({ id: `${r.id}:${f.root}:${f.path}`, title: plain(f.path, 100), subtitle: t("presentation.activity_page.kind_added_removed_value", { kind: f.kind, added: f.added, removed: f.removed, value: f.verified ? t("presentation.activity_page.verified_on_disk") : f.saved ? t("presentation.activity_page.saved") : t("presentation.activity_page.not_saved") }), actions: [{ label: t("presentation.activity_page.open_comparison"), icon: "git-compare", action: "change.diff" as const, target: `${f.root}:${f.path}` }] })) });
   }
   return blocks;
 }
@@ -219,43 +219,43 @@ function changes(st: UiState, d: NonNullable<TraceView["detail"]>): Block[] {
 function timeline(d: NonNullable<TraceView["detail"]>): Block[] {
   const word = (ty: string): string => {
     switch (ty) {
-      case "call.received": return tr("Request received");
-      case "call.bound": return tr("Bound to the active workspace");
-      case "approval.requested": return tr("Approval requested");
-      case "call.dispatched": return tr("Dispatched");
-      case "call.finished": return tr("Finished");
-      case "call.recovered": return tr("Recovered after a restart: outcome unknown");
+      case "call.received": return t("presentation.activity_page.request_received");
+      case "call.bound": return t("presentation.activity_page.bound_to_the_active_workspace");
+      case "approval.requested": return t("presentation.activity_page.approval_requested");
+      case "call.dispatched": return t("presentation.activity_page.dispatched");
+      case "call.finished": return t("presentation.activity_page.finished");
+      case "call.recovered": return t("presentation.activity_page.recovered_after_a_restart_outcome_unknown");
       default: return plain(ty, 40);
     }
   };
-  return [{ t: "timeline", label: tr("Timeline"), items: d.events.map((e) => { const s = e.status ? statusWord(e.status) : undefined; return { title: word(e.type), time: when(e.atMs), ...(s ? { status: s.text } : {}), tone: s?.tone ?? "neutral", icon: s?.icon ?? "circle-filled" }; }), empty: { title: tr("No events"), text: tr("Nothing was recorded for this call.") } }];
+  return [{ t: "timeline", label: t("presentation.activity_page.timeline"), items: d.events.map((e) => { const s = e.status ? statusWord(e.status) : undefined; return { title: word(e.type), time: when(e.atMs), ...(s ? { status: s.text } : {}), tone: s?.tone ?? "neutral", icon: s?.icon ?? "circle-filled" }; }), empty: { title: t("presentation.activity_page.no_events"), text: t("presentation.activity_page.nothing_was_recorded_for_this_call") } }];
 }
 
 function artifacts(d: NonNullable<TraceView["detail"]>): Block[] {
   const blocks: Block[] = [];
-  if (d.payloads.length === 0) blocks.push({ t: "text", text: tr("No content is stored for this call: {0}.", `${captureWord(d.call.input.state)} / ${captureWord(d.call.output.state)}`) });
-  blocks.push({ t: "list", label: tr("Stored content"), items: d.payloads.map((p) => ({ id: p.kind, title: p.kind === "input" ? tr("Input") : p.kind === "output" ? tr("Output") : tr("Error"), subtitle: tr("{0} · {1}", captureWord(p.state), bytesWord(p.bytes)), actions: [{ label: tr("Open in editor"), icon: "go-to-file", action: "trace.openPayload" as const, target: `${d.call.spanId}:${p.kind}` }] })) });
-  blocks.push({ t: "text", small: true, text: tr("Stored content opens read-only. Screenshots and other binary data are never stored. Output a command printed is in its execution log (see Overview).") });
+  if (d.payloads.length === 0) blocks.push({ t: "text", text: t("presentation.activity_page.no_content_is_stored_for_this", { call: `${captureWord(d.call.input.state)} / ${captureWord(d.call.output.state)}` }) });
+  blocks.push({ t: "list", label: t("presentation.activity_page.stored_content"), items: d.payloads.map((p) => ({ id: p.kind, title: p.kind === "input" ? t("presentation.activity_page.input") : p.kind === "output" ? t("presentation.activity_page.output") : t("common.error"), subtitle: t("presentation.activity_page.text_value", { text: captureWord(p.state), value: bytesWord(p.bytes) }), actions: [{ label: t("presentation.activity_page.open_in_editor"), icon: "go-to-file", action: "trace.openPayload" as const, target: `${d.call.spanId}:${p.kind}` }] })) });
+  blocks.push({ t: "text", small: true, text: t("presentation.activity_page.stored_content_opens_read_only_screenshots") });
   return blocks;
 }
 
-function detail(st: UiState, t: TraceView): Block[] {
-  if (t.detailError !== undefined) return [{ t: "banner", tone: "warn", icon: "warning", title: tr("Could not load this call"), text: plain(t.detailError, 160) }];
-  const d = t.detail;
-  if (d === undefined) return [{ t: "text", text: tr("Loading…") }];
-  const tabLabel = (x: TraceTab): string => x === "overview" ? tr("Overview") : x === "input" ? tr("Input") : x === "output" ? tr("Output") : x === "changes" ? tr("Changes") : x === "timeline" ? tr("Timeline") : tr("Artifacts");
+function detail(st: UiState, trace: TraceView): Block[] {
+  if (trace.detailError !== undefined) return [{ t: "banner", tone: "warn", icon: "warning", title: t("presentation.activity_page.could_not_load_this_call"), text: plain(trace.detailError, 160) }];
+  const d = trace.detail;
+  if (d === undefined) return [{ t: "text", text: t("common.loading") }];
+  const tabLabel = (x: TraceTab): string => x === "overview" ? t("common.overview") : x === "input" ? t("presentation.activity_page.input") : x === "output" ? t("presentation.activity_page.output") : x === "changes" ? t("presentation.activity_page.changes") : x === "timeline" ? t("presentation.activity_page.timeline") : t("presentation.activity_page.artifacts");
   const blocks: Block[] = [
-    { t: "heading", text: tr("Call: {0}", plain(d.call.tool, 50)), level: 3 },
-    { t: "filters", label: tr("Call details"), items: TRACE_TABS.map((x) => ({ label: tabLabel(x), action: "ui.trace.tab" as const, target: x, active: t.tab === x })) },
+    { t: "heading", text: t("presentation.activity_page.call_call", { call: plain(d.call.tool, 50) }), level: 3 },
+    { t: "filters", label: t("presentation.activity_page.call_details"), items: TRACE_TABS.map((x) => ({ label: tabLabel(x), action: "ui.trace.tab" as const, target: x, active: trace.tab === x })) },
   ];
-  switch (t.tab) {
-    case "overview": blocks.push(...overview(st, t, d)); break;
-    case "input": blocks.push(...excerptBlocks(tr("Input"), "input", d.call, t.excerpts.input, d.call.input), { t: "text", small: true, text: tr("This is what the AI client asked for, with credentials masked. It is not what any secret looked like.") }); break;
+  switch (trace.tab) {
+    case "overview": blocks.push(...overview(st, trace, d)); break;
+    case "input": blocks.push(...excerptBlocks(t("presentation.activity_page.input"), "input", d.call, trace.excerpts.input, d.call.input), { t: "text", small: true, text: t("presentation.activity_page.this_is_what_the_ai_client") }); break;
     case "output": {
-      blocks.push(...excerptBlocks(tr("Output"), "output", d.call, t.excerpts.output, d.call.output));
-      if (t.excerpts.error !== undefined || d.payloads.some((p) => p.kind === "error")) blocks.push(...excerptBlocks(tr("Error"), "error", d.call, t.excerpts.error, { state: d.payloads.find((p) => p.kind === "error")?.state ?? "unavailable", bytes: null }));
-      if (t.live !== undefined) blocks.push({ t: "pre", label: tr("Live output"), text: clip(t.live.text, 16384).text }, { t: "text", small: true, text: t.live.running ? tr("Live output of the command, masked, from its execution log. It updates while the command runs and is not part of the result below.") : tr("Output of the command, masked, from its execution log (finished).") });
-      blocks.push({ t: "text", small: true, text: tr("This is the result CodeMCP returned to the AI client. It was recorded when it was returned, not read from your files again.") });
+      blocks.push(...excerptBlocks(t("presentation.activity_page.output"), "output", d.call, trace.excerpts.output, d.call.output));
+      if (trace.excerpts.error !== undefined || d.payloads.some((p) => p.kind === "error")) blocks.push(...excerptBlocks(t("common.error"), "error", d.call, trace.excerpts.error, { state: d.payloads.find((p) => p.kind === "error")?.state ?? "unavailable", bytes: null }));
+      if (trace.live !== undefined) blocks.push({ t: "pre", label: t("presentation.activity_page.live_output"), text: clip(trace.live.text, 16384).text }, { t: "text", small: true, text: trace.live.running ? t("presentation.activity_page.live_output_of_the_command_masked") : t("presentation.activity_page.output_of_the_command_masked_from") });
+      blocks.push({ t: "text", small: true, text: t("presentation.activity_page.this_is_the_result_codemcp_returned") });
       break;
     }
     case "changes": blocks.push(...changes(st, d)); break;
@@ -267,20 +267,20 @@ function detail(st: UiState, t: TraceView): Block[] {
 
 /** The explorer: summary, live controls, filters, the paged list and the details of the selected call. */
 export function traceExplorer(st: UiState): Block[] {
-  const t = st.trace;
-  if (t === undefined) return [{ t: "banner", tone: "neutral", icon: "sync", title: tr("Call history"), text: tr("The gateway has not answered yet.") }];
-  const blocks: Block[] = [...header(t), ...controls(t), ...filters(t)];
-  if (t.stream === "unavailable") return blocks;
-  const rows = t.rows.map((c) => rowOf(c, c.spanId === t.selected, st.now));
+  const tunnel = st.trace;
+  if (tunnel === undefined) return [{ t: "banner", tone: "neutral", icon: "sync", title: t("presentation.activity_page.call_history"), text: t("presentation.activity_page.the_gateway_has_not_answered_yet") }];
+  const blocks: Block[] = [...header(tunnel), ...controls(tunnel), ...filters(tunnel)];
+  if (tunnel.stream === "unavailable") return blocks;
+  const rows = tunnel.rows.map((c) => rowOf(c, c.spanId === tunnel.selected, st.now));
   const list: Block[] = [
-    { t: "grid", label: tr("Tool calls"), nowrap: true, head: [tr("When"), tr("Tool"), tr("Caller"), tr("Status"), tr("Duration"), tr("Data")], rows, empty: t.loaded
-      ? (t.text !== "" || t.status !== "all" ? { title: tr("No call matches"), text: tr("Nothing in the history matches this filter.") } : { title: tr("No tool calls yet"), text: t.health?.policy?.mode === "metadata_only" ? tr("Calls will be listed here as they happen. Their content is not stored in this mode.") : tr("Calls will appear here as they happen, without refreshing.") })
-      : { title: tr("Loading…"), text: tr("Reading the history.") } },
+    { t: "grid", label: t("presentation.activity_page.tool_calls"), nowrap: true, head: [t("presentation.activity_page.when"), t("presentation.activity_page.tool"), t("common.caller"), t("common.status"), t("presentation.activity_page.duration"), t("presentation.activity_page.data")], rows, empty: tunnel.loaded
+      ? (tunnel.text !== "" || tunnel.status !== "all" ? { title: t("presentation.activity_page.no_call_matches"), text: t("presentation.activity_page.nothing_in_the_history_matches_this") } : { title: t("presentation.activity_page.no_tool_calls_yet"), text: tunnel.health?.policy?.mode === "metadata_only" ? t("presentation.activity_page.calls_will_be_listed_here_as") : t("presentation.activity_page.calls_will_appear_here_as_they") })
+      : { title: t("common.loading"), text: t("presentation.activity_page.reading_the_history") } },
   ];
-  list.push({ t: "text", small: true, text: tr("Showing {0} of {1} matching calls.", rows.length, t.total) });
-  if (t.hasMore) list.push({ t: "buttons", label: tr("Older calls"), items: [{ label: tr("Load older calls"), icon: "arrow-down", action: "ui.trace.more", target: "older" }] });
+  list.push({ t: "text", small: true, text: t("presentation.activity_page.showing_of_matching_calls", { count: rows.length, total: tunnel.total }) });
+  if (tunnel.hasMore) list.push({ t: "buttons", label: t("presentation.activity_page.older_calls"), items: [{ label: t("presentation.activity_page.load_older_calls"), icon: "arrow-down", action: "ui.trace.more", target: "older" }] });
   // The details only take room once a call is chosen; until then the list has the whole page.
-  if (t.selected === undefined) blocks.push(...list);
-  else blocks.push({ t: "split", label: tr("Tool calls and details"), primary: list, detail: detail(st, t) });
+  if (tunnel.selected === undefined) blocks.push(...list);
+  else blocks.push({ t: "split", label: t("presentation.activity_page.tool_calls_and_details"), primary: list, detail: detail(st, tunnel) });
   return blocks;
 }

@@ -4,7 +4,7 @@
 // STRINGS everywhere (never JS numbers). No bot token is ever part of what is parsed, shown or logged: the token travels only
 // out of the editor in `telegram.setCredential`, and every error text that could echo it is scrubbed first.
 import { ProtocolError, sanitizeDiagnostic } from "@codemcp/protocol";
-import { tr } from "../i18n.js";
+import { t } from "../i18n.js";
 import { visible } from "./approval-detail.js";
 
 export const TELEGRAM_STATES = ["disabled", "needs_token", "starting", "connected", "reconnecting", "auth_failed", "conflict", "unavailable"] as const;
@@ -421,14 +421,14 @@ export function scrubToken(text: string, token?: string): string {
 export function telegramError(e: unknown, token?: string): string {
   if (e instanceof ProtocolError) {
     switch (e.code) {
-      case "Conflict": return tr("That changed meanwhile (the request is no longer current). Refresh and try again.");
-      case "NotActive": return tr("Telegram is not running right now.");
-      case "UnsupportedCapability": return tr("The gateway does not support that.");
-      case "ApprovalDenied": return tr("The gateway refused that.");
+      case "Conflict": return t("ui.telegram.that_changed_meanwhile_the_request_is");
+      case "NotActive": return t("ui.telegram.telegram_is_not_running_right_now");
+      case "UnsupportedCapability": return t("ui.telegram.the_gateway_does_not_support_that");
+      case "ApprovalDenied": return t("ui.telegram.the_gateway_refused_that");
       default: break;
     }
   }
-  return scrubToken(sanitizeDiagnostic(e instanceof Error ? e.message : tr("request failed")), token);
+  return scrubToken(sanitizeDiagnostic(e instanceof Error ? e.message : t("common.request_failed")), token);
 }
 
 /** A malformed answer from the gateway; the message names the method, never the payload. */
@@ -553,5 +553,5 @@ export function shownText(s: string, max = 200): string {
 export function displayName(i: { firstName: string; lastName?: string; username?: string }): string {
   const name = shownText([i.firstName, i.lastName ?? ""].join(" "), 120);
   const user = i.username !== undefined ? ` (@${shownText(i.username, 40)})` : "";
-  return `${name === "" ? tr("(no name)") : name}${user}`;
+  return `${name === "" ? t("ui.telegram_review.no_name") : name}${user}`;
 }

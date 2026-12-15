@@ -3,7 +3,7 @@
 // anything the Control Center page can name (the page can only pass an allowlisted action id and a validated target).
 import * as vscode from "vscode";
 import { sanitizeDiagnostic } from "@codemcp/protocol";
-import { tr } from "../i18n.js";
+import { t } from "../i18n.js";
 import { confirmPick } from "./flow-vscode.js";
 import type { TraceFeed, TraceCall } from "./trace-feed.js";
 
@@ -19,7 +19,7 @@ export interface TraceCommandDeps {
   log(line: string): void;
 }
 
-const problem = (e: unknown): string => sanitizeDiagnostic(e instanceof Error ? e.message : tr("request failed"));
+const problem = (e: unknown): string => sanitizeDiagnostic(e instanceof Error ? e.message : t("common.request_failed"));
 
 /** The text of one stored payload, read in bounded pages (never the whole store, never more than the cap). */
 async function readPayload(d: TraceCommandDeps, span: string, kind: string): Promise<string> {
@@ -32,7 +32,7 @@ async function readPayload(d: TraceCommandDeps, span: string, kind: string): Pro
     out += typeof r["text"] === "string" ? r["text"] : "";
     const next = typeof r["nextOffset"] === "number" ? r["nextOffset"] : offset;
     if (r["eof"] === true || next <= offset) return out;
-    if (next >= MAX_DOC_BYTES) return `${out}\n${tr("… cut here: the rest of this content is not shown. Export the call to get all of it.")}`;
+    if (next >= MAX_DOC_BYTES) return `${out}\n${t("ui.trace_vscode.cut_here_the_rest_of_this")}`;
     offset = next;
   }
 }
@@ -41,11 +41,11 @@ function line(c: TraceCall, type: string, at: number): string {
   const who = c.agentId ? `${c.principal}/${c.agentId}` : c.principal;
   const base = `${new Date(at || Date.now()).toISOString()} #${c.lastSeq} ${c.tool} [${c.category}] ${who}`;
   switch (type) {
-    case "call.received": return `${base} ${tr("received")}`;
-    case "approval.requested": return `${base} ${tr("waiting for approval")}`;
-    case "call.dispatched": return `${base} ${tr("running")} (${tr("approval")}: ${c.approval ?? "none"})`;
+    case "call.received": return `${base} ${t("ui.trace_vscode.received")}`;
+    case "approval.requested": return `${base} ${t("ui.trace_vscode.waiting_for_approval")}`;
+    case "call.dispatched": return `${base} ${t("ui.log_viewer.running")} (${t("ui.trace_vscode.approval")}: ${c.approval ?? "none"})`;
     case "call.finished": return `${base} -> ${c.status} ${c.outcome ?? ""} (${c.durationMs ?? "?"} ms)`;
-    case "call.recovered": return `${base} -> ${tr("outcome unknown after a restart")}`;
+    case "call.recovered": return `${base} -> ${t("ui.trace_vscode.outcome_unknown_after_a_restart")}`;
     default: return `${base} ${type}`;
   }
 }
@@ -57,18 +57,18 @@ export function registerTrace(context: vscode.ExtensionContext, d: TraceCommandD
   let hold: { dispose(): void } | undefined;
 
   const guard = async (what: string, fn: () => Promise<void>): Promise<void> => {
-    try { await fn(); } catch (e) { void vscode.window.showErrorMessage(tr("CodeMCP: could not {0}: {1}", what, problem(e))); }
+    try { await fn(); } catch (e) { void vscode.window.showErrorMessage(t("common.codemcp_could_not", { what, detail: problem(e) })); }
   };
 
-  const openPayload = (arg: unknown): Promise<void> => guard(tr("open the stored content"), async () => {
+  const openPayload = (arg: unknown): Promise<void> => guard(t("ui.trace_vscode.open_the_stored_content"), async () => {
     const m = typeof arg === "string" ? TARGET.exec(arg) : null;
-    if (!m) throw new Error(tr("choose a call in the Control Center"));
+    if (!m) throw new Error(t("ui.trace_vscode.choose_a_call_in_the_control"));
     const uri = vscode.Uri.from({ scheme: TRACE_SCHEME, path: `/${m[1]}/${m[2]}.json` });
     const doc = await vscode.workspace.openTextDocument(uri);
     await vscode.window.showTextDocument(doc, { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true, preview: true });
   });
 
-  const showLive = (): Promise<void> => guard(tr("open the live log"), async () => {
+  const showLive = (): Promise<void> => guard(t("ui.trace_vscode.open_the_live_log"), async () => {
     const ch = channel ??= vscode.window.createOutputChannel("CodeMCP Activity");
     if (!tail) {
       // Live from now on: this subscribes the window to the stream and appends each event as it is committed.
@@ -76,69 +76,69 @@ export function registerTrace(context: vscode.ExtensionContext, d: TraceCommandD
       tail = d.feed.onEvent((c, type, at) => ch.appendLine(line(c, type, at)));
       const r = await d.request("trace.list", { scope: "workspace", limit: 50 });
       const calls = (Array.isArray(r["calls"]) ? (r["calls"] as { tool?: string }[]) : []).length;
-      ch.appendLine(tr("Live log of tool calls in this workspace. New calls are appended as they happen; {0} earlier calls are in the Control Center under Tools and data. Input and output are not written here.", calls));
+      ch.appendLine(t("ui.trace_vscode.live_log_of_tool_calls_in", { calls }));
     }
     ch.show(true);
   });
 
-  const configure = (): Promise<void> => guard(tr("change capture settings"), async () => {
+  const configure = (): Promise<void> => guard(t("ui.trace_vscode.change_capture_settings"), async () => {
     const cur = (await d.request("trace.policy.get", {})) as { mode?: string; ttlDays?: number; maxBytes?: number };
     const what = await vscode.window.showQuickPick([
-      { label: tr("Capture mode"), description: cur.mode === "metadata_only" ? tr("Metadata only") : cur.mode === "debug" ? tr("Debug") : tr("Safe full trace"), key: "mode" },
-      { label: tr("Keep history for"), description: tr("{0} days", cur.ttlDays ?? 30), key: "ttl" },
-      { label: tr("Storage limit"), description: tr("{0} MiB", Math.round((cur.maxBytes ?? 0) / 1048576)), key: "size" },
-    ], { title: tr("CodeMCP: call history settings"), placeHolder: tr("What do you want to change?") });
+      { label: t("presentation.activity_page.capture_mode"), description: cur.mode === "metadata_only" ? t("presentation.activity_page.metadata_only") : cur.mode === "debug" ? t("ui.trace_vscode.debug") : t("presentation.activity_page.safe_full_trace"), key: "mode" },
+      { label: t("ui.trace_vscode.keep_history_for"), description: t("ui.trace_vscode.value_days", { value: cur.ttlDays ?? 30 }), key: "ttl" },
+      { label: t("ui.trace_vscode.storage_limit"), description: t("common.value_mib", { value: Math.round((cur.maxBytes ?? 0) / 1048576) }), key: "size" },
+    ], { title: t("ui.trace_vscode.codemcp_call_history_settings"), placeHolder: t("ui.trace_vscode.what_do_you_want_to_change") });
     if (!what) return;
     let patch: Record<string, unknown> | undefined;
     if (what.key === "mode") {
       const m = await vscode.window.showQuickPick([
-        { label: tr("Safe full trace"), detail: tr("Stores the input and the result of each call with secrets masked. Credential files, cookies, tokens and key material are never stored. Recommended."), key: "safe_full" },
-        { label: tr("Metadata only"), detail: tr("Lists calls (who, what tool, outcome, time) but stores no input or output."), key: "metadata_only" },
-        { label: tr("Debug capture for 30 minutes"), detail: tr("Allows much larger payloads for a short time, then goes back to Safe full trace by itself. Credentials are still never stored."), key: "debug" },
-      ], { title: tr("CodeMCP: capture mode"), placeHolder: tr("Applies to new calls only. Nothing already stored changes.") });
+        { label: t("presentation.activity_page.safe_full_trace"), detail: t("ui.trace_vscode.stores_the_input_and_the_result"), key: "safe_full" },
+        { label: t("presentation.activity_page.metadata_only"), detail: t("ui.trace_vscode.lists_calls_who_what_tool_outcome"), key: "metadata_only" },
+        { label: t("ui.trace_vscode.debug_capture_for_30_minutes"), detail: t("ui.trace_vscode.allows_much_larger_payloads_for_a"), key: "debug" },
+      ], { title: t("ui.trace_vscode.codemcp_capture_mode"), placeHolder: t("ui.trace_vscode.applies_to_new_calls_only_nothing") });
       if (!m) return;
       patch = m.key === "debug" ? { mode: "debug", debugMinutes: 30 } : { mode: m.key };
     } else if (what.key === "ttl") {
-      const t = await vscode.window.showQuickPick([7, 30, 90, 365].map((n) => ({ label: tr("{0} days", n), n })), { title: tr("CodeMCP: keep history for"), placeHolder: tr("Older finished calls are removed automatically.") });
-      if (!t) return;
-      patch = { ttlDays: t.n };
+      const when = await vscode.window.showQuickPick([7, 30, 90, 365].map((n) => ({ label: t("ui.trace_vscode.value_days", { value: n }), n })), { title: t("ui.trace_vscode.codemcp_keep_history_for"), placeHolder: t("ui.trace_vscode.older_finished_calls_are_removed_automatically") });
+      if (!when) return;
+      patch = { ttlDays: when.n };
     } else {
-      const s = await vscode.window.showQuickPick([64, 256, 1024, 4096].map((n) => ({ label: tr("{0} MiB", n), n })), { title: tr("CodeMCP: storage limit"), placeHolder: tr("When the history is larger, the oldest finished calls are removed first.") });
+      const s = await vscode.window.showQuickPick([64, 256, 1024, 4096].map((n) => ({ label: t("common.value_mib", { value: n }), n })), { title: t("ui.trace_vscode.codemcp_storage_limit"), placeHolder: t("ui.trace_vscode.when_the_history_is_larger_the") });
       if (!s) return;
       patch = { maxBytes: s.n * 1048576 };
     }
     await d.request("trace.policy.set", { patch });
     await d.feed.refreshHealth();
-    void vscode.window.showInformationMessage(tr("CodeMCP: call history settings saved."));
+    void vscode.window.showInformationMessage(t("ui.trace_vscode.codemcp_call_history_settings_saved"));
   });
 
-  const exportHistory = (): Promise<void> => guard(tr("export the history"), async () => {
+  const exportHistory = (): Promise<void> => guard(t("ui.trace_vscode.export_the_history"), async () => {
     const v = d.feed.view();
-    const scopeWord = v.scope === "workspace" ? tr("this workspace") : tr("all workspaces");
+    const scopeWord = v.scope === "workspace" ? t("ui.trace_vscode.this_workspace") : t("ui.trace_vscode.all_workspaces");
     const mode = await vscode.window.showQuickPick([
-      { label: tr("Calls only (metadata)"), detail: tr("Who called which tool, when, the outcome and the capture status. No input or output."), payloads: false },
-      { label: tr("Calls with stored input and output"), detail: tr("Also writes the stored content, which was masked when it was recorded and is masked again now. A secret in a form CodeMCP does not recognise could still be in it: read the file before you share it."), payloads: true },
-    ], { title: tr("CodeMCP: export call history ({0})", scopeWord), placeHolder: tr("What goes into the file? Nothing is uploaded anywhere.") });
+      { label: t("ui.trace_vscode.calls_only_metadata"), detail: t("ui.trace_vscode.who_called_which_tool_when_the"), payloads: false },
+      { label: t("ui.trace_vscode.calls_with_stored_input_and_output"), detail: t("ui.trace_vscode.also_writes_the_stored_content_which"), payloads: true },
+    ], { title: t("ui.trace_vscode.codemcp_export_call_history", { scopeWord }), placeHolder: t("ui.trace_vscode.what_goes_into_the_file_nothing") });
     if (!mode) return;
-    const target = await vscode.window.showSaveDialog({ title: tr("Export call history"), saveLabel: tr("Export"), filters: { JSON: ["json"] }, defaultUri: vscode.Uri.file(`codemcp-activity-${new Date().toISOString().slice(0, 10)}.json`) });
+    const target = await vscode.window.showSaveDialog({ title: t("ui.trace_vscode.export_call_history"), saveLabel: t("common.export"), filters: { JSON: ["json"] }, defaultUri: vscode.Uri.file(`codemcp-activity-${new Date().toISOString().slice(0, 10)}.json`) });
     if (!target) return;
     const r = await d.request("trace.export", { scope: v.scope, text: v.text, status: v.status === "all" ? "" : v.status, payloads: mode.payloads });
     await vscode.workspace.fs.writeFile(target, new TextEncoder().encode(JSON.stringify(r, null, 2)));
     const manifest = (r["manifest"] ?? {}) as { count?: number; truncated?: boolean };
-    void vscode.window.showInformationMessage(manifest.truncated ? tr("CodeMCP: exported the newest {0} calls (the export is size-limited). Nothing was uploaded.", manifest.count ?? 0) : tr("CodeMCP: exported {0} calls. Nothing was uploaded.", manifest.count ?? 0));
+    void vscode.window.showInformationMessage(manifest.truncated ? t("ui.trace_vscode.codemcp_exported_the_newest_calls_the", { newest: manifest.count ?? 0 }) : t("ui.trace_vscode.codemcp_exported_calls_nothing_was_uploaded", { exported: manifest.count ?? 0 }));
   });
 
-  const clearHistory = (): Promise<void> => guard(tr("clear the history"), async () => {
+  const clearHistory = (): Promise<void> => guard(t("ui.trace_vscode.clear_the_history"), async () => {
     const scope = await vscode.window.showQuickPick([
-      { label: tr("Finished calls of this workspace"), key: "workspace" },
-      { label: tr("Finished calls of all workspaces"), key: "all" },
-    ], { title: tr("CodeMCP: clear call history"), placeHolder: tr("Running calls are never stopped or removed.") });
+      { label: t("ui.trace_vscode.finished_calls_of_this_workspace"), key: "workspace" },
+      { label: t("ui.trace_vscode.finished_calls_of_all_workspaces"), key: "all" },
+    ], { title: t("ui.trace_vscode.codemcp_clear_call_history"), placeHolder: t("ui.trace_vscode.running_calls_are_never_stopped_or") });
     if (!scope) return;
-    const ok = await confirmPick(tr("Clear the call history?"), tr("The stored list, input and output of finished calls are deleted. Calls that are running are kept and no work is stopped. This cannot be undone, and copies you exported earlier are not touched."), tr("Clear history"));
+    const ok = await confirmPick(t("ui.trace_vscode.clear_the_call_history"), t("ui.trace_vscode.the_stored_list_input_and_output"), t("presentation.activity_page.clear_history"));
     if (!ok) return;
     const r = await d.request("trace.clear", { target: scope.key });
     const kept = typeof r["keptRunning"] === "number" ? r["keptRunning"] : 0;
-    void vscode.window.showInformationMessage(tr("CodeMCP: removed {0} calls from the history. {1} running calls were kept. Recording continues.", typeof r["deletedCalls"] === "number" ? r["deletedCalls"] : 0, kept));
+    void vscode.window.showInformationMessage(t("ui.trace_vscode.codemcp_removed_calls_from_the_history", { removed: typeof r["deletedCalls"] === "number" ? r["deletedCalls"] : 0, kept }));
   });
 
   context.subscriptions.push(
@@ -149,7 +149,7 @@ export function registerTrace(context: vscode.ExtensionContext, d: TraceCommandD
       provideTextDocumentContent: async (uri) => {
         const m = PAYLOAD_URI.exec(uri.path);
         if (!m || uri.scheme !== TRACE_SCHEME) return "";
-        try { return await readPayload(d, m[1]!, m[2]!); } catch (e) { return `# ${tr("This content is no longer available: {0}", problem(e))}\n`; }
+        try { return await readPayload(d, m[1]!, m[2]!); } catch (e) { return `# ${t("ui.trace_vscode.this_content_is_no_longer_available", { available: problem(e) })}\n`; }
       },
     }),
     vscode.commands.registerCommand("codemcp.trace.openPayload", openPayload),

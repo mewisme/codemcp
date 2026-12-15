@@ -11,7 +11,7 @@
 import { sanitizeDiagnostic } from "@codemcp/protocol";
 import type { ApprovalRequest, Decision } from "./approvals.js";
 import type { ManagedApprovalInfo } from "./managed.js";
-import { tr } from "../i18n.js";
+import { t } from "../i18n.js";
 import { parseHostPreview, planPreviews, PreviewGate, type HostPreview, type PreviewLink, type PreviewPlan, type PreviewTarget, type SnapshotRegistry } from "./approval-preview.js";
 import { randomBytes } from "node:crypto";
 import { decisionHtml, type PageContext } from "./decision-page.js";
@@ -36,19 +36,19 @@ export class SubjectRefused extends Error {}
 /** Checks what the workspace host answered to `inspect.subject` against the request; anything unexpected refuses. */
 export function validateSubject(req: ApprovalRequest, r: unknown): SubjectDetail {
   const want = req.subject;
-  if (want === null) throw new SubjectRefused(tr("the request does not identify what it applies to"));
-  if (typeof r !== "object" || r === null) throw new SubjectRefused(tr("the workspace host sent no details"));
+  if (want === null) throw new SubjectRefused(t("ui.approval_detail.the_request_does_not_identify_what"));
+  if (typeof r !== "object" || r === null) throw new SubjectRefused(t("ui.approval_detail.the_workspace_host_sent_no_details"));
   const kind: unknown = Reflect.get(r, "kind");
   const id: unknown = Reflect.get(r, "id");
   const text: unknown = Reflect.get(r, "text");
   const stale: unknown = Reflect.get(r, "stale");
   const truncated: unknown = Reflect.get(r, "truncated");
-  if (kind !== want.kind || id !== want.id) throw new SubjectRefused(tr("the details belong to a different request"));
-  if (typeof text !== "string" || text.length === 0) throw new SubjectRefused(tr("the workspace host sent empty details"));
-  if (typeof stale !== "boolean") throw new SubjectRefused(tr("the details are malformed"));
-  if (truncated === true || SHORTENED.test(text)) throw new SubjectRefused(tr("the details were shortened and cannot be shown completely"));
+  if (kind !== want.kind || id !== want.id) throw new SubjectRefused(t("ui.approval_detail.the_details_belong_to_a_different"));
+  if (typeof text !== "string" || text.length === 0) throw new SubjectRefused(t("ui.approval_detail.the_workspace_host_sent_empty_details"));
+  if (typeof stale !== "boolean") throw new SubjectRefused(t("ui.approval_detail.the_details_are_malformed"));
+  if (truncated === true || SHORTENED.test(text)) throw new SubjectRefused(t("ui.approval_detail.the_details_were_shortened_and_cannot"));
   const bytes = Buffer.byteLength(text, "utf8");
-  if (bytes > MAX_SUBJECT_BYTES) throw new SubjectRefused(tr("the details are {0} KiB, more than the {1} KiB that can be shown completely", Math.ceil(bytes / 1024), MAX_SUBJECT_BYTES / 1024));
+  if (bytes > MAX_SUBJECT_BYTES) throw new SubjectRefused(t("ui.approval_detail.the_details_are_kib_more_than", { value: Math.ceil(bytes / 1024), value2: MAX_SUBJECT_BYTES / 1024 }));
   return { kind: want.kind, id: want.id, text, stale };
 }
 
@@ -85,11 +85,11 @@ export interface DetailModel {
 /** A countdown in words: "2 min 05 s" or "40 s". */
 export function remaining(ms: number): string {
   const s = Math.max(0, Math.ceil(ms / 1000));
-  return s >= 60 ? tr("{0} min {1} s", Math.floor(s / 60), String(s % 60).padStart(2, "0")) : tr("{0} s", s);
+  return s >= 60 ? t("ui.approval_detail.value_min_min_s", { value: Math.floor(s / 60), min: String(s % 60).padStart(2, "0") }) : t("common.value_s", { value: s });
 }
 
 export const titleOf = (req: ApprovalRequest): string =>
-  req.category === "execute" ? tr("CodeMCP wants to run a command") : req.category === "network" ? tr("CodeMCP wants to use the network") : req.category === "control" ? tr("CodeMCP wants to change CodeMCP state") : tr("CodeMCP wants to change files");
+  req.category === "execute" ? t("ui.approval_detail.codemcp_wants_to_run_a_command") : req.category === "network" ? t("ui.approval_detail.codemcp_wants_to_use_the_network") : req.category === "control" ? t("ui.approval_detail.codemcp_wants_to_change_codemcp_state") : t("ui.approval_detail.codemcp_wants_to_change_files");
 
 export interface PreviewView { plan: PreviewPlan; links: PreviewLink[]; now: number }
 
@@ -98,17 +98,17 @@ export function detailModel(req: ApprovalRequest, where: Where, subject: Subject
     previews: view?.links ?? [],
     notes: view?.plan.notes ?? [],
     ...(view?.plan.exact !== undefined ? { exact: { heading: view.plan.exact.heading, text: view.plan.exact.text } } : {}),
-    ...(subject?.stale === true ? { blocked: tr("This request is out of date, so allowing it is not offered. Deny it and ask the client for a new one.") } : {}),
+    ...(subject?.stale === true ? { blocked: t("ui.approval_detail.this_request_is_out_of_date") } : {}),
     expiresAtUnixMs: req.expiresAtUnixMs,
     remainingText: remaining(req.expiresAtUnixMs - (view?.now ?? Date.now())),
     ...(req.managed !== undefined ? { managed: { agentId: req.managed.agentId, attempt: req.managed.attempt, known: managed !== undefined, summary: managed?.summary ?? "", claimedVia: managed?.claimedVia ?? "", scopes: managed?.scopes ?? [] } } : {}),
     title: titleOf(req),
     facts: [
-      { label: tr("Action"), value: `${req.tool} (${req.category})` },
-      { label: tr("Requested by"), value: tr("{0} via {1}", req.principal, req.transport) },
-      { label: tr("Workspace"), value: `${where.workspace} — ${where.remote}` },
+      { label: t("ui.approval_detail.action"), value: `${req.tool} (${req.category})` },
+      { label: t("ui.approval_detail.requested_by"), value: t("ui.approval_detail.principal_via_transport", { principal: req.principal, transport: req.transport }) },
+      { label: t("common.workspace"), value: `${where.workspace} — ${where.remote}` },
       ...(view?.plan.facts ?? []),
-      { label: tr("Request ID"), value: req.fingerprint.slice(0, 12) },
+      { label: t("ui.approval_detail.request_id"), value: req.fingerprint.slice(0, 12) },
     ],
     summary: req.summary,
     subject,
@@ -123,36 +123,36 @@ export function countdownView(message: string, remainingText: string, expiresAtU
 }
 
 /** The page chrome words every decision page shares. */
-export const decisionLabels = (): DecisionView["labels"] => ({ highRisk: tr("High risk"), askedFor: tr("Asked for by the client") });
+export const decisionLabels = (): DecisionView["labels"] => ({ highRisk: t("ui.approval_detail.high_risk"), askedFor: t("ui.approval_detail.asked_for_by_the_client") });
 
 /** What the approval page shows, as the model the page renders. */
 export function detailView(m: DetailModel): DecisionView {
   const mg = m.managed;
   const managedFacts: FactView[] = mg === undefined ? [] : [
-    { label: tr("Agent"), value: mg.agentId },
-    { label: tr("Attempt"), value: mg.attempt === null ? tr("not reported") : String(mg.attempt) },
-    { label: tr("Task"), value: mg.summary !== "" ? mg.summary : tr("not known to the gateway") },
-    { label: tr("Connected through"), value: mg.claimedVia !== "" ? mg.claimedVia : tr("not reported") },
-    { label: tr("Permissions"), value: mg.known ? (mg.scopes.length > 0 ? mg.scopes.join(", ") : tr("none")) : tr("not known") },
+    { label: t("ui.approval_detail.agent"), value: mg.agentId },
+    { label: t("ui.approval_detail.attempt"), value: mg.attempt === null ? t("ui.approval_detail.not_reported") : String(mg.attempt) },
+    { label: t("ui.approval_detail.task"), value: mg.summary !== "" ? mg.summary : t("ui.approval_detail.not_known_to_the_gateway") },
+    { label: t("ui.approval_detail.connected_through"), value: mg.claimedVia !== "" ? mg.claimedVia : t("ui.approval_detail.not_reported") },
+    { label: t("common.permissions"), value: mg.known ? (mg.scopes.length > 0 ? mg.scopes.join(", ") : t("common.none")) : t("ui.approval_detail.not_known") },
   ];
   const sections: DecisionView["sections"] = [{ kind: "facts", facts: m.facts }];
-  if (mg !== undefined) sections.push({ kind: "managed", heading: tr("Managed agent"), warning: tr("This was requested by an autonomous ChatGPT child agent, not by you or a connected client directly."), facts: managedFacts });
+  if (mg !== undefined) sections.push({ kind: "managed", heading: t("common.managed_agent"), warning: t("ui.approval_detail.this_was_requested_by_an_autonomous"), facts: managedFacts });
   if (m.exact !== undefined) sections.push({ kind: "code", heading: m.exact.heading, text: m.exact.text, diff: false });
-  if (m.summary.length > 0) sections.push({ kind: "code", heading: tr("Arguments"), text: m.summary.join("\n"), diff: false });
-  if (m.subject) sections.push({ kind: "code", heading: m.subject.kind === "proposal" ? tr("Edit proposal {0}", m.subject.id) : tr("Commit plan {0}", m.subject.id), text: m.subject.text, diff: true, ...(m.subject.stale ? { alert: tr("This is out of date: applying it will be refused.") } : {}) });
-  if (m.previews.length > 0 || m.notes.length > 0) sections.push({ kind: "previews", heading: tr("Review in the editor"), links: m.previews.map((p) => ({ previewId: p.previewId, label: p.label })), notes: m.notes });
+  if (m.summary.length > 0) sections.push({ kind: "code", heading: t("ui.approval_detail.arguments"), text: m.summary.join("\n"), diff: false });
+  if (m.subject) sections.push({ kind: "code", heading: m.subject.kind === "proposal" ? t("ui.approval_detail.edit_proposal", { proposal: m.subject.id }) : t("ui.approval_detail.commit_plan", { plan: m.subject.id }), text: m.subject.text, diff: true, ...(m.subject.stale ? { alert: t("ui.approval_detail.this_is_out_of_date_applying") } : {}) });
+  if (m.previews.length > 0 || m.notes.length > 0) sections.push({ kind: "previews", heading: t("ui.approval_detail.review_in_the_editor"), links: m.previews.map((p) => ({ previewId: p.previewId, label: p.label })), notes: m.notes });
   if (m.blocked !== undefined) sections.push({ kind: "alert", role: "alert", text: m.blocked });
   return {
     page: "approval",
     title: m.title,
     sections,
     actions: {
-      ...(m.blocked === undefined ? { positive: { label: tr("Allow once") } } : {}),
-      ...(m.blocked === undefined && m.sessionScope !== null ? { session: { label: tr("Allow for this session"), scope: m.sessionScope } } : {}),
-      deny: { label: tr("Deny") },
+      ...(m.blocked === undefined ? { positive: { label: t("ui.approval_detail.allow_once") } } : {}),
+      ...(m.blocked === undefined && m.sessionScope !== null ? { session: { label: t("ui.approval_detail.allow_for_this_session"), scope: m.sessionScope } } : {}),
+      deny: { label: t("common.deny") },
     },
-    countdown: countdownView(tr("Expires in {0}. After that this request is denied.", "{0}"), m.remainingText, m.expiresAtUnixMs),
-    footer: tr("Closing this tab, pressing Escape or letting the request expire denies it."),
+    countdown: countdownView(t("common.expires_in_after_that_this_request", { value: "{0}" }), m.remainingText, m.expiresAtUnixMs),
+    footer: t("common.closing_this_tab_pressing_escape_or"),
     labels: decisionLabels(),
   };
 }
@@ -241,7 +241,7 @@ export interface PromptDeps {
 export function createApprovalPrompt(d: PromptDeps): (req: ApprovalRequest, signal: AbortSignal) => Promise<Decision> {
   const refuse = (req: ApprovalRequest, reason: string): Decision => {
     d.log(`approval ${req.approvalId.slice(0, 8)} denied: ${sanitizeDiagnostic(reason)}`);
-    d.ui.notify(tr("CodeMCP denied {0}: {1}", req.tool, sanitizeDiagnostic(reason)));
+    d.ui.notify(t("ui.approval_detail.codemcp_denied", { tool: req.tool, detail: sanitizeDiagnostic(reason) }));
     return "deny";
   };
   return async (req, signal) => {
@@ -253,10 +253,10 @@ export function createApprovalPrompt(d: PromptDeps): (req: ApprovalRequest, sign
     let subject: SubjectDetail | undefined;
     if (req.subject !== null || SUBJECT_TOOLS.has(req.tool)) {
       try {
-        if (req.subject === null) throw new SubjectRefused(tr("the request does not identify what it applies to"));
+        if (req.subject === null) throw new SubjectRefused(t("ui.approval_detail.the_request_does_not_identify_what"));
         subject = validateSubject(req, await d.fetchSubject(req.subject.kind, req.subject.id));
       } catch (e) {
-        return refuse(req, e instanceof SubjectRefused ? e.message : tr("the details could not be read from the workspace host ({0})", e instanceof Error ? e.message : "error"));
+        return refuse(req, e instanceof SubjectRefused ? e.message : t("ui.approval_detail.the_details_could_not_be_read", { value: e instanceof Error ? e.message : "error" }));
       }
       if (lapsed()) return "deny";
     }
@@ -299,7 +299,7 @@ export function createApprovalPrompt(d: PromptDeps): (req: ApprovalRequest, sign
           if (c !== undefined) { decision = c; ac.abort(); }
         }, ac.signal);
       } catch (e) {
-        return refuse(req, tr("the approval page could not be opened ({0})", e instanceof Error ? e.message : "error"));
+        return refuse(req, t("ui.approval_detail.the_approval_page_could_not_be", { value: e instanceof Error ? e.message : "error" }));
       }
       gate.bind(session.panel);
       previewGate.bind(session.panel);
@@ -310,9 +310,9 @@ export function createApprovalPrompt(d: PromptDeps): (req: ApprovalRequest, sign
       if (decision !== "deny" && subject !== undefined && req.subject !== null) {
         try {
           const again = validateSubject(req, await d.fetchSubject(req.subject.kind, req.subject.id));
-          if (again.stale || again.text !== subject.text) return refuse(req, tr("the details changed while the page was open"));
+          if (again.stale || again.text !== subject.text) return refuse(req, t("ui.approval_detail.the_details_changed_while_the_page"));
         } catch (e) {
-          return refuse(req, e instanceof SubjectRefused ? e.message : tr("the details could not be read from the workspace host ({0})", e instanceof Error ? e.message : "error"));
+          return refuse(req, e instanceof SubjectRefused ? e.message : t("ui.approval_detail.the_details_could_not_be_read", { value: e instanceof Error ? e.message : "error" }));
         }
       }
       return decision;

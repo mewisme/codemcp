@@ -9,7 +9,7 @@
 //     extension), never from the operating system or from anything the page says.
 import { createHash, randomBytes } from "node:crypto";
 import type { ApprovalRequest, PreviewSource } from "./approvals.js";
-import { tr } from "../i18n.js";
+import { t } from "../i18n.js";
 
 export const PREVIEW_SCHEME = "codemcp-approval";
 /** All snapshots of one request together; a request whose previews would be larger is shown without the optional ones. */
@@ -141,12 +141,12 @@ export function planPreviews(req: ApprovalRequest, subject: { kind: "proposal" |
   const plan: PreviewPlan = { facts: [], specs: [], notes: [] };
   const src: PreviewSource | null = req.preview;
   if (src === null && PREVIEW_REQUIRED[req.tool] === true) {
-    plan.refusal = tr("the request does not carry the exact {0} it would run, so it cannot be reviewed completely", req.tool);
+    plan.refusal = t("ui.approval_preview.the_request_does_not_carry_the", { tool: req.tool });
     return plan;
   }
   if (src !== null) {
     if (!src.complete || src.text === undefined) {
-      plan.refusal = tr("the subject is {0} KiB, more than can be shown completely, so it cannot be reviewed", kib(src.bytes));
+      plan.refusal = t("ui.approval_preview.the_subject_is_kib_more_than", { value: kib(src.bytes) });
       return plan;
     }
     const text = src.text;
@@ -154,49 +154,49 @@ export function planPreviews(req: ApprovalRequest, subject: { kind: "proposal" |
       case "command": {
         // The bundled engine runs bash syntax whatever the platform shell is, so the document and the fact say so.
         const lang = src.engine === "embedded" ? "shellscript" : languageForShell(host?.shell?.family);
-        plan.exact = { heading: tr("Exact command"), text, languageId: lang };
-        plan.facts.push({ label: tr("Shell"), value: src.engine === "embedded" ? tr("Embedded bash engine (bundled, not a sandbox)") : (host?.shell?.name ?? tr("not reported by the workspace host")) });
-        plan.facts.push({ label: tr("Directory"), value: src.cwd !== undefined && src.cwd !== "" ? src.cwd : tr("(workspace root)") });
-        plan.facts.push({ label: tr("Workspace root index"), value: String(src.root ?? 0) });
-        plan.specs.push({ action: "open", label: tr("Open in Editor"), name: safeName(req.tool, lang), languageId: lang, text });
+        plan.exact = { heading: t("ui.approval_preview.exact_command"), text, languageId: lang };
+        plan.facts.push({ label: t("ui.approval_preview.shell"), value: src.engine === "embedded" ? t("ui.approval_preview.embedded_bash_engine_bundled_not_a") : (host?.shell?.name ?? t("ui.approval_preview.not_reported_by_the_workspace_host")) });
+        plan.facts.push({ label: t("ui.approval_preview.directory"), value: src.cwd !== undefined && src.cwd !== "" ? src.cwd : t("ui.approval_preview.workspace_root") });
+        plan.facts.push({ label: t("ui.approval_preview.workspace_root_index"), value: String(src.root ?? 0) });
+        plan.specs.push({ action: "open", label: t("ui.approval_preview.open_in_editor"), name: safeName(req.tool, lang), languageId: lang, text });
         break;
       }
       case "file": {
         const lang = languageForPath(src.path ?? "");
         const ext = (src.path ?? "").split(/[\\/]/).pop() ?? "";
-        plan.exact = { heading: src.overwrite === true ? tr("Complete new content (replaces {0})", src.path ?? "") : tr("Complete content of the new file {0}", src.path ?? ""), text, languageId: lang };
-        plan.specs.push({ action: "open", label: tr("Open in Editor"), name: safeName(req.tool, lang, ext), languageId: lang, text });
+        plan.exact = { heading: src.overwrite === true ? t("ui.approval_preview.complete_new_content_replaces", { replaces: src.path ?? "" }) : t("ui.approval_preview.complete_content_of_the_new_file", { file: src.path ?? "" }), text, languageId: lang };
+        plan.specs.push({ action: "open", label: t("ui.approval_preview.open_in_editor"), name: safeName(req.tool, lang, ext), languageId: lang, text });
         break;
       }
       case "code": {
         const lang = languageForCode(src.language ?? "");
-        plan.exact = { heading: tr("Exact code"), text, languageId: lang };
-        plan.facts.push({ label: tr("Runtime"), value: src.runtime === "python" ? "Python" : src.language === "ts" ? "Bun (TypeScript)" : "Bun (JavaScript)" });
-        plan.specs.push({ action: "open", label: tr("Open in Editor"), name: safeName("cell", lang), languageId: lang, text });
+        plan.exact = { heading: t("ui.approval_preview.exact_code"), text, languageId: lang };
+        plan.facts.push({ label: t("ui.approval_preview.runtime"), value: src.runtime === "python" ? "Python" : src.language === "ts" ? "Bun (TypeScript)" : "Bun (JavaScript)" });
+        plan.specs.push({ action: "open", label: t("ui.approval_preview.open_in_editor"), name: safeName("cell", lang), languageId: lang, text });
         break;
       }
       case "json":
-        plan.exact = { heading: tr("Exact edits as requested"), text, languageId: "json" };
-        plan.specs.push({ action: "open", label: tr("Open in Editor"), name: safeName(req.tool, "json"), languageId: "json", text });
+        plan.exact = { heading: t("ui.approval_preview.exact_edits_as_requested"), text, languageId: "json" };
+        plan.specs.push({ action: "open", label: t("ui.approval_preview.open_in_editor"), name: safeName(req.tool, "json"), languageId: "json", text });
         break;
       case "patch":
-        plan.exact = { heading: tr("Exact patch"), text, languageId: "diff" };
-        plan.specs.push({ action: "open", label: tr("Open in Editor"), name: safeName("patch", "diff"), languageId: "diff", text });
+        plan.exact = { heading: t("ui.approval_preview.exact_patch"), text, languageId: "diff" };
+        plan.specs.push({ action: "open", label: t("ui.approval_preview.open_in_editor"), name: safeName("patch", "diff"), languageId: "diff", text });
         break;
     }
   }
   if (subject !== undefined) {
     const lang = subject.kind === "proposal" ? "diff" : "markdown";
-    plan.specs.push({ action: "open", label: subject.kind === "proposal" ? tr("Open complete patch in Editor") : tr("Open plan in Editor"), name: safeName(subject.kind === "proposal" ? "proposal" : "commit-plan", lang), languageId: lang, text: subject.text });
+    plan.specs.push({ action: "open", label: subject.kind === "proposal" ? t("ui.approval_preview.open_complete_patch_in_editor") : t("ui.approval_preview.open_plan_in_editor"), name: safeName(subject.kind === "proposal" ? "proposal" : "commit-plan", lang), languageId: lang, text: subject.text });
     if (subject.kind === "proposal") {
       const files = host?.files ?? [];
       files.forEach((f, i) => {
         const language = languageForPath(f.path);
-        plan.specs.push({ action: "diff", label: tr("Open Diff {0}/{1}: {2}", i + 1, files.length, f.path), name: safeName(f.path, language, f.path.split(/[\\/]/).pop() ?? "file"), languageId: language, before: f.before, after: f.after });
+        plan.specs.push({ action: "diff", label: t("ui.approval_preview.open_diff", { diff: i + 1, count: files.length, path: f.path }), name: safeName(f.path, language, f.path.split(/[\\/]/).pop() ?? "file"), languageId: language, before: f.before, after: f.after });
       });
-      if (files.length === 0) plan.notes.push(host?.filesNote ?? tr("Per-file before and after documents are not available; the complete patch above is the exact change."));
+      if (files.length === 0) plan.notes.push(host?.filesNote ?? t("ui.approval_preview.per_file_before_and_after_documents"));
     } else {
-      plan.notes.push(tr("A stored commit plan lists commits and files only; file contents are not part of it."));
+      plan.notes.push(t("ui.approval_preview.a_stored_commit_plan_lists_commits"));
     }
   }
   return plan;

@@ -3,7 +3,7 @@
 // sends each prompt) and is labelled "managed (autonomous)" wherever it is listed. Nothing is "Ready" unless the gateway said
 // ready and every readiness item passed. The canonical result (what the child reported) and the last visible ChatGPT reply
 // (untrusted page text) are separate blocks, and neither is ever interpreted: everything here is neutralised plain text.
-import { tr } from "../../i18n.js";
+import { t } from "../../i18n.js";
 import { visible } from "../approval-detail.js";
 import { isTerminal, canCancel, childAttested, managedExplainer, managedTerms, PAGE_LIMIT, READINESS_LABELS, READINESS_ORDER, resultStatusWord, STATE_INFO, untrustedReplyNote, firstProblem, type ManagedAgent, type ManagedStatus } from "../managed.js";
 import type { UiState } from "../models.js";
@@ -42,16 +42,16 @@ export interface ManagedView {
 
 /** The honest badge: "Ready" only when the gateway says ready, every item passed and storage has no error. */
 export function managedBadge(s: ManagedStatus): Badge {
-  if (!s.enabled) return fixed(tr("Not enabled"), "neutral", "circle-outline");
-  const problem = s.storageError !== undefined ? tr("managed agent storage has a problem") : firstProblem(s);
-  if (problem !== undefined || !s.ready) return fixed(tr("Not ready: {0}", problem ?? tr("the gateway has not verified every check")), s.storageError !== undefined ? "error" : "warn", s.storageError !== undefined ? "error" : "warning");
-  return fixed(tr("Ready"), "ok", "pass-filled");
+  if (!s.enabled) return fixed(t("presentation.managed_page.not_enabled"), "neutral", "circle-outline");
+  const problem = s.storageError !== undefined ? t("ui.managed.managed_agent_storage_has_a_problem") : firstProblem(s);
+  if (problem !== undefined || !s.ready) return fixed(t("presentation.managed_page.not_ready", { ready: problem ?? t("presentation.managed_page.the_gateway_has_not_verified_every") }), s.storageError !== undefined ? "error" : "warn", s.storageError !== undefined ? "error" : "warning");
+  return fixed(t("common.ready"), "ok", "pass-filled");
 }
 
 export function managedView(st: UiState): ManagedView {
-  if (!attached(st)) return { state: "unknown", badge: fixed(tr("Unknown (gateway not attached)"), "neutral", "question"), running: 0 };
+  if (!attached(st)) return { state: "unknown", badge: fixed(t("presentation.managed_page.unknown_gateway_not_attached"), "neutral", "question"), running: 0 };
   const s = st.managed;
-  if (!s) return { state: "unknown", badge: st.managedError ? fixed(tr("Unavailable"), "warn", "warning") : fixed(tr("Checking…"), "neutral", "sync"), running: 0 };
+  if (!s) return { state: "unknown", badge: st.managedError ? fixed(t("common.unavailable"), "warn", "warning") : fixed(t("common.checking"), "neutral", "sync"), running: 0 };
   return { state: "known", badge: managedBadge(s), status: s, running: s.agents.running };
 }
 
@@ -60,10 +60,10 @@ export function managedRow(st: UiState): { description: string; tooltip: string;
   const v = managedView(st);
   if (v.status === undefined) return undefined;
   const s = v.status;
-  const running = s.enabled ? (s.agents.running === 0 ? tr("none running") : tr("{0} running", s.agents.running)) : "";
-  const queued = s.enabled && s.agents.queued > 0 ? tr("{0} queued", s.agents.queued) : "";
+  const running = s.enabled ? (s.agents.running === 0 ? t("presentation.managed_page.none_running") : t("common.running_running", { running: s.agents.running })) : "";
+  const queued = s.enabled && s.agents.queued > 0 ? t("presentation.managed_page.queued_queued", { queued: s.agents.queued }) : "";
   const description = [v.badge.label, running, queued].filter(Boolean).join(" · ");
-  const tooltip = [tr("Managed agents: {0}.", v.badge.label), s.enabled ? tr("{0} running, {1} queued, {2} in total.", s.agents.running, s.agents.queued, s.agents.total) : "", tr("They work on their own in ChatGPT; you do not send their prompts.")].filter(Boolean).join(" ");
+  const tooltip = [t("presentation.managed_page.managed_agents_2", { label: v.badge.label }), s.enabled ? t("presentation.managed_page.running_queued_in_total_2", { running: s.agents.running, queued: s.agents.queued, total: s.agents.total }) : "", t("presentation.managed_page.they_work_on_their_own_in")].filter(Boolean).join(" ");
   return { description, tooltip, tone: v.badge.tone, icon: v.badge.tone === "ok" ? (s.agents.running > 0 ? "sync" : "robot") : v.badge.icon };
 }
 
@@ -71,31 +71,31 @@ export function managedRow(st: UiState): { description: string; tooltip: string;
 
 function setup(st: UiState, s: ManagedStatus, forms: Forms): Block[] {
   const v = managedView(st);
-  const blocks: Block[] = [{ t: "heading", text: tr("Setup"), level: 2 }];
-  blocks.push({ t: "banner", tone: v.badge.tone, icon: v.badge.icon, title: tr("Managed agents: {0}", v.badge.label), ...(s.enabled ? {} : { text: tr("Off. Nothing is automated until you turn it on and accept the terms.") }) });
-  if (s.storageError !== undefined) blocks.push({ t: "banner", tone: "error", icon: "error", title: tr("Managed agent storage has a problem"), text: plain(s.storageError, 300) });
-  if (s.storageReset !== undefined) blocks.push({ t: "banner", tone: "warn", icon: "warning", title: tr("Earlier managed agents were reset"), text: plain(s.storageReset, 300) });
+  const blocks: Block[] = [{ t: "heading", text: t("presentation.managed_page.setup"), level: 2 }];
+  blocks.push({ t: "banner", tone: v.badge.tone, icon: v.badge.icon, title: t("presentation.managed_page.managed_agents", { label: v.badge.label }), ...(s.enabled ? {} : { text: t("presentation.managed_page.off_nothing_is_automated_until_you") }) });
+  if (s.storageError !== undefined) blocks.push({ t: "banner", tone: "error", icon: "error", title: t("presentation.managed_page.managed_agent_storage_has_a_problem"), text: plain(s.storageError, 300) });
+  if (s.storageReset !== undefined) blocks.push({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.managed_page.earlier_managed_agents_were_reset"), text: plain(s.storageReset, 300) });
   const labels = READINESS_LABELS(s.config);
-  blocks.push({ t: "grid", label: tr("Readiness checklist"), head: [tr("Check"), tr("Status"), tr("Details")],
+  blocks.push({ t: "grid", label: t("presentation.managed_page.readiness_checklist"), head: [t("presentation.managed_page.check"), t("common.status"), t("common.details")],
     pagination: false,
     rows: READINESS_ORDER.map((id) => {
       const item = s.readiness.find((r) => r.id === id);
       return { id: `readiness.${id}`, cells: [
         { text: plain(labels[id], 120), strong: true },
-        { text: item === undefined ? tr("Not reported") : item.ok ? tr("Passed") : tr("Failed"),
+        { text: item === undefined ? t("common.not_reported") : item.ok ? t("presentation.managed_page.passed") : t("common.failed"),
           tone: item === undefined ? "neutral" as const : item.ok ? "ok" as const : "error" as const },
         { text: item !== undefined && !item.ok && item.detail !== "" ? plain(item.detail, 300) : "" },
       ] };
     }) });
-  blocks.push({ t: "text", small: true, text: s.lastCheckedMs === null ? tr("The sign-in and connector checks have not run yet. Check readiness opens a Temporary Chat without sending a message.") : tr("Last checked {0}. Check readiness opens a Temporary Chat without sending a message and can take about 30 seconds.", ago(st.now - s.lastCheckedMs)) });
+  blocks.push({ t: "text", small: true, text: s.lastCheckedMs === null ? t("presentation.managed_page.the_sign_in_and_connector_checks") : t("presentation.managed_page.last_checked_check_readiness_opens_a", { checked: ago(st.now - s.lastCheckedMs) }) });
   const form = forms.get("managed.config");
   if (form) blocks.push({ t: "form", form });
-  const check: Button = { label: tr("Check readiness"), icon: "beaker", action: "managed.check", ...(s.enabled ? { primary: !s.ready } : { disabledReason: tr("Turn managed agents on first.") }) };
-  blocks.push({ t: "buttons", label: tr("Managed agents setup"), items: [
-    s.enabled ? { label: tr("Disable"), icon: "debug-stop", action: "managed.disable" } : { label: tr("Enable"), icon: "play", action: "managed.enable", primary: true },
+  const check: Button = { label: t("presentation.managed_page.check_readiness"), icon: "beaker", action: "managed.check", ...(s.enabled ? { primary: !s.ready } : { disabledReason: t("presentation.managed_page.turn_managed_agents_on_first") }) };
+  blocks.push({ t: "buttons", label: t("presentation.managed_page.managed_agents_setup"), items: [
+    s.enabled ? { label: t("common.disable"), icon: "debug-stop", action: "managed.disable" } : { label: t("common.enable"), icon: "play", action: "managed.enable", primary: true },
     check,
   ] });
-  if (!s.enabled) blocks.push({ t: "banner", tone: "warn", icon: "warning", title: tr("Before you turn it on"), text: managedTerms() });
+  if (!s.enabled) blocks.push({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.managed_page.before_you_turn_it_on"), text: managedTerms() });
   return blocks;
 }
 
@@ -125,134 +125,134 @@ function agentItem(a: ManagedAgent, st: UiState, selected: boolean): Item {
   const info = STATE_INFO[a.state];
   const meta = [
     info.meaning,
-    tr("Attempt {0} · turn {1}", a.attempt, a.turn),
-    a.lastCompletedResponseMs === null ? tr("No completed response yet") : tr("Last completed response {0}", ago(st.now - a.lastCompletedResponseMs)),
-    ...(a.statusReason !== "" ? [tr("Reason: {0}", plain(a.statusReason, 200))] : []),
-    ...(a.claimedVia !== null ? [tr("Connected through: {0}", ingressLabel(a.claimedVia.via))] : []),
-    ...(a.parentId !== null ? [tr("Subagent of {0}", a.parentId)] : []),
+    t("presentation.managed_page.attempt_turn", { attempt: a.attempt, turn: a.turn }),
+    a.lastCompletedResponseMs === null ? t("presentation.managed_page.no_completed_response_yet") : t("presentation.managed_page.last_completed_response_2", { response: ago(st.now - a.lastCompletedResponseMs) }),
+    ...(a.statusReason !== "" ? [t("presentation.managed_page.reason_reason", { reason: plain(a.statusReason, 200) })] : []),
+    ...(a.claimedVia !== null ? [t("presentation.managed_page.connected_through", { through: ingressLabel(a.claimedVia.via) })] : []),
+    ...(a.parentId !== null ? [t("presentation.managed_page.subagent_of_2", { parentId: a.parentId })] : []),
   ];
   return {
     id: `managed.${a.id}`,
     title: `${a.depth > 0 ? "↳ " : ""}${agentTitle(a, 4096)}`,
-    subtitle: tr("ChatGPT Web · managed (autonomous) · updated {0}", ago(st.now - a.updatedMs)),
+    subtitle: t("presentation.managed_page.chatgpt_web_managed_autonomous_updated", { updated: ago(st.now - a.updatedMs) }),
     status: stateBadge(a),
     meta,
     selected,
-    select: { label: tr("Details"), action: "ui.managed.select", target: a.id },
+    select: { label: t("common.details"), action: "ui.managed.select", target: a.id },
   };
 }
 
 function agentsSection(st: UiState, s: ManagedStatus, selected: string | undefined): Block[] {
-  const blocks: Block[] = [{ t: "heading", text: tr("Managed agents (autonomous)"), level: 2 }];
-  blocks.push({ t: "text", text: tr("These work on their own in ChatGPT through your connector. You do not send their prompts and they never wait for you.") });
-  blocks.push({ t: "banner", tone: "neutral", icon: "comment-discussion", title: tr("Chat tasks are a separate thing"), text: tr("Chat tasks (you send and paste) are listed under Chat Tasks. They are never mixed with managed agents."), actions: [{ label: tr("Open Chat Tasks"), icon: "comment-discussion", route: "agents" }] });
-  if (!s.enabled) { blocks.push({ t: "text", small: true, text: tr("Managed agents are off, so there is no list.") }); return blocks; }
+  const blocks: Block[] = [{ t: "heading", text: t("presentation.managed_page.managed_agents_autonomous"), level: 2 }];
+  blocks.push({ t: "text", text: t("presentation.managed_page.these_work_on_their_own_in") });
+  blocks.push({ t: "banner", tone: "neutral", icon: "comment-discussion", title: t("presentation.managed_page.chat_tasks_are_a_separate_thing"), text: t("presentation.managed_page.chat_tasks_you_send_and_paste"), actions: [{ label: t("presentation.managed_page.open_chat_tasks"), icon: "comment-discussion", route: "agents" }] });
+  if (!s.enabled) { blocks.push({ t: "text", small: true, text: t("presentation.managed_page.managed_agents_are_off_so_there") }); return blocks; }
   const page = st.managedAgents;
   if (!page) {
-    blocks.push({ t: "banner", tone: "neutral", icon: st.managedAgentsError ? "warning" : "sync", title: st.managedAgentsError ? tr("Managed agents unavailable") : tr("Checking…"), ...(st.managedAgentsError ? { text: plain(st.managedAgentsError, 240) } : {}) });
+    blocks.push({ t: "banner", tone: "neutral", icon: st.managedAgentsError ? "warning" : "sync", title: st.managedAgentsError ? t("presentation.managed_page.managed_agents_unavailable") : t("common.checking"), ...(st.managedAgentsError ? { text: plain(st.managedAgentsError, 240) } : {}) });
     return blocks;
   }
   // Separate active, queued and remaining states; the remainder is not
   // necessarily completed (it may be failed, stopped or recovering).
   blocks.push({
-    t: "chart", kind: "shares", label: tr("Agents"),
-    summary: tr("{0} running, {1} queued, {2} in total", s.agents.running, s.agents.queued, s.agents.total),
+    t: "chart", kind: "shares", label: t("presentation.managed_page.agents"),
+    summary: t("presentation.managed_page.running_queued_in_total", { running: s.agents.running, queued: s.agents.queued, total: s.agents.total }),
     items: [
-      { label: tr("Running"), value: s.agents.running, tone: "ok" },
-      { label: tr("Queued"), value: s.agents.queued, tone: "warn" },
-      { label: tr("Not running"), value: Math.max(0, s.agents.total - s.agents.running - s.agents.queued), tone: "neutral" },
+      { label: t("common.running"), value: s.agents.running, tone: "ok" },
+      { label: t("common.queued"), value: s.agents.queued, tone: "warn" },
+      { label: t("common.not_running"), value: Math.max(0, s.agents.total - s.agents.running - s.agents.queued), tone: "neutral" },
     ],
   });
   const ordered = inTreeOrder(page.agents);
-  blocks.push({ t: "list", label: tr("Managed agents"), items: ordered.map((a) => agentItem(a, st, a.id === selected)), empty: { title: tr("No managed agent has run yet"), text: tr("An MCP client starts one with agent_spawn using the chatgpt-web provider and unattended automation. It appears here.") } });
-  blocks.push({ t: "text", small: true, text: page.total === 0 ? tr("No agents.") : `${tr("Showing {0} of {1}.", page.agents.length, page.total)}${page.total > PAGE_LIMIT ? ` ${tr("Older agents are not listed.")}` : ""}${page.dropped > 0 ? ` ${tr("{0} could not be read and are not shown.", page.dropped)}` : ""}` });
+  blocks.push({ t: "list", label: t("common.managed_agents"), items: ordered.map((a) => agentItem(a, st, a.id === selected)), empty: { title: t("presentation.managed_page.no_managed_agent_has_run_yet"), text: t("presentation.managed_page.an_mcp_client_starts_one_with") } });
+  blocks.push({ t: "text", small: true, text: page.total === 0 ? t("presentation.managed_page.no_agents") : `${t("common.showing_of", { count: page.agents.length, total: page.total })}${page.total > PAGE_LIMIT ? ` ${t("presentation.managed_page.older_agents_are_not_listed")}` : ""}${page.dropped > 0 ? ` ${t("presentation.managed_page.could_not_be_read_and_are", { dropped: page.dropped })}` : ""}` });
   return blocks;
 }
 
 // ------------------------------------------------------------------------------------------------ details
 
 function scopesText(a: ManagedAgent): string {
-  return a.scopes.length === 0 ? tr("No permissions") : a.scopes.map((x) => `${scopeInfo(x).word}${scopeInfo(x).high ? ` ${tr("(high risk)")}` : ""}`).join(", ");
+  return a.scopes.length === 0 ? t("presentation.managed_page.no_permissions") : a.scopes.map((x) => `${scopeInfo(x).word}${scopeInfo(x).high ? ` ${t("presentation.managed_page.high_risk")}` : ""}`).join(", ");
 }
 
 function resultBlocks(a: ManagedAgent): Block[] {
-  const blocks: Block[] = [{ t: "heading", text: tr("Result (reported by the child agent)"), level: 3 }];
+  const blocks: Block[] = [{ t: "heading", text: t("presentation.managed_page.result_reported_by_the_child_agent"), level: 3 }];
   const r = a.result;
   if (r === null) {
-    blocks.push({ t: "text", text: isTerminal(a.state) ? tr("The agent ended without reporting a result.") : tr("No result has been reported yet.") });
+    blocks.push({ t: "text", text: isTerminal(a.state) ? t("presentation.managed_page.the_agent_ended_without_reporting_a") : t("presentation.managed_page.no_result_has_been_reported_yet") });
   } else {
-    blocks.push({ t: "text", small: true, text: r.provenance === "child-attested" ? childAttested() : tr("Provenance: {0}. CodeMCP has not verified this result.", shown(r.provenance, 64)) });
+    blocks.push({ t: "text", small: true, text: r.provenance === "child-attested" ? childAttested() : t("presentation.managed_page.provenance_codemcp_has_not_verified_this", { provenance: shown(r.provenance, 64) }) });
     blocks.push({ t: "facts", items: [
-      { k: tr("Status"), v: resultStatusWord(r.status) ?? shown(r.status, 32) },
-      { k: tr("Summary"), v: r.summary !== "" ? plain(r.summary, 500) : tr("None") },
-      { k: tr("Turn and attempt"), v: tr("Turn {0}, attempt {1}", r.turn, r.attempt) },
+      { k: t("common.status"), v: resultStatusWord(r.status) ?? shown(r.status, 32) },
+      { k: t("presentation.managed_page.summary"), v: r.summary !== "" ? plain(r.summary, 500) : t("common.none_2") },
+      { k: t("presentation.managed_page.turn_and_attempt"), v: t("presentation.managed_page.turn_attempt", { turn: r.turn, attempt: r.attempt }) },
     ] });
     const body = clip(r.resultMarkdown !== "" ? r.resultMarkdown : r.summary, MAX_SHOWN_RESULT);
-    blocks.push({ t: "pre", label: tr("Result"), text: body.text });
-    if (body.cut) blocks.push({ t: "text", small: true, text: tr("Showing the first {0} characters. Copy result copies all of it.", MAX_SHOWN_RESULT.toLocaleString("en-US")) });
+    blocks.push({ t: "pre", label: t("presentation.managed_page.result"), text: body.text });
+    if (body.cut) blocks.push({ t: "text", small: true, text: t("presentation.managed_page.showing_the_first_characters_copy_result", { first: MAX_SHOWN_RESULT.toLocaleString("en-US") }) });
   }
-  if (a.resultHistory.length > 1) blocks.push({ t: "text", small: true, text: a.resultHistory.length === 2 ? tr("1 earlier result from earlier turns is kept by the gateway.") : tr("{0} earlier results from earlier turns are kept by the gateway.", a.resultHistory.length - 1) });
+  if (a.resultHistory.length > 1) blocks.push({ t: "text", small: true, text: a.resultHistory.length === 2 ? t("presentation.managed_page.n_1_earlier_result_from_earlier_turns") : t("presentation.managed_page.earlier_results_from_earlier_turns_are", { value: a.resultHistory.length - 1 }) });
   return blocks;
 }
 
 function detail(a: ManagedAgent, st: UiState): Block[] {
   const info = STATE_INFO[a.state];
   const b: Block[] = [{ t: "heading", text: agentTitle(a, Number.MAX_SAFE_INTEGER), level: 3 }];
-  b.push({ t: "banner", tone: info.tone, icon: info.icon, title: info.label, text: `${info.meaning}${a.statusReason !== "" ? ` ${tr("Reason: {0}", plain(a.statusReason, 240))}` : ""}` });
+  b.push({ t: "banner", tone: info.tone, icon: info.icon, title: info.label, text: `${info.meaning}${a.statusReason !== "" ? ` ${t("presentation.managed_page.reason_reason", { reason: plain(a.statusReason, 240) })}` : ""}` });
   b.push({ t: "facts", items: [
-    { k: tr("Kind"), v: tr("Managed agent (autonomous), ChatGPT Web") },
-    { k: tr("Agent id"), v: a.id },
-    ...(a.parentId !== null ? [{ k: tr("Subagent of"), v: a.parentId }] : []),
-    { k: tr("Attempt and turn"), v: tr("Attempt {0}, turn {1}", a.attempt, a.turn) },
-    { k: tr("Permissions"), v: scopesText(a) },
-    { k: tr("Connected through"), v: a.claimedVia !== null ? `${ingressLabel(a.claimedVia.via)} (${ago(st.now - a.claimedVia.atMs)})` : tr("Has not connected yet") },
-    { k: tr("Last completed response"), v: a.lastCompletedResponseMs === null ? tr("None yet") : ago(st.now - a.lastCompletedResponseMs) },
-    { k: tr("Started"), v: ago(st.now - a.createdMs) },
-    { k: tr("Updated"), v: ago(st.now - a.updatedMs) },
+    { k: t("common.kind"), v: t("presentation.managed_page.managed_agent_autonomous_chatgpt_web") },
+    { k: t("presentation.managed_page.agent_id"), v: a.id },
+    ...(a.parentId !== null ? [{ k: t("presentation.managed_page.subagent_of"), v: a.parentId }] : []),
+    { k: t("presentation.managed_page.attempt_and_turn"), v: t("presentation.managed_page.attempt_turn_2", { attempt: a.attempt, turn: a.turn }) },
+    { k: t("common.permissions"), v: scopesText(a) },
+    { k: t("ui.approval_detail.connected_through"), v: a.claimedVia !== null ? `${ingressLabel(a.claimedVia.via)} (${ago(st.now - a.claimedVia.atMs)})` : t("presentation.managed_page.has_not_connected_yet") },
+    { k: t("presentation.managed_page.last_completed_response"), v: a.lastCompletedResponseMs === null ? t("presentation.managed_page.none_yet") : ago(st.now - a.lastCompletedResponseMs) },
+    { k: t("common.started"), v: ago(st.now - a.createdMs) },
+    { k: t("common.updated"), v: ago(st.now - a.updatedMs) },
   ] });
-  b.push({ t: "heading", text: tr("Progress"), level: 3 });
-  b.push({ t: "facts", items: [{ k: tr("Checkpoint"), v: a.progress.hasCheckpoint ? tr("Saved") : tr("None yet") }, { k: tr("Journal"), v: a.journal.facts === 1 ? tr("1 fact recorded") : tr("{0} facts recorded", a.journal.facts) }] });
+  b.push({ t: "heading", text: t("presentation.managed_page.progress"), level: 3 });
+  b.push({ t: "facts", items: [{ k: t("presentation.managed_page.checkpoint"), v: a.progress.hasCheckpoint ? t("presentation.managed_page.saved") : t("presentation.managed_page.none_yet") }, { k: t("presentation.managed_page.journal"), v: t("presentation.managed_page.facts_recorded", { count: a.journal.facts }) }] });
   b.push(a.progress.reasoning.length > 0
-    ? { t: "steps", label: tr("Latest progress lines from the agent"), items: a.progress.reasoning.map((l) => shown(l, 300)), bullets: true }
-    : { t: "text", small: true, text: tr("The agent has not reported progress lines.") });
-  if (a.journal.recent.length > 0) b.push({ t: "steps", label: tr("Recent journal facts"), items: a.journal.recent.map((f) => `${shown(f.kind, 32)}: ${shown(f.text, 300)}`), bullets: true });
-  if (a.events.length > 0) b.push({ t: "disclosure", summary: tr("Events"), blocks: [{ t: "steps", label: tr("Events"), items: a.events.map((e) => `${ago(st.now - e.atMs)}: ${shown(e.note, 200)}`), bullets: true }] });
+    ? { t: "steps", label: t("presentation.managed_page.latest_progress_lines_from_the_agent"), items: a.progress.reasoning.map((l) => shown(l, 300)), bullets: true }
+    : { t: "text", small: true, text: t("presentation.managed_page.the_agent_has_not_reported_progress") });
+  if (a.journal.recent.length > 0) b.push({ t: "steps", label: t("presentation.managed_page.recent_journal_facts"), items: a.journal.recent.map((f) => `${shown(f.kind, 32)}: ${shown(f.text, 300)}`), bullets: true });
+  if (a.events.length > 0) b.push({ t: "disclosure", summary: t("presentation.managed_page.events"), blocks: [{ t: "steps", label: t("presentation.managed_page.events"), items: a.events.map((e) => `${ago(st.now - e.atMs)}: ${shown(e.note, 200)}`), bullets: true }] });
   b.push(...resultBlocks(a));
   const reply = a.lastVisibleReply;
   const replyText = reply === null ? undefined : clip(reply.text, MAX_SHOWN_REPLY);
-  b.push({ t: "disclosure", summary: tr("Last visible ChatGPT reply (untrusted, not the result)"), blocks: [
+  b.push({ t: "disclosure", summary: t("presentation.managed_page.last_visible_chatgpt_reply_untrusted_not"), blocks: [
     { t: "text", small: true, tone: "warn", text: untrustedReplyNote() },
-    reply === null || replyText === undefined ? { t: "text", small: true, text: tr("No reply has been read from the page.") } : { t: "pre", label: tr("Last visible ChatGPT reply"), text: replyText.text },
+    reply === null || replyText === undefined ? { t: "text", small: true, text: t("presentation.managed_page.no_reply_has_been_read_from") } : { t: "pre", label: t("presentation.managed_page.last_visible_chatgpt_reply"), text: replyText.text },
   ] });
   const actions: Button[] = [
-    ...(canCancel(a.state) ? [{ label: tr("Cancel agent"), icon: "stop-circle", action: "managed.cancel" as const, target: a.id, danger: true }] : []),
-    ...(a.result !== null ? [{ label: tr("Copy result"), icon: "copy", action: "managed.copyResult" as const, target: a.id }] : []),
-    { label: tr("Open in Operations"), icon: "pulse", route: "operations" as const },
+    ...(canCancel(a.state) ? [{ label: t("ui.managed_flow.cancel_agent"), icon: "stop-circle", action: "managed.cancel" as const, target: a.id, danger: true }] : []),
+    ...(a.result !== null ? [{ label: t("presentation.managed_page.copy_result"), icon: "copy", action: "managed.copyResult" as const, target: a.id }] : []),
+    { label: t("presentation.managed_page.open_in_operations"), icon: "pulse", route: "operations" as const },
   ];
-  b.push({ t: "buttons", label: tr("Managed agent actions"), items: actions });
+  b.push({ t: "buttons", label: t("presentation.managed_page.managed_agent_actions"), items: actions });
   return b;
 }
 
 export function managedBlocks(st: UiState, selected: string | undefined, forms: Forms = new Map()): Block[] {
-  const blocks: Block[] = [{ t: "banner", tone: "neutral", icon: "info", title: tr("Managed agents work on their own"), text: managedExplainer() }];
+  const blocks: Block[] = [{ t: "banner", tone: "neutral", icon: "info", title: t("presentation.managed_page.managed_agents_work_on_their_own"), text: managedExplainer() }];
   const v = managedView(st);
   const s = v.status;
   if (!s) {
-    blocks.push({ t: "banner", tone: v.badge.tone, icon: v.badge.icon, title: tr("Managed agents: {0}", v.badge.label), ...(st.managedError ? { text: plain(st.managedError, 240) } : {}), actions: [{ label: tr("Open diagnostics"), icon: "pulse", route: "diagnostics" }] });
+    blocks.push({ t: "banner", tone: v.badge.tone, icon: v.badge.icon, title: t("presentation.managed_page.managed_agents", { label: v.badge.label }), ...(st.managedError ? { text: plain(st.managedError, 240) } : {}), actions: [{ label: t("common.open_diagnostics"), icon: "pulse", route: "diagnostics" }] });
     return blocks;
   }
   blocks.push(...setup(st, s, forms));
   const entries = st.managedAgents?.agents ?? [];
   const effectiveSelection = selected ?? inTreeOrder(entries)[0]?.id;
   const section = agentsSection(st, s, effectiveSelection);
-  const listAt = section.findIndex((b) => b.t === "list" && b.label === tr("Managed agents"));
+  const listAt = section.findIndex((b) => b.t === "list" && b.label === t("common.managed_agents"));
   if (listAt < 0) return [...blocks, ...section];
   blocks.push(...section.slice(0, listAt));
   const list = entries;
   const chosen = effectiveSelection === undefined ? undefined : (st.managedDetail?.id === effectiveSelection ? st.managedDetail : list.find((a) => a.id === effectiveSelection));
   const details: Block[] = [];
-  if (selected !== undefined && chosen === undefined && s.enabled) details.push({ t: "banner", tone: st.managedDetailError ? "warn" : "neutral", icon: st.managedDetailError ? "warning" : "sync", title: st.managedDetailError ? tr("Details unavailable") : tr("Loading details…"), ...(st.managedDetailError ? { text: plain(st.managedDetailError, 240) } : {}) });
+  if (selected !== undefined && chosen === undefined && s.enabled) details.push({ t: "banner", tone: st.managedDetailError ? "warn" : "neutral", icon: st.managedDetailError ? "warning" : "sync", title: st.managedDetailError ? t("presentation.managed_page.details_unavailable") : t("presentation.managed_page.loading_details"), ...(st.managedDetailError ? { text: plain(st.managedDetailError, 240) } : {}) });
   if (chosen) details.push(...detail(chosen, st));
-  blocks.push({ t: "split", label: tr("Managed agents"), primary: section.slice(listAt), detail: details });
+  blocks.push({ t: "split", label: t("common.managed_agents"), primary: section.slice(listAt), detail: details });
   return blocks;
 }

@@ -1,7 +1,7 @@
 // What happens when the person uses a button on the Runtimes & Assets page (or the matching command): the page's own facts
 // are checked first, anything that discards something asks through a native Quick Pick, and only then does the workspace host
 // get the request, which checks everything again against its live state. Free of `vscode` so the rules can be tested.
-import { tr } from "../i18n.js";
+import { t } from "../i18n.js";
 import type { RuntimeAction, RuntimeActResult, RefusalReason, RuntimesFacts } from "../workspace/runtimes-facts.js";
 
 export interface RuntimesFlowDeps {
@@ -21,34 +21,34 @@ export type RuntimeActionOutcome = "done" | "refused" | "cancelled";
 /** The reasons an action on a downloaded program can be unavailable, in words (also used by the page next to a disabled button). */
 export function refusalWords(r: RefusalReason): string {
   switch (r) {
-    case "turnedOff": return tr("Bun is turned off in settings (codemcp.eval.bun.enabled).");
-    case "installedChannel": return tr("The Installed only channel never downloads. Choose another release channel in settings (codemcp.eval.bun.releaseChannel).");
-    case "unsupported": return tr("There is no build of it for this platform.");
-    case "busy": return tr("An install is already running. Wait for it or cancel it first.");
-    case "alreadyReady": return tr("Nothing failed: it is installed and ready. Use Reinstall to download it again.");
-    case "noPrevious": return tr("There is no earlier version to go back to.");
+    case "turnedOff": return t("ui.runtimes_flow.bun_is_turned_off_in_settings");
+    case "installedChannel": return t("ui.runtimes_flow.the_installed_only_channel_never_downloads");
+    case "unsupported": return t("ui.runtimes_flow.there_is_no_build_of_it");
+    case "busy": return t("ui.runtimes_flow.an_install_is_already_running_wait");
+    case "alreadyReady": return t("ui.runtimes_flow.nothing_failed_it_is_installed_and");
+    case "noPrevious": return t("ui.runtimes_flow.there_is_no_earlier_version_to");
   }
 }
 
-const ASSET_NAME: Record<string, () => string> = { bun: () => tr("Bun") };
+const ASSET_NAME: Record<string, () => string> = { bun: () => t("ui.runtimes_flow.bun") };
 const assetName = (id: string): string => ASSET_NAME[id]?.() ?? id;
 
 /** The sentence for what the host did. */
 export function resultWords(r: RuntimeActResult, subject: string): string {
   switch (r.code) {
-    case "started": return tr("{0}: the download started. This page shows its progress.", subject);
-    case "reinstallStarted": return tr("{0}: a fresh download started. The installed version keeps working until the new one is verified.", subject);
-    case "rolledBack": return tr("{0}: went back to {1}.", subject, r.detail ?? "");
-    case "cleaned": return r.removed === 0 ? tr("{0}: nothing to remove. Only the active and the previous version are kept.", subject) : tr("{0}: removed {1} older version(s) and freed {2} MB.", subject, r.removed ?? 0, r.freedMB ?? 0) + ((r.kept ?? 0) > 0 ? ` ${tr("Some were kept because they are in use.")}` : "");
-    case "installCancelled": return tr("{0}: the download was cancelled. What was installed before is untouched.", subject);
-    case "noInstall": return tr("{0}: nothing is being downloaded.", subject);
-    case "refused": return tr("{0}: not done. {1}", subject, r.reason ? refusalWords(r.reason) : "");
-    case "kernelStopped": return tr("The kernel and its processes are gone.");
-    case "kernelUnconfirmed": return tr("The kernel was asked to stop, but its end could not be confirmed. Check the Operations page.");
-    case "kernelReset": return tr("The kernel starts again with empty variables.");
-    case "kernelGone": return tr("That kernel has already ended.");
-    case "noActivation": return tr("No workspace is active on this host, so there are no kernels.");
-    case "failed": return tr("{0}: not done ({1}).", subject, r.detail ?? "");
+    case "started": return t("ui.runtimes_flow.the_download_started_this_page_shows", { subject });
+    case "reinstallStarted": return t("ui.runtimes_flow.a_fresh_download_started_the_installed", { subject });
+    case "rolledBack": return t("ui.runtimes_flow.went_back_to", { subject, value: r.detail ?? "" });
+    case "cleaned": return r.removed === 0 ? t("ui.runtimes_flow.nothing_to_remove_only_the_active", { subject }) : t("ui.runtimes_flow.removed_older_version_s_and_freed", { subject, removed: r.removed ?? 0, freed: r.freedMB ?? 0 }) + ((r.kept ?? 0) > 0 ? ` ${t("ui.runtimes_flow.some_were_kept_because_they_are")}` : "");
+    case "installCancelled": return t("ui.runtimes_flow.the_download_was_cancelled_what_was", { subject });
+    case "noInstall": return t("ui.runtimes_flow.nothing_is_being_downloaded", { subject });
+    case "refused": return t("ui.runtimes_flow.not_done_2", { subject, value: r.reason ? refusalWords(r.reason) : "" });
+    case "kernelStopped": return t("ui.runtimes_flow.the_kernel_and_its_processes_are");
+    case "kernelUnconfirmed": return t("ui.runtimes_flow.the_kernel_was_asked_to_stop");
+    case "kernelReset": return t("ui.runtimes_flow.the_kernel_starts_again_with_empty");
+    case "kernelGone": return t("ui.runtimes_flow.that_kernel_has_already_ended");
+    case "noActivation": return t("ui.runtimes_flow.no_workspace_is_active_on_this");
+    case "failed": return t("ui.runtimes_flow.not_done", { subject, value: r.detail ?? "" });
   }
 }
 
@@ -62,7 +62,7 @@ export async function runtimeAction(d: RuntimesFlowDeps, action: RuntimeAction, 
   await d.refresh();
   const facts = d.facts();
   if (!facts) {
-    d.ui.warn(tr("The workspace host has not answered, so nothing was changed."));
+    d.ui.warn(t("ui.runtimes_flow.the_workspace_host_has_not_answered"));
     return "refused";
   }
   let subject = assetName(target);
@@ -72,21 +72,21 @@ export async function runtimeAction(d: RuntimesFlowDeps, action: RuntimeAction, 
       d.ui.warn(resultWords({ ok: false, code: "kernelGone" }, subject));
       return "refused";
     }
-    subject = k.runtime === "python" ? tr("Python kernel") : tr("JavaScript kernel");
+    subject = k.runtime === "python" ? t("ui.runtimes_flow.python_kernel") : t("ui.runtimes_flow.javascript_kernel");
     const stop = action === "stopKernel";
     const running = k.cellRunning;
     const go = await d.ui.confirm(
-      stop ? tr("Stop this {0}?", subject.toLowerCase()) : tr("Reset this {0}?", subject.toLowerCase()),
+      stop ? t("ui.runtimes_flow.stop_this", { value: subject.toLowerCase() }) : t("ui.runtimes_flow.reset_this", { value: subject.toLowerCase() }),
       stop
-        ? (running ? tr("Its running cell is interrupted and the kernel's processes are ended. Its variables are lost. Nothing in your files is undone.") : tr("The kernel's processes are ended and its variables are lost. Nothing in your files is undone."))
-        : (running ? tr("Its running cell is interrupted, then the kernel starts again with empty variables. Nothing in your files is undone.") : tr("The kernel starts again with empty variables. Nothing in your files is undone.")),
-      stop ? tr("Stop kernel") : tr("Reset kernel"),
+        ? (running ? t("ui.runtimes_flow.its_running_cell_is_interrupted_and") : t("ui.runtimes_flow.the_kernel_s_processes_are_ended"))
+        : (running ? t("ui.runtimes_flow.its_running_cell_is_interrupted_then") : t("ui.runtimes_flow.the_kernel_starts_again_with_empty_2")),
+      stop ? t("ui.runtimes_flow.stop_kernel") : t("ui.runtimes_flow.reset_kernel"),
     );
     if (!go) return "cancelled";
   } else {
     const a = facts.assets.find((x) => x.id === target);
     if (!a) {
-      d.ui.warn(tr("That program is no longer listed."));
+      d.ui.warn(t("ui.runtimes_flow.that_program_is_no_longer_listed"));
       return "refused";
     }
     const why = action === "cancelInstall" ? (facts.pending.some((p) => p.id === target) ? null : "busy") : a.can[action];
@@ -99,9 +99,9 @@ export async function runtimeAction(d: RuntimesFlowDeps, action: RuntimeAction, 
       return "refused";
     }
     const detail: Partial<Record<RuntimeAction, [string, string, string]>> = {
-      reinstall: [tr("Download {0} again?", subject), tr("A fresh copy is downloaded from the official release and checked against its published SHA-256 before it replaces the active one. The installed version keeps working until then."), tr("Reinstall")],
-      rollback: [tr("Go back to the earlier {0}?", subject), tr("The earlier, already verified version becomes the active one. Running kernels keep the version they started with."), tr("Roll back")],
-      cleanup: [tr("Remove old {0} versions?", subject), tr("Versions that are neither active nor the previous one are deleted from private storage. The active and the previous version are kept."), tr("Clean up")],
+      reinstall: [t("ui.runtimes_flow.download_again", { subject }), t("ui.runtimes_flow.a_fresh_copy_is_downloaded_from"), t("presentation.runtimes_page.reinstall")],
+      rollback: [t("ui.runtimes_flow.go_back_to_the_earlier", { subject }), t("ui.runtimes_flow.the_earlier_already_verified_version_becomes"), t("presentation.runtimes_page.roll_back")],
+      cleanup: [t("ui.runtimes_flow.remove_old_versions", { subject }), t("ui.runtimes_flow.versions_that_are_neither_active_nor"), t("presentation.runtimes_page.clean_up")],
     };
     const q = detail[action];
     if (q && !(await d.ui.confirm(q[0], q[1], q[2]))) return "cancelled";
@@ -110,7 +110,7 @@ export async function runtimeAction(d: RuntimesFlowDeps, action: RuntimeAction, 
   const res = decode(raw);
   await d.refresh();
   if (!res) {
-    d.ui.warn(tr("The workspace host sent an answer this editor could not read."));
+    d.ui.warn(t("ui.runtimes_flow.the_workspace_host_sent_an_answer"));
     return "refused";
   }
   if (res.ok) d.ui.info(resultWords(res, subject));

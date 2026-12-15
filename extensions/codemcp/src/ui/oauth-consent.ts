@@ -15,7 +15,7 @@ import { countdownView, decisionLabels, remaining, visible, type PageContext } f
 import { decisionHtml } from "./decision-page.js";
 import type { DecisionView, FactView } from "./decision-model.js";
 import { parseConsentRequest, identityLabel, scopeInfo, type ConsentAnswer, type ConsentRequest } from "./oauth.js";
-import { tr } from "../i18n.js";
+import { t } from "../i18n.js";
 
 /** The most scopes the page may carry and the gate accepts. */
 const MAX_SCOPES = 16;
@@ -60,7 +60,7 @@ export function consentModel(req: ConsentRequest, where: Where, now: number): Co
   });
   const name = shown(req.client.display, 80);
   return {
-    title: tr("{0} wants to connect to this workspace", name),
+    title: t("ui.oauth_consent.wants_to_connect_to_this_workspace", { name }),
     client: name,
     identity: shown(identityLabel(req.client.identity, shown(req.client.host, 100)), 160),
     clientId: shown(req.client.id, 300),
@@ -79,28 +79,28 @@ export function consentModel(req: ConsentRequest, where: Where, now: number): Co
 /** What the consent page shows, as the model the page renders. */
 export function consentView(m: ConsentModel): DecisionView {
   const facts: FactView[] = [
-    { label: tr("Client"), value: m.client },
-    { label: tr("Who it says it is"), value: m.identity + (m.dynamic ? `. ${tr("Anyone can register under any name: check the redirect address below.")}` : "") },
-    { label: tr("Client ID"), value: m.clientId },
-    { label: tr("Redirect address"), value: m.redirectUri, strong: true },
-    { label: tr("Redirect host"), value: m.redirectHost === "" ? tr("(none)") : m.redirectHost, strong: true },
-    { label: tr("Workspace"), value: m.workspace },
-    ...(m.resource !== "" ? [{ label: tr("MCP resource"), value: m.resource }] : []),
+    { label: t("common.client"), value: m.client },
+    { label: t("ui.oauth_consent.who_it_says_it_is"), value: m.identity + (m.dynamic ? `. ${t("ui.oauth_consent.anyone_can_register_under_any_name")}` : "") },
+    { label: t("common.client_id"), value: m.clientId },
+    { label: t("ui.oauth_consent.redirect_address"), value: m.redirectUri, strong: true },
+    { label: t("ui.oauth_consent.redirect_host"), value: m.redirectHost === "" ? t("ui.oauth_consent.none") : m.redirectHost, strong: true },
+    { label: t("common.workspace"), value: m.workspace },
+    ...(m.resource !== "" ? [{ label: t("ui.oauth_consent.mcp_resource"), value: m.resource }] : []),
   ];
   const sections: DecisionView["sections"] = [];
-  if (m.loopback) sections.push({ kind: "alert", role: "alert", text: tr("The response goes to an address on this machine ({0}). A program running on this machine can receive it.", m.redirectHost) });
+  if (m.loopback) sections.push({ kind: "alert", role: "alert", text: t("ui.oauth_consent.the_response_goes_to_an_address", { redirectHost: m.redirectHost }) });
   sections.push({ kind: "facts", facts });
   sections.push(m.scopes.length > 0
-    ? { kind: "pick", legend: tr("Permissions to grant"), hint: tr("Tick what this client may do. Choosing Control grants everything and locks the other boxes."), rows: m.scopes.map((s) => ({ scope: s.scope, word: s.word, help: s.help, high: s.high, requested: s.requested, checked: s.checked, offered: s.offered })) }
-    : { kind: "alert", role: "alert", text: tr("This server offers no permission, so it cannot be approved.") });
+    ? { kind: "pick", legend: t("ui.oauth_consent.permissions_to_grant"), hint: t("ui.oauth_consent.tick_what_this_client_may_do"), rows: m.scopes.map((s) => ({ scope: s.scope, word: s.word, help: s.help, high: s.high, requested: s.requested, checked: s.checked, offered: s.offered })) }
+    : { kind: "alert", role: "alert", text: t("ui.oauth_consent.this_server_offers_no_permission_so") });
   return {
     page: "oauth-consent",
     title: m.title,
-    lead: tr("This allows an MCP client to use CodeMCP tools in this workspace. It does not sign you in to any website."),
+    lead: t("ui.oauth_consent.this_allows_an_mcp_client_to"),
     sections,
-    actions: { positive: { label: tr("Approve") }, deny: { label: tr("Deny") } },
-    countdown: countdownView(tr("Expires in {0}. After that this request is denied.", "{0}"), m.remainingText, m.expiresAtUnixMs),
-    footer: tr("Closing this tab, pressing Escape or letting the request expire denies it."),
+    actions: { positive: { label: t("common.approve") }, deny: { label: t("common.deny") } },
+    countdown: countdownView(t("common.expires_in_after_that_this_request", { value: "{0}" }), m.remainingText, m.expiresAtUnixMs),
+    footer: t("common.closing_this_tab_pressing_escape_or"),
     labels: decisionLabels(),
   };
 }
@@ -251,8 +251,8 @@ export class OAuthConsent {
         if (q >= 0) this.queue.splice(q, 1);
         ac.abort();
         this.d.log(`oauth consent ${id} ${a.approve ? "approved" : "denied"}: ${why}`);
-        if (a.reason === "workspace") note(tr("{0} was denied: the active workspace changed before you approved. Start the connection again from the client.", shown(req.client.display, 60)));
-        else if (a.reason === "expired") note(tr("{0} was denied: the request expired. Start the connection again from the client.", shown(req.client.display, 60)));
+        if (a.reason === "workspace") note(t("ui.oauth_consent.was_denied_the_active_workspace_changed", { value: shown(req.client.display, 60) }));
+        else if (a.reason === "expired") note(t("ui.oauth_consent.was_denied_the_request_expired_start", { value: shown(req.client.display, 60) }));
         resolve(answer(a.approve, a.scopes));
         this.emit();
         this.pump();
@@ -274,7 +274,7 @@ export class OAuthConsent {
           } catch (e) {
             const why = sanitizeDiagnostic(e instanceof Error ? e.message : "error");
             this.d.log(`oauth consent ${id}: page failed to open (${why})`);
-            note(tr("{0} was denied: the approval page could not be opened. Start the connection again from the client.", shown(req.client.display, 60)));
+            note(t("ui.oauth_consent.was_denied_the_approval_page_could", { value: shown(req.client.display, 60) }));
             deny(`page failed to open (${why})`);
             return;
           }

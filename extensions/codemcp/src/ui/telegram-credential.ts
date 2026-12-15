@@ -4,7 +4,7 @@
 //     memory, so a gateway restart forgets it and the next link sends it again;
 //   - it is never read into a page model, a setting, a log line or an error text: every message about a failure is scrubbed of it.
 import { createHash } from "node:crypto";
-import { tr } from "../i18n.js";
+import { t } from "../i18n.js";
 import { checkSecret } from "./forms/registry.js";
 import { scrubToken, telegramError, type TelegramClient, type TelegramStatus } from "./telegram.js";
 
@@ -99,7 +99,7 @@ export class TelegramCredential {
       this.sent = "";
       const why = scrubToken(telegramError(e, token), token);
       this.d.log(`telegram: the gateway did not accept the bot token (${why})`);
-      throw new Error(tr("The gateway could not use the token: {0}", why), { cause: e });
+      throw new Error(t("ui.telegram_credential.the_gateway_could_not_use_the", { why }), { cause: e });
     }
   }
 }

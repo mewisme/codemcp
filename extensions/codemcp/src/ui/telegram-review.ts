@@ -16,7 +16,7 @@ import { countdownView, decisionLabels, remaining, type PageContext } from "./ap
 import { decisionHtml } from "./decision-page.js";
 import type { DecisionView, FactView } from "./decision-model.js";
 import { telegramError, shownText, type DecisionResult, type PairingRequest, type ReviewGrant, type TelegramChanged } from "./telegram.js";
-import { tr } from "../i18n.js";
+import { t } from "../i18n.js";
 
 export interface ReviewModel {
   title: string;
@@ -39,14 +39,14 @@ export function reviewModel(req: PairingRequest, now: number): ReviewModel {
   const i = req.identity;
   const name = shownText([i.firstName, i.lastName ?? ""].join(" "), 120);
   return {
-    title: tr("A Telegram account asks to be paired"),
-    name: name === "" ? tr("(no name)") : name,
+    title: t("ui.telegram_review.a_telegram_account_asks_to_be"),
+    name: name === "" ? t("ui.telegram_review.no_name") : name,
     username: i.username !== undefined ? shownText(i.username, 40) : undefined,
     userId: shownText(i.userId, 24),
     chatId: shownText(i.chatId, 24),
-    chatType: tr("Private"),
+    chatType: t("ui.telegram_review.private"),
     language: i.languageCode !== undefined ? shownText(i.languageCode, 16) : undefined,
-    device: tr("Not available from Telegram"),
+    device: t("ui.telegram_review.not_available_from_telegram"),
     requestedAtMs: req.createdAtMs,
     expiresAtMs: req.expiresAtMs,
     remainingText: remaining(req.expiresAtMs - now),
@@ -56,27 +56,27 @@ export function reviewModel(req: PairingRequest, now: number): ReviewModel {
 /** What the pairing review page shows, as the model the page renders. */
 export function reviewView(m: ReviewModel): DecisionView {
   const facts: FactView[] = [
-    { label: tr("Name"), value: m.name, strong: true },
-    { label: tr("Username"), value: m.username !== undefined ? `@${m.username}` : tr("(none)") },
-    { label: tr("Telegram user ID"), value: m.userId, strong: true },
-    { label: tr("Chat type"), value: m.chatType },
-    { label: tr("Chat ID"), value: m.chatId },
-    ...(m.language !== undefined ? [{ label: tr("Language"), value: m.language }] : []),
-    { label: tr("Device"), value: m.device },
-    { label: tr("Requested"), value: clock(m.requestedAtMs) },
-    { label: tr("Expires"), value: clock(m.expiresAtMs) },
+    { label: t("presentation.pages.name"), value: m.name, strong: true },
+    { label: t("ui.telegram_review.username"), value: m.username !== undefined ? `@${m.username}` : t("ui.oauth_consent.none") },
+    { label: t("ui.telegram_review.telegram_user_id"), value: m.userId, strong: true },
+    { label: t("ui.telegram_review.chat_type"), value: m.chatType },
+    { label: t("ui.telegram_review.chat_id"), value: m.chatId },
+    ...(m.language !== undefined ? [{ label: t("forms.registry.language"), value: m.language }] : []),
+    { label: t("ui.telegram_review.device"), value: m.device },
+    { label: t("ui.telegram_review.requested"), value: clock(m.requestedAtMs) },
+    { label: t("presentation.oauth_page.expires"), value: clock(m.expiresAtMs) },
   ];
   return {
     page: "telegram-review",
     title: m.title,
-    lead: tr("Someone sent your bot a pairing code. Approving lets this Telegram account use the features you enable for it in a private chat with your bot. It does not sign anyone in anywhere else."),
+    lead: t("ui.telegram_review.someone_sent_your_bot_a_pairing"),
     sections: [
-      { kind: "alert", role: "note", text: tr("Check the Telegram user ID against the person you expect. A display name or @username can be copied by anyone.") },
+      { kind: "alert", role: "note", text: t("ui.telegram_review.check_the_telegram_user_id_against") },
       { kind: "facts", facts },
     ],
-    actions: { positive: { label: tr("Approve") }, deny: { label: tr("Deny") } },
-    countdown: countdownView(tr("Expires in {0}. After that this request can no longer be approved.", "{0}"), m.remainingText, m.expiresAtMs),
-    footer: tr("Closing this tab or letting the request expire decides nothing: the request stays pending until it expires, and you can review it again from the Control Center."),
+    actions: { positive: { label: t("common.approve") }, deny: { label: t("common.deny") } },
+    countdown: countdownView(t("ui.telegram_review.expires_in_after_that_this_request", { value: "{0}" }), m.remainingText, m.expiresAtMs),
+    footer: t("ui.telegram_review.closing_this_tab_or_letting_the"),
     labels: decisionLabels(),
   };
 }
@@ -172,7 +172,7 @@ export class TelegramReview {
     if (this.disposed) return false;
     if (this.open?.requestId === requestId) { this.open.session.reveal(); return true; }
     const found = (await this.d.client.pairingPending()).find((r) => r.requestId === requestId && r.state === "pending");
-    if (!found) { this.d.ui.say("warn", tr("That pairing request is no longer waiting.")); this.d.settled(); return false; }
+    if (!found) { this.d.ui.say("warn", t("ui.telegram_flow.that_pairing_request_is_no_longer")); this.d.settled(); return false; }
     this.enqueue(found, true);
     this.pump();
     return true;
@@ -219,7 +219,7 @@ export class TelegramReview {
     } catch (e) {
       this.starting = false;
       this.d.log(`telegram review: could not start the review (${telegramError(e)})`);
-      this.d.ui.say("warn", tr("The pairing request could not be opened for review: {0}", telegramError(e)));
+      this.d.ui.say("warn", t("ui.telegram_review.the_pairing_request_could_not_be", { review: telegramError(e) }));
       this.d.settled();
       this.pump();
       return;
@@ -238,13 +238,13 @@ export class TelegramReview {
       session = this.d.ui.openDetail(reviewModel(request, this.d.now()), (from, raw) => { void this.onMessage(request, token, gate, from, raw); }, ac.signal);
     } catch (e) {
       this.d.log(`telegram review: page failed to open (${sanitizeDiagnostic(e instanceof Error ? e.message : "error")})`);
-      this.d.ui.say("warn", tr("The pairing review page could not be opened. The request stays pending; review it from the Control Center."));
+      this.d.ui.say("warn", t("ui.telegram_review.the_pairing_review_page_could_not"));
       this.pump();
       return;
     }
     gate.bind(session.panel);
     const timer = setTimeout(() => {
-      if (this.open?.session === session) { this.d.ui.say("warn", tr("A pairing request expired before it was decided. Nothing was approved.")); this.finish(this.open); this.d.settled(); }
+      if (this.open?.session === session) { this.d.ui.say("warn", t("ui.telegram_review.a_pairing_request_expired_before_it")); this.finish(this.open); this.d.settled(); }
     }, Math.max(0, request.expiresAtMs - this.d.now()));
     const open: Open = { requestId: request.requestId, session, ac, gate, timer };
     this.open = open;
@@ -264,7 +264,7 @@ export class TelegramReview {
     if (!v) return;
     const o = this.open;
     if ("refused" in v) {
-      this.d.ui.say("warn", v.refused === "expired" ? tr("That pairing request expired. Nothing was approved.") : tr("That pairing request is no longer current. Nothing was approved."));
+      this.d.ui.say("warn", v.refused === "expired" ? t("ui.telegram_review.that_pairing_request_expired_nothing_was") : t("ui.telegram_review.that_pairing_request_is_no_longer"));
       if (o?.requestId === req.requestId) this.finish(o);
       this.d.settled();
       return;
@@ -272,10 +272,10 @@ export class TelegramReview {
     try {
       const r = await this.d.client.pairingDecide(req.requestId, token, v.approve);
       this.d.log(`telegram review: request ${req.requestId.slice(0, 8)} ${v.approve ? "approved" : "denied"}`);
-      this.d.ui.say("info", v.approve ? (r.account ? tr("Paired {0}.", shownText(r.account.firstName, 60)) : tr("Approved.")) : tr("Denied for this pairing code. The person can ask again with a new code."));
+      this.d.ui.say("info", v.approve ? (r.account ? t("ui.telegram_review.paired_paired", { paired: shownText(r.account.firstName, 60) }) : t("ui.telegram_review.approved")) : t("ui.telegram_review.denied_for_this_pairing_code_the"));
     } catch (e) {
       this.d.log(`telegram review: decision failed (${telegramError(e, token)})`);
-      this.d.ui.say("warn", tr("The decision was not applied: {0}", telegramError(e, token)));
+      this.d.ui.say("warn", t("ui.telegram_review.the_decision_was_not_applied", { applied: telegramError(e, token) }));
     }
     if (o?.requestId === req.requestId) this.finish(o);
     this.d.settled();

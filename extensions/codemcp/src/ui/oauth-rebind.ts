@@ -16,7 +16,7 @@ import { decisionHtml } from "./decision-page.js";
 import type { DecisionView } from "./decision-model.js";
 import { shown, type Where } from "./oauth-consent.js";
 import { parseRebindRequest, identityLabel, scopeInfo, type RebindAnswer, type RebindRequest } from "./oauth.js";
-import { tr } from "../i18n.js";
+import { t } from "../i18n.js";
 
 export interface RebindModel {
   title: string;
@@ -34,7 +34,7 @@ export interface RebindModel {
 export function rebindModel(req: RebindRequest, where: Where, now: number): RebindModel {
   const name = shown(req.client.display, 80);
   return {
-    title: tr("{0} asks to continue in this workspace", name),
+    title: t("ui.oauth_rebind.asks_to_continue_in_this_workspace", { name }),
     client: name,
     identity: shown(identityLabel(req.client.identity, shown(req.client.host, 100)), 160),
     clientId: shown(req.client.id, 300),
@@ -49,25 +49,25 @@ export function rebindModel(req: RebindRequest, where: Where, now: number): Rebi
 /** What the rebind page shows, as the model the page renders. */
 export function rebindView(m: RebindModel): DecisionView {
   const sections: DecisionView["sections"] = [
-    { kind: "alert", role: "note", text: tr("Only approve this if you started it. Denying leaves the connection where it was; it will not ask again for a minute.") },
+    { kind: "alert", role: "note", text: t("ui.oauth_rebind.only_approve_this_if_you_started") },
     { kind: "facts", facts: [
-      { label: tr("Client"), value: m.client },
-      { label: tr("Who it says it is"), value: m.identity },
-      { label: tr("Client ID"), value: m.clientId },
-      { label: tr("Workspace"), value: m.workspace, strong: true },
+      { label: t("common.client"), value: m.client },
+      { label: t("ui.oauth_consent.who_it_says_it_is"), value: m.identity },
+      { label: t("common.client_id"), value: m.clientId },
+      { label: t("common.workspace"), value: m.workspace, strong: true },
     ] },
   ];
-  if (m.scopes.length > 0) sections.push({ kind: "list", legend: tr("What it keeps being allowed to do"), rows: m.scopes.map((s) => ({ word: s.word, help: s.help, high: s.high })) });
+  if (m.scopes.length > 0) sections.push({ kind: "list", legend: t("ui.oauth_rebind.what_it_keeps_being_allowed_to"), rows: m.scopes.map((s) => ({ word: s.word, help: s.help, high: s.high })) });
   return {
     page: "oauth-rebind",
     title: m.title,
     lead: m.hadWorkspace
-      ? tr("This connection was approved for another workspace, and the client just tried to use a tool here. If you approve, it keeps the same permissions but from now on works in this workspace instead.")
-      : tr("This connection has no workspace of its own, and the client just tried to use a tool here. If you approve, it keeps the same permissions but works in this workspace."),
+      ? t("ui.oauth_rebind.this_connection_was_approved_for_another")
+      : t("ui.oauth_rebind.this_connection_has_no_workspace_of"),
     sections,
-    actions: { positive: { label: tr("Approve") }, deny: { label: tr("Deny") } },
-    countdown: countdownView(tr("Expires in {0}. After that this request is denied.", "{0}"), m.remainingText, m.expiresAtUnixMs),
-    footer: tr("Closing this tab, pressing Escape or letting the request expire denies it."),
+    actions: { positive: { label: t("common.approve") }, deny: { label: t("common.deny") } },
+    countdown: countdownView(t("common.expires_in_after_that_this_request", { value: "{0}" }), m.remainingText, m.expiresAtUnixMs),
+    footer: t("common.closing_this_tab_pressing_escape_or"),
     labels: decisionLabels(),
   };
 }
@@ -186,9 +186,9 @@ export class OAuthRebind {
         if (q >= 0) this.queue.splice(q, 1);
         ac.abort();
         this.d.log(`oauth rebind ${id} ${v.approve ? "approved" : "denied"}: ${why}`);
-        if (v.approve) note("info", tr("{0} now works in this workspace. Ask it to try again.", who));
-        else if (v.reason === "workspace") note("warn", tr("{0} was not moved: the active workspace changed before you approved.", who));
-        else if (v.reason === "expired") note("warn", tr("{0} was not moved: the request expired.", who));
+        if (v.approve) note("info", t("ui.oauth_rebind.now_works_in_this_workspace_ask", { who }));
+        else if (v.reason === "workspace") note("warn", t("ui.oauth_rebind.was_not_moved_the_active_workspace", { who }));
+        else if (v.reason === "expired") note("warn", t("ui.oauth_rebind.was_not_moved_the_request_expired", { who }));
         resolve(answer(v.approve));
         this.pump();
       };
@@ -206,7 +206,7 @@ export class OAuthRebind {
           } catch (e) {
             const why = sanitizeDiagnostic(e instanceof Error ? e.message : "error");
             this.d.log(`oauth rebind ${id}: page failed to open (${why})`);
-            note("warn", tr("{0} was not moved: the approval page could not be opened.", who));
+            note("warn", t("ui.oauth_rebind.was_not_moved_the_approval_page", { who }));
             finish({ approve: false }, `page failed to open (${why})`);
             return;
           }

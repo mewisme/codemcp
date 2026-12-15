@@ -2,7 +2,7 @@
 // result is applied only if nothing newer was asked for and the gateway is still the one it was asked of; listeners hear about
 // a topic only when its content really changed. When the gateway detaches, everything fetched from it is dropped at once, so no
 // view can keep showing a state that is no longer true.
-import { tr } from "../../i18n.js";
+import { t } from "../../i18n.js";
 import { sanitizeDiagnostic } from "@codemcp/protocol";
 import { redactReport } from "../models.js";
 import { PAGE_LIMIT, parseManagedAgent, parseManagedAgentPage, parseManagedStatus } from "../managed.js";
@@ -37,7 +37,7 @@ export interface StoreDeps {
   log(line: string): void;
 }
 
-const err = (e: unknown): string => redactReport(sanitizeDiagnostic(e instanceof Error ? e.message : tr("request failed")));
+const err = (e: unknown): string => redactReport(sanitizeDiagnostic(e instanceof Error ? e.message : t("common.request_failed")));
 
 type Data = {
   info?: GatewayInfo; infoError?: string;
@@ -133,10 +133,10 @@ export class PresentationStore {
     const changed = new Set<Topic | "snapshot">(["snapshot"]);
     if (now !== this.epoch) {
       this.epoch = now;
-      for (const t of TOPICS) { this.ticket.set(t, (this.ticket.get(t) ?? 0) + 1); this.lastAsked.delete(t); }
-      if (Object.keys(this.data).length > 0) for (const t of TOPICS) this.sig.delete(t);
+      for (const item of TOPICS) { this.ticket.set(item, (this.ticket.get(item) ?? 0) + 1); this.lastAsked.delete(item); }
+      if (Object.keys(this.data).length > 0) for (const item of TOPICS) this.sig.delete(item);
       this.data = {};
-      for (const t of TOPICS) changed.add(t);
+      for (const item of TOPICS) changed.add(item);
       this.kick();
     }
     this.emit(changed);
@@ -183,7 +183,7 @@ export class PresentationStore {
   /** The topics something visible is showing right now. */
   watchedTopics(): Set<Topic> {
     const all = new Set<Topic>();
-    for (const w of this.watchers.values()) for (const t of w) all.add(t);
+    for (const w of this.watchers.values()) for (const item of w) all.add(item);
     return all;
   }
 
@@ -201,7 +201,7 @@ export class PresentationStore {
     topics.delete("trace"); // live, never polled
     if (topics.size === 0) return;
     const now = this.d.now();
-    const due = [...topics].filter((t) => now - (this.lastAsked.get(t) ?? -Infinity) >= CADENCE[t]);
+    const due = [...topics].filter((item) => now - (this.lastAsked.get(item) ?? -Infinity) >= CADENCE[item]);
     if (due.length > 0) void this.fetch(due).catch((e: unknown) => this.d.log(`view refresh failed: ${err(e)}`));
     this.timer = this.d.setTimeout(() => { this.timer = undefined; this.kick(); }, 1000);
   }
@@ -209,7 +209,7 @@ export class PresentationStore {
   /** Asks for these topics now (a command just changed something, or a page opened). */
   async fetch(topics: readonly Topic[]): Promise<void> {
     const changed = new Set<Topic | "snapshot">();
-    await Promise.all(topics.map((t) => this.one(t, changed)));
+    await Promise.all(topics.map((item) => this.one(item, changed)));
     this.emit(changed);
   }
 
@@ -217,8 +217,8 @@ export class PresentationStore {
     const s = this.d.snapshot();
     const attached = s.companion.state === "connected" && s.link.state === "attached";
     const identity = this.d.identity();
-    const t = (this.ticket.get(topic) ?? 0) + 1;
-    this.ticket.set(topic, t);
+    const ticket = (this.ticket.get(topic) ?? 0) + 1;
+    this.ticket.set(topic, ticket);
     this.lastAsked.set(topic, this.d.now());
     const epoch = this.key();
     const needsGateway = topic === "info" || topic === "providers" || topic === "operations" || topic === "policy" || topic === "approvals" || topic === "oauth" || topic === "oauthGrants" || topic === "oauthClients" || topic === "managed" || topic === "managedDetail" || TELEGRAM_TOPICS.includes(topic);
@@ -232,7 +232,7 @@ export class PresentationStore {
       patch = this.failure(topic, err(e));
     }
     // Newer request issued, or the gateway changed while we waited: this answer describes the past.
-    if (this.ticket.get(topic) !== t || this.key() !== epoch) return;
+    if (this.ticket.get(topic) !== ticket || this.key() !== epoch) return;
     for (const k of this.keys(topic)) delete (this.data as Record<string, unknown>)[k];
     Object.assign(this.data, patch);
     // A running operation's duration and last-update time move on every poll; they are not a change worth redrawing for
