@@ -31,7 +31,7 @@ CodeMCP là **một extension duy nhất** (`mewisme.codemcp`). Extension hoạt
 | OAuth cho client từ xa | OAuth 2.1, duyệt consent trong editor, grant theo scope và có thể thu hồi | [OAuth](connections/oauth.md) |
 | Telegram (tùy chọn) | Chat riêng 1:1 với bot để nhận thông báo và giám sát chỉ-đọc, ghép đôi bằng một mã do bạn duyệt trong VS Code | [Telegram](integrations/telegram.md) |
 | Công cụ trình duyệt | Integrated Browser của editor, hoặc Chromium đã cài được bạn chủ động chọn; không tự fallback | [Trình duyệt](guides/browser.md) |
-| Chat task và managed agent | Nhiệm vụ hội thoại ChatGPT Web/Claude Web do người dùng thực hiện, hoặc managed ChatGPT Web agent bật theo lựa chọn | [Chat task](guides/chat-tasks-and-managed-agents.md) |
+| Chat task và managed agent | Nhiệm vụ hội thoại ChatGPT Web/Claude Web do người dùng thực hiện; managed agent tự động opt-in trên các backend bạn bật (ChatGPT Web, Claude Web, Gemini Web hoặc model API), theo thứ tự bạn đặt, với policy tool và đường dẫn theo từng agent | [Chat task](guides/chat-tasks-and-managed-agents.md), [Agent backends](guides/agent-backends.md) |
 | Skill, context và memory | Skill và project context chỉ đọc; memory lưu riêng bằng SQLite/FTS5 | [Memory và skills](guides/memory-and-skills.md) |
 | Operations | Theo dõi cuộc gọi, process, test, phiên debug và browser đang chạy; có cơ chế dừng và báo nguyên nhân không thể deactivate | [Operations](guides/permissions-and-operations.md) |
 

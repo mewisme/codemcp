@@ -33,7 +33,7 @@ Works with **Microsoft Visual Studio Code** (Stable and Insiders), on your machi
 | OAuth for hosted clients | OAuth 2.1 with consent in the editor, scoped grants and revocation | [OAuth](docs/connections/oauth.md) |
 | Telegram (opt-in) | A private 1:1 bot chat that works as a control center: notifications, monitoring, approving or denying tool calls and stopping work, each opt-in per account, paired with one code that you approve in VS Code | [Telegram](docs/integrations/telegram.md) |
 | Browser tools | The editor's Integrated Browser by default, or an installed Chromium-based browser you opt in to; never a fallback between them | [Browser](docs/guides/browser.md) |
-| Chat tasks and managed agents | Conversations in ChatGPT Web or Claude Web that you carry out by hand; an opt-in managed ChatGPT Web agent | [Chat tasks and managed agents](docs/guides/chat-tasks-and-managed-agents.md) |
+| Chat tasks and managed agents | Conversations in ChatGPT Web or Claude Web that you carry out by hand; opt-in autonomous managed agents on the backends you turn on (ChatGPT Web, Claude Web, Gemini Web or a model API), ordered by you, with per-agent tool and path policies | [Chat tasks and managed agents](docs/guides/chat-tasks-and-managed-agents.md), [Agent backends](docs/guides/agent-backends.md) |
 | Skills, context and memory | Read-only skills and project context, plus SQLite/FTS5 memory in private extension storage | [Memory and skills](docs/guides/memory-and-skills.md) |
 | Operations view | Running calls, processes, tests, debug and browser sessions, with stop and release-blocker reporting | [Permissions and operations](docs/guides/permissions-and-operations.md) |
 

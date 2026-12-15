@@ -49,7 +49,9 @@ ChatGPT Web và Claude Web qua đường chat task thường do **người dùng
 
 ## Managed ChatGPT Web driver
 
-Managed subagent có thể dùng **Temporary Chat** trong tab được quản lý bởi `codemcp_browser::chatgpt`, chỉ sau khi user opt-in rõ ràng. Flow:
+(Backend managed Claude Web và Gemini Web dùng cùng driver với site adapter riêng; xem [agent backends](agent-backends.md).)
+
+Managed subagent có thể dùng **Temporary Chat** trong tab được quản lý bởi `codemcp-web-agent` (adapter ChatGPT `web_agent::sites::chatgpt`), chỉ sau khi user opt-in rõ ràng. Flow:
 
 1. Mở `https://chatgpt.com/?temporary-chat=true`, đóng onboarding và xác minh môi trường mới: session đăng nhập (`/api/auth/session`), **chính xác một** composer, Temporary Chat URL, **không có turn cũ**.
 2. Với mỗi turn, nếu cần chọn model/effort rồi xác minh, xóa composer, nhập `@<Connector>` bằng input event thật. Đợi menu gợi ý, chỉ Enter sau khi thấy mục connector (Enter sớm sẽ gửi message), xác nhận có đúng **một mention chip** với display name/app ID đã cấu hình.
@@ -61,9 +63,9 @@ Managed subagent có thể dùng **Temporary Chat** trong tab được quản l�
 
 Driver không giải/bypass CAPTCHA, nhập credential/MFA/passkey, đọc cookie/token/storage hay copy browser state. Prompt/answer không được ghi log. Answer trích từ trang **chỉ là diagnostic**; kết quả có thẩm quyền của managed agent là completion call của nó.
 
-Selector nằm trong `crates/browser/src/chatgpt/{selectors.rs,dom.rs,js/}`, được điều chỉnh theo live site; DOM đổi có thể làm lỗi composer/Send/Stop/turn/mention/completion. Khi contract sai, trả `ui_contract`, `connector_mismatch` hoặc `completion_ambiguous`, không đoán thành công.
+Selector nằm trong `crates/web-agent/src/sites/chatgpt/{selectors.rs,scripts.rs,js/}`, được điều chỉnh theo live site; DOM đổi có thể làm lỗi composer/Send/Stop/turn/mention/completion. Khi contract sai, trả `ui_contract`, `connector_mismatch` hoặc `completion_ambiguous`, không đoán thành công.
 
-Driver có test trên fixture local `tests/fixtures/chatgpt_mock.html` bằng headless Chrome/Edge thật; origin override chỉ cho test. **Không chạy test tự động trên chatgpt.com thật.**
+Driver có test trên fixture local `crates/web-agent/tests/fixtures/chatgpt_mock.html` bằng headless Chrome/Edge thật; origin override chỉ cho test. **Không chạy test tự động trên chatgpt.com thật.**
 
 ## Giới hạn gateway duy nhất
 

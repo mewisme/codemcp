@@ -311,7 +311,7 @@ for (const L of LANGS) {
       expect(v).toMatchObject({ id: "magent-1", s0: "working", done: true, state: "completed", out: "done: summarise", prov: "child-attested", cx: "cancelled", exited: true, sent: "completed" });
       // Only the members the backend really supports exist on a handle.
       expect((v!["keys"] as string[]).filter((k) => !k.startsWith("_"))).toEqual(expect.arrayContaining(["cancel", "output", "send", "status", "wait"]));
-      expect(fake.spawns[0]).toEqual({ provider: "chatgpt-web", automation: "unattended", prompt: "summarise" });
+      expect(fake.spawns[0]).toEqual({ automation: "unattended", prompt: "summarise" });
       expect(fake.spawns[1]).toMatchObject({ prompt: "second", timeoutMs: 60000 });
       expect(fake.cancelled).toEqual(["magent-2"]);
     }, T);
@@ -322,7 +322,7 @@ for (const L of LANGS) {
       expect(out[0]).toEqual({ code: "InvalidRequest" });
       expect(out[1]).toEqual({ ok: "magent-1" });
       expect(fake.spawns.map((s) => s["scopes"])).toEqual([["write"], ["read"]]);
-      expect(fake.spawns.every((s) => s["provider"] === "chatgpt-web" && s["automation"] === "unattended")).toBe(true);
+      expect(fake.spawns.every((s) => s["provider"] === undefined && s["automation"] === "unattended")).toBe(true);
     }, T);
 
     it("fails with an explicit typed error and says so in tool.help when no managed-agent backend is available; completion() does not exist", async () => {

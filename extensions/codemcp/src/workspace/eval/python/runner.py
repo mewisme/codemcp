@@ -1802,7 +1802,8 @@ def _install_agents(kernel, bridge, tool):
                 row["error"] = {"code": "AgentFailed", "message": str(v.get("statusReason") or v.get("summary") or "the agent ended as %s" % v.get("state"))[:500]}
             return row
 
-    def agent(prompt, *, scopes=None, timeout_ms=None, output_schema=None):
+    def agent(prompt, *, scopes=None, timeout_ms=None, output_schema=None, provider=None, model=None, effort=None,
+              workload=None, budget=None, policy=None):
         """Starts a managed agent and returns a handle (`await agent("...")`). Needs the owner's managed-agent opt-in: otherwise it
         raises ToolError UnsupportedCapability with the reason. scopes: a subset of read, write, execute, network that your own
         credential has (default: read); an agent never gets more than you have, never `control`, and cannot start agents."""
@@ -1815,7 +1816,12 @@ def _install_agents(kernel, bridge, tool):
             bridge.started += 1
             if bridge.started > _MAX_AGENTS_PER_CELL:
                 raise ToolError("RateLimited", "a cell may start at most %d agents" % _MAX_AGENTS_PER_CELL)
-            args = {"provider": "chatgpt-web", "automation": "unattended", "prompt": prompt}
+            # No provider: the owner's routing order picks the backend (and the failover order) unless one is named.
+            args = {"automation": "unattended", "prompt": prompt}
+            for key, value in (("provider", provider), ("model", model), ("effort", effort), ("workload", workload),
+                               ("budget", budget), ("policy", policy)):
+                if value is not None:
+                    args[key] = value
             if scopes is not None:
                 args["scopes"] = list(scopes)
             if timeout_ms is not None:

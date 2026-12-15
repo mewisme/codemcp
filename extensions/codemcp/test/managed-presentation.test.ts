@@ -141,8 +141,9 @@ describe("the Managed agents page: agents", () => {
     expect(rowsOf.map((r) => r.cells[0]!.text)).toEqual(["other root", "Audit the build scripts", "↳ child"]);
     const child = rowsOf.find((r) => r.cells[0]!.text === "↳ child")!;
     expect(child.cells[1]).toMatchObject({ text: "Recovering: waiting to retry", tone: "warn" });
-    expect(child.cells[2]!.text).toBe("Attempt 2 · turn 3");
-    expect(child.cells[4]!.text).toBe("1m ago");
+    expect(child.cells[2]!.text).toBe("ChatGPT Web");
+    expect(child.cells[3]!.text).toBe("Attempt 2 · turn 3");
+    expect(child.cells[5]!.text).toBe("1m ago");
     expect(child.select).toEqual({ label: "Details", action: "ui.managed.select", target: "magent-0003" });
     // the reason and the parent are on the details tab, not crowded into the table
     const tab = JSON.stringify(detailPage(st, "magent-0003").blocks);
@@ -319,7 +320,8 @@ describe("selection, targets and forged messages", () => {
   it("fetches the managed facts for the page and for no other", () => {
     expect(topicsFor("managed")).toEqual(["managed"]);
     expect(topicsFor("managed.detail")).toEqual(["managed", "managedDetail"]);
-    for (const r of ROUTES.filter((x) => x !== "managed" && x !== "managed.detail")) expect(topicsFor(r), r).not.toContain("managed");
+    expect(topicsFor("backends")).toEqual(["managed", "endpoints"]);
+    for (const r of ROUTES.filter((x) => x !== "managed" && x !== "managed.detail" && x !== "backends")) expect(topicsFor(r), r).not.toContain("managed");
   });
 });
 

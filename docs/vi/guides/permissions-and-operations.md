@@ -135,6 +135,6 @@ Log chỉ chứa text đã mask secrets (kể cả secret băng qua nhiều chun
 
 ## Managed agents trong Operations
 
-Managed ChatGPT Web agent là resource thuộc MCP chạy trong managed browser tab. `operations.list` có row loại `managed_agent` (filter bằng `kind`); tab không liệt kê riêng. Khi `starting`, `working`, `completion_pending`, `fencing`, `backoff` hoặc kết thúc `unknown` chưa xác nhận, nó **block Deactivate**. `idle`/`queued` không block nhưng kết thúc cùng workspace.
+Managed agent là resource thuộc MCP chạy trên backend mà owner đã bật (managed browser tab, hoặc vòng lặp model API trong gateway). `operations.list` có row loại `managed_agent` (filter bằng `kind`); tab không liệt kê riêng. Khi `starting`, `working`, `completion_pending`, `fencing`, `backoff` hoặc kết thúc `unknown` chưa xác nhận, nó **block Deactivate**. `idle`/`queued` không block nhưng kết thúc cùng workspace.
 
 **Stop eligible & Deactivate** và `operations.stop` hủy managed agent qua owner: fence attempt trước, chấm dứt generation/claim authority, sau đó stop chat generation và đóng tab; `confirmed` chỉ true khi đã xác minh. Workspace đổi hoặc deactivate (sweeper 500 ms) interrupt mọi managed agent với `workspace_changed`; gateway restart đánh dấu live agent `interrupted` và **không resume**. Revoke OAuth grant cũng cancel agent thuộc principal đó và các child dùng grant ấy. Owner-only IPC: `managed.status`, `managed.configure`, `managed.check`, `agents.managed.list|get|cancel`, **không** phải MCP tools.

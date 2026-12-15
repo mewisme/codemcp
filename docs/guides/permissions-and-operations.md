@@ -169,7 +169,7 @@ log never touches a run or a terminal.
 
 ## Managed agents
 
-A managed ChatGPT Web agent ([agents.md](chat-tasks-and-managed-agents.md)) is MCP-owned work in a managed browser tab. In `operations.list` it
+A managed agent ([agents.md](chat-tasks-and-managed-agents.md)) is MCP-owned work on a backend the owner turned on (a managed browser tab, or a model API loop in the gateway). In `operations.list` it
 is a row of kind `managed_agent` (filterable with `kind`); its tab is not listed separately. While it is `starting`,
 `working`, `completion_pending`, `fencing` or `backoff` (and while an `unknown` end is unconfirmed) it **blocks
 deactivation**; an `idle` or `queued` agent does not, but ends with the workspace anyway. **Stop eligible & Deactivate**

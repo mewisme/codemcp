@@ -173,7 +173,9 @@ describe("browser chat tasks through the whole chain", () => {
     const done = await client.callTool({ name: "agent_wait", arguments: { agentId, timeoutMs: 15000 } });
     expect((done.structuredContent as any).state).toBe("cancelled");
     const blocked = await client.callTool({ name: "agent_spawn", arguments: { provider: "claude-web", prompt: "alone", automation: "unattended" } });
-    expect((blocked.structuredContent as any)).toMatchObject({ state: "provider_blocked", error: "blocked_by_terms" });
+    // claude-web is a managed backend now, off until the owner enables it: the spawn is refused with the reason, not recorded.
+    expect(blocked.isError).toBe(true);
+    expect(JSON.stringify(blocked.content)).toContain("claude-web is off");
     const none = await client.callTool({ name: "agent_get", arguments: { agentId: "agent-doesnotexist" } });
     expect(none.isError).toBe(true);
   }, 90_000);

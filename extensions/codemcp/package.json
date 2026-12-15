@@ -778,6 +778,156 @@
         "icon": "$(copy)"
       },
       {
+        "command": "codemcp.backends.enable",
+        "title": "%command.backends.enable.title%",
+        "category": "%command.category%",
+        "icon": "$(play)"
+      },
+      {
+        "command": "codemcp.backends.disable",
+        "title": "%command.backends.disable.title%",
+        "category": "%command.category%",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "codemcp.backends.check",
+        "title": "%command.backends.check.title%",
+        "category": "%command.category%",
+        "icon": "$(beaker)"
+      },
+      {
+        "command": "codemcp.backends.moveUp",
+        "title": "%command.backends.moveUp.title%",
+        "category": "%command.category%",
+        "icon": "$(arrow-up)"
+      },
+      {
+        "command": "codemcp.backends.moveDown",
+        "title": "%command.backends.moveDown.title%",
+        "category": "%command.category%",
+        "icon": "$(arrow-down)"
+      },
+      {
+        "command": "codemcp.backends.setScopeCeiling",
+        "title": "%command.backends.setScopeCeiling.title%",
+        "category": "%command.category%",
+        "icon": "$(shield)"
+      },
+      {
+        "command": "codemcp.backends.setBudget",
+        "title": "%command.backends.setBudget.title%",
+        "category": "%command.category%",
+        "icon": "$(dashboard)"
+      },
+      {
+        "command": "codemcp.backends.setMaxAgents",
+        "title": "%command.backends.setMaxAgents.title%",
+        "category": "%command.category%",
+        "icon": "$(list-ordered)"
+      },
+      {
+        "command": "codemcp.backends.setFanout",
+        "title": "%command.backends.setFanout.title%",
+        "category": "%command.category%",
+        "icon": "$(type-hierarchy)"
+      },
+      {
+        "command": "codemcp.backends.toggleSpillover",
+        "title": "%command.backends.toggleSpillover.title%",
+        "category": "%command.category%",
+        "icon": "$(arrow-swap)"
+      },
+      {
+        "command": "codemcp.backends.toggleClaimGuard",
+        "title": "%command.backends.toggleClaimGuard.title%",
+        "category": "%command.category%",
+        "icon": "$(shield)"
+      },
+      {
+        "command": "codemcp.backends.addPathDeny",
+        "title": "%command.backends.addPathDeny.title%",
+        "category": "%command.category%",
+        "icon": "$(add)"
+      },
+      {
+        "command": "codemcp.backends.removePathDeny",
+        "title": "%command.backends.removePathDeny.title%",
+        "category": "%command.category%",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "codemcp.backends.endpoint.add",
+        "title": "%command.backends.endpoint.add.title%",
+        "category": "%command.category%",
+        "icon": "$(add)"
+      },
+      {
+        "command": "codemcp.backends.endpoint.edit",
+        "title": "%command.backends.endpoint.edit.title%",
+        "category": "%command.category%",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "codemcp.backends.endpoint.test",
+        "title": "%command.backends.endpoint.test.title%",
+        "category": "%command.category%",
+        "icon": "$(beaker)"
+      },
+      {
+        "command": "codemcp.backends.endpoint.discover",
+        "title": "%command.backends.endpoint.discover.title%",
+        "category": "%command.category%",
+        "icon": "$(search)"
+      },
+      {
+        "command": "codemcp.backends.endpoint.addModel",
+        "title": "%command.backends.endpoint.addModel.title%",
+        "category": "%command.category%",
+        "icon": "$(add)"
+      },
+      {
+        "command": "codemcp.backends.endpoint.addAccount",
+        "title": "%command.backends.endpoint.addAccount.title%",
+        "category": "%command.category%",
+        "icon": "$(account)"
+      },
+      {
+        "command": "codemcp.backends.endpoint.remove",
+        "title": "%command.backends.endpoint.remove.title%",
+        "category": "%command.category%",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "codemcp.backends.account.setKey",
+        "title": "%command.backends.account.setKey.title%",
+        "category": "%command.category%",
+        "icon": "$(key)"
+      },
+      {
+        "command": "codemcp.backends.account.removeKey",
+        "title": "%command.backends.account.removeKey.title%",
+        "category": "%command.category%",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "codemcp.backends.account.remove",
+        "title": "%command.backends.account.remove.title%",
+        "category": "%command.category%",
+        "icon": "$(close)"
+      },
+      {
+        "command": "codemcp.backends.routing.setWorkload",
+        "title": "%command.backends.routing.setWorkload.title%",
+        "category": "%command.category%",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "codemcp.backends.routing.setEffort",
+        "title": "%command.backends.routing.setEffort.title%",
+        "category": "%command.category%",
+        "icon": "$(settings)"
+      },
+      {
         "command": "codemcp.browser.chooseBackend",
         "title": "%command.browser.chooseBackend.title%",
         "category": "%command.category%",

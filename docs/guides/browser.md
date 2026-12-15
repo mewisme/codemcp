@@ -69,7 +69,9 @@ privacy mode and the sign-in status. See [agents.md](chat-tasks-and-managed-agen
 
 ## ChatGPT Web managed driver
 
-A managed subagent can be a real ChatGPT Web **Temporary Chat** in a managed browser tab (`codemcp_browser::chatgpt`).
+(Claude Web and Gemini Web managed backends use the same driver with their own site adapters; see [agent backends](agent-backends.md).)
+
+A managed subagent can be a real ChatGPT Web **Temporary Chat** in a managed browser tab (`codemcp-web-agent`, ChatGPT adapter `web_agent::sites::chatgpt`).
 The owner's opt-in is handled elsewhere; this section describes what the driver does once it is asked to.
 
 - **Flow.** Open `https://chatgpt.com/?temporary-chat=true`, dismiss the Temporary Chat onboarding dialog, and wait for a
@@ -94,11 +96,11 @@ The owner's opt-in is handled elsewhere; this section describes what the driver 
 - **Never done:** solving or bypassing challenges, entering credentials, MFA or passkeys, reading cookies, tokens or
   storage, or copying browser state. Prompts and answers are not logged. The answer text read from the page is advisory
   diagnostics; the authoritative result of a managed agent is its own completion call.
-- **Selectors may break.** All selectors and page scripts live in `crates/browser/src/chatgpt/{selectors.rs,dom.rs,js/}`
+- **Selectors may break.** All selectors and page scripts live in `crates/web-agent/src/sites/chatgpt/{selectors.rs,scripts.rs,js/}`
   and were tuned against the live site; a ChatGPT interface change can break the composer, Send/Stop, turn, completion
   action or connector-mention matching. A broken contract surfaces as `ui_contract`, `connector_mismatch` or
   `completion_ambiguous`, never as a guessed success.
-- **Tests.** The driver runs against a labelled local fixture site (`tests/fixtures/chatgpt_mock.html`) in the machine's
+- **Tests.** The driver runs against a labelled local fixture site (`crates/web-agent/tests/fixtures/chatgpt_mock.html`) in the machine's
   own headless Chrome/Edge; the origin override exists for tests only. **Not run:** the real chatgpt.com.
 
 ## Limits of the single gateway
@@ -116,7 +118,7 @@ Unavailable result on 1.100.0. **Not run:** browser sessions through a remote ho
 
 ## Managed agent tabs
 
-Managed ChatGPT Web agents ([agents.md](chat-tasks-and-managed-agents.md), "Managed ChatGPT Web agents") open one isolated tab per attempt under
+Managed web agents ([agents.md](chat-tasks-and-managed-agents.md), "Managed agents") open one isolated tab per attempt under
 the system owner `managed-agents`, bound to the workspace generation, on the backend the owner configured: the Integrated
 Browser (default) or an installed Chrome. For the installed backend the owner may set an absolute `userDataDir` (never the
 personal Chrome profile, no `..`) and a `chromePath`. With a profile directory all attempts are tabs of the ONE Chrome that

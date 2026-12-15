@@ -2,7 +2,7 @@
 
 **Language:** English · [Tiếng Việt](../vi/concepts/provider-terms.md).
 
-Reviewed on 2026-12-09 from the official pages. Terms change; re-read before relying on this, and never upgrade a grade
+Reviewed on 2026-12-09 from the official pages (Google's terms and `robots.txt` on 2026-12-15). Terms change; re-read before relying on this, and never upgrade a grade
 from a test against a mock page.
 
 | Provider | Origin | Source read | Relevant clauses | Grade |
@@ -21,17 +21,36 @@ What the extension does under these terms:
 - Login is human-led. A user-initiated Verify may observe, read-only, whether an authenticated page is showing, inside the
   tab the user is looking at. This is a status check on the user's own session, not data or Output extraction; if the
   you consider even that out of bounds, disable `codemcp.providers.verifyInContext`.
-- No API-key mode, CLI or model API substitutes for the browser conversation.
-- Autonomous web subagents are therefore **not** available for either provider, and the agent engine reports
-  `provider_blocked` instead of pretending.
+- No API-key mode, CLI or model API substitutes for the browser conversation of a chat task.
+- Autonomous web agents are not part of this path: they exist only as the opt-in managed backends below, a separate,
+  owner-directed exception.
 
-## Exception: managed ChatGPT Web agents
+## Exception: managed web agents (ChatGPT Web, Claude Web, Gemini Web)
 
-CodeMCP includes an opt-in **managed agent** that types into a ChatGPT Temporary Chat by
-script and reads tool calls made through your own connector. OpenAI's Terms of Use (effective 2026-01-01) forbid to
-"automatically or programmatically extract data or Output" and to circumvent restrictions, and no Temporary-Chat-specific
-exception was found, so this is **against those terms as written**. It is unsupported by OpenAI, off by default, enabled only
-by an explicit setting that repeats this statement (`acknowledgeTerms`), and can break whenever the page changes. It
-does not change the grades above: `interactive_chat` stays the grade of the chat-task path, which still never sends or
-reads by script, and `blocked_by_terms` stays the grade for unattended use of Claude Web (not supported). Claude Web is
-not a managed backend. See [chat tasks and managed agents](../guides/chat-tasks-and-managed-agents.md).
+CodeMCP includes opt-in **managed agents** that type into a provider's web chat by script and read the tool calls the model makes
+through **your own connector**. For all three providers this is **against their terms as written** (or, for Gemini, outside what the
+site allows automated clients to open), so each one is:
+
+- **your own decision and risk**: unsupported by the provider, it can stop working whenever the page changes and can get the account
+  restricted;
+- **off by default**, enabled one backend at a time by an explicit setting that repeats the statement (`acknowledgeTerms`, the
+  acknowledgement time is stored), and never enabled by anything else;
+- never driven past a challenge, and never allowed to press a provider's own approval or confirmation button.
+
+| Backend | Terms read | Why it is outside them | Limit |
+| --- | --- | --- | --- |
+| `chatgpt-web` | OpenAI Terms of Use, effective 2026-01-01 | forbid "automatically or programmatically extract[ing] data or Output" and circumventing restrictions; no Temporary-Chat exception was found | none beyond the owner's scopes |
+| `claude-web` | Anthropic Consumer Terms, effective 2025-10-08 | forbid access "through automated or non-human means, whether through a bot, script, or otherwise" except with an API key or where explicitly permitted | none beyond the owner's scopes |
+| `gemini-web` | Google Terms of Service (`policies.google.com/terms`) and `gemini.google.com/robots.txt`, read 2026-12-15 | the terms bar automated access that violates `robots.txt`, and the file disallows `/app/` and `/chat/` | read-only: Google asks for a manual confirmation of write actions and CodeMCP never presses it |
+
+It does not change the grades of the chat-task path above: `interactive_chat` stays the grade of the chat task, which still never
+sends or reads by script.
+
+## The supported way: model API endpoints
+
+The `model-api` backend calls the providers' **APIs** (OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, and compatible
+servers) with the owner's own API keys. That is what the providers' terms provide for, so it needs no acknowledgement and is the
+recommended way to run autonomous agents. It is still off by default, its keys never leave the editor's secret storage and the
+gateway's memory, and the task and the files an agent reads are sent to the endpoint you configured (the approval names the host).
+
+See [chat tasks and managed agents](../guides/chat-tasks-and-managed-agents.md) and [agent backends](../guides/agent-backends.md).

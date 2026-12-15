@@ -16,6 +16,7 @@ import { approvalInfo, parseManagedAgent, type ManagedConfig } from "./managed.j
 import { OAuthConsent } from "./oauth-consent.js";
 import { OAuthRebind } from "./oauth-rebind.js";
 import { parseChanged, TelegramClient } from "./telegram.js";
+import { EndpointCredentials } from "./endpoint-credentials.js";
 import { TELEGRAM_TOKEN_SECRET, TelegramCredential } from "./telegram-credential.js";
 import { PairingFeed } from "./telegram-pairing.js";
 import { TelegramReview } from "./telegram-review.js";
@@ -146,6 +147,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     },
   });
   const hooksTelegram: { changed?: () => void; pairing?: () => void } = {};
+  const hooksEndpoints: { changed?: () => void } = {};
   const browserDebug = vscodeBrowserDebug();
   const integrated = new IntegratedBrowser(browserDebug, log);
   let testDecision: "allowOnce" | "deny" | undefined; // set only through the non-production test hook below
@@ -194,6 +196,14 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
   // state; pairing requests are reviewed on a dedicated page (rules in telegram-review.ts).
   const telegramClient = new TelegramClient((method, payload) => coordination.request(method, payload));
   const linkAttached = (): boolean => coordination.view().state !== "unknown";
+  // The API keys and header values of model endpoints: secret storage here, gateway memory there, re-sent on every link.
+  const endpointCredentials = new EndpointCredentials({
+    secrets: { get: async (k) => context.secrets.get(k), store: async (k, v) => context.secrets.store(k, v), delete: async (k) => context.secrets.delete(k) },
+    gateway: (method, payload) => coordination.request(method, payload),
+    attached: linkAttached,
+    changed: () => hooksEndpoints.changed?.(),
+    log: (line) => log(line),
+  });
   const telegramCredential = new TelegramCredential({
     secrets: {
       get: async () => context.secrets.get(TELEGRAM_TOKEN_SECRET),
@@ -409,6 +419,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       hooksTelegram.changed?.();
       void telegramReview.onChanged(ev).catch((err: unknown) => log(`telegram review failed: ${problem(err)}`));
     }),
+    coordination.onLink((up) => { if (up) void endpointCredentials.sync().catch((err: unknown) => log(`model endpoint secrets sync failed: ${problem(err)}`)); }),
     coordination.onLink((up) => {
       if (up) {
         void telegramCredential.sync().catch((err: unknown) => log(`telegram token sync failed: ${problem(err)}`));
@@ -437,6 +448,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     approvals: () => approvals.current,
     oauthConsent: oauth.consent,
     telegram: { client: telegramClient, credential: telegramCredential, pairing: pairingFeed, review: telegramReview },
+    endpointCredentials,
     log,
     onFacts: () => hooks.facts?.(),
     features: () => ({
@@ -451,6 +463,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
   });
   hooksTelegram.changed = panels.telegramChanged;
   hooksTelegram.pairing = panels.pairingChanged;
+  hooksEndpoints.changed = panels.endpointSecretsChanged;
   managedRef.settings = panels.managedSettings;
   managedRef.refresh = panels.refreshManaged;
   const devOrigin = setWebviewDevOrigin(process.env["CODEMCP_WEBVIEW_DEV"], context.extensionMode !== vscode.ExtensionMode.Production);
@@ -542,6 +555,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       return { dispose: () => clearInterval(h) };
     })(),
     context.secrets.onDidChange((ev) => {
+      if (ev.key.startsWith("codemcp.endpoint.")) void endpointCredentials.sync().catch((err: unknown) => log(`model endpoint secrets sync failed: ${problem(err)}`));
       if (ev.key === OPENAI_KEY_SECRET) forms.secretChanged("openai.apiKey");
       if (ev.key === CF_TOKEN_SECRET) forms.secretChanged("cloudflare.named.token");
       if (ev.key === TELEGRAM_TOKEN_SECRET) { forms.secretChanged("telegram.botToken"); void telegramCredential.sync().catch((err: unknown) => log(`telegram token sync failed: ${problem(err)}`)); panels.formsChanged(); }

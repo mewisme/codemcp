@@ -5,13 +5,13 @@
 // (untrusted page text) are separate blocks, and neither is ever interpreted: everything here is neutralised plain text.
 import { t } from "../../i18n.js";
 import { visible } from "../approval-detail.js";
-import { isTerminal, canCancel, canDelete, childAttested, managedExplainer, managedTerms, PAGE_LIMIT, READINESS_LABELS, READINESS_ORDER, resultStatusWord, STATE_INFO, untrustedReplyNote, firstProblem, type ManagedAgent, type ManagedStatus } from "../managed.js";
+import { isTerminal, canCancel, canDelete, childAttested, managedExplainer, managedTerms, PAGE_LIMIT, READINESS_LABELS, READINESS_ORDER, resultStatusWord, STATE_INFO, stateMeaning, untrustedReplyNote, firstProblem, type AgentAttempt, type ManagedAgent, type ManagedStatus } from "../managed.js";
 import type { UiState } from "../models.js";
 import { shown } from "../oauth-consent.js";
 import { scopeInfo } from "../oauth.js";
 import type { Button } from "./actions.js";
 import type { Badge, Block, Forms, GridRow, Tone } from "./blocks.js";
-import { ago, ingressLabel, plain } from "./copy.js";
+import { ago, ingressLabel, plain, providerName } from "./copy.js";
 
 const attached = (st: UiState): boolean => st.snapshot.companion.state === "connected" && st.snapshot.link.state === "attached";
 const fixed = (label: string, tone: Tone, icon: string): Badge => ({ label, tone, icon });
@@ -121,13 +121,25 @@ export function inTreeOrder(agents: readonly ManagedAgent[]): ManagedAgent[] {
 
 export const stateBadge = (a: ManagedAgent): Badge => { const i = STATE_INFO[a.state]; return fixed(i.label, i.tone, i.icon); };
 
+/** "endpoint / model (effort)": where an API attempt ran; empty when the attempt has no route (a browser backend). */
+export function routeText(r: AgentAttempt["route"]): string {
+  if (r === null || (r.endpoint === "" && r.model === "")) return "";
+  return `${plain(r.endpoint, 48)} / ${plain(r.model, 80)}${r.effort !== "" ? ` (${plain(r.effort, 32)})` : ""}${r.account !== "" ? ` · ${plain(r.account, 32)}` : ""}`;
+}
+
+/** The indentation of a sub-agent in the execution tree. */
+const treePrefix = (depth: number): string => (depth > 0 ? `${"· ".repeat(Math.min(depth - 1, 6))}↳ ` : "");
+
 function agentRow(a: ManagedAgent, st: UiState): GridRow {
   const info = STATE_INFO[a.state];
+  const last = a.attempts[a.attempts.length - 1];
+  const route = last === undefined ? "" : routeText(last.route);
   return {
     id: `managed.${a.id}`,
     cells: [
-      { text: `${a.depth > 0 ? "↳ " : ""}${agentTitle(a, 120)}`, strong: true },
+      { text: `${treePrefix(a.depth)}${agentTitle(a, 120)}`, strong: true },
       { text: info.label, tone: info.tone, icon: info.icon },
+      { text: `${providerName(a.backend)}${route !== "" ? ` · ${route}` : ""}` },
       { text: t("presentation.managed_page.attempt_turn", { attempt: a.attempt, turn: a.turn }) },
       { text: ago(st.now - a.updatedMs) },
       { text: a.lastCompletedResponseMs === null ? "" : ago(st.now - a.lastCompletedResponseMs) },
@@ -159,7 +171,7 @@ function agentsSection(st: UiState, s: ManagedStatus): Block[] {
     ],
   });
   const ordered = inTreeOrder(page.agents);
-  blocks.push({ t: "grid", label: t("common.managed_agents"), head: [t("common.managed_agent"), t("common.state"), t("presentation.managed_page.attempt_and_turn"), t("common.updated"), t("presentation.managed_page.last_completed_response")], rows: ordered.map((a) => agentRow(a, st)), empty: { title: t("presentation.managed_page.no_managed_agent_has_run_yet"), text: t("presentation.managed_page.an_mcp_client_starts_one_with") } });
+  blocks.push({ t: "grid", label: t("common.managed_agents"), head: [t("common.managed_agent"), t("common.state"), t("presentation.managed_page.backend_and_model"), t("presentation.managed_page.attempt_and_turn"), t("common.updated"), t("presentation.managed_page.last_completed_response")], rows: ordered.map((a) => agentRow(a, st)), empty: { title: t("presentation.managed_page.no_managed_agent_has_run_yet"), text: t("presentation.managed_page.an_mcp_client_starts_one_with") } });
   // Said only when the list is cut: older agents are not listed or some rows could not be read.
   if (page.total > PAGE_LIMIT || page.dropped > 0) blocks.push({ t: "text", small: true, text: `${t("common.showing_of", { count: page.agents.length, total: page.total })}${page.total > PAGE_LIMIT ? ` ${t("presentation.managed_page.older_agents_are_not_listed")}` : ""}${page.dropped > 0 ? ` ${t("presentation.managed_page.could_not_be_read_and_are", { dropped: page.dropped })}` : ""}` });
   return blocks;
@@ -191,14 +203,69 @@ function resultBlocks(a: ManagedAgent): Block[] {
   return blocks;
 }
 
+const tokens = (n: number): string => n.toLocaleString("en-US");
+
+/** One row per attempt: where it ran and what it used; a failover (a later attempt on another backend) is also said in words below. */
+export function attemptBlocks(a: ManagedAgent): Block[] {
+  if (a.attempts.length === 0) return [];
+  const rows: GridRow[] = a.attempts.map((x, i): GridRow => {
+    const u = x.usage;
+    return {
+      id: `attempt.${a.id}.${x.attempt}.${i}`,
+      cells: [
+        { text: String(x.attempt), strong: true },
+        { text: `${providerName(x.backend)} · ${plain(x.state.replace(/_/g, " "), 32)}` },
+        { text: routeText(x.route) },
+        { text: u === null ? "" : t("presentation.managed_page.usage_of_attempt", { requests: u.requests, calls: u.toolCalls, input: tokens(u.inputTokens), output: tokens(u.outputTokens) }) },
+      ],
+    };
+  });
+  const failovers = a.attempts.flatMap((x, i) => { const prev = a.attempts[i - 1]; return prev !== undefined && prev.backend !== x.backend ? [t("presentation.managed_page.attempt_ended_and_continued_on", { attempt: prev.attempt, from: providerName(prev.backend), state: plain(prev.state.replace(/_/g, " "), 32), next: x.attempt, to: providerName(x.backend) })] : []; });
+  return [
+    { t: "heading", text: t("presentation.managed_page.attempts"), level: 3 },
+    { t: "grid", label: t("presentation.managed_page.attempts_of_the_agent"), pagination: false, compact: true,
+      head: [t("presentation.managed_page.attempt"), t("presentation.managed_page.backend_and_state"), t("presentation.managed_page.route"), t("presentation.managed_page.usage")], rows },
+    ...(failovers.length > 0 ? [{ t: "steps" as const, label: t("presentation.managed_page.failover_history"), items: failovers, bullets: true }] : []),
+  ];
+}
+
+/** The sub-agents under this agent (the execution tree), each opening its own details. */
+export function childBlocks(a: ManagedAgent, st: UiState): Block[] {
+  const all = st.managedAgents?.agents ?? [];
+  const below = inTreeOrder(all.filter((x) => x.rootId === a.rootId)).filter((x) => x.id !== a.id && x.depth > a.depth && isUnder(x, a, all));
+  if (below.length === 0) return [];
+  return [
+    { t: "heading", text: t("presentation.managed_page.sub_agents"), level: 3 },
+    { t: "grid", label: t("presentation.managed_page.sub_agents_of_the_agent"), pagination: false, compact: true, head: [t("common.managed_agent"), t("common.state"), t("presentation.managed_page.backend_and_model")], rows: below.map((x): GridRow => {
+      const info = STATE_INFO[x.state];
+      const last = x.attempts[x.attempts.length - 1];
+      return { id: `child.${a.id}.${x.id}`, cells: [{ text: `${treePrefix(x.depth - a.depth)}${agentTitle(x, 100)}`, strong: true }, { text: info.label, tone: info.tone, icon: info.icon }, { text: `${providerName(x.backend)}${last !== undefined && routeText(last.route) !== "" ? ` · ${routeText(last.route)}` : ""}` }], select: { label: t("common.details"), action: "ui.managed.select", target: x.id } };
+    }) },
+  ];
+}
+
+function isUnder(x: ManagedAgent, ancestor: ManagedAgent, all: readonly ManagedAgent[]): boolean {
+  const byId = new Map(all.map((y) => [y.id, y]));
+  for (let cur = x, hops = 0; hops < 64; hops += 1) {
+    if (cur.parentId === ancestor.id) return true;
+    const next = cur.parentId === null ? undefined : byId.get(cur.parentId);
+    if (next === undefined) return false;
+    cur = next;
+  }
+  return false;
+}
+
 function detail(a: ManagedAgent, st: UiState): Block[] {
   const info = STATE_INFO[a.state];
   const b: Block[] = [{ t: "heading", text: agentTitle(a, Number.MAX_SAFE_INTEGER), level: 3 }];
-  b.push({ t: "banner", tone: info.tone, icon: info.icon, title: info.label, text: `${info.meaning}${a.statusReason !== "" ? ` ${t("presentation.managed_page.reason_reason", { reason: plain(a.statusReason, 240) })}` : ""}` });
+  b.push({ t: "banner", tone: info.tone, icon: info.icon, title: info.label, text: `${stateMeaning(a.state, providerName(a.backend))}${a.statusReason !== "" ? ` ${t("presentation.managed_page.reason_reason", { reason: plain(a.statusReason, 240) })}` : ""}` });
   b.push({ t: "facts", items: [
-    { k: t("common.kind"), v: t("presentation.managed_page.managed_agent_autonomous_chatgpt_web") },
+    { k: t("common.kind"), v: t("presentation.managed_page.managed_agent_autonomous_backend", { backend: providerName(a.backend) }) },
     { k: t("presentation.managed_page.agent_id"), v: a.id },
-    ...(a.parentId !== null ? [{ k: t("presentation.managed_page.subagent_of"), v: a.parentId }] : []),
+    ...(a.parentId !== null ? [{ k: t("presentation.managed_page.subagent_of"), v: a.parentId }, { k: t("presentation.managed_page.root_agent"), v: a.rootId }] : []),
+    ...(a.candidates.length > 0 ? [{ k: t("presentation.managed_page.may_run_on"), v: a.candidates.map((c) => providerName(c)).join(" → ") }] : []),
+    ...(a.attempts.length > 0 ? [{ k: t("presentation.managed_page.current_route"), v: `${providerName(a.attempts[a.attempts.length - 1]?.backend ?? a.backend)}${routeText(a.attempts[a.attempts.length - 1]?.route ?? null) !== "" ? ` · ${routeText(a.attempts[a.attempts.length - 1]?.route ?? null)}` : ""}` }] : []),
+    ...(a.policySummary !== "" ? [{ k: t("presentation.managed_page.limits"), v: plain(a.policySummary, 600) }] : []),
     { k: t("presentation.managed_page.attempt_and_turn"), v: t("presentation.managed_page.attempt_turn_2", { attempt: a.attempt, turn: a.turn }) },
     { k: t("common.permissions"), v: scopesText(a) },
     { k: t("ui.approval_detail.connected_through"), v: a.claimedVia !== null ? `${ingressLabel(a.claimedVia.via)} (${ago(st.now - a.claimedVia.atMs)})` : t("presentation.managed_page.has_not_connected_yet") },
@@ -213,12 +280,16 @@ function detail(a: ManagedAgent, st: UiState): Block[] {
     : { t: "text", small: true, text: t("presentation.managed_page.the_agent_has_not_reported_progress") });
   if (a.journal.recent.length > 0) b.push({ t: "steps", label: t("presentation.managed_page.recent_journal_facts"), items: a.journal.recent.map((f) => `${shown(f.kind, 32)}: ${shown(f.text, 300)}`), bullets: true });
   if (a.events.length > 0) b.push({ t: "disclosure", summary: t("presentation.managed_page.events"), blocks: [{ t: "steps", label: t("presentation.managed_page.events"), items: a.events.map((e) => `${ago(st.now - e.atMs)}: ${shown(e.note, 200)}`), bullets: true }] });
+  b.push(...attemptBlocks(a));
+  b.push(...childBlocks(a, st));
   b.push(...resultBlocks(a));
   const reply = a.lastVisibleReply;
   const replyText = reply === null ? undefined : clip(reply.text, MAX_SHOWN_REPLY);
-  b.push({ t: "disclosure", summary: t("presentation.managed_page.last_visible_chatgpt_reply_untrusted_not"), blocks: [
-    { t: "text", small: true, tone: "warn", text: untrustedReplyNote() },
-    reply === null || replyText === undefined ? { t: "text", small: true, text: t("presentation.managed_page.no_reply_has_been_read_from") } : { t: "pre", label: t("presentation.managed_page.last_visible_chatgpt_reply"), text: replyText.text },
+  const chatgpt = a.backend === "chatgpt-web";
+  // An agent on a model API has no page to read a reply from.
+  if (reply !== null || st.managed?.backends.find((x) => x.id === a.backend)?.kind !== "native") b.push({ t: "disclosure", summary: chatgpt ? t("presentation.managed_page.last_visible_chatgpt_reply_untrusted_not") : t("presentation.managed_page.last_visible_reply_untrusted_not_the_result"), blocks: [
+    { t: "text", small: true, tone: "warn", text: chatgpt ? untrustedReplyNote() : t("presentation.managed_page.read_from_the_provider_s_page_it_is_diagnostic_text_only") },
+    reply === null || replyText === undefined ? { t: "text", small: true, text: t("presentation.managed_page.no_reply_has_been_read_from") } : { t: "pre", label: chatgpt ? t("presentation.managed_page.last_visible_chatgpt_reply") : t("presentation.managed_page.last_visible_reply"), text: replyText.text },
   ] });
   const actions: Button[] = [
     ...(canCancel(a.state) ? [{ label: t("ui.managed_flow.cancel_agent"), icon: "stop-circle", action: "managed.cancel" as const, target: a.id, danger: true }] : []),

@@ -56,7 +56,7 @@ Hoạt động với **Microsoft Visual Studio Code** (từ 1.147, Stable/Inside
 ## Trình duyệt, chat task, memory và skills
 
 - **Browser:** mở/điều hướng/click/type/snapshot/screenshot trong Integrated Browser hoặc installed Chromium do bạn chọn opt-in. Không fallback ngầm; web content đánh dấu untrusted.
-- **Chat tasks:** hội thoại ChatGPT/Claude từ trang **Chat Tasks** do user thực hiện; managed ChatGPT Web agent là tính năng **opt-in riêng**.
+- **Chat tasks:** hội thoại ChatGPT/Claude từ trang **Chat Tasks** do user thực hiện; managed agent là tính năng **opt-in riêng** trên các backend bạn bật ở **Agent backends** (ChatGPT Web, Claude Web, Gemini Web hoặc model API endpoint bạn cấu hình); mọi backend đều tùy chọn và tắt mặc định.
 - **Memory:** memory per-workspace riêng (SQLite full-text) có provenance; nội dung MCP caller ghi là **unverified claim**.
 - **Skills/context:** skill read-only và project guidance có nguồn, budget và che dữ liệu nhạy cảm.
 - **Operations:** theo dõi call/process/test/debug/browser, dừng và nguyên nhân chặn Deactivate.

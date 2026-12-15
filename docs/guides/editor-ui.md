@@ -28,7 +28,7 @@ with the reason; `Gateway unavailable` instead of any provider state when the ga
 
 One tab per window; opening it again reveals it. Reloading the window, or switching away from the tab, restores the section and any
 **non-secret** edits that were not saved yet (a typed secret is never kept). The navigation has three groups: **Core** (Overview,
-Operations, Permissions, Connections, Authentication), **Integrations** (Chat Tasks, Managed Agents, Providers, Browser) and **Advanced** (Settings,
+Operations, Permissions, Connections, Authentication), **Integrations** (Chat Tasks, Managed Agents, Agent backends, Providers, Browser, Telegram) and **Advanced** (Settings,
 Runtimes & Assets, Tools & Data, Diagnostics). The status chips above the page truncate instead of widening it, and the page has no horizontal scroll down to a very narrow editor group. Vocabulary: *CodeMCP* is the extension and its runtime, an *MCP client* is a caller, a *provider* is an external
 chat service, a *chat task* is the workflow you carry out by hand, a *browser* is a runtime adapter.
 
@@ -38,7 +38,8 @@ chat service, a *chat task* is the workflow you carry out by hand, a *browser* i
 | Operations | a table of everything CodeMCP runs for this workspace (tool calls, processes, test runs, debug sessions, browser sessions, chat tasks, code kernels and cells, program downloads): caller, how it arrived, state, duration, whether a stop was requested or confirmed; filters by kind and state; what blocks Deactivate; approvals waiting (metadata only); the newest execution logs with kind, state, size and age ([guide](permissions-and-operations.md#execution-logs)) | Stop… (per row; a disabled Stop says why), Open log (per row that has a log), Stop eligible & Deactivate…, Clean up completed terminals, Clear logs of this workspace / of all workspaces, Reconcile workspace… (unknown outcomes only) |
 | Permissions | the five modes as a radio group, a matrix of what each mode does per category (words, not colour), what no mode changes, the current mode's meaning | choose a mode (Full Control asks you to confirm), Reset to Ask for Approval |
 | Chat Tasks | the manual-workflow note first, filters (All, Needs you, In progress, Blocked or failed, Finished), the task list, and for the chosen task its status, provider, chat mode, attempt, parent, whether a reply is stored (never its text), and the four steps of a chat task | Open chat, Copy prompt, Paste reply, Log in, Cancel…, Start again…, Show reply (opens it as untrusted text in an editor) |
-| Managed Agents | the setup (honest status: Not enabled, Not ready with the first failing check in words, or Ready; the five-item readiness checklist; connector, browser, Chrome profile folder and agents at once), the tree of managed agents with a state word and meaning each, and for the chosen agent its progress, journal, the canonical result and, separately and folded, the last visible ChatGPT reply | Enable…, Disable…, Check readiness, Set connector…, Choose browser…, Chrome profile folder…, Agents at once…, Cancel agent…, Copy result, Open in Operations |
+| Managed Agents | the tree of managed agents with a state word and meaning each, and for the chosen agent its backend and current route, failover history, usage, attempts, progress, journal, the canonical result and, separately and folded, the last visible reply of a chat page; the setup of the first (ChatGPT Web) backend as in earlier releases | Enable…, Disable…, Check readiness, Set connector…, Choose browser…, Chrome profile folder…, Agents at once…, Cancel agent…, Copy result, Open in Operations |
+| Agent backends | where managed agents may run, and nothing else: one card per backend (ChatGPT Web, Claude Web, Gemini Web, Model API) with its state, capacity and scope limit, the readiness checks, the failover order, how agents are placed (agents at once, helper agents, fallback for named backends, the guard for unclaimed sessions), paths agents may never touch, the model endpoints with their accounts and models, the default models by kind of work and the budget per agent ([guide](agent-backends.md)) | Enable, Disable, Check readiness, Set scope limit, Set budget, Move up / down, Set agents at once, Set helper agents, Deny a path, Add / Edit / Test / Remove an endpoint, Find models, Add a model, Add an account, Set key, Set models, Set default effort |
 | Providers | each provider's state, when it was last verified, the privacy mode its chats use, and what Log in / Done signing in / Check sign-in / Disconnect / Forget mean | the same verbs as the sidebar |
 | Browser | Integrated Browser as the default, the installed-browser opt-in, each adapter's real state, open sessions | Choose backend, Test, Choose installed browser, Rescan, Turn installed browsers off, Close all sessions |
 | Connections | how a client or a hosted service reaches CodeMCP: one row per transport (OpenAI Secure Tunnel, Cloudflare Named, Cloudflare Quick, Local MCP) with its real state and one **Configure** action; each opens its own screen with the form that edits it (see Forms) | Test connection, Reconnect, Start/Stop Quick, Copy connection (asks first) |
@@ -127,12 +128,14 @@ denied and you are told (there is no Quick Pick fallback). Requests that arrive 
 opening more tabs; *Review Pending OAuth Connection* brings the open page back. If the active workspace changed before you pressed
 Approve, the answer is Deny and you are told why. The decision token of a request stays in the extension host; it is not in the page, a message, a setting or a log.
 
-## Managed agents (autonomous ChatGPT children)
+## Managed agents
 
-A managed agent is a different thing from a chat task. It is a real ChatGPT Temporary Chat in a managed browser tab, typed into by
-script, whose model calls CodeMCP tools through your own connector without you sending anything (the gateway side is in
-[chat tasks and managed agents](chat-tasks-and-managed-agents.md)). It is off by default, every surface labels it **managed (autonomous)**, and it is never merged
-with Chat Tasks: the page and the sidebar keep a separate pointer to Chat Tasks ("you send and paste").
+A managed agent is a different thing from a chat task. It works on its own, with nobody at the keyboard, on a backend you turned on
+on the **Agent backends** page ([guide](agent-backends.md)): a real chat in a managed browser tab (ChatGPT Web, Claude Web or Gemini
+Web) typed into by script, whose model calls CodeMCP tools through your own connector, or a model API that CodeMCP calls itself (the
+gateway side is in [chat tasks and managed agents](chat-tasks-and-managed-agents.md)). Every backend is off by default, every surface
+labels the agent **managed (autonomous)**, and it is never merged with Chat Tasks: the page and the sidebar keep a separate pointer to
+Chat Tasks ("you send and paste").
 
 **Control Center → Managed Agents.**
 
@@ -143,18 +146,23 @@ with Chat Tasks: the page and the sidebar keep a separate pointer to Chat Tasks 
   Not reported, with the gateway's detail. *Check readiness* shows a progress notification (about 30 s: it opens a Temporary
   Chat in a fresh tab and sends no message). The settings are shown as given: connector name and optional app id, the browser
   (**Chrome profile (installed browser)** or **VS Code Integrated Browser**), the Chrome profile folder and 1 to 4 agents at once.
-  CodeMCP never signs in for you and never reads or shows a secret.
+  CodeMCP never signs in for you and never reads or shows a secret. The setup shown here is the first (ChatGPT Web) backend's; the
+  other backends are set up on Agent backends.
 - *Enable….* Opens a Quick Pick with the terms: "Managed agents automate chatgpt.com in a browser. OpenAI's Terms of Use do not
   permit automated use of ChatGPT. This is your decision and your risk; it can stop working whenever ChatGPT's page changes.
   CodeMCP never signs in for you and never automates CAPTCHA, MFA or passkeys." **Cancel** is the first and default line; only
   **I understand, enable** sends `managed.configure` with `acknowledgeTerms`. If no connector name is set it is asked first
   (nothing is sent before the terms are accepted). A refusal from the gateway is shown as it said it and nothing changes.
   *Disable…* asks first and says running agents are not stopped by it.
+- *Agent backends.* Enabling a backend on the Agent backends page asks the same question (its terms risk, with **Cancel** the default
+  and **I understand, enable**) for the three web backends; the `model-api` backend needs no acknowledgement.
 - *Agents.* A tree (parent, then its subagents) with the state as a word and an icon, its one-line meaning, attempt and turn, the
   last completed response, the retry reason and how the child connected. States: Queued, Starting, Working, Finishing, Idle,
   **Recovering: stopping the old attempt**, **Recovering: waiting to retry**, Completed, Partly done, Blocked, Cancelled,
   Failed, Interrupted, **Outcome unknown**. "Needs your action" is never used: a managed agent never waits for you.
-- *Details.* Progress lines the agent reported (bounded), checkpoint, journal and events; the **result**: its status and
+- *Details.* Backend and current route (for a model API agent: endpoint, account, model and effort), the failover history of the
+  attempts, usage (requests, tokens, tool calls, time; no prices), progress lines the agent reported (bounded), checkpoint, journal and
+  events; the **result**: its status and
   summary and the full text as plain text, worded "Reported by the child agent through agent_complete. CodeMCP has not verified
   it"; and, separately and collapsed by default, **Last visible ChatGPT reply (untrusted, not the result)**, text read from the page
   that is diagnostic only. The reply never appears in the result block and nothing in either is drawn as markup: control and
@@ -165,9 +173,11 @@ with Chat Tasks: the page and the sidebar keep a separate pointer to Chat Tasks 
   ended* only for a confirmed `cancelled`; `fencing` is *not confirmed yet: still closing its chat tab* and `unknown` is *the
   outcome is unknown*. Nothing is called stopped otherwise.
 
-**Approvals.** A request from a bound managed child arrives as an ordinary approval with `agentId` (`magent-…`) and `attempt`.
+**Approvals.** Starting an unattended agent asks first like any `agent_spawn`, and the question says **AUTONOMOUS**, the backend, the
+scopes, the agent's restrictions, the failover list and the whole task (a task over 4000 characters is refused); it is never covered by
+a session grant. A request from a bound managed child arrives as an ordinary approval with `agentId` (`magent-…`) and `attempt`.
 Like every approval it opens the approval page directly, which adds a **Managed agent** block: *"This was requested by
-an autonomous ChatGPT child agent, not by you or a connected client directly."*, the agent id, the attempt, its task, how it
+an autonomous managed child agent, not by you or a connected client directly."*, the agent id, the attempt, its task, how it
 connected and its permissions, looked up from the gateway (and said to be unknown if the gateway cannot describe it). Everything in
 the block is escaped like the rest of the page, and the decision rules are unchanged.
 

@@ -8,6 +8,7 @@ import { integrationStateWord, loginExplainer, manualChatNote, manualChatSteps, 
 import type { Badge, Block, Forms, GridRow, Item, NavGroup, Page, Shell, Tone } from "./blocks.js";
 import { operationsPage, permissionsPage } from "./pages-core.js";
 import { managedBlocks, managedDetailPage } from "./managed-page.js";
+import { backendsBlocks } from "./backends-page.js";
 import { traceCallPage, traceExplorer } from "./activity-page.js";
 import { authenticationBlocks, oauthView, type AuthTab } from "./oauth-page.js";
 import { connectionsBlocks, type ConnTab } from "./connections-page.js";
@@ -52,6 +53,7 @@ export function titleOf(route: Route): string {
     case "runtimes": return t("presentation.pages.runtimes_assets");
     case "agents": return t("presentation.pages.chat_tasks_2");
     case "managed": return t("presentation.pages.managed_agents");
+    case "backends": return t("presentation.pages.agent_backends");
     case "providers": return t("presentation.pages.providers");
     case "browser": return t("common.browser");
     case "telegram": return t("presentation.pages.telegram");
@@ -121,7 +123,7 @@ export function shellOf(st: UiState, route: Route): Shell {
     ],
     nav: [
       { label: t("presentation.pages.core"), items: [item("overview", "home"), item("operations", "pulse", waiting, t("common.approvals_waiting", { count: waiting })), item("permissions", "shield"), item("connections", "plug"), item("authentication", "key", oauthView(st).pending, t("presentation.pages.oauth_connections_awaiting_approval", { count: oauthView(st).pending }))] },
-      { label: t("presentation.pages.integrations"), items: [item("agents", "comment-discussion", needs, t("presentation.pages.need_you", { count: needs })), item("managed", "robot"), item("providers", "account"), item("browser", "browser"), item("telegram", "comment", st.telegram?.counts.pending, (st.telegram?.counts.pending ?? 0) === 1 ? t("presentation.pages.n_1_pairing_request_awaiting_review") : t("presentation.pages.pairing_requests_awaiting_review", { value: st.telegram?.counts.pending ?? 0 }))] },
+      { label: t("presentation.pages.integrations"), items: [item("agents", "comment-discussion", needs, t("presentation.pages.need_you", { count: needs })), item("managed", "robot"), item("backends", "server-environment"), item("providers", "account"), item("browser", "browser"), item("telegram", "comment", st.telegram?.counts.pending, (st.telegram?.counts.pending ?? 0) === 1 ? t("presentation.pages.n_1_pairing_request_awaiting_review") : t("presentation.pages.pairing_requests_awaiting_review", { value: st.telegram?.counts.pending ?? 0 }))] },
       { label: t("presentation.pages.advanced"), items: [item("settings", "settings-gear"), item("runtimes", "server-process"), item("tools.activity", "tools"), item("diagnostics", "debug-alt"), item("about", "info")] },
     ],
   };
@@ -632,6 +634,7 @@ export function pageOf(route: Route, st: UiState, v: ViewState, forms: Forms = n
       case "permissions": return permissionsPage(st);
       case "agents": return agents(st, v);
       case "managed": return managedBlocks(st, forms);
+      case "backends": return backendsBlocks(st);
       case "providers": return providers(st, forms);
       case "browser": return browser(st, forms);
       case "telegram": return telegramBlocks(st, v.telegramTab, forms, eph, v.telegramActivityType);
@@ -666,6 +669,7 @@ export function topicsFor(route: Route, v?: Pick<ViewState, "telegramTab">): Top
     case "permissions": return ["policy"];
     case "agents": return ["agents", "providers"];
     case "managed": return ["managed"];
+    case "backends": return ["managed", "endpoints"];
     case "managed.detail": return ["managed", "managedDetail"];
     case "tools.call": return ["trace", "changes", "logs"];
     case "providers": return ["providers"];

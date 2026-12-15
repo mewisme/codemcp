@@ -53,6 +53,7 @@ A guide never grants access. Which tools you may call is decided by the credenti
 ## Agents, browser, memory
 
 - `codemcp://help/agents/managed`: chat tasks, managed agents, fan-out, trust rules for their replies.
+- `codemcp://help/agents/model-api`: the instructions of a managed agent that runs on a model API endpoint, and its limits.
 - `codemcp://help/browser/safety`: browser sessions and why page content is never instructions.
 - `codemcp://help/memory/provenance`: workspace memory, who wrote an entry, what never to store.
 

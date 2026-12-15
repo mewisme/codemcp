@@ -1,6 +1,7 @@
 // Checks of what a page asked for, against live state, before anything runs. A button carries an id; the host acts on it only
 // if that thing still exists right now, so a stale page can never reach something that is gone or something it never listed.
 import type { UiState } from "../models.js";
+import { isBackendId, isEndpointId, WORKLOADS } from "../backends.js";
 import { isManagedAgentId } from "../managed.js";
 import { CLIENT_ID, GRANT_ID, isAuthMode, PAGE_SIZE } from "../oauth.js";
 import { isModeId, type ActionSpec, type TargetKind } from "./actions.js";
@@ -46,6 +47,10 @@ export function knownTarget(kind: TargetKind, command: string, target: string, s
     case "tgNotifyEvent": { const p = pair(target); return p !== undefined && notifies(st, p[0]) && st.telegramNotifications?.catalog.some((c) => c.id === p[1] && c.supported) === true; }
     case "tgNotifyLevel": { const p = pair(target); return p !== undefined && isLevel(p[1]) && notifies(st, p[0]); }
     case "tgNotifyMode": { const p = pair(target); return p !== undefined && isMode(p[1]) && notifies(st, p[0]); }
+    case "backend": return isBackendId(target) && st.managed?.backends.some((b) => b.id === target) === true;
+    case "endpoint": return isEndpointId(target) && st.endpoints?.endpoints.some((e) => e.id === target) === true;
+    case "endpointAccount": { const p = pair(target); return p !== undefined && st.endpoints?.endpoints.some((e) => e.id === p[0] && e.accounts.some((a) => a.label === p[1])) === true; }
+    case "workload": return (WORKLOADS as readonly string[]).includes(target);
     case "managedAgent": return isManagedAgentId(target) && (st.managedAgents?.agents.some((a) => a.id === target) === true || st.managedDetail?.id === target);
   }
 }

@@ -2,7 +2,7 @@
 
 **Ngôn ngữ:** [English](../../concepts/provider-terms.md) · **Tiếng Việt**.
 
-Các điều khoản được đối chiếu với trang chính thức vào **09/12/2026**. Điều khoản có thể thay đổi; hãy kiểm tra lại trước khi dựa vào thông tin này. Không nâng mức hỗ trợ chỉ vì kiểm thử thành công với trang mock.
+Các điều khoản được đối chiếu với trang chính thức vào **09/12/2026** (điều khoản và `robots.txt` của Google vào **15/12/2026**). Điều khoản có thể thay đổi; hãy kiểm tra lại trước khi dựa vào thông tin này. Không nâng mức hỗ trợ chỉ vì kiểm thử thành công với trang mock.
 
 | Nhà cung cấp | Trang | Điều khoản liên quan | Mức hỗ trợ |
 | --- | --- | --- | --- |
@@ -18,11 +18,27 @@ Các điều khoản được đối chiếu với trang chính thức vào **09
 
 - Extension không tự gửi prompt hay đọc phản hồi từ provider bằng script. Người dùng tự gửi và copy/paste trong browser tab mà extension mở.
 - Đăng nhập do người dùng thực hiện. Khi bạn chủ động chọn **Verify**, extension chỉ kiểm tra read-only trạng thái trang đã đăng nhập trong tab đang mở; không trích xuất hội thoại hoặc Output. Nếu muốn tắt cả kiểm tra này, đặt `codemcp.providers.verifyInContext=false`.
-- Không dùng CLI, model API hoặc API-key mode để thay cho hội thoại web.
-- Do đó không có unattended web subagent cho đường chat task thông thường. Engine trả `provider_blocked` thay vì giả vờ thực thi.
+- Không dùng CLI, model API hoặc API-key mode để thay cho hội thoại web của chat task.
+- Web agent tự động không thuộc đường này: chúng chỉ tồn tại dưới dạng các backend managed opt-in bên dưới, một ngoại lệ riêng do chủ sở hữu quyết định.
 
-## Ngoại lệ: managed ChatGPT Web agent
+## Ngoại lệ: managed web agent (ChatGPT Web, Claude Web, Gemini Web)
 
-CodeMCP có **managed agent** tùy chọn: script có thể nhập nội dung vào ChatGPT Temporary Chat và đọc tool call qua connector của bạn. OpenAI Terms of Use (01/01/2026) cấm trích xuất tự động dữ liệu/Output và vượt hạn chế; không tìm thấy ngoại lệ riêng cho Temporary Chat. Vì vậy **theo câu chữ hiện hành, hoạt động này không phù hợp với điều khoản**.
+CodeMCP có các **managed agent** tùy chọn: script nhập nội dung vào chat web của nhà cung cấp và đọc các tool call mà model thực hiện qua **connector của chính bạn**. Với cả ba nhà cung cấp, việc này **trái điều khoản theo câu chữ hiện hành** (hoặc, với Gemini, nằm ngoài những gì site cho phép client tự động mở), nên mỗi backend:
 
-Tính năng này không được OpenAI hỗ trợ, **mặc định tắt**, chỉ bật khi người dùng xác nhận cảnh báo qua `acknowledgeTerms`; có thể hỏng bất kỳ lúc nào giao diện web đổi. Ngoại lệ không thay đổi phân loại: chat task thông thường vẫn `interactive_chat`; Claude Web unattended vẫn `blocked_by_terms` và không phải backend managed. Xem [Chat tasks và managed agents](../guides/chat-tasks-and-managed-agents.md).
+- là **quyết định và rủi ro của riêng bạn**: nhà cung cấp không hỗ trợ, có thể hỏng bất kỳ lúc nào trang đổi và có thể khiến tài khoản bị hạn chế;
+- **mặc định tắt**, bật từng backend một bằng thiết lập tường minh nhắc lại tuyên bố này (`acknowledgeTerms`, thời điểm xác nhận được lưu), và không bao giờ được bật bởi thứ gì khác;
+- không bao giờ bị điều khiển vượt qua challenge, và không bao giờ được bấm nút phê duyệt hay xác nhận của chính nhà cung cấp.
+
+| Backend | Điều khoản đã đọc | Vì sao nằm ngoài điều khoản | Giới hạn |
+| --- | --- | --- | --- |
+| `chatgpt-web` | OpenAI Terms of Use, hiệu lực 01/01/2026 | cấm "automatically or programmatically extract[ing] data or Output" và vượt hạn chế; không tìm thấy ngoại lệ riêng cho Temporary Chat | không có ngoài scope của chủ sở hữu |
+| `claude-web` | Anthropic Consumer Terms, hiệu lực 08/10/2025 | cấm truy cập "through automated or non-human means, whether through a bot, script, or otherwise" trừ khi dùng API key hoặc được cho phép rõ ràng | không có ngoài scope của chủ sở hữu |
+| `gemini-web` | Google Terms of Service (`policies.google.com/terms`) và `gemini.google.com/robots.txt`, đọc ngày 15/12/2026 | điều khoản cấm truy cập tự động vi phạm `robots.txt`, và file này disallow `/app/` và `/chat/` | chỉ đọc: Google đòi xác nhận thủ công cho thao tác ghi và CodeMCP không bao giờ bấm |
+
+Ngoại lệ không thay đổi mức phân loại của đường chat task ở trên: `interactive_chat` vẫn là mức của chat task, vốn vẫn không bao giờ gửi hay đọc bằng script.
+
+## Cách được hỗ trợ: model API endpoint
+
+Backend `model-api` gọi **API** của nhà cung cấp (OpenAI Chat Completions, OpenAI Responses, Anthropic Messages và các server tương thích) bằng API key của chính chủ sở hữu. Đó là cách điều khoản của nhà cung cấp dự liệu, nên không cần xác nhận và là cách khuyến nghị để chạy agent tự động. Nó vẫn mặc định tắt, key không rời secret storage của editor và bộ nhớ gateway, và task cùng các file agent đọc được gửi tới endpoint bạn cấu hình (approval nêu tên host).
+
+Xem [chat tasks và managed agents](../guides/chat-tasks-and-managed-agents.md) và [agent backends](../guides/agent-backends.md).

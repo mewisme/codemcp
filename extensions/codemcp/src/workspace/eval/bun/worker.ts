@@ -972,11 +972,26 @@ class Agent {
 }
 
 /** Starts a managed agent and returns its handle. Needs the owner's managed-agent opt-in; otherwise rejects with ToolError UnsupportedCapability and the reason. */
-async function agent(prompt: unknown, options: { scopes?: string[]; timeoutMs?: number; outputSchema?: Record<string, unknown> } = {}): Promise<Agent> {
+async function agent(
+  prompt: unknown,
+  options: {
+    scopes?: string[];
+    timeoutMs?: number;
+    outputSchema?: Record<string, unknown>;
+    provider?: string;
+    model?: string;
+    effort?: string;
+    workload?: string;
+    budget?: Record<string, number>;
+    policy?: Record<string, unknown>;
+  } = {},
+): Promise<Agent> {
   if (bridgeInfo.agentDepth >= 1) throw new ToolError("InvalidRequest", "an agent's own code cannot start agents (depth limit 1)");
   if (typeof prompt !== "string" || prompt.trim() === "") throw new ToolError("InvalidRequest", "agent() needs a prompt");
   if (++agentsStarted > MAX_AGENTS_PER_CELL) throw new ToolError("RateLimited", `a cell may start at most ${MAX_AGENTS_PER_CELL} agents`);
-  const args: Record<string, unknown> = { provider: "chatgpt-web", automation: "unattended", prompt };
+  // No provider: the owner's routing order picks the backend (and the failover order) unless the cell names one.
+  const args: Record<string, unknown> = { automation: "unattended", prompt };
+  for (const key of ["provider", "model", "effort", "workload", "budget", "policy"] as const) if (options[key] !== undefined) args[key] = options[key];
   if (options.scopes !== undefined) args["scopes"] = [...options.scopes];
   if (options.timeoutMs !== undefined) args["timeoutMs"] = options.timeoutMs;
   if (options.outputSchema !== undefined) args["outputSchema"] = options.outputSchema;

@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "digest": "ff9c1aa1c78b03f2575f29a0717509a69b6d56b8c66baf5cb3fbc6d8f9265f09",
+  "digest": "312e946d236623fda5376a4295f109db1882d4e1a7b2566101a97821e4fa5a16",
   "tools": [
     {
       "name": "agent_cancel",
@@ -24,8 +24,8 @@
     },
     {
       "name": "agent_fanout",
-      "revision": "53ae16d9d1d38ca0c5b28e164fe1335f9991afa6d63f121123faaa111a5eb7e5",
-      "bytes": 329
+      "revision": "c00d175d8efbc8dd8cf50132619d4af76ea86ca1e7bea886a0618f8ed91d421f",
+      "bytes": 537
     },
     {
       "name": "agent_get",
@@ -54,8 +54,8 @@
     },
     {
       "name": "agent_spawn",
-      "revision": "a07a6f1af1d20154104b3d2020bc9bde2c84cdde0d172a56f4fab3ffebc9d602",
-      "bytes": 843
+      "revision": "30cd4eb4be023f8c6d92005d1f909aa24519b1adbfa547c567ed5f4a2ce386ab",
+      "bytes": 1174
     },
     {
       "name": "agent_wait",
@@ -533,8 +533,26 @@
         "eval/tools"
       ],
       "template": false,
-      "revision": "ff0df240cc91f1134835e1256389762e6df4d7c2ba27faf8f01f13779a3656cd",
-      "bytes": 10454
+      "revision": "4288817e1ef422acc9f7801a1e18e6da662a894cf991cfbee37cc279a7a4c551",
+      "bytes": 12749
+    },
+    {
+      "id": "agents/model-api",
+      "uri": "codemcp://help/agents/model-api",
+      "title": "Managed agents on a model API",
+      "summary": "the instructions a managed agent that runs on a model API endpoint is given, and how it is limited",
+      "tools": [
+        "agent_checkpoint",
+        "agent_reasoning",
+        "agent_complete",
+        "workspace_info"
+      ],
+      "guides": [
+        "agents/managed"
+      ],
+      "template": false,
+      "revision": "cf9b28bfe734a0a5ae860886b00762e56799236e8bc7edff4439c059a92f1eb0",
+      "bytes": 2190
     },
     {
       "id": "ast/search",
@@ -888,8 +906,8 @@
         "status"
       ],
       "template": false,
-      "revision": "9d758dc2da655163296e6c445d526d6cfddc20e51b02123332841b630525022b",
-      "bytes": 3591
+      "revision": "f409d4c808ea6030ba329e58015df1fe4f4e4ff39c3e9a7df40f0c8a4bcf3bf6",
+      "bytes": 3715
     },
     {
       "id": "memory/provenance",

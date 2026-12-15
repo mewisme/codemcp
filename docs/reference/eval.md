@@ -182,10 +182,14 @@ Both languages have `agent`, `wait` and `workpool`, built on the bridge above (n
 | barrier | `rows = await wait([a, b], timeout_ms=60000, signal=Abort())` | `rows = await wait([a, b], { timeoutMs: 60000, signal })` |
 | pool | `pool = workpool(3, max_queue=64)`; `pool.submit(fn, label=, after=[jobs], priority=)`, `pool.agent(prompt, ...)`, `await pool.join()`, `pool.cancel()`, `pool.close()`, `async with pool` | `pool = workpool({ concurrency: 3, maxQueue: 64 })`; `pool.submit(fn, { label, after, priority })`, `pool.agent(prompt, {...})`, `await pool.join()`, `pool.cancel()`, `pool.close()` |
 
-- **What an agent is.** `agent()` calls `agent_spawn` with `provider: "chatgpt-web"` and `automation: "unattended"`: a managed ChatGPT Web
-  agent of [Chat Tasks and managed agents](../guides/chat-tasks-and-managed-agents.md) (the owner's opt-in in Settings > Managed agents
-  and a ready managed browser are required). There is no other provider that can run without a person, so there is no other kind of
-  agent. The handle's members are exactly the parent tools the backend has: `agent_get` (`status`, `output`), `agent_wait`
+- **What an agent is.** `agent()` calls `agent_spawn` with `automation: "unattended"`: a managed agent of
+  [Chat tasks and managed agents](../guides/chat-tasks-and-managed-agents.md) on a backend the owner turned on
+  ([Agent backends](../guides/agent-backends.md)). Without a `provider` the owner's routing order picks the backend, and the same
+  order is the failover order; naming one runs it on that backend only. Besides `scopes`, `timeout_ms` and `output_schema` it accepts
+  `provider`, `model`, `effort`, `workload` (`light`, `coding`, `reasoning`, `multimodal`), `budget` (`maxTurns`, `maxToolCalls`,
+  `maxTokens`, `maxWallSeconds`) and `policy` (tool and path restrictions, see [tools](tools.md#managed-child-tools-and-managed-agent-parent-tools)),
+  passed on unchanged; `model`, `effort`, `workload` and `budget` steer a `model-api` agent and other backends ignore them
+  (Python: `provider=`, `model=`, `effort=`, `workload=`, `budget=`, `policy=`). The handle's members are exactly the parent tools the backend has: `agent_get` (`status`, `output`), `agent_wait`
   (`wait`), `agent_cancel`, `agent_send`. Every call is its own gateway-decided child of the `eval` operation: `agent_spawn` and
   `agent_send` ask the person like a direct call.
 - **No more authority than the parent.** `scopes` is a subset of the credential's own `read`, `write`, `execute`, `network` (default
@@ -193,7 +197,7 @@ Both languages have `agent`, `wait` and `workpool`, built on the bridge above (n
   agent at all (`ApprovalDenied`), and everything the agent later calls is decided by its scopes and the permission mode at that
   moment. The code of a managed agent cannot start agents (depth 1: `InvalidRequest`, in the kernel and again in the gateway). One
   `eval` call starts at most 8 agents and has at most 4 working at once (`RateLimited`); the editor's own capacity applies too.
-- **Unavailable backend.** With managed agents off or not ready, `agent()` raises `ToolError` `UnsupportedCapability` with the reason,
+- **Unavailable backend.** With no backend on that can take the agent (or the named one off or not ready), `agent()` raises `ToolError` `UnsupportedCapability` with the reason,
   `pool.agent(...)` jobs end `failed` with that error, and `tool.help()` / `tool.help("agent")` print `agent(...)` as `unavailable (reason)`
   (the answer of `agent_fanout`). Nothing is simulated.
 - **Lifetime and ownership.** A handle is only an id inside the kernel that made it: it works for the same caller, managed agent
@@ -215,8 +219,8 @@ Both languages have `agent`, `wait` and `workpool`, built on the bridge above (n
   are cancelled at once and their agents cancelled; the pool then refuses new jobs. `join()` returns one row per job in submission
   order and never raises; a timeout leaves the unfinished rows marked `DeadlineExceeded` and the jobs running. **A pool ends with its
   cell**: whatever it still runs is cancelled, nothing continues between cells.
-- **No `completion()` or `judge()`.** CodeMCP has no model-completion capability (a managed agent is a browser chat that works through
-  the connector, not an API that returns a completion), so these helpers do not exist, `tool.help("completion")` says so and
+- **No `completion()` or `judge()`.** CodeMCP has no model-completion capability for a cell (a managed agent is an agent loop that
+  works through CodeMCP's tools, not a call that returns a completion), so these helpers do not exist, `tool.help("completion")` says so and
   `runtime()["completion"]["available"]` is false.
 
 ### Tools a kernel defines for itself

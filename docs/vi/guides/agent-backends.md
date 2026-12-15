@@ -1,0 +1,101 @@
+# Agent backends
+
+**Ngôn ngữ:** [English](../../guides/agent-backends.md) · **Tiếng Việt**.
+
+![Trang Agent backends: các backend, trạng thái sẵn sàng, thứ tự failover và cách agent được xếp chỗ](../../images/agent-backends-dark.png)
+
+Trang **Agent backends** của [Control Center](editor-ui.md) (Integrations → Agent backends) là nơi chủ sở hữu quyết định **managed agent chạy ở đâu**. Managed agent là agent tự động mà MCP client khởi động bằng `agent_spawn {automation:"unattended"}` (xem [Chat tasks và managed agents](chat-tasks-and-managed-agents.md)); trang này không khởi động agent, nó chuẩn bị những nơi agent được phép chạy.
+
+**Mọi backend đều tùy chọn và mặc định tắt. Khi không bật backend nào, phần còn lại của CodeMCP chạy như trước và managed agent đơn giản là không khởi động được.** Không có gì trên trang gửi prompt tới model: **Check readiness** chỉ đọc trang hoặc endpoint và không gửi gì; mở trang cũng không khởi động trình duyệt, đăng nhập hay request mạng nào.
+
+![Cùng trang đó ở giao diện sáng](../../images/agent-backends-light.png)
+
+## Các backend
+
+| Backend | Chạy agent trong | Cần |
+| --- | --- | --- |
+| `chatgpt-web` | Temporary Chat của ChatGPT trong tab trình duyệt được quản lý, qua connector ChatGPT của bạn | bạn đã đăng nhập, connector của bạn, xác nhận rủi ro điều khoản |
+| `claude-web` | chat Claude trong tab được quản lý, qua connector Claude của bạn | như trên |
+| `gemini-web` | chat Gemini trong tab được quản lý, qua connector Gemini của bạn (chỉ đọc) | như trên |
+| `model-api` | chính gateway, gọi các **model endpoint** bạn thêm (OpenAI Chat Completions, OpenAI Responses, Anthropic Messages) | ít nhất một endpoint có tài khoản dùng được |
+
+Ba backend web tự động hóa một trang chat consumer. Điều khoản của nhà cung cấp cấm hoặc hạn chế điều đó (xem [điều khoản nhà cung cấp](../concepts/provider-terms.md)); đó là **quyết định và rủi ro của bạn**, nó có thể ngừng hoạt động bất cứ khi nào site đổi, và nó tắt cho tới khi bạn bật và xác nhận. Backend `model-api` dùng API của nhà cung cấp, cách được hỗ trợ, và không cần xác nhận; cái giá là task và mọi thứ agent đọc được gửi tới host của endpoint.
+
+`claude-chat` là tên cũ của `claude-web` (bí danh đầu vào đã lỗi thời trong một bản phát hành); trang và mọi thứ CodeMCP ghi lại đều là `claude-web`.
+
+## Trang hiển thị gì
+
+| Mục | Hiển thị | Hành động |
+| --- | --- | --- |
+| Backends | mỗi backend một thẻ: trạng thái (**Not enabled**, **Not ready**, **Ready**), số đang chạy trên capacity, agent đang xếp hàng, **scope limit** (nhiều nhất agent trên đó được cấp, không bao giờ `control`), mức điều khoản và lần kiểm tra gần nhất | Enable / Disable, Check readiness, Set scope limit, Set budget (`model-api`) |
+| Bảng readiness | kết quả gần nhất của từng check: `enabled`, `storage`, `browser`, `signedIn`, `connector` của backend web; tài khoản của `model-api` | không |
+| Failover order | thứ tự các backend được thử và trạng thái của từng cái | Move up, Move down (backend chưa có trong thứ tự sẽ được thêm vào cuối trước) |
+| How agents are placed | **Agents running at once** (1–4), **Helper agents** (chế độ gợi ý của `agent_fanout`: Automatic, Conservative, Aggressive, Off), **Agents that name a backend may fall back**, **Guard unclaimed sessions** | Set agents at once, Set helper agents, bật/tắt từng mục |
+| Paths agents may never touch | danh sách mẫu kiểu gitignore của chủ sở hữu (ví dụ `secrets/**`, `**/*.pem`) mà không agent nào được đọc hay ghi, bất kể policy | Deny a path, Stop denying a path |
+| Model endpoints | mỗi endpoint: nhà cung cấp, giao thức, địa chỉ, timeout, **tài khoản** (sức khỏe: Healthy, Cooling down, no key), **model** (tìm thấy ở nhà cung cấp hoặc do bạn thêm, kèm context size, câu trả lời lớn nhất và khả năng: tools, images, thinking) | Test, Find models, Add a model, Add an account, Edit, Remove; theo tài khoản: Set key, Remove key, Remove account |
+| Default models by kind of work | với công việc `light`, `coding`, `reasoning`, `multimodal`: các model được thử theo thứ tự, và effort mặc định | Set models, Set default effort |
+| Budget per agent | mặc định của agent `model-api`: số request tới model, tool call, token, số giây chạy | Set budget |
+
+Xác nhận, ô nhập và lựa chọn được hỏi dưới dạng dialog ngay trên trang khi bạn bắt đầu ở đó, và dưới dạng Quick Pick hoặc Input Box của editor khi bắt đầu từ Command Palette (**CodeMCP: Enable Agent Backend**, **Add Model Endpoint**, ...). Mọi thao tác xóa đều hỏi trước.
+
+### Thứ tự
+
+**Failover order** là danh sách định tuyến của chủ sở hữu. Spawn không có `provider` chạy trên backend đã bật đầu tiên của danh sách mà scope limit bao phủ scope được xin; nếu một attempt thất bại, cùng task có attempt riêng trên backend kế tiếp, mỗi backend một attempt. Prompt có thể đã được nhận thì không bao giờ gửi lại. Spawn có chỉ định backend chỉ chạy trên backend đó, trừ khi **Agents that name a backend may fall back** đang bật. Backend không có trong danh sách thì không bao giờ được chọn tự động (danh sách trống nghĩa là mọi backend, theo thứ tự đăng ký). Capacity đọc trực tiếp, nên tắt backend hay hết key có hiệu lực ngay với agent đang xếp hàng.
+
+Scope limit áp dụng trong thứ tự: spawn xin `write` không được đưa cho `gemini-web` (chỉ đọc) hay cho backend `model-api` có limit là `read`.
+
+### Helper agents
+
+**Helper agents** đặt mức độ `agent_fanout` đề xuất chia việc: Automatic (tối đa số nhỏ hơn giữa capacity và 4, writer trên đường dẫn rời nhau), Conservative (tối đa 2, chỉ đọc và review), Aggressive (toàn bộ capacity) hoặc Off (không gợi ý; mọi tool `agent_*` vẫn dùng được).
+
+### Guard unclaimed sessions
+
+Khi một agent web còn đang kết nối (nó phải gọi `agent_claim` trước), connector có quyền của chính chủ sở hữu. Khi guard bật (mặc định), trong khoảng đó, lời gọi có tác động của session không gắn với agent nào cần bạn duyệt kể cả ở Full Control và Auto. Tắt guard sẽ hỏi trước.
+
+## Thiết lập một model endpoint
+
+1. **Add an endpoint**: một id ngắn (chữ thường, chữ số, dấu gạch ngang), giao thức (**OpenAI-compatible Chat Completions**, **OpenAI-compatible Responses** hoặc **Anthropic-compatible Messages**) và địa chỉ gốc, ví dụ `https://api.example.com/v1`. Bắt buộc `https` (`http` thường chỉ cho địa chỉ của chính máy này); không user name, mật khẩu, query hay fragment trong địa chỉ; redirect không bao giờ được theo. Bạn thêm **tài khoản đầu tiên** ngay trong bước này, kèm nhãn.
+2. **Set key** cho từng tài khoản. Key được gõ trong ô ẩn, lưu trong secret storage của editor và chỉ gửi vào bộ nhớ gateway; không bao giờ hiện lại, không bao giờ ghi vào settings, project, log hay view. Gateway restart thì quên và editor gửi lại khi liên kết. Header phụ (tên ở endpoint, giá trị là bí mật) hoạt động tương tự. Đổi địa chỉ sẽ hỏi trước khi key được gửi tới địa chỉ mới.
+3. **Find models** hỏi endpoint nó phục vụ model nào (OpenAI và Anthropic có liệt kê; phần họ không báo thì để unknown), hoặc **Add a model** bằng tay với context window, câu trả lời lớn nhất và khả năng (tools, images, thinking). Không có gì được giả định về model bạn chưa đăng ký. Model nhà cung cấp liệt kê sẽ quay lại ở lần Find models sau.
+4. **Test the endpoint** kiểm tra địa chỉ và key bằng một request không gửi prompt.
+5. **Set models** cho từng loại công việc (`light`, `coding`, `reasoning`, `multimodal`): các model theo thứ tự ưu tiên, và effort mặc định. `workload` của spawn chọn danh sách; `model` và `effort` của nó ghi đè.
+6. **Bật backend `model-api`**, check readiness, rồi quyết định **scope limit** (mặc định `read`; nâng lên sẽ hỏi trước) và **budget** (số request tới model, tool call, token và thời gian chạy mỗi agent; mặc định 30, 100, 1 000 000 và 20 phút).
+
+Với nhiều tài khoản trên một endpoint, request đi vào tài khoản khỏe đầu tiên còn chỗ (mỗi tài khoản có giới hạn request đồng thời riêng). Rate limit đưa tài khoản đó vào cooldown, trang có hiển thị.
+
+## Thiết lập backend web
+
+Backend web cần, ở nhà cung cấp bạn dùng:
+
+1. **Connector** của kết nối CodeMCP (OpenAI tunnel, Cloudflare tunnel, OAuth hoặc bearer; xem [kết nối](../connections/overview.md)), được thêm ở nhà cung cấp, và tên của nó nhập vào `connectorName` trong thiết lập backend. Trang Agent backends không sửa mục này: trang **Managed Agents** và lệnh **Set connector…** của nó đổi thiết lập của backend đầu tiên (`chatgpt-web`); với backend bất kỳ, request owner-only của gateway `managed.configure {backend:"<id>", patch:{connectorName:"..."}}` làm việc đó, và `adapter`, `userDataDir`, `chromePath` cũng vậy.
+2. **Cho phép tất cả tool của connector đó.** CodeMCP chỉ có một connector cho mọi việc và tự thực thi quyền kiểm soát ở gateway. Nếu nhà cung cấp đòi bạn duyệt mỗi tool call (với Claude, đặt tool của connector là *Always allow*; ChatGPT và Gemini có cách tương đương), agent sẽ kẹt và attempt kết thúc `provider_approval_pending`. CodeMCP không bao giờ bấm nút phê duyệt của nhà cung cấp.
+3. **Bạn đã đăng nhập** nhà cung cấp trong trình duyệt backend dùng (Integrated Browser mặc định; hoặc Chrome đã cài với thư mục profile riêng). CodeMCP không bao giờ đăng nhập thay bạn, không đọc cookie và không giải challenge.
+4. **Enable** backend: dialog nhắc lại rủi ro điều khoản (*This backend drives ChatGPT in a browser. The provider's terms may not permit automated use. This is your decision and your risk; …*). Cancel là mặc định; **I understand, enable** lưu thời điểm xác nhận.
+5. **Check readiness.** Nó mở chat riêng tư trong tab mới và tìm connector của bạn mà không gửi gì (ChatGPT: gõ tên connector và tìm chip connector; Claude: đọc công tắc connector ở menu `+`; Gemini: tìm trong danh sách app `@`), rồi xóa composer (khoảng 30 giây). Bảng cho thấy mỗi check là Passed hoặc Failed kèm lý do.
+
+Lưu ý theo backend:
+
+- **ChatGPT Web.** Dùng Temporary Chat. Connector được tìm bằng `@tên` trong composer.
+- **Claude Web.** Chat ẩn danh. Thêm connector tùy chỉnh ở Settings > Connectors, bật nó cho chat từ menu `+` (CodeMCP chỉ đọc công tắc đó và từ chối gửi khi nó tắt) và đặt tool của nó là *Always allow*. `connectorName` mặc định là `CodeMCP`.
+- **Gemini Web.** Thêm một custom app (MCP) vào tài khoản Gemini; `connectorName` mặc định là `CodeMCP`. Gemini đòi xác nhận thủ công cho mọi thao tác ghi và CodeMCP không bao giờ bấm, nên backend này giới hạn ở `read` và không bao giờ nhận spawn xin nhiều hơn. Tài khoản của bạn có dùng được custom app trong Gemini hay không (adapter ghi nhận: tài khoản cá nhân, 18+, Mỹ, tiếng Anh, bật lịch sử chat) là quyết định của Google; readiness check báo những gì trang hiển thị.
+
+**Claude Web và Gemini Web được thêm mà chưa chạy thật trên các site thật.** Check trang và hành vi connector chưa được xác minh, và việc agent chạy trọn vẹn hay không phụ thuộc vào cách bạn tự thiết lập connector ở từng nhà cung cấp; readiness check nói rõ nó thấy và không thấy gì.
+
+## Theo dõi agent
+
+Trang [Managed Agents](editor-ui.md#managed-agents) liệt kê agent dạng cây kèm trạng thái, tiến độ, journal và kết quả. Mỗi attempt hiển thị **backend** nó chạy, **route** (với `model-api`: endpoint, tài khoản, model và effort) và **usage** (request, token vào và ra, tool call, thời gian). Không tính giá tiền và không lưu transcript: hội thoại của agent model API chỉ nằm trong bộ nhớ.
+
+## Approval
+
+Spawn managed hỏi bạn như mọi `agent_spawn`, kèm nhiều thông tin hơn: chữ **AUTONOMOUS**, backend, scope hiệu lực, các hạn chế của agent (tool và đường dẫn), danh sách failover, **toàn bộ task** (task dài hơn 4000 ký tự bị từ chối vì không thể hiển thị đầy đủ) và dòng riêng của backend: với `model-api` là các host nhận task và nội dung file, các model theo thứ tự được thử và budget; với backend web là việc một trang chat bị gõ vào. Không bao giờ được session grant bao phủ, và mọi lời gọi có tác động của agent về sau đều hỏi lại, kèm `agentId` và attempt.
+
+## Khắc phục sự cố
+
+| Bạn thấy | Ý nghĩa |
+| --- | --- |
+| `no enabled managed agent backend can take the requested scopes` | không backend nào đang bật, hoặc không cái nào có scope limit bao phủ thứ spawn xin |
+| **Not ready**, `signedIn` Failed | trang trình duyệt đã đăng xuất hoặc đang hiện challenge; tự đăng nhập rồi check lại |
+| **Not ready**, `connector` Failed | tên connector trống hoặc trang không hiển thị nó; kiểm tra tên và việc nó đã bật cho chat |
+| `provider_approval_pending` | nhà cung cấp đang đợi bạn duyệt một tool call; hãy cho phép các tool của connector |
+| `model-api`: *no endpoint has a usable account* | endpoint cần một tài khoản có key; key bị quên khi gateway restart cho tới khi editor gửi lại |
+| tài khoản **Cooling down** | nhà cung cấp đã rate limit nó; nó tự trở lại (thời gian chờ theo `Retry-After`, tối đa 5 phút) |

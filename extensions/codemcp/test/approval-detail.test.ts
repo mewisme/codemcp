@@ -572,7 +572,7 @@ describe("a request from a managed child agent", () => {
     const html = detailHtml(ctx, m);
     const v = modelOf(html);
     const managed = v.sections.find((x) => x.kind === "managed");
-    expect(managed).toMatchObject({ heading: "Managed agent", warning: "This was requested by an autonomous ChatGPT child agent, not by you or a connected client directly." });
+    expect(managed).toMatchObject({ heading: "Managed agent", warning: "This was requested by an autonomous managed child agent, not by you or a connected client directly." });
     const facts = managed?.kind === "managed" ? managed.facts : [];
     expect(facts).toEqual([
       { label: "Agent", value: "magent-0001" },

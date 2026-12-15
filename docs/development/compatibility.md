@@ -53,6 +53,8 @@ Packages are unsigned. Integrity is by SHA-256 (`SHA256SUMS.txt`) and the Cyclon
 | Chat tasks (ChatGPT Web, Claude Web) | engine, gateway and host suites with a mock provider page; the real provider sites are not driven by automated tests |
 | Provider sign-in | a real browser against a mock provider; a status check never opens a browser |
 | Managed ChatGPT Web agents | gateway end to end with the real driver and a real headless Chrome against a local fixture page that imitates the ChatGPT DOM; the live site is not part of automated tests and its page structure can change |
+| Managed Claude Web and Gemini Web agents | added without a live run; not verified against the real sites or a real connector setup |
+| Managed model API agents | the gateway against a local HTTP test server that replays the documented shapes of OpenAI Chat Completions, OpenAI Responses and Anthropic Messages; real endpoints are not part of automated tests |
 | Browser tools | see the backend table above |
 | OpenAI Secure MCP Tunnel | wire protocol and client against a local control-plane double; the real OpenAI service is not part of automated tests |
 | Cloudflare Quick Tunnel (embedded connector) | mock-Edge suite and an opt-in live run through the real Edge (`CODEMCP_LIVE_QUICK_TUNNEL=1`, Windows x64) |

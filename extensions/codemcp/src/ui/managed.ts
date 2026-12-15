@@ -6,6 +6,8 @@
 import { ProtocolError } from "@codemcp/protocol";
 import { t } from "../i18n.js";
 import { ingressLabel } from "./presentation/copy.js";
+import { bad, bool, count, field, list, oneOf, optStr, optTime, parseOr, record, str, time } from "./wire.js";
+import { parseBackends, parseCore, type BackendInfo, type Core } from "./backends.js";
 
 export const MANAGED_STATES = ["queued", "starting", "working", "completion_pending", "idle", "fencing", "backoff", "completed", "partial", "blocked", "cancelled", "failed", "interrupted", "unknown"] as const;
 export type ManagedState = (typeof MANAGED_STATES)[number];
@@ -22,7 +24,7 @@ export const MAX_AGENTS_LIMIT = 4;
 
 export interface ReadinessItem { id: ReadinessId; ok: boolean; detail: string }
 
-export interface ManagedConfig {
+export interface ManagedConfig extends Core {
   enabled: boolean;
   connectorName: string;
   connectorAppId: string;
@@ -42,6 +44,10 @@ export interface ManagedStatus {
   readiness: ReadinessItem[];
   lastCheckedMs: number | null;
   agents: { running: number; queued: number; total: number };
+  /** One entry per backend the gateway has; empty when the gateway reports none (an earlier gateway). */
+  backends: BackendInfo[];
+  /** The cap across all backends (`limits.globalMaxAgents`); `config.maxAgents` is the first backend's. */
+  globalMaxAgents: number | null;
   storageReset?: string;
   storageError?: string;
 }
@@ -70,6 +76,12 @@ export interface ManagedAgent {
   summary: string;
   scopes: string[];
   progress: { hasCheckpoint: boolean; reasoning: string[] };
+  /** The backends this agent may run on, in the owner's order (ids). */
+  candidates: string[];
+  /** One entry per attempt, oldest first: where it ran and what it used. A failover is a later entry on another backend. */
+  attempts: AgentAttempt[];
+  /** What the agent may do, as the gateway summarised it; empty when it reported none. */
+  policySummary: string;
   lastCompletedResponseMs: number | null;
   statusReason: string;
   claimedVia: { atMs: number; via: string } | null;
@@ -84,61 +96,27 @@ export interface ManagedAgent {
   lastActivityMs: number;
 }
 
+export interface AttemptUsage { requests: number; inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; reasoningTokens: number; toolCalls: number; latencyMs: number }
+export interface AgentAttempt {
+  attempt: number;
+  backend: string;
+  state: string;
+  startedMs: number | null;
+  route: { endpoint: string; account: string; model: string; effort: string } | null;
+  usage: AttemptUsage | null;
+}
+
 export interface ManagedAgentPage { agents: ManagedAgent[]; total: number; offset: number; dropped: number }
 export interface ManagedCancel { agentId: string; state: ManagedState; confirmed: boolean }
 export interface ManagedCheck { ready: boolean; readiness: ReadinessItem[]; lastCheckedMs: number | null }
 
 // ------------------------------------------------------------------------------------------------ parsers
 
-class Bad extends Error {}
-const bad = (what: string): never => { throw new Bad(what); };
-
-function record(v: unknown, what: string): object {
-  if (typeof v !== "object" || v === null || Array.isArray(v)) return bad(what);
-  return v;
-}
-const field = (o: object, k: string): unknown => Reflect.get(o, k);
-function str(v: unknown, max: number, what: string): string {
-  if (typeof v !== "string" || v.length > max) return bad(what);
-  return v;
-}
-/** A string that may be absent: the gateway says `null` or leaves it out when there is nothing. */
-function optStr(v: unknown, max: number, what: string): string {
-  return v === undefined || v === null ? "" : str(v, max, what);
-}
-function bool(v: unknown, what: string): boolean {
-  if (typeof v !== "boolean") return bad(what);
-  return v;
-}
-function count(v: unknown, what: string): number {
-  if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 0) return bad(what);
-  return v;
-}
-function time(v: unknown, what: string): number {
-  if (typeof v !== "number" || !Number.isFinite(v) || v < 0) return bad(what);
-  return v;
-}
-function optTime(v: unknown, what: string): number | null {
-  return v === undefined || v === null ? null : time(v, what);
-}
-function list<T>(v: unknown, max: number, what: string, each: (x: unknown) => T): T[] {
-  if (v === undefined || v === null) return [];
-  if (!Array.isArray(v) || v.length > max) return bad(what);
-  return v.map(each);
-}
-function oneOf<T extends string>(v: unknown, set: readonly T[], what: string): T {
-  const found = set.find((s) => s === v);
-  if (found === undefined) return bad(what);
-  return found;
-}
 const SCOPE = /^[A-Za-z][A-Za-z0-9._:-]{0,31}$/;
 const STATUS_WORD = /^[a-z][a-z_]{0,31}$/;
 const KIND_WORD = /^[A-Za-z][A-Za-z0-9._:-]{0,31}$/;
 const ID_TEXT = /^[A-Za-z0-9._:-]{1,80}$/;
 
-function parseOr<T>(raw: unknown, f: (raw: unknown) => T): T | undefined {
-  try { return f(raw); } catch (e) { if (e instanceof Bad) return undefined; throw e; }
-}
 
 function readinessItems(v: unknown): ReadinessItem[] {
   const seen = new Set<string>();
@@ -155,16 +133,19 @@ function parseConfig(raw: unknown): ManagedConfig {
   const o = record(raw, "config");
   const maxAgents = count(field(o, "maxAgents"), "maxAgents");
   if (maxAgents < 1 || maxAgents > MAX_AGENTS_LIMIT) return bad("maxAgents");
+  const adapter = field(o, "adapter");
+  const optCount = (k: string): number => (field(o, k) === undefined || field(o, k) === null ? 0 : count(field(o, k), k));
   return {
+    ...parseCore(o),
     enabled: bool(field(o, "enabled"), "config.enabled"),
     connectorName: optStr(field(o, "connectorName"), 256, "connectorName"),
     connectorAppId: optStr(field(o, "connectorAppId"), 256, "connectorAppId"),
-    adapter: oneOf(field(o, "adapter"), ADAPTERS, "adapter"),
+    adapter: adapter === undefined || adapter === null ? "integrated" : oneOf(adapter, ADAPTERS, "adapter"),
     maxAgents,
     userDataDir: optStr(field(o, "userDataDir"), 2048, "userDataDir"),
     chromePath: optStr(field(o, "chromePath"), 2048, "chromePath"),
-    responseGraceMs: count(field(o, "responseGraceMs"), "responseGraceMs"),
-    noCompletionGraceMs: count(field(o, "noCompletionGraceMs"), "noCompletionGraceMs"),
+    responseGraceMs: optCount("responseGraceMs"),
+    noCompletionGraceMs: optCount("noCompletionGraceMs"),
   };
 }
 
@@ -180,6 +161,8 @@ export function parseManagedStatus(raw: unknown): ManagedStatus | undefined {
       readiness: readinessItems(field(o, "readiness")),
       lastCheckedMs: lastChecked,
       agents: { running: count(field(agents, "running"), "running"), queued: count(field(agents, "queued"), "queued"), total: count(field(agents, "total"), "total") },
+      backends: parseBackends(field(o, "backends")),
+      globalMaxAgents: ((): number | null => { const l = field(o, "limits"); const g = l === undefined || l === null ? undefined : field(record(l, "limits"), "globalMaxAgents"); return g === undefined || g === null ? null : count(g, "globalMaxAgents"); })(),
     };
     const reset = field(o, "storageReset");
     if (reset !== undefined && reset !== null) status.storageReset = str(reset, 1000, "storageReset");
@@ -208,6 +191,26 @@ function parseResult(raw: unknown): ManagedResult {
     provenance: str(field(o, "provenance"), 64, "result.provenance"),
     attempt: count(field(o, "attempt"), "result.attempt"),
     atMs: time(field(o, "at"), "result.at"),
+  };
+}
+
+const useCount = (o: object, k: string): number => (field(o, k) === undefined || field(o, k) === null ? 0 : count(field(o, k), `usage.${k}`));
+
+function parseAttempt(raw: unknown): AgentAttempt {
+  const o = record(raw, "attempt");
+  const route = field(o, "route");
+  const usage = field(o, "usage");
+  const state = str(field(o, "state"), 32, "attempt.state");
+  if (!STATUS_WORD.test(state)) return bad("attempt.state");
+  const r = route === undefined || route === null ? undefined : record(route, "route");
+  const u = usage === undefined || usage === null ? undefined : record(usage, "usage");
+  return {
+    attempt: count(field(o, "attempt"), "attempt.attempt"),
+    backend: str(field(o, "backend"), 64, "attempt.backend"),
+    state,
+    startedMs: optTime(field(o, "startedMs"), "attempt.startedMs"),
+    route: r === undefined ? null : { endpoint: optStr(field(r, "endpoint"), 80, "route.endpoint"), account: optStr(field(r, "account"), 80, "route.account"), model: optStr(field(r, "model"), 256, "route.model"), effort: optStr(field(r, "effort"), 32, "route.effort") },
+    usage: u === undefined ? null : { requests: useCount(u, "requests"), inputTokens: useCount(u, "inputTokens"), outputTokens: useCount(u, "outputTokens"), cacheReadTokens: useCount(u, "cacheReadTokens"), cacheWriteTokens: useCount(u, "cacheWriteTokens"), reasoningTokens: useCount(u, "reasoningTokens"), toolCalls: useCount(u, "toolCalls"), latencyMs: useCount(u, "latencyMs") },
   };
 }
 
@@ -242,6 +245,9 @@ export function parseManagedAgent(raw: unknown): ManagedAgent | undefined {
         hasCheckpoint: field(progress, "hasCheckpoint") === true,
         reasoning: list(field(progress, "reasoning"), 20, "progress.reasoning", (s) => str(s, 4000, "progress.reasoning")),
       },
+      candidates: list(field(o, "candidates"), 32, "candidates", (c) => (typeof c === "string" ? str(c, 80, "candidate") : str(field(record(c, "candidate"), "backend") ?? field(record(c, "candidate"), "id"), 80, "candidate"))),
+      attempts: list(field(o, "attempts"), 50, "attempts", parseAttempt),
+      policySummary: optStr(field(o, "policySummary"), 2000, "policySummary"),
       lastCompletedResponseMs: optTime(field(o, "lastCompletedResponseMs"), "lastCompletedResponseMs"),
       statusReason: optStr(field(o, "statusReason"), 1000, "statusReason"),
       claimedVia: claimed === undefined || claimed === null ? null : (() => { const c = record(claimed, "claimedVia"); return { atMs: time(field(c, "atMs"), "claimedVia.atMs"), via: str(field(c, "via"), 64, "claimedVia.via") }; })(),
@@ -359,6 +365,13 @@ export const STATE_INFO: Record<ManagedState, StateInfo> = {
   interrupted: { get label() { return t("ui.managed.interrupted"); }, get meaning() { return t("ui.managed.a_restart_or_a_change_of"); }, tone: "warn", icon: "debug-disconnect", running: false, terminal: true },
   unknown: { get label() { return t("common.outcome_unknown"); }, get meaning() { return t("ui.managed.codemcp_could_not_verify_how_the"); }, tone: "error", icon: "question", running: false, terminal: true },
 };
+
+/** What a state means for one agent: the two states that happen on a backend name it. */
+export function stateMeaning(state: ManagedState, backend: string): string {
+  if (state === "working") return t("ui.managed.running_on_its_own_on_backend", { backend });
+  if (state === "starting") return t("ui.managed.starting_its_session_on_backend", { backend });
+  return STATE_INFO[state].meaning;
+}
 
 export const isRunning = (s: ManagedState): boolean => STATE_INFO[s].running;
 export const isTerminal = (s: ManagedState): boolean => STATE_INFO[s].terminal;

@@ -3,6 +3,8 @@
 import type { Snapshot } from "./status.js";
 import { computeOverall } from "./status.js";
 import type { ManagedAgent, ManagedAgentPage, ManagedStatus } from "./managed.js";
+import type { EndpointsState } from "./backends.js";
+import type { CredentialIssue } from "./endpoint-credentials.js";
 import type { ClientList, GrantPage, LocalAuth, OAuthStatus, OAuthTestResult } from "./oauth.js";
 import type { AccountView, ActivityPage, FeaturesView, NotificationsView, PairingRequest, TelegramStatus } from "./telegram.js";
 import { t } from "../i18n.js";
@@ -282,6 +284,11 @@ export interface UiState {
   /** `agents.managed.get` of the agent whose details are open. */
   managedDetail?: ManagedAgent | undefined;
   managedDetailError?: string | undefined;
+  /** `managed.endpoint.list`: the model endpoints and the routing defaults; never holds a key or a header value. */
+  endpoints?: EndpointsState | undefined;
+  endpointsError?: string | undefined;
+  /** What this editor knows of the secrets of the endpoints (secret storage keys it holds a value for, and what the last pushes could not do); never a value. */
+  endpointSecrets?: { saved: readonly string[]; issues: readonly CredentialIssue[] } | undefined;
   /** `inspect.runtimes` of the workspace host; the error is why it could not be read. */
   runtimes?: RuntimesFacts | undefined;
   runtimesError?: string | undefined;

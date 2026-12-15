@@ -5,6 +5,8 @@
 import { t } from "../../i18n.js";
 import { sanitizeDiagnostic } from "@codemcp/protocol";
 import { redactReport } from "../models.js";
+import { parseEndpoints } from "../backends.js";
+import type { CredentialIssue } from "../endpoint-credentials.js";
 import { PAGE_LIMIT, parseManagedAgent, parseManagedAgentPage, parseManagedStatus } from "../managed.js";
 import { parseClientList, parseGrantPage, parseOAuthStatus, PAGE_SIZE, type OAuthTestResult } from "../oauth.js";
 import { ACTIVITY_PAGE, TelegramClient } from "../telegram.js";
@@ -13,12 +15,12 @@ import type { Snapshot } from "../status.js";
 import type { TraceView } from "../trace-feed.js";
 import type { RuntimesFacts } from "../../workspace/runtimes-facts.js";
 
-export type Topic = "info" | "providers" | "agents" | "work" | "changes" | "capabilities" | "trace" | "skills" | "memory" | "operations" | "policy" | "approvals" | "oauth" | "oauthGrants" | "oauthClients" | "managed" | "managedDetail" | "runtimes" | "logs" | "telegram" | "telegramAccounts" | "telegramFeatures" | "telegramNotifications" | "telegramActivity";
-export const TOPICS: readonly Topic[] = ["info", "providers", "agents", "work", "changes", "capabilities", "trace", "skills", "memory", "operations", "policy", "approvals", "oauth", "oauthGrants", "oauthClients", "managed", "managedDetail", "runtimes", "logs", "telegram", "telegramAccounts", "telegramFeatures", "telegramNotifications", "telegramActivity"];
+export type Topic = "info" | "providers" | "agents" | "work" | "changes" | "capabilities" | "trace" | "skills" | "memory" | "operations" | "policy" | "approvals" | "oauth" | "oauthGrants" | "oauthClients" | "managed" | "managedDetail" | "endpoints" | "runtimes" | "logs" | "telegram" | "telegramAccounts" | "telegramFeatures" | "telegramNotifications" | "telegramActivity";
+export const TOPICS: readonly Topic[] = ["info", "providers", "agents", "work", "changes", "capabilities", "trace", "skills", "memory", "operations", "policy", "approvals", "oauth", "oauthGrants", "oauthClients", "managed", "managedDetail", "endpoints", "runtimes", "logs", "telegram", "telegramAccounts", "telegramFeatures", "telegramNotifications", "telegramActivity"];
 /** The topics that ask the gateway for Telegram facts (the gateway pushes `telegram.changed` when they may have changed). */
 export const TELEGRAM_TOPICS: readonly Topic[] = ["telegram", "telegramAccounts", "telegramFeatures", "telegramNotifications", "telegramActivity"];
 /** How often a visible topic is asked again (milliseconds). Nothing is polled while nothing shows it. */
-export const CADENCE: Record<Topic, number> = { agents: 3000, providers: 5000, info: 5000, work: 5000, changes: 3000, capabilities: 15000, trace: 60000, skills: 15000, memory: 15000, operations: 3000, policy: 15000, approvals: 5000, oauth: 5000, oauthGrants: 5000, oauthClients: 5000, managed: 5000, managedDetail: 3000, runtimes: 3000, logs: 3000, telegram: 5000, telegramAccounts: 5000, telegramFeatures: 15000, telegramNotifications: 15000, telegramActivity: 5000 };
+export const CADENCE: Record<Topic, number> = { agents: 3000, providers: 5000, info: 5000, work: 5000, changes: 3000, capabilities: 15000, trace: 60000, skills: 15000, memory: 15000, operations: 3000, policy: 15000, approvals: 5000, oauth: 5000, oauthGrants: 5000, oauthClients: 5000, managed: 5000, managedDetail: 3000, endpoints: 2000, runtimes: 3000, logs: 3000, telegram: 5000, telegramAccounts: 5000, telegramFeatures: 15000, telegramNotifications: 15000, telegramActivity: 5000 };
 
 export interface StoreDeps {
   snapshot(): Snapshot;
@@ -31,6 +33,8 @@ export interface StoreDeps {
   trace?(): TraceView | undefined;
   /** The Activity page became visible or hidden: the feed subscribes only while it is shown. */
   traceVisible?(visible: boolean): void;
+  /** What this editor knows of the endpoint secrets (never a value): the keys it holds and the pushes that failed. */
+  endpointSecrets?(): { saved: readonly string[]; issues: readonly CredentialIssue[] };
   now(): number;
   setTimeout(fn: () => void, ms: number): unknown;
   clearTimeout(h: unknown): void;
@@ -58,6 +62,7 @@ type Data = {
   managed?: UiState["managed"]; managedError?: string;
   managedAgents?: UiState["managedAgents"]; managedAgentsError?: string;
   managedDetail?: UiState["managedDetail"]; managedDetailError?: string;
+  endpoints?: UiState["endpoints"]; endpointsError?: string;
   runtimes?: UiState["runtimes"]; runtimesError?: string;
   logs?: LogsFacts; logsError?: string;
   telegram?: UiState["telegram"]; telegramPending?: UiState["telegramPending"]; telegramError?: string;
@@ -93,7 +98,7 @@ export class PresentationStore {
   /** The current facts. Remote facts exist only while the gateway they came from is attached. */
   state(): UiState {
     const trace = this.d.trace?.();
-    const base: UiState = { snapshot: this.d.snapshot(), ...this.data, ...(trace ? { trace } : {}), approvals: this.d.approvals(), features: this.d.features(), now: this.d.now() };
+    const base: UiState = { snapshot: this.d.snapshot(), ...this.data, ...(trace ? { trace } : {}), approvals: this.d.approvals(), features: this.d.features(), now: this.d.now(), ...(this.d.endpointSecrets ? { endpointSecrets: this.d.endpointSecrets() } : {}) };
     const f = this.forced;
     if (!f) return base;
     const merged: Record<string, unknown> = { ...base, ...f, snapshot: { ...base.snapshot, ...f.snapshot } };
@@ -175,6 +180,11 @@ export class PresentationStore {
     this.emit(new Set<Topic | "snapshot">(["oauth"]));
   }
 
+  /** A secret of an endpoint was stored, sent or failed to send: redraw what shows it. */
+  noteEndpointSecrets(): void {
+    this.emit(new Set<Topic | "snapshot">(["endpoints"]));
+  }
+
   /** The live pairing code appeared, changed or was dropped (it is not part of the shared state; the page redraws). */
   notePairing(): void {
     this.emit(new Set<Topic | "snapshot">(["telegram"]));
@@ -221,7 +231,7 @@ export class PresentationStore {
     this.ticket.set(topic, ticket);
     this.lastAsked.set(topic, this.d.now());
     const epoch = this.key();
-    const needsGateway = topic === "info" || topic === "providers" || topic === "operations" || topic === "policy" || topic === "approvals" || topic === "oauth" || topic === "oauthGrants" || topic === "oauthClients" || topic === "managed" || topic === "managedDetail" || TELEGRAM_TOPICS.includes(topic);
+    const needsGateway = topic === "info" || topic === "providers" || topic === "operations" || topic === "policy" || topic === "approvals" || topic === "oauth" || topic === "oauthGrants" || topic === "oauthClients" || topic === "managed" || topic === "managedDetail" || topic === "endpoints" || TELEGRAM_TOPICS.includes(topic);
     if ((needsGateway && !attached) || (!needsGateway && !identity)) return;
     this.stats.fetches++;
     this.stats.byTopic[topic] = (this.stats.byTopic[topic] ?? 0) + 1;
@@ -261,6 +271,7 @@ export class PresentationStore {
       case "oauthClients": return ["oauthClients", "oauthClientsError"];
       case "managed": return ["managed", "managedError", "managedAgents", "managedAgentsError"];
       case "managedDetail": return ["managedDetail", "managedDetailError"];
+      case "endpoints": return ["endpoints", "endpointsError"];
       case "runtimes": return ["runtimes", "runtimesError"];
       case "logs": return ["logs", "logsError"];
       case "telegram": return ["telegram", "telegramPending", "telegramError"];
@@ -290,6 +301,7 @@ export class PresentationStore {
       case "oauthClients": return { oauthClientsError: why };
       case "managed": return { managedError: why };
       case "managedDetail": return { managedDetailError: why };
+      case "endpoints": return { endpointsError: why };
       case "runtimes": return { runtimesError: why };
       case "logs": return { logsError: why };
       case "telegram": return { telegramError: why };
@@ -395,6 +407,10 @@ export class PresentationStore {
         const before = this.telegramBefore;
         const page = await new TelegramClient(this.d.gateway).activityList({ limit: ACTIVITY_PAGE, ...(before !== undefined ? { before } : {}) });
         return { telegramActivity: { ...page, ...(before !== undefined ? { before } : {}) } };
+      }
+      case "endpoints": {
+        const list = parseEndpoints(await this.d.gateway("managed.endpoint.list", {}));
+        return list ? { endpoints: list } : { endpointsError: "the gateway sent a list of model endpoints this editor could not read" };
       }
       case "managedDetail": {
         const id = this.managedSelected;

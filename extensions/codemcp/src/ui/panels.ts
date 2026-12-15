@@ -7,6 +7,9 @@ import type { Approvals } from "./approvals.js";
 import { cancelAgent, checkReadiness, deleteAgent, chooseBrowser, configureConnector, copyResult, disableManaged, enableManaged, setMaxAgents, setProfileFolder, showAgents, type ManagedFlowDeps } from "./managed-flow.js";
 import { isManagedAgentId, type ManagedConfig } from "./managed.js";
 import { vscodeManagedFlowUi } from "./managed-vscode.js";
+import { registerBackendsCommands, vscodeBackendsFlowUi } from "./backends-vscode.js";
+import type { BackendsFlowDeps } from "./backends-flow.js";
+import type { EndpointCredentials } from "./endpoint-credentials.js";
 import { copyUrl, createClient, deleteClient, deleteRevokedGrant, disableOAuth, enableOAuth, reviewPending, revokeAll, revokeGrant, setMode as setAuthMode, setPublicUrl, showClients, switchIngress, testConnection, type OAuthFlowDeps } from "./oauth-flow.js";
 import type { OAuthConsent } from "./oauth-consent.js";
 import { AUTH_MODES, CLIENT_ID, GRANT_ID, isAuthMode, MODE_LABELS, type AuthMode } from "./oauth.js";
@@ -47,6 +50,8 @@ export interface PanelDeps {
   features(): Features;
   /** Telegram: the gateway client, the bot token, the live pairing code and the review pages of this window. */
   telegram: { client: TelegramClient; credential: TelegramCredential; pairing: PairingFeed; review: TelegramReview };
+  /** The API keys and header values of model endpoints (secret storage here, gateway memory there). */
+  endpointCredentials: EndpointCredentials;
   log(line: string): void;
   extensionUri: vscode.Uri;
   /** The editable forms of the Control Center (settings and secrets behind trusted ports). */
@@ -119,7 +124,7 @@ function idOf(arg: unknown): string | undefined {
 }
 
 /** Registers the three sidebar views, the Control Center and the commands behind both. */
-export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): { refresh(): void; model(name: string): Promise<unknown>; stats(): Record<string, number>; message(raw: unknown): Promise<unknown>; force: PresentationStore["force"]; ops: OpsFlowDeps; statusLines(): string[]; formsChanged(): void; telegramChanged(): void; pairingChanged(): void; managedSettings(): ManagedConfig | undefined; refreshManaged(): Promise<void> } {
+export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): { refresh(): void; model(name: string): Promise<unknown>; stats(): Record<string, number>; message(raw: unknown): Promise<unknown>; force: PresentationStore["force"]; ops: OpsFlowDeps; statusLines(): string[]; formsChanged(): void; telegramChanged(): void; pairingChanged(): void; managedSettings(): ManagedConfig | undefined; refreshManaged(): Promise<void>; endpointSecretsChanged(): void } {
   let pageHold: { dispose(): void } | undefined;
   const store = new PresentationStore({
     snapshot: d.snapshot,
@@ -128,6 +133,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     identity: d.identity,
     approvals: () => ({ pending: d.approvals()?.pendingList() ?? [], history: d.approvals()?.history ?? [] }),
     features: d.features,
+    endpointSecrets: () => ({ saved: [...d.endpointCredentials.saved()], issues: d.endpointCredentials.issues() }),
     trace: () => d.trace.view(),
     traceVisible: (visible) => { if (visible) pageHold ??= d.trace.acquire(); else { pageHold?.dispose(); pageHold = undefined; } },
     now: () => Date.now(),
@@ -219,6 +225,13 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     consents: d.oauthConsent,
     now: () => Date.now(),
   };
+  const backendsFlow: BackendsFlowDeps = {
+    gateway: d.gateway,
+    ui: vscodeBackendsFlowUi(),
+    state: () => store.state(),
+    refresh: () => store.fetch(["managed", "endpoints"]),
+    credentials: d.endpointCredentials,
+  };
   const managedFlow: ManagedFlowDeps = {
     gateway: d.gateway,
     ui: vscodeManagedFlowUi(),
@@ -263,6 +276,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     d.trace.onDidChange(() => store.noteTrace()),
     { dispose: () => { pageHold?.dispose(); pageHold = undefined; } },
     vscode.window.registerWebviewPanelSerializer(CONTROL_CENTER_TYPE, center),
+    ...registerBackendsCommands(backendsFlow, guard),
     ...registerTelegramCommands({
       client: d.telegram.client,
       credential: d.telegram.credential,
@@ -444,6 +458,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     pairingChanged: () => store.notePairing(),
     managedSettings: () => store.state().managed?.config,
     refreshManaged: () => store.fetch(["managed"]),
+    endpointSecretsChanged: () => store.noteEndpointSecrets(),
     force: (patch) => store.force(patch),
     ops,
     statusLines: () => {

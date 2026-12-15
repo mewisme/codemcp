@@ -111,13 +111,21 @@ Commit tool gọi Git bằng argv (không qua shell string), dùng Git tuyệt �
 
 ## Chat task: typed result và revival
 
-- `agent_spawn` tạo browser chat task cho `chatgpt-web` hoặc `claude-web` (id cũ `claude-chat` vẫn được chấp nhận như bí danh đã lỗi thời trong một bản phát hành), hỗ trợ `outputSchema` (JSON Schema). Người dùng được yêu cầu phản hồi **chỉ một JSON value**, reply sai schema làm task thất bại và giữ raw text; reply hợp lệ trả `resultJson`. `automation:"unattended"` bị từ chối `provider_blocked` với Claude, và là managed agent opt-in với ChatGPT. Reply là **untrusted data** ([Chat tasks](../guides/chat-tasks-and-managed-agents.md)).
+- `agent_spawn` tạo browser chat task cho `chatgpt-web` hoặc `claude-web` (id cũ `claude-chat` vẫn được chấp nhận như bí danh đã lỗi thời trong một bản phát hành), hỗ trợ `outputSchema` (JSON Schema). Người dùng được yêu cầu phản hồi **chỉ một JSON value**, reply sai schema làm task thất bại và giữ raw text; reply hợp lệ trả `resultJson`. `automation:"unattended"` không biến chat task thành tự động: nó khởi động một managed agent trên backend owner đã bật (bên dưới). Reply là **untrusted data** ([Chat tasks](../guides/chat-tasks-and-managed-agents.md)).
 - `agent_revive` tạo **conversation mới** cho task failed/interrupted/uncertain trong activation hiện tại, không replay prompt cũ; attempt cũ bị supersede không thể đổi task state.
 - `review_assist` tạo chat task để user tự gửi masked diff vào private chat và dán findings về; CodeMCP không tự gửi.
 
 ## Công cụ dành cho managed child và parent
 
-Managed ChatGPT Web agent được tạo bằng `agent_spawn {provider:"chatgpt-web",automation:"unattended",prompt,scopes?,...}`, cần **user opt-in** trong Settings → Managed agents. Đây là action `control`, approval hiển thị prompt đầy đủ và nhãn **AUTONOMOUS**, không cho grant session.
+Managed agent được tạo bằng `agent_spawn {automation:"unattended",prompt,...}`, cần một backend mà owner đã bật ([Agent backends](../guides/agent-backends.md)); khi không bật backend nào, hoặc backend được yêu cầu tắt/chưa sẵn sàng, spawn bị từ chối kèm lý do. Đây là action `control`, approval hiển thị prompt đầy đủ và nhãn **AUTONOMOUS**, không cho grant session. Các tham số, ngoài tham số của chat task:
+
+| Tham số | Ý nghĩa |
+| --- | --- |
+| `provider` | backend: `chatgpt-web`, `claude-web`, `gemini-web` hoặc `model-api` (`claude-chat` là bí danh đã lỗi thời của `claude-web`). Bỏ trống: backend đã bật đầu tiên của thứ tự định tuyến của owner mà trần scope bao phủ `scopes`, các backend đã bật còn lại là failover theo thứ tự đó, mỗi backend một attempt. Có chỉ định: chỉ backend đó, trừ khi owner bật `routingSpillover` |
+| `scopes` | tập con `read`, `write`, `execute`, `network` của chính bạn; mặc định `read`; không bao giờ delegate `control` |
+| `policy` | hạn chế agent ngoài scope suốt đời nó, thực thi trên mọi lời gọi: `tools.allow` / `tools.deny` (tên tool) và `paths.read` / `paths.write` / `paths.deny` (glob kiểu gitignore tính từ gốc workspace; deny luôn thắng). Khi đã đặt `paths`, tool không thể bó vào đường dẫn (lệnh, process, test, debug, trình duyệt) bị từ chối. Policy của child là policy của chính nó thu hẹp bởi parent |
+| `model`, `effort`, `workload`, `budget` | điều hướng agent `model-api`: `model` (một id, hoặc `endpoint/model`), `effort`, `workload` (`light`, `coding`, `reasoning`, `multimodal`) và `budget` (`maxTurns`, `maxToolCalls`, `maxTokens`, `maxWallSeconds`, trong giới hạn cứng). Backend khác bỏ qua |
+| `timeoutMs`, `parentId`, `idempotencyKey`, `outputSchema` | như chat task |
 
 Bốn tool dưới đây xử lý trong **gateway**, chỉ cho child session:
 
@@ -134,7 +142,7 @@ Parent `agent_get`/`agent_wait`/`agent_send`/`agent_cancel` khi ID bắt đầu 
 
 | Tool | Category | Approval | Ghi chú |
 | --- | --- | --- | --- |
-| `agent_fanout` (`mode?` off/auto/conservative/aggressive/reset, `tasks?` ≤16 object có `id/title/reads/writes`) | read | no | Chỉ parent, child bị từ chối. Trả advice về effective capacity, `batches`/`conflicts`/`reasons`, không spawn, không mở rộng quyền, không tạo grandchild. Override tạm theo principal/workspace, mất sau restart. `off` chỉ tắt lời khuyên, không ẩn tool |
+| `agent_fanout` (`mode?` off/auto/conservative/aggressive/reset, `tasks?` ≤16 object có `id/title/reads/writes/workload`) | read | no | Chỉ parent, child bị từ chối. Trả advice về effective capacity, `batches`/`conflicts`/`reasons` và `routes` (với từng task: backend mà spawn unattended sẽ chạy và attempt thất bại sẽ đi đâu tiếp), không spawn, không mở rộng quyền, không tạo grandchild. Override tạm theo principal/workspace, mất sau restart. `off` chỉ tắt lời khuyên, không ẩn tool |
 
 ### Child đã bind được gọi gì?
 

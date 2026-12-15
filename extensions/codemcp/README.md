@@ -64,8 +64,9 @@ Works with **Microsoft Visual Studio Code** (1.147 or newer, Stable or Insiders)
 
 - **Browser:** open, navigate, click, type, snapshot and screenshot pages in VS Code's Integrated Browser, or in an installed
   Chromium browser you opt in to. There is no silent fallback between them, and page content is marked as untrusted.
-- **Chat tasks:** carry out conversations from ChatGPT Web or Claude Web from the **Chat Tasks** view. An opt-in managed ChatGPT
-  Web agent is also available.
+- **Chat tasks:** carry out conversations from ChatGPT Web or Claude Web from the **Chat Tasks** view. Opt-in managed agents are
+  also available on the backends you turn on in **Agent backends** (ChatGPT Web, Claude Web, Gemini Web or a model API endpoint
+  you configure); every backend is optional and off by default.
 - **Memory:** private per-workspace memory (SQLite full-text search) with provenance. Anything an MCP client writes is marked as
   an unverified claim.
 - **Skills and project context:** read-only skills and attributed, budgeted, secret-masked project guidance.

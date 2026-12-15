@@ -45,12 +45,38 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 - Path fields have a picker, number fields a stepper, and a list and its details are separated by a draggable, keyboard-operable
   handle. Pages no longer repeat that everything is fine; recent edits and commit drafts are searchable tables; agent counts are
   shown as a distribution bar.
+- **Managed agents run on any backend you turn on.** The managed agent is no longer tied to ChatGPT Web: each backend is optional and
+  off by default, and with none on the rest of CodeMCP works as before. The backends are ChatGPT Web, Claude Web, Gemini Web
+  (read-only: Google asks for a manual confirmation of write actions and CodeMCP never presses it) and **Model API**, where CodeMCP
+  calls OpenAI Chat Completions, OpenAI Responses or Anthropic Messages endpoints you configure, with several accounts per endpoint, a
+  cooldown after a rate limit, model discovery, capability overrides, default models per kind of work and mandatory budgets. API keys
+  stay in the editor's secret storage and the gateway's memory. The three web backends are against the providers' terms as written:
+  each is your own decision, opt-in with an acknowledgement and off by default; Claude Web and Gemini Web were added without a live
+  run against the real sites ([provider terms](docs/concepts/provider-terms.md)).
+- **Agent backends** page in the Control Center: turn backends on and check their readiness, order them, manage model endpoints,
+  accounts and models, set a scope limit and budget per backend, how many agents run at once, a list of paths no agent may touch, and
+  the guard for unclaimed sessions. See [Agent backends](docs/guides/agent-backends.md).
+- **Routing and failover.** `agent_spawn` without `provider` runs on the first enabled backend of your order whose scope limit covers
+  the scopes; a failed attempt moves to the next backend, one attempt per backend, and an attempt that may already have reached the
+  provider is never retried. `agent_fanout` shows the route of each task. Attempts show their backend, route (endpoint, account,
+  model, effort) and usage. `agent_spawn` also takes `model`, `effort`, `workload` and `budget`, and `eval`'s `agent()` accepts the
+  same options.
+- **Per-agent policy.** `agent_spawn {policy}` limits the tools an agent may call and the paths it may read and write (gitignore-style
+  globs, deny wins). The gateway and the editor enforce it at the file boundary, a rename or multi-file edit that touches an outside
+  path is refused as a whole, and tools that cannot be confined (commands, processes, tests, debugging, the browser) are refused once
+  paths are set. There is no OS sandbox: a command an agent may run is not confined to the paths.
+- Every unattended agent, on any backend, asks with the full AUTONOMOUS approval (backend, scopes, restrictions, failover list, the
+  whole task); an unknown backend is refused. While an agent waits for its claim, effectful calls of sessions bound to no agent ask for
+  approval even in Full Control and Auto (the claim guard, on by default).
 
 ### Changed
 
-- **`claude-chat` is now `claude-web`** (shown as Claude Web). Tool input still accepts `provider: "claude-chat"` as a deprecated
+- **`claude-chat` is now `claude-web`** (shown as Claude Web) and is a managed backend of its own. Tool input still accepts `provider: "claude-chat"` as a deprecated
   alias for one release; everything CodeMCP shows or records says `claude-web`. Existing chat tasks and the saved sign-in carry
   over, so nobody has to sign in again.
+- The managed-agent settings moved from one `managed/config.json` to a backend-neutral `config.json` plus one file per backend and
+  `endpoints.json`. The old file is migrated once, forward only, into `backends/chatgpt-web.json` and kept as `config.json.v1`; the
+  old `managed.configure` keys still work and apply to the first backend. See [Configuration](docs/reference/configuration.md#managed-agent-settings).
 - **Commands run in the bundled bash engine first.** With `shell` absent or `auto`, `run_command` uses the embedded bash engine, also
   on Windows, and only a host without the worker falls back to PowerShell 7, Windows PowerShell and cmd (Windows) or `/bin/sh`.
   `shell: "native"` keeps the platform shell; `embedded` still requires the engine. The approval prompt names this rule and approves

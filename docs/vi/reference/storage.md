@@ -9,6 +9,7 @@ CodeMCP **không ghi trạng thái riêng của nó vào repository**. Mọi sta
 | Coordinator DB, gateway endpoint files | Windows `%LOCALAPPDATA%\CodeMCP\coordination`; macOS `~/Library/Application Support/CodeMCP/coordination`; Linux `$XDG_STATE_HOME/codemcp` hoặc `~/.local/state/codemcp` | Chỉ disk local; quyền owner-only; `endpoint.json` (IPC token) và `mcp-endpoint.json` (MCP local/bearer) ghi lại khi gateway start |
 | Memory | Workspace host `globalStorage/.../memory/<workspace identity>.sqlite` | Mỗi workspace identity một DB |
 | Chat tasks | Workspace host `.../agents/<workspace identity>.sqlite` | Preview prompt, state, reply untrusted, privacy mode, attempts |
+| Managed agents | `managed-agents.db` trong state dir (agent, attempt, event, usage, checkpoint, session tombstone) và, trong `managed/`, `config.json`, `backends/<id>.json` và `endpoints.json` ([cấu hình](configuration.md#thiết-lập-managed-agent)) | Không lưu transcript model (hội thoại của agent model API chỉ nằm trong bộ nhớ); API key không bao giờ lưu ở đây (chỉ secret storage của editor và bộ nhớ gateway) |
 | Permission mode/provider status | `permissions.json`, `providers.json` trong state dir | Theo workspace identity, mặc định Ask for Approval; status provider không lưu credential |
 | OAuth | `oauth/config.json` và `oauth/oauth.db` | Cấu hình không secret; hash token, client, grant; chỉ có khi bật OAuth |
 | Browser profiles | `browser-profiles/` trong state dir | Profile tạm theo session được xóa khi đóng; profile đăng nhập provider có thể **Forget** |
