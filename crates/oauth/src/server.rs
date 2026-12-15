@@ -695,6 +695,16 @@ impl OAuthServer {
             p.status = PStatus::Denied(url);
             return Ok(());
         }
+        // The client may have been deleted while the owner was deciding; delete purges under the same lock.
+        if p.view
+            .client_id
+            .starts_with(crate::store::STATIC_CLIENT_PREFIX)
+            && !matches!(self.store.get_static_client(&p.view.client_id), Ok(Some(_)))
+        {
+            st.pending.remove(id);
+            return Err(OAuthError::NotFound);
+        }
+        let p = st.pending.get_mut(id).ok_or(OAuthError::NotFound)?;
         let mut granted: Vec<String> = Vec::new();
         for s in &d.scopes_granted {
             if !p.view.scopes_allowed.contains(s) {
@@ -1013,7 +1023,11 @@ impl OAuthServer {
         }
         let secret = b64url(&rand_bytes::<32>()?);
         let row = StaticClientRow {
-            client_id: format!("cm_app_{}", hex(&rand_bytes::<16>()?)),
+            client_id: format!(
+                "{}{}",
+                crate::store::STATIC_CLIENT_PREFIX,
+                hex(&rand_bytes::<16>()?)
+            ),
             name,
             redirect_uris: uris,
             secret_hash: sha256_hex(&secret),

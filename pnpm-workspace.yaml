@@ -27,3 +27,8 @@ permissions:
 skills:
   dirs:
     - .agents/skills
+
+# @vscode/vsce pins minimatch ^10.2.6, which is affected by GHSA-g3hv-75wg-m249 and GHSA-c859-jr93-m5j4 (fixed in 11.0.8).
+# minimatch 11 keeps the `minimatch` export and a CommonJS build, which is all vsce uses.
+overrides:
+  "@vscode/vsce>minimatch": "^11.0.10"

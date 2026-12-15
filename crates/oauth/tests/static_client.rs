@@ -150,3 +150,124 @@ async fn a_long_opaque_state_is_echoed_back_unchanged() {
     };
     assert_eq!(q(&u)["state"], state);
 }
+
+#[tokio::test]
+async fn deleting_the_client_kills_a_pending_consent_and_never_degrades_to_public() {
+    let h = harness();
+    let made = h
+        .server
+        .create_static_client("Gemini", &[REDIRECT.to_owned()])
+        .unwrap();
+    let id = made.client.client_id.clone();
+    let pc = h
+        .server
+        .begin_authorization(params(&id, REDIRECT), binding())
+        .await
+        .unwrap();
+    h.server.delete_static_client(&id).unwrap();
+    assert!(
+        h.server
+            .decide(&pc.id, &pc.decision_token, approve_all(&["read"]))
+            .is_err()
+    );
+    assert!(h.server.pending().is_empty());
+    assert!(!matches!(
+        h.server.poll_browser(&pc.id, SECRET),
+        BrowserPoll::Redirect(_)
+    ));
+    // the id never resolves again, with or without a secret, on every endpoint
+    assert!(
+        h.server
+            .begin_authorization(params(&id, REDIRECT), binding())
+            .await
+            .is_err()
+    );
+    let mut refresh = f(&[
+        ("grant_type", "refresh_token"),
+        ("client_id", &id),
+        ("refresh_token", "cm_rt_x"),
+    ]);
+    assert_eq!(err(h.server.token(&refresh)).0, 401);
+    refresh.push(("client_secret".to_owned(), made.client_secret.clone()));
+    assert_eq!(err(h.server.token(&refresh)).0, 401);
+}
+
+#[tokio::test]
+async fn a_code_issued_before_the_delete_cannot_be_exchanged_with_the_old_secret() {
+    let h = harness();
+    let made = h
+        .server
+        .create_static_client("Gemini", &[REDIRECT.to_owned()])
+        .unwrap();
+    let id = made.client.client_id.clone();
+    let code = get_code(&h, params(&id, REDIRECT), &["read"]).await;
+    h.server.delete_static_client(&id).unwrap();
+    assert_eq!(
+        err(h
+            .server
+            .token(&secret_form(&id, &code, Some(&made.client_secret))))
+        .0,
+        401
+    );
+    assert!(
+        h.server
+            .list_grants(Page {
+                offset: 0,
+                limit: 100
+            })
+            .is_empty()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn delete_racing_decide_and_exchange_never_leaves_a_live_grant() {
+    for round in 0..40 {
+        let h = std::sync::Arc::new(harness());
+        let made = h
+            .server
+            .create_static_client("Gemini", &[REDIRECT.to_owned()])
+            .unwrap();
+        let id = made.client.client_id.clone();
+        // one consent waiting, one code already issued
+        let code = get_code(&h, params(&id, REDIRECT), &["read"]).await;
+        let pc = h
+            .server
+            .begin_authorization(params(&id, REDIRECT), binding())
+            .await
+            .unwrap();
+        let (h1, h2, h3) = (h.clone(), h.clone(), h.clone());
+        let (id2, secret) = (id.clone(), made.client_secret.clone());
+        let exchange =
+            std::thread::spawn(move || h1.server.token(&secret_form(&id2, &code, Some(&secret))));
+        let decide = std::thread::spawn(move || {
+            h2.server
+                .decide(&pc.id, &pc.decision_token, approve_all(&["read"]))
+                .is_ok()
+        });
+        if round % 2 == 0 {
+            std::thread::yield_now();
+        }
+        let del = std::thread::spawn(move || h3.server.delete_static_client(&id).is_some());
+        let exchanged = exchange.join().unwrap();
+        decide.join().unwrap();
+        assert!(del.join().unwrap());
+        // whatever won, nothing survives the delete
+        if let TokenResult::Ok(t) = exchanged {
+            assert!(
+                h.server
+                    .verify_access_token(t["access_token"].as_str().unwrap(), Some("read"))
+                    .is_err()
+            );
+        }
+        assert!(h.server.pending().is_empty());
+        assert!(
+            h.server
+                .list_grants(Page {
+                    offset: 0,
+                    limit: 100
+                })
+                .iter()
+                .all(|g| g.status != GrantStatus::Active)
+        );
+    }
+}

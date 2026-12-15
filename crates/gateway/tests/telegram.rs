@@ -1615,3 +1615,95 @@ async fn a_failed_tool_call_is_reported_with_what_failed_and_why() {
     assert!(notice.contains("disk exploded"), "{notice}");
     r.stop();
 }
+
+/// Sends a three-part `write_file` approval to user 111 while the fake Bot API refuses every message containing
+/// `needle`; returns the rig, the pending call and the decision message when one was sent.
+async fn approval_with_lost_part(
+    name: &str,
+    needle: &str,
+) -> (Rig, tokio::task::JoinHandle<Value>, Option<SentMessage>) {
+    let (r, _) = approver_rig(name).await;
+    r.fake.fail_sends_containing(needle);
+    let m = mcp(&r.dir);
+    let call = tokio::spawn(async move {
+        mcp_call(
+            &m,
+            "write_file",
+            json!({"path": "multi.txt", "content": "x".repeat(8000)}),
+        )
+        .await
+    });
+    // Everything that can be sent is sent well within this time.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let msg = r
+        .fake
+        .sent_messages()
+        .into_iter()
+        .rfind(|m| m.chat_id == 111 && button(m, "Deny").is_some());
+    (r, call, msg)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_lost_preview_message_leaves_the_chat_with_deny_only() {
+    for needle in ["Approval needed", "continued 2", "continued 3"] {
+        let (r, call, msg) = approval_with_lost_part("tg-lost-part", needle).await;
+        let all = r.fake.sent_messages();
+        assert!(
+            all.iter().all(|m| button(m, "Allow").is_none()),
+            "{needle}: an Allow button was sent"
+        );
+        match msg {
+            None => assert_eq!(needle, "Approval needed", "{needle}: no decision message"),
+            Some(msg) => {
+                assert_ne!(needle, "Approval needed");
+                let deny = button(&msg, "Deny").unwrap();
+                let id = deny.strip_prefix("d:d:").unwrap().to_owned();
+                // Forged Allow buttons for the same request decide nothing.
+                for code in ["o", "s"] {
+                    let cb = r.press(111, msg.message_id, &format!("d:{code}:{id}"));
+                    assert!(r.answered(&cb).await.alert, "{needle}: {code}");
+                }
+                assert!(!call.is_finished(), "{needle}");
+                let cb = r.press(111, msg.message_id, &deny);
+                assert!(!r.answered(&cb).await.alert);
+                let result = call.await.unwrap();
+                assert_eq!(
+                    result["structuredContent"]["error"]["code"], "ApprovalDenied",
+                    "{needle}: {result}"
+                );
+                r.stop();
+                continue;
+            }
+        }
+        call.abort();
+        r.stop();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_press_from_another_user_or_on_another_message_decides_nothing() {
+    let (r, _) = approver_rig("tg-decide-bound").await;
+    r.pair(222).await;
+    let m = mcp(&r.dir);
+    let call = tokio::spawn(async move {
+        mcp_call(
+            &m,
+            "edit_file",
+            json!({"path": "a.txt", "edits": [{"oldText": "a", "newText": "b"}]}),
+        )
+        .await
+    });
+    let msg = decision_message(&r, 111).await;
+    let once = button(&msg, "Allow once").unwrap();
+    // Someone else pressing the owner's button.
+    let cb = r.press(222, msg.message_id, &once);
+    assert!(r.answered(&cb).await.alert);
+    // The owner pressing the button on a different (older/other) message.
+    let cb = r.press(111, msg.message_id + 1000, &once);
+    assert!(r.answered(&cb).await.alert);
+    assert!(!call.is_finished());
+    let cb = r.press(111, msg.message_id, &once);
+    assert!(!r.answered(&cb).await.alert);
+    assert_eq!(call.await.unwrap()["isError"], false);
+    r.stop();
+}

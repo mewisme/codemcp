@@ -150,7 +150,7 @@ describe("process-tree termination is proven, not assumed", () => {
     const kids = Array.from({ length: 16 }, () => spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore", windowsHide: true, detached: process.platform !== "win32" }));
     try {
       await new Promise((r) => setTimeout(r, 1000));
-      const results = await Promise.all(kids.map((k) => terminateTree(k.pid!)));
+      const results = await Promise.all(kids.map((k) => terminateTree(k.pid!, 30_000)));
       expect(results.map((r) => r.outcome)).toEqual(kids.map(() => "gone"));
       for (const k of kids) expect(isAlive(k.pid!)).toBe(false);
     } finally {

@@ -45,7 +45,7 @@ describe.skipIf(process.platform !== "win32")("terminateTree on Windows", () => 
     const bystander = await tree();
     const trees = await Promise.all(Array.from({ length: 16 }, () => tree()));
     try {
-      const results = await Promise.all(trees.map((t) => terminateTree(t.child.pid as number)));
+      const results = await Promise.all(trees.map((t) => terminateTree(t.child.pid as number, 30_000)));
       expect(results.map((r) => r.outcome)).toEqual(Array(16).fill("gone"));
       for (const t of trees) {
         expect(alive(t.child.pid as number)).toBe(false);

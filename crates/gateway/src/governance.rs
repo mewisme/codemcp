@@ -1687,6 +1687,23 @@ mod tests {
         }
         assert!(!needs_approval(Category::Control, "experiment_cancel"));
         assert!(review("experiment_run", &json!({"patch": "x".repeat(6001)})).is_err());
+        // A long browser URL is shown to the last character, or refused: never clipped in the prompt.
+        let tail = "TAIL-MARKER";
+        let long = format!(
+            "https://example.com/{}{tail}",
+            "a".repeat(2048 - 20 - tail.len())
+        );
+        assert_eq!(long.chars().count(), 2048);
+        for tool in ["browser_open", "browser_navigate"] {
+            let args = json!({"url": long});
+            assert!(review(tool, &args).is_ok(), "{tool}");
+            let shown = summary(tool, &args).join("\n");
+            assert!(shown.contains(&long), "{tool} must show the whole URL");
+            assert!(
+                review(tool, &json!({"url": format!("{long}x")})).is_err(),
+                "{tool}"
+            );
+        }
         let a = json!({"provider": "chatgpt-web", "prompt": "x"});
         let b = json!({"provider": "claude-chat", "prompt": "x"});
         assert_ne!(
