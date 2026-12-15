@@ -42,6 +42,7 @@ import { applyLanguage, displayLanguage } from "./language.js";
 import type { GatewayLink } from "../workspace/eval/bridge.js";
 import { FormHost } from "./forms/host.js";
 import { watchVisualFixture } from "./presentation/fixture.js";
+import { setWebviewDevOrigin } from "./webview-dev.js";
 import { chooseBackend, chooseInstalledBrowser, disableInstalled, rescan, testBackend, type BrowserSettingsDeps } from "./browser-settings.js";
 import { DEBUG_TYPE, IntegratedBrowser, type BrowserDebugApi, type BrowserDebugSession } from "./integrated-browser.js";
 
@@ -452,6 +453,8 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
   hooksTelegram.pairing = panels.pairingChanged;
   managedRef.settings = panels.managedSettings;
   managedRef.refresh = panels.refreshManaged;
+  const devOrigin = setWebviewDevOrigin(process.env["CODEMCP_WEBVIEW_DEV"], context.extensionMode !== vscode.ExtensionMode.Production);
+  if (process.env["CODEMCP_WEBVIEW_DEV"] !== undefined) log(devOrigin !== undefined ? `webview dev server: pages load from ${devOrigin}` : "webview dev server ignored: a Production build, or not a plain http loopback origin with a port");
   if (context.extensionMode !== vscode.ExtensionMode.Production && process.env["CODEMCP_VISUAL_FIXTURE"]) context.subscriptions.push(watchVisualFixture(process.env["CODEMCP_VISUAL_FIXTURE"], panels.force, panels.stats, log));
   const bar = new StatusBar();
   const refresh = (): void => {

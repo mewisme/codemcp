@@ -14,6 +14,7 @@
   },
   "scripts": {
     "build:ts": "tsc -b && pnpm --filter codemcp run bundle",
+    "dev:webview": "pnpm --filter codemcp run dev:webview",
     "build:rust": "node scripts/build-native.mjs",
     "build": "pnpm run build:rust && pnpm run build:ts",
     "typecheck": "tsc -b && tsc -p extensions/codemcp/tsconfig.webview.json",

@@ -167,3 +167,15 @@ Morphicons (not a registry): npm package `morphicons` 2.0.2, MIT, https://github
 | not-applicable | echarts-chart, echarts-tooltip, echarts-legend, echarts-dot, echarts-brush, recharts-composed-chart, recharts-radar-chart, recharts-sankey-chart, recharts-heatmap-chart | chart variant or demo (`ex-*` block) of the same engine |
 | not-applicable | ex-hover-highlight-echarts-area-chart, ex-echarts-area-chart, ex-svg-renderer-echarts-area-chart, ex-brush-echarts-area-chart, ex-buffer-echarts-area-chart, ex-hover-reveal-echarts-area-chart, ex-animated-dashed-stroke-echarts-area-chart, ex-bump-curve-type-echarts-area-chart, ex-dashed-stroke-echarts-area-chart, ex-default-type-echarts-area-chart, ex-dotted-area-variant-echarts-area-chart, ex-expanded-type-echarts-area-chart, ex-gradient-area-variant-echarts-area-chart, ex-gradient-colors-echarts-area-chart, … (+259) | example/demo of a catalogue item |
 | blocked | echarts-area-chart, echarts-line-chart, echarts-bar-chart, echarts-composed-chart, echarts-radar-chart, echarts-pie-chart, echarts-radial-chart, echarts-sankey-chart, echarts-heatmap-chart | injects HTML/a <style> element (CSP); injects a <style> element (CSP) |
+
+## Hot reload inside the editor
+
+The Webviews can load from a Vite dev server, so a saved edit shows in the open tab without reloading it, with the real host, data and theme:
+
+```sh
+pnpm dev:webview                      # strict port 5173
+pnpm build:ts                         # once: the host code still comes from dist/extension.js
+CODEMCP_WEBVIEW_DEV=http://127.0.0.1:5173 code --extensionDevelopmentPath=<repo>/extensions/codemcp   # PowerShell: $env:CODEMCP_WEBVIEW_DEV=...
+```
+
+The Control Center and the decision pages then load their scripts and styles from the dev server (`ui/webview-dev.ts`); React Fast Refresh applies component edits in place, other edits reload the page. It is on only for a non-Production extension (an Extension Development Host) and only for a plain `http://127.0.0.1|localhost|[::1]:<port>` origin; the CSP names that one origin and nothing else, and the log says `webview dev server: pages load from ...` when it is on. Edits to host code (`src/ui/**/*.ts`) need `pnpm build:ts` and a window reload as before. A shipped package never uses it.

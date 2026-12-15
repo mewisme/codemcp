@@ -8,6 +8,7 @@ import { sanitizeDiagnostic } from "@codemcp/protocol";
 import { t } from "../i18n.js";
 import { displayLanguage } from "./language.js";
 import { escapeHtml } from "./approval-detail.js";
+import { devPageHtml, webviewDevOrigin } from "./webview-dev.js";
 import { legacyPageHtml, legacyWebview } from "../webview-legacy/host/page.js";
 import { isManagedAgentId } from "./managed.js";
 import { ACTIONS, isDetailRoute, isRoute, type ActionId, type DetailRoute, type Route } from "./presentation/actions.js";
@@ -57,6 +58,8 @@ export interface TelegramPairingSource {
 
 export function pageHtml(webview: Pick<vscode.Webview, "cspSource" | "asWebviewUri">, uri: (...p: string[]) => vscode.Uri, nonce: string, lang = "en"): string {
   if (legacyWebview()) return legacyPageHtml(webview, uri, nonce, lang);
+  const dev = webviewDevOrigin();
+  if (dev !== undefined) return devPageHtml({ origin: dev, nonce, lang, title: t("ui.control_center.codemcp_control_center"), entry: "/src/webview/control-center.tsx", body: `<div id="app" aria-busy="true"><p>${escapeHtml(t("common.loading"))}</p></div>` });
   const css = webview.asWebviewUri(uri("dist", "app", "assets", "control-center.css"));
   const icons = webview.asWebviewUri(uri("media", "codicons", "codicon.css"));
   const js = webview.asWebviewUri(uri("dist", "app", "control-center.js"));

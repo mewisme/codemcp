@@ -9,6 +9,7 @@ import type { DecisionView } from "./decision-model.js";
 import { escapeHtml, visible } from "./escape.js";
 import { legacyWebview } from "../webview-legacy/host/page.js";
 import { legacyDecisionHtml } from "../webview-legacy/host/decision-page.js";
+import { devPageHtml, webviewDevOrigin } from "./webview-dev.js";
 
 export interface PageContext {
   cspSource: string;
@@ -40,6 +41,8 @@ export const modelJson = (v: DecisionView): string => JSON.stringify(cleaned(v))
 /** The page (the previous hand-written one in a `--legacy` bundle). Nothing is interpolated unescaped; the CSP forbids everything except our one nonce script and local styles. */
 export function decisionHtml(ctx: PageContext, v: DecisionView): string {
   if (legacyWebview()) return legacyDecisionHtml(ctx, v);
+  const dev = webviewDevOrigin();
+  if (dev !== undefined) return devPageHtml({ origin: dev, nonce: ctx.nonce, lang: ctx.lang ?? "en", title: visible(v.title), entry: "/src/webview/approval-detail.tsx", bodyAttrs: ` data-page="${escapeHtml(v.page)}"`, body: `<div id="app"></div>\n<script nonce="${ctx.nonce}" type="application/json" id="model">${modelJson(v)}</script>` });
   const csp = [`default-src 'none'`, `style-src ${ctx.cspSource}`, `font-src ${ctx.cspSource}`, `script-src 'nonce-${ctx.nonce}'`, `form-action 'none'`, `base-uri 'none'`].join("; ");
   return `<!doctype html>
 <html lang="${escapeHtml(ctx.lang ?? "en")}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="viewport" content="width=device-width, initial-scale=1">

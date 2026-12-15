@@ -15,6 +15,7 @@
     "declaration": false,
     "sourceMap": false,
     "noEmit": true,
+    "allowImportingTsExtensions": true,
     "exactOptionalPropertyTypes": false,
     "paths": {
       "@/*": [
@@ -35,6 +36,7 @@
     "src/ui/decision-model.ts",
     "src/ui/decision-controller.ts",
     "vite.config.mts",
+    "vite.dev.config.mts",
     "test/webview-forms-logic.test.ts",
     "test/webview-grid-logic.test.ts",
     "test/webview-settings-editor.test.ts"

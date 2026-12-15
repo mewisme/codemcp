@@ -6,7 +6,7 @@ import { defineConfig, type Plugin } from "vite";
 
 // The pages get the `web.*` messages only: `l10n/<lang>.json` is the catalog of the host too, which a page never needs.
 const CATALOG = /(^|[\\/])l10n[\\/](en|vi)\.json$/;
-function webCatalog(): Plugin {
+export function webCatalog(): Plugin {
   return {
     name: "codemcp-web-catalog",
     enforce: "pre",

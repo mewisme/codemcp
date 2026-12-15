@@ -1462,7 +1462,8 @@
   },
   "scripts": {
     "bundle": "node ../../scripts/bundle.mjs",
-    "build:webview": "vite build --config vite.config.mts"
+    "build:webview": "vite build --config vite.config.mts",
+    "dev:webview": "vite --config vite.dev.config.mts"
   },
   "dependencies": {
     "@codemcp/protocol": "workspace:*",
