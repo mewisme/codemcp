@@ -539,6 +539,12 @@
         "icon": "$(trash)"
       },
       {
+        "command": "codemcp.oauth.deleteRevoked",
+        "title": "%command.oauth.deleteRevoked.title%",
+        "category": "%command.category%",
+        "icon": "$(trash)"
+      },
+      {
         "command": "codemcp.oauth.client.create",
         "title": "%command.oauth.client.create.title%",
         "category": "%command.category%",

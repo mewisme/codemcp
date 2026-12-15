@@ -138,6 +138,7 @@ impl Hub {
             "oauth.grants" => o.grants(p),
             "oauth.revoke" => o.revoke(p),
             "oauth.revokeAll" => o.revoke_all(),
+            "oauth.deleteRevoked" => o.delete_revoked(p),
             "oauth.clients" => o.clients(),
             "oauth.clientCreate" => o.client_create(p),
             "oauth.clientDelete" => o.client_delete(p),

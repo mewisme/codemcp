@@ -48,6 +48,7 @@ Scope OAuth **không nâng permission mode**. Workspace Trust, permission mode, 
 | `oauth.grants` | `{offset?,limit?}` | Danh sách grant được phân trang, kèm tổng số |
 | `oauth.revoke` | `{grantId}` | `{revoked}` |
 | `oauth.revokeAll` | `{}` | `{revoked}` |
+| `oauth.deleteRevoked` | `{grantId}` | `{deleted}`; chỉ xóa grant đã thu hồi và các hash token |
 | `oauth.clients` | `{}` | `{clients: [{clientId, name, redirectUris, createdMs}]}` (không bao giờ có secret) |
 | `oauth.clientCreate` | `{name, redirectUris}` | `{client, clientSecret}`; secret chỉ có trong phản hồi này |
 | `oauth.clientDelete` | `{clientId}` | `{deleted, revoked}` |
@@ -96,7 +97,7 @@ OAuth được quản lý trong **Control Center → Authentication**, không c�
 3. **Copy MCP URL** hoặc **CodeMCP: Copy OAuth MCP URL** chỉ mở khi trạng thái **Ready** hoặc **awaiting approval**. **Test connection** cho biết Passed/Failed theo từng kiểm tra.
 4. Thêm URL vào MCP client, để client tự đăng ký và chuyển đến OAuth.
 5. **Approve lần đầu trong VS Code:** trang webview tự mở với tiêu đề `<client> wants to connect to this workspace`, mức xác minh client (**Verified document**, **Unverified/dynamic registration**, **Known client**), redirect URL/host, checkbox từng scope, workspace và đồng hồ đếm ngược. `Control` mặc định **không được chọn**; `Execute` và `Control` có cảnh báo rủi ro cao. Deny là mặc định; đóng trang, Escape, timeout, đổi workspace hoặc không mở được webview đều deny. Các yêu cầu xếp hàng lần lượt; dùng **CodeMCP: Review Pending OAuth Connection…** để trở lại trang.
-6. **Quản lý quyền:** **CodeMCP: Show Authorized MCP Clients…** liệt kê client/scope/thời gian; Control Center phân trang 20 grant mỗi trang, có **Revoke…** và **Revoke all…**. Grant từ workspace khác hiển thị `Denied: approved for another workspace`. Client bị thu hồi/hết hạn phải kết nối lại rồi được Approve lại.
+6. **Quản lý quyền:** **CodeMCP: Show Authorized MCP Clients…** liệt kê client/scope/thời gian; Control Center dùng DataTable, 20 grant/trang, với **Revoke all** ở trên bảng, **Revoke** cho client đang hoạt động và **Delete** cho grant đã thu hồi. Grant từ workspace khác hiển thị `Denied: approved for another workspace`. Client bị thu hồi/hết hạn phải kết nối lại rồi được Approve lại.
 
 Cùng trang Authentication cho phép chọn **OAuth**, **Bearer token (all connections)** hoặc **No authentication (local dev only — loopback only)**. Chế độ không xác thực có cảnh báo rõ ràng, gateway từ chối khi đang cấu hình tunnel/OAuth, chỉ tồn tại tới restart và có banner trên sidebar. Thay HTTPS issuer cũng yêu cầu xác nhận rằng mọi client cũ ngừng hoạt động.
 

@@ -225,6 +225,29 @@ export async function revokeGrant(d: OAuthFlowDeps, grantId: string): Promise<vo
   d.ui.info(tr("Revoked {0}.", shown(g.clientDisplay, 60)));
 }
 
+/** Irreversibly forgets a revoked grant's history and token hashes. This is
+ * NOT a revocation action; the gateway refuses deletion of active grants. */
+export async function deleteRevokedGrant(d: OAuthFlowDeps, grantId: string): Promise<void> {
+  if (!GRANT_ID.test(grantId)) throw new ProtocolError("InvalidRequest", "that is not a grant id");
+  const grant = d.state().oauthGrants?.grants.find((g) => g.id === grantId);
+  if (!grant || grant.status !== "revoked") {
+    d.ui.warn(tr("Only revoked clients can be deleted."));
+    await d.refresh();
+    return;
+  }
+  const name = shown(grant.clientDisplay, 60);
+  if (!(await d.ui.confirm(
+    tr("Delete revoked client {0}?", name),
+    tr("Permanently remove this revoked authorization and its token records? The client stays disconnected. This cannot be undone."),
+    tr("Delete record"),
+  ))) return;
+  const result = await d.gateway("oauth.deleteRevoked", { grantId });
+  if (typeof result.deleted !== "boolean") throw new ProtocolError("InvalidRequest", "unreadable OAuth delete response");
+  await d.refresh();
+  if (result.deleted) d.ui.info(tr("Deleted revoked client {0}.", name));
+  else d.ui.warn(tr("That revoked client is no longer in the list."));
+}
+
 export async function revokeAll(d: OAuthFlowDeps): Promise<void> {
   const status = await statusOf(d);
   const n = status?.grants.active ?? 0;

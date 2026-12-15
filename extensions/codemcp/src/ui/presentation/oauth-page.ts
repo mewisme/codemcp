@@ -9,7 +9,7 @@ import {
   identityLabel, MODE_LABELS, noAuthRisk, oauthTroubleshooting, PAGE_SIZE, reconnectGuidance, scopeInfo, type AuthMode, type LocalAuth, type OAuthGrant, type OAuthStatus,
 } from "../oauth.js";
 import type { Button } from "./actions.js";
-import type { Badge, Block, Item, Tone } from "./blocks.js";
+import type { Badge, Block, GridRow, Item, Tone } from "./blocks.js";
 import { ago, integrationStateWord, plain } from "./copy.js";
 
 const attached = (st: UiState): boolean => st.snapshot.companion.state === "connected" && st.snapshot.link.state === "attached";
@@ -111,21 +111,35 @@ export function activeWorkspaceIdentity(st: UiState): string | undefined {
   return c.role === "holder" && me?.workspaceIdentity ? me.workspaceIdentity : undefined;
 }
 
-export function grantItem(g: OAuthGrant, st: UiState): Item {
+function grantRow(g: OAuthGrant, st: UiState): GridRow {
   const here = activeWorkspaceIdentity(st);
   const other = g.workspace !== undefined && here !== undefined && g.workspace.identity !== here;
-  const status: Badge = other ? fixed(tr("Denied: approved for another workspace"), "error", "circle-slash")
-    : g.status === "active" ? fixed(tr("Active"), "ok", "pass")
-    : g.status === "revoked" ? fixed(tr("Revoked"), "neutral", "circle-slash")
-    : fixed(tr("Expired"), "neutral", "history");
-  const scopes = g.scopes.length === 0 ? tr("No permissions") : g.scopes.map((s) => `${scopeInfo(s).word}${scopeInfo(s).high ? ` ${tr("(high risk)")}` : ""}`).join(", ");
-  const meta = [
-    tr("Permissions: {0}", scopes),
-    tr("Connected {0} · last used {1} · expires {2}", ago(st.now - g.createdMs), g.lastUsedMs === null ? tr("never") : ago(st.now - g.lastUsedMs), g.expiresMs === null ? tr("never") : until(g.expiresMs, st.now)),
-    ...(g.workspace !== undefined ? [other ? tr("Approved for a different workspace than the active one: its calls are refused here.") : tr("Approved for the active workspace.")] : []),
-  ];
-  const actions: Button[] = g.status === "active" ? [{ label: tr("Revoke"), icon: "trash", action: "oauth.revoke", target: g.id, danger: true }] : [];
-  return { id: `grant.${g.id}`, title: shown(g.clientDisplay, 80), subtitle: shown(identityLabel(g.identity, hostOf(g)), 120), status, meta, ...(actions.length ? { actions } : {}) };
+  const state = other
+    ? { text: tr("Denied: approved for another workspace"), tone: "error" as const }
+    : g.status === "active" ? { text: tr("Active"), tone: "ok" as const }
+    : g.status === "revoked" ? { text: tr("Revoked"), tone: "neutral" as const }
+    : { text: tr("Expired"), tone: "neutral" as const };
+  const scopes = g.scopes.length === 0 ? tr("No permissions")
+    : g.scopes.map((s) => `${scopeInfo(s).word}${scopeInfo(s).high ? ` ${tr("(high risk)")}` : ""}`).join(", ");
+  const actions: Button[] = g.status === "active"
+    ? [{ label: tr("Revoke"), icon: "trash", action: "oauth.revoke", target: g.id, danger: true }]
+    : g.status === "revoked"
+      ? [{ label: tr("Delete"), icon: "trash", action: "oauth.deleteRevoked", target: g.id, danger: true }]
+      : [];
+  return {
+    id: `grant.${g.id}`,
+    cells: [
+      { text: shown(g.clientDisplay, 80), strong: true },
+      { text: shown(identityLabel(g.identity, hostOf(g)), 120) },
+      { text: scopes },
+      state,
+      { text: ago(st.now - g.createdMs) },
+      { text: g.lastUsedMs === null ? tr("never") : ago(st.now - g.lastUsedMs) },
+      { text: g.expiresMs === null ? tr("never") : until(g.expiresMs, st.now) },
+      { text: g.workspace === undefined ? tr("Not bound") : other ? tr("Different workspace") : tr("Active workspace") },
+    ],
+    ...(actions.length ? { actions } : {}),
+  };
 }
 
 export function authorizedClients(st: UiState): Block[] {
@@ -135,8 +149,17 @@ export function authorizedClients(st: UiState): Block[] {
     blocks.push({ t: "banner", tone: "neutral", icon: st.oauthGrantsError ? "warning" : "sync", title: st.oauthGrantsError ? tr("Authorized clients unavailable") : tr("Checking…"), ...(st.oauthGrantsError ? { text: plain(st.oauthGrantsError, 200) } : {}) });
     return blocks;
   }
+  const active = st.oauth?.grants.active ?? page.grants.filter((g) => g.status === "active").length;
+  // Put destructive bulk actions before the table rather than below its long list.
+  if (page.total > 0) blocks.push({
+    t: "buttons", label: tr("Authorized clients actions"),
+    items: [{ label: tr("Revoke all"), icon: "trash", action: "oauth.revokeAll", danger: true,
+      ...(active === 0 ? { disabledReason: tr("No client is active.") } : {}) }],
+  });
   blocks.push({
-    t: "list", label: tr("Authorized clients"), items: page.grants.map((g) => grantItem(g, st)),
+    t: "grid", label: tr("Authorized clients"), pagination: false, compact: true, nowrap: true,
+    head: [tr("Client"), tr("Identity"), tr("Permissions"), tr("Status"), tr("Connected"), tr("Last used"), tr("Expires"), tr("Workspace")],
+    rows: page.grants.map((g) => grantRow(g, st)),
     empty: { title: tr("No client is authorized"), text: tr("When an MCP client connects through OAuth you approve it once in the editor and it appears here.") },
   });
   const from = page.total === 0 ? 0 : page.offset + 1;
@@ -148,9 +171,7 @@ export function authorizedClients(st: UiState): Block[] {
       { label: tr("Next"), icon: "chevron-right", action: "ui.oauth.page", target: "next", ...(to >= page.total ? { disabledReason: tr("This is the last page.") } : {}) },
     ] });
   }
-  const active = st.oauth?.grants.active ?? page.grants.filter((g) => g.status === "active").length;
   blocks.push({ t: "text", small: true, text: reconnectGuidance() });
-  if (page.total > 0) blocks.push({ t: "buttons", label: tr("Authorized clients actions"), items: [{ label: tr("Revoke all"), icon: "trash", action: "oauth.revokeAll", danger: true, ...(active === 0 ? { disabledReason: tr("No client is active.") } : {}) }] });
   return blocks;
 }
 
@@ -165,12 +186,16 @@ export function connectorClients(st: UiState): Block[] {
     blocks.push({ t: "banner", tone: "neutral", icon: st.oauthClientsError ? "warning" : "sync", title: st.oauthClientsError ? tr("Connector clients unavailable") : tr("Checking…"), ...(st.oauthClientsError ? { text: plain(st.oauthClientsError, 200) } : {}) });
   } else {
     blocks.push({
-      t: "list", label: tr("Connector clients"),
-      items: list.clients.map((c): Item => ({
+      t: "grid", label: tr("Connector clients"), pagination: false, compact: true,
+      head: [tr("Client"), tr("Client ID"), tr("Redirect URIs"), tr("Created")],
+      rows: list.clients.map((c): GridRow => ({
         id: `client.${c.clientId}`,
-        title: shown(c.name, 80),
-        subtitle: shown(c.clientId, 140),
-        meta: [tr("Redirect URIs: {0}", c.redirectUris.map((u) => shown(u, 200)).join(", ") || tr("none")), tr("Created {0}", ago(st.now - c.createdMs))],
+        cells: [
+          { text: shown(c.name, 80), strong: true },
+          { text: shown(c.clientId, 140) },
+          { text: c.redirectUris.map((u) => shown(u, 200)).join(", ") || tr("none") },
+          { text: ago(st.now - c.createdMs) },
+        ],
         actions: [{ label: tr("Delete"), icon: "trash", action: "oauth.client.delete", target: c.clientId, danger: true }],
       })),
       empty: { title: tr("No connector client"), text: tr("Create one when a connector asks for an OAuth client ID and secret.") },

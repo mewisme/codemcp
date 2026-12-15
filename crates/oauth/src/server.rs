@@ -1132,6 +1132,12 @@ impl OAuthServer {
         revoked
     }
 
+    /// Permanently removes an already revoked grant from history. Does not
+    /// alter active grants or restore a revoked token's access.
+    pub fn delete_revoked_grant(&self, grant_id: &str) -> bool {
+        self.store.delete_revoked_grant(grant_id).unwrap_or(false)
+    }
+
     /// Revokes every grant and drops all unredeemed codes; returns grants revoked.
     pub fn revoke_all(&self) -> usize {
         let n = self

@@ -80,6 +80,7 @@ export const ACTIONS = {
   "oauth.reviewPending": cmd("codemcp.oauth.reviewPending"),
   "oauth.revoke": cmd("codemcp.oauth.revoke", "grant"),
   "oauth.revokeAll": cmd("codemcp.oauth.revokeAll"),
+  "oauth.deleteRevoked": cmd("codemcp.oauth.deleteRevoked", "grant"),
   "oauth.client.create": cmd("codemcp.oauth.client.create"),
   "oauth.client.delete": cmd("codemcp.oauth.client.delete", "oauthClient"),
   "telegram.configureToken": cmd("codemcp.telegram.configureToken"),

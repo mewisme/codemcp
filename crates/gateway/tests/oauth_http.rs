@@ -798,6 +798,17 @@ async fn full_flow_scoped_calls_rotation_and_revocation() {
         .as_str()
         .unwrap()
         .to_owned();
+    // The gateway must never delete an active authorization record.
+    let pre =
+        e.w.request("oauth.deleteRevoked", json!({"grantId": gid}))
+            .await;
+    assert_eq!(pre.payload["deleted"], false);
+    assert_eq!(
+        e.call(&t.access, "workspace_info", json!({}))
+            .await
+            .status(),
+        200
+    );
     let rv = e.w.request("oauth.revoke", json!({"grantId": gid})).await;
     assert_eq!(rv.payload["revoked"], true);
     assert_eq!(
@@ -808,6 +819,30 @@ async fn full_flow_scoped_calls_rotation_and_revocation() {
     );
     let rv = e.w.request("oauth.revoke", json!({"grantId": gid})).await;
     assert_eq!(rv.payload["revoked"], false);
+    let deleted =
+        e.w.request("oauth.deleteRevoked", json!({"grantId": gid}))
+            .await;
+    assert_eq!(deleted.payload["deleted"], true);
+    assert_eq!(
+        e.w.request("oauth.deleteRevoked", json!({"grantId": gid}))
+            .await
+            .payload["deleted"],
+        false
+    );
+    assert!(
+        !e.w.request("oauth.grants", json!({})).await.payload["grants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|g| g["id"].as_str() == Some(gid.as_str()))
+    );
+    assert_eq!(
+        e.call(&t.access, "workspace_info", json!({}))
+            .await
+            .status(),
+        401
+    );
+
     // RFC 7009 revocation by the client
     let t3 = connect_client(&e, "Third", "read").await;
     let r = e

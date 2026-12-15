@@ -579,6 +579,39 @@ async fn revocation_is_immediate() {
 }
 
 #[tokio::test]
+async fn deleting_revoked_grant_forgets_history_without_restoring_any_access() {
+    let h = harness();
+    let active = tokens(&h, &["read"]).await;
+    let revoked = tokens(&h, &["read"]).await;
+    let active_token = active["access_token"].as_str().unwrap();
+    let revoked_token = revoked["access_token"].as_str().unwrap();
+    let active_id = h
+        .server
+        .verify_access_token(active_token, None)
+        .unwrap()
+        .grant_id;
+    let revoked_id = h
+        .server
+        .verify_access_token(revoked_token, None)
+        .unwrap()
+        .grant_id;
+
+    assert!(!h.server.delete_revoked_grant(&active_id));
+    assert!(h.server.verify_access_token(active_token, None).is_ok());
+    assert!(h.server.revoke_grant(&revoked_id));
+    assert!(h.server.delete_revoked_grant(&revoked_id));
+    assert!(!h.server.delete_revoked_grant(&revoked_id));
+    assert!(
+        h.server
+            .list_grants(Page::default())
+            .iter()
+            .all(|g| g.id != revoked_id)
+    );
+    assert!(h.server.verify_access_token(revoked_token, None).is_err());
+    assert!(h.server.verify_access_token(active_token, None).is_ok());
+}
+
+#[tokio::test]
 async fn revoke_all_kills_unredeemed_codes() {
     let h = harness();
     let code = get_code(&h, params(CIMD, CB), &["read"]).await;

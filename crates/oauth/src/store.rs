@@ -726,6 +726,24 @@ impl Store {
         Ok(n)
     }
 
+    /// Permanently forgets a revoked grant and its token hashes.
+    /// Active or merely expired grants remain untouched.
+    pub(crate) fn delete_revoked_grant(&self, id: &str) -> Result<bool, StoreError> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute(
+            "DELETE FROM tokens WHERE grant_id = ?1 AND EXISTS \
+             (SELECT 1 FROM grants WHERE id = ?1 AND revoked_ms IS NOT NULL)",
+            [id],
+        )?;
+        let deleted = tx.execute(
+            "DELETE FROM grants WHERE id = ?1 AND revoked_ms IS NOT NULL",
+            [id],
+        )?;
+        tx.commit()?;
+        Ok(deleted > 0)
+    }
+
     /// Revokes every grant; returns `(grant id, client id)` of the newly revoked ones.
     pub(crate) fn revoke_all(&self, now: i64) -> Result<Vec<RevokedRow>, StoreError> {
         let mut conn = self.lock();

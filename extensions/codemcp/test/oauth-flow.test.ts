@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ProtocolError } from "@codemcp/protocol";
 import type { UiState } from "../src/ui/models.js";
-import { copyUrl, createClient, deleteClient, disableOAuth, enableOAuth, reviewPending, revokeAll, revokeGrant, setMode, setPublicUrl, showClients, switchIngress, testConnection, type OAuthFlowDeps, type OAuthFlowUi } from "../src/ui/oauth-flow.js";
+import { copyUrl, createClient, deleteClient, deleteRevokedGrant, disableOAuth, enableOAuth, reviewPending, revokeAll, revokeGrant, setMode, setPublicUrl, showClients, switchIngress, testConnection, type OAuthFlowDeps, type OAuthFlowUi } from "../src/ui/oauth-flow.js";
 import { parseGrantPage, parseOAuthStatus, type LocalAuth, type OAuthStatus } from "../src/ui/oauth.js";
 import { GRANT, STATUS } from "./support/oauth.js";
 import { parseRedirectUris } from "../src/ui/oauth-flow.js";
@@ -41,6 +41,7 @@ function rig(over: { status?: Record<string, unknown> | undefined; localAuth?: L
       if (m === "oauth.clients") return { clients };
       if (m === "oauth.clientCreate") return { client: { clientId: "cm_app_new", name: p["name"], redirectUris: p["redirectUris"], createdMs: 2 }, clientSecret: "SECRET_VALUE_123" };
       if (m === "oauth.clientDelete") return { deleted: true, revoked: 2 };
+      if (m === "oauth.deleteRevoked") return { deleted: true };
       if (m === "oauth.test") return { ok: false, checks: [{ id: "metadata.reachable", ok: false, detail: "HTTP 502" }] };
       if (m === "oauth.configure") {
         const base = facts.oauth ?? (parseOAuthStatus({ ...STATUS, enabled: false, state: "not_configured", issuer: "", mcpUrl: "", grants: { active: 0, total: 0 } }) as OAuthStatus);
@@ -50,7 +51,7 @@ function rig(over: { status?: Record<string, unknown> | undefined; localAuth?: L
       return {};
     },
     ui,
-    state: (): UiState => state({ snapshot: snap(), info: info({ localAuth: facts.localAuth }), oauth: facts.oauth }),
+    state: (): UiState => state({ snapshot: snap(), info: info({ localAuth: facts.localAuth }), oauth: facts.oauth, oauthGrants: parseGrantPage({ grants: facts.grants, total: facts.grants.length }, 0) }),
     refresh: async () => undefined,
     setTest: (r) => { tests.push(r); },
     consents: { pending: () => over.pending ?? [], review: (id) => { reviewed.push(id); return true; } },
@@ -233,6 +234,21 @@ describe("authorized clients", () => {
     expect(r.said[0]).toMatch(/no longer in the list/);
     expect(r.methods()).not.toContain("oauth.revoke");
   });
+  it("deletes only revoked grants after explicit confirmation, never active or stale ones", async () => {
+    const r = rig({ grants: [GRANT, { ...GRANT, id: "g-2", status: "revoked", clientDisplay: "Gone" }] });
+    await deleteRevokedGrant(r.d, "g-1");
+    expect(r.calls).toEqual([]);
+    expect(r.said.join(" ")).toContain("Only revoked clients");
+    await deleteRevokedGrant(r.d, "g-2");
+    expect(r.asked.at(-1)?.title).toContain("Gone");
+    expect(r.calls).toEqual([["oauth.deleteRevoked", { grantId: "g-2" }]]);
+    const cancel = rig({ grants: [{ ...GRANT, status: "revoked" }] });
+    cancel.script.confirm = false;
+    await deleteRevokedGrant(cancel.d, "g-1");
+    expect(cancel.calls).toEqual([]);
+    await expect(deleteRevokedGrant(cancel.d, "../etc")).rejects.toThrow(ProtocolError);
+  });
+
   it("revokes everything only after the count and the consequence were shown", async () => {
     const r = rig();
     r.script.confirm = false;

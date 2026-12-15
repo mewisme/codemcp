@@ -71,6 +71,7 @@
   "command.oauth.setMode.title": "Choose How MCP Clients Authenticate",
   "command.oauth.revoke.title": "Revoke Authorized MCP Client",
   "command.oauth.revokeAll.title": "Revoke All Authorized MCP Clients",
+  "command.oauth.deleteRevoked.title": "Delete Revoked OAuth Client Record",
   "command.oauth.client.create.title": "Create OAuth Client for a Connector",
   "command.oauth.client.delete.title": "Delete OAuth Client of a Connector",
   "command.managed.enable.title": "Enable Managed Agents",

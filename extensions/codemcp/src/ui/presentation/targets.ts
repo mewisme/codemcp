@@ -27,7 +27,7 @@ export function knownTarget(kind: TargetKind, command: string, target: string, s
     case "change": return st.changes?.recent.some((r) => r.files.some((f) => `${f.root}:${f.path}` === target)) === true;
     case "mode": return isModeId(target);
     case "authMode": return isAuthMode(target);
-    case "grant": return GRANT_ID.test(target) && st.oauthGrants?.grants.some((g) => g.id === target) === true;
+    case "grant": return GRANT_ID.test(target) && st.oauthGrants?.grants.some((g) => g.id === target && (command !== "codemcp.oauth.deleteRevoked" || g.status === "revoked")) === true;
     case "oauthClient": return CLIENT_ID.test(target) && st.oauthClients?.clients.some((c) => c.clientId === target) === true;
     case "asset": return st.runtimes?.assets.some((a) => a.id === target) === true;
     case "kernel": return st.runtimes?.kernels.some((k) => k.kernelId === target) === true;

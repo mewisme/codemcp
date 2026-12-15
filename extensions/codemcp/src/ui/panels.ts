@@ -7,7 +7,7 @@ import type { Approvals } from "./approvals.js";
 import { cancelAgent, checkReadiness, chooseBrowser, configureConnector, copyResult, disableManaged, enableManaged, setMaxAgents, setProfileFolder, showAgents, type ManagedFlowDeps } from "./managed-flow.js";
 import { isManagedAgentId, type ManagedConfig } from "./managed.js";
 import { vscodeManagedFlowUi } from "./managed-vscode.js";
-import { copyUrl, createClient, deleteClient, disableOAuth, enableOAuth, reviewPending, revokeAll, revokeGrant, setMode as setAuthMode, setPublicUrl, showClients, switchIngress, testConnection, type OAuthFlowDeps } from "./oauth-flow.js";
+import { copyUrl, createClient, deleteClient, deleteRevokedGrant, disableOAuth, enableOAuth, reviewPending, revokeAll, revokeGrant, setMode as setAuthMode, setPublicUrl, showClients, switchIngress, testConnection, type OAuthFlowDeps } from "./oauth-flow.js";
 import type { OAuthConsent } from "./oauth-consent.js";
 import { AUTH_MODES, CLIENT_ID, GRANT_ID, isAuthMode, MODE_LABELS, type AuthMode } from "./oauth.js";
 import { vscodeOAuthFlowUi } from "./oauth-vscode.js";
@@ -395,6 +395,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
       else await showClients(oauthFlow);
     })()),
     vscode.commands.registerCommand("codemcp.oauth.revokeAll", guard(tr("revoke the clients"), () => revokeAll(oauthFlow))),
+    vscode.commands.registerCommand("codemcp.oauth.deleteRevoked", (arg?: unknown) => guard(tr("delete a revoked client"), () => deleteRevokedGrant(oauthFlow, typeof arg === "string" ? arg : ""))()),
     vscode.commands.registerCommand("codemcp.oauth.client.create", guard(tr("create the connector client"), () => createClient(oauthFlow))),
     vscode.commands.registerCommand("codemcp.oauth.client.delete", (arg?: unknown) => guard(tr("delete the connector client"), () => deleteClient(oauthFlow, typeof arg === "string" && CLIENT_ID.test(arg) ? arg : undefined))()),
     // Managed agents: native Quick Picks and Input Boxes; the gateway is called only after an explicit answer (see managed-flow.ts).

@@ -83,6 +83,7 @@ local endpoint, and a connection's principal (`oauth:<id>`) is distinct per gran
 | `oauth.grants` | `{offset?, limit?}` | `{grants: [{id, clientId, clientDisplay, identity, scopes, createdMs, lastUsedMs, expiresMs, status, workspace}], total}` |
 | `oauth.revoke` | `{grantId}` | `{revoked}` |
 | `oauth.revokeAll` | `{}` | `{revoked}` |
+| `oauth.deleteRevoked` | `{grantId}` | `{deleted}`; removes only a revoked grant and its token hashes |
 | `oauth.clients` | `{}` | `{clients: [{clientId, name, redirectUris, createdMs}]}` (never secrets) |
 | `oauth.clientCreate` | `{name, redirectUris}` | `{client, clientSecret}`; the secret is in this response only |
 | `oauth.clientDelete` | `{clientId}` | `{deleted, revoked}` |
@@ -166,7 +167,7 @@ separate tool. The steps:
    open deny. Several clients at once are answered one page at a time; if you moved away from the page, run *CodeMCP: Review
    Pending OAuth Connection…* to bring it back.
 6. **Manage and revoke.** *CodeMCP: Show Authorized MCP Clients…* lists clients with their permissions and times and revokes
-   one; the Control Center lists them 20 per page with **Revoke…** and **Revoke all…**. A client approved for another
+   one; the Control Center shows a DataTable, 20 clients per server page, with **Revoke all** above the table, **Revoke** on active clients and **Delete** on revoked clients. A client approved for another
    workspace shows `Denied: approved for another workspace`. To reconnect a revoked or expired client, run its own connect
    flow again and approve it again.
 

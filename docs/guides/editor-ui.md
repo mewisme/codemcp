@@ -112,8 +112,7 @@ configures CodeMCP, and the page shows the local address your own tunnel or prox
   authorization, an expired refresh token).
 - *Authorized clients*: name and how sure the editor is who it is, permissions (**Execute** and **Control** marked high risk),
   connected / last used / expires, the workspace, status. A client approved for another workspace shows
-  `Denied: approved for another workspace`. 20 per page with Previous and Next and the total; **Revoke…** per active row and
-  **Revoke all…** ask first; a revoked or expired client reconnects by running its own connect flow, after which you approve it again.
+  `Denied: approved for another workspace`. A DataTable shows 20 per server page, with Previous/Next and a total. **Revoke all** is above the table; **Revoke** is offered for active rows, **Delete** only for revoked rows, always after confirmation; a revoked or expired client reconnects by running its own connect flow, after which you approve it again.
 
 **Approving a client.** When a client connects, the editor that holds the active workspace opens a themed page at once, titled
 *"<client> wants to connect to this workspace"*; no notification comes first. The page has the same security properties as the

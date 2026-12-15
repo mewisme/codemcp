@@ -17,7 +17,7 @@ import { manifestText } from "./support/manifest.js";
 const status = (over: Record<string, unknown> = {}): OAuthStatus => parseOAuthStatus({ ...STATUS, ...over })!;
 const grants = (rows: unknown[], total = rows.length, offset = 0): GrantPage => parseGrantPage({ grants: rows, total }, offset)!;
 const flatBlocks = (bs: Block[]): Block[] => bs.flatMap((b) => (b.t === "disclosure" ? [b, ...flatBlocks(b.blocks)] : [b]));
-const buttons = (bs: Block[]): Button[] => flatBlocks(bs).flatMap((b) => (b.t === "buttons" ? b.items : b.t === "banner" ? (b.actions ?? []) : b.t === "list" ? b.items.flatMap((i) => i.actions ?? []) : []));
+const buttons = (bs: Block[]): Button[] => flatBlocks(bs).flatMap((b) => (b.t === "buttons" ? b.items : b.t === "banner" ? (b.actions ?? []) : b.t === "list" ? b.items.flatMap((i) => i.actions ?? []) : b.t === "grid" ? b.rows.flatMap((r) => r.actions ?? []) : []));
 const page = (st = state(), tab: AuthTab = "overview") => pageOf("authentication", st, { ...freshView(), authTab: tab });
 const button = (st: ReturnType<typeof state>, label: string, tab: AuthTab = "overview"): Button | undefined => buttons(page(st, tab).blocks).find((b) => b.label === label);
 
@@ -145,22 +145,22 @@ describe("Authentication page", () => {
 });
 
 describe("authorized clients", () => {
-  const rowsOf = (st: ReturnType<typeof state>) => { const l = page(st, "clients").blocks.find((b) => b.t === "list" && b.label === "Authorized clients"); return l && l.t === "list" ? l.items : []; };
+  const rowsOf = (st: ReturnType<typeof state>) => { const g = page(st, "clients").blocks.find((b) => b.t === "grid" && b.label === "Authorized clients"); return g?.t === "grid" ? g.rows : []; };
   it("lists identity, scopes with risk words, times, workspace and status, with Revoke only on active rows", () => {
     const st = state({ oauthGrants: grants([GRANT, { ...GRANT, id: "g-2", status: "revoked", scopes: ["execute"], clientDisplay: "Gone" }]) });
     const [a, b] = rowsOf(st);
-    expect(a).toMatchObject({ title: "Acme", subtitle: "Verified document at acme.example", status: { label: "Active" } });
-    expect(a!.meta!.join(" ")).toContain("Permissions: Read");
-    expect(a!.meta!.join(" ")).toMatch(/last used never/);
+    expect(a?.cells.map((c) => c.text).slice(0, 4)).toEqual(["Acme", "Verified document at acme.example", "Read", "Active"]);
+    expect(a!.cells[2]!.text).toContain("Read");
+    expect(a!.cells[5]!.text).toBe("never");
     expect(a!.actions).toEqual([{ label: "Revoke", icon: "trash", action: "oauth.revoke", target: "g-1", danger: true }]);
-    expect(b!.status?.label).toBe("Revoked");
-    expect(b!.meta![0]).toContain("Execute (high risk)");
-    expect(b!.actions).toBeUndefined();
+    expect(b!.cells[3]!.text).toBe("Revoked");
+    expect(b!.cells[2]!.text).toContain("Execute (high risk)");
+    expect(b!.actions).toEqual([{ label: "Delete", icon: "trash", action: "oauth.deleteRevoked", target: "g-2", danger: true }]);
   });
   it("marks a client approved for another workspace as denied, in words", () => {
     const st = state({ oauthGrants: grants([{ ...GRANT, workspace: { identity: "other-ws", generation: 1 } }]) });
-    expect(rowsOf(st)[0]!.status).toMatchObject({ label: "Denied: approved for another workspace", tone: "error" });
-    expect(rowsOf(state({ oauthGrants: grants([GRANT]), snapshot: snap({ coordination: coord({ role: "other" }) }) }))[0]!.status?.label).toBe("Active"); // not holder: cannot tell, says nothing false
+    expect(rowsOf(st)[0]!.cells[3]).toMatchObject({ text: "Denied: approved for another workspace", tone: "error" });
+    expect(rowsOf(state({ oauthGrants: grants([GRANT]), snapshot: snap({ coordination: coord({ role: "other" }) }) }))[0]!.cells[3]!.text).toBe("Active"); // not holder: cannot tell, says nothing false
   });
   it("neutralises a hostile client name (markup and bidi) and never carries a secret field", () => {
     const hostile = "<script>alert(1)</script>\u202eevil";
@@ -195,6 +195,15 @@ describe("authorized clients", () => {
     const st = state({ oauth: status(), oauthGrants: grants([GRANT]) });
     expect(JSON.stringify(page(st, "clients"))).toContain("run its own connect flow again");
     expect(button(st, "Revoke all", "clients")?.disabledReason).toBeUndefined();
+    const blocks = page(st, "clients").blocks;
+    const bulkIndex = blocks.findIndex((b) => b.t === "buttons" && b.label === "Authorized clients actions");
+    const gridIndex = blocks.findIndex((b) => b.t === "grid" && b.label === "Authorized clients");
+    expect(bulkIndex).toBeGreaterThan(-1);
+    expect(gridIndex).toBeGreaterThan(bulkIndex);
+    const grid = blocks[gridIndex];
+    expect(grid?.t === "grid" ? grid.head : []).toEqual(["Client", "Identity", "Permissions", "Status", "Connected", "Last used", "Expires", "Workspace"]);
+    expect(grid?.t === "grid" ? grid.pagination : undefined).toBe(false);
+
     expect(button(state({ oauth: status({ grants: { active: 0, total: 1 } }), oauthGrants: grants([{ ...GRANT, status: "expired" }]) }), "Revoke all", "clients")?.disabledReason).toBeTruthy();
   });
 });
@@ -238,7 +247,7 @@ describe("what a page button can reach", () => {
   });
   it("maps every OAuth action onto a contributed command and nothing else", () => {
     const ids = Object.keys(ACTIONS).filter((k) => k.startsWith("oauth."));
-    expect(ids.sort()).toEqual(["oauth.client.create", "oauth.client.delete", "oauth.copyUrl", "oauth.disable", "oauth.enable", "oauth.reviewPending", "oauth.revoke", "oauth.revokeAll", "oauth.setMode", "oauth.setPublicUrl", "oauth.switchIngress", "oauth.test"]);
+    expect(ids.sort()).toEqual(["oauth.client.create", "oauth.client.delete", "oauth.copyUrl", "oauth.deleteRevoked", "oauth.disable", "oauth.enable", "oauth.reviewPending", "oauth.revoke", "oauth.revokeAll", "oauth.setMode", "oauth.setPublicUrl", "oauth.switchIngress", "oauth.test"]);
     for (const id of ids) { const spec = ACTIONS[id as keyof typeof ACTIONS]; expect(spec.kind === "command" && titles.has(spec.command), id).toBe(true); }
   });
   it("accepts only known modes and listed grants as targets, and the page can name no other thing", () => {
@@ -246,6 +255,12 @@ describe("what a page button can reach", () => {
     expect(knownTarget("authMode", "codemcp.oauth.setMode", "none", st)).toBe(true);
     expect(knownTarget("authMode", "codemcp.oauth.setMode", "anything", st)).toBe(false);
     expect(knownTarget("grant", "codemcp.oauth.revoke", "g-1", st)).toBe(true);
+    const revoked = state({ oauthGrants: grants([{ ...GRANT, status: "revoked" }]) });
+    expect(knownTarget("grant", "codemcp.oauth.deleteRevoked", "g-1", st)).toBe(false);
+    expect(knownTarget("grant", "codemcp.oauth.deleteRevoked", "g-1", revoked)).toBe(true);
+    expect(knownTarget("grant", "codemcp.oauth.deleteRevoked", "g-9", revoked)).toBe(false);
+    expect(decodeWebviewMessage({ type: "action", action: "oauth.deleteRevoked", target: "g-1" })).toMatchObject({ action: "oauth.deleteRevoked", target: "g-1" });
+
     expect(knownTarget("grant", "codemcp.oauth.revoke", "g-9", st)).toBe(false);
     expect(knownTarget("grant", "codemcp.oauth.revoke", "g-1", state())).toBe(false);
     expect(decodeWebviewMessage({ type: "action", action: "oauth.revoke" })).toBeUndefined(); // a revoke needs a target

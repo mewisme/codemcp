@@ -1009,6 +1009,18 @@ impl OAuthManager {
         Ok(json!({"revoked": revoked}))
     }
 
+    /// `oauth.deleteRevoked`: forget only an already revoked grant. The
+    /// revocation fence has already fired; no principal is reactivated.
+    pub fn delete_revoked(&self, p: &Value) -> Result<Value, ProtocolError> {
+        let id = p
+            .get("grantId")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty() && s.len() <= 128)
+            .ok_or_else(|| bad("grantId is required"))?;
+        let deleted = self.server()?.delete_revoked_grant(id);
+        Ok(json!({"deleted": deleted}))
+    }
+
     /// `oauth.clients`: owner-created clients (never their secrets).
     pub fn clients(&self) -> Result<Value, ProtocolError> {
         let server = self.server()?;
