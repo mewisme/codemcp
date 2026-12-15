@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/protocol", "crates/mcp", "crates/coordinator", "crates/trace", "crates/gateway", "crates/native-workspace", "crates/openai-tunnel", "crates/cloudflare", "crates/memory", "crates/agents", "crates/path-policy", "crates/llm-api", "crates/agent-runtime", "crates/browser", "crates/web-agent", "crates/ast", "crates/edit", "crates/diff", "crates/vcs", "crates/oauth", "crates/cf-tunnel", "crates/telegram", "crates/prompts", "crates/shell-worker", "crates/shell-engine", "crates/shell-utils", "crates/shell-vfs", "crates/shell-xfs", "crates/shell-iso", "crates/shell-textdiff", "crates/shell-xutf", "crates/shell-grep-searcher", "crates/shell-jaq-core", "crates/shell-jaq-json", "crates/shell-jaq-std"]
+members = ["crates/protocol", "crates/mcp", "crates/coordinator", "crates/trace", "crates/gateway", "crates/native-workspace", "crates/openai-tunnel", "crates/cloudflare", "crates/memory", "crates/agents", "crates/path-policy", "crates/llm-api", "crates/agent-runtime", "crates/browser", "crates/camoufox", "crates/web-agent", "crates/ast", "crates/edit", "crates/diff", "crates/vcs", "crates/oauth", "crates/cf-tunnel", "crates/telegram", "crates/prompts", "crates/shell-worker", "crates/shell-engine", "crates/shell-utils", "crates/shell-vfs", "crates/shell-xfs", "crates/shell-iso", "crates/shell-textdiff", "crates/shell-xutf", "crates/shell-grep-searcher", "crates/shell-jaq-core", "crates/shell-jaq-json", "crates/shell-jaq-std"]
 
 [workspace.package]
 version = "0.3.0"
