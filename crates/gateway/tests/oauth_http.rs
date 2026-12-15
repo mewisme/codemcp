@@ -2283,3 +2283,133 @@ async fn a_replayed_refresh_token_fences_the_managed_agents_its_grant_controls()
     );
     wait_cancelled(&e, &id).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn owner_created_client_authenticates_with_basic_or_post_and_dies_with_its_deletion() {
+    use base64::Engine as _;
+    let e = env("oauth-static", &["read"], Act::Approve(vec!["read"])).await;
+    let redirect = "https://gemini.example/oauth/callback";
+    let made =
+        e.w.request(
+            "oauth.clientCreate",
+            json!({"name": "Gemini", "redirectUris": [redirect]}),
+        )
+        .await
+        .payload;
+    let id = made["client"]["clientId"].as_str().unwrap().to_owned();
+    let secret = made["clientSecret"].as_str().unwrap().to_owned();
+    let listed = e.w.request("oauth.clients", json!({})).await.payload;
+    assert_eq!(listed["clients"][0]["clientId"], id.as_str());
+    assert!(!listed.to_string().contains(&secret));
+
+    let reg = Reg {
+        client_id: id.clone(),
+        redirect: redirect.to_owned(),
+    };
+    let code_for = |seed: &'static str| {
+        let (e, reg) = (&e, &reg);
+        async move {
+            let pk = pkce(seed);
+            let done = authorize(e, reg, "read", &pk, "st").await;
+            (param(&done, "code").unwrap(), pk)
+        }
+    };
+    let basic = |s: &str| {
+        format!(
+            "Basic {}",
+            base64::engine::general_purpose::STANDARD.encode(format!("{id}:{s}"))
+        )
+    };
+    let token = |code: &str, pk: &Pkce, auth: Option<String>, body_id: bool| {
+        let mut form = url::form_urlencoded::Serializer::new(String::new());
+        for (k, v) in [
+            ("grant_type", "authorization_code"),
+            ("code", code),
+            ("redirect_uri", redirect),
+            ("code_verifier", pk.verifier.as_str()),
+            ("resource", e.mcp_url.as_str()),
+        ] {
+            form.append_pair(k, v);
+        }
+        if body_id {
+            form.append_pair("client_id", &id);
+        }
+        let mut r = e
+            .http
+            .post(e.url("/token"))
+            .header("content-type", "application/x-www-form-urlencoded");
+        if let Some(a) = auth {
+            r = r.header("authorization", a);
+        }
+        let body = form.finish();
+        async move { r.body(body).send().await.unwrap() }
+    };
+
+    // client_secret_basic: id and secret only in the header
+    let (code, pk) = code_for("basic").await;
+    assert_eq!(
+        token(&code, &pk, Some(basic("wrong")), false)
+            .await
+            .status(),
+        401
+    );
+    let (code, pk) = code_for("basic2").await;
+    assert_eq!(token(&code, &pk, None, true).await.status(), 401);
+    let r = token(&code, &pk, Some(basic(&secret)), false).await;
+    assert_eq!(r.status(), 200);
+    let tok: Value = r.json().await.unwrap();
+    assert_eq!(
+        e.call(
+            tok["access_token"].as_str().unwrap(),
+            "workspace_info",
+            json!({})
+        )
+        .await
+        .status(),
+        200
+    );
+
+    // credentials sent twice are refused
+    let (code, pk) = code_for("both").await;
+    assert_eq!(
+        token(&code, &pk, Some(basic(&secret)), true).await.status(),
+        400
+    );
+
+    // client_secret_post
+    let (code, pk) = code_for("post").await;
+    let r = e
+        .post_form(
+            "/token",
+            &[
+                ("grant_type", "authorization_code"),
+                ("code", &code),
+                ("redirect_uri", redirect),
+                ("client_id", &id),
+                ("client_secret", &secret),
+                ("code_verifier", &pk.verifier),
+                ("resource", &e.mcp_url),
+            ],
+        )
+        .await;
+    assert_eq!(r.status(), 200);
+
+    // deleting the client revokes what it holds
+    let gone =
+        e.w.request("oauth.clientDelete", json!({"clientId": id}))
+            .await
+            .payload;
+    assert_eq!(gone["deleted"], true);
+    assert_eq!(gone["revoked"], 2);
+    assert_eq!(
+        e.call(
+            tok["access_token"].as_str().unwrap(),
+            "workspace_info",
+            json!({})
+        )
+        .await
+        .status(),
+        401
+    );
+    e.g.shutdown().await;
+}

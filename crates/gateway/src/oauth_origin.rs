@@ -623,6 +623,43 @@ async fn form_of(req: Request) -> Result<Vec<(String, String)>, Response> {
     Ok(form)
 }
 
+/// RFC 6749 §2.3.1 `client_secret_basic`: folds the `Authorization: Basic` credentials into the form as
+/// `client_id` and `client_secret`, so the server sees one shape. Sending credentials twice is refused.
+fn apply_basic_auth(headers: &HeaderMap, form: &mut Vec<(String, String)>) -> Result<(), Response> {
+    use base64::Engine as _;
+    let Some(value) = hdr(headers, "authorization") else {
+        return Ok(());
+    };
+    let Some(encoded) = value
+        .split_once(' ')
+        .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("basic"))
+        .map(|(_, rest)| rest.trim())
+    else {
+        return Ok(());
+    };
+    let invalid = || oauth_error(401, "invalid_client", "malformed client credentials");
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .ok()
+        .and_then(|b| String::from_utf8(b).ok())
+        .ok_or_else(invalid)?;
+    let (id, secret) = decoded.split_once(':').ok_or_else(invalid)?;
+    // Issued ids and secrets are unreserved characters only, so no percent-decoding is needed to match them.
+    if form
+        .iter()
+        .any(|(k, _)| k == "client_id" || k == "client_secret")
+    {
+        return Err(oauth_error(
+            400,
+            "invalid_request",
+            "client credentials must use one method",
+        ));
+    }
+    form.push(("client_id".to_owned(), id.to_owned()));
+    form.push(("client_secret".to_owned(), secret.to_owned()));
+    Ok(())
+}
+
 async fn token_post(
     State(st): State<Arc<State_>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,

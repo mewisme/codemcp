@@ -441,6 +441,78 @@ impl Store {
         }))
     }
 
+    /// Stores an owner-created client. False when the limit is reached.
+    pub(crate) fn insert_static_client(&self, c: &StaticClientRow) -> Result<bool, StoreError> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let n: i64 = tx.query_row("SELECT COUNT(*) FROM static_clients", [], |r| r.get(0))?;
+        if n >= MAX_STATIC_CLIENTS {
+            return Ok(false);
+        }
+        let uris = serde_json::to_string(&c.redirect_uris)
+            .map_err(|e| StoreError::Sqlite(e.to_string()))?;
+        tx.execute(
+            "INSERT INTO static_clients(client_id, name, redirect_uris, secret_hash, created_ms) \
+             VALUES(?1, ?2, ?3, ?4, ?5)",
+            params![c.client_id, c.name, uris, c.secret_hash, c.created_ms],
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// An owner-created client by id.
+    pub(crate) fn get_static_client(
+        &self,
+        id: &str,
+    ) -> Result<Option<StaticClientRow>, StoreError> {
+        let conn = self.lock();
+        Ok(conn
+            .query_row(
+                "SELECT client_id, name, redirect_uris, secret_hash, created_ms \
+                 FROM static_clients WHERE client_id = ?1",
+                [id],
+                static_client_from_row,
+            )
+            .optional()?)
+    }
+
+    /// Every owner-created client, oldest first.
+    pub(crate) fn list_static_clients(&self) -> Result<Vec<StaticClientRow>, StoreError> {
+        let conn = self.lock();
+        let mut stmt = conn.prepare(
+            "SELECT client_id, name, redirect_uris, secret_hash, created_ms \
+             FROM static_clients ORDER BY created_ms ASC, client_id ASC",
+        )?;
+        Ok(stmt
+            .query_map([], static_client_from_row)?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Deletes an owner-created client and revokes every grant it holds. `None` when the id is unknown.
+    pub(crate) fn delete_static_client(
+        &self,
+        id: &str,
+        now: i64,
+    ) -> Result<Option<Vec<RevokedRow>>, StoreError> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if tx.execute("DELETE FROM static_clients WHERE client_id = ?1", [id])? == 0 {
+            return Ok(None);
+        }
+        let live: Vec<RevokedRow> = {
+            let mut stmt = tx.prepare(
+                "SELECT id, client_id, issuer FROM grants WHERE client_id = ?1 AND revoked_ms IS NULL",
+            )?;
+            stmt.query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .collect::<rusqlite::Result<_>>()?
+        };
+        for (grant_id, _, _) in &live {
+            revoke_grant_tx(&tx, grant_id, now)?;
+        }
+        tx.commit()?;
+        Ok(Some(live))
+    }
+
     /// Creates the grant and its first token pair in one transaction.
     pub(crate) fn mint_initial(
         &self,
