@@ -1031,11 +1031,10 @@ impl OAuthManager {
     /// this response only.
     pub fn client_create(&self, p: &Value) -> Result<Value, ProtocolError> {
         let server = self.server()?;
-        let name = p
-            .get("name")
-            .and_then(Value::as_str)
-            .filter(|s| s.len() <= 200)
-            .ok_or_else(|| bad("name is required"))?;
+        let name = p.get("name").and_then(Value::as_str).unwrap_or("");
+        if name.len() > 200 {
+            return Err(bad("name is too long"));
+        }
         let uris: Vec<String> = p
             .get("redirectUris")
             .and_then(Value::as_array)
