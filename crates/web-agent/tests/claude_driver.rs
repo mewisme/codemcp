@@ -3,6 +3,8 @@
 //! pass. The fixture's turn markup is an UNVERIFIED guess (see `src/sites/claude/selectors.rs`).
 #![allow(missing_docs)]
 
+#[path = "support/backend.rs"]
+mod backend;
 #[path = "support/site_fixture.rs"]
 mod site_fixture;
 #[path = "support/web_env.rs"]
@@ -178,7 +180,10 @@ async fn a_visible_permission_prompt_is_detected_and_never_clicked() {
         "the driver clicked a permission prompt"
     );
     // The person decides on the page; the turn then completes.
-    e.tab.evaluate("window.__approve()").await.unwrap();
+    e.tab
+        .evaluate("document.dispatchEvent(new Event(\"mock-approve\"))")
+        .await
+        .unwrap();
     let r = run.await.unwrap().expect("turn after approval");
     assert_eq!(r.state, TurnState::Final);
     let seen = phases.lock().unwrap().clone();

@@ -3,6 +3,8 @@
 //! the machine's own headless Chrome/Edge. When no browser is installed the tests print SKIPPED and pass.
 #![allow(missing_docs)]
 
+#[path = "support/backend.rs"]
+mod backend;
 #[path = "support/site_fixture.rs"]
 mod site_fixture;
 #[path = "support/web_env.rs"]
@@ -164,7 +166,10 @@ async fn a_confirmation_prompt_is_detected_and_never_clicked() {
         0,
         "the driver clicked a confirmation"
     );
-    e.tab.evaluate("window.__approve()").await.unwrap();
+    e.tab
+        .evaluate("document.dispatchEvent(new Event(\"mock-approve\"))")
+        .await
+        .unwrap();
     let r = run.await.unwrap().expect("turn after the person confirmed");
     assert_eq!(r.state, TurnState::Final);
     assert!(

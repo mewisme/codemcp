@@ -3,12 +3,11 @@
 #![allow(dead_code, missing_docs)]
 
 use super::site_fixture::{Fixture, Site};
-use codemcp_browser::{AdapterId, Config, CurrentGeneration, Manager, OpenSpec, detect_executable};
+use codemcp_browser::{Manager, OpenSpec};
 use codemcp_web_agent::{
     Driver, DriverError, DriverOptions, ErrorCode, SessionTab, SiteAdapter, Tab, TurnRequest,
 };
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 pub const OWNER: &str = "agent-test";
@@ -26,19 +25,7 @@ pub struct Env {
 }
 
 pub async fn env(tag: &str, site: Site, make: MakeSite) -> Option<Env> {
-    let exe = detect_executable(None).or_else(|| {
-        println!("SKIPPED: no Chrome/Edge/Chromium installed");
-        None
-    })?;
-    let root = std::env::temp_dir().join(format!("cm-web-{tag}-{}", std::process::id()));
-    let mut cfg = Config::new(root);
-    cfg.settings.backend = AdapterId::External;
-    cfg.settings.external_enabled = true;
-    cfg.settings.external_executable = Some(exe);
-    cfg.settings.headless = true;
-    let cur = Arc::new(AtomicU64::new(1));
-    let current: CurrentGeneration = Arc::new(move || Some(cur.load(Ordering::SeqCst)));
-    let mgr = Manager::new(cfg, current, None);
+    let (mgr, adapter) = super::backend::manager(tag)?;
     let fx = Fixture::start(site);
     let info = mgr
         .open(OpenSpec {
@@ -46,7 +33,7 @@ pub async fn env(tag: &str, site: Site, make: MakeSite) -> Option<Env> {
             workspace: "ws1:test",
             generation: Some(1),
             window_id: "w1",
-            adapter: AdapterId::External,
+            adapter,
             provider: Some("web-test"),
             auth_profile: None,
             task_id: None,

@@ -90,6 +90,7 @@ user-query,model-response{border:1px solid #ccc;margin:4px;padding:4px}
   let generating = false;
   stop.addEventListener('click', ()=>{ post('/__stop'); generating=false; stop.classList.add('hidden'); const a=document.querySelector('.assistant-live'); if(a) a.remove(); });
   window.__approve = ()=>{ const d=document.getElementById('approval'); if (d) d.remove(); window.__resume && window.__resume(); };
+  document.addEventListener("mock-approve", window.__approve);
   send.addEventListener('click', ()=>{
     post('/__click');
     if (S.ignore_send) return;
