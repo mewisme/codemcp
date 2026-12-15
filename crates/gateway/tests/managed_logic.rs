@@ -339,6 +339,13 @@ async fn a_child_can_only_do_what_its_scopes_and_the_table_allow_and_only_in_its
         &c.mcp.call("read_file", json!({"path": "a.rs"})).await
     ));
     assert_eq!(h.log.exec.lock().unwrap().len(), before);
+    // The tab is closed right after the state change, not atomically with it.
+    for _ in 0..500 {
+        if c.launch.cancelled.load(Ordering::SeqCst) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     assert!(
         c.launch.cancelled.load(Ordering::SeqCst),
         "its tab was closed"
