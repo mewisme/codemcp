@@ -233,7 +233,7 @@ export function authenticationVerdict(st: UiState): { discovery: string; clients
 }
 
 function tabs(tab: AuthTab, v: OAuthView): Block {
-  return { t: "filters", label: t("presentation.oauth_page.authentication_sections"), items: AUTH_TABS.map((id) => ({ label: authTabLabel(id), ...(id === "clients" && v.status ? { count: v.status.grants.active } : {}), action: "ui.auth.tab" as const, target: id, active: id === tab })) };
+  return { t: "filters", tabs: true, label: t("presentation.oauth_page.authentication_sections"), items: AUTH_TABS.map((id) => ({ label: authTabLabel(id), ...(id === "clients" && v.status ? { count: v.status.grants.active } : {}), action: "ui.auth.tab" as const, target: id, active: id === tab })) };
 }
 
 function overviewTab(st: UiState, v: OAuthView): Block[] {

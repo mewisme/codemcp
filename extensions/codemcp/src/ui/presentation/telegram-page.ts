@@ -209,7 +209,7 @@ function activityResult(r: string): Badge {
 const attached = (st: UiState): boolean => st.snapshot.companion.state === "connected" && st.snapshot.link.state === "attached";
 
 function tabs(tab: TelegramTab, st: UiState): Block {
-  return { t: "filters", label: t("presentation.telegram_page.telegram_sections"), items: TELEGRAM_TABS.map((id) => ({ label: tabLabel(id), ...(id === "pairing" && (st.telegram?.counts.pending ?? 0) > 0 ? { count: st.telegram?.counts.pending ?? 0 } : id === "accounts" && st.telegram ? { count: st.telegram.counts.accounts } : {}), action: "ui.telegram.tab" as const, target: id, active: id === tab })) };
+  return { t: "filters", tabs: true, label: t("presentation.telegram_page.telegram_sections"), items: TELEGRAM_TABS.map((id) => ({ label: tabLabel(id), ...(id === "pairing" && (st.telegram?.counts.pending ?? 0) > 0 ? { count: st.telegram?.counts.pending ?? 0 } : id === "accounts" && st.telegram ? { count: st.telegram.counts.accounts } : {}), action: "ui.telegram.tab" as const, target: id, active: id === tab })) };
 }
 
 /** What is wrong with reading Telegram facts at all (no gateway, or an answer this editor could not read). */

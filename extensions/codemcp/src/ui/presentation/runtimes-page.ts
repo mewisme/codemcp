@@ -196,7 +196,6 @@ export function runtimesBlocks(st: UiState, forms: Forms): Block[] {
     if (f.settings.problems.length > 0) blocks.push({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.runtimes_page.some_settings_were_ignored"), text: f.settings.problems.map((p) => plain(p, 200)).join(" ") });
     const un = unavailable(f);
     if (un.length > 0) blocks.push({ t: "heading", text: t("presentation.runtimes_page.what_is_unavailable_and_why"), level: 2 }, { t: "steps", label: t("presentation.runtimes_page.unavailable_now"), bullets: true, items: un });
-    blocks.push({ t: "text", small: true, text: t("presentation.runtimes_page.this_host", { host: plain(f.platform, 30), value: f.remote !== null ? ` · ${t("ui.models.remote_remotename", { remoteName: plain(f.remote, 30) })}` : ` · ${t("common.local")}` }) });
     for (const a of f.assets) blocks.push(...bunBlocks(f, a, st.now));
     blocks.push(...pythonBlocks(f));
     if (f.grammars) blocks.push({ t: "heading", text: t("presentation.runtimes_page.syntax_grammars"), level: 2 }, { t: "facts", items: [

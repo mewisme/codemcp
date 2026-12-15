@@ -22,7 +22,7 @@ export const FORM_OF_TAB: Partial<Record<ConnTab, string>> = { openai: "connecti
 /** The Dashboard route example. A hint for the Cloudflare Dashboard only: the native connector answers requests in the gateway and never dials it. */
 export const DASHBOARD_SERVICE_HINT = "http://127.0.0.1:53138";
 
-const tabs = (tab: ConnTab): Block => ({ t: "filters", label: t("presentation.connections_page.connections"), items: CONN_TABS.map((id) => ({ label: tabLabel(id), action: "ui.connections.tab" as const, target: id, active: id === tab })) });
+const tabs = (tab: ConnTab): Block => ({ t: "filters", tabs: true, label: t("presentation.connections_page.connections"), items: CONN_TABS.map((id) => ({ label: tabLabel(id), action: "ui.connections.tab" as const, target: id, active: id === tab })) });
 
 function banner(s: Summary | undefined): Block[] {
   return s ? [{ t: "banner", tone: s.tone, icon: s.icon, title: `${s.title}: ${s.status}`, ...(s.detail ? { text: s.detail } : {}) }] : [];

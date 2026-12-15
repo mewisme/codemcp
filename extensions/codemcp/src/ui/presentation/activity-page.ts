@@ -257,7 +257,7 @@ function detail(st: UiState, trace: TraceView): Block[] {
   if (d === undefined) return [{ t: "text", text: t("common.loading") }];
   const tabLabel = (x: TraceTab): string => x === "overview" ? t("common.overview") : x === "input" ? t("presentation.activity_page.input") : x === "output" ? t("presentation.activity_page.output") : x === "changes" ? t("presentation.activity_page.changes") : x === "timeline" ? t("presentation.activity_page.timeline") : t("presentation.activity_page.artifacts");
   const blocks: Block[] = [
-    { t: "filters", label: t("presentation.activity_page.call_details"), items: TRACE_TABS.map((x) => ({ label: tabLabel(x), action: "ui.trace.tab" as const, target: x, active: trace.tab === x })) },
+    { t: "filters", tabs: true, label: t("presentation.activity_page.call_details"), items: TRACE_TABS.map((x) => ({ label: tabLabel(x), action: "ui.trace.tab" as const, target: x, active: trace.tab === x })) },
   ];
   switch (trace.tab) {
     case "overview": blocks.push(...overview(st, trace, d)); break;

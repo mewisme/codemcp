@@ -51,7 +51,7 @@ export type Block =
   | { t: "facts"; items: { k: string; v: string }[] }
   | { t: "buttons"; label: string; items: Button[]; layout?: "equal" | "related" | "fluid" }
   | { t: "disclosure"; summary: string; blocks: Block[]; open?: boolean }
-  | { t: "filters"; label: string; items: { label: string; count?: number; action: ActionId; target: string; active: boolean }[] }
+  | { t: "filters"; label: string; /** Drawn as section tabs (a line under the active one) instead of filter chips: the choices are pages, not a filter. */ tabs?: true; items: { label: string; count?: number; action: ActionId; target: string; active: boolean }[] }
   | { t: "steps"; label: string; items: string[]; bullets?: boolean }
   /** Preformatted plain text (a result, a reply): drawn as text, never as markup; the host has already neutralised control characters. */
   | { t: "pre"; label: string; text: string }

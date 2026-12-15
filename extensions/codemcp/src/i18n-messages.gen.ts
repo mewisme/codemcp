@@ -1119,7 +1119,6 @@ export interface Messages {
   "presentation.runtimes_page.the_runtimes_could_not_be_read": undefined;
   "presentation.runtimes_page.the_system_python": undefined;
   "presentation.runtimes_page.the_workspace_host_is_not_connected": undefined;
-  "presentation.runtimes_page.this_host": { host: Arg; value: Arg };
   "presentation.runtimes_page.this_platform_is_not_supported": undefined;
   "presentation.runtimes_page.this_workspace_is_not_trusted_so": undefined;
   "presentation.runtimes_page.turned_off_in_settings": undefined;

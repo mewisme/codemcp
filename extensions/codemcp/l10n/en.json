@@ -1129,7 +1129,6 @@
   "presentation.runtimes_page.the_runtimes_could_not_be_read": "The runtimes could not be read",
   "presentation.runtimes_page.the_system_python": "the system Python",
   "presentation.runtimes_page.the_workspace_host_is_not_connected": "The workspace host is not connected",
-  "presentation.runtimes_page.this_host": "This host: {host}{value}.",
   "presentation.runtimes_page.this_platform_is_not_supported": "this platform is not supported",
   "presentation.runtimes_page.this_workspace_is_not_trusted_so": "This workspace is not trusted, so eval and the other tools that run code stay off until you trust the folder.",
   "presentation.runtimes_page.turned_off_in_settings": "Turned off in settings",

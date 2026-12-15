@@ -240,6 +240,18 @@ export function BlockView({ b }: { b: Block }): React.ReactNode {
     case "filters": {
       // One option of the group is always the active one (the host keeps the state), so it is a single-choice group.
       const active = b.items.find((f) => f.active);
+      if (b.tabs === true) {
+        const text = (f: (typeof b.items)[number]): string => `${f.label}${f.count !== undefined ? ` (${f.count})` : ""}`;
+        return (
+          <Tabs value={active === undefined ? "" : `${active.action}:${active.target}`} onValueChange={(v) => { const f = b.items.find((x) => `${x.action}:${x.target}` === v); if (f !== undefined) press({ label: f.label, action: f.action, target: f.target }); }} className="cc-tabs my-3">
+            <TabsList variant="line" aria-label={b.label} className="group-data-horizontal/tabs:h-auto w-full flex-wrap justify-start border-b p-0">
+              {b.items.map((f) => (
+                <TabsTrigger key={`${f.action}:${f.target}`} value={`${f.action}:${f.target}`} data-key={`${f.action}:${f.target}`} aria-controls={undefined} className="h-auto max-w-full flex-none px-3 py-1.5 text-[length:1em] whitespace-nowrap">{text(f)}</TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
+        );
+      }
       return (
         <ToggleGroup type="single" variant="outline" size="sm" spacing={1} aria-label={b.label} value={active === undefined ? "" : `${active.action}:${active.target}`}
           onValueChange={(v) => { const f = b.items.find((x) => `${x.action}:${x.target}` === v); if (f !== undefined) press({ label: f.label, action: f.action, target: f.target }); }} className="cc-segments">

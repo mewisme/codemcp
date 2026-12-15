@@ -165,10 +165,6 @@ describe("every state the host can report", () => {
     expect(banners(bs).find((b) => b.title === "Some settings were ignored")!.text).toContain("maxCacheSizeMB");
   });
 
-  it("a remote host is named: the numbers describe that host", () => {
-    expect(text(page(facts({ platform: "linux-x64", remote: "wsl" })))).toContain("remote (wsl)");
-  });
-
   it("the grammar summary comes from the host's grammar status", () => {
     const bs = page(facts({ grammars: { release: "r1", total: 40, linked: 10, installed: 3, notInstalled: 27, invalid: 1, downloadsAllowed: false } }));
     expect(facts_(bs, "Syntax grammars")).toMatchObject({ Languages: "40", "Built in": "10", "Downloaded and verified": "3", "Not installed": "27", Damaged: "1", Downloads: "Off (setting codemcp.ast.downloadGrammars)" });
