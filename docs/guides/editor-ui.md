@@ -38,7 +38,7 @@ backend (ChatGPT Web, Claude Web, Gemini Web), a *chat task* is the workflow you
 | Operations | a table of everything CodeMCP runs for this workspace (tool calls, processes, test runs, debug sessions, browser sessions, chat tasks, code kernels and cells, program downloads): caller, how it arrived, state, duration, whether a stop was requested or confirmed; filters by kind and state; what blocks Deactivate; approvals waiting (metadata only); the newest execution logs with kind, state, size and age ([guide](permissions-and-operations.md#execution-logs)) | Stop… (per row; a disabled Stop says why), Open log (per row that has a log), Stop eligible & Deactivate…, Clean up completed terminals, Clear logs of this workspace / of all workspaces, Reconcile workspace… (unknown outcomes only) |
 | Permissions | the five modes as a radio group, a matrix of what each mode does per category (words, not colour), what no mode changes, the current mode's meaning | choose a mode (Full Control asks you to confirm), Reset to Ask for Approval |
 | Chat Tasks | the manual-workflow note first, filters (All, Needs you, In progress, Blocked or failed, Finished), the task list, and for the chosen task its status, provider, chat mode, attempt, parent, whether a reply is stored (never its text), and the four steps of a chat task | Open chat, Copy prompt, Paste reply, Sign in, Cancel…, Start again…, Show reply (opens it as untrusted text in an editor) |
-| Managed Agents | the tree of managed agents with a state word and meaning each, and for the chosen agent its backend and current route, failover history, usage, attempts, progress, journal, the canonical result and, separately and folded, the last visible reply of a chat page; the setup of the first (ChatGPT Web) backend as in earlier releases | Enable…, Disable…, Check readiness, Set connector…, Choose browser…, Chrome profile folder…, Agents at once…, Cancel agent…, Copy result, Open in Operations |
+| Managed Agents | the tree of managed agents with a state word and meaning each, and for the chosen agent its backend and current route, failover history, usage, attempts, progress, journal, the canonical result and, separately and folded, the last visible reply of a chat page; a per-backend readiness table that links to the Agent backends page | Cancel agent, Copy result, Open in Operations, Open Agent backends |
 | Agent backends | where managed agents may run, and nothing else: one card per backend (ChatGPT Web, Claude Web, Gemini Web, Model API) with its state, capacity and scope limit and, on a web backend, its **account** (sign-in state, when it was last verified, and for ChatGPT and Claude the privacy mode its chats use), the readiness checks, the failover order, how agents are placed (agents at once, helper agents, fallback for named backends, the guard for unclaimed sessions), paths agents may never touch, the model endpoints with their accounts and models, the default models by kind of work and the budget per agent ([guide](agent-backends.md)) | Enable, Disable, Check readiness, Sign in, Done signing in, Check sign-in, Disconnect, Forget sign-in data…, Set scope limit, Set budget, Move up / down, Set agents at once, Set helper agents, Deny a path, Add / Edit / Test / Remove an endpoint, Find models, Add a model, Add an account, Set key, Set models, Set default effort |
 | Browser | Integrated Browser as the default, the installed-browser opt-in, each adapter's real state, open sessions | Choose backend, Test, Choose installed browser, Rescan, Turn installed browsers off, Close all sessions |
 | Connections | how a client or a hosted service reaches CodeMCP: one row per transport (OpenAI Secure Tunnel, Cloudflare Named, Cloudflare Quick, Local MCP) with its real state and one **Configure** action; each opens its own screen with the form that edits it (see Forms) | Test connection, Reconnect, Start/Stop Quick, Copy connection (asks first) |
@@ -138,21 +138,10 @@ Chat Tasks ("you send and paste").
 
 **Control Center → Managed Agents.**
 
-- *Setup.* The status is one of **Not enabled**, **Not ready: <the first failing check in words>** (for example *you are not
-  signed in to ChatGPT*) or **Ready**. Ready needs the gateway to say ready, every check to pass and storage to have no error; a
-  check the gateway did not report counts as not passed. The checklist shows **Managed agents enabled**, **Browser (Chrome profile
-  / VS Code Integrated Browser)**, **Signed in to ChatGPT**, **Connector "<name>" verified** and **Storage** as Passed, Failed or
-  Not reported, with the gateway's detail. *Check readiness* shows a progress notification (about 30 s: it opens a Temporary
-  Chat in a fresh tab and sends no message). The settings are shown as given: connector name and optional app id, the browser
-  (**Chrome profile (installed browser)** or **VS Code Integrated Browser**), the Chrome profile folder and 1 to 4 agents at once.
-  CodeMCP never signs in for you and never reads or shows a secret. The setup shown here is the first (ChatGPT Web) backend's; the
-  other backends are set up on Agent backends.
-- *Enable….* Opens a Quick Pick with the terms: "Managed agents automate chatgpt.com in a browser. OpenAI's Terms of Use do not
-  permit automated use of ChatGPT. This is your decision and your risk; it can stop working whenever ChatGPT's page changes.
-  CodeMCP never signs in for you and never automates CAPTCHA, MFA or passkeys." **Cancel** is the first and default line; only
-  **I understand, enable** sends `managed.configure` with `acknowledgeTerms`. If no connector name is set it is asked first
-  (nothing is sent before the terms are accepted). A refusal from the gateway is shown as it said it and nothing changes.
-  *Disable…* asks first and says running agents are not stopped by it.
+- *Backends.* A table of every backend with its state and a link to **Agent backends**, where each web backend card holds its
+  account (sign in, check), connector name and the other settings, and where a backend is turned on or off. The checklist, the
+  terms question and the connector name are per backend there, not here; CodeMCP never signs in for you and never reads or shows a
+  secret.
 - *Agent backends.* Enabling a backend on the Agent backends page asks the same question (its terms risk, with **Cancel** the default
   and **I understand, enable**) for the three web backends; the `model-api` backend needs no acknowledgement.
 - *Agents.* A tree (parent, then its subagents) with the state as a word and an icon, its one-line meaning, attempt and turn, the
