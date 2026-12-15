@@ -15,6 +15,8 @@ use std::time::Duration;
 pub(crate) struct CfTab {
     pub id: String,
     pub page: Page,
+    /// Init scripts registered for this tab (they accumulate and end with the tab).
+    pub inits: Mutex<Vec<String>>,
 }
 
 struct TabSet {
@@ -23,7 +25,6 @@ struct TabSet {
 }
 
 /// A Camoufox browser process and the tabs a session owns.
-#[expect(dead_code, reason = "the tab operations arrive with the tab tools")]
 pub(crate) struct CfConn {
     pub browser: Browser,
     /// Context every tab of a private session opens in (one window: tabs share cookies and storage); `None` is the
@@ -35,14 +36,20 @@ pub(crate) struct CfConn {
     pub remove_dir: Option<PathBuf>,
     /// The right to run a browser on the profile; released when the session is dropped.
     pub _lease: Option<ProfileLease>,
+    /// The browser was started with `allowMainWorld`: `mw:` scripts may run in the page's own world.
+    pub main_world: bool,
 }
 
-#[expect(dead_code, reason = "the tab operations arrive with the tab tools")]
 impl CfConn {
     fn tabs(&self) -> std::sync::MutexGuard<'_, TabSet> {
         self.tabs
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The browser context the tabs live in (`None`: the default context of a persistent profile).
+    pub(crate) fn context(&self) -> Option<&str> {
+        self.context.as_deref()
     }
 
     /// The tab operations act on.
@@ -89,6 +96,7 @@ impl CfConn {
         let tab = Arc::new(CfTab {
             id: id.clone(),
             page,
+            inits: Mutex::default(),
         });
         let mut t = self.tabs();
         t.list.push(tab.clone());
@@ -284,14 +292,14 @@ impl Conn {
     }
 
     /// Base64 PNG of the visible page.
-    pub(crate) async fn screenshot(&self) -> Result<String, String> {
+    pub(crate) async fn screenshot(&self, full_page: bool) -> Result<String, String> {
         match self {
             Self::Cdp(c) => {
                 let r = c
                     .cdp
                     .call(
                         "Page.captureScreenshot",
-                        json!({"format": "png"}),
+                        json!({"format": "png", "captureBeyondViewport": full_page}),
                         Some(&c.page),
                         Duration::from_secs(30),
                     )
@@ -306,7 +314,7 @@ impl Conn {
                 let png = c
                     .active_tab()
                     .page
-                    .screenshot(false)
+                    .screenshot(full_page)
                     .await
                     .map_err(|e| e.to_string())?;
                 Ok(base64::engine::general_purpose::STANDARD.encode(png))
@@ -349,18 +357,27 @@ pub(crate) struct CfLaunch {
     pub keep_profile: bool,
     pub headless: bool,
     pub lease: ProfileLease,
+    pub main_world: bool,
     pub env: std::collections::BTreeMap<String, String>,
 }
 
 /// Starts Camoufox for one session and opens its first tab.
 pub(crate) async fn launch_camoufox(l: CfLaunch) -> Result<Conn, crate::error::BrowserError> {
     use crate::error::BrowserError;
+    let mut env = l.env;
+    if l.main_world {
+        env.extend(
+            codemcp_camoufox::CamouConfig::new()
+                .allow_main_world(true)
+                .env(),
+        );
+    }
     let options = codemcp_camoufox::LaunchOptions {
         executable: l.exe,
         profile_dir: l.profile.clone(),
         headless: l.headless,
         args: Vec::new(),
-        env: l.env,
+        env,
         prefs: Vec::new(),
         persistent: l.keep_profile,
         ready_timeout: Duration::from_secs(40),
@@ -405,6 +422,7 @@ pub(crate) async fn launch_camoufox(l: CfLaunch) -> Result<Conn, crate::error::B
     let first = Arc::new(CfTab {
         id: "t1".to_owned(),
         page,
+        inits: Mutex::default(),
     });
     Ok(Conn::Camoufox(CfConn {
         browser,
@@ -416,5 +434,6 @@ pub(crate) async fn launch_camoufox(l: CfLaunch) -> Result<Conn, crate::error::B
         seq: AtomicU64::new(2),
         remove_dir,
         _lease: Some(l.lease),
+        main_world: l.main_world,
     }))
 }

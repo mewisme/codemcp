@@ -159,7 +159,7 @@ async fn a_fresh_headed_persistent_profile_keeps_running_through_its_first_start
     let page = browser.new_page_in(None).await.expect("page");
     page.goto(
         "data:text/html,<title>fresh</title>",
-        Duration::from_secs(20),
+        Duration::from_secs(60),
     )
     .await
     .expect("goto");

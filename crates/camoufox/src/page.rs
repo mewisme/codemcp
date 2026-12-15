@@ -62,6 +62,14 @@ impl Page {
                             );
                         }
                     }
+                    Ok(event)
+                        if event.method == "Browser.detachedFromTarget"
+                            && event.params.get("sessionId").and_then(Value::as_str)
+                                == Some(s.as_str()) =>
+                    {
+                        st.lock().unwrap_or_else(|e| e.into_inner()).detached = true;
+                        ch.notify_waiters();
+                    }
                     Ok(_) => {}
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
                     Err(_) => break,
@@ -277,17 +285,19 @@ impl Page {
             .map(drop)
     }
 
-    /// Closes this tab.
+    /// Closes this tab and waits until the browser reports it gone.
     pub async fn close(&self) -> Result<()> {
-        self.conn
-            .call(
-                None,
-                "Browser.removeTarget",
-                json!({"targetId": self.target_id}),
-                COMMAND_TIMEOUT,
-            )
+        self.call("Page.close", json!({"runBeforeUnload": false}))
+            .await?;
+        match self
+            .wait_for("tab to close", Duration::from_secs(10), |s| {
+                s.detached.then_some(())
+            })
             .await
-            .map(drop)
+        {
+            Ok(()) | Err(Error::Closed(_)) => Ok(()),
+            Err(e) => Err(e),
+        }
     }
 }
 

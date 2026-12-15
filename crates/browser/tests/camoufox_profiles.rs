@@ -348,6 +348,7 @@ async fn window_mode_follows_the_profile_and_overrides_need_permission() {
         profile: ProfileChoice::Persisted(&rec.id),
         headless,
         login: false,
+        main_world: false,
     };
     // The profile default is headless; a per-session headed override is refused until the profile allows it.
     assert!(
@@ -387,6 +388,7 @@ async fn window_mode_follows_the_profile_and_overrides_need_permission() {
         profile: ProfileChoice::Persisted(&rec.id),
         headless: Some(true),
         login: true,
+        main_world: false,
     };
     let l = m.open_with(spec("c", &url), login).await.expect("login");
     assert_eq!(m.summaries()[0].headless, Some(false));

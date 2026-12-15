@@ -16,7 +16,7 @@ use crate::launch::{
     CALL, Connection, ExternalLaunch, SharedBrowser, connect_integrated, launch_external,
     open_shared, record_name,
 };
-use crate::page::{SNAPSHOT_JS, focus_js, locate_js, valid_ref};
+use crate::page::{ElementRef, focus_js, locate_js, snapshot_js, valid_ref};
 use crate::policy::{check_url, within_origins};
 use crate::profile::{
     ProfileError, ProfileKind, ProfileLease, ProfileManager, ProfileRecord, effective_headless,
@@ -126,6 +126,62 @@ pub struct OpenExtras<'a> {
     pub headless: Option<bool>,
     /// A person signs in by hand: the window is visible whatever the profile prefers.
     pub login: bool,
+    /// Start the browser with main-world access, so `browser_evaluate` and init scripts may run in the page's own
+    /// JavaScript world. Off by default: the default world is isolated from page scripts.
+    pub main_world: bool,
+}
+
+/// Names what an operation acts on: the caller's session and, optionally, one of its tabs (the active tab otherwise).
+#[derive(Debug, Clone, Copy)]
+pub struct Tgt<'a> {
+    /// Calling principal.
+    pub owner: &'a str,
+    /// Activation generation the caller is bound to.
+    pub generation: Option<u64>,
+    /// Session id.
+    pub session: &'a str,
+    /// Tab id; `None` is the active tab.
+    pub tab: Option<&'a str>,
+}
+
+impl<'a> Tgt<'a> {
+    /// The active tab of a session.
+    pub fn new(owner: &'a str, generation: Option<u64>, session: &'a str) -> Self {
+        Self {
+            owner,
+            generation,
+            session,
+            tab: None,
+        }
+    }
+
+    /// The named tab (`None` keeps the active one).
+    #[must_use]
+    pub fn tab(mut self, tab: Option<&'a str>) -> Self {
+        self.tab = tab;
+        self
+    }
+}
+
+/// How a tool points at a place on the page.
+#[derive(Debug, Clone, Copy)]
+pub enum Pick<'a> {
+    /// A reference (`e3`) from the latest snapshot of the tab.
+    Ref(&'a str),
+    /// A CSS selector; the first visible match.
+    Selector(&'a str),
+    /// Exact viewport coordinates.
+    Point(f64, f64),
+}
+
+/// A selector is plain bounded text (it is embedded in a script as a literal, never as code).
+pub(crate) fn valid_selector(s: &str) -> Result<(), BrowserError> {
+    if s.is_empty() || s.len() > 500 || s.chars().any(char::is_control) {
+        return Err(BrowserError::InvalidRequest(
+            "a selector is 1-500 characters without control characters".to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 /// An installed browser an owner-level runtime chose explicitly for its own sessions (independent of the user's
@@ -204,24 +260,69 @@ pub struct SessionSummary {
 /// A page snapshot as JSON: `url`, `title`, `text`, `elements`.
 pub type Snapshot = Value;
 
-struct Session {
-    id: String,
-    owner: String,
-    workspace: String,
-    generation: Option<u64>,
-    window_id: String,
-    adapter: AdapterId,
-    provider: Option<String>,
-    auth_profile: Option<String>,
-    task_id: Option<String>,
-    profile: Option<(String, ProfileKind)>,
-    headless: Option<bool>,
-    allowed_origins: Option<Vec<String>>,
-    created_ms: u64,
-    last_used_ms: AtomicU64,
-    conn: Conn,
-    op: tokio::sync::Mutex<()>,
-    closing: watch::Sender<bool>,
+pub(crate) struct Session {
+    pub(crate) id: String,
+    pub(crate) owner: String,
+    pub(crate) workspace: String,
+    pub(crate) generation: Option<u64>,
+    pub(crate) window_id: String,
+    pub(crate) adapter: AdapterId,
+    pub(crate) provider: Option<String>,
+    pub(crate) auth_profile: Option<String>,
+    pub(crate) task_id: Option<String>,
+    pub(crate) profile: Option<(String, ProfileKind)>,
+    pub(crate) headless: Option<bool>,
+    pub(crate) allowed_origins: Option<Vec<String>>,
+    pub(crate) created_ms: u64,
+    pub(crate) last_used_ms: AtomicU64,
+    pub(crate) conn: Conn,
+    pub(crate) op: tokio::sync::Mutex<()>,
+    pub(crate) closing: watch::Sender<bool>,
+    /// Snapshot generations handed out in this session.
+    pub(crate) snap_seq: AtomicU64,
+    /// Reference numbers handed out in this session (they continue across snapshots).
+    pub(crate) ref_seq: AtomicU64,
+    /// Latest snapshot generation per tab (element references are valid for exactly that one).
+    pub(crate) gens: Mutex<HashMap<String, u64>>,
+}
+
+impl Session {
+    /// Generation of the latest snapshot of the active tab (`0` when none was taken).
+    pub(crate) fn gen_of(&self) -> u64 {
+        lock(&self.gens)
+            .get(&self.conn.target())
+            .copied()
+            .unwrap_or(0)
+    }
+
+    pub(crate) fn next_gen(&self) -> u64 {
+        self.snap_seq.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    pub(crate) fn set_gen(&self, g: u64) {
+        lock(&self.gens).insert(self.conn.target(), g);
+    }
+
+    /// First reference number of the next snapshot (wraps long before the 6-digit limit of the tool schema).
+    pub(crate) fn ref_start(&self) -> u64 {
+        let n = self.ref_seq.load(Ordering::SeqCst);
+        if n > 900_000 {
+            self.ref_seq.store(0, Ordering::SeqCst);
+            return 0;
+        }
+        n
+    }
+
+    /// Records how many references a snapshot handed out.
+    pub(crate) fn advance_refs(&self, v: &Value) {
+        let n = v["elements"].as_array().map_or(0, Vec::len) as u64;
+        self.ref_seq.fetch_add(n, Ordering::SeqCst);
+    }
+
+    /// Forgets the snapshot generation of a tab that was closed.
+    pub(crate) fn forget_gen(&self, tab: &str) {
+        lock(&self.gens).remove(tab);
+    }
 }
 
 struct Inner {
@@ -269,7 +370,7 @@ fn strip_query(url: &str) -> String {
     url.split(['?', '#']).next().unwrap_or("").to_owned()
 }
 
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+pub(crate) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
@@ -608,6 +709,9 @@ impl Manager {
             conn,
             op: tokio::sync::Mutex::new(()),
             closing,
+            snap_seq: AtomicU64::new(0),
+            ref_seq: AtomicU64::new(0),
+            gens: Mutex::default(),
         });
         lock(&self.inner.sessions).insert(id.clone(), session.clone());
         if let Some(u) = spec.url
@@ -835,7 +939,7 @@ impl Manager {
                 let headless = mode(true, true)?;
                 let (pid, dir, lease) = pm.new_private().map_err(profile_failure)?;
                 let conn = self
-                    .start_camoufox(exe, dir, false, headless, lease)
+                    .start_camoufox(exe, dir, false, headless, lease, extras.main_world)
                     .await?;
                 return Ok(Connected {
                     conn,
@@ -860,7 +964,9 @@ impl Manager {
         };
         let rec = rec.ok_or_else(|| BrowserError::Failed("no profile".to_owned()))?;
         let dir = pm.dir_of(&rec);
-        let conn = self.start_camoufox(exe, dir, true, headless, lease).await?;
+        let conn = self
+            .start_camoufox(exe, dir, true, headless, lease, extras.main_world)
+            .await?;
         Ok(Connected {
             conn,
             profile: Some((rec.id, rec.kind)),
@@ -875,6 +981,7 @@ impl Manager {
         keep_profile: bool,
         headless: bool,
         lease: ProfileLease,
+        main_world: bool,
     ) -> Result<Conn, BrowserError> {
         launch_camoufox(CfLaunch {
             exe,
@@ -882,12 +989,13 @@ impl Manager {
             keep_profile,
             headless,
             lease,
+            main_world,
             env: std::collections::BTreeMap::new(),
         })
         .await
     }
 
-    fn live(&self, s: &Session) -> Result<(), BrowserError> {
+    pub(crate) fn live(&self, s: &Session) -> Result<(), BrowserError> {
         if *s.closing.borrow() {
             return Err(BrowserError::Cancelled);
         }
@@ -903,7 +1011,7 @@ impl Manager {
     }
 
     /// The fence immediately before a side effect: the generation must STILL be the active one.
-    async fn fence_effect(&self, s: &Session) -> Result<(), BrowserError> {
+    pub(crate) async fn fence_effect(&self, s: &Session) -> Result<(), BrowserError> {
         match self.live(s) {
             Ok(()) => {
                 s.last_used_ms.store(now_ms(), Ordering::Relaxed);
@@ -919,7 +1027,7 @@ impl Manager {
     }
 
     /// Looks a session up for `owner`; other callers' sessions and unknown ids are indistinguishable.
-    async fn session(
+    pub(crate) async fn session(
         &self,
         owner: &str,
         generation: Option<u64>,
@@ -936,7 +1044,7 @@ impl Manager {
         Ok(s)
     }
 
-    async fn lock_op<'a>(
+    pub(crate) async fn lock_op<'a>(
         &self,
         s: &'a Session,
     ) -> Result<tokio::sync::MutexGuard<'a, ()>, BrowserError> {
@@ -952,7 +1060,7 @@ impl Manager {
         }
     }
 
-    async fn eval(&self, s: &Session, expression: &str) -> Result<String, BrowserError> {
+    pub(crate) async fn eval(&self, s: &Session, expression: &str) -> Result<String, BrowserError> {
         let r = s
             .conn
             .eval(expression, false, CALL)
@@ -967,7 +1075,7 @@ impl Manager {
     }
 
     /// Maps a DevTools failure. A timeout of an effectful step is `Uncertain`: it may have happened.
-    fn failed(&self, s: &Session, e: &str, effect: bool) -> BrowserError {
+    pub(crate) fn failed(&self, s: &Session, e: &str, effect: bool) -> BrowserError {
         if s.conn.is_closed() {
             BrowserError::Crashed
         } else if e.ends_with("timed out") {
@@ -985,7 +1093,7 @@ impl Manager {
 
     /// Reads the page address and title, and enforces the session's origin policy: a provider session that ended up
     /// outside its allowed origins (a redirect, a link) is closed and the operation is denied.
-    async fn describe(&self, s: &Session) -> Result<SessionInfo, BrowserError> {
+    pub(crate) async fn describe(&self, s: &Session) -> Result<SessionInfo, BrowserError> {
         let v = self
             .eval(
                 s,
@@ -1026,8 +1134,14 @@ impl Manager {
         id: &str,
         url: &str,
     ) -> Result<SessionInfo, BrowserError> {
+        self.navigate_in(&Tgt::new(owner, generation, id), url)
+            .await
+    }
+
+    /// Like [`Self::navigate`], in the named tab.
+    pub async fn navigate_in(&self, t: &Tgt<'_>, url: &str) -> Result<SessionInfo, BrowserError> {
         check_url(url)?;
-        let s = self.session(owner, generation, id).await?;
+        let s = self.session(t.owner, t.generation, t.session).await?;
         if let Some(allowed) = &s.allowed_origins
             && !within_origins(url, allowed)
         {
@@ -1036,18 +1150,28 @@ impl Manager {
             ));
         }
         let _g = self.lock_op(&s).await?;
-        self.fence_effect(&s).await?;
+        self.select_tab(&s, t.tab)?;
+        self.navigate_active(&s, url).await
+    }
+
+    /// Navigates the active tab; the caller holds the operation lock and checked the URL and origins.
+    pub(crate) async fn navigate_active(
+        &self,
+        s: &Session,
+        url: &str,
+    ) -> Result<SessionInfo, BrowserError> {
+        self.fence_effect(s).await?;
         // Mark the current document: the new one will not carry the mark, which tells "the new page is loaded" apart
         // from "the old page is still the one reporting `complete`" (a same-URL navigation or a not-yet-committed one).
         let marked = self
-            .eval(&s, "(() => { window.__cmNav = 1; return 'ok'; })()")
+            .eval(s, "(() => { window.__cmNav = 1; return 'ok'; })()")
             .await
             .is_ok();
         let r = s
             .conn
             .navigate(url)
             .await
-            .map_err(|e| self.failed(&s, &e, true))?;
+            .map_err(|e| self.failed(s, &e, true))?;
         if r.get("errorText").is_some() {
             return Err(BrowserError::Failed(
                 "the page could not be loaded".to_owned(),
@@ -1055,8 +1179,8 @@ impl Manager {
         }
         // The editor's DevTools proxy does not forward protocol events, so completion is read from the page itself.
         let cross_document = marked && r.get("loaderId").is_some();
-        self.wait_loaded(&s, cross_document).await?;
-        self.describe(&s).await
+        self.wait_loaded(s, cross_document).await?;
+        self.describe(s).await
     }
 
     /// Waits (at most 30 s) until the document that `Page.navigate` committed has finished loading.
@@ -1076,6 +1200,32 @@ impl Manager {
         }
     }
 
+    /// Makes `tab` the one operations act on (the session's active tab when `None`). Only a Camoufox session has more
+    /// than one tab; the other backends accept just their own.
+    pub(crate) fn select_tab(&self, s: &Session, tab: Option<&str>) -> Result<(), BrowserError> {
+        let Some(tab) = tab else { return Ok(()) };
+        match &s.conn {
+            Conn::Camoufox(c) => {
+                if c.set_active(tab) {
+                    Ok(())
+                } else {
+                    Err(BrowserError::InvalidRequest(
+                        "no such tab in this session".to_owned(),
+                    ))
+                }
+            }
+            Conn::Cdp(_) => {
+                if tab == s.conn.target() {
+                    Ok(())
+                } else {
+                    Err(BrowserError::InvalidRequest(
+                        "this browser backend has one tab per session".to_owned(),
+                    ))
+                }
+            }
+        }
+    }
+
     /// Text and interactive elements of the page. The content is UNTRUSTED input from the web.
     pub async fn snapshot(
         &self,
@@ -1083,30 +1233,80 @@ impl Manager {
         generation: Option<u64>,
         id: &str,
     ) -> Result<Snapshot, BrowserError> {
-        let s = self.session(owner, generation, id).await?;
+        self.snapshot_in(&Tgt::new(owner, generation, id), 0, false)
+            .await
+    }
+
+    /// Like [`Self::snapshot`], in the named tab, with text paging (`offset` characters in) and optional element boxes.
+    /// Takes a new snapshot generation: references of every earlier snapshot of the tab stop working.
+    pub async fn snapshot_in(
+        &self,
+        t: &Tgt<'_>,
+        offset: usize,
+        annotate: bool,
+    ) -> Result<Snapshot, BrowserError> {
+        let s = self.session(t.owner, t.generation, t.session).await?;
         let _g = self.lock_op(&s).await?;
-        let raw = self.eval(&s, SNAPSHOT_JS).await?;
+        self.select_tab(&s, t.tab)?;
+        let g = s.next_gen();
+        let raw = self
+            .eval(
+                &s,
+                &snapshot_js(g, s.ref_start(), offset, 200, true, annotate),
+            )
+            .await?;
         let mut v: Value = serde_json::from_str(&raw)
             .map_err(|_| BrowserError::Failed("unreadable page snapshot".to_owned()))?;
+        s.set_gen(g);
+        s.advance_refs(&v);
         v["url"] = json!(strip_query(v["url"].as_str().unwrap_or("")));
+        v["tabId"] = json!(s.conn.target());
+        v["generation"] = json!(g);
         Ok(v)
     }
 
-    async fn locate(&self, s: &Session, reference: &str) -> Result<Value, BrowserError> {
-        if !valid_ref(reference) {
-            return Err(BrowserError::InvalidRequest(
-                "ref must come from a snapshot (for example e3)".to_owned(),
-            ));
-        }
+    /// Resolves an element by reference or selector and reports its centre and identity.
+    pub(crate) async fn locate(&self, s: &Session, pick: Pick<'_>) -> Result<Value, BrowserError> {
+        let target = match pick {
+            Pick::Ref(r) => {
+                if !valid_ref(r) {
+                    return Err(BrowserError::InvalidRequest(
+                        "ref must come from a snapshot (for example e3)".to_owned(),
+                    ));
+                }
+                let g = s.gen_of();
+                if g == 0 {
+                    return Err(BrowserError::InvalidRequest(
+                        "this tab has no snapshot yet; take a browser_snapshot first".to_owned(),
+                    ));
+                }
+                ElementRef::Ref(r, g)
+            }
+            Pick::Selector(sel) => {
+                valid_selector(sel)?;
+                ElementRef::Selector(sel)
+            }
+            Pick::Point(..) => {
+                return Err(BrowserError::InvalidRequest(
+                    "a point is not an element".to_owned(),
+                ));
+            }
+        };
         let v: Value =
-            serde_json::from_str(&self.eval(s, &locate_js(reference)).await?).unwrap_or_default();
-        if let Some(e) = v["error"].as_str() {
-            return Err(BrowserError::InvalidRequest(e.to_owned()));
+            serde_json::from_str(&self.eval(s, &locate_js(target)).await?).unwrap_or_default();
+        if let Some(m) = v["message"].as_str() {
+            return Err(BrowserError::InvalidRequest(m.to_owned()));
         }
         Ok(v)
     }
 
-    async fn mouse(&self, s: &Session, kind: &str, x: f64, y: f64) -> Result<(), BrowserError> {
+    pub(crate) async fn mouse(
+        &self,
+        s: &Session,
+        kind: &str,
+        x: f64,
+        y: f64,
+    ) -> Result<(), BrowserError> {
         self.fence_effect(s).await?;
         s.conn
             .mouse(kind, x, y)
@@ -1122,18 +1322,74 @@ impl Manager {
         id: &str,
         reference: &str,
     ) -> Result<SessionInfo, BrowserError> {
-        let s = self.session(owner, generation, id).await?;
+        self.click_in(
+            &Tgt::new(owner, generation, id),
+            Pick::Ref(reference),
+            None,
+            None,
+        )
+        .await
+    }
+
+    /// Clicks a reference, a visible selector match or exact viewport coordinates with real mouse events. With
+    /// `expected_role` and/or `expected_name` the click is refused unless the resolved element is that one.
+    pub async fn click_in(
+        &self,
+        t: &Tgt<'_>,
+        pick: Pick<'_>,
+        expected_role: Option<&str>,
+        expected_name: Option<&str>,
+    ) -> Result<SessionInfo, BrowserError> {
+        let s = self.session(t.owner, t.generation, t.session).await?;
         let _g = self.lock_op(&s).await?;
-        let at = self.locate(&s, reference).await?;
-        if at["disabled"] == true {
-            return Err(BrowserError::InvalidRequest(
-                "that element is disabled".to_owned(),
-            ));
-        }
-        let (x, y) = (
-            at["x"].as_f64().unwrap_or(0.0),
-            at["y"].as_f64().unwrap_or(0.0),
-        );
+        self.select_tab(&s, t.tab)?;
+        let (x, y) = if let Pick::Point(x, y) = pick {
+            if expected_role.is_some() || expected_name.is_some() {
+                return Err(BrowserError::InvalidRequest(
+                    "an expected role or name needs a ref or a selector, not coordinates"
+                        .to_owned(),
+                ));
+            }
+            (x, y)
+        } else {
+            let at = self.locate(&s, pick).await?;
+            if at["disabled"] == true {
+                return Err(BrowserError::InvalidRequest(
+                    "that element is disabled".to_owned(),
+                ));
+            }
+            let norm = |v: &str| {
+                v.split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .to_lowercase()
+            };
+            if let Some(role) = expected_role
+                && norm(role) != norm(at["role"].as_str().unwrap_or(""))
+            {
+                return Err(BrowserError::InvalidRequest(format!(
+                    "the element's role is \"{}\", not \"{role}\"; take a new snapshot",
+                    at["role"]
+                        .as_str()
+                        .unwrap_or("")
+                        .chars()
+                        .take(40)
+                        .collect::<String>()
+                )));
+            }
+            if let Some(name) = expected_name
+                && norm(name) != norm(at["name"].as_str().unwrap_or(""))
+            {
+                return Err(BrowserError::InvalidRequest(
+                    "the element's accessible name is not the expected one; take a new snapshot"
+                        .to_owned(),
+                ));
+            }
+            (
+                at["x"].as_f64().unwrap_or(0.0),
+                at["y"].as_f64().unwrap_or(0.0),
+            )
+        };
         self.mouse(&s, "mouseMoved", x, y).await?;
         self.mouse(&s, "mousePressed", x, y).await?;
         self.mouse(&s, "mouseReleased", x, y).await?;
@@ -1151,33 +1407,72 @@ impl Manager {
         text: &str,
         submit: bool,
     ) -> Result<SessionInfo, BrowserError> {
+        self.type_in(
+            &Tgt::new(owner, generation, id),
+            Pick::Ref(reference),
+            text,
+            submit,
+        )
+        .await
+    }
+
+    /// Types into the element a reference or selector names. Password fields are refused.
+    pub async fn type_in(
+        &self,
+        t: &Tgt<'_>,
+        pick: Pick<'_>,
+        text: &str,
+        submit: bool,
+    ) -> Result<SessionInfo, BrowserError> {
         if text.len() > 4000 {
             return Err(BrowserError::InvalidRequest(
                 "text is limited to 4000 bytes".to_owned(),
             ));
         }
-        let s = self.session(owner, generation, id).await?;
-        let _g = self.lock_op(&s).await?;
-        if valid_ref(reference) {
-            let at = self.locate(&s, reference).await?;
-            if at["password"] == true {
-                return Err(BrowserError::Refused("typing into password fields is refused: sign in yourself in the browser window".to_owned()));
-            }
-        }
-        let f: Value = if valid_ref(reference) {
-            serde_json::from_str(&self.eval(&s, &focus_js(reference)).await?).unwrap_or_default()
-        } else {
-            Value::Null
-        };
-        match f["error"].as_str() {
-            Some("password") => return Err(BrowserError::Refused(
-                "typing into password fields is refused: sign in yourself in the browser window"
-                    .to_owned(),
-            )),
-            Some(e) => return Err(BrowserError::InvalidRequest(e.to_owned())),
-            None if !valid_ref(reference) => {
+        match pick {
+            Pick::Ref(r) if !valid_ref(r) => {
                 return Err(BrowserError::InvalidRequest(
                     "ref must come from a snapshot (for example e3)".to_owned(),
+                ));
+            }
+            Pick::Selector(sel) => valid_selector(sel)?,
+            Pick::Point(..) => {
+                return Err(BrowserError::InvalidRequest(
+                    "typing needs a ref or a selector".to_owned(),
+                ));
+            }
+            Pick::Ref(_) => {}
+        }
+        let s = self.session(t.owner, t.generation, t.session).await?;
+        let _g = self.lock_op(&s).await?;
+        self.select_tab(&s, t.tab)?;
+        let at = self.locate(&s, pick).await?;
+        if at["password"] == true {
+            return Err(BrowserError::Refused(
+                "typing into password fields is refused: sign in yourself in the browser window"
+                    .to_owned(),
+            ));
+        }
+        let target = match pick {
+            Pick::Ref(r) => ElementRef::Ref(r, s.gen_of()),
+            Pick::Selector(sel) => ElementRef::Selector(sel),
+            Pick::Point(..) => unreachable!("rejected above"),
+        };
+        let f: Value =
+            serde_json::from_str(&self.eval(&s, &focus_js(target)).await?).unwrap_or_default();
+        match f["error"].as_str() {
+            Some("password") => {
+                return Err(BrowserError::Refused(
+                    "typing into password fields is refused: sign in yourself in the browser window"
+                        .to_owned(),
+                ));
+            }
+            Some(_) => {
+                return Err(BrowserError::InvalidRequest(
+                    f["message"]
+                        .as_str()
+                        .unwrap_or("no such element")
+                        .to_owned(),
                 ));
             }
             None => {}
@@ -1207,10 +1502,21 @@ impl Manager {
         generation: Option<u64>,
         id: &str,
     ) -> Result<String, BrowserError> {
-        let s = self.session(owner, generation, id).await?;
+        self.screenshot_in(&Tgt::new(owner, generation, id), false)
+            .await
+    }
+
+    /// PNG of the viewport, or of the whole scrollable page with `full_page`, of the named tab.
+    pub async fn screenshot_in(
+        &self,
+        t: &Tgt<'_>,
+        full_page: bool,
+    ) -> Result<String, BrowserError> {
+        let s = self.session(t.owner, t.generation, t.session).await?;
         let _g = self.lock_op(&s).await?;
+        self.select_tab(&s, t.tab)?;
         s.conn
-            .screenshot()
+            .screenshot(full_page)
             .await
             .map_err(|e| self.failed(&s, &e, false))
     }

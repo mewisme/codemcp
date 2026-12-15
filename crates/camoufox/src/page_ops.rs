@@ -19,6 +19,16 @@ impl Page {
         f(&s.obs)
     }
 
+    /// Takes the file chooser the page opened, if one is waiting: `(execution context id, input element handle)`.
+    pub fn take_file_chooser(&self) -> Option<(String, String)> {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .obs
+            .file_chooser
+            .take()
+    }
+
     /// Chooses what happens to dialogs: `None` answers them by kind (alert and `beforeunload` accepted, confirm and
     /// prompt dismissed), `Some(true)` accepts every dialog, `Some(false)` dismisses every dialog.
     pub fn set_dialog_policy(&self, accept: Option<bool>) {

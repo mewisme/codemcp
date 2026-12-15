@@ -91,8 +91,8 @@ pub struct Observed {
     pub workers: VecDeque<Value>,
     /// Dialogs currently open.
     pub open_dialogs: Vec<DialogInfo>,
-    /// The page asked for a file chooser and nobody answered yet.
-    pub file_chooser_open: bool,
+    /// The page asked for a file chooser and nobody answered yet: `(execution context id, input element handle)`.
+    pub file_chooser: Option<(String, String)>,
 }
 
 impl Observed {
@@ -174,7 +174,12 @@ impl Observed {
                     }
                 }
             }
-            "Page.fileChooserOpened" => self.file_chooser_open = true,
+            "Page.fileChooserOpened" => {
+                self.file_chooser = p
+                    .pointer("/element/objectId")
+                    .and_then(Value::as_str)
+                    .map(|o| (text(p, "executionContextId"), o.to_owned()));
+            }
             "Network.requestWillBeSent" => {
                 self.inflight += 1;
                 self.last_network = Some(Instant::now());
