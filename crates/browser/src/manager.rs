@@ -10,7 +10,7 @@ use crate::adapter::{
     external_capabilities, integrated_capabilities,
 };
 use crate::detect::{ProbeOutcome, detect_executable, probe_executable};
-use crate::driver::{CfLaunch, Conn, launch_camoufox};
+use crate::driver::{CfLaunch, CfShared, Conn, Join, launch_camoufox, shared_conn, start_shared};
 use crate::error::BrowserError;
 use crate::launch::{
     CALL, Connection, ExternalLaunch, SharedBrowser, connect_integrated, launch_external,
@@ -342,6 +342,8 @@ struct Inner {
     launching: AtomicU64,
     /// Browsers that own a persistent profile directory, one per directory.
     shared: tokio::sync::Mutex<HashMap<PathBuf, SharedBrowser>>,
+    /// The Camoufox browser of each durable provider profile (by profile id), shared by the sessions using it.
+    cf_shared: tokio::sync::Mutex<HashMap<String, Arc<CfShared>>>,
     profiles: ProfileManager,
 }
 
@@ -413,6 +415,7 @@ impl Manager {
                 seq: AtomicU64::new(1),
                 launching: AtomicU64::new(0),
                 shared: tokio::sync::Mutex::new(HashMap::new()),
+                cf_shared: tokio::sync::Mutex::new(HashMap::new()),
                 profiles,
             }),
         }
@@ -964,8 +967,14 @@ impl Manager {
             ProfileChoice::Managed(name) => {
                 let rec = pm.managed(name).map_err(profile_failure)?;
                 let headless = mode(rec.headless, rec.allow_mode_override)?;
-                let lease = pm.acquire(&rec.id).map_err(profile_failure)?;
-                (Some(rec), headless, lease)
+                let conn = self
+                    .join_managed(&rec, exe, headless, extras.main_world)
+                    .await?;
+                return Ok(Connected {
+                    conn,
+                    profile: Some((rec.id, rec.kind)),
+                    headless: Some(headless),
+                });
             }
         };
         let rec = rec.ok_or_else(|| BrowserError::Failed("no profile".to_owned()))?;
@@ -978,6 +987,61 @@ impl Manager {
             profile: Some((rec.id, rec.kind)),
             headless: Some(headless),
         })
+    }
+
+    /// One more window of the browser that owns a provider profile, started when none runs. A running browser keeps
+    /// the window mode it started with: a request that needs the other mode (a visible sign-in while agents run in
+    /// the background, or the reverse) is refused instead of changing what the person sees.
+    async fn join_managed(
+        &self,
+        rec: &ProfileRecord,
+        exe: PathBuf,
+        headless: bool,
+        main_world: bool,
+    ) -> Result<Conn, BrowserError> {
+        let mut map = self.inner.cf_shared.lock().await;
+        if let Some(existing) = map.get(&rec.id).cloned() {
+            match existing.join(headless, main_world) {
+                Join::Joined => {
+                    drop(map);
+                    return shared_conn(existing, None).await;
+                }
+                Join::Mismatch { headless: running } => {
+                    return Err(BrowserError::Capacity(format!(
+                        "that provider profile is already open in a {} window; finish that use first",
+                        if running { "background" } else { "visible" }
+                    )));
+                }
+                Join::Gone => {
+                    existing.wait_gone().await;
+                    map.remove(&rec.id);
+                }
+            }
+        }
+        let lease = self
+            .inner
+            .profiles
+            .acquire(&rec.id)
+            .map_err(profile_failure)?;
+        let (shared, first) = start_shared(CfLaunch {
+            exe,
+            profile: self.inner.profiles.dir_of(rec),
+            keep_profile: true,
+            headless,
+            lease,
+            main_world,
+            env: std::collections::BTreeMap::new(),
+        })
+        .await?;
+        let Join::Joined = shared.join(headless, main_world) else {
+            shared.retire().await;
+            return Err(BrowserError::Failed(
+                "the Camoufox browser ended while it was starting".to_owned(),
+            ));
+        };
+        map.insert(rec.id.clone(), shared.clone());
+        drop(map);
+        shared_conn(shared, Some(first)).await
     }
 
     async fn start_camoufox(

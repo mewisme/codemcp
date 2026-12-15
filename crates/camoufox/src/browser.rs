@@ -210,7 +210,24 @@ impl Browser {
         self.open_in(None).await
     }
 
+    /// Opens a tab and waits until it reports its main frame. A tab whose content process never reports anything (seen
+    /// now and then on a fresh browser, with no event at all) is closed and reported as a timeout, so the caller can
+    /// start the browser again instead of holding a tab nothing can be done with.
     async fn open_in(&self, context_id: Option<String>) -> Result<Page> {
+        let page = self.open_once(context_id).await?;
+        if let Err(e) = page
+            .wait_for("main frame", crate::page::FIRST_FRAME_TIMEOUT, |s| {
+                s.main_frame.clone()
+            })
+            .await
+        {
+            let _ = page.close().await;
+            return Err(e);
+        }
+        Ok(page)
+    }
+
+    async fn open_once(&self, context_id: Option<String>) -> Result<Page> {
         let mut events = self.conn.subscribe();
         let mut params = json!({});
         if let Some(id) = context_id {
@@ -250,7 +267,7 @@ impl Browser {
             .await
             .map_err(|_| Error::Timeout("attachedToTarget".into()))?
             .ok_or_else(|| Error::Closed("the pipe closed while opening a tab".into()))?;
-        Ok(Page::attach(self.conn.clone(), session, target))
+        Ok(Page::attach(self.conn.clone(), session, target, events))
     }
 
     /// Downloads the browser reported (newest last, bounded): `uuid`, `url`, `suggestedFileName`, `state`.

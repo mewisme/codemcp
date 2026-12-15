@@ -9,6 +9,13 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::Notify;
 
+/// How long a new tab may take to report its first frame and execution context: its content process starts on demand,
+/// and a machine running several browsers at once needs well beyond the usual second.
+const PAGE_READY_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How long a brand-new tab may take to report its first frame before it is replaced.
+pub(crate) const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// Default time one protocol command may take.
 pub const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -40,10 +47,16 @@ pub struct Page {
 }
 
 impl Page {
-    pub(crate) fn attach(conn: Arc<Connection>, session_id: String, target_id: String) -> Self {
+    /// `events` is a receiver subscribed before the tab existed, so nothing it reported meanwhile (its first execution
+    /// context, say) is missed.
+    pub(crate) fn attach(
+        conn: Arc<Connection>,
+        session_id: String,
+        target_id: String,
+        mut events: tokio::sync::broadcast::Receiver<Event>,
+    ) -> Self {
         let state = Arc::new(Mutex::new(State::default()));
         let changed = Arc::new(Notify::new());
-        let mut events = conn.subscribe();
         let dialog_mode = Arc::new(std::sync::atomic::AtomicU8::new(0));
         let (s, st, ch) = (session_id.clone(), state.clone(), changed.clone());
         let (dm, c) = (dialog_mode.clone(), Arc::downgrade(&conn));
@@ -93,6 +106,14 @@ impl Page {
         &self.target_id
     }
 
+    /// Whether the tab is gone (closed by a person, by the page, or with its browser).
+    pub fn is_closed(&self) -> bool {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .detached
+    }
+
     /// Current main-frame URL as last reported by the browser.
     pub fn url(&self) -> String {
         self.state
@@ -138,10 +159,15 @@ impl Page {
     /// Navigates the main frame and waits for the `load` event of that navigation.
     pub async fn goto(&self, url: &str, timeout: Duration) -> Result<String> {
         let frame = self
-            .wait_for("main frame", Duration::from_secs(10), |s| {
-                s.main_frame.clone()
-            })
-            .await?;
+            .wait_for("main frame", PAGE_READY_TIMEOUT, |s| s.main_frame.clone())
+            .await
+            .map_err(|e| match e {
+                Error::Timeout(_) => {
+                    let seen = self.state.lock().unwrap_or_else(|e| e.into_inner()).seq;
+                    Error::Timeout(format!("main frame ({seen} page events seen)"))
+                }
+                other => other,
+            })?;
         let started = self.state.lock().unwrap_or_else(|e| e.into_inner()).seq;
         let reply = self
             .call("Page.navigate", json!({"frameId": frame, "url": url}))
@@ -173,7 +199,7 @@ impl Page {
     }
 
     pub(crate) async fn context(&self) -> Result<String> {
-        self.wait_for("execution context", Duration::from_secs(10), |s| {
+        self.wait_for("execution context", PAGE_READY_TIMEOUT, |s| {
             let frame = s.main_frame.as_ref()?;
             s.contexts
                 .iter()
@@ -384,20 +410,39 @@ fn answer_dialog(conn: &std::sync::Weak<Connection>, session: &str, d: &DialogIn
 
 impl Page {
     /// Evaluates in the main frame and returns the protocol reply untouched (`result`, `exceptionDetails`).
+    ///
+    /// A context that was replaced by a navigation before the command arrived never ran the script, so that one failure
+    /// is retried against the new context (a few times, for a page that is still settling).
     pub async fn evaluate_raw(&self, expression: &str, timeout: Duration) -> Result<Value> {
-        let context = self.context().await?;
-        self.conn
-            .call(
-                Some(&self.session_id),
-                "Runtime.evaluate",
-                json!({
-                    "executionContextId": context,
-                    "expression": expression,
-                    "returnByValue": true,
-                }),
-                timeout,
-            )
-            .await
+        let mut attempt = 0;
+        loop {
+            let context = self.context().await?;
+            let reply = self
+                .conn
+                .call(
+                    Some(&self.session_id),
+                    "Runtime.evaluate",
+                    json!({
+                        "executionContextId": context,
+                        "expression": expression,
+                        "returnByValue": true,
+                    }),
+                    timeout,
+                )
+                .await;
+            match reply {
+                Err(Error::Protocol(m)) if attempt < 3 && m.contains("execution context") => {
+                    attempt += 1;
+                    self.state
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .contexts
+                        .retain(|(_, c)| c != &context);
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+                other => return other,
+            }
+        }
     }
 
     /// Dispatches one pointer event; `kind` is `mousemove`, `mousedown` or `mouseup`.
