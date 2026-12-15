@@ -109,10 +109,7 @@ A web backend needs, in the provider you use:
 
 1. **The connector** of your CodeMCP connection (OpenAI tunnel, Cloudflare tunnel, OAuth or bearer; see
    [connections](../connections/overview.md)), added in the provider, and its name entered as `connectorName` in the backend's
-   settings. The Agent backends page does not edit it: the **Managed Agents** page and its **Set connector…** command change the
-   first backend's settings (`chatgpt-web`); for any backend, the owner-only gateway request
-   `managed.configure {backend: "<id>", patch: {connectorName: "..."}}` does the same, and so do `adapter`, `userDataDir` and
-   `chromePath`.
+   settings. Each web backend's card on the Agent backends page has a **Connector** section with **Set connector name** (the default is `CodeMCP` for `claude-web` and `gemini-web`; `chatgpt-web` asks when you turn it on), and a folded **More settings** with the connector app ID, the browser, the Chrome profile folder and the number of agents at once. The owner-only request `managed.configure {backend: "<id>", patch: {connectorName: "..."}}` does the same.
 2. **All tools of that connector allowed.** CodeMCP offers one connector for everything and enforces the control itself, in the
    gateway. If the provider asks you to approve every tool call (for Claude, set the connector's tools to *Always allow*; ChatGPT and
    Gemini have the equivalent), the agent stalls and the attempt ends as `provider_approval_pending`. CodeMCP never clicks the
