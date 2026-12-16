@@ -588,32 +588,23 @@ impl ManagedBackend for WebBackend {
             "it can only read: its connector is limited to read-only tools"
         };
         let risk = self.profile.automation_risk("This automates");
-        let mut lines = vec![format!(
-            "CodeMCP types this prompt into a real {} {} by script and the agent then uses your CodeMCP tools through your connector; {effects}. {risk}; it is your decision.",
-            site.name(),
-            site.surface_name()
-        )];
+        let mut lines = vec![
+            format!(
+                "CodeMCP types this prompt into a real {} {} by script.",
+                site.name(),
+                site.surface_name()
+            ),
+            format!("The agent then uses your CodeMCP tools through your connector; {effects}."),
+            format!("{risk}; it is your decision."),
+        ];
         let text = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or_default();
         let (model, effort) = (text("model"), text("effort"));
-        if !model.is_empty() || !effort.is_empty() {
-            lines.push(format!(
-                "It selects {}{}{} in the page's own pickers before it sends.",
-                if model.is_empty() {
-                    String::new()
-                } else {
-                    format!("model \"{model}\"")
-                },
-                if model.is_empty() || effort.is_empty() {
-                    ""
-                } else {
-                    " and "
-                },
-                if effort.is_empty() {
-                    String::new()
-                } else {
-                    format!("effort \"{effort}\"")
-                },
-            ));
+        // Selected in the page's own pickers before the prompt is sent.
+        if !model.is_empty() {
+            lines.push(format!("Model: {model}"));
+        }
+        if !effort.is_empty() {
+            lines.push(format!("Effort: {effort}"));
         }
         Some(lines)
     }

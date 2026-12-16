@@ -89,7 +89,7 @@ export function remaining(ms: number): string {
 }
 
 export const titleOf = (req: ApprovalRequest): string =>
-  req.category === "execute" ? t("ui.approval_detail.codemcp_wants_to_run_a_command") : req.category === "network" ? t("ui.approval_detail.codemcp_wants_to_use_the_network") : req.category === "control" ? t("ui.approval_detail.codemcp_wants_to_change_codemcp_state") : t("ui.approval_detail.codemcp_wants_to_change_files");
+  req.category === "execute" ? t("ui.approval_detail.codemcp_wants_to_run_a_command") : req.category === "network" ? t("ui.approval_detail.codemcp_wants_to_use_the_network") : req.category === "control" ? (req.tool === "agent_spawn" ? t("ui.approval_detail.codemcp_wants_to_start_an_agent") : t("ui.approval_detail.codemcp_wants_to_change_codemcp_state")) : t("ui.approval_detail.codemcp_wants_to_change_files");
 
 export interface PreviewView { plan: PreviewPlan; links: PreviewLink[]; now: number }
 
@@ -125,6 +125,34 @@ export function countdownView(message: string, remainingText: string, expiresAtU
 /** The page chrome words every decision page shares. */
 export const decisionLabels = (): DecisionView["labels"] => ({ highRisk: t("ui.approval_detail.high_risk"), askedFor: t("ui.approval_detail.asked_for_by_the_client") });
 
+/**
+ * The gateway's summary lines as separate things: "Label: value" is a row, "Label:\nbody" a block with its own heading, any
+ * other line a paragraph. Consecutive rows share one card; the order of the lines is kept.
+ */
+export function summarySections(lines: readonly string[]): DecisionView["sections"] {
+  const out: DecisionView["sections"] = [];
+  let rows: FactView[] = [];
+  const flush = (): void => {
+    if (rows.length > 0) out.push({ kind: "facts", facts: rows });
+    rows = [];
+  };
+  for (const line of lines) {
+    const block = /^([^\n]{1,100}):\n([\s\S]*)$/.exec(line);
+    const row = /^([^\n:]{1,40}): ([^\n]*)$/.exec(line);
+    if (block !== null) {
+      flush();
+      out.push({ kind: "code", heading: block[1] ?? "", text: block[2] ?? "", diff: false });
+    } else if (row !== null) {
+      rows.push({ label: row[1] ?? "", value: row[2] ?? "" });
+    } else {
+      flush();
+      out.push({ kind: "text", text: line });
+    }
+  }
+  flush();
+  return out;
+}
+
 /** What the approval page shows, as the model the page renders. */
 export function detailView(m: DetailModel): DecisionView {
   const mg = m.managed;
@@ -138,7 +166,7 @@ export function detailView(m: DetailModel): DecisionView {
   const sections: DecisionView["sections"] = [{ kind: "facts", facts: m.facts }];
   if (mg !== undefined) sections.push({ kind: "managed", heading: t("common.managed_agent"), warning: t("ui.approval_detail.this_was_requested_by_an_autonomous"), facts: managedFacts });
   if (m.exact !== undefined) sections.push({ kind: "code", heading: m.exact.heading, text: m.exact.text, diff: false });
-  if (m.summary.length > 0) sections.push({ kind: "code", heading: t("ui.approval_detail.arguments"), text: m.summary.join("\n"), diff: false });
+  sections.push(...summarySections(m.summary));
   if (m.subject) sections.push({ kind: "code", heading: m.subject.kind === "proposal" ? t("ui.approval_detail.edit_proposal", { proposal: m.subject.id }) : t("ui.approval_detail.commit_plan", { plan: m.subject.id }), text: m.subject.text, diff: true, ...(m.subject.stale ? { alert: t("ui.approval_detail.this_is_out_of_date_applying") } : {}) });
   if (m.previews.length > 0 || m.notes.length > 0) sections.push({ kind: "previews", heading: t("ui.approval_detail.review_in_the_editor"), links: m.previews.map((p) => ({ previewId: p.previewId, label: p.label })), notes: m.notes });
   if (m.blocked !== undefined) sections.push({ kind: "alert", role: "alert", text: m.blocked });

@@ -892,7 +892,7 @@ async fn delegation_defaults_to_read_and_the_prompt_states_what_execute_means() 
         .find(|p| p.to_string().contains("AUTONOMOUS"))
         .unwrap_or_else(|| panic!("no spawn prompt in {prompts:?}"))
         .to_string();
-    assert!(shown.contains("Tool scopes: read."), "{shown}");
+    assert!(shown.contains("Tool scopes: read"), "{shown}");
     assert!(
         shown.contains("Execute and network scopes give it your own rights"),
         "{shown}"
@@ -917,7 +917,7 @@ async fn delegation_defaults_to_read_and_the_prompt_states_what_execute_means() 
     assert!(
         shown
             .iter()
-            .any(|p| p.to_string().contains("Tool scopes: read, execute.")),
+            .any(|p| p.to_string().contains("Tool scopes: read, execute")),
         "{shown:?}"
     );
     h.shutdown().await;

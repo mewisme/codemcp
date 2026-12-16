@@ -1882,13 +1882,13 @@ export interface Messages {
   "ui.approval_detail.agent": undefined;
   "ui.approval_detail.allow_for_this_session": undefined;
   "ui.approval_detail.allow_once": undefined;
-  "ui.approval_detail.arguments": undefined;
   "ui.approval_detail.asked_for_by_the_client": undefined;
   "ui.approval_detail.attempt": undefined;
   "ui.approval_detail.codemcp_denied": { detail: Arg; tool: Arg };
   "ui.approval_detail.codemcp_wants_to_change_codemcp_state": undefined;
   "ui.approval_detail.codemcp_wants_to_change_files": undefined;
   "ui.approval_detail.codemcp_wants_to_run_a_command": undefined;
+  "ui.approval_detail.codemcp_wants_to_start_an_agent": undefined;
   "ui.approval_detail.codemcp_wants_to_use_the_network": undefined;
   "ui.approval_detail.commit_plan": { plan: Arg };
   "ui.approval_detail.connected_through": undefined;

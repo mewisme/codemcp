@@ -852,10 +852,13 @@ fn summary_raw(tool: &str, args: &Value, backends: &dyn UnattendedReview) -> Vec
                 .unwrap_or_else(|| "read".to_owned());
             match backends.review_lines(provider, args) {
                 Some(own) => {
+                    // One item per line: "Label: value" is a row, "Label:\nbody" a block, anything else a paragraph.
                     let mut lines = vec![
                         format!(
-                            "Start an AUTONOMOUS managed agent on {provider}. It works without a person at the keyboard. Tool scopes: {scopes}. Execute and network scopes give it your own rights for those tools (commands, processes, tests, web access)."
+                            "Start an AUTONOMOUS managed agent on {provider}. It works without a person at the keyboard."
                         ),
+                        format!("Tool scopes: {scopes}"),
+                        "Execute and network scopes give it your own rights for those tools (commands, processes, tests, web access).".to_owned(),
                         format!("Task (sent to {provider}):\n{}", s("prompt")),
                     ];
                     // `review` already refused an unparsable policy; a missing one is shown as such.
@@ -864,7 +867,7 @@ fn summary_raw(tool: &str, args: &Value, backends: &dyn UnattendedReview) -> Vec
                             "Restrictions enforced by CodeMCP on every call this agent makes (a parent agent's own restrictions narrow them further):\n{}",
                             p.summary()
                         ),
-                        _ => "Restrictions: none beyond the scopes above.".to_owned(),
+                        _ => "Restrictions: none beyond the scopes above".to_owned(),
                     };
                     lines.push(restrictions);
                     if let Some(fail) = args.get("failover").and_then(Value::as_array) {
@@ -1311,7 +1314,7 @@ mod tests {
         assert!(
             super::summary("agent_spawn", &no_scopes, &reg)
                 .join(" ")
-                .contains("Tool scopes: read.")
+                .contains("Tool scopes: read")
         );
         // Never covered by a session grant, whichever backend it is.
         assert!(grant_label("agent_spawn", &args).is_none());

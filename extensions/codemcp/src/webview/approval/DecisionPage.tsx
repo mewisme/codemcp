@@ -12,6 +12,7 @@ function Section({ s, c, labels }: { s: SectionView; c: DecisionController; labe
   switch (s.kind) {
     case "alert": return <Notice role={s.role}>{s.text}</Notice>;
     case "facts": return <Card className="px-4 text-[length:1em]"><Facts facts={s.facts} /></Card>;
+    case "text": return <p className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{s.text}</p>;
     case "managed": return <Managed s={s} />;
     case "code": return <Code s={s} />;
     case "markdown": return <Markdown s={s} />;

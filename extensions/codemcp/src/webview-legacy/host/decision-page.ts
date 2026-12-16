@@ -16,6 +16,7 @@ function section(s: SectionView, v: DecisionView): string {
   switch (s.kind) {
     case "alert": return `<p class="warn" role="${s.role}">${e(s.text)}</p>`;
     case "facts": return dl(s.facts);
+    case "text": return `<p style="white-space:pre-wrap">${e(s.text)}</p>`;
     case "managed": return `<section class="managed" aria-labelledby="managed-h"><h2 id="managed-h">${e(s.heading)}</h2><p class="warn">${e(s.warning)}</p>${dl(s.facts)}</section>`;
     case "code": return `<h2>${e(s.heading)}</h2>${s.alert !== undefined ? `<p class="warn" role="alert">${e(s.alert)}</p>` : ""}<pre class="body" tabindex="0">${s.diff ? diff(s.text) : e(s.text)}</pre>`;
     case "previews": return `<section aria-labelledby="preview-h"><h2 id="preview-h">${e(s.heading)}</h2><div class="actions">${s.links.map((p) => `<button type="button" class="secondary" data-preview="${escapeHtml(p.previewId)}">${e(p.label)}</button>`).join("")}</div>${s.notes.map((n) => `<p class="hint">${e(n)}</p>`).join("")}</section>`;

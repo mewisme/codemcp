@@ -13,6 +13,8 @@ export interface ScopeView { scope: string; word: string; help: string; high: bo
 export type SectionView =
   | { kind: "alert"; /** `alert` interrupts, `note` does not. */ role: "alert" | "note"; text: string }
   | { kind: "facts"; facts: FactView[] }
+  /** One paragraph; line breaks are kept. */
+  | { kind: "text"; text: string }
   | { kind: "managed"; heading: string; warning: string; facts: FactView[] }
   /** Text the user must read in full: an exact command, arguments, or a diff (`+`/`-` lines are marked). */
   | { kind: "code"; heading: string; text: string; diff: boolean; alert?: string }
