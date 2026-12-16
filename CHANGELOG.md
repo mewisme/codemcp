@@ -2,6 +2,16 @@
 
 All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an unrelated product). Release tags are `vX.Y.Z-vsc`; package versions carry no suffix.
 
+## Unreleased
+
+### Fixed
+
+- The OpenAI tunnel and the Cloudflare Named Tunnel now reconnect by themselves. A tunnel that ended on its own (credentials
+  rejected with `401`/`403`, the Edge refusing the connector, or a stopped connection) used to stay down until you pressed
+  Reconnect; the gateway now starts it again, waiting 10 s longer after each failed attempt up to 5 minutes. Turning the tunnel
+  off, clearing the credential or saving new settings still stops it for good. Quick Tunnels are unchanged. See
+  [OpenAI tunnel](docs/connections/openai-tunnel.md) and [Cloudflare](docs/connections/cloudflare.md).
+
 ## 0.3.0 - 2026-12-15
 
 ### Added

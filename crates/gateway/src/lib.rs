@@ -26,6 +26,7 @@ pub mod operations;
 pub mod origin;
 pub mod policy;
 pub(crate) mod profiles_ipc;
+pub mod redial;
 pub mod resources;
 pub mod run;
 pub mod telegram;

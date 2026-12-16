@@ -11,6 +11,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
+use codemcp_gateway::redial::Redial;
 use codemcp_gateway::run::start;
 use common::*;
 use serde_json::{Value, json};
@@ -29,6 +30,7 @@ struct Plane {
     polls: usize,
     metadata_status: u16,
     poll_status: u16,
+    poll_times: Vec<Instant>,
 }
 type Shared = Arc<Mutex<Plane>>;
 
@@ -49,6 +51,7 @@ async fn serve() -> (String, Shared) {
         let (cmd, status) = {
             let mut g = p.lock().unwrap();
             g.polls += 1;
+            g.poll_times.push(Instant::now());
             (g.commands.pop_front(), g.poll_status)
         };
         if status != 200 {
@@ -112,10 +115,28 @@ fn answering(name: &'static str, hold: Duration) -> Responder {
 }
 
 async fn running(name: &str, base: &str) -> (codemcp_gateway::run::Running, std::path::PathBuf) {
+    running_with(name, base, Redial::default()).await
+}
+
+async fn running_with(
+    name: &str,
+    base: &str,
+    redial: Redial,
+) -> (codemcp_gateway::run::Running, std::path::PathBuf) {
     let dir = temp_state_dir(name);
     let mut c = cfg(&dir);
     c.openai_base_url = base.to_owned();
+    c.tunnel_redial = redial;
     (start(c).await.unwrap(), dir)
+}
+
+/// Fast redial pacing for tests: one step is `ms` milliseconds.
+fn quick_redial(ms: u64) -> Redial {
+    Redial {
+        step: Duration::from_millis(ms),
+        cap: Duration::from_secs(10),
+        stable: Duration::from_secs(30),
+    }
 }
 
 async fn wait_state(w: &Client, want: &str) -> Value {
@@ -296,7 +317,7 @@ async fn the_key_is_memory_only_and_rejected_credentials_stop_the_tunnel() {
     assert_eq!(
         plane.lock().unwrap().polls,
         polls,
-        "no retry loop after 401"
+        "no immediate retry loop after 401: the first redial is a whole step away"
     );
 
     // nothing on disk contains the key
@@ -314,6 +335,109 @@ async fn the_key_is_memory_only_and_rejected_credentials_stop_the_tunnel() {
         a.request("tunnel.openai.clear", json!({})).await.payload,
         json!({"configured": false})
     );
+    g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_rejected_key_is_probed_again_and_the_tunnel_recovers_without_a_reconnect() {
+    let (url, plane) = serve().await;
+    plane.lock().unwrap().poll_status = 403;
+    let (g, dir) = running_with("oai-recover", &url, quick_redial(400)).await;
+    let a = Client::connect(&dir, "wa", ok_responder()).await;
+    a.request(
+        "tunnel.openai.configure",
+        json!({"tunnelId": "tun_1", "apiKey": KEY}),
+    )
+    .await;
+    let mut s = wait_state(&a, "authFailed").await;
+    assert_eq!(s["rejectedStatus"], 403);
+    // The watcher notices the end within a poll and then announces when it will dial again.
+    let end = Instant::now() + Duration::from_secs(5);
+    while !s["nextRetryMs"].is_u64() {
+        assert!(Instant::now() < end, "no pending redial is shown: {s}");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        s = wait_state(&a, "authFailed").await;
+    }
+    assert!(!s.to_string().contains(KEY));
+
+    // The control plane accepts the key again; nobody presses Reconnect.
+    plane.lock().unwrap().poll_status = 200;
+    let s = wait_state(&a, "connected").await;
+    assert!(s["restarts"].as_u64().unwrap() >= 1, "{s}");
+    assert_eq!(s["nextRetryMs"], Value::Null);
+    g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn each_redial_waits_one_step_longer_than_the_last() {
+    let step = Duration::from_millis(120);
+    let (url, plane) = serve().await;
+    plane.lock().unwrap().poll_status = 401;
+    let (g, dir) = running_with("oai-steps", &url, quick_redial(120)).await;
+    let a = Client::connect(&dir, "wa", ok_responder()).await;
+    a.request(
+        "tunnel.openai.configure",
+        json!({"tunnelId": "tun_1", "apiKey": KEY}),
+    )
+    .await;
+    let end = Instant::now() + Duration::from_secs(10);
+    while plane.lock().unwrap().poll_times.len() < 4 {
+        assert!(Instant::now() < end, "the tunnel was not redialed");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let times = plane.lock().unwrap().poll_times.clone();
+    for (i, pair) in times.windows(2).take(3).enumerate() {
+        let gap = pair[1] - pair[0];
+        let wanted = step * (u32::try_from(i).unwrap() + 1);
+        assert!(
+            gap >= wanted,
+            "redial {} came after {gap:?}, sooner than {wanted:?}",
+            i + 1
+        );
+    }
+    g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn clearing_or_reconfiguring_while_a_redial_is_pending_is_never_undone() {
+    let (url, plane) = serve().await;
+    plane.lock().unwrap().poll_status = 401;
+    let (g, dir) = running_with("oai-pending", &url, quick_redial(150)).await;
+    let a = Client::connect(&dir, "wa", ok_responder()).await;
+    a.request(
+        "tunnel.openai.configure",
+        json!({"tunnelId": "tun_1", "apiKey": KEY}),
+    )
+    .await;
+    wait_state(&a, "authFailed").await;
+    a.request("tunnel.openai.clear", json!({})).await;
+    let polls = plane.lock().unwrap().polls;
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert_eq!(
+        plane.lock().unwrap().polls,
+        polls,
+        "a cleared tunnel is not redialed"
+    );
+    assert_eq!(
+        a.request("tunnel.openai.status", json!({})).await.payload,
+        json!({"configured": false})
+    );
+
+    // A new configuration while the old one waits: the old watcher is gone, the new one starts at zero.
+    a.request(
+        "tunnel.openai.configure",
+        json!({"tunnelId": "tun_1", "apiKey": KEY}),
+    )
+    .await;
+    wait_state(&a, "authFailed").await;
+    plane.lock().unwrap().poll_status = 200;
+    a.request(
+        "tunnel.openai.configure",
+        json!({"tunnelId": "tun_1", "apiKey": KEY}),
+    )
+    .await;
+    let s = wait_state(&a, "connected").await;
+    assert_eq!(s["restarts"], 0, "{s}");
     g.shutdown().await;
 }
 

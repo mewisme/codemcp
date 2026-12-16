@@ -18,7 +18,8 @@ Cây trạng thái phân biệt `connected`, `reconnecting` (kèm loại lỗi k
 - **Không tự kích hoạt workspace:** tunnel vẫn có thể connected dù không có workspace active; lúc này tool trả `NotActive`. Mỗi cuộc gọi ràng buộc với workspace tại thời điểm được chấp nhận; workspace thay đổi trong lúc chạy làm lời gọi thất bại, không tự chuyển sang workspace khác.
 - **Wire protocol:** `2026-08-25`, nguồn cố định tại `crates/openai-tunnel/fixtures/SOURCE.md`. Header `X-Tunnel-MCP-Server-Info` công bố kênh `main` duy nhất, `stateless` cho request hiện đại và `proc_affinity` cho phiên legacy được giữ trong gateway. Không công bố `wrong-cluster-v1` và `trace-context-v1` vì chưa triển khai.
 - **Deadline:** `response_timeout` bắt đầu từ lúc monotonic clock nhận poll response. Công việc quá hạn bị bỏ mà không gửi response; nếu quá hạn trong khi tool chạy, tool và response bị hủy. Timeout sai định dạng mặc định thành không deadline theo giao thức.
-- **Retry:** poll và response POST sử dụng exponential backoff kèm jitter, tôn trọng `Retry-After`. Retry response POST giữ nguyên body; `404` là kết thúc hẳn request; `401`/`403` dừng tunnel ở trạng thái `credentials rejected` đến khi thay key. Request ID lặp không bị thực thi hai lần.
+- **Retry:** poll và response POST sử dụng exponential backoff kèm jitter, tôn trọng `Retry-After`. Retry response POST giữ nguyên body; `404` là kết thúc hẳn request. Request ID lặp không bị thực thi hai lần.
+- **Tự kết nối lại:** tunnel tự kết thúc sẽ được gateway khởi động lại, không cần bấm **Reconnect**. `401`/`403` hiện `credentials rejected` (key có thể sai hoặc đã thu hồi) và gateway vẫn thử lại với cùng key: thời gian chờ tăng thêm 10 giây mỗi lần thất bại (10 s, 20 s, 30 s, ...) tối đa 5 phút, và tính lại từ đầu sau khi tunnel phục vụ ổn định 30 giây. Disable, xóa key hoặc lưu cấu hình mới sẽ dừng việc thử lại ngay.
 
 ## Trạng thái xác minh
 

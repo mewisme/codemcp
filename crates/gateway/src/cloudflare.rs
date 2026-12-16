@@ -8,17 +8,19 @@
 
 use crate::hub::Hub;
 use crate::origin::{OriginAuth, OriginConfig, router};
+use crate::redial::{Attempts, Redial};
 use crate::tunnel_http::{HostRoutes, RouteSource};
 use codemcp_cf_tunnel::{
     EdgeOverride, RouteService, SecretString, TunnelClient, TunnelConfig, TunnelHandle,
-    TunnelHttpHandler, TunnelStatus, WaitError, parse_token,
+    TunnelHttpHandler, TunnelState, TunnelStatus, WaitError, parse_token,
 };
 use codemcp_cloudflare::{AccessConfig, AccessVerifier, JwksSource};
 use codemcp_mcp::{MAX_REQUEST_BYTES, McpServer};
 use codemcp_protocol::{Category, ErrorCode, ProtocolError};
 use serde_json::{Value, json};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
 
 /// How long configuring waits for the connector to register before it reports the (still connecting) status.
@@ -42,6 +44,20 @@ pub struct CloudflareSeams {
 struct Slot {
     handle: TunnelHandle,
     detail: Value,
+    /// Only the Named Tunnel is kept alive across an end of its own.
+    redo: Option<Redo>,
+}
+
+/// What it takes to start a Named Tunnel's connector again. Held in memory only, like the token inside `config`.
+struct Redo {
+    config: TunnelConfig,
+    handler: Arc<dyn TunnelHttpHandler>,
+    /// Identifies this configuration; a watcher of an older one stops.
+    generation: u64,
+    /// How many times the connector was started again.
+    restarts: u32,
+    /// When the next redial is due, while one is pending.
+    retry_at: Option<Instant>,
 }
 
 /// Owns the two (independent) Cloudflare tunnels.
@@ -49,7 +65,9 @@ pub struct CloudflareManager {
     mcp: Arc<McpServer>,
     hub: Weak<Hub>,
     seams: CloudflareSeams,
-    named: Mutex<Option<Slot>>,
+    redial: Redial,
+    next_generation: AtomicU64,
+    named: Arc<Mutex<Option<Slot>>>,
     quick: Mutex<Option<Slot>>,
     /// The Quick Tunnel that publishes the OAuth origin when no Named Tunnel is set up (started on demand).
     oauth_quick: Mutex<Option<Slot>>,
@@ -194,12 +212,19 @@ fn status_json(handle: &TunnelHandle, detail: &Value, quick: bool) -> Value {
 
 impl CloudflareManager {
     /// Creates a manager serving `mcp`; `hub` resolves the OAuth origin for OAuth-mode Named Tunnels.
-    pub fn new(mcp: Arc<McpServer>, hub: Weak<Hub>, seams: CloudflareSeams) -> Self {
+    pub fn new(
+        mcp: Arc<McpServer>,
+        hub: Weak<Hub>,
+        seams: CloudflareSeams,
+        redial: Redial,
+    ) -> Self {
         Self {
             mcp,
             hub,
             seams,
-            named: Mutex::new(None),
+            redial,
+            next_generation: AtomicU64::new(0),
+            named: Arc::new(Mutex::new(None)),
             quick: Mutex::new(None),
             oauth_quick: Mutex::new(None),
         }
@@ -298,18 +323,33 @@ impl CloudflareManager {
         let handler: Arc<dyn TunnelHttpHandler> =
             Arc::new(HostRoutes::new(vec![(hostname, source)]));
         let config = tunnel_config(TunnelConfig::managed(SecretString::new(token)), &self.seams);
+        let redo_config = config.clone();
+        let redo_handler = Arc::clone(&handler);
         let mut detail = detail;
         detail["accountTag"] = json!(info.account_id);
         // Bring the replacement up before retiring the old connector (the Edge load-balances connectors of one
         // tunnel), so a reconfiguration is not an outage. A failed replacement leaves the old one running.
         let new = start_and_wait(config, handler, self.ready_wait(DEFAULT_READY_WAIT)).await?;
+        let generation = self.next_generation.fetch_add(1, Ordering::Relaxed);
         let old = self.named.lock().await.replace(Slot {
             handle: new,
             detail,
+            redo: Some(Redo {
+                config: redo_config,
+                handler: redo_handler,
+                generation,
+                restarts: 0,
+                retry_at: None,
+            }),
         });
         if let Some(old) = old {
             old.handle.shutdown().await;
         }
+        tokio::spawn(watch_named(
+            Arc::downgrade(&self.named),
+            generation,
+            self.redial,
+        ));
         Ok(self.status().await)
     }
 
@@ -362,6 +402,7 @@ impl CloudflareManager {
         *slot = Some(Slot {
             handle,
             detail: json!({"scopes": ["read"], "development": true}),
+            redo: None,
         });
         drop(slot);
         let mut s = self.status().await;
@@ -405,6 +446,7 @@ impl CloudflareManager {
         *slot = Some(Slot {
             handle,
             detail: json!({"oauth": true, "development": true}),
+            redo: None,
         });
         Ok(url)
     }
@@ -420,7 +462,7 @@ impl CloudflareManager {
     /// Stops one tunnel (`named` or `quick`).
     pub async fn stop(&self, which: &str) -> Result<Value, ProtocolError> {
         let slot = match which {
-            "named" => &self.named,
+            "named" => &*self.named,
             "quick" => &self.quick,
             _ => return Err(bad("mode must be named or quick")),
         };
@@ -439,6 +481,19 @@ impl CloudflareManager {
                 return json!({"configured": false});
             };
             let mut v = status_json(&slot.handle, &slot.detail, quick);
+            if let Some(redo) = &slot.redo {
+                v["restarts"] = json!(redo.restarts);
+                if let Some(at) = redo.retry_at {
+                    v["nextRetryMs"] = json!(
+                        u64::try_from(at.saturating_duration_since(Instant::now()).as_millis())
+                            .unwrap_or(u64::MAX)
+                    );
+                    // A connector that stopped and is about to be started again is retrying, not finished.
+                    if v["state"] == TunnelState::Stopped.as_str() {
+                        v["state"] = json!(TunnelState::Retrying.as_str());
+                    }
+                }
+            }
             if quick {
                 v["url"] = slot
                     .handle
@@ -456,11 +511,108 @@ impl CloudflareManager {
 
     /// Stops everything (gateway shutdown).
     pub async fn shutdown(&self) {
-        for s in [&self.named, &self.quick, &self.oauth_quick] {
+        for s in [&*self.named, &self.quick, &self.oauth_quick] {
             let old = s.lock().await.take();
             if let Some(old) = old {
                 old.handle.shutdown().await;
             }
+        }
+    }
+}
+
+/// The Named Tunnel slot, when it still holds configuration number `generation`.
+fn current_named(g: &mut Option<Slot>, generation: u64) -> Option<&mut Slot> {
+    g.as_mut()
+        .filter(|s| s.redo.as_ref().is_some_and(|r| r.generation == generation))
+}
+
+/// Keeps one Named Tunnel configuration's connector alive: when it ended on its own (the Edge refused it, it
+/// stopped) it waits one step longer than the previous time and connects again with the stored settings. It ends
+/// as soon as the slot is stopped, replaced or the gateway shuts down, so a user's stop is never undone.
+async fn watch_named(slot: Weak<Mutex<Option<Slot>>>, generation: u64, redial: Redial) {
+    let mut attempts = Attempts::default();
+    loop {
+        tokio::time::sleep(redial.poll()).await;
+        let Some(strong) = slot.upgrade() else {
+            return;
+        };
+        let wait = {
+            let mut g = strong.lock().await;
+            let Some(s) = current_named(&mut g, generation) else {
+                return;
+            };
+            let state = s.handle.status().state;
+            if !matches!(
+                state,
+                TunnelState::AuthFailed | TunnelState::Failed | TunnelState::Stopped
+            ) {
+                if state == TunnelState::Ready {
+                    attempts.serving(Instant::now(), &redial);
+                } else {
+                    attempts.not_serving();
+                }
+                continue;
+            }
+            attempts.not_serving();
+            let wait = attempts.next_delay(&redial);
+            if let Some(redo) = s.redo.as_mut() {
+                redo.retry_at = Some(Instant::now() + wait);
+            }
+            wait
+        };
+        drop(strong);
+        let due = Instant::now() + wait;
+        loop {
+            let left = due.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            tokio::time::sleep(left.min(redial.poll())).await;
+            let Some(strong) = slot.upgrade() else {
+                return;
+            };
+            if current_named(&mut *strong.lock().await, generation).is_none() {
+                return;
+            }
+        }
+        let Some(strong) = slot.upgrade() else {
+            return;
+        };
+        let (config, handler) = {
+            let mut g = strong.lock().await;
+            let Some(s) = current_named(&mut g, generation) else {
+                return;
+            };
+            let Some(redo) = s.redo.as_mut() else {
+                return;
+            };
+            redo.retry_at = None;
+            (redo.config.clone(), Arc::clone(&redo.handler))
+        };
+        // Connect outside the lock: status and stop stay answerable meanwhile. A failed attempt leaves the ended
+        // handle in place, so the next look finds it still ended and waits one step longer.
+        let Ok(handle) = TunnelClient::connect(config, handler).await else {
+            continue;
+        };
+        let old = {
+            let mut g = strong.lock().await;
+            match current_named(&mut g, generation) {
+                Some(s) => {
+                    if let Some(redo) = s.redo.as_mut() {
+                        redo.restarts = redo.restarts.saturating_add(1);
+                    }
+                    Some(std::mem::replace(&mut s.handle, handle))
+                }
+                None => {
+                    // Stopped or replaced while connecting: the new connector is not wanted.
+                    drop(g);
+                    handle.shutdown().await;
+                    return;
+                }
+            }
+        };
+        if let Some(old) = old {
+            old.shutdown().await;
         }
     }
 }

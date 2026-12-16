@@ -55,6 +55,7 @@ impl MockEdgeOptions {
 struct Shared {
     registrations: AtomicUsize,
     unregistered: AtomicBool,
+    revoked: AtomicBool,
     conn: Mutex<Option<quinn::Connection>>,
     last_client_version: Mutex<Option<String>>,
     last_features: Mutex<Vec<String>>,
@@ -262,6 +263,12 @@ impl MockEdge {
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
             .ok_or_else(|| "no connector connected".to_owned())
+    }
+
+    /// While set, every registration is refused for good ("invalid tunnel credentials"), as when the tunnel's secret
+    /// was rotated or revoked; clearing it makes the same credentials valid again.
+    pub fn set_revoked(&self, revoked: bool) {
+        self.shared.revoked.store(revoked, Ordering::SeqCst);
     }
 
     /// Drops the current connection abruptly (an Edge restart or network loss).
@@ -549,7 +556,8 @@ impl registration_server::Server for RegistrationImpl {
             let auth = p.get_auth()?;
             let ok = auth.get_account_tag()?.to_str()? == self.opts.account_tag
                 && auth.get_tunnel_secret()? == self.opts.secret.as_slice()
-                && p.get_tunnel_id()? == self.opts.tunnel_id.as_bytes();
+                && p.get_tunnel_id()? == self.opts.tunnel_id.as_bytes()
+                && !self.shared.revoked.load(Ordering::SeqCst);
             let client = p.get_options()?.get_client()?;
             *self
                 .shared

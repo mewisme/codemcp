@@ -10,6 +10,7 @@ use base64::Engine;
 use codemcp_cf_tunnel::mock_edge::{MockEdge, MockEdgeOptions, MockRequest};
 use codemcp_cloudflare::{Jwk, JwksSource};
 use codemcp_gateway::cloudflare::CloudflareSeams;
+use codemcp_gateway::redial::Redial;
 use codemcp_gateway::run::{StartOptions, start, start_with};
 use codemcp_protocol::Category;
 use common::*;

@@ -42,6 +42,7 @@ pub fn cfg(dir: &std::path::Path) -> Config {
         browser_allow_private: true,
         account_ttl: Duration::from_secs(3600),
         account_origins: std::collections::HashMap::new(),
+        tunnel_redial: codemcp_gateway::redial::Redial::default(),
     }
 }
 

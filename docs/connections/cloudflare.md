@@ -95,7 +95,10 @@ it (or the gateway exiting) unregisters and closes the connection.
 * Limits: 1 MiB request body (the MCP limit), 128 KiB of request headers, 16 MiB response, 256 concurrent requests per
   connection (further streams wait in QUIC flow control), 300 s per request, bounded configuration size (1 MiB, 256 rules).
 * One connection per tunnel. Retry uses jittered exponential backoff (1 s … 60 s); Quick gives up after 8 consecutive
-  failures, Named retries until stopped or permanently refused.
+  failures, Named retries until stopped or permanently refused. When the Edge refuses a Named connector for good
+  (`auth_failed`) the gateway still connects it again by itself, waiting 10 s longer after each failed attempt (up to
+  5 minutes; the count starts over after 30 s of serving), until you stop the tunnel or save new settings. The status
+  carries `restarts` and `nextRetryMs`.
 
 ## Settings that no longer apply
 

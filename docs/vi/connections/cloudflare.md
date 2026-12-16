@@ -62,7 +62,7 @@ Giới hạn: không cam kết uptime, không hỗ trợ SSE, hostname thay đ�
 - **Transport:** QUIC, TLS 1.3, ALPN `argotunnel`, SNI `quic.cftunnel.com`; chỉ tin root CA Cloudflare từ `crates/cf-tunnel/cloudflare-edge-roots.pem`, không dùng system trust store. **Chỉ QUIC**: nếu UDP bị chặn, tunnel đứng ở `retrying` với lỗi handshake timeout; không fallback HTTP/2.
 - **Control:** stream đầu mang Cap'n Proto RPC `RegistrationServer.registerConnection` (schema `crates/cf-tunnel/schema/tunnelrpc.capnp`). Connector tự nhận diện `codemcp-cf-tunnel.v<version>` với feature `allow_remote_config`, `serialized_headers` và `support_quic_eof`. Edge đẩy cấu hình bằng `ConfigurationManager.updateConfiguration` trên RPC stream, hoặc gửi HTTP request trên data stream (`ConnectRequest` với `HttpMethod`/`HttpHost`/`HttpHeader:*`, body) và nhận `ConnectResponse` (`HttpStatus`/`HttpHeader:*`, body). UDP/ICMP sessions bị từ chối.
 - **Giới hạn:** request body 1 MiB, header 128 KiB, response 16 MiB, tối đa 256 request đồng thời mỗi connection, timeout 300 giây, cấu hình remote 1 MiB/tối đa 256 rule.
-- Mỗi tunnel dùng **một kết nối**. Retry exponential backoff + jitter 1–60 giây; Quick ngừng sau 8 lần lỗi liên tiếp; Named tiếp tục retry đến khi Stop hoặc bị từ chối vĩnh viễn.
+- Mỗi tunnel dùng **một kết nối**. Retry exponential backoff + jitter 1–60 giây; Quick ngừng sau 8 lần lỗi liên tiếp; Named tiếp tục retry đến khi Stop hoặc bị từ chối vĩnh viễn. Khi Edge từ chối connector Named vĩnh viễn (`auth_failed`), gateway vẫn tự kết nối lại: mỗi lần thất bại chờ thêm 10 giây (tối đa 5 phút; tính lại sau 30 giây phục vụ ổn định) cho đến khi bạn Stop hoặc lưu cấu hình mới. Trạng thái có `restarts` và `nextRetryMs`.
 
 ## Settings không còn tác dụng
 

@@ -200,12 +200,14 @@ pub async fn start_with(cfg: Config, options: StartOptions) -> Result<Running, S
     let tunnels = Arc::new(crate::tunnel::TunnelManager::new(
         Arc::clone(&mcp),
         cfg.openai_base_url.clone(),
+        cfg.tunnel_redial,
     ));
     hub.set_tunnels(Arc::clone(&tunnels));
     hub.set_cloudflare(Arc::new(crate::cloudflare::CloudflareManager::new(
         Arc::clone(&mcp),
         Arc::downgrade(&hub),
         options.cloudflare,
+        cfg.tunnel_redial,
     )));
     let oauth = Arc::new(crate::oauth_manager::OAuthManager::new(
         Arc::downgrade(&hub),
