@@ -32,7 +32,6 @@ export interface ProfileRow {
 
 export interface SessionRow {
   sessionId: string;
-  backend: string;
   owner: string;
   provider: string | null;
   workspace: string;
@@ -40,7 +39,7 @@ export interface SessionRow {
   tabIds: string[];
   profileId: string | null;
   profileKind: ProfileKind | null;
-  /** True: no window. False: a window. Null: the engine has no such choice (a legacy backend). */
+  /** True: no window. False: a window. Null: the gateway did not say. */
   headless: boolean | null;
   createdMs: number;
   lastUsedMs: number;
@@ -57,7 +56,7 @@ export interface BrowserHub {
   profiles: ProfileRow[];
   sessions: SessionRow[];
   limits: BrowserLimits | undefined;
-  /** What `browser.status` reported: the chosen backend and the state of each engine. */
+  /** What `browser.status` reported: the mode private sessions start in. */
   status: BrowserStatus | undefined;
   /** The Camoufox program as this half's Asset Manager reports it (undefined when it could not be read). */
   camoufox: AssetFact | undefined;
@@ -93,13 +92,12 @@ export function parseSession(v: unknown): SessionRow | undefined {
   const sessionId = text(o["sessionId"], 64);
   const activeTabId = text(o["activeTabId"], 32);
   const tabIds = strings(o["tabIds"] ?? [], MAX_TABS_LISTED, 32);
-  const backend = text(o["backend"], 32);
   const owner = text(o["owner"], 200);
-  if (sessionId === undefined || !SESSION_ID.test(sessionId) || activeTabId === undefined || tabIds === undefined || backend === undefined || owner === undefined) return undefined;
+  if (sessionId === undefined || !SESSION_ID.test(sessionId) || activeTabId === undefined || tabIds === undefined || owner === undefined) return undefined;
   const kind = o["profileKind"];
   const profileId = text(o["profileId"], 64);
   return {
-    sessionId, backend, owner, activeTabId, tabIds,
+    sessionId, owner, activeTabId, tabIds,
     provider: text(o["provider"], 64) ?? null,
     workspace: text(o["workspace"], 300) ?? "",
     profileId: profileId !== undefined && PROFILE_ID.test(profileId) ? profileId : null,
@@ -131,9 +129,6 @@ export function parseHub(profiles: unknown, sessions: unknown, status: BrowserSt
     camoufox,
   };
 }
-
-/** The Camoufox sessions a person may watch or control: the engine is the only one with a live view. */
-export const isCamoufoxSession = (s: SessionRow): boolean => s.backend === "camoufox";
 
 /** The profiles the browser tools may use: tool profiles only. A managed agent's profile is never offered to a tool. */
 export const toolProfiles = (hub: BrowserHub): ProfileRow[] => hub.profiles.filter((p) => p.kind === "tool-persisted");

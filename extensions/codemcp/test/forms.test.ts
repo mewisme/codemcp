@@ -84,9 +84,9 @@ describe("form registry covers the manifest", () => {
     }
     expect(FIELDS.flatMap((f) => (configKeyOf(f) !== undefined ? [configKeyOf(f)!] : [])).sort()).toEqual(Object.keys(props).sort());
   });
-  it("counts 39 active and 3 deprecated keys against the current manifest", () => {
+  it("counts 35 active and 3 deprecated keys against the current manifest", () => {
     const all = Object.values(props);
-    expect([all.length, all.filter((p) => p.deprecationMessage === undefined).length, all.filter((p) => p.deprecationMessage !== undefined).length]).toEqual([42, 39, 3]);
+    expect([all.length, all.filter((p) => p.deprecationMessage === undefined).length, all.filter((p) => p.deprecationMessage !== undefined).length]).toEqual([38, 35, 3]);
   });
   it("lists secrets as secrets only, under the existing storage ids", () => {
     expect(FIELDS.filter((f) => f.kind === "secret").map((f) => [f.id, f.storage.kind === "secret" && f.storage.secret])).toEqual([["openai.apiKey", "openai.apiKey"], ["telegram.botToken", "telegram.botToken"], ["cloudflare.named.token", "cloudflare.named.token"]]);
@@ -125,8 +125,8 @@ describe("what a form shows", () => {
   });
   it("filters fields by words in the label, help or id", async () => {
     const r = rig();
-    expect((await r.host.resolve("settings.browser", "headless"))!.fields.map((f) => f.id)).toEqual(["browser.headless"]);
-    expect((await r.host.resolve("settings.browser", "zzzz"))!.fields).toEqual([]);
+    expect((await r.host.resolve("settings.camoufox", "network"))!.fields.map((f) => f.id)).toEqual(["browser.allowPrivateNetwork"]);
+    expect((await r.host.resolve("settings.camoufox", "zzzz"))!.fields).toEqual([]);
   });
   it("blocks every save, and says why, while Workspace Trust is off", async () => {
     const r = rig();
@@ -184,8 +184,8 @@ describe("saving", () => {
     expect(host.fieldErrors["cloudflare.named.hostname"]).toMatch(/hostname only/);
     const origin = await submit(r, "connection.named", { "cloudflare.named.allowedOrigins": ["http://insecure.example"] });
     expect(origin.fieldErrors["cloudflare.named.allowedOrigins"]).toMatch(/https/);
-    const exe = await submit(r, "settings.browser", { "browser.external.executablePath": "chrome.exe" });
-    expect(exe.fieldErrors["browser.external.executablePath"]).toMatch(/full path/);
+    const exe = await submit(r, "settings.runtimes", { "eval.python.interpreter": "python.exe" });
+    expect(exe.fieldErrors["eval.python.interpreter"]).toMatch(/full path/);
     expect(r.writes).toEqual([]);
   });
   it("keeps Access fields required, and never switches the auth mode on its own", async () => {
@@ -214,9 +214,9 @@ describe("saving", () => {
     const res = await submit(r, "connection.named", { "cloudflare.named.authMode": "oauth", "cloudflare.named.hostname": "mcp.example.com", "cloudflare.named.enabled": true });
     expect(res.ok).toBe(false);
     expect(r.writes).toEqual([]);
-    const browser = await submit(r, "settings.browser", { "browser.external.enabled": true, "browser.external.executablePath": "C:\\Program Files\\Chrome\\chrome.exe" });
+    const browser = await submit(r, "settings.camoufox", { "browser.allowPrivateNetwork": true });
     expect(browser.ok).toBe(false);
-    expect(r.confirms).toContain("Allow CodeMCP to start an installed browser?");
+    expect(r.confirms).toContain("Allow the browser to reach your network");
     expect(r.writes).toEqual([]);
   });
 });
@@ -366,10 +366,10 @@ describe("terminal management settings", () => {
 
 describe("the page may ask for a path dialog only for a path field", () => {
   it("accepts a pick for a path field and drops any other field, form or extra key", () => {
-    expect(decodeWebviewMessage({ type: "form.pick", formId: "settings.browser", fieldId: "browser.external.executablePath" })).toEqual({ type: "form.pick", formId: "settings.browser", fieldId: "browser.external.executablePath" });
-    expect(decodeWebviewMessage({ type: "form.pick", formId: "settings.browser", fieldId: "browser.backend" })).toBeUndefined();
+    expect(decodeWebviewMessage({ type: "form.pick", formId: "settings.runtimes", fieldId: "eval.python.interpreter" })).toEqual({ type: "form.pick", formId: "settings.runtimes", fieldId: "eval.python.interpreter" });
+    expect(decodeWebviewMessage({ type: "form.pick", formId: "settings.runtimes", fieldId: "assets.autoDownload" })).toBeUndefined();
     expect(decodeWebviewMessage({ type: "form.pick", formId: "managed.config", fieldId: "managed.userDataDir" })).toBeUndefined();
-    expect(decodeWebviewMessage({ type: "form.pick", formId: "nope", fieldId: "browser.external.executablePath" })).toBeUndefined();
-    expect(decodeWebviewMessage({ type: "form.pick", formId: "settings.browser", fieldId: "browser.external.executablePath", path: "C:/x" })).toBeUndefined();
+    expect(decodeWebviewMessage({ type: "form.pick", formId: "nope", fieldId: "eval.python.interpreter" })).toBeUndefined();
+    expect(decodeWebviewMessage({ type: "form.pick", formId: "settings.runtimes", fieldId: "eval.python.interpreter", path: "C:/x" })).toBeUndefined();
   });
 });

@@ -4,7 +4,7 @@
 // and no path, cookie, page address or page content is ever in a block. A managed agent's profile is listed apart and read-only:
 // it is not one the browser tools can use. Every text that came from a caller or the gateway passes `plain`.
 import { t } from "../../i18n.js";
-import { isCamoufoxSession, toolProfiles, grantRef, type BrowserHub, type ProfileRow, type SessionRow } from "../browser-hub.js";
+import { toolProfiles, grantRef, type BrowserHub, type ProfileRow, type SessionRow } from "../browser-hub.js";
 import type { UiState } from "../models.js";
 import type { Button } from "./actions.js";
 import type { Badge, Block, Forms, GridRow, Item, Tone } from "./blocks.js";
@@ -60,16 +60,9 @@ function runtimeBanner(st: UiState, hub: BrowserHub | undefined): Block {
   return { t: "banner", tone: tone === "ok" ? "neutral" : tone, icon: b.icon, title: t("presentation.browser_page.camoufox_state", { state: b.label }), text: why ?? (a?.state === "downloading" || a?.state === "resolving" || a?.state === "verifying" || a?.state === "extracting" || a?.state === "smokeTesting" ? t("presentation.browser_page.the_browser_is_being_installed_progress_is_on_the_runtimes_page") : t("presentation.browser_page.install_it_in_runtimes_assets_browser_tools_cannot_open_a_page_without_it")), actions: a?.state === "unsupported" ? [] : [{ ...toRuntimes, primary: true }] };
 }
 
-/** Whether the browser tools use Camoufox now: they do only when the engine setting names it. */
-const toolEngine = (hub: BrowserHub): string | undefined => hub.status?.backend;
-
 function overview(st: UiState, hub: BrowserHub | undefined): Block[] {
   const blocks: Block[] = [runtimeBanner(st, hub)];
   if (!hub) return blocks;
-  const engine = toolEngine(hub);
-  if (engine !== undefined && engine !== "camoufox") {
-    blocks.push({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.browser_page.the_browser_tools_do_not_use_camoufox_yet"), text: t("presentation.browser_page.they_still_use_another_browser_engine_choose_camoufox_in_settings"), actions: [{ label: t("presentation.pages.settings"), icon: "settings-gear", route: "settings" }] });
-  }
   const tabsOpen = hub.sessions.reduce((n, s) => n + s.tabIds.length, 0);
   const watched = hub.sessions.reduce((n, s) => n + s.viewers, 0);
   blocks.push({ t: "metrics", label: t("presentation.browser_page.browser_in_numbers"), items: [
@@ -90,7 +83,7 @@ function overview(st: UiState, hub: BrowserHub | undefined): Block[] {
   const acts: Button[] = [
     { label: t("presentation.browser_page.open_runtimes_assets"), icon: "cloud-download", route: "runtimes", group: "go" },
     { label: t("presentation.browser_page.open_agent_backends"), icon: "server-environment", route: "backends", group: "go" },
-    { label: t("presentation.pages.test"), icon: "beaker", action: "browser.test", group: "test", ...(engine === "camoufox" && usable(hub.camoufox) ? {} : { disabledReason: t("presentation.browser_page.install_camoufox_and_use_it_for_the_browser_tools_first") }) },
+    { label: t("presentation.pages.test"), icon: "beaker", action: "browser.test", group: "test", ...(usable(hub.camoufox) ? {} : { disabledReason: t("presentation.browser_page.install_camoufox_and_use_it_for_the_browser_tools_first") }) },
     ...(hub.sessions.length > 0 ? [{ label: t("presentation.pages.close_all_sessions"), icon: "close-all", action: "browser.closeAll" as const, danger: true, group: "danger" }] : []),
   ];
   blocks.push({ t: "buttons", label: t("presentation.pages.browser_actions"), items: acts });
@@ -173,7 +166,7 @@ function sessionItem(s: SessionRow, hub: BrowserHub, st: UiState): Item {
   const owner = plain(s.owner, 60);
   /** The mode a restart would start in: the other one. */
   const toHeadless = s.headless === null ? undefined : !s.headless;
-  const viewerOff = !isCamoufoxSession(s) ? t("presentation.browser_page.only_camoufox_sessions_have_a_live_view") : s.status === "closing" ? t("presentation.browser_page.the_session_is_closing") : undefined;
+  const viewerOff = s.status === "closing" ? t("presentation.browser_page.the_session_is_closing") : undefined;
   const restartOff = s.profileId === null || s.headless === null ? t("presentation.browser_page.a_private_session_has_no_profile_to_restart_on") : s.profileKind === "managed-agent" ? t("presentation.browser_page.an_agent_backend_owns_this_profile_s_mode") : undefined;
   return {
     id: `session.${s.sessionId}`,

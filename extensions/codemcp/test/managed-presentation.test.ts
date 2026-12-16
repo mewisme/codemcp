@@ -301,7 +301,8 @@ describe("the commands", () => {
   it("contributes the managed-agent commands for agents, and none that silently targets one backend", () => {
     for (const c of ["showAgents", "cancel", "copyResult", "delete"]) expect(contributed.has(`codemcp.managed.${c}`), c).toBe(true);
     for (const gone of ["enable", "disable", "check", "configureConnector", "chooseBrowser", "setProfile", "setMaxAgents"]) expect(contributed.has(`codemcp.managed.${gone}`), gone).toBe(false);
-    for (const c of ["setConnector", "setConnectorAppId", "chooseBrowser", "setProfile", "setConcurrency"]) expect(contributed.has(`codemcp.backends.${c}`), c).toBe(true);
+    for (const gone of ["setConnectorAppId", "chooseBrowser", "setProfile"]) expect(contributed.has(`codemcp.backends.${gone}`), gone).toBe(false);
+    for (const c of ["setConnector", "setConcurrency"]) expect(contributed.has(`codemcp.backends.${c}`), c).toBe(true);
     expect(contributed.get("codemcp.managed.cancel")).toBe("Cancel Managed Agent");
   });
   it("reaches only contributed managed commands from the page", () => {

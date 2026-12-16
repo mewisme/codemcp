@@ -784,24 +784,6 @@
         "icon": "$(edit)"
       },
       {
-        "command": "codemcp.backends.setConnectorAppId",
-        "title": "%command.backends.setConnectorAppId.title%",
-        "category": "%command.category%",
-        "icon": "$(symbol-key)"
-      },
-      {
-        "command": "codemcp.backends.chooseBrowser",
-        "title": "%command.backends.chooseBrowser.title%",
-        "category": "%command.category%",
-        "icon": "$(browser)"
-      },
-      {
-        "command": "codemcp.backends.setProfile",
-        "title": "%command.backends.setProfile.title%",
-        "category": "%command.category%",
-        "icon": "$(folder-opened)"
-      },
-      {
         "command": "codemcp.backends.setConcurrency",
         "title": "%command.backends.setConcurrency.title%",
         "category": "%command.category%",
@@ -916,34 +898,10 @@
         "icon": "$(settings)"
       },
       {
-        "command": "codemcp.browser.chooseBackend",
-        "title": "%command.browser.chooseBackend.title%",
-        "category": "%command.category%",
-        "icon": "$(settings-gear)"
-      },
-      {
-        "command": "codemcp.browser.chooseInstalled",
-        "title": "%command.browser.chooseInstalled.title%",
-        "category": "%command.category%",
-        "icon": "$(folder-opened)"
-      },
-      {
-        "command": "codemcp.browser.rescan",
-        "title": "%command.browser.rescan.title%",
-        "category": "%command.category%",
-        "icon": "$(refresh)"
-      },
-      {
         "command": "codemcp.browser.test",
         "title": "%command.browser.test.title%",
         "category": "%command.category%",
         "icon": "$(beaker)"
-      },
-      {
-        "command": "codemcp.browser.disableInstalled",
-        "title": "%command.browser.disableInstalled.title%",
-        "category": "%command.category%",
-        "icon": "$(circle-slash)"
       },
       {
         "command": "codemcp.browser.profile.create",
@@ -1192,40 +1150,6 @@
         "title": "%config.section.2.title%",
         "order": 4,
         "properties": {
-          "codemcp.browser.backend": {
-            "type": "string",
-            "enum": [
-              "camoufox",
-              "integrated",
-              "external"
-            ],
-            "default": "camoufox",
-            "scope": "machine",
-            "enumDescriptions": [
-              "%config.browser.backend.enum.2%",
-              "%config.browser.backend.enum.0%",
-              "%config.browser.backend.enum.1%"
-            ],
-            "description": "%config.browser.backend.description%"
-          },
-          "codemcp.browser.external.enabled": {
-            "type": "boolean",
-            "default": false,
-            "scope": "machine",
-            "description": "%config.browser.external.enabled.description%"
-          },
-          "codemcp.browser.external.executablePath": {
-            "type": "string",
-            "default": "",
-            "scope": "machine",
-            "description": "%config.browser.external.executablePath.description%"
-          },
-          "codemcp.browser.headless": {
-            "type": "boolean",
-            "default": false,
-            "scope": "machine",
-            "description": "%config.browser.headless.description%"
-          },
           "codemcp.browser.privateMode": {
             "type": "string",
             "enum": [
@@ -1597,29 +1521,9 @@
           "group": "9_cleanup@2"
         },
         {
-          "command": "codemcp.browser.chooseBackend",
-          "when": "view == codemcp.accounts && viewItem == browser",
-          "group": "1_browser@1"
-        },
-        {
           "command": "codemcp.browser.test",
           "when": "view == codemcp.accounts && viewItem == browser",
           "group": "1_browser@2"
-        },
-        {
-          "command": "codemcp.browser.chooseInstalled",
-          "when": "view == codemcp.accounts && viewItem == browser",
-          "group": "2_installed@1"
-        },
-        {
-          "command": "codemcp.browser.rescan",
-          "when": "view == codemcp.accounts && viewItem == browser",
-          "group": "2_installed@2"
-        },
-        {
-          "command": "codemcp.browser.disableInstalled",
-          "when": "view == codemcp.accounts && viewItem == browser",
-          "group": "9_cleanup@1"
         },
         {
           "command": "codemcp.browser.closeAll",

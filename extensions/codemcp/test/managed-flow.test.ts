@@ -36,7 +36,7 @@ function rig(over: { status?: Record<string, unknown>; agents?: Record<string, u
       if (m === "managed.check") return { ready: false, readiness: [{ id: "signedIn", ok: false, detail: "login screen" }], diagnostics: {}, lastCheckedMs: 5 };
       if (m === "managed.configure") {
         const base = facts.status!;
-        facts.status = { ...base, enabled: p["enabled"] === undefined ? base.enabled : p["enabled"] === true, config: { ...base.config, ...(typeof p["adapter"] === "string" ? { adapter: p["adapter"] as "installed" } : {}), ...(typeof p["connectorName"] === "string" ? { connectorName: p["connectorName"] } : {}) } };
+        facts.status = { ...base, enabled: p["enabled"] === undefined ? base.enabled : p["enabled"] === true, config: { ...base.config, ...(typeof p["connectorName"] === "string" ? { connectorName: p["connectorName"] } : {}) } };
       }
       return {};
     },

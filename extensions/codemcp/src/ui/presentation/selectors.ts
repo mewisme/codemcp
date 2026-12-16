@@ -2,7 +2,7 @@
 // they cannot disagree. Nothing here is assumed healthy: a missing answer is "unknown", and cached facts are dropped as soon as
 // the gateway is no longer attached.
 import { t } from "../../i18n.js";
-import type { AgentRow, BrowserStatus, Health, OperationView, PolicyFacts, AccountRow, UiState } from "../models.js";
+import type { AgentRow, Health, OperationView, PolicyFacts, AccountRow, UiState } from "../models.js";
 import { cloudflareNamedHealth, cloudflareQuickHealth, nativeHealth, openaiHealth, redactReport } from "../models.js";
 import { computeOverall, type Snapshot } from "../status.js";
 import type { Button } from "./actions.js";
@@ -129,17 +129,16 @@ export function browserSummary(st: UiState): Summary {
   const base = { id: "browser", title: t("common.browser") };
   const to: Button = { label: t("presentation.connections_page.configure"), icon: "settings-gear", route: "browser" };
   if (!attached(s)) return { ...base, status: t("presentation.copy.not_tested_in_this_window"), detail: t("presentation.selectors.the_gateway_is_not_attached_so"), tone: "neutral", health: "degraded", icon: "browser", actions: [to] };
-  const b: BrowserStatus | undefined = st.browser;
-  if (!b) return { ...base, status: t("presentation.copy.not_tested_in_this_window"), detail: st.accountsError ? safe(st.accountsError, 200) : t("presentation.selectors.waiting_for_the_gateway"), tone: "neutral", health: "degraded", icon: "browser", actions: [to] };
-  const chosen = b.adapters.find((a) => a.adapter === (b.backend === "external" || b.backend === "camoufox" ? b.backend : "integrated"));
-  const label = b.backend === "camoufox" ? t("presentation.browser_page.camoufox") : b.backend === "external" ? t("common.installed_browser") : t("common.integrated_browser");
-  const reason = chosen?.reason ? safe(chosen.reason, 160) : undefined;
-  switch (chosen?.state) {
-    case "available": return { ...base, title: label, status: b.backend === "external" ? t("presentation.selectors.available_you_chose_it") : t("common.available"), ...(reason ? { detail: reason } : {}), tone: "ok", health: "connected", icon: "browser", actions: [to] };
-    case "requires_user_action": return { ...base, title: label, status: t("presentation.copy.needs_your_action"), ...(reason ? { detail: reason } : {}), tone: "warn", health: "degraded", icon: "browser", actions: [{ ...to, primary: true }] };
-    case "disabled": return { ...base, title: label, status: t("common.off"), ...(reason ? { detail: reason } : {}), tone: "neutral", health: "inactive", icon: "browser", actions: [to] };
+  const fact = st.browserHub?.camoufox ?? st.runtimes?.assets.find((x) => x.id === "camoufox");
+  const label = t("presentation.browser_page.camoufox");
+  const reason = fact?.error ? safe(fact.error.message, 160) : fact?.unsupportedReason ? safe(fact.unsupportedReason, 160) : undefined;
+  const detail = reason ? { detail: reason } : {};
+  switch (fact?.state) {
     case undefined: return { ...base, title: label, status: t("presentation.copy.not_tested_in_this_window"), tone: "neutral", health: "degraded", icon: "browser", actions: [to] };
-    default: return { ...base, title: label, status: t("common.unavailable"), detail: reason ?? t("presentation.selectors.this_editor_or_setup_cannot_provide"), tone: "warn", health: "unsupported", icon: "browser", actions: [{ ...to, primary: true }] };
+    case "ready": case "installed": return { ...base, title: label, status: t("common.available"), ...detail, tone: "ok", health: "connected", icon: "browser", actions: [to] };
+    case "unsupported": return { ...base, title: label, status: t("common.unavailable"), detail: reason ?? t("presentation.selectors.this_editor_or_setup_cannot_provide"), tone: "warn", health: "unsupported", icon: "browser", actions: [{ ...to, primary: true }] };
+    case "disabled": return { ...base, title: label, status: t("common.off"), ...detail, tone: "neutral", health: "inactive", icon: "browser", actions: [to] };
+    default: return { ...base, title: label, status: t("presentation.copy.needs_your_action"), ...detail, tone: "warn", health: "degraded", icon: "browser", actions: [{ ...to, primary: true }] };
   }
 }
 

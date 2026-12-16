@@ -5,7 +5,7 @@ import * as vscode from "vscode";
 import { ACCOUNT_LABEL, ENDPOINT_ID, isBackendId, WORKLOADS } from "./backends.js";
 import {
   addAccount, addEndpoint, addModel, addPathDeny, checkBackend, disableBackend, discoverModels, editEndpoint, enableBackend, moveBackend, removeAccount, removeAccountKey, removeEndpoint, removePathDeny, setAccountKey,
-  chooseBackendBrowser, setBackendConcurrency, setBackendProfile, setConnectorAppId, setConnectorName, setBudget, setDefaultEffort, setFanout, setMaxAgents, setScopeCeiling, setWorkloadModels, testEndpoint, toggleClaimGuard, toggleSpillover, type BackendsFlowDeps, type BackendsFlowUi,
+  setBackendConcurrency, setConnectorName, setBudget, setDefaultEffort, setFanout, setMaxAgents, setScopeCeiling, setWorkloadModels, testEndpoint, toggleClaimGuard, toggleSpillover, type BackendsFlowDeps, type BackendsFlowUi,
 } from "./backends-flow.js";
 import { t } from "../i18n.js";
 import { askInput } from "./flow-vscode.js";
@@ -34,9 +34,6 @@ export function registerBackendsCommands(d: BackendsFlowDeps, guard: (what: stri
     reg("setScopeCeiling", t("ui.backends_vscode.set_the_scope_limit"), (a) => setScopeCeiling(d, backendArg(a))),
     reg("setBudget", t("ui.backends_vscode.set_the_budget"), (a) => setBudget(d, backendArg(a))),
     reg("setConnector", t("ui.backends_vscode.set_the_connector_name"), (a) => setConnectorName(d, backendArg(a))),
-    reg("setConnectorAppId", t("ui.backends_vscode.set_the_connector_app_id"), (a) => setConnectorAppId(d, backendArg(a))),
-    reg("chooseBrowser", t("ui.backends_vscode.choose_the_backend_browser"), (a) => chooseBackendBrowser(d, backendArg(a))),
-    reg("setProfile", t("ui.backends_vscode.set_the_chrome_profile_folder"), (a) => setBackendProfile(d, backendArg(a))),
     reg("setConcurrency", t("ui.backends_vscode.set_how_many_agents_the_backend_runs_at_once"), (a) => setBackendConcurrency(d, backendArg(a))),
     reg("setMaxAgents", t("ui.backends_vscode.set_how_many_agents_run_at_once"), () => setMaxAgents(d)),
     reg("setFanout", t("ui.backends_vscode.set_the_helper_agents_mode"), () => setFanout(d)),

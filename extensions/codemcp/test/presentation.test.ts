@@ -66,15 +66,15 @@ describe("provider state is never greener than the evidence", () => {
     expect(waiting.map((p) => p.status)).toEqual(["Checking…", "Checking…", "Checking…"]);
     expect(accountSummaries(state({ accounts: undefined, accountsError: "timed out" })).map((p) => p.status)).toEqual(["Unavailable", "Unavailable", "Unavailable"]);
   });
-  it("browser: integrated is the default, unavailable is stated plainly, external is never implied", () => {
-    expect(browserSummary(state())).toMatchObject({ title: "Integrated Browser", status: "Available", health: "connected" });
-    const unsupported = browserSummary(state({ browser: { backend: "integrated", externalEnabled: false, adapters: [{ adapter: "integrated", state: "unsupported", reason: "this editor has no browser debugger" }], sessions: [] } }));
-    expect(unsupported).toMatchObject({ title: "Integrated Browser", status: "Unavailable", health: "unsupported" });
-    expect(unsupported.detail).toContain("no browser debugger");
-    expect(browserSummary(state({ browser: undefined }))).toMatchObject({ status: "Not tested in this window" });
+  it("browser: Camoufox is the only engine, its state comes from the Asset Manager", () => {
+    const fact = (state: string, extra = {}) => ({ id: "camoufox", state, ...extra }) as never;
+    expect(browserSummary(state())).toMatchObject({ title: "Camoufox", status: "Not tested in this window" });
+    expect(browserSummary(state({ browserHub: { profiles: [], sessions: [], limits: undefined, status: undefined, camoufox: fact("ready") } }))).toMatchObject({ title: "Camoufox", status: "Available", health: "connected" });
+    expect(browserSummary(state({ browserHub: { profiles: [], sessions: [], limits: undefined, status: undefined, camoufox: fact("missing") } }))).toMatchObject({ status: "Needs your action", health: "degraded" });
+    const unsupported = browserSummary(state({ browserHub: { profiles: [], sessions: [], limits: undefined, status: undefined, camoufox: fact("unsupported", { unsupportedReason: "no build for this platform" }) } }));
+    expect(unsupported).toMatchObject({ status: "Unavailable", health: "unsupported" });
+    expect(unsupported.detail).toContain("no build for this platform");
     expect(browserSummary(state({ snapshot: snap({ link: { state: "stopped" } }) })).status).toBe("Not tested in this window");
-    const ext = browserSummary(state({ browser: { backend: "external", externalEnabled: true, adapters: [{ adapter: "external", state: "unavailable", reason: "not found" }], sessions: [] } }));
-    expect(ext).toMatchObject({ title: "Installed browser", health: "unsupported" });
   });
 });
 
@@ -160,7 +160,7 @@ describe("the sidebar is short, readable and never acts on a click", () => {
     const text = JSON.stringify(rows(state({ agents: [task()] })));
     for (const banned of ["127.0.0.1", "streamable-http", "mcpVersions", "Bind address", "Native module", "Effective tools", "Transports", "loopback"]) expect(text, banned).not.toContain(banned);
     expect(workspaceRows(state()).map((n) => n.label)).toEqual(["demo", "MCP Gateway", "Permissions", "Operations", "Open Control Center"]);
-    expect(accountRows(state()).map((n) => n.label)).toEqual(["ChatGPT Web", "Claude Web", "Gemini Web", "Integrated Browser"]);
+    expect(accountRows(state()).map((n) => n.label)).toEqual(["ChatGPT Web", "Claude Web", "Gemini Web", "Camoufox"]);
   });
   it("selecting a status row only navigates: no row's command can restart, cancel, disconnect, forget, delete or sign in", () => {
     const st = state({ agents: [task(), task({ agentId: "a2", state: "failed", resumable: true })], accounts: [provider({ status: "connected_verified", lastVerifiedAt: NOW - 1000 }), provider({ id: "claude-web", name: "Claude Web" })] });
@@ -219,7 +219,7 @@ describe("the sidebar is short, readable and never acts on a click", () => {
 describe("every Control Center page is built from state, never from demo content", () => {
   it("renders all routes in a healthy and in a broken state, and is JSON-safe", () => {
     const healthy = state({ agents: [task(), task({ agentId: "b", state: "completed", resultJson: { ok: true } })], trace: traceView({ rows: [traceCall()], total: 1 }), memory: [{ id: "m", scope: "workspace", kind: "fact", text: "uses pnpm", source: "user", principal: "u", confidence: 1, verified: true, createdAtUnixMs: NOW - 1000 }], skills: { list: [{ name: "deploy", description: "d", scope: "project", location: "C:\\Users\\x\\.github\\skills\\deploy", shadows: [], userInvocable: true, disableModelInvocation: false }], problems: [] } });
-    const broken = state({ snapshot: snap({ link: { state: "failed", reason: "cannot start" } }), info: undefined, infoError: "down", browser: undefined, accounts: undefined, agents: undefined, agentsError: "no host", trace: undefined, work: undefined, workError: "no host", skills: undefined, skillsError: "no host", memory: undefined, memoryError: "no native" });
+    const broken = state({ snapshot: snap({ link: { state: "failed", reason: "cannot start" } }), info: undefined, infoError: "down", accounts: undefined, agents: undefined, agentsError: "no host", trace: undefined, work: undefined, workError: "no host", skills: undefined, skillsError: "no host", memory: undefined, memoryError: "no native" });
     for (const route of ROUTES) for (const st of [healthy, broken]) {
       const p = pageOf(route, st, freshView());
       expect(p.route).toBe(route);
@@ -233,7 +233,7 @@ describe("every Control Center page is built from state, never from demo content
     expect(JSON.stringify(pageOf("agents", broken, freshView()))).toContain("Chat tasks are unavailable");
   });
   it("every button is a route or an allowlisted action, and actions that need a target carry one", () => {
-    const st = state({ agents: [task(), task({ agentId: "b", state: "failed", resumable: true }), task({ agentId: "c", state: "completed", resultJson: 1 })], browser: { backend: "integrated", externalEnabled: false, adapters: [{ adapter: "integrated", state: "available" }], sessions: [{ id: "s", adapter: "integrated" }] }, snapshot: snap({ openai: { enabled: true, tunnelId: "t", hasCredential: true, state: "connected" } }) });
+    const st = state({ agents: [task(), task({ agentId: "b", state: "failed", resumable: true }), task({ agentId: "c", state: "completed", resultJson: 1 })], snapshot: snap({ openai: { enabled: true, tunnelId: "t", hasCredential: true, state: "connected" } }) });
     for (const route of ROUTES) {
       for (const b of buttonsIn(pageOf(route, st, { ...freshView(), selectedAgent: "agent-1" }).blocks)) {
         expect(b.action !== undefined || b.route !== undefined, `${route}: ${b.label}`).toBe(true);
@@ -317,7 +317,7 @@ describe("info used by diagnostics still never leaks the bind token", () => {
 
 describe("the About page", () => {
   const about = { extensionId: "mewisme.codemcp", version: "0.1.0", commit: "abc12345", dirty: false, builtAt: "2026-12-10T00:00:00.000Z", repository: "https://github.com/mewisme/codemcp", license: "MIT", editorVersion: "1.150.0" };
-  const withAbout = (extra: Record<string, unknown> = {}) => state({ features: { remoteName: undefined, appName: "Visual Studio Code", uiKind: "desktop", trusted: true, api: {}, about }, ...extra });
+  const withAbout = (extra: Record<string, unknown> = {}) => state({ features: { remoteName: undefined, appName: "Visual Studio Code", uiKind: "desktop", trusted: true, about }, ...extra });
   it("shows the version, the short commit and the full repository address", () => {
     const json = JSON.stringify(pageOf("about", withAbout(), freshView()));
     expect(json).toContain("abc12345");
@@ -327,6 +327,6 @@ describe("the About page", () => {
   it("marks a build with uncommitted changes and warns when the gateway runs another version", () => {
     const json = JSON.stringify(pageOf("about", withAbout({ info: { ...info(), version: "9.9.9" } }), freshView()));
     expect(json).toContain("The gateway is a different version");
-    expect(JSON.stringify(pageOf("about", state({ features: { remoteName: undefined, appName: "Visual Studio Code", uiKind: "desktop", trusted: true, api: {}, about: { ...about, dirty: true } } }), freshView()))).toContain("uncommitted");
+    expect(JSON.stringify(pageOf("about", state({ features: { remoteName: undefined, appName: "Visual Studio Code", uiKind: "desktop", trusted: true, about: { ...about, dirty: true } } }), freshView()))).toContain("uncommitted");
   });
 });

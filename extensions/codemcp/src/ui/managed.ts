@@ -8,7 +8,7 @@ import { t } from "../i18n.js";
 import { ingressLabel } from "./presentation/copy.js";
 import { bad, bool, count, field, list, oneOf, optStr, optTime, parseOr, record, str, time } from "./wire.js";
 import { parseCode, type Coded } from "./wire-text.js";
-import { ADAPTERS, parseBackends, parseCore, type Adapter, type BackendInfo, type Core } from "./backends.js";
+import { parseBackends, parseCore, type BackendInfo, type Core } from "./backends.js";
 
 export const MANAGED_STATES = ["queued", "starting", "working", "completion_pending", "idle", "fencing", "backoff", "completed", "partial", "blocked", "cancelled", "failed", "interrupted", "unknown"] as const;
 export type ManagedState = (typeof MANAGED_STATES)[number];
@@ -29,12 +29,7 @@ export interface ReadinessItem extends Coded { id: ReadinessId; ok: boolean }
 export interface ManagedConfig extends Core {
   enabled: boolean;
   connectorName: string;
-  connectorAppId: string;
-  adapter: Adapter;
   maxAgents: number;
-  /** The Chrome profile folder exactly as configured; empty when none. */
-  userDataDir: string;
-  chromePath: string;
   responseGraceMs: number;
   noCompletionGraceMs: number;
 }
@@ -139,17 +134,12 @@ function parseConfig(raw: unknown): ManagedConfig {
   const o = record(raw, "config");
   const maxAgents = count(field(o, "maxAgents"), "maxAgents");
   if (maxAgents < 1 || maxAgents > MAX_AGENTS_LIMIT) return bad("maxAgents");
-  const adapter = field(o, "adapter");
   const optCount = (k: string): number => (field(o, k) === undefined || field(o, k) === null ? 0 : count(field(o, k), k));
   return {
     ...parseCore(o),
     enabled: bool(field(o, "enabled"), "config.enabled"),
     connectorName: optStr(field(o, "connectorName"), 256, "connectorName"),
-    connectorAppId: optStr(field(o, "connectorAppId"), 256, "connectorAppId"),
-    adapter: adapter === undefined || adapter === null ? "camoufox" : oneOf(adapter, ADAPTERS, "adapter"),
     maxAgents,
-    userDataDir: optStr(field(o, "userDataDir"), 2048, "userDataDir"),
-    chromePath: optStr(field(o, "chromePath"), 2048, "chromePath"),
     responseGraceMs: optCount("responseGraceMs"),
     noCompletionGraceMs: optCount("noCompletionGraceMs"),
   };

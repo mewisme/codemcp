@@ -19,8 +19,8 @@ const asset = (over: Partial<AssetFact> & { gone?: true } = {}): AssetFact => {
   return base;
 };
 const profile = (over: Partial<ProfileRow> = {}): ProfileRow => ({ profileId: "pt_a", kind: "tool-persisted", label: "Shop", headless: true, allowModeOverride: false, createdMs: 1, grants: [], liveSessions: [], open: false, ...over });
-const session = (over: Partial<SessionRow> = {}): SessionRow => ({ sessionId: "br-1", backend: "camoufox", owner: "oauth:abc", provider: null, workspace: "w1", activeTabId: "t1", tabIds: ["t1"], profileId: null, profileKind: null, headless: true, createdMs: 1, lastUsedMs: 2, status: "ready", viewers: 0, controlled: false, ...over });
-const hub = (over: Partial<BrowserHub> = {}): BrowserHub => ({ profiles: [], sessions: [], limits: { maxSessions: 8, maxPerOwner: 2, maxTabs: 10 }, status: { backend: "camoufox", externalEnabled: false, privateHeadless: true, adapters: [], sessions: [] }, camoufox: asset(), ...over });
+const session = (over: Partial<SessionRow> = {}): SessionRow => ({ sessionId: "br-1", owner: "oauth:abc", provider: null, workspace: "w1", activeTabId: "t1", tabIds: ["t1"], profileId: null, profileKind: null, headless: true, createdMs: 1, lastUsedMs: 2, status: "ready", viewers: 0, controlled: false, ...over });
+const hub = (over: Partial<BrowserHub> = {}): BrowserHub => ({ profiles: [], sessions: [], limits: { maxSessions: 8, maxPerOwner: 2, maxTabs: 10 }, status: { privateHeadless: true, sessions: [] }, camoufox: asset(), ...over });
 const st = (h: BrowserHub | undefined, over = {}) => state({ browserHub: h, ...over });
 const page = (s: ReturnType<typeof state>, tab: BrowserTab) => JSON.stringify(pageOf("browser", s, { ...freshView(), browserTab: tab }));
 const flat = (blocks: Block[]): Block[] => blocks.flatMap((b) => (b.t === "split" ? [b, ...flat(b.primary), ...flat(b.detail)] : b.t === "disclosure" ? [b, ...flat(b.blocks)] : [b]));
@@ -69,11 +69,10 @@ describe("Overview says honestly whether Camoufox can run", () => {
   it("is offline-honest: a program that is ready but could not be rechecked says so", () => {
     expect(page(st(hub({ camoufox: asset({ offline: true }) })), "overview")).toContain("Ready (offline)");
   });
-  it("warns, with a way to Settings and no switch button, when the saved setting selects another engine, and disables Test until it is installed and chosen", () => {
-    const other = browserBlocks(st(hub({ status: { backend: "integrated", externalEnabled: false, adapters: [], sessions: [] } })), "overview");
-    expect(JSON.stringify(other)).toContain("do not use Camoufox yet");
-    expect(buttons(other).find((b) => b.route === "settings")).toBeTruthy();
-    expect(buttons(other).find((b) => b.action === "browser.test")?.disabledReason).toBeTruthy();
+  it("disables Test until Camoufox is installed", () => {
+    const missing = browserBlocks(st(hub({ camoufox: asset({ state: "missing" }) })), "overview");
+    expect(buttons(missing).find((b) => b.action === "browser.test")?.disabledReason).toBeTruthy();
+    expect(JSON.stringify(missing)).not.toContain("do not use Camoufox yet");
     expect(buttons(browserBlocks(st(hub()), "overview")).find((b) => b.action === "browser.test")?.disabledReason).toBeUndefined();
   });
   it("says it is not attached, or still checking, instead of showing counts", () => {
@@ -129,10 +128,10 @@ describe("Profiles lists tool profiles with their actions and agent profiles rea
 });
 
 describe("Sessions offers the viewer, recovery and honest disabled reasons", () => {
-  it("opens the viewer for a Camoufox session in either mode and refuses it for another engine", () => {
-    const blocks = browserBlocks(st(hub({ sessions: [session(), session({ sessionId: "br-2", headless: false }), session({ sessionId: "br-3", backend: "integrated", headless: null })] })), "sessions");
+  it("opens the viewer for a session in either mode", () => {
+    const blocks = browserBlocks(st(hub({ sessions: [session(), session({ sessionId: "br-2", headless: false })] })), "sessions");
     const viewers = buttons(blocks).filter((b) => b.action === "browser.viewer.open");
-    expect(viewers.map((b) => [b.target, b.label, b.disabledReason !== undefined])).toEqual([["br-1", "Open the viewer", false], ["br-2", "Show the window", false], ["br-3", "Open the viewer", true]]);
+    expect(viewers.map((b) => [b.target, b.label, b.disabledReason !== undefined])).toEqual([["br-1", "Open the viewer", false], ["br-2", "Show the window", false]]);
   });
   it("restarts only a session that has a profile, naming the other mode; a private one cannot be restarted", () => {
     const s = st(hub({ sessions: [session({ profileId: "pt_a", profileKind: "tool-persisted" }), session({ sessionId: "br-2" })] }));
@@ -192,9 +191,9 @@ describe("the owner answers are read strictly", () => {
     expect(parseProfile({ profileId: "../etc", kind: "tool-persisted", label: "x", headless: true })).toBeUndefined();
     expect(parseProfile({ profileId: "pt_a", kind: "mystery", label: "x", headless: true })).toBeUndefined();
     expect(parseProfile({ profileId: "pt_a", kind: "tool-persisted", label: "x", headless: "yes" })).toBeUndefined();
-    expect(parseSession({ sessionId: "br-1", backend: "camoufox", owner: "o", activeTabId: "t1", tabIds: ["t1"] })).toMatchObject({ headless: null, viewers: 0, controlled: false });
-    expect(parseSession({ sessionId: "br 1", backend: "camoufox", owner: "o", activeTabId: "t1", tabIds: [] })).toBeUndefined();
-    const parsed = parseHub({ profiles: [{ profileId: "pt_a", kind: "tool-persisted", label: "x", headless: false }, 5] }, { sessions: [{ sessionId: "br-1", backend: "camoufox", owner: "o", activeTabId: "t1", tabIds: ["t1"] }, null], limits: { maxSessions: 8, maxPerOwner: 2, maxTabs: 10 } }, undefined, undefined);
+    expect(parseSession({ sessionId: "br-1", owner: "o", activeTabId: "t1", tabIds: ["t1"] })).toMatchObject({ headless: null, viewers: 0, controlled: false });
+    expect(parseSession({ sessionId: "br 1", owner: "o", activeTabId: "t1", tabIds: [] })).toBeUndefined();
+    const parsed = parseHub({ profiles: [{ profileId: "pt_a", kind: "tool-persisted", label: "x", headless: false }, 5] }, { sessions: [{ sessionId: "br-1", owner: "o", activeTabId: "t1", tabIds: ["t1"] }, null], limits: { maxSessions: 8, maxPerOwner: 2, maxTabs: 10 } }, undefined, undefined);
     expect(parsed?.profiles).toHaveLength(1);
     expect(parsed?.sessions).toHaveLength(1);
     expect(parsed?.limits).toEqual({ maxSessions: 8, maxPerOwner: 2, maxTabs: 10 });

@@ -47,8 +47,7 @@ import type { GatewayLink } from "../workspace/eval/bridge.js";
 import { FormHost } from "./forms/host.js";
 import { watchVisualFixture } from "./presentation/fixture.js";
 import { setWebviewDevOrigin } from "./webview-dev.js";
-import { chooseBackend, chooseInstalledBrowser, disableInstalled, rescan, testBackend, type BrowserSettingsDeps } from "./browser-settings.js";
-import { DEBUG_TYPE, IntegratedBrowser, type BrowserDebugApi, type BrowserDebugSession } from "./integrated-browser.js";
+import { testBackend, type BrowserSettingsDeps } from "./browser-settings.js";
 
 let runtime: Runtime | undefined;
 
@@ -65,34 +64,6 @@ function folders(): FolderUri[] {
 function environmentId(): string {
   const first = vscode.workspace.workspaceFolders?.[0]?.uri;
   return first && first.scheme !== "file" && first.authority ? first.authority : "local";
-}
-
-/** Whether an extension manifest contributes a debugger of this type (runtime narrowing; manifests are untrusted shapes). */
-function contributesDebugType(manifest: unknown, type: string): boolean {
-  if (typeof manifest !== "object" || manifest === null) return false;
-  const contributes: unknown = Reflect.get(manifest, "contributes");
-  if (typeof contributes !== "object" || contributes === null) return false;
-  const debuggers: unknown = Reflect.get(contributes, "debuggers");
-  return Array.isArray(debuggers) && debuggers.some((d: unknown) => typeof d === "object" && d !== null && Reflect.get(d, "type") === type);
-}
-
-/** The public VS Code debug API behind the narrow interface the Integrated Browser module needs. */
-function vscodeBrowserDebug(): BrowserDebugApi & { dispose(): void } {
-  const raw = new Map<string, vscode.DebugSession>();
-  const wrap = (s: vscode.DebugSession): BrowserDebugSession => {
-    raw.set(s.id, s);
-    return { id: s.id, type: s.type, name: s.name, parentId: s.parentSession?.id, customRequest: (command, args) => s.customRequest(command, args) };
-  };
-  const subs: vscode.Disposable[] = [];
-  return {
-    hasDebugType: (type) => vscode.extensions.all.some((e) => contributesDebugType(e.packageJSON, type)),
-    startDebugging: (config) => vscode.debug.startDebugging(undefined, { type: String(config["type"]), request: String(config["request"]), name: String(config["name"]), ...config }),
-    stopDebugging: async (s) => { const r = raw.get(s.id); if (r) await vscode.debug.stopDebugging(r); },
-    onDidStart: (fn) => { const d = vscode.debug.onDidStartDebugSession((s) => fn(wrap(s))); subs.push(d); return d; },
-    onDidTerminate: (fn) => { const d = vscode.debug.onDidTerminateDebugSession((s) => { fn(wrap(s)); raw.delete(s.id); }); subs.push(d); return d; },
-    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-    dispose: () => { for (const d of subs) d.dispose(); },
-  };
 }
 
 function problem(e: unknown): string {
@@ -151,8 +122,6 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
   });
   const hooksTelegram: { changed?: () => void; pairing?: () => void } = {};
   const hooksEndpoints: { changed?: () => void } = {};
-  const browserDebug = vscodeBrowserDebug();
-  const integrated = new IntegratedBrowser(browserDebug, log);
   let testDecision: "allowOnce" | "deny" | undefined; // set only through the non-production test hook below
   const approvals: { current?: Approvals } = {};
   const previews = new SnapshotRegistry();
@@ -166,7 +135,6 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     label: () => vscode.workspace.name ?? "(no folder)",
     folders,
     bridgeCall: (method, payload, timeoutMs) => bridge.call(method, payload, timeoutMs),
-    browser: integrated,
     withdraw: (id) => approvals.current?.withdraw(id) ?? false,
     approve: (payload) => (approvals.current ? approvals.current.handle(payload) : Promise.reject(new ProtocolError("ApprovalDenied", "approvals are not ready"))),
     oauthConsent: async (payload) => {
@@ -332,39 +300,19 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
 
   const browserSettings: BrowserSettingsDeps = {
     gateway: (method, payload) => coordination.request(method, payload),
-    setting: <T>(key: string) => cfg().get<T>(key),
-    update: (key, value) => Promise.resolve(cfg().update(key, value, vscode.ConfigurationTarget.Global)),
     ui: {
-      pick: async (items, placeholder) => {
-        const shown: (vscode.QuickPickItem & { key: string })[] = items.map((i) => ({ label: i.label, key: i.key, ...(i.description !== undefined ? { description: i.description } : {}), ...(i.detail !== undefined ? { detail: i.detail } : {}) }));
-        return (await pickItem(shown, { placeHolder: placeholder, matchOnDescription: true }))?.key;
-      },
-      confirm: (message, detail, button) => confirmPick(message, detail, button),
       info: (m) => void vscode.window.showInformationMessage(t("common.codemcp_codemcp", { codemcp: m })),
       warn: (m) => void vscode.window.showWarningMessage(t("common.codemcp_codemcp", { codemcp: m })),
     },
   };
 
-  /** Tells the gateway which backend to use and whether (and which) installed browser the user turned on. */
+  /** Tells the gateway how private Camoufox sessions start and whether they may reach private networks. */
   let browserSyncedFor = "";
-  let deprecatedBrowserShown = false;
   const syncBrowser = (force = false): void => {
     const link = rt.snapshot().link;
     if (link.state !== "attached") { browserSyncedFor = ""; return; }
     const c = cfg();
-    const exe = c.get<string>("browser.external.executablePath", "").trim();
-    // A person who chose the Integrated or installed browser keeps it (nothing is migrated or copied); they are told it is deprecated, once per window.
-    const saved = c.inspect<string>("browser.backend");
-    const chosen = saved?.workspaceFolderValue ?? saved?.workspaceValue ?? saved?.globalValue;
-    if (!deprecatedBrowserShown && (chosen === "integrated" || chosen === "external")) {
-      deprecatedBrowserShown = true;
-      void vscode.window.showWarningMessage(t("ui.activate.browser_backend_deprecated", { value: chosen }));
-    }
     const payload = {
-      backend: c.get<string>("browser.backend", "camoufox"),
-      externalEnabled: c.get<boolean>("browser.external.enabled", false),
-      externalExecutable: exe === "" ? null : exe,
-      headless: c.get<boolean>("browser.headless", false),
       privateHeadless: c.get<string>("browser.privateMode", "headless") !== "headed",
       allowPrivateNetwork: c.get<boolean>("browser.allowPrivateNetwork", false),
       verifyInContext: c.get<boolean>("providers.verifyInContext", true),
@@ -373,7 +321,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     if (!force && key === browserSyncedFor) return;
     browserSyncedFor = key;
     void coordination.request("accounts.configure", { verifyInContext: payload.verifyInContext }).catch((err: unknown) => { browserSyncedFor = ""; log(`provider settings were not applied: ${problem(err)}`); });
-    void coordination.request("browser.configure", { backend: payload.backend, externalEnabled: payload.externalEnabled, externalExecutable: payload.externalExecutable, headless: payload.headless, privateHeadless: payload.privateHeadless, allowPrivateNetwork: payload.allowPrivateNetwork }).catch((err: unknown) => { browserSyncedFor = ""; log(`browser settings were not applied: ${problem(err)}`); });
+    void coordination.request("browser.configure", { privateHeadless: payload.privateHeadless, allowPrivateNetwork: payload.allowPrivateNetwork }).catch((err: unknown) => { browserSyncedFor = ""; log(`browser settings were not applied: ${problem(err)}`); });
   };
 
   // The browser program (Camoufox) is provisioned here, in the half that owns the gateway: its own manager and storage, separate from
@@ -488,8 +436,6 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       uiKind: vscode.env.uiKind === vscode.UIKind.Web ? "web" : "desktop",
       about: aboutFacts(context.extension.id, context.extension.packageJSON as unknown, vscode.version),
       trusted: vscode.workspace.isTrusted,
-      // The one capability that varies by build: the built-in browser's public debug type (see integrated-browser.ts).
-      api: { integratedBrowser: browserDebug.hasDebugType(DEBUG_TYPE) ? "present" : "absent" },
     }),
   });
   hooksTelegram.changed = panels.telegramChanged;
@@ -597,7 +543,6 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       if (ev.affectsConfiguration("codemcp.localHttp")) syncLocalHttp();
       if (ev.affectsConfiguration("codemcp.browser") || ev.affectsConfiguration("codemcp.providers")) syncBrowser();
     }),
-    { dispose: () => { integrated.dispose(); browserDebug.dispose(); } },
     rt.onDidChange(() => { syncBrowser(); syncLocalHttp(); }),
     rt.onDidChange(() => { if (rt.snapshot().link.state === "attached" && (tunnel.view().blocker === t("common.not_attached_to_the_gateway") || cloudflare.view().blocker === t("common.not_attached_to_the_gateway"))) syncTunnel(); }),
     vscode.commands.registerCommand("codemcp.cloudflare.setNamedToken", async () => {
@@ -638,11 +583,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       await cfg().update("openai.enabled", true, vscode.ConfigurationTarget.Global);
       await run(t("ui.activate.store_the_tunnel_key"), async () => { await tunnel.setCredential(key); return {}; });
     }),
-    vscode.commands.registerCommand("codemcp.browser.chooseBackend", () => run(t("ui.activate.choose_the_browser_backend"), async () => { await chooseBackend(browserSettings); return {}; })),
-    vscode.commands.registerCommand("codemcp.browser.chooseInstalled", () => run(t("ui.activate.choose_an_installed_browser"), async () => { await chooseInstalledBrowser(browserSettings); return {}; })),
-    vscode.commands.registerCommand("codemcp.browser.rescan", () => run(t("ui.activate.scan_for_installed_browsers"), async () => { const list = await rescan(browserSettings); void vscode.window.showInformationMessage(t("ui.activate.codemcp_found_installed_browser_s", { count: list.length, detail: list.map((c) => c.name).join(", ") || t("common.none") })); return {}; })),
     vscode.commands.registerCommand("codemcp.browser.test", () => run(t("ui.activate.test_the_browser"), async () => { await testBackend(browserSettings); return {}; })),
-    vscode.commands.registerCommand("codemcp.browser.disableInstalled", () => run(t("ui.activate.turn_installed_browsers_off"), async () => { await disableInstalled(browserSettings); return {}; })),
     vscode.commands.registerCommand("codemcp.openai.removeCredential", () => run(t("ui.activate.remove_the_tunnel_key"), async () => { await tunnel.removeCredential(); return {}; })),
     vscode.commands.registerCommand("codemcp.mcp.copyConnection", async () => {
       await run(t("ui.activate.copy_the_local_mcp_connection"), async () => {

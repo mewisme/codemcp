@@ -48,7 +48,7 @@ const err = (e: unknown): string => redactReport(sanitizeDiagnostic(e instanceof
 
 type Data = {
   info?: GatewayInfo; infoError?: string;
-  browser?: BrowserStatus; accounts?: AccountRow[]; accountsError?: string;
+  accounts?: AccountRow[]; accountsError?: string;
   browserHub?: BrowserHub; browserHubError?: string;
   agents?: AgentRow[]; agentsError?: string;
   work?: WorkOverview; workError?: string;
@@ -259,7 +259,7 @@ export class PresentationStore {
   private keys(topic: Topic): (keyof Data)[] {
     switch (topic) {
       case "info": return ["info", "infoError"];
-      case "accounts": return ["browser", "accounts", "accountsError"];
+      case "accounts": return ["accounts", "accountsError"];
       case "agents": return ["agents", "agentsError"];
       case "work": return ["work", "workError"];
       case "changes": return ["changes", "changesError"];
@@ -326,8 +326,8 @@ export class PresentationStore {
         return { info };
       }
       case "accounts": {
-        const [b, l] = await Promise.all([this.d.gateway("browser.status", {}), this.d.gateway("accounts.list", {})]);
-        return { browser: b as unknown as BrowserStatus, accounts: (l["providers"] as AccountRow[] | undefined) ?? [] };
+        const l = await this.d.gateway("accounts.list", {});
+        return { accounts: (l["providers"] as AccountRow[] | undefined) ?? [] };
       }
       case "agents": return { agents: ((await this.d.host("agents.monitor", { identity }))["agents"] as AgentRow[] | undefined) ?? [] };
       case "work": return { work: (await this.d.host("inspect.work", {})) as unknown as WorkOverview };

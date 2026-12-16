@@ -20,12 +20,6 @@ export interface CoordinationDeps {
   oauthConsent?(payload: unknown): Promise<Record<string, unknown>>;
   /** Answers a gateway request to move an OAuth grant to the active workspace (`ui.oauth.rebind`); absent in a window that cannot show one (a denial). */
   oauthRebind?(payload: unknown): Promise<Record<string, unknown>>;
-  /** The editor's Integrated Browser, for gateway requests (`browser.integrated.*`). */
-  browser?: {
-    probe(): { supported: boolean; verified: boolean; reason?: string };
-    acquire(): Promise<string>;
-    release(): Promise<void>;
-  };
   log(line: string): void;
 }
 
@@ -131,14 +125,6 @@ export class Coordination {
     if (consent) client.handle("ui.oauth.consent", (p) => consent(p));
     const rebind = this.d.oauthRebind;
     if (rebind) client.handle("ui.oauth.rebind", (p) => rebind(p));
-    const browser = this.d.browser;
-    if (browser) {
-      // The gateway asks the window that owns a request for the editor's browser. Failures keep their (sanitized) reason.
-      const unavailable = (e: unknown): ProtocolError => new ProtocolError("UnsupportedCapability", sanitizeDiagnostic(e instanceof Error ? e.message : "the Integrated Browser is not available"));
-      client.handle("browser.integrated.probe", () => Promise.resolve({ ...browser.probe() }));
-      client.handle("browser.integrated.acquire", async () => ({ wsUrl: await browser.acquire().catch((e: unknown) => { throw unavailable(e); }) }));
-      client.handle("browser.integrated.release", async () => { await browser.release(); return {}; });
-    }
     client.onEvent((method, payload) => {
       if (method === "state.changed") this.setSnapshot(payload["snapshot"]);
       for (const l of [...this.eventListeners]) l(method, payload);

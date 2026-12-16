@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   addAccount, addEndpoint, addModel, addPathDeny, checkBackend, disableBackend, discoverModels, editEndpoint, enableBackend, moveBackend, removeAccount, removeAccountKey, removeEndpoint, removePathDeny, setAccountKey,
-  chooseBackendBrowser, setBackendConcurrency, setBackendProfile, setConnectorAppId, setConnectorName, setBudget, setScopeCeiling, setWorkloadModels, testEndpoint, toggleClaimGuard, type BackendsFlowDeps, type BackendsFlowUi,
+  setBackendConcurrency, setConnectorName, setBudget, setScopeCeiling, setWorkloadModels, testEndpoint, toggleClaimGuard, type BackendsFlowDeps, type BackendsFlowUi,
 } from "../src/ui/backends-flow.js";
 import { parseEndpoints } from "../src/ui/backends.js";
 import { EndpointCredentials, keyOfAccount, keyOfHeader } from "../src/ui/endpoint-credentials.js";
@@ -140,18 +140,11 @@ describe("the settings of a browser backend are per backend", () => {
     expect(r.asked.map((a) => a.kind)).toEqual(["confirm"]);
     expect(r.calls).toEqual([["managed.configure", { backend: "claude-web", patch: { enabled: true, acknowledgeTerms: true } }]]);
   });
-  it("sets the app id, browser, profile folder and concurrency of one backend, and refuses a model API", async () => {
+  it("sets the concurrency of one backend, and refuses a model API", async () => {
     const r = rig({ status: three });
-    r.script.inputs = ["app_9:x", ""];
-    await setConnectorAppId(r.d, "claude-web");
-    await setBackendProfile(r.d, "claude-web");
-    r.script.choices = [r.pick("Integrated"), r.pick("3")];
-    await chooseBackendBrowser(r.d, "claude-web");
+    r.script.choices = [r.pick("3")];
     await setBackendConcurrency(r.d, "claude-web");
     expect(r.calls).toEqual([
-      ["managed.configure", { backend: "claude-web", patch: { connectorAppId: "app_9:x" } }],
-      ["managed.configure", { backend: "claude-web", patch: { userDataDir: null } }],
-      ["managed.configure", { backend: "claude-web", patch: { adapter: "integrated" } }],
       ["managed.configure", { backend: "claude-web", patch: { maxAgents: 3 } }],
     ]);
     const api = rig({ status: three });

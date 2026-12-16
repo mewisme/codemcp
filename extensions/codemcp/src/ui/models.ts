@@ -31,7 +31,7 @@ export interface GatewayInfo {
   localHttp?: { enabled: boolean; url: string | null; error: string | null };
   toolCount: number;
   metrics: { total: number; errors: number; byOutcome: Record<string, number> };
-  browser: { backend: string; external: { state: string; reason?: string | null }; sessions: number };
+  browser?: { sessions?: number };
   /** How the local listener authenticates (`ingress.setLocalAuth`); absent when the gateway did not say. */
   localAuth?: LocalAuth;
 }
@@ -77,14 +77,11 @@ export interface AccountRow {
   lastErrorCode?: string | null;
 }
 
-/** What `browser.status` reports: the chosen backend and the state of both adapters. */
+/** What `browser.status` reports: the mode private sessions start in and the open sessions. */
 export interface BrowserStatus {
-  backend: string;
-  externalEnabled: boolean;
   /** The mode a private Camoufox session starts in when the caller names none. */
   privateHeadless?: boolean;
-  adapters: { adapter: string; state: string; reason?: string | null }[];
-  sessions: { id: string; adapter: string; provider?: string | null; taskId?: string | null }[];
+  sessions: { id: string; provider?: string | null; taskId?: string | null }[];
 }
 
 export interface WorkOverview {
@@ -177,8 +174,6 @@ export interface Features {
   appName: string;
   uiKind: string;
   trusted: boolean;
-  /** API feature detection results: `present`, `absent`, or a note. */
-  api: Record<string, string>;
   about?: AboutFacts | undefined;
 }
 
@@ -249,7 +244,6 @@ export interface UiState {
   agents?: AgentRow[] | undefined;
   agentsError?: string | undefined;
   trace?: TraceView | undefined;
-  browser?: BrowserStatus | undefined;
   /** The Browser hub: profiles, sessions and the Camoufox program (`profiles.list`, `browser.sessions`); the error is why it could not be read. */
   browserHub?: BrowserHub | undefined;
   browserHubError?: string | undefined;
@@ -451,12 +445,7 @@ export function localHttpHealth(s: Snapshot, info: GatewayInfo | undefined): { h
 
 export function browserHealth(info: GatewayInfo | undefined): { health: Health; detail: string } {
   if (!info) return { health: "degraded", detail: t("ui.models.gateway_facts_unavailable") };
-  const b = info.browser;
-  if (b.backend === "external") {
-    if (b.external.state !== "available") return { health: "unsupported", detail: b.external.reason ?? t("ui.models.the_installed_browser_you_chose_is") };
-    return { health: "connected", detail: t("ui.models.installed_browser_you_chose_open_session", { sessions: b.sessions }) };
-  }
-  return { health: "inactive", detail: t("ui.models.integrated_browser_the_editor_s_own", { sessions: b.sessions }) };
+  return { health: "connected", detail: t("ui.models.camoufox_open_sessions", { sessions: info.browser?.sessions ?? 0 }) };
 }
 
 export interface SkillRow { name: string; description: string; scope: string; location: string; shadows: string[]; userInvocable: boolean; disableModelInvocation: boolean }
@@ -498,9 +487,6 @@ export function diagnosticsChecks(st: UiState): Check[] {
     c.push({ name: t("ui.models.cloudflare_quick_tunnel"), ...cloudflareQuickHealth(s.cloudflare) });
   }
   c.push({ name: t("ui.models.browser_tools"), ...browserHealth(st.info) });
-  for (const [k, v] of Object.entries(f.api).sort()) {
-    c.push({ name: t("ui.models.editor_api", { api: k }), health: v === "present" ? "connected" : "unsupported", detail: v });
-  }
   return c;
 }
 
@@ -509,8 +495,6 @@ export function fallbacks(checks: Check[]): string[] {
   const out: string[] = [];
   for (const k of checks) {
     if (k.name === t("ui.models.native_module") && k.health !== "connected") out.push(t("ui.models.without_the_native_module_memory_and"));
-    if (k.name === t("ui.models.browser_tools") && k.health === "unsupported") out.push(t("ui.models.without_a_usable_browser_backend_browser"));
-    if (k.name === t("ui.models.editor_api", { api: "integratedBrowser" }) && k.health !== "connected") out.push(t("ui.models.the_integrated_browser_is_reached_through"));
   }
   return [...new Set(out)];
 }

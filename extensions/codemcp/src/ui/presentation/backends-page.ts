@@ -3,7 +3,7 @@
 // their accounts and models, and the default model per workload. Nothing is "Ready" unless the gateway said ready; no API key or
 // header value exists in any block (only "saved" / "sent"), and every text that came from the gateway is neutralised plain text.
 import { t } from "../../i18n.js";
-import { browserLabel, FAMILY_LABEL, FANOUT_LABEL, BUDGET_KEYS, BUDGET_LABEL, WORKLOADS, WORKLOAD_LABEL, claimGuardExplainer, modelsNote, routingExplainer, scopeWords, secretNote, spilloverExplainer, type BackendInfo, type Endpoint, type EndpointAccount, type EndpointModel, type EndpointsState, type ModelRef } from "../backends.js";
+import { FAMILY_LABEL, FANOUT_LABEL, BUDGET_KEYS, BUDGET_LABEL, WORKLOADS, WORKLOAD_LABEL, claimGuardExplainer, modelsNote, routingExplainer, scopeWords, secretNote, spilloverExplainer, type BackendInfo, type Endpoint, type EndpointAccount, type EndpointModel, type EndpointsState, type ModelRef } from "../backends.js";
 import { keyOfAccount, keyOfHeader } from "../endpoint-credentials.js";
 import { codedText } from "../wire-text.js";
 import type { AccountRow, UiState } from "../models.js";
@@ -59,9 +59,9 @@ function accountSection(b: BackendInfo, st: UiState): ItemSection | undefined {
 }
 
 /** A backend on Camoufox whose program is not installed yet: one button to Runtimes & Assets, where it is installed (no second install UI). */
-function camoufoxMissing(adapter: string, st: UiState): Button[] {
+function camoufoxMissing(st: UiState): Button[] {
   const a = st.browserHub?.camoufox;
-  if (adapter !== "camoufox" || a?.state === "ready" || a?.state === "installed") return [];
+  if (a?.state === "ready" || a?.state === "installed") return [];
   return [{ label: t("presentation.backends_page.install_camoufox_in_runtimes_assets"), icon: "cloud-download", route: "runtimes" }];
 }
 
@@ -73,20 +73,14 @@ function connectorSection(b: BackendInfo, st: UiState): ItemSection | undefined 
   return {
     title: t("presentation.backends_page.connector"),
     ...(name === "" ? { status: badge(t("common.not_set"), "warn", "warning") } : {}),
-    text: (name === "" ? t("presentation.backends_page.no_connector_name_is_set_yet") : t("presentation.backends_page.connector_name_name", { name: plain(name, 64) })) + (camoufoxMissing(c.adapter, st).length > 0 ? " " + t("presentation.backends_page.camoufox_is_not_installed_yet") : ""),
-    actions: [{ label: t("presentation.backends_page.set_connector_name"), icon: "edit", action: "backends.setConnector", target: b.id, ...(name === "" ? { primary: true } : {}) }, ...camoufoxMissing(c.adapter, st)],
+    text: (name === "" ? t("presentation.backends_page.no_connector_name_is_set_yet") : t("presentation.backends_page.connector_name_name", { name: plain(name, 64) })) + (camoufoxMissing(st).length > 0 ? " " + t("presentation.backends_page.camoufox_is_not_installed_yet") : ""),
+    actions: [{ label: t("presentation.backends_page.set_connector_name"), icon: "edit", action: "backends.setConnector", target: b.id, ...(name === "" ? { primary: true } : {}) }, ...camoufoxMissing(st)],
     more: {
       summary: t("presentation.backends_page.more_settings"),
       facts: [
-        { k: t("presentation.backends_page.connector_app_id"), v: c.connectorAppId === "" ? t("common.not_set") : plain(c.connectorAppId, 128) },
-        { k: t("common.browser"), v: browserLabel(c.adapter).label },
-        { k: t("forms.registry.chrome_profile_folder"), v: c.userDataDir === "" ? t("presentation.backends_page.chosen_by_codemcp") : plain(c.userDataDir, 200) },
         { k: t("presentation.backends_page.agents_running_at_once"), v: c.maxAgents === null ? t("common.not_reported") : String(c.maxAgents) },
       ],
       actions: [
-        { label: t("presentation.backends_page.set_connector_app_id"), icon: "symbol-key", action: "backends.setConnectorAppId", target: b.id, group: "backends.setConnectorAppId" },
-        { label: t("presentation.backends_page.choose_browser"), icon: "browser", action: "backends.chooseBrowser", target: b.id, group: "backends.chooseBrowser" },
-        { label: t("presentation.backends_page.set_profile_folder"), icon: "folder-opened", action: "backends.setProfile", target: b.id, group: "backends.setProfile" },
         { label: t("presentation.backends_page.set_agents_at_once"), icon: "list-ordered", action: "backends.setConcurrency", target: b.id, group: "backends.setConcurrency" },
       ],
     },

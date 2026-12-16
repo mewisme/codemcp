@@ -7,19 +7,17 @@ import { AGENT, CONFIG, OFF, READY_ITEMS, RESULT, STATUS, agent } from "./suppor
 describe("parsing the managed status", () => {
   it("reads a good status and keeps the readiness items", () => {
     const s = parseManagedStatus(STATUS)!;
-    expect(s).toMatchObject({ enabled: true, ready: true, lastCheckedMs: 9_940_000, agents: { running: 1, queued: 0, total: 3 }, config: { adapter: "integrated", maxAgents: 2, connectorName: "CodeMCP", connectorAppId: "", userDataDir: "" } });
+    expect(s).toMatchObject({ enabled: true, ready: true, lastCheckedMs: 9_940_000, agents: { running: 1, queued: 0, total: 3 }, config: { maxAgents: 2, connectorName: "CodeMCP" } });
     expect(s.readiness.map((r) => r.id)).toEqual(["enabled", "storage", "browser", "signedIn", "connector"]);
   });
-  it("reads the Camoufox adapter and defaults a missing adapter to it", () => {
-    expect(parseManagedStatus({ ...STATUS, config: { ...CONFIG, adapter: "camoufox" } })!.config?.adapter).toBe("camoufox");
-    const rest: Record<string, unknown> = { ...CONFIG };
-    delete rest["adapter"];
-    expect(parseManagedStatus({ ...STATUS, config: rest })!.config?.adapter).toBe("camoufox");
+  it("ignores keys of the browser engines that no longer exist", () => {
+    const s = parseManagedStatus({ ...STATUS, config: { ...CONFIG, adapter: "integrated", userDataDir: "C:/chrome", chromePath: "x", connectorAppId: "a" } })!;
+    expect(s.config).not.toHaveProperty("adapter");
+    expect(s.config).not.toHaveProperty("userDataDir");
   });
   it.each([
     ["not an object", 7], ["null", null], ["an array", []],
     ["enabled as a string", { ...STATUS, enabled: "yes" }],
-    ["unknown adapter", { ...STATUS, config: { ...CONFIG, adapter: "firefox" } }],
     ["maxAgents beyond the ceiling", { ...STATUS, config: { ...CONFIG, maxAgents: 9 } }],
     ["maxAgents zero", { ...STATUS, config: { ...CONFIG, maxAgents: 0 } }],
     ["a readiness id nobody defined", { ...STATUS, readiness: [{ id: "root", ok: true, detail: "" }] }],

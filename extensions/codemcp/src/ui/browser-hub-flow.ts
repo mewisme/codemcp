@@ -4,7 +4,7 @@
 // first with a destructive button that says what is lost. A text that came from the gateway is neutralised before it is shown. A
 // managed agent's profile is never offered to any of these: the browser tools cannot use it and neither can this page.
 import { t } from "../i18n.js";
-import { grantRef, isCamoufoxSession, PROFILE_ID, SESSION_ID, TAB_ID, toolProfiles, type ProfileRow, type SessionRow } from "./browser-hub.js";
+import { grantRef, PROFILE_ID, SESSION_ID, TAB_ID, toolProfiles, type ProfileRow, type SessionRow } from "./browser-hub.js";
 import type { UiState } from "./models.js";
 import { shown } from "./oauth-consent.js";
 import type { Choice } from "./operations-flow.js";
@@ -236,10 +236,9 @@ export async function restartSession(d: BrowserHubDeps, id: string | undefined):
   if (out) d.ui.info(t("ui.browser_hub_flow.the_profile_starts_in_mode_the_sessions_were_closed", { label: shown(d.state().browserHub?.profiles.find((x) => x.profileId === s.profileId)?.label ?? s.profileId, 60), mode: modeWord(target) }));
 }
 
-/** Opens the viewer of a Camoufox session; a session of another engine has none. */
+/** Opens the viewer of a Camoufox session. */
 export async function openSessionViewer(d: BrowserHubDeps, id: string | undefined): Promise<void> {
-  const s = await sessionOf(d, id, t("ui.browser_hub_flow.watch_a_browser_session"), isCamoufoxSession);
+  const s = await sessionOf(d, id, t("ui.browser_hub_flow.watch_a_browser_session"));
   if (!s) return;
-  if (!isCamoufoxSession(s)) { d.ui.warn(t("ui.browser_hub_flow.only_camoufox_sessions_have_a_live_view")); return; }
   await d.openViewer(s.sessionId);
 }

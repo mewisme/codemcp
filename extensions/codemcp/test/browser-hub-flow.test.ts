@@ -7,7 +7,7 @@ import { state } from "./support/ui-state.js";
 
 type Json = Record<string, unknown>;
 const profile = (over: Partial<ProfileRow> = {}): ProfileRow => ({ profileId: "pt_a", kind: "tool-persisted", label: "Shop", headless: true, allowModeOverride: false, createdMs: 1, grants: [], liveSessions: [], open: false, ...over });
-const session = (over: Partial<SessionRow> = {}): SessionRow => ({ sessionId: "br-1", backend: "camoufox", owner: "oauth:abc", provider: null, workspace: "w1", activeTabId: "t1", tabIds: ["t1", "t2"], profileId: "pt_a", profileKind: "tool-persisted", headless: true, createdMs: 1, lastUsedMs: 2, status: "ready", viewers: 0, controlled: false, ...over });
+const session = (over: Partial<SessionRow> = {}): SessionRow => ({ sessionId: "br-1", owner: "oauth:abc", provider: null, workspace: "w1", activeTabId: "t1", tabIds: ["t1", "t2"], profileId: "pt_a", profileKind: "tool-persisted", headless: true, createdMs: 1, lastUsedMs: 2, status: "ready", viewers: 0, controlled: false, ...over });
 
 function rig(hub: Partial<BrowserHub> = {}, script: { confirm?: boolean; inputs?: (string | undefined)[]; choices?: ((items: { label: string; value?: unknown }[]) => unknown)[]; failGateway?: boolean; settings?: Record<string, unknown> } = {}) {
   const calls: [string, Json][] = [];
@@ -171,10 +171,9 @@ describe("sessions and tabs", () => {
     await closeTab(last.d, undefined);
     expect(last.calls).toEqual([]);
   });
-  it("opens the viewer only for a Camoufox session of the list", async () => {
-    const r = rig({ sessions: [session(), session({ sessionId: "br-2", backend: "integrated" })] });
+  it("opens the viewer only for a session of the list", async () => {
+    const r = rig({ sessions: [session(), session({ sessionId: "br-2" })] });
     await openSessionViewer(r.d, "br-1");
-    await openSessionViewer(r.d, "br-2");
     await openSessionViewer(r.d, "br-9");
     expect(r.viewed).toEqual(["br-1"]);
   });

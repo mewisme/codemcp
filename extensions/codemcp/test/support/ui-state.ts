@@ -18,14 +18,13 @@ export const snap = (over: Partial<Snapshot> = {}): Snapshot => ({
   cloudflare: { namedEnabled: false, hasNamedToken: false, named: { configured: false }, quick: { configured: false } },
   localHttp: { enabled: false, actual: { enabled: false, url: null, error: null } }, ...over,
 });
-export const info = (over: Partial<GatewayInfo> = {}): GatewayInfo => ({ version: "0.1.0", protocolVersion: 1, uptimeMs: 65_000, mcpVersions: ["2026-07-28"], transports: ["streamable-http (loopback)"], bindAddress: "127.0.0.1:5000", toolCount: 33, metrics: { total: 10, errors: 2, byOutcome: { ok: 8, NotActive: 2 } }, browser: { backend: "integrated", external: { state: "disabled" }, sessions: 0 }, ...over });
+export const info = (over: Partial<GatewayInfo> = {}): GatewayInfo => ({ version: "0.1.0", protocolVersion: 1, uptimeMs: 65_000, mcpVersions: ["2026-07-28"], transports: ["streamable-http (loopback)"], bindAddress: "127.0.0.1:5000", toolCount: 33, metrics: { total: 10, errors: 2, byOutcome: { ok: 8, NotActive: 2 } }, browser: { sessions: 0 }, ...over });
 export const provider = (over: Partial<AccountRow> = {}): AccountRow => ({ id: "chatgpt-web", chat: true, name: "ChatGPT Web", status: "not_connected", lastVerifiedAt: null, privacyMode: "temporary-chat-unpersonalized", ttlMs: 3_600_000, ...over });
 export const task = (over: Partial<AgentRow> = {}): AgentRow => ({ agentId: "agent-1", state: "needs_user_action", provider: "chatgpt-web", promptPreview: "Summarise the open pull requests", createdAtUnixMs: NOW - 120_000, updatedAtUnixMs: NOW - 60_000, attempt: 1, ...over });
 export const state = (over: Partial<UiState> = {}): UiState => ({
   snapshot: snap(), info: info(),
-  browser: { backend: "integrated", externalEnabled: false, adapters: [{ adapter: "integrated", state: "available" }, { adapter: "external", state: "disabled", reason: "off until you choose a browser" }], sessions: [] },
   accounts: [provider(), provider({ id: "claude-web", name: "Claude Web" }), provider({ id: "gemini-web", name: "Gemini Web", chat: false })], agents: [], work: { reviews: [], experiments: [] }, skills: { list: [], problems: [] }, memory: [],
-  approvals: { pending: [], history: [] }, features: { remoteName: undefined, appName: "Visual Studio Code", uiKind: "desktop", trusted: true, api: { integratedBrowser: "absent" } }, now: NOW, ...over,
+  approvals: { pending: [], history: [] }, features: { remoteName: undefined, appName: "Visual Studio Code", uiKind: "desktop", trusted: true }, now: NOW, ...over,
 });
 
 export const operation = (over: Partial<OperationView> = {}): OperationView => ({

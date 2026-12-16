@@ -62,7 +62,7 @@ describe("Unified Webview layouts", () => {
     expect(b?.t).toBe("table");
     if (b?.t !== "table") return;
     expect(b.rows[0]?.[1]).toMatchObject({ text: "connected", tone: "ok", icon: "pass" });
-    expect(b.rows.some((r) => typeof r[1] === "object" && r[1]?.icon === "circle-slash")).toBe(true);
+    expect(b.rows.some((r) => typeof r[1] === "object" && r[1]?.icon === "gear")).toBe(true);
   });
   it("keeps chat tasks and selected details together in a responsive split model", () => {
     const page = pageOf("agents", state({ agents: [task({ agentId: "a" })] }), freshView());

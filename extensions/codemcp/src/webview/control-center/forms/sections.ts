@@ -55,11 +55,6 @@ const sections: Record<string, readonly SectionSpec[]> = {
     { id: "sessions", label: () => t("web.forms.sections.browser_sessions"), fields: ["browser.privateMode"] },
     { id: "network", label: () => t("web.forms.sections.browser_network"), fields: ["browser.allowPrivateNetwork"] },
   ],
-  "settings.browser": [
-    { id: "mode", label: () => t("web.forms.sections.browser_mode"), fields: ["browser.backend", "browser.privateMode"] },
-    { id: "installed", label: () => t("web.forms.sections.installed_browser"), fields: ["browser.external.enabled", "browser.external.executablePath", "browser.headless"] },
-    { id: "signin", label: () => t("web.forms.sections.sign_in_checks"), fields: ["providers.verifyInContext"] },
-  ],
 };
 
 /** Group only fields actually supplied and visible in the current host snapshot.

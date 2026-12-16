@@ -6,7 +6,7 @@ export const READY_ITEMS = [
   { id: "signedIn", ok: true, detail: "signed in" },
   { id: "connector", ok: true, detail: "connector verified" },
 ];
-export const CONFIG = { enabled: true, termsAcknowledgedMs: 5, connectorName: "CodeMCP", connectorAppId: null, adapter: "integrated", maxAgents: 2, responseGraceMs: 8000, noCompletionGraceMs: 30000, userDataDir: null, chromePath: null };
+export const CONFIG = { enabled: true, termsAcknowledgedMs: 5, connectorName: "CodeMCP", maxAgents: 2, responseGraceMs: 8000, noCompletionGraceMs: 30000 };
 export const STATUS = { enabled: true, config: CONFIG, ready: true, readiness: READY_ITEMS, lastCheckedMs: 9_940_000, agents: { running: 1, queued: 0, total: 3 }, limits: { maxAgents: 2, maxAgentsLimit: 4 } };
 export const OFF = { ...STATUS, enabled: false, config: { ...CONFIG, enabled: false, connectorName: "" }, ready: false, readiness: [{ id: "enabled", ok: false, detail: "managed ChatGPT Web agents are off" }, { id: "storage", ok: true, detail: "open" }, { id: "browser", ok: false, detail: "not checked yet: use Check" }, { id: "signedIn", ok: false, detail: "not checked yet: use Check" }, { id: "connector", ok: false, detail: "not checked yet: use Check" }], lastCheckedMs: null, agents: { running: 0, queued: 0, total: 0 } };
 export const RESULT = { turn: 1, status: "completed", summary: "Found 3 issues", resultMarkdown: "# Report\n- one\n- two", provenance: "child-attested", provenanceNote: "Reported by the delegated agent itself; the gateway has not verified it.", attempt: 1, at: 9_900_000 };

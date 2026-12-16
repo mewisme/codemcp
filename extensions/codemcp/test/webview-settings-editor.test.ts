@@ -31,7 +31,7 @@ describe("grouped settings editor", () => {
       "settings.terminal": ["Cleanup", "Display"],
       "settings.logs": ["Logging", "Retention"],
       "settings.connections": ["OpenAI", "Local MCP", "Cloudflare", "Access policy"],
-      "settings.browser": ["Browser mode", "Installed browser", "Sign-in checks"],
+      "settings.camoufox": ["Sessions", "Network"],
       "connection.named": ["Tunnel", "Authentication", "Access policy"],
     };
     for (const [id, labels] of Object.entries(names)) {
@@ -41,14 +41,13 @@ describe("grouped settings editor", () => {
   });
 
   it("only renders host-provided fields, including filtered search results", () => {
-    const result = sectionsForForm(formId("settings.browser"), [sample("browser.external.executablePath"), sample("providers.verifyInContext")]);
-    expect(result.map((s) => [s.id, s.fields.length])).toEqual([["installed", 1], ["signin", 1]]);
-    expect(result.every((s) => s.fields.every((f) => f.id !== "browser.backend"))).toBe(true);
+    const result = sectionsForForm(formId("settings.camoufox"), [sample("browser.allowPrivateNetwork")]);
+    expect(result.map((s) => [s.id, s.fields.length])).toEqual([["network", 1]]);
   });
 
   it("handles future host fields safely without creating another setting or authority", () => {
     const unknown = sample("browser.futureSetting");
-    const grouped = sectionsForForm(formId("settings.browser"), [unknown]);
+    const grouped = sectionsForForm(formId("settings.camoufox"), [unknown]);
     expect(grouped).toMatchObject([{ id: "other", title: "Other settings", fields: [unknown] }]);
     expect(sectionsForForm(formId("future.form"), [unknown])).toMatchObject([{ id: "main", fields: [unknown] }]);
   });

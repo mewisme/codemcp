@@ -7,8 +7,8 @@
 import { t } from "../i18n.js";
 import {
   BUDGET_KEYS, BUDGET_LABEL, FAMILIES, MAX_ACCOUNT_REQUESTS, MAX_ENDPOINTS, MAX_WORKLOAD_MODELS, FAMILY_LABEL, FANOUT_LABEL, FANOUT_MODES, MAX_PATH_DENY, WORKLOADS, WORKLOAD_LABEL, parseDiscovered, parseEndpointTest,
-  ADAPTERS, browserLabel, termsFor, validateAppId, validateConnectorName, validateProfileFolder, validateAccountLabel, validateHeaderName, validateBaseUrl, validateEndpointId, validateModelId, validatePathPattern, validateSecret, validateWholeNumber,
-  type Adapter, type BackendInfo, type Budget, type BudgetKey, type Endpoint, type EndpointModel, type EndpointsState, type Family, type ModelRef, type Workload,
+  termsFor, validateConnectorName, validateAccountLabel, validateHeaderName, validateBaseUrl, validateEndpointId, validateModelId, validatePathPattern, validateSecret, validateWholeNumber,
+  type BackendInfo, type Budget, type BudgetKey, type Endpoint, type EndpointModel, type EndpointsState, type Family, type ModelRef, type Workload,
 } from "./backends.js";
 import { keyOfAccount, type EndpointCredentials } from "./endpoint-credentials.js";
 import { MAX_AGENTS_LIMIT } from "./managed.js";
@@ -140,48 +140,6 @@ export async function setConnectorName(d: BackendsFlowDeps, id: string | undefin
   const name = await askConnectorName(d, b, b.config.connectorName);
   if (name === undefined) return;
   if ((await call(d, "managed.configure", { backend: b.id, patch: { connectorName: name } }, t("ui.backends_flow.the_connector_name_was_not_saved"))) !== undefined) d.ui.info(t("ui.backends_flow.backend_connector_is_not_checked_until_you_check_readiness", { backend: shown(b.id, 64), value: shown(name, 64) }));
-}
-
-/** Sets or clears the optional connector app id. */
-export async function setConnectorAppId(d: BackendsFlowDeps, id: string | undefined): Promise<void> {
-  const b = await webBackend(d, id, t("ui.backends_flow.set_the_connector_app_id_of_a_backend"));
-  if (!b) return;
-  const text = await d.ui.input({
-    title: t("ui.backends_flow.backend_connector_app_id", { backend: backendLabel(b) }),
-    prompt: t("ui.managed_flow.an_extra_way_to_recognise_the"),
-    ...(b.config.connectorAppId !== "" ? { value: b.config.connectorAppId } : {}),
-    validate: validateAppId,
-  });
-  if (text === undefined || validateAppId(text) !== undefined) return;
-  const appId = text.trim();
-  if ((await call(d, "managed.configure", { backend: b.id, patch: { connectorAppId: appId === "" ? null : appId } }, t("ui.backends_flow.the_connector_app_id_was_not_saved"))) !== undefined) d.ui.info(appId === "" ? t("ui.backends_flow.backend_has_no_connector_app_id", { backend: shown(b.id, 64) }) : t("ui.backends_flow.backend_connector_app_id_is", { backend: shown(b.id, 64), value: shown(appId, 128) }));
-}
-
-/** Chooses where one backend opens its chat: the editor's integrated browser or a separate Chrome profile. */
-export async function chooseBackendBrowser(d: BackendsFlowDeps, id: string | undefined): Promise<void> {
-  const b = await webBackend(d, id, t("ui.backends_flow.choose_the_browser_of_a_backend"));
-  if (!b) return;
-  const picked = await d.ui.choose<Adapter>(t("ui.backends_flow.backend_browser", { backend: backendLabel(b) }), t("ui.backends_flow.choose_where_this_backend_opens_its_chat"), ADAPTERS.map((a): Choice<Adapter> => ({
-    label: browserLabel(a).label, description: a === b.config.adapter ? t("ui.browser_settings.current") : "", detail: browserLabel(a).detail, value: a,
-  })));
-  if (picked === undefined) return;
-  if (picked === b.config.adapter) { d.ui.info(t("ui.managed_flow.that_browser_is_already_chosen")); return; }
-  if ((await call(d, "managed.configure", { backend: b.id, patch: { adapter: picked } }, t("ui.managed_flow.the_browser_was_not_changed"))) !== undefined) d.ui.info(t("ui.backends_flow.backend_will_use_the_browser", { backend: shown(b.id, 64), label: browserLabel(picked).label }));
-}
-
-/** Sets or clears the Chrome profile folder of one backend (used with the installed browser). */
-export async function setBackendProfile(d: BackendsFlowDeps, id: string | undefined): Promise<void> {
-  const b = await webBackend(d, id, t("ui.backends_flow.set_the_profile_folder_of_a_backend"));
-  if (!b) return;
-  const text = await d.ui.input({
-    title: t("ui.backends_flow.backend_profile_folder", { backend: backendLabel(b) }),
-    prompt: t("ui.managed_flow.the_folder_of_the_one_chrome"),
-    ...(b.config.userDataDir !== "" ? { value: b.config.userDataDir } : {}),
-    validate: validateProfileFolder,
-  });
-  if (text === undefined || validateProfileFolder(text) !== undefined) return;
-  const folder = text.trim();
-  if ((await call(d, "managed.configure", { backend: b.id, patch: { userDataDir: folder === "" ? null : folder } }, t("ui.managed_flow.the_profile_folder_was_not_saved"))) !== undefined) d.ui.info(folder === "" ? t("ui.backends_flow.backend_chooses_its_profile_folder", { backend: shown(b.id, 64) }) : t("ui.backends_flow.backend_profile_folder_is", { backend: shown(b.id, 64), value: shown(folder, 200) }));
 }
 
 /** How many agents one browser backend runs at once. */

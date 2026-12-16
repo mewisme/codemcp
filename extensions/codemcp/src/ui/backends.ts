@@ -5,10 +5,6 @@ import { bad, bool, count, field, list, oneOf, optStr, optTime, parseOr, record,
 import { parseCode, type Coded } from "./wire-text.js";
 import { t } from "../i18n.js";
 
-/** Where a browser backend opens its chat: CodeMCP's Camoufox browser (default), or the legacy editor Integrated Browser / a separate Chrome profile. */
-export const ADAPTERS = ["camoufox", "integrated", "installed"] as const;
-export type Adapter = (typeof ADAPTERS)[number];
-
 export const BACKEND_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 /** An endpoint id never holds a colon: `endpoint:account` is the target of an account button. */
 export const ENDPOINT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,47}$/;
@@ -37,9 +33,6 @@ export interface BackendReadiness extends Coded { id: string; ok: boolean }
 export interface WebConfig {
   /** The name of the owner's CodeMCP connector as the site lists it. */
   connectorName: string;
-  connectorAppId: string;
-  adapter: Adapter;
-  userDataDir: string;
   /** How many agents this backend runs at once; `null` when the gateway did not say. */
   maxAgents: number | null;
 }
@@ -119,15 +112,11 @@ const scopes = (v: unknown): string[] => list(v, 16, "scopeCeiling", (s) => str(
 function parseWebConfig(raw: unknown): WebConfig | null {
   if (raw === undefined || raw === null) return null;
   const o = record(raw, "backend.config");
-  const adapter = field(o, "adapter");
   const max = field(o, "maxAgents");
   const maxAgents = max === undefined || max === null ? null : count(max, "config.maxAgents");
   if (maxAgents !== null && (maxAgents < 1 || maxAgents > 64)) return bad("config.maxAgents");
   return {
     connectorName: optStr(field(o, "connectorName"), 256, "config.connectorName"),
-    connectorAppId: optStr(field(o, "connectorAppId"), 256, "config.connectorAppId"),
-    adapter: adapter === undefined || adapter === null ? "camoufox" : oneOf(adapter, ADAPTERS, "config.adapter"),
-    userDataDir: optStr(field(o, "userDataDir"), 2048, "config.userDataDir"),
     maxAgents,
   };
 }
@@ -307,13 +296,6 @@ export const health = (a: EndpointAccount): { label: string; tone: "ok" | "warn"
 /** The scopes a ceiling or an agent may name, in words; unknown ones are shown as they are. */
 export const scopeWords = (xs: readonly string[]): string => (xs.length === 0 ? t("presentation.managed_page.no_permissions") : xs.join(", "));
 
-export function browserLabel(a: Adapter): { label: string; detail: string } {
-  if (a === "camoufox") return { label: t("ui.managed.camoufox_browser"), detail: t("ui.managed.camoufox_browser_detail") };
-  return a === "installed"
-    ? { label: t("ui.managed.chrome_profile_installed_browser_deprecated"), detail: t("ui.managed.a_separate_chrome_profile_folder_you") }
-    : { label: t("ui.managed.vs_code_integrated_browser_deprecated"), detail: t("ui.managed.the_editor_s_own_browser_tab") };
-}
-
 // ------------------------------------------------------------------------------------------------ what a person types for a browser backend
 
 /** The connector name rule of the gateway: at most 64 characters, no control characters. */
@@ -325,17 +307,3 @@ export function validateConnectorName(input: string): string | undefined {
   return undefined;
 }
 
-/** The optional connector app id: a plain identifier, or empty for none. */
-export function validateAppId(input: string): string | undefined {
-  const s = input.trim();
-  if (s === "") return undefined;
-  if (s.length > 128 || !/^[A-Za-z0-9_\-:/.]+$/.test(s)) return t("ui.managed_flow.use_letters_digits_and_only_at");
-  return undefined;
-}
-
-export function validateProfileFolder(input: string): string | undefined {
-  const s = input.trim();
-  if (s.length > 1024) return t("ui.managed_flow.that_path_is_too_long");
-  if (hasControl(s)) return t("ui.managed_flow.use_a_plain_path_on_one_label");
-  return undefined;
-}

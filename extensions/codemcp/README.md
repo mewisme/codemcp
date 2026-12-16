@@ -62,8 +62,8 @@ Works with **Microsoft Visual Studio Code** (1.147 or newer, Stable or Insiders)
 
 ## Browser, chat tasks, memory and skills
 
-- **Browser:** open, navigate, click, type, snapshot and screenshot pages in VS Code's Integrated Browser, or in an installed
-  Chromium browser you opt in to. There is no silent fallback between them, and page content is marked as untrusted.
+- **Browser:** open, navigate, click, type, snapshot and screenshot pages in Camoufox, CodeMCP's own browser installed
+  from Runtimes & Assets. There is no other browser engine, and page content is marked as untrusted.
 - **Chat tasks:** carry out conversations from ChatGPT Web or Claude Web from the **Chat Tasks** view. Opt-in managed agents are
   also available on the backends you turn on in **Agent backends** (ChatGPT Web, Claude Web, Gemini Web or a model API endpoint
   you configure); every backend is optional and off by default.
@@ -134,7 +134,7 @@ Open the Command Palette and type **CodeMCP**.
 | --- | --- |
 | `codemcp.localHttp.enabled` | Loopback HTTP endpoint (off by default) |
 | `codemcp.approvals.timeoutSeconds` | How long an approval waits before it answers Deny |
-| `codemcp.browser.backend` | Integrated Browser or an installed browser |
+| `codemcp.browser.privateMode`, `codemcp.browser.allowPrivateNetwork` | How private Camoufox sessions start and whether they may reach private networks |
 | `codemcp.eval.python.enabled`, `codemcp.eval.bun.enabled` | Enable the eval runtimes |
 | `codemcp.assets.autoDownload` | Allow background download of Bun |
 | `codemcp.ast.downloadGrammars` | Allow downloading structural-search grammars |

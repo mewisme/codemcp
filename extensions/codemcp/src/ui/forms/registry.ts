@@ -121,12 +121,8 @@ export const FIELDS: readonly FieldDef[] = [
   { id: "cloudflare.named.scopes", kind: "multiselect", get label() { return t("forms.registry.tool_categories_exposed"); }, get help() { return t("forms.registry.which_kinds_of_tools_callers_may"); }, storage: config("cloudflare.named.scopes", ["read"]), impact: "reconnect", options: SCOPES.map((s) => ({ value: s, label: s })), showWhen: { field: "cloudflare.named.authMode", equals: "access" } },
   { id: "cloudflare.named.allowedOrigins", kind: "tags", get label() { return t("forms.registry.allowed_browser_origins"); }, get help() { return t("forms.registry.browser_origins_https_allowed_to_call"); }, storage: config("cloudflare.named.allowedOrigins", []), impact: "reconnect", maxItems: 50, maxLength: 260, check: (v) => (asList(v).every((x) => ORIGIN.test(x)) ? undefined : t("forms.registry.each_origin_must_look_like_https")) },
 
-  { id: "browser.backend", kind: "select", get label() { return t("forms.registry.browser_backend"); }, get help() { return t("forms.registry.which_browser_codemcp_browser_tools_and"); }, storage: config("browser.backend", "camoufox"), impact: "live", options: [{ value: "camoufox", get label() { return t("forms.registry.camoufox_installed_by_codemcp"); } }, { value: "integrated", get label() { return t("forms.registry.integrated_browser_in_the_editor_deprecated"); } }, { value: "external", get label() { return t("forms.registry.installed_browser_deprecated"); } }] },
   { id: "browser.privateMode", kind: "select", get label() { return t("forms.registry.private_browser_sessions_start"); }, get help() { return t("forms.registry.the_mode_a_private_browser_session_starts_in_when_the_tool_asks_for_none_open_sessions_keep_theirs"); }, storage: config("browser.privateMode", "headless"), impact: "live", options: [{ value: "headless", get label() { return t("forms.registry.without_a_window"); } }, { value: "headed", get label() { return t("forms.registry.with_a_window"); } }] },
   { id: "browser.allowPrivateNetwork", kind: "boolean", get label() { return t("forms.registry.allow_private_network_addresses"); }, get help() { return t("forms.registry.let_the_browser_tools_open_addresses_on_your_own_network"); }, storage: config("browser.allowPrivateNetwork", false), impact: "live" },
-  { id: "browser.external.enabled", kind: "boolean", get label() { return t("forms.registry.allow_an_installed_browser"); }, get help() { return t("forms.registry.allow_codemcp_to_start_the_installed"); }, storage: config("browser.external.enabled", false), impact: "live" },
-  { id: "browser.external.executablePath", kind: "text", get label() { return t("forms.registry.installed_browser_program"); }, get help() { return t("forms.registry.the_full_path_of_the_browser"); }, storage: config("browser.external.executablePath", ""), impact: "live", pick: "file", maxLength: 1024, get placeholder() { return t("forms.registry.full_path_to_the_browser_program"); }, check: (v) => { const s = asString(v).trim(); return s === "" || (noControl(s) && (/^[A-Za-z]:[\\/]/.test(s) || s.startsWith("/") || s.startsWith("\\\\")) && !/(^|[\\/])\.\.([\\/]|$)/.test(s)) ? undefined : t("forms.registry.enter_the_full_path_of_the"); } },
-  { id: "browser.headless", kind: "boolean", get label() { return t("forms.registry.run_the_installed_browser_without_a"); }, get help() { return t("forms.registry.for_tests_and_servers_interactive_sign"); }, storage: config("browser.headless", false), impact: "live" },
   { id: "providers.verifyInContext", kind: "boolean", get label() { return t("forms.registry.check_chat_sign_in_inside_my"); }, get help() { return t("forms.registry.let_check_read_inside_your_own"); }, storage: config("providers.verifyInContext", true), impact: "live" },
 
 
@@ -178,15 +174,6 @@ export const FORMS: readonly FormDef[] = [
     ],
     fields: ["openai.enabled", "openai.tunnelId", "localHttp.enabled", "cloudflare.named.hostname", "cloudflare.named.authMode", "cloudflare.named.teamDomain", "cloudflare.named.audience", "cloudflare.named.allowedCallers", "cloudflare.named.scopes", "cloudflare.named.allowedOrigins", "cloudflare.named.enabled"],
     get description() { return t("forms.registry.the_tokens_and_keys_are_on"); },
-  },
-  {
-    id: "settings.browser", get title() { return t("forms.registry.browser_and_sign_in_checks"); }, get description() { return t("forms.registry.chrome_profiles_and_signed_in_sessions"); },
-    fields: ["browser.backend", "browser.privateMode", "browser.external.enabled", "browser.external.executablePath", "browser.headless", "providers.verifyInContext"],
-    confirms: [
-      { field: "browser.external.enabled", when: (from, to) => to === true && from !== true, get title() { return t("forms.registry.allow_codemcp_to_start_an_installed"); }, detail: () => t("forms.registry.codemcp_will_start_the_installed_browser"), get button() { return t("forms.registry.allow_installed_browser"); } },
-      // eslint-disable-next-line no-control-regex
-      { field: "browser.external.executablePath", when: (from, to) => typeof to === "string" && to.trim() !== "" && from !== to, get title() { return t("forms.registry.allow_codemcp_to_start_this_program"); }, detail: (to) => t("forms.registry.codemcp_will_be_able_to_start", { value: typeof to === "string" ? to.replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 300) : "" }), get button() { return t("forms.registry.use_this_program"); } },
-    ],
   },
   {
     id: "settings.camoufox", get title() { return t("forms.registry.browser_settings"); }, fields: ["browser.privateMode", "browser.allowPrivateNetwork"],

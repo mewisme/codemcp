@@ -57,7 +57,7 @@ describe("manifest contract", () => {
   });
   it("keeps the retired commands retired and every other command that existed before the redesign", () => {
     for (const gone of ["codemcp.activity.filter", "codemcp.activity.clearFilter", "codemcp.agent.cancelItem"]) expect(commands.has(gone), gone).toBe(false);
-    for (const kept of ["codemcp.activateHere", "codemcp.restartGateway", "codemcp.mcp.copyConnection", "codemcp.diagnostics.copy", "codemcp.memory.manage", "codemcp.skills.list", "codemcp.openai.setCredential", "codemcp.cloudflare.startQuick", "codemcp.browser.chooseInstalled", "codemcp.account.forget", "codemcp.agent.revive", "codemcp.showAuditLog"]) expect(commands.has(kept), kept).toBe(true);
+    for (const kept of ["codemcp.activateHere", "codemcp.restartGateway", "codemcp.mcp.copyConnection", "codemcp.diagnostics.copy", "codemcp.memory.manage", "codemcp.skills.list", "codemcp.openai.setCredential", "codemcp.cloudflare.startQuick", "codemcp.browser.test", "codemcp.account.forget", "codemcp.agent.revive", "codemcp.showAuditLog"]) expect(commands.has(kept), kept).toBe(true);
   });
   it("does not offer Restart Gateway from any row click or inline action, only from a menu that asks first", () => {
     const inline = manifest.contributes.menus["view/item/context"]!.filter((m) => m.command === "codemcp.restartGateway");

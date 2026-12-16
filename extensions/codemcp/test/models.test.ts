@@ -12,8 +12,8 @@ const snap = (over: Partial<Snapshot> = {}): Snapshot => ({
   link: { state: "attached", owner: true, gatewayVersion: "0.1.0", pid: 1 }, coordination: view(),
   openai: { enabled: false, tunnelId: "", hasCredential: false }, cloudflare: { namedEnabled: false, hasNamedToken: false, named: { configured: false }, quick: { configured: false } }, ...over,
 });
-const info = (over: Partial<GatewayInfo> = {}): GatewayInfo => ({ version: "0.1.0", protocolVersion: 1, uptimeMs: 65_000, mcpVersions: ["2026-07-28", "2025-11-25"], transports: ["streamable-http (loopback)"], bindAddress: "127.0.0.1:5000", toolCount: 33, metrics: { total: 10, errors: 2, byOutcome: { ok: 8, NotActive: 2 } }, browser: { backend: "integrated", external: { state: "disabled" }, sessions: 1 }, ...over });
-const state = (over: Partial<UiState> = {}): UiState => ({ snapshot: snap(), info: info(), approvals: { pending: [], history: [] }, features: { remoteName: undefined, appName: "Visual Studio Code", uiKind: "desktop", trusted: true, api: { integratedBrowser: "absent" } }, now: 1_000_000, ...over });
+const info = (over: Partial<GatewayInfo> = {}): GatewayInfo => ({ version: "0.1.0", protocolVersion: 1, uptimeMs: 65_000, mcpVersions: ["2026-07-28", "2025-11-25"], transports: ["streamable-http (loopback)"], bindAddress: "127.0.0.1:5000", toolCount: 33, metrics: { total: 10, errors: 2, byOutcome: { ok: 8, NotActive: 2 } }, browser: { sessions: 1 }, ...over });
+const state = (over: Partial<UiState> = {}): UiState => ({ snapshot: snap(), info: info(), approvals: { pending: [], history: [] }, features: { remoteName: undefined, appName: "Visual Studio Code", uiKind: "desktop", trusted: true }, now: 1_000_000, ...over });
 
 describe("health words are never healthier than reality", () => {
   it("covers all six distinct states for the components that can be in them", () => {
@@ -22,8 +22,8 @@ describe("health words are never healthier than reality", () => {
     expect(gatewayHealth(snap({ link: { state: "stopped" } })).health).toBe("inactive");
     expect(gatewayHealth(snap()).health).toBe("connected");
     expect(openaiHealth({ enabled: false, tunnelId: "", hasCredential: false }).health).toBe("notConfigured");
-    expect(browserHealth(info({ browser: { backend: "external", external: { state: "unavailable", reason: "none" }, sessions: 0 } })).health).toBe("unsupported");
-    expect(browserHealth(info({ browser: { backend: "integrated", external: { state: "disabled" }, sessions: 0 } })).health).toBe("inactive");
+    expect(browserHealth(info({ browser: { sessions: 0 } })).health).toBe("connected");
+    expect(browserHealth(undefined).health).toBe("degraded");
     expect(new Set(["connected", "degraded", "blocked", "inactive", "unsupported", "notConfigured"].map((h) => healthWord(h as never))).size).toBe(6);
   });
   it("workspace: holder connected, other inactive, blocked blocked, unknown degraded", () => {
@@ -74,18 +74,17 @@ describe("Local MCP HTTP health", () => {
 });
 describe("diagnostics", () => {
   it("lists host location, ipc, gateway, native, mcp, tunnels, trust and API detection", () => {
-    const names = diagnosticsChecks(state({ features: { remoteName: "wsl", appName: "Visual Studio Code", uiKind: "desktop", trusted: false, api: { integratedBrowser: "absent" } } })).map((c) => c.name);
-    for (const n of ["Editor", "Workspace host", "Native module", "Gateway IPC", "MCP endpoint", "Active workspace", "Workspace trust", "OpenAI tunnel", "Cloudflare Named Tunnel", "Browser tools", "Editor API: integratedBrowser"]) expect(names, n).toContain(n);
-    const trust = diagnosticsChecks(state({ features: { remoteName: undefined, appName: "x", uiKind: "desktop", trusted: false, api: {} } })).find((c) => c.name === "Workspace trust")!;
+    const names = diagnosticsChecks(state({ features: { remoteName: "wsl", appName: "Visual Studio Code", uiKind: "desktop", trusted: false } })).map((c) => c.name);
+    for (const n of ["Editor", "Workspace host", "Native module", "Gateway IPC", "MCP endpoint", "Active workspace", "Workspace trust", "OpenAI tunnel", "Cloudflare Named Tunnel", "Browser tools"]) expect(names, n).toContain(n);
+    const trust = diagnosticsChecks(state({ features: { remoteName: undefined, appName: "x", uiKind: "desktop", trusted: false } })).find((c) => c.name === "Workspace trust")!;
     expect(trust.health).toBe("blocked");
   });
   it("explains fallbacks only for what is actually degraded", () => {
-    const bad = state({ snapshot: snap({ companion: { state: "connected", hello: hello({ state: "unavailable", reason: "x" }) } }), info: info({ browser: { backend: "external", external: { state: "unavailable", reason: "none" }, sessions: 0 } }) });
+    const bad = state({ snapshot: snap({ companion: { state: "connected", hello: hello({ state: "unavailable", reason: "x" }) } }) });
     const fb = fallbacks(diagnosticsChecks(bad));
     expect(fb.join(" ")).toContain("memory and chat tasks");
-    expect(fb.join(" ")).toContain("browser tools return an explicit error");
-    expect(fallbacks(diagnosticsChecks(state({ features: { remoteName: undefined, appName: "Visual Studio Code", uiKind: "desktop", trusted: true, api: { integratedBrowser: "present" } } })))).toEqual([]);
-    expect(fallbacks(diagnosticsChecks(state()))).toEqual([expect.stringContaining("Integrated Browser is reached through VS Code")]);
+    expect(fallbacks(diagnosticsChecks(state({ features: { remoteName: undefined, appName: "Visual Studio Code", uiKind: "desktop", trusted: true } })))).toEqual([]);
+    expect(fallbacks(diagnosticsChecks(state()))).toEqual([]);
   });
   it("the copied report keeps its lines but never carries paths, URL queries or token-like strings", () => {
     const st = state({ snapshot: snap({ link: { state: "failed", reason: "cannot start C:\\Users\\mew\\AppData\\codemcp\\gateway.exe token=abcdefghijklmnopqrstuvwxyz0123456789ABCDEF at https://x.example.com/p?secret=1#frag" } }) });
