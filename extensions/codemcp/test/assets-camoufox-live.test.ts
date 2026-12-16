@@ -113,7 +113,7 @@ describe.skipIf(!net)("Camoufox from the real daijro/camoucat release", () => {
       return; // no official build for this host
     }
     const dir = mkdtempSync(join(tmpdir(), "cm-cfx-live-"));
-    const m = createAssetManager({ root: join(dir, "browser"), definitions: [CAMOUFOX], transport });
+    const m = createAssetManager({ root: join(dir, "browser"), definitions: [CAMOUFOX], transport, archiveCache: process.env["CODEMCP_ASSET_CACHE"] ?? join(repoRoot, ".local", "camoufox-cache") });
     try {
       const t0 = Date.now();
       const phases: Record<string, number> = {};

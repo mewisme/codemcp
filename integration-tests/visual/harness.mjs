@@ -80,7 +80,7 @@ export async function launch(o) {
     "window.titleBarStyle": "custom",
     "window.dialogStyle": "custom",
     "window.restoreWindows": "none",
-    "codemcp.browser.headless": true,
+    "codemcp.browser.privateMode": "headless",
     // Local MCP HTTP is off by default; the harness drives the real endpoint, so it asks for it like a user would.
     "codemcp.localHttp.enabled": true,
     ...(o.settings ?? {}),
@@ -97,7 +97,7 @@ export async function launch(o) {
   // Files the gateway reads when it starts (e.g. OAuth settings) are written before the editor exists.
   o.seed?.({ work, state: join(work, "state"), folder });
   const args = [...base, `--remote-debugging-port=${port}`, "--new-window", ...(o.extensionDevelopmentPath ? [`--extensionDevelopmentPath=${o.extensionDevelopmentPath}`] : []), "--disable-gpu", folder];
-  const proc = spawn(o.vscodeExe, args, { stdio: "ignore", env: { ...process.env, CODEMCP_STATE_DIR: join(work, "state"), CODEMCP_VISUAL_FIXTURE: join(work, "fixture.json"), ...(o.env ?? {}) } });
+  const proc = spawn(o.vscodeExe, args, { stdio: "ignore", env: { ...process.env, CODEMCP_STATE_DIR: join(work, "state"), CODEMCP_VISUAL_FIXTURE: join(work, "fixture.json"), CODEMCP_ASSET_CACHE: process.env.CODEMCP_ASSET_CACHE ?? join(root, ".local/camoufox-cache"), ...(o.env ?? {}) } });
   const ed = { port, work, proc, folder, closed: false, settingsPath: join(user, "User", "settings.json"), fixturePath: join(work, "fixture.json") };
   // wait for the workbench page
   let page;

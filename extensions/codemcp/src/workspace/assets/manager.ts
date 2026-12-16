@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { lstat, mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { copyFile, lstat, mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
 import * as path from "node:path";
 import { AssetError, cancelled, isAssetError, isUnavailable } from "./errors.js";
 import { compareVersions, digestsEqual, lookupRelease, pickAsset, requireDigest, reviveRelease, satisfies, type ResolvedRelease } from "./github.js";
@@ -42,6 +42,11 @@ export interface AssetManagerDeps {
   sweepMs?: number;
   /** How long an unprotected installed version is kept after it was installed. Default 30 days. */
   retainMs?: number;
+  /**
+   * A directory that keeps verified archives named `<sha256>.zip` so repeated installs (test harnesses) skip the download. An archive
+   * taken from it is hashed again and must equal the digest GitHub published, exactly like a downloaded one. Off by default.
+   */
+  archiveCache?: string;
   /** Test seams that pause the manager at the two points where a lease and a collection can meet; never set in production. */
   faults?: { beforeLease?: (dir: string) => Promise<void>; beforeRemove?: (dir: string) => Promise<void> };
 }
@@ -579,8 +584,10 @@ export class AssetManager {
     const archive = path.join(stage, "archive.partial");
     const tree = path.join(stage, "tree");
     try {
-      this.set(id, { state: "downloading", progress: { phase: "downloading", receivedBytes: 0, totalBytes: asset.size } });
-      const got = await this.dlGate.run(
+      const cacheFile = this.deps.archiveCache === undefined ? undefined : path.join(this.deps.archiveCache, `${digest}.zip`);
+      const fromCache = cacheFile === undefined ? undefined : await this.takeCached(cacheFile, archive, digest, asset.size);
+      if (fromCache === undefined) this.set(id, { state: "downloading", progress: { phase: "downloading", receivedBytes: 0, totalBytes: asset.size } });
+      const got = fromCache ?? await this.dlGate.run(
         () =>
           withRetry(
             () => downloadToFile(asset.url, archive, this.dl, signal, { maxBytes: def.maxArchiveBytes, expectedSize: asset.size, resume: true, onProgress: (n, t) => this.progress(id, { phase: "downloading", receivedBytes: n, ...(t === undefined ? {} : { totalBytes: t }) }) }),
@@ -591,6 +598,7 @@ export class AssetManager {
       );
       this.set(id, { state: "verifying", progress: { phase: "verifying", receivedBytes: got.bytes, totalBytes: got.bytes } });
       if (!digestsEqual(digest, got.sha256)) throw new AssetError("digest_mismatch", "the downloaded file does not match the SHA-256 GitHub published for it");
+      if (cacheFile !== undefined && fromCache === undefined) await this.storeCached(archive, cacheFile);
       this.set(id, { state: "extracting", progress: { phase: "extracting", receivedBytes: 0 } });
       const extracted = await extractZip(archive, tree, {
         limits: { maxEntries: def.maxEntries, maxEntryBytes: def.maxEntryBytes ?? def.maxExtractedBytes, maxTotalBytes: def.maxExtractedBytes, maxPathLength: 200, maxDepth: def.maxDepth ?? 8, maxRatio: 200 },
@@ -622,6 +630,34 @@ export class AssetManager {
       return ref;
     } finally {
       await rm(stage, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
+
+  /** Copies a cached archive into the staging area when it still hashes to the published digest; a stale or damaged cache entry is removed. */
+  private async takeCached(cacheFile: string, archive: string, digest: string, size: number): Promise<{ sha256: string; bytes: number } | undefined> {
+    try {
+      const st = await lstat(cacheFile);
+      if (!st.isFile() || st.size !== size) return undefined;
+      await copyFile(cacheFile, archive);
+      const sha256 = await sha256File(archive);
+      if (digestsEqual(digest, sha256)) return { sha256, bytes: st.size };
+      await rm(cacheFile, { force: true });
+      await rm(archive, { force: true });
+    } catch {
+      /* no usable cache entry: download */
+    }
+    return undefined;
+  }
+
+  /** Keeps a verified download for later runs; a failure to write the cache never fails the install. */
+  private async storeCached(archive: string, cacheFile: string): Promise<void> {
+    const partial = `${cacheFile}.${randomBytes(4).toString("hex")}.partial`;
+    try {
+      await mkdir(path.dirname(cacheFile), { recursive: true });
+      await copyFile(archive, partial);
+      await rename(partial, cacheFile);
+    } catch {
+      await rm(partial, { force: true }).catch(() => undefined);
     }
   }
 

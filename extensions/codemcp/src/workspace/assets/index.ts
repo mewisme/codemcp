@@ -56,7 +56,9 @@ export type {
 export const BUILTIN_ASSETS: readonly AssetDefinition[] = [BUN];
 
 export function createAssetManager(deps: Omit<AssetManagerDeps, "definitions"> & { definitions?: readonly AssetDefinition[] }): AssetManager {
-  return new AssetManager({ ...deps, definitions: deps.definitions ?? BUILTIN_ASSETS });
+  // `CODEMCP_ASSET_CACHE` (a directory) lets test harnesses reuse verified archives between runs; unset in production, so every install downloads.
+  const cache = deps.archiveCache ?? (process.env["CODEMCP_ASSET_CACHE"] || undefined);
+  return new AssetManager({ ...deps, definitions: deps.definitions ?? BUILTIN_ASSETS, ...(cache === undefined ? {} : { archiveCache: cache }) });
 }
 
 let current: AssetManager | undefined;
