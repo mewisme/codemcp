@@ -118,8 +118,9 @@ function columnSize(label: string, values: Iterable<string>, first: boolean, com
 
 /** How the actions of one row are offered: nothing, the single button itself, or a menu of them. */
 export function actionLayout(actions: readonly Button[] | undefined): "none" | "inline" | "menu" {
-  const n = actions?.length ?? 0;
-  return n === 0 ? "none" : n === 1 ? "inline" : "menu";
+  if ((actions?.length ?? 0) === 0) return "none";
+  // Icon-only buttons sit beside the row's one labelled button; two labelled buttons go to a menu.
+  return actions!.filter((b) => b.iconOnly !== true).length > 1 ? "menu" : "inline";
 }
 
 export function planGrid(input: GridInput): GridPlan {
@@ -151,7 +152,7 @@ export function planGrid(input: GridInput): GridPlan {
   let actionsSize = 0;
   if (withActions.length > 0) {
     const inline = withActions.filter((r) => actionLayout(r.actions) === "inline");
-    const longest = inline.reduce((n, r) => Math.max(n, r.actions![0]!.label.length), 0);
+    const longest = inline.reduce((n, r) => Math.max(n, (r.actions!.find((b) => b.iconOnly !== true)?.label.length ?? 0) + 5 * r.actions!.filter((b) => b.iconOnly === true).length), 0);
     // A menu trigger is narrow; a lone button asks for its label (and the reason it is off, which wraps under it).
     actionsSize = inline.length === 0 ? 120 : clamp(longest * 7 + 56, 120, 240);
   }

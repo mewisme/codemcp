@@ -59,8 +59,7 @@ export function RowActions({ row }: { row: GridRow }) {
   const actions = row.actions ?? [];
   const layout = actionLayout(actions);
   if (layout === "none") return null;
-  const only = actions[0];
-  if (layout === "inline" && only !== undefined) return <ActionButton b={only} />;
+  if (layout === "inline") return <span className="inline-flex max-w-full items-center gap-1.5">{actions.map((b) => <ActionButton key={keyOf(b)} b={b} />)}</span>;
   const name = row.cells[0]?.text ?? row.id;
   return (
     <DropdownMenu>

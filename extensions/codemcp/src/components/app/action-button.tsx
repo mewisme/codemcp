@@ -11,11 +11,13 @@ export function ActionButton({ b, className, quiet }: { b: HostButton; className
   const reasonId = React.useId();
   const reason = b.disabledReason;
   const variant = b.danger === true ? "destructive" : b.primary === true ? "default" : "outline";
+  const iconOnly = b.iconOnly === true && b.icon !== undefined;
   const btn = (
     <Button
       type="button"
-      size="sm"
+      size={iconOnly ? "icon-sm" : "sm"}
       variant={variant}
+      aria-label={iconOnly ? b.label : undefined}
       data-key={keyOf(b)}
       title={quiet === true && reason !== undefined ? `${b.label}: ${reason}` : b.label}
       aria-disabled={reason !== undefined ? true : undefined}
@@ -24,10 +26,10 @@ export function ActionButton({ b, className, quiet }: { b: HostButton; className
       onClick={() => press(b)}
     >
       {b.icon !== undefined ? <Codicon name={b.icon} /> : null}
-      <span className="min-w-0 truncate">{b.label}</span>
+      {iconOnly ? null : <span className="min-w-0 truncate">{b.label}</span>}
     </Button>
   );
-  if (reason === undefined || quiet === true) return btn;
+  if (reason === undefined || quiet === true || iconOnly) return btn;
   return (
     <span className="inline-flex max-w-full flex-col items-start gap-0.5">
       {btn}

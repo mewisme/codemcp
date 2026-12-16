@@ -198,6 +198,8 @@ export interface Button {
   label: string;
   /** Codicon id (no `$(…)` wrapper). */
   icon?: string;
+  /** Drawn as the icon alone (the label stays as its title and accessible name). Needs an `icon`. */
+  iconOnly?: boolean;
   route?: Route;
   action?: ActionId;
   /** Agent or provider id for actions that need one; checked against live state before anything runs. */

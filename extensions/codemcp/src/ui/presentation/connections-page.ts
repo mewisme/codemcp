@@ -57,7 +57,10 @@ function overview(st: UiState): Block[] {
         { text: s.status, tone: s.tone },
         { text: s.detail && s.detail.trim().toLowerCase() !== s.status.trim().toLowerCase() ? plain(s.detail, 200) : "" },
       ],
-      actions: [{ label: s.health === "notConfigured" ? t("presentation.connections_page.set_up") : t("presentation.connections_page.configure"), icon: "settings-gear", action: "ui.connections.tab", target: tab }],
+      actions: [
+        { label: s.health === "notConfigured" ? t("presentation.connections_page.set_up") : t("presentation.connections_page.configure"), icon: "settings-gear", iconOnly: true, action: "ui.connections.tab", target: tab },
+        ...s.actions.filter((a) => a.icon === "debug-restart" && a.action !== undefined).map((a) => ({ ...a, iconOnly: true })),
+      ],
     }];
   });
   return [
