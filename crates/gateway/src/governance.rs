@@ -794,6 +794,18 @@ fn summary_raw(tool: &str, args: &Value, backends: &dyn UnattendedReview) -> Vec
                 args.get("recursive").and_then(Value::as_bool) == Some(true)
             ),
         ],
+        "learn" => vec![
+            format!("Learn: {}", head_tail(s("memory"), 700)),
+            format!(
+                "Scope: {}",
+                if s("scope").is_empty() {
+                    "workspace"
+                } else {
+                    s("scope")
+                }
+            ),
+            "Stored privately by the extension as an unverified assistant note; it becomes a project rule only if you verify it in Manage Memory".to_owned(),
+        ],
         "memory_save" => vec![
             format!("Remember: {}", head_tail(s("text"), 700)),
             format!(

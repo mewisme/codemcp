@@ -7,7 +7,7 @@ import {
 import { CATALOG, type MemoryHandle, type ToolCtx } from "./catalog.js";
 import { assertPathClass, confineToolCtx } from "./pathpolicy.js";
 import type { AgentEngineHandle } from "./native.js";
-import { ContextCache, buildContext, type SourceId } from "./context.js";
+import { ContextCache, buildContext, scanMemoryRules, type SourceId } from "./context.js";
 import { discoverSkills } from "./skills.js";
 import { fileURLToPath } from "node:url";
 import { astOf } from "./ast.js";
@@ -584,6 +584,8 @@ export class WorkspaceHost {
   }
 
   workspaceInfo(env: ExecutionEnvelope): ToolResult {
+    const memory = this.deps.memory(env.workspaceIdentity);
+    const found = memory === undefined ? undefined : scanMemoryRules(memory, env.callerId);
     const info: WorkspaceInfoResult = {
       tool: "workspace_info",
       version: this.deps.identity.componentVersion,
@@ -596,6 +598,7 @@ export class WorkspaceHost {
       workspaceIdentity: env.workspaceIdentity,
       generation: env.activationGeneration,
       roots: this.deps.facts.workspaceRoots(),
+      projectContext: { call: "project_context {\"mode\":\"manifest\"}, then include instructions and memory for the project rules", memoryRules: found?.verified.length ?? 0, memoryNotes: found?.pendingTotal ?? 0 },
     };
     return { content: [{ type: "text", text: JSON.stringify(info, null, 2) }], structuredContent: info as unknown as Record<string, unknown> };
   }

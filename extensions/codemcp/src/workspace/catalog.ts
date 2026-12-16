@@ -474,9 +474,9 @@ function knownDigests(v: unknown): Partial<Record<SourceId, string>> {
   return out;
 }
 
-async function projectContext(a: Args, c: ToolCtx): Promise<ToolResult> {
+async function projectContext(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
   const include = Array.isArray(a["include"]) ? (a["include"] as string[]).filter((s): s is SourceId => (ALL_SOURCES as string[]).includes(s)) : undefined;
-  const r = await buildContext({ files: c.files, editor: c.editor, roots: c.roots, cache: c.context, home: c.home, signal: c.signal }, { include, maxBytes: num(a, "maxBytes", 32_768), mode: a["mode"] === "manifest" || a["mode"] === "delta" ? a["mode"] : "full", known: knownDigests(a["known"]) });
+  const r = await buildContext({ files: c.files, editor: c.editor, roots: c.roots, cache: c.context, home: c.home, signal: c.signal, memory: c.memory(env.workspaceIdentity), principal: env.callerId }, { include, maxBytes: num(a, "maxBytes", 32_768), mode: a["mode"] === "manifest" || a["mode"] === "delta" ? a["mode"] : "full", known: knownDigests(a["known"]) });
   const body = r.text || (r.unchanged.length > 0 ? "(nothing changed since the revisions you hold)" : "(no context available)");
   return { content: text(body), structuredContent: { revision: r.revision, sources: r.sources, unchanged: r.unchanged, totalBytes: r.totalBytes, maxBytes: r.maxBytes, droppedSources: r.droppedSources } };
 }
@@ -504,6 +504,24 @@ function fromMemoryError(e: unknown): ProtocolError {
     if (typeof p.code === "string" && typeof p.message === "string") return new ProtocolError(p.code as ProtocolError["code"], p.message);
   } catch { /* not structured */ }
   return new ProtocolError("Internal", "memory operation failed");
+}
+
+/** Longest `memory` plus `context` that still fits one entry (8192 characters) with the separator. */
+const LEARN_MEMORY_MAX = 6000;
+const LEARN_CONTEXT_MAX = 1500;
+
+/**
+ * Stores a lesson as an `instruction` entry. Like every MCP write it is an unverified assistant claim: `project_context` lists
+ * it as a note and promotes it to a rule only after the user verified it in Manage Memory.
+ */
+async function learn(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
+  const lesson = typeof a["memory"] === "string" ? a["memory"].trim() : "";
+  const source = typeof a["context"] === "string" ? a["context"].trim() : "";
+  if (lesson === "") throw new ProtocolError("InvalidRequest", "memory must be a non-empty lesson");
+  if (lesson.length > LEARN_MEMORY_MAX || source.length > LEARN_CONTEXT_MAX) throw new ProtocolError("InvalidRequest", `memory is limited to ${LEARN_MEMORY_MAX} characters and context to ${LEARN_CONTEXT_MAX}`);
+  const tags = Array.isArray(a["tags"]) ? (a["tags"] as unknown[]).filter((t): t is string => typeof t === "string").slice(0, 15) : [];
+  const run = memoryCall("save", ["text", "kind", "scope", "tags", "confidence"], (v) => `Lesson stored as an UNVERIFIED note (${String(v["id"])}). It is listed by project_context as a hint and becomes a rule only when the user verifies it in Manage Memory.`);
+  return run({ text: source === "" ? lesson : `${lesson}\n\nContext: ${source}`, kind: "instruction", scope: a["scope"] === "user" ? "user" : "workspace", tags: ["learned", ...tags], confidence: 0.6 }, c, env);
 }
 
 const memLine = (m: Record<string, unknown>): string => `[${String(m["id"])} r${String(m["revision"])}] (${String(m["scope"])}, ${String(m["kind"])}, ${m["verified"] === true ? "verified by user" : "UNVERIFIED " + String(m["source"])}, confidence ${String(m["confidence"])}) ${String(m["text"]).replace(/[\r\n\u2028\u2029]+/g, " ⏎ ")}`;
@@ -717,6 +735,7 @@ export const CATALOG: Record<string, CatalogEntry> = {
   operations_stop: { category: "control", pathClass: "unconfinable", run: operationsStop },
   memory_search: { category: "read", pathClass: "pure", run: memoryCall("search", ["query", "scope", "limit", "session"], memList) },
   memory_list: { category: "read", pathClass: "pure", run: memoryCall("list", ["scope", "limit", "beforeSeq", "session"], memList) },
+  learn: { category: "write", pathClass: "pure", run: learn },
   memory_save: { category: "write", pathClass: "pure", run: memoryCall("save", ["text", "kind", "scope", "tags", "confidence", "session"], (v) => `Saved ${memLine(v)}`) },
   memory_update: { category: "write", pathClass: "pure", run: memoryCall("update", ["id", "expectedRevision", "text", "tags", "confidence"], (v) => `Updated ${memLine(v)}`) },
   memory_delete: { category: "write", pathClass: "pure", run: memoryCall("delete", ["id", "expectedRevision"], () => "Deleted.") },

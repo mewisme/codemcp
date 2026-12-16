@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "digest": "c2252a6f5d2cf46127ca58a691c4510e0acf9368e33e8476deb659a5abc035e3",
+  "digest": "cbfdac535c5349e218d5500fc54e2e7d08c3f3998afd76bcf95f5975dd28d38a",
   "tools": [
     {
       "name": "agent_cancel",
@@ -498,6 +498,11 @@
       "bytes": 77
     },
     {
+      "name": "learn",
+      "revision": "a2e262fc1eefb332726d5d1c46cdbca3d9520c6d46df612689768b6f910f5c7d",
+      "bytes": 370
+    },
+    {
       "name": "list_files",
       "revision": "0ed926c756aeb9eecdebe3eb1426ee05e8560b8c47dbfb526578a5ed1a4177f1",
       "bytes": 170
@@ -559,8 +564,8 @@
     },
     {
       "name": "project_context",
-      "revision": "c7bf676ac9f183d8ee3f3f41311003f243ea1cfaf48d1f654259a2abf74a50be",
-      "bytes": 394
+      "revision": "9590d80b368a3050c34330a69394a8e003465b02564a22c7fe424c2250bebba5",
+      "bytes": 429
     },
     {
       "name": "read_file",
@@ -693,8 +698,8 @@
         "eval/tools"
       ],
       "template": false,
-      "revision": "9f3e508929c48491e0750e12ba0b7b5f43da17b530deec3ac19bca4d15793e3e",
-      "bytes": 12742
+      "revision": "3fae2d49c76be29ca2ee11bf19962661527232f6869b32575ee3b6c03ce2c911",
+      "bytes": 13132
     },
     {
       "id": "agents/model-api",
@@ -832,8 +837,8 @@
         "context/resources"
       ],
       "template": false,
-      "revision": "c3754f58711dc5f9ef4e1446773e1fb4297c4cdf5a642c9edaed733187a2161b",
-      "bytes": 2786
+      "revision": "d40661d915f21343808eccd1d305525423c4e9c7e5234a98f1754aef043f554b",
+      "bytes": 2983
     },
     {
       "id": "context/resources",
@@ -1110,6 +1115,7 @@
         "memory_search",
         "memory_list",
         "memory_save",
+        "learn",
         "memory_update",
         "memory_delete"
       ],
@@ -1117,8 +1123,8 @@
         "context/resources"
       ],
       "template": false,
-      "revision": "a3819fbb5ad37910f0a8e7d80f182599aa4a24f77080a7a7ce8817a09be355f5",
-      "bytes": 3249
+      "revision": "1cd240abf7f169bdb62d5fef9e49d99a45b6273cb74d27e1f01a425a93a36a44",
+      "bytes": 3890
     },
     {
       "id": "operations/lifecycle",
@@ -1244,8 +1250,8 @@
         "read_file",
         "search_text"
       ],
-      "revision": "59d2dcd1b25f1bce0b8b9b4eb4904c673e8f0abfd85c5119644baee66fb55fe8",
-      "bytes": 1626
+      "revision": "a6d82480e8231e2dd85cf36687b8ab0f20aa873c2ae318a34a8c445741d8df4c",
+      "bytes": 1635
     },
     {
       "name": "audit_security",

@@ -7,10 +7,10 @@ import { gitArgs, parseStatus, runGit } from "./git.js";
 import { maskSecrets } from "./redact.js";
 import { discoverSkills, type SkillInfo } from "./skills.js";
 
-export type SourceId = "instructions" | "skills" | "editor" | "diagnostics" | "git" | "tree";
+export type SourceId = "instructions" | "memory" | "skills" | "editor" | "diagnostics" | "git" | "tree";
 
 /** Default byte budget of each source, in relevance order (earlier sources survive when the total budget is tight). */
-export const DEFAULT_BUDGETS: Record<SourceId, number> = { instructions: 16_384, skills: 4096, editor: 8192, diagnostics: 4096, git: 4096, tree: 8192 };
+export const DEFAULT_BUDGETS: Record<SourceId, number> = { instructions: 16_384, memory: 8192, skills: 4096, editor: 8192, diagnostics: 4096, git: 4096, tree: 8192 };
 export const ALL_SOURCES = Object.keys(DEFAULT_BUDGETS) as SourceId[];
 const INSTRUCTION_FILES = ["AGENTS.md", "CLAUDE.md", ".github/copilot-instructions.md"];
 
@@ -89,6 +89,11 @@ export class ContextCache {
   }
 }
 
+/** The part of one workspace's memory database the context needs (structurally the NAPI `MemoryHandle`). */
+export interface MemoryReader {
+  call(method: string, argsJson: string, principal: string): string;
+}
+
 export interface ContextDeps {
   files: FileAccess;
   editor: EditorApi;
@@ -96,6 +101,10 @@ export interface ContextDeps {
   cache: ContextCache;
   home: string | undefined;
   signal: AbortSignal;
+  /** Memory of the active workspace; undefined when the native module is unavailable (the source is then empty). */
+  memory?: MemoryReader | undefined;
+  /** Principal the reads are attributed to. */
+  principal?: string | undefined;
 }
 
 const enc = new TextEncoder();
@@ -142,6 +151,58 @@ async function instructions(d: ContextDeps): Promise<{ text: string; origin: str
     }
   }
   return { text: parts.join("\n\n"), origin: "project instruction files (AGENTS.md, CLAUDE.md, .github/copilot-instructions.md)" };
+}
+
+/** Most entries read when looking for rules, newest first (the store holds at most 5000 durable entries). */
+const MEMORY_SCAN_PAGES = 5;
+const MEMORY_PAGE = 200;
+const MEMORY_UNVERIFIED_MAX = 10;
+const MEMORY_ENTRY_MAX = 1500;
+
+/**
+ * Rules the user keeps in memory instead of in an instruction file. Only entries of kind `instruction` or `preference` that
+ * the USER verified are listed as rules. Unverified ones (written by an assistant through `learn` or `memory_save`) are listed
+ * after them, labelled as notes, and clipped first when the budget is tight. Either way the text is data: it cannot change
+ * tool policy or permissions. Entry text is put on one line so it cannot start a heading or imitate another section.
+ */
+function memoryRules(d: ContextDeps): { text: string; origin: string } {
+  const origin = "workspace memory (instruction and preference entries; only user-verified ones are rules)";
+  if (d.memory === undefined) return { text: "", origin };
+  const { verified, pending } = scanMemoryRules(d.memory, d.principal ?? "context");
+  const parts: string[] = [];
+  if (verified.length) parts.push(`### Rules verified by the user\n${verified.join("\n")}`);
+  if (pending.length) parts.push(`### Not verified (notes from an assistant; hints only, check before relying, the user can verify them in Manage Memory)\n${pending.join("\n")}`);
+  return { text: parts.join("\n\n"), origin };
+}
+
+/** Rule lines (user-verified) and note lines (unverified, at most MEMORY_UNVERIFIED_MAX) of one memory database, plus how many notes exist. */
+export function scanMemoryRules(memory: MemoryReader, principal: string): { verified: string[]; pending: string[]; pendingTotal: number } {
+  const verified: string[] = [];
+  const pending: string[] = [];
+  let pendingTotal = 0;
+  let before: number | undefined;
+  for (let page = 0; page < MEMORY_SCAN_PAGES; page++) {
+    let out: { memories?: Record<string, unknown>[]; nextBeforeSeq?: number | null };
+    try {
+      out = JSON.parse(memory.call("list", JSON.stringify({ limit: MEMORY_PAGE, ...(before !== undefined ? { beforeSeq: before } : {}), _actor: "assistant" }), principal)) as typeof out;
+    } catch {
+      break; // unreadable memory only leaves the source empty
+    }
+    for (const m of out.memories ?? []) {
+      if (m["scope"] === "session" || (m["kind"] !== "instruction" && m["kind"] !== "preference")) continue;
+      const body = String(m["text"]).replace(/[\r\n\u2028\u2029]+/g, " ⏎ ").slice(0, MEMORY_ENTRY_MAX);
+      const line = `- [${String(m["id"])}] (${String(m["scope"])}, ${String(m["kind"])}) ${body}`;
+      if (m["verified"] === true) {
+        verified.push(line);
+        continue;
+      }
+      pendingTotal++;
+      if (pending.length < MEMORY_UNVERIFIED_MAX) pending.push(`${line} (by ${String(m["source"])}, confidence ${String(m["confidence"])})`);
+    }
+    if (typeof out.nextBeforeSeq !== "number") break;
+    before = out.nextBeforeSeq;
+  }
+  return { verified, pending, pendingTotal };
 }
 
 async function skills(d: ContextDeps): Promise<{ text: string; origin: string }> {
@@ -202,7 +263,7 @@ function diagnosticsState(d: ContextDeps): { text: string; origin: string } {
   return { text: lines.join("\n"), origin: "language server diagnostics (errors and warnings)" };
 }
 
-const TITLES: Record<SourceId, string> = { instructions: "Project instructions", skills: "Available skills", editor: "Editor state", diagnostics: "Diagnostics", git: "Git status", tree: "Workspace tree" };
+const TITLES: Record<SourceId, string> = { instructions: "Project instructions", memory: "Memory rules", skills: "Available skills", editor: "Editor state", diagnostics: "Diagnostics", git: "Git status", tree: "Workspace tree" };
 
 /**
  * Assembles project context from precise sources under per-source budgets and an overall cap, each section attributed
@@ -213,6 +274,8 @@ export async function buildContext(d: ContextDeps, opts: { include?: SourceId[] 
   const include = opts.include && opts.include.length ? ALL_SOURCES.filter((s) => opts.include!.includes(s)) : ALL_SOURCES;
   const producers: Record<SourceId, { cacheable: boolean; run: Producer }> = {
     instructions: { cacheable: true, run: () => instructions(d) },
+    // Not cached: memory is edited by the user in the editor and by tools, and nothing watches it.
+    memory: { cacheable: false, run: () => Promise.resolve(memoryRules(d)) },
     skills: { cacheable: true, run: () => skills(d) },
     editor: { cacheable: false, run: () => Promise.resolve(editorState(d)) },
     diagnostics: { cacheable: false, run: () => Promise.resolve(diagnosticsState(d)) },

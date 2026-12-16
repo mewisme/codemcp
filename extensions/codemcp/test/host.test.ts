@@ -146,7 +146,7 @@ describe("WorkspaceHost final-execution fence", () => {
     await send(h, "l", "lease.set", { generation: 4, workspaceIdentity: "ws1:aaa" });
     const r = await send(h, "e", "exec", exec());
     expect(r.error).toBeUndefined();
-    expect(r.payload["structuredContent"]).toMatchObject({ tool: "workspace_info", generation: 4, workspaceIdentity: "ws1:aaa", trusted: true, roots });
+    expect(r.payload["structuredContent"]).toMatchObject({ tool: "workspace_info", generation: 4, workspaceIdentity: "ws1:aaa", trusted: true, roots, projectContext: { call: expect.stringContaining("project_context"), memoryRules: 0, memoryNotes: 0 } });
   });
 
   it("fails stale generation, other workspace and other window instead of running them", async () => {

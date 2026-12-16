@@ -532,7 +532,7 @@ fn catalogue() -> Vec<ToolDef> {
             name: "project_context",
             title: "Project context",
             description: doc("project_context"),
-            input_schema: json!({"type": "object", "properties": {"include": {"type": "array", "maxItems": 6, "items": {"type": "string", "enum": ["instructions", "skills", "editor", "diagnostics", "git", "tree"]}}, "maxBytes": {"type": "integer", "minimum": 2048, "maximum": 200000, "description": "Overall budget. Default 32768."}, "mode": {"type": "string", "enum": ["full", "manifest", "delta"], "description": "full (default) returns the text of every source; manifest returns only each source's size and digest; delta returns only the sources whose digest differs from `known`."}, "known": {"type": "object", "description": "Digests you already hold, by source id (from an earlier answer), for mode delta.", "additionalProperties": {"type": "string", "pattern": "^[0-9a-f]{16}$"}}}, "required": [], "additionalProperties": false}),
+            input_schema: json!({"type": "object", "properties": {"include": {"type": "array", "maxItems": 7, "items": {"type": "string", "enum": ["instructions", "memory", "skills", "editor", "diagnostics", "git", "tree"]}}, "maxBytes": {"type": "integer", "minimum": 2048, "maximum": 200000, "description": "Overall budget. Default 32768."}, "mode": {"type": "string", "enum": ["full", "manifest", "delta"], "description": "full (default) returns the text of every source; manifest returns only each source's size and digest; delta returns only the sources whose digest differs from `known`."}, "known": {"type": "object", "description": "Digests you already hold, by source id (from an earlier answer), for mode delta.", "additionalProperties": {"type": "string", "pattern": "^[0-9a-f]{16}$"}}}, "required": [], "additionalProperties": false}),
             category: Category::Read,
         },
         ToolDef {
@@ -548,6 +548,13 @@ fn catalogue() -> Vec<ToolDef> {
             description: doc("memory_list"),
             input_schema: json!({"type": "object", "properties": {"scope": {"type": "string", "enum": ["session", "workspace", "user"], "description": "Where the memory applies. Defaults to workspace."}, "session": {"type": "string", "minLength": 1, "maxLength": 128}, "limit": {"type": "integer", "minimum": 1, "maximum": 100}, "beforeSeq": {"type": "integer", "minimum": 1}}, "required": [], "additionalProperties": false}),
             category: Category::Read,
+        },
+        ToolDef {
+            name: "learn",
+            title: "Learn",
+            description: doc("learn"),
+            input_schema: json!({"type": "object", "properties": {"memory": {"type": "string", "minLength": 1, "maxLength": 6000, "description": "The durable, self-contained lesson to remember (what, when, why)."}, "context": {"type": "string", "minLength": 1, "maxLength": 1500, "description": "Optional context the lesson came from."}, "scope": {"type": "string", "enum": ["workspace", "user"], "description": "workspace (default) applies to this project; user applies to every project of this editor profile."}, "tags": {"type": "array", "maxItems": 15, "items": {"type": "string", "minLength": 1, "maxLength": 40}}}, "required": ["memory"], "additionalProperties": false}),
+            category: Category::Write,
         },
         ToolDef {
             name: "memory_save",

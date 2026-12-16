@@ -1,0 +1,1 @@
+Saves a durable lesson (build command, convention, decision, pitfall: what, when, why) as an unverified instruction note in private storage, never the repository. `project_context` lists it as a hint; only a note the user verified in Manage Memory becomes a rule. Never save credentials or guesses. Subject to the permission mode. Help: codemcp://help/memory/provenance.

@@ -17,6 +17,7 @@ guides:
 | id | Content | Default budget | Freshness |
 | --- | --- | --- | --- |
 | `instructions` | `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md` of every root (unsaved editor version wins; links to credentials or out of the root are skipped) | 16 KiB | cached |
+| `memory` | `instruction` and `preference` entries of workspace and user memory: user-verified ones as rules, unverified ones as labelled notes (see `memory/provenance`) | 8 KiB | live |
 | `skills` | skill names and descriptions only | 4 KiB | cached |
 | `editor` | active file, selection, open and unsaved documents | 8 KiB | live |
 | `diagnostics` | errors and warnings (up to 30) | 4 KiB | live |
@@ -35,7 +36,7 @@ Cached sources are refreshed when files or documents change and on every workspa
 - The answer has a `revision`: a hash over all digests that changes when any source changed.
 
 ## When to use
-- Start of a task in an unfamiliar workspace: `manifest`, then `full` with `include: ["instructions"]` and maybe `tree`.
+- Start of a task in an unfamiliar workspace: `manifest`, then `full` with `include: ["instructions","memory"]` and maybe `tree`.
 - After edits or a pause: `delta` with the digests from before, instead of reloading everything.
 - To see what the user has selected or has unsaved: `editor`.
 

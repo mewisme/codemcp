@@ -451,6 +451,8 @@ export interface WorkspaceInfoResult {
   workspaceIdentity: string;
   generation: number;
   roots: WorkspaceRoot[];
+  /** Where the project rules are: the call to make and how many memory rules and notes `project_context` will list. */
+  projectContext: { call: string; memoryRules: number; memoryNotes: number };
 }
 
 /** Folder as sent to the gateway for identity computation (the gateway owns canonicalisation). */

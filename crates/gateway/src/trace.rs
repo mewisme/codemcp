@@ -475,6 +475,7 @@ pub const COVERAGE: &[(&str, Family)] = &[
     ("project_context", Family::Context),
     ("memory_search", Family::Memory),
     ("memory_list", Family::Memory),
+    ("learn", Family::Memory),
     ("memory_save", Family::Memory),
     ("memory_update", Family::Memory),
     ("memory_delete", Family::Memory),

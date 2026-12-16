@@ -48,9 +48,10 @@ Tên, schema và category được khai báo **một lần** tại `crates/gatew
 | `debug_evaluate` | execute | yes, every time | Evaluate expression trong debuggee, **có thể làm đổi trạng thái chương trình**. |
 | `debug_breakpoint_add`, `debug_breakpoint_remove` | control | yes | Chỉ remove breakpoint caller này tạo; không đặt breakpoint vào credential file. |
 | `skill_list`, `skill_read` | read | no | Skill precedence và progressive disclosure theo [Skills](../guides/memory-and-skills.md). |
-| `project_context` | read | no | Ghép context có provenance, budget và masking từ nguồn editor. |
+| `project_context` | read | no | Ghép context có provenance, budget và masking từ nguồn editor và rule trong memory (entry `instruction`/`preference` đã được user xác minh). |
 | `memory_search`, `memory_list` | read | no | Memory riêng theo workspace với provenance. |
 | `memory_save`, `memory_update`, `memory_delete` | write | yes | Memory được MCP ghi luôn là **assistant claim chưa được user xác minh**. |
+| `learn` | write | yes | Lưu bài học thành note `instruction` (assistant claim chưa xác minh); `project_context` liệt kê nó ở source `memory` như gợi ý, chỉ note user đã xác minh trong Manage Memory mới được liệt kê là rule. |
 | `run_command` | execute | yes | Chạy lệnh trong terminal `CodeMCP:` hiển thị, exit code thật; timeout/cancel kill process tree. |
 | `eval` | execute | yes | **Chạy mã tùy ý, không sandbox**: Python (`py`) hoặc Bun (`js`/`ts`) cell có trạng thái. Approval hiển thị runtime và **code đầy đủ**, không hiển thị đủ thì refuse; mỗi nested tool qua bridge/approval riêng, cell không gọi `eval` lồng nhau ([Eval](eval.md)). |
 | `eval_sessions`, `eval_status` | read | no | Kernel của caller, trạng thái/version/limit mỗi runtime, và background job theo `jobId`. |
@@ -198,7 +199,7 @@ Một bảng `managed_authority.rs` trong gateway phân loại **mọi** tool v�
 
 **Được phép nếu category nằm trong delegated scopes:** `workspace_info`, `read_file`, `list_files`, `search_text`, `get_diagnostics`, `find_symbols`, `go_to_definition`, `find_references`, `find_implementations`, `document_symbols`, `hover`, `code_actions`, `ast_search`, `ast_grammars`, `git_status`, `git_diff`, `git_log`, `git_hunks`, `git_show`, `git_conflicts`, `git_resolve_preview`, `changes_list`, `artifact_read`, `edit_file`, `edit_lines`, `edit_apply`, `lsp_rename`, `ast_rewrite`, `write_file`, `delete_path`, `rename_path`, `run_command`, `eval`, `eval_sessions`, `eval_status`, `process_start`, `process_status`, `process_output`, `process_list`, `test_discover`, `test_run`, `test_status`, `test_failures`, `skill_list`, `skill_read`, `project_context`, `memory_search`, `memory_list`, `resource_read` (không `codemcp://agents/...`), `resource_list`, `review_diff`, `review_commit`, `review_branch`, `review_status`.
 
-**Không bao giờ delegate:** các `agent_*` khác, `browser_*`, `review_assist`, `review_import`, `memory_save/update/delete`, `git_commit_plan/apply`, `debug_*`, `experiment_*`, `ast_grammar_install`, `process_cancel`, `test_cancel`, `eval_interrupt`, `eval_reset` và mọi tool category `control`.
+**Không bao giờ delegate:** các `agent_*` khác, `browser_*`, `review_assist`, `review_import`, `learn`, `memory_save/update/delete`, `git_commit_plan/apply`, `debug_*`, `experiment_*`, `ast_grammar_install`, `process_cancel`, `test_cancel`, `eval_interrupt`, `eval_reset` và mọi tool category `control`.
 
 Gateway kiểm tra workspace/generation trùng agent trước dispatch; envelope có `agentId` và `attemptGeneration`; effectful call hỏi owner như thường và prompt hiển thị agent.
 
