@@ -18,6 +18,10 @@ describe("VSIX contents policy", () => {
     }
   });
 
+  it("names the dev-control helper as forbidden", () => {
+    for (const n of ["extension/integration-tests/dev-control/extension.js", "extension/dev-control/core.cjs"]) expect(forbiddenRuntimeAsset(n), n).toBeTypeOf("string");
+  });
+
   it("names the Camoufox browser, its bundle, release archives and program files as forbidden", () => {
     for (const n of ["extension/bin/camoufox.exe", "extension/bin/camoufox", "extension/bin/camoufox-bin", "extension/browser/CAMOUFOX.EXE", "extension/Camoufox.app/Contents/MacOS/camoufox", "extension/Camoufox.app/Contents/Info.plist", "extension/x/camoufox-152.0.4-beta.30-win.x86_64.zip", "extension/x/camoufox-152.0.4-beta.30-lin.arm64.zip", "extension/camoufox.cfg", "extension/browser/omni.ja", "extension/fonts/../camoucfg.jvv"]) {
       expect(forbiddenRuntimeAsset(n), n).toBeTypeOf("string");

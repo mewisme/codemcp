@@ -13,6 +13,7 @@ const RULES = [
   [/(^|\/)\.(staging|trash|leases)\//i, "asset manager scratch space"],
   [/(^|\/)assets\/[a-z][a-z0-9-]*\/(state\.json|\.lock)$/i, "an asset manager state or lock file"],
   [/\.partial$/i, "a partial download"],
+  [/(^|\/)dev-control(\/|$)/i, "the dev-control helper (a development tool, never shipped)"],
 ];
 
 /** The reason a path inside the VSIX is forbidden, or undefined. */

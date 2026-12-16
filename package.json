@@ -33,7 +33,8 @@
     "verify:prompts": "node scripts/prompts.mjs check --require-catalogue",
     "generate:prompts": "node scripts/prompts.mjs generate",
     "prompt-stats": "node scripts/prompts.mjs stats",
-    "release:manifest": "node scripts/release.mjs"
+    "release:manifest": "node scripts/release.mjs",
+    "dev:ctl": "node scripts/dev-ctl.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.0",

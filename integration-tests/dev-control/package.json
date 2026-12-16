@@ -1,0 +1,14 @@
+{
+  "name": "dev-control",
+  "displayName": "CodeMCP dev control (not shipped)",
+  "description": "Lets a local development script reload this window and activate its workspace in CodeMCP. Inert unless the per-user control directory contains a file named enabled.",
+  "publisher": "codemcp-dev",
+  "version": "0.0.1",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": { "vscode": "^1.82.0" },
+  "main": "./extension.js",
+  "extensionKind": ["ui"],
+  "activationEvents": ["onStartupFinished"],
+  "capabilities": { "untrustedWorkspaces": { "supported": true } }
+}

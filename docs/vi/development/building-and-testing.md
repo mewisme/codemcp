@@ -64,6 +64,29 @@ Nguyên tắc kiểm thử:
 - Test network/live opt-in: `CODEMCP_NET_TESTS=1`, `CODEMCP_BENCH=1`, `CODEMCP_LIVE_QUICK_TUNNEL=1`. Browser test skip nếu không có Camoufox (`CODEMCP_CAMOUFOX_EXE`); symlink/file-mode test skip ở nền tảng không tạo được.
 - Chạy nhiều lần test nhạy cảm timing và assert thuộc tính thực thay vì thứ tự start đồng thời.
 
+## Vòng dev trên VS Code Stable thật (agent tự reload)
+
+`scripts/dev-ctl.mjs` cho phép script (hoặc coding agent) build, cài, reload một cửa sổ VS Code thật và biến workspace của nó
+thành workspace CodeMCP đang active, không cần ai bấm gì. Nó dùng Stable thật nên settings, SecretStorage và đăng nhập provider
+là của bạn. Cần extension phụ `integration-tests/dev-control` (`codemcp-dev.dev-control`), **không bao giờ đóng gói**
+(`scripts/vsix-policy.mjs` làm `verify:vsix` thất bại nếu thấy nó).
+
+```sh
+node scripts/dev-ctl.mjs install-helper      # một lần: đóng gói + cài helper, tạo cờ `enabled`; reload cửa sổ một lần
+node scripts/dev-ctl.mjs windows             # các cửa sổ đang sống và thư mục của chúng
+node scripts/dev-ctl.mjs activate --open     # activate cửa sổ của --folder (mặc định: cwd); chưa có cửa sổ thì mở mới
+node scripts/dev-ctl.mjs reload [--force]    # từ chối khi còn eval session hoặc agent đang chạy, trừ khi có --force
+node scripts/dev-ctl.mjs cycle [--skip-build] # build debug + package, dừng gateway, cài VSIX, reload, activate, kiểm chứng
+node scripts/dev-ctl.mjs disable             # helper trở lại trạng thái im lặng (xóa cờ)
+```
+
+Quy tắc: helper không làm gì nếu `<thư mục điều khiển>/enabled` không tồn tại (`%LOCALAPPDATA%\CodeMCP\dev-control`, hoặc
+`~/.local/state/codemcp/dev-control`; đổi bằng `CODEMCP_DEV_CONTROL`). Lệnh là các file trong thư mục riêng của user, chỉ gồm
+`reload`, `activate`, `reconcile`, `status`, bị xóa trước khi chạy và bị bỏ qua sau 30 giây. Activate là handoff thông thường
+(`codemcp.activateHere`): lease bị chặn hoặc handoff không hoàn tất thì chỉ báo lỗi, không ép, và không bao giờ trả lời trang
+approval. Việc kiểm chứng đi qua loopback MCP của gateway nên endpoint HTTP cục bộ phải bật. `CODEMCP_DEV_CODE` trỏ tới
+`code`/`code.cmd` của editor cần điều khiển (mặc định: vị trí Stable chuẩn). Cửa sổ mở qua Remote chưa được hỗ trợ.
+
 ## Browser dành cho phát triển
 
 Camoufox là engine trình duyệt duy nhất, cho phát triển lẫn live test. Test thủ công với ChatGPT/Gemini dùng lại một profile Camoufox có giao diện mà **người dùng tự đăng nhập** một lần (Browser hub hoặc Agent backends). Không script đăng nhập, không đọc, in hoặc commit cookies/token. `<repo>/.local/chrome/` chỉ là phần còn lại của đường Chrome đã bị gỡ; không gì đọc hay xóa nó.

@@ -73,6 +73,30 @@ Rules for tests:
   Camoufox (`CODEMCP_CAMOUFOX_EXE`); symlink and file-mode tests skip where the platform cannot create them.
 - Run timing-sensitive tests repeatedly and assert real properties, not exact ordering of concurrent starts.
 
+## Dev loop in your own Stable (agent-driven reload)
+
+`scripts/dev-ctl.mjs` lets a script (or the coding agent) build, install, reload a real VS Code window and make its
+workspace the active CodeMCP workspace without anybody clicking. It uses your real Stable, so settings, SecretStorage and
+provider sign-ins are the real ones. It needs a helper extension, `integration-tests/dev-control` (`codemcp-dev.dev-control`),
+that is **never packaged** (`scripts/vsix-policy.mjs` fails `verify:vsix` on it).
+
+```sh
+node scripts/dev-ctl.mjs install-helper      # once: packages + installs the helper, creates the `enabled` flag; reload the window once
+node scripts/dev-ctl.mjs windows             # live windows and their folders
+node scripts/dev-ctl.mjs activate --open     # activate the window of --folder (default: cwd); opens one when none has that folder
+node scripts/dev-ctl.mjs reload [--force]    # refused while eval sessions or agents run, unless --force
+node scripts/dev-ctl.mjs cycle [--skip-build] # build debug + package, stop the gateway, install the VSIX, reload, activate, verify
+node scripts/dev-ctl.mjs disable             # helper goes inert (removes the flag)
+```
+
+Rules: the helper does nothing unless `<control dir>/enabled` exists (`%LOCALAPPDATA%\CodeMCP\dev-control`, or
+`~/.local/state/codemcp/dev-control`; override with `CODEMCP_DEV_CONTROL`). Commands are files in that per-user directory, limited
+to `reload`, `activate`, `reconcile` and `status`, consumed before they run and ignored after 30 s. Activation is the normal
+handoff (`codemcp.activateHere`): a blocked lease or a handoff that does not settle is reported, never forced, and approval
+pages are never answered. Verification goes through the gateway's loopback MCP endpoint, so the local HTTP endpoint must be on.
+`CODEMCP_DEV_CODE` points to the `code`/`code.cmd` of the editor to drive (default: the standard Stable location). Windows opened
+over Remote are not covered.
+
 ## Development browser
 
 Camoufox is the only browser engine, for development and for live tests. Live work against ChatGPT or Gemini reuses one headed
