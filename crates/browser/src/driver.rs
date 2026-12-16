@@ -500,7 +500,9 @@ async fn start_browser(
         env,
         prefs: proxy_prefs(l.proxy),
         persistent: l.keep_profile,
-        ready_timeout: Duration::from_secs(40),
+        // A browser that is alive but slow (a saturated machine needs tens of seconds for a first start) is waited for; one that
+        // dies is reported at once (the launch watches the process), so only a hung browser costs the whole wait.
+        ready_timeout: Duration::from_secs(120),
     };
     let cleanup = || async {
         if remove_on_failure {

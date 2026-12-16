@@ -71,15 +71,40 @@ async fn flow(
     Some((h, fx, parent))
 }
 
-async fn typed(fx: &Fixture, n: usize) -> String {
-    for _ in 0..800 {
+/// The text of the n-th message the page received. The wait is bound by the agent, not by a clock chosen for an idle machine:
+/// browser start-up alone can take tens of seconds on a loaded one. It ends when the message arrives, when the agent reaches
+/// a final state without having sent it (reported with that state), or at the runtime's own ceiling for an attempt.
+async fn typed(h: &Harness, fx: &Fixture, id: &str, n: usize) -> String {
+    let ceiling = std::time::Instant::now() + Duration::from_secs(170);
+    let mut next_check = std::time::Instant::now();
+    loop {
         let s = fx.sends();
         if s.len() >= n {
             return s[n - 1]["text"].as_str().unwrap_or("").to_owned();
         }
+        if std::time::Instant::now() >= next_check {
+            let v = h.managed_get(id).await;
+            let state = v["state"].as_str().unwrap_or("");
+            let finished = [
+                "completed",
+                "partial",
+                "blocked",
+                "cancelled",
+                "failed",
+                "interrupted",
+            ];
+            assert!(
+                !finished.contains(&state) || fx.sends().len() >= n,
+                "the agent reached '{state}' without the page receiving message {n}: {v}"
+            );
+            next_check = std::time::Instant::now() + Duration::from_millis(500);
+        }
+        assert!(
+            std::time::Instant::now() < ceiling,
+            "the page never received message {n} within the runtime's own ceiling"
+        );
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
-    panic!("the page never received message {n}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -88,9 +113,27 @@ async fn the_real_driver_runs_a_managed_agent_end_to_end_and_the_tab_is_released
         return;
     };
     let (r, id) = spawn_agent(&parent, "Summarise the module", json!({"scopes": ["read"]})).await;
+    // A hang is reported with what the gateway was doing, not left as a silent timeout of the whole run.
+    let watched = (h.running.hub.clone(), id.clone());
+    let watchdog = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(280)).await;
+        eprintln!(
+            "WATCHDOG: sessions={:?}",
+            watched
+                .0
+                .browser
+                .summaries()
+                .iter()
+                .map(|x| (x.id.clone(), x.status, x.tab_ids.clone()))
+                .collect::<Vec<_>>()
+        );
+        eprintln!("WATCHDOG: agent={}", watched.1);
+        std::process::exit(3);
+    });
     assert!(!is_error(&r), "{}", text(&r));
     // The Temporary Chat received exactly one message: connector chip, bootstrap, task.
-    let message = typed(&fx, 1).await;
+    let message = typed(&h, &fx, &id, 1).await;
+
     assert_eq!(fx.sends().len(), 1);
     assert_eq!(
         fx.sends()[0]["chips"],
@@ -125,7 +168,11 @@ async fn the_real_driver_runs_a_managed_agent_end_to_end_and_the_tab_is_released
         .cloned()
         .unwrap();
     assert_eq!(read["agentId"], id.as_str());
-    assert_eq!(read["attemptGeneration"], 1);
+    // The first attempt may have been retried before it sent anything (a browser that was slow to start); the call is bound to
+    // whichever attempt sent the message the model read.
+    let current = h.managed_get(&id).await["attemptGeneration"].clone();
+    assert_eq!(read["attemptGeneration"], current);
+    assert!(current.as_i64().is_some_and(|g| g >= 1));
     assert!(!is_error(
         &child
             .call("agent_reasoning", json!({"text": "reading"}))
@@ -162,6 +209,7 @@ async fn the_real_driver_runs_a_managed_agent_end_to_end_and_the_tab_is_released
     let r = parent.call("agent_cancel", json!({"agentId": id})).await;
     assert_eq!(structured(&r)["attemptExited"], true, "{}", text(&r));
     until(|| h.running.hub.browser.count() == 0, "the tab is released").await;
+    watchdog.abort();
     h.shutdown().await;
 }
 
@@ -241,7 +289,7 @@ async fn an_ambiguous_send_is_never_resent_and_a_page_answer_alone_completes_not
         2,
         "retried once in a NEW Temporary Chat, then failed"
     );
-    let second = typed(&fx, 2).await;
+    let second = typed(&h, &fx, &id, 2).await;
     assert!(second.contains("unknown"), "recovery text: {second}");
     until(
         || h.running.hub.browser.count() == 0,

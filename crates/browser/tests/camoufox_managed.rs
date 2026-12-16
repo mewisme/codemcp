@@ -241,3 +241,33 @@ async fn a_sign_in_is_visible_and_the_profile_preference_rules_later_sessions() 
     m.shutdown().await;
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// One session closing its window while another is still opening its own (a readiness check next to an agent) must not
+/// end the browser under the second one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_closing_never_ends_the_browser_under_one_still_opening() {
+    let Some(exe) = exe() else { return };
+    let root = temp_root("overlap");
+    let m = manager(&root, exe, true);
+    let url = format!("http://127.0.0.1:{}/", serve().await);
+    for round in 0..6 {
+        let first = m
+            .open_with(spec("agents", &url), managed(false))
+            .await
+            .expect("first");
+        let opener = {
+            let (m, url) = (m.clone(), url.clone());
+            tokio::spawn(async move { m.open_with(spec("agents", &url), managed(false)).await })
+        };
+        m.close("agents", &first.id).await;
+        let second = opener
+            .await
+            .unwrap()
+            .unwrap_or_else(|e| panic!("round {round}: the second session was lost: {e}"));
+        assert_eq!(js(&m, "agents", &second.id, "document.title").await, "t");
+        m.close("agents", &second.id).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    m.shutdown().await;
+    let _ = std::fs::remove_dir_all(root);
+}
