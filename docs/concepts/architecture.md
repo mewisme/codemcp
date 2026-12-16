@@ -120,8 +120,8 @@ owns a state directory through an OS file lock.
   commits contain exactly the approved content. Nothing pushes, amends, rebases, resets or switches branches.
 - **Embedded Cloudflare connector.** The connector runs in the gateway over QUIC, with no `cloudflared` process and no origin
   port. Every route authenticates callers itself; the connector token only registers the connector.
-- **Two browser backends, never a fallback.** The Integrated Browser through the public debug API, or an installed browser the
-  user chose. Neither is bundled or downloaded.
+- **One browser engine.** Camoufox, driven by the gateway over its automation pipe. It is downloaded and verified by the Asset
+  Manager from Runtimes & Assets and never bundled in the extension. There is no Integrated Browser, installed browser or CDP driver.
 - **No OS sandbox, no telemetry.** Workspace Trust, path containment and approvals are policy. State is local; the call history
   is private to the user and never uploaded; exports are user actions.
 - **Schemas in place.** Protocol, tool API, extension and SQLite schema identifiers keep their values while the product is

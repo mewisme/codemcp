@@ -61,12 +61,14 @@ Nguyên tắc kiểm thử:
 - Local HTTP mặc định tắt. Test cần `mcp-endpoint.json` thì đặt `Config::local_http_enabled` hoặc `CODEMCP_LOCAL_HTTP=1`.
 - Double phải được ghi nhãn: `fake-browser`, Cloudflare `mock-edge`, `fake-editor`, backend scripted. Mock chỉ chứng minh tính nhất quán, **không phải** tương thích với dịch vụ thật; production code không giả lập thành công.
 - Eval chạy kernel thật: Python trên máy; Bun từ `CODEMCP_TEST_BUN` hoặc `PATH` cho test (sản phẩm dùng Asset Manager, không tìm Bun từ `PATH`). Thiếu runtime → skip, trừ khi `CODEMCP_REQUIRE_RUNTIMES=1` (CI sẽ fail).
-- Test network/live opt-in: `CODEMCP_NET_TESTS=1`, `CODEMCP_BENCH=1`, `CODEMCP_LIVE_QUICK_TUNNEL=1`. Browser test skip nếu không có Chrome/Edge/Chromium; symlink/file-mode test skip ở nền tảng không tạo được.
+- Test network/live opt-in: `CODEMCP_NET_TESTS=1`, `CODEMCP_BENCH=1`, `CODEMCP_LIVE_QUICK_TUNNEL=1`. Browser test skip nếu không có Camoufox (`CODEMCP_CAMOUFOX_EXE`); symlink/file-mode test skip ở nền tảng không tạo được.
 - Chạy nhiều lần test nhạy cảm timing và assert thuộc tính thực thay vì thứ tự start đồng thời.
 
 ## Browser dành cho phát triển
 
-Test thủ công với ChatGPT/Claude dùng Chrome profile bền vững tại `<repo>/.local/chrome/` (Git ignore; nhạy cảm). `node scripts/dev-chrome.mjs login` mở trang để **người dùng tự đăng nhập**, không bật remote debugging flag. `verify` chỉ kiểm tra trạng thái. Không script đăng nhập, đọc, in hoặc commit cookies/token.
+Camoufox là engine trình duyệt duy nhất, cho phát triển lẫn live test. Test thủ công với ChatGPT/Claude dùng lại một profile Camoufox có giao diện mà **người dùng tự đăng nhập** một lần (Browser hub hoặc Agent backends). Không script đăng nhập, không đọc, in hoặc commit cookies/token. `<repo>/.local/chrome/` chỉ là phần còn lại của đường Chrome đã bị gỡ; không gì đọc hay xóa nó.
+
+Các harness cần Camoufox (`integration-tests/visual/*.mjs`, `integration-tests/run.mjs`, test live của Asset Manager) giữ archive đã xác minh tại `<repo>/.local/camoufox-cache/` (gitignored; đổi bằng `CODEMCP_ASSET_CACHE`), nên chỉ lần chạy đầu phải tải. Asset Manager băm archive trong cache và so với digest GitHub công bố trước khi cài. Biến này không được đặt trong production.
 
 ### Kiểm tra live thủ công
 

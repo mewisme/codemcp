@@ -13,7 +13,7 @@
 | Local endpoint không trả lời | Local HTTP mặc định tắt. Bật `codemcp.localHttp.enabled` và copy connection mới; token đổi mỗi lần bật ([Local HTTP](connections/local-http.md)). |
 | Tunnel mãi `retrying` | Connector Cloudflare dùng QUIC/UDP; bị chặn UDP không thể `ready` vì chưa có fallback HTTP/2 ([Cloudflare](connections/cloudflare.md)). |
 | OAuth báo Authorization failed | Consent xuất hiện trong cửa sổ giữ active workspace. Không có workspace active → gateway deny ngay; kích hoạt workspace trước ([OAuth](connections/oauth.md)). |
-| Browser tools báo Unavailable | Integrated Browser cần debug type `editor-browser` công khai của VS Code 1.147+. Hoặc chọn installed browser trong Control Center → Browser, CodeMCP không tự fallback ([Browser](guides/browser.md)). |
+| Browser tools báo Unavailable | Camoufox chưa được cài, đang tải hoặc không có cho nền tảng này. Mở Runtimes & Assets (hoặc Control Center → Browser) để cài/sửa; không trình duyệt nào khác được dùng ([Browser](guides/browser.md)). |
 | Memory, AST search hoặc chat task unavailable | Native module không load được trên host. File, search, edit, Git và command tools vẫn có thể hoạt động. Xem Diagnostics. |
 | Chat task yêu cầu người dùng chờ/trả lời | Đúng thiết kế: CodeMCP không tự gửi prompt hoặc đọc reply của chat web thông thường ([Điều khoản](concepts/provider-terms.md)). |
 | `incompatible` | Extension, gateway và native module phải khớp version/protocol. Cài lại một gói đồng nhất ([Releasing](development/releasing.md)). |

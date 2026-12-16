@@ -32,7 +32,7 @@ Works with **Microsoft Visual Studio Code** (Stable and Insiders), on your machi
 | Transports | Loopback HTTP (off by default), OpenAI Secure MCP Tunnel, Cloudflare Named and Quick Tunnels through an embedded connector | [Connections](docs/connections/overview.md) |
 | OAuth for hosted clients | OAuth 2.1 with consent in the editor, scoped grants and revocation | [OAuth](docs/connections/oauth.md) |
 | Telegram (opt-in) | A private 1:1 bot chat that works as a control center: notifications, monitoring, approving or denying tool calls and stopping work, each opt-in per account, paired with one code that you approve in VS Code | [Telegram](docs/integrations/telegram.md) |
-| Browser tools | The editor's Integrated Browser by default, or an installed Chromium-based browser you opt in to; never a fallback between them | [Browser](docs/guides/browser.md) |
+| Browser tools | Camoufox, CodeMCP's own privacy-hardened Firefox, installed from Runtimes & Assets; no other browser engine exists | [Browser](docs/guides/browser.md) |
 | Chat tasks and managed agents | Conversations in ChatGPT Web or Claude Web that you carry out by hand; opt-in autonomous managed agents on the backends you turn on (ChatGPT Web, Claude Web, Gemini Web or a model API), ordered by you, with per-agent tool and path policies | [Chat tasks and managed agents](docs/guides/chat-tasks-and-managed-agents.md), [Agent backends](docs/guides/agent-backends.md) |
 | Skills, context and memory | Read-only skills and project context, plus SQLite/FTS5 memory in private extension storage | [Memory and skills](docs/guides/memory-and-skills.md) |
 | Operations view | Running calls, processes, tests, debug and browser sessions, with stop and release-blocker reporting | [Permissions and operations](docs/guides/permissions-and-operations.md) |
@@ -79,8 +79,7 @@ flowchart LR
     E <-->|IPC| G
     E --- N
   end
-  E -->|public debug API| B[Integrated Browser]
-  E -.->|only if you choose one| X[Installed browser]
+  G -->|automation pipe| B[Camoufox]
 ```
 
 Every call passes through the gateway (rate limit, binding to the current workspace lease, review, permission mode,

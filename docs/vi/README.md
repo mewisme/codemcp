@@ -30,7 +30,7 @@ CodeMCP là **một extension duy nhất** (`mewisme.codemcp`). Extension hoạt
 | Transport | Local HTTP (mặc định tắt), OpenAI Secure MCP Tunnel, Cloudflare Named và Quick Tunnel với connector nhúng | [Kết nối](connections/overview.md) |
 | OAuth cho client từ xa | OAuth 2.1, duyệt consent trong editor, grant theo scope và có thể thu hồi | [OAuth](connections/oauth.md) |
 | Telegram (tùy chọn) | Chat riêng 1:1 với bot để nhận thông báo và giám sát chỉ-đọc, ghép đôi bằng một mã do bạn duyệt trong VS Code | [Telegram](integrations/telegram.md) |
-| Công cụ trình duyệt | Integrated Browser của editor, hoặc Chromium đã cài được bạn chủ động chọn; không tự fallback | [Trình duyệt](guides/browser.md) |
+| Công cụ trình duyệt | Camoufox, Firefox tăng cường quyền riêng tư của CodeMCP, cài từ Runtimes & Assets; không còn engine trình duyệt nào khác | [Trình duyệt](guides/browser.md) |
 | Chat task và managed agent | Nhiệm vụ hội thoại ChatGPT Web/Claude Web do người dùng thực hiện; managed agent tự động opt-in trên các backend bạn bật (ChatGPT Web, Claude Web, Gemini Web hoặc model API), theo thứ tự bạn đặt, với policy tool và đường dẫn theo từng agent | [Chat task](guides/chat-tasks-and-managed-agents.md), [Agent backends](guides/agent-backends.md) |
 | Skill, context và memory | Skill và project context chỉ đọc; memory lưu riêng bằng SQLite/FTS5 | [Memory và skills](guides/memory-and-skills.md) |
 | Operations | Theo dõi cuộc gọi, process, test, phiên debug và browser đang chạy; có cơ chế dừng và báo nguyên nhân không thể deactivate | [Operations](guides/permissions-and-operations.md) |
@@ -75,8 +75,7 @@ flowchart LR
     E <-->|IPC| G
     E --- N
   end
-  E -->|Public Debug API| B[Integrated Browser]
-  E -.->|chỉ khi bạn chọn| X[Trình duyệt đã cài]
+  G -->|automation pipe| B[Camoufox]
 ```
 
 Mọi cuộc gọi đều đi qua gateway để kiểm tra rate limit, ràng buộc workspace lease, review, permission mode, approval và audit rồi mới đến extension thực thi. Chính sách nằm ở Rust; TypeScript chỉ hiển thị lời nhắc và thực thi thao tác đã được cho phép. Đọc [kiến trúc](concepts/architecture.md).

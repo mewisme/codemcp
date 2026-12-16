@@ -94,6 +94,6 @@ Gateway chạy process với stdio pipe; stdin đóng thì gateway exit, không 
 - **Edit có revision guard:** Read trả SHA-256 revision (ưu tiên dirty buffer). Write mang revision/line anchor và kiểm tra lại sát thời điểm apply, báo kết quả từng file.
 - **Git transaction:** staging trong alternate index, so digest user index trước/sau; commit chỉ chứa nội dung đã duyệt. Không push/amend/rebase/reset/switch branch.
 - **Cloudflare connector nhúng:** QUIC trong gateway, không `cloudflared` và không origin port; connector token chỉ đăng ký connector, caller phải tự được xác thực.
-- **Hai backend browser không fallback:** Integrated Browser qua debug API hoặc installed browser do người dùng chọn; không bundle/download browser.
+- **Một engine trình duyệt:** Camoufox, do gateway điều khiển qua automation pipe; Asset Manager tải và xác minh từ Runtimes & Assets, không bundle trong extension. Không còn Integrated Browser, installed browser hay driver CDP.
 - **Không OS sandbox/telemetry:** policy, Workspace Trust và path containment không thay thế sandbox. Dữ liệu local, trace riêng tư và export do người dùng chủ động.
 - **Schema version:** protocol/tool/schema SQLite có ID riêng; store không mở được sẽ được báo hoặc quarantine, không lặng lẽ ghi đè ([Storage](../reference/storage.md)).

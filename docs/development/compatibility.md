@@ -10,14 +10,13 @@ the coverage column.
 
 CodeMCP supports **Microsoft Visual Studio Code** (Stable and Insiders). Nothing is tested or worked around for other editors.
 
-The extension is `mewisme.codemcp` with `engines.vscode ^1.147.0` (the oldest VS Code on which the Integrated Browser backend
-passes the host suite) and `extensionKind ["workspace","ui"]`: it runs in exactly one extension host per window, the one where the
+The extension is `mewisme.codemcp` with `engines.vscode ^1.147.0` (the oldest VS Code on which the host suite passes) and `extensionKind ["workspace","ui"]`: it runs in exactly one extension host per window, the one where the
 workspace lives. The gateway and the single active workspace are per host machine: a local window and a WSL window each have
 their own.
 
 | Environment | Coverage |
 | --- | --- |
-| VS Code 1.147.0, Stable and Insiders on Windows x64, local window | host suites (tools, chat tasks, browser including the Integrated Browser, views), clean-install smoke |
+| VS Code 1.147.0, Stable and Insiders on Windows x64, local window | host suites (tools, chat tasks, browser (Camoufox), views), clean-install smoke |
 | Remote - WSL (Debian, linux-x64 workspace host), Stable and Insiders | `integration-tests/run-remote.mjs`: the Linux package installed on the remote side; one extension, gateway and native module answer. Browser tools through a remote host are not tested |
 | Linux x64 as a local editor | Rust and TypeScript suites pass; the CI Linux job runs the host suites under a virtual display |
 | Remote - SSH, Dev Containers, Codespaces | not tested (the Remote - WSL runs show the UI and workspace split, not SSH network behavior) |
@@ -36,11 +35,10 @@ Packages are unsigned. Integrity is by SHA-256 (`SHA256SUMS.txt`) and the Cyclon
 
 ## Browser backends
 
-| Backend | Default | Behavior |
+| Engine | Default | Behavior |
 | --- | --- | --- |
-| Integrated Browser | yes | Works where VS Code provides the `editor-browser` debug type (1.147.0 and newer); otherwise `Unavailable`. Owns only the tabs it opened |
-| Installed Chromium-based browser | no (opt in) | Enumerate, probe and choose in Settings. Chrome on Windows is exercised for real; Edge, Chromium and other platforms are covered by the discovery logic and labelled fakes |
-| Embedded Chromium, a downloaded runtime, a silent fallback between backends | excluded | source tests and `verify-vsix` fail on any of them |
+| Camoufox | the only engine | Installed by the Asset Manager from Runtimes & Assets (Windows x64, Linux x64 and arm64, macOS x64 and arm64; no Windows ARM64, 32-bit or musl build). Verified live on Windows x64 and Linux x64 |
+| Integrated Browser, installed Chrome/Edge/Chromium, a CDP driver, a fallback between engines | removed | no code path, setting, command or button remains |
 
 ## Features
 
@@ -52,7 +50,7 @@ Packages are unsigned. Integrity is by SHA-256 (`SHA256SUMS.txt`) and the Cyclon
 | Permission modes, operations list and stop, Stop eligible & Deactivate | host suite with a real gateway and child process (Windows local, 1.147.0, Stable, Insiders); not run on SSH, Dev Containers or macOS |
 | Chat tasks (ChatGPT Web, Claude Web) | engine, gateway and host suites with a mock provider page; the real provider sites are not driven by automated tests |
 | Provider sign-in | a real browser against a mock provider; a status check never opens a browser |
-| Managed ChatGPT Web agents | gateway end to end with the real driver and a real headless Chrome against a local fixture page that imitates the ChatGPT DOM; the live site is not part of automated tests and its page structure can change |
+| Managed ChatGPT Web agents | gateway end to end with the real driver and Camoufox against a local fixture page that imitates the ChatGPT DOM; the live site is not part of automated tests and its page structure can change |
 | Managed Claude Web and Gemini Web agents | added without a live run; not verified against the real sites or a real connector setup |
 | Managed model API agents | the gateway against a local HTTP test server that replays the documented shapes of OpenAI Chat Completions, OpenAI Responses and Anthropic Messages; real endpoints are not part of automated tests |
 | Browser tools | see the backend table above |

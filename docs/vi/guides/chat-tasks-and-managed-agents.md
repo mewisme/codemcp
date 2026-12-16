@@ -121,7 +121,7 @@ CodeMCP chỉ có **một connector cho mọi việc**: quyền kiểm soát n�
 
 1. connector đã được thêm ở nhà cung cấp (kết nối tunnel, OAuth hoặc bearer của bạn, xem [kết nối](../connections/overview.md)), tên của nó nhập ở thiết lập backend (`connectorName`: `CodeMCP` với `claude-web` và `gemini-web`, không có với `chatgpt-web`);
 2. connector bật cho chat và **cho phép tất cả tool của nó** (ví dụ "Always allow" của Claude; ChatGPT và Gemini có cách tương đương). Nhà cung cấp đòi duyệt mỗi lần gọi sẽ làm agent kẹt (`provider_approval_pending`);
-3. bạn tự đăng nhập trong trình duyệt backend dùng (Integrated Browser mặc định, hoặc Chrome đã cài).
+3. bạn tự đăng nhập trong Camoufox (profile có giao diện riêng của account).
 
 Readiness check (cache 60 giây, ép chạy bằng **Check readiness** hoặc `managed.check {backend}`) báo mà không gửi tin nhắn nào:
 
@@ -129,9 +129,9 @@ Readiness check (cache 60 giây, ép chạy bằng **Check readiness** hoặc `m
 | --- | --- |
 | `enabled` | Chủ sở hữu đã opt-in. |
 | `storage` | Mở được `state_dir/managed-agents.db` (file hỏng được cách ly thành `*.corrupt-<stamp>`; schema mới hơn giữ nguyên và tắt managed). |
-| `browser` | Mở được một tab: Integrated Browser (mặc định) hoặc Chrome đã cài (`adapter: "installed"`, tùy chọn `chromePath`, `userDataDir`). |
+| `browser` | Mở được một tab Camoufox (Camoufox đã cài và khởi động được). |
 | `signedIn` | Site đã đăng nhập, chứng minh bằng kiểm tra session của chính trang cộng composer (không bao giờ đọc cookie). Challenge chỉ báo, không giải. |
-| `connector` | **Preflight** không gửi: chat riêng tư mới và connector được tìm thấy trong đó, không gửi gì (ChatGPT: gõ tên connector và thấy mention có cấu trúc; Claude: đọc công tắc connector ở menu `+`; Gemini: danh sách app `@`), xóa composer. `connectorName` là cấu hình (rỗng nghĩa là chưa sẵn sàng); `connectorAppId` tùy chọn. |
+| `connector` | **Preflight** không gửi: chat riêng tư mới và connector được tìm thấy trong đó, không gửi gì (ChatGPT: gõ tên connector và thấy mention có cấu trúc; Claude: đọc công tắc connector ở menu `+`; Gemini: danh sách app `@`), xóa composer. `connectorName` là cấu hình (rỗng nghĩa là chưa sẵn sàng). |
 
 Mỗi lỗi nêu tên điều kiện còn thiếu (chưa đăng nhập, không thấy connector "X", challenge, trình duyệt không dùng được, `profile_in_use`). Không có gì được thay thế âm thầm.
 
@@ -214,16 +214,14 @@ Cell [eval](../reference/eval.md) dùng `agent(...)`, `wait([...])`, `workpool(.
 
 `maxAgents` 1–4 (trong thiết lập chung; mỗi backend web có `maxAgents` riêng, mặc định 2, và endpoint model API có giới hạn theo tài khoản) đồng thời, 16 queued, một tầng child, 16 live/principal, giữ tối đa **7 ngày/200 finished agents**. IPC chỉ owner (không MCP tool): `managed.status`, `managed.configure`, `managed.check`, `managed.endpoint.*`, `managed.routing.set`, `agents.managed.list|get|cancel|delete`. Owner view **không có secret/hash/prompt/claim token**.
 
-File thiết lập (không bí mật, trong thư mục state của gateway, mục `managed/`): `config.json` (version 2: `fanoutMode`, `maxAgents`, `claimGuard`, `routingOrder`, `routingSpillover`, `pathDeny`), `backends/<id>.json` (mỗi backend một file: với backend web `enabled`, `termsAcknowledgedMs`, `connectorName`, `connectorAppId`, `adapter`, `maxAgents`, `responseGraceMs`, `noCompletionGraceMs`, `userDataDir`, `chromePath`; với `model-api` `enabled`, `scopeCeiling` và `budget`) và `endpoints.json` (model endpoint và model mặc định theo loại công việc). Layout một-backend của các bản trước được migrate một lần, chỉ tiến, sang `backends/chatgpt-web.json`, bản gốc giữ thành `config.json.v1`. Xem [cấu hình](../reference/configuration.md).
+File thiết lập (không bí mật, trong thư mục state của gateway, mục `managed/`): `config.json` (version 2: `fanoutMode`, `maxAgents`, `claimGuard`, `routingOrder`, `routingSpillover`, `pathDeny`), `backends/<id>.json` (mỗi backend một file: với backend web `enabled`, `termsAcknowledgedMs`, `connectorName`, `maxAgents`, `responseGraceMs`, `noCompletionGraceMs`; với `model-api` `enabled`, `scopeCeiling` và `budget`) và `endpoints.json` (model endpoint và model mặc định theo loại công việc). Layout một-backend của các bản trước được migrate một lần, chỉ tiến, sang `backends/chatgpt-web.json`, bản gốc giữ thành `config.json.v1`. Xem [cấu hình](../reference/configuration.md).
 
-### Chọn browser và profile bền vững (backend web)
+### Trình duyệt và profile bền vững (backend web)
 
-`adapter:"integrated"` (mặc định) dùng Integrated Browser. `adapter:"installed"` dùng Google Chrome: nếu không đặt `userDataDir`, mỗi attempt dùng browser profile tạm (phù hợp fixture local); nếu đặt `userDataDir` tuyệt đối (**không phải personal Chrome profile, không chứa `..`**), các attempt trở thành tab trong **cùng một Chrome instance** sở hữu profile.
-
-Nếu Chrome đã có debugging port CodeMCP thì attach; nếu chưa, khởi động browser hiển thị với port loopback riêng (không `--headless`, không `--enable-automation`). Chrome đang chiếm profile nhưng không có endpoint liên lạc (mở sign-in bình thường không debugging) → `profile_in_use`, không đụng process và không mở Chrome cạnh tranh. Đóng attempt chỉ đóng tab; browser do gateway start dừng khi gateway shutdown, profile **không bị xóa**.
+Mọi backend web chạy trên Camoufox; không có trình duyệt để chọn. Mỗi account có một profile `managed-agent` bền vững trong thư mục browser-profiles của gateway, và mọi attempt của account là thêm một cửa sổ của **một** Camoufox sở hữu profile. Đóng attempt chỉ đóng cửa sổ của nó; browser dừng cùng attempt cuối và backend không bao giờ xóa profile. Profile đang bị thứ khác dùng được báo là `profile_in_use` và để yên. File của bản trước có `adapter`, `userDataDir`, `chromePath` hoặc `connectorAppId` vẫn nạp được; các key đó bị bỏ qua (không sao chép gì từ profile Chrome).
 
 ### Test
 
-Gateway E2E dùng driver thật/headless browser thật với **local fixture ChatGPT DOM có nhãn mock**: spawn, preflight, Send một lần, claim qua ingress thứ hai, tool tới host có agent/attempt, complete, follow-up, cancel, tab release, signed-out/thiếu connector, ambiguous Send, page answer thiếu completion. Logic tests dùng gateway thật và scripted driver/tab double: claims, scopes, handoff, retry/recovery/restart, isolation, deactivation, revocation, failover có thứ tự, policy; backend model API chạy với một HTTP test server cục bộ phát lại hình dạng đã được tài liệu hóa của ba giao thức.
+Gateway E2E dùng driver thật/Camoufox thật với **local fixture ChatGPT DOM có nhãn mock**: spawn, preflight, Send một lần, claim qua ingress thứ hai, tool tới host có agent/attempt, complete, follow-up, cancel, tab release, signed-out/thiếu connector, ambiguous Send, page answer thiếu completion. Logic tests dùng gateway thật và scripted driver/tab double: claims, scopes, handoff, retry/recovery/restart, isolation, deactivation, revocation, failover có thứ tự, policy; backend model API chạy với một HTTP test server cục bộ phát lại hình dạng đã được tài liệu hóa của ba giao thức.
 
-**Chưa xác minh:** các site ChatGPT, Claude và Gemini thật, connector thật qua tunnel/OAuth thật, Integrated Browser cho managed tab, và endpoint model API thật. Xem [Compatibility](../development/compatibility.md).
+**Chưa xác minh:** các site ChatGPT, Claude và Gemini thật, connector thật qua tunnel/OAuth thật, và endpoint model API thật. Xem [Compatibility](../development/compatibility.md).

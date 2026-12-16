@@ -109,13 +109,12 @@ A web backend needs, in the provider you use:
 
 1. **The connector** of your CodeMCP connection (OpenAI tunnel, Cloudflare tunnel, OAuth or bearer; see
    [connections](../connections/overview.md)), added in the provider, and its name entered as `connectorName` in the backend's
-   settings. Each web backend's card on the Agent backends page has a **Connector** section with **Set connector name** (the default is `CodeMCP` for `claude-web` and `gemini-web`; `chatgpt-web` asks when you turn it on), and a folded **More settings** with the connector app ID, the browser, the Chrome profile folder and the number of agents at once. The owner-only request `managed.configure {backend: "<id>", patch: {connectorName: "..."}}` does the same.
+   settings. Each web backend's card on the Agent backends page has a **Connector** section with **Set connector name** (the default is `CodeMCP` for `claude-web` and `gemini-web`; `chatgpt-web` asks when you turn it on), and a folded **More settings** with the number of agents at once. The owner-only request `managed.configure {backend: "<id>", patch: {connectorName: "..."}}` does the same.
 2. **All tools of that connector allowed.** CodeMCP offers one connector for everything and enforces the control itself, in the
    gateway. If the provider asks you to approve every tool call (for Claude, set the connector's tools to *Always allow*; ChatGPT and
    Gemini have the equivalent), the agent stalls and the attempt ends as `provider_approval_pending`. CodeMCP never clicks the
    provider's approval buttons.
-3. **You signed in** (the backend's **account**, above) to the provider in the browser the backend uses (the Integrated Browser by default; an installed Chrome with its
-   own profile folder otherwise). CodeMCP never signs in for you, never reads a cookie and never solves a challenge.
+3. **You signed in** (the backend's **account**, above) to the provider in Camoufox, in the headed profile of that account. CodeMCP never signs in for you, never reads a cookie and never solves a challenge.
 4. **Enable** the backend: the dialog repeats the terms risk (*This backend drives ChatGPT in a browser. The provider's terms may not
    permit automated use. This is your decision and your risk; …*). Cancel is the default; **I understand, enable** stores the
    acknowledgement time.

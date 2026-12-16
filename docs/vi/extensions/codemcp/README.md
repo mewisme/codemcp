@@ -55,7 +55,7 @@ Hoạt động với **Microsoft Visual Studio Code** (từ 1.147, Stable/Inside
 
 ## Trình duyệt, chat task, memory và skills
 
-- **Browser:** mở/điều hướng/click/type/snapshot/screenshot trong Integrated Browser hoặc installed Chromium do bạn chọn opt-in. Không fallback ngầm; web content đánh dấu untrusted.
+- **Browser:** mở/điều hướng/click/type/snapshot/screenshot trong Camoufox, trình duyệt do CodeMCP cài từ Runtimes & Assets. Không có engine trình duyệt nào khác; web content đánh dấu untrusted.
 - **Chat tasks:** hội thoại ChatGPT/Claude từ trang **Chat Tasks** do user thực hiện; managed agent là tính năng **opt-in riêng** trên các backend bạn bật ở **Agent backends** (ChatGPT Web, Claude Web, Gemini Web hoặc model API endpoint bạn cấu hình); mọi backend đều tùy chọn và tắt mặc định.
 - **Memory:** memory per-workspace riêng (SQLite full-text) có provenance; nội dung MCP caller ghi là **unverified claim**.
 - **Skills/context:** skill read-only và project guidance có nguồn, budget và che dữ liệu nhạy cảm.
@@ -119,7 +119,7 @@ Mở Command Palette và nhập **CodeMCP**.
 | --- | --- |
 | `codemcp.localHttp.enabled` | Endpoint HTTP loopback, mặc định off |
 | `codemcp.approvals.timeoutSeconds` | Thời gian chờ trước khi approval thành Deny |
-| `codemcp.browser.backend` | Integrated hoặc installed browser |
+| `codemcp.browser.privateMode`, `codemcp.browser.allowPrivateNetwork` | Phiên Camoufox riêng tư bắt đầu thế nào và có được vào mạng private hay không |
 | `codemcp.eval.python.enabled`, `codemcp.eval.bun.enabled` | Bật các eval runtime |
 | `codemcp.assets.autoDownload` | Cho Bun download tự động |
 | `codemcp.ast.downloadGrammars` | Cho tải structural-search grammar |

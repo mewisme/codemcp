@@ -28,7 +28,6 @@ Tài liệu này kiểm kê các lời gọi `showWarningMessage`, `showInformat
 | Không tìm thấy `cloudflaredPath` | Kept | Chỉ là thông báo lỗi trong code legacy |
 | Quick Tunnel đã khởi động / Copy Token | Kept | URL và cách dùng token |
 | Nhập OpenAI Tunnel ID/API key | Input fallback | Command ưu tiên form OpenAI, input box chỉ khi Control Center không mở được |
-| Rescan browser | Kept | Báo kết quả |
 | Copy Local MCP Connection | QP | Bearer token nhạy cảm và thay đổi sau restart |
 | Bật Named Tunnel | QP | Giải thích việc công khai endpoint và Access policy |
 | Thông báo kết quả chung | Kept | Không yêu cầu quyết định |
@@ -123,7 +122,7 @@ Dùng lại Input/Quick Pick/notification helper của OAuth, thêm một progre
 | --- | --- | --- |
 | Bật managed agents | QP | Hiển thị đầy đủ rủi ro điều khoản; Cancel mặc định, chỉ **I understand, enable** mới gửi `acknowledgeTerms` |
 | Tắt/cancel managed agents | QP | Tắt tính năng không tự dừng agent đã chạy; cancel đóng tab, chỉ báo stopped khi gateway xác nhận |
-| Connector name/app id, Chrome profile folder | Input | Giải thích công dụng từng trường; ô tùy chọn để trống để xóa |
+| Connector name | Input | Giải thích công dụng của giá trị |
 | Chọn browser/số agent/list agent | Native | Mỗi lựa chọn hiển thị state/attempt |
 | Check readiness | Progress notification | Có thể mở Temporary Chat, **không gửi message**, thông báo quá trình kiểm tra |
 | Thành công/từ chối | Kept | Phản ánh kết quả thật |
@@ -135,7 +134,6 @@ Hầu hết cấu hình thông thường đã chuyển sang **Control Center for
 | Native prompt | Vì sao giữ |
 | --- | --- |
 | Confirm Quick Pick: bật Named Tunnel, browser installed, secret removal, Full Control, Quick Tunnel, copy connection, revoke, restart, forget sign-in, managed agents | Hành động công khai/xóa/thay đổi bảo mật cần xác nhận trong UI editor; Cancel mặc định thay vì để webview tự script |
-| Browser/backend chooser và rescan | Danh sách được kiểm chứng bằng DevTools probe trước khi khởi chạy chương trình |
 | Managed agents Enable/Disable, Check readiness | Đồng ý điều khoản trong Native UI; readiness dùng progress |
 | Permission mode | Chọn mode mới phải chủ động, tăng quyền có confirmation |
 | OAuth Set HTTPS URL | Giữ Input Box hiện có với validation |

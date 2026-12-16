@@ -209,7 +209,7 @@ needs, in each provider you use:
    `chatgpt-web`);
 2. the connector enabled for the chat and **all of its tools allowed** (for example Claude's "Always allow"; the equivalent in ChatGPT
    and Gemini). A provider that asks for approval on every call stalls the agent (`provider_approval_pending`);
-3. sign-in done by you in the browser the backend uses (Integrated Browser by default, or an installed Chrome).
+3. sign-in done by you in Camoufox (the account's own headed profile).
 
 The readiness check (cached 60 s, forced by **Check readiness** or `managed.check {backend}`) reports, without sending a message:
 
@@ -217,9 +217,9 @@ The readiness check (cached 60 s, forced by **Check readiness** or `managed.chec
 | --- | --- |
 | `enabled` | The owner opted in. |
 | `storage` | `state_dir/managed-agents.db` opened (a damaged file is moved aside as `*.corrupt-<stamp>`; a newer schema leaves it untouched and managed agents off). |
-| `browser` | A browser tab can be opened: the Integrated Browser (default) or an installed Chrome (`adapter: "installed"`, optional `chromePath`, optional `userDataDir`). |
+| `browser` | A Camoufox tab can be opened (Camoufox is installed and starts). |
 | `signedIn` | The site is signed in, proven by the page's own session check plus the composer (never by a cookie read). A challenge is reported, never solved. |
-| `connector` | The non-sending **preflight**: a fresh private chat and the connector found in it, nothing sent (ChatGPT: the connector's name typed and a structured mention recognised; Claude: the connector's toggle in the `+` menu read; Gemini: the `@` app list), the composer cleared. `connectorName` is configuration (empty means not ready); `connectorAppId` is optional. |
+| `connector` | The non-sending **preflight**: a fresh private chat and the connector found in it, nothing sent (ChatGPT: the connector's name typed and a structured mention recognised; Claude: the connector's toggle in the `+` menu read; Gemini: the `@` app list), the composer cleared. `connectorName` is configuration (empty means not ready). |
 
 Each failure names the missing prerequisite (not signed in, connector "X" not found, challenge, browser unavailable, `profile_in_use`).
 Nothing is silently substituted.
@@ -415,29 +415,25 @@ token.
 
 Settings files (non-secret, in the gateway's state folder under `managed/`): `config.json` (version 2: `fanoutMode`, `maxAgents`,
 `claimGuard`, `routingOrder`, `routingSpillover`, `pathDeny`), `backends/<id>.json` (one per backend: for a web backend `enabled`,
-`termsAcknowledgedMs`, `connectorName`, `connectorAppId`, `adapter`, `maxAgents`, `responseGraceMs`, `noCompletionGraceMs`,
-`userDataDir`, `chromePath`; for `model-api` `enabled`, `scopeCeiling` and `budget`) and `endpoints.json` (model endpoints and the
+`termsAcknowledgedMs`, `connectorName`, `maxAgents`, `responseGraceMs`, `noCompletionGraceMs`; for `model-api` `enabled`, `scopeCeiling` and `budget`) and `endpoints.json` (model endpoints and the
 default models per kind of work). The single-backend layout of earlier releases is migrated once, forward only, into
 `backends/chatgpt-web.json`, and the original is kept as `config.json.v1`. See [configuration](../reference/configuration.md).
 
-### Browser choice and the persistent profile (web backends)
+### The browser and the persistent profile (web backends)
 
-`adapter: "integrated"` (default) uses the editor's Integrated Browser. `adapter: "installed"` uses Google Chrome:
-without `userDataDir` every attempt gets a throw-away browser (useful only against local fixtures); with `userDataDir` (an
-absolute path, never your personal Chrome profile, no `..`) every attempt is one more tab of the ONE Chrome that owns that
-profile. That Chrome is reused or attached to when it already runs with CodeMCP's debugging port, started visibly (no
-`--headless`, no automation flag) on a reserved loopback port otherwise, and never competes with another owner: a Chrome
-that holds the profile without a reachable endpoint (for example one opened for sign-in with no debugging flag) is reported
-as `profile_in_use` and left alone. Closing an attempt closes only its tab; the browser stops only when the gateway that
-started it shuts down.
+Every web backend runs on Camoufox; there is no browser to choose. Each account has one durable `managed-agent` profile under the gateway's
+browser-profile folder, and every attempt of that account is one more window of the ONE Camoufox that owns the profile. Closing an attempt
+closes only its window; the browser stops with the last attempt, and the profile is never deleted by a backend. A profile that is in use by
+something else is reported as `profile_in_use` and left alone. Files from earlier releases that name an `adapter`, `userDataDir`,
+`chromePath` or `connectorAppId` still load; those keys are ignored (nothing is copied from a Chrome profile).
 
 ### Tested
 
-Gateway end to end with the real driver and a real headless browser against a local fixture page (a labelled test double
+Gateway end to end with the real driver and Camoufox against a local fixture page (a labelled test double
 of the ChatGPT DOM): spawn, preflight, one Send, claim through a second ingress, tools reaching the host with agent and
 attempt, completion, follow-up, cancel and tab release; missing sign-in and connector; ambiguous Send; page answer without
 completion. Logic cases (claims, scopes, handoff, retry, recovery, restart, isolation, deactivation, revocation, ordered
 failover, policy) run the real gateway with a scripted "driver + tab" double; the model API backend runs against a local HTTP
 test server that replays the documented shapes of the three protocols. **Not verified:** the live ChatGPT, Claude and Gemini
-sites, a real connector over a real tunnel or OAuth, the Integrated Browser for managed tabs, and real model API endpoints
+sites, a real connector over a real tunnel or OAuth, and real model API endpoints
 (see [support-matrix.md](../development/compatibility.md)).

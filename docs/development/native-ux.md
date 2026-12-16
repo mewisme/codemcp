@@ -42,7 +42,6 @@ Legend: **Kept** = non-modal notification; **QP** = confirmation dialog (`confir
 | Missing `cloudflaredPath` (`showErrorMessage`) | notification | no | what to set | Kept |
 | Quick Tunnel started, Copy Token (`showInformationMessage`) | notification | no | URL and how to use the token | Kept |
 | OpenAI tunnel ID / API key (`showInputBox`) | Input Box | no | what is stored where, validated | Input; **fallback only**: the command opens Control Center → Connections → OpenAI first |
-| Browser rescan result | notification | no | outcome | Kept |
 | Copy local MCP connection | was modal | exposes a bearer token | who can use it, it changes on restart | QP |
 | Enable Named Tunnel | was modal | exposes the endpoint publicly | Access policy requirement | QP |
 | Generic outcome notification (`showInformationMessage`) | notification | no | outcome | Kept |
@@ -158,7 +157,7 @@ Reuses the OAuth Input Box, Quick Pick and notification helpers and adds one pro
 | --- | --- | --- | --- | --- |
 | Turn on managed agents (`confirmPick`, the terms) | dialog | yes (automates chatgpt.com against OpenAI's terms) | the exact terms text; Cancel is the default; only "I understand, enable" sends the acknowledgement | QP |
 | Turn off managed agents, Cancel a managed agent (`confirmPick`) | dialog | yes (running agents are not stopped by turning off; cancel closes the tab) | what stops and what does not; the outcome afterwards is the gateway's, never "stopped" unless confirmed | QP |
-| Connector name and app id, Chrome profile folder (`showInputBox`) | Input Box | no | what each value is for; empty clears the optional ones | Input |
+| Connector name (`showInputBox`) | Input Box | no | what the value is for | Input |
 | Browser, agents at once, agent lists (`flow.choose`) | Quick Pick | no | one line per choice or agent with state and attempt | Native |
 | Check readiness (`withProgress`) | notification with progress | no (opens a Temporary Chat, sends nothing) | that no message is sent and it takes about 30 seconds | Native |
 | Managed agent outcome and refusal messages (`flow.info` / `flow.warn`) | notification | no | outcome | Kept |
@@ -169,8 +168,7 @@ Routine configuration is now edited in Control Center forms (`docs/guides/editor
 
 | Native prompt | Why it stays |
 | --- | --- |
-| Confirmation Quick Picks (Named Tunnel on, allowed installed browser and its program, secret removal, Full Control, Quick Tunnel, copy connection, revoke, restart, forget sign-in, managed agents on/off) | an action that exposes or removes something is confirmed in the editor's own UI with Cancel as the default, not by a control inside the page the page could script |
-| Browser backend / installed browser chooser, rescan | the candidates come from a scan of this machine with a DevTools probe, and the choice starts a program |
+| Confirmation Quick Picks (Named Tunnel on, allowed private-network browsing, secret removal, Full Control, Quick Tunnel, copy connection, revoke, restart, forget sign-in, managed agents on/off) | an action that exposes or removes something is confirmed in the editor's own UI with Cancel as the default, not by a control inside the page the page could script |
 | Managed agents: Enable / Disable (terms), Check readiness | the terms are accepted natively; the readiness check runs for about 30 seconds behind a progress notification |
 | Permission modes | each preset is a deliberate choice with its own confirmation where it widens access |
 | Set HTTPS URL (OAuth) | OAuth backend semantics are unchanged; the existing validated Input Box is kept |
@@ -178,7 +176,7 @@ Routine configuration is now edited in Control Center forms (`docs/guides/editor
 | Old commands `managed.configureConnector`, `managed.chooseBrowser`, `managed.setProfile`, `managed.setMaxAgents` | removed; the same settings are per-backend actions on the cards of the Agent backends page |
 
 Converted to page forms: OpenAI tunnel ID, enabled and API key; the whole Named Tunnel configuration; Local MCP; every browser and sign-in-check setting; the managed
-agents connector, app id, browser, profile folder and agents at once; all other `codemcp.*` settings (Settings page).
+agents connector name and agents at once; all other `codemcp.*` settings (Settings page).
 
 ## `src/ui/change-diff.ts`
 

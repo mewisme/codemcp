@@ -70,14 +70,18 @@ Rules for tests:
   `CODEMCP_REQUIRE_RUNTIMES=1` is set, which CI does so a missing runtime fails instead.
 - Opt-in real runs print `SKIPPED` or pass silently when unset: `CODEMCP_NET_TESTS=1` (grammar downloads and the real Bun release),
   `CODEMCP_BENCH=1` (benchmarks), `CODEMCP_LIVE_QUICK_TUNNEL=1` (a real Cloudflare Quick Tunnel). Browser tests skip without
-  Chrome, Edge or Chromium; symlink and file-mode tests skip where the platform cannot create them.
+  Camoufox (`CODEMCP_CAMOUFOX_EXE`); symlink and file-mode tests skip where the platform cannot create them.
 - Run timing-sensitive tests repeatedly and assert real properties, not exact ordering of concurrent starts.
 
 ## Development browser
 
-Live work against ChatGPT or Claude uses one persistent Chrome profile at `<repo>/.local/chrome/` (ignored by Git, sensitive).
-`node scripts/dev-chrome.mjs login` opens the sites visibly without a remote-debugging flag so a person can sign in; `verify`
-only checks. Never script a login, and never read, print or commit cookies or tokens from that profile.
+Camoufox is the only browser engine, for development and for live tests. Live work against ChatGPT or Claude reuses one headed
+Camoufox profile that a person signs in to by hand once (Browser hub or Agent backends). Never script a login, and never read, print or commit
+cookies or tokens from that profile. `<repo>/.local/chrome/` is a leftover of the removed Chrome path; nothing reads or deletes it.
+
+Harnesses that provision Camoufox (`integration-tests/visual/*.mjs`, `integration-tests/run.mjs`, the live Asset Manager test) keep the verified
+archive in `<repo>/.local/camoufox-cache/` (gitignored; override with `CODEMCP_ASSET_CACHE`), so only the first run downloads it. The Asset
+Manager hashes a cached archive against the digest GitHub published before it installs it. The variable is unset in production.
 
 ### Manual live checks
 

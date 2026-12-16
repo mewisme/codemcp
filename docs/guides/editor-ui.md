@@ -16,7 +16,7 @@ nothing is labelled automatic.
 | --- | --- | --- |
 | Workspace | the workspace and whether it is active here, in another window or not at all; the gateway (`Ready`, `Ready, limited`, `Starting…`, `Reconnecting…`, `Unavailable`, `Stopped`); **Managed agents** (once the gateway has reported: its state and how many run); **Permissions** (the current mode); **Operations** (what is running and how many approvals wait); **Open Control Center** | title bar: Activate Here / Deactivate, Reconcile (only when blocked), Control Center; menu: Choose Workspace, Copy Diagnostics, Settings; gateway row menu: Copy Local MCP Connection, Restart Gateway… |
 | Chat Tasks | one row per chat task: its purpose (sanitized, truncated), what it waits for, provider; tasks that need you come first and show the next step as a verb row under them | Open chat, Paste reply, Sign in (when sign-in is needed), Copy prompt, Cancel…, Start again…, Show reply |
-| Accounts | the sign-in of ChatGPT Web, Claude Web and Gemini Web with one short state; the browser row; a verb row (`Sign in`, `Done signing in`, `Check sign-in`, `Sign in again`) while a step is open | Sign in, Done signing in, Check sign-in, Disconnect, Forget sign-in data…; browser row menu: Choose backend, Test, installed-browser commands, Close all sessions |
+| Accounts | the sign-in of ChatGPT Web, Claude Web and Gemini Web with one short state; the browser row; a verb row (`Sign in`, `Done signing in`, `Check sign-in`, `Sign in again`) while a step is open | Sign in, Done signing in, Check sign-in, Disconnect, Forget sign-in data…; browser row menu: Test, Close all sessions |
 
 Clicking a status row **only opens the matching Control Center page**. No row restarts, cancels, disconnects, forgets,
 signs in or deletes; those are verbs with their own confirmation.
@@ -74,7 +74,7 @@ Routine configuration is edited on the page, not through a chain of Input Boxes.
 `src/ui/forms/registry.ts`); the page draws it from text nodes and can answer only with field ids the host listed.
 
 - **Where forms are**: Connections → OpenAI, Cloudflare Named and Local MCP; Browser; Agent backends (account sign-in checks); Managed Agents (connector,
-  app id, browser, profile folder, agents at once); Settings (all 26 active settings, searchable).
+  agents at once); Settings (all 35 active settings, searchable).
 - **Draft rules**: nothing is saved while typing. A field edited and not saved is marked *(edited)*; a refresh from the editor, the
   gateway or `settings.json` updates untouched fields and never replaces what you are typing, the focus or the caret (it waits while an
   input method is composing). **Save** sends only the edited fields and shows *Saved* only after the host has written and read each
@@ -83,9 +83,9 @@ Routine configuration is edited on the page, not through a chain of Input Boxes.
   *Use the new value* / *Keep mine*, and Save refuses rather than overwriting; *Save only the fields that did not change elsewhere* saves the rest.
 - **Secrets** (OpenAI API key, Named Tunnel token) show only *Stored* / *Not stored*. Typing a new value replaces the stored one on Save;
   an empty box keeps it; **Remove…** asks first. The typed value exists only in the page's memory until Save, Cancel, leaving the section or closing the page; it is not part of the saved page state and is never drawn back.
-- **Asked first**: turning the Named Tunnel on, allowing an installed browser, choosing its program, removing a secret. These use the same native confirmation (Cancel is the default) as before.
+- **Asked first**: turning the Named Tunnel on, allowing private-network browsing, removing a secret. These use the same native confirmation (Cancel is the default) as before.
 - **Not atomic**: settings and secrets are separate stores, so a save applies secrets first and `enabled` switches last, stops at the first failure and says which fields were applied and which were not.
-- **Not forms** (kept, with their own confirmations): permission modes, turning managed agents on or off, Quick Tunnel, copying a connection or token, revoking grants, the OS file pickers and the installed-browser chooser.
+- **Not forms** (kept, with their own confirmations): permission modes, turning managed agents on or off, Quick Tunnel, copying a connection or token, revoking grants, and the OS file pickers.
 - **Native fallback**: `CodeMCP: Cloudflare: Set Named Tunnel Token` and `CodeMCP: OpenAI Tunnel: Set ID and API Key` open the form; the native password box is used only if the Control Center cannot open.
 
 ## OAuth connections (MCP clients)
@@ -177,9 +177,9 @@ the block is escaped like the rest of the page, and the decision rules are uncha
 | Tunnels | `codemcp.openai.*`, `codemcp.cloudflare.*` (secrets are never settings; `cloudflaredPath`, `cloudflaredSha256` and `named.originPort` are deprecated and ignored; `named.authMode` is `access` or `oauth`) |
 | Local MCP | `codemcp.localHttp.enabled` (machine scope, default off: no socket, token or `mcp-endpoint.json` while off) |
 | Runtimes & downloads | `codemcp.eval.bun.enabled`, `.releaseChannel`, `.version`; `codemcp.eval.python.enabled`, `.interpreter`; `codemcp.assets.autoDownload`, `.updateCheckIntervalHours`, `.maxCacheSizeMB` ([Runtimes & Assets](runtimes-and-assets.md)) |
-| Browser & accounts | `codemcp.browser.backend`, `codemcp.browser.external.enabled`, `codemcp.browser.external.executablePath`, `codemcp.browser.headless`, `codemcp.providers.verifyInContext` |
+| Browser & accounts | `codemcp.browser.privateMode`, `codemcp.browser.allowPrivateNetwork`, `codemcp.providers.verifyInContext` |
 
-The Control Center → Settings page edits all 26 active settings at the user level (never at workspace level; a workspace value that would override one is reported, not ignored) and lists the three deprecated keys read-only with their reason. It keeps no settings of its own; `CodeMCP: Open Settings` still opens the editor's Settings UI.
+The Control Center → Settings page edits all 35 active settings at the user level (never at workspace level; a workspace value that would override one is reported, not ignored) and lists the three deprecated keys read-only with their reason. It keeps no settings of its own; `CodeMCP: Open Settings` still opens the editor's Settings UI.
 
 ## Approvals
 

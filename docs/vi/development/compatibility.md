@@ -27,13 +27,12 @@ CodeMCP hỗ trợ **Microsoft Visual Studio Code** Stable/Insiders; chưa kiể
 
 VSIX chưa được ký mã; kiểm tra toàn vẹn qua `SHA256SUMS.txt` và CycloneDX SBOM đặt bên cạnh ([phát hành](releasing.md)). Trang cài đặt công khai: [VS Marketplace](https://marketplace.visualstudio.com/items?itemName=mewisme.codemcp), [Open VSX](https://open-vsx.org/extension/mewisme/codemcp).
 
-## Backend trình duyệt
+## Engine trình duyệt
 
-| Backend | Mặc định | Hoạt động |
+| Engine | Mặc định | Hoạt động |
 | --- | --- | --- |
-| Integrated Browser | Có | Chỉ khi VS Code có debug type `editor-browser` từ 1.147.0+, nếu không trả `Unavailable`. Chỉ quản lý tab do mình mở |
-| Installed Chromium-based | Không, phải opt-in | Tìm, kiểm tra và chọn trong Settings. Chrome trên Windows có test thật; Edge/Chromium và platform khác chủ yếu qua discovery logic và fake có nhãn |
-| Embedded/downloaded Chromium, fallback ngầm | Bị loại khỏi sản phẩm | Source test và `verify-vsix` từ chối |
+| Camoufox | Engine duy nhất | Asset Manager cài từ Runtimes & Assets (Windows x64, Linux x64/arm64, macOS x64/arm64; không có bản Windows ARM64, 32-bit hay musl). Đã kiểm chứng trực tiếp trên Windows x64 và Linux x64 |
+| Integrated Browser, Chrome/Edge/Chromium đã cài, driver CDP, fallback giữa các engine | Đã gỡ | Không còn code, setting, lệnh hay nút nào |
 
 ## Tính năng và coverage
 
@@ -45,7 +44,7 @@ VSIX chưa được ký mã; kiểm tra toàn vẹn qua `SHA256SUMS.txt` và Cyc
 | Permission mode, operations, Stop eligible & Deactivate | Host suite gateway thật + child process trên Windows 1.147/Stable/Insiders; chưa test SSH/Dev Container/macOS |
 | ChatGPT/Claude chat task | Engine/gateway/host test với mock provider, không tự drive trang thật |
 | Provider sign-in | Browser thật với mock provider; chỉ check status không mở browser |
-| Managed ChatGPT Web agent | Gateway + real headless Chrome trên fixture DOM mô phỏng ChatGPT; không test live site, cấu trúc DOM có thể thay đổi |
+| Managed ChatGPT Web agent | Gateway + Camoufox thật trên fixture DOM mô phỏng ChatGPT; không test live site, cấu trúc DOM có thể thay đổi |
 | Managed Claude Web và Gemini Web agent | Được thêm mà chưa chạy thật; chưa xác minh với site thật hoặc cách thiết lập connector thật |
 | Managed model API agent | Gateway với HTTP test server cục bộ phát lại hình dạng đã được tài liệu hóa của OpenAI Chat Completions, OpenAI Responses và Anthropic Messages; endpoint thật không nằm trong test tự động |
 | OpenAI Secure MCP Tunnel | Wire protocol/client trên control-plane double; chưa test service OpenAI thật |

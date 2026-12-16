@@ -54,13 +54,13 @@ Câu hỏi cấp quyền hoặc cho phép effect được hiển thị bằng **
 
 | Nguy cơ | Bảo vệ | Bằng chứng |
 | --- | --- | --- |
-| CDP public | Browser DevTools chỉ loopback, process-bound; CDP từ chối host khác, message >24 MiB hoặc >64 pending | `crates/browser/src/cdp.rs`, `real_browser.rs` |
+| Kênh điều khiển browser | Camoufox được điều khiển qua automation pipe do gateway sở hữu: không có cổng debug (public hay loopback) để chương trình khác kết nối | `crates/camoufox`, `crates/browser/tests/camoufox_session.rs` |
 | Hijack session | Session gắn principal và workspace generation; caller khác thấy missing; handoff fence mọi effect mới, close session cancel queued operation | `real_browser.rs`, `browser_http.rs` |
 | Web page độc hại | Snapshot/screenshot untrusted; action effectful cần approval, allowed origin chặn redirect, không type/read password field | `real_browser.rs` |
 | Cookie/credential/profile | Không đọc/log/trả cookie/storage/token hoặc copy giữa profile; provider sign-in dùng storage editor hoặc profile riêng per-provider, xóa bằng **Forget** | `providers_http.rs` |
 | Đích đến (SEC-01) | Browser không bao giờ tới địa chỉ private, loopback, link-local, metadata hay nội bộ trừ khi owner bật `allowPrivateNetwork`; gateway resolve và kiểm tên, và với Camoufox mọi kết nối đi qua proxy lọc chỉ kết nối tới địa chỉ đã kiểm (gồm redirect, sub-resource, pop-up, rebinding) | `crates/browser/tests/camoufox_net_policy.rs`, `crates/browser/src/proxy.rs`, `crates/gateway/tests/browser_security.rs` |
 | Tool browser đặc quyền và trace (SEC-02, SEC-03) | Evaluate, init script, import/export cookie và storage, upload, HAR, emulate đều hỏi mỗi lần và không bao giờ có session grant; approval gắn với đúng lời gọi; không tham số hay kết quả browser nào (text trang, text đã gõ, cookie, token) được lưu trong trace; gõ và nhấn phím vào ô password bị từ chối | `crates/gateway/tests/browser_security.rs` |
-| Installed browser | Off mặc định; scan chỉ đọc; probe binary user-writable phải có consent; Integrated lỗi không tự fallback | `discovery.rs` |
+| Đích private/loopback | Browser ra mạng qua proxy lọc của gateway: đích private, loopback, link-local bị từ chối trừ khi owner bật `codemcp.browser.allowPrivateNetwork` | `crates/browser/src/proxy.rs`, `crates/browser/tests/camoufox_net_policy.rs` |
 | Chat output | Provider reply là `authority:none`, có provenance, không tự gọi tool/edit/commit/approve, không khởi động program/model API | `conversation.rs`, `agents.test.ts` |
 | Terms | Chat web unattended của ChatGPT, Claude và Gemini trái điều khoản; các backend web managed opt-in là ngoại lệ do owner tự bật kèm cảnh báo, mỗi backend một lần xác nhận (đối chiếu 09/12 và 15/12/2026) | [Provider terms](provider-terms.md) |
 | Git và edit | Commit chính xác nội dung đã duyệt; path canonical và recheck lúc apply, save được xác minh từng file | `gitops.test.ts`, `catalog.test.ts` |
@@ -90,7 +90,7 @@ Managed agent chạy trên các **backend** mà owner đã bật, mỗi backend 
 | Cross-principal | ID người khác và unknown ID không phân biệt, kể cả MCP Tasks |
 | Quyền stale | Đổi workspace, deactivate, mọi hình thức OAuth revoke (manual/revoke all/RFC7009 token/issuer change/token reuse) fence agent trước rồi đóng tab. Agent chạy block deactivation và có thể Stop eligible |
 | Bí mật trong view | Owner/parent view **không chứa claim token/hash/prompt text** |
-| Browser profile | Profile riêng persistent nhưng **không phải profile cá nhân** của Chrome/Edge/Brave/Chromium/Vivaldi/Opera (kể cả snap/flatpak), một owner duy nhất; port debug loopback cụ thể, không `--headless`/`--enable-automation` cho profile thật; đóng tab không xóa profile; không đọc cookie/storage |
+| Browser profile | Mỗi profile (của account agent, profile tool bền vững, profile riêng theo session) có một owner và thư mục riêng trong state của gateway; không profile nào được sao chép từ hay dùng chung với trình duyệt cá nhân; profile đang chạy giữ chế độ cửa sổ của nó; đóng tab/session không xóa profile; không đọc/ghi log cookie hoặc storage | `crates/browser/tests/camoufox_profiles.rs`, `camoufox_managed.rs` |
 | Giới hạn live site | Selector ChatGPT, Claude và Gemini chưa được test tự động với live site, có thể hỏng, và endpoint model API thật cũng chưa được test; chủ tài khoản tự chịu rủi ro account/terms khi bật backend web |
 
 Các bài test tên cụ thể và kết quả được ghi trong [bản tiếng Anh](../../concepts/security.md), `backends/web/config.rs`, `managed_logic.rs` và `managed_flow.rs`.
@@ -106,7 +106,7 @@ Control Center webview là **renderer untrusted**. Ngoài message allow-list `re
 | Ghi đè thay đổi ở nơi khác | Field mang revision lúc load; mismatch khiến Save bị từ chối trừ khi user chọn **save only the others** |
 | Lộ secret khi truyền | Typed secret chỉ qua page-to-host một lần cho field khai báo, action replace rõ ràng; không trả về state/result/log/error/page persisted/DOM sau Save. Blank box không gửi |
 | Xóa nhầm secret | Chỉ explicit delete với native confirmation, Cancel mặc định |
-| Phơi bày vô ý | Bật Named Tunnel, cho installed browser và chọn executable đều hỏi user |
+| Phơi bày vô ý | Bật Named Tunnel và cho phép duyệt mạng private đều hỏi user |
 | Workspace scope sai | Chỉ write user-level, đọc lại và báo lỗi nếu workspace override |
 | Untrusted workspace | Không cho Save |
 | Partial writes | Result liệt kê applied/failed, chỉ báo **Saved** nếu mọi field write và read-back thành công |
@@ -160,7 +160,7 @@ Mask/filter chạy **trước** enqueue/write: key/pattern secret, JWT/token/pri
 | Rủi ro | Vì sao còn | Hướng giảm thiểu |
 | --- | --- | --- |
 | Lọc mạng riêng | Proxy chỉ áp dụng cho Camoufox; backend Integrated và installed đã deprecated chỉ kiểm khi điều hướng và ở địa chỉ cuối; session khởi động khi `allowPrivateNetwork` bật vẫn không lọc cho tới khi đóng; một phán quyết được dùng lại 5 giây | Giữ `allowPrivateNetwork` tắt; đóng session sau khi tắt |
-| Browser DevTools port | Browser local có TCP loopback không auth; `--remote-debugging-pipe` không dùng portable trên Windows nếu không unsafe handle inheritance | Không chạy phần mềm local không đáng tin cùng OS account |
+| Thư mục profile browser | Thư mục profile Camoufox giữ cookie của các tài khoản bạn đã đăng nhập; chỉ được bảo vệ bằng quyền file của hệ điều hành | Không chạy phần mềm local không đáng tin cùng OS account |
 | Process cùng user | Process user đã chạy có thể đọc IPC token file thuộc cùng user, dù không takeover window đã connect | Chỉ duyệt command đã hiểu |
 | Instruction/skill độc hại | `AGENTS.md` và skill body do workspace cung cấp, được gửi tới client như dữ liệu | Không tin instruction từ repo lạ |
 | Extension impersonation | Không còn bridge command; envelope vẫn có pairing proof để hạn chế | Không cần thao tác thêm |

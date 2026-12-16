@@ -12,7 +12,7 @@ CodeMCP được thao tác từ chính editor: **ba Sidebar view** gốc, **Cont
 | --- | --- | --- |
 | **Workspace** | Workspace active tại đây/nơi khác/chưa active; gateway `Ready`/`Ready, limited`/`Starting…`/`Reconnecting…`/`Unavailable`/`Stopped`; trạng thái và số managed agents, permission mode, Operations và số approval chờ, Open Control Center | Header: Activate Here, Deactivate, Reconcile (khi blocked), Control Center; menu: Choose Workspace, Copy Diagnostics, Settings; Gateway: Copy Local MCP Connection, Restart Gateway… |
 | **Chat Tasks** | Mỗi chat task một dòng: mục đích được sanitize/cắt ngắn, yêu cầu người dùng tiếp theo, provider. Task cần bạn xuất hiện trước, kèm dòng hành động | Open chat, Paste reply, Sign in, Copy prompt, Cancel…, Start again…, Show reply |
-| **Accounts** | Trạng thái tóm tắt tài khoản đăng nhập của ChatGPT Web/Claude Web/Gemini Web, browser backend, bước đăng nhập đang mở (Sign in, Done signing in, Check sign-in, Sign in again) | Sign in, Done signing in, Check sign-in, Disconnect, Forget sign-in data; browser backend chooser, Test, installed browser, Close sessions |
+| **Accounts** | Trạng thái tóm tắt tài khoản đăng nhập của ChatGPT Web/Claude Web/Gemini Web, dòng trình duyệt, bước đăng nhập đang mở (Sign in, Done signing in, Check sign-in, Sign in again) | Sign in, Done signing in, Check sign-in, Disconnect, Forget sign-in data; menu dòng trình duyệt: Test, Close sessions |
 
 Click **dòng trạng thái chỉ mở trang Control Center**, không tự restart/cancel/disconnect/forget/sign-in/delete. Những hành động này có nút riêng và confirmation. Empty/failure state giải thích tại sao và bước tiếp theo: `No chat tasks yet` + help, `Chat tasks unavailable` + reason, `Gateway unavailable` thay vì provider state giả khi chưa kết nối gateway.
 
@@ -61,13 +61,13 @@ Dữ liệu (agent, account, browser, gateway, audit, review, skill, memory) ch�
 
 Cấu hình thường chỉnh trực tiếp trên Control Center, không nối chuỗi Input Box. Host mô tả form từ `src/ui/forms/registry.ts`; page render text nodes và chỉ trả field IDs được host cho phép.
 
-- **Vị trí form:** Connections → OpenAI/Cloudflare Named/Local MCP; Browser; Agent backends (kiểm tra đăng nhập của account); Agent backends (connector name của từng web backend và, trong More settings, app ID, browser, profile folder, số agent chạy cùng lúc); Settings (26 active settings, searchable).
+- **Vị trí form:** Connections → OpenAI/Cloudflare Named/Local MCP; Browser; Agent backends (kiểm tra đăng nhập của account); Agent backends (connector name của từng web backend và, trong More settings, số agent chạy cùng lúc); Settings (35 active settings, searchable).
 - **Draft:** gõ chưa Save thì không ghi setting. Field modified có nhãn **(edited)**; refresh từ gateway/`settings.json` chỉ cập nhật field chưa sửa, không ghi đè con trỏ/focus/caret, đợi IME composition. **Save** gửi field đã đổi, báo Saved **chỉ sau write + read back**. **Cancel** bỏ draft, **Reset to default** cho từng field, Enter trong text field dùng để Save.
 - **Concurrent edits:** thay đổi từ window/`settings.json`/secret khác làm field báo **Use the new value** / **Keep mine**; Save từ chối ghi đè trừ lựa chọn **Save only fields that did not change elsewhere**.
 - **Secrets:** OpenAI key/Named token chỉ hiển thị **Stored / Not stored**. Nhập mới thay secret khi Save, ô trống giữ secret cũ, **Remove…** hỏi trước. Text secret tồn tại trong memory webview khi đang nhập, bị xóa sau Save/Cancel/leave/close, không persist vào state hoặc render lại.
-- **Hỏi trước:** bật Named, bật/chọn installed browser, xóa secret; dùng native confirmation có Cancel mặc định.
+- **Hỏi trước:** bật Named, cho phép duyệt mạng private, xóa secret; dùng native confirmation có Cancel mặc định.
 - **Không atomic trên nhiều store:** secret và settings khác store; Save secret trước, enabled switch sau, dừng tại lỗi đầu và báo field đã thành công/thất bại.
-- **Không dùng form:** permission mode, managed agent enable/disable, Quick Tunnel, copy connection/token, revoke grants, OS file picker, installed browser chooser (có confirmation riêng).
+- **Không dùng form:** permission mode, managed agent enable/disable, Quick Tunnel, copy connection/token, revoke grants, OS file picker.
 - **Native fallback:** các lệnh **Cloudflare: Set Named Tunnel Token** và **OpenAI: Set ID and API Key** mở form trước, chỉ dùng password input nếu Control Center không mở được.
 
 ## Kết nối OAuth (MCP clients)
@@ -106,9 +106,9 @@ Managed agent tự làm việc, không có người ngồi trước bàn phím, 
 | Tunnels | `codemcp.openai.*`, `codemcp.cloudflare.*`; secret không phải settings; `cloudflaredPath`/`cloudflaredSha256`/`named.originPort` deprecated; authMode `access`/`oauth` |
 | Local MCP | `codemcp.localHttp.enabled` (machine scope, off mặc định, không socket/token/descriptor) |
 | Runtimes/downloads | `codemcp.eval.bun.enabled`, `.releaseChannel`, `.version`; `codemcp.eval.python.enabled`, `.interpreter`; `codemcp.assets.autoDownload`, `.updateCheckIntervalHours`, `.maxCacheSizeMB` |
-| Browser/accounts | `codemcp.browser.backend`, `codemcp.browser.external.enabled`, `codemcp.browser.external.executablePath`, `codemcp.browser.headless`, `codemcp.providers.verifyInContext` |
+| Browser/accounts | `codemcp.browser.privateMode`, `codemcp.browser.allowPrivateNetwork`, `codemcp.providers.verifyInContext` |
 
-**Control Center → Settings** sửa 26 setting active ở **user level** (không workspace level), report lỗi khi workspace override. Ba key deprecated read-only có lý do. **CodeMCP: Open Settings** vẫn mở Settings UI của editor.
+**Control Center → Settings** sửa 35 setting active ở **user level** (không workspace level), report lỗi khi workspace override. Ba key deprecated read-only có lý do. **CodeMCP: Open Settings** vẫn mở Settings UI của editor.
 
 ## Tool approvals
 
