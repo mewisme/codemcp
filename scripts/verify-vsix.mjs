@@ -29,7 +29,9 @@ const patterns = [
   [/\bAKIA[0-9A-Z]{16}\b/g, "AWS key"],
   [/eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,}/g, "JWT"],
   [/MASTER_PLAN|AGENT_START_PROMPT|CodeMCP-VSCode-Implementation-Blueprint/g, "private plan reference"],
-  [/Page\.startScreencast|Page\.screencastFrame|createWebviewPanel\([^)]*chromium/gi, "embedded screencast or webview browser renderer (an excluded backend)"],
+  // The Camoufox viewer streams Juggler screencast frames (the gateway names `Page.startScreencast`); only a browser
+  // rendered inside a webview is excluded.
+  [/createWebviewPanel\([^)]*chromium/gi, "webview browser renderer (an excluded backend)"],
   [/chrome-for-testing|googlechromelabs\.github\.io|@puppeteer\/browsers/gi, "browser runtime downloader (an excluded backend)"],
   [/codemcp\.agents\.codexPath|codex exec --json|fake-codex/g, "agent CLI backend (removed)"],
 ];
