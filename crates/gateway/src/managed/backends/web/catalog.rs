@@ -283,9 +283,13 @@ mod tests {
             why.contains("auto, deeper-analysis, code-complex-work"),
             "{why}"
         );
-        assert!(s.blocker("carbon", "").unwrap().contains("locked"));
-        assert!(s.blocker("", "extreme").unwrap().contains("low, high, max"));
-        assert!(s.blocker("", "max").unwrap().contains("locked"));
+        assert!(s.blocker("carbon", "", L).unwrap().contains("locked"));
+        assert!(
+            s.blocker("", "extreme", L)
+                .unwrap()
+                .contains("low, high, max")
+        );
+        assert!(s.blocker("", "max", L).unwrap().contains("locked"));
     }
 
     #[test]
@@ -293,6 +297,42 @@ mod tests {
         let s = store();
         // `auto` is not the selected model, so the listed efforts do not describe it.
         assert_eq!(s.blocker("auto", "whatever", L), None);
+    }
+
+    #[test]
+    fn a_flagship_and_a_high_effort_are_refused_by_the_owners_ceilings() {
+        let dir = std::env::temp_dir().join(format!("cm-catalog-ceiling-{}", now_ms()));
+        let s = CatalogStore::open(dir.join("x.json"));
+        let (mut sol, mut astra) = (
+            model("gpt-6-sol", &[], true, false),
+            model("gpt-6-astra", &[], false, false),
+        );
+        (sol.tier, astra.tier) = (3, 4);
+        let (mut high, mut xhigh) = (effort("high", false), effort("extra-high", false));
+        (high.rank, xhigh.rank) = (4, 5);
+        s.set(Catalog {
+            models: vec![sol, astra],
+            efforts: vec![high, xhigh],
+        });
+        assert_eq!(s.blocker("gpt-6-sol", "high", L), None);
+        assert!(
+            s.blocker("gpt-6-astra", "", L)
+                .unwrap()
+                .contains("flagship")
+        );
+        assert!(s.blocker("", "extra-high", L).unwrap().contains("ceiling"));
+        let raised = Limits {
+            max_model_tier: 4,
+            max_effort: "extra-high",
+        };
+        assert_eq!(s.blocker("gpt-6-astra", "extra-high", raised), None);
+        // what the caller of agent_fanout sees agrees with what a spawn is allowed
+        let v = s.view(L).unwrap();
+        assert_eq!(v["models"][0]["allowed"], true);
+        assert_eq!(v["models"][1]["allowed"], false);
+        assert_eq!(v["efforts"][0]["allowed"], true);
+        assert_eq!(v["efforts"][1]["allowed"], false);
+        assert_eq!(v["limits"]["maxEffort"], "high");
     }
 
     #[test]

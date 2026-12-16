@@ -421,6 +421,39 @@ async fn preflight_reads_the_account_catalog_without_selecting_or_sending() {
 }
 
 #[test]
+fn tiers_come_from_the_codename_and_efforts_from_the_shared_ladder() {
+    use codemcp_web_agent::{CatalogModel, effort_rank};
+    let site = Gemini::new();
+    let tier = |aliases: &[&str]| {
+        site.model_tier(&CatalogModel {
+            aliases: aliases.iter().map(|a| (*a).to_owned()).collect(),
+            ..CatalogModel::default()
+        })
+    };
+    assert_eq!(
+        (
+            tier(&["hydrogen"]),
+            tier(&["neon"]),
+            tier(&["carbon"]),
+            tier(&[])
+        ),
+        (2, 3, 4, 0)
+    );
+    let ranks: Vec<u8> = [
+        "low",
+        "medium",
+        "high",
+        "extra-high",
+        "max",
+        "ultra",
+        "nonsense",
+    ]
+    .map(effort_rank)
+    .to_vec();
+    assert_eq!(ranks, [2, 3, 4, 5, 6, 7, 0]);
+}
+
+#[test]
 fn identity_and_wording() {
     let site = Gemini::new();
     assert_eq!(site.id(), "gemini-web");

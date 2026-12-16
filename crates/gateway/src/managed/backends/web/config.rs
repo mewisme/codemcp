@@ -162,6 +162,24 @@ impl WebConfig {
                 _ => return bad("noCompletionGraceMs must be at most 300000"),
             }
         }
+        if let Some(v) = p.get("maxModelTier") {
+            match v.as_u64() {
+                Some(n @ 1..=4) => {
+                    c.max_model_tier = u8::try_from(n).unwrap_or(DEFAULT_MAX_MODEL_TIER)
+                }
+                _ => return bad("maxModelTier must be between 1 (small) and 4 (flagship)"),
+            }
+        }
+        if let Some(v) = p.get("maxEffort") {
+            match v.as_str().map(str::trim) {
+                Some(s) if codemcp_web_agent::effort_rank(s) > 0 => c.max_effort = s.to_owned(),
+                _ => {
+                    return bad(
+                        "maxEffort must be one of none, minimal, instant, light, low, medium, high, extra-high, max, ultra, pro, persistent",
+                    );
+                }
+            }
+        }
         if let Some(v) = p.get("enabled") {
             let Some(on) = v.as_bool() else {
                 return bad("enabled must be true or false");
@@ -238,6 +256,17 @@ mod tests {
         assert!(c.apply(&json!({"maxAgents": 5}), &p).is_err());
         assert!(c.apply(&json!({"maxAgents": 0}), &p).is_err());
         assert_eq!(c.apply(&json!({"maxAgents": 4}), &p).unwrap().max_agents, 4);
+        assert_eq!((c.max_model_tier, c.max_effort.as_str()), (3, "high"));
+        let raised = c
+            .apply(&json!({"maxModelTier": 4, "maxEffort": "extra-high"}), &p)
+            .unwrap();
+        assert_eq!(
+            (raised.max_model_tier, raised.max_effort.as_str()),
+            (4, "extra-high")
+        );
+        assert!(c.apply(&json!({"maxModelTier": 5}), &p).is_err());
+        assert!(c.apply(&json!({"maxModelTier": 0}), &p).is_err());
+        assert!(c.apply(&json!({"maxEffort": "turbo"}), &p).is_err());
         for gone in ["adapter", "chromePath", "userDataDir", "connectorAppId"] {
             assert!(c.apply(&json!({gone: "x"}), &p).is_err(), "{gone}");
         }
