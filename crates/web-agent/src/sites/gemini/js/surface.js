@@ -6,11 +6,17 @@ const users=[...document.querySelectorAll(__USER_TURN__)].filter(visible);
 const assistants=[...document.querySelectorAll(__ASSISTANT_TURN__)].filter(visible);
 const latest=assistants.length?assistants[assistants.length-1]:null;
 const answerRoots=latest?[...latest.querySelectorAll(__ANSWER__)].filter(visible).filter(el=>!el.parentElement?.closest(__ANSWER__)):[];
-const answerText=answerRoots.map(root=>(root.innerText||root.textContent||'').trim()).filter(Boolean).join('\n\n').trim();
+// While a turn is still working its answer block holds a `role=status` line (`Thinking…`, the connector's name): not answer text.
+const statusLines=[...(latest?latest.querySelectorAll('[role="status"]'):[])].map(el=>(el.innerText||el.textContent||'').trim()).filter(Boolean);
+const stripStatus=t=>statusLines.reduce((acc,s)=>acc.replace(s,''),t).trim();
+const answerText=answerRoots.map(root=>stripStatus((root.innerText||root.textContent||'').trim())).filter(Boolean).join('\n\n').trim();
 const completion=latest?[...document.querySelectorAll(__COMPLETION__)].filter(visible).some(el=>latest.contains(el)||(latest.compareDocumentPosition(el)&Node.DOCUMENT_POSITION_FOLLOWING)):false;
 const stops=[...document.querySelectorAll(__STOP__)].filter(visible);
 const generating=stops.length>=1;
-const tool=generating&&latest?[...latest.querySelectorAll(__TOOL__)].some(visible):false;
+// The status line shows a generic word while the model only thinks and the connector's name while it calls one. The
+// name is also the text of the chip in the latest user turn, so the two are compared instead of any wording.
+const lastUser=users.length?norm(users[users.length-1].textContent):'';
+const tool=generating&&latest?[...latest.querySelectorAll(__TOOL__)].filter(visible).some(el=>{const t=norm(el.textContent);return t!==''&&lastUser.includes(t);}):false;
 const alerts=[...document.querySelectorAll(__ALERTS__)].filter(visible).map(el=>norm(el.textContent));
 // A confirmation prompt (Google asks the person to confirm write actions) is only DETECTED, never clicked.
 const scopes=[...document.querySelectorAll(__APPROVAL__)].filter(visible);if(latest)scopes.push(latest);
@@ -21,5 +27,5 @@ const privacy=/(gemini apps )?activity is (off|paused)|turn on (gemini apps )?ac
 return {origin:location.origin,path:location.pathname,fresh_surface:location.origin===__ORIGIN__&&/^(\/u\/\d+)?\/app\/?$/.test(location.pathname)&&users.length===0,composer_count:composers.length,composer_text:(composer?.textContent||'').trim(),user_turns:users.length,assistant_turns:assistants.length,latest_assistant_text:answerText,completion_action_visible:completion,generating,tool_active:tool,
 rate_limited:alerts.some(t=>/too many requests|rate limit|reached (your|the) .{0,40}limit|usage limit|try again later/i.test(t)),
 session_expired:alerts.some(t=>/session (has )?expired|(log|sign) in again/i.test(t)),
-upstream_error:alerts.some(t=>/something went wrong|an error occurred|couldn.?t (complete|process)|unable to (send|respond)/i.test(t)),
+upstream_error:alerts.some(t=>/something went wrong|an error occurred|couldn.?t (complete|process)|unable to (send|respond)/i.test(t))||[...document.querySelectorAll(__RETRY__)].some(visible),
 provider_approval_pending:approval,privacy};})()

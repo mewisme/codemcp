@@ -6,6 +6,11 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 
 ### Added
 
+- **Model and effort for managed web agents**: the readiness check reads the models and reasoning-effort levels the signed-in
+  account's picker offers; `agent_fanout` shows them per backend (`capacity.backends[].catalog`), and `agent_spawn` `model` and
+  `effort` are validated against them and selected in the page before the prompt is sent (Gemini model and thinking level,
+  ChatGPT model and effort slider). Managed agents on one provider profile share one browser, one tab each, up to the managed
+  agent limit.
 - **Camoufox browser** for the browser tools, managed web agents and provider sign-in: one Rust-native runtime drives the
   modified Firefox over its automation pipe, with no Node, Python or Playwright. The browser is downloaded and verified from
   Runtimes & Assets (never bundled in the extension). Three isolated profile kinds (agent accounts, persisted tool profiles you

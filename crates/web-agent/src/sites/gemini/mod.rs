@@ -111,18 +111,19 @@ impl SiteAdapter for Gemini {
         scripts::stop_js()
     }
     fn controls(&self, model: &str, effort: &str) -> Result<ControlPlan, String> {
-        if !effort.trim().is_empty() {
-            return Err(format!(
-                "Gemini has no reasoning effort control (asked for {effort:?})"
-            ));
-        }
-        if model.is_empty() {
+        let (model, effort) = (model.trim(), effort.trim());
+        if model.is_empty() && effort.is_empty() {
             return Ok(ControlPlan::default());
         }
+        // The model picker's own thinking level: its rows are matched by name on the page, and an account whose
+        // picker has none is reported by the script (`effort_supported: false`).
         Ok(ControlPlan {
-            script: Some(scripts::controls_js(model)),
-            effort_label: String::new(),
+            script: Some(scripts::controls_js(model, effort)),
+            effort_label: effort.to_owned(),
         })
+    }
+    fn catalog_script(&self) -> Option<String> {
+        Some(scripts::catalog_js())
     }
     fn route_prefix(&self, connector: &str) -> String {
         scripts::connector_route_prefix(connector)

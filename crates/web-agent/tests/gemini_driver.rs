@@ -1,6 +1,6 @@
-//! The Gemini Web adapter + driver against a controlled fixture site (a TEST DOUBLE: only Gemini's signed-out page
-//! could be inspected, everything else in the mock is an UNVERIFIED guess, see `src/sites/gemini/selectors.rs`) in
-//! the Camoufox (CODEMCP_CAMOUFOX_EXE). When it is not set the tests print SKIPPED and pass.
+//! The Gemini Web adapter + driver against a controlled fixture site (a TEST DOUBLE copied from the live signed-in
+//! page; only the confirmation prompt for write actions is an UNVERIFIED guess, see `src/sites/gemini/selectors.rs`)
+//! in the Camoufox (CODEMCP_CAMOUFOX_EXE). When it is not set the tests print SKIPPED and pass.
 #![allow(missing_docs)]
 
 #[path = "support/backend.rs"]
@@ -64,7 +64,8 @@ async fn normal_turn_with_tool_then_follow_up() {
     assert_eq!(sends.len(), 1, "exactly one send");
     let text = sends[0]["text"].as_str().unwrap();
     assert_eq!(text.matches(TOKEN).count(), 1, "{text}");
-    assert!(text.starts_with("@CodeMCP "), "{text}");
+    // the live page renders the chip as the app's bare name (no `@`)
+    assert!(text.starts_with("CodeMCP "), "{text}");
     assert_eq!(sends[0]["chips"], 1, "exactly one app mention");
     let r2 = d.follow_up("And one more thing").await.expect("follow-up");
     assert_eq!(r2.state, TurnState::Final);
@@ -314,37 +315,108 @@ async fn preflight_reports_history_and_never_sends() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_mode_is_selected_and_read_back_and_effort_is_refused() {
+async fn the_model_and_thinking_level_are_selected_and_read_back() {
     let Some(e) = env("controls").await else {
         return;
     };
     let mut r = request();
-    r.model = "Thinking".to_owned();
+    // a codename, a title or a slug all name the same row
+    r.model = "neon".to_owned();
+    r.reasoning_effort = "high".to_owned();
     let out = e.restart().await.start(r).await.expect("turn");
-    assert_eq!(out.model, "Thinking");
+    assert_eq!(out.model, "neon");
+    assert_eq!(out.effort, "high");
+    let picked = e
+        .tab
+        .evaluate("document.documentElement.getAttribute('data-picker')")
+        .await
+        .unwrap();
+    assert_eq!(
+        picked.as_str().unwrap(),
+        r#"{"model":"Thinking","level":"High"}"#
+    );
     let label = e
         .tab
         .evaluate("document.getElementById('mode').getAttribute('aria-label')")
         .await
         .unwrap();
     assert!(
-        label.as_str().unwrap().ends_with("currently Thinking"),
+        label
+            .as_str()
+            .unwrap()
+            .ends_with("Selected model: Thinking"),
         "{label}"
     );
-    let mut r = request();
-    r.model = "Nonexistent".to_owned();
-    assert_eq!(
-        code(e.restart().await.start(r).await),
-        ErrorCode::ModelMismatch
-    );
     let sends_before = e.fx.sends().len();
+    for model in ["Nonexistent", "pro-only"] {
+        let mut r = request();
+        r.model = model.to_owned();
+        assert_eq!(
+            code(e.restart().await.start(r).await),
+            ErrorCode::ModelMismatch,
+            "{model}"
+        );
+    }
     let mut r = request();
-    r.reasoning_effort = "high".to_owned();
+    r.reasoning_effort = "ultra".to_owned();
     assert_eq!(
         code(e.restart().await.start(r).await),
         ErrorCode::EffortMismatch
     );
-    assert_eq!(e.fx.sends().len(), sends_before);
+    assert_eq!(
+        e.fx.sends().len(),
+        sends_before,
+        "a refused control never sends"
+    );
+    e.done().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn preflight_reads_the_account_catalog_without_selecting_or_sending() {
+    let Some(e) = env("catalog").await else {
+        return;
+    };
+    let report = preflight_with(
+        e.tab.as_ref(),
+        e.site().as_ref(),
+        "CodeMCP",
+        &PreflightOptions::default(),
+    )
+    .await;
+    let cat = report.catalog.expect("the picker was read");
+    let ids: Vec<_> = cat.models.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, ["auto", "fast", "thinking", "pro-only"]);
+    let thinking = cat.models.iter().find(|m| m.id == "thinking").unwrap();
+    assert_eq!(thinking.aliases, ["neon"]);
+    assert!(
+        cat.models
+            .iter()
+            .find(|m| m.id == "pro-only")
+            .unwrap()
+            .locked
+    );
+    assert!(cat.models.iter().find(|m| m.id == "auto").unwrap().selected);
+    let levels: Vec<_> = cat.efforts.iter().map(|x| x.id.as_str()).collect();
+    assert_eq!(levels, ["low", "medium", "high"]);
+    assert!(cat.efforts.iter().find(|x| x.id == "low").unwrap().selected);
+    let picked = e
+        .tab
+        .evaluate("document.documentElement.getAttribute('data-picker')")
+        .await
+        .unwrap();
+    assert_eq!(
+        picked.as_str().unwrap(),
+        r#"{"model":"Auto","level":"Low"}"#,
+        "reading selects nothing"
+    );
+    assert_eq!(
+        e.tab
+            .evaluate("document.getElementById('mode').getAttribute('aria-expanded')")
+            .await
+            .unwrap(),
+        "false"
+    );
+    assert_eq!((e.fx.clicks(), e.fx.sends().len()), (0, 0));
     e.done().await;
 }
 
@@ -355,5 +427,7 @@ fn identity_and_wording() {
     assert_eq!(site.start_url(), "https://gemini.google.com/app");
     assert_eq!(site.route_prefix("CodeMCP"), "@CodeMCP ");
     assert!(site.connector_hint().contains("chat history"));
-    assert!(site.controls("", "low").is_err());
+    assert!(site.controls("", "").unwrap().script.is_none());
+    assert_eq!(site.controls("neon", "high").unwrap().effort_label, "high");
+    assert!(site.catalog_script().is_some());
 }

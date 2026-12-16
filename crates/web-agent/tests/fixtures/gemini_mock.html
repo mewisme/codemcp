@@ -1,10 +1,10 @@
 <!doctype html>
-<!-- TEST DOUBLE: a minimal imitation of the Gemini Web DOM contract used by the adapter's selectors. Only the guest
-     page's composer, mode picker and sign-in link were observed on the live site; the signed-in account control, the
-     @ app list and chip, send/stop buttons, turns and confirmation card are UNVERIFIED guesses. -->
+<!-- TEST DOUBLE: a minimal imitation of the Gemini Web DOM contract used by the adapter's selectors, copied from the
+     live signed-in page (composer, account link, @ list with its tinted first row, chip, send/stop buttons, turn
+     sections, role=status working line, response toolbar). The confirmation card for write actions is an UNVERIFIED guess. -->
 <html><head><meta charset="utf-8"><title>Google Gemini (mock)</title>
-<style>.hidden{display:none}user-query,model-response,message-content,rich-textarea{display:block}
-user-query,model-response{border:1px solid #ccc;margin:4px;padding:4px}
+<style>.hidden{display:none}section[data-test-id],message-content{display:block}
+section[data-test-id]{border:1px solid #ccc;margin:4px;padding:4px}
 [contenteditable]{white-space:pre-wrap;min-height:40px;border:1px solid #888;padding:4px;margin:4px}
 #mention-menu{position:fixed;left:20px;top:200px;border:1px solid #666;background:#fff}</style></head>
 <body>
@@ -14,10 +14,10 @@ user-query,model-response{border:1px solid #ccc;margin:4px;padding:4px}
 <div id="alerts"></div>
 <div id="banner"></div>
 <div class="input-area">
-  <rich-textarea><div class="ql-editor" role="textbox" aria-label="Enter a prompt for Gemini" contenteditable="true"></div></rich-textarea>
-  <button type="button" data-test-id="bard-mode-menu-button" id="mode" aria-haspopup="true" aria-expanded="false" aria-label="Open mode picker, currently Auto">Auto</button>
-  <button type="button" class="stop hidden" id="stop" aria-label="Stop response">Stop</button>
-  <button type="button" class="send-button" id="send" aria-label="Send message">Send</button>
+  <div id="box"><div class="ql-editor" data-test-id="prompt-input" role="textbox" aria-label="Ask Gemini" contenteditable="true"></div></div>
+  <button type="button" data-test-id="bard-mode-menu-button" id="mode" aria-haspopup="true" aria-expanded="false" aria-label="Selected model: Auto">Auto</button>
+  <button type="button" data-test-id="stop-button" class="hidden" id="stop" aria-label="Stop response">Stop</button>
+  <button type="submit" data-test-id="send-button" id="send" aria-label="Send message">Send</button>
 </div>
 </main>
 <script>
@@ -34,32 +34,55 @@ user-query,model-response{border:1px solid #ccc;margin:4px;padding:4px}
   $('head').innerHTML = S.auth ? '<a aria-label="Google Account: Test User" href="https://accounts.google.com/SignOutOptions?hl=en">T</a>' : '<a href="https://accounts.google.com/ServiceLogin">Sign in</a>';
   if (S.history_off) $('banner').textContent = 'Gemini Apps Activity is off';
   const composer = document.querySelector('.ql-editor'), send = $('send'), stop = $('stop'), thread = $('thread');
-  if (S.two_composers) { const c2=document.createElement('div'); c2.setAttribute('role','textbox'); c2.setAttribute('aria-label','Enter a prompt for Gemini'); c2.contentEditable='true'; document.querySelector('rich-textarea').appendChild(c2); }
+  if (S.two_composers) { const c2=document.createElement('div'); c2.setAttribute('role','textbox'); c2.setAttribute('data-test-id','prompt-input'); c2.setAttribute('aria-label','Ask Gemini'); c2.contentEditable='true'; $('box').appendChild(c2); }
   if (S.alert === 'expired') $('alerts').innerHTML='<div role="alert">Your session has expired. Please sign in again.</div>';
   if (S.alert === 'rate') $('alerts').innerHTML='<div role="alert">You have reached your usage limit.</div>';
   let turnNo = 0;
-  const add = (tag, html)=>{ turnNo++; const t=document.createElement(tag); t.innerHTML=html; thread.appendChild(t); return t; };
-  if (S.preexisting) { add('user-query','old question'); add('model-response','<message-content><div class="markdown">old answer</div></message-content>'); }
+  const add = (kind, html)=>{ turnNo++; const t=document.createElement('section'); t.setAttribute('data-test-id',kind); t.innerHTML=html; thread.appendChild(t); return t; };
+  if (S.preexisting) { add('user-query','old question'); add('model-response','<div><div class="markdown">old answer</div></div><div role="toolbar"></div>'); }
 
-  // Mode picker: clicking a row changes the aria-label ("currently X").
-  const mode = $('mode'); let modeMenu = null;
+  // Model picker like the live page: radio rows `[icon] title / subtitle` (`check_small` marks the selected one, `lock` a
+  // locked one), then a `Thinking level` row that expands a second menu of radio rows. A pick closes the whole menu.
+  const mode = $('mode'); let modeMenu = null, levelMenu = null;
+  let model = 'Auto', level = 'Low';
+  const closeModes = ()=>{ if (modeMenu) modeMenu.remove(); if (levelMenu) levelMenu.remove(); modeMenu=null; levelMenu=null; mode.setAttribute('aria-expanded','false'); if (window.__publish) window.__publish(); };
+  const radio = (icon, title, sub, extra)=>{ const r=document.createElement('div'); r.setAttribute('role','menuitemradio'); r.setAttribute('aria-checked', icon==='check_small'?'true':'false'); r.innerHTML=(icon?'<span>'+icon+'</span>':'')+'<div>'+title+'</div><div>'+sub+'</div>'; Object.entries(extra||{}).forEach(([k,v])=>r.setAttribute(k,v)); return r; };
   mode.addEventListener('click', ()=>{
-    if (modeMenu) { modeMenu.remove(); modeMenu=null; mode.setAttribute('aria-expanded','false'); return; }
+    if (modeMenu) { closeModes(); return; }
     mode.setAttribute('aria-expanded','true');
-    modeMenu = document.createElement('div'); modeMenu.style.cssText='position:fixed;left:300px;top:120px;background:#fff;border:1px solid #666';
-    ['Auto','Fast','Thinking'].forEach(n=>{ const r=document.createElement('div'); r.setAttribute('role','menuitemradio'); r.textContent=n; r.addEventListener('click',()=>{ mode.setAttribute('aria-label','Open mode picker, currently '+n); modeMenu.remove(); modeMenu=null; mode.setAttribute('aria-expanded','false'); }); modeMenu.appendChild(r); });
+    modeMenu = document.createElement('div'); modeMenu.setAttribute('role','menu'); modeMenu.style.cssText='position:fixed;left:300px;top:120px;background:#fff;border:1px solid #666';
+    [['Auto','Adapts to your needs'],['Fast','4 Hydrogen'],['Thinking','4 Neon'],['Pro only','4 Carbon']].forEach(([n,sub],i)=>{
+      const locked = n==='Pro only';
+      const r = radio(locked?'lock':(model===n?'check_small':''), n, sub, {'data-test-id': locked?'bard-mode-option-upsell_X':'bard-mode-option-'+i});
+      r.addEventListener('click',()=>{ if (locked) return; model=n; mode.setAttribute('aria-label','Selected model: '+n); closeModes(); });
+      modeMenu.appendChild(r);
+    });
+    if (!S.no_thinking_level) {
+      const t=document.createElement('div'); t.setAttribute('role','menuitem'); t.setAttribute('aria-expanded','false'); t.innerHTML='<div>Thinking level</div><div>'+level+'</div><span>keyboard_arrow_right</span>';
+      t.addEventListener('click',()=>{
+        if (levelMenu) return; t.setAttribute('aria-expanded','true');
+        levelMenu = document.createElement('div'); levelMenu.setAttribute('role','menu'); levelMenu.style.cssText='position:fixed;left:560px;top:120px;background:#fff;border:1px solid #666';
+        [['Low','Fast and efficient'],['Medium','Balanced depth'],['High','Extra thorough']].forEach(([n,sub])=>{ const r=radio(level===n?'check_small':'', n, sub); r.addEventListener('click',()=>{ level=n; closeModes(); }); levelMenu.appendChild(r); });
+        document.body.appendChild(levelMenu);
+      });
+      modeMenu.appendChild(t);
+    }
     document.body.appendChild(modeMenu);
   });
+  // The page's JavaScript globals are invisible to the driver's isolated world, so the state is exposed as an attribute.
+  const publish = ()=>document.documentElement.setAttribute('data-picker', JSON.stringify({model, level}));
+  window.__publish = publish;
+  publish();
 
   // @ app mention: typing "@Name" (real input events) opens a list; the chip is created ONLY when Enter chooses the
   // highlighted entry. Script-synthesised insertion never makes one.
-  const menu = document.createElement('div'); menu.id='mention-menu'; menu.setAttribute('role','listbox'); menu.style.display='none'; document.body.appendChild(menu);
+  const menu = document.createElement('div'); menu.id='mention-menu'; menu.setAttribute('role','menu'); menu.style.display='none'; document.body.appendChild(menu);
   let entries = [];
-  const chipFor = (e)=>{ const c=document.createElement('span'); c.className='mention-chip'; c.setAttribute('data-app', e.id); c.contentEditable='false'; c.textContent='@'+e.name; return c; };
+  const chipFor = (e)=>{ const c=document.createElement('span'); c.setAttribute('data-at-mention-chip','true'); c.setAttribute('data-mention-tool-name', e.id); c.contentEditable='false'; c.textContent=e.name; return c; };
   const hideMenu = ()=>{ menu.style.display='none'; menu.innerHTML=''; entries=[]; };
   composer.addEventListener('input', (ev)=>{
     if (!ev.isTrusted) return;
-    const chip = composer.querySelector('.mention-chip');
+    const chip = composer.querySelector('[data-at-mention-chip]');
     if (chip && S.chip_dropped && composer.innerText.replace(/\u00a0/g,' ').length > chip.textContent.length + 2) { chip.remove(); return; }
     const m = /(?:^|\s)@(\S*)$/.exec(composer.innerText.replace(/\u00a0/g,' '));
     if (!m) { hideMenu(); return; }
@@ -67,9 +90,9 @@ user-query,model-response{border:1px solid #ccc;margin:4px;padding:4px}
     entries = !S.connected ? [] : S.wrong_first ? [other, mine] : [mine];
     if (!S.wrong_first) entries = entries.filter(e=>e.name.toLowerCase().startsWith(m[1].toLowerCase()));
     if (!entries.length) { hideMenu(); return; }
-    if (S.generic_popup) { menu.removeAttribute('role'); menu.innerHTML='<div><span>'+entries[0].name+'</span> app</div>'; menu.style.display='block'; return; }
-    menu.setAttribute('role','listbox');
-    menu.innerHTML = entries.map((e,i)=>'<div role="option"'+(i===0?' aria-selected="true"':' aria-selected="false"')+'><span>'+e.name+'</span></div>').join('');
+    if (S.generic_popup) { menu.innerHTML='<div><span>'+entries[0].name+'</span> app</div>'; menu.style.display='block'; return; }
+    // Like the live page the highlighted (first) row is marked only by a tinted background, not by an attribute.
+    menu.innerHTML = entries.map((e,i)=>'<button type="button" role="menuitem" id="at-mentions-v2-item-'+i+'" aria-label="'+e.name+'" style="display:block;background:'+(i===0?'rgba(230,230,230,0.08)':'transparent')+'"><span>'+e.name+'</span></button>').join('');
     menu.style.display='block';
   });
   composer.addEventListener('keydown', (ev)=>{
@@ -96,11 +119,11 @@ user-query,model-response{border:1px solid #ccc;margin:4px;padding:4px}
     if (S.ignore_send) return;
     const text = composer.innerText.replace(/\u00a0/g,' ');
     if (!text.trim()) return;
-    const chip = composer.querySelectorAll('.mention-chip').length;
+    const chip = composer.querySelectorAll('[data-at-mention-chip]').length;
     post('/__send', { text, chips: chip });
     composer.textContent='';
     add('user-query', text.replace(/[<&]/g,''));
-    const a = add('model-response','<message-content><div class="markdown"></div></message-content>');
+    const a = add('model-response','<div><div class="markdown"></div></div>');
     a.classList.add('assistant-live');
     generating = true; stop.classList.remove('hidden');
     const finish = ()=>{
@@ -108,7 +131,7 @@ user-query,model-response{border:1px solid #ccc;margin:4px;padding:4px}
       generating=false; stop.classList.add('hidden'); a.classList.remove('assistant-live');
       if (S.upstream_error) { $('alerts').innerHTML='<div role="alert">Something went wrong. Try again.</div>'; return; }
       a.querySelector('.markdown').textContent = (S.answer || 'mock answer') + ' #' + turnNo;
-      if (!S.no_completion) { const c=document.createElement('button'); c.setAttribute('data-test-id','copy-button'); c.textContent='Copy'; a.appendChild(c); }
+      if (!S.no_completion) { const c=document.createElement('div'); c.setAttribute('role','toolbar'); c.innerHTML='<button>Copy</button>'; a.appendChild(c); }
     };
     if (S.forever) return;
     const afterTool = ()=>{
@@ -122,7 +145,7 @@ user-query,model-response{border:1px solid #ccc;margin:4px;padding:4px}
     };
     const gen = S.gen_ms ?? 400;
     if (S.tool) {
-      setTimeout(()=>{ const tl=document.createElement('div'); tl.setAttribute('data-test-id','tool-activity'); tl.textContent='Using app'; a.appendChild(tl);
+      setTimeout(()=>{ const tl=document.createElement('div'); tl.setAttribute('role','status'); tl.textContent='CodeMCP'; a.firstElementChild.appendChild(tl);
         setTimeout(()=>{ tl.remove(); afterTool(); }, S.tool_ms ?? 400); }, gen);
     } else setTimeout(afterTool, gen);
   });

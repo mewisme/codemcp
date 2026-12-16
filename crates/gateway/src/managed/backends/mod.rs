@@ -217,6 +217,11 @@ pub trait ManagedBackend: Send + Sync {
     fn spawn_blocker(&self, _args: &Value) -> Option<String> {
         None
     }
+    /// What a spawn may ask of this backend beyond its scopes (the models and reasoning-effort levels of the account),
+    /// as last observed; `None` when the backend has nothing of the kind to list.
+    fn catalog(&self) -> Option<Value> {
+        None
+    }
     /// Called once the gateway's tool pipeline exists. A backend that runs tools itself keeps the host; it refuses to
     /// start attempts without one.
     fn attach(&self, _host: BackendHost) {}

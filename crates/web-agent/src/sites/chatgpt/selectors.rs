@@ -4,15 +4,12 @@
 /// The prompt composer (visible contenteditable).
 pub const COMPOSER: &str = r#"[data-testid="prompt-textarea"], #prompt-textarea, [contenteditable="true"][data-lexical-editor="true"], form[data-chatgpt-composer] [data-composer-markdown][contenteditable="true"][role="textbox"]"#;
 /// The model / reasoning-effort trigger inside the composer form.
-pub const EFFORT_CONTROL: &str = r#"button[aria-haspopup="menu"][data-tone="neutral"], button[data-testid="model-switcher-dropdown-button"][aria-haspopup="menu"], button[data-codex-intelligence-trigger="true"][data-composer-navigation-target="reasoning"][aria-haspopup="menu"]"#;
+pub const EFFORT_CONTROL: &str = r#"button[data-composer-navigation-target="reasoning"][aria-haspopup="menu"], button[aria-haspopup="menu"][data-tone="neutral"], button[data-testid="model-switcher-dropdown-button"][aria-haspopup="menu"], button[data-codex-intelligence-trigger="true"][data-composer-navigation-target="reasoning"][aria-haspopup="menu"]"#;
 /// The opened model / effort menu.
 pub const EFFORT_MENU: &str =
     r#"[data-testid="composer-intelligence-picker-content"], [role="menu"], [role="group"]"#;
 /// One row of the menu.
 pub const EFFORT_ITEM: &str = r#"[role="menuitemradio"]"#;
-/// Container of the effort slider.
-pub const EFFORT_SLIDER_CONTAINER: &str =
-    "[data-model-reasoning-effort-slider], [data-model-picker-power-slider]";
 /// The Send button inside the composer form.
 pub const SEND_BUTTON: &str = r#"[data-testid="send-button"], button[type="submit"]"#;
 /// The Stop button, present exactly while a response is generating.

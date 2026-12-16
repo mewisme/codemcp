@@ -9,7 +9,7 @@ use crate::driver::{
 };
 use crate::tab::{Tab, eval_json as eval};
 use crate::wire::{
-    AccountSummary, AuthEvidence, ChallengeProbe, ClearResult, MentionAttrs, Snapshot,
+    AccountSummary, AuthEvidence, Catalog, ChallengeProbe, ClearResult, MentionAttrs, Snapshot,
 };
 use serde::Serialize;
 use std::time::Duration;
@@ -51,6 +51,8 @@ pub struct PreflightReport {
     /// Attribute NAMES (never contents) of the composer elements that looked like the connector mention, to help tune
     /// the matching against the live site.
     pub mention_attrs: Vec<MentionAttrs>,
+    /// The models and effort levels the account can choose, when the site's picker could be read.
+    pub catalog: Option<Catalog>,
     /// A short, content-free explanation.
     pub detail: String,
 }
@@ -108,6 +110,7 @@ pub async fn preflight_with(
         provider_approval_pending: false,
         privacy: String::new(),
         mention_attrs: Vec::new(),
+        catalog: None,
         detail: String::new(),
     };
     let site_name = site.name();
@@ -239,6 +242,13 @@ pub async fn preflight_with(
             r.detail
                 .push_str("; the composer could not be proven empty afterwards");
         }
+    }
+    // The picker is only read after the composer is back to empty: opening it is not part of the connector check.
+    if let Some(script) = site.catalog_script() {
+        r.catalog = eval::<Catalog>(tab, &script, to)
+            .await
+            .ok()
+            .map(Catalog::bounded);
     }
     r
 }

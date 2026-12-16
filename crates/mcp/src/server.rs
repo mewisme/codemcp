@@ -3,6 +3,15 @@ use crate::session::{SessionError, SessionStore};
 use crate::{LEGACY_VERSIONS, MAX_REQUEST_BYTES, META_SERVER_INFO, META_VERSION, MODERN_VERSION};
 use codemcp_protocol::Category;
 use serde_json::{Map, Value, json};
+
+/// Ingresses on which a provider-stamped conversation id may stand in for the MCP session: every remote ingress,
+/// each authenticated by a credential the owner issued. The local endpoint is not one of them.
+const CONVERSATION_STAMP_INGRESSES: [&str; 4] = [
+    "openai-tunnel",
+    "oauth",
+    "cloudflare-named",
+    "cloudflare-quick",
+];
 use std::pin::Pin;
 use std::sync::Arc;
 
@@ -388,9 +397,10 @@ impl McpServer {
             scopes: ing.scopes.map(<[Category]>::to_vec),
             session: if era == Era::Legacy && ing.session.is_some() {
                 ing.session.map(str::to_owned)
-            } else if ing.transport == "openai-tunnel" {
-                // Everything on the OpenAI tunnel is authenticated by the owner's API key, and ChatGPT (not the model)
-                // stamps each tool call with an opaque conversation id. It stands in for the MCP session on that ingress.
+            } else if CONVERSATION_STAMP_INGRESSES.contains(&ing.transport) {
+                // A stateless (modern era) provider connector sends no `Mcp-Session-Id`, but ChatGPT (not the model)
+                // stamps each tool call with an opaque conversation id. On an ingress that the owner's own credential
+                // authenticates it stands in for the MCP session; sessionful providers keep using `Mcp-Session-Id`.
                 meta.and_then(|m| m.get("openai/session"))
                     .and_then(Value::as_str)
                     .map(str::trim)

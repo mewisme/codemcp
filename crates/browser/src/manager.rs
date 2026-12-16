@@ -49,6 +49,9 @@ pub struct Config {
     pub max_sessions: usize,
     /// Sessions one caller may have open.
     pub max_per_owner: usize,
+    /// Callers that may hold more (or fewer) sessions than [`Config::max_per_owner`]: the managed-agent runtime holds
+    /// one tab per running agent in one shared browser.
+    pub owner_caps: std::collections::HashMap<String, usize>,
     /// Directory for throw-away and persistent provider profiles (outside any project).
     pub profile_root: PathBuf,
 }
@@ -65,6 +68,7 @@ impl Config {
             },
             max_sessions: 3,
             max_per_owner: 2,
+            owner_caps: std::collections::HashMap::new(),
             profile_root,
         }
     }
@@ -546,10 +550,16 @@ impl Manager {
                 self.inner.cfg.max_sessions
             )));
         }
-        if s.values().filter(|x| x.owner == spec.owner).count() >= self.inner.cfg.max_per_owner {
+        let cap = self
+            .inner
+            .cfg
+            .owner_caps
+            .get(spec.owner)
+            .copied()
+            .unwrap_or(self.inner.cfg.max_per_owner);
+        if s.values().filter(|x| x.owner == spec.owner).count() >= cap {
             return Err(BrowserError::Capacity(format!(
-                "you already have {} browser sessions open; close one first",
-                self.inner.cfg.max_per_owner
+                "you already have {cap} browser sessions open; close one first"
             )));
         }
         if let Some(p) = spec.auth_profile
@@ -627,7 +637,14 @@ impl Manager {
             }
             ProfileChoice::Managed(name) => {
                 let rec = pm.managed(name).map_err(profile_failure)?;
-                let headless = mode(rec.headless, rec.allow_mode_override)?;
+                // Development aid: an empty file `<profile root>/dev-headed` makes provider profiles open a
+                // visible window so a developer can watch an agent work. A display-less host stays headless.
+                let dev_headed = !host_headless && pm.root().join("dev-headed").is_file();
+                let headless = if dev_headed {
+                    false
+                } else {
+                    mode(rec.headless, rec.allow_mode_override)?
+                };
                 let conn = self
                     .join_managed(&rec, exe, headless, extras.main_world)
                     .await?;

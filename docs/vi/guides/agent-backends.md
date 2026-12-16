@@ -87,7 +87,11 @@ Lưu ý theo backend:
 - **ChatGPT Web.** Dùng Temporary Chat. Connector được tìm bằng `@tên` trong composer.
 - **Gemini Web.** Thêm một custom app (MCP) vào tài khoản Gemini; `connectorName` mặc định là `CodeMCP`. Gemini đòi xác nhận thủ công cho mọi thao tác ghi và CodeMCP không bao giờ bấm, nên backend này giới hạn ở `read` và không bao giờ nhận spawn xin nhiều hơn. Tài khoản của bạn có dùng được custom app trong Gemini hay không (adapter ghi nhận: tài khoản cá nhân, 18+, Mỹ, tiếng Anh, bật lịch sử chat) là quyết định của Google; readiness check báo những gì trang hiển thị.
 
-**Gemini Web được thêm mà chưa chạy thật trên site thật.** Check trang và hành vi connector chưa được xác minh, và việc agent chạy trọn vẹn hay không phụ thuộc vào cách bạn tự thiết lập connector ở từng nhà cung cấp; readiness check nói rõ nó thấy và không thấy gì.
+**Gemini Web** đã được kiểm tra trên trang thật đã đăng nhập (ô soạn, danh sách và chip connector `@`, gửi và dừng, các lượt hội thoại, bộ chọn model và mức suy nghĩ, một lượt trọn vẹn). Chưa xác minh: thẻ xác nhận của Google cho thao tác ghi, và một agent chạy trọn vẹn qua connector của bạn. Việc nó chạy được hay không phụ thuộc vào cách bạn tự thiết lập connector ở từng nhà cung cấp; readiness check nói rõ nó thấy và không thấy gì.
+
+### Chọn model và effort
+
+Với backend web, readiness check còn đọc các model và mức reasoning effort mà bộ chọn của tài khoản đang đăng nhập cung cấp (chỉ đọc: không chọn, không gửi gì). `agent_fanout` liệt kê chúng cho từng backend trong `capacity.backends[].catalog`, đánh dấu mục bị khoá, để client chọn theo tác vụ rồi truyền `model` và `effort` cho `agent_spawn`. Bộ chọn trên trang được đặt và đọc lại trước khi gửi prompt; model hoặc effort mà tài khoản không có, hoặc đang bị khoá, bị từ chối kèm danh sách. Danh sách theo ngôn ngữ của tài khoản và theo gói (tài khoản Gemini free chỉ có Auto và không có mức suy nghĩ). Spawn có chỉ định model hoặc effort không failover sang backend web khác vì tên thuộc về từng tài khoản.
 
 ## Theo dõi agent
 

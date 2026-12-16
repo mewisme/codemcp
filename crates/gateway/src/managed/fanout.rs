@@ -79,7 +79,7 @@ impl ManagedRuntime {
             .saturating_sub(usize::try_from(running).unwrap_or(usize::MAX));
         let backend_entry = |b: &dyn ManagedBackend| {
             let cached = self.cached_readiness(b.id());
-            json!({
+            let mut entry = json!({
                 "id": b.id(),
                 "enabled": b.enabled(),
                 "readiness": match cached {
@@ -89,7 +89,12 @@ impl ManagedRuntime {
                 },
                 "checkedMs": cached.map(|(_, at)| at),
                 "maxAgents": b.capacity(),
-            })
+            });
+            // What a spawn on this backend may ask for as `model` and `effort` (the account's own picker).
+            if let Some(c) = b.catalog() {
+                entry["catalog"] = c;
+            }
+            entry
         };
         let entries: Vec<Value> = self
             .registry

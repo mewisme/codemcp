@@ -128,9 +128,19 @@ Per backend notes:
   that asks for more. Whether your account can use a custom app in Gemini (the adapter notes a personal account, 18+, US, English,
   with chat history on) is Google's decision; the readiness check reports what the page shows.
 
-**Gemini Web was added without a live run against the real site.** Its page checks and connector behavior are not
-verified, and whether an agent runs end to end depends on your own connector setup in each provider; the readiness check says what it
-can and cannot see.
+**Gemini Web** was checked against the live signed-in page (composer, `@` connector list and chip, send and stop, turns, model
+and thinking-level pickers, a full turn). Still unverified: the confirmation card Google shows for write actions, and an agent
+run end to end through your own connector. Whether it works depends on your own connector setup in each provider; the readiness
+check says what it can and cannot see.
+
+### Choosing a model and effort
+
+For a web backend the readiness check also reads the models and reasoning-effort levels the signed-in account's own picker offers
+(it only reads: nothing is selected or sent). `agent_fanout` lists them per backend under `capacity.backends[].catalog`, with locked
+entries marked, so the client can match them to the task and pass `model` and `effort` to `agent_spawn`. The page's pickers are set
+and read back before the prompt is sent; a model or effort the account does not offer, or shows locked, is refused with the list.
+The list is in the account's language and depends on the plan (a free Gemini account offers only Auto and no thinking level). A
+spawn that names a model or effort never fails over to another web backend, because the names belong to one account.
 
 ## Watching agents
 

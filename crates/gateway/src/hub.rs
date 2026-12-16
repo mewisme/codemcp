@@ -170,8 +170,14 @@ impl Hub {
             viewers: crate::viewer::Viewers::default(),
             browser: {
                 let mut b = codemcp_browser::Config::new(cfg_profiles);
-                // Room for the person's own sessions next to up to four managed agent tabs.
+                // Room for the person's own sessions next to up to four managed agent tabs. Every managed tab belongs
+                // to one owner, so the runtime may hold one tab per agent (and one for a readiness probe) in the one
+                // browser of a provider profile, while an ordinary caller keeps the default per-caller cap.
                 b.max_sessions = 8;
+                b.owner_caps.insert(
+                    crate::managed::backends::web::MANAGED_OWNER.to_owned(),
+                    crate::managed::backends::web::MAX_AGENTS_LIMIT + 2,
+                );
                 b.settings.headless = cfg_headless;
                 b.settings.allow_private_network = cfg_allow_private;
                 let live = weak.clone();

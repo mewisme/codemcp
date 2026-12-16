@@ -105,6 +105,9 @@ impl WebBackend {
             hub.browser.close(MANAGED_OWNER, &info.id).await;
             report
         };
+        if let Some(c) = report.catalog.clone() {
+            self.catalog.set(c);
+        }
         let browser = item(
             "browser",
             true,

@@ -210,11 +210,21 @@ impl ManagedRuntime {
                 (first.to_owned(), true)
             }
         };
+        // A model or an effort is named in one account's own picker: another web chat backend does not offer it, so a
+        // spawn that asks for one never fails over to a web backend.
+        let picked = obj.contains_key("model") || obj.contains_key("effort");
         let failover: Vec<String> = if spill {
             order
                 .iter()
                 .copied()
                 .filter(|id| *id != primary && enabled(id))
+                .filter(|id| {
+                    !picked
+                        || self
+                            .registry
+                            .get(id)
+                            .is_some_and(|b| b.descriptor().kind != super::backends::Kind::Web)
+                })
                 .map(str::to_owned)
                 .collect()
         } else {

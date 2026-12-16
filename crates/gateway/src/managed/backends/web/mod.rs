@@ -6,6 +6,7 @@
 //! but no site. It holds no authority: the claim, the authority of a bound session and the one canonical completion
 //! live in the manager, and a final answer read from the page completes nothing.
 
+mod catalog;
 mod config;
 mod profile;
 mod readiness;
@@ -102,6 +103,8 @@ pub struct WebBackend {
     cfg: RwLock<WebConfig>,
     seams: Seams,
     open_tabs: Arc<AtomicUsize>,
+    /// What the account's picker offered at the last readiness probe.
+    catalog: catalog::CatalogStore,
 }
 
 impl WebBackend {
@@ -113,7 +116,9 @@ impl WebBackend {
         seams: Seams,
     ) -> Arc<Self> {
         let path = backend_config_path(managed_dir, profile.id);
+        let catalog = catalog::CatalogStore::open(path.with_extension("catalog.json"));
         Arc::new(Self {
+            catalog,
             cfg: RwLock::new(WebConfig::load(&path, &profile)),
             profile,
             hub,
@@ -371,13 +376,23 @@ impl LiveAttempt for Live {
                 recovery,
                 tool_names: &tools,
             });
+            // What the spawn asked of the page's own pickers; the driver selects it and reads it back before sending.
+            let option = |key: &str| {
+                spec.options
+                    .as_ref()
+                    .and_then(|o| o.get(key))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned()
+            };
             let req = TurnRequest {
                 bootstrap,
                 prompt: spec.task_prompt.clone(),
                 workspace_id: spec.workspace_identity.clone(),
                 connector_name: self.connector_name.clone(),
                 require_connector: true,
-                ..TurnRequest::default()
+                model: option("model"),
+                reasoning_effort: option("effort"),
             };
             self.run_turn(self.driver.start(req)).await
         })
@@ -543,7 +558,16 @@ impl ManagedBackend for WebBackend {
         }
     }
 
-    fn review_lines(&self, _args: &Value) -> Option<Vec<String>> {
+    fn catalog(&self) -> Option<Value> {
+        self.catalog.view()
+    }
+
+    fn spawn_blocker(&self, args: &Value) -> Option<String> {
+        let text = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or_default();
+        self.catalog.blocker(text("model"), text("effort"))
+    }
+
+    fn review_lines(&self, args: &Value) -> Option<Vec<String>> {
         let site = self.profile.site();
         let effects = if self.profile.allow_write_tools {
             "every write, command or other effectful call it makes still asks you"
@@ -551,11 +575,34 @@ impl ManagedBackend for WebBackend {
             "it can only read: its connector is limited to read-only tools"
         };
         let risk = self.profile.automation_risk("This automates");
-        Some(vec![format!(
+        let mut lines = vec![format!(
             "CodeMCP types this prompt into a real {} {} by script and the agent then uses your CodeMCP tools through your connector; {effects}. {risk}; it is your decision.",
             site.name(),
             site.surface_name()
-        )])
+        )];
+        let text = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or_default();
+        let (model, effort) = (text("model"), text("effort"));
+        if !model.is_empty() || !effort.is_empty() {
+            lines.push(format!(
+                "It selects {}{}{} in the page's own pickers before it sends.",
+                if model.is_empty() {
+                    String::new()
+                } else {
+                    format!("model \"{model}\"")
+                },
+                if model.is_empty() || effort.is_empty() {
+                    ""
+                } else {
+                    " and "
+                },
+                if effort.is_empty() {
+                    String::new()
+                } else {
+                    format!("effort \"{effort}\"")
+                },
+            ));
+        }
+        Some(lines)
     }
 
     fn run_summary(&self) -> String {

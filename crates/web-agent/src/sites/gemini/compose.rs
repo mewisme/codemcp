@@ -30,7 +30,10 @@ pub(super) async fn attach_connector(
     timeout: Duration,
 ) -> Result<ComposerState, TabError> {
     clear(tab, timeout).await?;
-    tab.insert_text(&format!("@{}", connector.name)).await?;
+    // The page opens its app list on the `@` keystroke itself: the name typed in the same insertion is never filtered.
+    tab.insert_text("@").await?;
+    tokio::time::sleep(timing.menu_wait).await;
+    tab.insert_text(connector.name).await?;
     tokio::time::sleep(timing.menu_wait).await;
     if timing.require_menu {
         let menu_js = dom::menu_js(connector.name);

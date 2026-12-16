@@ -1040,11 +1040,15 @@ impl Driver {
                 "the requested model was not verified",
             ));
         }
-        if !effort.is_empty() && controls.effort_supported && !controls.effort_verified {
+        if !effort.is_empty() && !(controls.effort_supported && controls.effort_verified) {
             return Err(DriverError::new(
                 ErrorCode::EffortMismatch,
                 "model controls",
-                "the requested reasoning effort was not verified",
+                if controls.effort_supported {
+                    "the requested reasoning effort was not verified"
+                } else {
+                    "the page does not offer the requested reasoning effort for this model"
+                },
             ));
         }
         Ok(controls)

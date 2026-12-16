@@ -8,6 +8,7 @@ use serde::Deserialize;
 
 const SURFACE: &str = include_str!("js/surface.js");
 const CONTROLS: &str = include_str!("js/controls.js");
+const CATALOG: &str = include_str!("js/catalog.js");
 const MENTIONS: &str = include_str!("js/mentions.js");
 const MENU: &str = include_str!("js/menu.js");
 const SEND: &str = include_str!("js/send.js");
@@ -32,19 +33,6 @@ pub(super) fn connector_route_prefix(connector: &str) -> String {
         String::new()
     } else {
         format!("@{c} ")
-    }
-}
-
-/// Maps a reasoning effort name to (slider index, label); `Ok((-1, ""))` for none.
-pub(super) fn normalize_effort(value: &str) -> Result<(i32, &'static str), String> {
-    match value.trim().to_lowercase().as_str() {
-        "" => Ok((-1, "")),
-        "instant" | "low" => Ok((0, "Instant")),
-        "medium" => Ok((1, "Medium")),
-        "high" => Ok((2, "High")),
-        "extra high" | "extra-high" | "xhigh" => Ok((3, "Extra High")),
-        "pro" | "max" => Ok((4, "Pro")),
-        _ => Err(format!("unsupported ChatGPT reasoning effort {value:?}")),
     }
 }
 
@@ -78,19 +66,30 @@ pub(super) fn challenge_js() -> String {
     render(CHALLENGE, &[prelude(), ("COMPOSER", js(sel::COMPOSER))])
 }
 
-pub(super) fn controls_js(model: &str, effort_index: i32, effort_label: &str) -> String {
+pub(super) fn controls_js(model: &str, effort: &str) -> String {
     render(
         CONTROLS,
         &[
             prelude(),
             ("MODEL", js(model)),
-            ("EFFORT_INDEX", effort_index.to_string()),
-            ("EFFORT_LABEL", js(effort_label)),
+            ("EFFORT", js(effort)),
             ("COMPOSER", js(sel::COMPOSER)),
             ("EFFORT_CONTROL", js(sel::EFFORT_CONTROL)),
             ("EFFORT_MENU", js(sel::EFFORT_MENU)),
             ("EFFORT_ITEM", js(sel::EFFORT_ITEM)),
-            ("SLIDER", js(sel::EFFORT_SLIDER_CONTAINER)),
+        ],
+    )
+}
+
+/// Reads the models and effort levels the picker offers (read-only).
+pub(super) fn catalog_js() -> String {
+    render(
+        CATALOG,
+        &[
+            prelude(),
+            ("EFFORT_CONTROL", js(sel::EFFORT_CONTROL)),
+            ("EFFORT_MENU", js(sel::EFFORT_MENU)),
+            ("EFFORT_ITEM", js(sel::EFFORT_ITEM)),
         ],
     )
 }
@@ -161,7 +160,8 @@ mod tests {
             surface_js("https://chatgpt.com"),
             auth_js("https://chatgpt.com"),
             challenge_js(),
-            controls_js("gpt", 2, "High"),
+            controls_js("gpt", "high"),
+            catalog_js(),
             mentions_js("PC"),
             menu_js("PC"),
             clear_js(),
@@ -181,15 +181,6 @@ mod tests {
     fn substituted_text_is_never_scanned_for_placeholders() {
         let s = mentions_js("__COMPOSER__ __SEND__ \"quote\" \\ back");
         assert!(s.contains(r#"__COMPOSER__ __SEND__ \"quote\" \\ back"#));
-    }
-
-    #[test]
-    fn effort_names_normalise() {
-        assert_eq!(normalize_effort("").unwrap(), (-1, ""));
-        assert_eq!(normalize_effort(" LOW ").unwrap(), (0, "Instant"));
-        assert_eq!(normalize_effort("xhigh").unwrap(), (3, "Extra High"));
-        assert_eq!(normalize_effort("Max").unwrap(), (4, "Pro"));
-        assert!(normalize_effort("turbo").is_err());
     }
 
     #[test]

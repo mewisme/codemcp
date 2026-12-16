@@ -834,7 +834,7 @@ async fn the_extension_is_advertised_only_when_tasks_really_exist() {
 }
 
 #[tokio::test]
-async fn only_the_openai_tunnel_may_stand_a_chatgpt_conversation_id_in_for_the_session() {
+async fn only_remote_ingresses_may_stand_a_chatgpt_conversation_id_in_for_the_session() {
     let (server, _) = server();
     let call = |transport: &'static str| {
         let ing = Ingress {
@@ -852,12 +852,20 @@ async fn only_the_openai_tunnel_may_stand_a_chatgpt_conversation_id_in_for_the_s
         let server = &server;
         async move { server.handle(&ing, &raw).await }
     };
-    let via_tunnel = call("openai-tunnel").await;
-    assert_eq!(
-        via_tunnel.body.unwrap()["result"]["structuredContent"]["session"],
-        json!("openai:conv-123")
-    );
-    // any other ingress ignores the metadata: a client cannot choose its own session binding
+    for transport in [
+        "openai-tunnel",
+        "oauth",
+        "cloudflare-named",
+        "cloudflare-quick",
+    ] {
+        let via = call(transport).await;
+        assert_eq!(
+            via.body.unwrap()["result"]["structuredContent"]["session"],
+            json!("openai:conv-123"),
+            "{transport}"
+        );
+    }
+    // the local endpoint ignores the metadata: a local process cannot choose its own session binding
     let via_local = call("local-http").await;
     assert_eq!(
         via_local.body.unwrap()["result"]["structuredContent"]["session"],

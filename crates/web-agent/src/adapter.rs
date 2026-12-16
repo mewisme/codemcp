@@ -128,6 +128,11 @@ pub trait SiteAdapter: Send + Sync {
 
     /// Validates the requested model and effort names; `Err` is a user-facing message (an effort error).
     fn controls(&self, model: &str, effort: &str) -> Result<ControlPlan, String>;
+    /// The script that reads the models and effort levels the signed-in account can choose (read-only: it opens the
+    /// picker, reads it and closes it; it selects nothing). `None` when the site's picker is not read.
+    fn catalog_script(&self) -> Option<String> {
+        None
+    }
 
     /// The text the connector route adds in front of the prompt (empty for no connector), counted against the prompt
     /// size bound.

@@ -8,6 +8,7 @@ use serde::Deserialize;
 
 const SURFACE: &str = include_str!("js/surface.js");
 const CONTROLS: &str = include_str!("js/controls.js");
+const CATALOG: &str = include_str!("js/catalog.js");
 const MENTIONS: &str = include_str!("js/mentions.js");
 const MENU: &str = include_str!("js/menu.js");
 const SEND: &str = include_str!("js/send.js");
@@ -48,6 +49,7 @@ pub(super) fn surface_js(origin: &str) -> String {
             ("STOP", js(sel::STOP_BUTTON)),
             ("TOOL", js(sel::TOOL_MARKER)),
             ("ALERTS", js(sel::ALERTS)),
+            ("RETRY", js(sel::RETRY_WITHOUT_APPS)),
             ("APPROVAL", js(sel::APPROVAL_SCOPE)),
         ],
     )
@@ -71,12 +73,26 @@ pub(super) fn challenge_js() -> String {
     render(CHALLENGE, &[prelude(), ("SIGN_IN", js(sel::SIGN_IN))])
 }
 
-pub(super) fn controls_js(model: &str) -> String {
+pub(super) fn controls_js(model: &str, effort: &str) -> String {
     render(
         CONTROLS,
         &[
             prelude(),
             ("MODEL", js(model)),
+            ("EFFORT", js(effort)),
+            ("COMPOSER", js(sel::COMPOSER)),
+            ("MODE_BUTTON", js(sel::MODE_BUTTON)),
+            ("MODE_ITEM", js(sel::MODE_ITEM)),
+        ],
+    )
+}
+
+/// Reads the models and thinking levels the picker offers (read-only).
+pub(super) fn catalog_js() -> String {
+    render(
+        CATALOG,
+        &[
+            prelude(),
             ("COMPOSER", js(sel::COMPOSER)),
             ("MODE_BUTTON", js(sel::MODE_BUTTON)),
             ("MODE_ITEM", js(sel::MODE_ITEM)),
@@ -152,7 +168,8 @@ mod tests {
             ("surface", surface_js("https://gemini.google.com")),
             ("auth", auth_js("https://gemini.google.com")),
             ("challenge", challenge_js()),
-            ("controls", controls_js("Pro")),
+            ("controls", controls_js("Pro", "low")),
+            ("catalog", catalog_js()),
             ("mentions", mentions_js("PC")),
             ("menu", menu_js("PC")),
             ("clear", clear_js()),

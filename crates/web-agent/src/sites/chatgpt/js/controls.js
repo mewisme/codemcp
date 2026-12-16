@@ -1,26 +1,60 @@
 /*codemcp:controls*/(async()=>{__PRELUDE__
-const norm=s=>(s||'').replace(/\s+/g,' ').trim();
-const modelKey=s=>norm(s).replace(/\s+Pro$/i,'').toLowerCase();
+// The picker has two views of one menu: `advanced` lists the model radio rows, `simple` shows the selected model and
+// its effort slider (the slider announces each position as `Label, k of N.` in a role=status line). Choosing a model
+// switches to the simple view and hides the rows (still in the DOM, aria-hidden); the toggle menuitem switches back.
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-const requestedModel=__MODEL__;
-const requestedEffortIndex=__EFFORT_INDEX__;
-const requestedEffortLabel=__EFFORT_LABEL__;
-const effortLabels=['Instant','Medium','High','Extra High','Pro'];
-const findControl=()=>{const composers=[...document.querySelectorAll(__COMPOSER__)].filter(visible);if(composers.length!==1)throw new Error('expected one visible composer');const form=composers[0].closest('form');if(!form)throw new Error('composer form missing');const controls=[...form.querySelectorAll(__EFFORT_CONTROL__)].filter(visible);const preferred=controls.filter(el=>el.getAttribute('data-testid')==='model-switcher-dropdown-button'||el.getAttribute('data-codex-intelligence-trigger')==='true');return preferred.length===1?preferred[0]:(controls.length===1?controls[0]:null);};
-const open=async(allowMissing=false)=>{const control=findControl();if(!control){if(allowMissing)return null;throw new Error('model/effort control unavailable or ambiguous');}if(control.getAttribute('aria-expanded')!=='true'&&control.getAttribute('data-state')!=='open'){control.click();await sleep(120);}const menus=[...document.querySelectorAll(__EFFORT_MENU__)].filter(visible).filter(m=>m.querySelector(__EFFORT_ITEM__)||m.querySelector(__SLIDER__));if(menus.length===0&&allowMissing)return null;if(menus.length!==1)throw new Error('model/effort menu unavailable or ambiguous');return menus[0];};
-let available=[];let modelVerified=requestedModel==='';let effortSupported=false;let effortVerified=requestedEffortIndex<0;let effortValue=-1;
-const sliderState=async()=>{const menu=await open(false);const containers=[...menu.querySelectorAll(__SLIDER__)].filter(visible);if(containers.length!==1)throw new Error('effort slider unavailable or ambiguous');const sliders=[...containers[0].querySelectorAll('[role="slider"]')].filter(visible);if(sliders.length!==1)throw new Error('effort slider semantic input missing or ambiguous');const slider=sliders[0];const min=Number(slider.getAttribute('aria-valuemin')),max=Number(slider.getAttribute('aria-valuemax')),current=Number(slider.getAttribute('aria-valuenow'));if(!Number.isSafeInteger(min)||!Number.isSafeInteger(max)||!Number.isSafeInteger(current)||max<min||max-min+1<1||max-min+1>5)throw new Error('effort slider range invalid');return {menu,container:containers[0],slider,min,max,current,valueText:norm(slider.getAttribute('aria-valuetext'))};};
-const sliderTarget=state=>{const currentLabelIndex=effortLabels.findIndex(label=>norm(label)===state.valueText);if(currentLabelIndex>=0)return state.current+(requestedEffortIndex-currentLabelIndex);const candidates=[...state.container.querySelectorAll('[aria-label],[data-value],[data-index],button,[role="radio"]')].filter(visible).filter(el=>norm(el.getAttribute('aria-label'))===requestedEffortLabel||norm(el.innerText||el.textContent)===requestedEffortLabel);for(const candidate of candidates){for(const value of [candidate.getAttribute('data-value'),candidate.getAttribute('data-index'),candidate.value]){const numeric=Number(value);if(Number.isSafeInteger(numeric)&&numeric>=state.min&&numeric<=state.max)return numeric;}}if(state.max-state.min+1===effortLabels.length)return state.min+requestedEffortIndex;throw new Error('effort slider label mapping unavailable');};
-const clickLabelledEffort=async(state,target)=>{const candidates=[...state.container.querySelectorAll('button,[role="radio"],[data-value],[data-index],[aria-label]')].filter(visible).filter(el=>norm(el.getAttribute('aria-label'))===requestedEffortLabel||norm(el.innerText||el.textContent)===requestedEffortLabel);if(candidates.length!==1)return false;if(candidates[0].getAttribute('aria-disabled')==='true'||candidates[0].getAttribute('data-locked')==='true')throw new Error('requested effort is locked');candidates[0].click();await sleep(150);return (await sliderState()).current===target;};
-const setNativeRange=async(state,target)=>{const slider=state.slider;if(!(slider instanceof HTMLInputElement)||slider.type!=='range')return false;const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')?.set;if(!setter)return false;setter.call(slider,String(target));slider.dispatchEvent(new Event('input',{bubbles:true}));slider.dispatchEvent(new Event('change',{bubbles:true}));await sleep(120);return (await sliderState()).current===target;};
-const driveSlider=async(state,target)=>{let currentState=state;for(let attempt=0;attempt<8&&currentState.current!==target;attempt++){const key=target>currentState.current?'ArrowRight':'ArrowLeft';currentState.slider.focus({preventScroll:true});currentState.slider.dispatchEvent(new KeyboardEvent('keydown',{key,code:key,bubbles:true,cancelable:true}));currentState.slider.dispatchEvent(new KeyboardEvent('keyup',{key,code:key,bubbles:true,cancelable:true}));await sleep(100);const next=await sliderState();if(next.current===currentState.current)break;currentState=next;}return currentState.current===target;};
+const norm=s=>(s||'').replace(/\s+/g,' ').trim();
+const slug=s=>norm(s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\u0111/gi,'d').toLowerCase().replace(/&/g,' ').replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'');
+const firstLine=el=>norm(((el.innerText||el.textContent||'').split('\n').map(norm).find(l=>l!=='')||''));
+const requestedModel=slug(__MODEL__);const requestedEffort=slug(__EFFORT__);
+const findControl=()=>{const composers=[...document.querySelectorAll(__COMPOSER__)].filter(visible);if(composers.length!==1)throw new Error('expected one visible composer');const form=composers[0].closest('form');if(!form)throw new Error('composer form missing');const controls=[...form.querySelectorAll(__EFFORT_CONTROL__)].filter(visible);if(controls.length!==1)throw new Error('model/effort control unavailable or ambiguous');return controls[0];};
+const isOpen=c=>c.getAttribute('aria-expanded')==='true'||c.getAttribute('data-state')==='open';
+const openMenu=async()=>{const c=findControl();if(!isOpen(c)){c.click();await sleep(300);}const ms=[...document.querySelectorAll(__EFFORT_MENU__)].filter(visible).filter(m=>m.querySelector(__EFFORT_ITEM__)||m.querySelector('[role="slider"]'));const inner=ms.filter(m=>!ms.some(o=>o!==m&&m.contains(o)));if(inner.length!==1)throw new Error('model/effort menu unavailable or ambiguous');return inner[0];};
+const view=m=>{const v=[...m.querySelectorAll('[data-model-picker-view]')].concat(m.hasAttribute('data-model-picker-view')?[m]:[]);return v.length?v[0].getAttribute('data-model-picker-view'):'';};
+const toggleToAdvanced=async()=>{let m=await openMenu();if(view(m)==='simple'){let t=[];for(let i=0;i<8;i++){m=await openMenu();t=[...m.querySelectorAll('[data-model-picker-view-toggle="true"]')].filter(visible).filter(el=>el.getAttribute('aria-hidden')!=='true');if(t.length>=1)break;await sleep(150);}if(t.length!==1)throw new Error('advanced model picker toggle unavailable or ambiguous');t[0].click();await sleep(300);m=await openMenu();}return m;};
+const rowsAny=m=>[...m.querySelectorAll(__EFFORT_ITEM__)].filter(el=>el.isConnected);
+const modelRows=m=>rowsAny(m).filter(el=>slug(firstLine(el))===requestedModel);
+// The slider announces `Label, k <word> N.` in a role=status line; only the shape (label, number, number) is relied on, not the word.
+const position=m=>{const shape=/^(.*),\s*(\d+)\D+(\d+)\D*$/;const el=[...m.querySelectorAll('[role="status"]')].concat([...m.querySelectorAll('*')].filter(e=>e.children.length===0)).find(e=>shape.test(norm(e.textContent)));if(!el)return null;const t=shape.exec(norm(el.textContent));return {label:slug(t[1]),k:Number(t[2]),n:Number(t[3])};};
+const press=async(m,key)=>{const s=m.querySelector('[role="slider"]');if(!s)throw new Error('effort slider unavailable');s.focus({preventScroll:true});for(const type of ['keydown','keyup'])s.dispatchEvent(new KeyboardEvent(type,{key,code:key,bubbles:true,cancelable:true}));await sleep(250);};
+let available=[];let modelVerified=requestedModel==='';let effortSupported=false;let effortVerified=requestedEffort==='';
 try{
-if(requestedModel!==''||requestedEffortIndex>=0){let menu=await open(requestedModel===''&&requestedEffortIndex>=0);if(menu!==null){const modelRows=()=>[...menu.querySelectorAll(__EFFORT_ITEM__)].filter(visible);const matchingModelRows=()=>modelRows().filter(el=>modelKey(el.innerText||el.textContent)===modelKey(requestedModel));available=modelRows().map(el=>norm(el.innerText||el.textContent)).filter(Boolean);
-if(requestedModel!==''){let rows=matchingModelRows();if(rows.length===0){const views=[...menu.querySelectorAll('[data-model-picker-view]')].filter(visible);if(views.length>1)throw new Error('model picker view is ambiguous');if(views.length===1&&views[0].getAttribute('data-model-picker-view')==='simple'){const toggles=[...views[0].querySelectorAll('[data-model-picker-view-toggle="true"][aria-hidden="false"]')].filter(visible);if(toggles.length!==1)throw new Error('advanced model picker toggle unavailable or ambiguous');toggles[0].click();await sleep(150);menu=await open();}else if(views.length===0){const triggers=[...menu.querySelectorAll('[role="menuitem"][aria-expanded][aria-hidden="false"]')].filter(visible);if(triggers.length===1&&triggers[0].getAttribute('aria-expanded')==='false'){triggers[0].click();await sleep(150);menu=await open();}}rows=matchingModelRows();}if(rows.length!==1)throw new Error('requested model row unavailable or ambiguous');if(rows[0].getAttribute('aria-disabled')==='true')throw new Error('requested model is disabled');if(rows[0].getAttribute('aria-checked')!=='true'){rows[0].click();await sleep(150);menu=await open();rows=matchingModelRows();}modelVerified=rows.length===1&&rows[0].getAttribute('aria-checked')==='true';if(!modelVerified)throw new Error('requested model could not be verified');}
-if(requestedEffortIndex>=0){menu=await open(true);if(menu!==null){let rows=[...menu.querySelectorAll(__EFFORT_ITEM__)].filter(visible).filter(el=>norm(el.innerText||el.textContent)===requestedEffortLabel);if(rows.length>1)throw new Error('requested effort row is ambiguous');if(rows.length===1){effortSupported=true;if(rows[0].getAttribute('aria-disabled')==='true')throw new Error('requested effort is disabled');if(rows[0].getAttribute('aria-checked')!=='true'){rows[0].click();await sleep(150);menu=await open();rows=[...menu.querySelectorAll(__EFFORT_ITEM__)].filter(visible).filter(el=>norm(el.innerText||el.textContent)===requestedEffortLabel);}effortVerified=rows.length===1&&rows[0].getAttribute('aria-checked')==='true';}else{const containers=[...menu.querySelectorAll(__SLIDER__)].filter(visible);if(containers.length>1)throw new Error('effort slider is ambiguous');if(containers.length===1){effortSupported=true;let state=await sliderState();const target=sliderTarget(state);if(target<state.min||target>state.max)throw new Error('requested effort unavailable');if(state.current!==target){let changed=await clickLabelledEffort(state,target);if(!changed){state=await sliderState();changed=await setNativeRange(state,target);}if(!changed){state=await sliderState();changed=await driveSlider(state,target);}if(!changed){state=await sliderState();throw new Error('requested effort could not be verified; slider stayed at '+state.current+' target '+target);}}state=await sliderState();effortValue=state.current;effortVerified=state.current===target;}}if(effortSupported&&!effortVerified)throw new Error('requested effort could not be verified');}}
-if(requestedModel!==''){menu=await open();const rows=matchingModelRows();modelVerified=rows.length===1&&rows[0].getAttribute('aria-checked')==='true';if(!modelVerified)throw new Error('requested model selection changed after effort selection');}
-}
-}
-return {available_models:available,model_verified:modelVerified,effort_supported:effortSupported,effort_verified:effortVerified,effort_value:effortValue};
-}finally{try{const control=findControl();if(control&&(control.getAttribute('aria-expanded')==='true'||control.getAttribute('data-state')==='open')){control.click();await sleep(80);}}catch{}}
+  if(requestedModel!==''){
+    let m=await toggleToAdvanced();
+    available=rowsAny(m).map(firstLine).filter(Boolean);
+    const hit=modelRows(m);
+    if(hit.length!==1)throw new Error('requested model row unavailable or ambiguous');
+    if(hit[0].getAttribute('aria-disabled')==='true')throw new Error('requested model is disabled');
+    if(hit[0].getAttribute('aria-checked')!=='true'){hit[0].click();await sleep(400);}
+    m=await openMenu();
+    const now=modelRows(m);
+    modelVerified=now.length===1&&now[0].getAttribute('aria-checked')==='true';
+    if(!modelVerified)throw new Error('requested model could not be verified');
+  }
+  if(requestedEffort!==''){
+    let m=await openMenu();
+    const slider=m.querySelector('[role="slider"]');
+    if(slider){
+      effortSupported=true;
+      const min=Number(slider.getAttribute('aria-valuemin')),max=Number(slider.getAttribute('aria-valuemax'));
+      if(!Number.isSafeInteger(min)||!Number.isSafeInteger(max)||max<min||max-min>8)throw new Error('effort slider range invalid');
+      // Visit the positions from where the slider is and stop on the one whose announced label is the requested one.
+      let at=position(m);
+      for(let step=0;step<=max-min&&(!at||at.label!==requestedEffort);step++){
+        const now=Number(m.querySelector('[role="slider"]').getAttribute('aria-valuenow'));
+        const key=now<max?'ArrowRight':'ArrowLeft';
+        await press(m,key);m=await openMenu();at=position(m);
+      }
+      if(!at||at.label!==requestedEffort){
+        // The label may sit at the other end: scan down from the top.
+        for(let i=0;i<=max-min;i++)await press(m,'ArrowLeft');
+        m=await openMenu();at=position(m);
+        for(let step=0;step<=max-min&&(!at||at.label!==requestedEffort);step++){await press(m,'ArrowRight');m=await openMenu();at=position(m);}
+      }
+      effortVerified=Boolean(at)&&at.label===requestedEffort;
+      if(!effortVerified)throw new Error('requested effort could not be verified');
+    }
+  }
+  return {available_models:available,model_verified:modelVerified,effort_supported:effortSupported,effort_verified:effortVerified};
+}finally{try{const c=findControl();if(isOpen(c)){c.click();await sleep(120);}}catch{}}
 })()

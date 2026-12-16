@@ -99,14 +99,18 @@ impl SiteAdapter for ChatGpt {
         scripts::stop_js()
     }
     fn controls(&self, model: &str, effort: &str) -> Result<ControlPlan, String> {
-        let (index, label) = scripts::normalize_effort(effort)?;
-        if model.is_empty() && index < 0 {
+        let (model, effort) = (model.trim(), effort.trim());
+        if model.is_empty() && effort.is_empty() {
             return Ok(ControlPlan::default());
         }
+        // Names are matched against the page's own rows and slider labels, so the vocabulary is the page's.
         Ok(ControlPlan {
-            script: Some(scripts::controls_js(model, index, label)),
-            effort_label: label.to_owned(),
+            script: Some(scripts::controls_js(model, effort)),
+            effort_label: effort.to_owned(),
         })
+    }
+    fn catalog_script(&self) -> Option<String> {
+        Some(scripts::catalog_js())
     }
     fn route_prefix(&self, connector: &str) -> String {
         scripts::connector_route_prefix(connector)

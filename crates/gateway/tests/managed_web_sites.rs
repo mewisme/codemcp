@@ -196,6 +196,99 @@ async fn a_write_spawn_is_never_routed_to_gemini_and_is_refused_when_named() {
     h.shutdown().await;
 }
 
+/// The account's own picker is read by the readiness probe, shown to the caller of `agent_fanout`, checked at spawn,
+/// and what the caller picked reaches the page's pickers through the turn request.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_spawn_picks_a_model_and_effort_from_the_catalog_the_probe_read() {
+    use codemcp_web_agent::{Catalog, CatalogEffort, CatalogModel};
+    let seam = ScriptedSeam::new();
+    let model = |id: &str, aliases: &[&str], selected: bool, locked: bool| CatalogModel {
+        id: id.to_owned(),
+        label: id.to_owned(),
+        aliases: aliases.iter().map(|a| (*a).to_owned()).collect(),
+        selected,
+        locked,
+        ..CatalogModel::default()
+    };
+    let effort = |id: &str, locked: bool| CatalogEffort {
+        id: id.to_owned(),
+        label: id.to_owned(),
+        locked,
+        ..CatalogEffort::default()
+    };
+    seam.report.lock().unwrap().catalog = Some(Catalog {
+        models: vec![
+            model("fast", &[], false, false),
+            model("deep", &["neon"], true, false),
+            model("ultra", &[], false, true),
+        ],
+        efforts: vec![
+            effort("low", false),
+            effort("high", false),
+            effort("max", true),
+        ],
+    });
+    let h = harness(Opts::new("ws-catalog", seam.seams(fast_policy()))).await;
+    let mcp = h.local_mcp().init().await;
+
+    // Nothing is known before the first probe: the spawn is not refused on a guess.
+    h.ipc("managed.check", json!({})).await;
+    let fanout = mcp.call("agent_fanout", json!({})).await;
+    let backends = structured(&fanout)["capacity"]["backends"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let chatgpt = backends.iter().find(|b| b["id"] == "chatgpt-web").unwrap();
+    let ids: Vec<&str> = chatgpt["catalog"]["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["fast", "deep", "ultra"], "{chatgpt}");
+    assert_eq!(chatgpt["catalog"]["models"][2]["locked"], true);
+    assert!(backends.iter().find(|b| b["id"] == "model-api").unwrap()["catalog"].is_null());
+
+    // A choice the account does not offer, or one it shows locked, is refused with the list and starts nothing.
+    for (extra, expect) in [
+        (json!({"model": "hydrogen"}), "fast, deep, ultra"),
+        (json!({"model": "ultra"}), "locked"),
+        (json!({"effort": "extreme"}), "low, high, max"),
+        (json!({"effort": "max"}), "locked"),
+    ] {
+        let mut args = json!({"backend": "chatgpt-web", "automation": "unattended", "prompt": "x"});
+        args.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let r = mcp.call("agent_spawn", args).await;
+        assert!(is_error(&r), "{}", text(&r));
+        assert!(text(&r).contains(expect), "{}", text(&r));
+    }
+    assert_eq!(seam.count(), 0);
+
+    // A listed choice (by alias) passes and reaches the turn request.
+    let r = mcp
+        .call(
+            "agent_spawn",
+            json!({"backend": "chatgpt-web", "automation": "unattended", "prompt": "x", "model": "neon", "effort": "high"}),
+        )
+        .await;
+    assert!(!is_error(&r), "{}", text(&r));
+    let req = seam
+        .launch(0)
+        .await
+        .request
+        .lock()
+        .unwrap()
+        .clone()
+        .unwrap();
+    assert_eq!(
+        (req.model.as_str(), req.reasoning_effort.as_str()),
+        ("neon", "high")
+    );
+    h.shutdown().await;
+}
+
 /// State left by the removed Claude Web backend must not break startup, must not appear as a backend, and its files
 /// stay where the owner left them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

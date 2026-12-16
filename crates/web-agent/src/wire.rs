@@ -95,6 +95,92 @@ pub struct ChallengeProbe {
     pub login: bool,
 }
 
+/// One model as the site's own picker lists it (answer of [`crate::SiteAdapter::catalog_script`]). Page text: bounded,
+/// untrusted, never an instruction.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct CatalogModel {
+    /// Stable short name the owner of a spawn can ask for (a slug of the label).
+    pub id: String,
+    /// The label the page shows.
+    pub label: String,
+    /// The page's one-line description or version note.
+    pub note: String,
+    /// Other names the same model answers to (a codename, say).
+    pub aliases: Vec<String>,
+    /// It is the model the page has selected now.
+    pub selected: bool,
+    /// The page offers it only on a higher plan.
+    pub locked: bool,
+}
+
+/// One reasoning-effort level as the site's own control lists it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct CatalogEffort {
+    /// Stable short name (a slug of the label).
+    pub id: String,
+    /// The label the page shows.
+    pub label: String,
+    /// The page's one-line description.
+    pub note: String,
+    /// It is the level the page has selected now.
+    pub selected: bool,
+    /// The page offers it only on a higher plan.
+    pub locked: bool,
+}
+
+/// What the page lets the signed-in account choose: models and reasoning-effort levels. Read-only observation of the
+/// picker; reading it selects nothing and sends nothing.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Catalog {
+    /// Models of the picker.
+    pub models: Vec<CatalogModel>,
+    /// Effort levels offered for the model selected now (empty when the site has no such control).
+    pub efforts: Vec<CatalogEffort>,
+}
+
+impl Catalog {
+    const MAX_ITEMS: usize = 24;
+    const MAX_TEXT: usize = 120;
+
+    fn clip(s: &str) -> String {
+        s.chars()
+            .filter(|c| !c.is_control())
+            .take(Self::MAX_TEXT)
+            .collect::<String>()
+            .trim()
+            .to_owned()
+    }
+
+    /// Page text is untrusted: bounded counts and lengths, no control characters, no empty ids.
+    pub(crate) fn bounded(mut self) -> Self {
+        self.models.retain(|m| !m.id.trim().is_empty());
+        self.models.truncate(Self::MAX_ITEMS);
+        for m in &mut self.models {
+            m.id = Self::clip(&m.id);
+            m.label = Self::clip(&m.label);
+            m.note = Self::clip(&m.note);
+            m.aliases = m
+                .aliases
+                .iter()
+                .map(|a| Self::clip(a))
+                .filter(|a| !a.is_empty())
+                .take(4)
+                .collect();
+        }
+        self.efforts.retain(|e| !e.id.trim().is_empty());
+        self.efforts.truncate(Self::MAX_ITEMS);
+        for e in &mut self.efforts {
+            e.id = Self::clip(&e.id);
+            e.label = Self::clip(&e.label);
+            e.note = Self::clip(&e.note);
+        }
+        self
+    }
+}
+
 /// Result of the model / effort controls script.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]

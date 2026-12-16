@@ -498,6 +498,7 @@ pub fn good_report() -> PreflightReport {
         provider_approval_pending: false,
         privacy: String::new(),
         mention_attrs: Vec::new(),
+        catalog: None,
         detail: String::new(),
     }
 }
