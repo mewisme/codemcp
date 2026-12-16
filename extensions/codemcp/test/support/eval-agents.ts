@@ -1,5 +1,5 @@
 // A LABELLED DOUBLE of the managed-agent backend, at the one place the host cannot reach: the gateway. It implements the real tool
-// contract of `agent_spawn`, `agent_get`, `agent_wait`, `agent_cancel`, `agent_send`, `agent_fanout` (the shapes the gateway returns:
+// contract of `agent_spawn`, `agent_get`, `agent_poll`, `agent_cancel`, `agent_send`, `agent_fanout` (the shapes the gateway returns:
 // structuredContent.agentId/state/status/summary/result/attemptExited, capacity.available/effectiveParallel...) with scripted agents
 // that "work" for a while and then report a result. The real gateway side (scopes, ownership, caps, cleanup) is tested in the
 // gateway's own suite (crates/gateway/tests/eval_bridge.rs); what is under test here is the kernels' preludes and the broker.
@@ -80,7 +80,7 @@ export function fakeAgents(gw: GatewayDouble, o: FakeAgentsOptions = {}): FakeAg
       fake.toolCancels++;
       return { cancelled: true };
     }
-    if (method === "eval.toolList") return { tools: ["agent_spawn", "agent_get", "agent_wait", "agent_send", "agent_cancel", "agent_fanout", "read_file"].map((name) => ({ name, category: name === "agent_spawn" ? "control" : "read", description: `${name} (double)` })) };
+    if (method === "eval.toolList") return { tools: ["agent_spawn", "agent_get", "agent_poll", "agent_send", "agent_cancel", "agent_fanout", "read_file"].map((name) => ({ name, category: name === "agent_spawn" ? "control" : "read", description: `${name} (double)` })) };
     const tool = String(payload["tool"]);
     const args = (payload["args"] ?? {}) as Record<string, unknown>;
     switch (tool) {
@@ -104,10 +104,10 @@ export function fakeAgents(gw: GatewayDouble, o: FakeAgentsOptions = {}): FakeAg
       }
       case "agent_get":
         return out("agent", view(find(args["agentId"])));
-      case "agent_wait": {
-        const a = find(args["agentId"]);
-        if (FINAL_NOT.has(a.state)) await new Promise<void>((resolve) => { a.waiters.push(resolve); setTimeout(resolve, Number(args["timeoutMs"] ?? 20_000)).unref(); });
-        return out("agent", view(a));
+      case "agent_poll": {
+        const a = find((args["agentIds"] as unknown[])[0]);
+        if (FINAL_NOT.has(a.state)) await new Promise<void>((resolve) => { a.waiters.push(resolve); setTimeout(resolve, Number(args["timeoutMs"] ?? 25_000)).unref(); });
+        return out("agent", { agents: [view(a)] });
       }
       case "agent_cancel": {
         const a = find(args["agentId"]);

@@ -231,7 +231,7 @@ These four tools run in the gateway (not on the workspace host) and are for the 
 | `agent_reasoning` (`text` <= 512 B) | read | no | child only; one progress line, secrets redacted |
 | `agent_complete` (`status` completed/partial/blocked/cancelled, `summary` <= 1024 B, `resultMarkdown` <= 64 KiB; `result_markdown` accepted as an alias) | read | no | child only; the ONE canonical, child-attested result of the turn; identical repeat idempotent, different one refused; a blank `summary`, or `completed` without a `resultMarkdown`, is refused and records nothing |
 
-Parent tools route by id: `agent_get`, `agent_wait`, `agent_send`, `agent_cancel` with a `magent-` id go to the managed
+Parent tools route by id: `agent_get`, `agent_poll`, `agent_send`, `agent_cancel` with a `magent-` id go to the managed
 manager (everything else to the chat-task engine); `agent_list` appends `managedAgents` (and, with `tree: true`,
 `managedTree`); `agent_revive` is refused for a managed id. `agent_get` also returns `parent` and a `children` summary.
 Results carry `status`, `summary`, `resultMarkdown`, `provenance: "child-attested"` and `resultHistory` (one entry per

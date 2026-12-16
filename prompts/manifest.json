@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "digest": "9bd569dda25bd70f6bd8868dbe7e84b6cb657822c1d72c7a0804af589b8f2b5b",
+  "digest": "7a9487698ca132f858f75b01255361fa9e51412a8800414535e0d46b01f55c9b",
   "tools": [
     {
       "name": "agent_cancel",
@@ -24,8 +24,8 @@
     },
     {
       "name": "agent_fanout",
-      "revision": "6ff0a29b1b5e5f8ec967bee6dd8ba1d08fc7ceefda92253e15c48447cb987791",
-      "bytes": 769
+      "revision": "18468349e607770ad0bfd40c571ad7610cd8ac1a4a41d9c329c1107b92579e5a",
+      "bytes": 1114
     },
     {
       "name": "agent_get",
@@ -36,6 +36,11 @@
       "name": "agent_list",
       "revision": "3ce01d0b5ada2fa72ea580587b821a9ec188034c003c4efd3a2172628a8cd750",
       "bytes": 169
+    },
+    {
+      "name": "agent_poll",
+      "revision": "e4b3401e6d2f6bb99a7d48d5c65b7181ec4d00d956e4031a6131eb028df54fa9",
+      "bytes": 1221
     },
     {
       "name": "agent_reasoning",
@@ -54,13 +59,8 @@
     },
     {
       "name": "agent_spawn",
-      "revision": "2a5e85f1618bc5306806a40bdc2536f9e3fcc5f7eb26b6b7cca37dcdb5d42157",
-      "bytes": 1178
-    },
-    {
-      "name": "agent_wait",
-      "revision": "3166e33c16154e65e509c0c79f3e6dbe94da4a774f6c56219ce67a4ee4f28744",
-      "bytes": 261
+      "revision": "2b12ed3f0f43e694fb73aad49a0a8a3b2f2363698ac42a5a36ca4bd02abc94aa",
+      "bytes": 1564
     },
     {
       "name": "artifact_read",
@@ -779,7 +779,7 @@
         "agent_revive",
         "agent_list",
         "agent_get",
-        "agent_wait",
+        "agent_poll",
         "agent_send",
         "agent_cancel",
         "agent_fanout",
@@ -793,8 +793,8 @@
         "eval/tools"
       ],
       "template": false,
-      "revision": "7a372567d3db393c75dbcf3e184bfebdd50298c6d797e874f093b32f6babb1a6",
-      "bytes": 13839
+      "revision": "42c2969b149676e600494c890f59c6fb2cda1b84164f2a5a1b19bcca2f2b6e6e",
+      "bytes": 15747
     },
     {
       "id": "agents/model-api",
@@ -1243,7 +1243,7 @@
         "debug/overview"
       ],
       "template": false,
-      "revision": "ed04fd88868c247366a1ff89e0a87f4b03a1ba3722d4e83c6ffe78b273234c0f",
+      "revision": "7812f21e1fc229285eb04473c70e00daf46d1f95480c8f8acb96fcd331cec763",
       "bytes": 6991
     },
     {
@@ -1422,14 +1422,14 @@
       "tools": [
         "agent_fanout",
         "agent_spawn",
-        "agent_wait",
+        "agent_poll",
         "agent_get",
         "agent_list",
         "agent_cancel",
         "read_file"
       ],
-      "revision": "a8af1df4650c1c3569a3b39cccef7707d82fef0282a2c8a4e2388b1cd8337ce4",
-      "bytes": 1815
+      "revision": "f3e2a8d5afbe2e0be0911e1c366d7b58bd0261a5463df03d47b83480d1c26df5",
+      "bytes": 1906
     },
     {
       "name": "debug_issue",

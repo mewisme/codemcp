@@ -1728,17 +1728,19 @@ def _install_agents(kernel, bridge, tool):
                     gate["polls"] += 1
                     try:
                         if poll >= 1000:
-                            r = await call("agent_wait", {"agentId": self._id, "timeoutMs": poll}, signal)
+                            r = await call("agent_poll", {"agentIds": [self._id], "timeoutMs": poll}, signal)
+                            polled = r.structured.get("agents") if isinstance(r.structured, dict) else None
+                            raw = polled[0] if polled else {}
                         else:
-                            r = await call("agent_get", {"agentId": self._id}, signal)
+                            raw = (await call("agent_get", {"agentId": self._id}, signal)).structured
                     finally:
                         gate["polls"] -= 1
-                    self._raw = r.structured
+                    self._raw = raw
                     self._last = _agent_view(self._raw, self._id)
                     if self._last["done"]:
                         return self._last
                     if poll < 1000:
-                        await asyncio.sleep(min(0.25, max(0.0, left)))  # agent_wait takes at least a second: the tail of a wait polls
+                        await asyncio.sleep(min(0.25, max(0.0, left)))  # agent_poll takes at least a second: the tail of a wait polls
 
         def cancel(self):
             """Cancels the agent; {id, state, ..., exited}: exited says whether its tab was confirmed closed."""

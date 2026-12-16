@@ -22,6 +22,7 @@ pub mod tools;
 mod view;
 
 pub use runtime::ManagedRuntime;
+pub use view::{POLL_DEFAULT_MS, POLL_MAX_MS};
 
 use codemcp_agents::managed::RecoveryPolicy;
 use std::sync::Arc;

@@ -66,10 +66,11 @@ async fn a_full_turn_claims_works_completes_and_follows_up_in_the_same_chat() {
     c.launch.final_answer();
 
     let w = parent
-        .call("agent_wait", json!({"agentId": c.id, "timeoutMs": 5000}))
+        .call("agent_poll", json!({"agentIds": [c.id], "timeoutMs": 5000}))
         .await;
     assert!(!is_error(&w), "{}", text(&w));
-    let s = structured(&w);
+    assert_eq!(structured(&w)["allDone"], true);
+    let s = structured(&w)["agents"][0].clone();
     assert_eq!(s["status"], "completed");
     assert_eq!(s["resultMarkdown"], body);
     assert_eq!(s["provenance"], "child-attested");
@@ -110,10 +111,13 @@ async fn a_full_turn_claims_works_completes_and_follows_up_in_the_same_chat() {
     assert!(!is_error(&c.mcp.call("agent_complete", second).await));
     c.launch.final_answer();
     let w = parent
-        .call("agent_wait", json!({"agentId": c.id, "timeoutMs": 5000}))
+        .call("agent_poll", json!({"agentIds": [c.id], "timeoutMs": 5000}))
         .await;
-    assert_eq!(structured(&w)["status"], "partial");
-    let history = structured(&w)["resultHistory"].as_array().unwrap().clone();
+    assert_eq!(structured(&w)["agents"][0]["status"], "partial");
+    let history = structured(&w)["agents"][0]["resultHistory"]
+        .as_array()
+        .unwrap()
+        .clone();
     assert_eq!(history.len(), 1);
     assert_eq!(history[0]["resultMarkdown"], body);
 

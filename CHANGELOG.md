@@ -29,6 +29,12 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
   agent limit. Two owner ceilings keep subagents on mid-tier models: `maxModelTier` (default 3, balanced; flagships such as
   Astra, Carbon and the `Pro` variants need 4) and `maxEffort` (default `high`), set per backend from the Backends page or
   `managed.configure`.
+- **`agent_poll` replaces `agent_wait`**: `agent_poll {agentIds, timeoutMs?}` polls one or many agents (up to 16; managed
+  agents and chat tasks in separate calls) and answers with each agent's state, latest progress and result, plus `allDone`,
+  `pending`, `pendingIds` and a `next` sentence telling the model to poll again with the pending ids while any is still working.
+  It waits at most 30 s (default 25 s, under a client's tool-call limit) and returns early when an agent that was going ends.
+  The managed-agents guide, `agent_spawn` and `agent_fanout` now tell a model to split a heavy job into independent scopes,
+  ask `agent_fanout` for batches, spawn one agent per scope and poll them all until done before answering. `agent_wait` is removed.
 - **Managed agents whose connection changes between calls** (Gemini opens a new MCP session for each tool call):
   `agent_reasoning`, `agent_checkpoint` and `agent_complete` accept the agent's `agentId` and `claimToken`; a call that proves
   them takes over the claimed attempt, so the agent can complete. The bootstrap tells web agents to pass both on those

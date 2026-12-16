@@ -41,8 +41,8 @@ if (mode === "spawn") {
   const deadline = Date.now() + 12 * 60_000;
   let last = "";
   while (Date.now() < deadline) {
-    const w = await call("agent_wait", { agentId, timeoutMs: 20000 });
-    const a = sc(w).agent ?? sc(w);
+    const w = await call("agent_poll", { agentIds: [agentId], timeoutMs: 25000 });
+    const a = sc(w).agents?.[0] ?? sc(w);
     const line = JSON.stringify({ state: a.state, attempt: a.attempt, turn: a.turn, reason: a.statusReason, progress: (a.progress?.reasoning ?? a.progress ?? []).slice?.(-3) });
     if (line !== last) console.log("STATE", line);
     last = line;

@@ -29,7 +29,7 @@ Prefer the call that returns an id and a status tool over one call that waits fo
 
 ## Deadlines
 
-Every call has a deadline: 30 seconds for ordinary tools, the command timeout plus 15 seconds for `run_command` and `test_run` (the timeout counts at most 10 minutes there), the cell timeout plus a margin for `eval`, and the wait time plus 15 seconds for `agent_wait`. A call that has not finished by then fails with `DeadlineExceeded`. Starting a resource (`process_start`, `test_run` with `wait: false`, `debug_launch`) returns quickly and the resource keeps its own limits (for example `timeoutMs` of a process, at most 1 hour).
+Every call has a deadline: 30 seconds for ordinary tools, the command timeout plus 15 seconds for `run_command` and `test_run` (the timeout counts at most 10 minutes there), the cell timeout plus a margin for `eval`, and the wait time plus 15 seconds for `agent_poll`. A call that has not finished by then fails with `DeadlineExceeded`. Starting a resource (`process_start`, `test_run` with `wait: false`, `debug_launch`) returns quickly and the resource keeps its own limits (for example `timeoutMs` of a process, at most 1 hour).
 
 ## Cancellation and stop states
 

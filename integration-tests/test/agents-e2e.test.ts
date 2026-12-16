@@ -142,11 +142,13 @@ describe("browser chat tasks through the whole chain", () => {
     expect(plain["result"].resultType).toBe("complete");
     const agentId = plain["result"].structuredContent.agentId as string;
     expect(plain["result"].structuredContent._task).toBeUndefined();
-    const waiting = await rpc(ep, "tools/call", { name: "agent_wait", arguments: { agentId, timeoutMs: 20000 } }, false);
-    expect(waiting["result"].structuredContent).toMatchObject({ state: "needs_user_action", waitingForPerson: true });
+    const waiting = await rpc(ep, "tools/call", { name: "agent_poll", arguments: { agentIds: [agentId], timeoutMs: 20000 } }, false);
+    expect(waiting["result"].structuredContent).toMatchObject({ waitingForPerson: true, allDone: false });
+    expect(waiting["result"].structuredContent.agents[0]).toMatchObject({ state: "needs_user_action", waitingForPerson: true });
     a.handBack(agentId, "second reply");
-    const waited = await rpc(ep, "tools/call", { name: "agent_wait", arguments: { agentId, timeoutMs: 20000 } }, false);
-    expect(waited["result"].structuredContent).toMatchObject({ state: "idle", result: "second reply", untrusted: true });
+    const waited = await rpc(ep, "tools/call", { name: "agent_poll", arguments: { agentIds: [agentId], timeoutMs: 20000 } }, false);
+    expect(waited["result"].structuredContent).toMatchObject({ allDone: true });
+    expect(waited["result"].structuredContent.agents[0]).toMatchObject({ state: "idle", result: "second reply", untrusted: true });
     expect(waited["result"].content[0].text).toContain("UNTRUSTED CHAT REPLY");
   }, 90_000);
 
@@ -160,18 +162,18 @@ describe("browser chat tasks through the whole chain", () => {
     await client.connect(new StreamableHTTPClientTransport(new URL(ep.url), { requestInit: { headers: { authorization: `Bearer ${ep.token}` } } }));
     cleanup.push(() => client.close());
     const names = (await client.listTools()).tools.map((t) => t.name);
-    expect(names).toEqual(expect.arrayContaining(["agent_spawn", "agent_wait", "agent_cancel", "agent_send"]));
+    expect(names).toEqual(expect.arrayContaining(["agent_spawn", "agent_poll", "agent_cancel", "agent_send"]));
     expect(names).not.toContain("agent_integrate");
     expect(names).not.toContain("agent_discard");
     const sp = await client.callTool({ name: "agent_spawn", arguments: { backend: "chatgpt-web", prompt: "needs a human" } });
     expect(sp.isError).toBe(false);
     const agentId = (sp.structuredContent as any).agentId as string;
-    const waiting = await client.callTool({ name: "agent_wait", arguments: { agentId, timeoutMs: 5000 } });
-    expect(waiting.structuredContent).toMatchObject({ state: "needs_user_action", waitingForPerson: true });
+    const waiting = await client.callTool({ name: "agent_poll", arguments: { agentIds: [agentId], timeoutMs: 5000 } });
+    expect(waiting.structuredContent).toMatchObject({ waitingForPerson: true, agents: [{ state: "needs_user_action" }] });
     const c = await client.callTool({ name: "agent_cancel", arguments: { agentId } });
     expect(c.isError).toBe(false);
-    const done = await client.callTool({ name: "agent_wait", arguments: { agentId, timeoutMs: 15000 } });
-    expect((done.structuredContent as any).state).toBe("cancelled");
+    const done = await client.callTool({ name: "agent_poll", arguments: { agentIds: [agentId], timeoutMs: 15000 } });
+    expect(done.structuredContent).toMatchObject({ agents: [{ state: "cancelled" }] });
     const blocked = await client.callTool({ name: "agent_spawn", arguments: { backend: "claude-web", prompt: "alone", automation: "unattended" } });
     // claude-web is not a backend: the spawn is refused by name, not recorded.
     expect(blocked.isError).toBe(true);

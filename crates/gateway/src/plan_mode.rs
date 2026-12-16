@@ -50,7 +50,7 @@ fn is_agent_tool(tool: &str) -> bool {
         tool,
         "agent_list"
             | "agent_get"
-            | "agent_wait"
+            | "agent_poll"
             | "agent_send"
             | "agent_cancel"
             | "agent_spawn"

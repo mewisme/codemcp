@@ -31,8 +31,8 @@ pub enum Route {
     ChildTool,
     /// `agent_get` of a managed agent.
     Get,
-    /// `agent_wait` of a managed agent.
-    Wait,
+    /// `agent_poll` of managed agents.
+    Poll,
     /// `agent_list`: the host's list plus the managed agents.
     List,
     /// `agent_send` to a managed agent.
@@ -51,6 +51,8 @@ pub fn route(tool: &str, args: &Value) -> Result<Route, ProtocolError> {
         .get("agentId")
         .and_then(Value::as_str)
         .is_some_and(|i| i.starts_with("magent-"));
+    let polled = super::view::poll_ids(args);
+    let managed_polled = polled.iter().filter(|i| i.starts_with("magent-")).count();
     let s = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("");
     Ok(match tool {
         "agent_spawn" => {
@@ -68,7 +70,13 @@ pub fn route(tool: &str, args: &Value) -> Result<Route, ProtocolError> {
         "agent_claim" => Route::Claim,
         t if is_child_tool(t) => Route::ChildTool,
         "agent_get" if managed_id => Route::Get,
-        "agent_wait" if managed_id => Route::Wait,
+        "agent_poll" if managed_polled == polled.len() && !polled.is_empty() => Route::Poll,
+        "agent_poll" if managed_polled > 0 => {
+            return Err(ProtocolError::new(
+                ErrorCode::InvalidRequest,
+                "poll managed agents (magent-...) and chat tasks in separate agent_poll calls",
+            ));
+        }
         "agent_send" if managed_id => Route::Send,
         "agent_cancel" if managed_id => Route::Cancel,
         "agent_revive" if managed_id => Route::Revive,
@@ -373,7 +381,7 @@ impl ManagedRuntime {
                 let v = self.parent_view(ctx, s("agentId"))?;
                 Ok(reply(agent_text(&v), agent_structured(&v)))
             }
-            Route::Wait => self.wait(ctx, env).await,
+            Route::Poll => self.poll(ctx, env).await,
             Route::Send => {
                 let m = self.manager_or_err()?;
                 let effects = m
@@ -577,7 +585,7 @@ impl ManagedRuntime {
         st["_task"] = task_view(&v);
         Ok(reply(
             format!(
-                "{} managed agent {} ({}). It works unattended {}. Use agent_wait or agent_get with agentId {}.",
+                "{} managed agent {} ({}). It works unattended {}. Poll it with agent_poll (agentIds [\"{}\"], together with your other agents). Do not answer the user while any agent is still working.",
                 if out.created { "Started" } else { "Found" },
                 out.agent_id,
                 out.state.as_str(),

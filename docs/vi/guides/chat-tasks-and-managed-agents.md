@@ -25,9 +25,9 @@ CodeMCP cho phép MCP client tạo một **chat task**: một hội thoại tron
 | `agent_send` | control | Có; chuẩn bị message mới để user gửi cùng chat |
 | `agent_revive` | control | Có mỗi lần; **conversation mới**, không gửi lại prompt cũ |
 | `agent_cancel` | control | Không; chỉ ngừng chờ và đóng tab |
-| `agent_list`, `agent_get`, `agent_wait` | read | Không |
+| `agent_list`, `agent_get`, `agent_poll` | read | Không |
 
-- `agent_spawn` trả nhanh. `agent_wait` trả khi có reply/kết thúc; nếu đang cần người, trả ngay `waitingForPerson:true`, không giữ MCP call đợi hàng chục phút.
+- `agent_spawn` trả nhanh. `agent_poll {agentIds}` trả khi mọi task đã xong hoặc một task đang chạy kết thúc; nếu đang cần người, trả ngay `waitingForPerson:true`, không giữ MCP call đợi hàng chục phút.
 - `outputSchema` JSON Schema: yêu cầu người dùng dán **một JSON value duy nhất**; sai schema làm task fail nhưng vẫn giữ raw text, đúng → `resultJson`.
 - Giới hạn: **2 task đồng thời**, 1/provider, 16 queued, một tầng child (`parentId`), mặc định 30 phút/turn, giữ 100 task finished. `idempotencyKey` cho retry spawn trả cùng task.
 - Ownership: task thuộc principal đã tạo, principal khác thấy `unknown agent`. Owner trong editor xem/hủy mọi task qua **Chat Tasks** hoặc **CodeMCP: Show Chat Tasks…**.
@@ -48,7 +48,7 @@ MCP Tasks mapping: `working` cho ba state đầu, `input_required` cho hai state
 
 ### MCP Tasks extension `io.modelcontextprotocol/tasks`
 
-Client modern có khai báo extension nhận `CreateTaskResult` (`resultType:"task"`, `taskId` là ID task) từ `agent_spawn` và dùng `tasks/get`/`tasks/update`/`tasks/cancel`. Client không khai báo nhận result thường và dùng `agent_wait/get`. Task method không declare → `-32021`; unknown/foreign → `-32602`. `tasks/get`/`tasks/cancel` không mở prompt, chỉ tới active window. Client polling; chưa triển khai `subscriptions/listen`.
+Client modern có khai báo extension nhận `CreateTaskResult` (`resultType:"task"`, `taskId` là ID task) từ `agent_spawn` và dùng `tasks/get`/`tasks/update`/`tasks/cancel`. Client không khai báo nhận result thường và dùng `agent_poll/get`. Task method không declare → `-32021`; unknown/foreign → `-32602`. `tasks/get`/`tasks/cancel` không mở prompt, chỉ tới active window. Client polling; chưa triển khai `subscriptions/listen`.
 
 ### Vòng đời
 
@@ -158,7 +158,7 @@ Mỗi lỗi nêu tên điều kiện còn thiếu (chưa đăng nhập, không t
 3. Model của agent web gọi **`agent_claim {agentId, claimToken}`** qua connector của bạn. Cần một MCP session: claim gắn `(principal, session)` vào attempt bằng một thao tác compare-and-consume nguyên tử. Mọi lỗi (giả, hết hạn, phát lại, từ session của chính parent, sai attempt, đã fenced, stateless, session đã gắn) đều trả `claim rejected`; lý do thật chỉ có trong audit. Owner view cho thấy child kết nối thế nào (`claimedVia`).
 4. Session đã gắn là một *child*. Ở mỗi lời gọi, quyền của nó được suy lại từ trạng thái đã lưu: session phải gắn với attempt đang được claim, agent `working`, workspace và generation không đổi, tool được delegate, nằm trong scope và policy ([Tools](../reference/tools.md)). Child đã fenced, kết thúc hoặc bị thay không gọi được gì và không bao giờ lấy lại quyền của connector owner. Full Control và session grant bỏ qua prompt, không bỏ qua claim, scope hay policy; lời gọi có tác động vẫn hỏi chủ sở hữu và prompt mang `agentId` và `attempt`. Ràng buộc sống lâu hơn agent: session tombstone (`session_tombstones`, giữ ít nhất 30 ngày sau khi agent bị prune, có giới hạn) giữ session của child đã bị prune vẫn là child. Khi managed store không dùng được hoặc tra cứu ràng buộc lỗi, mọi lời gọi bị từ chối. MCP Tasks (`tasks/get|update|cancel`) thuộc về owner: session là hoặc từng là child nhận "unknown task". Lời gọi của child được ghi vào audit (`agentId`, `attempt`).
 5. Child báo cáo bằng `agent_reasoning` (dòng tiến độ), `agent_checkpoint` (ghi chú phục hồi) và kết thúc turn bằng **`agent_complete {status, summary, resultMarkdown}`**. Đây là kết quả duy nhất: được lưu là **child-attested**, không bao giờ "verified". Lặp lại y hệt thì idempotent, khác thì bị từ chối. Báo cáo rỗng không phải kết quả: `summary` trống bị từ chối, `status:"completed"` thiếu `resultMarkdown` cũng vậy (`partial`, `blocked`, `cancelled` có thể chỉ có summary); lời gọi bị từ chối không đổi gì và agent tiếp tục làm. Văn bản trên trang chat không bao giờ là kết quả; nó được giữ như chẩn đoán có giới hạn, không tin cậy (`lastVisibleReply`, owner view và `agent_get`).
-6. Parent đọc bằng `agent_get` / `agent_wait` (long poll, `timeoutMs` 1–60 giây; `working` không phải hoàn tất), tiếp tục bằng `agent_send` (follow-up trong **cùng chat**, hoặc cùng vòng lặp model: cùng attempt, cùng session, không claim lại) và dừng bằng `agent_cancel` (fence trước, rồi dừng sinh và đóng tab; câu trả lời cho biết tab đã được xác nhận đóng chưa). `agent_list` thêm mảng `managedAgents`. `agent_revive` bị từ chối với managed id. MCP Tasks ánh xạ managed agent về cùng trạng thái (bên dưới).
+6. Parent đọc bằng `agent_get` hoặc `agent_poll` (`agentIds` của một hay nhiều agent, long poll, `timeoutMs` 1–30 giây; `working` không phải hoàn tất), tiếp tục bằng `agent_send` (follow-up trong **cùng chat**, hoặc cùng vòng lặp model: cùng attempt, cùng session, không claim lại) và dừng bằng `agent_cancel` (fence trước, rồi dừng sinh và đóng tab; câu trả lời cho biết tab đã được xác nhận đóng chưa). `agent_list` thêm mảng `managedAgents`. `agent_revive` bị từ chối với managed id. MCP Tasks ánh xạ managed agent về cùng trạng thái (bên dưới).
 
 Mỗi attempt hiển thị **backend**, **route** (với `model-api`: endpoint, tài khoản, model và effort) và **usage** (request, token, tool call, thời gian) trong `agent_get`, owner view và các trang Agent backends, Managed Agents. Không bao giờ tính giá tiền.
 
@@ -192,7 +192,7 @@ Nếu managed-agent database hỏng và bị reset, các tombstone mất theo: c
 **Workflow đã kiểm chứng: hai review độc lập**
 1. `agent_fanout {tasks:[{id:"api",reads:["src/api"]},{id:"ui",reads:["src/ui"]}]}` → một batch có hai review read-only.
 2. Hai `agent_spawn` scope `["read"]`, mỗi prompt yêu cầu file/line, mỗi call owner phê duyệt; hai child có Temporary Chat/MCP session riêng.
-3. `agent_wait` cho từng child. Kết quả là `child-attested`; `working` chưa có result; text web không phải result.
+3. `agent_poll` cho tất cả id, gọi lại cho tới khi `allDone`. Kết quả là `child-attested`; `working` chưa có result; text web không phải result.
 4. Parent **tự đọc và xác minh file/dòng** trước khi tổng hợp.
 5. Không ghi tự động; write conflict được fanout tách đợt, fix do parent hoặc child được duyệt riêng thực hiện.
 

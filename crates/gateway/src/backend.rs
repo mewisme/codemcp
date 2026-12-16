@@ -1025,11 +1025,11 @@ fn deadline_ms(tool: &str, args: &Value) -> u64 {
             + 15_000
     } else if let Some(ms) = crate::browser_tools::deadline_ms(tool, args) {
         ms
-    } else if tool == "agent_wait" {
+    } else if tool == "agent_poll" {
         args.get("timeoutMs")
             .and_then(Value::as_u64)
-            .unwrap_or(20_000)
-            .min(60_000)
+            .unwrap_or(crate::managed::POLL_DEFAULT_MS)
+            .min(crate::managed::POLL_MAX_MS)
             + 15_000
     } else {
         CALL_DEADLINE_MS

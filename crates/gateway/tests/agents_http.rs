@@ -202,8 +202,8 @@ async fn task_handles_go_only_to_declaring_clients_and_tasks_are_bound_to_the_ac
     assert_eq!(log.prompts.load(Relaxed), 3);
     tool(
         &m,
-        "agent_wait",
-        json!({"agentId": "agent-1", "timeoutMs": 1000}),
+        "agent_poll",
+        json!({"agentIds": ["agent-1"], "timeoutMs": 1000}),
         false,
     )
     .await;

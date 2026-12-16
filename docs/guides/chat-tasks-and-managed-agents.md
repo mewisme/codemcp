@@ -43,10 +43,11 @@ private storage (never inside the project).
 | `agent_send` | control | yes (queued for the person to send in the same chat) |
 | `agent_revive` | control | yes, every time (a NEW conversation; the old prompt is not resubmitted) |
 | `agent_cancel` | control | no (it only stops waiting; the editor closes the chat tab) |
-| `agent_list`, `agent_get`, `agent_wait` | read | no |
+| `agent_list`, `agent_get`, `agent_poll` | read | no |
 
-- `agent_spawn` returns promptly. `agent_wait` returns as soon as the task has a reply or ends, and returns a task that
-  waits for the person at once with `waitingForPerson: true` (a human is not waited out inside a tool call).
+- `agent_spawn` returns promptly. `agent_poll {agentIds}` returns as soon as every listed task is over or one that was
+  going ends, and returns a task that waits for the person at once with `waitingForPerson: true` (a human is not waited
+  out inside a tool call).
 - `outputSchema` (JSON Schema): the person is shown that the reply must be only a JSON value; a wrong reply fails the
   task and keeps the raw text, a valid one is returned as `resultJson`.
 - Limits: 2 tasks running at once (1 per provider), 16 queued, one child level (`parentId`), 30 minutes per turn by
@@ -75,7 +76,7 @@ first three, `input_required` for the two waiting states, `completed` for `idle`
 
 Modern-era clients that declare the extension receive a `CreateTaskResult` (`resultType: "task"`, `taskId` = the task
 id) from `agent_spawn` and use `tasks/get`, `tasks/update`, `tasks/cancel`; everyone else gets an ordinary result and
-uses `agent_wait` / `agent_get`. Task methods without the declaration fail with `-32021`; unknown and foreign tasks fail
+uses `agent_poll` / `agent_get`. Task methods without the declaration fail with `-32021`; unknown and foreign tasks fail
 with `-32602`. `tasks/get` and `tasks/cancel` never prompt and go to the active window only. Clients poll;
 `subscriptions/listen` is not implemented.
 
@@ -282,7 +283,8 @@ run is not confined to the paths (see [security](../concepts/security.md)).
    refused, and so is `status: "completed"` without a `resultMarkdown` (a `partial`, `blocked` or `cancelled` outcome may be the summary
    alone); a refused call changes nothing and the agent keeps working. The text on a chat page is never the result; it is kept as a
    bounded, untrusted diagnostic (`lastVisibleReply`, owner view and `agent_get`).
-6. The parent reads it with `agent_get` / `agent_wait` (long poll, `timeoutMs` 1-60 s; `working` is never completion), continues with
+6. The parent reads it with `agent_get` or `agent_poll` (`agentIds` of one or many agents, long poll, `timeoutMs` 1-30 s; `working` is
+   never completion), continues with
    `agent_send` (a follow-up into the **same chat**, or the same model loop: same attempt, same session, no new claim) and stops it
    with `agent_cancel` (fence first, then stop generation and close the tab; the answer says whether the tab was confirmed closed).
    `agent_list` appends a `managedAgents` array. `agent_revive` is refused for a managed id. MCP Tasks map managed agents to the same
@@ -365,11 +367,27 @@ same task: the agent, not the attempt, is what the parent holds.
 2. Two `agent_spawn` calls (`scopes: ["read"]`, a prompt that asks for findings with file and line, each approved by the
    owner). Each child gets its own Temporary Chat and claims with its own MCP session; neither can see or complete the
    other.
-3. `agent_wait` on each. The result is that child's own attested report (`provenance: "child-attested"`); a `working`
-   agent has no result, and the page text is not one.
+3. `agent_poll` with both ids, again and again until `allDone` (see below). The result is each child's own attested report
+   (`provenance: "child-attested"`); a `working` agent has no result, and the page text is not one.
 4. The parent opens the cited files itself to verify what it will rely on, then writes the summary in its own words.
 5. Nothing writes automatically: tasks that write overlapping paths are serialised by the advice, and a fix is made by
    the parent (or a later, separately approved agent), never by two reviewers at once.
+
+### Waiting for agents: `agent_poll`
+
+A tool call ends when the client's timeout does, and the model's answer to the user ends the session, so a parent that
+calls one long wait and answers has lost every agent still working. `agent_poll {agentIds, timeoutMs?}` is built for a
+loop: one call covers up to 16 agents (managed or chat tasks, in separate calls), waits at most 30 s (default 25 s, kept
+under the client's limit) and returns the state and latest progress of each agent, the result of each finished one,
+`allDone`, `pending`, `pendingIds` and a `next` sentence. While `allDone` is false the parent calls it again with
+`pendingIds`; the text of the answer says so too. It returns early when an agent that was still going ends; one that was
+over before the call is reported but does not cut the wait short. A session may run several rounds of spawn, poll and
+summarize.
+
+For a heavy job (an audit of a whole project, a review of many crates) the guide `codemcp://help/agents/managed` tells the
+parent to split it into independent scopes (a crate, a directory or a concern such as security or tests), ask
+`agent_fanout` for the batches, spawn one agent per scope and poll them all. Queued agents (more scopes than `maxAgents`)
+are part of the same poll.
 
 ### Starting agents from code (`eval`)
 

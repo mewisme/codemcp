@@ -189,7 +189,7 @@ Both languages have `agent`, `wait` and `workpool`, built on the bridge above (n
   `backend`, `model`, `effort`, `workload` (`light`, `coding`, `reasoning`, `multimodal`), `budget` (`maxTurns`, `maxToolCalls`,
   `maxTokens`, `maxWallSeconds`) and `policy` (tool and path restrictions, see [tools](tools.md#managed-child-tools-and-managed-agent-parent-tools)),
   passed on unchanged; `model`, `effort`, `workload` and `budget` steer a `model-api` agent and other backends ignore them
-  (Python: `backend=`, `model=`, `effort=`, `workload=`, `budget=`, `policy=`). The handle's members are exactly the parent tools the backend has: `agent_get` (`status`, `output`), `agent_wait`
+  (Python: `backend=`, `model=`, `effort=`, `workload=`, `budget=`, `policy=`). The handle's members are exactly the parent tools the backend has: `agent_get` (`status`, `output`), `agent_poll`
   (`wait`), `agent_cancel`, `agent_send`. Every call is its own gateway-decided child of the `eval` operation: `agent_spawn` and
   `agent_send` ask the person like a direct call.
 - **No more authority than the parent.** `scopes` is a subset of the credential's own `read`, `write`, `execute`, `network` (default

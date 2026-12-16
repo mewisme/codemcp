@@ -199,7 +199,7 @@ Bốn tool dưới đây xử lý trong **gateway**, chỉ cho child session:
 | `agent_reasoning` (`text` ≤512 B) | read | no | Child gửi một dòng tiến trình, có redaction |
 | `agent_complete` (`status` completed/partial/blocked/cancelled, `summary` ≤1024 B, `resultMarkdown` ≤64 KiB; alias `result_markdown`) | read | no | Một kết quả có thẩm quyền của turn do child tự xác nhận (`child-attested`); repeat y hệt idempotent, repeat khác bị từ chối. Summary trống hoặc `completed` thiếu resultMarkdown bị từ chối, không ghi |
 
-Parent `agent_get`/`agent_wait`/`agent_send`/`agent_cancel` khi ID bắt đầu `magent-` chuyển tới managed manager, ID khác tới chat-task engine. `agent_list` thêm `managedAgents`, với `tree:true` còn `managedTree`. `agent_revive` không áp dụng managed ID. `agent_get` còn `parent` và `children`. Result có `status`/`summary`/`resultMarkdown`/`provenance:"child-attested"`/`resultHistory`, trong khi `lastVisibleReply` chỉ là text untrusted của trang, **không phải result**.
+Parent `agent_get`/`agent_poll`/`agent_send`/`agent_cancel` khi ID bắt đầu `magent-` chuyển tới managed manager, ID khác tới chat-task engine. `agent_list` thêm `managedAgents`, với `tree:true` còn `managedTree`. `agent_revive` không áp dụng managed ID. `agent_get` còn `parent` và `children`. Result có `status`/`summary`/`resultMarkdown`/`provenance:"child-attested"`/`resultHistory`, trong khi `lastVisibleReply` chỉ là text untrusted của trang, **không phải result**.
 
 `agent_spawn` và `agent_send` có MCP Tasks handle nếu client khai báo extension: task ID `<agentId>.<turn>`, `tasks/cancel` fence-first giống `agent_cancel`, handle từ turn cũ chỉ có thể đọc.
 

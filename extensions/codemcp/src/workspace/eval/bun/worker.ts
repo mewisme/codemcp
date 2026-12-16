@@ -925,12 +925,17 @@ class Agent {
       if (activePolls >= POLL_SLOTS) continue;
       activePolls++;
       try {
-        const r = poll >= 1000 ? await callAbortable("agent_wait", { agentId: this.id, timeoutMs: poll }, signal) : await callAbortable("agent_get", { agentId: this.id }, signal);
+        let r: Record<string, unknown>;
+        if (poll >= 1000) {
+          r = await callAbortable("agent_poll", { agentIds: [this.id], timeoutMs: poll }, signal);
+          const agents = (r["structured"] as { agents?: unknown[] } | undefined)?.agents;
+          r = { ...r, structured: agents?.[0] ?? {} };
+        } else r = await callAbortable("agent_get", { agentId: this.id }, signal);
         if (this.#remember(r).done) return this.#last as AgentView;
       } finally {
         activePolls--;
       }
-      if (poll < 1000) await sleep(Math.min(250, Math.max(0, left ?? 0))); // agent_wait takes at least a second: the tail of a wait polls
+      if (poll < 1000) await sleep(Math.min(250, Math.max(0, left ?? 0))); // agent_poll takes at least a second: the tail of a wait polls
     }
   }
 

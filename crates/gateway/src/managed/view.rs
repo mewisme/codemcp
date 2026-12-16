@@ -1,5 +1,5 @@
 //! How managed agents are shown to their parent: the MCP Task object, the text and structured replies, the agent
-//! tree, `agent_get`/`agent_wait`/`agent_list` and the MCP Tasks operations.
+//! tree, `agent_get`/`agent_poll`/`agent_list` and the MCP Tasks operations.
 
 use super::runtime::ManagedRuntime;
 use super::tools::{invalid, managed_error};
@@ -142,6 +142,71 @@ pub fn agent_structured(v: &Value) -> Value {
     s
 }
 
+/// Longest time one `agent_poll` waits. Kept under the time an MCP client lets one tool call run, so that the call is
+/// answered before it is given up on.
+pub const POLL_MAX_MS: u64 = 30_000;
+/// Default wait of `agent_poll`.
+pub const POLL_DEFAULT_MS: u64 = 25_000;
+
+/// The agent ids of an `agent_poll` call, without repeats, in the order given.
+pub fn poll_ids(args: &Value) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    for id in args
+        .get("agentIds")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        if !ids.iter().any(|i| i == id) {
+            ids.push(id.to_owned());
+        }
+    }
+    ids
+}
+
+/// The answer of `agent_poll`: one entry per agent, whether all are over, which are not, and what to do next. The
+/// instruction is part of the data because a model reads it with the result, where a tool description is long gone.
+fn poll_reply(views: &[Value], over: &[bool], timed_out: bool) -> Value {
+    let pending: Vec<&str> = views
+        .iter()
+        .zip(over)
+        .filter(|(_, o)| !**o)
+        .filter_map(|(v, _)| v["id"].as_str())
+        .collect();
+    let next = if pending.is_empty() {
+        "All agents are over. Read each result (it is the agent's own report, not verified: open the files it cites), then write your own answer.".to_owned()
+    } else {
+        format!(
+            "NOT FINISHED: {} agent(s) still working. Call agent_poll again now with agentIds {} and do not answer the user yet: an answer given now ends the session without their results.",
+            pending.len(),
+            json!(pending)
+        )
+    };
+    let mut lines = Vec::new();
+    for (v, o) in views.iter().zip(over) {
+        lines.push(format!(
+            "--- {} [{}]{}\n{}",
+            v["id"].as_str().unwrap_or(""),
+            v["state"].as_str().unwrap_or(""),
+            if *o { "" } else { " (no result yet)" },
+            agent_text(v)
+        ));
+    }
+    let agents: Vec<Value> = views.iter().map(agent_structured).collect();
+    reply(
+        format!("{}\n\n{next}", lines.join("\n\n")),
+        json!({
+            "agents": agents,
+            "allDone": pending.is_empty(),
+            "pending": pending.len(),
+            "pendingIds": pending,
+            "timedOut": timed_out,
+            "next": next,
+        }),
+    )
+}
+
 pub(super) fn is_final_for_wait(state: &str) -> bool {
     !matches!(
         state,
@@ -176,42 +241,46 @@ impl ManagedRuntime {
 
     // ---- wait and list -------------------------------------------------------------------------------------------
 
-    pub(super) async fn wait(
+    /// `agent_poll` of managed agents: the state of every listed agent. It returns at once when all of them are over,
+    /// and otherwise when one that was still going at the start ends, or when the wait runs out. A listed agent that
+    /// was over already is reported but does not end the wait, so polling again never returns instantly for it.
+    pub(super) async fn poll(
         &self,
         ctx: &CallCtx,
         env: &ExecutionEnvelope,
     ) -> Result<Value, ProtocolError> {
         let m = self.manager_or_err()?;
-        let id = env
-            .args
-            .get("agentId")
-            .and_then(Value::as_str)
-            .unwrap_or("");
+        let ids = poll_ids(&env.args);
         let ms = env
             .args
             .get("timeoutMs")
             .and_then(Value::as_u64)
-            .unwrap_or(20_000)
-            .clamp(1000, 60_000);
+            .unwrap_or(POLL_DEFAULT_MS)
+            .clamp(1000, POLL_MAX_MS);
         let end = Instant::now() + Duration::from_millis(ms);
         let notify = m.subscribe();
+        let mut over_at_start: Option<Vec<bool>> = None;
         loop {
             let notified = notify.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            let v = self.parent_view(ctx, id)?;
-            let done = is_final_for_wait(v["state"].as_str().unwrap_or(""));
+            let views = ids
+                .iter()
+                .map(|id| self.parent_view(ctx, id))
+                .collect::<Result<Vec<_>, _>>()?;
+            let over: Vec<bool> = views
+                .iter()
+                .map(|v| is_final_for_wait(v["state"].as_str().unwrap_or("")))
+                .collect();
+            let first = over_at_start.get_or_insert_with(|| over.clone());
+            let all = over.iter().all(|o| *o);
+            let progressed = over
+                .iter()
+                .zip(first.iter())
+                .any(|(now, then)| *now && !*then);
             let left = end.saturating_duration_since(Instant::now());
-            if done || left.is_zero() {
-                let mut st = agent_structured(&v);
-                st["timedOut"] = json!(!done);
-                let head = if done {
-                    String::new()
-                } else {
-                    "Still working (a working agent has no result yet); call agent_wait again.\n"
-                        .to_owned()
-                };
-                return Ok(reply(format!("{head}{}", agent_text(&v)), st));
+            if all || progressed || left.is_zero() {
+                return Ok(poll_reply(&views, &over, !all && !progressed));
             }
             tokio::select! {
                 () = &mut notified => {}

@@ -2,4 +2,6 @@ Create a task for a provider. By default (`automation: "interactive"`) it is a C
 
 `automation: "unattended"` starts an autonomous MANAGED agent on a backend the owner enabled (web chat `chatgpt-web`, `gemini-web`, or model API `model-api`). Omit `backend` to use the first enabled backend of the owner's routing order whose scope ceiling covers `scopes`; a failed attempt is retried on the next backend, one attempt per backend. Default scope read only; the result is child-attested, not verified; approval is never a session grant and shows the whole task, backend, scopes, restrictions and budgets. Optional: `policy` (tool allow/deny, path globs), `model`, `effort`, `workload`, `budget`. On a web chat backend pick `model` and `effort` from the backend's `catalog` in `agent_fanout` (see the guide).
 
-Never put secrets in `prompt`. Subject to the permission mode. Then `agent_wait`. Help: codemcp://help/agents/managed.
+A heavy job (an audit, a review of many crates or modules, a broad investigation) is not one agent: split it into independent scopes (a crate, a directory, a concern such as security or tests), call `agent_fanout` with those `tasks`, spawn one agent per scope, then follow with `agent_poll` on all of them until `allDone`. Do not answer the user before then.
+
+Never put secrets in `prompt`. Subject to the permission mode. Then `agent_poll` with every id you started. Help: codemcp://help/agents/managed.

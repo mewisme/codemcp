@@ -697,10 +697,10 @@ fn catalogue() -> Vec<ToolDef> {
             category: Category::Read,
         },
         ToolDef {
-            name: "agent_wait",
-            title: "Wait for agent",
-            description: doc("agent_wait"),
-            input_schema: json!({"type": "object", "properties": {"agentId": {"type": "string", "minLength": 1, "maxLength": 64}, "timeoutMs": {"type": "integer", "minimum": 1000, "maximum": 60000}}, "required": ["agentId"], "additionalProperties": false}),
+            name: "agent_poll",
+            title: "Poll agents",
+            description: doc("agent_poll"),
+            input_schema: json!({"type": "object", "properties": {"agentIds": {"type": "array", "minItems": 1, "maxItems": 16, "items": {"type": "string", "minLength": 1, "maxLength": 64}, "description": "The agents to poll: one id, or all the agents you started."}, "timeoutMs": {"type": "integer", "minimum": 1000, "maximum": 30000, "description": "How long this call may wait for news. Default 25000."}}, "required": ["agentIds"], "additionalProperties": false}),
             category: Category::Read,
         },
         ToolDef {

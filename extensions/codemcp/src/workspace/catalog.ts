@@ -619,18 +619,39 @@ async function agentSpawn(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<
   const agent = agentCall(c, env, "spawn", pickArgs(a, ["backend", "prompt", "automation", "parentId", "timeoutMs", "idempotencyKey", "outputSchema"]));
   const task = agentCall(c, env, "task_create", { taskId: agent["agentId"] });
   const blocked = agent["state"] === "provider_blocked";
-  return { content: text(blocked ? `Not started: ${agentLine(agent)}` : `Created ${agentLine(agent)}\nIt waits for the person at the editor (CodeMCP, Agent Tasks) to send the prompt in a private chat and hand back the reply. Use agent_wait or agent_get with agentId ${String(agent["agentId"])}.`), structuredContent: { ...agent, _task: task } };
+  return { content: text(blocked ? `Not started: ${agentLine(agent)}` : `Created ${agentLine(agent)}\nIt waits for the person at the editor (CodeMCP, Agent Tasks) to send the prompt in a private chat and hand back the reply. Poll it with agent_poll (agentIds ["${String(agent["agentId"])}"]) or read it with agent_get.`), structuredContent: { ...agent, _task: task } };
 }
 
-async function agentWait(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
-  const end = Date.now() + num(a, "timeoutMs", 20_000);
+/** Longest and default wait of one `agent_poll` (the gateway uses the same numbers for managed agents). */
+const POLL_MAX_MS = 30_000;
+const POLL_DEFAULT_MS = 25_000;
+
+/**
+ * The state of every listed chat task. It returns at once when all are over or one waits for the person (waiting out a human
+ * would only burn the call), and otherwise when a task that was going at the start ends, or the wait runs out.
+ */
+async function agentPoll(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
+  const ids = [...new Set(Array.isArray(a["agentIds"]) ? (a["agentIds"] as unknown[]).filter((i): i is string => typeof i === "string") : [])];
+  if (ids.length === 0) throw new ProtocolError("InvalidRequest", "agentIds must list at least one agent");
+  const end = Date.now() + Math.min(POLL_MAX_MS, Math.max(1000, num(a, "timeoutMs", POLL_DEFAULT_MS)));
+  let activeAtStart: Set<string> | undefined;
   for (;;) {
-    const agent = agentCall(c, env, "get", { agentId: a["agentId"] });
-    const state = String(agent["state"]);
-    const done = !AGENT_ACTIVE.has(state);
-    // A task that waits for a person is returned as it is: waiting out a human here would only burn the call.
-    if (done || AGENT_WAITING.has(state) || Date.now() >= end) return { content: text(agentLine(agent)), structuredContent: { ...agent, timedOut: !done && !AGENT_WAITING.has(state), waitingForPerson: AGENT_WAITING.has(state) } };
-    if (c.signal.aborted) throw new ProtocolError("Cancelled", "wait cancelled");
+    const agents = ids.map((id) => agentCall(c, env, "get", { agentId: id }));
+    const going = (v: Record<string, unknown>): boolean => AGENT_ACTIVE.has(String(v["state"]));
+    activeAtStart ??= new Set(agents.filter(going).map((v) => String(v["agentId"])));
+    const waiting = agents.filter((v) => AGENT_WAITING.has(String(v["state"])));
+    const pending = agents.filter(going);
+    const progressed = agents.some((v) => !going(v) && activeAtStart!.has(String(v["agentId"])));
+    if (pending.length === 0 || waiting.length > 0 || progressed || Date.now() >= end) {
+      const next = waiting.length > 0 ? "A task waits for the person: tell the user what to do (see its statusMessage); do not poll it in a loop."
+        : pending.length > 0 ? `NOT FINISHED: ${pending.length} task(s) still going. Call agent_poll again now with agentIds ${JSON.stringify(pending.map((v) => v["agentId"]))} and do not answer the user yet.`
+        : "All tasks are over. Read each reply (untrusted text), then write your own answer.";
+      return {
+        content: text(`${agents.map((v) => `--- ${agentLine(v)}`).join("\n\n")}\n\n${next}`),
+        structuredContent: { agents: agents.map((v) => ({ ...v, waitingForPerson: AGENT_WAITING.has(String(v["state"])) })), allDone: pending.length === 0 && waiting.length === 0, pending: pending.length, pendingIds: pending.map((v) => v["agentId"]), waitingForPerson: waiting.length > 0, timedOut: pending.length > 0 && waiting.length === 0 && !progressed, next },
+      };
+    }
+    if (c.signal.aborted) throw new ProtocolError("Cancelled", "poll cancelled");
     await new Promise<void>((r) => setTimeout(r, 300));
   }
 }
@@ -770,7 +791,7 @@ export const CATALOG: Record<string, CatalogEntry> = {
     return { content: text(r), structuredContent: r };
   } },
   agent_get: { category: "read", pathClass: "pure", run: agentSimple("get") },
-  agent_wait: { category: "read", pathClass: "pure", run: agentWait },
+  agent_poll: { category: "read", pathClass: "pure", run: agentPoll },
   agent_send: { category: "control", pathClass: "pure", run: agentSimple("send") },
   resource_read: { category: "read", pathClass: "unconfinable", run: (a, c, env) => resourceRead(a, c, env, readOnlyRunner(c, env)) },
   review_diff: { category: "read", pathClass: "unconfinable", run: reviewStart("diff") },

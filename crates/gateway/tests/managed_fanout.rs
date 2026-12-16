@@ -107,12 +107,12 @@ async fn two_independent_children_report_attributed_results_from_their_own_sessi
     for (child, body) in [(&a, "# review of A"), (&b, "# review of B")] {
         let w = parent
             .call(
-                "agent_wait",
-                json!({"agentId": child.id, "timeoutMs": 5000}),
+                "agent_poll",
+                json!({"agentIds": [child.id], "timeoutMs": 5000}),
             )
             .await;
         assert!(!is_error(&w), "{}", text(&w));
-        let s = structured(&w);
+        let s = structured(&w)["agents"][0].clone();
         assert_eq!(s["agentId"], child.id.as_str());
         assert_eq!(s["resultMarkdown"], body);
         assert_eq!(s["provenance"], "child-attested");
@@ -120,6 +120,81 @@ async fn two_independent_children_report_attributed_results_from_their_own_sessi
         assert!(s["resultHistory"].as_array().unwrap().is_empty());
         assert!(text(&w).contains("CHILD-ATTESTED"));
     }
+    h.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_poll_covers_every_agent_and_says_when_to_poll_again() {
+    let (h, seam, parent) = setup("f-poll", 4).await;
+    let a = spawn_and_claim(&h, &seam, &parent, 0, json!({})).await;
+    let b = spawn_and_claim(&h, &seam, &parent, 1, json!({})).await;
+    let ids = json!([a.id, b.id, a.id]);
+
+    // Nothing is over: the call waits for its time, lists both once, and tells the model to call again.
+    let w = parent
+        .call("agent_poll", json!({"agentIds": ids, "timeoutMs": 1000}))
+        .await;
+    assert!(!is_error(&w), "{}", text(&w));
+    let s = structured(&w);
+    assert_eq!(s["agents"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        (
+            s["allDone"].clone(),
+            s["pending"].clone(),
+            s["timedOut"].clone()
+        ),
+        (json!(false), json!(2), json!(true))
+    );
+    assert!(text(&w).contains("NOT FINISHED") && text(&w).contains(&b.id));
+
+    // One agent ends while the call waits: the call returns at once with the other still pending.
+    let report = complete_args("# review of A");
+    let (done, w) = tokio::join!(
+        async {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            a.mcp.call("agent_complete", report).await
+        },
+        parent.call("agent_poll", json!({"agentIds": ids, "timeoutMs": 20000})),
+    );
+    assert!(!is_error(&done), "{}", text(&done));
+    let s = structured(&w);
+    assert_eq!(s["timedOut"], false);
+    assert_eq!(s["allDone"], false);
+    assert_eq!(s["pendingIds"], json!([b.id]));
+    assert_eq!(s["agents"][0]["resultMarkdown"], "# review of A");
+
+    // Polling again does not return at once for the agent that is over already: it waits for the other.
+    let t = std::time::Instant::now();
+    let w = parent
+        .call("agent_poll", json!({"agentIds": ids, "timeoutMs": 1000}))
+        .await;
+    assert!(t.elapsed() >= std::time::Duration::from_millis(900));
+    assert_eq!(structured(&w)["timedOut"], true);
+
+    let r = b
+        .mcp
+        .call("agent_complete", complete_args("# review of B"))
+        .await;
+    assert!(!is_error(&r), "{}", text(&r));
+    let w = parent
+        .call("agent_poll", json!({"agentIds": ids, "timeoutMs": 5000}))
+        .await;
+    let s = structured(&w);
+    assert_eq!(
+        (s["allDone"].clone(), s["pending"].clone()),
+        (json!(true), json!(0))
+    );
+    assert!(!text(&w).contains("NOT FINISHED"));
+    assert_eq!(s["agents"][1]["resultMarkdown"], "# review of B");
+
+    // An id that is not the caller's own is refused like an unknown one.
+    let r = parent
+        .call(
+            "agent_poll",
+            json!({"agentIds": [a.id, "magent-0000000000000000"]}),
+        )
+        .await;
+    assert!(is_error(&r), "{}", text(&r));
     h.shutdown().await;
 }
 
@@ -376,7 +451,7 @@ async fn fanout_modes_are_configured_in_place_and_overridden_only_transiently() 
             "agent_spawn",
             "agent_list",
             "agent_get",
-            "agent_wait",
+            "agent_poll",
             "agent_send",
             "agent_cancel"
         ]
@@ -677,15 +752,11 @@ async fn duplicates_retries_and_cancels_race_to_exactly_one_outcome() {
     );
     let winning = if is_error(&a) { "# second" } else { "# first" };
     let w = parent
-        .call("agent_wait", json!({"agentId": c.id, "timeoutMs": 5000}))
+        .call("agent_poll", json!({"agentIds": [c.id], "timeoutMs": 5000}))
         .await;
-    assert_eq!(structured(&w)["resultMarkdown"], winning);
-    assert!(
-        structured(&w)["resultHistory"]
-            .as_array()
-            .unwrap()
-            .is_empty()
-    );
+    let w = structured(&w)["agents"][0].clone();
+    assert_eq!(w["resultMarkdown"], winning);
+    assert!(w["resultHistory"].as_array().unwrap().is_empty());
 
     // A cancel racing a completion ends cancelled with at most that one recorded completion; nothing completes later.
     let d = spawn_and_claim(&h, &seam, &parent, 2, json!({})).await;
@@ -726,13 +797,16 @@ async fn an_empty_report_is_refused_and_the_agent_keeps_working() {
     assert_eq!(v["state"], "working");
     assert!(v["result"].is_null());
     let w = parent
-        .call("agent_wait", json!({"agentId": c.id, "timeoutMs": 1000}))
+        .call("agent_poll", json!({"agentIds": [c.id], "timeoutMs": 1000}))
         .await;
     assert_eq!(
         structured(&w)["timedOut"],
         true,
         "an empty report is not a completion"
     );
+    assert_eq!(structured(&w)["allDone"], false);
+    assert_eq!(structured(&w)["pendingIds"], json!([c.id]));
+    assert!(text(&w).contains("NOT FINISHED"), "{}", text(&w));
 
     // An honest partial outcome with only a summary is accepted and labelled as such.
     let r = c
@@ -744,9 +818,10 @@ async fn an_empty_report_is_refused_and_the_agent_keeps_working() {
         .await;
     assert!(!is_error(&r), "{}", text(&r));
     let w = parent
-        .call("agent_wait", json!({"agentId": c.id, "timeoutMs": 5000}))
+        .call("agent_poll", json!({"agentIds": [c.id], "timeoutMs": 5000}))
         .await;
-    assert_eq!(structured(&w)["status"], "partial");
-    assert_eq!(structured(&w)["summary"], "ran out of time");
+    assert_eq!(structured(&w)["allDone"], true);
+    assert_eq!(structured(&w)["agents"][0]["status"], "partial");
+    assert_eq!(structured(&w)["agents"][0]["summary"], "ran out of time");
     h.shutdown().await;
 }

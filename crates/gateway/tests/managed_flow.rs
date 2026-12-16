@@ -191,10 +191,10 @@ async fn the_real_driver_runs_a_managed_agent_end_to_end_and_the_tab_is_released
 
     // The parent gets the child-attested report in full; the page's own words are not the result.
     let w = parent
-        .call("agent_wait", json!({"agentId": id, "timeoutMs": 20000}))
+        .call("agent_poll", json!({"agentIds": [id], "timeoutMs": 20000}))
         .await;
-    assert_eq!(structured(&w)["resultMarkdown"], body);
-    assert_eq!(structured(&w)["provenance"], "child-attested");
+    assert_eq!(structured(&w)["agents"][0]["resultMarkdown"], body);
+    assert_eq!(structured(&w)["agents"][0]["provenance"], "child-attested");
     let v = h.wait_state(&id, &["idle"]).await;
     assert_eq!(
         v["claimedVia"]["via"].as_str().unwrap().split(',').next(),
