@@ -58,9 +58,9 @@ describe("excluded designs stay excluded", () => {
     expect(grep(/appName\s*(===|!==|==|!=)|appName\s*\.\s*(includes|match|startsWith|endsWith|toLowerCase|test)|\.test\(\s*[\w.]*appName/)).toEqual([]);
   });
 
-  it("requires VS Code 1.147 or newer, needs no proposed API and reads no private editor API", () => {
+  it("requires VS Code 1.82 or newer, needs no proposed API and reads no private editor API", () => {
     const m = JSON.parse(readFileSync(join(root, "extensions/codemcp/package.json"), "utf8")) as { engines: { vscode: string }; enabledApiProposals?: unknown };
-    expect(m.engines.vscode).toBe("^1.147.0");
+    expect(m.engines.vscode).toBe("^1.82.0");
     expect(m.enabledApiProposals).toBeUndefined();
     expect(grep(/openBrowserTab|enabledApiProposals|webContents|--enable-proposed-api/)).toEqual([]);
   });

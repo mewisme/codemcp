@@ -6,7 +6,7 @@ Hướng dẫn từ cài đặt mới đến lúc MCP client kết nối thành 
 
 ## Chuẩn bị
 
-- **Microsoft Visual Studio Code 1.147.0+** (Stable hoặc Insiders).
+- **Microsoft Visual Studio Code 1.82.0+** (Stable hoặc Insiders).
 - Cài từ [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=mewisme.codemcp) hoặc [Open VSX](https://open-vsx.org/extension/mewisme/codemcp). Ngoài ra có thể dùng file `codemcp-<version>-<platform>.vsix` (từ CI hoặc tự build theo [hướng dẫn](../development/building-and-testing.md) và [phát hành](../development/releasing.md)); VSIX độc lập chưa được ký mã.
 - Với cửa sổ remote (WSL, SSH, Dev Container), cài **gói dành cho nền tảng remote** trên host remote.
 

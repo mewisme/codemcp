@@ -15,7 +15,7 @@ Kết nối ChatGPT, Claude hoặc MCP client khác với dự án đang mở tr
 
 ![Tổng quan CodeMCP Control Center trong VS Code](https://raw.githubusercontent.com/mewisme/codemcp/vscode/docs/images/control-center-overview-dark.png)
 
-Hoạt động với **Microsoft Visual Studio Code** (từ 1.147, Stable/Insiders), local/WSL/SSH/Dev Container.
+Hoạt động với **Microsoft Visual Studio Code** (từ 1.82, Stable/Insiders), local/WSL/SSH/Dev Container.
 
 ## Những gì bạn có
 
@@ -138,7 +138,7 @@ Các cấu hình khác ở Control Center và VS Code Settings → CodeMCP.
 
 ## Yêu cầu
 
-- VS Code 1.147+ (Stable/Insiders).
+- VS Code 1.82+ (Stable/Insiders).
 - Gói `win32-x64`, `linux-x64`, `darwin-arm64`. Remote window cần gói cho nền tảng remote; WSL có kiểm thử.
 - Python và Bun tùy chọn cho `eval` (Bun tải on demand vào extension storage).
 - Hỗ trợ giao diện English/Tiếng Việt; setting `codemcp.language` có thể ghi đè ngôn ngữ editor.

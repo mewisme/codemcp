@@ -41,7 +41,7 @@ Kernel Python/Bun duy trì trạng thái được mô tả trong [Eval](referenc
 
 | Thành phần | Yêu cầu |
 | --- | --- |
-| Editor | Visual Studio Code **1.147.0 trở lên**, Stable hoặc Insiders |
+| Editor | Visual Studio Code **1.82.0 trở lên**, Stable hoặc Insiders |
 | Gói nền tảng | `win32-x64`, `linux-x64`, `darwin-arm64` (Apple Silicon). Các target khác chưa được build |
 | Máy remote | Cài gói dành cho **nền tảng remote**. Remote - WSL có kiểm thử; SSH và Dev Container cùng cơ chế nhưng chưa được kiểm thử đầy đủ ([tương thích](development/compatibility.md)) |
 | Build từ source | Node 22+, pnpm, Rust 1.100.1, CMake ([build và test](development/building-and-testing.md)) |

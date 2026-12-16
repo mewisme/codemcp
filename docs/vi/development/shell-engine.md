@@ -47,7 +47,7 @@ Protocol: host gửi frame đến stdin, đọc frame từ stdout của worker (
 
 ## Những gì đã kiểm chứng
 
-- Windows x64: worker tests, real VS Code host suites (1.147, Stable, Insiders), binary/host test, release build, VSIX verify.
+- Windows x64: worker tests, real VS Code host suites (1.82, Stable, Insiders), binary/host test, release build, VSIX verify.
 - Linux x64 trong WSL: worker tests. Chưa kiểm thử macOS, Windows arm64, Linux arm64, Remote SSH hoặc differential bash suite đầy đủ.
 - Kích thước so với trước khi thêm engine: gateway **14,8 → 36,1 MB**, VSIX **15,5 → 24,6 MB**. Worker start và từ chối thiếu handshake trong vài mili giây.
 - Số đo tham khảo **một máy Windows x64** release: lệnh đơn giản native khoảng 15 ms, embedded khoảng 80 ms (first call tương ứng 90 và 510 ms); pipe 100 MiB qua `yes | head -c | wc -c` khoảng 0,3 giây; peak working set với pipe 200 MiB khoảng 12 MiB; cancel `sleep` giải quyết khoảng 3,7 giây (grace 1,5 giây + kill/verify).

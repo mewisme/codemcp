@@ -10,18 +10,18 @@ the coverage column.
 
 CodeMCP supports **Microsoft Visual Studio Code** (Stable and Insiders). Nothing is tested or worked around for other editors.
 
-The extension is `mewisme.codemcp` with `engines.vscode ^1.147.0` (the oldest VS Code on which the host suite passes) and `extensionKind ["workspace","ui"]`: it runs in exactly one extension host per window, the one where the
+The extension is `mewisme.codemcp` with `engines.vscode ^1.82.0` (the oldest VS Code on which the host suite passes) and `extensionKind ["workspace","ui"]`: it runs in exactly one extension host per window, the one where the
 workspace lives. The gateway and the single active workspace are per host machine: a local window and a WSL window each have
 their own.
 
 | Environment | Coverage |
 | --- | --- |
-| VS Code 1.147.0, Stable and Insiders on Windows x64, local window | host suites (tools, chat tasks, browser (Camoufox), views), clean-install smoke |
+| VS Code 1.82.0, Stable and Insiders on Windows x64, local window | host suites (tools, chat tasks, browser (Camoufox), views), clean-install smoke |
 | Remote - WSL (Debian, linux-x64 workspace host), Stable and Insiders | `integration-tests/run-remote.mjs`: the Linux package installed on the remote side; one extension, gateway and native module answer. Browser tools through a remote host are not tested |
 | Linux x64 as a local editor | Rust and TypeScript suites pass; the CI Linux job runs the host suites under a virtual display |
 | Remote - SSH, Dev Containers, Codespaces | not tested (the Remote - WSL runs show the UI and workspace split, not SSH network behavior) |
 | macOS, Windows arm64, Linux arm64 | no package is built; the CI workflow builds and tests Linux, Windows and macOS runners |
-| VS Code older than 1.147 | not supported; `engines.vscode` prevents installation |
+| VS Code older than 1.82 | not supported; `engines.vscode` prevents installation |
 
 ## Packages
 
@@ -47,7 +47,7 @@ Packages are unsigned. Integrity is by SHA-256 (`SHA256SUMS.txt`) and the Cyclon
 | Single active workspace, generation fencing, handoff and blocked states | coordinator, gateway IPC and end-to-end suites including randomized races; real editors |
 | MCP `2026-07-28` and legacy revisions, Tasks extension | own conformance tests plus the official TypeScript SDK and `rmcp` as independent clients |
 | Editor-native tools, approvals, `run_command` terminal | real editors |
-| Permission modes, operations list and stop, Stop eligible & Deactivate | host suite with a real gateway and child process (Windows local, 1.147.0, Stable, Insiders); not run on SSH, Dev Containers or macOS |
+| Permission modes, operations list and stop, Stop eligible & Deactivate | host suite with a real gateway and child process (Windows local, 1.82.0, Stable, Insiders); not run on SSH, Dev Containers or macOS |
 | Chat tasks (ChatGPT Web, Claude Web) | engine, gateway and host suites with a mock provider page; the real provider sites are not driven by automated tests |
 | Provider sign-in | a real browser against a mock provider; a status check never opens a browser |
 | Managed ChatGPT Web agents | gateway end to end with the real driver and Camoufox against a local fixture page that imitates the ChatGPT DOM; the live site is not part of automated tests and its page structure can change |
@@ -73,6 +73,6 @@ Packages are unsigned. Integrity is by SHA-256 (`SHA256SUMS.txt`) and the Cyclon
 ## Continuous integration
 
 `.github/workflows/vscode-ci.yml` runs on Linux, Windows and macOS runners: version check, notices check, build, lint,
-typecheck, tests, host suites on VS Code 1.147.0, Stable and Insiders, packaging, `verify:vsix`, clean-install smoke, checksums
+typecheck, tests, host suites on VS Code 1.82.0, Stable and Insiders, packaging, `verify:vsix`, clean-install smoke, checksums
 and SBOM, and uploads the packages as artifacts. A separate job runs `pnpm audit --prod` and `cargo deny check`. Nothing in it
 publishes.

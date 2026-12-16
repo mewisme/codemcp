@@ -15,6 +15,7 @@ import { terminateTree, type Termination } from "../../proctree.js";
 import { encodeFrame, FrameDecoder, FrameError, type Frame, type HostFrameType } from "../frames.js";
 import type { EvalCell, EvalCellResult, EvalDisplay, KernelEvents, KernelHandle, KernelSpec, KernelToolSpec } from "../types.js";
 import { ensureEnvironment, installPackages, InstallError, type InstallOutcome } from "./packages.js";
+import { anySignal } from "../../abort-any.js";
 
 /** What the manager's policy says about an install requested by a cell. */
 export type InstallDecision = { allow: true } | { allow: false; reason: string };
@@ -370,7 +371,7 @@ export class BunKernel implements KernelHandle {
     }
     const own = new AbortController();
     run.requests.set(id, own);
-    const signal = AbortSignal.any([run.installs.signal, own.signal]);
+    const signal = anySignal([run.installs.signal, own.signal]);
     const ev = run.events;
     const unsupported = (): never => {
       throw new ProtocolError("UnsupportedCapability", "calling CodeMCP tools from eval cells is not available in this host");

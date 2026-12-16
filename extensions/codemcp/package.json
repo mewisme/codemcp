@@ -26,7 +26,7 @@
   "pricing": "Free",
   "qna": "https://github.com/mewisme/codemcp/discussions",
   "engines": {
-    "vscode": "^1.147.0"
+    "vscode": "^1.82.0"
   },
   "categories": [
     "AI",

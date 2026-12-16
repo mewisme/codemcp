@@ -4,6 +4,7 @@ import type { ToolCtx } from "./catalog.js";
 import type { ToolResult } from "./files.js";
 import { AssetError } from "./assets/errors.js";
 import { fetchChecked, GITHUB_DOWNLOAD_HOSTS, nodeTransport, type NetPolicy, type Transport } from "./assets/net.js";
+import { anySignal } from "./abort-any.js";
 
 /** Downloads one pinned asset. Injected so tests never need the network. */
 export type GrammarFetch = (url: string, maxBytes: number, signal: AbortSignal) => Promise<Uint8Array>;
@@ -84,7 +85,7 @@ export async function astGrammarInstall(a: Record<string, unknown>, c: ToolCtx):
   let pending = inFlight.get(language);
   if (!pending) {
     const url = `${ASSET_ORIGIN}${report.release}/${g.file}.zst`;
-    const signal = AbortSignal.any([c.signal, AbortSignal.timeout(FETCH_TIMEOUT_MS)]);
+    const signal = anySignal([c.signal, AbortSignal.timeout(FETCH_TIMEOUT_MS)]);
     // a compressed module is never larger than the module plus zstd framing
     pending = fetcher(url, g.size + 1_048_576, signal).then((bytes) => c.ast!.installGrammar(language, bytes)).finally(() => inFlight.delete(language));
     inFlight.set(language, pending);

@@ -6,7 +6,7 @@ This page takes a fresh install to a connected MCP client.
 
 ## Before you begin
 
-- Microsoft Visual Studio Code 1.147.0 or newer (Stable or Insiders).
+- Microsoft Visual Studio Code 1.82.0 or newer (Stable or Insiders).
 - Install from [VS Marketplace](https://marketplace.visualstudio.com/items?itemName=mewisme.codemcp) or [Open VSX](https://open-vsx.org/extension/mewisme/codemcp). Alternatively, build a `codemcp-<version>-<platform>.vsix` with
   [building and testing](../development/building-and-testing.md) and [releasing](../development/releasing.md), or take the
   artifact from CI. Standalone VSIX packages are not code-signed.

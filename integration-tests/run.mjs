@@ -1,5 +1,5 @@
 // Extension-host integration tests against real VS Code builds.
-// usage: node run.mjs [--versions 1.147.0,stable,insiders]   (the oldest supported VS Code, Stable and Insiders)
+// usage: node run.mjs [--versions 1.82.0,stable,insiders]   (the oldest supported VS Code, Stable and Insiders)
 import { downloadAndUnzipVSCode, runTests } from "@vscode/test-electron";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..");
-const versions = (process.argv.includes("--versions") ? process.argv[process.argv.indexOf("--versions") + 1] : "1.147.0,stable,insiders").split(",");
+const versions = (process.argv.includes("--versions") ? process.argv[process.argv.indexOf("--versions") + 1] : "1.82.0,stable,insiders").split(",");
 const exe = process.platform === "win32" ? "codemcp-gateway.exe" : "codemcp-gateway";
 for (const need of [join(root, "extensions/codemcp/dist/extension.js"), join(root, "extensions/codemcp/bin", exe)]) {
   if (!existsSync(need)) throw new Error(`missing build output (run \`pnpm build\`): ${need.replace(root, ".")}`);

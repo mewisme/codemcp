@@ -56,7 +56,7 @@ Mọi call bind workspace generation. Đổi/xóa lease (đóng window/handoff) 
 
 ### Kiểm thử
 
-Engine states/ownership/attempt fencing/schema/untrusted label/không spawn program; gateway negotiation/approval/routing; HTTP E2E với native engine thật; human flow với UI stub; provider mock page; VS Code host suites 1.147/Stable/Insiders. **Chưa test live provider sites.**
+Engine states/ownership/attempt fencing/schema/untrusted label/không spawn program; gateway negotiation/approval/routing; HTTP E2E với native engine thật; human flow với UI stub; provider mock page; VS Code host suites 1.82/Stable/Insiders. **Chưa test live provider sites.**
 
 ## Managed agents (tự động, opt-in)
 

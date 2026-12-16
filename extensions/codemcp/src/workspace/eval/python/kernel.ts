@@ -14,6 +14,7 @@ import { terminateTree, type Termination } from "../../proctree.js";
 import { FrameDecoder, FrameError, encodeFrame, type Frame, type HostFrameType } from "../frames.js";
 import type { EvalCell, EvalCellResult, EvalDisplay, KernelEvents, KernelHandle, KernelSpec, KernelToolSpec } from "../types.js";
 import type { Interpreter } from "./resolver.js";
+import { anySignal } from "../../abort-any.js";
 
 export interface KernelConfig {
   interpreter: Interpreter;
@@ -324,7 +325,7 @@ export class PythonKernel implements KernelHandle {
     const own = new AbortController();
     const rid = str(f["rid"], 64);
     a.requests.set(rid, own);
-    const signal = AbortSignal.any([a.life.signal, own.signal]);
+    const signal = anySignal([a.life.signal, own.signal]);
     const ev = a.events;
     const unsupported = (): never => {
       throw new ProtocolError("UnsupportedCapability", "calling CodeMCP tools from eval cells is not available in this host");

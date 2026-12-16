@@ -16,7 +16,7 @@ edits, run commands and tests, use Git and debug, all through your editor, and e
 
 ![The CodeMCP Control Center overview next to the sidebar views in VS Code](https://raw.githubusercontent.com/mewisme/codemcp/vscode/docs/images/control-center-overview-dark.png)
 
-Works with **Microsoft Visual Studio Code** (1.147 or newer, Stable or Insiders), on your machine, WSL, SSH or a Dev Container.
+Works with **Microsoft Visual Studio Code** (1.82 or newer, Stable or Insiders), on your machine, WSL, SSH or a Dev Container.
 
 ## What you get
 
@@ -156,7 +156,7 @@ Everything else is in the Control Center and the Settings editor under **CodeMCP
 
 ## Requirements
 
-- Visual Studio Code 1.147.0 or newer (Stable or Insiders).
+- Visual Studio Code 1.82.0 or newer (Stable or Insiders).
 - Platform packages: `win32-x64`, `linux-x64` and `darwin-arm64` (Apple silicon). For remote windows the package for the remote platform is installed on the
   remote host. Remote - WSL is tested.
 - Optional: Python and Bun for `eval` (Bun is downloaded on demand into extension storage).

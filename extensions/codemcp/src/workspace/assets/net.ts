@@ -3,6 +3,7 @@ import { createReadStream } from "node:fs";
 import * as https from "node:https";
 import { open, stat, unlink } from "node:fs/promises";
 import { AssetError, cancelled, isAssetError } from "./errors.js";
+import { anySignal } from "../abort-any.js";
 
 export interface HttpRequest {
   url: string;
@@ -94,7 +95,7 @@ type Hop = { redirect: string } | { fetched: Fetched };
 async function oneHop(target: string, kind: "request" | "redirect", policy: NetPolicy, signal: AbortSignal, headers: Record<string, string>, now: () => number): Promise<Hop> {
   const u = checkUrl(target, policy.allowedHosts, kind);
   const ctl = new AbortController();
-  const both = AbortSignal.any([signal, ctl.signal]);
+  const both = anySignal([signal, ctl.signal]);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const arm = (ms: number, why: string): void => {
     if (timer) clearTimeout(timer);

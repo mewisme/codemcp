@@ -10,7 +10,7 @@
 | pnpm | Theo `packageManager` | |
 | Rust | 1.100.1 (`rust-toolchain.toml`) | Edition 2024, MSRV 1.100 |
 | CMake | Bản hiện đại trên `PATH` | Structural search dùng grammar WebAssembly qua wasmtime C API, cần CMake. Thiếu thì `cargo build` báo `failed to spawn cmake`. Có thể tắt feature `wasm` của `codemcp-ast`, nhưng grammar chưa link sẽ không khả dụng |
-| VS Code | 1.147.0+ | Cho host tests; test runner tự tải editor cần dùng |
+| VS Code | 1.82.0+ | Cho host tests; test runner tự tải editor cần dùng |
 
 `cargo deny` chỉ cần khi chạy `pnpm audit`.
 
@@ -35,7 +35,7 @@ pnpm build:ts                   # tsc -b + esbuild bundle
 pnpm lint                       # ESLint, rustfmt check, clippy -D warnings
 pnpm typecheck                  # tsc -b
 pnpm test                       # vitest + cargo test --workspace
-pnpm test:host                  # VS Code thật: 1.147.0, Stable, Insiders
+pnpm test:host                  # VS Code thật: 1.82.0, Stable, Insiders
 node integration-tests/smoke.mjs        # Cài VSIX sạch, không cần Rust trên PATH
 node integration-tests/run-remote.mjs <wsl-distro> [stable|insiders|x.y.z]  # Remote WSL
 pnpm package                    # VSIX từng nền tảng trong dist-vsix/

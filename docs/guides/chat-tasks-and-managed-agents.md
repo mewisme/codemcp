@@ -92,7 +92,7 @@ with `-32602`. `tasks/get` and `tasks/cancel` never prompt and go to the active 
 
 Engine behaviour (states, ownership, attempt fencing, schema validation, untrusted labelling, a static scan proving no
 program is started), the gateway (negotiation, approvals, routing), the whole chain over HTTP with the real native
-engine, the person's flow with a stubbed UI, a mock provider page for the chat adapter, and the VS Code 1.147, Stable and
+engine, the person's flow with a stubbed UI, a mock provider page for the chat adapter, and the VS Code 1.82, Stable and
 Insiders host suites. **Not tested:** the real provider sites (login and privacy-mode selectors are unverified there).
 
 ## Managed agents (autonomous, opt-in)

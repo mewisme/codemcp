@@ -10,7 +10,7 @@
 | pnpm | the version in `packageManager` | |
 | Rust | 1.100.1 (`rust-toolchain.toml`) | edition 2024, MSRV 1.100 |
 | CMake | any recent | on `PATH`; structural search loads WebAssembly grammars through wasmtime, whose C API is built with CMake. Without it `cargo build` fails with "failed to spawn `cmake`". The `wasm` feature of `codemcp-ast` can be turned off, after which languages whose grammar is not linked report their grammar as invalid |
-| VS Code | 1.147.0 or newer | only for host tests; they download the editors they need |
+| VS Code | 1.82.0 or newer | only for host tests; they download the editors they need |
 
 `cargo deny` is needed only for `pnpm audit`.
 
@@ -35,7 +35,7 @@ pnpm build:ts                   # tsc -b + esbuild bundle
 pnpm lint                       # eslint, rustfmt check, clippy -D warnings
 pnpm typecheck                  # tsc -b
 pnpm test                       # vitest + cargo test --workspace
-pnpm test:host                  # real VS Code: 1.147.0 (oldest supported), Stable, Insiders
+pnpm test:host                  # real VS Code: 1.82.0 (oldest supported), Stable, Insiders
 node integration-tests/smoke.mjs        # clean install of dist-vsix/*.vsix, no Rust on PATH
 node integration-tests/run-remote.mjs <wsl-distro> [stable|insiders|x.y.z]   # Remote - WSL with the linux-x64 VSIX
 pnpm package                    # per-platform VSIX into dist-vsix/
