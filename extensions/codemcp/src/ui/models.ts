@@ -82,6 +82,7 @@ export interface AccountRow {
 export interface BrowserStatus {
   /** The mode a private Camoufox session starts in when the caller names none. */
   privateHeadless?: boolean;
+  agentHeadless?: boolean;
   sessions: { id: string; provider?: string | null; taskId?: string | null }[];
 }
 

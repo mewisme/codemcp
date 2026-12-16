@@ -62,7 +62,7 @@ Dữ liệu (agent, account, browser, gateway, audit, review, skill, memory) ch�
 
 Cấu hình thường chỉnh trực tiếp trên Control Center, không nối chuỗi Input Box. Host mô tả form từ `src/ui/forms/registry.ts`; page render text nodes và chỉ trả field IDs được host cho phép.
 
-- **Vị trí form:** Connections → OpenAI/Cloudflare Named/Local MCP; Browser; Agent backends (kiểm tra đăng nhập của account); Agent backends (connector name của từng web backend và, trong More settings, số agent chạy cùng lúc); Settings (35 active settings, searchable).
+- **Vị trí form:** Connections → OpenAI/Cloudflare Named/Local MCP; Browser; Agent backends (kiểm tra đăng nhập của account); Agent backends (connector name của từng web backend và, trong More settings, số agent chạy cùng lúc); Settings (36 active settings, searchable).
 - **Draft:** gõ chưa Save thì không ghi setting. Field modified có nhãn **(edited)**; refresh từ gateway/`settings.json` chỉ cập nhật field chưa sửa, không ghi đè con trỏ/focus/caret, đợi IME composition. **Save** gửi field đã đổi, báo Saved **chỉ sau write + read back**. **Cancel** bỏ draft, **Reset to default** cho từng field, Enter trong text field dùng để Save.
 - **Concurrent edits:** thay đổi từ window/`settings.json`/secret khác làm field báo **Use the new value** / **Keep mine**; Save từ chối ghi đè trừ lựa chọn **Save only fields that did not change elsewhere**.
 - **Secrets:** OpenAI key/Named token chỉ hiển thị **Stored / Not stored**. Nhập mới thay secret khi Save, ô trống giữ secret cũ, **Remove…** hỏi trước. Text secret tồn tại trong memory webview khi đang nhập, bị xóa sau Save/Cancel/leave/close, không persist vào state hoặc render lại.
@@ -107,9 +107,9 @@ Managed agent tự làm việc, không có người ngồi trước bàn phím, 
 | Tunnels | `codemcp.openai.*`, `codemcp.cloudflare.*`; secret không phải settings; `cloudflaredPath`/`cloudflaredSha256`/`named.originPort` deprecated; authMode `access`/`oauth` |
 | Local MCP | `codemcp.localHttp.enabled` (machine scope, off mặc định, không socket/token/descriptor) |
 | Runtimes/downloads | `codemcp.eval.bun.enabled`, `.releaseChannel`, `.version`; `codemcp.eval.python.enabled`, `.interpreter`; `codemcp.assets.autoDownload`, `.updateCheckIntervalHours`, `.maxCacheSizeMB` |
-| Browser/accounts | `codemcp.browser.privateMode`, `codemcp.browser.allowPrivateNetwork`, `codemcp.providers.verifyInContext` |
+| Browser/accounts | `codemcp.browser.privateMode`, `codemcp.browser.agentMode`, `codemcp.browser.allowPrivateNetwork`, `codemcp.providers.verifyInContext` |
 
-**Control Center → Settings** sửa 35 setting active ở **user level** (không workspace level), report lỗi khi workspace override. Ba key deprecated read-only có lý do. **CodeMCP: Open Settings** vẫn mở Settings UI của editor.
+**Control Center → Settings** sửa 36 setting active ở **user level** (không workspace level), report lỗi khi workspace override. Ba key deprecated read-only có lý do. **CodeMCP: Open Settings** vẫn mở Settings UI của editor.
 
 ## Tool approvals
 

@@ -77,6 +77,7 @@ function overview(st: UiState, hub: BrowserHub | undefined): Block[] {
     { k: t("presentation.browser_page.program"), v: runtimeBadge(hub.camoufox).label },
     ...(hub.camoufox?.active?.version ? [{ k: t("presentation.browser_page.version"), v: plain(hub.camoufox.active.version, 40) }] : []),
     { k: t("presentation.browser_page.private_sessions_start"), v: hub.status?.privateHeadless === undefined ? t("common.not_reported") : modeWord(hub.status.privateHeadless) },
+    { k: t("presentation.browser_page.agent_backends_work"), v: hub.status?.agentHeadless === undefined ? t("common.not_reported") : modeWord(hub.status.agentHeadless) },
     { k: t("presentation.browser_page.profiles_of_agent_backends"), v: String(managed) },
   ] });
   blocks.push({ t: "text", small: true, text: t("presentation.browser_page.signing_in_to_a_provider_is_done_under_agent_backends_not_here") });

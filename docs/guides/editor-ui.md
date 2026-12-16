@@ -75,7 +75,7 @@ Routine configuration is edited on the page, not through a chain of Input Boxes.
 `src/ui/forms/registry.ts`); the page draws it from text nodes and can answer only with field ids the host listed.
 
 - **Where forms are**: Connections → OpenAI, Cloudflare Named and Local MCP; Browser; Agent backends (account sign-in checks); Managed Agents (connector,
-  agents at once); Settings (all 35 active settings, searchable).
+  agents at once); Settings (all 36 active settings, searchable).
 - **Draft rules**: nothing is saved while typing. A field edited and not saved is marked *(edited)*; a refresh from the editor, the
   gateway or `settings.json` updates untouched fields and never replaces what you are typing, the focus or the caret (it waits while an
   input method is composing). **Save** sends only the edited fields and shows *Saved* only after the host has written and read each
@@ -178,9 +178,9 @@ the block is escaped like the rest of the page, and the decision rules are uncha
 | Tunnels | `codemcp.openai.*`, `codemcp.cloudflare.*` (secrets are never settings; `cloudflaredPath`, `cloudflaredSha256` and `named.originPort` are deprecated and ignored; `named.authMode` is `access` or `oauth`) |
 | Local MCP | `codemcp.localHttp.enabled` (machine scope, default off: no socket, token or `mcp-endpoint.json` while off) |
 | Runtimes & downloads | `codemcp.eval.bun.enabled`, `.releaseChannel`, `.version`; `codemcp.eval.python.enabled`, `.interpreter`; `codemcp.assets.autoDownload`, `.updateCheckIntervalHours`, `.maxCacheSizeMB` ([Runtimes & Assets](runtimes-and-assets.md)) |
-| Browser & accounts | `codemcp.browser.privateMode`, `codemcp.browser.allowPrivateNetwork`, `codemcp.providers.verifyInContext` |
+| Browser & accounts | `codemcp.browser.privateMode`, `codemcp.browser.agentMode`, `codemcp.browser.allowPrivateNetwork`, `codemcp.providers.verifyInContext` |
 
-The Control Center → Settings page edits all 35 active settings at the user level (never at workspace level; a workspace value that would override one is reported, not ignored) and lists the three deprecated keys read-only with their reason. It keeps no settings of its own; `CodeMCP: Open Settings` still opens the editor's Settings UI.
+The Control Center → Settings page edits all 36 active settings at the user level (never at workspace level; a workspace value that would override one is reported, not ignored) and lists the three deprecated keys read-only with their reason. It keeps no settings of its own; `CodeMCP: Open Settings` still opens the editor's Settings UI.
 
 ## Approvals
 

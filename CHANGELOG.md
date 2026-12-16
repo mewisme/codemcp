@@ -29,6 +29,10 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
   agent limit. Two owner ceilings keep subagents on mid-tier models: `maxModelTier` (default 3, balanced; flagships such as
   Astra, Carbon and the `Pro` variants need 4) and `maxEffort` (default `high`), set per backend from the Backends page or
   `managed.configure`.
+- **Window mode of the agent backends**: the setting `codemcp.browser.agentMode` (`headless` by default, `headed`) chooses
+  whether the browser profiles of ChatGPT Web and Gemini Web work in the background or in a visible window, so you can watch an
+  agent work. It is shown on the Browser page and in Settings > Browser; a browser that is already running keeps its mode until it
+  closes, and signing in is always a visible window. It replaces the development-only `dev-headed` file.
 - **`agent_poll` replaces `agent_wait`**: `agent_poll {agentIds, timeoutMs?}` polls one or many agents (up to 16; managed
   agents and chat tasks in separate calls) and answers with each agent's state, latest progress and result, plus `allDone`,
   `pending`, `pendingIds` and a `next` sentence telling the model to poll again with the pending ids while any is still working.

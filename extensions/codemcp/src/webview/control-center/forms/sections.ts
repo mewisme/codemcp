@@ -52,7 +52,7 @@ const sections: Record<string, readonly SectionSpec[]> = {
     { id: "access", label: () => t("web.forms.sections.access_policy"), fields: ["cloudflare.named.authMode", "cloudflare.named.teamDomain", "cloudflare.named.audience", "cloudflare.named.allowedCallers", "cloudflare.named.scopes", "cloudflare.named.allowedOrigins"] },
   ],
   "settings.camoufox": [
-    { id: "sessions", label: () => t("web.forms.sections.browser_sessions"), fields: ["browser.privateMode"] },
+    { id: "sessions", label: () => t("web.forms.sections.browser_sessions"), fields: ["browser.privateMode", "browser.agentMode"] },
     { id: "network", label: () => t("web.forms.sections.browser_network"), fields: ["browser.allowPrivateNetwork"] },
   ],
 };

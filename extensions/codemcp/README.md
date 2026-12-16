@@ -134,7 +134,7 @@ Open the Command Palette and type **CodeMCP**.
 | --- | --- |
 | `codemcp.localHttp.enabled` | Loopback HTTP endpoint (off by default) |
 | `codemcp.approvals.timeoutSeconds` | How long an approval waits before it answers Deny |
-| `codemcp.browser.privateMode`, `codemcp.browser.allowPrivateNetwork` | How private Camoufox sessions start and whether they may reach private networks |
+| `codemcp.browser.privateMode`, `codemcp.browser.agentMode`, `codemcp.browser.allowPrivateNetwork` | How private Camoufox sessions and the agent backends' browsers start, and whether private sessions may reach private networks |
 | `codemcp.eval.python.enabled`, `codemcp.eval.bun.enabled` | Enable the eval runtimes |
 | `codemcp.assets.autoDownload` | Allow background download of Bun |
 | `codemcp.ast.downloadGrammars` | Allow downloading structural-search grammars |

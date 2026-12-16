@@ -140,6 +140,7 @@ export interface Messages {
   "forms.registry.access_audience_aud": undefined;
   "forms.registry.access_cloudflare_access_verifies_every_caller": undefined;
   "forms.registry.access_team_domain": undefined;
+  "forms.registry.agent_backends_work": undefined;
   "forms.registry.allow_private_addresses": undefined;
   "forms.registry.allow_private_network_addresses": undefined;
   "forms.registry.allow_structural_search_grammar_downloads": undefined;
@@ -239,6 +240,7 @@ export interface Messages {
   "forms.registry.the_id_of_your_openai_secure": undefined;
   "forms.registry.the_language_of_the_extension_s": undefined;
   "forms.registry.the_mode_a_private_browser_session_starts_in_when_the_tool_asks_for_none_open_sessions_keep_theirs": undefined;
+  "forms.registry.the_mode_the_browser_profiles_of_chatgpt_web_and_gemini_web_work_in_agents_already_running_keep_theirs": undefined;
   "forms.registry.the_run_token_of_your_named": undefined;
   "forms.registry.the_token_botfather_gave_you_for": undefined;
   "forms.registry.the_token_of_your_own_telegram": undefined;
@@ -547,6 +549,7 @@ export interface Messages {
   "presentation.browser_page.a_session_appears_here_while_an_agent_has_a_browser_open": undefined;
   "presentation.browser_page.a_session_is_one_browser_an_agent_or_a_provider_has_open_watching_it_never_changes_whether_it_has_a_window": undefined;
   "presentation.browser_page.a_session_keeps_at_least_one_tab": undefined;
+  "presentation.browser_page.agent_backends_work": undefined;
   "presentation.browser_page.an_agent_backend_owns_this_profile_s_mode": undefined;
   "presentation.browser_page.being_watched": { count: number };
   "presentation.browser_page.browser_engine": undefined;

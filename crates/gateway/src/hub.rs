@@ -419,7 +419,8 @@ impl Hub {
         }
     }
 
-    /// Applies the owner's browser settings. Only `camoufoxExecutable`, `privateHeadless` and `allowPrivateNetwork` exist;
+    /// Applies the owner's browser settings. Only `camoufoxExecutable`, `privateHeadless`, `agentHeadless` and
+    /// `allowPrivateNetwork` exist;
     /// any other key is refused. New sessions use them.
     fn browser_configure(&self, p: &Value) -> Result<Value, ProtocolError> {
         let bad = |m: &str| ProtocolError::new(ErrorCode::InvalidRequest, m);
@@ -427,7 +428,10 @@ impl Hub {
             && let Some(k) = obj.keys().find(|k| {
                 !matches!(
                     k.as_str(),
-                    "camoufoxExecutable" | "privateHeadless" | "allowPrivateNetwork"
+                    "camoufoxExecutable"
+                        | "privateHeadless"
+                        | "agentHeadless"
+                        | "allowPrivateNetwork"
                 )
             })
         {
@@ -453,10 +457,16 @@ impl Hub {
             Some(Value::Bool(b)) => *b,
             Some(_) => return Err(bad("privateHeadless must be true or false")),
         };
+        let agent_headless = match p.get("agentHeadless") {
+            None => cur.agent_headless,
+            Some(Value::Bool(b)) => *b,
+            Some(_) => return Err(bad("agentHeadless must be true or false")),
+        };
         self.browser.configure(codemcp_browser::Settings {
             allow_private_network,
             camoufox_executable,
             private_headless,
+            agent_headless,
             headless: cur.headless,
         });
         Ok(json!({}))
@@ -615,6 +625,7 @@ impl Hub {
         let s = self.browser.settings();
         json!({
             "privateHeadless": s.private_headless,
+            "agentHeadless": s.agent_headless,
             "allowPrivateNetwork": s.allow_private_network,
             "adapters": [status.to_json()],
             "sessions": self.browser.summaries().iter().map(|x| json!({

@@ -13,7 +13,7 @@ Trang **Browser** của Control Center (Integrations, Browser) là trung tâm đ
 - **Overview**: Camoufox có chạy được ngay không (đã cài kèm phiên bản, đang cài, lỗi, offline hoặc không có cho nền tảng này; không bao giờ báo sẵn sàng nếu Asset Manager chưa báo), liên kết tới **Runtimes & Assets** để cài, sửa và rollback, cùng số hồ sơ, phiên, thẻ và chế độ xem trực tiếp. Việc đăng nhập nhà cung cấp vẫn nằm ở **Agent backends**.
 - **Profiles**: tạo, xóa, đổi chế độ và chia sẻ hồ sơ *của công cụ*. Công cụ trình duyệt chỉ mở được hồ sơ sau khi bạn cấp quyền cho bên gọi của nó. Thu hồi quyền sẽ đóng các phiên của bên gọi đó trên hồ sơ, xóa hồ sơ sẽ xóa cookie và phiên đăng nhập trong đó; mỗi thao tác đều hỏi trước. Hồ sơ của backend tác nhân chỉ hiển thị để xem: công cụ trình duyệt không dùng được và trang này không thay đổi chúng.
 - **Sessions**: mọi phiên đang mở với chủ sở hữu, loại hồ sơ, chế độ, thẻ, chế độ xem trực tiếp và việc bạn có đang điều khiển hay không. Bạn có thể **mở chế độ xem**, đóng một phiên hoặc một thẻ, hoặc khởi động lại phiên ở chế độ còn lại. Trình duyệt đang chạy không đổi được chế độ, nên khởi động lại sẽ đóng các phiên của hồ sơ: các trang, biểu mẫu và trạng thái chưa lưu trong đó sẽ mất và tác nhân phải mở lại trình duyệt. Phiên riêng tư không có hồ sơ để khởi động lại; hãy đóng nó.
-- **Settings**: chế độ mà phiên riêng tư bắt đầu (`codemcp.browser.privateMode`, mặc định không cửa sổ) và các giới hạn cố định của gateway.
+- **Settings**: chế độ mà phiên riêng tư bắt đầu (`codemcp.browser.privateMode`, mặc định không cửa sổ), chế độ mà profile của các backend agent làm việc (`codemcp.browser.agentMode`, mặc định không cửa sổ; cửa sổ hiển thị cho phép xem agent ChatGPT Web và Gemini Web) và các giới hạn cố định của gateway.
 
 **Mở chế độ xem** mở một thẻ soạn thảo riêng cho phiên đó (không phải một trang của Control Center). Phiên có cửa sổ riêng hiển thị một thẻ thông tin với thao tác **Đưa cửa sổ lên trước**; không có hình ảnh nào được truyền. Phiên không cửa sổ được truyền dưới dạng ảnh của thẻ: mặc định 8 ảnh mỗi giây ở 960 x 600, không bao giờ quá 15 ảnh mỗi giây hay 1280 x 800, mỗi ảnh phải được xác nhận mới gửi ảnh tiếp và có giới hạn băng thông. Chỉ thẻ đã mở luồng mới nhận ảnh, mỗi cửa sổ có tối đa 2 chế độ xem và gateway tối đa 4, và không ảnh nào bị ghi log, trace, audit hay ghi ra đĩa (nhật ký audit chỉ ghi việc một chế độ xem được mở, điều khiển hoặc đóng). Luồng kết thúc khi bạn đóng hoặc ẩn thẻ, khi phiên kết thúc, khi cửa sổ mất kết nối gateway và khi không gian làm việc của cửa sổ thay đổi; thẻ sẽ nói rõ lý do.
 
@@ -23,7 +23,7 @@ Gateway và trình duyệt của nó chạy trên máy lưu trữ extension. Ở
 
 ## Settings
 
-`codemcp.browser.privateMode` (`headless` mặc định | `headed`), `codemcp.browser.allowPrivateNetwork` (mặc định tắt: đích private và loopback bị từ chối, thực thi bằng proxy lọc) và `codemcp.providers.verifyInContext`. Command Palette: **CodeMCP: Test Browser**, **Close All Browser Sessions** và các lệnh của Browser hub (hồ sơ, phiên, viewer). Không có gì tự khởi động trình duyệt.
+`codemcp.browser.privateMode` và `codemcp.browser.agentMode` (`headless` mặc định | `headed`), `codemcp.browser.allowPrivateNetwork` (mặc định tắt: đích private và loopback bị từ chối, thực thi bằng proxy lọc) và `codemcp.providers.verifyInContext`. Command Palette: **CodeMCP: Test Browser**, **Close All Browser Sessions** và các lệnh của Browser hub (hồ sơ, phiên, viewer). Không có gì tự khởi động trình duyệt.
 
 ## Những tính năng đã triển khai
 

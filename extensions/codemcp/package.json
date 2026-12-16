@@ -1259,6 +1259,20 @@
             ],
             "description": "%config.browser.privateMode.description%"
           },
+          "codemcp.browser.agentMode": {
+            "type": "string",
+            "enum": [
+              "headless",
+              "headed"
+            ],
+            "default": "headless",
+            "scope": "machine",
+            "enumDescriptions": [
+              "%config.browser.agentMode.enum.0%",
+              "%config.browser.agentMode.enum.1%"
+            ],
+            "description": "%config.browser.agentMode.description%"
+          },
           "codemcp.browser.allowPrivateNetwork": {
             "type": "boolean",
             "default": false,

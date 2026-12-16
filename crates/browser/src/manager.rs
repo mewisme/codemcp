@@ -36,6 +36,9 @@ pub struct Settings {
     pub camoufox_executable: Option<PathBuf>,
     /// The mode a private Camoufox session starts in when the caller names none: without a window (`true`) or with one.
     pub private_headless: bool,
+    /// The mode the provider profiles of the agent backends (ChatGPT Web, Gemini Web) work in: without a window (`true`,
+    /// the default) or with one. A person's sign-in is always a visible window, whatever this says.
+    pub agent_headless: bool,
     /// Let browser tools reach private, loopback, link-local and internal destinations (off by default; owner-only).
     pub allow_private_network: bool,
 }
@@ -64,6 +67,7 @@ impl Config {
                 headless: false,
                 camoufox_executable: None,
                 private_headless: true,
+                agent_headless: true,
                 allow_private_network: false,
             },
             max_sessions: 3,
@@ -637,14 +641,7 @@ impl Manager {
             }
             ProfileChoice::Managed(name) => {
                 let rec = pm.managed(name).map_err(profile_failure)?;
-                // Development aid: an empty file `<profile root>/dev-headed` makes provider profiles open a
-                // visible window so a developer can watch an agent work. A display-less host stays headless.
-                let dev_headed = !host_headless && pm.root().join("dev-headed").is_file();
-                let headless = if dev_headed {
-                    false
-                } else {
-                    mode(rec.headless, rec.allow_mode_override)?
-                };
+                let headless = mode(self.settings().agent_headless, rec.allow_mode_override)?;
                 let conn = self
                     .join_managed(&rec, exe, headless, extras.main_world)
                     .await?;

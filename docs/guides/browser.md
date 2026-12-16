@@ -21,7 +21,7 @@ The **Browser** page of the Control Center (Integrations, Browser) is the hub of
 - **Overview**: whether Camoufox can run now (installed with its version, being installed, failed, offline, or not available on this platform; it never says ready unless the Asset Manager did), a link to **Runtimes & Assets** for install, repair and rollback, and counts of profiles, sessions, tabs and live views. Signing in to a provider stays under **Agent backends**.
 - **Profiles**: create, delete, change the mode of and share *tool* profiles. A browser tool can open a profile only after you give its caller access. Taking access away closes that caller's sessions on the profile, and deleting a profile deletes its cookies and sign-ins; each asks first. The profiles of agent backends are listed read-only: no browser tool can use them and nothing here changes them.
 - **Sessions**: every open session with its owner, kind of profile, mode, tabs, live views and whether you control it. **Open the viewer**, close a session or one tab, or restart a session in the other mode. A running browser cannot change its mode, so a restart closes the profile's sessions: the pages, forms and unsaved state in them are lost and the agent has to open the browser again. A private session has no profile to restart on; close it instead.
-- **Settings**: the mode private sessions start in (`codemcp.browser.privateMode`, headless by default) and the gateway's fixed limits.
+- **Settings**: the mode private sessions start in (`codemcp.browser.privateMode`, headless by default), the mode the agent backends' profiles work in (`codemcp.browser.agentMode`, headless by default; a visible window lets you watch ChatGPT Web and Gemini Web agents) and the gateway's fixed limits.
 
 **Open the viewer** opens a dedicated editor tab for that session (never a page of the Control Center). A session that has a window of its own shows a card with a **Focus window** action; nothing is streamed. A headless session is streamed as pictures of the tab: 8 a second at 960 x 600 by default, never more than 15 a second or 1280 x 800, one picture per acknowledgement and within a byte budget. Only the tab that opened the stream receives the pictures, a window has at most 2 views and the gateway 4, and no picture is ever logged, traced, audited or written to disk (the audit trail records only that a view was opened, controlled or closed). The stream ends when you close or hide the tab, when the session ends, when the window loses the gateway and when the window's workspace changes, and the tab says why.
 
@@ -31,7 +31,7 @@ The gateway and its browser run on the machine that hosts the extension. In a re
 
 ## Settings
 
-`codemcp.browser.privateMode` (`headless` default | `headed`), `codemcp.browser.allowPrivateNetwork` (default off: private and loopback
+`codemcp.browser.privateMode` and `codemcp.browser.agentMode` (`headless` default | `headed`), `codemcp.browser.allowPrivateNetwork` (default off: private and loopback
 destinations are refused, enforced by a filtering proxy) and `codemcp.providers.verifyInContext`. Commands: *CodeMCP: Test Browser*,
 *Close All Browser Sessions* and the Browser hub commands (profiles, sessions, viewer). Nothing starts a browser by itself.
 

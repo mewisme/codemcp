@@ -315,6 +315,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     const c = cfg();
     const payload = {
       privateHeadless: c.get<string>("browser.privateMode", "headless") !== "headed",
+      agentHeadless: c.get<string>("browser.agentMode", "headless") !== "headed",
       allowPrivateNetwork: c.get<boolean>("browser.allowPrivateNetwork", false),
       verifyInContext: c.get<boolean>("providers.verifyInContext", true),
     };
@@ -322,7 +323,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     if (!force && key === browserSyncedFor) return;
     browserSyncedFor = key;
     void coordination.request("accounts.configure", { verifyInContext: payload.verifyInContext }).catch((err: unknown) => { browserSyncedFor = ""; log(`provider settings were not applied: ${problem(err)}`); });
-    void coordination.request("browser.configure", { privateHeadless: payload.privateHeadless, allowPrivateNetwork: payload.allowPrivateNetwork }).catch((err: unknown) => { browserSyncedFor = ""; log(`browser settings were not applied: ${problem(err)}`); });
+    void coordination.request("browser.configure", { privateHeadless: payload.privateHeadless, agentHeadless: payload.agentHeadless, allowPrivateNetwork: payload.allowPrivateNetwork }).catch((err: unknown) => { browserSyncedFor = ""; log(`browser settings were not applied: ${problem(err)}`); });
   };
 
   // The browser program (Camoufox) is provisioned here, in the half that owns the gateway: its own manager and storage, separate from
