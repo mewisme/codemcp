@@ -1999,7 +1999,7 @@
   "ui.backends.use_letters_digits_dots_dashes_and_underscores_up_to_32": "Use letters, digits, dots, dashes and underscores, up to 32 characters, starting with a letter or digit.",
   "ui.backends.use_lowercase_letters_digits_and_dashes_up_to_32": "Use lowercase letters, digits and dashes, up to 32 characters, starting with a letter or digit.",
   "ui.backends.when_every_backend_before_one_that_can_take_a_task_is_busy": "This applies only to an agent whose task names a backend: when on, it may also fall back along the order if that backend cannot take it. An agent that names no backend always follows the order and falls back whatever this says.",
-  "ui.backends.while_an_agent_is_still_connecting": "While an agent is still connecting, calls from a session that has not claimed an agent need your approval even in Full Control. Turn this off only if you accept that risk.",
+  "ui.backends.while_an_agent_is_still_connecting": "While an agent is still connecting, calls from a session that has not claimed an agent need your approval in Auto Execute and Trusted Workspace (Full Control asks nothing). Turn this off only if you accept that risk.",
   "ui.backends_flow.a_label_for_the_account_a_key_is_asked_next": "A label for the account. The key is asked next.",
   "ui.backends_flow.a_label_for_the_first_account_a_key_is_asked_next": "A label for the first account. The key is asked next.",
   "ui.backends_flow.a_list_of_models": "a list of models",

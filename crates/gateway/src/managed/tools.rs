@@ -256,7 +256,8 @@ impl ManagedRuntime {
     }
 
     /// While a managed agent is waiting for its claim, a session that is bound to no agent still has the owner's rights
-    /// (one connector serves everything), so its effectful calls keep asking even in the modes that skip the prompt.
+    /// (one connector serves everything), so its effectful calls keep asking even in the modes that skip the prompt,
+    /// except Full Control, which asks nothing.
     pub fn claim_window_open(&self) -> bool {
         self.config().claim_guard && self.manager().is_some_and(|m| m.claims_pending() > 0)
     }

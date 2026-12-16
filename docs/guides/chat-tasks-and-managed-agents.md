@@ -304,10 +304,10 @@ private chat to its agent before the first call. (A `model-api` agent claims in-
 boundary is therefore the connector's own scopes plus the owner's approvals. For managed work:
 
 - keep the **claim guard** on (`claimGuard`, on by default): while an agent waits for its claim (up to 2 minutes), effectful calls of
-  sessions that are bound to no agent ask for the owner's approval **even in Full Control and Auto**. Turn it off only if you accept
-  that risk;
-- use the `ask` permission mode, so every effectful call by any session of that connector still asks the owner (Full Control and Auto
-  skip prompts for claimed children and unclaimed sessions alike), and
+  sessions that are bound to no agent ask for the owner's approval **in Auto Execute and Trusted Workspace** (Full Control asks
+  nothing, as that mode means). Turn it off only if you accept that risk;
+- use the `ask` permission mode, so every effectful call by any session of that connector still asks the owner (Full Control skips
+  prompts for claimed children and unclaimed sessions alike), and
 - give the connector read-only scopes (the OAuth `scopes` setting, or a separate read-only connector) whenever the task needs nothing
   else.
 

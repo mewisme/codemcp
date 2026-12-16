@@ -81,7 +81,7 @@ Managed agent ([hướng dẫn](../guides/chat-tasks-and-managed-agents.md)) đ�
 | `maxAgents` | `4` | Số agent chạy cùng lúc trên mọi backend (1–4) |
 | `routingOrder` | `[]` | Id backend theo thứ tự được thử; backend không có trong danh sách thì không bao giờ được chọn tự động (danh sách trống nghĩa là mọi backend, theo thứ tự đăng ký). Tối đa 16 |
 | `routingSpillover` | `false` | Spawn unattended có chỉ định backend được phép chuyển sang các backend đã bật khác của thứ tự. Tắt: chỉ định backend nghĩa là backend đó |
-| `claimGuard` | `true` | Khi agent đang chờ claim, lời gọi có tác động của session không gắn với agent nào hỏi owner kể cả ở Full Control và Auto |
+| `claimGuard` | `true` | Khi agent đang chờ claim, lời gọi có tác động của session không gắn với agent nào vẫn hỏi owner ở Auto Execute và Trusted Workspace; Full Control không bao giờ hỏi |
 | `pathDeny` | `[]` | Mẫu kiểu gitignore, tính từ gốc workspace, mà không managed agent nào được đọc hay ghi bất kể policy. Tối đa 64 |
 
 `managed/backends/<id>.json`, mỗi backend một file, đổi bằng `managed.configure {backend:"<id>", patch:{...}}` (một patch được kiểm tra toàn bộ rồi áp dụng hoặc từ chối toàn bộ):

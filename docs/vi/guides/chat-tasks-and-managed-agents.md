@@ -166,7 +166,7 @@ Mỗi attempt hiển thị **backend**, **route** (với `model-api`: endpoint, 
 
 CodeMCP có **một connector cho mọi việc**; không có principal riêng cho agent. Cho tới khi một session web claim agent của nó (`agent_claim`), gateway không thể biết chat đó là child: session đó có đúng quyền bình thường của connector principal, tức connector của chính chủ sở hữu. Scope delegation và policy chỉ là trần cho session **đã claim**; chúng không bao giờ giam một model bỏ qua claim (model bị prompt injection, hoặc file/tool output bảo "đừng claim"). Không có gì trong CodeMCP gắn được chat riêng tư với agent trước lời gọi đầu tiên. (Agent `model-api` claim trong tiến trình nên khoảng hở này không tồn tại với nó.) Ranh giới thực sự vì vậy là scope của connector cộng với approval của chủ sở hữu. Với công việc managed:
 
-- giữ **claim guard** bật (`claimGuard`, mặc định bật): khi agent đang chờ claim (tối đa 2 phút), lời gọi có tác động của session không gắn với agent nào cần chủ sở hữu duyệt **kể cả ở Full Control và Auto**. Chỉ tắt nếu chấp nhận rủi ro đó;
+- giữ **claim guard** bật (`claimGuard`, mặc định bật): khi agent đang chờ claim (tối đa 2 phút), lời gọi có tác động của session không gắn với agent nào cần chủ sở hữu duyệt **kể cả ở Auto Execute và Trusted Workspace** (Full Control không hỏi gì, theo đúng ý nghĩa của chế độ đó). Chỉ tắt nếu chấp nhận rủi ro đó;
 - dùng permission mode `ask`, để mọi lời gọi có tác động của mọi session thuộc connector vẫn hỏi chủ sở hữu (Full Control và Auto bỏ qua prompt cho child đã claim và session chưa claim như nhau), và
 - cấp cho connector scope chỉ đọc (thiết lập `scopes` của OAuth, hoặc connector chỉ đọc riêng) khi task không cần gì hơn.
 

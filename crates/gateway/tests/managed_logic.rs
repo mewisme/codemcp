@@ -415,6 +415,45 @@ async fn a_child_can_only_do_what_its_scopes_and_the_table_allow_and_only_in_its
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_claim_guard_asks_in_the_auto_modes_but_not_in_full_control() {
+    let (h, seam, parent) = setup("m-guard").await;
+    let (r, _id) = spawn_agent(&parent, "Summarise the module", json!({})).await;
+    assert!(!is_error(&r), "{}", text(&r));
+    // The agent now waits for its claim: a session bound to no agent has the owner's rights.
+    let _launch = seam.launch(0).await;
+    let write = json!({"path": "x.rs", "content": "x"});
+
+    let set = |mode: &'static str| {
+        let win = &h.win;
+        async move {
+            let r = win
+                .request("policy.set", json!({"mode": mode, "confirmed": true}))
+                .await;
+            assert!(r.error.is_none(), "{:?}", r.error);
+        }
+    };
+    set("trusted_workspace").await;
+    h.log.prompts.lock().unwrap().clear();
+    let r = parent.call("write_file", write.clone()).await;
+    assert!(!is_error(&r), "{}", text(&r));
+    assert_eq!(
+        h.log.prompts.lock().unwrap().len(),
+        1,
+        "an auto mode still asks while an agent waits for its claim"
+    );
+
+    set("full_control").await;
+    h.log.prompts.lock().unwrap().clear();
+    let r = parent.call("write_file", write).await;
+    assert!(!is_error(&r), "{}", text(&r));
+    assert!(
+        h.log.prompts.lock().unwrap().is_empty(),
+        "Full Control asks nothing, claim window or not"
+    );
+    h.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_read_only_child_reads_only_the_resource_families_its_own_tools_allow() {
     let (h, seam, parent) = setup("m-resources").await;
     let c = spawn_and_claim(&h, &seam, &parent, 0, json!({"scopes": ["read"]})).await;

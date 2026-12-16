@@ -30,6 +30,10 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
   agent limit. Two owner ceilings keep subagents on mid-tier models: `maxModelTier` (default 3, balanced; flagships such as
   Astra, Carbon and the `Pro` variants need 4) and `maxEffort` (default `high`), set per backend from the Backends page or
   `managed.configure`.
+- **Full Control no longer asks during a claim window**: while a managed agent waited for its claim, the claim guard asked the
+  owner for every effectful call of an unbound session even in Full Control, so starting a second web agent (or any write)
+  next to a connecting one timed out on a prompt. Full Control now asks nothing there either; Auto Execute and Trusted
+  Workspace keep the guard, scopes, review and audit apply in every mode.
 - **Window mode of the agent backends**: the setting `codemcp.browser.agentMode` (`headless` by default, `headed`) chooses
   whether the browser profiles of ChatGPT Web and Gemini Web work in the background or in a visible window, so you can watch an
   agent work. It is shown on the Browser page and in Settings > Browser; a browser that is already running keeps its mode until it

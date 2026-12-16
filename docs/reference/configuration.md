@@ -91,7 +91,7 @@ directory, under `managed/`, and are changed by owner-only gateway requests (nev
 | `maxAgents` | `4` | Agents running at once across all backends (1-4) |
 | `routingOrder` | `[]` | Backend ids in the order they are tried; backends not listed are never chosen automatically (an empty list means every backend, in registration order). At most 16 |
 | `routingSpillover` | `false` | An unattended spawn that names a backend may move on to the other enabled backends of the order. Off: naming a backend means that backend |
-| `claimGuard` | `true` | While an agent waits for its claim, effectful calls of sessions bound to no agent ask the owner even in Full Control and Auto |
+| `claimGuard` | `true` | While an agent waits for its claim, effectful calls of sessions bound to no agent ask the owner in Auto Execute and Trusted Workspace as well; Full Control never asks |
 | `pathDeny` | `[]` | Gitignore-style patterns, relative to the workspace root, that no managed agent may read or write whatever its policy says. At most 64 |
 
 `managed/backends/<id>.json`, one per backend, changed with `managed.configure {backend: "<id>", patch: {...}}` (a patch is checked as a

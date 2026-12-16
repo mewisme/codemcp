@@ -486,9 +486,11 @@ impl HubBackend {
                     }
                     // Skips the prompt only: review, admission, generation and audit all still apply.
                     // A call of a session bound to no managed agent still has the owner's rights while an agent waits to
-                    // be claimed: it asks even here.
+                    // be claimed: it asks even here, except in Full Control, whose contract is that nothing asks (the
+                    // owner chose that for this workspace and its clients; scopes, review and audit still apply).
                     crate::policy::Verdict::Auto
-                        if matches!(caller_kind, crate::managed::tools::Caller::Normal)
+                        if mode != crate::policy::Mode::FullControl
+                            && matches!(caller_kind, crate::managed::tools::Caller::Normal)
                             && managed_rt.as_ref().is_some_and(|rt| rt.claim_window_open()) =>
                     {
                         self.approve(ctx, &env).await?

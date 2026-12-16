@@ -1977,7 +1977,7 @@
   "ui.backends.use_letters_digits_dots_dashes_and_underscores_up_to_32": "Dùng chữ cái, chữ số, dấu chấm, gạch ngang và gạch dưới, tối đa 32 ký tự, bắt đầu bằng chữ cái hoặc chữ số.",
   "ui.backends.use_lowercase_letters_digits_and_dashes_up_to_32": "Dùng chữ cái thường, chữ số và gạch ngang, tối đa 32 ký tự, bắt đầu bằng chữ cái hoặc chữ số.",
   "ui.backends.when_every_backend_before_one_that_can_take_a_task_is_busy": "Cài đặt này chỉ áp dụng cho tác nhân mà tác vụ chỉ định một backend: khi bật, nó có thể chuyển sang backend khác theo thứ tự nếu backend đó không nhận được. Tác nhân không chỉ định backend luôn đi theo thứ tự và chuyển dự phòng bất kể cài đặt này.",
-  "ui.backends.while_an_agent_is_still_connecting": "Khi một tác nhân đang kết nối, các lệnh gọi từ phiên chưa nhận tác nhân cần bạn duyệt, kể cả ở chế độ Full Control. Chỉ tắt nếu bạn chấp nhận rủi ro này.",
+  "ui.backends.while_an_agent_is_still_connecting": "Khi một tác nhân đang kết nối, các lệnh gọi từ phiên chưa nhận tác nhân cần bạn duyệt ở chế độ Auto Execute và Trusted Workspace (Full Control không hỏi gì). Chỉ tắt nếu bạn chấp nhận rủi ro này.",
   "ui.backends_flow.a_label_for_the_account_a_key_is_asked_next": "Nhãn cho tài khoản. Khóa sẽ được hỏi tiếp theo.",
   "ui.backends_flow.a_label_for_the_first_account_a_key_is_asked_next": "Nhãn cho tài khoản đầu tiên. Khóa sẽ được hỏi tiếp theo.",
   "ui.backends_flow.a_list_of_models": "danh sách mô hình",
