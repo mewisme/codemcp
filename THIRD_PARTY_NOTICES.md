@@ -63,6 +63,16 @@ ingress behaviour that the crate reimplements in Rust. The material is taken fro
 under Apache-2.0. The Cloudflare and cloudflared names are used only to identify the upstream project; no endorsement by
 Cloudflare is implied.
 
+## Camoufox (`daijro/camoufox`), MPL-2.0 (downloaded at run time, not distributed)
+
+The browser engine of the browser tools is Camoufox, a modified Firefox, pinned to release `v152.0.4-beta.30`. CodeMCP does not
+bundle or redistribute it: the extension downloads the release archive from GitHub into private extension storage after you
+install it from Runtimes & Assets, verifies its SHA-256 and keeps it out of the VSIX. Firefox and Camoufox are covered by the
+Mozilla Public License 2.0 and their own component licences, shipped inside the archive. `crates/camoufox` speaks the browser's
+Juggler automation protocol; it is original code written for CodeMCP after reading the protocol sources that ship inside the
+archive and the published behaviour of `Pedrvisk/camoufox-rust` (MPL-2.0) and `jo-inc/camofox-browser`; no source of either was
+copied. The Camoufox and Firefox names are used only to identify the upstream projects.
+
 ## RTK (`rtk-ai/rtk`), MIT (output filters only)
 
 Used in `crates/shell-engine/src/minimizer`: the output filters of the shell-output minimizer, as ported by Oh My Pi (MIT,

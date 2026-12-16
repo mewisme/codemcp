@@ -6,6 +6,14 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 
 ### Added
 
+- **Camoufox browser** for the browser tools, managed web agents and provider sign-in: one Rust-native runtime drives the
+  modified Firefox over its automation pipe, with no Node, Python or Playwright. The browser is downloaded and verified from
+  Runtimes & Assets (never bundled in the extension). Three isolated profile kinds (agent accounts, persisted tool profiles you
+  grant to a client, and private per-session profiles), Headless or Headed per profile or session, 40 `browser_*` tools (tabs,
+  evaluate, accessibility tree, storage and cookie import/export through protected files, network, console, downloads,
+  emulation, HAR), a live viewer in its own editor tab with exclusive control, and a Browser hub in Control Center. Private and
+  loopback destinations are refused unless you allow them. The Integrated Browser and installed Chrome/Edge paths are deprecated
+  and stay selectable only for existing choices; see [Browser tools](docs/guides/browser.md).
 - **Telegram integration** (off until you add a bot token): watch CodeMCP from a private chat with your own bot. The bot token stays
   in the editor's secret storage; the gateway polls the Bot API, so there is no public endpoint. Pairing uses one short-lived code
   (QR, link or `/start <code>`) and nothing is paired until you approve the request in VS Code, with the Telegram user ID shown.

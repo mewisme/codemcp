@@ -14,6 +14,16 @@ reference_only:
     license: MIT
     copyright: ["Mario Zechner", "Can Bölük", "Stencil Labs, Inc."]
     note: other upstream packages were audited read-only; nothing else is incorporated
+  - repository: Pedrvisk/camoufox-rust
+    commit: 933ae2e8ba7a00e254b4d4075eb0e85a527289fc
+    license: MPL-2.0
+    copyright: ["Pedro"]
+    note: read-only reference for the Juggler pipe handshake; crates/camoufox is original code and no source was copied
+  - repository: jo-inc/camofox-browser
+    commit: unpinned
+    license: MIT
+    copyright: ["jo-inc"]
+    note: read-only reference for the browser tool contracts; the tools are rewritten and no source was copied
 # The change journal and drafts, the parse cache and stored command output were designed after reading the same project's
 # selective-commit attribution, `crates/ast/src/parse_cache.rs` and output-sink code (MIT). They are written for this codebase
 # (ast-grep documents, the host editor adapter, the alternate-index commit engine); no upstream source was copied for them.

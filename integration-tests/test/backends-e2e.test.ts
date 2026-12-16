@@ -17,6 +17,12 @@ import { EndpointCredentials, keyOfAccount, keyOfHeader } from "../../extensions
 import { resolveStateDir } from "../../extensions/codemcp/src/ui/endpoint.js";
 import { parseManagedAgentPage, parseManagedStatus } from "../../extensions/codemcp/src/ui/managed.js";
 import { backendsBlocks } from "../../extensions/codemcp/src/ui/presentation/backends-page.js";
+
+/** The page text of every tab: the page shows one tab at a time, these assertions look across all of them. */
+const TABS = ["backends", "routing", "endpoints", "settings"] as const;
+function allTabsText(st: Parameters<typeof backendsBlocks>[0]): string {
+  return TABS.map((tab) => JSON.stringify(backendsBlocks(st, tab))).join("\n");
+}
 import { GatewaySupervisor } from "../../extensions/codemcp/src/ui/supervisor.js";
 import { nodeFileAccess } from "../../extensions/codemcp/src/workspace/files-node.js";
 import { WorkspaceHost } from "../../extensions/codemcp/src/workspace/host.js";
@@ -117,7 +123,7 @@ describe("managed.status and managed.configure", () => {
     expect(after.config).toMatchObject({ routingOrder: reversed, routingSpillover: true, claimGuard: false, pathDeny: ["secrets/**", "**/*.pem"], fanoutMode: "conservative" });
     expect(after.globalMaxAgents).toBe(2);
     // the page shows what the gateway said
-    const text = JSON.stringify(backendsBlocks(state({ managed: after })));
+    const text = allTabsText((state({ managed: after })));
     expect(text).toContain("secrets/**");
     expect(text).toContain("Conservative");
     // restore a sane core for the rest of the run
@@ -185,7 +191,7 @@ describe("model endpoints, accounts, headers, models and routing", () => {
     const afterHeader = parseEndpoints(await call("managed.endpoint.setHeader", { endpoint: "contract", name: "x-org", value: HEADER_SECRET }))!;
     expect(afterHeader.endpoints[0]!.headers).toEqual([{ name: "x-org", hasSecret: true }]);
     // the page shows "saved and sent" and nothing else
-    const text = JSON.stringify(backendsBlocks(state({ managed: parseManagedStatus(await call("managed.status"))!, endpoints: afterHeader, endpointSecrets: { saved: [keyOfAccount("contract", "main"), keyOfHeader("contract", "x-org")], issues: [] } })));
+    const text = allTabsText((state({ managed: parseManagedStatus(await call("managed.status"))!, endpoints: afterHeader, endpointSecrets: { saved: [keyOfAccount("contract", "main"), keyOfHeader("contract", "x-org")], issues: [] } })));
     expect(text).toContain("Saved and sent");
     expect(text).not.toContain(SECRET);
     expect(text).not.toContain(HEADER_SECRET);
@@ -243,7 +249,7 @@ describe("model endpoints, accounts, headers, models and routing", () => {
     expect((await refused("managed.routing.set", { workloads: { coding: [{ endpoint: "ghost", model: "m" }] } })).code).toBe("InvalidRequest");
     expect((await refused("managed.routing.set", { workloads: { heavy: [] } })).code).toBe("InvalidRequest");
     // the page lists the models in order
-    const text = JSON.stringify(backendsBlocks(state({ managed: parseManagedStatus(await call("managed.status"))!, endpoints: list })));
+    const text = allTabsText((state({ managed: parseManagedStatus(await call("managed.status"))!, endpoints: list })));
     expect(text).toContain("contract / contract-model-a (high) → contract / manual-model");
   });
 
@@ -327,7 +333,7 @@ describe("the flows drive the real gateway", () => {
     expect(JSON.stringify(seen.map((s) => s.headers))).toContain("sk-replaced-key-1111111111");
 
     // the page built from what the gateway said
-    const text = JSON.stringify(backendsBlocks(d.state()));
+    const text = allTabsText((d.state()));
     expect(text).toContain("Saved and sent");
     expect(text).not.toContain("sk-replaced-key-1111111111");
 
@@ -348,7 +354,7 @@ describe("accounts: the sign-in of every web backend", () => {
     // The same ids are the web backends of managed.status: one account per web backend, and the page puts it on the backend's card.
     const status = parseManagedStatus(await call("managed.status"))!;
     expect(status.backends.filter((b) => b.kind === "web").map((b) => b.id).sort()).toEqual(rows.map((r) => r.id).sort());
-    const text = JSON.stringify(backendsBlocks(state({ managed: status, accounts: (raw["providers"] as Json[]) as never })));
+    const text = allTabsText((state({ managed: status, accounts: (raw["providers"] as Json[]) as never })));
     for (const id of ["chatgpt-web", "claude-web", "gemini-web"]) expect(text).toContain(`"account.login","target":"${id}"`);
   });
 
@@ -366,7 +372,7 @@ describe("accounts: the sign-in of every web backend", () => {
     const now = parseManagedStatus(await call("managed.status"))!;
     expect(Object.fromEntries(now.backends.filter((b) => b.kind === "web").map((b) => [b.id, b.config!.connectorName]))).toEqual({ "chatgpt-web": "", "claude-web": "Contract claude-web", "gemini-web": "Contract gemini-web" });
     // The page shows each backend's own value, and a patch for one backend never reaches another.
-    const text = JSON.stringify(backendsBlocks(state({ managed: now })));
+    const text = allTabsText((state({ managed: now })));
     expect(text).toContain("Connector name: Contract claude-web");
     expect(text).toContain("Connector name: Contract gemini-web");
     expect(text).toContain("No connector name is set yet");
