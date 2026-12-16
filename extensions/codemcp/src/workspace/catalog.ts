@@ -4,7 +4,7 @@ import { resolveCwd, rootFsPath } from "./cwd.js";
 import { gitCommitApply, gitCommitPlan, gitConflicts, gitHunks, gitResolvePreview, gitShow, type CommitPlanStore, type VcsApi } from "./gitops.js";
 import { experimentCancel, experimentCompare, experimentPrepare, experimentResults, experimentRun, type ExperimentStore, type IsolationApi } from "./experiment.js";
 import { reviewAssist, reviewImport, reviewStart, reviewStatus, type ReviewStore } from "./review.js";
-import { resourceList, resourceRead } from "./resources.js";
+import { page, resourceList, resourceRead, moreFooter } from "./resources.js";
 import { astGrammarInstall, astGrammars, type GrammarFetch } from "./grammars.js";
 import { astSearch, outlineOf, type AstApi } from "./ast.js";
 import { debugAdopt, debugBreakpointAdd, debugBreakpointRemove, debugBreakpoints, debugControl, debugEvaluate, debugInspect, debugLaunch, debugSessions, type DebugRegistry } from "./debug.js";
@@ -509,6 +509,64 @@ function fromMemoryError(e: unknown): ProtocolError {
   return new ProtocolError("Internal", "memory operation failed");
 }
 
+const PLAN_READ_DEFAULT = 32_768;
+const PLAN_READ_MAX = 262_144;
+
+const rec = (v: unknown): Record<string, unknown> => (typeof v === "object" && v !== null ? (v as Record<string, unknown>) : {});
+const planOf = (v: Record<string, unknown>): Record<string, unknown> => rec(v["plan"]);
+/** `plan-abc "Title" [status, r2/l1]`: the identity line every plan summary starts with. */
+const planLine = (p: Record<string, unknown>): string => `${String(p["planId"])} "${String(p["title"])}" [${String(p["status"])}${p["archived"] === true ? ", archived" : ""}, r${String(p["revision"])}/l${String(p["ledgerVersion"])}]`;
+
+/**
+ * Work-plan tools. The caller's id is the principal and `_actor` is always `assistant`, set by `callPlan` after the picked
+ * arguments, so a model-sent `_actor` can never reach the store. `inject` adds host-derived arguments.
+ */
+function planCall(method: string, pick: string[], summarize: (v: Record<string, unknown>) => string, inject?: (env: ExecutionEnvelope) => Args): CatalogEntry["run"] {
+  return async (a, c, env) => {
+    const h = requirePlans(c.plans, env.workspaceIdentity);
+    const args: Args = {};
+    for (const k of pick) if (a[k] !== undefined) args[k] = a[k];
+    if (inject !== undefined) Object.assign(args, inject(env));
+    const out = callPlan(h, method, args, env.callerId, "assistant");
+    return { content: text(summarize(out)), structuredContent: out };
+  };
+}
+
+/** `plan_read`: the store's read result with an exact-bytes page of the body, its content hash and the workspace label. */
+async function planRead(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
+  const h = requirePlans(c.plans, env.workspaceIdentity);
+  const args: Args = {};
+  for (const k of ["planId", "revision"]) if (a[k] !== undefined) args[k] = a[k];
+  const out = callPlan(h, "read", args, env.callerId, "assistant");
+  const offset = num(a, "offset", 0);
+  const maxBytes = num(a, "maxBytes", PLAN_READ_DEFAULT);
+  if (!Number.isInteger(offset) || offset < 0) throw new ProtocolError("InvalidRequest", "offset must be a non-negative integer");
+  if (!Number.isInteger(maxBytes) || maxBytes < 1) throw new ProtocolError("InvalidRequest", "maxBytes must be a positive integer");
+  const buf = Buffer.from(typeof out["body"] === "string" ? out["body"] : "", "utf8");
+  const p = page(buf, offset, Math.min(maxBytes, PLAN_READ_MAX));
+  const more = p.to < buf.length;
+  const body = buf.subarray(p.from, p.to).toString("utf8");
+  return {
+    content: text(more ? body + moreFooter(p.to, buf.length) : body),
+    structuredContent: { ...out, body, contentSha256: out["bodyHash"], workspaceIdentityHash: workspaceIdentityHash(env.workspaceIdentity), offset: p.from, nextOffset: more ? p.to : null, complete: !more },
+  };
+}
+
+/** `plan_comment`: adds a comment, or resolves one when `resolveCommentId` is given. */
+const planComment: CatalogEntry["run"] = (a, c, env) =>
+  typeof a["resolveCommentId"] === "string"
+    ? planCall("resolve_comment", [], () => "Comment resolved.", () => ({ planId: a["planId"], commentId: a["resolveCommentId"] }))(a, c, env)
+    : planCall("comment", ["planId", "revision", "anchor", "text"], (v) => `Comment ${String(v["commentId"])} added.`)(a, c, env);
+
+const planFindings = (v: Record<string, unknown>): string => {
+  const n = (k: string): number => (Array.isArray(v[k]) ? (v[k] as unknown[]).length : 0);
+  return `Lint ${v["ok"] === true ? "ok" : "FAILED"}: ${n("errors")} error(s), ${n("warnings")} warning(s).`;
+};
+const planStepsLine = (v: Record<string, unknown>): string => {
+  const steps = Array.isArray(v["steps"]) ? (v["steps"] as Record<string, unknown>[]) : [];
+  return `progress v${String(v["progressVersion"])}: ${steps.filter((s) => s["state"] === "done" || s["state"] === "skipped").length}/${steps.length} steps done or skipped`;
+};
+
 /** Longest `memory` plus `context` that still fits one entry (8192 characters) with the separator. */
 const LEARN_MEMORY_MAX = 6000;
 const LEARN_CONTEXT_MAX = 1500;
@@ -742,6 +800,25 @@ export const CATALOG: Record<string, CatalogEntry> = {
   memory_save: { category: "write", pathClass: "pure", run: memoryCall("save", ["text", "kind", "scope", "tags", "confidence", "session"], (v) => `Saved ${memLine(v)}`) },
   memory_update: { category: "write", pathClass: "pure", run: memoryCall("update", ["id", "expectedRevision", "text", "tags", "confidence"], (v) => `Updated ${memLine(v)}`) },
   memory_delete: { category: "write", pathClass: "pure", run: memoryCall("delete", ["id", "expectedRevision"], () => "Deleted.") },
+  // Work plans (private SQLite per workspace). `plan_mode_enter` is served by the gateway and is not here.
+  plan_list: { category: "read", pathClass: "pure", run: planCall("list", ["status", "includeArchived", "limit"], (v) => ((v["plans"] as Record<string, unknown>[] | undefined) ?? []).map(planLine).join("\n") || "No plans.") },
+  plan_read: { category: "read", pathClass: "pure", run: planRead },
+  plan_history: { category: "read", pathClass: "pure", run: planCall("history", ["planId"], (v) => `${Array.isArray(v["revisions"]) ? v["revisions"].length : 0} revision(s), ${Array.isArray(v["ledgerVersions"]) ? v["ledgerVersions"].length : 0} ledger version(s), ${Array.isArray(v["events"]) ? v["events"].length : 0} event(s).`) },
+  plan_status: { category: "read", pathClass: "pure", run: planCall("status", ["planId"], (v) => String(v["line"])) },
+  plan_lint: { category: "read", pathClass: "pure", run: planCall("lint", ["planId", "revision", "ledgerVersion"], planFindings) },
+  plan_implement_prompt: { category: "read", pathClass: "pure", run: planCall("implement_prompt", ["planId"], (v) => String(v["prompt"]), (env) => ({ identity: workspaceIdentityHash(env.workspaceIdentity) })) },
+  plan_create: { category: "write", pathClass: "pure", run: planCall("create", ["title", "body", "ledger"], (v) => `Created ${planLine(planOf(v))}.`) },
+  plan_update: { category: "write", pathClass: "pure", run: planCall("update", ["planId", "expectedRevision", "body", "title", "note"], (v) => `Updated to revision ${String(v["revision"])}: ${planLine(planOf(v))}.`) },
+  plan_patch: { category: "write", pathClass: "pure", run: planCall("patch", ["planId", "expectedRevision", "edits"], (v) => `Patched to revision ${String(v["revision"])}: ${planLine(planOf(v))}.`) },
+  plan_ledger_update: { category: "write", pathClass: "pure", run: planCall("ledger_update", ["planId", "expectedLedgerVersion", "ledger", "set"], (v) => `Ledger is now version ${String(v["ledgerVersion"])}: ${planLine(planOf(v))}.`) },
+  plan_comment: { category: "write", pathClass: "pure", run: planComment },
+  plan_withdraw: { category: "write", pathClass: "pure", run: planCall("withdraw", ["planId"], (v) => `Withdrawn: ${planLine(planOf(v))}.`) },
+  plan_progress: { category: "write", pathClass: "pure", run: planCall("progress", ["planId", "stepId", "outcome", "expectedProgressVersion", "evidence", "approvedRevision", "approvedLedgerHash"], planStepsLine) },
+  plan_complete: { category: "write", pathClass: "pure", run: planCall("complete", ["planId", "outcome", "summary", "approvedRevision", "approvedLedgerHash"], () => "Completion recorded as an attestation by the agent, not as verified.") },
+  plan_archive: { category: "write", pathClass: "pure", run: planCall("archive", ["planId"], () => "Archived.") },
+  plan_restore: { category: "write", pathClass: "pure", run: planCall("restore", ["planId"], () => "Restored.") },
+  plan_delete: { category: "write", pathClass: "pure", run: planCall("delete", ["planId"], () => "Deleted.") },
+  plan_submit: { category: "control", pathClass: "pure", run: planCall("submit", ["planId", "expectedRevision", "expectedLedgerVersion", "sessionHandle"], (v) => `Submitted revision ${String(v["revision"])} for review. ${String(v["nextStep"] ?? "")}`.trim()) },
 };
 
 /**
@@ -765,6 +842,7 @@ export function gatewayLocalPathClasses(): [string, PathClass][] {
     ["agent_complete", "pure"],
     ["agent_fanout", "pure"],
     ["agent_reasoning", "pure"],
+    ["plan_mode_enter", "pure"],
     ["browser_actionables", "unconfinable"],
     ["browser_activate", "unconfinable"],
     ["browser_ax", "unconfinable"],

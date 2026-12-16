@@ -24,7 +24,8 @@ guides:
 | `codemcp://processes`, `codemcp://processes/<processId>` | your processes; state of one | `process_list`, `process_status` |
 | `codemcp://processes/<processId>/output` | the retained output of a background process; `droppedChars` says how much of its start was discarded | `process_output` |
 | `codemcp://proposals/<proposalId>` | the full diffs of an edit proposal | edit proposal |
-| `codemcp://plans/<planId>`, `codemcp://git/plans/<planId>` | a commit plan (the same plan under both names) | commit plan |
+| `codemcp://git/plans/<planId>` | a commit plan | commit plan |
+| `codemcp://plans`, `codemcp://plans/<planId>`, `/approved`, `/revisions/<n>`, `/comments`, `/ledger` | work plans of the workspace: the list, the latest, approved or one immutable Markdown revision (exact bytes), review comments, the ledger (see `codemcp://help/plans/workflow`) | `plan_list`, `plan_read` |
 | `codemcp://git/diff`, `codemcp://git/status` | the working-tree diff and status of the first root | `git_diff`, `git_status` |
 | `codemcp://git/commits/<sha>` | one commit, by hexadecimal id | `git_show` |
 | `codemcp://git/drafts/<draftId>` | one commit draft with hunk attribution | `git_draft` |

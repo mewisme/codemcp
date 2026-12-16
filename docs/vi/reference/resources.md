@@ -21,7 +21,8 @@ CodeMCP công bố dữ liệu read-only bằng URI `codemcp://`. URI chỉ là 
 | `codemcp://memory/<id>` | Memory của caller | `application/json` |
 | `codemcp://agents`, `/<agentId>`, `/<agentId>/result` | Agent của caller, reply là dữ liệu untrusted | `application/json`, `text/plain` |
 | `codemcp://processes`, `/<processId>`, `/<processId>/output` | Process của caller và output giữ lại | `application/json`, `text/plain` |
-| `codemcp://proposals/<id>`, `codemcp://plans/<id>`, `codemcp://git/plans/<id>` | Edit proposal/diff/commit plan | `text/plain`, `application/json` |
+| `codemcp://proposals/<id>`, `codemcp://git/plans/<id>` | Edit proposal/diff/commit plan | `text/plain`, `application/json` |
+| `codemcp://plans`, `codemcp://plans/<planId>`, `/approved`, `/revisions/<n>`, `/comments`, `/ledger` | Work plan của workspace đang hoạt động: danh sách, bản mới nhất, bản đã duyệt hoặc một revision bất biến (đúng byte Markdown), comment review, ledger. Plan thuộc về workspace, không thuộc một caller | `application/json`, `text/markdown` |
 | `codemcp://git/diff`, `/status`, `/commits/<sha>`, `/drafts/<id>` | Git root đầu tiên, commit và draft | `text/x-diff`, `application/json` |
 | `codemcp://changes`, `codemcp://changes/<id>` | Change metadata và attribution | `application/json` |
 | `codemcp://eval/kernels`, `codemcp://eval/kernels/<kernelId>` | Kernel của caller, chỉ state/counter, chỉ xuất hiện khi eval sẵn sàng | `application/json` |

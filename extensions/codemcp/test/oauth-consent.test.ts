@@ -356,7 +356,7 @@ describe("consent page", () => {
   it("gives the page what it reads: the countdown time and the scope names", () => {
     const html = consentHtml(PAGE, model());
     expect(html).toContain(`data-page="oauth-consent"`);
-    expect(modelOf(html).countdown.expiresAtUnixMs).toBe(NOW + 60_000);
+    expect(modelOf(html).countdown?.expiresAtUnixMs).toBe(NOW + 60_000);
     const pick = modelOf(html).sections.find((x) => x.kind === "pick");
     expect(pick?.kind === "pick" ? pick.rows.map((r) => r.scope) : []).toContain("read");
   });

@@ -1,4 +1,4 @@
-import { Fragment } from "react";
+import { Fragment, useMemo } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -7,6 +7,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { Codicon } from "@/components/app/codicon";
 import { cn } from "cn";
+import { t } from "@/lib/i18n";
+import { MAX_PREVIEW_LINES, parseMarkdown, type Inline, type MdBlock } from "@/ui/markdown-lite";
 import type { DecisionController } from "@/ui/decision-controller";
 import type { DecisionView, FactView, SectionView } from "@/ui/decision-model";
 
@@ -55,6 +57,51 @@ export function Code({ s }: { s: Of<"code"> }) {
       </pre>
     </section>
   );
+}
+
+/** A safe preview of Markdown: the host sent text, `parseMarkdown` turned it into data, and only React elements are drawn (nothing is ever markup). */
+export function Markdown({ s }: { s: Of<"markdown"> }) {
+  const { blocks, cut } = useMemo(() => parseMarkdown(s.text), [s.text]);
+  return (
+    <section className="flex min-w-0 flex-col gap-2" aria-label={s.heading}>
+      <h2 className="m-0 text-[length:1.1em] font-semibold">{s.heading}</h2>
+      {cut && <Notice role="note">{t("web.plan_review.the_preview_stops_after_the_first_lines_the_source_below_is_complete", { value: MAX_PREVIEW_LINES })}</Notice>}
+      <div tabIndex={0} aria-label={s.heading} className="max-h-[min(58vh,680px)] min-w-0 overflow-auto rounded-md border p-3 leading-normal [overflow-wrap:anywhere]">
+        {blocks.map((b, i) => <MdNode key={i} b={b} />)}
+      </div>
+    </section>
+  );
+}
+
+function Runs({ items }: { items: Inline[] }) {
+  return (
+    <>
+      {items.map((r, i) => {
+        switch (r.kind) {
+          case "text": return <Fragment key={i}>{r.text}</Fragment>;
+          case "code": return <code key={i} className="rounded bg-[var(--vscode-textCodeBlock-background,var(--muted))] px-1 [font-family:var(--vscode-editor-font-family,monospace)]">{r.text}</code>;
+          case "strong": return <strong key={i}><Runs items={r.children} /></strong>;
+          case "em": return <em key={i}><Runs items={r.children} /></em>;
+        }
+      })}
+    </>
+  );
+}
+
+const HEADING_CLASS = "m-0 mt-3 mb-1 font-semibold";
+
+function MdNode({ b }: { b: MdBlock }) {
+  switch (b.kind) {
+    case "heading": return <p role="heading" aria-level={b.level} className={cn(HEADING_CLASS, b.level <= 2 ? "text-[length:1.2em]" : "text-[length:1.05em]")}><Runs items={b.inline} /></p>;
+    case "paragraph": return <p className="m-0 mb-2"><Runs items={b.inline} /></p>;
+    case "quote": return <blockquote className="m-0 mb-2 border-l-4 pl-3 text-muted-foreground"><Runs items={b.inline} /></blockquote>;
+    case "rule": return <hr className="my-3" />;
+    case "code": return <pre className="m-0 mb-2 overflow-auto whitespace-pre-wrap rounded border bg-[var(--vscode-textCodeBlock-background,var(--card))] p-2 [font-family:var(--vscode-editor-font-family,monospace)]">{b.text}</pre>;
+    case "list": {
+      const items = b.items.map((it, i) => <li key={i}><Runs items={it} /></li>);
+      return b.ordered ? <ol className="m-0 mb-2 list-decimal pl-6">{items}</ol> : <ul className="m-0 mb-2 list-disc pl-6">{items}</ul>;
+    }
+  }
 }
 
 export function Managed({ s }: { s: Of<"managed"> }) {

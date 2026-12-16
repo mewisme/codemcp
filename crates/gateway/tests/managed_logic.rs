@@ -420,7 +420,6 @@ async fn a_read_only_child_reads_only_the_resource_families_its_own_tools_allow(
         format!("codemcp://agents/{}/result", c.id),
         "codemcp://git/drafts/d1".to_owned(),
         "codemcp://git/plans/p1".to_owned(),
-        "codemcp://plans/p1".to_owned(),
         "codemcp://agents/".to_owned(),
     ];
     // the direct tools behind those families are refused too: no alias is wider than direct delegation

@@ -317,6 +317,89 @@
         "category": "%command.category%"
       },
       {
+        "command": "codemcp.plans.show",
+        "title": "%command.plans.show.title%",
+        "category": "%command.category%",
+        "icon": "$(notebook)"
+      },
+      {
+        "command": "codemcp.plans.edit",
+        "title": "%command.plans.edit.title%",
+        "category": "%command.category%",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "codemcp.plans.review",
+        "title": "%command.plans.review.title%",
+        "category": "%command.category%",
+        "icon": "$(eye)"
+      },
+      {
+        "command": "codemcp.plans.resolveConflict",
+        "title": "%command.plans.resolveConflict.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "codemcp.plans.lockDecision",
+        "title": "%command.plans.lockDecision.title%",
+        "category": "%command.category%",
+        "icon": "$(lock)"
+      },
+      {
+        "command": "codemcp.plans.comment",
+        "title": "%command.plans.comment.title%",
+        "category": "%command.category%",
+        "icon": "$(comment)"
+      },
+      {
+        "command": "codemcp.plans.resolveComment",
+        "title": "%command.plans.resolveComment.title%",
+        "category": "%command.category%",
+        "icon": "$(check)"
+      },
+      {
+        "command": "codemcp.plans.reject",
+        "title": "%command.plans.reject.title%",
+        "category": "%command.category%",
+        "icon": "$(discard)"
+      },
+      {
+        "command": "codemcp.plans.archive",
+        "title": "%command.plans.archive.title%",
+        "category": "%command.category%",
+        "icon": "$(archive)"
+      },
+      {
+        "command": "codemcp.plans.restore",
+        "title": "%command.plans.restore.title%",
+        "category": "%command.category%",
+        "icon": "$(archive)"
+      },
+      {
+        "command": "codemcp.plans.delete",
+        "title": "%command.plans.delete.title%",
+        "category": "%command.category%",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "codemcp.plans.copyImplementPrompt",
+        "title": "%command.plans.copyImplementPrompt.title%",
+        "category": "%command.category%",
+        "icon": "$(copy)"
+      },
+      {
+        "command": "codemcp.plans.session.end",
+        "title": "%command.plans.session.end.title%",
+        "category": "%command.category%",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "codemcp.plans.session.enroll",
+        "title": "%command.plans.session.enroll.title%",
+        "category": "%command.category%",
+        "icon": "$(account)"
+      },
+      {
         "command": "codemcp.skills.list",
         "title": "%command.skills.list.title%",
         "category": "%command.category%",
@@ -1379,6 +1462,26 @@
         },
         {
           "command": "codemcp.telegram.language.set",
+          "when": "false"
+        },
+        {
+          "command": "codemcp.plans.resolveConflict",
+          "when": "false"
+        },
+        {
+          "command": "codemcp.plans.lockDecision",
+          "when": "false"
+        },
+        {
+          "command": "codemcp.plans.resolveComment",
+          "when": "false"
+        },
+        {
+          "command": "codemcp.plans.session.end",
+          "when": "false"
+        },
+        {
+          "command": "codemcp.plans.session.enroll",
           "when": "false"
         },
         {

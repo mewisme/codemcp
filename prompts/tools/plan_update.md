@@ -1,0 +1,1 @@
+Replaces the body of a plan with a new revision. Needs expectedRevision from plan_read; a stale value fails with Conflict and changes nothing. Editing an approved plan creates a new draft revision and leaves the approved one untouched.

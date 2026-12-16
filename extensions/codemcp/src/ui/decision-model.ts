@@ -3,7 +3,7 @@
 // own. Types only, so the host and the React page share one contract.
 
 /** Which decision page this is. It fixes which answers the page may post (see `src/webview/approval/decision.ts`). */
-export type DecisionPage = "approval" | "oauth-consent" | "oauth-rebind" | "telegram-review";
+export type DecisionPage = "approval" | "oauth-consent" | "oauth-rebind" | "telegram-review" | "work-plan";
 
 export interface FactView { label: string; value: string; /** Shown in bold. */ strong?: boolean }
 
@@ -16,6 +16,8 @@ export type SectionView =
   | { kind: "managed"; heading: string; warning: string; facts: FactView[] }
   /** Text the user must read in full: an exact command, arguments, or a diff (`+`/`-` lines are marked). */
   | { kind: "code"; heading: string; text: string; diff: boolean; alert?: string }
+  /** Markdown the page draws as a safe preview (headings, lists, code, emphasis; never markup, never links that open). */
+  | { kind: "markdown"; heading: string; text: string }
   | { kind: "previews"; heading: string; links: { previewId: string; label: string }[]; notes: string[] }
   | { kind: "pick"; legend: string; hint: string; rows: ScopeView[] }
   | { kind: "list"; legend: string; rows: { word: string; help: string; high: boolean }[] };
@@ -26,6 +28,12 @@ export interface DecisionActions {
   /** Allow for this session, with the scope it would cover. */
   session?: { label: string; scope: string };
   deny: { label: string };
+  /** Approve, then end the Plan Mode of the session that submitted the plan (the work-plan review, only when that session is still planning). */
+  approveEnd?: { label: string };
+  /** A way out that decides nothing (the work-plan review: closing the page is not a decision). */
+  close?: { label: string };
+  /** A free-text box whose content travels with the deny choice (the work-plan review: why the plan was sent back). */
+  comment?: { label: string; placeholder: string };
 }
 
 export interface DecisionView {
@@ -34,8 +42,8 @@ export interface DecisionView {
   lead?: string;
   sections: SectionView[];
   actions: DecisionActions;
-  /** "Expires in {0}. …" split around the countdown. */
-  countdown: { before: string; after: string; initial: string; expiresAtUnixMs: number };
+  /** "Expires in {0}. …" split around the countdown; absent on a page that never expires by itself (the work-plan review). */
+  countdown?: { before: string; after: string; initial: string; expiresAtUnixMs: number };
   /** What closing the page, Escape and expiry do. */
   footer: string;
   labels: { highRisk: string; askedFor: string };

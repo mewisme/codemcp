@@ -149,6 +149,18 @@ Reuses the flow, confirmation dialog and themed-page helpers of the OAuth and ap
 | Role and mode choices (`flow.choose`) | Quick Pick | no | one line per choice | Native |
 | Outcome and refusal messages (`flow.info` / `flow.warn`, `showErrorMessage` when a command fails) | notification | no | outcome, never the token or a pairing code | Kept |
 
+## `src/ui/plans-vscode.ts`
+
+Reuses the confirmation dialog, input box, Quick Pick and themed-page helpers of the approval pages. Rules: `src/ui/plans-flow.ts`, `src/ui/plans-review.ts`, `src/ui/plan-documents.ts`.
+
+| Purpose | Kind | Destructive | User is told | Decision |
+| --- | --- | --- | --- | --- |
+| Work plan review (`createWebviewPanel`, opened only by the Review button or `codemcp.plans.review`; the one place a plan is approved) | themed page | approves a plan | the whole Markdown (preview and exact source), the whole ledger, lint, changes since the approved revision, both hashes and the workspace; Close is focused, Escape and closing decide nothing; no gateway approval, Telegram button or session grant can reach it | Page |
+| Lock a decision, delete a plan, end Plan Mode, enroll a session (`confirmPick`) | dialog | lock marks a decision as yours; delete is permanent; end and enroll change what a session may do | what changes and what does not; Cancel is the default | QP |
+| Comment, send back to draft (`showInputBox`) | Input Box | no | the text goes to the agent with the plan | Input |
+| Choose a plan for a Command Palette run, Compare / Reload after a refused save (`showQuickPick`) | Quick Pick | reload discards the edit (after a `confirmPick`) | one line per plan or choice | Native |
+| Outcome, refusal and failure messages (`showInformationMessage`, `showWarningMessage`, `showErrorMessage`) | notification | no | outcome; a refused save says the edits are kept and offers Compare or reload | Kept |
+
 ## `src/ui/managed-vscode.ts`
 
 Reuses the OAuth Input Box, Quick Pick and notification helpers and adds one progress notification; it has no webview of its own.

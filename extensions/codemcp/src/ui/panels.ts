@@ -131,7 +131,7 @@ function idOf(arg: unknown): string | undefined {
 }
 
 /** Registers the three sidebar views, the Control Center and the commands behind both. */
-export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): { refresh(): void; model(name: string): Promise<unknown>; stats(): Record<string, number>; message(raw: unknown): Promise<unknown>; force: PresentationStore["force"]; ops: OpsFlowDeps; statusLines(): string[]; formsChanged(): void; telegramChanged(): void; pairingChanged(): void; endpointSecretsChanged(): void } {
+export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): { refresh(): void; model(name: string): Promise<unknown>; stats(): Record<string, number>; message(raw: unknown): Promise<unknown>; force: PresentationStore["force"]; ops: OpsFlowDeps; statusLines(): string[]; formsChanged(): void; telegramChanged(): void; pairingChanged(): void; endpointSecretsChanged(): void; refreshPlans(): Promise<void> } {
   let pageHold: { dispose(): void } | undefined;
   const store = new PresentationStore({
     snapshot: d.snapshot,
@@ -325,6 +325,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
       void vscode.window.showInformationMessage(t("ui.panels.codemcp_diagnostics_copied_no_tokens_keys"));
     })),
     vscode.commands.registerCommand("codemcp.about.show", () => center.open("about")),
+    vscode.commands.registerCommand("codemcp.plans.show", () => center.open("plans")),
     vscode.commands.registerCommand("codemcp.about.copy", guard(t("ui.panels.copy_about_info"), async () => {
       await store.fetch(["info"]);
       await vscode.env.clipboard.writeText(aboutText(store.state()));
@@ -476,6 +477,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     telegramChanged: () => { const shown = [...store.watchedTopics()].filter((item) => TELEGRAM_TOPICS.includes(item)); if (shown.length > 0) void store.fetch(shown).catch(() => undefined); },
     pairingChanged: () => store.notePairing(),
     endpointSecretsChanged: () => store.noteEndpointSecrets(),
+    refreshPlans: () => store.fetch(["plans", "planDetail", "planSessions"]),
     force: (patch) => store.force(patch),
     ops,
     statusLines: () => {

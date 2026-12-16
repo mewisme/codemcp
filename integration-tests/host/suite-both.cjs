@@ -1,5 +1,5 @@
 "use strict";
-/* global fetch, TextDecoder */
+/* global fetch, TextDecoder, TextEncoder */
 // The one CodeMCP extension in a real window. Real extension host, real Rust gateway, real NAPI module.
 const { assert, vscode, waitForStatus, record } = require("./common.cjs");
 const fs = require("node:fs");
@@ -85,6 +85,43 @@ exports.run = async function run() {
     assert.equal(viaTool.isError, false, JSON.stringify(viaTool));
     assert.equal(viaTool.structuredContent.mimeType, "text/markdown");
     assert.ok((await rpc("resources/read", { uri: "codemcp://help/../workspace/info" })).error, "no wildcard help URIs");
+    // Work plans in a real window: created over MCP, the exact revision as a resource, edited by the person through the
+    // codemcp-plan: provider (compare-and-swap decides), and plan mode limiting one legacy session only.
+    {
+      const body = "# Goal\r\nexact \u00e9\n";
+      const pc = await call("plan_create", { title: "E2E plan", body });
+      assert.equal(pc.isError, false, JSON.stringify(pc));
+      const planId = pc.structuredContent.plan.planId;
+      assert.equal((await rpc("resources/read", { uri: `codemcp://plans/${planId}/revisions/1` })).result.contents[0].text, body, "revision bytes are exact");
+      const planUri = vscode.Uri.parse(`codemcp-plan:/${planId}.md`);
+      assert.equal(new TextDecoder().decode(await vscode.workspace.fs.readFile(planUri)), body, "the editor provider shows the same bytes");
+      await vscode.workspace.fs.writeFile(planUri, new TextEncoder().encode("# Goal\nedited by the person\n"));
+      const stale = await call("plan_update", { planId, expectedRevision: 1, body: "stale writer" });
+      assert.equal(stale.isError, true);
+      assert.equal(stale.structuredContent.error.code, "Conflict", "the person's save made revision 2; an MCP writer on revision 1 conflicts");
+      assert.equal((await call("plan_read", { planId })).structuredContent.revision, 2);
+      // Plan mode belongs to one session: a stateless caller cannot enter, a legacy session can and is the only one limited.
+      const noSession = await call("plan_mode_enter", {});
+      assert.equal(noSession.structuredContent.error.code, "UnsupportedCapability");
+      const legacy = async (method, params, sid) => {
+        const r = await fetch(ep.url, { method: "POST", headers: { "content-type": "application/json", accept: "application/json", authorization: "Bearer " + ep.token, "mcp-method": method, ...(params.name ? { "mcp-name": params.name } : {}), ...(sid ? { "mcp-session-id": sid } : {}) }, body: JSON.stringify(method.startsWith("notifications/") ? { jsonrpc: "2.0", method, params } : { jsonrpc: "2.0", id: 1, method, params }) });
+        return { r, body: method.startsWith("notifications/") ? undefined : await r.json() };
+      };
+      const result = async (method, params, sid) => { const x = await legacy(method, params, sid); assert.ok(x.body?.result, method + " " + JSON.stringify(x.body)); return x.body.result; };
+      const init = await legacy("initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "suite", version: "1" } });
+      const sid = init.r.headers.get("mcp-session-id");
+      assert.ok(sid, "a legacy session id");
+      await legacy("notifications/initialized", {}, sid);
+      const entered = await result("tools/call", { name: "plan_mode_enter", arguments: {} }, sid);
+      assert.equal(entered.isError, false, JSON.stringify(entered));
+      assert.equal(entered.structuredContent.planMode, "active");
+      const blocked = await result("tools/call", { name: "write_file", arguments: { path: "plan-mode-blocked.txt", content: "x" } }, sid);
+      assert.equal(blocked.isError, true);
+      assert.equal(blocked.structuredContent.error.code, "ApprovalDenied", "a planning session cannot write");
+      assert.ok(!fs.existsSync(require("node:path").join(vscode.workspace.workspaceFolders[0].uri.fsPath, "plan-mode-blocked.txt")));
+      assert.equal((await result("tools/call", { name: "plan_read", arguments: { planId } }, sid)).isError, false, "a planning session reads plans");
+      assert.equal((await call("plan_read", { planId })).isError, false, "other callers are unaffected");
+    }
     // The whole resource namespace in a real window: the native read is the resource_read call, with the same bytes and revision.
     const rtpl = (await rpc("resources/templates/list", {})).result.resourceTemplates.map((t) => t.uriTemplate);
     assert.ok(rtpl.includes("codemcp://processes/{processId}/output") && rtpl.includes("codemcp://git/commits/{sha}"), JSON.stringify(rtpl));

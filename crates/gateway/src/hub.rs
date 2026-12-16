@@ -97,6 +97,8 @@ pub struct Hub {
     pub policy: crate::policy::PolicyStore,
     /// "Allow for this session" grants (ended by a change of permission mode).
     pub grants: crate::governance::Grants,
+    /// Sessions in plan mode (one main MCP session each; never a workspace-wide state).
+    pub plan_sessions: crate::plan_mode::PlanSessions,
     /// Operation registry state: quiescing, stop signals, pending approvals.
     pub ops: crate::operations::Operations,
     /// Running `eval` operations: what the calls made by their code are bound to.
@@ -154,6 +156,7 @@ impl Hub {
         let trace = crate::trace::Tracing::open(&cfg.state_dir);
         let account_store = cfg.state_dir.join("accounts.json");
         let policy_store = cfg.state_dir.join("permissions.json");
+        let plan_sessions_store = cfg.state_dir.join("plan-sessions.json");
         let account_ttl = u64::try_from(cfg.account_ttl.as_millis()).unwrap_or(u64::MAX);
         let account_origins = cfg.account_origins.clone();
         let hub = Arc::new_cyclic(|weak: &std::sync::Weak<Hub>| Self {
@@ -193,6 +196,7 @@ impl Hub {
             accounts: crate::accounts::Accounts::open(account_store, account_ttl, account_origins),
             policy: crate::policy::PolicyStore::open(policy_store),
             grants: crate::governance::Grants::default(),
+            plan_sessions: crate::plan_mode::PlanSessions::open(plan_sessions_store),
             ops: crate::operations::Operations::default(),
             nested: Arc::new(crate::nested::LiveEvals::default()),
             backend: std::sync::OnceLock::new(),
@@ -342,6 +346,8 @@ impl Hub {
             }
             "approvals.pending" => Ok(self.ops.pending_json()),
             "policy.get" => self.policy_get(),
+            "plansession.list" => Ok(self.plan_sessions.list()),
+            "plansession.end" | "plansession.enroll" => self.plan_session_act(method, &req.payload),
             "policy.set" => self.policy_set(&req.payload),
             "internal.workspaceInfo" => self.workspace_info().await,
             "audit.list" => Ok(self.audit.list(
@@ -880,6 +886,20 @@ impl Hub {
             .ok()
             .filter(|l| l.state == State::Active)
             .and_then(|l| l.workspace_identity)
+    }
+
+    /// `plansession.end` and `plansession.enroll`: owner actions on one plan mode session, named by its masked handle.
+    fn plan_session_act(&self, method: &str, p: &Value) -> Result<Value, ProtocolError> {
+        let handle = p
+            .get("handle")
+            .and_then(Value::as_str)
+            .ok_or_else(|| ProtocolError::new(ErrorCode::InvalidRequest, "handle is required"))?;
+        let done = if method == "plansession.end" {
+            self.plan_sessions.end(handle)
+        } else {
+            self.plan_sessions.enroll(handle)
+        };
+        Ok(json!({ "done": done }))
     }
 
     /// `policy.get`

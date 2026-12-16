@@ -141,12 +141,14 @@ describe("resolution", () => {
     await expect(read(`codemcp://proposals/${pid}`, {}, "alice", 2)).rejects.toMatchObject({ code: "InvalidRequest" });
 
     const plan = plans.create(env("git_commit_plan"), { root: 0, base: { head: "abc", branch: "main", indexDigest: "d", inProgress: null }, groups: [{ message: "feat(a): change", files: [{ path: "a.txt" }], dependsOn: [], evidence: [] }], order: [1], includeStaged: false, contents: {}, sourceTree: null });
-    expect(JSON.parse(text(await read(`codemcp://plans/${plan.id}`)))).toMatchObject({ planId: plan.id, planDigest: plan.digest, order: [1] });
-    await expect(read(`codemcp://plans/${plan.id}`, {}, "mallory")).rejects.toMatchObject({ code: "InvalidRequest" });
+    expect(JSON.parse(text(await read(`codemcp://git/plans/${plan.id}`)))).toMatchObject({ planId: plan.id, planDigest: plan.digest, order: [1] });
+    await expect(read(`codemcp://git/plans/${plan.id}`, {}, "mallory")).rejects.toMatchObject({ code: "InvalidRequest" });
+    // The old alias is gone: `codemcp://plans/...` now belongs to work plans, which this context has no store for.
+    await expect(read(`codemcp://plans/${plan.id}`)).rejects.toMatchObject({ code: "UnsupportedCapability" });
 
     clock += 20 * 60_000;
     await expect(read(`codemcp://proposals/${pid}`)).rejects.toMatchObject({ code: "InvalidRequest", message: expect.stringContaining("expired") });
-    await expect(read(`codemcp://plans/${plan.id}`)).rejects.toMatchObject({ code: "InvalidRequest" });
+    await expect(read(`codemcp://git/plans/${plan.id}`)).rejects.toMatchObject({ code: "InvalidRequest" });
   });
 
   it("keeps process output private to the process's owner", async () => {

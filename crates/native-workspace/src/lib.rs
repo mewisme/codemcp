@@ -540,6 +540,60 @@ impl MemoryStore {
     }
 }
 
+/// Private per-workspace work-plan database. Same shape as [`MemoryStore`]: JSON in, JSON out; every rule lives in Rust.
+#[napi]
+pub struct PlanStore {
+    inner: std::sync::Mutex<Option<codemcp_plans::Store>>,
+}
+
+fn plan_err(e: &codemcp_plans::PlanError) -> Error {
+    Error::new(
+        Status::InvalidArg,
+        serde_json::json!({"code": e.code(), "message": e.to_string()}).to_string(),
+    )
+}
+
+#[napi]
+impl PlanStore {
+    /// Closes the database and releases its files.
+    #[napi]
+    pub fn close(&self) {
+        if let Ok(mut g) = self.inner.lock() {
+            *g = None;
+        }
+    }
+
+    /// Opens (creating and migrating) the database for `identity`.
+    #[napi(constructor)]
+    pub fn new(path: String, identity: String) -> Result<Self> {
+        let store = codemcp_plans::Store::open(std::path::Path::new(&path), &identity)
+            .map_err(|e| plan_err(&e))?;
+        Ok(Self {
+            inner: std::sync::Mutex::new(Some(store)),
+        })
+    }
+
+    /// Runs one plan method.
+    #[napi]
+    pub fn call(&self, method: String, args_json: String, principal: String) -> Result<String> {
+        let args: serde_json::Value = serde_json::from_str(&args_json).map_err(|_| {
+            plan_err(&codemcp_plans::PlanError::Invalid(
+                "arguments are not valid JSON".into(),
+            ))
+        })?;
+        let guard = self
+            .inner
+            .lock()
+            .map_err(|_| plan_err(&codemcp_plans::PlanError::Storage))?;
+        let store = guard
+            .as_ref()
+            .ok_or_else(|| plan_err(&codemcp_plans::PlanError::Storage))?;
+        codemcp_plans::dispatch(store, &method, &args, &principal)
+            .map(|v| v.to_string())
+            .map_err(|e| plan_err(&e))
+    }
+}
+
 /// A compiled regular expression that matches in time linear in the input (no backtracking): user-supplied patterns
 /// from MCP clients can never freeze the extension host the way a JavaScript RegExp can.
 #[napi]

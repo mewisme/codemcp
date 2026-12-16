@@ -1,0 +1,1 @@
+Checks a plan without changing it. Errors block plan_submit (malformed ledger, bad step graph); warnings point at gaps (a missing section, a decision without a reason, a step without verification, a claim backed only by inference). A person may approve despite warnings.

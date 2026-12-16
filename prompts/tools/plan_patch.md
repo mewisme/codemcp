@@ -1,0 +1,1 @@
+Applies exact find/replace edits to the latest body as a new revision (each find must match once unless all is true). Prefer it to plan_update for small changes: it cannot drop text you did not mention. Needs expectedRevision.

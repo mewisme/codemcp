@@ -6,6 +6,15 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 
 ### Added
 
+- **Work plans and plan mode**: a plan is a workspace-owned Markdown document with a structured ledger (locked decisions with reasons and
+  rejected alternatives, open items, risks, sources with evidence tags and the step graph), kept in a private store with immutable
+  revisions and compare-and-swap writes. New tools `plan_list`, `plan_read`, `plan_history`, `plan_status`, `plan_lint`,
+  `plan_implement_prompt`, `plan_create`, `plan_update`, `plan_patch`, `plan_ledger_update`, `plan_comment`, `plan_withdraw`,
+  `plan_submit`, `plan_progress`, `plan_complete`, `plan_archive`, `plan_restore`, `plan_delete` and `plan_mode_enter`; resources
+  `codemcp://plans`, `/<id>`, `/approved`, `/revisions/<n>`, `/comments`, `/ledger`; a guide `codemcp://help/plans/workflow` and a `plan`
+  prompt. `plan_mode_enter` limits one main MCP session to reading, plan edits and read-only research agents while every other agent
+  keeps working; only the owner ends it. A person approves one exact revision in the Control Center (Plans); no tool, Telegram answer
+  or session grant can. See [Tools](docs/reference/tools.md#plan-mode).
 - **Rules from memory**: `project_context` has a new `memory` source that lists the `instruction` and `preference` entries of
   workspace and user memory. Entries the user verified in Manage Memory are listed as rules; unverified ones follow as labelled
   notes (at most 10, clipped first). A new `learn` tool lets an agent save a lesson as such an unverified note without editing
@@ -63,6 +72,8 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
   approval even in Full Control and Auto (the claim guard, on by default).
 
 ### Changed
+
+- **Commit plans are read only at `codemcp://git/plans/<id>`.** The `codemcp://plans/<id>` alias of 0.3.0 now belongs to work plans.
 
 - **Backends and accounts.** A *backend* is where a managed agent runs (`chatgpt-web`, `gemini-web`, `model-api`) and an
   *account* is the sign-in of a web backend, Gemini Web included (managed only, no chat task). The Providers page is gone: each web

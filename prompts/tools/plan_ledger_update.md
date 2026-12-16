@@ -1,0 +1,1 @@
+Writes a new ledger version: the full ledger, or only the top-level keys in set. The ledger holds goal, constraints, lockedDecisions (with why and rejected alternatives), openItems, assumptions, risks, sources and steps (the canonical step graph). Needs expectedLedgerVersion. A decision you submit is stored as agent-reported; only the person marks it user-locked.

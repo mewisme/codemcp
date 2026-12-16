@@ -295,11 +295,11 @@ describe("every Control Center page is built from state, never from demo content
     for (const route of ROUTES.filter((r) => !isDetailRoute(r))) {
       const shell = shellOf(state(), route);
       expect(shell.nav.map((g) => [g.label, g.items.map((n) => n.route)])).toEqual([
-        ["Core", ["overview", "operations", "permissions", "connections", "authentication"]],
+        ["Core", ["overview", "operations", "permissions", "plans", "connections", "authentication"]],
         ["Integrations", ["agents", "backends", "browser", "telegram"]],
         ["Advanced", ["settings", "runtimes", "tools.activity", "diagnostics", "about"]],
       ]);
-      expect(shell.nav.map((g) => g.items.map((n) => n.label))).toEqual([["Overview", "Operations", "Permissions", "Connections", "Authentication"], ["Agents", "Agent backends", "Browser", "Telegram"], ["Settings", "Runtimes & Assets", "Tools & Data", "Diagnostics", "About"]]);
+      expect(shell.nav.map((g) => g.items.map((n) => n.label))).toEqual([["Overview", "Operations", "Permissions", "Plans", "Connections", "Authentication"], ["Agents", "Agent backends", "Browser", "Telegram"], ["Settings", "Runtimes & Assets", "Tools & Data", "Diagnostics", "About"]]);
       const current = shell.nav.flatMap((g) => g.items).filter((n) => n.active);
       expect(current, route).toHaveLength(1);
       expect(current[0]!.route).toBe(route.startsWith("tools.") ? "tools.activity" : route === "managed" ? "agents" : route);

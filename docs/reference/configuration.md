@@ -132,6 +132,7 @@ Every command is prefixed `CodeMCP:` in the Command Palette. The identifiers are
 | Chat tasks | `codemcp.agents.monitor`, `codemcp.agent.openChat`, `.copyPrompt`, `.pasteReply`, `.viewResult`, `.cancel`, `.revive` |
 | Managed agents | `codemcp.managed.showAgents`, `.cancel`, `.delete`, `.copyResult` (turning a backend on and its connector name, browser, profile and limit are actions on the backend cards of the Agent backends page) |
 | Agent backends | `codemcp.backends.enable`, `.disable`, `.check`, `.moveUp`, `.moveDown`, `.setScopeCeiling`, `.setBudget`, `.setMaxAgents`, `.setFanout`, `.toggleSpillover`, `.toggleClaimGuard`, `.addPathDeny`, `.removePathDeny`; `codemcp.backends.endpoint.add`, `.edit`, `.test`, `.discover`, `.addModel`, `.addAccount`, `.remove`; `codemcp.backends.account.setKey`, `.removeKey`, `.remove`; `codemcp.backends.routing.setWorkload`, `.setEffort` |
+| Work plans | `codemcp.plans.show`, `.edit`, `.review`, `.resolveConflict`, `.lockDecision`, `.comment`, `.resolveComment`, `.reject`, `.archive`, `.restore`, `.delete`, `.copyImplementPrompt` (approving a plan is possible only on the review page) |
 | Data | `codemcp.memory.manage`, `codemcp.skills.list`, `codemcp.context.debug`, `codemcp.showAuditLog` |
 
 Hidden `_codemcp.*` test hooks exist only when the extension is not running in Production mode.

@@ -24,6 +24,8 @@ pub mod oauth_manager;
 pub mod oauth_origin;
 pub mod operations;
 pub mod origin;
+pub mod plan_mode;
+pub mod plan_tools;
 pub mod policy;
 pub(crate) mod profiles_ipc;
 pub mod redial;

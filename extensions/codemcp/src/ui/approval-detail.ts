@@ -117,7 +117,7 @@ export function detailModel(req: ApprovalRequest, where: Where, subject: Subject
 }
 
 /** The text before and after the countdown of "Expires in {0}. …". */
-export function countdownView(message: string, remainingText: string, expiresAtUnixMs: number): DecisionView["countdown"] {
+export function countdownView(message: string, remainingText: string, expiresAtUnixMs: number): NonNullable<DecisionView["countdown"]> {
   const [before, after = ""] = message.split("{0}");
   return { before: before ?? "", after, initial: remainingText, expiresAtUnixMs: Math.trunc(expiresAtUnixMs) };
 }

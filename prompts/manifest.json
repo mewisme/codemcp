@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "digest": "cbfdac535c5349e218d5500fc54e2e7d08c3f3998afd76bcf95f5975dd28d38a",
+  "digest": "9bd569dda25bd70f6bd8868dbe7e84b6cb657822c1d72c7a0804af589b8f2b5b",
   "tools": [
     {
       "name": "agent_cancel",
@@ -54,8 +54,8 @@
     },
     {
       "name": "agent_spawn",
-      "revision": "4612d2219326b5cead256248dad7a88d18f003cbee2080996d50dc74ce62b2d0",
-      "bytes": 1742
+      "revision": "2a5e85f1618bc5306806a40bdc2536f9e3fcc5f7eb26b6b7cca37dcdb5d42157",
+      "bytes": 1178
     },
     {
       "name": "agent_wait",
@@ -538,6 +538,101 @@
       "bytes": 186
     },
     {
+      "name": "plan_archive",
+      "revision": "c11b5f3405e307a92044aa9be1cd4afa3c391a8b7eb8508436cf00e5a518a219",
+      "bytes": 69
+    },
+    {
+      "name": "plan_comment",
+      "revision": "07257871ca9d0b73df9ced21fc376df5fd17568642a3b5d96b2a02b7b067138d",
+      "bytes": 182
+    },
+    {
+      "name": "plan_complete",
+      "revision": "114467035dab240946bfba8fa53c528b74b23aebe470cbd220b5cf8e36ac9d70",
+      "bytes": 161
+    },
+    {
+      "name": "plan_create",
+      "revision": "99d667f4856e7719f12d810bc7d3cdcbc31e5f8f94cc5b6253edef434c002e13",
+      "bytes": 262
+    },
+    {
+      "name": "plan_delete",
+      "revision": "3459076017dfc2a4144e71d604fd49317b31aaf16cb76843b82149eb7f511deb",
+      "bytes": 114
+    },
+    {
+      "name": "plan_history",
+      "revision": "672891511e9f9df195d524bac963210a6fbde78f8e5e8ca6e15b1e7e7b24e01f",
+      "bytes": 148
+    },
+    {
+      "name": "plan_implement_prompt",
+      "revision": "a118b77cdce21421cc811e9ca0fa3fadfc86db7d7f591541b89f4b5778ba719d",
+      "bytes": 240
+    },
+    {
+      "name": "plan_ledger_update",
+      "revision": "f4f29d308878004f784a5217c9c352c207d2b55d0cb76cc2c0a2289867c8e916",
+      "bytes": 365
+    },
+    {
+      "name": "plan_lint",
+      "revision": "576b57fd87a84742a9edb2b98448b5fc5ab3140b7b7a976e381e49325a5a3639",
+      "bytes": 270
+    },
+    {
+      "name": "plan_list",
+      "revision": "d80340d93822fa29838bc5143282803117f5d45aa769698ec4bb6e247f3f3afa",
+      "bytes": 194
+    },
+    {
+      "name": "plan_mode_enter",
+      "revision": "3277ed1e30a534b73cb8c01e40a730a5f382fb32285d099f1cbe577608e1df18",
+      "bytes": 549
+    },
+    {
+      "name": "plan_patch",
+      "revision": "1ccac82ba306c668613e1b8453a994bcd882a1d47bb860a1e403d56910c3fe13",
+      "bytes": 226
+    },
+    {
+      "name": "plan_progress",
+      "revision": "dacbd7a84fc60ee769ba16bb2e7ab71855a50eccdaef79f15616a5bd674502c0",
+      "bytes": 289
+    },
+    {
+      "name": "plan_read",
+      "revision": "00204f3f77f9f4cf9e334fdae7ded0b6b5899402e110c115b3d8a74fcbd175fc",
+      "bytes": 298
+    },
+    {
+      "name": "plan_restore",
+      "revision": "7cc5ec0deb8295bf8f84f110183dc9e1a9715c1d6368b50ec135aa2ee9c7c079",
+      "bytes": 26
+    },
+    {
+      "name": "plan_status",
+      "revision": "156d12ed030f78dee0e4f22f4ab68e91e64a29f7e75ccee022954bf3dd73f04e",
+      "bytes": 169
+    },
+    {
+      "name": "plan_submit",
+      "revision": "3afcbd4f93fa519f2dd17c426b80f43757fffa0beabc8938c6d6de3fc6eab851",
+      "bytes": 258
+    },
+    {
+      "name": "plan_update",
+      "revision": "92b895f09ce3b37f8725f7ccdcd652a7814ba35c5da2c35cdaec7028206a5437",
+      "bytes": 235
+    },
+    {
+      "name": "plan_withdraw",
+      "revision": "0e0e93cd207a7e3e300585f394789c8a5bb3d28ad8c9c649ff68e395562a80ee",
+      "bytes": 66
+    },
+    {
       "name": "process_cancel",
       "revision": "dc9c4b94668a832075c40bd35cdcfad374d58fc128eb05a068b1f101d9f2f721",
       "bytes": 174
@@ -698,8 +793,8 @@
         "eval/tools"
       ],
       "template": false,
-      "revision": "3fae2d49c76be29ca2ee11bf19962661527232f6869b32575ee3b6c03ce2c911",
-      "bytes": 13132
+      "revision": "7a372567d3db393c75dbcf3e184bfebdd50298c6d797e874f093b32f6babb1a6",
+      "bytes": 13839
     },
     {
       "id": "agents/model-api",
@@ -855,8 +950,8 @@
         "memory/provenance"
       ],
       "template": false,
-      "revision": "2dc266891bdd81900bf197bc7beb922328b84648ae855783c7e93e53b2ead49f",
-      "bytes": 6022
+      "revision": "a38174140ba07aeb02ef7e155e21a6c34a4ac1289cfd6ce186dca6620cfb198b",
+      "bytes": 6271
     },
     {
       "id": "context/skills",
@@ -1103,8 +1198,8 @@
         "status"
       ],
       "template": false,
-      "revision": "f409d4c808ea6030ba329e58015df1fe4f4e4ff39c3e9a7df40f0c8a4bcf3bf6",
-      "bytes": 3715
+      "revision": "417b642cf1f1e4051f30552296e9333bbb0964b0a975cda53fb6d80edd25e805",
+      "bytes": 3885
     },
     {
       "id": "memory/provenance",
@@ -1150,6 +1245,43 @@
       "template": false,
       "revision": "ed04fd88868c247366a1ff89e0a87f4b03a1ba3722d4e83c6ffe78b273234c0f",
       "bytes": 6991
+    },
+    {
+      "id": "plans/workflow",
+      "uri": "codemcp://help/plans/workflow",
+      "title": "Work plans and plan mode",
+      "summary": "Plan before you change anything, keep a ledger, get a person's approval in the Control Center, then implement the approved revision and report progress",
+      "tools": [
+        "plan_mode_enter",
+        "plan_list",
+        "plan_read",
+        "plan_history",
+        "plan_status",
+        "plan_lint",
+        "plan_implement_prompt",
+        "plan_create",
+        "plan_update",
+        "plan_patch",
+        "plan_ledger_update",
+        "plan_comment",
+        "plan_withdraw",
+        "plan_submit",
+        "plan_progress",
+        "plan_complete",
+        "plan_archive",
+        "plan_restore",
+        "plan_delete",
+        "agent_spawn",
+        "agent_fanout",
+        "resource_read"
+      ],
+      "guides": [
+        "agents/managed",
+        "context/resources"
+      ],
+      "template": false,
+      "revision": "d13bd2f09b10aab619733d0116c188c1c0537071dc38e9692b9be681b3850fad",
+      "bytes": 3883
     },
     {
       "id": "processes/commands",
@@ -1395,6 +1527,32 @@
       ],
       "revision": "16d3947b92e299365ccb077c45e1484363ead6aa71529a5355cdd6cdd0167c59",
       "bytes": 1743
+    },
+    {
+      "name": "plan",
+      "title": "Plan a task",
+      "description": "Plan a task with a ledger, submit it for a person's approval and stop; do not implement",
+      "arguments": [
+        {
+          "name": "task",
+          "description": "What to plan",
+          "required": true
+        }
+      ],
+      "tools": [
+        "plan_mode_enter",
+        "plan_create",
+        "plan_ledger_update",
+        "plan_patch",
+        "plan_status",
+        "plan_lint",
+        "plan_submit",
+        "plan_read",
+        "read_file",
+        "search_text"
+      ],
+      "revision": "5f1e3c2fe174c2ef1fe89f09e8d38102bbde59a8b5e19257402be98df9068263",
+      "bytes": 841
     },
     {
       "name": "review_changes",

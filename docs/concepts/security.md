@@ -46,6 +46,17 @@ none of them can decide: notifications only report outcomes, and the Control Cen
 itself. A request that cannot be shown completely, or whose page cannot be opened, is denied. Details: [Editor UI](../guides/editor-ui.md#approvals),
 [OAuth](../connections/oauth.md), [native prompts](../development/native-ux.md).
 
+## Plan mode
+
+Plan mode (`plan_mode_enter`) limits one main MCP session to reading, work plan edits and read-only research agents. It is a **cooperative
+guard, not a boundary against a hostile client**: a conversation stamp (`openai/session`) is metadata the client sends, and a client that
+reconnects on a legacy `Mcp-Session-Id` gets a fresh, unrestricted session. The boundary stays the workspace permission mode, the ingress
+scopes and approvals. Plan mode never relaxes any of them: the plan store is the only extra thing a planning session may write, and a
+person approves a plan in a dedicated Control Center page (never a tool, Telegram or a session grant). A session with no managed-agent
+binding cannot be told apart from an unclaimed child, so while a claim is pending plan changes need a main attestation or an owner
+enrollment. A managed child never changes a plan. Restrictions are keyed by workspace, principal, ingress and the session the transport
+proved; a connection that cannot be named cannot enter plan mode (no principal-wide fallback).
+
 ## Eval and downloaded runtimes
 
 | Concern | What holds | Where it is enforced / tested |

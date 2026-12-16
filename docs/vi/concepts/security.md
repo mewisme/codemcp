@@ -37,6 +37,10 @@ flowchart LR
 
 Câu hỏi cấp quyền hoặc cho phép effect được hiển thị bằng **trang có theme và CSP nghiêm ngặt** mở trực tiếp trong UI window: tool approval và OAuth consent. **Không có toast hoặc Quick Pick chặn ở trước**, chúng cũng không thể tự quyết định. Notification chỉ báo outcome; Control Center có thể khởi động flow nhưng **không tự approve**. Nếu subject không hiển thị đầy đủ hoặc trang không thể mở thì **Deny**. Xem [Editor UI](../guides/editor-ui.md), [OAuth](../connections/oauth.md), [Native UX](../development/native-ux.md).
 
+## Plan mode
+
+Plan mode (`plan_mode_enter`) giới hạn đúng một session MCP chính: chỉ đọc, sửa work plan và agent nghiên cứu chỉ-đọc. Đây là **rào chắn hợp tác, không phải ranh giới chống client thù địch**: dấu hội thoại (`openai/session`) là metadata do client gửi, và client kết nối lại bằng `Mcp-Session-Id` mới sẽ có session mới không bị giới hạn. Ranh giới vẫn là permission mode của workspace, scope của ingress và approval. Plan được duyệt trên trang Control Center riêng (không qua tool, Telegram hay session grant). Khi có managed agent đang chờ claim, một session chưa bind không phân biệt được với child chưa claim nên cần main attestation hoặc owner enroll; managed child không bao giờ sửa plan. Kết nối không định danh được thì không vào được plan mode.
+
 ## Eval và runtime tải về
 
 | Nguy cơ | Bảo vệ | Kiểm thử |

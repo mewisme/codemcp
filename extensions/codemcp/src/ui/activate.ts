@@ -35,6 +35,7 @@ import { GatewaySupervisor } from "./supervisor.js";
 import { CloudflareTunnels, type NamedSettings } from "./cloudflare.js";
 import { LocalHttp, type LocalDescriptor } from "./local-http.js";
 import { registerManagement } from "./manage.js";
+import { registerPlans } from "./plans-vscode.js";
 import { OpenAiTunnel, validateKey, validateTunnelId } from "./tunnel.js";
 import { CAMOUFOX, createAssetManager } from "../workspace/assets/index.js";
 import { CamoufoxAssets } from "./camoufox-assets.js";
@@ -441,6 +442,16 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
   hooksTelegram.changed = panels.telegramChanged;
   hooksTelegram.pairing = panels.pairingChanged;
   hooksEndpoints.changed = panels.endpointSecretsChanged;
+  // Work plans: the editor files, the review page (the only place a plan is approved) and the commands behind the Plans page.
+  registerPlans(context, {
+    extensionUri: context.extensionUri,
+    host: (method, payload) => bridge.call(method, payload),
+    gateway: (method, payload) => coordination.request(method, payload),
+    identity: () => coordination.view().windows.find((w) => w.windowId === windowInstanceId)?.workspaceIdentity ?? undefined,
+    workspaceLabel: () => coordination.view().windows.find((w) => w.windowId === windowInstanceId)?.label ?? t("common.workspace"),
+    refresh: () => panels.refreshPlans(),
+    log,
+  });
   const devOrigin = setWebviewDevOrigin(process.env["CODEMCP_WEBVIEW_DEV"], context.extensionMode !== vscode.ExtensionMode.Production);
   if (process.env["CODEMCP_WEBVIEW_DEV"] !== undefined) log(devOrigin !== undefined ? `webview dev server: pages load from ${devOrigin}` : "webview dev server ignored: a Production build, or not a plain http loopback origin with a port");
   if (context.extensionMode !== vscode.ExtensionMode.Production && process.env["CODEMCP_VISUAL_FIXTURE"]) context.subscriptions.push(watchVisualFixture(process.env["CODEMCP_VISUAL_FIXTURE"], panels.force, panels.stats, log));

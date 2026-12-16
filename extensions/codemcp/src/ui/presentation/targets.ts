@@ -11,6 +11,8 @@ import { grantRef, PROFILE_ID, SESSION_ID, TAB_ID } from "../browser-hub.js";
 import { isConnTab } from "./connections-page.js";
 import { isAuthTab } from "./oauth-page.js";
 import { activityTypeFor, isTelegramTab } from "./telegram-page.js";
+import { isPlanTab } from "./plans-page.js";
+import { COMMENT_ID, ITEM_ID, SESSION_HANDLE, isPlanId } from "../plans.js";
 import { isBotLanguage, isLevel, isMode, isRole, USER_ID } from "../telegram.js";
 import { OP_KIND_FILTERS, OP_STATE_FILTERS } from "./pages-core.js";
 import type { ViewState } from "./pages.js";
@@ -58,6 +60,10 @@ export function knownTarget(kind: TargetKind, command: string, target: string, s
     case "endpoint": return isEndpointId(target) && st.endpoints?.endpoints.some((e) => e.id === target) === true;
     case "endpointAccount": { const p = pair(target); return p !== undefined && st.endpoints?.endpoints.some((e) => e.id === p[0] && e.accounts.some((a) => a.label === p[1])) === true; }
     case "workload": return (WORKLOADS as readonly string[]).includes(target);
+    case "plan": return isPlanId(target) && st.plans?.some((p) => p.planId === target) === true;
+    case "planDecision": { const p = pair(target); return p !== undefined && isPlanId(p[0]) && ITEM_ID.test(p[1]) && st.planDetail?.read.plan.planId === p[0] && st.planDetail.read.ledger.lockedDecisions.some((d) => d.id === p[1]); }
+    case "planComment": { const p = pair(target); return p !== undefined && isPlanId(p[0]) && COMMENT_ID.test(p[1]) && st.planDetail?.read.plan.planId === p[0] && st.planDetail.comments.some((c) => c.commentId === p[1] && !c.resolved); }
+    case "planSession": return SESSION_HANDLE.test(target) && st.planSessions?.some((s) => s.handle === target) === true;
     case "managedAgent": return isManagedAgentId(target) && (st.managedAgents?.agents.some((a) => a.id === target) === true || st.managedDetail?.id === target);
   }
 }
@@ -83,6 +89,9 @@ export function applyUi(ui: Extract<ActionSpec, { kind: "ui" }>["ui"], target: s
     case "backends-tab": return isBackendsTab(target) ? { ...view, backendsTab: target } : undefined;
     case "telegram-tab": return isTelegramTab(target) ? { ...view, telegramTab: target } : undefined;
     case "browser-tab": return isBrowserTab(target) ? { ...view, browserTab: target } : undefined;
+    // Selecting the plan that is already open closes it (the Back button of the details).
+    case "select-plan": return isPlanId(target) && st.plans?.some((p) => p.planId === target) === true ? { ...view, selectedPlan: view.selectedPlan === target ? undefined : target, planTab: "draft" } : undefined;
+    case "plans-tab": return isPlanTab(target) ? { ...view, planTab: target } : undefined;
     case "telegram-activity-filter": { const t = activityTypeFor(st, target); return t !== undefined ? { ...view, telegramActivityType: t } : undefined; }
     case "telegram-activity-page": {
       const page = st.telegramActivity;

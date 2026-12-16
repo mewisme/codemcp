@@ -55,9 +55,23 @@ Tên, schema và category được khai báo **một lần** tại `crates/gatew
 | `run_command` | execute | yes | Chạy lệnh trong terminal `CodeMCP:` hiển thị, exit code thật; timeout/cancel kill process tree. |
 | `eval` | execute | yes | **Chạy mã tùy ý, không sandbox**: Python (`py`) hoặc Bun (`js`/`ts`) cell có trạng thái. Approval hiển thị runtime và **code đầy đủ**, không hiển thị đủ thì refuse; mỗi nested tool qua bridge/approval riêng, cell không gọi `eval` lồng nhau ([Eval](eval.md)). |
 | `eval_sessions`, `eval_status` | read | no | Kernel của caller, trạng thái/version/limit mỗi runtime, và background job theo `jobId`. |
+| `plan_list`, `plan_read`, `plan_history`, `plan_status`, `plan_lint`, `plan_implement_prompt` | read | không | Work plan của workspace đang hoạt động: danh sách, một revision cùng ledger (đúng byte, phân trang), lịch sử, dòng `Locked / Open / Next`, lint và implement prompt của plan đã duyệt. |
+| `plan_create`, `plan_update`, `plan_patch`, `plan_ledger_update`, `plan_comment`, `plan_withdraw`, `plan_archive`, `plan_restore` | write | không | Chỉ sửa plan store riêng (không bao giờ sửa dự án); mỗi thay đổi là một revision/ledger version bất biến mới, có `expectedRevision` / `expectedLedgerVersion`. |
+| `plan_submit` | control | không | Đánh dấu revision và ledger mới nhất để review sau khi lint không còn lỗi; không duyệt gì: người dùng duyệt trong Control Center (Plans). |
+| `plan_progress`, `plan_complete` | write | không | Ghi tiến độ cho plan đã duyệt; bị từ chối khi session đang ở plan mode; hoàn tất chỉ là lời tự xác nhận. |
+| `plan_delete` | write | có | Xóa plan chưa từng được duyệt. |
+| `plan_mode_enter` | control | không | Giới hạn đúng một session: chỉ đọc, sửa work plan và agent nghiên cứu chỉ-đọc; không ảnh hưởng session/agent khác. |
 | `eval_interrupt`, `eval_reset` | control | no | Dừng cell/background job hoặc reset globals của session thuộc caller; không hỏi khi dừng việc mình; báo `ended/killed/survivors/unknown`. |
 
 Các nhóm chưa liệt kê trong catalogue trên: agent/task, tool mạng và skill installer. Công cụ trình duyệt được mô tả ở mục [Công cụ trình duyệt](#công-cụ-trình-duyệt).
+## Plan mode
+
+`plan_mode_enter` giới hạn **một session MCP chính**, không phải workspace. Khi bật, session đó chỉ được đọc, sửa work plan và chạy agent nghiên cứu chỉ-đọc (`agent_spawn` / `agent_fanout` với scope `read`); mọi lời gọi ghi, xóa, chạy lệnh hay dùng mạng, cùng `plan_progress` / `plan_complete`, đều bị từ chối. Session và agent khác của cùng principal/workspace giữ nguyên quyền, không chờ hay dừng việc đang chạy, permission mode không đổi. Chỉ owner kết thúc được plan mode (Control Center, Plans); nó cũng tự hết khi session rảnh quá lâu (24 giờ với session remote có dấu hội thoại, 1 giờ với session `Mcp-Session-Id`; kết quả đầu tiên sau đó có `planMode: "expired"`). Client không định danh được hội thoại nhận `UnsupportedCapability`.
+
+Session chưa bind vào managed agent không phân biệt được với child chưa claim. Khi có managed agent đang chờ claim, session chỉ sửa được plan nếu đã được attest là main agent (`plan_mode_enter` lúc không có claim đang chờ) hoặc owner enroll trong Control Center. Managed child chỉ đọc được plan trong scope Read, không bao giờ sửa plan hay vào plan mode.
+
+Work plan thuộc workspace: revision Markdown và ledger version bất biến, người dùng duyệt đúng một revision trong Control Center (không qua tool, Telegram hay session grant), tiến độ ghi theo revision đã duyệt. Plan mode là **rào chắn hợp tác**, không phải ranh giới bảo mật: xem [Security](../concepts/security.md#plan-mode).
+
 ## Công cụ trình duyệt
 
 Nhóm `browser_*` điều khiển **Camoufox** (Firefox tăng cường riêng tư) qua Juggler pipe, trong cửa sổ trên máy của người dùng, ngay từ gateway. Không có server trình duyệt thứ hai, không dùng Node, Python hay Playwright, không fallback sang trình duyệt khác: khi chưa cài Camoufox mọi tool trả `UnsupportedCapability` kèm lý do. Các id không bị lẫn: `sessionId` (một tiến trình trình duyệt), `tabId` (một trang trong đó: `t1`, `t2`, ...) và `profileId` (mờ đục, nơi cookie và storage nằm).

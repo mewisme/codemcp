@@ -16,10 +16,18 @@ pub const GRANT_TTL: Duration = Duration::from_secs(3600);
 /// the only effectful kind that does not: it starts nothing and only stops work the user already approved.
 pub fn needs_approval(category: Category, tool: &str) -> bool {
     !is_own_stop(tool)
+        && !is_plan_tool_without_prompt(tool)
         && matches!(
             category,
             Category::Write | Category::Execute | Category::Network | Category::Control
         )
+}
+
+/// Work plan tools never open a prompt: they only touch the plan store, which is private to the extension and never the
+/// project, and a person approves a plan itself in the Control Center. Deleting a plan is the exception and asks like
+/// any other write.
+pub fn is_plan_tool_without_prompt(tool: &str) -> bool {
+    tool.starts_with("plan_") && tool != "plan_delete"
 }
 
 /// Stopping one's own agent, browser session, process, test or experiment: starts nothing, so it never asks and no
@@ -830,6 +838,10 @@ fn summary_raw(tool: &str, args: &Value, backends: &dyn UnattendedReview) -> Vec
             ),
         ],
         "memory_delete" => vec![format!("Delete memory {}", s("id"))],
+        "plan_delete" => vec![
+            format!("Delete work plan {}", s("planId")),
+            "Removes every revision, the ledger, comments and progress of the plan from the private plan store.".to_owned(),
+        ],
         "agent_spawn" if s("automation") == "unattended" => {
             let provider = s("backend");
             let scopes = args
@@ -2021,8 +2033,8 @@ mod tests {
                     );
                 }
                 _ => {
-                    let cancel = is_own_stop(t.name);
-                    assert_eq!(asks, !cancel, "{} approval policy", t.name);
+                    let no_prompt = is_own_stop(t.name) || is_plan_tool_without_prompt(t.name);
+                    assert_eq!(asks, !no_prompt, "{} approval policy", t.name);
                 }
             }
         }

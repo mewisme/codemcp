@@ -26,14 +26,15 @@ Two ways to read the same data:
 | `codemcp://memory/<id>` | one memory of the caller | `application/json` |
 | `codemcp://agents`, `/<agentId>`, `/<agentId>/result` | the caller's agents; reply text is marked untrusted | `application/json`, `text/plain` |
 | `codemcp://processes`, `/<processId>`, `/<processId>/output` | the caller's background processes and their retained output | `application/json`, `text/plain` |
-| `codemcp://proposals/<id>`, `codemcp://plans/<id>`, `codemcp://git/plans/<id>` | edit proposals (diffs) and commit plans | `text/plain`, `application/json` |
+| `codemcp://proposals/<id>`, `codemcp://git/plans/<id>` | edit proposals (diffs) and commit plans | `text/plain`, `application/json` |
+| `codemcp://plans`, `codemcp://plans/<planId>`, `/approved`, `/revisions/<n>`, `/comments`, `/ledger` | work plans of the active workspace: list, latest, approved or one immutable revision (exact Markdown bytes, no injected header), review comments, ledger. Plans belong to the workspace, not to one caller | `application/json`, `text/markdown` |
 | `codemcp://git/diff`, `/status`, `/commits/<sha>`, `/drafts/<id>` | Git state of the first workspace root, a commit, a commit draft | `text/x-diff`, `application/json` |
 | `codemcp://changes`, `codemcp://changes/<id>` | recorded changes with attribution (metadata only) | `application/json` |
 | `codemcp://eval/kernels`, `codemcp://eval/kernels/<kernelId>` | the caller's code kernels: state and counters only (listed only when the host has eval) | `application/json` |
 | `codemcp://artifacts/<id>` | a long command output kept for the caller | `text/plain` |
 | `codemcp://help/<id>` | built-in guides ([Prompts and help](prompts.md)) | `text/markdown` |
 
-Ids of agents, processes, plans, drafts, changes and artifacts belong to the caller that created them. Another caller's id, an
+Ids of agents, processes, commit plans, drafts, changes and artifacts belong to the caller that created them (work plans belong to the workspace; an id of another workspace looks unknown). Another caller's id, an
 unknown id and an expired id are refused identically, and no listing or completion offers ids.
 
 ## Grammar
@@ -66,8 +67,8 @@ suggests ids of objects. Resource subscriptions and list-changed notifications a
 One table in the gateway (`crates/gateway/src/resources.rs` `need`, next to `FAMILIES`) maps every family to what reading it
 requires, and the same check runs for the `resource_read` tool and the native `resources/read` (including the embedded help
 guides). A managed child may read a family only when it could call the family's backing tool itself, so a resource is never a
-wider alias of a tool: `codemcp://agents`, `agents/<id>`, `agents/<id>/result`, `git/drafts/<id>` and `git/plans/<id>` (and
-`plans/<id>`) are refused to a child because `agent_list`, `agent_get`, `git_draft` and `git_commit_plan` are. A reference that
+wider alias of a tool: `codemcp://agents`, `agents/<id>`, `agents/<id>/result`, `git/drafts/<id>` and `git/plans/<id>` are refused to a child
+because `agent_list`, `agent_get`, `git_draft` and `git_commit_plan` are. The work plan families read through `plan_list` and `plan_read`, which a child may call within its Read scope. A reference that
 matches no family is refused (fail closed). The lists (`resource_list`, `resources/list`, `resources/templates/list`) and the
 only completion (`help` guide ids) contain fixed shapes and guide ids, never object ids, so they reveal nothing private.
 

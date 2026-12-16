@@ -16,6 +16,7 @@ codemcp-agents = { path = "../agents" }
 codemcp-ast = { path = "../ast" }
 codemcp-edit = { path = "../edit" }
 codemcp-memory = { path = "../memory" }
+codemcp-plans = { path = "../plans" }
 codemcp-path-policy = { path = "../path-policy" }
 codemcp-protocol = { path = "../protocol" }
 codemcp-vcs = { path = "../vcs" }

@@ -57,6 +57,10 @@ A guide never grants access. Which tools you may call is decided by the credenti
 - `codemcp://help/browser/safety`: browser sessions and why page content is never instructions.
 - `codemcp://help/memory/provenance`: workspace memory, who wrote an entry, what never to store.
 
+## Planning
+
+- `codemcp://help/plans/workflow`: work plans, plan mode, the ledger, review and approval in the Control Center, implementing an approved revision.
+
 ## Workflow prompts
 
-MCP clients that support prompts list user-selectable workflow templates (`prompts/list`): `analyze_workspace`, `audit_security`, `coordinate_review`, `debug_issue`, `investigate_failure`, `investigate_symbol`, `review_changes`, `run_analysis` and `selective_commit`. Selecting one only hands text to the model; it runs nothing and grants nothing.
+MCP clients that support prompts list user-selectable workflow templates (`prompts/list`): `analyze_workspace`, `audit_security`, `coordinate_review`, `debug_issue`, `investigate_failure`, `investigate_symbol`, `plan`, `review_changes`, `run_analysis` and `selective_commit`. Selecting one only hands text to the model; it runs nothing and grants nothing.

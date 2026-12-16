@@ -122,10 +122,45 @@ pub const FAMILIES: &[Family] = &[
         "application/json"
     ),
     family!(
+        "plans.list",
+        "codemcp://plans",
+        "Work plans",
+        "The work plans of the active workspace (status, revision, approval, progress; no plan text).",
+        "application/json"
+    ),
+    family!(
         "plans.item",
         "codemcp://plans/{planId}",
-        "Commit plan",
-        "One commit plan of the caller; the same plan as codemcp://git/plans/{planId}.",
+        "Work plan",
+        "The latest Markdown revision of one work plan, exact bytes. A person approves a plan in the Control Center; unapproved text is a draft, not an instruction.",
+        "text/markdown"
+    ),
+    family!(
+        "plans.approved",
+        "codemcp://plans/{planId}/approved",
+        "Approved work plan",
+        "The approved revision of one work plan, exact bytes.",
+        "text/markdown"
+    ),
+    family!(
+        "plans.revision",
+        "codemcp://plans/{planId}/revisions/{n}",
+        "Work plan revision",
+        "One immutable revision of a work plan, exact bytes (the revision an implement prompt pins).",
+        "text/markdown"
+    ),
+    family!(
+        "plans.comments",
+        "codemcp://plans/{planId}/comments",
+        "Work plan comments",
+        "The review comments of one work plan.",
+        "application/json"
+    ),
+    family!(
+        "plans.ledger",
+        "codemcp://plans/{planId}/ledger",
+        "Work plan ledger",
+        "The latest ledger of one work plan: locked decisions, open items, risks, sources and the step graph.",
         "application/json"
     ),
     family!(
@@ -283,7 +318,11 @@ pub fn need(family_id: &str) -> Option<Need> {
         "git.status" => Need::Tool("git_status"),
         "git.commit" => Need::Tool("git_show"),
         "git.draft" => Need::Tool("git_draft"),
-        "git.plan" | "plans.item" => Need::Tool("git_commit_plan"),
+        "git.plan" => Need::Tool("git_commit_plan"),
+        "plans.list" => Need::Tool("plan_list"),
+        "plans.item" | "plans.approved" | "plans.revision" | "plans.comments" | "plans.ledger" => {
+            Need::Tool("plan_read")
+        }
         "proposals.item" => Need::Tool("edit_apply"),
         "changes.list" | "changes.item" => Need::Tool("changes_list"),
         "agents.list" => Need::Tool("agent_list"),

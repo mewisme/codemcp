@@ -1,0 +1,1 @@
+Submits the latest revision and ledger for review after plan_lint finds no errors. It asks nobody and approves nothing: a person reads the full plan in the Control Center (Plans) and approves, or sends comments. Poll plan_status or plan_read for the outcome.

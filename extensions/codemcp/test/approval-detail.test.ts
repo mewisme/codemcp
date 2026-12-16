@@ -454,7 +454,7 @@ describe("page markup", () => {
     expect(html).toContain('data-page="approval"');
     const v = modelOf(html);
     expect(offered(v)).toEqual(["deny"]); // a stale subject can only be denied
-    expect(v.countdown.expiresAtUnixMs).toBe(m.expiresAtUnixMs);
+    expect(v.countdown?.expiresAtUnixMs).toBe(m.expiresAtUnixMs);
   });
 
   it("escapes the exact subject, the preview labels and the shell, and offers Allow once for a live request", async () => {

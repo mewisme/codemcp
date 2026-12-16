@@ -11,6 +11,7 @@ CodeMCP được thao tác từ chính editor: **ba Sidebar view** gốc, **Cont
 | View | Hiển thị | Hành động |
 | --- | --- | --- |
 | **Workspace** | Workspace active tại đây/nơi khác/chưa active; gateway `Ready`/`Ready, limited`/`Starting…`/`Reconnecting…`/`Unavailable`/`Stopped`; trạng thái và số managed agents, permission mode, Operations và số approval chờ, Open Control Center | Header: Activate Here, Deactivate, Reconcile (khi blocked), Control Center; menu: Choose Workspace, Copy Diagnostics, Settings; Gateway: Copy Local MCP Connection, Restart Gateway… |
+| **Plans** | Work plan của workspace (trạng thái, revision, đã duyệt, tiến độ, badge cho plan đang chờ bạn review); với plan đã chọn: Markdown nguồn, ledger (decision đã khóa, open item với mục chặn được đánh dấu, risk, source, step graph), lỗi/cảnh báo lint, lịch sử và implement prompt; cùng bảng **Plan Mode sessions** (session MCP nào đang ở plan mode, khi nào hết hạn) | Review… (trang review: toàn bộ plan, ledger, lint, diff với bản đã duyệt trước, hai hash; Approve, Approve và kết thúc plan mode của session đó, Gửi lại kèm comment, Close), Edit in editor (document `codemcp-plan:`, lưu theo compare-and-swap), Lock decision, Comment, Archive, Delete…, Copy Implement Prompt, End session, Enroll session. Chỉ duyệt được ở đây: không tool, câu trả lời Telegram hay session grant nào duyệt được plan |
 | **Chat Tasks** | Mỗi chat task một dòng: mục đích được sanitize/cắt ngắn, yêu cầu người dùng tiếp theo, provider. Task cần bạn xuất hiện trước, kèm dòng hành động | Open chat, Paste reply, Sign in, Copy prompt, Cancel…, Start again…, Show reply |
 | **Accounts** | Trạng thái tóm tắt tài khoản đăng nhập của ChatGPT Web/Gemini Web, dòng trình duyệt, bước đăng nhập đang mở (Sign in, Done signing in, Check sign-in, Sign in again) | Sign in, Done signing in, Check sign-in, Disconnect, Forget sign-in data; menu dòng trình duyệt: Test, Close sessions |
 
@@ -20,7 +21,7 @@ Click **dòng trạng thái chỉ mở trang Control Center**, không tự resta
 
 Mỗi window có một tab Control Center; mở lại thì hiển thị tab cũ. Reload window/chuyển tab rồi quay lại sẽ giữ section và **draft chưa lưu không phải secret**; secret đã nhập không được giữ. Navigation có ba nhóm:
 
-- **Core:** Overview, Operations, Permissions, Connections, Authentication.
+- **Core:** Overview, Operations, Permissions, Plans, Connections, Authentication.
 - **Integrations:** Agents, Backends, Browser, Telegram.
 - **Advanced:** Settings, Runtimes & Assets, Tools & Data, Diagnostics.
 

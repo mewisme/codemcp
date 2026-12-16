@@ -318,6 +318,7 @@ impl HubBackend {
         let mut policy_mode = "";
         let mut recorded = false;
         let mut agent: Option<(String, i64)> = None;
+        let mut plan_gate: Option<crate::plan_mode::Admit> = None;
         let result = async {
             self.limiter.check(&ctx.caller, tool.category)?;
             if tool.category.is_effectful()
@@ -419,6 +420,29 @@ impl HubBackend {
                 }
                 env.parent_operation_id = Some(p.operation_id.clone());
                 env.deadline_unix_ms = env.deadline_unix_ms.min(p.deadline_unix_ms);
+            }
+            // Plan mode belongs to one main session: the gate runs once, here, so a call admitted before the session
+            // entered plan mode keeps its authority and a call admitted afterwards (an eval cell's included) obeys it.
+            // A session bound to a managed agent never keeps plan state of its own.
+            if matches!(caller_kind, crate::managed::tools::Caller::Normal) {
+                plan_gate = Some(self.hub.plan_sessions.admit(
+                    ctx,
+                    &env.workspace_identity,
+                    tool.name,
+                    tool.category,
+                    &env.args,
+                    managed_rt.as_ref().is_some_and(|rt| rt.claim_window_open()),
+                )?);
+            } else {
+                self.hub.plan_sessions.forget_child(ctx, &env.workspace_identity);
+            }
+            // The review of a submitted plan can end the plan mode of the session that submitted it. The handle is set
+            // here (after schema validation), never taken from the caller.
+            if tool.name == "plan_submit"
+                && let Some(h) = self.hub.plan_sessions.handle(ctx, &env.workspace_identity)
+                && let Some(o) = env.args.as_object_mut()
+            {
+                o.insert("sessionHandle".to_owned(), json!(h));
             }
             operation.clone_from(&env.operation_id);
             generation = env.activation_generation;
@@ -524,6 +548,8 @@ impl HubBackend {
             let span_task = span.clone();
             let hub = Arc::clone(&self.hub);
             let browser = tool.name.starts_with("browser_");
+            let plan_enter = tool.name == "plan_mode_enter";
+            let enter_admit = plan_gate.clone().unwrap_or_default();
             let managed = self.hub.managed();
             let managed_route = !matches!(
                 route,
@@ -555,7 +581,17 @@ impl HubBackend {
             );
             let task = tokio::spawn(async move {
                 let _live = live;
-                let r = if browser {
+                let r = if plan_enter {
+                    let (hub2, ctx2) = (Arc::clone(&hub), ctx_task.clone());
+                    hub.execute_local(env, move |env| async move {
+                        let value = hub2.plan_sessions.enter(&ctx2, &env.workspace_identity, &enter_admit)?;
+                        Ok(json!({
+                            "content": [{"type": "text", "text": "Plan mode is on for this session. Reads, work plan tools and read-only research agents work; everything that writes, deletes, executes or uses the network is refused until the owner ends plan mode."}],
+                            "structuredContent": value,
+                        }))
+                    })
+                    .await
+                } else if browser {
                     let runner = Arc::clone(&hub);
                     hub.execute_local(env, move |env| async move {
                         crate::browser_tools::exec(&runner, &env).await
@@ -622,6 +658,19 @@ impl HubBackend {
             })
         }
         .await;
+        let mut result = result;
+        if let (Ok(v), Some(g)) = (&mut result, &plan_gate)
+            && self.hub.plan_sessions.take_notice(g)
+            && let Some(sc) = v
+                .get_mut("structuredContent")
+                .and_then(Value::as_object_mut)
+        {
+            sc.insert("planMode".to_owned(), json!("expired"));
+            sc.insert(
+                "planModeNotice".to_owned(),
+                json!("Plan mode for this session ended (idle too long or ended by the owner); the usual permissions apply again."),
+            );
+        }
         if !recorded {
             trace_finish(&span, tool.name, started, sensitive, &result);
             let outcome = match &result {

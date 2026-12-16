@@ -10,6 +10,7 @@ import type { AccountView, ActivityPage, FeaturesView, NotificationsView, Pairin
 import { t } from "../i18n.js";
 import type { RuntimesFacts } from "../workspace/runtimes-facts.js";
 import type { LogInfo } from "../workspace/exec-log.js";
+import type { PlanDetail, PlanSession, PlanSummary } from "./plans.js";
 
 /** What `inspect.logs` answers: whether new runs are being logged, the active workspace, and the logs kept so far, newest first. */
 import type { TraceView } from "./trace-feed.js";
@@ -311,6 +312,15 @@ export interface UiState {
   /** The page of Telegram activity that was asked for; `before` is the cursor it was fetched with. */
   telegramActivity?: (ActivityPage & { before?: number }) | undefined;
   telegramActivityError?: string | undefined;
+  /** The work plans of this workspace (`plans.call list` of the workspace host); the error is why they could not be read. */
+  plans?: PlanSummary[] | undefined;
+  plansError?: string | undefined;
+  /** The plan whose details are open, read in one go (draft, ledger, history, lint, progress). */
+  planDetail?: PlanDetail | undefined;
+  planDetailError?: string | undefined;
+  /** `plansession.list`: the main-agent sessions in Plan Mode. */
+  planSessions?: PlanSession[] | undefined;
+  planSessionsError?: string | undefined;
   approvals: { pending: Pending[]; history: ApprovalRecord[] };
   features: Features;
   now: number;

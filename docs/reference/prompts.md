@@ -36,6 +36,7 @@ Guides and descriptions are English by design (like tool results); they are not 
 | `operations/lifecycle` | long-running operations, ids, cancellation, error meanings |
 | `code/navigation`, `ast/search`, `files/editing` | search, symbols, structural patterns, choosing an edit tool |
 | `git/draft`, `git/selective-commit`, `git/conflicts`, `review/overview`, `experiments/overview` | change provenance, commit plans, conflicts, reviews, experiments |
+| `plans/workflow` | work plans, plan mode, the ledger, review in the Control Center, implementing an approved revision |
 | `processes/commands`, `processes/tests`, `debug/overview` | commands, tests, debugging |
 | `eval/overview`, `eval/python`, `eval/bun`, `eval/tools`, `eval/jobs` | the eval kernels and their helpers |
 | `agents/managed`, `browser/safety`, `memory/provenance` | chat tasks and managed agents, browser sessions, workspace memory |
@@ -54,6 +55,7 @@ model to use the existing tools, with the same approvals as any other call.
 | `debug_issue` | `problem` (required), `entry` | reproduce under the debugger and report the cause |
 | `investigate_failure` | `failure` (required), `area` | reproduce a failing command or test and find the cause |
 | `investigate_symbol` | `symbol` (required), `area` | find the definition, uses and dependents of a symbol |
+| `plan` | `task` (required) | plan a task with a ledger, submit it for a person's approval and stop (see `codemcp://help/plans/workflow`) |
 | `review_changes` | `focus` | review the uncommitted changes with static checks |
 | `run_analysis` | `question` (required), `data` | plan an analysis in small eval cells |
 | `selective_commit` | `message`, `scope` | plan commits from the changes made, commit only if the person asks |

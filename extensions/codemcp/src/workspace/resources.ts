@@ -4,6 +4,7 @@ import type { ToolCtx } from "./catalog.js";
 import { proposalText } from "./edit.js";
 import type { ToolResult } from "./files.js";
 import { planText } from "./gitops.js";
+import { callPlan, requirePlans } from "./plans.js";
 import { helpGuides, renderHelp } from "./help.js";
 import { compileTemplate, matchTemplate, overlaps, parseResourceUri, type ParsedUri, type Template } from "./resource-uri.js";
 
@@ -140,6 +141,83 @@ async function wholeArtifact(id: string, call: CallTool): Promise<Resolved> {
 }
 
 const text = (t: string, source: string, extra: Partial<Resolved> = {}): Resolved => ({ text: t, source, ...extra });
+
+/** Reads through the workspace's plan store as the asking agent; the store only holds this workspace's plans, so a foreign id is as unknown as a missing one. */
+function planStore(method: string, args: Record<string, unknown>, c: ToolCtx, env: ExecutionEnvelope): Record<string, unknown> {
+  return callPlan(requirePlans(c.plans, env.workspaceIdentity), method, args, env.callerId, "assistant");
+}
+
+const planBody = (v: Record<string, unknown>): string => (typeof v["body"] === "string" ? v["body"] : "");
+
+/** The work-plan families (`codemcp://plans/...`). Revision and approved bodies are the exact stored Markdown, no header. */
+const WORK_PLAN_HANDLERS: ResourceHandler[] = [
+  {
+    id: "plans.list",
+    template: "codemcp://plans",
+    name: "Work plans",
+    description: "The work plans of this workspace (summaries).",
+    mimeType: "application/json",
+    privacy: "workspace",
+    lifecycle: "revisioned",
+    resolve: (_p, { c, env }) => Promise.resolve(text(json(planStore("list", {}, c, env)), "plans")),
+  },
+  {
+    id: "plans.item",
+    template: "codemcp://plans/{planId}",
+    name: "Work plan",
+    description: "The latest Markdown revision of a work plan, exact bytes.",
+    mimeType: "text/markdown",
+    privacy: "workspace",
+    lifecycle: "revisioned",
+    resolve: ({ planId }, { c, env }) => Promise.resolve(text(planBody(planStore("read", { planId, revision: "latest" }, c, env)), "plans")),
+  },
+  {
+    id: "plans.approved",
+    template: "codemcp://plans/{planId}/approved",
+    name: "Approved work plan",
+    description: "The approved Markdown revision of a work plan, exact bytes.",
+    mimeType: "text/markdown",
+    privacy: "workspace",
+    lifecycle: "revisioned",
+    resolve: ({ planId }, { c, env }) => Promise.resolve(text(planBody(planStore("read", { planId, revision: "approved" }, c, env)), "plans")),
+  },
+  {
+    id: "plans.revision",
+    template: "codemcp://plans/{planId}/revisions/{n}",
+    name: "Work plan revision",
+    description: "One immutable Markdown revision of a work plan, exact bytes (the pinned hand-off).",
+    mimeType: "text/markdown",
+    privacy: "workspace",
+    lifecycle: "immutable",
+    resolve: ({ planId, n }, { c, env }) => {
+      if (!/^[1-9][0-9]{0,8}$/.test(n!)) throw bad("a revision is a positive whole number");
+      return Promise.resolve(text(planBody(planStore("read", { planId, revision: Number(n) }, c, env)), "plans"));
+    },
+  },
+  {
+    id: "plans.comments",
+    template: "codemcp://plans/{planId}/comments",
+    name: "Work plan comments",
+    description: "The comments on a work plan.",
+    mimeType: "application/json",
+    privacy: "workspace",
+    lifecycle: "revisioned",
+    resolve: ({ planId }, { c, env }) => Promise.resolve(text(json(planStore("comments", { planId }, c, env)), "plans")),
+  },
+  {
+    id: "plans.ledger",
+    template: "codemcp://plans/{planId}/ledger",
+    name: "Work plan ledger",
+    description: "The head ledger (goal, decisions, open items, steps) of a work plan.",
+    mimeType: "application/json",
+    privacy: "workspace",
+    lifecycle: "revisioned",
+    resolve: ({ planId }, { c, env }) => {
+      const r = planStore("read", { planId, revision: "latest" }, c, env);
+      return Promise.resolve(text(json({ planId, ledgerVersion: r["ledgerVersion"], ledgerHash: r["ledgerHash"], ledger: r["ledger"] }), "plans"));
+    },
+  },
+];
 
 /** One handler per resource family. Reads only: changing anything stays with the explicit tools. */
 const HANDLERS: ResourceHandler[] = [
@@ -292,7 +370,7 @@ const HANDLERS: ResourceHandler[] = [
       return Promise.resolve(text(p.text, "edit proposal", { expiresInMs: p.expiresInMs }));
     },
   },
-  planHandler("plans.item", "codemcp://plans/{planId}"),
+  ...WORK_PLAN_HANDLERS,
   planHandler("git.plan", "codemcp://git/plans/{planId}"),
   {
     id: "git.draft",
@@ -521,7 +599,7 @@ export function route(parsed: ParsedUri): { handler: ResourceHandler; params: Pa
 }
 
 /** UTF-8 byte slice that never cuts a character in half. */
-function page(buf: Buffer, offset: number, max: number): { from: number; to: number } {
+export function page(buf: Buffer, offset: number, max: number): { from: number; to: number } {
   if (offset > buf.length) throw bad(`offset must be between 0 and ${buf.length}`);
   const isStart = (i: number): boolean => i >= buf.length || ((buf[i] ?? 0) & 0xc0) !== 0x80;
   let from = offset;

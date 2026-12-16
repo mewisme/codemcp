@@ -2,7 +2,7 @@
 // the host maps the id to an extension command here. The page can never name a command, a gateway method or a path, and every
 // command it reaches asks for the same confirmations as when started from the sidebar or the Command Palette.
 
-export const ROUTES = ["overview", "operations", "permissions", "connections", "authentication", "agents", "managed", "backends", "browser", "telegram", "diagnostics", "about", "settings", "runtimes", "tools.activity", "tools.reviews", "tools.changes", "tools.capabilities", "tools.skills", "tools.memory", "managed.detail", "tools.call"] as const;
+export const ROUTES = ["overview", "operations", "permissions", "connections", "authentication", "agents", "managed", "backends", "browser", "telegram", "diagnostics", "about", "settings", "runtimes", "tools.activity", "tools.reviews", "tools.changes", "tools.capabilities", "tools.skills", "tools.memory", "plans", "managed.detail", "tools.call"] as const;
 export type Route = (typeof ROUTES)[number];
 export const isRoute = (v: unknown): v is Route => typeof v === "string" && (ROUTES as readonly string[]).includes(v);
 /** Pages that are the details of one item and open in their own tab, never in the Control Center. */
@@ -10,14 +10,14 @@ export const DETAIL_ROUTES = ["managed.detail", "tools.call"] as const;
 export type DetailRoute = (typeof DETAIL_ROUTES)[number];
 export const isDetailRoute = (v: unknown): v is DetailRoute => typeof v === "string" && (DETAIL_ROUTES as readonly string[]).includes(v);
 
-export type TargetKind = "agent" | "account" | "operation" | "mode" | "authMode" | "grant" | "oauthClient" | "managedAgent" | "backend" | "endpoint" | "endpointAccount" | "workload" | "change" | "asset" | "kernel" | "log" | "tracePayload" | "tgRequest" | "tgAccount" | "tgAccountRole" | "tgAccountCap" | "tgFeature" | "tgLanguage" | "tgNotifyEvent" | "tgNotifyLevel" | "tgNotifyMode" | "browserProfile" | "browserGrant" | "browserSession" | "browserTab";
+export type TargetKind = "agent" | "account" | "operation" | "mode" | "authMode" | "grant" | "oauthClient" | "managedAgent" | "backend" | "endpoint" | "endpointAccount" | "workload" | "change" | "asset" | "kernel" | "log" | "tracePayload" | "tgRequest" | "tgAccount" | "tgAccountRole" | "tgAccountCap" | "tgFeature" | "tgLanguage" | "tgNotifyEvent" | "tgNotifyLevel" | "tgNotifyMode" | "browserProfile" | "browserGrant" | "browserSession" | "browserTab" | "plan" | "planDecision" | "planComment" | "planSession";
 /** The permission presets the gateway knows (`policy.get` lists the same ids); a button may name only one of these. */
 export const MODE_IDS = ["read_only", "ask", "auto_execute", "trusted_workspace", "full_control"] as const;
 export type ModeId = (typeof MODE_IDS)[number];
 export const isModeId = (v: unknown): v is ModeId => typeof v === "string" && (MODE_IDS as readonly string[]).includes(v);
 export type ActionSpec =
   | { kind: "command"; command: string; target?: TargetKind }
-  | { kind: "ui"; ui: "select-agent" | "filter-agents" | "filter-activity" | "select-trace" | "trace-tab" | "trace-status" | "trace-scope" | "trace-live" | "trace-more" | "select-operation" | "filter-operation-kind" | "filter-operation-state" | "oauth-page" | "select-managed" | "auth-tab" | "backends-tab" | "connections-tab" | "telegram-tab" | "browser-tab" | "telegram-activity-filter" | "telegram-activity-page" };
+  | { kind: "ui"; ui: "select-agent" | "filter-agents" | "filter-activity" | "select-trace" | "trace-tab" | "trace-status" | "trace-scope" | "trace-live" | "trace-more" | "select-operation" | "filter-operation-kind" | "filter-operation-state" | "oauth-page" | "select-managed" | "auth-tab" | "backends-tab" | "connections-tab" | "telegram-tab" | "browser-tab" | "telegram-activity-filter" | "telegram-activity-page" | "select-plan" | "plans-tab" };
 
 const cmd = (command: string, target?: TargetKind): ActionSpec => (target ? { kind: "command", command, target } : { kind: "command", command });
 
@@ -166,6 +166,18 @@ export const ACTIONS = {
   "trace.configure": cmd("codemcp.trace.configure"),
   "help.openGuide": cmd("codemcp.help.openGuide"),
   "agents.list": cmd("codemcp.agents.monitor"),
+  "plans.review": cmd("codemcp.plans.review", "plan"),
+  "plans.edit": cmd("codemcp.plans.edit", "plan"),
+  "plans.lockDecision": cmd("codemcp.plans.lockDecision", "planDecision"),
+  "plans.comment": cmd("codemcp.plans.comment", "plan"),
+  "plans.resolveComment": cmd("codemcp.plans.resolveComment", "planComment"),
+  "plans.reject": cmd("codemcp.plans.reject", "plan"),
+  "plans.archive": cmd("codemcp.plans.archive", "plan"),
+  "plans.restore": cmd("codemcp.plans.restore", "plan"),
+  "plans.delete": cmd("codemcp.plans.delete", "plan"),
+  "plans.copyImplementPrompt": cmd("codemcp.plans.copyImplementPrompt", "plan"),
+  "plans.session.end": cmd("codemcp.plans.session.end", "planSession"),
+  "plans.session.enroll": cmd("codemcp.plans.session.enroll", "planSession"),
   "ui.agent.select": { kind: "ui", ui: "select-agent" },
   "ui.agent.filter": { kind: "ui", ui: "filter-agents" },
   "ui.activity.filter": { kind: "ui", ui: "filter-activity" },
@@ -187,6 +199,8 @@ export const ACTIONS = {
   "ui.browser.tab": { kind: "ui", ui: "browser-tab" },
   "ui.telegram.activityFilter": { kind: "ui", ui: "telegram-activity-filter" },
   "ui.telegram.activityPage": { kind: "ui", ui: "telegram-activity-page" },
+  "ui.plans.select": { kind: "ui", ui: "select-plan" },
+  "ui.plans.tab": { kind: "ui", ui: "plans-tab" },
 } as const satisfies Record<string, ActionSpec>;
 
 export type ActionId = keyof typeof ACTIONS;

@@ -22,6 +22,7 @@ import { isAuthTab } from "./presentation/oauth-page.js";
 import { isBackendsTab } from "./presentation/backends-page.js";
 import { isBrowserTab } from "./presentation/browser-page.js";
 import { isTelegramTab } from "./presentation/telegram-page.js";
+import { isPlanId } from "./plans.js";
 import type { PairingView } from "./telegram.js";
 import { SETTINGS_FORMS } from "./presentation/settings-page.js";
 import type { FormHost } from "./forms/host.js";
@@ -92,8 +93,8 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
   private chain: Promise<void> = Promise.resolve();
   /** The questions of the commands and saves this page starts are asked on the page while it is visible. */
   private readonly dialogs = new PageDialogs({
-    post: (m) => { void this.panel?.webview.postMessage(m satisfies HostMessage); },
-    visible: () => this.panel?.visible === true,
+    post: (m) => { try { void this.panel?.webview.postMessage(m satisfies HostMessage); } catch { /* the tab was disposed under a running command: the dialog falls back to the native one */ } },
+    visible: () => { try { return this.panel?.visible === true; } catch { return false; } },
     native: nativeDialogs,
     copy: (text) => Promise.resolve(vscode.env.clipboard.writeText(text)),
   });
@@ -127,6 +128,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     if (this.route === "browser" && isBrowserTab(target)) this.view = { ...this.view, browserTab: target };
     if (this.route === "authentication" && isAuthTab(target)) this.view = { ...this.view, authTab: target };
     if (this.route === "telegram" && isTelegramTab(target)) this.view = { ...this.view, telegramTab: target };
+    if (this.route === "plans" && isPlanId(target)) this.selectPlan(target);
     if (this.panel) {
       this.panel.reveal(undefined, false);
       this.show();
@@ -258,6 +260,11 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     this.d.store.setManagedSelected(id);
   }
 
+  private selectPlan(id: string | undefined): void {
+    this.view = { ...this.view, selectedPlan: id, planTab: "draft" };
+    this.d.store.setPlanSelected(id);
+  }
+
   /** How many page messages were refused and how many were acted on (for tests and diagnostics). */
   counters(): { ccDropped: number; ccHandled: number; ccOpen: number } {
     return { ccDropped: this.dropped, ccHandled: this.handled, ccOpen: this.panel ? 1 : 0 };
@@ -341,6 +348,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
         this.view = next;
         if (spec.ui === "select-agent") this.route = "agents";
         if (spec.ui === "select-managed") { this.d.store.setManagedSelected(next.selectedManaged); await this.d.store.fetch(["managedDetail"]).catch(() => undefined); }
+        if (spec.ui === "select-plan") { this.d.store.setPlanSelected(next.selectedPlan); this.show(); return; }
         if (spec.ui === "oauth-page") { this.d.store.setOAuthOffset(next.oauthOffset); await this.d.store.fetch(["oauthGrants"]).catch(() => undefined); }
         if (spec.ui === "telegram-tab" || spec.ui === "backends-tab" || spec.ui === "browser-tab") { this.show(); return; }
         if (spec.ui === "telegram-activity-page") {
@@ -364,6 +372,8 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
       this.notice("error", t("ui.control_center.could_not_complete_that", { detail: e instanceof Error ? e.message : t("common.request_failed") }));
     }
     await this.d.store.fetch(topicsFor(this.route, this.view)).catch(() => undefined);
+    // A plan that was just deleted is no longer open.
+    if (action === "plans.delete" && arg !== undefined && this.view.selectedPlan === arg && this.d.store.state().plans?.some((p) => p.planId === arg) === false) { this.selectPlan(undefined); this.show(); return; }
     this.post(true);
   }
 

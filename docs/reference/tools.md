@@ -58,8 +58,32 @@ listed does not exist; nothing reports success without doing the work.
 | `eval` | execute | yes | **arbitrary code, not a sandbox**: runs a Python (`py`) or Bun (`js`, `ts`) cell in a retained kernel started in a workspace root with an allow-list environment; the prompt shows the runtime and the complete code (a cell that cannot be shown completely is refused); globals persist per caller, root, runtime and `sessionId`; code in a cell can call other tools only through the capability bridge, where each call is a child of the `eval` operation that is approved separately (the `eval` approval never covers it) and `eval` itself cannot be called from a cell; see [Eval](eval.md#calling-codemcp-tools-from-a-cell) |
 | `eval_sessions`, `eval_status` | read | no | the caller's own kernels (no code, no paths), the state, version and limits of each runtime, and with `jobId` one background job and its result |
 | `eval_interrupt`, `eval_reset` | control | no | stop the running cell of (or, with `jobId`, a background job of), or discard the globals of, one of the caller's own sessions; stopping one's own work never asks, and reports `ended`, `killed`, `survivors` or `unknown` |
+| `plan_list`, `plan_read`, `plan_history`, `plan_status`, `plan_lint`, `plan_implement_prompt` | read | no | work plans of the active workspace: list, one revision with its ledger (exact bytes, paged), history, `Locked / Open / Next` line, lint, and the implement prompt of an approved plan |
+| `plan_create`, `plan_update`, `plan_patch`, `plan_ledger_update`, `plan_comment`, `plan_withdraw`, `plan_archive`, `plan_restore` | write | no | edit the private plan store only (never the project); every change is a new immutable revision or ledger version, with `expectedRevision` / `expectedLedgerVersion` compare-and-swap |
+| `plan_submit` | control | no | marks the latest revision and ledger for review after lint finds no errors; it approves nothing: a person approves in the Control Center (Plans) |
+| `plan_progress`, `plan_complete` | write | no | record progress on an approved plan; refused while the session is in plan mode; completion is an attestation |
+| `plan_delete` | write | yes | deletes a never-approved plan |
+| `plan_mode_enter` | control | no | limits this one session to reads, work plan tools and read-only research agents; see [Plan mode](#plan-mode) |
 
 Deferred (not in the catalogue): task/agent tools, network-category tools, skill installer. The browser tools are described in [Browser tools](#browser-tools).
+
+## Plan mode
+
+`plan_mode_enter` restricts **one main MCP session**, not the workspace. While it is on, that session may read, edit work plans
+and start read-only research agents (`agent_spawn` / `agent_fanout` with `read` scope only); every call that writes, deletes,
+executes or uses the network, and `plan_progress` / `plan_complete`, is refused. Other sessions and agents of the same principal and
+workspace keep their rights, nothing running is waited for or stopped, and the workspace permission mode is unchanged. Only the owner
+ends plan mode (Control Center, Plans); it also ends when the session has been idle too long (24 hours for a conversation-stamped
+remote session, 1 hour for an `Mcp-Session-Id` session; the first result afterwards carries `planMode: "expired"`). A client that
+does not identify its conversation gets `UnsupportedCapability`.
+
+A session bound to no managed agent is indistinguishable from a child that has not claimed yet. While a managed agent waits to claim,
+a session may therefore change plans only when it was attested as a main agent (`plan_mode_enter` while no claim was pending) or the
+owner enrolled it in the Control Center. A managed child can read plans within its Read scope but never changes them or enters plan mode.
+
+A work plan is workspace-owned: Markdown revisions and ledger versions are immutable, a person approves one exact revision in the
+Control Center (never through a tool, Telegram or a session grant), and progress is recorded against that approved revision.
+Plan mode is a **cooperative guard**, not a security boundary: see [Security](../concepts/security.md#plan-mode).
 
 ## Browser tools
 

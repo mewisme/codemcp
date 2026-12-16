@@ -1,0 +1,1 @@
+Returns the implement prompt of an APPROVED plan: the pinned revision URI, body and ledger hashes, workspace identity hash, the steps and the rules for implementing and reporting. Use it to hand the exact approved revision to another agent.

@@ -16,6 +16,7 @@ import { connectionsBlocks, type ConnTab } from "./connections-page.js";
 import { telegramBlocks, telegramTopics, type TelegramEphemeral, type TelegramTab } from "./telegram-page.js";
 import { settingsBlocks } from "./settings-page.js";
 import { runtimesBlocks } from "./runtimes-page.js";
+import { plansBlocks, type PlanTab } from "./plans-page.js";
 import { agentSummaries, approvalsWaiting, browserSummary, connectionSummaries, gatewaySummary, groupLabel, modeWords, nextAction, operationsView, policyView, accountSummaries, readiness, workspaceSummary, type AgentGroup, type AgentSummary, type Summary } from "./selectors.js";
 import type { Topic } from "./store.js";
 
@@ -31,6 +32,9 @@ export interface ViewState {
   oauthOffset: number;
   /** Managed agents page: the agent whose details are open. */
   selectedManaged?: string | undefined;
+  /** Plans page: the plan whose details are open and the section being shown. */
+  selectedPlan?: string | undefined;
+  planTab: PlanTab;
   /** Authentication page: the section being shown. */
   authTab: AuthTab;
   /** Connections page: the transport being shown. */
@@ -44,7 +48,7 @@ export interface ViewState {
   telegramTab: TelegramTab;
   telegramActivityType: string;
 }
-export const freshView = (): ViewState => ({ agentFilter: "all", activityFilter: "", opKind: "all", opState: "all", oauthOffset: 0, authTab: "overview", connTab: "overview", backendsTab: "backends", browserTab: "overview", settingsQuery: "", telegramTab: "overview", telegramActivityType: "all" });
+export const freshView = (): ViewState => ({ planTab: "draft", agentFilter: "all", activityFilter: "", opKind: "all", opState: "all", oauthOffset: 0, authTab: "overview", connTab: "overview", backendsTab: "backends", browserTab: "overview", settingsQuery: "", telegramTab: "overview", telegramActivityType: "all" });
 
 export function titleOf(route: Route): string {
   switch (route) {
@@ -68,6 +72,7 @@ export function titleOf(route: Route): string {
     case "tools.capabilities": return t("presentation.pages.capabilities");
     case "tools.skills": return t("presentation.pages.skills");
     case "tools.memory": return t("presentation.pages.memory");
+    case "plans": return t("presentation.plans_page.plans");
     case "managed.detail": return t("presentation.pages.managed_agents");
     case "tools.call": return t("presentation.activity_page.tool_calls");
   }
@@ -83,6 +88,9 @@ const MORE: { route: Route; icon: string }[] = [
   { route: "tools.activity", icon: "history" }, { route: "tools.reviews", icon: "checklist" }, { route: "tools.changes", icon: "git-compare" }, { route: "tools.capabilities", icon: "extensions" }, { route: "tools.skills", icon: "book" }, { route: "tools.memory", icon: "database" },
 ];
 const isTools = (r: Route): boolean => r.startsWith("tools.");
+
+/** Plans an agent submitted that wait for the person's review. */
+const pendingPlans = (st: UiState): number => st.plans?.filter((p) => p.status === "in_review" && !p.archived).length ?? 0;
 
 const badge = (s: { status: string; tone: Tone; icon: string }): Badge => ({ label: s.status, tone: s.tone, icon: s.icon });
 const MAX_ROWS = 100;
@@ -131,7 +139,7 @@ export function shellOf(st: UiState, route: Route): Shell {
       { label: t("presentation.pages.accounts"), status: accounts.every((x) => x.health === "connected") ? t("common.connected") : p.status, tone: p.tone, icon: p.icon, route: "backends" },
     ],
     nav: [
-      { label: t("presentation.pages.core"), items: [item("overview", "home"), item("operations", "pulse", waiting, t("common.approvals_waiting", { count: waiting })), item("permissions", "shield"), item("connections", "plug"), item("authentication", "key", oauthView(st).pending, t("presentation.pages.oauth_connections_awaiting_approval", { count: oauthView(st).pending }))] },
+      { label: t("presentation.pages.core"), items: [item("overview", "home"), item("operations", "pulse", waiting, t("common.approvals_waiting", { count: waiting })), item("permissions", "shield"), item("plans", "notebook", pendingPlans(st), t("presentation.plans_page.plans_waiting_for_your_review", { value: pendingPlans(st) })), item("connections", "plug"), item("authentication", "key", oauthView(st).pending, t("presentation.pages.oauth_connections_awaiting_approval", { count: oauthView(st).pending }))] },
       { label: t("presentation.pages.integrations"), items: [item("agents", "comment-discussion", needs, t("presentation.pages.need_you", { count: needs })), item("backends", "server-environment"), item("browser", "browser"), item("telegram", "comment", st.telegram?.counts.pending, (st.telegram?.counts.pending ?? 0) === 1 ? t("presentation.pages.n_1_pairing_request_awaiting_review") : t("presentation.pages.pairing_requests_awaiting_review", { value: st.telegram?.counts.pending ?? 0 }))] },
       { label: t("presentation.pages.advanced"), items: [item("settings", "settings-gear"), item("runtimes", "server-process"), item("tools.activity", "tools"), item("diagnostics", "debug-alt"), item("about", "info")] },
     ],
@@ -597,6 +605,7 @@ export function pageOf(route: Route, st: UiState, v: ViewState, forms: Forms = n
       case "tools.capabilities": return capabilities(st);
       case "tools.skills": return skills(st);
       case "tools.memory": return memory(st);
+      case "plans": return plansBlocks(st, v);
       case "managed.detail": return managedDetailPage(st, v.selectedManaged).blocks;
       case "tools.call": return traceCallPage(st).blocks;
     }
@@ -609,9 +618,9 @@ export function pageOf(route: Route, st: UiState, v: ViewState, forms: Forms = n
 export const detailShell = (): Shell => ({ headline: "", tone: "neutral", chips: [], nav: [], detail: true });
 
 /** Which remote facts a page needs: the host fetches only these while it is shown. */
-export function topicsFor(route: Route, v?: Pick<ViewState, "telegramTab">): Topic[] {
+export function topicsFor(route: Route, v?: Pick<ViewState, "telegramTab" | "selectedPlan">): Topic[] {
   switch (route) {
-    case "overview": return ["agents", "accounts", "info", "operations", "policy", "approvals"];
+    case "overview": return ["agents", "accounts", "info", "operations", "policy", "approvals", "plans"];
     case "operations": return ["operations", "approvals", "logs"];
     case "permissions": return ["policy"];
     case "agents": return ["agents", "accounts"];
@@ -633,6 +642,7 @@ export function topicsFor(route: Route, v?: Pick<ViewState, "telegramTab">): Top
     case "tools.capabilities": return ["capabilities", "info", "oauth", "operations"];
     case "tools.skills": return ["skills"];
     case "tools.memory": return ["memory"];
+    case "plans": return v?.selectedPlan !== undefined ? ["plans", "planDetail", "planSessions"] : ["plans", "planSessions"];
   }
 }
 

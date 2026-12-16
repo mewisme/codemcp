@@ -73,9 +73,10 @@ fn every_tool_has_exactly_one_description_and_advertises_it() {
 fn descriptions_never_grow_past_what_the_rust_literals_cost() {
     // 28 760 bytes was the total of the descriptions as Rust literals before they moved to Markdown. tools/list is paid on
     // every connection, so the migration must not cost more; detail belongs in the guides. The 30 tools that make the
-    // browser contract complete (tabs, scripts, input devices, reading, storage, observation) added 2 900 bytes.
+    // browser contract complete (tabs, scripts, input devices, reading, storage, observation) added 2 900 bytes. Later browser,
+    // agent and memory tools and the 19 work plan tools (4 140 bytes, none over 550) brought it to 37 008.
     let total: usize = tools().iter().map(|t| t.description.len()).sum();
-    assert!(total <= 31_700, "tool descriptions total {total} bytes");
+    assert!(total <= 37_100, "tool descriptions total {total} bytes");
     assert!(
         tools().iter().all(|t| t.description.len() <= 1_200),
         "one description is too long; move detail to a guide"

@@ -754,6 +754,7 @@ fn catalogue() -> Vec<ToolDef> {
         },
     ];
     all.extend(crate::browser_tools::defs());
+    all.extend(crate::plan_tools::defs());
     all
 }
 

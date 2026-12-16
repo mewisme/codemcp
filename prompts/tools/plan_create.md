@@ -1,0 +1,1 @@
+Creates a work plan (revision 1) from a Markdown body with the nine sections of codemcp://help/plans/workflow and an optional ledger. The plan is a draft owned by the workspace; it is never executed. Planning mode or not, this only writes the private plan store.

@@ -11,17 +11,18 @@ import type { CredentialIssue } from "../endpoint-credentials.js";
 import { PAGE_LIMIT, parseManagedAgent, parseManagedAgentPage, parseManagedStatus } from "../managed.js";
 import { parseClientList, parseGrantPage, parseOAuthStatus, PAGE_SIZE, type OAuthTestResult } from "../oauth.js";
 import { ACTIVITY_PAGE, TelegramClient } from "../telegram.js";
+import { loadPlanDetail, parsePlanList, parseSessions } from "../plans.js";
 import type { AgentRow, BrowserStatus, Features, GatewayApproval, GatewayInfo, CapabilitiesFacts, ChangesFacts, LogsFacts, MemoryRow, OperationView, OperationsFacts, PolicyFacts, AccountRow, SkillRow, UiState, WorkOverview, ApprovalRecord, Pending } from "../models.js";
 import type { Snapshot } from "../status.js";
 import type { TraceView } from "../trace-feed.js";
 import type { RuntimesFacts } from "../../workspace/runtimes-facts.js";
 
-export type Topic = "info" | "accounts" | "agents" | "work" | "changes" | "capabilities" | "trace" | "skills" | "memory" | "operations" | "policy" | "approvals" | "oauth" | "oauthGrants" | "oauthClients" | "managed" | "managedDetail" | "endpoints" | "runtimes" | "browserHub" | "logs" | "telegram" | "telegramAccounts" | "telegramFeatures" | "telegramNotifications" | "telegramActivity";
-export const TOPICS: readonly Topic[] = ["info", "accounts", "agents", "work", "changes", "capabilities", "trace", "skills", "memory", "operations", "policy", "approvals", "oauth", "oauthGrants", "oauthClients", "managed", "managedDetail", "endpoints", "runtimes", "browserHub", "logs", "telegram", "telegramAccounts", "telegramFeatures", "telegramNotifications", "telegramActivity"];
+export type Topic = "info" | "accounts" | "agents" | "work" | "changes" | "capabilities" | "trace" | "skills" | "memory" | "operations" | "policy" | "approvals" | "oauth" | "oauthGrants" | "oauthClients" | "managed" | "managedDetail" | "endpoints" | "runtimes" | "browserHub" | "logs" | "telegram" | "telegramAccounts" | "telegramFeatures" | "telegramNotifications" | "telegramActivity" | "plans" | "planDetail" | "planSessions";
+export const TOPICS: readonly Topic[] = ["info", "accounts", "agents", "work", "changes", "capabilities", "trace", "skills", "memory", "operations", "policy", "approvals", "oauth", "oauthGrants", "oauthClients", "managed", "managedDetail", "endpoints", "runtimes", "browserHub", "logs", "telegram", "telegramAccounts", "telegramFeatures", "telegramNotifications", "telegramActivity", "plans", "planDetail", "planSessions"];
 /** The topics that ask the gateway for Telegram facts (the gateway pushes `telegram.changed` when they may have changed). */
 export const TELEGRAM_TOPICS: readonly Topic[] = ["telegram", "telegramAccounts", "telegramFeatures", "telegramNotifications", "telegramActivity"];
 /** How often a visible topic is asked again (milliseconds). Nothing is polled while nothing shows it. */
-export const CADENCE: Record<Topic, number> = { agents: 3000, accounts: 5000, info: 5000, work: 5000, changes: 3000, capabilities: 15000, trace: 60000, skills: 15000, memory: 15000, operations: 3000, policy: 15000, approvals: 5000, oauth: 5000, oauthGrants: 5000, oauthClients: 5000, managed: 5000, managedDetail: 3000, endpoints: 2000, runtimes: 3000, browserHub: 3000, logs: 3000, telegram: 5000, telegramAccounts: 5000, telegramFeatures: 15000, telegramNotifications: 15000, telegramActivity: 5000 };
+export const CADENCE: Record<Topic, number> = { agents: 3000, accounts: 5000, info: 5000, work: 5000, changes: 3000, capabilities: 15000, trace: 60000, skills: 15000, memory: 15000, operations: 3000, policy: 15000, approvals: 5000, oauth: 5000, oauthGrants: 5000, oauthClients: 5000, managed: 5000, managedDetail: 3000, endpoints: 2000, runtimes: 3000, browserHub: 3000, logs: 3000, telegram: 5000, telegramAccounts: 5000, telegramFeatures: 15000, telegramNotifications: 15000, telegramActivity: 5000, plans: 4000, planDetail: 3000, planSessions: 4000 };
 
 export interface StoreDeps {
   snapshot(): Snapshot;
@@ -74,6 +75,9 @@ type Data = {
   telegramFeatures?: UiState["telegramFeatures"]; telegramFeaturesError?: string;
   telegramNotifications?: UiState["telegramNotifications"]; telegramNotificationsError?: string;
   telegramActivity?: UiState["telegramActivity"]; telegramActivityError?: string;
+  plans?: UiState["plans"]; plansError?: string;
+  planDetail?: UiState["planDetail"]; planDetailError?: string;
+  planSessions?: UiState["planSessions"]; planSessionsError?: string;
 };
 
 /** Operations are read in pages of this size, at most this many per refresh. */
@@ -93,6 +97,7 @@ export class PresentationStore {
   private oauthOffset = 0;
   private managedSelected: string | undefined;
   private telegramBefore: number | undefined;
+  private planSelected: string | undefined;
   private forced: (Partial<Omit<UiState, "snapshot">> & { snapshot?: Partial<Snapshot> }) | undefined;
   /** Counters for tests and the idle-refresh measurement. */
   readonly stats = { fetches: 0, changes: 0, byTopic: {} as Record<string, number> };
@@ -172,6 +177,11 @@ export class PresentationStore {
     this.managedSelected = id;
   }
 
+  /** The plan whose details are open; the next fetch of `planDetail` reads it. */
+  setPlanSelected(id: string | undefined): void {
+    this.planSelected = id;
+  }
+
   /** The activity cursor (rows older than this time); the next fetch of `telegramActivity` asks for it. `undefined` is the newest page. */
   setTelegramBefore(before: number | undefined): void {
     this.telegramBefore = before;
@@ -235,7 +245,7 @@ export class PresentationStore {
     this.ticket.set(topic, ticket);
     this.lastAsked.set(topic, this.d.now());
     const epoch = this.key();
-    const needsGateway = topic === "info" || topic === "accounts" || topic === "operations" || topic === "policy" || topic === "approvals" || topic === "oauth" || topic === "oauthGrants" || topic === "oauthClients" || topic === "managed" || topic === "managedDetail" || topic === "endpoints" || TELEGRAM_TOPICS.includes(topic);
+    const needsGateway = topic === "info" || topic === "accounts" || topic === "operations" || topic === "policy" || topic === "approvals" || topic === "oauth" || topic === "oauthGrants" || topic === "oauthClients" || topic === "managed" || topic === "managedDetail" || topic === "endpoints" || topic === "planSessions" || TELEGRAM_TOPICS.includes(topic);
     if ((needsGateway && !attached) || (!needsGateway && !identity)) return;
     this.stats.fetches++;
     this.stats.byTopic[topic] = (this.stats.byTopic[topic] ?? 0) + 1;
@@ -284,6 +294,9 @@ export class PresentationStore {
       case "telegramFeatures": return ["telegramFeatures", "telegramFeaturesError"];
       case "telegramNotifications": return ["telegramNotifications", "telegramNotificationsError"];
       case "telegramActivity": return ["telegramActivity", "telegramActivityError"];
+      case "plans": return ["plans", "plansError"];
+      case "planDetail": return ["planDetail", "planDetailError"];
+      case "planSessions": return ["planSessions", "planSessionsError"];
     }
   }
 
@@ -315,6 +328,9 @@ export class PresentationStore {
       case "telegramFeatures": return { telegramFeaturesError: why };
       case "telegramNotifications": return { telegramNotificationsError: why };
       case "telegramActivity": return { telegramActivityError: why };
+      case "plans": return { plansError: why };
+      case "planDetail": return { planDetailError: why };
+      case "planSessions": return { planSessionsError: why };
     }
   }
 
@@ -424,6 +440,19 @@ export class PresentationStore {
         const before = this.telegramBefore;
         const page = await new TelegramClient(this.d.gateway).activityList({ limit: ACTIVITY_PAGE, ...(before !== undefined ? { before } : {}) });
         return { telegramActivity: { ...page, ...(before !== undefined ? { before } : {}) } };
+      }
+      case "plans": {
+        const list = parsePlanList(await this.d.host("plans.call", { identity, method: "list", args: { includeArchived: true, limit: 200 } }));
+        return list ? { plans: list } : { plansError: "the plan store sent a list of plans this editor could not read" };
+      }
+      case "planDetail": {
+        const id = this.planSelected;
+        if (id === undefined) return {};
+        return { planDetail: await loadPlanDetail((method, args) => this.d.host("plans.call", { identity, method, args }), id) };
+      }
+      case "planSessions": {
+        const list = parseSessions(await this.d.gateway("plansession.list", {}));
+        return list ? { planSessions: list } : { planSessionsError: "the gateway sent a list of Plan Mode sessions this editor could not read" };
       }
       case "endpoints": {
         const list = parseEndpoints(await this.d.gateway("managed.endpoint.list", {}));

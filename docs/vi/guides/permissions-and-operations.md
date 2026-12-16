@@ -96,6 +96,10 @@ Mode được áp dụng **sau** xác thực, scopes, Workspace Trust, ownership
 
 Mode lưu theo workspace identity trong `permissions.json` của state dir, mặc định Ask for Approval, không suy ra từ grant trước. Đổi mode hủy tất cả session grant; approval đang mở không tự được duyệt, mode mới có thể deny dù quyết định allow vừa gửi đến. Chọn Full Control phải xác nhận rõ ràng.
 
+### Plan mode và work plan
+
+Plan mode không phải permission mode và không đổi bảng trên. `plan_mode_enter` chỉ giới hạn một session MCP chính (đọc, sửa work plan, agent nghiên cứu chỉ-đọc); mode của workspace, các session khác và việc đang chạy không bị ảnh hưởng. Tool `plan_*` chỉ ghi plan store riêng nên không hỏi, và dùng được ở Read Only với scope Write; `plan_delete` hỏi như mọi thao tác ghi. Plan được duyệt trên trang Control Center riêng. Chi tiết: [Plan mode](../reference/tools.md#plan-mode), [Security](../concepts/security.md#plan-mode).
+
 ## Execution logs
 
 Input mà command/process/test/eval cell nhận (command, cell source, stdin) và masked stdout/stderr có thể được giữ trong **log mỗi run** tại folder private của workspace host `globalStorage/.../scratch/exec-logs/`.

@@ -16,7 +16,7 @@ describe("shared Webview layout across every host route", () => {
       "overview", "operations", "permissions", "connections", "authentication",
       "settings", "runtimes", "agents", "managed", "backends", "browser",
       "telegram", "diagnostics", "about", "tools.activity", "tools.reviews",
-      "tools.changes", "tools.capabilities", "tools.skills", "tools.memory",
+      "tools.changes", "tools.capabilities", "tools.skills", "tools.memory", "plans",
     ]) {
       expect(pages, route).toContain(`case "${route}":`);
     }

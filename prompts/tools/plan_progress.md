@@ -1,0 +1,1 @@
+Records progress on one step of an APPROVED plan (started, done, blocked, skipped) with optional evidence. Needs the approved revision and ledger hash you implement and expectedProgressVersion; refuses unmet dependencies and stale versions. Not available while the session is in plan mode.

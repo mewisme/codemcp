@@ -117,6 +117,14 @@ auto`, the mode, no arguments), and stopping one's own work never asks in any mo
 it ends every session grant. A prompt that is open when the mode changes is not approved by the change; and a mode that
 now refuses wins over an answer that arrives afterwards. Choosing Full Control needs the person's explicit confirmation.
 
+### Plan mode and work plans
+
+Plan mode is not a permission mode and changes none of the table above. `plan_mode_enter` restricts one main MCP session (to reading,
+work plan edits and read-only research agents); the workspace mode, other sessions and running work are untouched. Work plan tools
+(`plan_*`) only write the private plan store, so they never ask, and they work in Read Only mode with a Write scope; `plan_delete`
+asks like any write. A person approves a plan on a dedicated Control Center page. Details: [Plan mode](../reference/tools.md#plan-mode)
+and [Security](../concepts/security.md#plan-mode).
+
 ## Execution logs
 
 Everything a command, process, test run or eval cell is given (the command, the cell source, stdin) and writes to stdout and stderr is also kept as a **log**, one per run, in a
