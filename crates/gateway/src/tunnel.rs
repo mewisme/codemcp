@@ -1,6 +1,7 @@
 //! Gateway-owned OpenAI tunnel: configured by windows over IPC, executed against the same MCP dispatcher as the
 //! local listener. The API key lives only in this process's memory; it is never written to disk, logged or echoed.
 
+use crate::redial::{Attempts, Redial};
 use codemcp_mcp::{HeaderView, Ingress, McpServer};
 use codemcp_openai_tunnel::{
     BoxFuture, CommandHandler, HandlerOutput, LinkState, Polled, SecretString, TunnelConfig,

@@ -902,3 +902,118 @@ async fn live_quick_tunnel_end_to_end() {
     );
     g.shutdown().await;
 }
+
+/// A gateway whose tunnels are redialed at `step_ms` per step instead of 10 s.
+async fn start_gateway_redialing(
+    dir: &std::path::Path,
+    edge: &MockEdge,
+    step_ms: u64,
+) -> codemcp_gateway::run::Running {
+    let mut c = cfg(dir);
+    c.tunnel_redial = Redial {
+        step: Duration::from_millis(step_ms),
+        cap: Duration::from_secs(10),
+        stable: Duration::from_secs(30),
+    };
+    let o = StartOptions {
+        cloudflare: CloudflareSeams {
+            edge: Some(edge.edge_override()),
+            quick_service: None,
+            jwks: Some(Arc::new(|| Box::new(Static(keys().jwk.clone())))),
+            ready_wait: Some(Duration::from_secs(10)),
+        },
+        ..StartOptions::default()
+    };
+    start_with(c, o).await.unwrap()
+}
+
+async fn named_status(w: &Client) -> Value {
+    w.request("tunnel.cloudflare.status", json!({}))
+        .await
+        .payload["named"]
+        .clone()
+}
+
+async fn wait_named(w: &Client, what: &str, ok: impl Fn(&Value) -> bool) -> Value {
+    for _ in 0..400 {
+        let s = named_status(w).await;
+        if ok(&s) {
+            return s;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("named tunnel never {what}: {}", named_status(w).await);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_named_tunnel_the_edge_refused_for_good_is_connected_again_without_a_reconnect() {
+    let dir = temp_state_dir("cf-redial");
+    let edge = MockEdge::start(edge_options()).await;
+    let g = start_gateway_redialing(&dir, &edge, 100).await;
+    let w = Client::connect(&dir, "wa", echo()).await;
+    w.register("/proj/a").await;
+    w.activate().await;
+    let r = w
+        .request(
+            "tunnel.cloudflare.configure",
+            named_params(json!({"scopes": ["read"]})),
+        )
+        .await;
+    assert!(r.error.is_none(), "{r:?}");
+    assert!(edge.wait_registrations(1, LIVE).await);
+    assert_eq!(edge.push_config(1, ANY_HOST).await.unwrap(), (1, None));
+    wait_named_ready(&w).await;
+
+    // The Edge stops accepting the credentials and drops the connector: the client gives up for good.
+    edge.set_revoked(true);
+    edge.drop_connection();
+    // The watcher notices the end within a poll and then announces when it will connect again.
+    let s = wait_named(&w, "showed a pending redial", |s| {
+        s["state"] == "auth_failed" && s["nextRetryMs"].is_u64()
+    })
+    .await;
+    assert!(!s.to_string().contains(&connector_token()));
+    wait_named(&w, "was redialed twice", |s| {
+        s["restarts"].as_u64().unwrap_or(0) >= 2
+    })
+    .await;
+
+    // The Edge accepts the same credentials again; nobody presses Reconnect.
+    edge.set_revoked(false);
+    assert!(
+        edge.wait_registrations(2, LIVE).await,
+        "never registered again"
+    );
+    assert_eq!(edge.push_config(1, ANY_HOST).await.unwrap(), (1, None));
+    wait_named_ready(&w).await;
+    g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stopping_a_named_tunnel_while_a_redial_is_pending_is_never_undone() {
+    let dir = temp_state_dir("cf-redial-stop");
+    let edge = MockEdge::start(edge_options()).await;
+    let g = start_gateway_redialing(&dir, &edge, 150).await;
+    let w = Client::connect(&dir, "wa", echo()).await;
+    w.register("/proj/a").await;
+    w.activate().await;
+    let r = w
+        .request(
+            "tunnel.cloudflare.configure",
+            named_params(json!({"scopes": ["read"]})),
+        )
+        .await;
+    assert!(r.error.is_none(), "{r:?}");
+    assert!(edge.wait_registrations(1, LIVE).await);
+    edge.set_revoked(true);
+    edge.drop_connection();
+    wait_named(&w, "was refused", |s| s["state"] == "auth_failed").await;
+
+    w.request("tunnel.cloudflare.stop", json!({"mode": "named"}))
+        .await;
+    edge.set_revoked(false);
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    assert_eq!(edge.registrations(), 1, "a stopped tunnel is not redialed");
+    assert_eq!(named_status(&w).await, json!({"configured": false}));
+    g.shutdown().await;
+}
