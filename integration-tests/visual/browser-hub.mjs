@@ -3,7 +3,8 @@
 // a headless session opened by an MCP client is listed, watched in its own viewer tab (frames really drawn, take control refuses the
 // agent, a click reaches the page, release control hands the browser back, the end of the session ends the view); a headed session
 // shows the Focus window card. Writes a JSON report plus screenshots and exits non-zero on a failed check.
-// Camoufox is provisioned by the extension's own Asset Manager from the pinned release unless a check says it could not be.
+// Camoufox is provisioned by the extension's own Asset Manager from the pinned release unless a check says it could not be; the verified
+// archive is kept in <repo>/.local/camoufox-cache (CODEMCP_ASSET_CACHE) so a second run does not download it again.
 // usage: node integration-tests/visual/browser-hub.mjs --out <dir> [--version 1.149.1|insiders] [--wait-minutes 12] [--locale vi]
 import { createServer } from "node:http";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -33,7 +34,7 @@ const ed = await launch({
   extensionDevelopmentPath: join(root, "extensions/codemcp"),
   width: 1440, height: 900, theme: "dark",
   // The window must be able to show a headed browser, so the host is not forced headless; private sessions start headless.
-  settings: { "codemcp.language": locale, "codemcp.browser.backend": "camoufox", "codemcp.browser.headless": false, "codemcp.browser.privateMode": "headless", "codemcp.browser.allowPrivateNetwork": true },
+  settings: { "codemcp.language": locale, "codemcp.browser.privateMode": "headless", "codemcp.browser.allowPrivateNetwork": true },
 });
 const shot = (name) => screenshot(ed, join(out, `${name}.png`));
 const check = async (name, fn) => {
@@ -268,9 +269,3 @@ const failed = report.filter((r) => !r.pass);
 process.stdout.write(`\n${report.length - failed.length}/${report.length} checks passed${failed.length ? `, ${failed.length} not green (${failed.map((f) => f.name.slice(0, 40)).join("; ")})` : ""}\n`);
 process.exit(failed.length ? 1 : 0);
 
-/** Answers a native Quick Pick (the command palette surface) by its label. */
-async function answerChoice(label) {
-  await sleep(900);
-  const { answerPick } = await import("./harness.mjs");
-  await answerPick(ed, label, 15000);
-}

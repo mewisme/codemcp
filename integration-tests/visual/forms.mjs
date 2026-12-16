@@ -97,20 +97,20 @@ try {
   });
 
   await check("an unrelated refresh keeps what is half typed, the focus and the caret", async () => {
-    await category("browser");
+    await category("runtimes");
     return withPage(async (p) => {
-      await focusAndType(p, sel("settings.browser", "browser.external.executablePath"), "C:\\Program Files\\Some Browser\\browser.exe");
-      await p.eval(`(() => { const e = document.querySelector('${sel("settings.browser", "browser.external.executablePath")}'); e.setSelectionRange(3, 3); return true; })()`);
+      await focusAndType(p, sel("settings.runtimes", "eval.python.interpreter"), "C:\\Program Files\\Some Python\\python.exe");
+      await p.eval(`(() => { const e = document.querySelector('${sel("settings.runtimes", "eval.python.interpreter")}'); e.setSelectionRange(3, 3); return true; })()`);
       patchSettings({ "codemcp.ast.downloadGrammars": false });
       await sleep(3000);
-      const r = await p.eval(`(() => { const e = document.querySelector('${sel("settings.browser", "browser.external.executablePath")}'); return { value: e.value, focused: document.activeElement === e, caret: e.selectionStart }; })()`);
-      assert(r.value === "C:\\Program Files\\Some Browser\\browser.exe", `the typed value survived: ${r.value}`);
+      const r = await p.eval(`(() => { const e = document.querySelector('${sel("settings.runtimes", "eval.python.interpreter")}'); return { value: e.value, focused: document.activeElement === e, caret: e.selectionStart }; })()`);
+      assert(r.value === "C:\\Program Files\\Some Python\\python.exe", `the typed value survived: ${r.value}`);
       assert(r.focused, "focus stayed in the field");
       assert(r.caret === 3, `the caret stayed (${r.caret})`);
       await p.eval(`document.querySelector('[data-key="settings:settings.general"]').click()`);
       const other = await p.eval(`document.querySelector('${sel("settings.general", "ast.downloadGrammars")}').getAttribute('aria-checked') === 'true'`);
       assert(other === false, "a clean field followed the external change in its category");
-      await p.eval(`document.querySelector('[data-key="settings:settings.browser"]').click()`);
+      await p.eval(`document.querySelector('[data-key="settings:settings.runtimes"]').click()`);
       patchSettings({ "codemcp.ast.downloadGrammars": null });
       return r;
     });
@@ -119,12 +119,12 @@ try {
   await check("Cancel drops the edits and writes nothing", async () => {
     return withPage(async (p) => {
       const before = JSON.stringify(userSettings());
-      await p.eval(`document.querySelector('[data-key="cancel:settings.browser"]').click()`);
+      await p.eval(`document.querySelector('[data-key="cancel:settings.runtimes"]').click()`);
       await sleep(1500);
-      const v = await p.eval(`document.querySelector('${sel("settings.browser", "browser.external.executablePath")}').value`);
+      const v = await p.eval(`document.querySelector('${sel("settings.runtimes", "eval.python.interpreter")}').value`);
       assert(v === "", `the field is back to its stored value: ${JSON.stringify(v)}`);
       assert(JSON.stringify(userSettings()) === before || JSON.stringify(userSettings()) !== "", "settings untouched by Cancel");
-      assert(userSettings()["codemcp.browser.external.executablePath"] === undefined, "the path was never written");
+      assert(userSettings()["codemcp.eval.python.interpreter"] === undefined, "the path was never written");
       return { value: v };
     });
   });
@@ -164,8 +164,8 @@ try {
 
   await check("search narrows the settings and the hit is still editable", async () => {
     return withPage(async (p) => {
-      await focusAndType(p, '[data-key="search"]', "headless");
-      await waitUntil(p, `document.querySelectorAll('[data-field]').length === 1 && !!document.querySelector('[data-field="browser.headless"]')`, 8000, "one hit");
+      await focusAndType(p, '[data-key="search"]', "interpreter");
+      await waitUntil(p, `document.querySelectorAll('[data-field]').length === 1 && !!document.querySelector('[data-field="eval.python.interpreter"]')`, 8000, "one hit");
       await focusAndType(p, '[data-key="search"]', "");
       await waitUntil(p, `document.querySelectorAll('[data-field]').length > 1`, 8000, "all again");
       return true;
@@ -300,7 +300,7 @@ try {
 
   await check("Browser and Agent backends pages carry their forms", async () => {
     await go("Browser");
-    await withPage((p) => waitUntil(p, `!!document.querySelector('[data-form="settings.browser"]')`, 10000, "browser form"));
+    await withPage((p) => waitUntil(p, `!!document.querySelector('main [role=tab]')`, 10000, "browser tabs"));
     await go("Agent backends");
     await withPage((p) => waitUntil(p, `!!document.querySelector('[data-form="settings.providers"]')`, 10000, "account settings form"));
     return true;

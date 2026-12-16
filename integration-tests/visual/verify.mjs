@@ -48,7 +48,7 @@ try {
 
   await check("clicking any status row (workspace, provider, browser, task) never opens a confirmation or changes state", async () => {
     const before = endpointToken(ed);
-    for (const label of ["demo-project", "ChatGPT Web", "Integrated Browser", "Summarise"]) { await clickRow(ed, label); assert(!(await pickOpen(ed)), `${label}: no prompt`); }
+    for (const label of ["demo-project", "ChatGPT Web", "Camoufox", "Summarise"]) { await clickRow(ed, label); assert(!(await pickOpen(ed)), `${label}: no prompt`); }
     assert(endpointToken(ed) === before, "the gateway is untouched");
     const r = await mcp(ed, "browser_list", {});
     assert(r.structuredContent.sessions.length === 0, "opening pages of the Control Center started no browser session");

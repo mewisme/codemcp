@@ -10,10 +10,9 @@ export const agents = [
   { agentId: "task-a6", state: "interrupted", provider: "claude-web", promptPreview: "Compare the two caching strategies", resumable: true, createdAtUnixMs: NOW - 172_800_000, updatedAtUnixMs: NOW - 172_000_000, attempt: 2 },
 ];
 export const prov = (id, name, status, extra = {}) => ({ id, name, chat: id !== "gemini-web", status, lastVerifiedAt: null, privacyMode: id === "chatgpt-web" ? "temporary-chat-unpersonalized" : id === "gemini-web" ? "none" : "incognito-chat", ttlMs: 3_600_000, ...extra });
-export const browserOk = { backend: "integrated", externalEnabled: false, adapters: [{ adapter: "integrated", state: "available" }, { adapter: "external", state: "disabled", reason: "off until you choose a browser" }], sessions: [] };
 export const tcall = (i) => { const tool = ["read_file", "search_text", "run_command", "edit_file", "git_status"][i % 5]; const status = i === 2 ? "denied" : i === 7 ? "failed" : "completed"; return { firstSeq: 100 - i, spanId: `sp-${String(i).padStart(32, "0")}`, traceId: "tr-fx", parentOperationId: null, operationId: status === "denied" ? null : `op-${i}`, tool, category: ["read", "read", "execute", "write", "read"][i % 5], principal: ["chatgpt-connector", "claude-desktop"][i % 2], ingress: "local-http", workspace: status === "denied" ? null : "ws-fx", generation: 1, agentId: null, attempt: null, startedMs: NOW - i * 45_000, finishedMs: NOW - i * 45_000 + 120, status, outcome: status === "completed" ? "ok" : status === "denied" ? "ApprovalDenied" : "Conflict", approval: i % 5 === 2 || i % 5 === 3 ? "once" : "none", mode: null, durationMs: 120 + i * 7, summary: tool, input: { state: "redacted", bytes: 80 }, output: { state: status === "denied" ? "not_applicable" : "captured", bytes: 900 }, delivery: "not_tracked", lastSeq: 120 - i, epoch: 1 }; };
 export const trace = { stream: "live", paused: false, newCount: 0, scope: "workspace", text: "", status: "all", rows: Array.from({ length: 14 }, (_, i) => tcall(i)), total: 14, counts: { all: 14, running: 0, failed: 1, denied: 1 }, hasMore: false, loaded: true, tab: "overview", excerpts: {}, health: { available: true, state: "ok", calls: 14, events: 42, indexBytes: 65536, payloadBytes: 40960, policy: { mode: "safe_full", debugExpiresMs: null, ttlDays: 30, maxBytes: 268435456, maxCalls: 50000, maxPayloadBytes: 262144 } } };
-export const fx = { agents, browser: browserOk, accounts: [prov("chatgpt-web", "ChatGPT Web", "connected_verified", { lastVerifiedAt: NOW - 600_000 }), prov("claude-web", "Claude Web", "unknown_stale", { lastVerifiedAt: NOW - 7_200_000 }), prov("gemini-web", "Gemini Web", "not_connected")] };
+export const fx = { agents, accounts: [prov("chatgpt-web", "ChatGPT Web", "connected_verified", { lastVerifiedAt: NOW - 600_000 }), prov("claude-web", "Claude Web", "unknown_stale", { lastVerifiedAt: NOW - 7_200_000 }), prov("gemini-web", "Gemini Web", "not_connected")] };
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------
 // Rich fixtures: enough rows on every page for the tables to show sorting, filters, pages and row actions. Every list is built by a
@@ -107,7 +106,7 @@ const OP_SUMMARY = {
   process: ["pnpm run build", "cargo clippy --workspace -- -D warnings", "node scripts/verify-vsix.mjs"],
   test: ["vitest extensions/codemcp/test/presentation-store.test.ts", "cargo test -p codemcp-oauth"],
   debug: ["Debug session: attach to the gateway (port 9229)"],
-  browser: ["Integrated Browser: https://example.com/login"],
+  browser: ["Camoufox: https://example.com/login"],
   chat_task: ["Tóm tắt các pull request đang mở và liệt kê điều gì chặn bản phát hành"],
   managed_agent: ["Review the retry logic in the sync client and propose a fix"],
   eval_kernel: ["Python kernel ek-0123456789abcdef"],
@@ -181,15 +180,6 @@ export const richAccounts = [
   prov("claude-web", "Claude Web", "unknown_stale", { lastVerifiedAt: NOW - 7_200_000 }),
   prov("gemini-web", "Gemini Web", "not_connected"),
 ];
-export const richBrowser = {
-  backend: "integrated", externalEnabled: true,
-  adapters: [{ adapter: "integrated", state: "available" }, { adapter: "external", state: "available", reason: null }],
-  sessions: [
-    { id: "bs-0001", adapter: "integrated", provider: "chatgpt-web", taskId: "task-001" }, { id: "bs-0002", adapter: "integrated", provider: "claude-web", taskId: "task-003" },
-    { id: "bs-0003", adapter: "external", provider: null, taskId: null }, { id: "bs-0004", adapter: "integrated", provider: null, taskId: "task-006" },
-  ],
-};
-
 // ---- approvals, permissions ------------------------------------------------------------------------------------------------------------------
 export const richApprovals = {
   pending: [{ tool: "run_command", principal: "cursor-agent", sinceUnixMs: NOW - 95_000 }, { tool: "edit_file", principal: "chatgpt-connector", sinceUnixMs: NOW - 40_000 }, { tool: "git_commit", principal: "Trợ lý mã nguồn (Claude)", sinceUnixMs: NOW - 12_000 }],
@@ -237,8 +227,7 @@ export const richCapabilities = {
   rows: [
     ["files.read", "Read files and search", "workspace-host", "available"], ["files.write", "Edit and create files", "workspace-host", "available"], ["shell.embedded", "Embedded shell", "native-module", "available"], ["shell.system", "System shell", "workspace-host", "degraded", "The configured shell was not found; the embedded one is used."],
     ["ast.search", "Syntax-aware search", "native-module", "available"], ["git", "Git state and commits", "editor", "available"], ["diagnostics", "Editor diagnostics", "editor", "available"], ["debug", "Debug sessions", "editor", "unavailable", "This editor has no debug adapter for the active file."],
-    ["tests", "Test explorer", "editor", "degraded", "Only some test controllers answered."], ["eval.python", "Python cells", "workspace-host", "available"], ["eval.bun", "JavaScript cells", "workspace-host", "disabled", "Off until the runtime is installed."], ["browser.integrated", "Integrated Browser", "editor", "available"],
-    ["browser.external", "Installed browser", "workspace-host", "disabled", "Turned off in Settings."], ["memory", "Workspace memory", "native-module", "available"], ["telegram", "Telegram", "workspace-host", "available"],
+    ["tests", "Test explorer", "editor", "degraded", "Only some test controllers answered."], ["eval.python", "Python cells", "workspace-host", "available"], ["eval.bun", "JavaScript cells", "workspace-host", "disabled", "Off until the runtime is installed."], ["memory", "Workspace memory", "native-module", "available"], ["telegram", "Telegram", "workspace-host", "available"],
   ].map(([id, label, source, state, reason]) => ({ id, label, source, state, ...(reason ? { reason } : {}) })),
   parseCache: { hits: 4821, misses: 190, parses: 205, incremental: 61, evictions: 12, entries: 88, retainedBytes: 7_340_032 },
 };
@@ -272,8 +261,8 @@ export const richManagedAgents = (() => {
 })();
 export const richManaged = {
   enabled: true, ready: true, lastCheckedMs: NOW - 5 * MIN,
-  config: { enabled: true, connectorName: "CodeMCP", connectorAppId: "app_example", adapter: "integrated", maxAgents: 4, userDataDir: "", chromePath: "", responseGraceMs: 120_000, noCompletionGraceMs: 600_000 },
-  readiness: [{ id: "enabled", ok: true, detail: "" }, { id: "browser", ok: true, detail: "Integrated Browser" }, { id: "signedIn", ok: true, detail: "ChatGPT Web verified 10 min ago" }, { id: "connector", ok: true, detail: "" }, { id: "storage", ok: true, detail: "" }],
+  config: { enabled: true, connectorName: "CodeMCP", maxAgents: 4, responseGraceMs: 120_000, noCompletionGraceMs: 600_000 },
+  readiness: [{ id: "enabled", ok: true, detail: "" }, { id: "browser", ok: true, detail: "Camoufox" }, { id: "signedIn", ok: true, detail: "ChatGPT Web verified 10 min ago" }, { id: "connector", ok: true, detail: "" }, { id: "storage", ok: true, detail: "" }],
   agents: { running: 3, queued: 1, total: 10 },
 };
 export const richKernels = [
@@ -340,7 +329,7 @@ export const richTelegramPending = [
 
 /** Every list above in the UiState shape: the base for the whole capture, so every table shows rows. */
 export const rich = {
-  ...fx, agents: richAgents, accounts: richAccounts, browser: richBrowser, trace: bigTrace, operations: richOperations, logs: richLogs, approvals: richApprovals, gatewayApprovals: richGatewayApprovals,
+  ...fx, agents: richAgents, accounts: richAccounts, trace: bigTrace, operations: richOperations, logs: richLogs, approvals: richApprovals, gatewayApprovals: richGatewayApprovals,
   memory: richMemory, skills: richSkills, changes: richChanges, work: richWork, capabilities: richCapabilities, oauthGrants: richGrants, managed: richManaged, managedAgents: richManagedAgents,
   telegram: richTelegram, telegramPending: richTelegramPending, telegramAccounts: richTelegramAccounts, telegramFeatures: richTelegramFeatures, telegramNotifications: richTelegramNotifications, telegramActivity: richTelegramActivity,
 };

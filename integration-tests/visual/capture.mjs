@@ -6,7 +6,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { answerApproval, close, launch, mcp, openActivity, pageSession, resize, root, runCommand, screenshot, setFixture, setSidebarWidth, setTheme, sleep, vscodeExePath, waitFor } from "./harness.mjs";
-import { NOW, agents, prov, browserOk, trace } from "./fixtures.mjs";
+import { NOW, agents, prov, trace } from "./fixtures.mjs";
 
 const arg = (n, d) => (process.argv.includes(n) ? process.argv[process.argv.indexOf(n) + 1] : d);
 const out = arg("--out");
@@ -44,7 +44,7 @@ try {
   await shot("04-cc-overview-real-dark-1440x900");
 
   // ---- fixtures: states a machine cannot reach on demand
-  const fx = { agents, browser: browserOk, accounts: [prov("chatgpt-web", "ChatGPT Web", "connected_verified", { lastVerifiedAt: NOW - 600_000 }), prov("claude-web", "Claude Web", "unknown_stale", { lastVerifiedAt: NOW - 7_200_000 }), prov("gemini-web", "Gemini Web", "not_connected")] };
+  const fx = { agents, accounts: [prov("chatgpt-web", "ChatGPT Web", "connected_verified", { lastVerifiedAt: NOW - 600_000 }), prov("claude-web", "Claude Web", "unknown_stale", { lastVerifiedAt: NOW - 7_200_000 }), prov("gemini-web", "Gemini Web", "not_connected")] };
   await setFixture(ed, fx);
   await shot("05-sidebar-fx-mixed-dark-1440x900");
   for (const w of [220, 280, 340, 480]) {
@@ -77,10 +77,10 @@ try {
 
   // ---- error and edge states (fixtures)
   await navTo("overview");
-  await setFixture(ed, { snapshot: { link: { state: "failed", reason: "the gateway process exited (code 3)" } }, accounts: null, agents: null, agentsError: "this window is not attached to the gateway yet", browser: null, info: null });
+  await setFixture(ed, { snapshot: { link: { state: "failed", reason: "the gateway process exited (code 3)" } }, accounts: null, agents: null, agentsError: "this window is not attached to the gateway yet", info: null });
   await shot("20-gateway-down-cc-overview-fx-dark-1440x900");
   await shot("21-gateway-down-sidebar-fx-dark", { x: 0, y: 0, width: 520, height: 900 });
-  await setFixture(ed, { snapshot: { coordination: { state: "blocked", role: "nobody", holderLabel: null, generation: 3, blockedReason: "unfinishedWrite", youId: "x", windows: [] } }, agents: [], accounts: fx.accounts, browser: { backend: "integrated", externalEnabled: false, adapters: [{ adapter: "integrated", state: "unsupported", reason: "this editor has no browser debugger" }, { adapter: "external", state: "disabled" }], sessions: [] } });
+  await setFixture(ed, { snapshot: { coordination: { state: "blocked", role: "nobody", holderLabel: null, generation: 3, blockedReason: "unfinishedWrite", youId: "x", windows: [] } }, agents: [], accounts: fx.accounts, browserHub: { profiles: [], sessions: [], limits: undefined, status: undefined, camoufox: { id: "camoufox", state: "unsupported", unsupportedReason: "no Camoufox build exists for this platform" } } });
   await shot("22-workspace-blocked-browser-unsupported-sidebar-fx-dark", { x: 0, y: 0, width: 520, height: 900 });
   await navTo("browser");
   await shot("23-browser-unsupported-cc-fx-dark-1440x900");

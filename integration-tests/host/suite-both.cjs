@@ -208,22 +208,13 @@ exports.run = async function run() {
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args, _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } } }) });
       return (await r.json()).result;
     };
-    // Camoufox is the default backend. The Integrated Browser is now a deprecated choice a person saved; this section runs it that
-    // way, and the pages come from loopback, which the default destination policy refuses, so the owner switch is turned on here.
-    assert.equal((await call("browser_list", {})).structuredContent.backend, "camoufox", "Camoufox is the default backend");
-    const settings = vscode.workspace.getConfiguration("codemcp");
-    await settings.update("browser.backend", "integrated", vscode.ConfigurationTarget.Global);
+    // Camoufox is the only engine. The pages come from loopback, which the default destination policy refuses, so the owner switch
+    // is turned on here. Without an installed Camoufox the tools say so and nothing else is started in its place.
     await vscode.commands.executeCommand("_codemcp.gatewayRequest", "browser.configure", { allowPrivateNetwork: true });
     let listed = await call("browser_list", {});
-    for (let i = 0; i < 40 && listed.structuredContent.backend !== "integrated"; i++) { await new Promise((r) => setTimeout(r, 250)); listed = await call("browser_list", {}); }
-    assert.equal(listed.structuredContent.backend, "integrated", "a saved Integrated Browser choice is kept");
-    const [integrated, installed] = listed.structuredContent.adapters;
-    assert.equal(installed.state, "disabled", "installed browsers are off by default");
-    globalThis.__cmBrowserBackend = listed.structuredContent.available ? "integrated" : "unavailable:" + integrated.state;
+    for (let i = 0; i < 40 && !listed.structuredContent.available; i++) { await new Promise((r) => setTimeout(r, 250)); listed = await call("browser_list", {}); }
+    globalThis.__cmBrowserBackend = listed.structuredContent.available ? "camoufox" : "unavailable";
     if (!listed.structuredContent.available) {
-      // An editor without the Integrated Browser debug route says so and nothing else is started in its place.
-      assert.equal(integrated.state, "unsupported", JSON.stringify(integrated));
-      assert.match(integrated.reason, /editor-browser/);
       await vscode.commands.executeCommand("_codemcp.testApprovalDecision", "allowOnce");
       const refused = await call("browser_open", { url: "http://127.0.0.1:9/" });
       await vscode.commands.executeCommand("_codemcp.testApprovalDecision", undefined);
@@ -267,54 +258,7 @@ exports.run = async function run() {
         server.close();
       }
     }
-    await settings.update("browser.backend", undefined, vscode.ConfigurationTarget.Global);
     await vscode.commands.executeCommand("_codemcp.gatewayRequest", "browser.configure", { allowPrivateNetwork: false });
-  }
-
-  // The installed-browser backend end to end: the user's settings (written like the user would) reach the gateway and the
-  // chosen program is the one that runs. Only when the harness found a system-installed browser.
-  if (!vscode.env.remoteName && process.env.CODEMCP_TEST_BROWSER) {
-    const http = require("node:http");
-    const ep = await endpoint();
-    const call = async (name, args) => {
-      const r = await fetch(ep.url, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: "Bearer " + ep.token, "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/call", "mcp-name": name },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args, _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } } }) });
-      return (await r.json()).result;
-    };
-    const cfg = vscode.workspace.getConfiguration("codemcp");
-    const G = vscode.ConfigurationTarget.Global;
-    await vscode.commands.executeCommand("_codemcp.gatewayRequest", "browser.configure", { allowPrivateNetwork: true });
-    const server = http.createServer((req, res) => { res.setHeader("content-type", "text/html"); res.end("<title>Ext</title><p>installed browser page</p>"); });
-    await new Promise((r) => server.listen(0, "127.0.0.1", r));
-    const base = "http://127.0.0.1:" + server.address().port;
-    try {
-      await vscode.commands.executeCommand("_codemcp.testApprovalDecision", "allowOnce");
-      // off by default: choosing it in settings alone starts nothing
-      await cfg.update("browser.backend", "external", G);
-      await new Promise((r) => setTimeout(r, 1500));
-      const off = await call("browser_open", { url: base + "/" });
-      assert.equal(off.structuredContent.error.code, "UnsupportedCapability", JSON.stringify(off));
-      assert.match(off.structuredContent.error.message, /turned off/);
-      await cfg.update("browser.headless", true, G);
-      await cfg.update("browser.external.executablePath", process.env.CODEMCP_TEST_BROWSER, G);
-      await cfg.update("browser.external.enabled", true, G);
-      let listed;
-      for (let i = 0; i < 40; i++) { listed = await call("browser_list", {}); if (listed.structuredContent.available) break; await new Promise((r) => setTimeout(r, 250)); }
-      assert.equal(listed.structuredContent.backend, "external", JSON.stringify(listed.structuredContent));
-      assert.equal(listed.structuredContent.available, true, JSON.stringify(listed.structuredContent));
-      const opened = await call("browser_open", { url: base + "/" });
-      assert.equal(opened.isError, false, JSON.stringify(opened));
-      const snap = await call("browser_snapshot", { sessionId: opened.structuredContent.sessionId });
-      assert.match(snap.content[0].text, /installed browser page/);
-      assert.equal((await call("browser_close", { sessionId: opened.structuredContent.sessionId })).isError, false);
-      globalThis.__cmExternalRan = true;
-    } finally {
-      await vscode.commands.executeCommand("_codemcp.testApprovalDecision", undefined);
-      await cfg.update("browser.external.enabled", false, G);
-      await cfg.update("browser.backend", undefined, G);
-      await vscode.commands.executeCommand("_codemcp.gatewayRequest", "browser.configure", { allowPrivateNetwork: false });
-      server.close();
-    }
   }
 
   // Permission modes and operations in a real window: real gateway, real extension host, real child processes. Local
@@ -840,6 +784,5 @@ exports.run = async function run() {
     const again = await endpoint();
     assert.notEqual(again.token, before.token, "turning it on again rotates the token");
   }
-  const integratedBrowserType = (await vscode.commands.executeCommand("_codemcp.viewModel", "diagnostics")).blocks.some((blk) => blk.t === "table" && blk.rows.some((r) => r[0] === "Editor API: integratedBrowser" && r[1] === "connected")) ? "present" : "absent";
-  record("both")({ noBridgeCommands: globalThis.__cmNoBridge === true, browserBackend: globalThis.__cmBrowserBackend ?? null, externalRan: globalThis.__cmExternalRan === true, viewsChecked: globalThis.__cmViews === true, operationsRan: globalThis.__cmOps === true, integratedBrowserType, browserRan: globalThis.__cmBrowserRan === true, gatewayPid: after.link.pid, remoteName: s.companion.hello.remoteName, platform: s.companion.hello.platform });
+  record("both")({ noBridgeCommands: globalThis.__cmNoBridge === true, browserBackend: globalThis.__cmBrowserBackend ?? null, viewsChecked: globalThis.__cmViews === true, operationsRan: globalThis.__cmOps === true, browserRan: globalThis.__cmBrowserRan === true, gatewayPid: after.link.pid, remoteName: s.companion.hello.remoteName, platform: s.companion.hello.platform });
 };
