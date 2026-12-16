@@ -11,6 +11,7 @@ import {
 import type { Button } from "./actions.js";
 import type { Badge, Block, GridRow, Item, Tone } from "./blocks.js";
 import { ago, integrationStateWord, plain } from "./copy.js";
+import { codedText } from "../wire-text.js";
 
 const attached = (st: UiState): boolean => st.snapshot.companion.state === "connected" && st.snapshot.link.state === "attached";
 export const localAuthOf = (st: UiState): LocalAuth | undefined => st.info?.localAuth;
@@ -291,7 +292,7 @@ function diagnosticsTab(st: UiState, v: OAuthView): Block[] {
     { k: t("presentation.oauth_page.local_development_origin_http_127_0"), v: s ? (s.devLoopback ? t("presentation.oauth_page.on_for_local_clients_and_tests") : t("common.off")) : t("common.not_reported") },
   ] });
   if (st.oauthTest) {
-    blocks.push({ t: "list", label: t("presentation.oauth_page.discovery_checks"), items: st.oauthTest.checks.map((c): Item => ({ id: `check.${c.id}`, title: plain(c.id.replace(/[._:-]+/g, " "), 60), ...(c.detail !== "" ? { subtitle: plain(c.detail, 200) } : {}), status: c.ok ? fixed(t("presentation.managed_page.passed"), "ok", "pass") : fixed(t("common.failed"), "error", "error") })), empty: { title: t("presentation.oauth_page.no_checks"), text: t("presentation.oauth_page.the_gateway_reported_no_checks") } });
+    blocks.push({ t: "list", label: t("presentation.oauth_page.discovery_checks"), items: st.oauthTest.checks.map((c): Item => ({ id: `check.${c.id}`, title: plain(c.id.replace(/[._:-]+/g, " "), 60), ...(codedText(c) !== "" ? { subtitle: plain(codedText(c), 200) } : {}), status: c.ok ? fixed(t("presentation.managed_page.passed"), "ok", "pass") : fixed(t("common.failed"), "error", "error") })), empty: { title: t("presentation.oauth_page.no_checks"), text: t("presentation.oauth_page.the_gateway_reported_no_checks") } });
   }
   blocks.push({ t: "disclosure", summary: t("presentation.oauth_page.troubleshooting"), blocks: [{ t: "steps", label: t("presentation.oauth_page.troubleshooting"), items: oauthTroubleshooting(), bullets: true }] });
   return blocks;

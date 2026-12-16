@@ -68,6 +68,15 @@ impl SiteProfile {
         }
     }
 
+    /// The grade of the provider's terms as the wire code the extension words (`permitted`, `unclear`, `prohibited`).
+    pub fn terms_code(&self) -> &'static str {
+        match self.terms.grade {
+            TermsGrade::Permitted => "permitted",
+            TermsGrade::Unclear => "unclear",
+            TermsGrade::Prohibited => "prohibited",
+        }
+    }
+
     /// "automate chatgpt.com, which OpenAI's terms do not permit" (the clause is dropped when permitted).
     pub fn automation_risk(&self, verb: &str) -> String {
         let host = self.site().host().to_owned();

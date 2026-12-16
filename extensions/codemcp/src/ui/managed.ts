@@ -7,6 +7,7 @@ import { ProtocolError } from "@codemcp/protocol";
 import { t } from "../i18n.js";
 import { ingressLabel } from "./presentation/copy.js";
 import { bad, bool, count, field, list, oneOf, optStr, optTime, parseOr, record, str, time } from "./wire.js";
+import { parseCode, type Coded } from "./wire-text.js";
 import { ADAPTERS, parseBackends, parseCore, type Adapter, type BackendInfo, type Core } from "./backends.js";
 
 export const MANAGED_STATES = ["queued", "starting", "working", "completion_pending", "idle", "fencing", "backoff", "completed", "partial", "blocked", "cancelled", "failed", "interrupted", "unknown"] as const;
@@ -23,7 +24,7 @@ export const MAX_AGENTS_LIMIT = 4;
 /** Whether any backend is turned on (a gateway that reports no backends is judged by its first backend's legacy flag). */
 export const anyBackendOn = (s: ManagedStatus): boolean => (s.backends.length > 0 ? s.backends.some((b) => b.enabled) : s.enabled);
 
-export interface ReadinessItem { id: ReadinessId; ok: boolean; detail: string }
+export interface ReadinessItem extends Coded { id: ReadinessId; ok: boolean }
 
 export interface ManagedConfig extends Core {
   enabled: boolean;
@@ -50,7 +51,11 @@ export interface ManagedStatus {
   /** The cap across all backends (`limits.globalMaxAgents`); `config.maxAgents` is the first backend's. */
   globalMaxAgents: number | null;
   storageReset?: string;
+  storageResetKey?: string;
+  storageResetParams?: Readonly<Record<string, string>>;
   storageError?: string;
+  storageErrorKey?: string;
+  storageErrorParams?: Readonly<Record<string, string>>;
 }
 
 export interface ManagedResult {
@@ -126,7 +131,7 @@ function readinessItems(v: unknown): ReadinessItem[] {
     const id = oneOf(field(x, "id"), READINESS_IDS, "readiness.id");
     if (seen.has(id)) return bad("readiness.id");
     seen.add(id);
-    return { id, ok: bool(field(x, "ok"), "readiness.ok"), detail: optStr(field(x, "detail"), 1000, "readiness.detail") };
+    return { id, ok: bool(field(x, "ok"), "readiness.ok"), detail: optStr(field(x, "detail"), 1000, "readiness.detail"), ...parseCode(x) };
   });
 }
 
@@ -166,9 +171,17 @@ export function parseManagedStatus(raw: unknown): ManagedStatus | undefined {
       globalMaxAgents: ((): number | null => { const l = field(o, "limits"); const g = l === undefined || l === null ? undefined : field(record(l, "limits"), "globalMaxAgents"); return g === undefined || g === null ? null : count(g, "globalMaxAgents"); })(),
     };
     const reset = field(o, "storageReset");
-    if (reset !== undefined && reset !== null) status.storageReset = str(reset, 1000, "storageReset");
+    if (reset !== undefined && reset !== null) {
+      status.storageReset = str(reset, 1000, "storageReset");
+      const code = parseCode({ key: field(o, "storageResetKey"), params: field(o, "storageResetParams") });
+      if (code.key !== "") { status.storageResetKey = code.key; status.storageResetParams = code.params; }
+    }
     const error = field(o, "storageError");
-    if (error !== undefined && error !== null) status.storageError = str(error, 1000, "storageError");
+    if (error !== undefined && error !== null) {
+      status.storageError = str(error, 1000, "storageError");
+      const code = parseCode({ key: field(o, "storageErrorKey"), params: field(o, "storageErrorParams") });
+      if (code.key !== "") { status.storageErrorKey = code.key; status.storageErrorParams = code.params; }
+    }
     return status;
   });
 }

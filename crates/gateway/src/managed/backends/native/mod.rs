@@ -138,6 +138,12 @@ impl ManagedBackend for NativeBackend {
                 "enabled",
                 enabled,
                 if enabled {
+                    "native.enabled_on"
+                } else {
+                    "native.enabled_off"
+                },
+                json!({}),
+                if enabled {
                     "managed agents on model APIs are on"
                 } else {
                     "managed agents on model APIs are off: turn them on in the Control Center"
@@ -148,6 +154,12 @@ impl ManagedBackend for NativeBackend {
                 item(
                     "credential",
                     ok,
+                    if ok {
+                        "native.credential_ok"
+                    } else {
+                        "native.credential_missing"
+                    },
+                    json!({}),
                     if ok {
                         "an endpoint has a credential"
                     } else {
@@ -160,6 +172,12 @@ impl ManagedBackend for NativeBackend {
                 item(
                     "route",
                     ok,
+                    if ok {
+                        "native.route_ok"
+                    } else {
+                        "native.route_missing"
+                    },
+                    json!({}),
                     if ok {
                         "a model is routable for at least one workload"
                     } else {

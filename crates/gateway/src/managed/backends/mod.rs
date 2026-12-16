@@ -109,9 +109,11 @@ pub struct Readiness {
     pub diagnostics: Value,
 }
 
-/// A readiness item.
-pub fn item(id: &str, ok: bool, detail: impl Into<String>) -> Value {
-    serde_json::json!({"id": id, "ok": ok, "detail": detail.into()})
+/// A readiness item. `key` is the stable message code the extension localizes (it owns the wording shown to the
+/// owner) and `params` its named values; `detail` is the English sentence for tool errors and logs and for a client
+/// that does not know the code.
+pub fn item(id: &str, ok: bool, key: &str, params: Value, detail: impl Into<String>) -> Value {
+    serde_json::json!({"id": id, "ok": ok, "key": key, "params": params, "detail": detail.into()})
 }
 
 /// What one attempt is started with. The claim secret exists only here and in what the backend tells its agent.
@@ -319,7 +321,13 @@ pub(crate) mod testing {
             Err(SettingsError::Invalid("test double".to_owned()))
         }
         fn gate_items(&self) -> Vec<Value> {
-            vec![item("enabled", true, "on")]
+            vec![item(
+                "enabled",
+                true,
+                "test.on",
+                serde_json::json!({}),
+                "on",
+            )]
         }
         fn unchecked_items(&self) -> Vec<Value> {
             Vec::new()

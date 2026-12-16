@@ -208,7 +208,7 @@ describe("copy and test", () => {
   it("renders the self-test as words and keeps it with the facts, never as raw JSON", async () => {
     const r = rig();
     await testConnection(r.d);
-    expect(r.tests).toEqual([{ ok: false, checks: [{ id: "metadata.reachable", ok: false, detail: "HTTP 502" }] }]);
+    expect(r.tests).toEqual([{ ok: false, checks: [{ id: "metadata.reachable", ok: false, detail: "HTTP 502", key: "", params: {} }] }]);
     expect(r.said[0]).toMatch(/^warn: OAuth test failed: metadata reachable/);
     const off = rig({ status: { ...STATUS, enabled: false, state: "not_configured" } });
     await testConnection(off.d);

@@ -1110,12 +1110,25 @@ impl OAuthManager {
             )
         };
         let mut checks: Vec<Value> = Vec::new();
-        let mut add = |id: &str, ok: bool, detail: &str| {
-            checks.push(json!({"id": id, "ok": ok, "detail": detail}));
+        // `key` is the code the extension words (with `error` as its value where there is one); `detail` stays the
+        // English sentence for clients that do not know the code.
+        let mut add = |id: &str, ok: bool, key: &str, detail: &str| {
+            let params = if key.ends_with("_error") {
+                json!({"error": detail})
+            } else {
+                json!({})
+            };
+            checks
+                .push(json!({"id": id, "ok": ok, "key": key, "params": params, "detail": detail}));
             ok
         };
         if !issuer.starts_with("https://") && !dev {
-            add("https", false, "the public URL is not https");
+            add(
+                "https",
+                false,
+                "oauth.https_required",
+                "the public URL is not https",
+            );
         } else {
             let client = reqwest::Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
@@ -1128,6 +1141,11 @@ impl OAuthManager {
             let reachable = add(
                 "reachable",
                 prm.is_ok(),
+                if prm.is_ok() {
+                    "oauth.reachable_ok"
+                } else {
+                    "oauth.reachable_error"
+                },
                 prm.as_ref()
                     .err()
                     .map_or("protected resource metadata fetched", String::as_str),
@@ -1136,11 +1154,13 @@ impl OAuthManager {
                 add(
                     "resource",
                     prm["resource"] == json!(mcp_url),
+                    "oauth.resource",
                     "resource equals the MCP URL",
                 );
                 add(
                     "authorizationServer",
                     prm["authorization_servers"][0] == json!(issuer),
+                    "oauth.authorization_server",
                     "authorization_servers[0] equals the issuer",
                 );
             }
@@ -1151,6 +1171,7 @@ impl OAuthManager {
                         add(
                             "issuer",
                             m["issuer"] == json!(issuer),
+                            "oauth.issuer",
                             "metadata issuer equals the issuer",
                         );
                         add(
@@ -1158,11 +1179,12 @@ impl OAuthManager {
                             m["code_challenge_methods_supported"]
                                 .as_array()
                                 .is_some_and(|a| a.iter().any(|v| v == "S256")),
+                            "oauth.pkce",
                             "S256 is advertised",
                         );
                     }
                     Err(e) => {
-                        add("issuer", false, e);
+                        add("issuer", false, "oauth.issuer_error", e);
                     }
                 }
                 let r = client
@@ -1184,11 +1206,17 @@ impl OAuthManager {
                         add(
                             "unauthenticated",
                             ok,
+                            "oauth.unauthenticated",
                             "/mcp without a token answers 401 with the resource metadata challenge",
                         );
                     }
                     Err(_) => {
-                        add("unauthenticated", false, "connection failed");
+                        add(
+                            "unauthenticated",
+                            false,
+                            "oauth.connection_failed",
+                            "connection failed",
+                        );
                     }
                 }
             }

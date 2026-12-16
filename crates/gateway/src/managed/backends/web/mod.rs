@@ -464,12 +464,26 @@ impl ManagedBackend for WebBackend {
 
     fn gate_items(&self) -> Vec<Value> {
         let label = self.profile.site().label();
+        let params = json!({
+            "label": label,
+            "host": self.profile.site().host(),
+            "provider": self.profile.provider,
+            "terms": self.profile.terms_code(),
+        });
         vec![if self.settings().enabled {
-            item("enabled", true, format!("managed {label} agents are on"))
+            item(
+                "enabled",
+                true,
+                "web.enabled_on",
+                params,
+                format!("managed {label} agents are on"),
+            )
         } else {
             item(
                 "enabled",
                 false,
+                "web.enabled_off",
+                params,
                 format!(
                     "managed {label} agents are off: enable them in CodeMCP Settings > Managed agents ({}; your decision)",
                     self.profile.automation_risk("they automate")

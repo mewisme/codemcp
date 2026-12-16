@@ -14,10 +14,22 @@ impl WebBackend {
         cfg: &WebConfig,
         window: Option<&str>,
     ) -> (Value, Vec<Value>, Value) {
-        let not_checked = |why: &str| {
+        let not_checked = |key: &str, why: &str| {
             vec![
-                item("signedIn", false, format!("not checked: {why}")),
-                item("connector", false, format!("not checked: {why}")),
+                item(
+                    "signedIn",
+                    false,
+                    key,
+                    json!({}),
+                    format!("not checked: {why}"),
+                ),
+                item(
+                    "connector",
+                    false,
+                    key,
+                    json!({}),
+                    format!("not checked: {why}"),
+                ),
             ]
         };
         if let Some(why) = cfg.missing(&self.profile) {
@@ -25,24 +37,45 @@ impl WebBackend {
                 item(
                     "browser",
                     true,
+                    "web.browser_not_needed",
+                    json!({}),
                     "not needed until a connector is configured",
                 ),
                 vec![
-                    item("signedIn", false, "not checked: no connector is configured"),
-                    item("connector", false, why),
+                    item(
+                        "signedIn",
+                        false,
+                        "web.not_checked_no_connector",
+                        json!({}),
+                        "not checked: no connector is configured",
+                    ),
+                    item(
+                        "connector",
+                        false,
+                        "web.connector_name_missing",
+                        json!({"site": self.site().name()}),
+                        why,
+                    ),
                 ],
                 json!({}),
             );
         }
+        let browser_down = |key: &str, params: Value, detail: String| {
+            (
+                item("browser", false, key, params, detail),
+                not_checked("web.not_checked_browser", "browser unavailable"),
+                json!({}),
+            )
+        };
         // The test double stands for tab and driver; the real path opens a throw-away tab for the preflight.
         let report = if let Some(seam) = &self.seams.attempt {
             seam.preflight(&cfg.connector_name).await
         } else {
             let Some(hub) = self.hub() else {
-                return (
-                    item("browser", false, "the gateway is shutting down"),
-                    not_checked("browser unavailable"),
+                return browser_down(
+                    "web.browser_shutting_down",
                     json!({}),
+                    "the gateway is shutting down".to_owned(),
                 );
             };
             if cfg.adapter == "integrated" {
@@ -99,10 +132,10 @@ impl WebBackend {
             let info = match self.open_tab(&hub, cfg, &win, "", generation, None).await {
                 Ok(i) => i,
                 Err(e) => {
-                    return (
-                        item("browser", false, format!("browser unavailable: {e}")),
-                        not_checked("browser unavailable"),
-                        json!({}),
+                    return browser_down(
+                        "web.browser_unavailable",
+                        json!({"reason": e.to_string()}),
+                        format!("browser unavailable: {e}"),
                     );
                 }
             };
@@ -122,7 +155,13 @@ impl WebBackend {
             hub.browser.close(MANAGED_OWNER, &info.id).await;
             report
         };
-        let browser = item("browser", true, "a browser tab could be opened");
+        let browser = item(
+            "browser",
+            true,
+            "web.browser_ok",
+            json!({}),
+            "a browser tab could be opened",
+        );
         let name = &cfg.connector_name;
         let site = self.site();
         let (site_name, surface) = (site.name(), site.surface_name());
@@ -130,20 +169,36 @@ impl WebBackend {
             item(
                 "signedIn",
                 false,
+                "web.signed_in_challenge",
+                json!({"site": site_name}),
                 format!(
                     "{site_name} shows a human-verification challenge: complete it yourself in the browser, then check again"
                 ),
             )
         } else if !report.authenticated {
+            let account = self
+                .hub()
+                .map(|h| h.accounts.status_of(self.profile.id).to_string());
             item(
                 "signedIn",
                 false,
+                if account.is_some() {
+                    "web.signed_in_no_account"
+                } else {
+                    "web.signed_in_no"
+                },
+                json!({
+                    "site": site_name,
+                    "label": site.label(),
+                    "reason": report.detail,
+                    "account": account.clone().unwrap_or_default(),
+                }),
                 format!(
                     "{site_name} is not signed in ({}); sign in to the {} account from the Backends page of the Control Center{}",
                     report.detail,
                     site.label(),
-                    self.hub()
-                        .map(|h| format!(" (account: {})", h.accounts.status_of(self.profile.id)))
+                    account
+                        .map(|a| format!(" (account: {a})"))
                         .unwrap_or_default()
                 ),
             )
@@ -151,6 +206,8 @@ impl WebBackend {
             item(
                 "signedIn",
                 true,
+                "web.signed_in_ok",
+                json!({"site": site_name}),
                 format!("{site_name} is signed in (server-proven)"),
             )
         };
@@ -158,6 +215,8 @@ impl WebBackend {
             item(
                 "connector",
                 false,
+                "web.connector_unchecked_signin",
+                json!({"site": site_name}),
                 format!("not checked: {site_name} is not signed in"),
             )
         } else {
@@ -165,6 +224,8 @@ impl WebBackend {
                 ConnectorStatus::Verified => item(
                     "connector",
                     true,
+                    "web.connector_verified",
+                    json!({"name": name, "surface": surface}),
                     format!(
                         "connector \"{name}\" was recognised in a {surface} (nothing was sent)"
                     ),
@@ -172,6 +233,8 @@ impl WebBackend {
                 ConnectorStatus::NotFound => item(
                     "connector",
                     false,
+                    "web.connector_not_found",
+                    json!({"name": name, "site": site_name, "backend": self.profile.id}),
                     format!(
                         "connector \"{name}\" was not found in the {site_name} composer: connect it {} with exactly this name",
                         site.connector_setup()
@@ -180,6 +243,8 @@ impl WebBackend {
                 ConnectorStatus::Ambiguous => item(
                     "connector",
                     false,
+                    "web.connector_ambiguous",
+                    json!({"name": name}),
                     format!(
                         "more than one composer element matched connector \"{name}\"; rename the connector so the name is unique"
                     ),
@@ -187,6 +252,8 @@ impl WebBackend {
                 ConnectorStatus::Unknown => item(
                     "connector",
                     false,
+                    "web.connector_unknown",
+                    json!({"name": name, "reason": report.detail}),
                     format!(
                         "connector \"{name}\" could not be checked: {}",
                         report.detail
@@ -210,6 +277,8 @@ impl WebBackend {
             items.push(item(
                 "providerApproval",
                 false,
+                "web.provider_approval",
+                json!({"site": site_name}),
                 format!(
                     "{site_name} is waiting for an approval on the page: decide it yourself in the browser, then check again (provider_approval_pending)"
                 ),

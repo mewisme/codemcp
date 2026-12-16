@@ -2,6 +2,7 @@
 // gateway answers, the checks of what a person types, and the words used for both. Free of `vscode`. An API key or a header value
 // never appears in any answer (the gateway only says that one is held) and never in any type here.
 import { bad, bool, count, field, list, oneOf, optStr, optTime, parseOr, record, str } from "./wire.js";
+import { parseCode, type Coded } from "./wire-text.js";
 import { t } from "../i18n.js";
 
 /** Where a browser backend opens its chat: CodeMCP's Camoufox browser (default), or the legacy editor Integrated Browser / a separate Chrome profile. */
@@ -31,7 +32,7 @@ export type BudgetKey = (typeof BUDGET_KEYS)[number];
 export type Budget = Partial<Record<BudgetKey, number>>;
 export const MAX_PATH_DENY = 64;
 
-export interface BackendReadiness { id: string; ok: boolean; detail: string }
+export interface BackendReadiness extends Coded { id: string; ok: boolean }
 /** The settings of a browser backend as the gateway reports them (`backends[].config`); a value the gateway did not send is the empty default. */
 export interface WebConfig {
   /** The name of the owner's CodeMCP connector as the site lists it. */
@@ -143,7 +144,7 @@ export function parseBackend(raw: unknown): BackendInfo {
     scopeCeiling: scopes(field(o, "scopeCeiling")),
     enabled: bool(field(o, "enabled"), "backend.enabled"),
     ready: bool(field(o, "ready"), "backend.ready"),
-    readiness: list(field(o, "readiness"), 32, "backend.readiness", (c): BackendReadiness => { const x = record(c, "readiness item"); return { id: str(field(x, "id"), 64, "readiness.id"), ok: bool(field(x, "ok"), "readiness.ok"), detail: optStr(field(x, "detail"), 1000, "readiness.detail") }; }),
+    readiness: list(field(o, "readiness"), 32, "backend.readiness", (c): BackendReadiness => { const x = record(c, "readiness item"); return { id: str(field(x, "id"), 64, "readiness.id"), ok: bool(field(x, "ok"), "readiness.ok"), detail: optStr(field(x, "detail"), 1000, "readiness.detail"), ...parseCode(x) }; }),
     lastCheckedMs: optTime(field(o, "lastCheckedMs"), "backend.lastCheckedMs"),
     capacity: count(field(o, "capacity"), "backend.capacity"),
     running: count(field(o, "running"), "backend.running"),

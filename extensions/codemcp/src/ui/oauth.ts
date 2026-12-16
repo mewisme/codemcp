@@ -5,6 +5,7 @@
 // consent flow's closure only, see oauth-consent.ts).
 import { ProtocolError } from "@codemcp/protocol";
 import { t } from "../i18n.js";
+import { parseCode, type Coded } from "./wire-text.js";
 
 export const OAUTH_STATES = ["not_configured", "starting", "ready", "unreachable", "awaiting_approval", "error"] as const;
 export type OAuthState = (typeof OAUTH_STATES)[number];
@@ -46,7 +47,7 @@ export interface OAuthStatus {
   lastSelfTest?: { at: number; ok: boolean };
 }
 
-export interface OAuthCheck { id: string; ok: boolean; detail: string }
+export interface OAuthCheck extends Coded { id: string; ok: boolean }
 export interface OAuthTestResult { ok: boolean; checks: OAuthCheck[] }
 
 export interface OAuthGrant {
@@ -221,7 +222,7 @@ export function parseOAuthTest(raw: unknown): OAuthTestResult | undefined {
       const x = record(c, "check");
       const id = str(field(x, "id"), 64, "check.id");
       if (!CHECK_ID.test(id)) return bad("check.id");
-      return { id, ok: bool(field(x, "ok"), "check.ok"), detail: optStr(field(x, "detail"), 500, "check.detail") };
+      return { id, ok: bool(field(x, "ok"), "check.ok"), detail: optStr(field(x, "detail"), 500, "check.detail"), ...parseCode(x) };
     });
     return { ok: bool(field(o, "ok"), "ok"), checks };
   });

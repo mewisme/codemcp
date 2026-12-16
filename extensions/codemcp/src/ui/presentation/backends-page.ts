@@ -5,6 +5,7 @@
 import { t } from "../../i18n.js";
 import { browserLabel, FAMILY_LABEL, FANOUT_LABEL, BUDGET_KEYS, BUDGET_LABEL, WORKLOADS, WORKLOAD_LABEL, claimGuardExplainer, modelsNote, routingExplainer, scopeWords, secretNote, spilloverExplainer, type BackendInfo, type Endpoint, type EndpointAccount, type EndpointModel, type EndpointsState, type ModelRef } from "../backends.js";
 import { keyOfAccount, keyOfHeader } from "../endpoint-credentials.js";
+import { codedText } from "../wire-text.js";
 import type { AccountRow, UiState } from "../models.js";
 import type { Button } from "./actions.js";
 import type { Badge, Block, Forms, GridRow, Item, ItemSection, Tone } from "./blocks.js";
@@ -33,7 +34,7 @@ const kindWord = (b: BackendInfo): string => (b.kind === "web" ? t("presentation
 /** The first failing readiness item of a backend in words (an item the gateway did not report cannot be shown). */
 const firstFailure = (b: BackendInfo): string | undefined => {
   const f = b.readiness.find((r) => !r.ok);
-  return f === undefined ? undefined : `${plain(f.id, 40)}${f.detail !== "" ? `: ${plain(f.detail, 240)}` : ""}`;
+  return f === undefined ? undefined : `${plain(f.id, 40)}${codedText(f) !== "" ? `: ${plain(codedText(f), 240)}` : ""}`;
 };
 
 /** The sign-in account of a web backend, as the part of its card that carries Sign in, Done, Check, Disconnect and Forget (and, where a chat task can run on it, the privacy mode it was verified in). */
@@ -124,7 +125,7 @@ function backendItem(b: BackendInfo, st: UiState): Item {
 function readinessGrid(backends: readonly BackendInfo[]): Block {
   const rows: GridRow[] = backends.flatMap((b) => b.readiness.map((r): GridRow => ({
     id: `backend.${b.id}.${r.id}`,
-    cells: [{ text: plain(b.id, 64), strong: true }, { text: plain(r.id, 40) }, { text: r.ok ? t("presentation.managed_page.passed") : t("common.failed"), tone: r.ok ? "ok" : "error" }, { text: r.ok ? "" : plain(r.detail, 300) }],
+    cells: [{ text: plain(b.id, 64), strong: true }, { text: plain(r.id, 40) }, { text: r.ok ? t("presentation.managed_page.passed") : t("common.failed"), tone: r.ok ? "ok" : "error" }, { text: r.ok ? "" : plain(codedText(r), 300) }],
     // A failed sign-in check is fixed on the same card: the person signs in there, then turns the backend on.
     ...(!r.ok && r.id === "signedIn" ? { actions: [{ label: t("presentation.copy.sign_in"), icon: "sign-in", action: "account.login" as const, target: b.id }] } : {}),
   })));

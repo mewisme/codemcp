@@ -17,6 +17,7 @@ import { shown } from "./oauth-consent.js";
 import type { Choice } from "./operations-flow.js";
 import { unreadable } from "./managed.js";
 import { providerName } from "./presentation/copy.js";
+import { codedText } from "./wire-text.js";
 
 export interface BackendsFlowUi {
   choose<T>(title: string, placeholder: string, items: Choice<T>[]): Promise<T | undefined>;
@@ -207,7 +208,7 @@ export async function checkBackend(d: BackendsFlowDeps, id: string | undefined):
   const after = d.state().managed?.backends.find((x) => x.id === b.id);
   const failed = after?.readiness.find((r) => !r.ok);
   if (after?.ready === true && failed === undefined) d.ui.info(t("ui.backends_flow.backend_is_ready", { backend: shown(b.id, 64) }));
-  else d.ui.warn(t("ui.backends_flow.backend_is_not_ready", { backend: shown(b.id, 64), problem: failed === undefined ? t("presentation.managed_page.the_gateway_has_not_verified_every") : `${shown(failed.id, 40)}${failed.detail !== "" ? `: ${shown(failed.detail, 200)}` : ""}` }));
+  else d.ui.warn(t("ui.backends_flow.backend_is_not_ready", { backend: shown(b.id, 64), problem: failed === undefined ? t("presentation.managed_page.the_gateway_has_not_verified_every") : `${shown(failed.id, 40)}${codedText(failed) !== "" ? `: ${shown(codedText(failed), 200)}` : ""}` }));
 }
 
 /** Moves a backend one place in the failover order; a backend that is not in the order is added at the end first. */

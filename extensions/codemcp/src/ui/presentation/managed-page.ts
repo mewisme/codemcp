@@ -13,6 +13,7 @@ import type { Button } from "./actions.js";
 import type { Badge, Block, GridRow, Tone } from "./blocks.js";
 import { ago, ingressLabel, plain, providerName } from "./copy.js";
 import { backendBadge } from "./backends-page.js";
+import { codedText, storageText } from "../wire-text.js";
 
 const attached = (st: UiState): boolean => st.snapshot.companion.state === "connected" && st.snapshot.link.state === "attached";
 const fixed = (label: string, tone: Tone, icon: string): Badge => ({ label, tone, icon });
@@ -78,13 +79,13 @@ function setup(st: UiState, s: ManagedStatus): Block[] {
   const v = managedView(st);
   const blocks: Block[] = [{ t: "heading", text: t("presentation.managed_page.backends"), level: 2 }];
   blocks.push({ t: "banner", tone: v.badge.tone, icon: v.badge.icon, title: t("presentation.managed_page.managed_agents", { label: v.badge.label }), text: t("presentation.managed_page.turn_backends_on_sign_in_and_set_their_connector_names_in_agent_backends"), actions: [{ label: t("presentation.managed_page.open_agent_backends"), icon: "server-environment", route: "backends", primary: s.backends.every((b) => !b.enabled) }] });
-  if (s.storageError !== undefined) blocks.push({ t: "banner", tone: "error", icon: "error", title: t("presentation.managed_page.managed_agent_storage_has_a_problem"), text: plain(s.storageError, 300) });
-  if (s.storageReset !== undefined) blocks.push({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.managed_page.earlier_managed_agents_were_reset"), text: plain(s.storageReset, 300) });
+  if (s.storageError !== undefined) blocks.push({ t: "banner", tone: "error", icon: "error", title: t("presentation.managed_page.managed_agent_storage_has_a_problem"), text: plain(storageText(s.storageError, s.storageErrorKey, s.storageErrorParams), 300) });
+  if (s.storageReset !== undefined) blocks.push({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.managed_page.earlier_managed_agents_were_reset"), text: plain(storageText(s.storageReset, s.storageResetKey, s.storageResetParams), 300) });
   blocks.push({ t: "grid", label: t("presentation.managed_page.backends"), head: [t("presentation.backends_page.backend"), t("common.status"), t("common.details")], pagination: false, compact: true,
     rows: s.backends.map((b): GridRow => {
       const badge = backendBadge(b);
       const failed = b.enabled && !b.ready ? b.readiness.find((r) => !r.ok) : undefined;
-      return { id: `managed.backend.${b.id}`, cells: [{ text: plain(b.id, 64), strong: true }, { text: badge.label, tone: badge.tone }, { text: failed === undefined ? "" : `${plain(failed.id, 40)}${failed.detail !== "" ? `: ${plain(failed.detail, 240)}` : ""}` }] };
+      return { id: `managed.backend.${b.id}`, cells: [{ text: plain(b.id, 64), strong: true }, { text: badge.label, tone: badge.tone }, { text: failed === undefined ? "" : `${plain(failed.id, 40)}${codedText(failed) !== "" ? `: ${plain(codedText(failed), 240)}` : ""}` }] };
     }),
     empty: { title: t("presentation.backends_page.no_backend_to_order"), text: t("presentation.backends_page.the_gateway_reported_no_backend") } });
   return blocks;

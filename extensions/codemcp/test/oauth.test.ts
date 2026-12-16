@@ -41,7 +41,7 @@ describe("oauth.grants and oauth.test parsers", () => {
     expect(parseGrantPage({ grants: Array.from({ length: 501 }, () => GRANT), total: 501 }, 0)).toBeUndefined();
   });
   it("parses the self-test as words and booleans", () => {
-    expect(parseOAuthTest({ ok: false, checks: [{ id: "metadata.reachable", ok: false, detail: "HTTP 502" }, { id: "pkce", ok: true }] })).toEqual({ ok: false, checks: [{ id: "metadata.reachable", ok: false, detail: "HTTP 502" }, { id: "pkce", ok: true, detail: "" }] });
+    expect(parseOAuthTest({ ok: false, checks: [{ id: "metadata.reachable", ok: false, detail: "HTTP 502", key: "oauth.reachable_error", params: { error: "HTTP 502" } }, { id: "pkce", ok: true }] })).toEqual({ ok: false, checks: [{ id: "metadata.reachable", ok: false, detail: "HTTP 502", key: "oauth.reachable_error", params: { error: "HTTP 502" } }, { id: "pkce", ok: true, detail: "", key: "", params: {} }] });
     expect(parseOAuthTest({ ok: true, checks: [{ id: "has space", ok: true }] })).toBeUndefined();
     expect(parseOAuthTest({ ok: "true", checks: [] })).toBeUndefined();
   });

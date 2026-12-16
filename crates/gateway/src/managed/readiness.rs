@@ -17,9 +17,7 @@ const READY_TTL: Duration = Duration::from_secs(60);
 /// How long a failed readiness check is reused (so a burst of spawns does not probe each time).
 const READY_FAIL_TTL: Duration = Duration::from_secs(5);
 
-fn item(id: &str, ok: bool, detail: impl Into<String>) -> Value {
-    super::backends::item(id, ok, detail)
-}
+use super::backends::item;
 
 fn is_running(state: &str) -> bool {
     matches!(
@@ -31,15 +29,17 @@ fn is_running(state: &str) -> bool {
 impl ManagedRuntime {
     fn storage_item(&self) -> Value {
         match &self.storage.error {
-            Some(e) => item("storage", false, e.clone()),
-            None => item(
-                "storage",
-                true,
-                self.storage
-                    .reset
-                    .clone()
-                    .unwrap_or_else(|| "the managed agent database is open".to_owned()),
-            ),
+            Some(e) => item("storage", false, e.code, e.params.clone(), e.text.clone()),
+            None => match &self.storage.reset {
+                Some(r) => item("storage", true, r.code, r.params.clone(), r.text.clone()),
+                None => item(
+                    "storage",
+                    true,
+                    "storage.open",
+                    json!({}),
+                    "the managed agent database is open",
+                ),
+            },
         }
     }
 
@@ -249,10 +249,14 @@ impl ManagedRuntime {
             "backends": backends,
         });
         if let Some(r) = &self.storage.reset {
-            v["storageReset"] = json!(r);
+            v["storageReset"] = json!(r.text);
+            v["storageResetKey"] = json!(r.code);
+            v["storageResetParams"] = r.params.clone();
         }
         if let Some(e) = &self.storage.error {
-            v["storageError"] = json!(e);
+            v["storageError"] = json!(e.text);
+            v["storageErrorKey"] = json!(e.code);
+            v["storageErrorParams"] = e.params.clone();
         }
         v
     }

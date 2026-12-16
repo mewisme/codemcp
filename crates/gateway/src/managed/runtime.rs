@@ -11,7 +11,7 @@ use codemcp_agents::managed::{
     Clock, FanoutMode, Limits, Manager, RecoveryPolicy, Store, StoreError, SystemClock,
 };
 use codemcp_protocol::{ErrorCode, ProtocolError};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -52,8 +52,25 @@ pub(super) struct Ready {
 /// State of the managed agent database.
 #[derive(Default)]
 pub(super) struct Storage {
-    pub(super) error: Option<String>,
-    pub(super) reset: Option<String>,
+    pub(super) error: Option<Note>,
+    pub(super) reset: Option<Note>,
+}
+
+/// A storage condition: the English sentence, the stable code the extension words, and the named values of it.
+pub(super) struct Note {
+    pub(super) code: &'static str,
+    pub(super) params: Value,
+    pub(super) text: String,
+}
+
+impl Note {
+    fn plain(code: &'static str, text: &str) -> Self {
+        Self {
+            code,
+            params: json!({}),
+            text: text.to_owned(),
+        }
+    }
 }
 
 /// The runtime.
@@ -80,9 +97,10 @@ fn open_store(dir: &Path, storage: &mut Storage) -> Option<Store> {
             let stamp = now_ms() / 1000;
             let moved = dir.join(format!("managed-agents.db.corrupt-{stamp}"));
             if std::fs::rename(&path, &moved).is_err() {
-                storage.error = Some(
-                    "the managed agent database is damaged and could not be moved aside".to_owned(),
-                );
+                storage.error = Some(Note::plain(
+                    "storage.damaged_not_moved",
+                    "the managed agent database is damaged and could not be moved aside",
+                ));
                 return None;
             }
             for ext in ["-wal", "-shm"] {
@@ -90,24 +108,36 @@ fn open_store(dir: &Path, storage: &mut Storage) -> Option<Store> {
             }
             match Store::open(&path) {
                 Ok(s) => {
-                    storage.reset = Some("the managed agent database was damaged; it was moved aside and a new one started (earlier managed agents are gone)".to_owned());
+                    storage.reset = Some(Note::plain(
+                        "storage.reset",
+                        "the managed agent database was damaged; it was moved aside and a new one started (earlier managed agents are gone)",
+                    ));
                     Some(s)
                 }
                 Err(_) => {
-                    storage.error =
-                        Some("the managed agent database could not be recreated".to_owned());
+                    storage.error = Some(Note::plain(
+                        "storage.recreate_failed",
+                        "the managed agent database could not be recreated",
+                    ));
                     None
                 }
             }
         }
         Err(StoreError::Newer(v)) => {
-            storage.error = Some(format!(
-                "the managed agent database was written by a newer CodeMCP (schema {v}); managed agents are off until CodeMCP is updated"
-            ));
+            storage.error = Some(Note {
+                code: "storage.newer",
+                params: json!({"schema": v}),
+                text: format!(
+                    "the managed agent database was written by a newer CodeMCP (schema {v}); managed agents are off until CodeMCP is updated"
+                ),
+            });
             None
         }
         Err(StoreError::Storage) => {
-            storage.error = Some("the managed agent database could not be opened".to_owned());
+            storage.error = Some(Note::plain(
+                "storage.open_failed",
+                "the managed agent database could not be opened",
+            ));
             None
         }
     }
@@ -146,7 +176,10 @@ impl ManagedRuntime {
                     Some(Arc::new(m))
                 }
                 Err(_) => {
-                    storage.error = Some("the managed agent manager could not start".to_owned());
+                    storage.error = Some(Note::plain(
+                        "storage.manager_failed",
+                        "the managed agent manager could not start",
+                    ));
                     None
                 }
             }
@@ -214,10 +247,10 @@ impl ManagedRuntime {
         self.manager.as_ref().ok_or_else(|| {
             ProtocolError::new(
                 ErrorCode::UnsupportedCapability,
-                self.storage
-                    .error
-                    .clone()
-                    .unwrap_or_else(|| "managed agent storage is unavailable".to_owned()),
+                self.storage.error.as_ref().map_or_else(
+                    || "managed agent storage is unavailable".to_owned(),
+                    |n| n.text.clone(),
+                ),
             )
         })
     }

@@ -125,7 +125,7 @@ describe("Authentication page", () => {
     expect(flatBlocks(page(state({ oauth: status() }), "diagnostics").blocks).some((b) => b.t === "disclosure" && b.summary === "Troubleshooting")).toBe(true);
   });
   it("renders the self-test as pass and fail words with no raw JSON", () => {
-    const p = page(state({ oauth: status(), oauthTest: { ok: false, checks: [{ id: "metadata.reachable", ok: false, detail: "HTTP 502" }, { id: "pkce", ok: true, detail: "" }] } }), "diagnostics");
+    const p = page(state({ oauth: status(), oauthTest: { ok: false, checks: [{ id: "metadata.reachable", ok: false, detail: "HTTP 502", key: "oauth.reachable_error", params: { error: "HTTP 502" } }, { id: "pkce", ok: true, detail: "", key: "", params: {} }] } }), "diagnostics");
     const list = p.blocks.find((b) => b.t === "list" && b.label === "Discovery checks");
     expect(list && list.t === "list" ? list.items.map((i) => [i.title, i.status?.label]) : []).toEqual([["metadata reachable", "Failed"], ["pkce", "Passed"]]);
     const texts = list && list.t === "list" ? list.items.flatMap((i) => [i.title, i.subtitle ?? "", i.status?.label ?? ""]) : [];
