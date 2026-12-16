@@ -616,7 +616,7 @@ export function topicsFor(route: Route, v?: Pick<ViewState, "telegramTab">): Top
     case "permissions": return ["policy"];
     case "agents": return ["agents", "accounts"];
     case "managed": return ["managed"];
-    case "backends": return ["managed", "endpoints", "accounts"];
+    case "backends": return ["managed", "endpoints", "accounts", "browserHub"];
     case "managed.detail": return ["managed", "managedDetail"];
     case "tools.call": return ["trace", "changes", "logs"];
     case "browser": return ["accounts", "browserHub"];

@@ -76,6 +76,7 @@ impl ManagedRuntime {
         let b = Arc::clone(self.registry.get(backend)?);
         if !force
             && let Some(r) = lock(&self.ready).get(backend)
+            && !r.stale
             && r.at.elapsed() < if r.ok { READY_TTL } else { READY_FAIL_TTL }
         {
             return Some((r.ok, r.items.clone(), r.diagnostics.clone(), r.at_ms));
@@ -96,6 +97,7 @@ impl ManagedRuntime {
                 at: Instant::now(),
                 at_ms,
                 ok,
+                stale: false,
                 items: items.clone(),
                 diagnostics: diagnostics.clone(),
             },
@@ -104,7 +106,11 @@ impl ManagedRuntime {
     }
 
     pub(super) fn invalidate(&self) {
-        lock(&self.ready).clear();
+        // What was last found stays on screen (an unrelated write must not blank "ready" until the next probe); it is only
+        // marked so that the next check, automatic or asked for, runs again.
+        for r in lock(&self.ready).values_mut() {
+            r.stale = true;
+        }
         // The settings changed: the next tick may check again once the minimum gap since the last probe has passed.
     }
 
@@ -116,7 +122,9 @@ impl ManagedRuntime {
         for b in self.registry.iter() {
             let id = b.id().to_owned();
             let eligible = b.auto_probe_ready();
-            let cached = lock(&self.ready).get(&id).map(|r| (r.ok, r.at.elapsed()));
+            let cached = lock(&self.ready)
+                .get(&id)
+                .map(|r| (r.ok, r.at.elapsed(), r.stale));
             let mut auto = lock(&self.auto);
             let st = auto.entry(id.clone()).or_default();
             let flipped = eligible && !st.eligible;
@@ -127,9 +135,9 @@ impl ManagedRuntime {
             let spaced = st.last.is_none_or(|t| t.elapsed() >= AUTO_PROBE_MIN_GAP);
             let due = spaced
                 && if flipped {
-                    !matches!(cached, Some((true, age)) if age < AUTO_PROBE_TTL)
+                    !matches!(cached, Some((true, age, false)) if age < AUTO_PROBE_TTL)
                 } else {
-                    cached.is_none_or(|(_, age)| age >= AUTO_PROBE_TTL)
+                    cached.is_none_or(|(_, age, stale)| stale || age >= AUTO_PROBE_TTL)
                 };
             if !due {
                 continue;

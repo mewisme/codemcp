@@ -87,7 +87,7 @@ describe("the Agent backends page", () => {
 
   it("is a route of its own that fetches the status and the endpoints", () => {
     expect(ROUTES).toContain("backends");
-    expect(topicsFor("backends")).toEqual(["managed", "endpoints", "accounts"]);
+    expect(topicsFor("backends")).toEqual(["managed", "endpoints", "accounts", "browserHub"]);
     expect(titleOf("backends")).toBe("Agent backends");
     expect(pageOf("backends", state({ managed: status(), endpoints: endpoints() }), freshView()).route).toBe("backends");
   });

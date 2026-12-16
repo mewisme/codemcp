@@ -45,6 +45,8 @@ pub(super) struct Ready {
     pub(super) at: Instant,
     pub(super) at_ms: i64,
     pub(super) ok: bool,
+    /// A setting changed since: the result is still shown, but the next check runs again instead of reusing it.
+    pub(super) stale: bool,
     pub(super) items: Vec<Value>,
     pub(super) diagnostics: Value,
 }

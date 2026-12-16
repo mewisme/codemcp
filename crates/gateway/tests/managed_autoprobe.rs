@@ -210,3 +210,35 @@ async fn settings_writes_do_not_make_the_background_probe_loop() {
     );
     h.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_settings_write_does_not_blank_a_ready_backend_until_the_next_probe() {
+    let seam = ScriptedSeam::new();
+    let h = harness_in(
+        verified_dir("autoprobe-keep"),
+        Opts::new("autoprobe-keep", seam.seams(fast_policy())),
+    )
+    .await;
+    install_camoufox(&h).await;
+    for _ in 0..100 {
+        if chatgpt(&h).await["ready"] == true {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(chatgpt(&h).await["ready"], true);
+    let r = h
+        .ipc(
+            "managed.configure",
+            json!({"backend": "chatgpt-web", "patch": {"maxAgents": 1}}),
+        )
+        .await;
+    assert!(r.get("backends").is_some(), "{r}");
+    let b = chatgpt(&h).await;
+    assert_eq!(
+        b["ready"], true,
+        "a write keeps what the last probe found: {b}"
+    );
+    assert_ne!(item(&b, "browser")["key"], "web.unchecked");
+    h.shutdown().await;
+}

@@ -290,7 +290,7 @@ describe("selection, targets and forged messages", () => {
   it("fetches the managed facts for the page and for no other", () => {
     expect(topicsFor("managed")).toEqual(["managed"]);
     expect(topicsFor("managed.detail")).toEqual(["managed", "managedDetail"]);
-    expect(topicsFor("backends")).toEqual(["managed", "endpoints", "accounts"]);
+    expect(topicsFor("backends")).toEqual(["managed", "endpoints", "accounts", "browserHub"]);
     for (const r of ROUTES.filter((x) => x !== "managed" && x !== "managed.detail" && x !== "backends")) expect(topicsFor(r), r).not.toContain("managed");
   });
 });
