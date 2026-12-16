@@ -35,7 +35,9 @@ export class BrowserViewers implements vscode.Disposable {
     if (!SESSION_ID.test(sessionId)) return;
     if (legacyWebview()) { void vscode.window.showWarningMessage(t("ui.browser_viewer.the_viewer_is_not_part_of_the_legacy_build")); return; }
     const existing = this.open.get(sessionId);
-    if (existing) { existing.panel.reveal(undefined, false); return; }
+    if (existing) {
+      try { existing.panel.reveal(undefined, false); return; } catch { this.forget(sessionId, existing); }
+    }
     const panel = vscode.window.createWebviewPanel(VIEWER_TYPE, viewerTitle(sessionId), { viewColumn: vscode.ViewColumn.Active, preserveFocus: false }, {
       enableScripts: true,
       enableCommandUris: false,
@@ -46,10 +48,14 @@ export class BrowserViewers implements vscode.Disposable {
     });
     panel.iconPath = { light: vscode.Uri.joinPath(this.d.extensionUri, "media", "codemcp-tab-light.svg"), dark: vscode.Uri.joinPath(this.d.extensionUri, "media", "codemcp-tab-dark.svg") };
     const asset = (...p: string[]): string => panel.webview.asWebviewUri(vscode.Uri.joinPath(this.d.extensionUri, ...p)).toString();
-    const post = (m: ViewerHostMessage): void => { void panel.webview.postMessage(m); };
+    // A frame can arrive after the tab went away: it is dropped, the controller is disposed by the dispose handler.
+    const post = (m: ViewerHostMessage): void => { try { void panel.webview.postMessage(m); } catch { /* disposed */ } };
     const controller = new ViewerController({ request: this.d.request, log: this.d.log, sink: { state: (state) => { post({ type: "state", state }); }, frame: (f) => { post({ type: "frame", ...f }); } } }, sessionId);
     const subs: vscode.Disposable[] = [];
-    this.open.set(sessionId, { panel, controller, subs });
+    const entry: Open = { panel, controller, subs };
+    this.open.set(sessionId, entry);
+    // Registered first: a tab that dies while it is set up must still leave the map.
+    subs.push(panel.onDidDispose(() => { this.forget(sessionId, entry); }));
     try {
       panel.webview.html = viewerHtml({ cspSource: panel.webview.cspSource, css: asset("dist", "app", "assets", "browser-viewer.css"), icons: asset("media", "codicons", "codicon.css"), js: asset("dist", "app", "browser-viewer.js"), nonce: randomBytes(16).toString("base64"), lang: displayLanguage() }, sessionId);
     } catch (e) {
@@ -60,12 +66,15 @@ export class BrowserViewers implements vscode.Disposable {
       panel.webview.onDidReceiveMessage((raw: unknown) => { void this.onMessage(sessionId, raw); }),
       // The page reloads and says "ready" when the tab is shown again; until then nothing is captured.
       panel.onDidChangeViewState(() => { if (!panel.visible) void controller.suspend(); }),
-      panel.onDidDispose(() => {
-        for (const s of subs) s.dispose();
-        this.open.delete(sessionId);
-        void controller.dispose();
-      }),
     );
+  }
+
+  /** Drops a viewer whose tab is gone; safe to call twice. */
+  private forget(sessionId: string, entry: Open): void {
+    if (this.open.get(sessionId) !== entry) return;
+    this.open.delete(sessionId);
+    for (const s of entry.subs) s.dispose();
+    void entry.controller.dispose();
   }
 
   private async onMessage(sessionId: string, raw: unknown): Promise<void> {

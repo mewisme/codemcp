@@ -94,7 +94,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
   /** The questions of the commands and saves this page starts are asked on the page while it is visible. */
   private readonly dialogs = new PageDialogs({
     post: (m) => { try { void this.panel?.webview.postMessage(m satisfies HostMessage); } catch { /* the tab was disposed under a running command: the dialog falls back to the native one */ } },
-    visible: () => { try { return this.panel?.visible === true; } catch { return false; } },
+    visible: () => this.isVisible(),
     native: nativeDialogs,
     copy: (text) => Promise.resolve(vscode.env.clipboard.writeText(text)),
   });
@@ -130,9 +130,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     if (this.route === "telegram" && isTelegramTab(target)) this.view = { ...this.view, telegramTab: target };
     if (this.route === "plans" && isPlanId(target)) this.selectPlan(target);
     if (this.panel) {
-      this.panel.reveal(undefined, false);
-      this.show();
-      return;
+      try { this.panel.reveal(undefined, false); this.show(); return; } catch { this.release(); }
     }
     this.attach(vscode.window.createWebviewPanel(this.kind === "detail" ? DETAIL_TYPE : CONTROL_CENTER_TYPE, "CodeMCP", { viewColumn: vscode.ViewColumn.Active, preserveFocus: false }, this.options()));
   }
@@ -142,8 +140,10 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     const route: unknown = typeof state === "object" && state !== null ? Reflect.get(state, "route") : undefined;
     if (isRoute(route) && !isDetailRoute(route)) this.route = route;
     if (this.panel) { panel.dispose(); return Promise.resolve(); }
-    panel.webview.options = this.options();
-    this.attach(panel);
+    try {
+      panel.webview.options = this.options();
+      this.attach(panel);
+    } catch { this.release(); }
     return Promise.resolve();
   }
 
@@ -153,6 +153,8 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
 
   private attach(panel: vscode.WebviewPanel): void {
     this.panel = panel;
+    // Registered first: a panel that dies while it is being set up must still clear `this.panel`.
+    this.subs.push(panel.onDidDispose(() => this.release()));
     panel.title = "CodeMCP";
     // A tab icon is drawn as a plain image (no currentColor), so each theme kind gets its own colour.
     panel.iconPath = {
@@ -165,9 +167,13 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     this.subs.push(
       panel.webview.onDidReceiveMessage((raw: unknown) => { void this.onMessage(raw); }),
       panel.onDidChangeViewState(() => { if (!panel.visible) this.dialogs.closeAll(); this.watch?.set(panel.visible ? topicsFor(this.route, this.view) : []); this.syncHold(); if (panel.visible) { void this.d.store.fetch(topicsFor(this.route, this.view)); this.post(true); } }),
-      panel.onDidDispose(() => this.release()),
       this.d.store.onDidChange(() => this.schedule()),
     );
+  }
+
+  /** Whether the tab is on screen. A tab disposed under a running task reads as not visible (the getter throws). */
+  private isVisible(): boolean {
+    try { return this.panel?.visible === true; } catch { return false; }
   }
 
   private release(): void {
@@ -194,14 +200,14 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
 
   /** The pairing code is fetched only while the Pairing section is on screen and visible; it is dropped the moment it is not. */
   private syncHold(): void {
-    const needed = this.panel?.visible === true && this.route === "telegram" && this.view.telegramTab === "pairing";
+    const needed = this.isVisible() && this.route === "telegram" && this.view.telegramTab === "pairing";
     if (needed && this.pairingHold === undefined) this.pairingHold = this.d.telegram.watchPairing();
     else if (!needed && this.pairingHold !== undefined) { this.pairingHold.dispose(); this.pairingHold = undefined; }
   }
 
   /** Coalesces bursts of changes into one redraw. */
   private schedule(): void {
-    if (!this.panel?.visible || this.pending) return;
+    if (!this.isVisible() || this.pending) return;
     this.pending = setTimeout(() => { this.pending = undefined; this.post(false); }, 80);
   }
 
@@ -218,12 +224,12 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
   }
 
   private async send(force: boolean): Promise<void> {
-    if (!this.panel?.visible) return;
+    if (!this.isVisible()) return;
     const route = this.route;
     const view = this.view;
     const forms = await this.formsFor(route, view);
     const panel = this.panel;
-    if (!panel?.visible) return;
+    if (!panel || !this.isVisible()) return;
     const st = this.d.store.state();
     const shell = this.kind === "detail" ? detailShell() : shellOf(st, route);
     const page = pageOf(route, st, view, forms, route === "telegram" && view.telegramTab === "pairing" ? { pairing: this.d.telegram.pairing() } : {});

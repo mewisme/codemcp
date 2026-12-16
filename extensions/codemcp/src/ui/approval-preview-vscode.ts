@@ -38,7 +38,7 @@ export function registerApprovalPreviews(registry: SnapshotRegistry): vscode.Dis
 
 /** Opens a preview in the editor group beside the approval page, without taking focus from it. Read-only by construction. */
 export async function showPreview(registry: SnapshotRegistry, target: PreviewTarget, page: vscode.WebviewPanel): Promise<void> {
-  if (!page.active) page.reveal(page.viewColumn, false);
+  try { if (!page.active) page.reveal(page.viewColumn, false); } catch { return; } // the approval page is gone: nothing to show beside it
   const options = { viewColumn: vscode.ViewColumn.Beside, preview: false, preserveFocus: true };
   if (target.action === "diff") {
     await vscode.commands.executeCommand("vscode.diff", uriOf(registry, target.before), uriOf(registry, target.after), target.title, options);
