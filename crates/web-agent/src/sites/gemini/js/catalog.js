@@ -19,6 +19,7 @@ let models=[];let efforts=[];
 try{
   if(button.getAttribute('aria-expanded')!=='true'){button.click();await sleep(450);}
   models=modelRows().map(describe).filter(m=>m.id!=='');
+  if(models.length===0)throw new Error('the model picker did not open');
   const trigger=rows().filter(el=>el.getAttribute('role')==='menuitem'&&el.hasAttribute('aria-expanded'));
   if(trigger.length===1){
     if(trigger[0].getAttribute('aria-expanded')!=='true'){trigger[0].click();await sleep(450);}

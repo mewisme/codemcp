@@ -61,11 +61,9 @@ impl CatalogStore {
         }
     }
 
-    /// Keeps a new reading. An empty one (the picker could not be read) never replaces a good one.
+    /// Keeps a new reading. An empty one is a reading too: the page offers this account no picker (a free plan), which
+    /// must replace what an earlier account showed. A picker that could not be read at all never reaches here.
     pub fn set(&self, catalog: Catalog) {
-        if catalog.models.is_empty() {
-            return;
-        }
         let stored = Stored {
             observed_ms: now_ms(),
             catalog,
@@ -88,6 +86,10 @@ impl CatalogStore {
     pub fn blocker(&self, model: &str, effort: &str) -> Option<String> {
         let guard = self.state.read().unwrap_or_else(PoisonError::into_inner);
         let cat = &guard.as_ref()?.catalog;
+        if cat.models.is_empty() {
+            return (!model.trim().is_empty() || !effort.trim().is_empty())
+                .then(|| "the page offers this account no model or effort picker".to_owned());
+        }
         let ids = |v: Vec<&str>| v.join(", ");
         let mut chosen_is_selected = true;
         if !model.trim().is_empty() {
@@ -249,15 +251,26 @@ mod tests {
     }
 
     #[test]
-    fn nothing_known_never_blocks_and_an_empty_reading_never_replaces_a_good_one() {
+    fn nothing_known_never_blocks_but_an_observed_empty_picker_refuses_a_choice() {
         let dir = std::env::temp_dir().join(format!("cm-catalog-empty-{}", now_ms()));
         let s = CatalogStore::open(dir.join("x.json"));
         assert_eq!(s.blocker("anything", "any"), None);
-        s.set(Catalog::default());
         assert!(s.view().is_none());
+        // An account whose page has no picker (a free plan) replaces what an earlier account showed.
         let s = store();
         s.set(Catalog::default());
-        assert!(s.view().is_some());
+        assert_eq!(s.view().unwrap()["models"], serde_json::json!([]));
+        assert!(
+            s.blocker("neon", "")
+                .unwrap()
+                .contains("no model or effort picker")
+        );
+        assert!(
+            s.blocker("", "high")
+                .unwrap()
+                .contains("no model or effort picker")
+        );
+        assert_eq!(s.blocker("", ""), None);
     }
 
     #[test]
