@@ -212,7 +212,7 @@ exports.run = async function run() {
     // is turned on here. Without an installed Camoufox the tools say so and nothing else is started in its place.
     await vscode.commands.executeCommand("_codemcp.gatewayRequest", "browser.configure", { allowPrivateNetwork: true });
     let listed = await call("browser_list", {});
-    for (let i = 0; i < 40 && !listed.structuredContent.available; i++) { await new Promise((r) => setTimeout(r, 250)); listed = await call("browser_list", {}); }
+    for (let i = 0; i < 480 && !listed.structuredContent.available; i++) { await new Promise((r) => setTimeout(r, 250)); listed = await call("browser_list", {}); }
     globalThis.__cmBrowserBackend = listed.structuredContent.available ? "camoufox" : "unavailable";
     if (!listed.structuredContent.available) {
       await vscode.commands.executeCommand("_codemcp.testApprovalDecision", "allowOnce");

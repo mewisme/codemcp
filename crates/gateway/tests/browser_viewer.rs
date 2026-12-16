@@ -102,7 +102,10 @@ async fn a_window_watches_and_controls_its_own_headless_session() {
 
 async fn flow(exe: String) {
     let dir = temp_state_dir("browser-viewer");
-    let _g = start(cfg(&dir)).await.unwrap();
+    // Private sessions start headless by the setting's default; the last step opens one with a window, so nothing forces headless here.
+    let mut config = cfg(&dir);
+    config.browser_headless = false;
+    let _g = start(config).await.unwrap();
     let wa = Client::connect(&dir, "wa", approving()).await;
     wa.register("/proj/a").await;
     wa.activate().await;
