@@ -4,16 +4,6 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 
 ## Unreleased
 
-### Fixed
-
-- The OpenAI tunnel and the Cloudflare Named Tunnel now reconnect by themselves. A tunnel that ended on its own (credentials
-  rejected with `401`/`403`, the Edge refusing the connector, or a stopped connection) used to stay down until you pressed
-  Reconnect; the gateway now starts it again, waiting 10 s longer after each failed attempt up to 5 minutes. Turning the tunnel
-  off, clearing the credential or saving new settings still stops it for good. Quick Tunnels are unchanged. See
-  [OpenAI tunnel](docs/connections/openai-tunnel.md) and [Cloudflare](docs/connections/cloudflare.md).
-
-## 0.3.0 - 2026-12-15
-
 ### Added
 
 - **Camoufox browser** for the browser tools, managed web agents and provider sign-in: one Rust-native runtime drives the
@@ -26,6 +16,56 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
   no installed Chrome/Edge/Chromium and no setting, command or button that chooses a browser, a Chrome profile folder or a
   connector app id; old settings and accounts that named them still load and are ignored (nothing is copied or deleted). See
   [Browser tools](docs/guides/browser.md).
+- **Managed agents run on any backend you turn on.** The managed agent is no longer tied to ChatGPT Web: each backend is optional and
+  off by default, and with none on the rest of CodeMCP works as before. The backends are ChatGPT Web, Gemini Web
+  (read-only: Google asks for a manual confirmation of write actions and CodeMCP never presses it) and **Model API**, where CodeMCP
+  calls OpenAI Chat Completions, OpenAI Responses or Anthropic Messages endpoints you configure, with several accounts per endpoint, a
+  cooldown after a rate limit, model discovery, capability overrides, default models per kind of work and mandatory budgets. API keys
+  stay in the editor's secret storage and the gateway's memory. The two web backends are against the providers' terms as written:
+  each is your own decision, opt-in with an acknowledgement and off by default; Gemini Web was added without a live
+  run against the real site ([provider terms](docs/concepts/provider-terms.md)).
+- **Agent backends** page in the Control Center: turn backends on and check their readiness, order them, manage model endpoints,
+  accounts and models, set a scope limit and budget per backend, how many agents run at once, a list of paths no agent may touch, and
+  the guard for unclaimed sessions. See [Agent backends](docs/guides/agent-backends.md).
+- **Routing and failover.** `agent_spawn` without `backend` runs on the first enabled backend of your order whose scope limit covers
+  the scopes; a failed attempt moves to the next backend, one attempt per backend, and an attempt that may already have reached the
+  provider is never retried. `agent_fanout` shows the route of each task. Attempts show their backend, route (endpoint, account,
+  model, effort) and usage. `agent_spawn` also takes `model`, `effort`, `workload` and `budget`, and `eval`'s `agent()` accepts the
+  same options.
+- **Per-agent policy.** `agent_spawn {policy}` limits the tools an agent may call and the paths it may read and write (gitignore-style
+  globs, deny wins). The gateway and the editor enforce it at the file boundary, a rename or multi-file edit that touches an outside
+  path is refused as a whole, and tools that cannot be confined (commands, processes, tests, debugging, the browser) are refused once
+  paths are set. There is no OS sandbox: a command an agent may run is not confined to the paths.
+- Every unattended agent, on any backend, asks with the full AUTONOMOUS approval (backend, scopes, restrictions, failover list, the
+  whole task); an unknown backend is refused. While an agent waits for its claim, effectful calls of sessions bound to no agent ask for
+  approval even in Full Control and Auto (the claim guard, on by default).
+
+### Changed
+
+- **Backends and accounts.** A *backend* is where a managed agent runs (`chatgpt-web`, `gemini-web`, `model-api`) and an
+  *account* is the sign-in of a web backend, Gemini Web included (managed only, no chat task). The Providers page is gone: each web
+  backend's card on the **Agent backends** page carries its account (Sign in, Done signing in, Check sign-in, Disconnect, Forget
+  sign-in data) and, for ChatGPT Web, the privacy and chat-task settings; the sidebar view is **Accounts**. `agent_spawn`
+  and `review_assist` take `backend`; `provider` stays as a deprecated alias for one release (both with different values is refused).
+  The VS Code commands are `codemcp.account.*` and the sign-in state file is `accounts.json`.
+- The managed-agent settings moved from one `managed/config.json` to a backend-neutral `config.json` plus one file per backend and
+  `endpoints.json`. The old file is migrated once, forward only, into `backends/chatgpt-web.json` and kept as `config.json.v1`; the
+  old `managed.configure` keys still work and apply to the first backend. See [Configuration](docs/reference/configuration.md#managed-agent-settings).
+- **Claude Web is removed.** The `claude-web` backend and its account are gone, leaving ChatGPT Web, Gemini Web and Model API. Existing
+  Claude records, backend files and tasks are ignored on load and left on disk; a spawn naming `claude-web` is refused as an unknown backend.
+
+### Fixed
+
+- The OpenAI tunnel and the Cloudflare Named Tunnel now reconnect by themselves. A tunnel that ended on its own (credentials
+  rejected with `401`/`403`, the Edge refusing the connector, or a stopped connection) used to stay down until you pressed
+  Reconnect; the gateway now starts it again, waiting 10 s longer after each failed attempt up to 5 minutes. Turning the tunnel
+  off, clearing the credential or saving new settings still stops it for good. Quick Tunnels are unchanged. See
+  [OpenAI tunnel](docs/connections/openai-tunnel.md) and [Cloudflare](docs/connections/cloudflare.md).
+
+## 0.3.0 - 2026-12-15
+
+### Added
+
 - **Telegram integration** (off until you add a bot token): watch CodeMCP from a private chat with your own bot. The bot token stays
   in the editor's secret storage; the gateway polls the Bot API, so there is no public endpoint. Pairing uses one short-lived code
   (QR, link or `/start <code>`) and nothing is paired until you approve the request in VS Code, with the Telegram user ID shown.
@@ -65,41 +105,9 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 - Path fields have a picker, number fields a stepper, and a list and its details are separated by a draggable, keyboard-operable
   handle. Pages no longer repeat that everything is fine; recent edits and commit drafts are searchable tables; agent counts are
   shown as a distribution bar.
-- **Managed agents run on any backend you turn on.** The managed agent is no longer tied to ChatGPT Web: each backend is optional and
-  off by default, and with none on the rest of CodeMCP works as before. The backends are ChatGPT Web, Gemini Web
-  (read-only: Google asks for a manual confirmation of write actions and CodeMCP never presses it) and **Model API**, where CodeMCP
-  calls OpenAI Chat Completions, OpenAI Responses or Anthropic Messages endpoints you configure, with several accounts per endpoint, a
-  cooldown after a rate limit, model discovery, capability overrides, default models per kind of work and mandatory budgets. API keys
-  stay in the editor's secret storage and the gateway's memory. The two web backends are against the providers' terms as written:
-  each is your own decision, opt-in with an acknowledgement and off by default; Gemini Web was added without a live
-  run against the real site ([provider terms](docs/concepts/provider-terms.md)).
-- **Agent backends** page in the Control Center: turn backends on and check their readiness, order them, manage model endpoints,
-  accounts and models, set a scope limit and budget per backend, how many agents run at once, a list of paths no agent may touch, and
-  the guard for unclaimed sessions. See [Agent backends](docs/guides/agent-backends.md).
-- **Routing and failover.** `agent_spawn` without `backend` runs on the first enabled backend of your order whose scope limit covers
-  the scopes; a failed attempt moves to the next backend, one attempt per backend, and an attempt that may already have reached the
-  provider is never retried. `agent_fanout` shows the route of each task. Attempts show their backend, route (endpoint, account,
-  model, effort) and usage. `agent_spawn` also takes `model`, `effort`, `workload` and `budget`, and `eval`'s `agent()` accepts the
-  same options.
-- **Per-agent policy.** `agent_spawn {policy}` limits the tools an agent may call and the paths it may read and write (gitignore-style
-  globs, deny wins). The gateway and the editor enforce it at the file boundary, a rename or multi-file edit that touches an outside
-  path is refused as a whole, and tools that cannot be confined (commands, processes, tests, debugging, the browser) are refused once
-  paths are set. There is no OS sandbox: a command an agent may run is not confined to the paths.
-- Every unattended agent, on any backend, asks with the full AUTONOMOUS approval (backend, scopes, restrictions, failover list, the
-  whole task); an unknown backend is refused. While an agent waits for its claim, effectful calls of sessions bound to no agent ask for
-  approval even in Full Control and Auto (the claim guard, on by default).
 
 ### Changed
 
-- **Backends and accounts.** A *backend* is where a managed agent runs (`chatgpt-web`, `gemini-web`, `model-api`) and an
-  *account* is the sign-in of a web backend, Gemini Web included (managed only, no chat task). The Providers page is gone: each web
-  backend's card on the **Agent backends** page carries its account (Sign in, Done signing in, Check sign-in, Disconnect, Forget
-  sign-in data) and, for ChatGPT Web, the privacy and chat-task settings; the sidebar view is **Accounts**. `agent_spawn`
-  and `review_assist` take `backend`; `provider` stays as a deprecated alias for one release (both with different values is refused).
-  The VS Code commands are `codemcp.account.*` and the sign-in state file is `accounts.json`.
-- The managed-agent settings moved from one `managed/config.json` to a backend-neutral `config.json` plus one file per backend and
-  `endpoints.json`. The old file is migrated once, forward only, into `backends/chatgpt-web.json` and kept as `config.json.v1`; the
-  old `managed.configure` keys still work and apply to the first backend. See [Configuration](docs/reference/configuration.md#managed-agent-settings).
 - **Commands run in the bundled bash engine first.** With `shell` absent or `auto`, `run_command` uses the embedded bash engine, also
   on Windows, and only a host without the worker falls back to PowerShell 7, Windows PowerShell and cmd (Windows) or `/bin/sh`.
   `shell: "native"` keeps the platform shell; `embedded` still requires the engine. The approval prompt names this rule and approves
@@ -168,7 +176,8 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 - OpenAI Secure MCP Tunnel client and embedded Cloudflare Named and Quick Tunnels (Access JWT verification or OAuth).
 - Embedded OAuth 2.1 authorization and resource server with consent in the editor, scoped grants, revocation, automatic public
   address selection (Named Tunnel in OAuth mode, otherwise a Quick Tunnel) and a switch between them.
-- Browser tools on the Integrated Browser or an opted-in installed browser; person-mediated chat tasks for ChatGPT Web; opt-in managed ChatGPT Web agents with claims, scoped children and recovery.
+- Browser tools on the Integrated Browser or an opted-in installed browser; person-mediated chat tasks for ChatGPT Web and
+  Claude Chat; opt-in managed ChatGPT Web agents with claims, scoped children and recovery.
 - Skills, project context and private SQLite memory with provenance.
 - Approvals and OAuth consent open a themed page directly (no notification or Quick Pick first) showing the exact command, file
   content or code with the shell that runs it; read-only **Open in Editor** and **Open Diff** previews open beside the page.
@@ -228,4 +237,4 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 ### Known limitations
 
 - Packages are unsigned; only `win32-x64`, `linux-x64` and `darwin-arm64` (Apple silicon) are built.
-- The real OpenAI service, a real Cloudflare Named Tunnel and the live ChatGPT page are not covered by automated tests.
+- The real OpenAI service, a real Cloudflare Named Tunnel and the live ChatGPT and Claude pages are not covered by automated tests.
