@@ -360,9 +360,11 @@ impl ProfileManager {
         }
         self.with_store(|records| {
             if let Some(p) = records
-                .iter()
+                .iter_mut()
                 .find(|p| p.kind == ProfileKind::ManagedAgent && p.label == name)
             {
+                // Records written before provider profiles ran in the background say visible; nothing can change that mode.
+                p.headless = true;
                 return Ok(p.clone());
             }
             let rec = ProfileRecord {
@@ -370,7 +372,8 @@ impl ProfileManager {
                 kind: ProfileKind::ManagedAgent,
                 label: name.to_owned(),
                 dir: format!("auth/{name}"),
-                headless: false,
+                // A provider profile works in the background; a person's sign-in asks for a visible window by itself.
+                headless: true,
                 allow_mode_override: false,
                 created_ms: now_ms(),
                 grants: Vec::new(),
@@ -624,6 +627,29 @@ mod tests {
         let p = std::env::temp_dir().join(format!("cm-prof-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&p);
         p
+    }
+
+    #[test]
+    fn a_provider_profile_runs_in_the_background_and_a_record_that_says_visible_is_corrected() {
+        let r = root("managed-mode");
+        let pm = ProfileManager::new(r.clone());
+        assert!(pm.managed("chatgpt-web").unwrap().headless);
+        // A record written before provider profiles ran in the background.
+        let index = r.join("profiles").join("index.json");
+        let text = std::fs::read_to_string(&index).unwrap();
+        assert!(
+            text.contains("\"headless\":true") || text.contains("\"headless\": true"),
+            "{text}"
+        );
+        std::fs::write(
+            &index,
+            text.replace("\"headless\":true", "\"headless\":false")
+                .replace("\"headless\": true", "\"headless\": false"),
+        )
+        .unwrap();
+        assert!(pm.managed("chatgpt-web").unwrap().headless);
+        // A person's sign-in still gets a visible window: it does not look at the profile's mode.
+        assert!(!effective_headless(true, false, None, true, false).unwrap());
     }
 
     #[test]

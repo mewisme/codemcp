@@ -139,3 +139,74 @@ async fn a_disabled_backend_a_missing_camoufox_or_an_unverified_account_start_no
     assert_eq!(seam.preflights.load(Ordering::SeqCst), 0);
     h.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_probe_that_finds_the_page_not_ready_is_not_repeated_until_its_interval() {
+    let seam = ScriptedSeam::new();
+    *seam.report.lock().unwrap() = {
+        let mut r = good_report();
+        r.authenticated = false;
+        r
+    };
+    let h = harness_in(
+        verified_dir("autoprobe-failing"),
+        Opts::new("autoprobe-failing", seam.seams(fast_policy())),
+    )
+    .await;
+    install_camoufox(&h).await;
+    until(
+        || seam.preflights.load(Ordering::SeqCst) >= 1,
+        "an automatic probe",
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(6500)).await;
+    assert_eq!(
+        seam.preflights.load(Ordering::SeqCst),
+        1,
+        "a failed result waits for the interval, it is not probed again at once"
+    );
+    // Reading the status, as the page does, is not a reason to probe either.
+    for _ in 0..5 {
+        let _ = chatgpt(&h).await;
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+    }
+    assert_eq!(seam.preflights.load(Ordering::SeqCst), 1);
+    h.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn settings_writes_do_not_make_the_background_probe_loop() {
+    let seam = ScriptedSeam::new();
+    *seam.report.lock().unwrap() = {
+        let mut r = good_report();
+        r.authenticated = false;
+        r
+    };
+    let h = harness_in(
+        verified_dir("autoprobe-writes"),
+        Opts::new("autoprobe-writes", seam.seams(fast_policy())),
+    )
+    .await;
+    install_camoufox(&h).await;
+    until(
+        || seam.preflights.load(Ordering::SeqCst) >= 1,
+        "an automatic probe",
+    )
+    .await;
+    for _ in 0..8 {
+        let r = h
+            .ipc(
+                "managed.configure",
+                json!({"backend": "chatgpt-web", "patch": {"maxAgents": 1}}),
+            )
+            .await;
+        assert!(r.get("backends").is_some(), "{r}");
+        tokio::time::sleep(Duration::from_millis(700)).await;
+    }
+    assert_eq!(
+        seam.preflights.load(Ordering::SeqCst),
+        1,
+        "writes within the minimum gap start no further probe"
+    );
+    h.shutdown().await;
+}

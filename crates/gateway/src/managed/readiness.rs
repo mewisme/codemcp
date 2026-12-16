@@ -18,6 +18,9 @@ const READY_TTL: Duration = Duration::from_secs(60);
 const READY_FAIL_TTL: Duration = Duration::from_secs(5);
 /// How old a result may get, and how often a backend is probed on its own, before the background check runs again.
 const AUTO_PROBE_TTL: Duration = Duration::from_secs(300);
+/// The least time between two background probes of one backend, whatever changed in between (a settings write, the
+/// account flipping): a probe starts a browser, so it must never run in a loop.
+const AUTO_PROBE_MIN_GAP: Duration = Duration::from_secs(60);
 
 use super::backends::item;
 
@@ -102,10 +105,7 @@ impl ManagedRuntime {
 
     pub(super) fn invalidate(&self) {
         lock(&self.ready).clear();
-        // The settings changed: the next tick may check again without waiting for the interval.
-        for s in lock(&self.auto).values_mut() {
-            s.last = None;
-        }
+        // The settings changed: the next tick may check again once the minimum gap since the last probe has passed.
     }
 
     /// The background readiness check, run by the watchdog tick: a backend that can be probed on its own (see
@@ -124,12 +124,13 @@ impl ManagedRuntime {
             if !eligible || st.in_flight {
                 continue;
             }
-            let due = if flipped {
-                !matches!(cached, Some((true, age)) if age < AUTO_PROBE_TTL)
-            } else {
-                cached.is_none_or(|(_, age)| age >= AUTO_PROBE_TTL)
-                    && st.last.is_none_or(|t| t.elapsed() >= AUTO_PROBE_TTL)
-            };
+            let spaced = st.last.is_none_or(|t| t.elapsed() >= AUTO_PROBE_MIN_GAP);
+            let due = spaced
+                && if flipped {
+                    !matches!(cached, Some((true, age)) if age < AUTO_PROBE_TTL)
+                } else {
+                    cached.is_none_or(|(_, age)| age >= AUTO_PROBE_TTL)
+                };
             if !due {
                 continue;
             }
