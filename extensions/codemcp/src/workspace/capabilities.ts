@@ -39,6 +39,7 @@ export function hostCapabilities(f: HostFacts): CapabilityRow[] {
     needsNative("host.regex", "Linear-time regular-expression search", api?.RegexSearch !== undefined),
     needsNative("host.minimizer", "Command output condensing", typeof api?.minimizeOutput === "function"),
     needsNative("host.memory", "Workspace memory", api?.MemoryStore !== undefined),
+    needsNative("host.plans", "Work plans", api?.PlanStore !== undefined),
     needsNative("host.agents", "Chat task engine", api?.AgentEngine !== undefined),
     needsNative("host.isolation", "Isolated copies for experiments", typeof api?.isolationCreate === "function"),
     { id: "host.changes", domain: "capabilities", label: "Change journal (who edited which lines)", source: "workspace-host", state: "available" },

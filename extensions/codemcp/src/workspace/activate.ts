@@ -5,6 +5,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import * as vscode from "vscode";
 import { IDENTITY } from "./build.js";
 import type { MemoryHandle } from "./catalog.js";
+import type { PlanHandle } from "./plans.js";
 import type { AgentEngineHandle } from "./native.js";
 import { WorkspaceHost } from "./host.js";
 import { vscodeEditor } from "./editor.js";
@@ -63,6 +64,20 @@ export function createWorkspaceRuntime(context: vscode.ExtensionContext): Worksp
       mkdirSync(dir, { recursive: true });
       h = new api.MemoryStore(path.join(dir, `${identity.replace(/:/g, "_")}.sqlite`), identity);
       memoryHandles.set(identity, h);
+    }
+    return h;
+  };
+  // One work-plan database per workspace identity, in the same private storage.
+  const planHandles = new Map<string, PlanHandle>();
+  const openPlans = (identity: string): PlanHandle | undefined => {
+    const api = native.api;
+    if (!api?.PlanStore || !/^[A-Za-z0-9:_-]{1,128}$/.test(identity)) return undefined;
+    let h = planHandles.get(identity);
+    if (!h) {
+      const dir = path.join(context.globalStorageUri.fsPath, "plans");
+      mkdirSync(dir, { recursive: true });
+      h = new api.PlanStore(path.join(dir, `${identity.replace(/:/g, "_")}.sqlite`), identity);
+      planHandles.set(identity, h);
     }
     return h;
   };
@@ -136,6 +151,7 @@ export function createWorkspaceRuntime(context: vscode.ExtensionContext): Worksp
     scratch: path.join(context.globalStorageUri.fsPath, "scratch"),
     agents,
     memory: (identity) => openMemory(identity),
+    plans: (identity) => openPlans(identity),
     facts: {
       remoteName: vscode.env.remoteName ?? null,
       platform: process.platform,
@@ -148,7 +164,7 @@ export function createWorkspaceRuntime(context: vscode.ExtensionContext): Worksp
   });
   context.subscriptions.push(
     settingsWatch,
-    { dispose: () => { provisioning.abort(); assets.dispose(); setActiveAssetManager(undefined); void host.unbind(); host.dispose(); for (const h of memoryHandles.values()) h.close(); memoryHandles.clear(); for (const h of engines.values()) h.close(); engines.clear(); } },
+    { dispose: () => { provisioning.abort(); assets.dispose(); setActiveAssetManager(undefined); void host.unbind(); host.dispose(); for (const h of memoryHandles.values()) h.close(); memoryHandles.clear(); for (const h of planHandles.values()) h.close(); planHandles.clear(); for (const h of engines.values()) h.close(); engines.clear(); } },
   );
   return host;
 }

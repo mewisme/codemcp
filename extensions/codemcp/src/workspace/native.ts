@@ -40,6 +40,8 @@ export interface NativeApi {
   /** Matcher of an agent's path policy (absent in an older native module: a call that carries a policy is refused). */
   PathPolicy?: PathMatcherFactory;
   MemoryStore: new (path: string, identity: string) => { call(method: string, argsJson: string, principal: string): string; close(): void };
+  /** Work-plan database (absent in an older native module: plans are then unavailable). */
+  PlanStore?: new (path: string, identity: string) => { call(method: string, argsJson: string, principal: string): string; close(): void };
 }
 
 /** The NAPI AstCache: the same queries as the module functions, over a bounded parse cache. */

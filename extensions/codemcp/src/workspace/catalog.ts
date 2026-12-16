@@ -34,6 +34,7 @@ import type { EvalManager } from "./eval/manager.js";
 import type { AssetManager } from "./assets/index.js";
 import type { HostStatus } from "./help.js";
 import { PATH_DENIED, assertPathClass, type PathClass, type PathFilter } from "./pathpolicy.js";
+import { callPlan, requirePlans, workspaceIdentityHash, type PlanOpener } from "./plans.js";
 
 /** One workspace's private memory database (the NAPI MemoryStore). */
 export interface MemoryHandle {
@@ -48,6 +49,8 @@ export interface ToolCtx {
   signal: AbortSignal;
   /** Opens the memory database of a workspace identity; undefined when the native module is unavailable. */
   memory: (identity: string) => MemoryHandle | undefined;
+  /** Opens the work-plan database of a workspace identity; undefined (or absent) when the native module is unavailable. */
+  plans?: PlanOpener | undefined;
   context: ContextCache;
   /** Opens the agent engine of a workspace identity; undefined when the native module is unavailable. */
   agents: (identity: string) => AgentEngineHandle | undefined;
