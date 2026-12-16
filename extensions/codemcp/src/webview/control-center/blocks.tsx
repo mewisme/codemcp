@@ -14,7 +14,6 @@ import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from "@/co
 import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -298,10 +297,9 @@ export function BlockView({ b }: { b: Block }): React.ReactNode {
     }
     case "pre":
       return (
-        <ScrollArea role="region" aria-label={b.label} tabIndex={0} className="my-2 max-h-96 rounded-md border bg-muted">
+        <div role="region" aria-label={b.label} tabIndex={0} className="my-2 max-h-96 overflow-auto rounded-md border bg-muted focus-visible:ring-2 focus-visible:ring-ring">
           <pre className="m-0 p-3 font-mono text-xs whitespace-pre-wrap [overflow-wrap:anywhere]">{b.text}</pre>
-          <ScrollBar orientation="horizontal" />
-        </ScrollArea>
+        </div>
       );
     case "steps": {
       const Tag = b.bullets === true ? "ul" : "ol";
