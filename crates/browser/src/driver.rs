@@ -529,10 +529,11 @@ pub(crate) async fn shared_conn(
 }
 
 /// The Firefox preferences that send every connection (loopback and names alike) through the filtering proxy, which
-/// resolves names itself and connects to the address it checked.
+/// resolves names itself and connects to the address it checked. A kept profile stores the preferences of its last run, so
+/// a browser that connects directly must say so: otherwise it keeps pointing at the proxy port of an earlier gateway.
 fn proxy_prefs(proxy: Option<std::net::SocketAddr>) -> Vec<(String, Value)> {
     let Some(addr) = proxy else {
-        return Vec::new();
+        return vec![("network.proxy.type".to_owned(), json!(0))];
     };
     let (host, port) = (addr.ip().to_string(), i64::from(addr.port()));
     vec![
@@ -554,4 +555,21 @@ fn proxy_prefs(proxy: Option<std::net::SocketAddr>) -> Vec<(String, Value)> {
             json!(0),
         ),
     ]
+}
+
+#[cfg(test)]
+mod proxy_pref_tests {
+    use super::proxy_prefs;
+    use serde_json::json;
+
+    #[test]
+    fn a_direct_browser_overrides_the_proxy_a_kept_profile_remembers() {
+        assert_eq!(
+            proxy_prefs(None),
+            vec![("network.proxy.type".to_owned(), json!(0))]
+        );
+        let on = proxy_prefs(Some("127.0.0.1:4000".parse().unwrap()));
+        assert!(on.contains(&("network.proxy.type".to_owned(), json!(1))));
+        assert!(on.contains(&("network.proxy.http_port".to_owned(), json!(4000))));
+    }
 }
