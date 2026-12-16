@@ -13,6 +13,10 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
   agent limit. Two owner ceilings keep subagents on mid-tier models: `maxModelTier` (default 3, balanced; flagships such as
   Astra, Carbon and the `Pro` variants need 4) and `maxEffort` (default `high`), set per backend from the Backends page or
   `managed.configure`.
+- **Permission prompts allowed for managed web agents**: while a managed agent runs, the driver presses the provider's own
+  allow button (found by meaning, in dialogs and the newest answer, never a refusal) when ChatGPT or Gemini asks to approve
+  a tool call or to turn the connector on. The gateway's policy remains the guard; a prompt it cannot recognise still ends
+  the attempt as `provider_approval_pending`.
 - **Camoufox browser** for the browser tools, managed web agents and provider sign-in: one Rust-native runtime drives the
   modified Firefox over its automation pipe, with no Node, Python or Playwright. The browser is downloaded and verified from
   Runtimes & Assets (never bundled in the extension). Three isolated profile kinds (agent accounts, persisted tool profiles you

@@ -110,8 +110,10 @@ A web backend needs, in the provider you use:
    [connections](../connections/overview.md)), added in the provider, and its name entered as `connectorName` in the backend's
    settings. Each web backend's card on the Agent backends page has a **Connector** section with **Set connector name** (the default is `CodeMCP` for `gemini-web`; `chatgpt-web` asks when you turn it on), and a folded **More settings** with the number of agents at once. The owner-only request `managed.configure {backend: "<id>", patch: {connectorName: "..."}}` does the same.
 2. **All tools of that connector allowed.** CodeMCP offers one connector for everything and enforces the control itself, in the
-   gateway. If the provider asks you to approve every tool call (set the connector's tools to *Always allow* in ChatGPT or Gemini), the agent stalls and the attempt ends as `provider_approval_pending`. CodeMCP never clicks the
-   provider's approval buttons.
+   gateway. While a managed agent runs, CodeMCP presses the provider's own allow button (recognised by its meaning, in a dialog or
+   in the newest answer; never a refusal) every time the provider asks to approve a tool call or to turn the connector on, so
+   you do not have to. A prompt it cannot recognise stalls the agent, and the attempt ends as `provider_approval_pending`;
+   setting the connector's tools to *Always allow* in the provider avoids it.
 3. **You signed in** (the backend's **account**, above) to the provider in Camoufox, in the headed profile of that account. CodeMCP never signs in for you, never reads a cookie and never solves a challenge.
 4. **Enable** the backend: the dialog repeats the terms risk (*This backend drives ChatGPT in a browser. The provider's terms may not
    permit automated use. This is your decision and your risk; …*). Cancel is the default; **I understand, enable** stores the

@@ -37,6 +37,15 @@ pub(crate) fn prelude() -> (&'static str, String) {
     ("PRELUDE", PRELUDE.to_owned())
 }
 
+/// The script that allows a provider permission prompt (answer: [`crate::ApproveResult`]); `assistant_turn` is the
+/// site's selector for an assistant turn.
+pub(crate) fn approve_js(assistant_turn: &str) -> String {
+    render(
+        include_str!("approve.js"),
+        &[prelude(), ("ASSISTANT_TURN", js(assistant_turn))],
+    )
+}
+
 /// Whether `s` still holds an unrendered `__UPPER` placeholder (for tests).
 #[cfg(test)]
 pub(crate) fn has_placeholder(s: &str) -> bool {

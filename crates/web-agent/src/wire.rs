@@ -32,8 +32,11 @@ pub struct Snapshot {
     pub session_expired: bool,
     /// The site shows a terminal response error.
     pub upstream_error: bool,
+    /// The page's own words for that error (at most 200 characters; empty when it shows none).
+    pub notice: String,
     /// The provider is asking the person to approve or confirm something (a tool-call confirmation, for example).
-    /// The driver never clicks it: it reports [`crate::Phase::ProviderApprovalPending`] and keeps waiting.
+    /// The driver allows it (see `SiteAdapter::approve_script`); one it cannot allow is reported as
+    /// [`crate::Phase::ProviderApprovalPending`] while the driver keeps waiting.
     pub provider_approval_pending: bool,
     /// What the page shows about privacy/history, as a short machine word the adapter chooses (`history_on`,
     /// `history_off`, `temporary`, `unknown`); empty when the site reports nothing.

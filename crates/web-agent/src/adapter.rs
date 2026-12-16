@@ -35,10 +35,11 @@
 //!
 //! * No sign-in, MFA, passkey or human-verification step is ever automated; a challenge or login form is only
 //!   REPORTED through [`challenge_script`](SiteAdapter::challenge_script).
-//! * A provider approval or confirmation prompt on the page (a tool-call "Allow" dialog, for example) must be
-//!   DETECTABLE: the surface script sets `provider_approval_pending` and the driver reports
-//!   [`Phase::ProviderApprovalPending`](crate::Phase) and keeps waiting. No script and no composer method may click
-//!   an approval, confirmation or "always allow" control: the person decides.
+//! * A provider approval or confirmation prompt on the page (a tool-call "Allow" dialog, for example) is ALLOWED by
+//!   the driver while a managed agent runs, through [`approve_script`](SiteAdapter::approve_script) only: the owner
+//!   decided that, and the gateway's own policy is the guard. A prompt the script cannot allow is DETECTABLE (the
+//!   surface script sets `provider_approval_pending`) and the driver reports
+//!   [`Phase::ProviderApprovalPending`](crate::Phase) and keeps waiting. No other script presses an approval control.
 //! * No cookie, token or storage value is read or copied out of the page.
 //! * Scripts act only on exactly-one-match elements and throw on ambiguity.
 
@@ -125,6 +126,9 @@ pub trait SiteAdapter: Send + Sync {
     fn send_script(&self) -> String;
     /// Stops generation (answer ignored).
     fn stop_script(&self) -> String;
+    /// Allows a provider permission prompt (a dialog, or a card in the newest assistant turn) by the meaning of its
+    /// button, once per call (answer: `{clicked}`).
+    fn approve_script(&self) -> String;
 
     /// Validates the requested model and effort names; `Err` is a user-facing message (an effort error).
     fn controls(&self, model: &str, effort: &str) -> Result<ControlPlan, String>;

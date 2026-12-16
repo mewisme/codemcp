@@ -317,7 +317,8 @@ struct Live {
 
 impl Live {
     /// Runs one driver turn. A page that waits for the person's approval for longer than the no-completion grace ends
-    /// the attempt with reason `provider_approval_pending`: nothing is ever clicked for the person.
+    /// the attempt with reason `provider_approval_pending`: the driver allows the prompts it recognises, so this is a
+    /// prompt it could not allow.
     async fn run_turn(
         &self,
         turn: impl Future<Output = Result<TurnResult, DriverError>> + Send,
@@ -340,7 +341,7 @@ impl Live {
                                     retryable: false,
                                     reason: Some("provider_approval_pending".to_owned()),
                                     detail: Some(
-                                        "the page waited for an approval that nobody gave; nothing was approved for you"
+                                        "the page waited for a permission prompt the driver could not allow"
                                             .to_owned(),
                                     ),
                                     ..ExitInfo::default()

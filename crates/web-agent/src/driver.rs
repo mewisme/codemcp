@@ -85,7 +85,7 @@ pub enum Phase {
     /// A tool call was observed.
     ToolActive,
     /// The provider is asking the person to approve something on the page. Reported each time the wait begins; the
-    /// driver never clicks it and keeps waiting (within the turn deadline).
+    /// driver could not allow it and keeps waiting (within the turn deadline).
     ProviderApprovalPending,
     /// The page no longer waits for an approval (the person decided).
     ProviderApprovalCleared,
@@ -247,12 +247,23 @@ struct Inner {
     request: TurnRequest,
 }
 
+/// Most permission prompts the driver allows within one turn.
+const MAX_APPROVALS_PER_TURN: u32 = 40;
+
+/// What the approve script did.
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(default)]
+struct ApproveResult {
+    clicked: bool,
+}
+
 /// Drives one fresh chat in one tab. Share it behind an `Arc`; `cancel` may be called while a turn runs.
 pub struct Driver {
     tab: Arc<dyn Tab>,
     site: Arc<dyn SiteAdapter>,
     opts: DriverOptions,
     surface_js: String,
+    approve_js: String,
     op: tokio::sync::Mutex<()>,
     inner: Mutex<Inner>,
     cancel: watch::Sender<bool>,
@@ -267,11 +278,13 @@ impl Driver {
     ) -> Result<Self, OptionsError> {
         opts.validate()?;
         let surface_js = site.surface_script();
+        let approve_js = site.approve_script();
         Ok(Self {
             tab,
             site,
             opts,
             surface_js,
+            approve_js,
             op: tokio::sync::Mutex::new(()),
             inner: Mutex::new(Inner {
                 started: false,
@@ -571,7 +584,15 @@ impl Driver {
             return Err(DriverError::new(
                 ErrorCode::Upstream,
                 op,
-                format!("{} displayed a terminal response error", self.site.name()),
+                if s.notice.is_empty() {
+                    format!("{} displayed a terminal response error", self.site.name())
+                } else {
+                    format!(
+                        "{} displayed a terminal response error: {}",
+                        self.site.name(),
+                        s.notice
+                    )
+                },
             ));
         }
         if !s.origin.is_empty() && s.origin != self.site.origin() {
@@ -1106,6 +1127,7 @@ impl Driver {
         let mut missing_since: Option<Instant> = None;
         let mut tool_observed = false;
         let mut approval_pending = false;
+        let mut approvals = 0u32;
         loop {
             match self.wake(deadline).await {
                 Wake::Cancelled => return Err(Self::cancelled_error(op)),
@@ -1118,9 +1140,21 @@ impl Driver {
                 Wake::Tick => {}
             }
             let s = self.inspect_healthy(op, deadline).await?;
+            // The owner allows provider permission prompts for a managed agent; the gateway's policy is the guard. A
+            // click is followed by a fresh look at the page, and the number of clicks in one turn is bounded.
+            if approvals < MAX_APPROVALS_PER_TURN
+                && (s.provider_approval_pending || s.tool_active || s.generating)
+                && let Ok(a) = self
+                    .eval::<ApproveResult>(&self.approve_js, self.opts.control_timeout)
+                    .await
+                && a.clicked
+            {
+                approvals += 1;
+                continue;
+            }
             if s.provider_approval_pending {
-                // The provider waits for the person: it is reported once, never clicked, and no proof timer runs
-                // while it waits (the turn deadline still bounds the wait).
+                // No allow control could be pressed (only a refusal, or one that is not recognised): it is reported
+                // once and no proof timer runs while it waits (the turn deadline still bounds the wait).
                 if !approval_pending {
                     approval_pending = true;
                     self.phase(Phase::ProviderApprovalPending);

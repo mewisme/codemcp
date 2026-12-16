@@ -98,6 +98,9 @@ impl SiteAdapter for ChatGpt {
     fn stop_script(&self) -> String {
         scripts::stop_js()
     }
+    fn approve_script(&self) -> String {
+        crate::sites::script::approve_js(selectors::ASSISTANT_TURN)
+    }
     fn controls(&self, model: &str, effort: &str) -> Result<ControlPlan, String> {
         let (model, effort) = (model.trim(), effort.trim());
         if model.is_empty() && effort.is_empty() {

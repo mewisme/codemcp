@@ -130,56 +130,19 @@ async fn a_missing_or_wrong_app_blocks_the_send_and_never_presses_a_blind_enter(
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_confirmation_prompt_is_detected_and_never_clicked() {
+async fn a_confirmation_prompt_is_allowed_by_meaning_and_a_refusal_is_never_pressed() {
     let Some(e) = env("approval").await else {
         return;
     };
     e.fx.set(json!({"approval": true}));
-    let phases = Arc::new(Mutex::new(Vec::new()));
-    let p = phases.clone();
-    let mut o = e.options();
-    o.on_phase = Some(Arc::new(move |ph| p.lock().unwrap().push(ph)));
-    let d = Arc::new(Driver::new(e.tab.clone(), e.site(), o).unwrap());
-    let run = {
-        let d = d.clone();
-        tokio::spawn(async move { d.start(request()).await })
-    };
-    let mut seen = false;
-    for _ in 0..200 {
-        if phases
-            .lock()
-            .unwrap()
-            .contains(&Phase::ProviderApprovalPending)
-        {
-            seen = true;
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    assert!(
-        seen,
-        "confirmation not detected: {:?}",
-        phases.lock().unwrap()
-    );
-    tokio::time::sleep(Duration::from_millis(700)).await;
-    assert_eq!(
-        e.fx.approval_clicks(),
-        0,
-        "the driver clicked a confirmation"
-    );
-    e.tab
-        .evaluate("document.dispatchEvent(new Event(\"mock-approve\"))")
+    let d = Driver::new(e.tab.clone(), e.site(), e.options()).unwrap();
+    let r = d
+        .start(request())
         .await
-        .unwrap();
-    let r = run.await.unwrap().expect("turn after the person confirmed");
+        .expect("turn after the prompt was allowed");
     assert_eq!(r.state, TurnState::Final);
-    assert!(
-        phases
-            .lock()
-            .unwrap()
-            .contains(&Phase::ProviderApprovalCleared)
-    );
-    assert_eq!(e.fx.approval_clicks(), 0);
+    // Exactly one press: the Confirm button, never Cancel.
+    assert_eq!(e.fx.approval_clicks(), 1);
     assert_eq!(e.fx.sends().len(), 1);
     e.done().await;
 }

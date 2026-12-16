@@ -7,8 +7,8 @@
 //! * No cookie, token or storage value is read; the sign-in proof is the page itself (an account control and no
 //!   `Sign in` link). No account name or email is read.
 //! * No sign-in, MFA, CAPTCHA or challenge is automated; a challenge or login is only reported.
-//! * It never clicks a confirmation or approval: Google requires MANUAL confirmation for write actions, so a visible
-//!   prompt sets `provider_approval_pending` and the driver waits for the person. Because of that the backend's scope
+//! * A confirmation or approval is allowed only by the shared approve script (the owner decided that; the gateway's
+//!   policy is the guard). One it cannot allow sets `provider_approval_pending` and the driver waits. The backend's scope
 //!   ceiling is read-only (see the gateway's site profile).
 //!
 //! # Verified and unverified
@@ -109,6 +109,9 @@ impl SiteAdapter for Gemini {
     }
     fn stop_script(&self) -> String {
         scripts::stop_js()
+    }
+    fn approve_script(&self) -> String {
+        crate::sites::script::approve_js(selectors::ASSISTANT_TURN)
     }
     fn controls(&self, model: &str, effort: &str) -> Result<ControlPlan, String> {
         let (model, effort) = (model.trim(), effort.trim());

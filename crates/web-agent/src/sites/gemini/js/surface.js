@@ -18,7 +18,7 @@ const generating=stops.length>=1;
 const lastUser=users.length?norm(users[users.length-1].textContent):'';
 const tool=generating&&latest?[...latest.querySelectorAll(__TOOL__)].filter(visible).some(el=>{const t=norm(el.textContent);return t!==''&&lastUser.includes(t);}):false;
 const alerts=[...document.querySelectorAll(__ALERTS__)].filter(visible).map(el=>norm(el.textContent));
-// A confirmation prompt (Google asks the person to confirm write actions) is only DETECTED, never clicked.
+// A confirmation prompt (Google asks to confirm write actions) is DETECTED here; the approve script presses it.
 const scopes=[...document.querySelectorAll(__APPROVAL__)].filter(visible);if(latest)scopes.push(latest);
 const approvalWords=/^(confirm|allow once|always allow|allow always|allow|approve|deny|don.?t allow|decline|reject)$/i;
 const approval=scopes.some(scope=>[...scope.querySelectorAll('button,[role="button"]')].filter(visible).some(b=>approvalWords.test(norm(b.innerText||b.textContent))));
@@ -28,4 +28,4 @@ return {origin:location.origin,path:location.pathname,fresh_surface:location.ori
 rate_limited:alerts.some(t=>/too many requests|rate limit|reached (your|the) .{0,40}limit|usage limit|try again later/i.test(t)),
 session_expired:alerts.some(t=>/session (has )?expired|(log|sign) in again/i.test(t)),
 upstream_error:alerts.some(t=>/something went wrong|an error occurred|couldn.?t (complete|process)|unable to (send|respond)/i.test(t))||[...document.querySelectorAll(__RETRY__)].some(visible),
-provider_approval_pending:approval,privacy};})()
+provider_approval_pending:approval,privacy,notice:(()=>{const hit=alerts.find(t=>/something went wrong|an error occurred|couldn.?t (complete|process)|unable to (send|respond)/i.test(t));if(hit)return hit.slice(0,200);const r=[...document.querySelectorAll(__RETRY__)].find(visible);return r?norm((r.closest('[role="alert"],model-response,[data-test-id="model-response"]')||r.parentElement||r).textContent).slice(0,200):'';})()};})()

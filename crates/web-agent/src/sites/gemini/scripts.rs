@@ -1,6 +1,6 @@
 //! The scripts that read and operate Gemini's page (`js/*.js`, `__NAME__` placeholders, built from `selectors.rs`).
-//! Scripts only act on exactly-one-match elements and throw on ambiguity. No script clicks a confirmation, an
-//! approval or an "allow" control.
+//! Scripts only act on exactly-one-match elements and throw on ambiguity. Only the shared approve script (`approve.js`)
+//! presses a confirmation or an "allow" control, because the owner allows provider permission prompts.
 
 use super::selectors as sel;
 use crate::sites::script::{js, prelude, render};
