@@ -42,7 +42,7 @@ const sections: Record<string, readonly SectionSpec[]> = {
     { id: "retention", label: () => t("web.forms.sections.retention"), fields: ["logs.autoCleanup", "logs.retentionHours"] },
   ],
   "settings.general": [
-    { id: "general", label: () => t("web.forms.sections.general"), fields: ["language", "approvals.timeoutSeconds"] },
+    { id: "general", label: () => t("web.forms.sections.general"), fields: ["language", "approvals.timeoutSeconds", "approvals.notifyWhenUnfocused"] },
     { id: "tools", label: () => t("web.forms.sections.developer_tools"), fields: ["ast.downloadGrammars"] },
   ],
   "settings.connections": [

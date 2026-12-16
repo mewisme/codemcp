@@ -103,7 +103,7 @@ Managed agent tự làm việc, không có người ngồi trước bàn phím, 
 
 | Nhóm | Setting |
 | --- | --- |
-| MCP & Security | `codemcp.approvals.timeoutSeconds` (áp dụng khi gateway restart) |
+| MCP & Security | `codemcp.approvals.timeoutSeconds` (áp dụng khi gateway restart), `codemcp.approvals.notifyWhenUnfocused` |
 | Tunnels | `codemcp.openai.*`, `codemcp.cloudflare.*`; secret không phải settings; `cloudflaredPath`/`cloudflaredSha256`/`named.originPort` deprecated; authMode `access`/`oauth` |
 | Local MCP | `codemcp.localHttp.enabled` (machine scope, off mặc định, không socket/token/descriptor) |
 | Runtimes/downloads | `codemcp.eval.bun.enabled`, `.releaseChannel`, `.version`; `codemcp.eval.python.enabled`, `.interpreter`; `codemcp.assets.autoDownload`, `.updateCheckIntervalHours`, `.maxCacheSizeMB` |

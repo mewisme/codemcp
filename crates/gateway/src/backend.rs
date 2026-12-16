@@ -215,6 +215,10 @@ impl HubBackend {
             payload,
             self.hub.cfg.approval_timeout,
         );
+        let _attention = self
+            .hub
+            .attention
+            .watch(&env.window_instance_id, crate::attention::Need::Approval);
         let mut from_telegram = false;
         let asked = match offer.as_mut() {
             Some(o) => {

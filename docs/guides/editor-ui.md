@@ -174,7 +174,7 @@ the block is escaped like the rest of the page, and the decision rules are uncha
 
 | Category | Settings |
 | --- | --- |
-| MCP & Security | `codemcp.approvals.timeoutSeconds` (applies when the gateway next starts) |
+| MCP & Security | `codemcp.approvals.timeoutSeconds` (applies when the gateway next starts), `codemcp.approvals.notifyWhenUnfocused` |
 | Tunnels | `codemcp.openai.*`, `codemcp.cloudflare.*` (secrets are never settings; `cloudflaredPath`, `cloudflaredSha256` and `named.originPort` are deprecated and ignored; `named.authMode` is `access` or `oauth`) |
 | Local MCP | `codemcp.localHttp.enabled` (machine scope, default off: no socket, token or `mcp-endpoint.json` while off) |
 | Runtimes & downloads | `codemcp.eval.bun.enabled`, `.releaseChannel`, `.version`; `codemcp.eval.python.enabled`, `.interpreter`; `codemcp.assets.autoDownload`, `.updateCheckIntervalHours`, `.maxCacheSizeMB` ([Runtimes & Assets](runtimes-and-assets.md)) |

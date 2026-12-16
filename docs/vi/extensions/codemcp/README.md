@@ -119,6 +119,7 @@ Mở Command Palette và nhập **CodeMCP**.
 | --- | --- |
 | `codemcp.localHttp.enabled` | Endpoint HTTP loopback, mặc định off |
 | `codemcp.approvals.timeoutSeconds` | Thời gian chờ trước khi approval thành Deny |
+| `codemcp.approvals.notifyWhenUnfocused` | Thông báo hệ thống khi có quyết định đang chờ và cửa sổ ở nền |
 | `codemcp.browser.privateMode`, `codemcp.browser.agentMode`, `codemcp.browser.allowPrivateNetwork` | Phiên Camoufox riêng tư và trình duyệt của các backend agent bắt đầu thế nào, và phiên riêng tư có được vào mạng private hay không |
 | `codemcp.eval.python.enabled`, `codemcp.eval.bun.enabled` | Bật các eval runtime |
 | `codemcp.assets.autoDownload` | Cho Bun download tự động |

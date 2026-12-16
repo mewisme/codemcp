@@ -6,6 +6,7 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 
 ### Added
 
+- **System notification for a waiting prompt**: when an approval or an OAuth access request is open for 3 seconds in a VS Code window that is in the background, the gateway shows one operating-system notification (Windows toast, macOS `osascript`, Linux `notify-send`). It says only that something is waiting, never what. Setting `codemcp.approvals.notifyWhenUnfocused` (on by default); the window reports its focus through the owner method `attention.set`.
 - **Work plans and plan mode**: a plan is a workspace-owned Markdown document with a structured ledger (locked decisions with reasons and
   rejected alternatives, open items, risks, sources with evidence tags and the step graph), kept in a private store with immutable
   revisions and compare-and-swap writes. New tools `plan_list`, `plan_read`, `plan_history`, `plan_status`, `plan_lint`,

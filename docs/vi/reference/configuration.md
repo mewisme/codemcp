@@ -13,6 +13,7 @@ Cấu hình CodeMCP ngay trong VS Code: **Control Center → Settings** sửa m�
 | Setting | Kiểu | Mặc định | Phạm vi | Ý nghĩa |
 | --- | --- | --- | --- | --- |
 | `codemcp.language` | `auto` \| `en` \| `vi` | `auto` | application | Ngôn ngữ trang và thông báo của extension. `auto` theo ngôn ngữ VS Code; tên command/setting vẫn theo editor và trang đã mở đổi khi mở lại. |
+| `codemcp.approvals.notifyWhenUnfocused` | boolean | `true` | machine | Hiện thông báo hệ thống khi một approval hoặc yêu cầu truy cập chờ 3 giây mà cửa sổ này đang ở nền. Thông báo chỉ nói có việc đang chờ |
 | `codemcp.approvals.timeoutSeconds` | number | `120` | machine | Số giây chờ approval trước khi tự Deny; áp dụng sau lần khởi động gateway tiếp theo. |
 | `codemcp.localHttp.enabled` | boolean | `false` | machine | MCP HTTP loopback được bảo vệ bằng bearer; tắt thì không socket, không token, không `mcp-endpoint.json`. |
 | `codemcp.openai.enabled` | boolean | `false` | window | Kết nối OpenAI Secure MCP Tunnel. |

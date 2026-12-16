@@ -5,6 +5,7 @@
 //! it over an authenticated local pipe/socket served from [`run`]/[`conn`].
 
 pub mod accounts;
+pub mod attention;
 pub mod backend;
 pub mod browser_tools;
 pub mod cloudflare;

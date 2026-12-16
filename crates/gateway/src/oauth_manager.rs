@@ -1344,6 +1344,9 @@ async fn consent(hub: &Weak<Hub>, server: &OAuthServer, p: &PendingConsent) -> b
         "generation": generation,
         "expiresAtUnixMs": p.expires_ms,
     });
+    let _attention = hub
+        .attention
+        .watch(&window, crate::attention::Need::Consent);
     let Ok(answer) = hub
         .request_window(
             &window,

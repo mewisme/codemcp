@@ -326,6 +326,18 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     void coordination.request("browser.configure", { privateHeadless: payload.privateHeadless, agentHeadless: payload.agentHeadless, allowPrivateNetwork: payload.allowPrivateNetwork }).catch((err: unknown) => { browserSyncedFor = ""; log(`browser settings were not applied: ${problem(err)}`); });
   };
 
+  /** Tells the gateway whether this window has the focus and whether the owner wants a system notification for a waiting prompt. */
+  let attentionSyncedFor = "";
+  const syncAttention = (): void => {
+    const link = rt.snapshot().link;
+    if (link.state !== "attached") { attentionSyncedFor = ""; return; }
+    const payload = { enabled: cfg().get<boolean>("approvals.notifyWhenUnfocused", true), focused: vscode.window.state.focused };
+    const key = `${link.pid}:${JSON.stringify(payload)}`;
+    if (key === attentionSyncedFor) return;
+    attentionSyncedFor = key;
+    void coordination.request("attention.set", payload).catch((err: unknown) => { attentionSyncedFor = ""; log(`notification settings were not applied: ${problem(err)}`); });
+  };
+
   // The browser program (Camoufox) is provisioned here, in the half that owns the gateway: its own manager and storage, separate from
   // the workspace half's Bun manager. The gateway is told where the program is whenever the install or the gateway link changes.
   const camoufox = new CamoufoxAssets({
@@ -554,8 +566,10 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       if (ev.affectsConfiguration("codemcp.openai") || ev.affectsConfiguration("codemcp.cloudflare")) syncTunnel();
       if (ev.affectsConfiguration("codemcp.localHttp")) syncLocalHttp();
       if (ev.affectsConfiguration("codemcp.browser") || ev.affectsConfiguration("codemcp.providers")) syncBrowser();
+      if (ev.affectsConfiguration("codemcp.approvals.notifyWhenUnfocused")) syncAttention();
     }),
-    rt.onDidChange(() => { syncBrowser(); syncLocalHttp(); }),
+    vscode.window.onDidChangeWindowState(() => syncAttention()),
+    rt.onDidChange(() => { syncBrowser(); syncLocalHttp(); syncAttention(); }),
     rt.onDidChange(() => { if (rt.snapshot().link.state === "attached" && (tunnel.view().blocker === t("common.not_attached_to_the_gateway") || cloudflare.view().blocker === t("common.not_attached_to_the_gateway"))) syncTunnel(); }),
     vscode.commands.registerCommand("codemcp.cloudflare.setNamedToken", async () => {
       // The Control Center form is the primary path; the secure input box below stays as the fallback when the page cannot open.

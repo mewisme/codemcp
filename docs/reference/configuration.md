@@ -16,6 +16,7 @@ Machine scope means the value is read from user (machine) settings and is not ta
 | Setting | Type | Default | Scope | Purpose |
 | --- | --- | --- | --- | --- |
 | `codemcp.language` | `auto` \| `en` \| `vi` | `auto` | application | Language of CodeMCP's own pages and messages. `auto` follows the VS Code display language. Command and setting names always follow VS Code; open pages change when reopened |
+| `codemcp.approvals.notifyWhenUnfocused` | boolean | `true` | machine | Show a system notification when an approval or access request has been waiting for 3 seconds and this window is in the background. It says only that something is waiting |
 | `codemcp.approvals.timeoutSeconds` | number | `120` | machine | Seconds an approval prompt may stay unanswered before it counts as a denial. Applies when the gateway next starts |
 | `codemcp.localHttp.enabled` | boolean | `false` | machine | Loopback, bearer-protected MCP endpoint. Off means no listening socket, no token and no `mcp-endpoint.json` ([mcp.md](../connections/local-http.md)) |
 | `codemcp.openai.enabled` | boolean | `false` | window | Connect to your OpenAI Secure MCP Tunnel ([openai-tunnel.md](../connections/openai-tunnel.md)) |

@@ -103,6 +103,8 @@ pub struct Hub {
     pub ops: crate::operations::Operations,
     /// Running `eval` operations: what the calls made by their code are bound to.
     pub nested: Arc<crate::nested::LiveEvals>,
+    /// Announces a waiting prompt outside the editor when its window is in the background.
+    pub attention: Arc<crate::attention::Attention>,
     backend: std::sync::OnceLock<std::sync::Weak<crate::backend::HubBackend>>,
     info: std::sync::OnceLock<Value>,
     started: std::time::Instant,
@@ -199,6 +201,7 @@ impl Hub {
             plan_sessions: crate::plan_mode::PlanSessions::open(plan_sessions_store),
             ops: crate::operations::Operations::default(),
             nested: Arc::new(crate::nested::LiveEvals::default()),
+            attention: Arc::new(crate::attention::Attention::default()),
             backend: std::sync::OnceLock::new(),
             info: std::sync::OnceLock::new(),
             started: std::time::Instant::now(),
@@ -266,6 +269,7 @@ impl Hub {
         }
         self.trace_forget(window);
         self.viewer_forget(window);
+        self.attention.forget(window);
         self.broadcast();
     }
 
@@ -363,6 +367,7 @@ impl Hub {
                 Ok(json!({}))
             }
             "browser.configure" => self.browser_configure(&req.payload),
+            "attention.set" => self.attention_set(window, &req.payload),
             "browser.status" => Ok(self.browser_status()),
             "browser.test" => self.browser_test().await,
             m if m.starts_with("accounts.") => self.accounts_call(window, m, &req.payload).await,
@@ -417,6 +422,32 @@ impl Hub {
             "eval.toolCancel" => backend.nested_cancel(window, p),
             _ => backend.nested_list(window, p),
         }
+    }
+
+    /// `attention.set`: the window's focus and the owner's switch for system notifications. Both are optional
+    /// booleans; anything else is refused.
+    fn attention_set(&self, window: &str, p: &Value) -> Result<Value, ProtocolError> {
+        let bad = |m: &str| ProtocolError::new(ErrorCode::InvalidRequest, m);
+        let flag = |key: &str| match p.get(key) {
+            None => Ok(None),
+            Some(Value::Bool(b)) => Ok(Some(*b)),
+            Some(_) => Err(bad(&format!("{key} must be true or false"))),
+        };
+        if let Some(obj) = p.as_object()
+            && let Some(k) = obj
+                .keys()
+                .find(|k| !matches!(k.as_str(), "enabled" | "focused"))
+        {
+            return Err(bad(&format!("unknown attention setting `{k}`")));
+        }
+        let (enabled, focused) = (flag("enabled")?, flag("focused")?);
+        if let Some(on) = enabled {
+            self.attention.set_enabled(on);
+        }
+        if let Some(f) = focused {
+            self.attention.set_focused(window, f);
+        }
+        Ok(json!({}))
     }
 
     /// Applies the owner's browser settings. Only `camoufoxExecutable`, `privateHeadless`, `agentHeadless` and

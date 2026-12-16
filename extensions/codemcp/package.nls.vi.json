@@ -98,6 +98,7 @@
   "config.language.auto": "Theo ngôn ngữ hiển thị của VS Code",
   "config.language.en": "Tiếng Anh",
   "config.language.vi": "Tiếng Việt",
+  "config.approvals.notifyWhenUnfocused.description": "Hiện thông báo hệ thống khi có yêu cầu phê duyệt hoặc yêu cầu truy cập đang chờ mà cửa sổ VS Code này không ở phía trước. Thông báo chỉ nói có việc đang chờ, không nói là việc gì.",
   "config.approvals.timeoutSeconds.description": "Thời gian một yêu cầu phê duyệt được phép chờ mà không có phản hồi trước khi bị coi là từ chối. Áp dụng khi gateway khởi động lần tới.",
   "config.section.1.title": "CodeMCP: Tunnel",
   "config.openai.enabled.description": "Kết nối gateway CodeMCP của máy này với OpenAI Secure MCP Tunnel của bạn. Cần ID tunnel và khóa API được lưu bằng 'CodeMCP: OpenAI Tunnel: Đặt ID và khóa API'.",

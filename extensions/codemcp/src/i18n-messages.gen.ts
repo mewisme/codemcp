@@ -207,6 +207,7 @@ export interface Messages {
   "forms.registry.no_longer_used": undefined;
   "forms.registry.no_longer_used_codemcp_answers_cloudflare": undefined;
   "forms.registry.no_longer_used_codemcp_connects_to": undefined;
+  "forms.registry.notify_me_outside_the_editor_when_a": undefined;
   "forms.registry.oauth": undefined;
   "forms.registry.off_by_default_while_on_it": undefined;
   "forms.registry.older_downloaded_versions_are_removed_beyond": undefined;
@@ -259,6 +260,7 @@ export interface Messages {
   "forms.registry.what_every_command_process_test_run": undefined;
   "forms.registry.what_the_eval_tool_runs_on": undefined;
   "forms.registry.when_the_terminal_of_a_command": undefined;
+  "forms.registry.when_this_window_is_in_the": undefined;
   "forms.registry.whether_the_terminal_of_a_finished": undefined;
   "forms.registry.which_kinds_of_tools_callers_may": undefined;
   "forms.registry.who_may_call": undefined;
