@@ -15,9 +15,7 @@ pub use auto::{
     UserAction, WindowBroker, unsupported_reason,
 };
 
-use codemcp_browser::{
-    AdapterId, BrowserError, Manager, OpenExtras, OpenSpec, ProfileChoice, SessionInfo,
-};
+use codemcp_browser::{BrowserError, Manager, OpenExtras, OpenSpec, ProfileChoice, SessionInfo};
 use codemcp_web_agent::sites::{chatgpt::ChatGpt, claude::Claude, gemini::Gemini};
 use codemcp_web_agent::{AuthEvidence, ChallengeProbe, SessionTab, SiteAdapter, eval_json};
 use serde_json::{Value, json};
@@ -191,9 +189,7 @@ impl Status {
 pub struct AuthRecord {
     /// Account id (a web backend id; `provider` in the wire shape).
     pub account: String,
-    /// Backend the profile lives in (`integrated` or `external`).
-    pub adapter: Option<String>,
-    /// Opaque reference of the profile (a directory name for the installed browser, `editor` for the Integrated Browser).
+    /// Opaque reference of the profile (the account id: its Camoufox `managed-agent` profile).
     pub profile_ref: Option<String>,
     /// Stored status (the effective status also depends on the TTL and on whether a tab is open).
     pub status: Status,
@@ -211,7 +207,6 @@ impl AuthRecord {
     fn new(account: &str, now: u64) -> Self {
         Self {
             account: account.to_owned(),
-            adapter: None,
             profile_ref: None,
             status: Status::NotConnected,
             last_verified_at: None,
@@ -223,7 +218,7 @@ impl AuthRecord {
 
     fn to_json(&self) -> Value {
         json!({
-            "provider": self.account, "adapter": self.adapter, "profileRef": self.profile_ref, "status": self.status.as_str(),
+            "provider": self.account, "profileRef": self.profile_ref, "status": self.status.as_str(),
             "lastVerifiedAt": self.last_verified_at, "verificationMethod": self.verification_method,
             "lastErrorCode": self.last_error_code, "updatedAt": self.updated_at, "profileOwner": "local-user",
         })
@@ -233,13 +228,27 @@ impl AuthRecord {
         let account = v["provider"].as_str()?.to_owned();
         super::accounts::account(&account)?;
         let s = |k: &str| v[k].as_str().map(str::to_owned);
+        // A sign-in made in the removed Integrated or installed browser says nothing about the Camoufox profile: the
+        // account starts over. (The old browser's own profile directory is never touched.)
+        let legacy = matches!(v["adapter"].as_str(), Some("integrated" | "external"));
         Some(Self {
             account,
-            adapter: s("adapter"),
-            profile_ref: s("profileRef"),
-            status: Status::parse(v["status"].as_str().unwrap_or("")),
-            last_verified_at: v["lastVerifiedAt"].as_u64(),
-            verification_method: s("verificationMethod"),
+            profile_ref: if legacy { None } else { s("profileRef") },
+            status: if legacy {
+                Status::NotConnected
+            } else {
+                Status::parse(v["status"].as_str().unwrap_or(""))
+            },
+            last_verified_at: if legacy {
+                None
+            } else {
+                v["lastVerifiedAt"].as_u64()
+            },
+            verification_method: if legacy {
+                None
+            } else {
+                s("verificationMethod")
+            },
             last_error_code: s("lastErrorCode"),
             updated_at: v["updatedAt"].as_u64().unwrap_or(0),
         })
@@ -582,6 +591,11 @@ impl Accounts {
         m.is_alive(&s).then_some(s)
     }
 
+    /// Whether the person's sign-in tab of the account is open (it holds the account's browser profile).
+    pub fn login_open(&self, m: &Manager, id: &str) -> bool {
+        self.login_session(m, id).is_some()
+    }
+
     fn describe(&self, m: &Manager, p: &AccountDef, now: u64) -> Value {
         let rec = self.record(p.id);
         let tab = self.login_session(m, p.id).is_some();
@@ -617,16 +631,15 @@ impl Accounts {
         json!({"providers": ACCOUNTS.iter().map(|p| self.describe(m, p, now)).collect::<Vec<_>>()})
     }
 
-    /// Opens a provider session on `adapter`. Camoufox runs it in the provider's durable `managed-agent` profile (the
-    /// one the managed agents use too), visibly when `login`; the other backends keep their own profile handling.
+    /// Opens a provider session in the provider's durable `managed-agent` profile (the one the managed agents use
+    /// too), visibly when `login`.
     async fn open_provider(
         m: &Manager,
-        adapter: AdapterId,
         spec: OpenSpec<'_>,
         login: bool,
     ) -> Result<SessionInfo, BrowserError> {
-        match (adapter, spec.provider) {
-            (AdapterId::Camoufox, Some(provider)) => {
+        match spec.provider {
+            Some(provider) => {
                 m.open_with(
                     spec,
                     OpenExtras {
@@ -637,12 +650,12 @@ impl Accounts {
                 )
                 .await
             }
-            _ => m.open(spec).await,
+            None => m.open(spec).await,
         }
     }
 
     /// Opens (or reuses) the person's sign-in tab for a provider. The person authenticates by hand.
-    pub async fn login(&self, m: &Manager, window: &str, id: &str) -> Result<Value, AccountError> {
+    pub async fn login(&self, m: &Manager, id: &str) -> Result<Value, AccountError> {
         let p = account(id).ok_or(AccountError::Unknown)?;
         let gate = self.gate(id);
         let _g = gate.lock().await;
@@ -651,10 +664,9 @@ impl Accounts {
             return Ok(self.describe(m, p, now_ms()));
         }
         let settings = m.settings();
-        let adapter = settings.backend;
         // The mock-origin test mode (never set outside tests) runs without a window.
         let windowed = self.overrides.is_empty();
-        if adapter != AdapterId::Integrated && settings.headless && windowed {
+        if settings.headless && windowed {
             return Err(AccountError::NeedsUser(
                 "the browser is set to run without a window; signing in needs a visible window"
                     .to_owned(),
@@ -663,16 +675,12 @@ impl Accounts {
         let url = self.login_url(p);
         let session = Self::open_provider(
             m,
-            adapter,
             OpenSpec {
                 owner: USER_OWNER,
                 workspace: "",
                 generation: None,
-                window_id: window,
-                adapter,
                 provider: Some(p.id),
-                // Provider profiles are kept per provider and never shared; the Integrated Browser's storage belongs to the editor.
-                auth_profile: (adapter == AdapterId::External).then_some(p.id),
+                auth_profile: None,
                 task_id: None,
                 allowed_origins: None,
                 url: Some(&url),
@@ -687,12 +695,7 @@ impl Accounts {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(id.to_owned(), session.id);
         self.update(id, |r| {
-            r.adapter = Some(adapter.as_str().to_owned());
-            r.profile_ref = Some(if adapter == AdapterId::Integrated {
-                "editor".to_owned()
-            } else {
-                p.id.to_owned()
-            });
+            r.profile_ref = Some(p.id.to_owned());
             r.status = Status::LoginInProgress;
             r.last_error_code = None;
         })?;
@@ -813,8 +816,7 @@ impl Accounts {
         Ok(self.describe(m, p, now_ms()))
     }
 
-    /// Disconnects and deletes the profile CodeMCP owns for the installed browser. The Integrated Browser's storage
-    /// belongs to the editor and is not deleted here.
+    /// Disconnects and deletes the Camoufox profile CodeMCP owns for the account.
     pub async fn forget(
         &self,
         m: &Manager,
@@ -836,14 +838,10 @@ impl Accounts {
             }
         }
         self.update(id, |r| {
-            r.adapter = None;
             r.profile_ref = None;
         })?;
         let mut v = self.describe(m, p, now_ms());
         v["profileDeleted"] = json!(deleted && !dir.exists());
-        v["integratedStorageNote"] = json!(
-            "The Integrated Browser's data belongs to the editor; sign out on the website or clear browser data in the editor to remove it."
-        );
         Ok(v)
     }
 }
@@ -899,12 +897,7 @@ impl Accounts {
 
     /// Opens a NEW chat tab for one task attempt and shows whether the privacy mode is on BEFORE anything can be sent.
     /// CodeMCP never sends the prompt: the person does. Without the mode, nothing is allowed unless the person says so.
-    pub async fn chat_open(
-        &self,
-        m: &Manager,
-        window: &str,
-        spec: ChatSpec<'_>,
-    ) -> Result<Value, AccountError> {
+    pub async fn chat_open(&self, m: &Manager, spec: ChatSpec<'_>) -> Result<Value, AccountError> {
         let p = account(spec.account).ok_or(AccountError::Unknown)?;
         if !p.chat {
             return Err(AccountError::NeedsUser(format!(
@@ -941,23 +934,19 @@ impl Accounts {
                 ));
             }
         }
-        if tab && m.settings().backend != AdapterId::Integrated {
+        if tab {
             return Err(AccountError::NeedsUser(
                 "the sign-in tab still uses this provider's profile; finish it (Done) before a chat can open".to_owned(),
             ));
         }
-        let adapter = m.settings().backend;
         let session = Self::open_provider(
             m,
-            adapter,
             OpenSpec {
                 owner: USER_OWNER,
                 workspace: spec.workspace,
                 generation: Some(spec.generation),
-                window_id: window,
-                adapter,
                 provider: Some(p.id),
-                auth_profile: (adapter == AdapterId::External).then_some(p.id),
+                auth_profile: None,
                 task_id: Some(spec.agent_id),
                 allowed_origins: Some(vec![self.origin(p)]),
                 url: Some(&self.chat_start(p)),
@@ -1237,6 +1226,34 @@ mod tests {
     }
 
     #[test]
+    fn a_sign_in_made_in_a_removed_browser_starts_over_and_a_camoufox_one_is_kept() {
+        let d = dir("legacy");
+        let path = d.join("accounts.json");
+        std::fs::write(
+            &path,
+            r#"{"records":[
+                {"provider":"chatgpt-web","adapter":"external","profileRef":"chatgpt-web","status":"connected_verified","lastVerifiedAt":7},
+                {"provider":"claude-web","adapter":"integrated","profileRef":"editor","status":"login_in_progress"},
+                {"provider":"gemini-web","adapter":"camoufox","profileRef":"gemini-web","status":"connected_verified","lastVerifiedAt":9}]}"#,
+        )
+        .unwrap();
+        let a = Accounts::open(path, DEFAULT_TTL_MS, HashMap::new());
+        let old = a.record("chatgpt-web");
+        assert_eq!(
+            (old.status, old.last_verified_at, old.profile_ref),
+            (Status::NotConnected, None, None)
+        );
+        assert_eq!(a.record("claude-web").status, Status::NotConnected);
+        let kept = a.record("gemini-web");
+        assert_eq!(
+            (kept.status, kept.last_verified_at),
+            (Status::ConnectedVerified, Some(9))
+        );
+        assert!(kept.to_json().get("adapter").is_none());
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
     fn records_persist_without_secrets_and_ignore_garbage() {
         let d = dir("store");
         let path = d.join("accounts.json");
@@ -1245,7 +1262,6 @@ mod tests {
             r.status = Status::ConnectedVerified;
             r.last_verified_at = Some(42);
             r.verification_method = Some("in-context-ui".to_owned());
-            r.adapter = Some("external".to_owned());
             r.profile_ref = Some("claude-web".to_owned());
         })
         .unwrap();

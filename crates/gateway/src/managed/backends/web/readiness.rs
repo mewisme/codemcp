@@ -2,18 +2,12 @@
 //! nothing is sent. The wording comes from the site adapter (`name`, `surface_name`, `connector_setup`).
 
 use super::{MANAGED_OWNER, WebBackend, WebConfig, item};
-use codemcp_browser::AdapterId;
 use codemcp_web_agent::{ConnectorStatus, PreflightOptions, SessionTab, preflight_with};
 use serde_json::{Value, json};
-use std::path::Path;
 use std::time::Duration;
 
 impl WebBackend {
-    pub(super) async fn check_browser_side(
-        &self,
-        cfg: &WebConfig,
-        window: Option<&str>,
-    ) -> (Value, Vec<Value>, Value) {
+    pub(super) async fn check_browser_side(&self, cfg: &WebConfig) -> (Value, Vec<Value>, Value) {
         let not_checked = |key: &str, why: &str| {
             vec![
                 item(
@@ -78,58 +72,15 @@ impl WebBackend {
                     "the gateway is shutting down".to_owned(),
                 );
             };
-            if cfg.adapter == "integrated" {
-                let win = Self::window(&hub, window);
-                let status = hub.browser.status(Some(&win)).await;
-                let usable = status
-                    .iter()
-                    .find(|s| s.adapter == AdapterId::Integrated)
-                    .is_some_and(|s| s.state == "available");
-                if !usable {
-                    let why = status
-                        .iter()
-                        .find(|s| s.adapter == AdapterId::Integrated)
-                        .and_then(|s| s.reason.clone())
-                        .unwrap_or_else(|| "the Integrated Browser is not available".to_owned());
-                    return (
-                        item("browser", false, format!("browser unavailable: {why}")),
-                        not_checked("browser unavailable"),
-                        json!({}),
-                    );
-                }
-            } else if cfg.adapter == "camoufox" {
-                let installed = hub
-                    .browser
-                    .settings()
-                    .camoufox_executable
-                    .is_some_and(|p| p.is_file());
-                if !installed {
-                    return (
-                        item(
-                            "browser",
-                            false,
-                            "browser unavailable: the Camoufox browser is not installed (install it in Runtimes & Assets); nothing else is started in its place",
-                        ),
-                        not_checked("browser unavailable"),
-                        json!({}),
-                    );
-                }
-            } else if codemcp_browser::detect_executable(cfg.chrome_path.as_deref().map(Path::new))
-                .is_none()
-            {
-                return (
-                    item(
-                        "browser",
-                        false,
-                        "browser unavailable: no installed Chrome was found (set its path in Managed agents)",
-                    ),
-                    not_checked("browser unavailable"),
+            if !self.camoufox_installed() {
+                return browser_down(
+                    "web.browser_camoufox_missing",
                     json!({}),
+                    "browser unavailable: the Camoufox browser is not installed (install it in Runtimes & Assets); nothing else is started in its place".to_owned(),
                 );
             }
-            let win = Self::window(&hub, window);
             let generation = None;
-            let info = match self.open_tab(&hub, cfg, &win, "", generation, None).await {
+            let info = match self.open_tab(&hub, "", generation, None).await {
                 Ok(i) => i,
                 Err(e) => {
                     return browser_down(
@@ -146,7 +97,6 @@ impl WebBackend {
                 info.id.clone(),
             );
             let opts = PreflightOptions {
-                connector_app_id: cfg.connector_app_id.clone(),
                 surface_timeout: Duration::from_secs(20),
                 ..PreflightOptions::default()
             };

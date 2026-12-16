@@ -2,7 +2,7 @@
 //! through the site's adapter, whose model reaches CodeMCP through the owner's own connector.
 //!
 //! One [`WebBackend`] serves every site; a [`SiteProfile`] says which (ids, terms, scope ceiling, connector defaults,
-//! checks) and the profile's adapter knows the page. This module knows the connector, the browser adapters and tabs,
+//! checks) and the profile's adapter knows the page. This module knows the connector, the Camoufox browser and tabs,
 //! but no site. It holds no authority: the claim, the authority of a bound session and the one canonical completion
 //! live in the manager, and a final answer read from the page completes nothing.
 
@@ -13,7 +13,6 @@ mod sites;
 
 pub use config::{
     DEFAULT_NO_COMPLETION_GRACE_MS, DEFAULT_RESPONSE_GRACE_MS, MAX_AGENTS_LIMIT, WebConfig,
-    personal_browser_dirs, validate_user_data_dir,
 };
 pub use profile::SiteProfile;
 pub use sites::{CHATGPT_ID, CLAUDE_ID, GEMINI_ID};
@@ -25,9 +24,7 @@ use super::{
 use crate::hub::Hub;
 use crate::managed::config::backend_config_path;
 use codemcp_agents::managed::{AttemptPhase, BackendInfo, BackendKind, ExitInfo};
-use codemcp_browser::{
-    AdapterId, ManagedBrowser, OpenExtras, OpenSpec, ProfileChoice, SessionInfo,
-};
+use codemcp_browser::{OpenExtras, OpenSpec, ProfileChoice, SessionInfo};
 use codemcp_web_agent::{
     BootstrapInput, BootstrapTools, Driver, DriverError, DriverOptions, ErrorCode as DriverCode,
     Phase, PhaseFn, PreflightReport, SessionTab, SiteAdapter, TurnRequest, TurnResult,
@@ -138,69 +135,45 @@ impl WebBackend {
         self.hub.upgrade()
     }
 
-    fn browser_choice(&self, hub: &Hub, cfg: &WebConfig) -> (AdapterId, ManagedBrowser) {
-        let adapter = match cfg.adapter.as_str() {
-            "camoufox" => AdapterId::Camoufox,
-            "installed" => AdapterId::External,
-            _ => AdapterId::Integrated,
-        };
-        (
-            adapter,
-            ManagedBrowser {
-                exe: cfg.chrome_path.as_ref().map(PathBuf::from),
-                user_data_dir: cfg.user_data_dir.as_ref().map(PathBuf::from),
-                headless: hub.cfg.browser_headless && cfg.user_data_dir.is_none(),
-            },
-        )
+    /// The Camoufox browser is installed (an installed browser is a program that exists).
+    fn camoufox_installed(&self) -> bool {
+        self.hub().is_some_and(|h| {
+            h.browser
+                .settings()
+                .camoufox_executable
+                .is_some_and(|p| p.is_file())
+        })
     }
 
-    fn window(hub: &Hub, given: Option<&str>) -> String {
-        given
-            .map(str::to_owned)
-            .or_else(|| hub.lease().ok().and_then(|l| l.window_id))
-            .unwrap_or_default()
-    }
-
+    /// A tab in the provider's durable `managed-agent` Camoufox profile: the account the person signed in to. Nothing
+    /// else starts in its place when Camoufox is missing or the profile is busy.
     async fn open_tab(
         &self,
         hub: &Arc<Hub>,
-        cfg: &WebConfig,
-        window: &str,
         workspace: &str,
         generation: Option<u64>,
         task: Option<&str>,
     ) -> Result<SessionInfo, String> {
-        let (adapter, choice) = self.browser_choice(hub, cfg);
         let spec = OpenSpec {
             owner: MANAGED_OWNER,
             workspace,
             generation,
-            window_id: window,
-            adapter,
             provider: Some(self.profile.id),
             auth_profile: None,
             task_id: task,
             allowed_origins: None,
             url: None,
         };
-        let r = match adapter {
-            AdapterId::External => hub.browser.open_managed(spec, &choice).await,
-            // The provider's durable `managed-agent` profile: the account the person signed in to. Nothing else
-            // starts in its place when Camoufox is missing or the profile is busy.
-            AdapterId::Camoufox => {
-                hub.browser
-                    .open_with(
-                        spec,
-                        OpenExtras {
-                            profile: ProfileChoice::Managed(self.profile.id),
-                            ..OpenExtras::default()
-                        },
-                    )
-                    .await
-            }
-            AdapterId::Integrated => hub.browser.open(spec).await,
-        };
-        r.map_err(|e| e.to_string())
+        hub.browser
+            .open_with(
+                spec,
+                OpenExtras {
+                    profile: ProfileChoice::Managed(self.profile.id),
+                    ..OpenExtras::default()
+                },
+            )
+            .await
+            .map_err(|e| e.to_string())
     }
 
     fn options(&self, on_phase: PhaseFn) -> DriverOptions {
@@ -218,7 +191,6 @@ impl WebBackend {
     async fn acquire(
         &self,
         spec: &AttemptSpec,
-        cfg: &WebConfig,
         on_phase: PhaseFn,
     ) -> Result<(Arc<dyn AttemptDriver>, Option<String>, Option<TabGuard>), String> {
         if let Some(seam) = &self.seams.attempt {
@@ -228,12 +200,9 @@ impl WebBackend {
             return Err("too many managed browser tabs are open".to_owned());
         }
         let hub = self.hub().ok_or("the gateway is shutting down")?;
-        let window = Self::window(&hub, None);
         let info = self
             .open_tab(
                 &hub,
-                cfg,
-                &window,
                 &spec.workspace_identity,
                 spec.generation,
                 Some(&spec.agent_id),
@@ -334,7 +303,6 @@ struct Live {
     driver: Arc<dyn AttemptDriver>,
     session: Option<String>,
     connector_name: String,
-    connector_app_id: Option<String>,
     /// True while the page waits for the person to approve something (set by the driver's phases).
     approval: Arc<watch::Sender<bool>>,
     /// How long such a wait may last before the attempt ends (the backend's no-completion grace).
@@ -408,7 +376,6 @@ impl LiveAttempt for Live {
                 prompt: spec.task_prompt.clone(),
                 workspace_id: spec.workspace_identity.clone(),
                 connector_name: self.connector_name.clone(),
-                connector_app_id: self.connector_app_id.clone(),
                 require_connector: true,
                 ..TurnRequest::default()
             };
@@ -493,9 +460,28 @@ impl ManagedBackend for WebBackend {
     }
 
     fn unchecked_items(&self) -> Vec<Value> {
+        let missing = self.settings().enabled && !self.camoufox_installed();
         ["browser", "signedIn", "connector"]
             .into_iter()
-            .map(|id| item(id, false, "not checked yet: use Check"))
+            .map(|id| {
+                if id == "browser" && missing {
+                    item(
+                        id,
+                        false,
+                        "web.browser_camoufox_missing",
+                        json!({}),
+                        "browser unavailable: the Camoufox browser is not installed (install it in Runtimes & Assets)",
+                    )
+                } else {
+                    item(
+                        id,
+                        false,
+                        "web.unchecked",
+                        json!({}),
+                        "not checked yet: use Check",
+                    )
+                }
+            })
             .collect()
     }
 
@@ -511,14 +497,32 @@ impl ManagedBackend for WebBackend {
         v
     }
 
-    fn probe<'a>(&'a self, window: Option<&'a str>) -> BoxFut<'a, Readiness> {
+    fn probe<'a>(&'a self, _window: Option<&'a str>) -> BoxFut<'a, Readiness> {
         Box::pin(async move {
             let cfg = self.settings();
-            let (browser, rest, diagnostics) = self.check_browser_side(&cfg, window).await;
+            let (browser, rest, diagnostics) = self.check_browser_side(&cfg).await;
             let mut items = vec![browser];
             items.extend(rest);
             Readiness { items, diagnostics }
         })
+    }
+
+    fn auto_probe_ready(&self) -> bool {
+        let cfg = self.settings();
+        if !cfg.enabled || cfg.missing(&self.profile).is_some() {
+            return false;
+        }
+        let Some(hub) = self.hub() else { return false };
+        // A signed-in account, a Camoufox that is installed, and nobody holding the profile for a sign-in tab.
+        hub.browser
+            .settings()
+            .camoufox_executable
+            .is_some_and(|p| p.is_file())
+            && matches!(
+                hub.accounts.status_of(self.profile.id),
+                "connected_verified" | "unknown_stale"
+            )
+            && !hub.accounts.login_open(&hub.browser, self.profile.id)
     }
 
     fn capacity(&self) -> usize {
@@ -580,7 +584,7 @@ impl ManagedBackend for WebBackend {
             let cfg = self.settings();
             let approval = Arc::new(watch::channel(false).0);
             let (driver, session, tab) = self
-                .acquire(spec, &cfg, phase_fn(progress, Arc::clone(&approval)))
+                .acquire(spec, phase_fn(progress, Arc::clone(&approval)))
                 .await
                 .map_err(|detail| ExitInfo {
                     retryable: false,
@@ -593,7 +597,6 @@ impl ManagedBackend for WebBackend {
                 driver,
                 session,
                 connector_name: cfg.connector_name,
-                connector_app_id: cfg.connector_app_id,
                 approval,
                 approval_grace: Duration::from_millis(cfg.no_completion_grace_ms),
                 _tab: tab,

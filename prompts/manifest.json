@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "digest": "c958e15f84a35cb869be3ec7edd129b65bfd96acc046155e415af2d694ed2238",
+  "digest": "e24d1fe02cef3117042728f2903db4bddaf7f44c80213f40e155ea9077b3ece0",
   "tools": [
     {
       "name": "agent_cancel",
@@ -199,8 +199,8 @@
     },
     {
       "name": "browser_list",
-      "revision": "aca7a4be7e005c4e91baee8e734a021237d7f056906e3afbe73060032a83c925",
-      "bytes": 160
+      "revision": "1d23df7d98d21e7ecf014772f94c5e614a919cdf93ec1e38b6ce7de433e21253",
+      "bytes": 171
     },
     {
       "name": "browser_list_tabs",
@@ -786,8 +786,8 @@
         "context/resources"
       ],
       "template": false,
-      "revision": "6e364e231f68ffd657325f046b3b60d74c94170f4d7b51edd5f742771fe8842c",
-      "bytes": 5747
+      "revision": "6a836f09e3a9b3c16213a205a8036e00ff515f166f086245d65777fa5494e8c3",
+      "bytes": 5751
     },
     {
       "id": "code/navigation",

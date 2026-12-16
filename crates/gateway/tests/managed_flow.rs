@@ -1,7 +1,7 @@
 //! Managed ChatGPT Web agents end to end with the REAL driver and a REAL headless browser against a local fixture page
 //! (a labelled test double imitating the ChatGPT DOM contract). The gateway, MCP dispatcher, HubBackend, manager,
 //! runtime and driver are the production code; the scripted "model" reads the message the driver typed into the page
-//! and makes real MCP calls through a second ingress. On Camoufox (provider profile) when CODEMCP_CAMOUFOX_EXE is set, else on the machine's Chrome/Edge; SKIPPED (and passing) when neither exists.
+//! and makes real MCP calls through a second ingress. On Camoufox (provider profile), named by CODEMCP_CAMOUFOX_EXE; SKIPPED (and passing) without it.
 #![allow(missing_docs, clippy::await_holding_lock)]
 
 mod common;
@@ -21,14 +21,11 @@ async fn flow(
     script: serde_json::Value,
     extra: serde_json::Value,
 ) -> Option<(Harness, Fixture, Mcp)> {
-    // Camoufox when CODEMCP_CAMOUFOX_EXE names it (the provider profile path), else the machine's Chrome/Edge.
-    let camoufox = std::env::var("CODEMCP_CAMOUFOX_EXE").ok();
-    if camoufox.is_none() && codemcp_browser::detect_executable(None).is_none() {
-        println!(
-            "SKIPPED: no Camoufox (CODEMCP_CAMOUFOX_EXE) and no Chrome/Edge/Chromium installed"
-        );
+    // Camoufox, named by CODEMCP_CAMOUFOX_EXE (the provider profile path).
+    let Ok(camoufox) = std::env::var("CODEMCP_CAMOUFOX_EXE") else {
+        println!("SKIPPED: CODEMCP_CAMOUFOX_EXE is not set");
         return None;
-    }
+    };
     let fx = Fixture::start();
     let mut script = script;
     script["connector"] = json!("PC");
@@ -49,15 +46,15 @@ async fn flow(
         policy: Some(policy),
         ..Default::default()
     };
-    let mut configure =
-        json!({"adapter": if camoufox.is_some() { "camoufox" } else { "installed" }});
+    let mut configure = json!({});
     if let (Some(c), Some(e)) = (configure.as_object_mut(), extra.as_object()) {
         c.extend(e.clone());
     }
     let mut o = Opts::new(name, seams);
     o.configure = configure;
     let h = harness(o).await;
-    if let Some(exe) = camoufox {
+    {
+        let exe = camoufox;
         let r = h
             .win
             .request(

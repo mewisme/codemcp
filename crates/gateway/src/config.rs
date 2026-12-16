@@ -21,11 +21,7 @@ pub struct Config {
     pub approval_timeout: Duration,
     /// OpenAI API origin used by the tunnel (override only for tests).
     pub openai_base_url: String,
-    /// Installed browser to use, from `CODEMCP_BROWSER_PATH`. Setting it is the explicit opt-in (tests, CI): it turns the
-    /// installed-browser backend on and selects it. Without it the Integrated Browser is the default and installed
-    /// browsers stay off until Settings turn them on.
-    pub browser_path: Option<PathBuf>,
-    /// Run browser sessions without a visible window.
+    /// The host has no display (`CODEMCP_BROWSER_HEADLESS`; tests and servers): Camoufox windows open headless.
     pub browser_headless: bool,
     /// Test fixtures only: start with private-network destinations allowed. There is no environment variable for it; the
     /// owner turns it on through `browser.configure {allowPrivateNetwork}`.
@@ -67,9 +63,6 @@ impl Config {
             approval_timeout: env_ms("CODEMCP_APPROVAL_TIMEOUT_MS", 120_000),
             openai_base_url: std::env::var("CODEMCP_OPENAI_BASE_URL")
                 .unwrap_or_else(|_| "https://api.openai.com".to_owned()),
-            browser_path: std::env::var_os("CODEMCP_BROWSER_PATH")
-                .filter(|p| !p.is_empty())
-                .map(PathBuf::from),
             browser_headless: matches!(
                 std::env::var("CODEMCP_BROWSER_HEADLESS").as_deref(),
                 Ok("1" | "true")

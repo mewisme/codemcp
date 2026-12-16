@@ -473,12 +473,6 @@ impl Accounts {
                 "a sign-in tab is already open for this account; finish it first".to_owned(),
             ));
         }
-        let adapter = m.settings().backend;
-        if adapter != codemcp_browser::AdapterId::Camoufox {
-            return Err(AccountError::NeedsUser(
-                "automatic sign-in runs on the Camoufox browser; choose it in Settings".to_owned(),
-            ));
-        }
         let credentials = match broker.fetch(id).await {
             Ok(c) => c,
             Err(CredentialError::NotStored) => {
@@ -505,8 +499,6 @@ impl Accounts {
                     owner: USER_OWNER,
                     workspace: "",
                     generation: None,
-                    window_id: "",
-                    adapter,
                     provider: Some(p.id),
                     auth_profile: None,
                     task_id: None,
@@ -526,7 +518,6 @@ impl Accounts {
             .insert(id.to_owned(), session.id.clone());
         let tab = SessionTab::new(m.clone(), USER_OWNER, None, session.id.clone());
         self.update(id, |r| {
-            r.adapter = Some(adapter.as_str().to_owned());
             r.profile_ref = Some(p.id.to_owned());
             r.status = Status::LoginInProgress;
             r.last_error_code = None;

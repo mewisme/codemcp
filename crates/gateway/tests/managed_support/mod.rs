@@ -483,6 +483,8 @@ impl Launch {
 pub struct ScriptedSeam {
     pub launches: Arc<Mutex<Vec<Arc<Launch>>>>,
     pub report: Arc<Mutex<PreflightReport>>,
+    /// How many readiness preflights ran.
+    pub preflights: Arc<AtomicU64>,
 }
 
 pub fn good_report() -> PreflightReport {
@@ -505,6 +507,7 @@ impl ScriptedSeam {
         Self {
             launches: Arc::default(),
             report: Arc::new(Mutex::new(good_report())),
+            preflights: Arc::default(),
         }
     }
 
@@ -615,6 +618,7 @@ impl AttemptSeam for ScriptedSeam {
     }
 
     fn preflight<'a>(&'a self, _connector: &'a str) -> BoxFut<'a, PreflightReport> {
+        self.preflights.fetch_add(1, Ordering::SeqCst);
         let r = self.report.lock().unwrap().clone();
         Box::pin(async move { r })
     }

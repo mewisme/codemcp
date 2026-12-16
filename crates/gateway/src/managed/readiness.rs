@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 const READY_TTL: Duration = Duration::from_secs(60);
 /// How long a failed readiness check is reused (so a burst of spawns does not probe each time).
 const READY_FAIL_TTL: Duration = Duration::from_secs(5);
+/// How old a result may get, and how often a backend is probed on its own, before the background check runs again.
+const AUTO_PROBE_TTL: Duration = Duration::from_secs(300);
 
 use super::backends::item;
 
@@ -24,6 +26,17 @@ fn is_running(state: &str) -> bool {
         state,
         "starting" | "working" | "completion_pending" | "fencing" | "backoff"
     )
+}
+
+/// Clears the single-flight mark of a background probe when it ends, however it ends.
+struct AutoProbeDone<'a>(&'a Arc<ManagedRuntime>, String);
+
+impl Drop for AutoProbeDone<'_> {
+    fn drop(&mut self) {
+        if let Some(s) = lock(&self.0.auto).get_mut(&self.1) {
+            s.in_flight = false;
+        }
+    }
 }
 
 impl ManagedRuntime {
@@ -89,6 +102,46 @@ impl ManagedRuntime {
 
     pub(super) fn invalidate(&self) {
         lock(&self.ready).clear();
+        // The settings changed: the next tick may check again without waiting for the interval.
+        for s in lock(&self.auto).values_mut() {
+            s.last = None;
+        }
+    }
+
+    /// The background readiness check, run by the watchdog tick: a backend that can be probed on its own (see
+    /// [`ManagedBackend::auto_probe_ready`]) is probed once when it becomes probe-able (gateway start, the browser got
+    /// installed, the account got verified) and again when its result is older than [`AUTO_PROBE_TTL`]. At most one
+    /// probe per backend runs at a time and `managed.status` never waits for it.
+    pub(super) fn auto_probe(self: &Arc<Self>) {
+        for b in self.registry.iter() {
+            let id = b.id().to_owned();
+            let eligible = b.auto_probe_ready();
+            let cached = lock(&self.ready).get(&id).map(|r| (r.ok, r.at.elapsed()));
+            let mut auto = lock(&self.auto);
+            let st = auto.entry(id.clone()).or_default();
+            let flipped = eligible && !st.eligible;
+            st.eligible = eligible;
+            if !eligible || st.in_flight {
+                continue;
+            }
+            let due = if flipped {
+                !matches!(cached, Some((true, age)) if age < AUTO_PROBE_TTL)
+            } else {
+                cached.is_none_or(|(_, age)| age >= AUTO_PROBE_TTL)
+                    && st.last.is_none_or(|t| t.elapsed() >= AUTO_PROBE_TTL)
+            };
+            if !due {
+                continue;
+            }
+            st.in_flight = true;
+            st.last = Some(Instant::now());
+            drop(auto);
+            let me = Arc::clone(self);
+            tokio::spawn(async move {
+                let _done = AutoProbeDone(&me, id.clone());
+                let _ = me.readiness(&id, true, None).await;
+            });
+        }
     }
 
     /// The result of the last readiness check of a backend (`ok`, when), without running one.

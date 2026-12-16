@@ -62,7 +62,7 @@ impl Hub {
     /// `browser.sessions`: every open browser session with its tabs and profile (no page content).
     pub(crate) fn browser_sessions(&self) -> Value {
         json!({"sessions": self.browser.summaries().iter().map(|x| json!({
-            "sessionId": x.id, "backend": x.adapter.as_str(), "owner": x.owner, "provider": x.provider,
+            "sessionId": x.id, "backend": "camoufox", "owner": x.owner, "provider": x.provider,
             "taskId": x.task_id, "workspace": x.workspace, "generation": x.generation,
             "activeTabId": x.tab_id, "tabIds": x.tab_ids,
             "profileId": x.profile_id, "profileKind": x.profile_kind.map(|k| k.as_str()), "headless": x.headless,

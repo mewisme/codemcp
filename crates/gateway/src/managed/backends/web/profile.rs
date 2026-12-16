@@ -1,6 +1,6 @@
 //! [`SiteProfile`]: everything the generic [`super::WebBackend`] needs to know about one chat site beyond what the
-//! page-level [`SiteAdapter`] says: ids, the terms side, the scope ceiling, the connector defaults and which
-//! settings checks apply. Wording the owner reads is built from the adapter's `name`, `label`, `surface_name` and
+//! page-level [`SiteAdapter`] says: ids, the terms side, the scope ceiling, the connector default and the
+//! checks that apply. Wording the owner reads is built from the adapter's `name`, `label`, `surface_name` and
 //! `connector_setup`, so a profile carries no sentences.
 //!
 //! Adding a site is one [`SiteAdapter`] in `codemcp-web-agent`, one `SiteProfile` constructor in `sites.rs` and one
@@ -31,10 +31,6 @@ pub struct SiteProfile {
     pub allow_write_tools: bool,
     /// Connector name a fresh settings file starts with (`""`: the owner must name it).
     pub default_connector_name: &'static str,
-    /// Connector app id a fresh settings file starts with.
-    pub default_connector_app_id: Option<&'static str>,
-    /// Refuse a persistent browser profile that is a person's own Chromium-family profile.
-    pub refuse_personal_profiles: bool,
 }
 
 impl SiteProfile {

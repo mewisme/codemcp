@@ -4,7 +4,7 @@
 
 use crate::hub::Hub;
 use codemcp_trace::CallFilter;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::sync::Arc;
 
 /// Bytes of a stored payload read for one page of the bot.
@@ -93,32 +93,20 @@ impl Hub {
         self.policy.describe(self.policy_workspace().as_deref())
     }
 
-    /// The window that holds the active workspace, or an empty id.
-    fn telegram_holder(&self) -> String {
-        self.lease()
-            .ok()
-            .filter(|l| l.state == codemcp_coordinator::State::Active)
-            .and_then(|l| l.window_id)
-            .unwrap_or_default()
-    }
-
-    /// Backends and sessions of the browser layer.
+    /// The browser's state and sessions.
     pub(crate) async fn telegram_browser(&self) -> Value {
-        self.browser_status(&self.telegram_holder()).await
+        self.browser_status()
     }
 
-    /// Probes the chosen browser backend.
+    /// Opens and closes one throw-away Camoufox session.
     pub(crate) async fn telegram_browser_test(&self) -> Result<String, String> {
-        let r = self
-            .browser_test(&self.telegram_holder(), &json!({}))
-            .await
-            .map_err(|e| e.message)?;
+        let r = self.browser_test().await.map_err(|e| e.message)?;
         if r["ok"] == true {
-            Ok(r["adapter"].as_str().unwrap_or("browser").to_owned())
+            Ok("camoufox".to_owned())
         } else {
-            Err(r["reason"]
+            Err(r["message"]
                 .as_str()
-                .unwrap_or("the browser backend did not answer")
+                .unwrap_or("the browser did not answer")
                 .to_owned())
         }
     }

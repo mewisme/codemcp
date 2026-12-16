@@ -49,6 +49,17 @@ pub(super) struct Ready {
     pub(super) diagnostics: Value,
 }
 
+/// What the background readiness check knows of one backend.
+#[derive(Default)]
+pub(super) struct AutoProbe {
+    /// A background probe is running (at most one per backend).
+    pub(super) in_flight: bool,
+    /// The backend could be probed on the previous tick.
+    pub(super) eligible: bool,
+    /// When the last background probe started.
+    pub(super) last: Option<Instant>,
+}
+
 /// State of the managed agent database.
 #[derive(Default)]
 pub(super) struct Storage {
@@ -82,6 +93,7 @@ pub struct ManagedRuntime {
     pub(super) storage: Storage,
     pub(super) attempts: Mutex<HashMap<(String, i64), Arc<Attempt>>>,
     pub(super) ready: Mutex<HashMap<String, Ready>>,
+    pub(super) auto: Mutex<HashMap<String, AutoProbe>>,
     pub(super) visible: Mutex<HashMap<String, (i64, String)>>,
     pub(super) deadlines: Mutex<HashMap<String, i64>>,
     pub(super) principals: Mutex<HashMap<String, String>>,
@@ -192,6 +204,7 @@ impl ManagedRuntime {
             storage,
             attempts: Mutex::default(),
             ready: Mutex::default(),
+            auto: Mutex::default(),
             visible: Mutex::default(),
             deadlines: Mutex::default(),
             principals: Mutex::default(),
@@ -215,6 +228,7 @@ impl ManagedRuntime {
     }
 
     fn tick(self: &Arc<Self>) {
+        self.auto_probe();
         let Some(m) = &self.manager else { return };
         if let Ok(effects) = m.tick() {
             self.execute(effects);

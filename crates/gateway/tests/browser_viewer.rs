@@ -111,7 +111,7 @@ async fn flow(exe: String) {
     let r = wa
         .request(
             "browser.configure",
-            json!({"backend": "camoufox", "camoufoxExecutable": exe, "headless": true, "allowPrivateNetwork": true}),
+            json!({"camoufoxExecutable": exe, "allowPrivateNetwork": true}),
         )
         .await;
     assert!(r.error.is_none(), "{r:?}");
@@ -304,10 +304,7 @@ async fn flow(exe: String) {
     let st = wa.request("browser.status", json!({})).await;
     assert_eq!(st.payload["privateHeadless"], true);
     let r = wa
-        .request(
-            "browser.configure",
-            json!({"privateHeadless": false, "headless": false}),
-        )
+        .request("browser.configure", json!({"privateHeadless": false}))
         .await;
     assert!(r.error.is_none(), "{r:?}");
     let headed = tool(&m, "browser_open", json!({"url": format!("{base}/")})).await;

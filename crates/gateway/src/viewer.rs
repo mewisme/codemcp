@@ -239,7 +239,7 @@ impl Hub {
             "viewer.info" => {
                 let s = self.viewer_session(window, session_id)?;
                 Ok(json!({
-                    "sessionId": s.id, "backend": s.adapter.as_str(),
+                    "sessionId": s.id, "backend": "camoufox",
                     "mode": match s.headless { Some(true) => "headless", Some(false) => "headed", None => "unsupported" },
                     "activeTabId": s.tab_id, "tabIds": s.tab_ids, "status": s.status,
                     "profileKind": s.profile_kind.map(|k| k.as_str()),

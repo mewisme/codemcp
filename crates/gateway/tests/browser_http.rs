@@ -1,5 +1,5 @@
-//! Browser tools through the real gateway with a REAL headless browser against a local test site (skipped, with a
-//! message, when no Chrome/Edge/Chromium is installed). The window is a labelled test double that answers approvals.
+//! Browser tools through the real gateway with a REAL headless Camoufox against a local test site (skipped, with a
+//! message, when `CODEMCP_CAMOUFOX_EXE` is not set). The window is a labelled test double that answers approvals.
 #![allow(missing_docs)]
 
 mod common;
@@ -92,11 +92,23 @@ fn code(r: &Value) -> &str {
         .unwrap_or("")
 }
 fn have_browser() -> bool {
-    let ok = codemcp_browser::detect_executable(None).is_some();
+    let ok = std::env::var_os("CODEMCP_CAMOUFOX_EXE").is_some();
     if !ok {
-        println!("SKIPPED: no Chrome/Edge/Chromium installed");
+        println!("SKIPPED: CODEMCP_CAMOUFOX_EXE is not set");
     }
     ok
+}
+
+/// Points the gateway at the Camoufox program (and lets the local test site be reached), as the editor does.
+async fn use_camoufox(w: &Client) {
+    let exe = std::env::var("CODEMCP_CAMOUFOX_EXE").unwrap();
+    let r = w
+        .request(
+            "browser.configure",
+            json!({"camoufoxExecutable": exe, "allowPrivateNetwork": true}),
+        )
+        .await;
+    assert!(r.error.is_none(), "{:?}", r.error);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -105,13 +117,11 @@ async fn browser_tools_need_the_active_workspace_and_approval_and_never_return_u
         return;
     }
     let dir = temp_state_dir("browser-http");
-    let mut c = cfg(&dir);
-    // Using an installed browser is an explicit opt-in (the settings do it in the editor).
-    c.browser_path = codemcp_browser::detect_executable(None);
-    let g = start(c).await.unwrap();
+    let g = start(cfg(&dir)).await.unwrap();
     let (r, prompts) = window(true);
     let w = Client::connect(&dir, "wa", r).await;
     w.register("/proj/a").await;
+    use_camoufox(&w).await;
     let m = endpoint_of(&dir);
     let base = site();
 
@@ -181,15 +191,14 @@ async fn a_denied_open_starts_nothing_and_a_new_activation_closes_sessions() {
         return;
     }
     let dir = temp_state_dir("browser-http2");
-    let mut c = cfg(&dir);
-    c.browser_path = codemcp_browser::detect_executable(None);
-    let g = start(c).await.unwrap();
+    let g = start(cfg(&dir)).await.unwrap();
     let (ra, _) = window(false);
     let (rb, _) = window(true);
     let a = Client::connect(&dir, "wa", ra).await;
     let b = Client::connect(&dir, "wb", rb).await;
     a.register("/proj/a").await;
     b.register("/proj/b").await;
+    use_camoufox(&a).await;
     a.activate().await;
     let m = endpoint_of(&dir);
     let denied = tool(&m, "browser_open", json!({})).await;
@@ -220,11 +229,9 @@ async fn a_denied_open_starts_nothing_and_a_new_activation_closes_sessions() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn without_a_usable_browser_only_browser_tools_fail_and_say_why() {
+async fn without_camoufox_only_browser_tools_fail_and_say_why() {
     let dir = temp_state_dir("browser-http3");
-    let mut c = cfg(&dir);
-    c.browser_path = Some(std::path::PathBuf::from("/definitely/not/a/browser"));
-    let g = start(c).await.unwrap();
+    let g = start(cfg(&dir)).await.unwrap();
     let (r, _) = window(true);
     let w = Client::connect(&dir, "wa", r).await;
     w.register("/proj/a").await;
@@ -233,142 +240,20 @@ async fn without_a_usable_browser_only_browser_tools_fail_and_say_why() {
     let r = tool(&m, "browser_open", json!({"url": "https://example.com"})).await;
     assert_eq!(code(&r), "UnsupportedCapability", "{r}");
     let msg = r["structuredContent"]["error"]["message"].as_str().unwrap();
-    assert!(msg.contains("no usable installed browser"), "{msg}");
-    assert!(!msg.contains("definitely"), "no local path in the message");
+    assert!(msg.contains("Camoufox browser is not installed"), "{msg}");
     let l = tool(&m, "browser_list", json!({})).await;
     assert_eq!(l["structuredContent"]["available"], false);
+    assert!(l["structuredContent"].get("adapters").is_none());
+    assert_eq!(
+        l["structuredContent"]["sessions"],
+        json!([]),
+        "nothing was started"
+    );
     assert_eq!(
         tool(&m, "list_files", json!({})).await["structuredContent"]["viaHost"],
         true,
         "basic tools are unaffected"
     );
-    g.shutdown().await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn by_default_the_integrated_browser_is_used_and_nothing_else_is_ever_started() {
-    let dir = temp_state_dir("browser-http4");
-    // No installed browser is configured: the default backend is the editor's Integrated Browser. The test window
-    // (a double) cannot provide one, so the tool must say so instead of starting anything.
-    let g = start(cfg(&dir)).await.unwrap();
-    let (r, _) = window(true);
-    let w = Client::connect(&dir, "wa", r).await;
-    w.register("/proj/a").await;
-    w.activate().await;
-    let m = endpoint_of(&dir);
-    let r = tool(&m, "browser_open", json!({"url": "https://example.com"})).await;
-    assert_eq!(code(&r), "UnsupportedCapability", "{r}");
-    assert!(
-        r["structuredContent"]["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("Integrated Browser"),
-        "{r}"
-    );
-    let l = tool(&m, "browser_list", json!({})).await;
-    assert_eq!(l["structuredContent"]["backend"], "integrated");
-    assert_eq!(l["structuredContent"]["available"], false);
-    let adapters = l["structuredContent"]["adapters"].as_array().unwrap();
-    assert_eq!(adapters[1]["adapter"], "external");
-    assert_eq!(
-        adapters[1]["state"], "disabled",
-        "installed browsers stay off by default"
-    );
-    assert_eq!(
-        tool(&m, "browser_list", json!({})).await["structuredContent"]["sessions"],
-        json!([])
-    );
-    g.shutdown().await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn the_user_discovers_probes_enables_and_selects_an_installed_browser() {
-    if !have_browser() {
-        return;
-    }
-    let dir = temp_state_dir("browser-http5");
-    let g = start(cfg(&dir)).await.unwrap();
-    let (r, _) = window(true);
-    let w = Client::connect(&dir, "wa", r).await;
-    w.register("/proj/a").await;
-    w.activate().await;
-    let m = endpoint_of(&dir);
-
-    let found = w.request("browser.detect", json!({})).await.payload["candidates"]
-        .as_array()
-        .unwrap()
-        .clone();
-    let system = found
-        .iter()
-        .find(|c| c["trust"] == "system")
-        .unwrap()
-        .clone();
-    assert_eq!(system["probe"]["state"], "unprobed");
-    assert_eq!(system["selected"], false);
-
-    // Everything is off until the user turns it on: nothing is started, and nothing is picked automatically.
-    let st = w.request("browser.status", json!({})).await.payload;
-    assert_eq!(st["backend"], "integrated");
-    assert_eq!(st["externalEnabled"], false);
-    assert_eq!(st["adapters"][1]["state"], "disabled");
-
-    // Probing starts the program once in a private profile and tells the truth about it.
-    let probe = w
-        .request("browser.probe", json!({"id": system["id"]}))
-        .await
-        .payload;
-    assert_eq!(probe["ok"], true, "{probe}");
-    assert!(probe["product"].as_str().unwrap().contains('/'));
-
-    // Bad configuration is refused; a good one selects the browser and the backend.
-    let bad = w
-        .request("browser.configure", json!({"backend": "embedded"}))
-        .await;
-    assert_eq!(
-        bad.error.unwrap().code,
-        codemcp_protocol::ErrorCode::InvalidRequest
-    );
-    let bad = w
-        .request("browser.probe", json!({"path": "relative/chrome"}))
-        .await;
-    assert_eq!(
-        bad.error.unwrap().code,
-        codemcp_protocol::ErrorCode::InvalidRequest
-    );
-    let ok = w
-        .request(
-            "browser.configure",
-            json!({"backend": "external", "externalEnabled": true, "externalExecutable": probe["path"], "headless": true}),
-        )
-        .await;
-    assert!(ok.error.is_none(), "{ok:?}");
-    let st = w.request("browser.status", json!({})).await.payload;
-    assert_eq!(st["adapters"][1]["state"], "available");
-    let found = w.request("browser.detect", json!({})).await.payload["candidates"]
-        .as_array()
-        .unwrap()
-        .clone();
-    let chosen = found.iter().find(|c| c["id"] == system["id"]).unwrap();
-    assert_eq!(chosen["selected"], true);
-    assert_eq!(chosen["probe"]["state"], "ok");
-
-    // The tools now use the chosen browser (the approval is answered by the test window).
-    let base = site();
-    let opened = tool(&m, "browser_open", json!({"url": format!("{base}/")})).await;
-    assert_eq!(opened["isError"], false, "{opened}");
-    let sid = opened["structuredContent"]["sessionId"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let listed = w.request("browser.status", json!({})).await.payload;
-    assert_eq!(listed["sessions"][0]["adapter"], "external");
-    tool(&m, "browser_close", json!({"sessionId": sid})).await;
-
-    // Turning it off again stops new sessions from starting.
-    w.request("browser.configure", json!({"externalEnabled": false}))
-        .await;
-    let r = tool(&m, "browser_open", json!({"url": format!("{base}/")})).await;
-    assert_eq!(code(&r), "UnsupportedCapability", "{r}");
     g.shutdown().await;
 }
 
@@ -379,14 +264,13 @@ async fn an_open_browser_session_is_listed_blocks_deactivation_and_is_stopped_fr
         return;
     }
     let dir = temp_state_dir("browser-ops");
-    let mut c = cfg(&dir);
-    c.browser_path = codemcp_browser::detect_executable(None);
-    let g = start(c).await.unwrap();
+    let g = start(cfg(&dir)).await.unwrap();
     let (r, _) = window(true);
     let w = Client::connect(&dir, "wa", r).await;
     let (r2, _) = window(true);
     let other = Client::connect(&dir, "wb", r2).await;
     w.register("/proj/a").await;
+    use_camoufox(&w).await;
     w.activate().await;
     let m = endpoint_of(&dir);
     let base = site();

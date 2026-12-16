@@ -28,11 +28,7 @@ Machine scope means the value is read from user (machine) settings and is not ta
 | `codemcp.cloudflare.named.allowedCallers` | string[] | `[]` | machine | Emails or service-token client IDs allowed to call tools. An empty list denies everyone |
 | `codemcp.cloudflare.named.scopes` | string[] | `["read"]` | machine | Tool categories exposed through the Named Tunnel |
 | `codemcp.cloudflare.named.allowedOrigins` | string[] | `[]` | machine | Browser origins allowed to call the tunnel besides its own hostname |
-| `codemcp.browser.backend` | `camoufox` \| `integrated` \| `external` | `camoufox` | machine | Browser used by browser tools and account sign-in; `camoufox` (default) is the Camoufox browser installed under Runtimes & Assets. `integrated` and `external` are **deprecated**: a person who saved one keeps it (with a warning), nothing is copied from their profile, and they will be removed. No fallback between them ([browser.md](../guides/browser.md)) |
 | `codemcp.browser.privateMode` | `headless` \| `headed` | `headless` | machine | The mode a private Camoufox session starts in when the tool names none. A session that is open keeps its mode |
-| `codemcp.browser.external.enabled` | boolean | `false` | machine | Allow CodeMCP to start an installed browser that you chose |
-| `codemcp.browser.external.executablePath` | string | `""` | machine | The installed browser program (use **Choose Installed Browser…** to pick one that passed a DevTools probe) |
-| `codemcp.browser.headless` | boolean | `false` | machine | Run the installed browser without a window. Interactive sign-in needs a visible window |
 | `codemcp.providers.verifyInContext` | boolean | `true` | machine | Let **Check** read, inside your own sign-in tab, only whether the chat composer is visible (no page text, cookies or tokens) |
 | `codemcp.assets.autoDownload` | boolean | `true` | machine | Download runtime programs CodeMCP needs (Bun, from the official `oven-sh/bun` release) into private extension storage in the background after startup, each checked against the SHA-256 GitHub publishes for it. Off: nothing is downloaded automatically; installed versions keep working |
 | `codemcp.assets.updateCheckIntervalHours` | integer 1–720 | `24` | machine | How many hours a looked-up latest release of a downloaded program is trusted before GitHub is asked again (latest channel only) |
@@ -73,8 +69,7 @@ Read by the gateway at start. They exist mainly for tests, CI and diagnostics; t
 | `CODEMCP_TRANSFER_DEADLINE_MS` | `10000` | How long a workspace handoff waits for effectful calls to finish (same clamp) |
 | `CODEMCP_HOLDER_GRACE_MS` | `15000` | Grace period before a disconnected holder loses the lease (same clamp) |
 | `CODEMCP_OPENAI_BASE_URL` | `https://api.openai.com` | OpenAI API base URL (tests point it at a local double) |
-| `CODEMCP_BROWSER_PATH` | unset | Test/CI opt-in that behaves like choosing that installed browser |
-| `CODEMCP_BROWSER_HEADLESS` | unset | `1` or `true` runs the installed browser headless |
+| `CODEMCP_BROWSER_HEADLESS` | unset | `1` or `true`: the host has no display (tests, servers); every Camoufox window opens headless |
 
 Opt-in test switches: `CODEMCP_NET_TESTS=1` (grammar downloads), `CODEMCP_BENCH=1` (benchmarks) and `CODEMCP_LIVE_QUICK_TUNNEL=1` (a real
 Quick Tunnel, see [cloudflare.md](../connections/cloudflare.md)). See [building and testing](../development/building-and-testing.md#test-layers).
@@ -102,7 +97,7 @@ whole and applied or refused as a whole):
 
 | Backend | Keys |
 | --- | --- |
-| `chatgpt-web`, `claude-web`, `gemini-web` | `enabled` (needs `acknowledgeTerms: true` in the same patch; the time is stored as `termsAcknowledgedMs`), `connectorName` (default `CodeMCP` for `claude-web` and `gemini-web`, none for `chatgpt-web`), `connectorAppId`, `adapter` (`integrated` or `installed`), `maxAgents` (1-4, default 2), `responseGraceMs`, `noCompletionGraceMs`, `userDataDir`, `chromePath` |
+| `chatgpt-web`, `claude-web`, `gemini-web` | `enabled` (needs `acknowledgeTerms: true` in the same patch; the time is stored as `termsAcknowledgedMs`), `connectorName` (default `CodeMCP` for `claude-web` and `gemini-web`, none for `chatgpt-web`), `maxAgents` (1-4, default 2), `responseGraceMs`, `noCompletionGraceMs` |
 | `model-api` | `enabled` (no acknowledgement), `scopeCeiling` (a list of `read`, `write`, `execute`, `network`; default `["read"]`; `control` is refused), `budget` (`maxTurns` 30, `maxToolCalls` 100, `maxTokens` 1 000 000, `maxWallSeconds` 1200 by default; hard limits 500, 2000, 50 000 000 and 21600) |
 
 `managed/endpoints.json` (non-secret, changed with `managed.endpoint.upsert`, `.remove`, `.setHeader`, `.clearHeader` and
@@ -133,7 +128,7 @@ Every command is prefixed `CodeMCP:` in the Command Palette. The identifiers are
 | OpenAI tunnel | `codemcp.openai.setCredential`, `.removeCredential`, `.enable`, `.disable`, `.test`, `.reconnect` |
 | Cloudflare | `codemcp.cloudflare.setNamedToken`, `.removeNamedToken`, `.startQuick`, `.stopQuick`, `.named.enable`, `.named.disable`, `.named.reconnect` |
 | OAuth | `codemcp.oauth.enable`, `.disable`, `.setPublicUrl`, `.switchIngress`, `.setMode`, `.test`, `.copyUrl`, `.reviewPending`, `.showClients`, `.revoke`, `.revokeAll` |
-| Browser and accounts | `codemcp.browser.chooseBackend`, `.chooseInstalled`, `.rescan`, `.test`, `.disableInstalled`, `.closeAll`, `.useCamoufox`, `.setPrivateMode`, `.profile.create` / `.delete` / `.setMode` / `.grant` / `.revoke`, `.session.close` / `.closeTab` / `.restart`, `.viewer.open`; `codemcp.account.login`, `.done`, `.verify`, `.disconnect`, `.forget` |
+| Browser and accounts | `codemcp.browser.test`, `.closeAll`, `.setPrivateMode`, `.profile.create` / `.delete` / `.setMode` / `.grant` / `.revoke`, `.session.close` / `.closeTab` / `.restart`, `.viewer.open`; `codemcp.account.login`, `.done`, `.verify`, `.disconnect`, `.forget` |
 | Chat tasks | `codemcp.agents.monitor`, `codemcp.agent.openChat`, `.copyPrompt`, `.pasteReply`, `.viewResult`, `.cancel`, `.revive` |
 | Managed agents | `codemcp.managed.showAgents`, `.cancel`, `.delete`, `.copyResult` (turning a backend on and its connector name, browser, profile and limit are actions on the backend cards of the Agent backends page) |
 | Agent backends | `codemcp.backends.enable`, `.disable`, `.check`, `.moveUp`, `.moveDown`, `.setScopeCeiling`, `.setBudget`, `.setMaxAgents`, `.setFanout`, `.toggleSpillover`, `.toggleClaimGuard`, `.addPathDeny`, `.removePathDeny`; `codemcp.backends.endpoint.add`, `.edit`, `.test`, `.discover`, `.addModel`, `.addAccount`, `.remove`; `codemcp.backends.account.setKey`, `.removeKey`, `.remove`; `codemcp.backends.routing.setWorkload`, `.setEffort` |

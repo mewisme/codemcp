@@ -42,8 +42,6 @@ impl SiteProfile {
             ],
             allow_write_tools: true,
             default_connector_name: "",
-            default_connector_app_id: None,
-            refuse_personal_profiles: true,
         }
     }
 
@@ -73,8 +71,6 @@ impl SiteProfile {
             ],
             allow_write_tools: true,
             default_connector_name: "CodeMCP",
-            default_connector_app_id: None,
-            refuse_personal_profiles: true,
         }
     }
 
@@ -99,8 +95,6 @@ impl SiteProfile {
             scope_ceiling: &[Category::Read],
             allow_write_tools: false,
             default_connector_name: "CodeMCP",
-            default_connector_app_id: None,
-            refuse_personal_profiles: true,
         }
     }
 }

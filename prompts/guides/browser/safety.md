@@ -91,7 +91,7 @@ The user signs in themselves in a visible window. Typing into a password field i
 4. `browser_snapshot` again, summarise for the user, then `browser_close`.
 
 ## Troubleshooting
-- `UnsupportedCapability`: the browser is not installed or not selected. Tell the user; they provision it in Settings.
+- `UnsupportedCapability`: the Camoufox browser is not installed yet. Tell the user; they install it in Runtimes & Assets.
 - "no such browser session": wrong id, another caller's session, or it ended. "no such browser profile": not granted to you.
 - Stale session error: the workspace activation changed; open a new session.
 - Stale ref / element not found: the page changed; take a new snapshot.

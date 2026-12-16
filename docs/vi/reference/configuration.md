@@ -25,11 +25,7 @@ Cấu hình CodeMCP ngay trong VS Code: **Control Center → Settings** sửa m�
 | `codemcp.cloudflare.named.allowedCallers` | string[] | `[]` | machine | Email hoặc service-token client ID được phép gọi; danh sách trống **chặn tất cả**. |
 | `codemcp.cloudflare.named.scopes` | string[] | `["read"]` | machine | Những nhóm tool được công bố qua Named Tunnel. |
 | `codemcp.cloudflare.named.allowedOrigins` | string[] | `[]` | machine | Các browser origin được phép truy cập ngoài hostname tunnel. |
-| `codemcp.browser.backend` | `camoufox` \| `integrated` \| `external` | `camoufox` | machine | `camoufox` (mặc định, trình duyệt Camoufox cài trong Runtimes & Assets); `integrated` và `external` **không dùng nữa**: người đã lưu một trong hai giữ nguyên lựa chọn (kèm cảnh báo), không có gì được sao chép từ hồ sơ của họ và chúng sẽ bị gỡ; không tự fallback giữa các backend. |
 | `codemcp.browser.privateMode` | `headless` \| `headed` | `headless` | machine | Chế độ mà phiên Camoufox riêng tư bắt đầu khi công cụ không yêu cầu chế độ nào. Phiên đang mở giữ nguyên chế độ. |
-| `codemcp.browser.external.enabled` | boolean | `false` | machine | Cho phép CodeMCP khởi động installed browser mà bạn đã chọn. |
-| `codemcp.browser.external.executablePath` | string | `""` | machine | Đường dẫn chương trình browser; dùng **Choose Installed Browser…** để chọn bản vượt qua DevTools probe. |
-| `codemcp.browser.headless` | boolean | `false` | machine | Chạy installed browser ẩn cửa sổ; đăng nhập tương tác cần hiển thị. |
 | `codemcp.providers.verifyInContext` | boolean | `true` | machine | Cho phép **Check** xác minh composer có hiện trong tab đăng nhập của bạn; không đọc nội dung trang/cookie/token. |
 | `codemcp.assets.autoDownload` | boolean | `true` | machine | Tự tải Bun từ release `oven-sh/bun` chính thức vào private storage, xác minh SHA-256 GitHub. Tắt thì không tự tải, bản đã cài vẫn chạy. |
 | `codemcp.assets.updateCheckIntervalHours` | integer 1–720 | `24` | machine | Số giờ tin kết quả truy vấn latest release trước khi hỏi lại GitHub (latest channel). |
@@ -66,8 +62,7 @@ Gateway đọc khi khởi động. Chủ yếu phục vụ test/CI/diagnostics; 
 | `CODEMCP_TRANSFER_DEADLINE_MS` | `10000` | Thời gian handoff đợi effectful call hoàn thành, cùng clamp. |
 | `CODEMCP_HOLDER_GRACE_MS` | `15000` | Grace period khi holder mất kết nối trước khi nhả lease, cùng clamp. |
 | `CODEMCP_OPENAI_BASE_URL` | `https://api.openai.com` | Base URL OpenAI API; test dùng local double. |
-| `CODEMCP_BROWSER_PATH` | unset | Test/CI opt-in tương đương chọn installed browser này. |
-| `CODEMCP_BROWSER_HEADLESS` | unset | `1` hoặc `true` chạy installed browser headless. |
+| `CODEMCP_BROWSER_HEADLESS` | unset | `1` hoặc `true`: máy không có màn hình (test, server); mọi cửa sổ Camoufox mở ở chế độ headless. |
 
 Biến bật test tùy chọn: `CODEMCP_NET_TESTS=1` (grammar downloads), `CODEMCP_BENCH=1` (benchmarks) and `CODEMCP_LIVE_QUICK_TUNNEL=1` (a real
 Quick Tunnel, see [cloudflare.md](../connections/cloudflare.md)). See [building and testing](../development/building-and-testing.md#các-lớp-test).
@@ -91,7 +86,7 @@ Managed agent ([hướng dẫn](../guides/chat-tasks-and-managed-agents.md)) đ�
 
 | Backend | Khóa |
 | --- | --- |
-| `chatgpt-web`, `claude-web`, `gemini-web` | `enabled` (cần `acknowledgeTerms: true` trong cùng patch; thời điểm lưu thành `termsAcknowledgedMs`), `connectorName` (mặc định `CodeMCP` với `claude-web` và `gemini-web`, không có với `chatgpt-web`), `connectorAppId`, `adapter` (`integrated` hoặc `installed`), `maxAgents` (1–4, mặc định 2), `responseGraceMs`, `noCompletionGraceMs`, `userDataDir`, `chromePath` |
+| `chatgpt-web`, `claude-web`, `gemini-web` | `enabled` (cần `acknowledgeTerms: true` trong cùng patch; thời điểm lưu thành `termsAcknowledgedMs`), `connectorName` (mặc định `CodeMCP` với `claude-web` và `gemini-web`, không có với `chatgpt-web`), `maxAgents` (1–4, mặc định 2), `responseGraceMs`, `noCompletionGraceMs` |
 | `model-api` | `enabled` (không cần xác nhận), `scopeCeiling` (danh sách `read`, `write`, `execute`, `network`; mặc định `["read"]`; `control` bị từ chối), `budget` (`maxTurns` 30, `maxToolCalls` 100, `maxTokens` 1 000 000, `maxWallSeconds` 1200 mặc định; giới hạn cứng 500, 2000, 50 000 000 và 21600) |
 
 `managed/endpoints.json` (không bí mật, đổi bằng `managed.endpoint.upsert`, `.remove`, `.setHeader`, `.clearHeader` và `managed.routing.set`; nghiêm ngặt, khóa lạ bị từ chối): `endpoints[]` (tối đa 16) mỗi cái có `id` (chữ thường, chữ số và dấu gạch ngang), `label`, `family` (`openai-chat`, `openai-responses` hoặc `anthropic`), `baseUrl` (`https`, hoặc `http` cho host loopback), `headers[]` (chỉ tên, tối đa 8), `accounts[]` (`label`, `maxConcurrent` 1–8; tối đa 8), `models[]` (model nhập tay: `id`, `contextWindow`, `maxOutput`, `capabilities` `{tools, images, thinking}`; tối đa 64), `timeoutMs` (1000–600000, mặc định 60000) và `anthropicVersion` (chỉ Anthropic); và `policy.workloads`, ánh xạ từ `light`, `coding`, `reasoning` hoặc `multimodal` tới các model được thử theo thứ tự (`{endpoint, model, effort?}`, tối đa 8).
@@ -112,7 +107,7 @@ Trong Command Palette, lệnh có tiền tố `CodeMCP:`. Các identifier đư�
 | OpenAI Tunnel | `codemcp.openai.setCredential`, `.removeCredential`, `.enable`, `.disable`, `.test`, `.reconnect` |
 | Cloudflare | `codemcp.cloudflare.setNamedToken`, `.removeNamedToken`, `.startQuick`, `.stopQuick`, `.named.enable`, `.named.disable`, `.named.reconnect` |
 | OAuth | `codemcp.oauth.enable`, `.disable`, `.setPublicUrl`, `.switchIngress`, `.setMode`, `.test`, `.copyUrl`, `.reviewPending`, `.showClients`, `.revoke`, `.revokeAll` |
-| Browser và accounts | `codemcp.browser.chooseBackend`, `.chooseInstalled`, `.rescan`, `.test`, `.disableInstalled`, `.closeAll`, `.useCamoufox`, `.setPrivateMode`, `.profile.create` / `.delete` / `.setMode` / `.grant` / `.revoke`, `.session.close` / `.closeTab` / `.restart`, `.viewer.open`; `codemcp.account.login`, `.done`, `.verify`, `.disconnect`, `.forget` |
+| Browser và accounts | `codemcp.browser.test`, `.closeAll`, `.setPrivateMode`, `.profile.create` / `.delete` / `.setMode` / `.grant` / `.revoke`, `.session.close` / `.closeTab` / `.restart`, `.viewer.open`; `codemcp.account.login`, `.done`, `.verify`, `.disconnect`, `.forget` |
 | Chat tasks | `codemcp.agents.monitor`, `codemcp.agent.openChat`, `.copyPrompt`, `.pasteReply`, `.viewResult`, `.cancel`, `.revive` |
 | Managed agents | `codemcp.managed.showAgents`, `.cancel`, `.delete`, `.copyResult` (bật backend và đặt connector name, browser, profile, giới hạn là các action trên thẻ backend ở trang Agent backends) |
 | Agent backends | `codemcp.backends.enable`, `.disable`, `.check`, `.moveUp`, `.moveDown`, `.setScopeCeiling`, `.setBudget`, `.setMaxAgents`, `.setFanout`, `.toggleSpillover`, `.toggleClaimGuard`, `.addPathDeny`, `.removePathDeny`; `codemcp.backends.endpoint.add`, `.edit`, `.test`, `.discover`, `.addModel`, `.addAccount`, `.remove`; `codemcp.backends.account.setKey`, `.removeKey`, `.remove`; `codemcp.backends.routing.setWorkload`, `.setEffort` |

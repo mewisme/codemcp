@@ -388,7 +388,7 @@ fn browser_view(b: &SessionSummary, s: &Scope) -> Value {
         "id": b.id,
         "kind": "browser",
         "tool": "browser",
-        "summary": format!("{} browser session", b.adapter.as_str()),
+        "summary": "browser session",
         "principal": clean(&b.owner, 64),
         "ingress": "unknown",
         "workspace": s.workspace,

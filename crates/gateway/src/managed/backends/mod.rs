@@ -183,6 +183,12 @@ pub trait ManagedBackend: Send + Sync {
     fn blockers(&self) -> Vec<&'static str>;
     /// Runs the checks that need I/O. Never sends anything to the provider.
     fn probe<'a>(&'a self, window: Option<&'a str>) -> BoxFut<'a, Readiness>;
+    /// Whether [`ManagedBackend::probe`] may run on its own right now, without the owner pressing Check: the backend is on,
+    /// configured, its account is signed in and its browser is installed. A backend that has nothing to probe in the
+    /// background (or whose probe costs money) leaves this false.
+    fn auto_probe_ready(&self) -> bool {
+        false
+    }
     /// Agents of this backend that may run at once, right now.
     fn capacity(&self) -> usize;
     /// What the manager is told about the backend for a new spawn.

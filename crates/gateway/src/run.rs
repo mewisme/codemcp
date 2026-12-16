@@ -277,7 +277,6 @@ impl Running {
         }
         self.ticker.abort();
         self.hub.browser.shutdown().await;
-        self.hub.browser.stop_shared().await;
         if let Some(t) = self.hub.tunnel_manager() {
             t.shutdown().await;
         }

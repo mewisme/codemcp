@@ -183,10 +183,7 @@ async fn rig(
     w.register("/proj/a").await;
     w.activate().await;
     let cfgr = w
-        .request(
-            "browser.configure",
-            json!({"backend": "camoufox", "camoufoxExecutable": exe, "headless": true}),
-        )
+        .request("browser.configure", json!({"camoufoxExecutable": exe}))
         .await;
     assert!(cfgr.error.is_none(), "{cfgr:?}");
     let v: Value =

@@ -52,7 +52,13 @@ impl ManagedBackend for Refusing {
         ))
     }
     fn gate_items(&self) -> Vec<Value> {
-        vec![item("enabled", true, "on")]
+        vec![item(
+            "enabled",
+            true,
+            "test.on",
+            serde_json::json!({}),
+            "on",
+        )]
     }
     fn unchecked_items(&self) -> Vec<Value> {
         Vec::new()

@@ -37,7 +37,6 @@ pub fn cfg(dir: &std::path::Path) -> Config {
         local_http_enabled: true,
         approval_timeout: Duration::from_millis(600),
         openai_base_url: "https://api.openai.com".to_owned(),
-        browser_path: None,
         browser_headless: true,
         // The fixtures serve their pages from loopback; the default policy refuses it, so the fixture config says otherwise.
         browser_allow_private: true,

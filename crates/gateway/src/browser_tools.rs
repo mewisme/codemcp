@@ -6,8 +6,7 @@
 
 use crate::hub::Hub;
 use codemcp_browser::{
-    AdapterId, BrowserError, Emulation, OpenExtras, OpenSpec, Pick, ProfileChoice, SessionInfo,
-    Tgt, check_url,
+    BrowserError, Emulation, OpenExtras, OpenSpec, Pick, ProfileChoice, SessionInfo, Tgt, check_url,
 };
 use codemcp_mcp::ToolDef;
 use codemcp_protocol::{Category, ErrorCode, ExecutionEnvelope, ProtocolError};
@@ -1018,7 +1017,6 @@ pub async fn exec(hub: &Hub, env: &ExecutionEnvelope) -> Result<Value, ProtocolE
     let e = browser_error;
     match env.tool.as_str() {
         "browser_open" => {
-            let adapter = b.settings().backend;
             let extras = OpenExtras {
                 profile: str_arg(a, "profileId")
                     .map_or(ProfileChoice::Private, ProfileChoice::Persisted),
@@ -1032,8 +1030,6 @@ pub async fn exec(hub: &Hub, env: &ExecutionEnvelope) -> Result<Value, ProtocolE
                         owner,
                         workspace: &env.workspace_identity,
                         generation,
-                        window_id: &env.window_instance_id,
-                        adapter,
                         provider: None,
                         auth_profile: None,
                         task_id: env.task_id.as_deref(),
@@ -1116,7 +1112,7 @@ pub async fn exec(hub: &Hub, env: &ExecutionEnvelope) -> Result<Value, ProtocolE
                 "structuredContent": {"sessionId": sid, "tabId": str_arg(a, "tabId"), "mimeType": "image/png", "untrusted": true}
             }))
         }
-        "browser_list" => Ok(list_output(hub, env).await),
+        "browser_list" => Ok(list_output(hub, env)),
         "browser_close" => {
             b.close(owner, sid).await;
             Ok(ok("Closed.", json!({"closed": true})))
@@ -1522,14 +1518,12 @@ fn snapshot_output(mut v: Value) -> Value {
     json!({"content": [{"type": "text", "text": text}], "structuredContent": v})
 }
 
-async fn list_output(hub: &Hub, env: &ExecutionEnvelope) -> Value {
+fn list_output(hub: &Hub, env: &ExecutionEnvelope) -> Value {
     let b = &hub.browser;
     let owner = env.caller_id.as_str();
-    let backend = b.settings().backend;
-    let status = b.status(Some(&env.window_instance_id)).await;
-    let chosen = status.iter().find(|s| s.adapter == backend);
-    let available = chosen.is_some_and(|s| s.state == "available");
-    let reason = chosen.and_then(|s| s.reason.clone());
+    let status = b.status();
+    let available = status.state == "available";
+    let reason = status.reason.clone();
     let sessions = b.list(owner);
     let details: Vec<Value> = b
         .summaries()
@@ -1550,8 +1544,7 @@ async fn list_output(hub: &Hub, env: &ExecutionEnvelope) -> Value {
         .collect();
     ok(
         format!(
-            "Browser backend: {}, available: {}{}. Open sessions: {}. Profiles you may use: {}",
-            backend.as_str(),
+            "Browser available: {}{}. Open sessions: {}. Profiles you may use: {}",
             available,
             reason
                 .as_deref()
@@ -1572,14 +1565,10 @@ async fn list_output(hub: &Hub, env: &ExecutionEnvelope) -> Value {
                     .join(", ")
             }
         ),
-        json!({"backend": backend.as_str(), "available": available, "reason": reason,
-               "adapters": status.iter().map(codemcp_browser::AdapterStatus::to_json).collect::<Vec<_>>(),
+        json!({"available": available, "reason": reason,
                "sessions": sessions, "sessionDetails": details, "profiles": profiles}),
     )
 }
-
-/// The Camoufox backend id (callers that must not guess it).
-pub const CAMOUFOX: AdapterId = AdapterId::Camoufox;
 
 /// Validates a URL given to a tool (used by approval review).
 pub fn url_ok(url: &str) -> bool {

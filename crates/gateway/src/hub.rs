@@ -1,7 +1,6 @@
 //! The hub: coordinator state, authenticated window connections, and gateway→window request routing.
 
 use crate::config::Config;
-use codemcp_browser::{AdapterId, BoxFut, IntegratedProbe, IntegratedProvider};
 use codemcp_coordinator::{
     Admission, CoordError, Coordinator, FolderUri, Lease, OpMeta, Outcome, State, Transfer,
     WindowInfo, workspace_identity,
@@ -116,59 +115,6 @@ pub struct Hub {
     pub(crate) local_none: Arc<std::sync::atomic::AtomicBool>,
 }
 
-/// The editor side of the Integrated Browser: the gateway asks the window that owns the request.
-struct WindowBrowser {
-    hub: std::sync::Weak<Hub>,
-}
-
-impl WindowBrowser {
-    async fn ask(&self, window: &str, method: &str, timeout: Duration) -> Result<Value, String> {
-        let hub = self.hub.upgrade().ok_or("the gateway is shutting down")?;
-        hub.request_window(window, method, json!({}), timeout)
-            .await
-            .map_err(|e| e.message)
-    }
-}
-
-impl IntegratedProvider for WindowBrowser {
-    fn probe<'a>(&'a self, window: &'a str) -> BoxFut<'a, Result<IntegratedProbe, String>> {
-        Box::pin(async move {
-            let v = self
-                .ask(window, "browser.integrated.probe", Duration::from_secs(8))
-                .await?;
-            Ok(IntegratedProbe {
-                supported: v["supported"].as_bool() == Some(true),
-                verified: v["verified"].as_bool() == Some(true),
-                reason: v["reason"].as_str().map(str::to_owned),
-            })
-        })
-    }
-
-    fn acquire<'a>(&'a self, window: &'a str) -> BoxFut<'a, Result<String, String>> {
-        Box::pin(async move {
-            let v = self
-                .ask(
-                    window,
-                    "browser.integrated.acquire",
-                    Duration::from_secs(15),
-                )
-                .await?;
-            v["wsUrl"]
-                .as_str()
-                .map(str::to_owned)
-                .ok_or_else(|| "the editor returned no browser endpoint".to_owned())
-        })
-    }
-
-    fn release<'a>(&'a self, window: &'a str) -> BoxFut<'a, ()> {
-        Box::pin(async move {
-            let _ = self
-                .ask(window, "browser.integrated.release", Duration::from_secs(5))
-                .await;
-        })
-    }
-}
-
 pub(crate) fn perr(e: CoordError) -> ProtocolError {
     match e {
         CoordError::Denied(d) => ProtocolError::new(d.code(), d.to_string()),
@@ -202,11 +148,8 @@ impl Hub {
     /// Creates the hub around an opened coordinator.
     pub fn new(coord: Coordinator, cfg: Config, token: String, recovered: bool) -> Arc<Self> {
         let cfg_allow_private = cfg.browser_allow_private;
-        let (cfg_profiles, cfg_browser, cfg_headless) = (
-            cfg.state_dir.join("browser-profiles"),
-            cfg.browser_path.clone(),
-            cfg.browser_headless,
-        );
+        let (cfg_profiles, cfg_headless) =
+            (cfg.state_dir.join("browser-profiles"), cfg.browser_headless);
         crate::accounts::migrate_state_file(&cfg.state_dir);
         let trace = crate::trace::Tracing::open(&cfg.state_dir);
         let account_store = cfg.state_dir.join("accounts.json");
@@ -231,11 +174,6 @@ impl Hub {
                 b.max_sessions = 8;
                 b.settings.headless = cfg_headless;
                 b.settings.allow_private_network = cfg_allow_private;
-                if cfg_browser.is_some() {
-                    b.settings.backend = AdapterId::External;
-                    b.settings.external_enabled = true;
-                    b.settings.external_executable = cfg_browser;
-                }
                 let live = weak.clone();
                 let current: codemcp_browser::CurrentGeneration = Arc::new(move || {
                     live.upgrade()?
@@ -244,11 +182,7 @@ impl Hub {
                         .filter(|l| l.state == State::Active)
                         .and_then(|l| u64::try_from(l.generation).ok())
                 });
-                codemcp_browser::Manager::new(
-                    b,
-                    current,
-                    Some(Arc::new(WindowBrowser { hub: weak.clone() })),
-                )
+                codemcp_browser::Manager::new(b, current)
             },
             accounts: crate::accounts::Accounts::open(account_store, account_ttl, account_origins),
             policy: crate::policy::PolicyStore::open(policy_store),
@@ -417,11 +351,9 @@ impl Hub {
                 Ok(json!({}))
             }
             "browser.configure" => self.browser_configure(&req.payload),
-            "browser.status" => Ok(self.browser_status(window).await),
-            "browser.test" => self.browser_test(window, &req.payload).await,
-            "browser.detect" => self.browser_detect().await,
+            "browser.status" => Ok(self.browser_status()),
+            "browser.test" => self.browser_test().await,
             m if m.starts_with("accounts.") => self.accounts_call(window, m, &req.payload).await,
-            "browser.probe" => self.browser_probe(&req.payload).await,
             "browser.sessions" => Ok(self.browser_sessions()),
             "browser.session.close" => self.browser_session_close(window, &req.payload).await,
             m if m.starts_with("profiles.") => self.profiles_call(window, m, &req.payload).await,
@@ -475,25 +407,23 @@ impl Hub {
         }
     }
 
-    /// Applies the user's browser settings (backend, installed-browser opt-in and choice). New sessions use them.
+    /// Applies the owner's browser settings. Only `camoufoxExecutable`, `privateHeadless` and `allowPrivateNetwork` exist;
+    /// any other key is refused. New sessions use them.
     fn browser_configure(&self, p: &Value) -> Result<Value, ProtocolError> {
         let bad = |m: &str| ProtocolError::new(ErrorCode::InvalidRequest, m);
-        let backend = match p.get("backend").and_then(Value::as_str) {
-            None => self.browser.settings().backend,
-            Some(b) => AdapterId::parse(b)
-                .ok_or_else(|| bad("backend must be integrated, external or camoufox"))?,
-        };
+        if let Some(obj) = p.as_object()
+            && let Some(k) = obj.keys().find(|k| {
+                !matches!(
+                    k.as_str(),
+                    "camoufoxExecutable" | "privateHeadless" | "allowPrivateNetwork"
+                )
+            })
+        {
+            return Err(bad(&format!("unknown browser setting `{k}`")));
+        }
         let cur = self.browser.settings();
-        let executable = match p.get("externalExecutable") {
-            None => cur.external_executable,
-            Some(Value::Null) => None,
-            Some(Value::String(s)) if !s.is_empty() && s.len() < 4096 && !s.contains('\0') => {
-                Some(std::path::PathBuf::from(s))
-            }
-            Some(_) => return Err(bad("externalExecutable must be a path or null")),
-        };
         let camoufox_executable = match p.get("camoufoxExecutable") {
-            None => cur.camoufox_executable,
+            None => cur.camoufox_executable.clone(),
             Some(Value::Null) => None,
             Some(Value::String(s)) if !s.is_empty() && s.len() < 4096 && !s.contains('\0') => {
                 Some(std::path::PathBuf::from(s))
@@ -506,86 +436,18 @@ impl Hub {
             Some(Value::Bool(b)) => *b,
             Some(_) => return Err(bad("allowPrivateNetwork must be true or false")),
         };
+        let private_headless = match p.get("privateHeadless") {
+            None => cur.private_headless,
+            Some(Value::Bool(b)) => *b,
+            Some(_) => return Err(bad("privateHeadless must be true or false")),
+        };
         self.browser.configure(codemcp_browser::Settings {
             allow_private_network,
-            backend,
             camoufox_executable,
-            private_headless: p
-                .get("privateHeadless")
-                .and_then(Value::as_bool)
-                .unwrap_or(cur.private_headless),
-            external_enabled: p
-                .get("externalEnabled")
-                .and_then(Value::as_bool)
-                .unwrap_or(cur.external_enabled),
-            external_executable: executable,
-            headless: p
-                .get("headless")
-                .and_then(Value::as_bool)
-                .unwrap_or(cur.headless),
+            private_headless,
+            headless: cur.headless,
         });
-        Ok(json!({"backend": backend.as_str()}))
-    }
-
-    /// Installed browsers found on this machine with what is known about each (nothing is started).
-    async fn browser_detect(&self) -> Result<Value, ProtocolError> {
-        let mut found = tokio::task::spawn_blocking(codemcp_browser::discover)
-            .await
-            .map_err(|_| ProtocolError::new(ErrorCode::Internal, "browser discovery failed"))?;
-        let selected = self.browser.settings().external_executable;
-        let selected = selected.and_then(|p| std::fs::canonicalize(p).ok());
-        if let Some(sel) = &selected
-            && !found.iter().any(|c| &c.path == sel)
-            && let Some(extra) = codemcp_browser::candidate_for_path(sel)
-        {
-            found.push(extra);
-        }
-        let list: Vec<Value> = found
-            .iter()
-            .map(|c| {
-                let probe = self.browser.probe_result(&c.path);
-                json!({
-                    "id": c.id, "vendor": c.vendor, "name": c.name, "source": c.source.as_str(),
-                    "trust": c.trust, "version": c.version,
-                    "selected": selected.as_ref() == Some(&c.path),
-                    "probe": probe.map_or(json!({"state": "unprobed"}), |p| {
-                        let mut v = p.to_json();
-                        v["state"] = json!(if p.ok { "ok" } else { "failed" });
-                        v
-                    }),
-                })
-            })
-            .collect();
-        Ok(json!({"candidates": list}))
-    }
-
-    /// Probes one browser (by discovered id or by an absolute path the user typed). Starts it once in a private profile.
-    async fn browser_probe(&self, p: &Value) -> Result<Value, ProtocolError> {
-        let bad = |m: &str| ProtocolError::new(ErrorCode::InvalidRequest, m);
-        let consent = p.get("consent").and_then(Value::as_bool) == Some(true);
-        let candidate = if let Some(id) = p.get("id").and_then(Value::as_str) {
-            tokio::task::spawn_blocking(codemcp_browser::discover)
-                .await
-                .map_err(|_| ProtocolError::new(ErrorCode::Internal, "browser discovery failed"))?
-                .into_iter()
-                .find(|c| c.id == id)
-                .ok_or_else(|| bad("no such browser; rescan"))?
-        } else if let Some(path) = p.get("path").and_then(Value::as_str) {
-            let path = std::path::Path::new(path);
-            if !path.is_absolute() {
-                return Err(bad("the browser path must be absolute"));
-            }
-            codemcp_browser::candidate_for_path(path)
-                .ok_or_else(|| bad("that path is not a program"))?
-        } else {
-            return Err(bad("name a browser by id or path"));
-        };
-        let out = self.browser.probe(&candidate.path, consent).await;
-        let mut v = out.to_json();
-        v["id"] = json!(candidate.id);
-        v["trust"] = json!(candidate.trust);
-        v["path"] = json!(candidate.path.to_string_lossy());
-        Ok(v)
+        Ok(json!({}))
     }
 
     /// The person's provider sign-in operations (an editor user action, never an MCP tool).
@@ -618,11 +480,7 @@ impl Hub {
         };
         match method {
             "accounts.list" => Ok(self.accounts.list(&self.browser).await),
-            "accounts.login" => self
-                .accounts
-                .login(&self.browser, window, id)
-                .await
-                .map_err(fail),
+            "accounts.login" => self.accounts.login(&self.browser, id).await.map_err(fail),
             "accounts.verify" => self.accounts.verify(&self.browser, id).await.map_err(fail),
             "accounts.finish" => self.accounts.finish(&self.browser, id).await.map_err(fail),
             // Sign in without the person (credentials fetched from this window for this use only).
@@ -694,7 +552,6 @@ impl Hub {
                 self.accounts
                     .chat_open(
                         &self.browser,
-                        window,
                         ChatSpec {
                             account: s("provider"),
                             agent_id: s("agentId"),
@@ -732,41 +589,24 @@ impl Hub {
         }
     }
 
-    /// The user's "Test" action: opens and closes one throw-away connection on the chosen backend.
-    pub(crate) async fn browser_test(
-        &self,
-        window: &str,
-        p: &Value,
-    ) -> Result<Value, ProtocolError> {
-        let adapter = match p.get("adapter").and_then(Value::as_str) {
-            None => self.browser.settings().backend,
-            Some(a) => AdapterId::parse(a).ok_or_else(|| {
-                ProtocolError::new(
-                    ErrorCode::InvalidRequest,
-                    "adapter must be integrated or external",
-                )
-            })?,
-        };
-        Ok(match self.browser.probe_adapter(adapter, window).await {
-            Ok(()) => json!({"adapter": adapter.as_str(), "ok": true}),
-            Err(e) => {
-                json!({"adapter": adapter.as_str(), "ok": false, "kind": e.kind(), "message": e.to_string()})
-            }
+    /// The user's "Test" action: opens and closes one throw-away Camoufox session.
+    pub(crate) async fn browser_test(&self) -> Result<Value, ProtocolError> {
+        Ok(match self.browser.probe_browser().await {
+            Ok(()) => json!({"ok": true}),
+            Err(e) => json!({"ok": false, "kind": e.kind(), "message": e.to_string()}),
         })
     }
 
-    /// Both backends' state, the settings in force and the registry (for the editor user; contains no page content).
-    pub(crate) async fn browser_status(&self, window: &str) -> Value {
-        let status = self.browser.status(Some(window)).await;
+    /// The browser's state, the settings in force and the registry (for the editor user; contains no page content).
+    pub(crate) fn browser_status(&self) -> Value {
+        let status = self.browser.status();
         let s = self.browser.settings();
         json!({
-            "backend": s.backend.as_str(),
-            "externalEnabled": s.external_enabled,
             "privateHeadless": s.private_headless,
             "allowPrivateNetwork": s.allow_private_network,
-            "adapters": status.iter().map(codemcp_browser::AdapterStatus::to_json).collect::<Vec<_>>(),
+            "adapters": [status.to_json()],
             "sessions": self.browser.summaries().iter().map(|x| json!({
-                "id": x.id, "adapter": x.adapter.as_str(), "provider": x.provider, "taskId": x.task_id,
+                "id": x.id, "provider": x.provider, "taskId": x.task_id,
                 "workspace": x.workspace, "generation": x.generation, "tabId": x.tab_id,
                 "createdMs": x.created_ms, "lastUsedMs": x.last_used_ms, "status": x.status,
             })).collect::<Vec<_>>(),
@@ -780,8 +620,6 @@ impl Hub {
 
     /// Health facts for the editor's management UI. Contains no tokens, credentials or arguments.
     fn gateway_info(&self) -> Value {
-        let st = self.browser.settings();
-        let ext = self.browser.external_status();
         let mut v = self.info.get().cloned().unwrap_or_else(|| json!({}));
         v["version"] = json!(crate::VERSION);
         v["protocolVersion"] = json!(codemcp_protocol::PROTOCOL_VERSION);
@@ -799,7 +637,8 @@ impl Hub {
         } else {
             Vec::<&str>::new()
         });
-        v["browser"] = json!({"backend": st.backend.as_str(), "external": ext.to_json(), "sessions": self.browser.count()});
+        v["browser"] =
+            json!({"camoufox": self.browser.status().to_json(), "sessions": self.browser.count()});
         v
     }
 
