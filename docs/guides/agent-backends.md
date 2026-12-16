@@ -139,8 +139,23 @@ For a web backend the readiness check also reads the models and reasoning-effort
 (it only reads: nothing is selected or sent). `agent_fanout` lists them per backend under `capacity.backends[].catalog`, with locked
 entries marked, so the client can match them to the task and pass `model` and `effort` to `agent_spawn`. The page's pickers are set
 and read back before the prompt is sent; a model or effort the account does not offer, or shows locked, is refused with the list.
-The list is in the account's language and depends on the plan (a free Gemini account offers only Auto and no thinking level). A
-spawn that names a model or effort never fails over to another web backend, because the names belong to one account.
+The list is in the account's language and depends on the plan. A spawn that names a model or effort never fails over to another
+web backend, because the names belong to one account.
+
+A subagent seldom needs the strongest model, so each browser backend has two owner ceilings (**More settings**, or
+`managed.configure {backend, patch: {maxModelTier, maxEffort}}`): **Model ceiling** (tier 1 small, 2 everyday, **3 balanced, the
+default**, 4 flagship) and **Effort ceiling** (**`high` by default**; `extra-high`, `max` and `ultra` only when you raise it). The tier
+comes from the site's own naming (ChatGPT: Luna 1, Terra 2, Sol 3, Astra and the `Pro` variants 4; Gemini: Hydrogen 2, Neon 3,
+Carbon 4); a model whose name says nothing is not restricted. `agent_fanout` marks every entry `allowed` or not, and a spawn above a
+ceiling is refused with the reason.
+
+What the pickers offer depends on the plan (OpenAI's and Google's help pages, December 2026; they change often, which is why the
+list is read from the page and not stored in CodeMCP):
+
+| | Free | Paid |
+| --- | --- | --- |
+| ChatGPT | no model picker: Luna, and a **Think** button for one longer answer | Plus, Pro, Business: a picker with Sol (and Astra in Work or Codex); levels Instant, Medium, High, Extra High; Max and Ultra or Pro on some models and plans |
+| Gemini | **Auto** only, no thinking level | Plus: Auto, Hydrogen. Pro: adds Neon. Ultra: adds Carbon. Thinking level Low, Medium, High (Low by default) |
 
 ## Watching agents
 

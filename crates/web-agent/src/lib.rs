@@ -35,6 +35,6 @@ pub use preflight::{
 pub use tab::{Key, SessionTab, Tab, TabError, eval_json};
 pub use wire::{
     AccountSummary, AuthEvidence, Catalog, CatalogEffort, CatalogModel, ChallengeProbe,
-    ClearResult, ComposerState, ControlResult, MentionAttrs, SendResult, Snapshot,
+    ClearResult, ComposerState, ControlResult, MentionAttrs, SendResult, Snapshot, effort_rank,
     normalize_for_integrity, normalize_prompt,
 };

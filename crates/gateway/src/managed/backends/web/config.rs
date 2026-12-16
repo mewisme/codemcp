@@ -34,7 +34,17 @@ pub struct WebConfig {
     pub response_grace_ms: u64,
     /// Time a final answer without a completion waits for a late `agent_complete`.
     pub no_completion_grace_ms: u64,
+    /// The most capable model tier a spawn may pick (1 small .. 4 flagship; a model whose name says nothing about its
+    /// tier is always allowed). A subagent rarely needs a flagship, so the default stops at 3.
+    pub max_model_tier: u8,
+    /// The highest reasoning effort a spawn may pick, by its common name (`low`, `medium`, `high`, `extra-high`, `max`...).
+    pub max_effort: String,
 }
+
+/// Default ceiling of the model tier: balanced reasoning, not the flagship.
+pub const DEFAULT_MAX_MODEL_TIER: u8 = 3;
+/// Default ceiling of the reasoning effort.
+pub const DEFAULT_MAX_EFFORT: &str = "high";
 
 impl WebConfig {
     /// The settings of a backend nobody configured yet: off, with the profile's connector defaults.
@@ -46,6 +56,8 @@ impl WebConfig {
             max_agents: 2,
             response_grace_ms: DEFAULT_RESPONSE_GRACE_MS,
             no_completion_grace_ms: DEFAULT_NO_COMPLETION_GRACE_MS,
+            max_model_tier: DEFAULT_MAX_MODEL_TIER,
+            max_effort: DEFAULT_MAX_EFFORT.to_owned(),
         }
     }
 }
@@ -64,6 +76,8 @@ impl WebConfig {
             "maxAgents": self.max_agents,
             "responseGraceMs": self.response_grace_ms,
             "noCompletionGraceMs": self.no_completion_grace_ms,
+            "maxModelTier": self.max_model_tier,
+            "maxEffort": self.max_effort,
         })
     }
 
@@ -117,6 +131,8 @@ impl WebConfig {
                     | "acknowledgeTerms"
                     | "responseGraceMs"
                     | "noCompletionGraceMs"
+                    | "maxModelTier"
+                    | "maxEffort"
             ) {
                 return bad("unknown setting");
             }

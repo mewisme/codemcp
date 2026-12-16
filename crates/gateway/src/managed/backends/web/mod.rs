@@ -559,12 +559,24 @@ impl ManagedBackend for WebBackend {
     }
 
     fn catalog(&self) -> Option<Value> {
-        self.catalog.view()
+        let cfg = self.settings();
+        self.catalog.view(catalog::Limits {
+            max_model_tier: cfg.max_model_tier,
+            max_effort: &cfg.max_effort,
+        })
     }
 
     fn spawn_blocker(&self, args: &Value) -> Option<String> {
         let text = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or_default();
-        self.catalog.blocker(text("model"), text("effort"))
+        let cfg = self.settings();
+        self.catalog.blocker(
+            text("model"),
+            text("effort"),
+            catalog::Limits {
+                max_model_tier: cfg.max_model_tier,
+                max_effort: &cfg.max_effort,
+            },
+        )
     }
 
     fn review_lines(&self, args: &Value) -> Option<Vec<String>> {

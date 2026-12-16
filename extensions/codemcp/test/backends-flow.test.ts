@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   addAccount, addEndpoint, addModel, addPathDeny, checkBackend, disableBackend, discoverModels, editEndpoint, enableBackend, moveBackend, removeAccount, removeAccountKey, removeEndpoint, removePathDeny, setAccountKey,
-  setBackendConcurrency, setConnectorName, setBudget, setScopeCeiling, setWorkloadModels, testEndpoint, toggleClaimGuard, type BackendsFlowDeps, type BackendsFlowUi,
+  setBackendConcurrency, setConnectorName, setEffortCeiling, setModelCeiling, setBudget, setScopeCeiling, setWorkloadModels, testEndpoint, toggleClaimGuard, type BackendsFlowDeps, type BackendsFlowUi,
 } from "../src/ui/backends-flow.js";
 import { parseEndpoints } from "../src/ui/backends.js";
 import { EndpointCredentials, keyOfAccount, keyOfHeader } from "../src/ui/endpoint-credentials.js";
@@ -139,6 +139,22 @@ describe("the settings of a browser backend are per backend", () => {
     await enableBackend(r.d, "gemini-web");
     expect(r.asked.map((a) => a.kind)).toEqual(["confirm"]);
     expect(r.calls).toEqual([["managed.configure", { backend: "gemini-web", patch: { enabled: true, acknowledgeTerms: true } }]]);
+  });
+  it("sets the model and effort ceilings of one backend", async () => {
+    const r = rig({ status: three });
+    r.script.choices = [r.pick("4"), r.pick("extra-high")];
+    await setModelCeiling(r.d, "gemini-web");
+    await setEffortCeiling(r.d, "gemini-web");
+    expect(r.calls).toEqual([
+      ["managed.configure", { backend: "gemini-web", patch: { maxModelTier: 4 } }],
+      ["managed.configure", { backend: "gemini-web", patch: { maxEffort: "extra-high" } }],
+    ]);
+    // the defaults are not changed again
+    const same = rig({ status: three });
+    same.script.choices = [same.pick("3"), same.pick("high")];
+    await setModelCeiling(same.d, "gemini-web");
+    await setEffortCeiling(same.d, "gemini-web");
+    expect(same.calls).toEqual([]);
   });
   it("sets the concurrency of one backend, and refuses a model API", async () => {
     const r = rig({ status: three });

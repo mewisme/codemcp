@@ -79,9 +79,13 @@ function connectorSection(b: BackendInfo, st: UiState): ItemSection | undefined 
       summary: t("presentation.backends_page.more_settings"),
       facts: [
         { k: t("presentation.backends_page.agents_running_at_once"), v: c.maxAgents === null ? t("common.not_reported") : String(c.maxAgents) },
+        { k: t("presentation.backends_page.model_ceiling"), v: String(c.maxModelTier ?? 3) },
+        { k: t("presentation.backends_page.effort_ceiling"), v: c.maxEffort === "" ? "high" : plain(c.maxEffort, 32) },
       ],
       actions: [
         { label: t("presentation.backends_page.set_agents_at_once"), icon: "list-ordered", action: "backends.setConcurrency", target: b.id, group: "backends.setConcurrency" },
+        { label: t("presentation.backends_page.set_model_ceiling"), icon: "symbol-ruler", action: "backends.setModelCeiling", target: b.id, group: "backends.setModelCeiling" },
+        { label: t("presentation.backends_page.set_effort_ceiling"), icon: "dashboard", action: "backends.setEffortCeiling", target: b.id, group: "backends.setEffortCeiling" },
       ],
     },
   };

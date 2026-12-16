@@ -790,6 +790,18 @@
         "icon": "$(list-ordered)"
       },
       {
+        "command": "codemcp.backends.setModelCeiling",
+        "title": "%command.backends.setModelCeiling.title%",
+        "category": "%command.category%",
+        "icon": "$(symbol-ruler)"
+      },
+      {
+        "command": "codemcp.backends.setEffortCeiling",
+        "title": "%command.backends.setEffortCeiling.title%",
+        "category": "%command.category%",
+        "icon": "$(dashboard)"
+      },
+      {
         "command": "codemcp.backends.setMaxAgents",
         "title": "%command.backends.setMaxAgents.title%",
         "category": "%command.category%",

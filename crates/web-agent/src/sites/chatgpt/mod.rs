@@ -112,6 +112,23 @@ impl SiteAdapter for ChatGpt {
     fn catalog_script(&self) -> Option<String> {
         Some(scripts::catalog_js())
     }
+    /// OpenAI names its sizes Luna (quick answers), Terra (everyday), Sol (balanced reasoning) and Astra (demanding
+    /// work); a `Pro` variant is the extra-thorough setting built on Astra.
+    fn model_tier(&self, model: &crate::CatalogModel) -> u8 {
+        let words: Vec<&str> = model.id.split('-').collect();
+        let has = |w: &str| words.contains(&w);
+        if has("astra") || words.last() == Some(&"pro") {
+            4
+        } else if has("sol") {
+            3
+        } else if has("terra") {
+            2
+        } else if has("luna") {
+            1
+        } else {
+            0
+        }
+    }
     fn route_prefix(&self, connector: &str) -> String {
         scripts::connector_route_prefix(connector)
     }

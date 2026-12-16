@@ -35,7 +35,16 @@ export interface WebConfig {
   connectorName: string;
   /** How many agents this backend runs at once; `null` when the gateway did not say. */
   maxAgents: number | null;
+  /** The most capable model tier a spawn may pick (1 small .. 4 flagship); `null` when the gateway did not say. */
+  maxModelTier: number | null;
+  /** The highest reasoning effort a spawn may pick, by its common name; empty when the gateway did not say. */
+  maxEffort: string;
 }
+
+/** Reasoning-effort names an owner may set as the ceiling, lowest first (the gateway checks the same ladder). */
+export const EFFORT_CEILINGS = ["low", "medium", "high", "extra-high", "max", "ultra"] as const;
+/** The model tiers an owner may set as the ceiling. */
+export const MODEL_TIERS = [1, 2, 3, 4] as const;
 export interface BackendInfo {
   id: string;
   /** The site or protocol family (`chatgpt-web`, `openai-chat`, ...); display only. */
@@ -115,9 +124,14 @@ function parseWebConfig(raw: unknown): WebConfig | null {
   const max = field(o, "maxAgents");
   const maxAgents = max === undefined || max === null ? null : count(max, "config.maxAgents");
   if (maxAgents !== null && (maxAgents < 1 || maxAgents > 64)) return bad("config.maxAgents");
+  const tier = field(o, "maxModelTier");
+  const maxModelTier = tier === undefined || tier === null ? null : count(tier, "config.maxModelTier");
+  if (maxModelTier !== null && (maxModelTier < 1 || maxModelTier > 4)) return bad("config.maxModelTier");
   return {
     connectorName: optStr(field(o, "connectorName"), 256, "config.connectorName"),
     maxAgents,
+    maxModelTier,
+    maxEffort: optStr(field(o, "maxEffort"), 32, "config.maxEffort"),
   };
 }
 

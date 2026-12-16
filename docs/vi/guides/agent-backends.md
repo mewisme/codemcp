@@ -91,7 +91,16 @@ Lưu ý theo backend:
 
 ### Chọn model và effort
 
-Với backend web, readiness check còn đọc các model và mức reasoning effort mà bộ chọn của tài khoản đang đăng nhập cung cấp (chỉ đọc: không chọn, không gửi gì). `agent_fanout` liệt kê chúng cho từng backend trong `capacity.backends[].catalog`, đánh dấu mục bị khoá, để client chọn theo tác vụ rồi truyền `model` và `effort` cho `agent_spawn`. Bộ chọn trên trang được đặt và đọc lại trước khi gửi prompt; model hoặc effort mà tài khoản không có, hoặc đang bị khoá, bị từ chối kèm danh sách. Danh sách theo ngôn ngữ của tài khoản và theo gói (tài khoản Gemini free chỉ có Auto và không có mức suy nghĩ). Spawn có chỉ định model hoặc effort không failover sang backend web khác vì tên thuộc về từng tài khoản.
+Với backend web, readiness check còn đọc các model và mức reasoning effort mà bộ chọn của tài khoản đang đăng nhập cung cấp (chỉ đọc: không chọn, không gửi gì). `agent_fanout` liệt kê chúng cho từng backend trong `capacity.backends[].catalog`, đánh dấu mục bị khoá, để client chọn theo tác vụ rồi truyền `model` và `effort` cho `agent_spawn`. Bộ chọn trên trang được đặt và đọc lại trước khi gửi prompt; model hoặc effort mà tài khoản không có, hoặc đang bị khoá, bị từ chối kèm danh sách. Danh sách theo ngôn ngữ của tài khoản và theo gói. Spawn có chỉ định model hoặc effort không failover sang backend web khác vì tên thuộc về từng tài khoản.
+
+Subagent hiếm khi cần model mạnh nhất, nên mỗi backend trình duyệt có hai giới hạn của chủ máy (**More settings**, hoặc `managed.configure {backend, patch: {maxModelTier, maxEffort}}`): **Model ceiling** (tier 1 nhỏ, 2 thường ngày, **3 cân bằng, mặc định**, 4 flagship) và **Effort ceiling** (**mặc định `high`**; `extra-high`, `max`, `ultra` chỉ khi bạn nâng lên). Tier lấy từ cách đặt tên của chính site (ChatGPT: Luna 1, Terra 2, Sol 3, Astra và các bản `Pro` 4; Gemini: Hydrogen 2, Neon 3, Carbon 4); model có tên không nói gì về tier thì không bị hạn chế. `agent_fanout` đánh dấu từng mục `allowed` hay không, và spawn vượt giới hạn bị từ chối kèm lý do.
+
+Bộ chọn cung cấp gì tuỳ theo gói (trang trợ giúp của OpenAI và Google, tháng 12/2026; chúng đổi thường xuyên, nên danh sách được đọc từ trang chứ không lưu cứng trong CodeMCP):
+
+| | Free | Trả phí |
+| --- | --- | --- |
+| ChatGPT | không có bộ chọn model: Luna, cùng nút **Think** cho một câu trả lời lâu hơn | Plus, Pro, Business: có bộ chọn với Sol (và Astra trong Work hoặc Codex); mức Instant, Medium, High, Extra High; Max và Ultra hoặc Pro ở một số model và gói |
+| Gemini | chỉ **Auto**, không có mức suy nghĩ | Plus: Auto, Hydrogen. Pro: thêm Neon. Ultra: thêm Carbon. Mức suy nghĩ Low, Medium, High (mặc định Low) |
 
 ## Theo dõi agent
 

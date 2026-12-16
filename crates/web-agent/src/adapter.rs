@@ -133,6 +133,10 @@ pub trait SiteAdapter: Send + Sync {
     fn catalog_script(&self) -> Option<String> {
         None
     }
+    /// How capable the site's own naming makes a model (see [`crate::CatalogModel::tier`]); 0 when it says nothing.
+    fn model_tier(&self, _model: &crate::CatalogModel) -> u8 {
+        0
+    }
 
     /// The text the connector route adds in front of the prompt (empty for no connector), counted against the prompt
     /// size bound.

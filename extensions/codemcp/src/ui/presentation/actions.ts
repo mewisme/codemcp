@@ -130,6 +130,8 @@ export const ACTIONS = {
   "backends.setBudget": cmd("codemcp.backends.setBudget", "backend"),
   "backends.setConnector": cmd("codemcp.backends.setConnector", "backend"),
   "backends.setConcurrency": cmd("codemcp.backends.setConcurrency", "backend"),
+  "backends.setModelCeiling": cmd("codemcp.backends.setModelCeiling", "backend"),
+  "backends.setEffortCeiling": cmd("codemcp.backends.setEffortCeiling", "backend"),
   "backends.setMaxAgents": cmd("codemcp.backends.setMaxAgents"),
   "backends.setFanout": cmd("codemcp.backends.setFanout"),
   "backends.toggleSpillover": cmd("codemcp.backends.toggleSpillover"),

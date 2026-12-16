@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "digest": "fad954dd3327ad10a4211c000a0db8e97c1ee9c6147a6b83c697372119ad35a6",
+  "digest": "c2252a6f5d2cf46127ca58a691c4510e0acf9368e33e8476deb659a5abc035e3",
   "tools": [
     {
       "name": "agent_cancel",
@@ -54,8 +54,8 @@
     },
     {
       "name": "agent_spawn",
-      "revision": "2b4b1141e4f9ef8744cdaa25fd36a2d1857546503537ab8ffab59eb02d2a5f25",
-      "bytes": 1612
+      "revision": "4612d2219326b5cead256248dad7a88d18f003cbee2080996d50dc74ce62b2d0",
+      "bytes": 1742
     },
     {
       "name": "agent_wait",

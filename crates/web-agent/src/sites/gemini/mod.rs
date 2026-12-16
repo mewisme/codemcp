@@ -125,6 +125,20 @@ impl SiteAdapter for Gemini {
     fn catalog_script(&self) -> Option<String> {
         Some(scripts::catalog_js())
     }
+    /// Google names its sizes by codename: Hydrogen (fast), Neon (deeper analysis) and Carbon (the strongest, Ultra
+    /// only). The codename is the alias the catalog reads from the row's subtitle, so the page's language does not matter.
+    fn model_tier(&self, model: &crate::CatalogModel) -> u8 {
+        let has = |name: &str| model.aliases.iter().any(|a| a == name);
+        if has("carbon") {
+            4
+        } else if has("neon") {
+            3
+        } else if has("hydrogen") {
+            2
+        } else {
+            0
+        }
+    }
     fn route_prefix(&self, connector: &str) -> String {
         scripts::connector_route_prefix(connector)
     }

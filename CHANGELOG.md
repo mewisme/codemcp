@@ -10,7 +10,9 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
   account's picker offers; `agent_fanout` shows them per backend (`capacity.backends[].catalog`), and `agent_spawn` `model` and
   `effort` are validated against them and selected in the page before the prompt is sent (Gemini model and thinking level,
   ChatGPT model and effort slider). Managed agents on one provider profile share one browser, one tab each, up to the managed
-  agent limit.
+  agent limit. Two owner ceilings keep subagents on mid-tier models: `maxModelTier` (default 3, balanced; flagships such as
+  Astra, Carbon and the `Pro` variants need 4) and `maxEffort` (default `high`), set per backend from the Backends page or
+  `managed.configure`.
 - **Camoufox browser** for the browser tools, managed web agents and provider sign-in: one Rust-native runtime drives the
   modified Firefox over its automation pipe, with no Node, Python or Playwright. The browser is downloaded and verified from
   Runtimes & Assets (never bundled in the extension). Three isolated profile kinds (agent accounts, persisted tool profiles you

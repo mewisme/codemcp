@@ -248,7 +248,7 @@ pub async fn preflight_with(
         r.catalog = eval::<Catalog>(tab, &script, to)
             .await
             .ok()
-            .map(Catalog::bounded);
+            .map(|c| c.bounded().annotated(site));
     }
     r
 }

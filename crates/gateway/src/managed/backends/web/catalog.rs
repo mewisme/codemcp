@@ -68,22 +68,30 @@ impl CatalogStore {
             observed_ms: now_ms(),
             catalog,
         };
-        write_atomic(&self.path, &view(&stored));
+        // Stored as read: the ceilings are the owner's setting of the moment and are applied when the list is shown.
+        write_atomic(
+            &self.path,
+            &json!({
+                "observedMs": stored.observed_ms,
+                "models": stored.catalog.models,
+                "efforts": stored.catalog.efforts,
+            }),
+        );
         *self.state.write().unwrap_or_else(PoisonError::into_inner) = Some(stored);
     }
 
     /// The reading for the caller of `agent_fanout`: what may be asked for and what is locked.
-    pub fn view(&self) -> Option<Value> {
+    pub fn view(&self, limits: Limits<'_>) -> Option<Value> {
         self.state
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
-            .map(view)
+            .map(|s| view(s, limits))
     }
 
     /// Why a spawn naming this `model` and `effort` cannot run, from the last reading; `None` when it can or when
     /// nothing is known (the driver then verifies the selection on the page itself).
-    pub fn blocker(&self, model: &str, effort: &str) -> Option<String> {
+    pub fn blocker(&self, model: &str, effort: &str, limits: Limits<'_>) -> Option<String> {
         let guard = self.state.read().unwrap_or_else(PoisonError::into_inner);
         let cat = &guard.as_ref()?.catalog;
         if cat.models.is_empty() {
@@ -112,6 +120,12 @@ impl CatalogStore {
                     m.id
                 ));
             }
+            if m.tier > limits.max_model_tier {
+                return Some(format!(
+                    "model \"{}\" is a flagship (tier {}) above the owner's ceiling of {}; the owner can raise maxModelTier in the backend settings",
+                    m.id, m.tier, limits.max_model_tier
+                ));
+            }
             chosen_is_selected = m.selected;
         }
         // The effort list is the one of the model the page has selected now; for another model, or when the picker
@@ -135,17 +149,54 @@ impl CatalogStore {
                     e.id
                 ));
             }
+            if e.rank > codemcp_web_agent::effort_rank(limits.max_effort) {
+                return Some(format!(
+                    "effort \"{}\" is above the owner's ceiling of \"{}\"; the owner can raise maxEffort in the backend settings",
+                    e.id, limits.max_effort
+                ));
+            }
         }
         None
     }
 }
 
-fn view(s: &Stored) -> Value {
+/// The owner's ceilings: what a spawn may pick however much the account offers.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits<'a> {
+    /// Highest model tier (1..=4).
+    pub max_model_tier: u8,
+    /// Highest reasoning effort, by its common name.
+    pub max_effort: &'a str,
+}
+
+fn view(s: &Stored, limits: Limits<'_>) -> Value {
+    let max_rank = codemcp_web_agent::effort_rank(limits.max_effort);
+    let models: Vec<Value> = s
+        .catalog
+        .models
+        .iter()
+        .map(|m| {
+            let mut v = json!(m);
+            v["allowed"] = json!(!m.locked && m.tier <= limits.max_model_tier);
+            v
+        })
+        .collect();
+    let efforts: Vec<Value> = s
+        .catalog
+        .efforts
+        .iter()
+        .map(|e| {
+            let mut v = json!(e);
+            v["allowed"] = json!(!e.locked && e.rank <= max_rank);
+            v
+        })
+        .collect();
     json!({
         "observedMs": s.observed_ms,
-        "models": s.catalog.models,
-        "efforts": s.catalog.efforts,
-        "use": "pass a model id (or alias) and an effort id to agent_spawn as model and effort; locked entries need a higher plan",
+        "models": models,
+        "efforts": efforts,
+        "limits": {"maxModelTier": limits.max_model_tier, "maxEffort": limits.max_effort},
+        "use": "pass a model id (or alias) and an effort id to agent_spawn as model and effort; only entries with allowed:true can be picked (locked ones need a higher plan, the rest are above the owner's ceilings). tier: 1 small, 2 everyday, 3 balanced, 4 flagship (0 unknown); a subagent seldom needs more than tier 3 and effort high",
     })
 }
 
@@ -166,6 +217,11 @@ fn write_atomic(path: &Path, value: &Value) {
 mod tests {
     use super::*;
     use codemcp_web_agent::{CatalogEffort, CatalogModel};
+
+    const L: Limits<'static> = Limits {
+        max_model_tier: 3,
+        max_effort: "high",
+    };
 
     fn model(id: &str, aliases: &[&str], selected: bool, locked: bool) -> CatalogModel {
         CatalogModel {
@@ -214,15 +270,15 @@ mod tests {
     #[test]
     fn a_known_model_by_id_or_alias_and_a_listed_effort_pass() {
         let s = store();
-        assert_eq!(s.blocker("neon", "high"), None);
-        assert_eq!(s.blocker("Deeper analysis", "Low"), None);
-        assert_eq!(s.blocker("", ""), None);
+        assert_eq!(s.blocker("neon", "high", L), None);
+        assert_eq!(s.blocker("Deeper analysis", "Low", L), None);
+        assert_eq!(s.blocker("", "", L), None);
     }
 
     #[test]
     fn unknown_and_locked_choices_are_refused_with_the_options() {
         let s = store();
-        let why = s.blocker("hydrogen", "").unwrap();
+        let why = s.blocker("hydrogen", "", L).unwrap();
         assert!(
             why.contains("auto, deeper-analysis, code-complex-work"),
             "{why}"
@@ -236,7 +292,7 @@ mod tests {
     fn efforts_of_another_model_are_left_to_the_page() {
         let s = store();
         // `auto` is not the selected model, so the listed efforts do not describe it.
-        assert_eq!(s.blocker("auto", "whatever"), None);
+        assert_eq!(s.blocker("auto", "whatever", L), None);
     }
 
     #[test]
@@ -247,30 +303,30 @@ mod tests {
             models: vec![model("latest", &[], true, false)],
             efforts: vec![],
         });
-        assert_eq!(s.blocker("latest", "high"), None);
+        assert_eq!(s.blocker("latest", "high", L), None);
     }
 
     #[test]
     fn nothing_known_never_blocks_but_an_observed_empty_picker_refuses_a_choice() {
         let dir = std::env::temp_dir().join(format!("cm-catalog-empty-{}", now_ms()));
         let s = CatalogStore::open(dir.join("x.json"));
-        assert_eq!(s.blocker("anything", "any"), None);
-        assert!(s.view().is_none());
+        assert_eq!(s.blocker("anything", "any", L), None);
+        assert!(s.view(L).is_none());
         // An account whose page has no picker (a free plan) replaces what an earlier account showed.
         let s = store();
         s.set(Catalog::default());
-        assert_eq!(s.view().unwrap()["models"], serde_json::json!([]));
+        assert_eq!(s.view(L).unwrap()["models"], serde_json::json!([]));
         assert!(
-            s.blocker("neon", "")
+            s.blocker("neon", "", L)
                 .unwrap()
                 .contains("no model or effort picker")
         );
         assert!(
-            s.blocker("", "high")
+            s.blocker("", "high", L)
                 .unwrap()
                 .contains("no model or effort picker")
         );
-        assert_eq!(s.blocker("", ""), None);
+        assert_eq!(s.blocker("", "", L), None);
     }
 
     #[test]
@@ -283,6 +339,6 @@ mod tests {
             efforts: vec![],
         });
         let b = CatalogStore::open(path);
-        assert_eq!(b.view().unwrap()["models"][0]["id"], "auto");
+        assert_eq!(b.view(L).unwrap()["models"][0]["id"], "auto");
     }
 }

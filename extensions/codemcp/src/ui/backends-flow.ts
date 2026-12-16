@@ -8,6 +8,7 @@ import { t } from "../i18n.js";
 import {
   BUDGET_KEYS, BUDGET_LABEL, FAMILIES, MAX_ACCOUNT_REQUESTS, MAX_ENDPOINTS, MAX_WORKLOAD_MODELS, FAMILY_LABEL, FANOUT_LABEL, FANOUT_MODES, MAX_PATH_DENY, WORKLOADS, WORKLOAD_LABEL, parseDiscovered, parseEndpointTest,
   termsFor, validateConnectorName, validateAccountLabel, validateHeaderName, validateBaseUrl, validateEndpointId, validateModelId, validatePathPattern, validateSecret, validateWholeNumber,
+  EFFORT_CEILINGS, MODEL_TIERS,
   type BackendInfo, type Budget, type BudgetKey, type Endpoint, type EndpointModel, type EndpointsState, type Family, type ModelRef, type Workload,
 } from "./backends.js";
 import { keyOfAccount, type EndpointCredentials } from "./endpoint-credentials.js";
@@ -152,6 +153,29 @@ export async function setBackendConcurrency(d: BackendsFlowDeps, id: string | un
   if (picked === undefined) return;
   if (picked === b.config.maxAgents) { d.ui.info(t("ui.managed_flow.that_is_already_the_limit")); return; }
   if ((await call(d, "managed.configure", { backend: b.id, patch: { maxAgents: picked } }, t("ui.managed_flow.the_limit_was_not_changed"))) !== undefined) d.ui.info(t("ui.backends_flow.backend_runs_up_to_agents", { backend: shown(b.id, 64), count: picked }));
+}
+
+/** The most capable model a spawn on a browser backend may pick: a subagent seldom needs a flagship. */
+export async function setModelCeiling(d: BackendsFlowDeps, id: string | undefined): Promise<void> {
+  const b = await webBackend(d, id, t("ui.backends_flow.set_the_model_ceiling_of_a_backend"));
+  if (!b) return;
+  const current = b.config.maxModelTier ?? 3;
+  const detail = { 1: t("ui.backends_flow.tier_small"), 2: t("ui.backends_flow.tier_everyday"), 3: t("ui.backends_flow.tier_balanced"), 4: t("ui.backends_flow.tier_flagship") } as const;
+  const picked = await d.ui.choose<number>(t("ui.backends_flow.backend_model_ceiling", { backend: backendLabel(b) }), t("ui.backends_flow.choose_the_most_capable_model_a_spawn_may_pick"), MODEL_TIERS.map((n): Choice<number> => ({ label: String(n), description: n === current ? t("ui.browser_settings.current") : "", detail: detail[n], value: n })));
+  if (picked === undefined) return;
+  if (picked === current) { d.ui.info(t("ui.managed_flow.that_is_already_the_limit")); return; }
+  if ((await call(d, "managed.configure", { backend: b.id, patch: { maxModelTier: picked } }, t("ui.managed_flow.the_limit_was_not_changed"))) !== undefined) d.ui.info(t("ui.backends_flow.backend_model_ceiling_is", { backend: shown(b.id, 64), value: picked }));
+}
+
+/** The highest reasoning effort a spawn on a browser backend may pick. */
+export async function setEffortCeiling(d: BackendsFlowDeps, id: string | undefined): Promise<void> {
+  const b = await webBackend(d, id, t("ui.backends_flow.set_the_effort_ceiling_of_a_backend"));
+  if (!b) return;
+  const current = b.config.maxEffort === "" ? "high" : b.config.maxEffort;
+  const picked = await d.ui.choose<string>(t("ui.backends_flow.backend_effort_ceiling", { backend: backendLabel(b) }), t("ui.backends_flow.choose_the_highest_effort_a_spawn_may_pick"), EFFORT_CEILINGS.map((e): Choice<string> => ({ label: e, description: e === current ? t("ui.browser_settings.current") : "", detail: e === "high" ? t("ui.backends_flow.effort_default") : "", value: e })));
+  if (picked === undefined) return;
+  if (picked === current) { d.ui.info(t("ui.managed_flow.that_is_already_the_limit")); return; }
+  if ((await call(d, "managed.configure", { backend: b.id, patch: { maxEffort: picked } }, t("ui.managed_flow.the_limit_was_not_changed"))) !== undefined) d.ui.info(t("ui.backends_flow.backend_effort_ceiling_is", { backend: shown(b.id, 64), value: picked }));
 }
 
 /** Runs the non-sending preflight of one backend behind a progress notification and says what it found. */

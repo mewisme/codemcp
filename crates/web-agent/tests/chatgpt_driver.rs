@@ -118,6 +118,29 @@ fn code(r: Result<impl std::fmt::Debug, DriverError>) -> ErrorCode {
     r.expect_err("expected a driver error").code
 }
 
+#[test]
+fn model_tiers_follow_openais_size_names() {
+    use codemcp_web_agent::CatalogModel;
+    let site = ChatGpt::new();
+    let tier = |id: &str| {
+        site.model_tier(&CatalogModel {
+            id: id.to_owned(),
+            ..CatalogModel::default()
+        })
+    };
+    assert_eq!(
+        [
+            tier("gpt-6-luna"),
+            tier("gpt-6-1-terra"),
+            tier("gpt-6-2-sol"),
+            tier("gpt-6-3-astra"),
+            tier("gpt-6-pro"),
+            tier("latest")
+        ],
+        [1, 2, 3, 4, 4, 0]
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn normal_turn_with_tool_then_follow_up() {
     let Some(e) = env("normal").await else { return };

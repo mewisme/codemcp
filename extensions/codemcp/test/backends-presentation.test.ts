@@ -156,9 +156,9 @@ describe("the Agent backends page", () => {
     for (const id of ["chatgpt-web", "gemini-web"]) {
       const c = connector(id);
       expect(c.actions).toEqual([expect.objectContaining({ action: "backends.setConnector", target: id })]);
-      expect(c.more!.actions.map((a) => [a.action, a.target])).toEqual([["backends.setConcurrency", id]]);
+      expect(c.more!.actions.map((a) => [a.action, a.target])).toEqual([["backends.setConcurrency", id], ["backends.setModelCeiling", id], ["backends.setEffortCeiling", id]]);
     }
-    expect(connector("gemini-web").more!.facts).toEqual([{ k: "Agents running at once", v: "1" }]);
+    expect(connector("gemini-web").more!.facts).toEqual([{ k: "Agents running at once", v: "1" }, { k: "Model ceiling (tier)", v: "3" }, { k: "Effort ceiling", v: "high" }]);
     expect(connector("gemini-web").actions![0]!.primary).toBe(true);
     expect(items.find((i) => i.id === "backend.model-api")!.sections).toBeUndefined();
   });

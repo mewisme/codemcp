@@ -208,6 +208,8 @@
   "command.backends.routing.setEffort.title": "Đặt mức nỗ lực mặc định của mô hình",
   "command.backends.setConnector.title": "Đặt tên trình kết nối của backend tác nhân",
   "command.backends.setConcurrency.title": "Đặt số tác nhân một backend tác nhân chạy cùng lúc",
+  "command.backends.setModelCeiling.title": "Đặt model mạnh nhất mà một backend tác nhân được chọn",
+  "command.backends.setEffortCeiling.title": "Đặt mức reasoning effort cao nhất mà một backend tác nhân được chọn",
   "command.browser.profile.create.title": "Tạo hồ sơ trình duyệt",
   "command.browser.profile.delete.title": "Xóa hồ sơ trình duyệt",
   "command.browser.profile.setMode.title": "Đổi chế độ của hồ sơ trình duyệt",

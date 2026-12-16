@@ -208,6 +208,8 @@
   "command.backends.routing.setEffort.title": "Set Default Model Effort",
   "command.backends.setConnector.title": "Set Agent Backend Connector Name",
   "command.backends.setConcurrency.title": "Set How Many Agents an Agent Backend Runs at Once",
+  "command.backends.setModelCeiling.title": "Set the Most Capable Model an Agent Backend May Pick",
+  "command.backends.setEffortCeiling.title": "Set the Highest Reasoning Effort an Agent Backend May Pick",
   "command.browser.profile.create.title": "Create a Browser Profile",
   "command.browser.profile.delete.title": "Delete a Browser Profile",
   "command.browser.profile.setMode.title": "Change the Mode of a Browser Profile",

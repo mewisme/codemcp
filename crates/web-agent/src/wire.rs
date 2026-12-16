@@ -112,6 +112,24 @@ pub struct CatalogModel {
     pub selected: bool,
     /// The page offers it only on a higher plan.
     pub locked: bool,
+    /// How capable (and costly) the site's own naming makes it: 1 small and fast, 2 everyday, 3 balanced reasoning,
+    /// 4 flagship; 0 when the name says nothing. Filled by the adapter, not by the page.
+    pub tier: u8,
+}
+
+/// The rank of a reasoning-effort name: 1 none, minimal or instant; 2 light or low; 3 medium; 4 high; 5 extra high;
+/// 6 max; 7 ultra, pro or persistent; 0 for a name that is not one of these. A slug is expected (see the catalog ids).
+pub fn effort_rank(id: &str) -> u8 {
+    match id.trim() {
+        "none" | "minimal" | "instant" => 1,
+        "light" | "low" => 2,
+        "medium" => 3,
+        "high" => 4,
+        "extra-high" | "xhigh" => 5,
+        "max" => 6,
+        "ultra" | "pro" | "persistent" => 7,
+        _ => 0,
+    }
 }
 
 /// One reasoning-effort level as the site's own control lists it.
@@ -128,6 +146,8 @@ pub struct CatalogEffort {
     pub selected: bool,
     /// The page offers it only on a higher plan.
     pub locked: bool,
+    /// Where the name sits on the common ladder (see [`effort_rank`]); 0 for an unknown name.
+    pub rank: u8,
 }
 
 /// What the page lets the signed-in account choose: models and reasoning-effort levels. Read-only observation of the
@@ -152,6 +172,18 @@ impl Catalog {
             .collect::<String>()
             .trim()
             .to_owned()
+    }
+
+    /// Fills the tier of every model (from the site's naming) and the rank of every effort level. Both come from the
+    /// adapter and the shared ladder, never from the page.
+    pub(crate) fn annotated(mut self, site: &dyn crate::SiteAdapter) -> Self {
+        for m in &mut self.models {
+            m.tier = site.model_tier(m);
+        }
+        for e in &mut self.efforts {
+            e.rank = effort_rank(&e.id);
+        }
+        self
     }
 
     /// Page text is untrusted: bounded counts and lengths, no control characters, no empty ids.

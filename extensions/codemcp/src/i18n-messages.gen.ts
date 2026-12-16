@@ -445,6 +445,7 @@ export interface Messages {
   "presentation.backends_page.disabled_by_the_gateway_because": { reason: Arg };
   "presentation.backends_page.each_kind_of_work_tries_the_models_in_order": undefined;
   "presentation.backends_page.edit_the_endpoint": undefined;
+  "presentation.backends_page.effort_ceiling": undefined;
   "presentation.backends_page.endpoint_actions_of": { endpoint: Arg };
   "presentation.backends_page.endpoint_list_actions": undefined;
   "presentation.backends_page.every_backend_is_optional_with_none_on_the_rest_of_codemcp_works_as_before": undefined;
@@ -466,6 +467,7 @@ export interface Messages {
   "presentation.backends_page.managed_agents_cannot_start_until_you_turn_one_on": undefined;
   "presentation.backends_page.model": undefined;
   "presentation.backends_page.model_api": undefined;
+  "presentation.backends_page.model_ceiling": undefined;
   "presentation.backends_page.model_defaults_actions": undefined;
   "presentation.backends_page.model_endpoints": undefined;
   "presentation.backends_page.model_endpoints_unavailable": undefined;
@@ -510,8 +512,10 @@ export interface Messages {
   "presentation.backends_page.set_budget": undefined;
   "presentation.backends_page.set_connector_name": undefined;
   "presentation.backends_page.set_default_effort": undefined;
+  "presentation.backends_page.set_effort_ceiling": undefined;
   "presentation.backends_page.set_helper_agents": undefined;
   "presentation.backends_page.set_key": undefined;
+  "presentation.backends_page.set_model_ceiling": undefined;
   "presentation.backends_page.set_models": undefined;
   "presentation.backends_page.set_scope_limit": undefined;
   "presentation.backends_page.source": undefined;
@@ -1871,10 +1875,14 @@ export interface Messages {
   "ui.backends_flow.backend_agents_at_once": { backend: Arg };
   "ui.backends_flow.backend_connector_is_not_checked_until_you_check_readiness": { backend: Arg; value: Arg };
   "ui.backends_flow.backend_connector_name": { backend: Arg };
+  "ui.backends_flow.backend_effort_ceiling": { backend: Arg };
+  "ui.backends_flow.backend_effort_ceiling_is": { backend: Arg; value: Arg };
   "ui.backends_flow.backend_is_not_ready": { backend: Arg; problem: Arg };
   "ui.backends_flow.backend_is_off": { backend: Arg };
   "ui.backends_flow.backend_is_on_use_check_readiness": { backend: Arg };
   "ui.backends_flow.backend_is_ready": { backend: Arg };
+  "ui.backends_flow.backend_model_ceiling": { backend: Arg };
+  "ui.backends_flow.backend_model_ceiling_is": { backend: Arg; value: Arg };
   "ui.backends_flow.backend_runs_up_to_agents": { backend: Arg; count: number };
   "ui.backends_flow.budget_changed": undefined;
   "ui.backends_flow.budget_of_backend": { backend: Arg };
@@ -1889,7 +1897,9 @@ export interface Messages {
   "ui.backends_flow.choose_an_account": undefined;
   "ui.backends_flow.choose_an_endpoint": undefined;
   "ui.backends_flow.choose_the_first_model_to_try": undefined;
+  "ui.backends_flow.choose_the_highest_effort_a_spawn_may_pick": undefined;
   "ui.backends_flow.choose_the_kind_of_work": undefined;
+  "ui.backends_flow.choose_the_most_capable_model_a_spawn_may_pick": undefined;
   "ui.backends_flow.choose_the_pattern_to_remove": undefined;
   "ui.backends_flow.choose_what_this_model_supports": undefined;
   "ui.backends_flow.chosen_models": { models: Arg };
@@ -1903,6 +1913,7 @@ export interface Messages {
   "ui.backends_flow.edit_an_endpoint": undefined;
   "ui.backends_flow.edit_endpoint": { endpoint: Arg };
   "ui.backends_flow.effort": undefined;
+  "ui.backends_flow.effort_default": undefined;
   "ui.backends_flow.endpoint_added": { endpoint: Arg };
   "ui.backends_flow.endpoint_removed": { endpoint: Arg };
   "ui.backends_flow.enter_the_new_ceiling_as_a_whole_number": undefined;
@@ -1959,7 +1970,9 @@ export interface Messages {
   "ui.backends_flow.set_how_many_agents_a_backend_runs_at_once": undefined;
   "ui.backends_flow.set_the_budget_of_a_backend": undefined;
   "ui.backends_flow.set_the_connector_name_of_a_backend": undefined;
+  "ui.backends_flow.set_the_effort_ceiling_of_a_backend": undefined;
   "ui.backends_flow.set_the_key_of_an_account": undefined;
+  "ui.backends_flow.set_the_model_ceiling_of_a_backend": undefined;
   "ui.backends_flow.set_the_scope_limit_of_a_backend": undefined;
   "ui.backends_flow.stop_denying_the_path": { path: Arg };
   "ui.backends_flow.test_an_endpoint": undefined;
@@ -2031,6 +2044,10 @@ export interface Messages {
   "ui.backends_flow.the_timeout_was_not_changed": undefined;
   "ui.backends_flow.there_are_too_many_endpoints": undefined;
   "ui.backends_flow.this_endpoint_has_no_extra_headers": undefined;
+  "ui.backends_flow.tier_balanced": undefined;
+  "ui.backends_flow.tier_everyday": undefined;
+  "ui.backends_flow.tier_flagship": undefined;
+  "ui.backends_flow.tier_small": undefined;
   "ui.backends_flow.tool_calls": undefined;
   "ui.backends_flow.tool_calls_and_images": undefined;
   "ui.backends_flow.tool_calls_and_thinking": undefined;
@@ -2070,7 +2087,9 @@ export interface Messages {
   "ui.backends_vscode.set_the_connector_name": undefined;
   "ui.backends_vscode.set_the_default_effort": undefined;
   "ui.backends_vscode.set_the_default_models": undefined;
+  "ui.backends_vscode.set_the_effort_ceiling": undefined;
   "ui.backends_vscode.set_the_helper_agents_mode": undefined;
+  "ui.backends_vscode.set_the_model_ceiling": undefined;
   "ui.backends_vscode.set_the_scope_limit": undefined;
   "ui.backends_vscode.stop_denying_a_path": undefined;
   "ui.backends_vscode.test_the_model_endpoint": undefined;

@@ -5,7 +5,7 @@ import * as vscode from "vscode";
 import { ACCOUNT_LABEL, ENDPOINT_ID, isBackendId, WORKLOADS } from "./backends.js";
 import {
   addAccount, addEndpoint, addModel, addPathDeny, checkBackend, disableBackend, discoverModels, editEndpoint, enableBackend, moveBackend, removeAccount, removeAccountKey, removeEndpoint, removePathDeny, setAccountKey,
-  setBackendConcurrency, setConnectorName, setBudget, setDefaultEffort, setFanout, setMaxAgents, setScopeCeiling, setWorkloadModels, testEndpoint, toggleClaimGuard, toggleSpillover, type BackendsFlowDeps, type BackendsFlowUi,
+  setBackendConcurrency, setConnectorName, setEffortCeiling, setModelCeiling, setBudget, setDefaultEffort, setFanout, setMaxAgents, setScopeCeiling, setWorkloadModels, testEndpoint, toggleClaimGuard, toggleSpillover, type BackendsFlowDeps, type BackendsFlowUi,
 } from "./backends-flow.js";
 import { t } from "../i18n.js";
 import { askInput } from "./flow-vscode.js";
@@ -35,6 +35,8 @@ export function registerBackendsCommands(d: BackendsFlowDeps, guard: (what: stri
     reg("setBudget", t("ui.backends_vscode.set_the_budget"), (a) => setBudget(d, backendArg(a))),
     reg("setConnector", t("ui.backends_vscode.set_the_connector_name"), (a) => setConnectorName(d, backendArg(a))),
     reg("setConcurrency", t("ui.backends_vscode.set_how_many_agents_the_backend_runs_at_once"), (a) => setBackendConcurrency(d, backendArg(a))),
+    reg("setModelCeiling", t("ui.backends_vscode.set_the_model_ceiling"), (a) => setModelCeiling(d, backendArg(a))),
+    reg("setEffortCeiling", t("ui.backends_vscode.set_the_effort_ceiling"), (a) => setEffortCeiling(d, backendArg(a))),
     reg("setMaxAgents", t("ui.backends_vscode.set_how_many_agents_run_at_once"), () => setMaxAgents(d)),
     reg("setFanout", t("ui.backends_vscode.set_the_helper_agents_mode"), () => setFanout(d)),
     reg("toggleSpillover", t("ui.backends_vscode.change_the_spillover_setting"), () => toggleSpillover(d)),
