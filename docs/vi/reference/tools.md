@@ -159,7 +159,7 @@ Commit tool gọi Git bằng argv (không qua shell string), dùng Git tuyệt �
 
 ## Chat task: typed result và revival
 
-- `agent_spawn` tạo browser chat task cho backend `chatgpt-web` hoặc `claude-web`, hỗ trợ `outputSchema` (JSON Schema). Người dùng được yêu cầu phản hồi **chỉ một JSON value**, reply sai schema làm task thất bại và giữ raw text; reply hợp lệ trả `resultJson`. `automation:"unattended"` không biến chat task thành tự động: nó khởi động một managed agent trên backend owner đã bật (bên dưới). Reply là **untrusted data** ([Chat tasks](../guides/chat-tasks-and-managed-agents.md)).
+- `agent_spawn` tạo browser chat task cho backend `chatgpt-web`, hỗ trợ `outputSchema` (JSON Schema). Người dùng được yêu cầu phản hồi **chỉ một JSON value**, reply sai schema làm task thất bại và giữ raw text; reply hợp lệ trả `resultJson`. `automation:"unattended"` không biến chat task thành tự động: nó khởi động một managed agent trên backend owner đã bật (bên dưới). Reply là **untrusted data** ([Chat tasks](../guides/chat-tasks-and-managed-agents.md)).
 - `agent_revive` tạo **conversation mới** cho task failed/interrupted/uncertain trong activation hiện tại, không replay prompt cũ; attempt cũ bị supersede không thể đổi task state.
 - `review_assist` (tham số `backend`, `provider` là bí danh đã lỗi thời) tạo chat task để user tự gửi masked diff vào private chat và dán findings về; CodeMCP không tự gửi.
 
@@ -169,7 +169,7 @@ Managed agent được tạo bằng `agent_spawn {automation:"unattended",prompt
 
 | Tham số | Ý nghĩa |
 | --- | --- |
-| `backend` | backend: `chatgpt-web`, `claude-web`, `gemini-web` hoặc `model-api`. `provider` là bí danh đã lỗi thời, còn được chấp nhận thêm một bản phát hành; gửi cả hai với giá trị khác nhau thì bị từ chối. Bỏ trống: backend đã bật đầu tiên của thứ tự định tuyến của owner mà trần scope bao phủ `scopes`, các backend đã bật còn lại là failover theo thứ tự đó, mỗi backend một attempt. Có chỉ định: chỉ backend đó, trừ khi owner bật `routingSpillover` |
+| `backend` | backend: `chatgpt-web`, `gemini-web` hoặc `model-api`. `provider` là bí danh đã lỗi thời, còn được chấp nhận thêm một bản phát hành; gửi cả hai với giá trị khác nhau thì bị từ chối. Bỏ trống: backend đã bật đầu tiên của thứ tự định tuyến của owner mà trần scope bao phủ `scopes`, các backend đã bật còn lại là failover theo thứ tự đó, mỗi backend một attempt. Có chỉ định: chỉ backend đó, trừ khi owner bật `routingSpillover` |
 | `scopes` | tập con `read`, `write`, `execute`, `network` của chính bạn; mặc định `read`; không bao giờ delegate `control` |
 | `policy` | hạn chế agent ngoài scope suốt đời nó, thực thi trên mọi lời gọi: `tools.allow` / `tools.deny` (tên tool) và `paths.read` / `paths.write` / `paths.deny` (glob kiểu gitignore tính từ gốc workspace; deny luôn thắng). Khi đã đặt `paths`, tool không thể bó vào đường dẫn (lệnh, process, test, debug, trình duyệt) bị từ chối. Policy của child là policy của chính nó thu hẹp bởi parent |
 | `model`, `effort`, `workload`, `budget` | điều hướng agent `model-api`: `model` (một id, hoặc `endpoint/model`), `effort`, `workload` (`light`, `coding`, `reasoning`, `multimodal`) và `budget` (`maxTurns`, `maxToolCalls`, `maxTokens`, `maxWallSeconds`, trong giới hạn cứng). Backend khác bỏ qua |

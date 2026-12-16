@@ -237,7 +237,7 @@ async fn no_provider_offers_automatic_sign_in_and_nothing_is_asked_or_opened() {
     let Some(r) = rig("auto-none", false).await else {
         return;
     };
-    for id in ["chatgpt-web", "claude-web", "gemini-web"] {
+    for id in ["chatgpt-web", "gemini-web"] {
         let e =
             r.w.request("accounts.autoLogin", json!({"provider": id}))
                 .await;

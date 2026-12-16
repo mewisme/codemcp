@@ -680,7 +680,6 @@ export interface Messages {
   "presentation.copy.chat_task": undefined;
   "presentation.copy.chatgpt_web": undefined;
   "presentation.copy.check_sign_in": undefined;
-  "presentation.copy.claude_web": undefined;
   "presentation.copy.code_cell": undefined;
   "presentation.copy.code_kernel": undefined;
   "presentation.copy.codemcp_does_not_send_messages_for": undefined;
@@ -692,7 +691,6 @@ export interface Messages {
   "presentation.copy.full_control": undefined;
   "presentation.copy.full_control_removes_the_approval_prompts": undefined;
   "presentation.copy.gemini_web": undefined;
-  "presentation.copy.incognito": undefined;
   "presentation.copy.mcp_client": undefined;
   "presentation.copy.mcp_clients_can_read_and_search": undefined;
   "presentation.copy.needs_your_action": undefined;
@@ -3072,7 +3070,6 @@ export interface Messages {
   "ui.wire.oauth_resource": undefined;
   "ui.wire.oauth_unauthenticated": undefined;
   "ui.wire.setup_chatgpt": undefined;
-  "ui.wire.setup_claude": undefined;
   "ui.wire.setup_gemini": undefined;
   "ui.wire.storage_damaged_not_moved": undefined;
   "ui.wire.storage_manager_failed": undefined;

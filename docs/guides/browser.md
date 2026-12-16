@@ -59,13 +59,13 @@ destinations are refused, enforced by a filtering proxy) and `codemcp.providers.
 
 ## Account tabs
 
-The sign-in tab of an account (ChatGPT Web, Claude Web; Gemini Web is managed only) is used only through the person: the tab is opened for them, and what is read
+The sign-in tab of an account (ChatGPT Web; Gemini Web is managed only) is used only through the person: the tab is opened for them, and what is read
 from a page is limited to a few yes/no facts (composer visible, login form visible, challenge visible, host) to show the
 privacy mode and the sign-in status. See [agents.md](chat-tasks-and-managed-agents.md) and [provider-terms.md](../concepts/provider-terms.md).
 
 ## ChatGPT Web managed driver
 
-(Claude Web and Gemini Web managed backends use the same driver with their own site adapters; see [agent backends](agent-backends.md).)
+(The Gemini Web managed backend uses the same driver with its own site adapter; see [agent backends](agent-backends.md).)
 
 A managed subagent can be a real ChatGPT Web **Temporary Chat** in a managed browser tab (`codemcp-web-agent`, ChatGPT adapter `web_agent::sites::chatgpt`).
 The owner's opt-in is handled elsewhere; this section describes what the driver does once it is asked to.

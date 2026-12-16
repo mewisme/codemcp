@@ -33,7 +33,7 @@ Works with **Microsoft Visual Studio Code** (Stable and Insiders), on your machi
 | OAuth for hosted clients | OAuth 2.1 with consent in the editor, scoped grants and revocation | [OAuth](docs/connections/oauth.md) |
 | Telegram (opt-in) | A private 1:1 bot chat that works as a control center: notifications, monitoring, approving or denying tool calls and stopping work, each opt-in per account, paired with one code that you approve in VS Code | [Telegram](docs/integrations/telegram.md) |
 | Browser tools | Camoufox, CodeMCP's own privacy-hardened Firefox, installed from Runtimes & Assets; no other browser engine exists | [Browser](docs/guides/browser.md) |
-| Chat tasks and managed agents | Conversations in ChatGPT Web or Claude Web that you carry out by hand; opt-in autonomous managed agents on the backends you turn on (ChatGPT Web, Claude Web, Gemini Web or a model API), ordered by you, with per-agent tool and path policies | [Chat tasks and managed agents](docs/guides/chat-tasks-and-managed-agents.md), [Agent backends](docs/guides/agent-backends.md) |
+| Chat tasks and managed agents | Conversations in ChatGPT Web that you carry out by hand; opt-in autonomous managed agents on the backends you turn on (ChatGPT Web, Gemini Web or a model API), ordered by you, with per-agent tool and path policies | [Chat tasks and managed agents](docs/guides/chat-tasks-and-managed-agents.md), [Agent backends](docs/guides/agent-backends.md) |
 | Skills, context and memory | Read-only skills and project context, plus SQLite/FTS5 memory in private extension storage | [Memory and skills](docs/guides/memory-and-skills.md) |
 | Operations view | Running calls, processes, tests, debug and browser sessions, with stop and release-blocker reporting | [Permissions and operations](docs/guides/permissions-and-operations.md) |
 
@@ -103,7 +103,7 @@ The documentation index is [English](docs/README.md) · [Tiếng Việt](docs/vi
 
 ## Known limitations
 
-- Chat tasks are person-mediated: ChatGPT and Claude forbid unattended use of their consumer chat, so CodeMCP never
+- Chat tasks are person-mediated: ChatGPT forbids unattended use of its consumer chat, so CodeMCP never
   sends a prompt or reads a reply itself ([provider terms](docs/concepts/provider-terms.md)).
 - The gateway and the single active workspace are per host machine: a local window and a WSL window each have their own.
 - Packages are unsigned. macOS, ARM64, Remote - SSH and Dev Containers were not tested.

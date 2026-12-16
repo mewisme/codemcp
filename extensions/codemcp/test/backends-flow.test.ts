@@ -8,7 +8,7 @@ import { EndpointCredentials, keyOfAccount, keyOfHeader } from "../src/ui/endpoi
 import { isDangerButton } from "../src/ui/danger-buttons.js";
 import { parseManagedStatus } from "../src/ui/managed.js";
 import { t } from "../src/i18n.js";
-import { API_BACKEND, CLAUDE_BACKEND, GEMINI_BACKEND, ENDPOINT, ENDPOINTS, HEALTHY, MULTI, WEB_BACKEND } from "./support/backends.js";
+import { API_BACKEND, GEMINI_BACKEND, ENDPOINT, ENDPOINTS, HEALTHY, MULTI, WEB_BACKEND } from "./support/backends.js";
 import { state } from "./support/ui-state.js";
 
 const SECRET = "sk-LIVE-0123456789";
@@ -109,13 +109,13 @@ describe("turning a backend on and off", () => {
 });
 
 describe("the settings of a browser backend are per backend", () => {
-  const three = { ...MULTI, backends: [WEB_BACKEND, CLAUDE_BACKEND, GEMINI_BACKEND, API_BACKEND] };
-  it("edits the connector name of claude-web with a patch addressed to claude-web, asking with its own label", async () => {
+  const three = { ...MULTI, backends: [WEB_BACKEND, GEMINI_BACKEND, API_BACKEND] };
+  it("edits the connector name of gemini-web with a patch addressed to gemini-web, asking with its own label", async () => {
     const r = rig({ status: three });
-    r.script.inputs = ["  Claude connector  "];
-    await setConnectorName(r.d, "claude-web");
-    expect(r.asked[0]).toMatchObject({ kind: "input", title: "Claude Web connector name" });
-    expect(r.calls).toEqual([["managed.configure", { backend: "claude-web", patch: { connectorName: "Claude connector" } }]]);
+    r.script.inputs = ["  Gemini connector  "];
+    await setConnectorName(r.d, "gemini-web");
+    expect(r.asked[0]).toMatchObject({ kind: "input", title: "Gemini Web connector name" });
+    expect(r.calls).toEqual([["managed.configure", { backend: "gemini-web", patch: { connectorName: "Gemini connector" } }]]);
     const bad = rig({ status: three });
     bad.script.inputs = ["x".repeat(65)];
     await setConnectorName(bad.d, "gemini-web");
@@ -135,17 +135,17 @@ describe("the settings of a browser backend are per backend", () => {
     expect(dismissed.calls).toEqual([]);
   });
   it("does not ask for a name a backend already has", async () => {
-    const r = rig({ status: { ...three, backends: [{ ...CLAUDE_BACKEND, enabled: false }] } });
-    await enableBackend(r.d, "claude-web");
+    const r = rig({ status: { ...three, backends: [{ ...GEMINI_BACKEND, enabled: false, config: { connectorName: "CodeMCP", maxAgents: 1 } }] } });
+    await enableBackend(r.d, "gemini-web");
     expect(r.asked.map((a) => a.kind)).toEqual(["confirm"]);
-    expect(r.calls).toEqual([["managed.configure", { backend: "claude-web", patch: { enabled: true, acknowledgeTerms: true } }]]);
+    expect(r.calls).toEqual([["managed.configure", { backend: "gemini-web", patch: { enabled: true, acknowledgeTerms: true } }]]);
   });
   it("sets the concurrency of one backend, and refuses a model API", async () => {
     const r = rig({ status: three });
     r.script.choices = [r.pick("3")];
-    await setBackendConcurrency(r.d, "claude-web");
+    await setBackendConcurrency(r.d, "gemini-web");
     expect(r.calls).toEqual([
-      ["managed.configure", { backend: "claude-web", patch: { maxAgents: 3 } }],
+      ["managed.configure", { backend: "gemini-web", patch: { maxAgents: 3 } }],
     ]);
     const api = rig({ status: three });
     await setConnectorName(api.d, "model-api");

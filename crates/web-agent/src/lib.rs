@@ -2,7 +2,7 @@
 //! [`Tab`] by the site-independent [`Driver`].
 //!
 //! The driver is generic over a [`SiteAdapter`] (see its documentation for the full list of methods a new site must
-//! provide). ChatGPT is the first adapter ([`sites::chatgpt`]), then Claude ([`sites::claude`]) and Gemini
+//! provide). ChatGPT is the first adapter ([`sites::chatgpt`]), then Gemini
 //! ([`sites::gemini`]); a further site is added by implementing the trait, without touching the driver. The driver sends EXACTLY once (an ambiguous send is never resent), reads the
 //! final answer only with completion proof and a stable-for window, and reports a human-verification challenge, a
 //! sign-in page or a provider approval prompt without ever automating or clicking them. The answer text read from the

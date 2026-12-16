@@ -159,7 +159,6 @@ async fn rig(tag: &str, ttl: Duration) -> Option<Rig> {
     c.account_ttl = ttl;
     c.account_origins = HashMap::from([
         ("chatgpt-web".to_owned(), (base.clone(), format!("{base}/"))),
-        ("claude-web".to_owned(), (base.clone(), format!("{base}/"))),
         ("gemini-web".to_owned(), (base.clone(), format!("{base}/"))),
     ]);
     let g = start(c).await.unwrap();
@@ -310,9 +309,9 @@ async fn providers_do_not_share_profiles_and_disconnect_and_forget_do_what_they_
     );
 
     // The other provider has its OWN profile: it is not signed in even though the page is the same.
-    r.call("accounts.login", "claude-web").await;
-    assert!(r.dir.join("browser-profiles/auth/claude-web").exists());
-    let other = r.call("accounts.verify", "claude-web").await;
+    r.call("accounts.login", "gemini-web").await;
+    assert!(r.dir.join("browser-profiles/auth/gemini-web").exists());
+    let other = r.call("accounts.verify", "gemini-web").await;
     assert_eq!(other["status"], "login_in_progress", "{other}");
     assert_eq!(other["lastErrorCode"], "login_screen");
     assert_eq!(
@@ -321,17 +320,17 @@ async fn providers_do_not_share_profiles_and_disconnect_and_forget_do_what_they_
     );
 
     // Disconnect ends CodeMCP's use (tab closed, verification forgotten) but keeps the profile.
-    let d = r.call("accounts.disconnect", "claude-web").await;
+    let d = r.call("accounts.disconnect", "gemini-web").await;
     assert_eq!(d["status"], "not_connected");
     assert_eq!(r.hub().browser.count(), 0);
-    assert!(r.dir.join("browser-profiles/auth/claude-web").exists());
+    assert!(r.dir.join("browser-profiles/auth/gemini-web").exists());
 
     // Forget also deletes the profile CodeMCP owns, and only that provider's.
     let f = r.call("accounts.forget", "chatgpt-web").await;
     assert_eq!(f["status"], "not_connected");
     assert_eq!(f["profileDeleted"], true);
     assert!(!r.dir.join("browser-profiles/auth/chatgpt-web").exists());
-    assert!(r.dir.join("browser-profiles/auth/claude-web").exists());
+    assert!(r.dir.join("browser-profiles/auth/gemini-web").exists());
     assert_eq!(r.call("accounts.nope", "x").await["code"], "UnknownMethod");
     assert_eq!(
         r.call("accounts.login", "claude-code-web").await["error"],
@@ -671,11 +670,10 @@ async fn every_web_backend_has_an_account_and_only_the_chat_ones_offer_a_chat_ta
         flags,
         [
             ("chatgpt-web".to_owned(), true),
-            ("claude-web".to_owned(), true),
             ("gemini-web".to_owned(), false)
         ]
     );
-    let gemini = &rows[2];
+    let gemini = &rows[1];
     assert_eq!(gemini["status"], "not_connected");
     assert_eq!(gemini["privacyMode"], "");
     assert_eq!(gemini["unattendedGrade"], "blocked_by_terms");

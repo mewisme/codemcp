@@ -37,7 +37,7 @@ const bool = (o: Record<string, unknown>, k: string): boolean => o[k] === true;
 const text = (o: Record<string, unknown>, k: string): string => (typeof o[k] === "string" ? o[k] : "");
 const message = (e: unknown): string => sanitizeDiagnostic(e instanceof Error ? e.message : t("common.request_failed"));
 
-const modeWord = (mode: string): string | undefined => (mode === "temporary-chat-unpersonalized" ? t("presentation.copy.temporary_chat") : mode === "incognito-chat" ? t("presentation.copy.incognito") : undefined);
+const modeWord = (mode: string): string | undefined => (mode === "temporary-chat-unpersonalized" ? t("presentation.copy.temporary_chat") : undefined);
 
 /**
  * Opens a NEW private chat for the task and returns once the person may send: the privacy mode was confirmed in the

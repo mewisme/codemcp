@@ -1,6 +1,6 @@
 [package]
 name = "codemcp-agents"
-description = "Conversation agent engine for CodeMCP: tasks that are web chats with ChatGPT Web or Claude Web, handed back by a person"
+description = "Conversation agent engine for CodeMCP: tasks that are web chats with ChatGPT Web, handed back by a person"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

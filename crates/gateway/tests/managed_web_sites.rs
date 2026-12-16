@@ -1,5 +1,5 @@
-//! The Claude Web and Gemini Web backends beside ChatGPT Web: all three are the same generic web backend with their
-//! own site profile. Each is optional (off by default, enabling needs the terms acknowledgement), and Gemini's scope
+//! The Gemini Web backend beside ChatGPT Web: both are the same generic web backend with their own site profile.
+//! Each is optional (off by default, enabling needs the terms acknowledgement), and Gemini's scope
 //! ceiling is read-only because Google asks the person to confirm writes and the driver never clicks a confirmation.
 //! Real gateway and real MCP pipeline; the ChatGPT driver is the scripted test double of the other managed tests.
 #![allow(missing_docs, clippy::await_holding_lock)]
@@ -34,7 +34,7 @@ fn gate_texts(b: &Value) -> String {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn claude_and_gemini_register_after_chatgpt_off_by_default_with_their_terms() {
+async fn gemini_registers_after_chatgpt_off_by_default_with_its_terms() {
     let h = harness(Opts::new(
         "ws-register",
         ScriptedSeam::new().seams(fast_policy()),
@@ -47,18 +47,9 @@ async fn claude_and_gemini_register_after_chatgpt_off_by_default_with_their_term
         .iter()
         .map(|b| b["id"].as_str().unwrap())
         .collect();
-    assert_eq!(
-        ids,
-        ["chatgpt-web", "claude-web", "gemini-web", "model-api"]
-    );
-    for (id, family, ceiling) in [
-        (
-            "claude-web",
-            "claude",
-            json!(["read", "write", "execute", "network"]),
-        ),
-        ("gemini-web", "gemini", json!(["read"])),
-    ] {
+    assert_eq!(ids, ["chatgpt-web", "gemini-web", "model-api"]);
+    {
+        let (id, family, ceiling) = ("gemini-web", "gemini", json!(["read"]));
         let b = backend(&h, id).await;
         assert_eq!(
             (b["family"].as_str(), b["kind"].as_str()),
@@ -84,10 +75,8 @@ async fn enabling_needs_the_acknowledgement_and_shows_the_terms_line() {
         ScriptedSeam::new().seams(fast_policy()),
     ))
     .await;
-    for (id, host, owner) in [
-        ("claude-web", "claude.ai", "Anthropic"),
-        ("gemini-web", "gemini.google.com", "Google"),
-    ] {
+    {
+        let (id, host, owner) = ("gemini-web", "gemini.google.com", "Google");
         let r = h
             .win
             .request(
@@ -130,7 +119,8 @@ async fn enabling_needs_the_acknowledgement_and_shows_the_terms_line() {
         backend(&h, "chatgpt-web").await["config"]["connectorName"],
         "PC"
     );
-    for id in ["claude-web", "gemini-web"] {
+    {
+        let id = "gemini-web";
         assert!(
             h.dir
                 .join("managed")
@@ -203,5 +193,63 @@ async fn a_write_spawn_is_never_routed_to_gemini_and_is_refused_when_named() {
         "{}",
         text(&r)
     );
+    h.shutdown().await;
+}
+
+/// State left by the removed Claude Web backend must not break startup, must not appear as a backend, and its files
+/// stay where the owner left them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn state_of_the_removed_claude_web_backend_is_ignored_and_left_in_place() {
+    let dir = common::temp_state_dir("ws-old-claude");
+    let backends = dir.join("managed").join("backends");
+    std::fs::create_dir_all(&backends).unwrap();
+    let old = backends.join("claude-web.json");
+    std::fs::write(&old, r#"{"enabled": true, "connectorName": "Old"}"#).unwrap();
+    let profile = dir
+        .join("coordination")
+        .join("browser-profiles")
+        .join("auth")
+        .join("claude-web");
+    std::fs::create_dir_all(&profile).unwrap();
+    std::fs::write(profile.join("keep.txt"), "profile").unwrap();
+    std::fs::write(
+        dir.join("accounts.json"),
+        r#"{"records":[{"provider":"claude-web","status":"connected_verified","lastVerifiedAt":1}]}"#,
+    )
+    .unwrap();
+    let h = harness_in(
+        dir,
+        Opts::new("ws-old-claude", ScriptedSeam::new().seams(fast_policy())),
+    )
+    .await;
+    let s = h.ipc("managed.status", json!({})).await;
+    let ids: Vec<&str> = s["backends"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["chatgpt-web", "gemini-web", "model-api"]);
+    let list = h.ipc("accounts.list", json!({})).await;
+    let accounts: Vec<&str> = list["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["id"].as_str().or(p["provider"].as_str()).unwrap())
+        .collect();
+    assert_eq!(accounts, ["chatgpt-web", "gemini-web"]);
+    let mcp = h.local_mcp().init().await;
+    let r = mcp
+        .call(
+            "agent_spawn",
+            json!({"backend": "claude-web", "prompt": "x", "automation": "unattended"}),
+        )
+        .await;
+    assert!(
+        is_error(&r),
+        "claude-web is an unknown backend: {}",
+        text(&r)
+    );
+    assert!(old.exists() && profile.join("keep.txt").exists());
     h.shutdown().await;
 }

@@ -6,7 +6,6 @@ import { t } from "../../i18n.js";
 
 export function providerName(id: string): string {
   if (id === "chatgpt-web") return t("presentation.copy.chatgpt_web");
-  if (id === "claude-web") return t("presentation.copy.claude_web");
   if (id === "gemini-web") return t("presentation.copy.gemini_web");
   return plain(id, 40);
 }
@@ -15,7 +14,6 @@ export function providerName(id: string): string {
 export function modeWord(id: string): string | undefined {
   switch (id) {
     case "temporary-chat-unpersonalized": return t("presentation.copy.temporary_chat");
-    case "incognito-chat": return t("presentation.copy.incognito");
     case "regular": return t("presentation.copy.ordinary_chat_the_provider_keeps_its");
     case "none": return t("presentation.copy.private_mode_not_confirmed");
     default: return undefined;

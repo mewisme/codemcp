@@ -71,13 +71,13 @@ itself. A request that cannot be shown completely, or whose page cannot be opene
 | Privileged browser tools and the trace (SEC-02, SEC-03) | Evaluate, init scripts, cookie and storage import or export, uploads, HAR and emulation ask on every call and never offer a session grant; an approval is bound to its call; no browser tool argument or result (page text, typed text, cookies, tokens) is stored in the trace; typing and key presses into password fields are refused | `crates/gateway/tests/browser_security.rs` |
 | Private and loopback destinations | The browser reaches the network through a filtering proxy of the gateway: private, loopback and link-local destinations are refused unless the owner turns `codemcp.browser.allowPrivateNetwork` on | `crates/browser/src/proxy.rs`; `crates/browser/tests/camoufox_net_policy.rs` |
 | Chat output | A provider reply is untrusted text with `authority: none`: it is stored and returned with provenance and cannot run tools, edit files, commit or approve; no program or model API is used | `crates/agents/tests/conversation.rs`, `extensions/codemcp/test/exclusions.test.ts`, the decoy-program trap in `agents.test.ts` |
-| Provider terms | Unattended use of ChatGPT Web, Claude Web and Gemini Web is against their terms; the opt-in managed web backends below are a documented, owner-directed exception, one acknowledgement per backend (reviewed 2026-12-09 and 2026-12-15, `docs/concepts/provider-terms.md`); chat tasks wait for the person | `conversation.rs`, `agents.test.ts` |
+| Provider terms | Unattended use of ChatGPT Web and Gemini Web is against their terms; the opt-in managed web backends below are a documented, owner-directed exception, one acknowledgement per backend (reviewed 2026-12-09 and 2026-12-15, `docs/concepts/provider-terms.md`); chat tasks wait for the person | `conversation.rs`, `agents.test.ts` |
 | Git and edits | Commits contain exactly the approved content; edited URIs are canonical and re-checked at apply; saves are observed per file | `gitops.test.ts`, `catalog.test.ts` |
 
 ## Managed agent security (opt-in, autonomous)
 
 Managed agents (`docs/guides/chat-tasks-and-managed-agents.md`) run on **backends** the owner turned on, every one optional and off by
-default: the web backends (`chatgpt-web`, `claude-web`, `gemini-web`) are the one place where CodeMCP drives a consumer web UI by
+default: the web backends (`chatgpt-web`, `gemini-web`) are the one place where CodeMCP drives a consumer web UI by
 script, documented as against the providers' terms as written (`docs/concepts/provider-terms.md`); the `model-api` backend calls
 model APIs the owner configured and runs the agent loop in the gateway. Every tool call of every backend passes the one pipeline
 (limits, delegation table, policy, review, approval, audit, fencing). Tests: `crates/gateway/tests/managed_logic.rs` (real gateway,
@@ -107,7 +107,7 @@ scripted "driver + tab" double), `managed_flow.rs` (real driver and headless bro
 | Stale authority | Workspace change, deactivation and every OAuth revocation (manual revoke, revoke all, an RFC 7009 `/revoke` of a refresh token, an issuer change, a replayed code or refresh token) fence agents first, then close their tabs; managed agents block deactivation and are Stop-eligible | `the_owner_sees_agents_without_secrets_and_a_running_agent_blocks_deactivation`, `revoking_a_principal_fences_its_children_and_cancel_by_the_owner_works`, `a_client_revoking_its_refresh_token_fences_the_managed_agents_its_grant_controls`, `an_issuer_change_fences_the_managed_agents_of_every_revoked_grant`, `a_replayed_refresh_token_fences_the_managed_agents_its_grant_controls` |
 | Secrets in views | The owner view and the parent view contain no claim token, hash or prompt text | same tests |
 | Browser profile | Each profile (an agent account's, a persisted tool profile, a private per-session one) has one owner and its own folder under the gateway's state directory; no profile is copied from or shared with a personal browser; a running profile keeps its window mode; closing a tab or session does not delete the profile; cookies and storage are never read or logged | `crates/browser/tests/camoufox_profiles.rs`, `camoufox_managed.rs` |
-| Residual | The live ChatGPT, Claude and Gemini pages are not verified by tests (selectors tuned by hand, may break), and neither are real model API endpoints; an owner who enables a web backend accepts the account and terms risk | `docs/development/compatibility.md` |
+| Residual | The live ChatGPT and Gemini pages are not verified by tests (selectors tuned by hand, may break), and neither are real model API endpoints; an owner who enables a web backend accepts the account and terms risk | `docs/development/compatibility.md` |
 
 ## Control Center forms
 

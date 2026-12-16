@@ -97,7 +97,7 @@ whole and applied or refused as a whole):
 
 | Backend | Keys |
 | --- | --- |
-| `chatgpt-web`, `claude-web`, `gemini-web` | `enabled` (needs `acknowledgeTerms: true` in the same patch; the time is stored as `termsAcknowledgedMs`), `connectorName` (default `CodeMCP` for `claude-web` and `gemini-web`, none for `chatgpt-web`), `maxAgents` (1-4, default 2), `responseGraceMs`, `noCompletionGraceMs` |
+| `chatgpt-web`, `gemini-web` | `enabled` (needs `acknowledgeTerms: true` in the same patch; the time is stored as `termsAcknowledgedMs`), `connectorName` (default `CodeMCP` for `gemini-web`, none for `chatgpt-web`), `maxAgents` (1-4, default 2), `responseGraceMs`, `noCompletionGraceMs` |
 | `model-api` | `enabled` (no acknowledgement), `scopeCeiling` (a list of `read`, `write`, `execute`, `network`; default `["read"]`; `control` is refused), `budget` (`maxTurns` 30, `maxToolCalls` 100, `maxTokens` 1 000 000, `maxWallSeconds` 1200 by default; hard limits 500, 2000, 50 000 000 and 21600) |
 
 `managed/endpoints.json` (non-secret, changed with `managed.endpoint.upsert`, `.remove`, `.setHeader`, `.clearHeader` and

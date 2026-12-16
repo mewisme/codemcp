@@ -109,17 +109,16 @@ describe("chat task tools", () => {
   }, 60_000);
 
   it("unattended use is reported as blocked by the provider's terms and nothing is started", async () => {
-    for (const provider of ["chatgpt-web", "claude-web"]) {
-      const s = await run("agent_spawn", { backend: provider, prompt: "do it alone", automation: "unattended" });
-      expect(sc(s)).toMatchObject({ state: "provider_blocked", status: "failed", error: "blocked_by_terms" });
-      expect(JSON.stringify(s.content)).toContain("Not started");
-    }
+    const s = await run("agent_spawn", { backend: "chatgpt-web", prompt: "do it alone", automation: "unattended" });
+    expect(sc(s)).toMatchObject({ state: "provider_blocked", status: "failed", error: "blocked_by_terms" });
+    expect(JSON.stringify(s.content)).toContain("Not started");
+    await expect(run("agent_spawn", { backend: "claude-web", prompt: "x" })).rejects.toMatchObject({ code: "InvalidRequest" });
     await expect(run("agent_spawn", { backend: "claude-code-web", prompt: "x" })).rejects.toMatchObject({ code: "InvalidRequest" });
     await expect(run("agent_spawn", { prompt: "no provider" })).rejects.toMatchObject({ code: "InvalidRequest" });
   });
 
   it("task operations return Task objects and cancellation is observable", async () => {
-    const id = sc(await run("agent_spawn", { backend: "claude-web", prompt: "waiting for you" }))["agentId"] as string;
+    const id = sc(await run("agent_spawn", { backend: "chatgpt-web", prompt: "waiting for you" }))["agentId"] as string;
     await settle(id, "needs_user_action");
     const t = sc(await run("agent_task_get", { taskId: id }));
     expect(t).toMatchObject({ taskId: id, status: "input_required" });
@@ -144,7 +143,7 @@ describe("chat task tools", () => {
     await expect(run("agent_send", { agentId: id, message: "late" }, "alice", 2, "ws1:GEN")).rejects.toMatchObject({ code: "Conflict", message: expect.stringContaining("earlier activation") });
     // an idle task is not revivable; an interrupted one is, as a new attempt that never resubmits the old prompt
     await expect(run("agent_revive", { agentId: id, message: "again" }, "alice", 2, "ws1:GEN")).rejects.toMatchObject({ code: "Conflict" });
-    const live = sc(await run("agent_spawn", { backend: "claude-web", prompt: "will be interrupted" }, "alice", 3, "ws1:GEN"))["agentId"] as string;
+    const live = sc(await run("agent_spawn", { backend: "chatgpt-web", prompt: "will be interrupted" }, "alice", 3, "ws1:GEN"))["agentId"] as string;
     await settle(live, "needs_user_action", "alice", 3, "ws1:GEN");
     await run("agent_list", {}, "alice", 4, "ws1:GEN"); // bind(4) interrupts the running task of generation 3
     await settle(live, "interrupted", "alice", 4, "ws1:GEN");
@@ -177,7 +176,7 @@ describe("chat task tools", () => {
       await settle(id, "needs_user_action", "alice", 1, "ws1:TRAP");
       person("ws1:TRAP").reply(id, "answer");
       await settle(id, "idle", "alice", 1, "ws1:TRAP");
-      await run("agent_spawn", { backend: "claude-web", prompt: "alone", automation: "unattended" }, "alice", 1, "ws1:TRAP");
+      await run("agent_spawn", { backend: "chatgpt-web", prompt: "alone", automation: "unattended" }, "alice", 1, "ws1:TRAP");
       await new Promise((r) => setTimeout(r, 300));
       expect(existsSync(marker), "a decoy agent program was started").toBe(false);
     } finally {

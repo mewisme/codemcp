@@ -23,7 +23,7 @@
 | [Runtimes & Assets](guides/runtimes-and-assets.md) | Tải Bun, Python, kernel và quản lý runtime |
 | [Trình duyệt](guides/browser.md) | Trình duyệt Camoufox, profile, viewer trực tiếp, đăng nhập provider |
 | [Chat task và managed agent](guides/chat-tasks-and-managed-agents.md) | Hội thoại do người dùng thao tác, managed agent opt-in trên backend bạn bật, định tuyến và failover, policy theo từng agent, MCP Tasks |
-| [Agent backends](guides/agent-backends.md) | Trang Control Center để thiết lập managed agent: ChatGPT Web, Claude Web, Gemini Web và model API endpoint, thứ tự failover, key, budget |
+| [Agent backends](guides/agent-backends.md) | Trang Control Center để thiết lập managed agent: ChatGPT Web, Gemini Web và model API endpoint, thứ tự failover, key, budget |
 | [Memory và skill](guides/memory-and-skills.md) | Skill, project context, memory |
 | [Activity và lịch sử cuộc gọi](guides/activity-and-call-history.md) | Input, output, approval, lưu giữ, export và xóa trace |
 

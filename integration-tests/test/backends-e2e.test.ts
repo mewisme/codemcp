@@ -345,38 +345,37 @@ describe("the flows drive the real gateway", () => {
 });
 
 describe("accounts: the sign-in of every web backend", () => {
-  it("lists chatgpt-web, claude-web and gemini-web, and only the first two can run a chat task", async () => {
+  it("lists chatgpt-web and gemini-web, and only the first can run a chat task", async () => {
     const raw = await call("accounts.list");
     const rows = (raw["providers"] as Json[]).map((r) => ({ id: r["id"], chat: r["chat"], status: r["status"] }));
-    expect(rows.map((r) => r.id).sort()).toEqual(["chatgpt-web", "claude-web", "gemini-web"]);
-    expect(Object.fromEntries(rows.map((r) => [r.id, r.chat]))).toEqual({ "chatgpt-web": true, "claude-web": true, "gemini-web": false });
+    expect(rows.map((r) => r.id).sort()).toEqual(["chatgpt-web", "gemini-web"]);
+    expect(Object.fromEntries(rows.map((r) => [r.id, r.chat]))).toEqual({ "chatgpt-web": true, "gemini-web": false });
     for (const r of rows) expect(r.status).toBe("not_connected");
     // The same ids are the web backends of managed.status: one account per web backend, and the page puts it on the backend's card.
     const status = parseManagedStatus(await call("managed.status"))!;
     expect(status.backends.filter((b) => b.kind === "web").map((b) => b.id).sort()).toEqual(rows.map((r) => r.id).sort());
     const text = allTabsText((state({ managed: status, accounts: (raw["providers"] as Json[]) as never })));
-    for (const id of ["chatgpt-web", "claude-web", "gemini-web"]) expect(text).toContain(`"account.login","target":"${id}"`);
+    for (const id of ["chatgpt-web", "gemini-web"]) expect(text).toContain(`"account.login","target":"${id}"`);
   });
 
   it("reads and writes the connector name of every browser backend separately, through backends[].config", async () => {
     const web = parseManagedStatus(await call("managed.status"))!.backends.filter((b) => b.kind === "web");
-    expect(web.map((b) => b.id).sort()).toEqual(["chatgpt-web", "claude-web", "gemini-web"]);
+    expect(web.map((b) => b.id).sort()).toEqual(["chatgpt-web", "gemini-web"]);
     for (const b of web) expect(b.config, b.id).not.toBeNull();
     const before = Object.fromEntries(web.map((b) => [b.id, b.config!.connectorName]));
-    // The documented defaults: CodeMCP for claude-web and gemini-web, nothing for chatgpt-web.
-    expect([before["claude-web"], before["gemini-web"], before["chatgpt-web"]]).toEqual(["CodeMCP", "CodeMCP", ""]);
-    for (const id of ["claude-web", "gemini-web"]) {
+    // The documented defaults: CodeMCP for gemini-web, nothing for chatgpt-web.
+    expect([before["gemini-web"], before["chatgpt-web"]]).toEqual(["CodeMCP", ""]);
+    for (const id of ["gemini-web"]) {
       const after = parseManagedStatus(await call("managed.configure", { backend: id, patch: { connectorName: `Contract ${id}` } }))!;
       expect(after.backends.find((b) => b.id === id)!.config!.connectorName).toBe(`Contract ${id}`);
     }
     const now = parseManagedStatus(await call("managed.status"))!;
-    expect(Object.fromEntries(now.backends.filter((b) => b.kind === "web").map((b) => [b.id, b.config!.connectorName]))).toEqual({ "chatgpt-web": "", "claude-web": "Contract claude-web", "gemini-web": "Contract gemini-web" });
+    expect(Object.fromEntries(now.backends.filter((b) => b.kind === "web").map((b) => [b.id, b.config!.connectorName]))).toEqual({ "chatgpt-web": "", "gemini-web": "Contract gemini-web" });
     // The page shows each backend's own value, and a patch for one backend never reaches another.
     const text = allTabsText((state({ managed: now })));
-    expect(text).toContain("Connector name: Contract claude-web");
     expect(text).toContain("Connector name: Contract gemini-web");
     expect(text).toContain("No connector name is set yet");
-    expect((await refused("managed.configure", { backend: "claude-web", patch: { connectorName: "x".repeat(65) } })).code).toBe("InvalidRequest");
+    expect((await refused("managed.configure", { backend: "gemini-web", patch: { connectorName: "x".repeat(65) } })).code).toBe("InvalidRequest");
   });
 
   it("refuses a chat on an account that cannot run one, and the old providers.* methods no longer exist", async () => {

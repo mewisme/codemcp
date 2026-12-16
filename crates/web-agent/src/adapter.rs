@@ -3,7 +3,7 @@
 //! The driver owns the state machine (send exactly once, never resend an ambiguous send, final-answer observation with
 //! a stable-for window and completion proof, claim grace, follow-up, cancel). An adapter owns the site: its origin and
 //! URLs, its selectors and page scripts, how the connector is attached in the composer, and the wording of messages.
-//! Adding a site (ChatGPT, Claude and Gemini are the existing ones) means writing one `SiteAdapter` and nothing in the driver changes.
+//! Adding a site (ChatGPT and Gemini are the existing ones) means writing one `SiteAdapter` and nothing in the driver changes.
 //!
 //! # What an adapter provides
 //!

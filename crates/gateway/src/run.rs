@@ -133,12 +133,6 @@ pub async fn start_with(cfg: Config, options: StartOptions) -> Result<Running, S
         options.managed.chatgpt,
     ));
     backends.register(crate::managed::backends::web::WebBackend::open(
-        crate::managed::backends::web::SiteProfile::claude(),
-        Arc::downgrade(&hub),
-        &managed_dir,
-        crate::managed::backends::web::Seams::default(),
-    ));
-    backends.register(crate::managed::backends::web::WebBackend::open(
         crate::managed::backends::web::SiteProfile::gemini(),
         Arc::downgrade(&hub),
         &managed_dir,

@@ -2,19 +2,18 @@
 
 **Language:** English · [Tiếng Việt](../vi/development/accounts-auto-login.md).
 
-An account (`chatgpt-web`, `claude-web`, `gemini-web`) is normally signed in by you, in a visible window (**Sign in**). The gateway also has an
+An account (`chatgpt-web`, `gemini-web`) is normally signed in by you, in a visible window (**Sign in**). The gateway also has an
 owner-only operation that signs an account in without you, for a provider that has been reviewed for it. This page is the contract between the
 gateway and the extension. **No provider is reviewed today**, so `accounts.autoLogin` refuses every account; the machinery exists, is tested
 against a scripted fake provider and is ready for the day a provider offers a credential form that may be filled.
 
-## Why none of the three is offered
+## Why neither is offered
 
 `accounts.list` shows, per account, `autoLogin: {supported: false, reason}`. The reasons are the limits of each provider, not an implementation gap:
 
 | Account | Why CodeMCP does not automate it |
 | --- | --- |
 | `chatgpt-web` | the sign-in is protected by human-verification challenges and second-factor or passkey prompts, and the account's terms do not allow automated access |
-| `claude-web` | Claude signs in with an emailed link or code or with a Google account: there is no credential form CodeMCP may fill |
 | `gemini-web` | Google accounts block sign-in from automated browsers and can ask for a second factor or a passkey at any time |
 
 A provider's terms and human-action gates (`unattendedGrade`, the managed backend's acknowledgement) are never overridden by this feature: a

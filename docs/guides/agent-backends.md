@@ -20,7 +20,6 @@ opening the page starts no browser, sign-in or network request.
 | Backend | Runs the agent in | Needs |
 | --- | --- | --- |
 | `chatgpt-web` | a ChatGPT Temporary Chat in a managed browser tab, through your ChatGPT connector | your sign-in, your connector, an acknowledgement of the terms risk |
-| `claude-web` | a Claude chat in a managed browser tab, through your Claude connector | the same |
 | `gemini-web` | a Gemini chat in a managed browser tab, through your Gemini connector (read-only) | the same |
 | `model-api` | the gateway itself, calling the **model endpoints** you add (OpenAI Chat Completions, OpenAI Responses, Anthropic Messages) | at least one endpoint with a usable account |
 
@@ -34,7 +33,7 @@ and needs no acknowledgement; its price is that the task and everything the agen
 | Section | Shows | Actions |
 | --- | --- | --- |
 | Backends | one card per backend: its state (**Not enabled**, **Not ready**, **Ready**), running of capacity, queued agents, the **scope limit** (the most an agent on it may be given, never `control`), its terms grade and when it was last checked | Enable / Disable, Check readiness, Set scope limit, Set budget (`model-api`) |
-| Account (on a web backend's card) | the sign-in of that backend: **Connected**, **Not connected** and so on, when it was last verified and, for ChatGPT Web and Claude Web, the privacy mode its chats use | Sign in, Done signing in, Check sign-in, Disconnect, Forget sign-in data… |
+| Account (on a web backend's card) | the sign-in of that backend: **Connected**, **Not connected** and so on, when it was last verified and, for ChatGPT Web, the privacy mode its chats use | Sign in, Done signing in, Check sign-in, Disconnect, Forget sign-in data… |
 | Readiness table | the last result of every check: a web backend's `enabled`, `storage`, `browser`, `signedIn`, `connector`; `model-api`'s accounts | none |
 | Failover order | the order in which backends are tried and each one's state | Move up, Move down (a backend that is not in the order is added at the end first) |
 | How agents are placed | **Agents running at once** (1-4), **Helper agents** (the advice mode of `agent_fanout`: Automatic, Conservative, Aggressive, Off), **Agents that name a backend may fall back**, **Guard unclaimed sessions** | Set agents at once, Set helper agents, toggle each |
@@ -94,12 +93,12 @@ A rate limit puts that account on a cooldown, which the page shows.
 
 ## The account of a web backend
 
-An **account** is the sign-in of a web backend: ChatGPT Web, Claude Web and Gemini Web each have one, shown on the backend's card (a `model-api` backend has no account of this kind; its **endpoints** carry their own accounts and keys, below). The sign-in is always yours:
+An **account** is the sign-in of a web backend: ChatGPT Web and Gemini Web each have one, shown on the backend's card (a `model-api` backend has no account of this kind; its **endpoints** carry their own accounts and keys, below). The sign-in is always yours:
 
 - **Sign in** opens the provider's sign-in page in the browser the backend uses; you type your credentials there. CodeMCP never types them, never reads a cookie and never solves a challenge. On the Camoufox browser the window is visible and the sign-in is kept in the account's own durable profile, which later managed attempts reuse. An opt-in automatic sign-in exists as an owner-only contract for the extension (credentials only from the editor's secret storage, a second factor, passkey or challenge always ends with *needs your action*), but no provider offers it today: [automatic sign-in](../development/accounts-auto-login.md).
 - **Done signing in** tells CodeMCP you finished; **Check sign-in** looks again later (only whether the signed-in composer is visible: no page text, cookies or tokens; `codemcp.providers.verifyInContext` turns that off).
 - **Disconnect** closes the browser session and keeps your saved sign-in data; **Forget sign-in data…** deletes it (it asks first).
-- ChatGPT Web and Claude Web accounts also serve [chat tasks](chat-tasks-and-managed-agents.md) and carry the privacy-mode and chat-task settings; the Gemini Web account is **managed only**: it has no interactive chat task and no privacy mode, and its only use is the opt-in `gemini-web` backend.
+- The ChatGPT Web account also serves [chat tasks](chat-tasks-and-managed-agents.md) and carry the privacy-mode and chat-task settings; the Gemini Web account is **managed only**: it has no interactive chat task and no privacy mode, and its only use is the opt-in `gemini-web` backend.
 
 Signing in is the third step of the next section; Enable and Check readiness do not do it for you.
 
@@ -109,31 +108,27 @@ A web backend needs, in the provider you use:
 
 1. **The connector** of your CodeMCP connection (OpenAI tunnel, Cloudflare tunnel, OAuth or bearer; see
    [connections](../connections/overview.md)), added in the provider, and its name entered as `connectorName` in the backend's
-   settings. Each web backend's card on the Agent backends page has a **Connector** section with **Set connector name** (the default is `CodeMCP` for `claude-web` and `gemini-web`; `chatgpt-web` asks when you turn it on), and a folded **More settings** with the number of agents at once. The owner-only request `managed.configure {backend: "<id>", patch: {connectorName: "..."}}` does the same.
+   settings. Each web backend's card on the Agent backends page has a **Connector** section with **Set connector name** (the default is `CodeMCP` for `gemini-web`; `chatgpt-web` asks when you turn it on), and a folded **More settings** with the number of agents at once. The owner-only request `managed.configure {backend: "<id>", patch: {connectorName: "..."}}` does the same.
 2. **All tools of that connector allowed.** CodeMCP offers one connector for everything and enforces the control itself, in the
-   gateway. If the provider asks you to approve every tool call (for Claude, set the connector's tools to *Always allow*; ChatGPT and
-   Gemini have the equivalent), the agent stalls and the attempt ends as `provider_approval_pending`. CodeMCP never clicks the
+   gateway. If the provider asks you to approve every tool call (set the connector's tools to *Always allow* in ChatGPT or Gemini), the agent stalls and the attempt ends as `provider_approval_pending`. CodeMCP never clicks the
    provider's approval buttons.
 3. **You signed in** (the backend's **account**, above) to the provider in Camoufox, in the headed profile of that account. CodeMCP never signs in for you, never reads a cookie and never solves a challenge.
 4. **Enable** the backend: the dialog repeats the terms risk (*This backend drives ChatGPT in a browser. The provider's terms may not
    permit automated use. This is your decision and your risk; …*). Cancel is the default; **I understand, enable** stores the
    acknowledgement time.
 5. **Check readiness.** It opens a private chat in a fresh tab and looks for your connector without sending anything (ChatGPT: it types
-   the connector's name and looks for the connector chip; Claude: it reads the connector's toggle in the `+` menu; Gemini: it looks
+   the connector's name and looks for the connector chip; Gemini: it looks
    in the `@` app list), then clears the composer (about 30 seconds). The table shows each check as Passed or Failed with the reason.
 
 Per backend notes:
 
 - **ChatGPT Web.** A Temporary Chat is used. The connector is found by `@name` in the composer.
-- **Claude Web.** An incognito chat. Add a custom connector under Settings > Connectors, switch it on for the chat from the `+` menu
-  (CodeMCP only reads that toggle and refuses to send when it is off) and set its tools to *Always allow*. `connectorName` defaults to
-  `CodeMCP`.
 - **Gemini Web.** Add a custom app (MCP) to your Gemini account; `connectorName` defaults to `CodeMCP`. Gemini asks for a manual
   confirmation of every write action and CodeMCP never presses it, so this backend is limited to `read` and never offered a spawn
   that asks for more. Whether your account can use a custom app in Gemini (the adapter notes a personal account, 18+, US, English,
   with chat history on) is Google's decision; the readiness check reports what the page shows.
 
-**Claude Web and Gemini Web were added without a live run against the real sites.** Their page checks and connector behavior are not
+**Gemini Web was added without a live run against the real site.** Its page checks and connector behavior are not
 verified, and whether an agent runs end to end depends on your own connector setup in each provider; the readiness check says what it
 can and cannot see.
 

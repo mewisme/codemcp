@@ -56,13 +56,13 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
   handle. Pages no longer repeat that everything is fine; recent edits and commit drafts are searchable tables; agent counts are
   shown as a distribution bar.
 - **Managed agents run on any backend you turn on.** The managed agent is no longer tied to ChatGPT Web: each backend is optional and
-  off by default, and with none on the rest of CodeMCP works as before. The backends are ChatGPT Web, Claude Web, Gemini Web
+  off by default, and with none on the rest of CodeMCP works as before. The backends are ChatGPT Web, Gemini Web
   (read-only: Google asks for a manual confirmation of write actions and CodeMCP never presses it) and **Model API**, where CodeMCP
   calls OpenAI Chat Completions, OpenAI Responses or Anthropic Messages endpoints you configure, with several accounts per endpoint, a
   cooldown after a rate limit, model discovery, capability overrides, default models per kind of work and mandatory budgets. API keys
-  stay in the editor's secret storage and the gateway's memory. The three web backends are against the providers' terms as written:
-  each is your own decision, opt-in with an acknowledgement and off by default; Claude Web and Gemini Web were added without a live
-  run against the real sites ([provider terms](docs/concepts/provider-terms.md)).
+  stay in the editor's secret storage and the gateway's memory. The two web backends are against the providers' terms as written:
+  each is your own decision, opt-in with an acknowledgement and off by default; Gemini Web was added without a live
+  run against the real site ([provider terms](docs/concepts/provider-terms.md)).
 - **Agent backends** page in the Control Center: turn backends on and check their readiness, order them, manage model endpoints,
   accounts and models, set a scope limit and budget per backend, how many agents run at once, a list of paths no agent may touch, and
   the guard for unclaimed sessions. See [Agent backends](docs/guides/agent-backends.md).
@@ -81,10 +81,10 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 
 ### Changed
 
-- **Backends and accounts.** A *backend* is where a managed agent runs (`chatgpt-web`, `claude-web`, `gemini-web`, `model-api`) and an
+- **Backends and accounts.** A *backend* is where a managed agent runs (`chatgpt-web`, `gemini-web`, `model-api`) and an
   *account* is the sign-in of a web backend, Gemini Web included (managed only, no chat task). The Providers page is gone: each web
   backend's card on the **Agent backends** page carries its account (Sign in, Done signing in, Check sign-in, Disconnect, Forget
-  sign-in data) and, for ChatGPT Web and Claude Web, the privacy and chat-task settings; the sidebar view is **Accounts**. `agent_spawn`
+  sign-in data) and, for ChatGPT Web, the privacy and chat-task settings; the sidebar view is **Accounts**. `agent_spawn`
   and `review_assist` take `backend`; `provider` stays as a deprecated alias for one release (both with different values is refused).
   The VS Code commands are `codemcp.account.*` and the sign-in state file is `accounts.json`.
 - The managed-agent settings moved from one `managed/config.json` to a backend-neutral `config.json` plus one file per backend and
@@ -158,8 +158,7 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 - OpenAI Secure MCP Tunnel client and embedded Cloudflare Named and Quick Tunnels (Access JWT verification or OAuth).
 - Embedded OAuth 2.1 authorization and resource server with consent in the editor, scoped grants, revocation, automatic public
   address selection (Named Tunnel in OAuth mode, otherwise a Quick Tunnel) and a switch between them.
-- Browser tools on the Integrated Browser or an opted-in installed browser; person-mediated chat tasks for ChatGPT Web and
-  Claude Chat; opt-in managed ChatGPT Web agents with claims, scoped children and recovery.
+- Browser tools on the Integrated Browser or an opted-in installed browser; person-mediated chat tasks for ChatGPT Web; opt-in managed ChatGPT Web agents with claims, scoped children and recovery.
 - Skills, project context and private SQLite memory with provenance.
 - Approvals and OAuth consent open a themed page directly (no notification or Quick Pick first) showing the exact command, file
   content or code with the shell that runs it; read-only **Open in Editor** and **Open Diff** previews open beside the page.
@@ -219,4 +218,4 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 ### Known limitations
 
 - Packages are unsigned; only `win32-x64`, `linux-x64` and `darwin-arm64` (Apple silicon) are built.
-- The real OpenAI service, a real Cloudflare Named Tunnel and the live ChatGPT and Claude pages are not covered by automated tests.
+- The real OpenAI service, a real Cloudflare Named Tunnel and the live ChatGPT page are not covered by automated tests.

@@ -293,7 +293,7 @@ try {
     return withPage(async (p) => {
       await waitUntil(p, `document.body.innerText.includes('Connector name') || document.body.innerText.includes('No connector name is set yet')`, 15000, "a connector section on the backend cards");
       const cards = await p.eval(`[...document.querySelectorAll('[data-slot="item-section"][aria-label="Connector"]')].length`);
-      assert(cards >= 3, `chatgpt-web, claude-web and gemini-web each show a connector: ${cards}`);
+      assert(cards >= 2, `chatgpt-web and gemini-web each show a connector: ${cards}`);
       return { cards };
     });
   });

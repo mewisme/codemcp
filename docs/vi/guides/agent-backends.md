@@ -15,7 +15,6 @@ Trang **Agent backends** của [Control Center](editor-ui.md) (Integrations → 
 | Backend | Chạy agent trong | Cần |
 | --- | --- | --- |
 | `chatgpt-web` | Temporary Chat của ChatGPT trong tab trình duyệt được quản lý, qua connector ChatGPT của bạn | bạn đã đăng nhập, connector của bạn, xác nhận rủi ro điều khoản |
-| `claude-web` | chat Claude trong tab được quản lý, qua connector Claude của bạn | như trên |
 | `gemini-web` | chat Gemini trong tab được quản lý, qua connector Gemini của bạn (chỉ đọc) | như trên |
 | `model-api` | chính gateway, gọi các **model endpoint** bạn thêm (OpenAI Chat Completions, OpenAI Responses, Anthropic Messages) | ít nhất một endpoint có tài khoản dùng được |
 
@@ -26,7 +25,7 @@ Ba backend web tự động hóa một trang chat consumer. Điều khoản củ
 | Mục | Hiển thị | Hành động |
 | --- | --- | --- |
 | Backends | mỗi backend một thẻ: trạng thái (**Not enabled**, **Not ready**, **Ready**), số đang chạy trên capacity, agent đang xếp hàng, **scope limit** (nhiều nhất agent trên đó được cấp, không bao giờ `control`), mức điều khoản và lần kiểm tra gần nhất | Enable / Disable, Check readiness, Set scope limit, Set budget (`model-api`) |
-| Account (trên thẻ của backend web) | phần đăng nhập của backend đó: **Connected**, **Not connected**..., lần verify gần nhất và, với ChatGPT Web/Claude Web, privacy mode mà chat của nó dùng | Sign in, Done signing in, Check sign-in, Disconnect, Forget sign-in data… |
+| Account (trên thẻ của backend web) | phần đăng nhập của backend đó: **Connected**, **Not connected**..., lần verify gần nhất và, với ChatGPT Web, privacy mode mà chat của nó dùng | Sign in, Done signing in, Check sign-in, Disconnect, Forget sign-in data… |
 | Bảng readiness | kết quả gần nhất của từng check: `enabled`, `storage`, `browser`, `signedIn`, `connector` của backend web; tài khoản của `model-api` | không |
 | Failover order | thứ tự các backend được thử và trạng thái của từng cái | Move up, Move down (backend chưa có trong thứ tự sẽ được thêm vào cuối trước) |
 | How agents are placed | **Agents running at once** (1–4), **Helper agents** (chế độ gợi ý của `agent_fanout`: Automatic, Conservative, Aggressive, Off), **Agents that name a backend may fall back**, **Guard unclaimed sessions** | Set agents at once, Set helper agents, bật/tắt từng mục |
@@ -64,12 +63,12 @@ Với nhiều tài khoản trên một endpoint, request đi vào tài khoản k
 
 ## Account của một backend web
 
-**Account** là phần đăng nhập của một backend web: ChatGPT Web, Claude Web và Gemini Web mỗi cái có một, hiển thị trên thẻ của backend (backend `model-api` không có account kiểu này; **endpoint** của nó có account và key riêng, ở trên). Việc đăng nhập luôn là của bạn:
+**Account** là phần đăng nhập của một backend web: ChatGPT Web và Gemini Web mỗi cái có một, hiển thị trên thẻ của backend (backend `model-api` không có account kiểu này; **endpoint** của nó có account và key riêng, ở trên). Việc đăng nhập luôn là của bạn:
 
 - **Sign in** mở trang đăng nhập của nhà cung cấp trong trình duyệt backend dùng; bạn tự nhập thông tin ở đó. CodeMCP không bao giờ gõ thay, không đọc cookie và không giải challenge. Trên trình duyệt Camoufox, cửa sổ hiển thị và phiên đăng nhập được giữ trong profile bền vững riêng của account, các managed attempt sau đó dùng lại. Có sẵn hợp đồng owner-only cho extension về đăng nhập tự động tùy chọn (thông tin đăng nhập chỉ lấy từ secret storage của editor; second factor, passkey hay challenge luôn dừng ở *cần bạn thao tác*), nhưng hiện chưa provider nào cung cấp: [đăng nhập tự động](../development/accounts-auto-login.md).
 - **Done signing in** báo cho CodeMCP là bạn đã xong; **Check sign-in** kiểm tra lại sau (chỉ xem composer của trang đã đăng nhập có hiện không: không đọc nội dung trang, cookie hay token; `codemcp.providers.verifyInContext` tắt được việc này).
 - **Disconnect** đóng phiên trình duyệt và giữ dữ liệu đăng nhập đã lưu; **Forget sign-in data…** xóa nó (có hỏi trước).
-- Account ChatGPT Web và Claude Web còn phục vụ [chat task](chat-tasks-and-managed-agents.md) và có thêm thiết lập privacy mode/chat task; account Gemini Web **chỉ dành cho managed**: không có chat task tương tác và không có privacy mode, chỉ dùng cho backend `gemini-web` tự nguyện bật.
+- Account ChatGPT Web còn phục vụ [chat task](chat-tasks-and-managed-agents.md) và có thêm thiết lập privacy mode/chat task; account Gemini Web **chỉ dành cho managed**: không có chat task tương tác và không có privacy mode, chỉ dùng cho backend `gemini-web` tự nguyện bật.
 
 Đăng nhập là bước 3 của mục tiếp theo; Enable và Check readiness không đăng nhập thay bạn.
 
@@ -77,19 +76,18 @@ Với nhiều tài khoản trên một endpoint, request đi vào tài khoản k
 
 Backend web cần, ở nhà cung cấp bạn dùng:
 
-1. **Connector** của kết nối CodeMCP (OpenAI tunnel, Cloudflare tunnel, OAuth hoặc bearer; xem [kết nối](../connections/overview.md)), được thêm ở nhà cung cấp, và tên của nó nhập vào `connectorName` trong thiết lập backend. Thẻ của mỗi web backend trên trang Agent backends có mục **Connector** với **Set connector name** (mặc định là `CodeMCP` cho `claude-web` và `gemini-web`; `chatgpt-web` hỏi khi bạn bật), và mục **More settings** (đã thu gọn) gồm số agent chạy cùng lúc. Request owner-only `managed.configure {backend:"<id>", patch:{connectorName:"..."}}` cũng làm việc đó.
-2. **Cho phép tất cả tool của connector đó.** CodeMCP chỉ có một connector cho mọi việc và tự thực thi quyền kiểm soát ở gateway. Nếu nhà cung cấp đòi bạn duyệt mỗi tool call (với Claude, đặt tool của connector là *Always allow*; ChatGPT và Gemini có cách tương đương), agent sẽ kẹt và attempt kết thúc `provider_approval_pending`. CodeMCP không bao giờ bấm nút phê duyệt của nhà cung cấp.
+1. **Connector** của kết nối CodeMCP (OpenAI tunnel, Cloudflare tunnel, OAuth hoặc bearer; xem [kết nối](../connections/overview.md)), được thêm ở nhà cung cấp, và tên của nó nhập vào `connectorName` trong thiết lập backend. Thẻ của mỗi web backend trên trang Agent backends có mục **Connector** với **Set connector name** (mặc định là `CodeMCP` cho `gemini-web`; `chatgpt-web` hỏi khi bạn bật), và mục **More settings** (đã thu gọn) gồm số agent chạy cùng lúc. Request owner-only `managed.configure {backend:"<id>", patch:{connectorName:"..."}}` cũng làm việc đó.
+2. **Cho phép tất cả tool của connector đó.** CodeMCP chỉ có một connector cho mọi việc và tự thực thi quyền kiểm soát ở gateway. Nếu nhà cung cấp đòi bạn duyệt mỗi tool call (đặt tool của connector là *Always allow* ở ChatGPT hoặc Gemini), agent sẽ kẹt và attempt kết thúc `provider_approval_pending`. CodeMCP không bao giờ bấm nút phê duyệt của nhà cung cấp.
 3. **Bạn đã đăng nhập** (**account** của backend, ở trên) nhà cung cấp trong Camoufox, ở profile có giao diện của account đó. CodeMCP không bao giờ đăng nhập thay bạn, không đọc cookie và không giải challenge.
 4. **Enable** backend: dialog nhắc lại rủi ro điều khoản (*This backend drives ChatGPT in a browser. The provider's terms may not permit automated use. This is your decision and your risk; …*). Cancel là mặc định; **I understand, enable** lưu thời điểm xác nhận.
-5. **Check readiness.** Nó mở chat riêng tư trong tab mới và tìm connector của bạn mà không gửi gì (ChatGPT: gõ tên connector và tìm chip connector; Claude: đọc công tắc connector ở menu `+`; Gemini: tìm trong danh sách app `@`), rồi xóa composer (khoảng 30 giây). Bảng cho thấy mỗi check là Passed hoặc Failed kèm lý do.
+5. **Check readiness.** Nó mở chat riêng tư trong tab mới và tìm connector của bạn mà không gửi gì (ChatGPT: gõ tên connector và tìm chip connector; Gemini: tìm trong danh sách app `@`), rồi xóa composer (khoảng 30 giây). Bảng cho thấy mỗi check là Passed hoặc Failed kèm lý do.
 
 Lưu ý theo backend:
 
 - **ChatGPT Web.** Dùng Temporary Chat. Connector được tìm bằng `@tên` trong composer.
-- **Claude Web.** Chat ẩn danh. Thêm connector tùy chỉnh ở Settings > Connectors, bật nó cho chat từ menu `+` (CodeMCP chỉ đọc công tắc đó và từ chối gửi khi nó tắt) và đặt tool của nó là *Always allow*. `connectorName` mặc định là `CodeMCP`.
 - **Gemini Web.** Thêm một custom app (MCP) vào tài khoản Gemini; `connectorName` mặc định là `CodeMCP`. Gemini đòi xác nhận thủ công cho mọi thao tác ghi và CodeMCP không bao giờ bấm, nên backend này giới hạn ở `read` và không bao giờ nhận spawn xin nhiều hơn. Tài khoản của bạn có dùng được custom app trong Gemini hay không (adapter ghi nhận: tài khoản cá nhân, 18+, Mỹ, tiếng Anh, bật lịch sử chat) là quyết định của Google; readiness check báo những gì trang hiển thị.
 
-**Claude Web và Gemini Web được thêm mà chưa chạy thật trên các site thật.** Check trang và hành vi connector chưa được xác minh, và việc agent chạy trọn vẹn hay không phụ thuộc vào cách bạn tự thiết lập connector ở từng nhà cung cấp; readiness check nói rõ nó thấy và không thấy gì.
+**Gemini Web được thêm mà chưa chạy thật trên site thật.** Check trang và hành vi connector chưa được xác minh, và việc agent chạy trọn vẹn hay không phụ thuộc vào cách bạn tự thiết lập connector ở từng nhà cung cấp; readiness check nói rõ nó thấy và không thấy gì.
 
 ## Theo dõi agent
 

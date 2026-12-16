@@ -1,6 +1,6 @@
 //! Conversation backends: what an agent's turn is waiting on.
 //!
-//! An agent is a CONVERSATION in a provider's web chat (ChatGPT Web, Claude Web), never a local program or an API
+//! An agent is a CONVERSATION in a provider's web chat (ChatGPT Web), never a local program or an API
 //! call. The engine owns scheduling, persistence, limits, ownership and attempts; a backend only defines how one turn
 //! gets its reply. The interactive chat backend does not send or read anything itself: the provider's terms forbid
 //! unattended automation, so a turn waits until the PERSON has sent the prompt in the chat tab and handed the reply

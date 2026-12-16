@@ -210,9 +210,6 @@ pub fn unsupported_reason(id: &str) -> &'static str {
         "chatgpt-web" => {
             "ChatGPT's sign-in is protected by human-verification challenges and by second-factor or passkey prompts, and the account's terms do not allow automated access"
         }
-        "claude-web" => {
-            "Claude signs in with an emailed link or code or with a Google account, not with a credential form CodeMCP may fill"
-        }
         "gemini-web" => {
             "Google accounts block sign-in from automated browsers and can ask for a second factor or a passkey at any time"
         }

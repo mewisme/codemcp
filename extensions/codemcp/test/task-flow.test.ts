@@ -56,7 +56,7 @@ describe("guided chat flow", () => {
     const rechecks = h.calls.filter((c) => c.method === "accounts.chat.recheck");
     expect(rechecks.map((c) => c.payload["allowRegular"])).toEqual([false, true]);
     expect(h.calls.at(-1)!.payload).toMatchObject({ chatMode: "regular" });
-    const declined = harness({ chat: [{ readyToSend: false, modeRequested: "incognito-chat", needs: "x" }, { readyToSend: false, modeRequested: "incognito-chat", needs: "x" }], choices: ["Use an ordinary chat", undefined], confirms: [false] });
+    const declined = harness({ chat: [{ readyToSend: false, modeRequested: "temporary-chat-unpersonalized", needs: "x" }, { readyToSend: false, modeRequested: "temporary-chat-unpersonalized", needs: "x" }], choices: ["Use an ordinary chat", undefined], confirms: [false] });
     expect(await openPrivateChat(declined.d, task)).toBe(false);
     expect(declined.calls.some((c) => c.payload["allowRegular"] === true)).toBe(false);
     expect(declined.calls.some((c) => c.method === "agents.monitor")).toBe(false);
@@ -88,10 +88,10 @@ describe("guided chat flow", () => {
 
   it("sign-in and disconnect ask first and say what happens", async () => {
     const h = harness({ confirms: [false, true] });
-    await accountLogin(h.d, { id: "claude-web", name: "Claude Web" });
+    await accountLogin(h.d, { id: "chatgpt-web", name: "ChatGPT Web" });
     expect(h.calls).toEqual([]);
     expect(h.asked[0]!.detail).toContain("never sees or stores your password");
-    await accountDisconnect(h.d, { id: "claude-web", name: "Claude Web" });
-    expect(h.calls).toEqual([{ target: "gateway", method: "accounts.disconnect", payload: { provider: "claude-web" } }]);
+    await accountDisconnect(h.d, { id: "chatgpt-web", name: "ChatGPT Web" });
+    expect(h.calls).toEqual([{ target: "gateway", method: "accounts.disconnect", payload: { provider: "chatgpt-web" } }]);
   });
 });

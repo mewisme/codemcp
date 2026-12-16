@@ -6,7 +6,7 @@ CodeMCP is operated from the editor: three native sidebar views, the **Control C
 Quick Pick confirmations, the status bar and Settings. There is no CLI, TUI or admin website. The threat model of the Control Center page is in
 [security](../concepts/security.md#control-center-forms).
 
-**What a person does, always.** CodeMCP never sends a message to ChatGPT Web or Claude Web. For each chat task you open the
+**What a person does, always.** CodeMCP never sends a message to ChatGPT Web. For each chat task you open the
 provider's chat, send the prompt yourself and paste the reply back; every surface that mentions chat tasks says so, and
 nothing is labelled automatic.
 
@@ -16,7 +16,7 @@ nothing is labelled automatic.
 | --- | --- | --- |
 | Workspace | the workspace and whether it is active here, in another window or not at all; the gateway (`Ready`, `Ready, limited`, `Starting…`, `Reconnecting…`, `Unavailable`, `Stopped`); **Managed agents** (once the gateway has reported: its state and how many run); **Permissions** (the current mode); **Operations** (what is running and how many approvals wait); **Open Control Center** | title bar: Activate Here / Deactivate, Reconcile (only when blocked), Control Center; menu: Choose Workspace, Copy Diagnostics, Settings; gateway row menu: Copy Local MCP Connection, Restart Gateway… |
 | Chat Tasks | one row per chat task: its purpose (sanitized, truncated), what it waits for, provider; tasks that need you come first and show the next step as a verb row under them | Open chat, Paste reply, Sign in (when sign-in is needed), Copy prompt, Cancel…, Start again…, Show reply |
-| Accounts | the sign-in of ChatGPT Web, Claude Web and Gemini Web with one short state; the browser row; a verb row (`Sign in`, `Done signing in`, `Check sign-in`, `Sign in again`) while a step is open | Sign in, Done signing in, Check sign-in, Disconnect, Forget sign-in data…; browser row menu: Test, Close all sessions |
+| Accounts | the sign-in of ChatGPT Web and Gemini Web with one short state; the browser row; a verb row (`Sign in`, `Done signing in`, `Check sign-in`, `Sign in again`) while a step is open | Sign in, Done signing in, Check sign-in, Disconnect, Forget sign-in data…; browser row menu: Test, Close all sessions |
 
 Clicking a status row **only opens the matching Control Center page**. No row restarts, cancels, disconnects, forgets,
 signs in or deletes; those are verbs with their own confirmation.
@@ -30,7 +30,7 @@ One tab per window; opening it again reveals it. Reloading the window, or switch
 **non-secret** edits that were not saved yet (a typed secret is never kept). The navigation has three groups: **Core** (Overview,
 Operations, Permissions, Connections, Authentication), **Integrations** (Agents, Backends, Browser, Telegram) and **Advanced** (Settings,
 Runtimes & Assets, Tools & Data, Diagnostics). The status chips above the page truncate instead of widening it, and the page has no horizontal scroll down to a very narrow editor group. Vocabulary: *CodeMCP* is the extension and its runtime, an *MCP client* is a caller, a *backend* is where a managed agent runs, an *account* is the sign-in of a web
-backend (ChatGPT Web, Claude Web, Gemini Web), a *chat task* is the workflow you carry out by hand, a *browser* is a runtime adapter.
+backend (ChatGPT Web, Gemini Web), a *chat task* is the workflow you carry out by hand, a *browser* is a runtime adapter.
 
 | Destination | Shows | Actions |
 | --- | --- | --- |
@@ -39,7 +39,7 @@ backend (ChatGPT Web, Claude Web, Gemini Web), a *chat task* is the workflow you
 | Permissions | the five modes as a radio group, a matrix of what each mode does per category (words, not colour), what no mode changes, the current mode's meaning | choose a mode (Full Control asks you to confirm), Reset to Ask for Approval |
 | Chat Tasks | the manual-workflow note first, filters (All, Needs you, In progress, Blocked or failed, Finished), the task list, and for the chosen task its status, provider, chat mode, attempt, parent, whether a reply is stored (never its text), and the four steps of a chat task | Open chat, Copy prompt, Paste reply, Sign in, Cancel…, Start again…, Show reply (opens it as untrusted text in an editor) |
 | Managed Agents | the tree of managed agents with a state word and meaning each, and for the chosen agent its backend and current route, failover history, usage, attempts, progress, journal, the canonical result and, separately and folded, the last visible reply of a chat page; a per-backend readiness table that links to the Agent backends page | Cancel agent, Copy result, Open in Operations, Open Agent backends |
-| Agent backends | where managed agents may run, and nothing else: one card per backend (ChatGPT Web, Claude Web, Gemini Web, Model API) with its state, capacity and scope limit and, on a web backend, its **account** (sign-in state, when it was last verified, and for ChatGPT and Claude the privacy mode its chats use), the readiness checks, the failover order, how agents are placed (agents at once, helper agents, fallback for named backends, the guard for unclaimed sessions), paths agents may never touch, the model endpoints with their accounts and models, the default models by kind of work and the budget per agent ([guide](agent-backends.md)) | Enable, Disable, Check readiness, Sign in, Done signing in, Check sign-in, Disconnect, Forget sign-in data…, Set scope limit, Set budget, Move up / down, Set agents at once, Set helper agents, Deny a path, Add / Edit / Test / Remove an endpoint, Find models, Add a model, Add an account, Set key, Set models, Set default effort |
+| Agent backends | where managed agents may run, and nothing else: one card per backend (ChatGPT Web, Gemini Web, Model API) with its state, capacity and scope limit and, on a web backend, its **account** (sign-in state, when it was last verified, and for ChatGPT the privacy mode its chats use), the readiness checks, the failover order, how agents are placed (agents at once, helper agents, fallback for named backends, the guard for unclaimed sessions), paths agents may never touch, the model endpoints with their accounts and models, the default models by kind of work and the budget per agent ([guide](agent-backends.md)) | Enable, Disable, Check readiness, Sign in, Done signing in, Check sign-in, Disconnect, Forget sign-in data…, Set scope limit, Set budget, Move up / down, Set agents at once, Set helper agents, Deny a path, Add / Edit / Test / Remove an endpoint, Find models, Add a model, Add an account, Set key, Set models, Set default effort |
 | Browser | the Camoufox hub in four tabs: **Overview** (the program's real state, counts), **Profiles** (tool profiles, who may use them, their mode; agent-backend profiles read-only), **Sessions** (owner, mode, tabs, live views) and **Settings** (engine, mode of private sessions, limits); see [Browser tools](browser.md) | Create / delete a profile, Give access / Take access away, Change the mode, Open the viewer, Close a session or tab, Restart in the other mode, Use Camoufox, Test |
 | Connections | how a client or a hosted service reaches CodeMCP: one row per transport (OpenAI Secure Tunnel, Cloudflare Named, Cloudflare Quick, Local MCP) with its real state and one **Configure** action; each opens its own screen with the form that edits it (see Forms) | Test connection, Reconnect, Start/Stop Quick, Copy connection (asks first) |
 | Authentication | OAuth for MCP clients, separate from the transports: **Overview**, **Authorized clients**, **Configuration** and **Diagnostics** as sections of one page (see below) | Enable/Disable, Copy MCP URL, Run discovery check, Review pending connection…, Revoke…, Set HTTPS URL… |
@@ -130,7 +130,7 @@ Approve, the answer is Deny and you are told why. The decision token of a reques
 ## Managed agents
 
 A managed agent is a different thing from a chat task. It works on its own, with nobody at the keyboard, on a backend you turned on
-on the **Agent backends** page ([guide](agent-backends.md)): a real chat in a managed browser tab (ChatGPT Web, Claude Web or Gemini
+on the **Agent backends** page ([guide](agent-backends.md)): a real chat in a managed browser tab (ChatGPT Web or Gemini
 Web) typed into by script, whose model calls CodeMCP tools through your own connector, or a model API that CodeMCP calls itself (the
 gateway side is in [chat tasks and managed agents](chat-tasks-and-managed-agents.md)). Every backend is off by default, every surface
 labels the agent **managed (autonomous)**, and it is never merged with Chat Tasks: the page and the sidebar keep a separate pointer to

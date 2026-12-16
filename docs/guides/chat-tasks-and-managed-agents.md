@@ -7,7 +7,7 @@ Two different capabilities share the `agent_*` tools and this page: **chat tasks
 ## Chat tasks (browser conversation agents)
 
 CodeMCP lets an MCP client create **chat tasks**: a task is a conversation in a provider's own web chat, **ChatGPT Web**
-(`chatgpt.com`) or **Claude Web** (`claude.ai`). It is not Claude Code on the web, not a CLI or TUI, not `codex exec`
+(`chatgpt.com`). It is not a CLI or TUI, not `codex exec`
 and not a model API; no program is ever started for a task. The engine is Rust (`crates/agents`), runs on the
 workspace host through the native module and keeps one SQLite database per workspace identity in the extension's
 private storage (never inside the project).
@@ -26,7 +26,7 @@ private storage (never inside the project).
   (source, provider, privacy mode, "authority: none"). It cannot run tools, edit files, commit or approve anything, and
   the browser chat has no filesystem access. Whatever it suggests goes through the normal approved tools.
 - **Privacy mode before the first message.** The chat tab is opened for the person and the page is read (visibility
-  facts only) to see whether Temporary Chat (ChatGPT) or Incognito (Claude) is on. "Copy prompt" is offered only once it
+  facts only) to see whether Temporary Chat (ChatGPT) is on. "Copy prompt" is offered only once it
   is confirmed. An ordinary chat needs an explicit second confirmation and is recorded on the task (`chatMode`).
 - **Sign-in is the person's.** The **account** on a web backend's card (Control Center **Backends** page, or the **Accounts** view) offers Sign in, Done signing in, Check sign-in, Disconnect
   and Forget sign-in data, with the last verified time (see [agent backends](agent-backends.md#the-account-of-a-web-backend)). A task that finds a signed-out page reports `awaiting_login`. Selectors for
@@ -84,7 +84,7 @@ with `-32602`. `tasks/get` and `tasks/cancel` never prompt and go to the active 
 - Every call is bound to the workspace generation. When the lease changes or is cleared (window closed, handoff), live
   tasks are **interrupted** and their chat tabs are closed; they are never moved to another workspace.
 - After an extension-host restart, tasks that were queued, starting, working or waiting become `interrupted` and are
-  never replayed automatically. A temporary or incognito chat cannot be resumed once its tab is gone, so reviving is a
+  never replayed automatically. A temporary chat cannot be resumed once its tab is gone, so reviving is a
   new conversation.
 - Interruption is asynchronous: a `tasks/get` right after a handoff may still show the old status for a moment.
 
@@ -106,7 +106,6 @@ before and an unattended `agent_spawn` is refused with the reason. No CLI or pro
 | Backend | What runs the agent | Scope ceiling | Terms |
 | --- | --- | --- | --- |
 | `chatgpt-web` | a ChatGPT **Temporary Chat** in a managed browser tab, typed into by script; its model calls CodeMCP through the owner's own ChatGPT connector | `read`, `write`, `execute`, `network` | against OpenAI's terms as written; opt-in with an acknowledgement |
-| `claude-web` | a Claude **incognito chat** in a managed browser tab, through the owner's own custom connector | `read`, `write`, `execute`, `network` | against Anthropic's consumer terms as written; opt-in with an acknowledgement |
 | `gemini-web` | a Gemini chat in a managed browser tab, through the owner's own custom app | `read` only | against Google's terms for automated access; opt-in with an acknowledgement |
 | `model-api` | CodeMCP itself, calling the **model endpoints** the owner configured (OpenAI Chat Completions, OpenAI Responses, Anthropic Messages); the agent loop runs in the gateway | `read` by default; the owner may raise it, never to `control` | the supported way: no acknowledgement |
 
@@ -174,9 +173,9 @@ yours do. Facts to know:
   ends as `no_completion`. Transcripts are kept in memory only: what is stored are the events, the usage, the checkpoint and the
   journal.
 
-### Claude Web and Gemini Web
+### Gemini Web
 
-`claude-web` and `gemini-web` work like `chatgpt-web`: a managed browser tab, the owner's connector, the same claim, the same limits.
+`gemini-web` works like `chatgpt-web`: a managed browser tab, the owner's connector, the same claim, the same limits.
 Two things differ:
 
 - **`gemini-web` is read-only.** Gemini asks for a manual confirmation of every write action and CodeMCP never presses it, so the
@@ -185,17 +184,14 @@ Two things differ:
   `provider_approval_pending` instead of a plain no completion and waits for you; nothing is clicked for you. Setting the connector's
   tools to always allowed (see below) avoids it.
 
-How each one finds your connector:
+How it finds your connector:
 
-- **Claude Web**: you add a custom connector under Settings > Connectors and switch it on for the chat from the `+` menu. CodeMCP
-  only **reads** the toggle: it never switches the connector on, and it refuses to send when the connector is not on (or its state
-  cannot be read). The chat is an incognito chat.
 - **Gemini Web**: you add a custom app (MCP) to your Gemini account; the page's `@` list finds it. The adapter documents that Gemini's
   custom apps need a personal account (18+, US, English) with chat history on; that is Google's rule and can change, and the
   readiness check reports only what the page shows.
 
-These two backends were added without a live run against the real sites. Their adapters say what was read on the live pages (the
-composer, the `+` menu and the model selector of Claude; only the signed-out page of Gemini) and fail closed on everything else:
+This backend was added without a live run against the real site. Its adapter says what was read on the live page (only the
+signed-out page of Gemini) and fails closed on everything else:
 **selectors and connector behavior are not verified**, and whether an agent can run end to end depends on your own connector setup in
 each provider. Treat them as experimental; the readiness check says what it can and cannot see.
 
@@ -205,9 +201,9 @@ CodeMCP offers one connector for everything: control lives in the gateway, not i
 needs, in each provider you use:
 
 1. the connector added in that provider (your tunnel, OAuth or bearer connection, see [connections](../connections/overview.md)),
-   with its name entered in the backend's settings (`connectorName`: `CodeMCP` for `claude-web` and `gemini-web`, none for
+   with its name entered in the backend's settings (`connectorName`: `CodeMCP` for `gemini-web`, none for
    `chatgpt-web`);
-2. the connector enabled for the chat and **all of its tools allowed** (for example Claude's "Always allow"; the equivalent in ChatGPT
+2. the connector enabled for the chat and **all of its tools allowed** ("Always allow" or the equivalent in ChatGPT
    and Gemini). A provider that asks for approval on every call stalls the agent (`provider_approval_pending`);
 3. sign-in done by you in Camoufox (the account's own headed profile).
 
@@ -219,7 +215,7 @@ The readiness check (cached 60 s, forced by **Check readiness** or `managed.chec
 | `storage` | `state_dir/managed-agents.db` opened (a damaged file is moved aside as `*.corrupt-<stamp>`; a newer schema leaves it untouched and managed agents off). |
 | `browser` | A Camoufox tab can be opened (Camoufox is installed and starts). |
 | `signedIn` | The site is signed in, proven by the page's own session check plus the composer (never by a cookie read). A challenge is reported, never solved. |
-| `connector` | The non-sending **preflight**: a fresh private chat and the connector found in it, nothing sent (ChatGPT: the connector's name typed and a structured mention recognised; Claude: the connector's toggle in the `+` menu read; Gemini: the `@` app list), the composer cleared. `connectorName` is configuration (empty means not ready). |
+| `connector` | The non-sending **preflight**: a fresh private chat and the connector found in it, nothing sent (ChatGPT: the connector's name typed and a structured mention recognised; Gemini: the `@` app list), the composer cleared. `connectorName` is configuration (empty means not ready). |
 
 Each failure names the missing prerequisite (not signed in, connector "X" not found, challenge, browser unavailable, `profile_in_use`).
 Nothing is silently substituted.
@@ -434,6 +430,6 @@ of the ChatGPT DOM): spawn, preflight, one Send, claim through a second ingress,
 attempt, completion, follow-up, cancel and tab release; missing sign-in and connector; ambiguous Send; page answer without
 completion. Logic cases (claims, scopes, handoff, retry, recovery, restart, isolation, deactivation, revocation, ordered
 failover, policy) run the real gateway with a scripted "driver + tab" double; the model API backend runs against a local HTTP
-test server that replays the documented shapes of the three protocols. **Not verified:** the live ChatGPT, Claude and Gemini
+test server that replays the documented shapes of the three protocols. **Not verified:** the live ChatGPT and Gemini
 sites, a real connector over a real tunnel or OAuth, and real model API endpoints
 (see [support-matrix.md](../development/compatibility.md)).

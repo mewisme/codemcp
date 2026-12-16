@@ -66,7 +66,7 @@ Nguyên tắc kiểm thử:
 
 ## Browser dành cho phát triển
 
-Camoufox là engine trình duyệt duy nhất, cho phát triển lẫn live test. Test thủ công với ChatGPT/Claude dùng lại một profile Camoufox có giao diện mà **người dùng tự đăng nhập** một lần (Browser hub hoặc Agent backends). Không script đăng nhập, không đọc, in hoặc commit cookies/token. `<repo>/.local/chrome/` chỉ là phần còn lại của đường Chrome đã bị gỡ; không gì đọc hay xóa nó.
+Camoufox là engine trình duyệt duy nhất, cho phát triển lẫn live test. Test thủ công với ChatGPT/Gemini dùng lại một profile Camoufox có giao diện mà **người dùng tự đăng nhập** một lần (Browser hub hoặc Agent backends). Không script đăng nhập, không đọc, in hoặc commit cookies/token. `<repo>/.local/chrome/` chỉ là phần còn lại của đường Chrome đã bị gỡ; không gì đọc hay xóa nó.
 
 Các harness cần Camoufox (`integration-tests/visual/*.mjs`, `integration-tests/run.mjs`, test live của Asset Manager) giữ archive đã xác minh tại `<repo>/.local/camoufox-cache/` (gitignored; đổi bằng `CODEMCP_ASSET_CACHE`), nên chỉ lần chạy đầu phải tải. Asset Manager băm archive trong cache và so với digest GitHub công bố trước khi cài. Biến này không được đặt trong production.
 

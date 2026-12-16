@@ -28,7 +28,7 @@ The [project README](../README.md) explains what CodeMCP is and how to install i
 | [Runtimes & Assets](guides/runtimes-and-assets.md) | The Control Center page for eval's runtimes: Bun download and verification, Python, kernels, settings, actions |
 | [Browser](guides/browser.md) | The Camoufox browser, profiles, live viewer, provider sign-in |
 | [Chat tasks and managed agents](guides/chat-tasks-and-managed-agents.md) | Person-mediated chat tasks, opt-in managed agents on any backend you enable, routing and failover, per-agent policy, MCP Tasks |
-| [Agent backends](guides/agent-backends.md) | The Control Center page where managed agents are set up: ChatGPT Web, Claude Web, Gemini Web and model API endpoints, failover order, keys, budgets |
+| [Agent backends](guides/agent-backends.md) | The Control Center page where managed agents are set up: ChatGPT Web, Gemini Web and model API endpoints, failover order, keys, budgets |
 | [Memory and skills](guides/memory-and-skills.md) | Skills, project context, memory |
 | [Activity and call history](guides/activity-and-call-history.md) | The private, live record of every tool call: input, result, approvals, links, capture states, retention, export and clearing |
 

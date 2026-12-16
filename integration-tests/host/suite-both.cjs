@@ -637,9 +637,9 @@ exports.run = async function run() {
       assert.equal(done.state, "idle", JSON.stringify(done));
       assert.equal(done.result, "reply pasted by the person");
       assert.equal(done.untrusted, true);
-      const blocked = await sc("agent_spawn", { backend: "claude-web", prompt: "alone", automation: "unattended" });
+      const blocked = await sc("agent_spawn", { backend: "chatgpt-web", prompt: "alone", automation: "unattended" });
       assert.equal(blocked.state, "provider_blocked", JSON.stringify(blocked));
-      const long = await sc("agent_spawn", { backend: "claude-web", prompt: "will be cancelled" });
+      const long = await sc("agent_spawn", { backend: "chatgpt-web", prompt: "will be cancelled" });
       const seen = await vscode.commands.executeCommand("_codemcp.bridgeCall", "agents.monitor", { identity: me.workspaceIdentity });
       assert.ok(seen.agents.some((a) => a.agentId === long.agentId), "the editor user sees every task");
       await vscode.commands.executeCommand("_codemcp.bridgeCall", "agents.monitor", { identity: me.workspaceIdentity, cancel: long.agentId });
@@ -656,7 +656,7 @@ exports.run = async function run() {
       assert.ok(flatNodes(agentNodes).every((x) => !x.command || /^codemcp\.(controlCenter\.open|agent\.|account\.)/.test(x.command.command)));
       let bp;
       for (let i = 0; i < 40; i++) { bp = await vscode.commands.executeCommand("_codemcp.viewModel", "accounts"); if (bp.some((x) => x.ref === "chatgpt-web" && x.description === "Not connected")) break; await new Promise((r) => setTimeout(r, 100)); }
-      assert.ok(bp.some((x) => x.id === "browser") && bp.some((x) => x.ref === "claude-web"), "Accounts lists the sign-ins and the browser: " + JSON.stringify(bp.map((x) => x.id)));
+      assert.ok(bp.some((x) => x.id === "browser") && bp.some((x) => x.ref === "gemini-web"), "Accounts lists the sign-ins and the browser: " + JSON.stringify(bp.map((x) => x.id)));
       assert.equal(bp.find((x) => x.ref === "chatgpt-web").description, "Not connected", "never verified is not shown as connected");
       assert.equal(bp.find((x) => x.ref === "chatgpt-web").children[0].label, "Sign in", "the next step is a visible row");
       const entries2 = await vscode.workspace.fs.readDirectory(folder);

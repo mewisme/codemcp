@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "digest": "e24d1fe02cef3117042728f2903db4bddaf7f44c80213f40e155ea9077b3ece0",
+  "digest": "e55a41a63fac6d12e85754dda8592d256a1e914f0192a1ebcc4422a34c0e4565",
   "tools": [
     {
       "name": "agent_cancel",
@@ -54,8 +54,8 @@
     },
     {
       "name": "agent_spawn",
-      "revision": "6728e8391bf668eeba3ade1ec318d4b283527581c88f38cddc3599c395b12795",
-      "bytes": 1120
+      "revision": "0da88bf5a1b059e2d6f4980c85c2ae5852c681d2dce88460022089beb07522d3",
+      "bytes": 1090
     },
     {
       "name": "agent_wait",
@@ -693,8 +693,8 @@
         "eval/tools"
       ],
       "template": false,
-      "revision": "d499704b64bbc5b10a7268521b4df596654af12063ed43f467a84808f4139597",
-      "bytes": 12783
+      "revision": "9f3e508929c48491e0750e12ba0b7b5f43da17b530deec3ac19bca4d15793e3e",
+      "bytes": 12742
     },
     {
       "id": "agents/model-api",
@@ -1204,8 +1204,8 @@
         "git/draft"
       ],
       "template": false,
-      "revision": "eb595a65f468b041eb16c86b347cb10fb6143582dfdf2287e2c01c901be3a8c9",
-      "bytes": 3327
+      "revision": "ecdc0f2e1615b8693a5923c64d381281626e50265a1804b0d9a4c81e4723124d",
+      "bytes": 3311
     },
     {
       "id": "status",

@@ -2,19 +2,18 @@
 
 **Ngôn ngữ:** [English](../../development/accounts-auto-login.md) · **Tiếng Việt**.
 
-Account (`chatgpt-web`, `claude-web`, `gemini-web`) thường do bạn tự đăng nhập trong cửa sổ hiển thị (**Sign in**). Gateway còn có một thao tác owner-only
+Account (`chatgpt-web`, `gemini-web`) thường do bạn tự đăng nhập trong cửa sổ hiển thị (**Sign in**). Gateway còn có một thao tác owner-only
 để đăng nhập account mà không cần bạn, cho provider đã được rà soát. Trang này là hợp đồng giữa gateway và extension. **Hiện chưa provider nào được rà soát**, nên
 `accounts.autoLogin` từ chối mọi account; phần máy móc đã có, được kiểm thử với provider giả có kịch bản và sẵn sàng khi một provider có form thông tin đăng nhập
 được phép điền.
 
-## Vì sao cả ba đều không được cung cấp
+## Vì sao cả hai đều không được cung cấp
 
 `accounts.list` hiển thị mỗi account `autoLogin: {supported: false, reason}`. Lý do là giới hạn của từng provider, không phải thiếu sót triển khai:
 
 | Account | Vì sao CodeMCP không tự động hóa |
 | --- | --- |
 | `chatgpt-web` | đăng nhập được bảo vệ bằng challenge xác minh người dùng cùng yêu cầu second factor hoặc passkey, và điều khoản của account không cho phép truy cập tự động |
-| `claude-web` | Claude đăng nhập bằng liên kết hoặc mã gửi qua email, hoặc tài khoản Google: không có form thông tin đăng nhập mà CodeMCP được phép điền |
 | `gemini-web` | tài khoản Google chặn đăng nhập từ trình duyệt tự động và có thể yêu cầu second factor hoặc passkey bất cứ lúc nào |
 
 Điều khoản của provider và các cổng thao tác của người dùng (`unattendedGrade`, xác nhận của managed backend) không bao giờ bị tính năng này vượt qua: trình duyệt gõ

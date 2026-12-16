@@ -15,7 +15,7 @@ pub use config::{
     DEFAULT_NO_COMPLETION_GRACE_MS, DEFAULT_RESPONSE_GRACE_MS, MAX_AGENTS_LIMIT, WebConfig,
 };
 pub use profile::SiteProfile;
-pub use sites::{CHATGPT_ID, CLAUDE_ID, GEMINI_ID};
+pub use sites::{CHATGPT_ID, GEMINI_ID};
 
 use super::{
     AttemptSpec, BoxFut, Descriptor, Kind, LiveAttempt, ManagedBackend, Progress, Readiness,

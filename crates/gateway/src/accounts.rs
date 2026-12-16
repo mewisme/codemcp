@@ -1,6 +1,6 @@
 //! Account registry, non-secret authentication records and the user-led sign-in flow.
 //!
-//! An account is the sign-in of one web backend (`chatgpt-web`, `claude-web`, `gemini-web`); its id is the backend id.
+//! An account is the sign-in of one web backend (`chatgpt-web`, `gemini-web`); its id is the backend id.
 //! What this module does NOT do: it never types a credential, never reads cookies or tokens, never calls a provider
 //! endpoint, and never opens a browser to refresh a status. The person signs in by hand in a tab CodeMCP opened; while
 //! that tab is open and the person presses Verify, the site adapter's own read-only sign-in script (the same one the
@@ -16,7 +16,7 @@ pub use auto::{
 };
 
 use codemcp_browser::{BrowserError, Manager, OpenExtras, OpenSpec, ProfileChoice, SessionInfo};
-use codemcp_web_agent::sites::{chatgpt::ChatGpt, claude::Claude, gemini::Gemini};
+use codemcp_web_agent::sites::{chatgpt::ChatGpt, gemini::Gemini};
 use codemcp_web_agent::{AuthEvidence, ChallengeProbe, SessionTab, SiteAdapter, eval_json};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
@@ -76,8 +76,8 @@ pub fn migrate_state_file(state_dir: &std::path::Path) {
     }
 }
 
-/// The accounts. Claude Web is NOT Claude Code on the web.
-pub const ACCOUNTS: [AccountDef; 3] = [
+/// The accounts.
+pub const ACCOUNTS: [AccountDef; 2] = [
     AccountDef {
         id: "chatgpt-web",
         name: "ChatGPT Web",
@@ -91,20 +91,6 @@ pub const ACCOUNTS: [AccountDef; 3] = [
         privacy_mode: "temporary-chat-unpersonalized",
         chat_url: "https://chatgpt.com/",
         privacy_label: "Temporary Chat",
-    },
-    AccountDef {
-        id: "claude-web",
-        name: "Claude Web",
-        origin: "https://claude.ai",
-        login_url: "https://claude.ai/login",
-        unattended_grade: "blocked_by_terms",
-        grade: "interactive_chat",
-        terms_reviewed: "2026-12-09",
-        terms_source: "Anthropic Consumer Terms, effective 2025-10-08",
-        chat: true,
-        privacy_mode: "incognito-chat",
-        chat_url: "https://claude.ai/new",
-        privacy_label: "Incognito chat",
     },
     // Gemini Web is managed-only: it has no interactive chat task, so no privacy mode and no chat address. Terms read
     // 2026-12-15; the managed backend repeats them and needs the owner's acknowledgement.
@@ -135,8 +121,6 @@ fn site_for(id: &str, test_origin: Option<&str>) -> Option<Arc<dyn SiteAdapter>>
     Some(match (id, test_origin) {
         ("chatgpt-web", None) => Arc::new(ChatGpt::new()),
         ("chatgpt-web", Some(o)) => Arc::new(ChatGpt::for_test_origin(o)),
-        ("claude-web", None) => Arc::new(Claude::new()),
-        ("claude-web", Some(o)) => Arc::new(Claude::for_test_origin(o)),
         ("gemini-web", None) => Arc::new(Gemini::new()),
         ("gemini-web", Some(o)) => Arc::new(Gemini::for_test_origin(o)),
         _ => return None,
@@ -334,19 +318,9 @@ const CHATGPT_MODE_SCRIPT: &str = r#"(() => {
   return JSON.stringify({ composer: !!composer, login: !!login, privacy, personalization, host: location.host });
 })()"#;
 
-const CLAUDE_MODE_SCRIPT: &str = r#"(() => {
-  const text = (document.body ? document.body.innerText : '').slice(0, 4000);
-  const q = (s) => !!document.querySelector(s);
-  const composer = q('[data-testid="chat-input"]') || q('div.ProseMirror[contenteditable="true"]') || q('#prompt-textarea');
-  const login = q('a[href*="/login"]') || q('[data-testid="login-with-google"]');
-  const privacy = /incognito chat/i.test(text);
-  return JSON.stringify({ composer: !!composer, login: !!login, privacy, personalization: 'not_applicable', host: location.host });
-})()"#;
-
 fn mode_script_for(id: &str) -> Option<&'static str> {
     match id {
         "chatgpt-web" => Some(CHATGPT_MODE_SCRIPT),
-        "claude-web" => Some(CLAUDE_MODE_SCRIPT),
         _ => None,
     }
 }
@@ -1209,18 +1183,18 @@ mod tests {
         let d = dir("migrate");
         let old = d.join("providers.json");
         let new = d.join("accounts.json");
-        std::fs::write(&old, r#"{"records":[{"provider":"claude-web","status":"connected_verified","lastVerifiedAt":7}]}"#).unwrap();
+        std::fs::write(&old, r#"{"records":[{"provider":"chatgpt-web","status":"connected_verified","lastVerifiedAt":7}]}"#).unwrap();
         migrate_state_file(&d);
         assert!(!old.exists() && new.exists());
         let a = Accounts::open(new.clone(), DEFAULT_TTL_MS, HashMap::new());
-        assert_eq!(a.record("claude-web").last_verified_at, Some(7));
+        assert_eq!(a.record("chatgpt-web").last_verified_at, Some(7));
         std::fs::write(&old, "stale").unwrap();
         migrate_state_file(&d);
         assert!(old.exists(), "an existing accounts.json is never replaced");
         assert!(
             std::fs::read_to_string(&new)
                 .unwrap()
-                .contains("claude-web")
+                .contains("chatgpt-web")
         );
         let _ = std::fs::remove_dir_all(d);
     }
@@ -1233,7 +1207,7 @@ mod tests {
             &path,
             r#"{"records":[
                 {"provider":"chatgpt-web","adapter":"external","profileRef":"chatgpt-web","status":"connected_verified","lastVerifiedAt":7},
-                {"provider":"claude-web","adapter":"integrated","profileRef":"editor","status":"login_in_progress"},
+                {"provider":"claude-web","adapter":"camoufox","profileRef":"claude-web","status":"connected_verified","lastVerifiedAt":5},
                 {"provider":"gemini-web","adapter":"camoufox","profileRef":"gemini-web","status":"connected_verified","lastVerifiedAt":9}]}"#,
         )
         .unwrap();
@@ -1243,7 +1217,9 @@ mod tests {
             (old.status, old.last_verified_at, old.profile_ref),
             (Status::NotConnected, None, None)
         );
+        // A record of the removed Claude Web backend is dropped, never loaded and never an error.
         assert_eq!(a.record("claude-web").status, Status::NotConnected);
+        assert_eq!(a.records.lock().unwrap().len(), 2);
         let kept = a.record("gemini-web");
         assert_eq!(
             (kept.status, kept.last_verified_at),
@@ -1258,11 +1234,11 @@ mod tests {
         let d = dir("store");
         let path = d.join("accounts.json");
         let p = Accounts::open(path.clone(), DEFAULT_TTL_MS, HashMap::new());
-        p.update("claude-web", |r| {
+        p.update("chatgpt-web", |r| {
             r.status = Status::ConnectedVerified;
             r.last_verified_at = Some(42);
             r.verification_method = Some("in-context-ui".to_owned());
-            r.profile_ref = Some("claude-web".to_owned());
+            r.profile_ref = Some("chatgpt-web".to_owned());
         })
         .unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
@@ -1273,13 +1249,16 @@ mod tests {
             );
         }
         let again = Accounts::open(path.clone(), DEFAULT_TTL_MS, HashMap::new());
-        assert_eq!(again.record("claude-web").status, Status::ConnectedVerified);
-        assert_eq!(again.record("claude-web").last_verified_at, Some(42));
-        assert_eq!(again.record("chatgpt-web").status, Status::NotConnected);
+        assert_eq!(
+            again.record("chatgpt-web").status,
+            Status::ConnectedVerified
+        );
+        assert_eq!(again.record("chatgpt-web").last_verified_at, Some(42));
+        assert_eq!(again.record("gemini-web").status, Status::NotConnected);
         std::fs::write(&path, "{ not json").unwrap();
         let broken = Accounts::open(path.clone(), DEFAULT_TTL_MS, HashMap::new());
         assert_eq!(
-            broken.record("claude-web").status,
+            broken.record("chatgpt-web").status,
             Status::NotConnected,
             "a corrupt file is never trusted"
         );
@@ -1303,7 +1282,7 @@ mod tests {
     fn the_registry_names_every_web_backend_with_its_terms_verdict() {
         assert_eq!(
             ACCOUNTS.iter().map(|a| a.id).collect::<Vec<_>>(),
-            ["chatgpt-web", "claude-web", "gemini-web"]
+            ["chatgpt-web", "gemini-web"]
         );
         for p in &ACCOUNTS {
             assert!(p.origin.starts_with("https://"));
@@ -1323,13 +1302,12 @@ mod tests {
         }
         assert_eq!(
             ACCOUNTS.iter().filter(|p| p.chat).count(),
-            2,
+            1,
             "Gemini Web is managed-only"
         );
         assert!(
-            account("claude-code-web").is_none() && account("claude-chat").is_none(),
-            "Claude Web is not Claude Code on the web, and the unreleased old id is gone"
+            account("claude-web").is_none() && account("claude-code-web").is_none(),
+            "Claude Web is not a backend"
         );
-        assert_eq!(account("claude-web").unwrap().origin, "https://claude.ai");
     }
 }

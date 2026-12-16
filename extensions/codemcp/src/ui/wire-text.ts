@@ -88,7 +88,6 @@ const WORDING: Readonly<Record<string, (p: Params) => string>> = {
 
 /** Where the owner connects the CodeMCP connector, per web backend. */
 function connectorSetup(backend: string | undefined): string {
-  if (backend === "claude-web") return t("ui.wire.setup_claude");
   if (backend === "gemini-web") return t("ui.wire.setup_gemini");
   return t("ui.wire.setup_chatgpt");
 }

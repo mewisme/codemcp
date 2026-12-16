@@ -6,8 +6,7 @@ export const WEB_BACKEND = {
   enabled: true, ready: true, readiness: [{ id: "signedIn", ok: true, detail: "signed in" }], lastCheckedMs: 9_940_000, capacity: 2, running: 1, queued: 0,
   config: { connectorName: "My ChatGPT connector", maxAgents: 2 },
 };
-/** The other two browser backends: same settings, own values (their connector name defaults to CodeMCP). */
-export const CLAUDE_BACKEND = { ...WEB_BACKEND, id: "claude-web", family: "claude-web", config: { connectorName: "CodeMCP", maxAgents: 1 } };
+/** The other browser backend: same settings, own values (its connector name defaults to CodeMCP). */
 export const GEMINI_BACKEND = { ...WEB_BACKEND, id: "gemini-web", family: "gemini-web", enabled: false, ready: false, scopeCeiling: ["read"], config: { connectorName: "", maxAgents: 1 } };
 export const API_BACKEND = {
   id: "model-api", family: "model-api", kind: "native", terms: { grade: "api", needsAcknowledge: false }, scopeCeiling: ["read"],

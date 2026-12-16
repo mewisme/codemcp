@@ -35,8 +35,8 @@ pub struct Snapshot {
     /// The provider is asking the person to approve or confirm something (a tool-call confirmation, for example).
     /// The driver never clicks it: it reports [`crate::Phase::ProviderApprovalPending`] and keeps waiting.
     pub provider_approval_pending: bool,
-    /// What the page shows about privacy/history, as a short machine word the adapter chooses (`incognito`,
-    /// `history_on`, `history_off`, `temporary`, `unknown`); empty when the site reports nothing.
+    /// What the page shows about privacy/history, as a short machine word the adapter chooses (`history_on`,
+    /// `history_off`, `temporary`, `unknown`); empty when the site reports nothing.
     pub privacy: String,
 }
 

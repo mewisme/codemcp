@@ -24,8 +24,8 @@ Two different capabilities share the `agent_*` tools. They are never merged.
 
 | | Chat task (default) | Managed agent (`automation: "unattended"`) |
 | --- | --- | --- |
-| What it is | a conversation in `chatgpt.com` or `claude.ai` that the PERSON carries out by hand | an autonomous agent on a backend the owner enabled: a provider web chat driven by script (`chatgpt-web`, `claude-web`, `gemini-web`) or a model API that CodeMCP drives itself (`model-api`) |
-| Who sends and reads | the person sends your prompt in a private chat (Temporary Chat / Incognito) and pastes the reply back; CodeMCP never types into the page or reads it | web backends: the managed browser sends once and the agent works through the owner's own connector; `model-api`: CodeMCP calls the model and runs its tool calls through the same pipeline as yours |
+| What it is | a conversation in `chatgpt.com` that the PERSON carries out by hand | an autonomous agent on a backend the owner enabled: a provider web chat driven by script (`chatgpt-web`, `gemini-web`) or a model API that CodeMCP drives itself (`model-api`) |
+| Who sends and reads | the person sends your prompt in a private chat (Temporary Chat) and pastes the reply back; CodeMCP never types into the page or reads it | web backends: the managed browser sends once and the agent works through the owner's own connector; `model-api`: CodeMCP calls the model and runs its tool calls through the same pipeline as yours |
 | Availability | always | every backend is optional and off by default; the owner enables each one (web backends repeat the provider's terms and need an acknowledgement) and it must be ready |
 | Result | the pasted reply, untrusted | the child's `agent_complete` report, `provenance: "child-attested"`, unverified |
 
@@ -85,7 +85,7 @@ If you are not a managed child, never call these four tools.
 
 Chat task, person-mediated:
 ```
-agent_spawn {backend: "claude-web", prompt: "Review this design note: ...", intent: "second opinion"}
+agent_spawn {backend: "gemini-web", prompt: "Review this design note: ...", intent: "second opinion"}
 agent_wait {agentId: "..."}   -> waitingForPerson: true; tell the user to open the Chat Tasks view
 (later) agent_wait / agent_get -> untrusted reply text
 ```

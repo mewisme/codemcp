@@ -23,7 +23,7 @@ export const provider = (over: Partial<AccountRow> = {}): AccountRow => ({ id: "
 export const task = (over: Partial<AgentRow> = {}): AgentRow => ({ agentId: "agent-1", state: "needs_user_action", provider: "chatgpt-web", promptPreview: "Summarise the open pull requests", createdAtUnixMs: NOW - 120_000, updatedAtUnixMs: NOW - 60_000, attempt: 1, ...over });
 export const state = (over: Partial<UiState> = {}): UiState => ({
   snapshot: snap(), info: info(),
-  accounts: [provider(), provider({ id: "claude-web", name: "Claude Web" }), provider({ id: "gemini-web", name: "Gemini Web", chat: false })], agents: [], work: { reviews: [], experiments: [] }, skills: { list: [], problems: [] }, memory: [],
+  accounts: [provider(), provider({ id: "gemini-web", name: "Gemini Web", chat: false })], agents: [], work: { reviews: [], experiments: [] }, skills: { list: [], problems: [] }, memory: [],
   approvals: { pending: [], history: [] }, features: { remoteName: undefined, appName: "Visual Studio Code", uiKind: "desktop", trusted: true }, now: NOW, ...over,
 });
 

@@ -10,7 +10,7 @@ import { decodeWebviewMessage } from "../src/ui/presentation/protocol.js";
 import { PresentationStore, type StoreDeps } from "../src/ui/presentation/store.js";
 import { knownTarget } from "../src/ui/presentation/targets.js";
 import { AGENT, STATUS } from "./support/managed.js";
-import { API_BACKEND, CHILD_AGENT, CLAUDE_BACKEND, GEMINI_BACKEND, ENDPOINT, ENDPOINTS, FAILOVER_AGENT, HEALTHY, MULTI, NO_ENDPOINTS, WEB_BACKEND } from "./support/backends.js";
+import { API_BACKEND, CHILD_AGENT, GEMINI_BACKEND, ENDPOINT, ENDPOINTS, FAILOVER_AGENT, HEALTHY, MULTI, NO_ENDPOINTS, WEB_BACKEND } from "./support/backends.js";
 import { NOW, provider, snap, state } from "./support/ui-state.js";
 
 const status = (raw: Record<string, unknown> = MULTI) => parseManagedStatus(raw)!;
@@ -148,18 +148,17 @@ describe("the Agent backends page", () => {
     expect(ready.actions!.every((a) => a.route === undefined)).toBe(true);
   });
   it("shows the connector name of every browser backend with its own value, and the other settings folded under it", () => {
-    const blocks = page({ managed: status({ ...MULTI, backends: [WEB_BACKEND, CLAUDE_BACKEND, GEMINI_BACKEND, API_BACKEND] }), browserHub: { profiles: [], sessions: [], limits: undefined, status: undefined, camoufox: { id: "camoufox", state: "ready" } } as never });
+    const blocks = page({ managed: status({ ...MULTI, backends: [WEB_BACKEND, GEMINI_BACKEND, API_BACKEND] }), browserHub: { profiles: [], sessions: [], limits: undefined, status: undefined, camoufox: { id: "camoufox", state: "ready" } } as never });
     const items = flat(blocks).flatMap((b) => (b.t === "list" && b.label === "Backends" ? b.items : []));
     const connector = (id: string) => items.find((i) => i.id === `backend.${id}`)!.sections!.find((s) => s.title === "Connector")!;
     expect(connector("chatgpt-web").text).toBe("Connector name: My ChatGPT connector");
-    expect(connector("claude-web").text).toBe("Connector name: CodeMCP");
     expect(connector("gemini-web")).toMatchObject({ status: { label: "Not set" }, text: expect.stringContaining("No connector name is set yet") });
-    for (const id of ["chatgpt-web", "claude-web", "gemini-web"]) {
+    for (const id of ["chatgpt-web", "gemini-web"]) {
       const c = connector(id);
       expect(c.actions).toEqual([expect.objectContaining({ action: "backends.setConnector", target: id })]);
       expect(c.more!.actions.map((a) => [a.action, a.target])).toEqual([["backends.setConcurrency", id]]);
     }
-    expect(connector("claude-web").more!.facts).toEqual([{ k: "Agents running at once", v: "1" }]);
+    expect(connector("gemini-web").more!.facts).toEqual([{ k: "Agents running at once", v: "1" }]);
     expect(connector("gemini-web").actions![0]!.primary).toBe(true);
     expect(items.find((i) => i.id === "backend.model-api")!.sections).toBeUndefined();
   });

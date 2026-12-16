@@ -152,7 +152,7 @@ async fn the_single_backend_layout_migrates_once_and_keeps_the_acknowledgement()
     assert_eq!(s["config"]["connectorName"], "Legacy");
     assert_eq!(s["config"]["maxAgents"], 3);
     assert_eq!(s["config"]["fanoutMode"], "conservative");
-    assert_eq!(s["backends"].as_array().unwrap().len(), 4);
+    assert_eq!(s["backends"].as_array().unwrap().len(), 3);
     let b = &s["backends"][0];
     assert_eq!(b["id"], "chatgpt-web");
     assert_eq!(
@@ -284,13 +284,7 @@ async fn an_unattended_spawn_on_a_second_backend_asks_the_owner_with_the_autonom
         .collect();
     assert_eq!(
         ids,
-        [
-            "chatgpt-web",
-            "claude-web",
-            "gemini-web",
-            "model-api",
-            "fake-web"
-        ],
+        ["chatgpt-web", "gemini-web", "model-api", "fake-web"],
         "the owner's order"
     );
     assert_eq!(

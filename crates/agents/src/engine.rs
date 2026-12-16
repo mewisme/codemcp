@@ -74,18 +74,12 @@ pub struct Config {
 }
 
 impl Config {
-    /// The production configuration: the two web chats, each person-mediated.
+    /// The production configuration: the ChatGPT web chat, person-mediated.
     pub fn chat() -> Self {
-        Self::new(vec![
-            Arc::new(ChatBackend::new(
-                "chatgpt-web",
-                "OpenAI Terms of Use, effective 2026-01-01",
-            )),
-            Arc::new(ChatBackend::new(
-                "claude-web",
-                "Anthropic Consumer Terms, effective 2025-10-08",
-            )),
-        ])
+        Self::new(vec![Arc::new(ChatBackend::new(
+            "chatgpt-web",
+            "OpenAI Terms of Use, effective 2026-01-01",
+        ))])
     }
 
     /// Conservative defaults around the given backends.
@@ -429,7 +423,7 @@ impl Engine {
             .ok_or_else(|| bad("prompt is required (at most 16 KiB)"))?;
         let provider = args["backend"]
             .as_str()
-            .ok_or_else(|| bad("backend is required (chatgpt-web or claude-web)"))?;
+            .ok_or_else(|| bad("backend is required (chatgpt-web)"))?;
         let backend = self
             .backend(provider)
             .ok_or_else(|| bad("unknown backend"))?;
@@ -829,7 +823,7 @@ impl Engine {
     }
 
     /// Continues an agent whose last attempt was interrupted, failed or ended uncertain, as a NEW attempt in the current
-    /// activation. A browser chat cannot be resumed (a temporary or incognito chat is gone once its tab closes), so this
+    /// activation. A browser chat cannot be resumed (a temporary chat is gone once its tab closes), so this
     /// is a NEW conversation that starts from the message the caller gives: nothing is resubmitted blindly.
     pub fn revive(&self, principal: &str, id: &str, message: &str) -> Result<Value, AgentError> {
         let a = self.owned(principal, id)?;
@@ -848,6 +842,14 @@ impl Engine {
         if lock(&self.inner.running).contains_key(id) {
             return Err(conflict(
                 "the previous attempt is still stopping; try again in a moment",
+            ));
+        }
+        if self
+            .backend(a["provider"].as_str().unwrap_or_default())
+            .is_none()
+        {
+            return Err(conflict(
+                "the backend of this agent no longer exists, so it cannot be revived",
             ));
         }
         let generation = *lock(&self.inner.ctx);
@@ -1139,10 +1141,7 @@ impl Engine {
     }
 
     fn record_mode(&self, id: &str, mode: &str) -> Result<(), AgentError> {
-        if !matches!(
-            mode,
-            "temporary-chat-unpersonalized" | "incognito-chat" | "regular" | "none"
-        ) {
+        if !matches!(mode, "temporary-chat-unpersonalized" | "regular" | "none") {
             return Err(AgentError::Invalid("unknown chat mode".into()));
         }
         lock(&self.inner.db).execute(

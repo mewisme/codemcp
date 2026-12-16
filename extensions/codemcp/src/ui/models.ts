@@ -39,7 +39,7 @@ export interface GatewayInfo {
 export interface AgentRow {
   agentId: string;
   state: string;
-  /** chatgpt-web or claude-web: the provider's web chat the task is a conversation in. */
+  /** chatgpt-web: the provider's web chat the task is a conversation in. */
   provider: string;
   parentId?: string | null;
   controller?: string;
@@ -64,7 +64,7 @@ export interface AgentRow {
 /** The sign-in of a web backend (its account) as the gateway reports it (no secrets: states and times only). The id is the backend id. */
 export interface AccountRow {
   id: string;
-  /** An interactive chat task can be started on this account (chatgpt-web, claude-web; not gemini-web). */
+  /** An interactive chat task can be started on this account (chatgpt-web; not gemini-web). */
   chat: boolean;
   name: string;
   status: string;

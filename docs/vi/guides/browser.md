@@ -38,11 +38,11 @@ Gateway và trình duyệt của nó chạy trên máy lưu trữ extension. Ở
 
 ## Account tabs
 
-ChatGPT Web và Claude Web qua đường chat task thường do **người dùng thao tác**. CodeMCP chỉ đọc một vài boolean (composer/login form/challenge có đang hiện không, host) để báo privacy mode/sign-in status. Không trích xuất nội dung hội thoại. Xem [Chat tasks](chat-tasks-and-managed-agents.md) và [Điều khoản](../concepts/provider-terms.md).
+ChatGPT Web qua đường chat task thường do **người dùng thao tác**. CodeMCP chỉ đọc một vài boolean (composer/login form/challenge có đang hiện không, host) để báo privacy mode/sign-in status. Không trích xuất nội dung hội thoại. Xem [Chat tasks](chat-tasks-and-managed-agents.md) và [Điều khoản](../concepts/provider-terms.md).
 
 ## Managed ChatGPT Web driver
 
-(Backend managed Claude Web và Gemini Web dùng cùng driver với site adapter riêng; xem [agent backends](agent-backends.md).)
+(Backend managed Gemini Web dùng cùng driver với site adapter riêng; xem [agent backends](agent-backends.md).)
 
 Managed subagent có thể dùng **Temporary Chat** trong tab được quản lý bởi `codemcp-web-agent` (adapter ChatGPT `web_agent::sites::chatgpt`), chỉ sau khi user opt-in rõ ràng. Flow:
 

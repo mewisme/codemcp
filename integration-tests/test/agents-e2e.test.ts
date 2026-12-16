@@ -138,7 +138,7 @@ describe("browser chat tasks through the whole chain", () => {
     expect(last).toMatchObject({ resultType: "complete", taskId });
     expect(["completed", "working"]).toContain(last["status"]);
 
-    const plain = await rpc(ep, "tools/call", { name: "agent_spawn", arguments: { backend: "claude-web", prompt: "second" } }, false);
+    const plain = await rpc(ep, "tools/call", { name: "agent_spawn", arguments: { backend: "chatgpt-web", prompt: "second" } }, false);
     expect(plain["result"].resultType).toBe("complete");
     const agentId = plain["result"].structuredContent.agentId as string;
     expect(plain["result"].structuredContent._task).toBeUndefined();
@@ -173,9 +173,9 @@ describe("browser chat tasks through the whole chain", () => {
     const done = await client.callTool({ name: "agent_wait", arguments: { agentId, timeoutMs: 15000 } });
     expect((done.structuredContent as any).state).toBe("cancelled");
     const blocked = await client.callTool({ name: "agent_spawn", arguments: { backend: "claude-web", prompt: "alone", automation: "unattended" } });
-    // claude-web is a managed backend now, off until the owner enables it: the spawn is refused with the reason, not recorded.
+    // claude-web is not a backend: the spawn is refused by name, not recorded.
     expect(blocked.isError).toBe(true);
-    expect(JSON.stringify(blocked.content)).toContain("claude-web is off");
+    expect(JSON.stringify(blocked.content)).toContain("is not a managed agent backend");
     const none = await client.callTool({ name: "agent_get", arguments: { agentId: "agent-doesnotexist" } });
     expect(none.isError).toBe(true);
   }, 90_000);

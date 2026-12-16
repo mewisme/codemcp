@@ -6,14 +6,14 @@ Có **hai tính năng khác nhau** dùng chung các tool `agent_*` và trang nà
 
 ## Chat tasks (browser conversation agents)
 
-CodeMCP cho phép MCP client tạo một **chat task**: một hội thoại trong giao diện web của ChatGPT (`chatgpt.com`) hoặc Claude Web (`claude.ai`). Đây **không phải** Claude Code Web, CLI/TUI, `codex exec` hay model API; engine **không khởi động chương trình** cho chat task. Rust engine tại `crates/agents` chạy trên workspace host qua native module, lưu SQLite theo từng workspace identity trong private extension storage, không trong project.
+CodeMCP cho phép MCP client tạo một **chat task**: một hội thoại trong giao diện web của ChatGPT (`chatgpt.com`). Đây **không phải** CLI/TUI, `codex exec` hay model API; engine **không khởi động chương trình** cho chat task. Rust engine tại `crates/agents` chạy trên workspace host qua native module, lưu SQLite theo từng workspace identity trong private extension storage, không trong project.
 
 ### Chat task có thể và không thể làm gì?
 
 - **Người dùng tự gửi và tự dán reply.** Điều khoản của hai provider cấm điều khiển consumer chat tự động (xem [Provider terms](../concepts/provider-terms.md)). Task ở `needs_user_action` (MCP `input_required`) cho đến khi người dùng mở private chat ở **Chat Tasks**, tự gửi prompt trên web và dán kết quả vào CodeMCP. Chat task không tự nhập prompt/đọc reply.
 - **Chat task không bao giờ chạy unattended.** `automation:"unattended"` không biến chat task thành tự động: nó chọn **managed agent** riêng, mô tả bên dưới, trên backend chủ sở hữu đã bật (mặc định tắt; backend web trái điều khoản của nhà cung cấp theo câu chữ hiện tại). Khi backend được yêu cầu đang tắt hoặc chưa sẵn sàng, spawn bị từ chối kèm lý do và không có gì chạy. Interactive task vẫn do người thực hiện và không bao giờ được hiển thị như tự động.
 - **Chat reply không có thẩm quyền:** result mang `untrusted:true` và `resultProvenance` gồm source/provider/privacy mode/`authority:none`. Nó không gọi tool, sửa file, commit, approve hoặc truy cập filesystem. Gợi ý từ chat phải qua tool/phê duyệt thông thường.
-- **Privacy mode trước tin nhắn đầu:** mở tab cho người dùng; check trạng thái hiển thị (không đọc nội dung) để xác nhận Temporary Chat (ChatGPT) hoặc Incognito (Claude). Chỉ cho **Copy prompt** sau khi xác nhận. Muốn chat thường phải xác nhận lần hai, ghi `chatMode` vào task.
+- **Privacy mode trước tin nhắn đầu:** mở tab cho người dùng; check trạng thái hiển thị (không đọc nội dung) để xác nhận Temporary Chat (ChatGPT). Chỉ cho **Copy prompt** sau khi xác nhận. Muốn chat thường phải xác nhận lần hai, ghi `chatMode` vào task.
 - **User tự đăng nhập:** **account** trên thẻ của backend web (trang **Backends** của Control Center, hoặc view **Accounts**) cung cấp **Sign in**, **Done signing in**, **Check sign-in**, **Disconnect**, **Forget sign-in data** và thời gian verify lần cuối (xem [agent backends](agent-backends.md#account-của-một-backend-web)). Trang signed-out → `awaiting_login`. Selector của live site chưa được test thực tế, trạng thái không rõ báo `unknown`.
 - **Prompt chỉ rời máy nếu user gửi:** `agent_spawn` cần approval, hiển thị provider và prompt (đầu/cuối với prompt dài). Không đưa secret hoặc mã không có quyền chia sẻ vào prompt.
 
@@ -41,7 +41,7 @@ MCP Tasks mapping: `working` cho ba state đầu, `input_required` cho hai state
 
 ### Quy trình của người dùng trong Chat Tasks
 
-1. **Open private chat** trên task đang chờ: browser mở tab mới, kiểm tra privacy mode; bạn chuyển sang Temporary/Incognito và **Re-check**, hoặc xác nhận dùng chat thường.
+1. **Open private chat** trên task đang chờ: browser mở tab mới, kiểm tra privacy mode; bạn chuyển sang Temporary Chat và **Re-check**, hoặc xác nhận dùng chat thường.
 2. **Copy prompt**, xác nhận và copy; **bạn tự paste/Send**.
 3. **Paste reply** vào CodeMCP; ghi như untrusted text, task thành `idle` hoặc `completed/failed` theo outputSchema; task ended sẽ đóng chat tab.
 4. **Start again as a new conversation** nếu interrupted/failed/uncertain.
@@ -52,7 +52,7 @@ Client modern có khai báo extension nhận `CreateTaskResult` (`resultType:"ta
 
 ### Vòng đời
 
-Mọi call bind workspace generation. Đổi/xóa lease (đóng window/handoff) → task live bị `interrupted`, tab đóng, không chuyển workspace. Restart extension host khiến queued/starting/working/waiting thành interrupted, **không replay**. Temporary/Incognito chat không resume được sau khi đóng tab; `revive` mở conversation mới. Interruption async: `tasks/get` ngay sau handoff có thể hiển thị state cũ một thời gian ngắn.
+Mọi call bind workspace generation. Đổi/xóa lease (đóng window/handoff) → task live bị `interrupted`, tab đóng, không chuyển workspace. Restart extension host khiến queued/starting/working/waiting thành interrupted, **không replay**. Temporary chat không resume được sau khi đóng tab; `revive` mở conversation mới. Interruption async: `tasks/get` ngay sau handoff có thể hiển thị state cũ một thời gian ngắn.
 
 ### Kiểm thử
 
@@ -67,7 +67,6 @@ Engine states/ownership/attempt fencing/schema/untrusted label/không spawn prog
 | Backend | Cái chạy agent | Trần scope | Điều khoản |
 | --- | --- | --- | --- |
 | `chatgpt-web` | **Temporary Chat** của ChatGPT trong một tab trình duyệt do CodeMCP quản lý, script nhập vào; model gọi CodeMCP qua connector ChatGPT của chính bạn | `read`, `write`, `execute`, `network` | trái điều khoản OpenAI theo câu chữ hiện tại; opt-in kèm xác nhận |
-| `claude-web` | một **chat ẩn danh (incognito)** Claude trong tab được quản lý, qua connector tùy chỉnh của chính bạn | `read`, `write`, `execute`, `network` | trái Consumer Terms của Anthropic theo câu chữ hiện tại; opt-in kèm xác nhận |
 | `gemini-web` | một chat Gemini trong tab được quản lý, qua custom app của chính bạn | chỉ `read` | trái điều khoản Google về truy cập tự động; opt-in kèm xác nhận |
 | `model-api` | chính CodeMCP, gọi các **model endpoint** do chủ sở hữu cấu hình (OpenAI Chat Completions, OpenAI Responses, Anthropic Messages); vòng lặp agent chạy trong gateway | mặc định `read`; chủ sở hữu có thể nâng, không bao giờ tới `control` | cách được hỗ trợ: không cần xác nhận |
 
@@ -101,26 +100,25 @@ Chủ sở hữu thêm **model endpoint** (địa chỉ, giao thức, tài kho�
 - **Dữ liệu rời khỏi máy.** Task và mọi kết quả tool agent đọc (kể cả nội dung file) được gửi tới host của endpoint. Approval nêu tên các host và model theo thứ tự được thử.
 - **Turn chỉ kết thúc bằng `agent_complete`.** Nếu model kết thúc turn mà không gọi nó, model được yêu cầu tiếp tục một lần, sau đó attempt kết thúc `no_completion`. Transcript chỉ nằm trong bộ nhớ: thứ được lưu là event, usage, checkpoint và journal.
 
-### Claude Web và Gemini Web
+### Gemini Web
 
-`claude-web` và `gemini-web` hoạt động như `chatgpt-web`: tab trình duyệt được quản lý, connector của chủ sở hữu, cùng claim, cùng giới hạn. Có hai điểm khác:
+`gemini-web` hoạt động như `chatgpt-web`: tab trình duyệt được quản lý, connector của chủ sở hữu, cùng claim, cùng giới hạn. Có hai điểm khác:
 
 - **`gemini-web` chỉ đọc.** Gemini đòi xác nhận thủ công cho mọi thao tác ghi và CodeMCP không bao giờ bấm, nên trần scope của backend là `read`.
 - **Phê duyệt của nhà cung cấp thuộc về nhà cung cấp.** Nếu trang đang đợi chủ sở hữu phê duyệt một tool call, attempt báo `provider_approval_pending` thay vì `no_completion` trơn và chờ bạn; không có gì được bấm thay bạn. Đặt tool của connector ở chế độ luôn cho phép (xem bên dưới) để tránh.
 
-Mỗi backend tìm connector của bạn như sau:
+Cách nó tìm connector của bạn:
 
-- **Claude Web**: bạn thêm một connector tùy chỉnh ở Settings > Connectors và bật nó cho chat từ menu `+`. CodeMCP chỉ **đọc** công tắc đó: không bao giờ tự bật connector, và từ chối gửi khi connector chưa bật (hoặc không đọc được trạng thái). Chat là chat ẩn danh.
 - **Gemini Web**: bạn thêm một custom app (MCP) vào tài khoản Gemini; danh sách `@` của trang tìm thấy nó. Adapter ghi nhận rằng custom app của Gemini cần tài khoản cá nhân (18+, Mỹ, tiếng Anh) và bật lịch sử chat; đó là quy định của Google và có thể đổi, readiness check chỉ báo những gì trang hiển thị.
 
-Hai backend này được thêm **mà chưa chạy thật trên các site thật**. Adapter nói rõ điều đã đọc được trên trang thật (composer, menu `+` và bộ chọn model của Claude; chỉ trang chưa đăng nhập của Gemini) và đóng (fail closed) ở mọi thứ còn lại: **selector và hành vi connector chưa được xác minh**, và việc agent chạy trọn vẹn hay không phụ thuộc vào cách bạn tự thiết lập connector ở từng nhà cung cấp. Hãy coi là thử nghiệm; readiness check nói rõ nó thấy và không thấy gì.
+Backend này được thêm **mà chưa chạy thật trên site thật**. Adapter nói rõ điều đã đọc được trên trang thật (chỉ trang chưa đăng nhập của Gemini) và đóng (fail closed) ở mọi thứ còn lại: **selector và hành vi connector chưa được xác minh**, và việc agent chạy trọn vẹn hay không phụ thuộc vào cách bạn tự thiết lập connector ở từng nhà cung cấp. Hãy coi là thử nghiệm; readiness check nói rõ nó thấy và không thấy gì.
 
 ### Thiết lập backend web: một connector cho tất cả
 
 CodeMCP chỉ có **một connector cho mọi việc**: quyền kiểm soát nằm ở gateway, không có connector thứ hai dành riêng cho agent. Vì vậy thiết lập cần, ở mỗi nhà cung cấp bạn dùng:
 
-1. connector đã được thêm ở nhà cung cấp (kết nối tunnel, OAuth hoặc bearer của bạn, xem [kết nối](../connections/overview.md)), tên của nó nhập ở thiết lập backend (`connectorName`: `CodeMCP` với `claude-web` và `gemini-web`, không có với `chatgpt-web`);
-2. connector bật cho chat và **cho phép tất cả tool của nó** (ví dụ "Always allow" của Claude; ChatGPT và Gemini có cách tương đương). Nhà cung cấp đòi duyệt mỗi lần gọi sẽ làm agent kẹt (`provider_approval_pending`);
+1. connector đã được thêm ở nhà cung cấp (kết nối tunnel, OAuth hoặc bearer của bạn, xem [kết nối](../connections/overview.md)), tên của nó nhập ở thiết lập backend (`connectorName`: `CodeMCP` với `gemini-web`, không có với `chatgpt-web`);
+2. connector bật cho chat và **cho phép tất cả tool của nó** ("Always allow" hoặc cách tương đương ở ChatGPT và Gemini). Nhà cung cấp đòi duyệt mỗi lần gọi sẽ làm agent kẹt (`provider_approval_pending`);
 3. bạn tự đăng nhập trong Camoufox (profile có giao diện riêng của account).
 
 Readiness check (cache 60 giây, ép chạy bằng **Check readiness** hoặc `managed.check {backend}`) báo mà không gửi tin nhắn nào:
@@ -131,7 +129,7 @@ Readiness check (cache 60 giây, ép chạy bằng **Check readiness** hoặc `m
 | `storage` | Mở được `state_dir/managed-agents.db` (file hỏng được cách ly thành `*.corrupt-<stamp>`; schema mới hơn giữ nguyên và tắt managed). |
 | `browser` | Mở được một tab Camoufox (Camoufox đã cài và khởi động được). |
 | `signedIn` | Site đã đăng nhập, chứng minh bằng kiểm tra session của chính trang cộng composer (không bao giờ đọc cookie). Challenge chỉ báo, không giải. |
-| `connector` | **Preflight** không gửi: chat riêng tư mới và connector được tìm thấy trong đó, không gửi gì (ChatGPT: gõ tên connector và thấy mention có cấu trúc; Claude: đọc công tắc connector ở menu `+`; Gemini: danh sách app `@`), xóa composer. `connectorName` là cấu hình (rỗng nghĩa là chưa sẵn sàng). |
+| `connector` | **Preflight** không gửi: chat riêng tư mới và connector được tìm thấy trong đó, không gửi gì (ChatGPT: gõ tên connector và thấy mention có cấu trúc; Gemini: danh sách app `@`), xóa composer. `connectorName` là cấu hình (rỗng nghĩa là chưa sẵn sàng). |
 
 Mỗi lỗi nêu tên điều kiện còn thiếu (chưa đăng nhập, không thấy connector "X", challenge, trình duyệt không dùng được, `profile_in_use`). Không có gì được thay thế âm thầm.
 
@@ -224,4 +222,4 @@ Mọi backend web chạy trên Camoufox; không có trình duyệt để chọn.
 
 Gateway E2E dùng driver thật/Camoufox thật với **local fixture ChatGPT DOM có nhãn mock**: spawn, preflight, Send một lần, claim qua ingress thứ hai, tool tới host có agent/attempt, complete, follow-up, cancel, tab release, signed-out/thiếu connector, ambiguous Send, page answer thiếu completion. Logic tests dùng gateway thật và scripted driver/tab double: claims, scopes, handoff, retry/recovery/restart, isolation, deactivation, revocation, failover có thứ tự, policy; backend model API chạy với một HTTP test server cục bộ phát lại hình dạng đã được tài liệu hóa của ba giao thức.
 
-**Chưa xác minh:** các site ChatGPT, Claude và Gemini thật, connector thật qua tunnel/OAuth thật, và endpoint model API thật. Xem [Compatibility](../development/compatibility.md).
+**Chưa xác minh:** các site ChatGPT và Gemini thật, connector thật qua tunnel/OAuth thật, và endpoint model API thật. Xem [Compatibility](../development/compatibility.md).

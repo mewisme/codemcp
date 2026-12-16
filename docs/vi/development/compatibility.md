@@ -42,10 +42,10 @@ VSIX chưa được ký mã; kiểm tra toàn vẹn qua `SHA256SUMS.txt` và Cyc
 | MCP `2026-07-28` và legacy, Tasks | Conformance riêng, official TypeScript SDK và `rmcp` |
 | Editor tools, approval, terminal `run_command` | Editor thật |
 | Permission mode, operations, Stop eligible & Deactivate | Host suite gateway thật + child process trên Windows 1.82/Stable/Insiders; chưa test SSH/Dev Container/macOS |
-| ChatGPT/Claude chat task | Engine/gateway/host test với mock provider, không tự drive trang thật |
+| ChatGPT chat task | Engine/gateway/host test với mock provider, không tự drive trang thật |
 | Provider sign-in | Browser thật với mock provider; chỉ check status không mở browser |
 | Managed ChatGPT Web agent | Gateway + Camoufox thật trên fixture DOM mô phỏng ChatGPT; không test live site, cấu trúc DOM có thể thay đổi |
-| Managed Claude Web và Gemini Web agent | Được thêm mà chưa chạy thật; chưa xác minh với site thật hoặc cách thiết lập connector thật |
+| Managed Gemini Web agent | Được thêm mà chưa chạy thật; chưa xác minh với site thật hoặc cách thiết lập connector thật |
 | Managed model API agent | Gateway với HTTP test server cục bộ phát lại hình dạng đã được tài liệu hóa của OpenAI Chat Completions, OpenAI Responses và Anthropic Messages; endpoint thật không nằm trong test tự động |
 | OpenAI Secure MCP Tunnel | Wire protocol/client trên control-plane double; chưa test service OpenAI thật |
 | Cloudflare Quick Tunnel | Mock Edge và live run opt-in `CODEMCP_LIVE_QUICK_TUNNEL=1` trên Windows x64 |

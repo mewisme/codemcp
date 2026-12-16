@@ -1,7 +1,7 @@
 //! The real person-mediated chat backend through the engine: what a task is, who may touch it, and what it never does.
 #![allow(missing_docs)]
 
-use codemcp_agents::{AgentError, Config, Engine, dispatch};
+use codemcp_agents::{AgentError, ChatBackend, Config, Engine, dispatch};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -129,20 +129,18 @@ async fn a_task_waits_for_the_person_and_the_reply_is_untrusted_text_with_proven
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn unattended_use_is_blocked_by_the_providers_terms_and_nothing_runs() {
     let r = rig("blocked", |_| {});
-    for provider in ["chatgpt-web", "claude-web"] {
-        let a = r
-            .engine
-            .spawn("alice", &json!({"backend": provider, "prompt": "do it by yourself", "automation": "unattended"}))
-            .unwrap();
-        assert_eq!(a["state"], "provider_blocked", "{provider}: {a}");
-        assert_eq!(a["status"], "failed");
-        assert_eq!(a["error"], "blocked_by_terms");
-        assert!(
-            a["statusMessage"].as_str().unwrap().contains("terms"),
-            "{a}"
-        );
-        assert!(a["result"].is_null());
-    }
+    let a = r
+        .engine
+        .spawn("alice", &json!({"backend": "chatgpt-web", "prompt": "do it by yourself", "automation": "unattended"}))
+        .unwrap();
+    assert_eq!(a["state"], "provider_blocked", "{a}");
+    assert_eq!(a["status"], "failed");
+    assert_eq!(a["error"], "blocked_by_terms");
+    assert!(
+        a["statusMessage"].as_str().unwrap().contains("terms"),
+        "{a}"
+    );
+    assert!(a["result"].is_null());
     assert_eq!(
         r.engine.running_count(),
         0,
@@ -167,7 +165,15 @@ async fn unattended_use_is_blocked_by_the_providers_terms_and_nothing_runs() {
             ),
             Err(AgentError::Invalid(_))
         ),
-        "Claude Web is not Claude Code on the web, and there is no CLI or API provider"
+        "there is no CLI or API provider"
+    );
+    assert!(
+        matches!(
+            r.engine
+                .spawn("alice", &json!({"backend": "claude-web", "prompt": "x"})),
+            Err(AgentError::Invalid(_))
+        ),
+        "claude-web is not a backend"
     );
 }
 
@@ -179,7 +185,7 @@ async fn typed_replies_are_validated_and_a_wrong_one_fails_with_the_text_kept() 
         r.engine
             .spawn(
                 "alice",
-                &json!({"backend": "claude-web", "prompt": "judge it", "outputSchema": schema}),
+                &json!({"backend": "chatgpt-web", "prompt": "judge it", "outputSchema": schema}),
             )
             .unwrap()["agentId"]
             .as_str()
@@ -215,7 +221,7 @@ async fn typed_replies_are_validated_and_a_wrong_one_fails_with_the_text_kept() 
     );
     let wrong = spawn_typed();
     wait_state(&r, &wrong, "needs_user_action").await;
-    // claude-web and chatgpt-web have one slot each: the second claude task waited for the first one to finish
+    // the provider has one slot: the second typed task waited for the first one to finish
     dispatch(
         &r.engine,
         "monitor_deliver",
@@ -240,10 +246,15 @@ async fn typed_replies_are_validated_and_a_wrong_one_fails_with_the_text_kept() 
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn each_provider_has_one_slot_and_a_waiting_task_holds_it_until_it_ends() {
-    let r = rig("slots", |_| {});
+    let r = rig("slots", |cfg| {
+        cfg.backends.push(std::sync::Arc::new(ChatBackend::new(
+            "second-web",
+            "test terms",
+        )));
+    });
     let first = spawn(&r, "chatgpt-web", "one");
     let second = spawn(&r, "chatgpt-web", "two");
-    let other = spawn(&r, "claude-web", "three");
+    let other = spawn(&r, "second-web", "three");
     wait_state(&r, &first, "needs_user_action").await;
     wait_state(&r, &other, "needs_user_action").await;
     assert_eq!(
@@ -272,8 +283,13 @@ async fn each_provider_has_one_slot_and_a_waiting_task_holds_it_until_it_ends() 
         "input_required"
     );
     assert_eq!(
-        mon(&second, "needs_user_action", json!("incognito-chat")).unwrap()["chatMode"],
-        "incognito-chat"
+        mon(
+            &second,
+            "needs_user_action",
+            json!("temporary-chat-unpersonalized")
+        )
+        .unwrap()["chatMode"],
+        "temporary-chat-unpersonalized"
     );
     assert!(
         mon(&second, "needs_user_action", json!("anything goes")).is_err(),
@@ -331,12 +347,12 @@ async fn other_principals_cannot_see_or_cancel_a_task_and_the_editor_user_can_ac
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn reviving_starts_a_new_conversation_and_never_resumes_or_resubmits() {
     let r = rig("revive", |_| {});
-    let a = spawn(&r, "claude-web", "original prompt");
+    let a = spawn(&r, "chatgpt-web", "original prompt");
     wait_state(&r, &a, "needs_user_action").await;
     dispatch(
         &r.engine,
         "monitor_report",
-        &json!({"agentId": a, "kind": "needs_user_action", "chatMode": "incognito-chat"}),
+        &json!({"agentId": a, "kind": "needs_user_action", "chatMode": "temporary-chat-unpersonalized"}),
         "editor",
     )
     .unwrap();
@@ -427,7 +443,7 @@ async fn a_turn_that_gets_no_reply_in_time_fails_and_follow_ups_use_the_same_cha
             .unwrap()
             .contains("No reply arrived")
     );
-    let a = spawn(&r, "claude-web", "first question");
+    let a = spawn(&r, "chatgpt-web", "first question");
     wait_state(&r, &a, "needs_user_action").await;
     dispatch(
         &r.engine,
@@ -479,4 +495,35 @@ fn the_engine_and_its_backends_never_start_a_program() {
             assert!(!src.contains(needle), "{name} mentions {needle}");
         }
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_task_row_of_the_removed_claude_web_backend_loads_and_cannot_be_revived() {
+    let r = rig("old-claude", |cfg| {
+        cfg.backends.push(std::sync::Arc::new(ChatBackend::new(
+            "claude-web",
+            "old terms",
+        )));
+    });
+    let old = spawn(&r, "claude-web", "asked long ago");
+    wait_state(&r, &old, "needs_user_action").await;
+    let e2 = Engine::open(
+        &r.path,
+        "ws1:AAA",
+        Config::chat(),
+        tokio::runtime::Handle::current(),
+    )
+    .expect("an old row never fails the open");
+    e2.bind(1);
+    let row = e2.get("alice", &old, false).unwrap();
+    assert_eq!(row["state"], "interrupted");
+    assert_eq!(e2.running_count(), 0);
+    assert!(
+        e2.revive("alice", &old, "again").is_err(),
+        "its backend is gone"
+    );
+    assert!(
+        e2.send("alice", &old, "more", None).is_err(),
+        "its backend is gone"
+    );
 }

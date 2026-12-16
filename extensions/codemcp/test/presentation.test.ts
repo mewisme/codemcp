@@ -60,11 +60,11 @@ describe("provider state is never greener than the evidence", () => {
   });
   it("without an attached gateway nothing is claimed about sign-in; with no answer yet it is only 'Checking'", () => {
     const down = accountSummaries(state({ snapshot: snap({ link: { state: "failed", reason: "x" } }) }));
-    expect(down.map((p) => p.status)).toEqual(["Gateway unavailable", "Gateway unavailable", "Gateway unavailable"]);
+    expect(down.map((p) => p.status)).toEqual(["Gateway unavailable", "Gateway unavailable"]);
     expect(down.every((p) => p.health !== "connected")).toBe(true);
     const waiting = accountSummaries(state({ accounts: undefined }));
-    expect(waiting.map((p) => p.status)).toEqual(["Checking…", "Checking…", "Checking…"]);
-    expect(accountSummaries(state({ accounts: undefined, accountsError: "timed out" })).map((p) => p.status)).toEqual(["Unavailable", "Unavailable", "Unavailable"]);
+    expect(waiting.map((p) => p.status)).toEqual(["Checking…", "Checking…"]);
+    expect(accountSummaries(state({ accounts: undefined, accountsError: "timed out" })).map((p) => p.status)).toEqual(["Unavailable", "Unavailable"]);
   });
   it("browser: Camoufox is the only engine, its state comes from the Asset Manager", () => {
     const fact = (state: string, extra = {}) => ({ id: "camoufox", state, ...extra }) as never;
@@ -160,10 +160,10 @@ describe("the sidebar is short, readable and never acts on a click", () => {
     const text = JSON.stringify(rows(state({ agents: [task()] })));
     for (const banned of ["127.0.0.1", "streamable-http", "mcpVersions", "Bind address", "Native module", "Effective tools", "Transports", "loopback"]) expect(text, banned).not.toContain(banned);
     expect(workspaceRows(state()).map((n) => n.label)).toEqual(["demo", "MCP Gateway", "Permissions", "Operations", "Open Control Center"]);
-    expect(accountRows(state()).map((n) => n.label)).toEqual(["ChatGPT Web", "Claude Web", "Gemini Web", "Camoufox"]);
+    expect(accountRows(state()).map((n) => n.label)).toEqual(["ChatGPT Web", "Gemini Web", "Camoufox"]);
   });
   it("selecting a status row only navigates: no row's command can restart, cancel, disconnect, forget, delete or sign in", () => {
-    const st = state({ agents: [task(), task({ agentId: "a2", state: "failed", resumable: true })], accounts: [provider({ status: "connected_verified", lastVerifiedAt: NOW - 1000 }), provider({ id: "claude-web", name: "Claude Web" })] });
+    const st = state({ agents: [task(), task({ agentId: "a2", state: "failed", resumable: true })], accounts: [provider({ status: "connected_verified", lastVerifiedAt: NOW - 1000 }), provider({ id: "gemini-web", name: "Gemini Web", chat: false })] });
     const bad = /restart|cancel|disconnect|forget|delete|remove|revive|closeAll|stopQuick|disable|deactivate|reconcile|enable|startQuick/i;
     for (const n of flat(rows(st))) {
       if (!n.command) continue;
@@ -191,7 +191,7 @@ describe("the sidebar is short, readable and never acts on a click", () => {
     expect(t.children![0]).toMatchObject({ label: "Open chat", command: { command: "codemcp.agent.openChat", args: ["agent-1"] } });
     const p = accountRows(st)[0]!;
     expect(p.children![0]).toMatchObject({ label: "Sign in", command: { command: "codemcp.account.login", args: ["chatgpt-web"] } });
-    const verified = accountRows(state({ accounts: [provider({ status: "connected_verified", lastVerifiedAt: NOW - 1000 }), provider({ id: "claude-web", name: "Claude Web" })] }))[0]!;
+    const verified = accountRows(state({ accounts: [provider({ status: "connected_verified", lastVerifiedAt: NOW - 1000 }), provider({ id: "gemini-web", name: "Gemini Web", chat: false })] }))[0]!;
     expect(verified.children).toBeUndefined();
   });
   it("empty and unavailable states say why and offer the next step", () => {

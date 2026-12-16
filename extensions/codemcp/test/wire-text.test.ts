@@ -17,8 +17,8 @@ describe("wire text", () => {
     const off = { label: "ChatGPT Web", host: "chatgpt.com", provider: "OpenAI" };
     expect(codedText({ key: "web.enabled_off", params: { ...off, terms: "prohibited" }, detail: "" })).toContain("which OpenAI's terms do not permit");
     expect(codedText({ key: "web.enabled_off", params: { ...off, terms: "permitted" }, detail: "" })).toContain("(they automate chatgpt.com; your decision)");
-    const nf = (backend: string): string => codedText({ key: "web.connector_not_found", params: { name: "CodeMCP", site: "Claude", backend }, detail: "" });
-    expect(nf("claude-web")).toContain("in Claude (Settings > Connectors; switch it on");
+    const nf = (backend: string): string => codedText({ key: "web.connector_not_found", params: { name: "CodeMCP", site: "ChatGPT", backend }, detail: "" });
+    expect(nf("claude-web")).not.toContain("in Claude");
     expect(nf("gemini-web")).toContain("as a custom app in Gemini");
   });
   it("reads a code leniently and words a storage condition", () => {

@@ -642,7 +642,7 @@ async fn spawn_is_gated_by_the_opt_in_the_readiness_and_the_provider() {
         "nobody was asked"
     );
     assert_eq!(seam.count(), 0);
-    // claude-web IS a managed backend, but off by default: the spawn is refused as off and nothing is started.
+    // claude-web is not a backend any more: the spawn is refused as unknown and nothing is started.
     let r = parent
         .call(
             "agent_spawn",
@@ -650,7 +650,11 @@ async fn spawn_is_gated_by_the_opt_in_the_readiness_and_the_provider() {
         )
         .await;
     assert!(is_error(&r));
-    assert!(text(&r).contains("claude-web is off"), "{}", text(&r));
+    assert!(
+        text(&r).contains("\"claude-web\" is not a managed agent backend"),
+        "{}",
+        text(&r)
+    );
     assert_eq!(seam.count(), 0);
     // scopes only make sense for a managed agent.
     let r = parent

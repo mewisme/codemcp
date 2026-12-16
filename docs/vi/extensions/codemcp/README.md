@@ -56,7 +56,7 @@ Hoạt động với **Microsoft Visual Studio Code** (từ 1.82, Stable/Insider
 ## Trình duyệt, chat task, memory và skills
 
 - **Browser:** mở/điều hướng/click/type/snapshot/screenshot trong Camoufox, trình duyệt do CodeMCP cài từ Runtimes & Assets. Không có engine trình duyệt nào khác; web content đánh dấu untrusted.
-- **Chat tasks:** hội thoại ChatGPT/Claude từ trang **Chat Tasks** do user thực hiện; managed agent là tính năng **opt-in riêng** trên các backend bạn bật ở **Agent backends** (ChatGPT Web, Claude Web, Gemini Web hoặc model API endpoint bạn cấu hình); mọi backend đều tùy chọn và tắt mặc định.
+- **Chat tasks:** hội thoại ChatGPT từ trang **Chat Tasks** do user thực hiện; managed agent là tính năng **opt-in riêng** trên các backend bạn bật ở **Agent backends** (ChatGPT Web, Gemini Web hoặc model API endpoint bạn cấu hình); mọi backend đều tùy chọn và tắt mặc định.
 - **Memory:** memory per-workspace riêng (SQLite full-text) có provenance; nội dung MCP caller ghi là **unverified claim**.
 - **Skills/context:** skill read-only và project guidance có nguồn, budget và che dữ liệu nhạy cảm.
 - **Operations:** theo dõi call/process/test/debug/browser, dừng và nguyên nhân chặn Deactivate.

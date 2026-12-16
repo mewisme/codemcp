@@ -75,7 +75,7 @@ Rules for tests:
 
 ## Development browser
 
-Camoufox is the only browser engine, for development and for live tests. Live work against ChatGPT or Claude reuses one headed
+Camoufox is the only browser engine, for development and for live tests. Live work against ChatGPT or Gemini reuses one headed
 Camoufox profile that a person signs in to by hand once (Browser hub or Agent backends). Never script a login, and never read, print or commit
 cookies or tokens from that profile. `<repo>/.local/chrome/` is a leftover of the removed Chrome path; nothing reads or deletes it.
 

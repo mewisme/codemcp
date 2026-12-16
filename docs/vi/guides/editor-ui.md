@@ -4,7 +4,7 @@
 
 CodeMCP được thao tác từ chính editor: **ba Sidebar view** gốc, **Control Center** (tab trong editor), Quick Picks/confirmation, status bar và Settings. Không có CLI/TUI/admin website riêng. Threat model của form Control Center ở [Security](../concepts/security.md).
 
-**Chat task luôn do người dùng thao tác:** CodeMCP không tự gửi message vào ChatGPT/Claude Web theo đường chat task thông thường. Bạn mở chat, tự gửi prompt và dán reply, mọi màn hình ghi rõ điều này; chỉ **managed agent** riêng có opt-in mới tự động.
+**Chat task luôn do người dùng thao tác:** CodeMCP không tự gửi message vào ChatGPT Web theo đường chat task thông thường. Bạn mở chat, tự gửi prompt và dán reply, mọi màn hình ghi rõ điều này; chỉ **managed agent** riêng có opt-in mới tự động.
 
 ## Sidebar (Activity Bar → CodeMCP): ba view
 
@@ -12,7 +12,7 @@ CodeMCP được thao tác từ chính editor: **ba Sidebar view** gốc, **Cont
 | --- | --- | --- |
 | **Workspace** | Workspace active tại đây/nơi khác/chưa active; gateway `Ready`/`Ready, limited`/`Starting…`/`Reconnecting…`/`Unavailable`/`Stopped`; trạng thái và số managed agents, permission mode, Operations và số approval chờ, Open Control Center | Header: Activate Here, Deactivate, Reconcile (khi blocked), Control Center; menu: Choose Workspace, Copy Diagnostics, Settings; Gateway: Copy Local MCP Connection, Restart Gateway… |
 | **Chat Tasks** | Mỗi chat task một dòng: mục đích được sanitize/cắt ngắn, yêu cầu người dùng tiếp theo, provider. Task cần bạn xuất hiện trước, kèm dòng hành động | Open chat, Paste reply, Sign in, Copy prompt, Cancel…, Start again…, Show reply |
-| **Accounts** | Trạng thái tóm tắt tài khoản đăng nhập của ChatGPT Web/Claude Web/Gemini Web, dòng trình duyệt, bước đăng nhập đang mở (Sign in, Done signing in, Check sign-in, Sign in again) | Sign in, Done signing in, Check sign-in, Disconnect, Forget sign-in data; menu dòng trình duyệt: Test, Close sessions |
+| **Accounts** | Trạng thái tóm tắt tài khoản đăng nhập của ChatGPT Web/Gemini Web, dòng trình duyệt, bước đăng nhập đang mở (Sign in, Done signing in, Check sign-in, Sign in again) | Sign in, Done signing in, Check sign-in, Disconnect, Forget sign-in data; menu dòng trình duyệt: Test, Close sessions |
 
 Click **dòng trạng thái chỉ mở trang Control Center**, không tự restart/cancel/disconnect/forget/sign-in/delete. Những hành động này có nút riêng và confirmation. Empty/failure state giải thích tại sao và bước tiếp theo: `No chat tasks yet` + help, `Chat tasks unavailable` + reason, `Gateway unavailable` thay vì provider state giả khi chưa kết nối gateway.
 
@@ -24,7 +24,7 @@ Mỗi window có một tab Control Center; mở lại thì hiển thị tab cũ.
 - **Integrations:** Agents, Backends, Browser, Telegram.
 - **Advanced:** Settings, Runtimes & Assets, Tools & Data, Diagnostics.
 
-Status chip cắt text thay vì làm trang rộng vô hạn; layout không scroll ngang kể cả editor group rất hẹp. Quy ước: *CodeMCP* là extension và runtime; *MCP client* là caller; *backend* là nơi một managed agent chạy; *account* là phần đăng nhập của một backend web (ChatGPT Web, Claude Web, Gemini Web); *chat task* là luồng người dùng thao tác; *browser* là runtime adapter.
+Status chip cắt text thay vì làm trang rộng vô hạn; layout không scroll ngang kể cả editor group rất hẹp. Quy ước: *CodeMCP* là extension và runtime; *MCP client* là caller; *backend* là nơi một managed agent chạy; *account* là phần đăng nhập của một backend web (ChatGPT Web, Gemini Web); *chat task* là luồng người dùng thao tác; *browser* là runtime adapter.
 
 | Trang | Hiển thị | Hành động |
 | --- | --- | --- |
@@ -33,7 +33,7 @@ Status chip cắt text thay vì làm trang rộng vô hạn; layout không scrol
 | **Permissions** | Năm permission mode dạng radio và ma trận category, ý nghĩa của mode, những thứ mode không thay đổi | Choose mode (Full Control hỏi confirm), Reset to Ask for Approval |
 | **Chat Tasks** | Hướng dẫn thao tác thủ công, filter All/Needs you/In progress/Blocked or failed/Finished, chi tiết provider/mode/attempt/parent/reply đã lưu chưa (không hiện text), bốn bước thực hiện | Open chat, Copy prompt, Paste reply, Sign in, Cancel…, Start again…, Show reply mở text untrusted |
 | **Managed Agents** | Cây agent và, với agent được chọn, backend và route hiện tại, lịch sử failover, usage, attempt, progress/journal/canonical result; last visible reply của trang chat ở khu vực riêng mặc định collapsed; bảng readiness theo từng backend, có liên kết tới trang Agent backends | Cancel agent, Copy result, Open in Operations, Open Agent backends |
-| **Agent backends** | Nơi managed agent được phép chạy, và chỉ vậy: mỗi backend một thẻ (ChatGPT Web, Claude Web, Gemini Web, Model API) với state, capacity và scope limit, cùng **account** của backend web (trạng thái đăng nhập, lần verify gần nhất, và với ChatGPT/Claude là privacy mode của chat); các readiness check; failover order; cách agent được xếp chỗ (agents at once, helper agents, fallback cho backend được chỉ định, guard cho session chưa claim); paths agents may never touch; model endpoint cùng tài khoản và model; model mặc định theo loại công việc; budget mỗi agent ([hướng dẫn](agent-backends.md)) | Enable, Disable, Check readiness, Sign in, Done signing in, Check sign-in, Disconnect, Forget sign-in data, Set scope limit, Set budget, Move up/down, Set agents at once, Set helper agents, Deny a path, Add/Edit/Test/Remove endpoint, Find models, Add a model, Add an account, Set key, Set models, Set default effort |
+| **Agent backends** | Nơi managed agent được phép chạy, và chỉ vậy: mỗi backend một thẻ (ChatGPT Web, Gemini Web, Model API) với state, capacity và scope limit, cùng **account** của backend web (trạng thái đăng nhập, lần verify gần nhất, và với ChatGPT là privacy mode của chat); các readiness check; failover order; cách agent được xếp chỗ (agents at once, helper agents, fallback cho backend được chỉ định, guard cho session chưa claim); paths agents may never touch; model endpoint cùng tài khoản và model; model mặc định theo loại công việc; budget mỗi agent ([hướng dẫn](agent-backends.md)) | Enable, Disable, Check readiness, Sign in, Done signing in, Check sign-in, Disconnect, Forget sign-in data, Set scope limit, Set budget, Move up/down, Set agents at once, Set helper agents, Deny a path, Add/Edit/Test/Remove endpoint, Find models, Add a model, Add an account, Set key, Set models, Set default effort |
 | **Browser** | trung tâm Camoufox với bốn tab: **Overview** (trạng thái thật của chương trình, số liệu), **Profiles** (hồ sơ của công cụ, ai được dùng, chế độ; hồ sơ của backend tác nhân chỉ để xem), **Sessions** (chủ sở hữu, chế độ, thẻ, chế độ xem trực tiếp) và **Settings** (trình duyệt, chế độ phiên riêng tư, giới hạn); xem [Browser tools](browser.md) | Tạo / xóa hồ sơ, Cấp / thu hồi quyền, Đổi chế độ, Mở chế độ xem, Đóng phiên hoặc thẻ, Khởi động lại ở chế độ còn lại, Dùng Camoufox, Test |
 | **Connections** | OpenAI Secure, Cloudflare Named, Cloudflare Quick, Local MCP và trạng thái thực, nút Configure mở form riêng | Test connection, Reconnect, Start/Stop Quick, Copy connection (hỏi trước) |
 | **Authentication** | OAuth riêng với transport, các section Overview/Authorized clients/Configuration/Diagnostics | Enable/Disable, Copy MCP URL, Run discovery check, Review pending, Revoke, Set HTTPS URL |
@@ -86,7 +86,7 @@ Các section: **Overview**, **Authorized clients**, **Configuration**, **Diagnos
 
 ## Managed agents
 
-Managed agent tự làm việc, không có người ngồi trước bàn phím, trên backend bạn bật ở trang **Agent backends** ([hướng dẫn](agent-backends.md)): một chat thật trong tab trình duyệt được quản lý (ChatGPT Web, Claude Web hoặc Gemini Web) do script gõ vào, model gọi CodeMCP qua connector của bạn, hoặc một model API mà CodeMCP tự gọi. Nó **khác interactive chat task**. Mọi backend off mặc định; nhãn UI luôn **managed (autonomous)**, link Chat Tasks riêng (người dùng tự gửi/dán).
+Managed agent tự làm việc, không có người ngồi trước bàn phím, trên backend bạn bật ở trang **Agent backends** ([hướng dẫn](agent-backends.md)): một chat thật trong tab trình duyệt được quản lý (ChatGPT Web hoặc Gemini Web) do script gõ vào, model gọi CodeMCP qua connector của bạn, hoặc một model API mà CodeMCP tự gọi. Nó **khác interactive chat task**. Mọi backend off mặc định; nhãn UI luôn **managed (autonomous)**, link Chat Tasks riêng (người dùng tự gửi/dán).
 
 **Control Center → Managed Agents:**
 

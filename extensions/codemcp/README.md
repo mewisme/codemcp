@@ -64,8 +64,8 @@ Works with **Microsoft Visual Studio Code** (1.82 or newer, Stable or Insiders),
 
 - **Browser:** open, navigate, click, type, snapshot and screenshot pages in Camoufox, CodeMCP's own browser installed
   from Runtimes & Assets. There is no other browser engine, and page content is marked as untrusted.
-- **Chat tasks:** carry out conversations from ChatGPT Web or Claude Web from the **Chat Tasks** view. Opt-in managed agents are
-  also available on the backends you turn on in **Agent backends** (ChatGPT Web, Claude Web, Gemini Web or a model API endpoint
+- **Chat tasks:** carry out conversations from ChatGPT Web from the **Chat Tasks** view. Opt-in managed agents are
+  also available on the backends you turn on in **Agent backends** (ChatGPT Web, Gemini Web or a model API endpoint
   you configure); every backend is optional and off by default.
 - **Memory:** private per-workspace memory (SQLite full-text search) with provenance. Anything an MCP client writes is marked as
   an unverified claim.
