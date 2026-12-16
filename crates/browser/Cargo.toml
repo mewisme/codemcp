@@ -1,6 +1,6 @@
 [package]
 name = "codemcp-browser"
-description = "Managed, isolated Chromium sessions driven over the DevTools protocol for CodeMCP browser tools"
+description = "Managed, isolated Camoufox sessions for CodeMCP browser tools"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,18 +10,10 @@ rust-version.workspace = true
 [dependencies]
 base64 = "0.23"
 codemcp-camoufox = { path = "../camoufox" }
-codemcp-cloudflare = { path = "../cloudflare" }
-futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
-serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "process", "io-util", "net", "fs"] }
-tokio-tungstenite = "0.30"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "fs"] }
 
 [lints]
 workspace = true
 
-[[bin]]
-name = "fake-browser"
-path = "tests/support/fake_browser.rs"
-test = false

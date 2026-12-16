@@ -1,7 +1,7 @@
 //! A session on the real Camoufox browser through the manager. Prints SKIPPED when `CODEMCP_CAMOUFOX_EXE` is unset.
 #![allow(missing_docs)]
 
-use codemcp_browser::{AdapterId, Config, Manager, OpenSpec};
+use codemcp_browser::{Config, Manager, OpenSpec};
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -40,7 +40,7 @@ async fn open_snapshot_click_type_screenshot_close() {
     cfg.settings.allow_private_network = true;
     cfg.settings.camoufox_executable = Some(exe.into());
     cfg.settings.headless = true;
-    let m = Manager::new(cfg, Arc::new(|| Some(1)), None);
+    let m = Manager::new(cfg, Arc::new(|| Some(1)));
     let port = serve().await;
     let url = format!("http://127.0.0.1:{port}/");
     let info = m
@@ -48,8 +48,6 @@ async fn open_snapshot_click_type_screenshot_close() {
             owner: "o",
             workspace: "w",
             generation: Some(1),
-            window_id: "",
-            adapter: AdapterId::Camoufox,
             provider: None,
             auth_profile: None,
             task_id: None,

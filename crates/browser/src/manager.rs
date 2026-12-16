@@ -1,21 +1,12 @@
 //! Session registry and operations: ownership, workspace-generation fencing, cancellation, origin policy.
 //!
-//! The manager is backend-neutral: a session is one DevTools connection plus the single page it owns, whether the
-//! page lives in the editor's Integrated Browser or in an installed browser the user opted into. Admission into the
+//! A session is one Camoufox browser (or one window of a shared one) and the tabs it owns. Admission into the
 //! coordinator's operation journal happens in the gateway before an operation reaches this module; here every side
 //! effect is fenced AGAIN against the live workspace generation, immediately before it is sent to the browser.
 
-use crate::adapter::{
-    AdapterId, AdapterStatus, Cap, Capabilities, IntegratedProvider, camoufox_capabilities,
-    external_capabilities, integrated_capabilities,
-};
-use crate::detect::{ProbeOutcome, detect_executable, probe_executable};
+use crate::adapter::{AdapterStatus, Cap, Capabilities, camoufox_capabilities};
 use crate::driver::{CfLaunch, CfShared, Conn, Join, launch_camoufox, shared_conn, start_shared};
 use crate::error::BrowserError;
-use crate::launch::{
-    CALL, Connection, ExternalLaunch, SharedBrowser, connect_integrated, launch_external,
-    open_shared, record_name,
-};
 use crate::page::{ElementRef, focus_js, locate_js, snapshot_js, valid_ref};
 use crate::policy::{NetGuard, check_url, within_origins};
 use crate::profile::{
@@ -30,19 +21,16 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::watch;
 
+/// How long one page script or input call may take.
+pub(crate) const CALL: Duration = Duration::from_secs(20);
+
 /// The workspace generation that is active right now (`None` when nothing is active). Read before every side effect.
 pub type CurrentGeneration = Arc<dyn Fn() -> Option<u64> + Send + Sync>;
 
-/// Which backend new sessions use and how the external one may be used. Changes apply to NEW sessions only.
+/// How new sessions run. Changes apply to NEW sessions only.
 #[derive(Debug, Clone)]
 pub struct Settings {
-    /// The backend for sessions that do not name one. Never switches by itself.
-    pub backend: AdapterId,
-    /// The user turned the installed browser on.
-    pub external_enabled: bool,
-    /// The installed browser the user selected (a probed executable).
-    pub external_executable: Option<PathBuf>,
-    /// Run the installed browser without a window (tests, servers). Interactive sign-in needs `false`.
+    /// The host has no display (tests, servers): every window opens headless and a visible sign-in is refused.
     pub headless: bool,
     /// The provisioned Camoufox executable, once it is installed.
     pub camoufox_executable: Option<PathBuf>,
@@ -55,7 +43,7 @@ pub struct Settings {
 /// Manager settings.
 #[derive(Debug, Clone)]
 pub struct Config {
-    /// Backend selection.
+    /// Session settings.
     pub settings: Settings,
     /// Sessions open at once.
     pub max_sessions: usize,
@@ -66,13 +54,10 @@ pub struct Config {
 }
 
 impl Config {
-    /// Conservative defaults: Integrated Browser, installed browsers off, 3 sessions, 2 per caller.
+    /// Conservative defaults: 3 sessions, 2 per caller.
     pub fn new(profile_root: PathBuf) -> Self {
         Self {
             settings: Settings {
-                backend: AdapterId::Integrated,
-                external_enabled: false,
-                external_executable: None,
                 headless: false,
                 camoufox_executable: None,
                 private_headless: true,
@@ -95,13 +80,9 @@ pub struct OpenSpec<'a> {
     /// Activation generation the session is bound to. `None` is a login-owned context that belongs to the user, not to
     /// a workspace activation: a handoff does not close it and it carries no tool authority (only its owner reaches it).
     pub generation: Option<u64>,
-    /// The editor window that supplies the Integrated Browser.
-    pub window_id: &'a str,
-    /// The backend to use (the caller resolves the default; there is no fallback).
-    pub adapter: AdapterId,
     /// Provider this session talks to, when it is a provider session.
     pub provider: Option<&'a str>,
-    /// Persistent provider profile (external backend only); `None` is a throw-away profile.
+    /// Durable managed-agent profile of a provider account; `None` is a throw-away profile.
     pub auth_profile: Option<&'a str>,
     /// Task the session serves.
     pub task_id: Option<&'a str>,
@@ -191,19 +172,6 @@ pub(crate) fn valid_selector(s: &str) -> Result<(), BrowserError> {
     Ok(())
 }
 
-/// An installed browser an owner-level runtime chose explicitly for its own sessions (independent of the user's
-/// interactive browser settings). With `user_data_dir` every session is a new tab of the ONE browser that owns that
-/// profile (reused when already running, never a second owner); without it each session gets a throw-away browser.
-#[derive(Debug, Clone)]
-pub struct ManagedBrowser {
-    /// The program to start when no browser owns the profile yet (`None` = the first installed browser).
-    pub exe: Option<PathBuf>,
-    /// The persistent profile directory (never deleted or recreated by this crate).
-    pub user_data_dir: Option<PathBuf>,
-    /// Run without a window (tests and servers). A person's persistent profile is always started visibly: the gateway never sets this together with `user_data_dir`.
-    pub headless: bool,
-}
-
 /// Public description of a session.
 #[derive(Debug, Clone)]
 pub struct SessionInfo {
@@ -213,8 +181,6 @@ pub struct SessionInfo {
     pub url: String,
     /// Page title.
     pub title: String,
-    /// Backend of the session.
-    pub adapter: AdapterId,
     /// Provider, for provider sessions.
     pub provider: Option<String>,
     /// The tab the page address and title describe.
@@ -234,10 +200,6 @@ pub struct SessionSummary {
     pub workspace: String,
     /// Bound generation (`None` for a login-owned context).
     pub generation: Option<u64>,
-    /// Editor window supplying the Integrated Browser.
-    pub window_id: String,
-    /// Backend.
-    pub adapter: AdapterId,
     /// Provider.
     pub provider: Option<String>,
     /// Persistent profile reference (opaque).
@@ -260,7 +222,7 @@ pub struct SessionSummary {
     pub last_used_ms: u64,
     /// `ready` or `closing`.
     pub status: &'static str,
-    /// Backend capabilities.
+    /// Browser capabilities.
     pub capabilities: Capabilities,
 }
 
@@ -272,8 +234,6 @@ pub(crate) struct Session {
     pub(crate) owner: String,
     pub(crate) workspace: String,
     pub(crate) generation: Option<u64>,
-    pub(crate) window_id: String,
-    pub(crate) adapter: AdapterId,
     pub(crate) provider: Option<String>,
     pub(crate) auth_profile: Option<String>,
     pub(crate) task_id: Option<String>,
@@ -338,14 +298,9 @@ struct Inner {
     cfg: Config,
     settings: RwLock<Settings>,
     current: CurrentGeneration,
-    integrated: Option<Arc<dyn IntegratedProvider>>,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
-    /// Latest DevTools probe result per canonical program path (a probe is always an explicit user action).
-    probes: Mutex<HashMap<PathBuf, ProbeOutcome>>,
     seq: AtomicU64,
     launching: AtomicU64,
-    /// Browsers that own a persistent profile directory, one per directory.
-    shared: tokio::sync::Mutex<HashMap<PathBuf, SharedBrowser>>,
     /// The Camoufox browser of each durable provider profile (by profile id), shared by the sessions using it.
     cf_shared: tokio::sync::Mutex<HashMap<String, Arc<CfShared>>>,
     profiles: ProfileManager,
@@ -404,11 +359,7 @@ fn valid_ref_name(s: &str) -> bool {
 
 impl Manager {
     /// Creates a manager; nothing is launched until a session is opened.
-    pub fn new(
-        cfg: Config,
-        current: CurrentGeneration,
-        integrated: Option<Arc<dyn IntegratedProvider>>,
-    ) -> Self {
+    pub fn new(cfg: Config, current: CurrentGeneration) -> Self {
         let profiles = ProfileManager::new(cfg.profile_root.clone());
         let net = Arc::new(NetGuard::new(cfg.settings.allow_private_network));
         // A window or gateway that died left its disposable profiles behind; no live browser owns them any more.
@@ -418,12 +369,9 @@ impl Manager {
                 settings: RwLock::new(cfg.settings.clone()),
                 cfg,
                 current,
-                integrated,
                 sessions: Mutex::default(),
-                probes: Mutex::default(),
                 seq: AtomicU64::new(1),
                 launching: AtomicU64::new(0),
-                shared: tokio::sync::Mutex::new(HashMap::new()),
                 cf_shared: tokio::sync::Mutex::new(HashMap::new()),
                 net,
                 proxy: tokio::sync::OnceCell::new(),
@@ -438,7 +386,7 @@ impl Manager {
         &self.inner.profiles
     }
 
-    /// The current backend settings.
+    /// The current settings.
     pub fn settings(&self) -> Settings {
         self.inner
             .settings
@@ -447,7 +395,7 @@ impl Manager {
             .clone()
     }
 
-    /// Applies new settings; sessions that are already open keep their backend.
+    /// Applies new settings; sessions that are already open keep theirs.
     pub fn configure(&self, settings: Settings) {
         self.inner
             .net
@@ -459,23 +407,13 @@ impl Manager {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = settings;
     }
 
-    /// State of both backends for Settings and diagnostics. The Integrated Browser is probed through the window.
-    pub async fn status(&self, window_id: Option<&str>) -> Vec<AdapterStatus> {
-        vec![
-            self.integrated_status(window_id).await,
-            self.external_status(),
-            self.camoufox_status(),
-        ]
-    }
-
     /// State of the Camoufox backend: it is usable exactly when its executable is installed.
-    pub fn camoufox_status(&self) -> AdapterStatus {
+    pub fn status(&self) -> AdapterStatus {
         let installed = self
             .settings()
             .camoufox_executable
             .is_some_and(|p| p.is_file());
         AdapterStatus {
-            adapter: AdapterId::Camoufox,
             state: if installed {
                 "available"
             } else {
@@ -488,202 +426,48 @@ impl Manager {
         }
     }
 
-    async fn integrated_status(&self, window_id: Option<&str>) -> AdapterStatus {
-        let unavailable = |state: &'static str, why: &str| AdapterStatus {
-            adapter: AdapterId::Integrated,
-            state,
-            reason: Some(why.to_owned()),
-            capabilities: integrated_capabilities(Cap::No),
-        };
-        let (Some(provider), Some(window)) = (self.inner.integrated.as_ref(), window_id) else {
-            return unavailable(
-                "requires_user_action",
-                "no editor window is connected to ask for the Integrated Browser",
-            );
-        };
-        match tokio::time::timeout(Duration::from_secs(10), provider.probe(window)).await {
-            Ok(Ok(p)) if p.supported => AdapterStatus {
-                adapter: AdapterId::Integrated,
-                state: "available",
-                reason: p.reason,
-                capabilities: integrated_capabilities(if p.verified {
-                    Cap::Yes
-                } else {
-                    Cap::Unknown
-                }),
-            },
-            Ok(Ok(p)) => unavailable(
-                "unsupported",
-                p.reason
-                    .as_deref()
-                    .unwrap_or("this editor does not expose the Integrated Browser debug route"),
-            ),
-            Ok(Err(e)) => unavailable("unavailable", &e),
-            Err(_) => unavailable("unavailable", "the editor did not answer in time"),
-        }
-    }
-
-    /// State of the installed-browser backend (no editor round trip).
-    pub fn external_status(&self) -> AdapterStatus {
-        let s = self.settings();
-        let st = |state: &'static str, why: &str, cap: Cap| AdapterStatus {
-            adapter: AdapterId::External,
-            state,
-            reason: Some(why.to_owned()),
-            capabilities: external_capabilities(cap),
-        };
-        if !s.external_enabled {
-            return st(
-                "disabled",
-                "installed browsers are off; turn them on and pick one in Settings",
-                Cap::No,
-            );
-        }
-        match s.external_executable.as_deref() {
-            None => st(
-                "requires_user_action",
-                "no installed browser is selected in Settings",
-                Cap::No,
-            ),
-            Some(p) if detect_executable(Some(p)).is_none() => st(
-                "unavailable",
-                "the selected browser program no longer exists",
-                Cap::No,
-            ),
-            Some(p) => match self.probe_result(p) {
-                Some(r) if r.ok => AdapterStatus {
-                    adapter: AdapterId::External,
-                    state: "available",
-                    reason: None,
-                    capabilities: external_capabilities(Cap::Yes),
-                },
-                Some(r) => st(
-                    "unavailable",
-                    r.reason.as_deref().unwrap_or("the DevTools probe failed"),
-                    Cap::No,
-                ),
-                None => st(
-                    "available",
-                    "selected but not probed yet; use Test to prove it can be driven",
-                    Cap::Unknown,
-                ),
-            },
-        }
-    }
-
-    /// Latest probe result for a program (looked up by canonical path).
-    pub fn probe_result(&self, path: &std::path::Path) -> Option<ProbeOutcome> {
-        let key = std::fs::canonicalize(path).ok()?;
-        lock(&self.inner.probes).get(&key).cloned()
-    }
-
-    /// The user's "probe this browser" action: starts the program once in a private profile and remembers the result.
-    pub async fn probe(&self, path: &std::path::Path, consent: bool) -> ProbeOutcome {
-        let outcome = probe_executable(
-            path,
-            &self.inner.cfg.profile_root,
-            consent,
-            Duration::from_secs(25),
-        )
-        .await;
-        // A refusal for lack of consent is not a verdict on the browser.
-        if (outcome.ok
-            || !outcome
-                .reason
-                .as_deref()
-                .unwrap_or("")
-                .starts_with("needs consent"))
-            && let Ok(key) = std::fs::canonicalize(path)
-        {
-            lock(&self.inner.probes).insert(key, outcome.clone());
-        }
-        outcome
-    }
-
-    /// Opens and closes one throw-away connection on `adapter` to prove it works (a user's "Test" action). Uses exactly
-    /// the rules of a real session: an installed browser is only started when it is enabled and selected.
-    pub async fn probe_adapter(
-        &self,
-        adapter: AdapterId,
-        window_id: &str,
-    ) -> Result<(), BrowserError> {
+    /// Opens and closes one throw-away session to prove the browser works (a user's "Test" action). Uses exactly the
+    /// rules of a real session.
+    pub async fn probe_browser(&self) -> Result<(), BrowserError> {
         let spec = OpenSpec {
             owner: "settings-test",
             workspace: "",
             generation: None,
-            window_id,
-            adapter,
             provider: None,
             auth_profile: None,
             task_id: None,
             allowed_origins: None,
             url: None,
         };
-        self.admit(&spec, false)?;
+        self.admit(&spec)?;
         let id = self.new_id();
         self.inner.launching.fetch_add(1, Ordering::SeqCst);
-        let made = self.connect(&spec, &id, None, &OpenExtras::default()).await;
+        let made = self.connect(&spec, &OpenExtras::default()).await;
         self.inner.launching.fetch_sub(1, Ordering::SeqCst);
-        let conn = made?.conn;
-        conn.shut().await;
-        if adapter == AdapterId::Integrated
-            && let Some(p) = &self.inner.integrated
-            && !lock(&self.inner.sessions)
-                .values()
-                .any(|x| x.adapter == AdapterId::Integrated && x.window_id == window_id)
-        {
-            p.release(window_id).await;
-        }
+        made?.conn.shut().await;
+        let _ = id;
         Ok(())
     }
 
     /// Starts a session for `spec.owner` bound to `spec.generation`, optionally navigating to `spec.url`.
     pub async fn open(&self, spec: OpenSpec<'_>) -> Result<SessionInfo, BrowserError> {
-        self.open_inner(spec, None, OpenExtras::default()).await
+        self.open_inner(spec, OpenExtras::default()).await
     }
 
-    /// Like [`Self::open`], with a profile and window mode (Camoufox sessions). Naming a profile or a mode on another
-    /// backend is refused: nothing is silently ignored.
+    /// Like [`Self::open`], with a profile and window mode.
     pub async fn open_with(
         &self,
         spec: OpenSpec<'_>,
         extras: OpenExtras<'_>,
     ) -> Result<SessionInfo, BrowserError> {
-        self.open_inner(spec, None, extras).await
-    }
-
-    /// Starts a session on an installed browser the CALLER chose (`browser`), not the user's interactive browser
-    /// settings. The per-owner session cap does not apply (the caller enforces its own); the total cap does. With a
-    /// persistent profile the session is one more tab of the browser that owns it, and closing it closes only that tab.
-    pub async fn open_managed(
-        &self,
-        spec: OpenSpec<'_>,
-        browser: &ManagedBrowser,
-    ) -> Result<SessionInfo, BrowserError> {
-        if spec.adapter != AdapterId::External {
-            return Err(BrowserError::InvalidRequest(
-                "a managed browser is an installed browser".to_owned(),
-            ));
-        }
-        self.open_inner(spec, Some(browser), OpenExtras::default())
-            .await
+        self.open_inner(spec, extras).await
     }
 
     async fn open_inner(
         &self,
         spec: OpenSpec<'_>,
-        managed: Option<&ManagedBrowser>,
         extras: OpenExtras<'_>,
     ) -> Result<SessionInfo, BrowserError> {
-        if spec.adapter != AdapterId::Camoufox
-            && (extras.profile != ProfileChoice::Private
-                || extras.headless.is_some()
-                || extras.login)
-        {
-            return Err(BrowserError::InvalidRequest(
-                "a browser profile or window mode needs the Camoufox backend".to_owned(),
-            ));
-        }
         if let Some(u) = spec.url {
             check_url(u)?;
             match &spec.allowed_origins {
@@ -697,17 +481,16 @@ impl Manager {
             }
         }
         if let Some(p) = spec.auth_profile
-            && (!valid_ref_name(p) || spec.adapter == AdapterId::Integrated)
+            && !valid_ref_name(p)
         {
             return Err(BrowserError::InvalidRequest(
-                "a persistent profile needs the installed-browser backend and a plain profile name"
-                    .to_owned(),
+                "a managed-agent profile needs a plain profile name".to_owned(),
             ));
         }
-        self.admit(&spec, managed.is_some())?;
+        self.admit(&spec)?;
         let id = self.new_id();
         self.inner.launching.fetch_add(1, Ordering::SeqCst);
-        let made = self.connect(&spec, &id, managed, &extras).await;
+        let made = self.connect(&spec, &extras).await;
         self.inner.launching.fetch_sub(1, Ordering::SeqCst);
         let Connected {
             conn,
@@ -720,8 +503,6 @@ impl Manager {
             owner: spec.owner.to_owned(),
             workspace: spec.workspace.to_owned(),
             generation: spec.generation,
-            window_id: spec.window_id.to_owned(),
-            adapter: spec.adapter,
             provider: spec.provider.map(str::to_owned),
             auth_profile: spec.auth_profile.map(str::to_owned),
             task_id: spec.task_id.map(str::to_owned),
@@ -755,8 +536,8 @@ impl Manager {
         format!("br-{nonce:08x}")
     }
 
-    /// Limits, and one browser per persistent profile (Chromium locks a profile directory).
-    fn admit(&self, spec: &OpenSpec<'_>, skip_owner_cap: bool) -> Result<(), BrowserError> {
+    /// Limits, and one session per managed-agent profile.
+    fn admit(&self, spec: &OpenSpec<'_>) -> Result<(), BrowserError> {
         let s = lock(&self.inner.sessions);
         let launching = usize::try_from(self.inner.launching.load(Ordering::SeqCst)).unwrap_or(0);
         if s.len() + launching >= self.inner.cfg.max_sessions {
@@ -765,17 +546,14 @@ impl Manager {
                 self.inner.cfg.max_sessions
             )));
         }
-        if !skip_owner_cap
-            && s.values().filter(|x| x.owner == spec.owner).count() >= self.inner.cfg.max_per_owner
-        {
+        if s.values().filter(|x| x.owner == spec.owner).count() >= self.inner.cfg.max_per_owner {
             return Err(BrowserError::Capacity(format!(
                 "you already have {} browser sessions open; close one first",
                 self.inner.cfg.max_per_owner
             )));
         }
         if let Some(p) = spec.auth_profile
-            && s.values()
-                .any(|x| x.auth_profile.as_deref() == Some(p) && x.adapter == spec.adapter)
+            && s.values().any(|x| x.auth_profile.as_deref() == Some(p))
         {
             return Err(BrowserError::Capacity(
                 "that provider profile is already open in another session".to_owned(),
@@ -784,156 +562,23 @@ impl Manager {
         Ok(())
     }
 
-    /// The tab of a managed session: a new tab of the browser that owns the persistent profile, or a throw-away browser.
-    async fn connect_managed(
-        &self,
-        browser: &ManagedBrowser,
-        id: &str,
-    ) -> Result<Connection, BrowserError> {
-        let exe = browser
-            .exe
-            .as_deref()
-            .and_then(|p| detect_executable(Some(p)))
-            .or_else(|| {
-                if browser.exe.is_none() {
-                    detect_executable(None)
-                } else {
-                    None
-                }
-            });
-        let Some(dir) = browser.user_data_dir.clone() else {
-            let exe = exe.ok_or_else(|| {
-                BrowserError::Unavailable("no usable installed browser was found".to_owned())
-            })?;
-            return launch_external(ExternalLaunch {
-                exe: &exe,
-                dir: self.inner.cfg.profile_root.join(id),
-                keep_dir: false,
-                headless: browser.headless,
-                startup: Duration::from_secs(25),
-            })
-            .await;
-        };
-        // The directory exists before it is keyed, so every call computes the same canonical key.
-        tokio::fs::create_dir_all(&dir).await.map_err(|_| {
-            BrowserError::Failed("could not create the browser profile directory".to_owned())
-        })?;
-        let key = std::fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
-        let ws = {
-            let mut g = self.inner.shared.lock().await;
-            let alive = match g.get(&key) {
-                Some(b) => b.reachable().await,
-                None => false,
-            };
-            if !alive {
-                // Drop a dead entry (its process is already gone) before attaching to or starting the profile's owner.
-                g.remove(&key);
-                let record = self
-                    .inner
-                    .cfg
-                    .profile_root
-                    .join("endpoints")
-                    .join(record_name(&key));
-                let b = open_shared(
-                    exe.as_deref(),
-                    &dir,
-                    &record,
-                    browser.headless,
-                    Duration::from_secs(30),
-                )
-                .await?;
-                g.insert(key.clone(), b);
-            }
-            g.get(&key).map(|b| b.ws.clone()).unwrap_or_default()
-        };
-        connect_integrated(&ws).await
-    }
-
     async fn connect(
         &self,
         spec: &OpenSpec<'_>,
-        id: &str,
-        managed: Option<&ManagedBrowser>,
         extras: &OpenExtras<'_>,
     ) -> Result<Connected, BrowserError> {
-        let plain = |conn: Conn| Connected {
-            conn,
-            profile: None,
-            headless: None,
-        };
-        if let Some(b) = managed {
-            return self.connect_managed(b, id).await.map(Conn::Cdp).map(plain);
-        }
-        match spec.adapter {
-            AdapterId::Integrated => {
-                let provider = self.inner.integrated.as_ref().ok_or_else(|| {
-                    BrowserError::Unavailable(
-                        "the Integrated Browser needs an editor window; none is connected. Nothing else is started in its place."
-                            .to_owned(),
-                    )
-                })?;
-                let ws = tokio::time::timeout(
-                    Duration::from_secs(20),
-                    provider.acquire(spec.window_id),
+        let st = self.settings();
+        let exe = st
+            .camoufox_executable
+            .clone()
+            .filter(|p| p.is_file())
+            .ok_or_else(|| {
+                BrowserError::Unavailable(
+                    "the Camoufox browser is not installed yet. Install it in Runtimes & Assets."
+                        .to_owned(),
                 )
-                .await
-                .map_err(|_| {
-                    BrowserError::Unavailable("the editor did not provide the Integrated Browser in time".to_owned())
-                })?
-                .map_err(|e| {
-                    BrowserError::Unavailable(format!(
-                        "{e}. The Integrated Browser needs a recent VS Code with its browser debug route; no other browser is started in its place."
-                    ))
-                })?;
-                connect_integrated(&ws).await.map(Conn::Cdp).map(plain)
-            }
-            AdapterId::Camoufox => {
-                let st = self.settings();
-                let exe = st
-                    .camoufox_executable
-                    .clone()
-                    .filter(|p| p.is_file())
-                    .ok_or_else(|| {
-                        BrowserError::Unavailable(
-                            "the Camoufox browser is not installed yet. Install it in Runtimes & Assets; nothing else is started in its place."
-                                .to_owned(),
-                        )
-                    })?;
-                self.connect_camoufox(spec, extras, exe, st.headless).await
-            }
-            AdapterId::External => {
-                let st = self.settings();
-                if !st.external_enabled {
-                    return Err(BrowserError::Unavailable(
-                        "installed browsers are turned off. Turn them on and choose one in Settings; nothing is started without that."
-                            .to_owned(),
-                    ));
-                }
-                let exe = st
-                    .external_executable
-                    .as_deref()
-                    .and_then(|p| detect_executable(Some(p)))
-                    .ok_or_else(|| {
-                        BrowserError::Unavailable(
-                            "no usable installed browser is selected in Settings".to_owned(),
-                        )
-                    })?;
-                let (dir, keep) = match spec.auth_profile {
-                    Some(p) => (self.inner.cfg.profile_root.join("auth").join(p), true),
-                    None => (self.inner.cfg.profile_root.join(id), false),
-                };
-                launch_external(ExternalLaunch {
-                    exe: &exe,
-                    dir,
-                    keep_dir: keep,
-                    headless: st.headless,
-                    startup: Duration::from_secs(25),
-                })
-                .await
-                .map(Conn::Cdp)
-                .map(plain)
-            }
-        }
+            })?;
+        self.connect_camoufox(spec, extras, exe, st.headless).await
     }
 
     /// Resolves the profile and mode of a Camoufox session, takes the profile's lease and starts the browser.
@@ -1193,7 +838,7 @@ impl Manager {
         Ok(r["result"]["value"].as_str().unwrap_or_default().to_owned())
     }
 
-    /// Maps a DevTools failure. A timeout of an effectful step is `Uncertain`: it may have happened.
+    /// Maps an engine failure. A timeout of an effectful step is `Uncertain`: it may have happened.
     pub(crate) fn failed(&self, s: &Session, e: &str, effect: bool) -> BrowserError {
         if s.conn.is_closed() {
             BrowserError::Crashed
@@ -1250,7 +895,6 @@ impl Manager {
                 .chars()
                 .take(200)
                 .collect(),
-            adapter: s.adapter,
             provider: s.provider.clone(),
         })
     }
@@ -1309,7 +953,7 @@ impl Manager {
                 "the page could not be loaded".to_owned(),
             ));
         }
-        // The editor's DevTools proxy does not forward protocol events, so completion is read from the page itself.
+        // Completion is read from the page itself.
         let cross_document = marked && r.get("loaderId").is_some();
         self.wait_loaded(s, cross_document).await?;
         self.describe(s).await
@@ -1332,29 +976,15 @@ impl Manager {
         }
     }
 
-    /// Makes `tab` the one operations act on (the session's active tab when `None`). Only a Camoufox session has more
-    /// than one tab; the other backends accept just their own.
+    /// Makes `tab` the one operations act on (the session's active tab when `None`).
     pub(crate) fn select_tab(&self, s: &Session, tab: Option<&str>) -> Result<(), BrowserError> {
         let Some(tab) = tab else { return Ok(()) };
-        match &s.conn {
-            Conn::Camoufox(c) => {
-                if c.set_active(tab) {
-                    Ok(())
-                } else {
-                    Err(BrowserError::InvalidRequest(
-                        "no such tab in this session".to_owned(),
-                    ))
-                }
-            }
-            Conn::Cdp(_) => {
-                if tab == s.conn.target() {
-                    Ok(())
-                } else {
-                    Err(BrowserError::InvalidRequest(
-                        "this browser backend has one tab per session".to_owned(),
-                    ))
-                }
-            }
+        if s.conn.set_active(tab) {
+            Ok(())
+        } else {
+            Err(BrowserError::InvalidRequest(
+                "no such tab in this session".to_owned(),
+            ))
         }
     }
 
@@ -1653,7 +1283,7 @@ impl Manager {
             .map_err(|e| self.failed(&s, &e, false))
     }
 
-    /// OS process id of a session's browser (for health checks and tests); none for Integrated Browser tabs.
+    /// OS process id of a session's browser (for health checks and tests).
     pub fn process_id(&self, owner: &str, id: &str) -> Option<u32> {
         lock(&self.inner.sessions)
             .get(id)
@@ -1697,8 +1327,6 @@ impl Manager {
                 owner: s.owner.clone(),
                 workspace: s.workspace.clone(),
                 generation: s.generation,
-                window_id: s.window_id.clone(),
-                adapter: s.adapter,
                 provider: s.provider.clone(),
                 auth_profile: s.auth_profile.clone(),
                 task_id: s.task_id.clone(),
@@ -1714,11 +1342,7 @@ impl Manager {
                 } else {
                     "ready"
                 },
-                capabilities: match s.adapter {
-                    AdapterId::Integrated => integrated_capabilities(Cap::Yes),
-                    AdapterId::External => external_capabilities(Cap::Yes),
-                    AdapterId::Camoufox => camoufox_capabilities(Cap::Yes),
-                },
+                capabilities: camoufox_capabilities(Cap::Yes),
             })
             .collect();
         v.sort_by(|a, b| a.id.cmp(&b.id));
@@ -1743,14 +1367,6 @@ impl Manager {
     async fn shut(&self, s: &Session) {
         s.closing.send_replace(true);
         s.conn.shut().await;
-        if s.adapter == AdapterId::Integrated
-            && let Some(p) = &self.inner.integrated
-            && !lock(&self.inner.sessions)
-                .values()
-                .any(|x| x.adapter == AdapterId::Integrated && x.window_id == s.window_id)
-        {
-            p.release(&s.window_id).await;
-        }
     }
 
     /// Closes every workspace-bound session whose generation differs from `current` (all of them when `None`). Login-owned
@@ -1776,22 +1392,6 @@ impl Manager {
         let all: Vec<Arc<Session>> = lock(&self.inner.sessions).drain().map(|(_, s)| s).collect();
         for s in all {
             self.shut(&s).await;
-        }
-    }
-
-    /// Stops persistent-profile browsers THIS process launched (the gateway is going away). A browser that was only
-    /// attached to is left running.
-    pub async fn stop_shared(&self) {
-        let all: Vec<SharedBrowser> = self
-            .inner
-            .shared
-            .lock()
-            .await
-            .drain()
-            .map(|(_, b)| b)
-            .collect();
-        for b in all {
-            b.stop().await;
         }
     }
 
@@ -2006,10 +1606,9 @@ impl Manager {
             .is_some_and(|s| !s.conn.is_closed() && !*s.closing.borrow())
     }
 
-    /// Whether the session's page still exists: a closed browser ends its connection; a closed editor tab only removes
-    /// the target, so the Integrated Browser is asked whether the tab is still there.
-    async fn page_exists(&self, s: &Session) -> bool {
-        s.conn.page_exists(s.adapter == AdapterId::Integrated).await
+    /// Whether the session's page still exists: a closed browser or window ends it.
+    fn page_exists(&self, s: &Session) -> bool {
+        s.conn.page_exists()
     }
 
     /// Removes sessions whose browser or tab has gone away (the user closed it) and returns their ids.
@@ -2017,7 +1616,7 @@ impl Manager {
         let all: Vec<Arc<Session>> = lock(&self.inner.sessions).values().cloned().collect();
         let mut dead = Vec::new();
         for s in all {
-            if !self.page_exists(&s).await {
+            if !self.page_exists(&s) {
                 dead.push(s);
             }
         }

@@ -5,7 +5,7 @@
 //! Page content is untrusted. Credentials (cookies, storage) leave a session only through the explicit storage
 //! operations below, and only in-process: the gateway writes them to a host artifact, never into a tool result.
 
-use crate::driver::{CfConn, CfTab, Conn};
+use crate::driver::CfTab;
 use crate::error::BrowserError;
 use crate::manager::{Manager, Pick, Session, SessionInfo, Tgt, valid_selector};
 use crate::page::{
@@ -26,15 +26,6 @@ pub const MAX_RESULT_BYTES: usize = 256 * 1024;
 
 fn invalid(m: &str) -> BrowserError {
     BrowserError::InvalidRequest(m.to_owned())
-}
-
-fn cf(s: &Session) -> Result<&CfConn, BrowserError> {
-    match &s.conn {
-        Conn::Camoufox(c) => Ok(c),
-        Conn::Cdp(_) => Err(BrowserError::Unavailable(
-            "this tool needs the Camoufox browser; the session runs on another backend".to_owned(),
-        )),
-    }
 }
 
 fn parse(raw: &str) -> Result<Value, BrowserError> {
@@ -190,7 +181,7 @@ impl Manager {
         let s = self.session(t.owner, t.generation, t.session).await?;
         let _g = self.lock_op(&s).await?;
         self.select_tab(&s, t.tab)?;
-        let tab = cf(&s)?.active_tab();
+        let tab = s.conn.active_tab();
         f(Arc::clone(&s), tab).await
     }
 
@@ -233,7 +224,7 @@ impl Manager {
             ));
         }
         let _g = self.lock_op(&s).await?;
-        let c = cf(&s)?;
+        let c = &s.conn;
         if c.tab_list().len() >= MAX_TABS {
             return Err(BrowserError::Capacity(format!(
                 "a session may have at most {MAX_TABS} tabs; close one first"
@@ -261,7 +252,7 @@ impl Manager {
     /// The session's tabs: id, whether it is the active one, address (without query) and title.
     pub async fn list_tabs(&self, t: &Tgt<'_>) -> Result<Value, BrowserError> {
         let s = self.session(t.owner, t.generation, t.session).await?;
-        let c = cf(&s)?;
+        let c = &s.conn;
         let active = c.active_id();
         let mut out = Vec::new();
         for tab in c.tab_list() {
@@ -294,7 +285,7 @@ impl Manager {
         let s = self.session(t.owner, t.generation, t.session).await?;
         let _g = self.lock_op(&s).await?;
         self.select_tab(&s, t.tab)?;
-        let tab = cf(&s)?.active_tab();
+        let tab = s.conn.active_tab();
         let _ = tab.page.bring_to_front().await;
         self.describe(&s).await
     }
@@ -304,7 +295,7 @@ impl Manager {
         let id = t.tab.ok_or_else(|| invalid("name the tab to close"))?;
         let s = self.session(t.owner, t.generation, t.session).await?;
         let _g = self.lock_op(&s).await?;
-        let c = cf(&s)?;
+        let c = &s.conn;
         let tab = c
             .tab(id)
             .ok_or_else(|| invalid("no such tab in this session"))?;
@@ -335,7 +326,7 @@ impl Manager {
             return Err(invalid("an expression is 1-20000 characters"));
         }
         self.with_tab(t, |s, tab| async move {
-            if main_world && !cf(&s)?.main_world {
+            if main_world && !s.conn.main_world {
                 return Err(BrowserError::Denied(
                     "this session was not opened with main-world access; open one with mainWorld enabled".to_owned(),
                 ));
@@ -388,7 +379,7 @@ impl Manager {
             return Err(invalid("a script is 1-20000 characters"));
         }
         self.with_tab(t, |s, tab| async move {
-            if main_world && !cf(&s)?.main_world {
+            if main_world && !s.conn.main_world {
                 return Err(BrowserError::Denied(
                     "this session was not opened with main-world access; open one with mainWorld enabled".to_owned(),
                 ));
@@ -908,7 +899,7 @@ impl Manager {
     pub async fn export_storage_state(&self, t: &Tgt<'_>) -> Result<Value, BrowserError> {
         let s = self.session(t.owner, t.generation, t.session).await?;
         let _g = self.lock_op(&s).await?;
-        let c = cf(&s)?;
+        let c = &s.conn;
         let cookies = self.read(&s, c.browser.cookies(c.context())).await?;
         let mut origins: Vec<Value> = Vec::new();
         let mut seen: Vec<String> = Vec::new();
@@ -986,7 +977,7 @@ impl Manager {
         let n = cookies.len();
         let s = self.session(t.owner, t.generation, t.session).await?;
         let _g = self.lock_op(&s).await?;
-        let c = cf(&s)?;
+        let c = &s.conn;
         self.effect(&s, c.browser.set_cookies(c.context(), cookies))
             .await?;
         Ok(n)
@@ -1031,7 +1022,7 @@ impl Manager {
             ));
         }
         let _g = self.lock_op(&s).await?;
-        let c = cf(&s)?;
+        let c = &s.conn;
         if c.tab_list().len() >= MAX_TABS {
             return Err(BrowserError::Capacity("close a tab first".to_owned()));
         }
@@ -1069,7 +1060,7 @@ impl Manager {
     /// Console output, uncaught errors and dialogs the tab reported (newest last, bounded).
     pub async fn console(&self, t: &Tgt<'_>, limit: usize) -> Result<Value, BrowserError> {
         let s = self.session(t.owner, t.generation, t.session).await?;
-        let c = cf(&s)?;
+        let c = &s.conn;
         let tab = match t.tab {
             Some(id) => c
                 .tab(id)
@@ -1098,7 +1089,7 @@ impl Manager {
         failed_only: bool,
     ) -> Result<Value, BrowserError> {
         let s = self.session(t.owner, t.generation, t.session).await?;
-        let c = cf(&s)?;
+        let c = &s.conn;
         let tab = match t.tab {
             Some(id) => c
                 .tab(id)
@@ -1159,7 +1150,7 @@ impl Manager {
             }
         }
         self.with_tab(t, |s, tab| async move {
-            let c = cf(&s)?;
+            let c = &s.conn;
             let with_ctx = |mut p: Value| {
                 if let Some(id) = c.context() {
                     p["browserContextId"] = json!(id);
@@ -1201,7 +1192,7 @@ impl Manager {
     /// gateway writes it to a host artifact.
     pub async fn har(&self, t: &Tgt<'_>) -> Result<Value, BrowserError> {
         let s = self.session(t.owner, t.generation, t.session).await?;
-        let c = cf(&s)?;
+        let c = &s.conn;
         let tab = match t.tab {
             Some(id) => c
                 .tab(id)
@@ -1244,7 +1235,7 @@ impl Manager {
     /// Downloads the session's browser reported.
     pub async fn downloads(&self, t: &Tgt<'_>) -> Result<Value, BrowserError> {
         let s = self.session(t.owner, t.generation, t.session).await?;
-        let c = cf(&s)?;
+        let c = &s.conn;
         let rows: Vec<Value> = c
             .browser
             .downloads()

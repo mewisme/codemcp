@@ -1,41 +1,9 @@
-//! The two permitted browser backends and what they can do. Capabilities are probed or stated per backend, never
-//! assumed to be the same, and a missing capability is `No` or `Unknown`, never silently `Yes`.
+//! What the Camoufox browser can do. Capabilities are probed or stated, never assumed, and a missing capability is `No` or
+//! `Unknown`, never silently `Yes`.
 
 use serde_json::{Value, json};
 use std::future::Future;
 use std::pin::Pin;
-
-/// The browser backends. There is no third one: no embedded renderer, no downloaded runtime.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum AdapterId {
-    /// The editor's own Integrated Browser, reached through the editor's debug adapter.
-    Integrated,
-    /// An installed Chromium-family browser that the user enabled and selected.
-    External,
-    /// The Camoufox browser the extension provisioned, driven over its Juggler pipe.
-    Camoufox,
-}
-
-impl AdapterId {
-    /// Stable identifier used in settings, payloads and audit.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Integrated => "integrated",
-            Self::External => "external",
-            Self::Camoufox => "camoufox",
-        }
-    }
-
-    /// Parses the identifier.
-    pub fn parse(s: &str) -> Option<Self> {
-        match s {
-            "integrated" => Some(Self::Integrated),
-            "external" => Some(Self::External),
-            "camoufox" => Some(Self::Camoufox),
-            _ => None,
-        }
-    }
-}
 
 /// A probed capability.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,7 +26,7 @@ impl Cap {
     }
 }
 
-/// What one backend offers (the contract's capability list).
+/// What the browser offers (the contract's capability list).
 #[derive(Debug, Clone, Copy)]
 pub struct Capabilities {
     /// A browser can be used right now.
@@ -112,12 +80,10 @@ impl Capabilities {
     }
 }
 
-/// State of one backend as shown in Settings and diagnostics.
+/// State of the browser as shown in Settings and diagnostics.
 #[derive(Debug, Clone)]
 pub struct AdapterStatus {
-    /// Which backend.
-    pub adapter: AdapterId,
-    /// `available`, `unavailable`, `unsupported`, `disabled` or `requires_user_action`.
+    /// `available` or `unavailable`.
     pub state: &'static str,
     /// Why, in words that tell the user what to do.
     pub reason: Option<String>,
@@ -128,78 +94,12 @@ pub struct AdapterStatus {
 impl AdapterStatus {
     /// JSON for status payloads.
     pub fn to_json(&self) -> Value {
-        json!({"adapter": self.adapter.as_str(), "state": self.state, "reason": self.reason, "capabilities": self.capabilities.to_json()})
+        json!({"adapter": "camoufox", "state": self.state, "reason": self.reason, "capabilities": self.capabilities.to_json()})
     }
 }
 
 /// Boxed future (the provider trait is object-safe without extra crates).
 pub type BoxFut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
-
-/// Result of asking the editor whether its Integrated Browser can be driven.
-#[derive(Debug, Clone)]
-pub struct IntegratedProbe {
-    /// The editor exposes the debug route.
-    pub supported: bool,
-    /// A real proxy handshake already succeeded in that window; until then capabilities are only `Unknown`.
-    pub verified: bool,
-    /// Why not (or a remark).
-    pub reason: Option<String>,
-}
-
-/// The editor side of the Integrated Browser: only the extension can start the editor's debug session and ask it
-/// for a loopback DevTools proxy, so the gateway asks the window that owns the request.
-pub trait IntegratedProvider: Send + Sync {
-    /// Whether the editor in `window_id` can provide an Integrated Browser connection.
-    fn probe<'a>(&'a self, window_id: &'a str) -> BoxFut<'a, Result<IntegratedProbe, String>>;
-    /// A loopback `ws://` DevTools endpoint to a fresh Integrated Browser connection.
-    fn acquire<'a>(&'a self, window_id: &'a str) -> BoxFut<'a, Result<String, String>>;
-    /// The gateway no longer needs the connection of that window (the editor may end its debug session).
-    fn release<'a>(&'a self, window_id: &'a str) -> BoxFut<'a, ()>;
-}
-
-pub(crate) fn integrated_capabilities(available: Cap) -> Capabilities {
-    Capabilities {
-        availability: available,
-        open_tab: available,
-        attach_own_tab: available,
-        navigate: available,
-        observe_dom: available,
-        screenshot: available,
-        interact: available,
-        close_tab: available,
-        // The editor's browser data storage scope decides this; it is not established here.
-        persistent_profile: Cap::Unknown,
-        ephemeral_chat: Cap::No,
-        download_handling: Cap::No,
-        interactive_login: available,
-        browser_storage_access: Cap::No,
-        existing_tab_adoption: Cap::No,
-        debug_proxy: available,
-        remote_workspace_compatibility: Cap::Yes,
-    }
-}
-
-pub(crate) fn external_capabilities(available: Cap) -> Capabilities {
-    Capabilities {
-        availability: available,
-        open_tab: available,
-        attach_own_tab: available,
-        navigate: available,
-        observe_dom: available,
-        screenshot: available,
-        interact: available,
-        close_tab: available,
-        persistent_profile: available,
-        ephemeral_chat: Cap::No,
-        download_handling: Cap::No,
-        interactive_login: available,
-        browser_storage_access: Cap::No,
-        existing_tab_adoption: Cap::No,
-        debug_proxy: Cap::No,
-        // A graphical browser must run on the machine that has a display; a headless remote host does not.
-        remote_workspace_compatibility: Cap::Unknown,
-    }
-}
 
 pub(crate) fn camoufox_capabilities(available: Cap) -> Capabilities {
     Capabilities {

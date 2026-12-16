@@ -19,12 +19,7 @@ async fn read(
     connector: ConnectorRef<'_>,
     timeout: Duration,
 ) -> Result<ComposerState, TabError> {
-    eval(
-        tab,
-        &dom::mentions_js(connector.name, connector.app_id),
-        timeout,
-    )
-    .await
+    eval(tab, &dom::mentions_js(connector.name), timeout).await
 }
 
 /// Clears the composer, requests the connector chip (`@Name`, wait, Enter) and returns what the composer then holds.
@@ -40,7 +35,7 @@ pub(super) async fn attach_connector(
     // The menu's first entry can change while results load: always give it the full wait before choosing.
     tokio::time::sleep(timing.menu_wait).await;
     if timing.require_menu {
-        let menu_js = dom::menu_js(connector.name, connector.app_id);
+        let menu_js = dom::menu_js(connector.name);
         let mut seen = false;
         for _ in 0..30 {
             if eval::<MenuProbe>(tab, &menu_js, timeout)

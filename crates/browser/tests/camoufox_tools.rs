@@ -4,8 +4,7 @@
 #![allow(missing_docs)]
 
 use codemcp_browser::{
-    AdapterId, BrowserError, Config, Emulation, Manager, OpenExtras, OpenSpec, Pick, SessionInfo,
-    Tgt,
+    BrowserError, Config, Emulation, Manager, OpenExtras, OpenSpec, Pick, SessionInfo, Tgt,
 };
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -114,7 +113,7 @@ async fn env(tag: &str, max: usize) -> Option<Env> {
     cfg.settings.headless = true;
     cfg.max_sessions = max;
     cfg.max_per_owner = max;
-    let m = Manager::new(cfg, Arc::new(|| Some(1)), None);
+    let m = Manager::new(cfg, Arc::new(|| Some(1)));
     let base = format!("http://127.0.0.1:{}", site().await);
     Some(Env { m, base, root })
 }
@@ -126,8 +125,6 @@ async fn open(e: &Env, path: &str, main_world: bool) -> SessionInfo {
             owner: "o",
             workspace: "w",
             generation: Some(1),
-            window_id: "",
-            adapter: AdapterId::Camoufox,
             provider: None,
             auth_profile: None,
             task_id: None,
@@ -853,7 +850,7 @@ async fn uploads_storage_and_cancellation() {
     assert!(started.elapsed() < Duration::from_secs(10));
     let _ = tc;
 
-    // A session of another caller is invisible, and tools on a CDP-less session refuse nothing silently.
+    // A session of another caller is invisible.
     assert!(
         e.m.list_tabs(&Tgt::new("someone-else", Some(1), &a.id))
             .await

@@ -58,8 +58,6 @@ pub struct PreflightReport {
 /// Preflight settings.
 #[derive(Debug, Clone)]
 pub struct PreflightOptions {
-    /// Optional app id of the connector, matched against the mention's `data-id`.
-    pub connector_app_id: Option<String>,
     /// Wait for the surface.
     pub surface_timeout: Duration,
     /// Bound of one script.
@@ -75,7 +73,6 @@ pub struct PreflightOptions {
 impl Default for PreflightOptions {
     fn default() -> Self {
         Self {
-            connector_app_id: None,
             surface_timeout: DEFAULT_SURFACE_TIMEOUT,
             control_timeout: DEFAULT_CONTROL_TIMEOUT,
             poll_interval: DEFAULT_POLL_INTERVAL,
@@ -209,8 +206,7 @@ pub async fn preflight_with(
         r.detail = "no connector name is configured".to_owned();
         return r;
     }
-    let app_id = opts.connector_app_id.as_deref().unwrap_or("");
-    let connector = ConnectorRef { name, app_id };
+    let connector = ConnectorRef { name };
     // Only the `@Connector` mention is requested (an empty prompt body). Send is never part of this function.
     let timing = ComposeTiming {
         menu_wait: opts.mention_menu_wait,

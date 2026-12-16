@@ -7,7 +7,7 @@
 //! agent had are invalidated, so its next action has to look at the page again. Nothing here replays pixel-perfect
 //! input: a pointer position is mapped from the frame to the viewport with the frame and viewport sizes last seen.
 
-use crate::driver::{CfTab, Conn};
+use crate::driver::CfTab;
 use crate::error::BrowserError;
 use crate::manager::{Manager, Session, SessionSummary, lock, now_ms};
 use codemcp_camoufox::{Screencast, ScreencastFrame, ScreencastOptions};
@@ -109,11 +109,7 @@ impl Manager {
         if *s.closing.borrow() {
             return Err(BrowserError::Cancelled);
         }
-        let Conn::Camoufox(c) = &s.conn else {
-            return Err(BrowserError::Unavailable(
-                "only Camoufox sessions have a live view".to_owned(),
-            ));
-        };
+        let c = &s.conn;
         let t = match tab {
             Some(t) => c
                 .tab(t)

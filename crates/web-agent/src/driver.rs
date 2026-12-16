@@ -108,8 +108,6 @@ pub struct TurnRequest {
     pub reasoning_effort: String,
     /// Name of the connector as shown on the site (configured by the user).
     pub connector_name: String,
-    /// Optional app id of the connector, used as an additional way to recognise its mention chip.
-    pub connector_app_id: Option<String>,
     /// Attach the connector (`@Name `) and refuse to send when it is not retained.
     pub require_connector: bool,
 }
@@ -127,7 +125,6 @@ impl std::fmt::Debug for TurnRequest {
             .field("model", &self.model)
             .field("reasoning_effort", &self.reasoning_effort)
             .field("connector_name", &self.connector_name)
-            .field("connector_app_id", &self.connector_app_id)
             .field("require_connector", &self.require_connector)
             .finish()
     }
@@ -761,11 +758,6 @@ impl Driver {
         r.reasoning_effort = r.reasoning_effort.trim().to_owned();
         r.connector_name = r.connector_name.trim().to_owned();
         r.workspace_id = r.workspace_id.trim().to_owned();
-        r.connector_app_id = r
-            .connector_app_id
-            .take()
-            .map(|a| a.trim().to_owned())
-            .filter(|a| !a.is_empty());
         let op = "start";
         if r.require_connector {
             if r.connector_name.is_empty() {
@@ -852,11 +844,7 @@ impl Driver {
         } else {
             ""
         };
-        let app_id = request.connector_app_id.as_deref().unwrap_or("");
-        let route = ConnectorRef {
-            name: connector,
-            app_id,
-        };
+        let route = ConnectorRef { name: connector };
         let timing = ComposeTiming {
             menu_wait: self.opts.mention_menu_wait,
             require_menu: self.opts.require_menu_probe,

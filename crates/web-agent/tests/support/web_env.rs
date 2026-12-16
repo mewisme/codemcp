@@ -1,4 +1,4 @@
-//! The browser + fixture + driver harness shared by the per-site driver tests. When no Chrome/Edge is installed
+//! The browser + fixture + driver harness shared by the per-site driver tests. When Camoufox is not configured
 //! `env` prints SKIPPED and returns `None`, so the tests pass without a browser.
 #![allow(dead_code, missing_docs)]
 
@@ -25,15 +25,13 @@ pub struct Env {
 }
 
 pub async fn env(tag: &str, site: Site, make: MakeSite) -> Option<Env> {
-    let (mgr, adapter) = super::backend::manager(tag)?;
+    let mgr = super::backend::manager(tag)?;
     let fx = Fixture::start(site);
     let info = mgr
         .open(OpenSpec {
             owner: OWNER,
             workspace: "ws1:test",
             generation: Some(1),
-            window_id: "w1",
-            adapter,
             provider: Some("web-test"),
             auth_profile: None,
             task_id: None,

@@ -3,7 +3,7 @@
 #![allow(missing_docs)]
 
 use codemcp_browser::{
-    AdapterId, BrowserError, Config, Manager, OpenExtras, OpenSpec, ProfileChoice, ProfileKind,
+    BrowserError, Config, Manager, OpenExtras, OpenSpec, ProfileChoice, ProfileKind,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -49,7 +49,7 @@ fn manager(root: &Path, exe: PathBuf) -> Manager {
     cfg.settings.headless = true;
     cfg.max_sessions = 6;
     cfg.max_per_owner = 4;
-    Manager::new(cfg, Arc::new(|| Some(1)), None)
+    Manager::new(cfg, Arc::new(|| Some(1)))
 }
 
 fn spec<'a>(owner: &'a str, url: &'a str) -> OpenSpec<'a> {
@@ -57,8 +57,6 @@ fn spec<'a>(owner: &'a str, url: &'a str) -> OpenSpec<'a> {
         owner,
         workspace: "w",
         generation: Some(1),
-        window_id: "",
-        adapter: AdapterId::Camoufox,
         provider: None,
         auth_profile: None,
         task_id: None,
@@ -342,7 +340,7 @@ async fn window_mode_follows_the_profile_and_overrides_need_permission() {
     cfg.settings.allow_private_network = true;
     cfg.settings.camoufox_executable = Some(exe);
     cfg.settings.headless = false;
-    let m = Manager::new(cfg, Arc::new(|| Some(1)), None);
+    let m = Manager::new(cfg, Arc::new(|| Some(1)));
     let url = format!("http://127.0.0.1:{}/", serve().await);
     let rec = m.profiles().create_persisted("modes", true).unwrap();
     m.profiles().grant(&rec.id, "c").unwrap();

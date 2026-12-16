@@ -3,7 +3,7 @@
 #![allow(missing_docs)]
 
 use codemcp_browser::ScreencastOptions;
-use codemcp_browser::{AdapterId, BrowserError, Config, Manager, OpenSpec, ViewerInput};
+use codemcp_browser::{BrowserError, Config, Manager, OpenSpec, ViewerInput};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -51,15 +51,13 @@ async fn a_person_watches_and_controls_a_headless_session() {
     cfg.settings.allow_private_network = true;
     cfg.settings.camoufox_executable = Some(exe);
     cfg.settings.headless = true;
-    let m = Manager::new(cfg, Arc::new(|| Some(1)), None);
+    let m = Manager::new(cfg, Arc::new(|| Some(1)));
     let url = format!("http://127.0.0.1:{}/", serve().await);
     let info = m
         .open(OpenSpec {
             owner: "agent",
             workspace: "w",
             generation: Some(1),
-            window_id: "",
-            adapter: AdapterId::Camoufox,
             provider: None,
             auth_profile: None,
             task_id: None,

@@ -4,7 +4,7 @@
 #![allow(missing_docs)]
 
 use codemcp_browser::{
-    AdapterId, BrowserError, Config, Manager, OpenExtras, OpenSpec, ProfileChoice, ProfileKind,
+    BrowserError, Config, Manager, OpenExtras, OpenSpec, ProfileChoice, ProfileKind,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -50,7 +50,7 @@ fn manager(root: &Path, exe: PathBuf, host_headless: bool) -> Manager {
     cfg.settings.headless = host_headless;
     cfg.max_sessions = 6;
     cfg.max_per_owner = 4;
-    Manager::new(cfg, Arc::new(|| Some(1)), None)
+    Manager::new(cfg, Arc::new(|| Some(1)))
 }
 
 fn spec<'a>(owner: &'a str, url: &'a str) -> OpenSpec<'a> {
@@ -58,8 +58,6 @@ fn spec<'a>(owner: &'a str, url: &'a str) -> OpenSpec<'a> {
         owner,
         workspace: "w",
         generation: Some(1),
-        window_id: "",
-        adapter: AdapterId::Camoufox,
         provider: Some("chatgpt-web"),
         auth_profile: None,
         task_id: None,

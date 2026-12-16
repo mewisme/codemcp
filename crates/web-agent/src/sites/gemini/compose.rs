@@ -18,12 +18,7 @@ async fn read(
     connector: ConnectorRef<'_>,
     timeout: Duration,
 ) -> Result<ComposerState, TabError> {
-    eval(
-        tab,
-        &dom::mentions_js(connector.name, connector.app_id),
-        timeout,
-    )
-    .await
+    eval(tab, &dom::mentions_js(connector.name), timeout).await
 }
 
 /// Clears the composer, requests the mention (`@Name`, wait, Enter) and returns what the composer then holds. When the

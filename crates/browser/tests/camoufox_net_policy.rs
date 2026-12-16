@@ -4,7 +4,7 @@
 //! `CODEMCP_CAMOUFOX_EXE`.
 #![allow(missing_docs)]
 
-use codemcp_browser::{AdapterId, BrowserError, Config, Manager, OpenSpec, Tgt};
+use codemcp_browser::{BrowserError, Config, Manager, OpenSpec, Tgt};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -57,8 +57,6 @@ fn spec<'a>(url: Option<&'a str>) -> OpenSpec<'a> {
         owner: "o",
         workspace: "w",
         generation: Some(1),
-        window_id: "",
-        adapter: AdapterId::Camoufox,
         provider: None,
         auth_profile: None,
         task_id: None,
@@ -81,7 +79,7 @@ async fn the_default_policy_refuses_private_destinations_redirects_sub_requests_
         !cfg.settings.allow_private_network,
         "the default refuses private networks"
     );
-    let m = Manager::new(cfg, Arc::new(|| Some(1)), None);
+    let m = Manager::new(cfg, Arc::new(|| Some(1)));
 
     let secret_hits = Arc::new(AtomicUsize::new(0));
     let secret = serve(String::new(), secret_hits.clone()).await;
@@ -154,7 +152,7 @@ async fn the_default_policy_refuses_private_destinations_redirects_sub_requests_
     cfg.settings.camoufox_executable = std::env::var_os("CODEMCP_CAMOUFOX_EXE").map(Into::into);
     cfg.settings.headless = true;
     cfg.settings.allow_private_network = true;
-    let m = Manager::new(cfg, Arc::new(|| Some(1)), None);
+    let m = Manager::new(cfg, Arc::new(|| Some(1)));
     let open = m
         .open(spec(Some(&format!("{secret_origin}/"))))
         .await

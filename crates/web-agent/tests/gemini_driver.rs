@@ -1,6 +1,6 @@
 //! The Gemini Web adapter + driver against a controlled fixture site (a TEST DOUBLE: only Gemini's signed-out page
 //! could be inspected, everything else in the mock is an UNVERIFIED guess, see `src/sites/gemini/selectors.rs`) in
-//! the machine's own headless Chrome/Edge. When no browser is installed the tests print SKIPPED and pass.
+//! the Camoufox (CODEMCP_CAMOUFOX_EXE). When it is not set the tests print SKIPPED and pass.
 #![allow(missing_docs)]
 
 #[path = "support/backend.rs"]

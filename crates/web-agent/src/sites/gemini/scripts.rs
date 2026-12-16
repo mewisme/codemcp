@@ -85,13 +85,12 @@ pub(super) fn controls_js(model: &str) -> String {
 }
 
 /// Reads the composer's chips and text (read-only).
-pub(super) fn mentions_js(connector: &str, app_id: &str) -> String {
+pub(super) fn mentions_js(connector: &str) -> String {
     render(
         MENTIONS,
         &[
             prelude(),
             ("CONNECTOR", js(connector)),
-            ("APP_ID", js(app_id)),
             ("COMPOSER", js(sel::COMPOSER)),
             ("MENTION", js(sel::MENTION)),
         ],
@@ -154,7 +153,7 @@ mod tests {
             ("auth", auth_js("https://gemini.google.com")),
             ("challenge", challenge_js()),
             ("controls", controls_js("Pro")),
-            ("mentions", mentions_js("PC", "x")),
+            ("mentions", mentions_js("PC")),
             ("menu", menu_js("PC")),
             ("clear", clear_js()),
             ("send", send_js()),
@@ -167,7 +166,7 @@ mod tests {
 
     #[test]
     fn substituted_text_is_never_scanned_for_placeholders() {
-        let s = mentions_js("__COMPOSER__ \"q\" \\ b", "");
+        let s = mentions_js("__COMPOSER__ \"q\" \\ b");
         assert!(s.contains(r#"__COMPOSER__ \"q\" \\ b"#));
     }
 

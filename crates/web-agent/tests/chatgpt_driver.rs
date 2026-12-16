@@ -1,5 +1,5 @@
 //! The ChatGPT Web driver against a controlled fixture site (a TEST DOUBLE imitating the DOM contract) in the
-//! machine's own headless Chrome/Edge. When no browser is installed the tests print SKIPPED and pass.
+//! Camoufox (CODEMCP_CAMOUFOX_EXE). When it is not set the tests print SKIPPED and pass.
 #![allow(missing_docs)]
 
 #[path = "support/backend.rs"]
@@ -33,15 +33,13 @@ async fn env(tag: &str) -> Option<Env> {
 }
 
 async fn env_with(tag: &str, fenced: bool) -> Option<Env> {
-    let (mgr, adapter) = backend::manager(&format!("chatgpt-{tag}"))?;
+    let mgr = backend::manager(&format!("chatgpt-{tag}"))?;
     let fx = Fixture::start();
     let info = mgr
         .open(OpenSpec {
             owner: OWNER,
             workspace: "ws1:test",
             generation: Some(1),
-            window_id: "w1",
-            adapter,
             provider: Some("chatgpt-test"),
             auth_profile: None,
             task_id: None,
@@ -111,7 +109,6 @@ fn request() -> TurnRequest {
         prompt: "Do the delegated task.\n\nWith two paragraphs.".to_owned(),
         workspace_id: "ws1:test".to_owned(),
         connector_name: "CodeMCP".to_owned(),
-        connector_app_id: Some("app://asdk_app_test".to_owned()),
         require_connector: true,
         ..TurnRequest::default()
     }
@@ -209,20 +206,6 @@ async fn missing_connector_blocks_the_send() {
         e.fx.menu_enters(),
         before,
         "Enter must not choose a wrong highlighted entry"
-    );
-    e.fx.set(json!({}));
-    let mut wrong_id = request();
-    wrong_id.connector_app_id = Some("app://asdk_app_other".to_owned());
-    let before = e.fx.menu_enters();
-    e.reset().await;
-    assert_eq!(
-        code(e.driver().start(wrong_id).await),
-        ErrorCode::ConnectorMismatch
-    );
-    assert_eq!(
-        e.fx.menu_enters(),
-        before,
-        "Enter must not choose an entry with another app id"
     );
     assert_eq!((e.fx.clicks(), e.fx.sends().len()), (0, 0));
     // The composer is left empty after a refusal.
@@ -418,7 +401,6 @@ async fn preflight_never_sends() {
     let opts = || PreflightOptions {
         surface_timeout: Duration::from_secs(4),
         poll_interval: Duration::from_millis(50),
-        connector_app_id: Some("app://asdk_app_test".to_owned()),
         mention_menu_wait: Duration::from_millis(250),
         ..PreflightOptions::default()
     };
@@ -426,12 +408,6 @@ async fn preflight_never_sends() {
     let r = preflight_with(e.tab.as_ref(), e.site().as_ref(), "CodeMCP", &opts()).await;
     assert!(r.authenticated && r.surface_ok && r.composer_ok, "{r:?}");
     assert_eq!(r.connector, ConnectorStatus::Verified, "{r:?}");
-    // The owner may type the app id with or without the `app://` prefix.
-    e.reset().await;
-    let mut bare = opts();
-    bare.connector_app_id = Some("asdk_app_test".to_owned());
-    let r2 = preflight_with(e.tab.as_ref(), e.site().as_ref(), "CodeMCP", &bare).await;
-    assert_eq!(r2.connector, ConnectorStatus::Verified, "{r2:?}");
     assert_eq!(r.account.as_ref().unwrap().email, "test@example.com");
     let attrs = &r.mention_attrs[0];
     assert!(
@@ -441,7 +417,10 @@ async fn preflight_never_sends() {
             .any(|a| a == "app-mention-display-name")
     );
     assert!(
-        attrs.matched_on.iter().any(|a| a == "app-mention-path"),
+        attrs
+            .matched_on
+            .iter()
+            .any(|a| a == "app-mention-display-name"),
         "{attrs:?}"
     );
     // the composer was cleared again

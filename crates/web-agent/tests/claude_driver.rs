@@ -1,5 +1,5 @@
 //! The Claude Web adapter + driver against a controlled fixture site (a TEST DOUBLE built from a read-only inspection
-//! of claude.ai) in the machine's own headless Chrome/Edge. When no browser is installed the tests print SKIPPED and
+//! of claude.ai) in the Camoufox (CODEMCP_CAMOUFOX_EXE). When it is not set the tests print SKIPPED and
 //! pass. The fixture's turn markup is an UNVERIFIED guess (see `src/sites/claude/selectors.rs`).
 #![allow(missing_docs)]
 

@@ -1,8 +1,7 @@
-//! What a session drives: a DevTools connection (transitional) or a Camoufox tab over the Juggler pipe.
+//! What a session drives: a Camoufox browser over the Juggler pipe.
 //!
 //! The manager talks to this type only, so the page operations have one shape whatever the engine.
 
-use crate::launch::{CALL, Connection};
 use crate::profile::ProfileLease;
 use codemcp_camoufox::{Browser, Page};
 use serde_json::{Value, json};
@@ -123,7 +122,7 @@ impl CfShared {
 }
 
 /// A Camoufox browser process and the tabs a session owns.
-pub(crate) struct CfConn {
+pub(crate) struct Conn {
     pub browser: Arc<Browser>,
     /// The shared browser of a durable provider profile (`None`: this session owns its browser).
     pub shared: Option<Arc<CfShared>>,
@@ -140,7 +139,7 @@ pub(crate) struct CfConn {
     pub main_world: bool,
 }
 
-impl CfConn {
+impl Conn {
     fn tabs(&self) -> std::sync::MutexGuard<'_, TabSet> {
         self.tabs
             .lock()
@@ -216,251 +215,128 @@ impl CfConn {
     }
 }
 
-/// The engine behind one session.
-pub(crate) enum Conn {
-    /// Chromium over DevTools (Integrated Browser or an installed browser).
-    Cdp(Connection),
-    /// Camoufox over the Juggler pipe.
-    Camoufox(CfConn),
-}
-
 impl Conn {
     pub(crate) fn is_closed(&self) -> bool {
-        match self {
-            Self::Cdp(c) => c.cdp.is_closed(),
-            // A window the person closed ends the session just as a closed browser does.
-            Self::Camoufox(c) => {
-                !c.browser.is_running() || c.tab_list().iter().all(|t| t.page.is_closed())
-            }
-        }
+        // A window the person closed ends the session just as a closed browser does.
+        !self.browser.is_running() || self.tab_list().iter().all(|t| t.page.is_closed())
     }
 
     pub(crate) fn target(&self) -> String {
-        match self {
-            Self::Cdp(c) => c.target.clone(),
-            Self::Camoufox(c) => c.active_id(),
-        }
+        self.active_id()
     }
 
     /// Every tab id of the session.
     pub(crate) fn tab_ids(&self) -> Vec<String> {
-        match self {
-            Self::Cdp(c) => vec![c.target.clone()],
-            Self::Camoufox(c) => c.tab_list().iter().map(|t| t.id.clone()).collect(),
-        }
+        self.tab_list().iter().map(|t| t.id.clone()).collect()
     }
 
     pub(crate) fn pid(&self) -> Option<u32> {
-        match self {
-            Self::Cdp(c) => c.pid(),
-            Self::Camoufox(c) => Some(c.browser.pid()),
-        }
+        Some(self.browser.pid())
     }
 
     pub(crate) async fn shut(&self) {
-        match self {
-            Self::Cdp(c) => c.shut().await,
-            Self::Camoufox(c) => {
-                if let Some(shared) = &c.shared {
-                    // Only this session's tabs go; the browser stays for the profile's other users.
-                    for t in c.tab_list() {
-                        if !t.page.is_closed() {
-                            let _ = t.page.close().await;
-                        }
-                    }
-                    shared.release().await;
-                    return;
-                }
-                c.browser.close().await;
-                if let Some(dir) = &c.remove_dir {
-                    crate::launch::remove_dir(dir).await;
+        if let Some(shared) = &self.shared {
+            // Only this session's tabs go; the browser stays for the profile's other users.
+            for t in self.tab_list() {
+                if !t.page.is_closed() {
+                    let _ = t.page.close().await;
                 }
             }
+            shared.release().await;
+            return;
+        }
+        self.browser.close().await;
+        if let Some(dir) = &self.remove_dir {
+            remove_dir(dir).await;
         }
     }
 
-    /// Evaluates an expression and returns the reply in DevTools shape: `result.value` or `exceptionDetails`.
+    /// Evaluates an expression and returns the reply: `result.value` or `exceptionDetails`.
     pub(crate) async fn eval(
         &self,
         expression: &str,
-        await_promise: bool,
+        _await_promise: bool,
         timeout: Duration,
     ) -> Result<Value, String> {
-        match self {
-            Self::Cdp(c) => {
-                c.cdp
-                    .call(
-                        "Runtime.evaluate",
-                        json!({"expression": expression, "returnByValue": true, "awaitPromise": await_promise}),
-                        Some(&c.page),
-                        timeout,
-                    )
-                    .await
-            }
-            Self::Camoufox(c) => c
-                .active_tab()
-                .page
-                .evaluate_raw(expression, timeout)
-                .await
-                .map_err(|e| e.to_string()),
-        }
+        self.active_tab()
+            .page
+            .evaluate_raw(expression, timeout)
+            .await
+            .map_err(|e| e.to_string())
     }
 
-    /// Starts a navigation. The reply carries `errorText` when the page could not be loaded and `loaderId` when a new
-    /// document replaced the old one; a Camoufox navigation has already waited for the load event.
+    /// Navigates and waits for the load event. The reply carries `loaderId` once a new document replaced the old one.
     pub(crate) async fn navigate(&self, url: &str) -> Result<Value, String> {
-        match self {
-            Self::Cdp(c) => {
-                c.cdp
-                    .call("Page.navigate", json!({"url": url}), Some(&c.page), CALL)
-                    .await
-            }
-            Self::Camoufox(c) => c
-                .active_tab()
-                .page
-                .goto(url, Duration::from_secs(30))
-                .await
-                .map(|_| json!({"loaderId": "camoufox"}))
-                .map_err(|e| e.to_string()),
-        }
+        self.active_tab()
+            .page
+            .goto(url, Duration::from_secs(30))
+            .await
+            .map(|_| json!({"loaderId": "camoufox"}))
+            .map_err(|e| e.to_string())
     }
 
     /// One pointer event: `mouseMoved`, `mousePressed` or `mouseReleased`.
     pub(crate) async fn mouse(&self, kind: &str, x: f64, y: f64) -> Result<(), String> {
-        match self {
-            Self::Cdp(c) => {
-                let mut p =
-                    json!({"type": kind, "x": x, "y": y, "button": "left", "clickCount": 1});
-                if kind == "mouseMoved" {
-                    p["button"] = json!("none");
-                    p["clickCount"] = json!(0);
-                }
-                c.cdp
-                    .call("Input.dispatchMouseEvent", p, Some(&c.page), CALL)
-                    .await
-                    .map(|_| ())
-            }
-            Self::Camoufox(c) => {
-                let kind = match kind {
-                    "mousePressed" => "mousedown",
-                    "mouseReleased" => "mouseup",
-                    _ => "mousemove",
-                };
-                c.active_tab()
-                    .page
-                    .mouse_event(kind, x, y)
-                    .await
-                    .map_err(|e| e.to_string())
-            }
-        }
+        let kind = match kind {
+            "mousePressed" => "mousedown",
+            "mouseReleased" => "mouseup",
+            _ => "mousemove",
+        };
+        self.active_tab()
+            .page
+            .mouse_event(kind, x, y)
+            .await
+            .map_err(|e| e.to_string())
     }
 
     pub(crate) async fn insert_text(&self, text: &str) -> Result<(), String> {
-        match self {
-            Self::Cdp(c) => c
-                .cdp
-                .call(
-                    "Input.insertText",
-                    json!({"text": text}),
-                    Some(&c.page),
-                    CALL,
-                )
-                .await
-                .map(|_| ()),
-            Self::Camoufox(c) => c
-                .active_tab()
-                .page
-                .insert_text(text)
-                .await
-                .map_err(|e| e.to_string()),
-        }
+        self.active_tab()
+            .page
+            .insert_text(text)
+            .await
+            .map_err(|e| e.to_string())
     }
 
     /// Enter pressed (`down`) or released.
     pub(crate) async fn key_enter(&self, down: bool) -> Result<(), String> {
-        match self {
-            Self::Cdp(c) => {
-                let mut p = json!({"type": if down { "keyDown" } else { "keyUp" }, "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13});
-                if down {
-                    p["text"] = json!("\r");
-                }
-                c.cdp
-                    .call("Input.dispatchKeyEvent", p, Some(&c.page), CALL)
-                    .await
-                    .map(|_| ())
-            }
-            Self::Camoufox(c) => c
-                .active_tab()
-                .page
-                .key_event(
-                    if down { "keydown" } else { "keyup" },
-                    "Enter",
-                    "Enter",
-                    13,
-                    None,
-                )
-                .await
-                .map_err(|e| e.to_string()),
-        }
+        self.active_tab()
+            .page
+            .key_event(
+                if down { "keydown" } else { "keyup" },
+                "Enter",
+                "Enter",
+                13,
+                None,
+            )
+            .await
+            .map_err(|e| e.to_string())
     }
 
     /// Base64 PNG of the visible page.
     pub(crate) async fn screenshot(&self, full_page: bool) -> Result<String, String> {
-        match self {
-            Self::Cdp(c) => {
-                let r = c
-                    .cdp
-                    .call(
-                        "Page.captureScreenshot",
-                        json!({"format": "png", "captureBeyondViewport": full_page}),
-                        Some(&c.page),
-                        Duration::from_secs(30),
-                    )
-                    .await?;
-                r["data"]
-                    .as_str()
-                    .map(str::to_owned)
-                    .ok_or_else(|| "no screenshot data".to_owned())
-            }
-            Self::Camoufox(c) => {
-                use base64::Engine as _;
-                let png = c
-                    .active_tab()
-                    .page
-                    .screenshot(full_page)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                Ok(base64::engine::general_purpose::STANDARD.encode(png))
-            }
-        }
+        use base64::Engine as _;
+        let png = self
+            .active_tab()
+            .page
+            .screenshot(full_page)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(base64::engine::general_purpose::STANDARD.encode(png))
     }
 
     /// Whether the session's page still exists on the engine side.
-    pub(crate) async fn page_exists(&self, integrated: bool) -> bool {
-        match self {
-            Self::Camoufox(c) => {
-                c.browser.is_running() && c.tab_list().iter().any(|t| !t.page.is_closed())
-            }
-            Self::Cdp(c) => {
-                if c.cdp.is_closed() {
-                    return false;
-                }
-                if !integrated && c.pid().is_some() {
-                    return true;
-                }
-                match c
-                    .cdp
-                    .call("Target.getTargets", json!({}), None, Duration::from_secs(5))
-                    .await
-                {
-                    Ok(v) => v["targetInfos"].as_array().is_some_and(|a| {
-                        a.iter()
-                            .any(|t| t["targetId"].as_str() == Some(c.target.as_str()))
-                    }),
-                    Err(_) => !c.cdp.is_closed(),
-                }
-            }
+    pub(crate) fn page_exists(&self) -> bool {
+        self.browser.is_running() && self.tab_list().iter().any(|t| !t.page.is_closed())
+    }
+}
+
+/// Removes a directory, retrying while Windows still holds files of an exited process.
+pub(crate) async fn remove_dir(dir: &std::path::Path) {
+    for _ in 0..20 {
+        if tokio::fs::remove_dir_all(dir).await.is_ok() || !dir.exists() {
+            return;
         }
+        tokio::time::sleep(Duration::from_millis(150)).await;
     }
 }
 
@@ -506,7 +382,7 @@ async fn start_browser(
     };
     let cleanup = || async {
         if remove_on_failure {
-            crate::launch::remove_dir(&l.profile).await;
+            remove_dir(&l.profile).await;
         }
     };
     let browser = match Browser::launch(&options).await {
@@ -553,22 +429,22 @@ const START_ATTEMPTS: usize = 3;
 /// better on a second tab) is stopped and started again.
 pub(crate) async fn launch_camoufox(l: CfLaunch) -> Result<Conn, crate::error::BrowserError> {
     use crate::error::BrowserError;
-    let remove_dir = (!l.keep_profile).then(|| l.profile.clone());
+    let removable = (!l.keep_profile).then(|| l.profile.clone());
     let mut last = String::new();
     for _ in 0..START_ATTEMPTS {
-        let (browser, context) = start_browser(&l, remove_dir.is_some()).await?;
+        let (browser, context) = start_browser(&l, removable.is_some()).await?;
         match browser.new_page_in(context.as_deref()).await {
             Ok(page) => {
-                return Ok(Conn::Camoufox(CfConn {
+                return Ok(Conn {
                     browser: Arc::new(browser),
                     shared: None,
                     context,
                     tabs: Mutex::new(first_tab(page)),
                     seq: AtomicU64::new(2),
-                    remove_dir,
+                    remove_dir: removable,
                     _lease: Some(l.lease),
                     main_world: l.main_world,
-                }));
+                });
             }
             Err(e) => {
                 last = e.to_string();
@@ -576,8 +452,8 @@ pub(crate) async fn launch_camoufox(l: CfLaunch) -> Result<Conn, crate::error::B
             }
         }
     }
-    if let Some(dir) = &remove_dir {
-        crate::launch::remove_dir(dir).await;
+    if let Some(dir) = &removable {
+        remove_dir(dir).await;
     }
     Err(BrowserError::Failed(format!(
         "Camoufox opened no tab: {last}"
@@ -633,7 +509,7 @@ pub(crate) async fn shared_conn(
         None => shared.browser.new_default_page().await,
     };
     match page {
-        Ok(page) => Ok(Conn::Camoufox(CfConn {
+        Ok(page) => Ok(Conn {
             browser: shared.browser.clone(),
             main_world: shared.main_world,
             shared: Some(shared),
@@ -642,7 +518,7 @@ pub(crate) async fn shared_conn(
             seq: AtomicU64::new(2),
             remove_dir: None,
             _lease: None,
-        })),
+        }),
         Err(e) => {
             shared.release().await;
             Err(crate::error::BrowserError::Failed(format!(

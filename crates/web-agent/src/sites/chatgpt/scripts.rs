@@ -96,27 +96,25 @@ pub(super) fn controls_js(model: &str, effort_index: i32, effort_label: &str) ->
 }
 
 /// Reads the composer's chips and text (read-only).
-pub(super) fn mentions_js(connector: &str, app_id: &str) -> String {
+pub(super) fn mentions_js(connector: &str) -> String {
     render(
         MENTIONS,
         &[
             prelude(),
             ("CONNECTOR", js(connector)),
-            ("APP_ID", js(app_id)),
             ("COMPOSER", js(sel::COMPOSER)),
             ("MENTION", js(sel::CONNECTOR_MENTION)),
         ],
     )
 }
 
-/// Whether the floating menu's HIGHLIGHTED entry is `connector` (and `app_id` when given); read-only.
-pub(super) fn menu_js(connector: &str, app_id: &str) -> String {
+/// Whether the floating menu's HIGHLIGHTED entry is `connector`; read-only.
+pub(super) fn menu_js(connector: &str) -> String {
     render(
         MENU,
         &[
             prelude(),
             ("CONNECTOR", js(connector)),
-            ("APP_ID", js(app_id)),
             ("COMPOSER", js(sel::COMPOSER)),
         ],
     )
@@ -164,8 +162,8 @@ mod tests {
             auth_js("https://chatgpt.com"),
             challenge_js(),
             controls_js("gpt", 2, "High"),
-            mentions_js("PC", "app://x"),
-            menu_js("PC", "app://x"),
+            mentions_js("PC"),
+            menu_js("PC"),
             clear_js(),
             send_js(),
             stop_js(),
@@ -181,7 +179,7 @@ mod tests {
 
     #[test]
     fn substituted_text_is_never_scanned_for_placeholders() {
-        let s = mentions_js("__COMPOSER__ __SEND__ \"quote\" \\ back", "");
+        let s = mentions_js("__COMPOSER__ __SEND__ \"quote\" \\ back");
         assert!(s.contains(r#"__COMPOSER__ __SEND__ \"quote\" \\ back"#));
     }
 

@@ -52,8 +52,6 @@ use std::time::Duration;
 pub struct ConnectorRef<'a> {
     /// Name as shown on the site (empty: no connector).
     pub name: &'a str,
-    /// Optional app id, an additional way to recognise the mention.
-    pub app_id: &'a str,
 }
 
 /// How the connector mention is requested.
