@@ -70,8 +70,6 @@ export const ACTIONS = {
   "browser.session.closeTab": cmd("codemcp.browser.session.closeTab", "browserTab"),
   "browser.session.restart": cmd("codemcp.browser.session.restart", "browserSession"),
   "browser.viewer.open": cmd("codemcp.browser.viewer.open", "browserSession"),
-  "browser.useCamoufox": cmd("codemcp.browser.useCamoufox"),
-  "browser.setPrivateMode": cmd("codemcp.browser.setPrivateMode"),
   "openai.setCredential": cmd("codemcp.openai.setCredential"),
   "openai.removeCredential": cmd("codemcp.openai.removeCredential"),
   "openai.enable": cmd("codemcp.openai.enable"),

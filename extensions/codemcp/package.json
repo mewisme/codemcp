@@ -1000,18 +1000,6 @@
         "icon": "$(eye)"
       },
       {
-        "command": "codemcp.browser.useCamoufox",
-        "title": "%command.browser.useCamoufox.title%",
-        "category": "%command.category%",
-        "icon": "$(check)"
-      },
-      {
-        "command": "codemcp.browser.setPrivateMode",
-        "title": "%command.browser.setPrivateMode.title%",
-        "category": "%command.category%",
-        "icon": "$(window)"
-      },
-      {
         "command": "codemcp.terminals.open",
         "title": "%command.terminals.open.title%",
         "category": "%command.category%",
@@ -1251,6 +1239,12 @@
               "%config.browser.privateMode.enum.1%"
             ],
             "description": "%config.browser.privateMode.description%"
+          },
+          "codemcp.browser.allowPrivateNetwork": {
+            "type": "boolean",
+            "default": false,
+            "scope": "machine",
+            "description": "%config.browser.allowPrivateNetwork.description%"
           },
           "codemcp.providers.verifyInContext": {
             "type": "boolean",

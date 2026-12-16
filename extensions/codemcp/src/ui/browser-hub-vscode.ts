@@ -3,7 +3,7 @@
 // takes at most one target, checked here against its shape and by the flow against live facts.
 import * as vscode from "vscode";
 import { t } from "../i18n.js";
-import { closeSession, closeTab, createProfile, deleteProfile, grantProfile, openSessionViewer, restartSession, revokeProfile, setPrivateMode, setProfileMode, useCamoufox, type BrowserHubDeps } from "./browser-hub-flow.js";
+import { closeSession, closeTab, createProfile, deleteProfile, grantProfile, openSessionViewer, restartSession, revokeProfile, setProfileMode, type BrowserHubDeps } from "./browser-hub-flow.js";
 import { vscodeBackendsFlowUi } from "./backends-vscode.js";
 
 export const vscodeBrowserHubUi = vscodeBackendsFlowUi;
@@ -23,7 +23,5 @@ export function registerBrowserHubCommands(d: BrowserHubDeps, guard: (what: stri
     reg("session.closeTab", t("ui.browser_hub_vscode.close_the_browser_tab"), (a) => closeTab(d, word(a))),
     reg("session.restart", t("ui.browser_hub_vscode.restart_the_browser_session"), (a) => restartSession(d, word(a))),
     reg("viewer.open", t("ui.browser_hub_vscode.watch_the_browser_session"), (a) => openSessionViewer(d, word(a))),
-    reg("useCamoufox", t("ui.browser_hub_vscode.use_camoufox_for_the_browser_tools"), () => useCamoufox(d)),
-    reg("setPrivateMode", t("ui.browser_hub_vscode.set_the_mode_of_private_sessions"), () => setPrivateMode(d)),
   ];
 }

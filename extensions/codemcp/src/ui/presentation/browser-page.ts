@@ -7,7 +7,7 @@ import { t } from "../../i18n.js";
 import { isCamoufoxSession, toolProfiles, grantRef, type BrowserHub, type ProfileRow, type SessionRow } from "../browser-hub.js";
 import type { UiState } from "../models.js";
 import type { Button } from "./actions.js";
-import type { Badge, Block, GridRow, Item, Tone } from "./blocks.js";
+import type { Badge, Block, Forms, GridRow, Item, Tone } from "./blocks.js";
 import { agoBare, plain } from "./copy.js";
 import { attached } from "./selectors.js";
 import type { AssetFact } from "../../workspace/runtimes-facts.js";
@@ -68,7 +68,7 @@ function overview(st: UiState, hub: BrowserHub | undefined): Block[] {
   if (!hub) return blocks;
   const engine = toolEngine(hub);
   if (engine !== undefined && engine !== "camoufox") {
-    blocks.push({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.browser_page.the_browser_tools_do_not_use_camoufox_yet"), text: t("presentation.browser_page.they_still_use_another_browser_engine_choose_camoufox_in_settings"), actions: [{ label: t("presentation.browser_page.use_camoufox"), icon: "check", action: "browser.useCamoufox", primary: true }] });
+    blocks.push({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.browser_page.the_browser_tools_do_not_use_camoufox_yet"), text: t("presentation.browser_page.they_still_use_another_browser_engine_choose_camoufox_in_settings"), actions: [{ label: t("presentation.pages.settings"), icon: "settings-gear", route: "settings" }] });
   }
   const tabsOpen = hub.sessions.reduce((n, s) => n + s.tabIds.length, 0);
   const watched = hub.sessions.reduce((n, s) => n + s.viewers, 0);
@@ -213,23 +213,18 @@ function sessions(st: UiState, hub: BrowserHub | undefined): Block[] {
 
 // ------------------------------------------------------------------------------------------------ settings
 
-function settings(st: UiState, hub: BrowserHub | undefined): Block[] {
+function settings(st: UiState, hub: BrowserHub | undefined, forms: Forms): Block[] {
   if (!hub) return unavailable(st);
-  const engine = toolEngine(hub);
   const blocks: Block[] = [];
+  const form = forms.get("settings.camoufox");
+  if (form) blocks.push({ t: "form", form });
   blocks.push({ t: "facts", items: [
-    { k: t("presentation.browser_page.browser_engine"), v: engine === "camoufox" ? t("presentation.browser_page.camoufox") : engine === undefined ? t("common.not_reported") : t("presentation.browser_page.another_engine_not_camoufox") },
-    { k: t("presentation.browser_page.private_sessions_start"), v: hub.status?.privateHeadless === undefined ? t("common.not_reported") : modeWord(hub.status.privateHeadless) },
     { k: t("presentation.browser_page.sessions_at_once"), v: hub.limits ? String(hub.limits.maxSessions) : t("common.not_reported") },
     { k: t("presentation.browser_page.sessions_of_one_caller"), v: hub.limits ? String(hub.limits.maxPerOwner) : t("common.not_reported") },
     { k: t("presentation.browser_page.tabs_in_a_session"), v: hub.limits ? String(hub.limits.maxTabs) : t("common.not_reported") },
   ] });
   blocks.push({ t: "text", small: true, text: t("presentation.browser_page.the_limits_are_fixed_by_the_gateway_a_browser_tool_may_ask_for_the_other_mode_only_on_a_profile_that_allows_it") });
-  blocks.push({ t: "buttons", label: t("presentation.browser_page.browser_settings"), items: [
-    { label: t("presentation.browser_page.use_camoufox"), icon: "check", action: "browser.useCamoufox", ...(engine === "camoufox" ? { disabledReason: t("presentation.browser_page.the_browser_tools_already_use_camoufox") } : { primary: true }) },
-    { label: t("presentation.browser_page.set_the_mode_of_private_sessions"), icon: "window", action: "browser.setPrivateMode" },
-    { label: t("presentation.browser_page.open_runtimes_assets"), icon: "cloud-download", route: "runtimes" },
-  ] });
+  blocks.push({ t: "buttons", label: t("presentation.browser_page.browser_program"), items: [{ label: t("presentation.browser_page.open_runtimes_assets"), icon: "cloud-download", route: "runtimes" }] });
   return blocks;
 }
 
@@ -238,8 +233,8 @@ function unavailable(st: UiState): Block[] {
   return [{ t: "banner", tone: "neutral", icon: st.browserHubError ? "warning" : "sync", title: st.browserHubError ? t("presentation.browser_page.the_browser_hub_is_unavailable") : t("common.checking"), ...(st.browserHubError ? { text: plain(st.browserHubError, 240) } : {}) }];
 }
 
-export function browserBlocks(st: UiState, tab: BrowserTab = "overview"): Block[] {
+export function browserBlocks(st: UiState, tab: BrowserTab = "overview", forms: Forms = new Map()): Block[] {
   const hub = st.browserHub;
-  const body = tab === "profiles" ? profiles(st, hub) : tab === "sessions" ? sessions(st, hub) : tab === "settings" ? settings(st, hub) : overview(st, hub);
+  const body = tab === "profiles" ? profiles(st, hub) : tab === "sessions" ? sessions(st, hub) : tab === "settings" ? settings(st, hub, forms) : overview(st, hub);
   return [tabs(tab, hub), ...body];
 }

@@ -138,6 +138,7 @@ export interface Messages {
   "forms.host.workspace_trust_is_off_for_this": undefined;
   "forms.registry.a_key_or_token_has_no": undefined;
   "forms.registry.a_loopback_only_endpoint_protected_by": undefined;
+  "forms.registry.a_page_the_browser_opens_could_then_reach_localhost_and_other_services_on_this_machine_and_network": undefined;
   "forms.registry.access_audience_aud": undefined;
   "forms.registry.access_cloudflare_access_verifies_every_caller": undefined;
   "forms.registry.access_team_domain": undefined;
@@ -146,7 +147,10 @@ export interface Messages {
   "forms.registry.allow_codemcp_to_start_the_installed": undefined;
   "forms.registry.allow_codemcp_to_start_this_program": undefined;
   "forms.registry.allow_installed_browser": undefined;
+  "forms.registry.allow_private_addresses": undefined;
+  "forms.registry.allow_private_network_addresses": undefined;
   "forms.registry.allow_structural_search_grammar_downloads": undefined;
+  "forms.registry.allow_the_browser_to_reach_your_network": undefined;
   "forms.registry.allowed_browser_origins": undefined;
   "forms.registry.allowed_callers": undefined;
   "forms.registry.also_store_the_input_of_each": undefined;
@@ -158,6 +162,7 @@ export interface Messages {
   "forms.registry.browser_and_sign_in_checks": undefined;
   "forms.registry.browser_backend": undefined;
   "forms.registry.browser_origins_https_allowed_to_call": undefined;
+  "forms.registry.browser_settings": undefined;
   "forms.registry.bun_release_channel": undefined;
   "forms.registry.callers_cannot_contain_spaces_or_control": undefined;
   "forms.registry.camoufox_installed_by_codemcp": undefined;
@@ -208,6 +213,7 @@ export interface Messages {
   "forms.registry.latest_release": undefined;
   "forms.registry.let_check_read_inside_your_own": undefined;
   "forms.registry.let_less_common_language_grammars_be": undefined;
+  "forms.registry.let_the_browser_tools_open_addresses_on_your_own_network": undefined;
   "forms.registry.lets_the_eval_tool_run_javascript": undefined;
   "forms.registry.lets_the_eval_tool_run_python": undefined;
   "forms.registry.local_mcp_over_http": undefined;
@@ -566,12 +572,11 @@ export interface Messages {
   "presentation.browser_page.a_session_is_one_browser_an_agent_or_a_provider_has_open_watching_it_never_changes_whether_it_has_a_window": undefined;
   "presentation.browser_page.a_session_keeps_at_least_one_tab": undefined;
   "presentation.browser_page.an_agent_backend_owns_this_profile_s_mode": undefined;
-  "presentation.browser_page.another_engine_not_camoufox": undefined;
   "presentation.browser_page.being_watched": { count: number };
   "presentation.browser_page.browser_engine": undefined;
   "presentation.browser_page.browser_in_numbers": undefined;
+  "presentation.browser_page.browser_program": undefined;
   "presentation.browser_page.browser_sections": undefined;
-  "presentation.browser_page.browser_settings": undefined;
   "presentation.browser_page.caller": undefined;
   "presentation.browser_page.callers_with_access": { count: number };
   "presentation.browser_page.camoufox": undefined;
@@ -622,7 +627,6 @@ export interface Messages {
   "presentation.browser_page.sessions": undefined;
   "presentation.browser_page.sessions_at_once": undefined;
   "presentation.browser_page.sessions_of_one_caller": undefined;
-  "presentation.browser_page.set_the_mode_of_private_sessions": undefined;
   "presentation.browser_page.show_the_window": undefined;
   "presentation.browser_page.signing_in_to_a_provider_is_done_under_agent_backends_not_here": undefined;
   "presentation.browser_page.starts_mode": { mode: Arg };
@@ -634,12 +638,10 @@ export interface Messages {
   "presentation.browser_page.the_agent_s_current_tab": undefined;
   "presentation.browser_page.the_browser_hub_is_unavailable": undefined;
   "presentation.browser_page.the_browser_is_being_installed_progress_is_on_the_runtimes_page": undefined;
-  "presentation.browser_page.the_browser_tools_already_use_camoufox": undefined;
   "presentation.browser_page.the_browser_tools_do_not_use_camoufox_yet": undefined;
   "presentation.browser_page.the_limits_are_fixed_by_the_gateway_a_browser_tool_may_ask_for_the_other_mode_only_on_a_profile_that_allows_it": undefined;
   "presentation.browser_page.the_session_is_closing": undefined;
   "presentation.browser_page.they_still_use_another_browser_engine_choose_camoufox_in_settings": undefined;
-  "presentation.browser_page.use_camoufox": undefined;
   "presentation.browser_page.version": undefined;
   "presentation.browser_page.who_may_use_which_profile": undefined;
   "presentation.browser_page.without_one_every_browser_session_starts_private_and_leaves_nothing_behind": undefined;
@@ -2174,7 +2176,6 @@ export interface Messages {
   "ui.browser_hub_flow.deleted_the_profile": { label: Arg };
   "ui.browser_hub_flow.give_a_caller_access": undefined;
   "ui.browser_hub_flow.give_a_caller_access_to_a_profile": undefined;
-  "ui.browser_hub_flow.how_should_a_private_session_start": undefined;
   "ui.browser_hub_flow.how_should_the_profile_start": undefined;
   "ui.browser_hub_flow.how_should_the_profile_start_2": { label: Arg };
   "ui.browser_hub_flow.it_deletes_the_cookies_and_sign_ins_and_closes_open_sessions": { count: number };
@@ -2188,12 +2189,9 @@ export interface Messages {
   "ui.browser_hub_flow.only_camoufox_sessions_have_a_live_view": undefined;
   "ui.browser_hub_flow.open_sessions_are_not_touched": undefined;
   "ui.browser_hub_flow.pages_and_unsaved_state_in_them_are_lost": undefined;
-  "ui.browser_hub_flow.private_sessions_start_with_a_window": undefined;
-  "ui.browser_hub_flow.private_sessions_start_without_a_window": undefined;
   "ui.browser_hub_flow.restart_a_session_in_the_other_mode": undefined;
   "ui.browser_hub_flow.restart_in_mode": { mode: Arg };
   "ui.browser_hub_flow.restart_the_sessions_now": undefined;
-  "ui.browser_hub_flow.sessions_that_are_open_keep_their_mode": undefined;
   "ui.browser_hub_flow.take_access_away": undefined;
   "ui.browser_hub_flow.take_access_away_from": { who: Arg };
   "ui.browser_hub_flow.that_access_no_longer_exists": undefined;
@@ -2204,8 +2202,6 @@ export interface Messages {
   "ui.browser_hub_flow.the_browser_is_closed_and_the_profile_starts_in_the_other_mode_from_now_on_pages_forms_and_unsaved_state_in_sessions_are_lost": { count: number };
   "ui.browser_hub_flow.the_browser_profiles_could_not_be_read": undefined;
   "ui.browser_hub_flow.the_browser_sessions_could_not_be_read": undefined;
-  "ui.browser_hub_flow.the_browser_tools_already_use_camoufox": undefined;
-  "ui.browser_hub_flow.the_browser_tools_use_camoufox_from_now_on": undefined;
   "ui.browser_hub_flow.the_caller_can_no_longer_open_the_profile": undefined;
   "ui.browser_hub_flow.the_caller_can_no_longer_open_the_profile_and_its_sessions_are_closed": { count: number };
   "ui.browser_hub_flow.the_caller_may_now_open_the_profile": { label: Arg };
@@ -2236,9 +2232,7 @@ export interface Messages {
   "ui.browser_hub_vscode.delete_the_browser_profile": undefined;
   "ui.browser_hub_vscode.give_access_to_the_browser_profile": undefined;
   "ui.browser_hub_vscode.restart_the_browser_session": undefined;
-  "ui.browser_hub_vscode.set_the_mode_of_private_sessions": undefined;
   "ui.browser_hub_vscode.take_access_to_the_browser_profile_away": undefined;
-  "ui.browser_hub_vscode.use_camoufox_for_the_browser_tools": undefined;
   "ui.browser_hub_vscode.watch_the_browser_session": undefined;
   "ui.browser_settings.a_chromium_based_browser_you_enabled": undefined;
   "ui.browser_settings.cannot_be_used": { name: Arg; used: Arg };
@@ -3202,6 +3196,8 @@ export interface Messages {
   "web.forms.sections.access_policy": undefined;
   "web.forms.sections.authentication": undefined;
   "web.forms.sections.browser_mode": undefined;
+  "web.forms.sections.browser_network": undefined;
+  "web.forms.sections.browser_sessions": undefined;
   "web.forms.sections.bun": undefined;
   "web.forms.sections.cleanup": undefined;
   "web.forms.sections.cloudflare": undefined;

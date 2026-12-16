@@ -230,10 +230,9 @@
   "command.browser.session.closeTab.title": "Đóng một thẻ trình duyệt",
   "command.browser.session.restart.title": "Khởi động lại phiên trình duyệt ở chế độ còn lại",
   "command.browser.viewer.open.title": "Xem một phiên trình duyệt",
-  "command.browser.useCamoufox.title": "Dùng Camoufox cho các công cụ trình duyệt",
-  "command.browser.setPrivateMode.title": "Đặt chế độ của phiên trình duyệt riêng tư",
   "config.browser.backend.enum.2": "Trình duyệt Camoufox (mặc định) do CodeMCP cài trong Runtimes & Assets. Nếu thiếu thì không khởi chạy gì khác.",
   "config.browser.privateMode.enum.0": "Không có cửa sổ (mặc định). Trình duyệt chạy nền; bạn có thể xem nó trên trang Trình duyệt.",
   "config.browser.privateMode.enum.1": "Một cửa sổ hiển thị.",
-  "config.browser.privateMode.description": "Chế độ mà một phiên trình duyệt riêng tư bắt đầu khi công cụ không yêu cầu chế độ nào. Phiên đang mở giữ nguyên chế độ của nó."
+  "config.browser.privateMode.description": "Chế độ mà một phiên trình duyệt riêng tư bắt đầu khi công cụ không yêu cầu chế độ nào. Phiên đang mở giữ nguyên chế độ của nó.",
+  "config.browser.allowPrivateNetwork.description": "Cho phép công cụ trình duyệt mở các địa chỉ trong mạng của bạn (localhost, 192.168.x.x, tên nội bộ). Mặc định tắt; khi bật, trang mà trình duyệt mở có thể truy cập các dịch vụ trên máy này."
 }

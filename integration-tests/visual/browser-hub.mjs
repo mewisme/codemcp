@@ -33,7 +33,7 @@ const ed = await launch({
   extensionDevelopmentPath: join(root, "extensions/codemcp"),
   width: 1440, height: 900, theme: "dark",
   // The window must be able to show a headed browser, so the host is not forced headless; private sessions start headless.
-  settings: { "codemcp.language": locale, "codemcp.browser.backend": "camoufox", "codemcp.browser.headless": false, "codemcp.browser.privateMode": "headless" },
+  settings: { "codemcp.language": locale, "codemcp.browser.backend": "camoufox", "codemcp.browser.headless": false, "codemcp.browser.privateMode": "headless", "codemcp.browser.allowPrivateNetwork": true },
 });
 const shot = (name) => screenshot(ed, join(out, `${name}.png`));
 const check = async (name, fn) => {
@@ -53,11 +53,17 @@ const tab = async (label) => {
   });
   await sleep(1200);
 };
+// A form control by its data-key, with real pointer events (Radix toggles and tabs ignore element.click()).
+const clickKey = (key) => withCC(ed, async (p) => {
+  const r = await p.eval(`(() => { const b = document.querySelector('[data-key="${key}"]'); if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+  if (!r) throw new Error(`no control ${key}`);
+  for (const [type, extra] of [["mouseMoved", {}], ["mousePressed", { button: "left", clickCount: 1 }], ["mouseReleased", { button: "left", clickCount: 1 }]]) await p.cdp.send("Input.dispatchMouseEvent", { type, ...r, ...extra });
+});
 const press = (label, scope) => withCC(ed, async (p) => { const ok = await pressText(p, label, scope); if (!ok) throw new Error(`no enabled "${label}" control`); });
 
 // ---- the page's own dialogs (confirmation, typed value, list) ---------------------------------------------------------------
 const dialog = (p) => p.eval(`(() => { const d = [...document.querySelectorAll('[role=alertdialog],[role=dialog]')].find((e) => e.getBoundingClientRect().width > 0); return d ? d.innerText : null; })()`);
-async function dialogText() { for (let i = 0; i < 40; i++) { const t = await withCC(ed, dialog); if (t) return t; await sleep(250); } const seen = await withCC(ed, (p) => p.eval(`document.body.innerText.slice(-500)`)); throw new Error(`no dialog opened; notices on the page: ${seen}`); }
+async function dialogText() { for (let i = 0; i < 160; i++) { const t = await withCC(ed, dialog); if (t) return t; await sleep(250); } const seen = await withCC(ed, (p) => p.eval(`document.body.innerText.slice(-500)`)); throw new Error(`no dialog opened; notices on the page: ${seen}`); }
 const answerConfirm = (button) => withCC(ed, async (p) => { const ok = await p.eval(`(() => { const d = [...document.querySelectorAll('[role=alertdialog],[role=dialog]')].find((e) => e.getBoundingClientRect().width > 0); const b = d && [...d.querySelectorAll('button')].find((x) => x.textContent.trim().startsWith(${JSON.stringify(button)})); if (!b) return false; b.click(); return true; })()`); if (!ok) throw new Error(`no "${button}" button in the dialog`); });
 const typeInDialog = (value) => withCC(ed, async (p) => { await p.eval(`(() => { const i = document.querySelector('[role=dialog] input'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set; set.call(i, ${JSON.stringify(value)}); i.dispatchEvent(new Event("input", { bubbles: true })); })()`); await sleep(200); const ok = await p.eval(`(() => { const d = document.querySelector('[role=dialog]'); const b = [...d.querySelectorAll('button')].filter((x) => !x.disabled).pop(); b.click(); return true; })()`); assert(ok, "no confirm button"); });
 const chooseOption = (label) => withCC(ed, async (p) => { const ok = await p.eval(`(() => { const o = [...document.querySelectorAll('[role=option]')].find((x) => x.innerText.trim().startsWith(${JSON.stringify(label)})); if (!o) return false; o.click(); return true; })()`); if (!ok) throw new Error(`no option "${label}"`); });
@@ -146,6 +152,8 @@ try {
       await answerConfirm(locale === "en" ? "Take access away" : "Thu hồi");
       await until(async () => !/hub-qa-caller/.test(await text()), 15000, "the grant to be gone");
       // Deleting asks first and says it cannot be undone.
+      // The page redraws once more after a change; a press that lands during that redraw is lost, so let it settle.
+      await sleep(1500);
       await press(locale === "en" ? "Delete the profile" : "Xóa hồ sơ");
       const del = await dialogText();
       assert(/cannot be undone|không thể hoàn tác/i.test(del), `the deletion names the loss: ${del}`);
@@ -207,8 +215,12 @@ try {
     await check("a session with a window shows the Focus window card instead of a stream, and the page closes it after asking", async () => {
       await backToCC();
       assert(!/\/9j\//.test(await text()), "no picture data in the Control Center");
-      await runCommand(ed, "CodeMCP: Set the Mode of Private Browser Sessions");
-      await answerChoice(locale === "en" ? "Headed" : "Có cửa sổ");
+      // The mode of private sessions is a setting of the Browser page: choose "with a window" there and save.
+      await tab(locale === "en" ? "Settings" : "Cài đặt");
+      await clickKey("field:settings.camoufox:browser.privateMode:headed");
+      await sleep(500);
+      await clickKey("save:settings.camoufox");
+      await sleep(1500);
       const opened = await approved("browser_open", { url: base });
       expectOk(opened, "browser_open");
       assert(opened.structuredContent.headless === false, `the private session starts with a window: ${JSON.stringify(opened.structuredContent)}`);
@@ -234,11 +246,14 @@ try {
       return { asked: ask.slice(0, 160) };
     });
 
-    await check("Settings shows the engine, the private-session mode and the gateway limits", async () => {
+    await check("Settings is a form of cards: the private-session mode, the network switch, the gateway limits, and no switch-engine button", async () => {
       await backToCC();
       await tab(locale === "en" ? "Settings" : "Cài đặt");
       const t = await text();
-      assert(/Camoufox/.test(t) && /\b8\b/.test(t) && /\b10\b/.test(t), `engine and limits: ${t.slice(0, 400)}`);
+      assert(/\b8\b/.test(t) && /\b10\b/.test(t), `limits: ${t.slice(0, 400)}`);
+      const rows = await withCC(ed, (p) => p.eval(`["browser.privateMode", "browser.allowPrivateNetwork"].map((id) => !!document.querySelector('main [data-field="' + id + '"]'))`));
+      assert(rows.every(Boolean), `form rows: ${JSON.stringify(rows)}`);
+      assert(!/Use Camoufox|Dùng Camoufox/.test(t), "a switch-engine button is still shown");
       await shot("08-settings");
       return {};
     });

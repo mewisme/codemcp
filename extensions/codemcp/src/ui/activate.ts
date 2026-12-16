@@ -366,13 +366,14 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       externalExecutable: exe === "" ? null : exe,
       headless: c.get<boolean>("browser.headless", false),
       privateHeadless: c.get<string>("browser.privateMode", "headless") !== "headed",
+      allowPrivateNetwork: c.get<boolean>("browser.allowPrivateNetwork", false),
       verifyInContext: c.get<boolean>("providers.verifyInContext", true),
     };
     const key = `${link.pid}:${JSON.stringify(payload)}`;
     if (!force && key === browserSyncedFor) return;
     browserSyncedFor = key;
     void coordination.request("accounts.configure", { verifyInContext: payload.verifyInContext }).catch((err: unknown) => { browserSyncedFor = ""; log(`provider settings were not applied: ${problem(err)}`); });
-    void coordination.request("browser.configure", { backend: payload.backend, externalEnabled: payload.externalEnabled, externalExecutable: payload.externalExecutable, headless: payload.headless, privateHeadless: payload.privateHeadless }).catch((err: unknown) => { browserSyncedFor = ""; log(`browser settings were not applied: ${problem(err)}`); });
+    void coordination.request("browser.configure", { backend: payload.backend, externalEnabled: payload.externalEnabled, externalExecutable: payload.externalExecutable, headless: payload.headless, privateHeadless: payload.privateHeadless, allowPrivateNetwork: payload.allowPrivateNetwork }).catch((err: unknown) => { browserSyncedFor = ""; log(`browser settings were not applied: ${problem(err)}`); });
   };
 
   // The browser program (Camoufox) is provisioned here, in the half that owns the gateway: its own manager and storage, separate from

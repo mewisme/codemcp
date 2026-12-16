@@ -230,10 +230,9 @@
   "command.browser.session.closeTab.title": "Close a Browser Tab",
   "command.browser.session.restart.title": "Restart a Browser Session in the Other Mode",
   "command.browser.viewer.open.title": "Watch a Browser Session",
-  "command.browser.useCamoufox.title": "Use Camoufox for the Browser Tools",
-  "command.browser.setPrivateMode.title": "Set the Mode of Private Browser Sessions",
   "config.browser.backend.enum.2": "The Camoufox (default) browser that CodeMCP installs under Runtimes & Assets. Nothing else is started if it is missing.",
   "config.browser.privateMode.enum.0": "No window (default). The browser works in the background; you can watch it from the Browser page.",
   "config.browser.privateMode.enum.1": "A visible window.",
-  "config.browser.privateMode.description": "The mode a private browser session starts in when the tool does not ask for one. A session that is already open keeps its mode."
+  "config.browser.privateMode.description": "The mode a private browser session starts in when the tool does not ask for one. A session that is already open keeps its mode.",
+  "config.browser.allowPrivateNetwork.description": "Let the browser tools open addresses on your own network (localhost, 192.168.x.x, internal names). Off by default; a page the browser opens could then reach services on this machine."
 }

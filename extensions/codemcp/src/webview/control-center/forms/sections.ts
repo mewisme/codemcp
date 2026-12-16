@@ -51,6 +51,10 @@ const sections: Record<string, readonly SectionSpec[]> = {
     { id: "cloudflare", label: () => t("web.forms.sections.cloudflare"), fields: ["cloudflare.named.hostname", "cloudflare.named.enabled"] },
     { id: "access", label: () => t("web.forms.sections.access_policy"), fields: ["cloudflare.named.authMode", "cloudflare.named.teamDomain", "cloudflare.named.audience", "cloudflare.named.allowedCallers", "cloudflare.named.scopes", "cloudflare.named.allowedOrigins"] },
   ],
+  "settings.camoufox": [
+    { id: "sessions", label: () => t("web.forms.sections.browser_sessions"), fields: ["browser.privateMode"] },
+    { id: "network", label: () => t("web.forms.sections.browser_network"), fields: ["browser.allowPrivateNetwork"] },
+  ],
   "settings.browser": [
     { id: "mode", label: () => t("web.forms.sections.browser_mode"), fields: ["browser.backend", "browser.privateMode"] },
     { id: "installed", label: () => t("web.forms.sections.installed_browser"), fields: ["browser.external.enabled", "browser.external.executablePath", "browser.headless"] },

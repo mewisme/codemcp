@@ -54,7 +54,6 @@ describe("Overview says honestly whether Camoufox can run", () => {
   it("is ready with its version, and the tools use it", () => {
     const j = page(st(hub()), "overview");
     expect(j).toContain("Camoufox 152.0.4 is ready");
-    expect(j).not.toContain("browser.useCamoufox");
   });
   it("points to Runtimes & Assets when the program is missing, downloading, failed or unsupported, and never says ready", () => {
     for (const [a, words] of [[asset({ state: "missing", gone: true, installedCount: 0 }), "Not installed"], [asset({ state: "downloading", gone: true }), "Downloading"], [asset({ state: "failed", gone: true, error: { code: "x", message: "the digest did not match" } }), "the digest did not match"], [asset({ state: "unsupported", gone: true, unsupportedReason: "no build for this platform" }), "no build for this platform"]] as const) {
@@ -70,9 +69,10 @@ describe("Overview says honestly whether Camoufox can run", () => {
   it("is offline-honest: a program that is ready but could not be rechecked says so", () => {
     expect(page(st(hub({ camoufox: asset({ offline: true }) })), "overview")).toContain("Ready (offline)");
   });
-  it("offers Camoufox when the tools use another engine, and disables Test until it is installed and chosen", () => {
+  it("warns, with a way to Settings and no switch button, when the saved setting selects another engine, and disables Test until it is installed and chosen", () => {
     const other = browserBlocks(st(hub({ status: { backend: "integrated", externalEnabled: false, adapters: [], sessions: [] } })), "overview");
-    expect(buttons(other).find((b) => b.action === "browser.useCamoufox")).toMatchObject({ primary: true });
+    expect(JSON.stringify(other)).toContain("do not use Camoufox yet");
+    expect(buttons(other).find((b) => b.route === "settings")).toBeTruthy();
     expect(buttons(other).find((b) => b.action === "browser.test")?.disabledReason).toBeTruthy();
     expect(buttons(browserBlocks(st(hub()), "overview")).find((b) => b.action === "browser.test")?.disabledReason).toBeUndefined();
   });
@@ -159,14 +159,14 @@ describe("Sessions offers the viewer, recovery and honest disabled reasons", () 
 });
 
 describe("Settings", () => {
-  it("shows the engine, the default mode of private sessions and the gateway's limits, and the buttons that change them", () => {
-    const blocks = browserBlocks(st(hub()), "settings");
+  it("shows the settings form first, then the gateway's limits, and has no button that switches the engine or the mode", () => {
+    const form = { formId: "settings.camoufox", title: "Browser", fields: [] } as never;
+    const blocks = browserBlocks(st(hub()), "settings", new Map([["settings.camoufox", form]]));
     const j = JSON.stringify(blocks);
-    expect(j).toMatch(/"k":"Browser engine","v":"Camoufox"/);
-    expect(j).toMatch(/"k":"Private sessions start","v":"Headless"/);
+    expect(blocks.find((b) => b.t === "form")).toBeDefined();
     expect(j).toMatch(/"k":"Sessions at once","v":"8"/);
-    expect(buttons(blocks).find((b) => b.action === "browser.useCamoufox")?.disabledReason).toContain("already use Camoufox");
-    expect(buttons(blocks).some((b) => b.action === "browser.setPrivateMode")).toBe(true);
+    expect(j).not.toContain("browser.useCamoufox");
+    expect(j).not.toContain("browser.setPrivateMode");
   });
   it("reports a fact the gateway did not send as not reported, not as a guess", () => {
     const j = page(st(hub({ limits: undefined, status: undefined })), "settings");

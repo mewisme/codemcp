@@ -1,6 +1,6 @@
 // The Browser hub commands: what they ask, what they send, and that nothing destructive happens without an explicit answer.
 import { describe, expect, it } from "vitest";
-import { closeSession, closeTab, createProfile, deleteProfile, grantProfile, openSessionViewer, restartSession, revokeProfile, setPrivateMode, setProfileMode, useCamoufox, validateLabel, validatePrincipal, type BrowserHubDeps } from "../src/ui/browser-hub-flow.js";
+import { closeSession, closeTab, createProfile, deleteProfile, grantProfile, openSessionViewer, restartSession, revokeProfile, setProfileMode, validateLabel, validatePrincipal, type BrowserHubDeps } from "../src/ui/browser-hub-flow.js";
 import { grantRef, type BrowserHub, type ProfileRow, type SessionRow } from "../src/ui/browser-hub.js";
 import { isDangerButton } from "../src/ui/danger-buttons.js";
 import { state } from "./support/ui-state.js";
@@ -180,19 +180,3 @@ describe("sessions and tabs", () => {
   });
 });
 
-describe("settings", () => {
-  it("selects Camoufox once and says so when it already is", async () => {
-    const r = rig({}, { settings: { "browser.backend": "integrated" } });
-    await useCamoufox(r.d);
-    await useCamoufox(r.d);
-    expect(r.updates).toEqual([["browser.backend", "camoufox"]]);
-  });
-  it("changes the mode of private sessions only when another one is chosen", async () => {
-    const same = rig({}, { choices: [pickValue("headless")] });
-    await setPrivateMode(same.d);
-    expect(same.updates).toEqual([]);
-    const other = rig({}, { choices: [pickValue("headed")] });
-    await setPrivateMode(other.d);
-    expect(other.updates).toEqual([["browser.privateMode", "headed"]]);
-  });
-});

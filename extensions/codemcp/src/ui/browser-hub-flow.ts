@@ -243,22 +243,3 @@ export async function openSessionViewer(d: BrowserHubDeps, id: string | undefine
   if (!isCamoufoxSession(s)) { d.ui.warn(t("ui.browser_hub_flow.only_camoufox_sessions_have_a_live_view")); return; }
   await d.openViewer(s.sessionId);
 }
-
-/** Selects Camoufox as the engine of the browser tools. */
-export async function useCamoufox(d: BrowserHubDeps): Promise<void> {
-  if (d.setting<string>("browser.backend") === "camoufox") { d.ui.info(t("ui.browser_hub_flow.the_browser_tools_already_use_camoufox")); return; }
-  await d.update("browser.backend", "camoufox");
-  d.ui.info(t("ui.browser_hub_flow.the_browser_tools_use_camoufox_from_now_on"));
-}
-
-/** The mode a private session starts in when the caller names none. A change applies to sessions opened afterwards. */
-export async function setPrivateMode(d: BrowserHubDeps): Promise<void> {
-  const current = d.setting<string>("browser.privateMode") === "headed" ? "headed" : "headless";
-  const pick = await d.ui.choose<"headless" | "headed">(t("ui.browser_hub_flow.how_should_a_private_session_start"), t("ui.browser_hub_flow.sessions_that_are_open_keep_their_mode"), [
-    { label: t("presentation.browser_page.headless"), description: current === "headless" ? t("ui.browser_hub_flow.current") : t("ui.browser_hub_flow.no_window_and_the_default_for_tools"), value: "headless" },
-    { label: t("presentation.browser_page.headed"), description: current === "headed" ? t("ui.browser_hub_flow.current") : t("ui.browser_hub_flow.a_window_you_can_see_and_use"), value: "headed" },
-  ]);
-  if (pick === undefined || pick === current) return;
-  await d.update("browser.privateMode", pick);
-  d.ui.info(pick === "headless" ? t("ui.browser_hub_flow.private_sessions_start_without_a_window") : t("ui.browser_hub_flow.private_sessions_start_with_a_window"));
-}
