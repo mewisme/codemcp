@@ -551,8 +551,18 @@ export class AssetManager {
   private async lookup(def: AssetDefinition, channel: AssetChannel, st: StoredState, force: boolean, signal: AbortSignal): Promise<ResolvedRelease> {
     if (channel === "pinned") {
       if (def.releaseTag === undefined) throw new AssetError("metadata_invalid", "the pinned channel has no tag");
+      // A pinned release never changes, so a harness that keeps archives also keeps what GitHub said about it (and does not spend the
+      // unauthenticated API quota of the machine on every run). The digest it holds is still compared with the archive's own hash.
+      const memo = this.deps.archiveCache === undefined ? undefined : path.join(this.deps.archiveCache, `${def.id}-${def.releaseTag}.release.json`);
+      if (memo !== undefined) {
+        const known = reviveRelease(await readJson(memo), def);
+        if (known !== undefined && known.tag === def.releaseTag) return known;
+      }
       const r = await lookupRelease(def, { kind: "tag", tag: def.releaseTag }, this.api, this.retry, signal);
       if (r.status !== "ok") throw new AssetError("metadata_invalid", "unexpected conditional answer");
+      if (memo !== undefined) {
+        await mkdir(path.dirname(memo), { recursive: true }).then(() => writeJsonAtomic(memo, r.release)).catch(() => undefined);
+      }
       return r.release;
     }
     const cached = st.cache ? reviveRelease(st.cache.release, def) : undefined;
