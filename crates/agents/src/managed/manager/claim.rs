@@ -152,6 +152,73 @@ impl Manager {
         Ok(auth)
     }
 
+    /// Moves the binding of a claimed attempt to a new session, on proof of the attempt's claim secret. Some providers
+    /// open a new MCP session for each tool call, so the session that claimed is gone by the time the agent reports; the
+    /// secret (never stored in clear) is what identifies the agent then. Only the claimed, unfinished attempt of the
+    /// agent can be rebound, and only to a session that never was bound before. The old session stays ended.
+    pub fn rebind_session(
+        &self,
+        key: &SessionKey,
+        agent_id: &str,
+        claim_secret: &str,
+    ) -> Result<(), ClaimFailure> {
+        let reject = |reason| ClaimFailure {
+            error: ClaimError::Rejected,
+            reason,
+        };
+        let hash = sha256_hex(claim_secret);
+        self.run::<_, ClaimFailure>(false, |c| {
+            let Some(a) =
+                load_agent(c.conn(), agent_id).map_err(|_| reject(ClaimReason::Storage))?
+            else {
+                return Err(reject(ClaimReason::UnknownAgent));
+            };
+            if a.state.is_terminal() {
+                return Err(reject(ClaimReason::State));
+            }
+            let Some(att) = load_attempt(c.conn(), agent_id, a.attempt)
+                .map_err(|_| reject(ClaimReason::Storage))?
+            else {
+                return Err(reject(ClaimReason::WrongAttempt));
+            };
+            if att.state != "claimed" {
+                return Err(reject(ClaimReason::Fenced));
+            }
+            if att.claim_hash != hash {
+                return Err(reject(ClaimReason::WrongSecret));
+            }
+            if let Some(bound) = find_attempt_by_session(c.conn(), key.hash())
+                .map_err(|_| reject(ClaimReason::Storage))?
+            {
+                return if bound.agent_id == agent_id && bound.attempt == a.attempt {
+                    Ok(())
+                } else {
+                    Err(reject(ClaimReason::SessionBound))
+                };
+            }
+            if find_tombstone(c.conn(), key.hash())
+                .map_err(|_| reject(ClaimReason::Storage))?
+                .is_some()
+            {
+                return Err(reject(ClaimReason::SessionBound));
+            }
+            c.tx.execute(
+                "UPDATE attempts SET session_hash = ?3
+                 WHERE agent_id = ?1 AND attempt = ?2 AND state = 'claimed' AND claim_hash = ?4",
+                params![agent_id, a.attempt, key.hash(), hash],
+            )
+            .map_err(|_| reject(ClaimReason::Storage))?;
+            c.tx.execute(
+                "INSERT OR REPLACE INTO session_tombstones (session_hash, agent_id, ended_ms)
+                 VALUES (?1, ?2, ?3)",
+                params![key.hash(), agent_id, c.now],
+            )
+            .map_err(|_| reject(ClaimReason::Storage))?;
+            Ok(())
+        })
+        .map(|_| ())
+    }
+
     /// Authority of a child to make new calls, derived from stored state on every call: the
     /// session must be bound to the current claimed attempt and the agent `working`.
     pub fn authority(&self, key: &SessionKey) -> Result<ChildAuthority, AuthError> {

@@ -269,6 +269,22 @@ impl ManagedRuntime {
         }
     }
 
+    /// A child lifecycle call may carry the agent's id and claim secret (`agentId`, `claimToken`): a provider that opens
+    /// a new MCP session per tool call proves the agent that way, and the call's session takes over the claimed
+    /// attempt. Both fields are removed from the arguments here; a rejected proof leaves the session unbound, so the
+    /// call is refused as from a session that never claimed.
+    pub fn rebind_child(&self, ctx: &CallCtx, args: &mut Value) {
+        let Some(obj) = args.as_object_mut() else {
+            return;
+        };
+        let (token, id) = (obj.remove("claimToken"), obj.remove("agentId"));
+        if let (Some(Value::String(token)), Some(Value::String(id)), Some(key), Some(m)) =
+            (token, id, Self::key(ctx), self.manager())
+        {
+            let _ = m.rebind_session(&key, &id, &token);
+        }
+    }
+
     /// Derives, from stored state, what a call from this session may do. A session that was ever bound to a child
     /// never reverts to the rights of the owner. Fail-closed: while the managed store is in an error state
     /// or a binding lookup fails, every call is refused (the gateway cannot tell an owner session from a child's).

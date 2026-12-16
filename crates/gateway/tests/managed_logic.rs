@@ -208,6 +208,62 @@ async fn claims_that_are_not_the_one_child_session_fail_with_one_generic_message
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_child_whose_connection_changes_proves_itself_with_the_claim_secret() {
+    let (h, seam, parent) = setup("m-rebind").await;
+    let (_, id) = spawn_agent(&parent, "Task one", json!({})).await;
+    let launch = seam.launch(0).await;
+    let (_, token) = launch.credentials();
+    let first = h
+        .ingress_as("tunnel:child", "openai-tunnel")
+        .await
+        .init()
+        .await;
+    let claim = first
+        .call("agent_claim", json!({"agentId": id, "claimToken": token}))
+        .await;
+    assert!(!is_error(&claim), "{}", text(&claim));
+    let done = json!({"status": "completed", "summary": "done", "resultMarkdown": "ok"});
+    let with = |t: &str| {
+        let mut v = done.clone();
+        v["agentId"] = json!(id);
+        v["claimToken"] = json!(t);
+        v
+    };
+    // A new connection without the proof, or with a wrong one, is nobody's child.
+    let second = h
+        .ingress_as("tunnel:child", "openai-tunnel")
+        .await
+        .init()
+        .await;
+    let r = second.call("agent_complete", done.clone()).await;
+    assert!(is_error(&r), "{}", text(&r));
+    let r = second.call("agent_complete", with(&"0".repeat(64))).await;
+    assert!(is_error(&r), "{}", text(&r));
+    // With the secret it takes over the claimed attempt and completes it.
+    let r = second.call("agent_complete", with(&token)).await;
+    assert!(!is_error(&r), "{}", text(&r));
+    assert_eq!(structured(&r)["recorded"], true);
+    // The connection that claimed is over: it no longer acts for the agent.
+    let r = first
+        .call("agent_reasoning", json!({"text": "still here"}))
+        .await;
+    assert!(is_error(&r), "{}", text(&r));
+    // Another agent's attempt cannot be taken with this agent's secret.
+    let (_, other_id) = spawn_agent(&parent, "Task two", json!({})).await;
+    let _ = seam.launch(1).await;
+    let third = h
+        .ingress_as("tunnel:child", "openai-tunnel")
+        .await
+        .init()
+        .await;
+    let mut v = done.clone();
+    v["agentId"] = json!(other_id);
+    v["claimToken"] = json!(token);
+    assert!(is_error(&third.call("agent_complete", v).await));
+    h.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_expired_claim_is_rejected_and_a_stalled_claim_is_retried_in_a_new_chat() {
     let seam = ScriptedSeam::new();
     let mut policy = fast_policy();

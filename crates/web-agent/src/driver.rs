@@ -1046,10 +1046,13 @@ impl Driver {
                     } else {
                         ErrorCode::ModelMismatch
                     };
+                let shown: String = detail.chars().take(120).collect();
                 return Err(DriverError::new(
                     code,
                     "model controls",
-                    "explicit model/reasoning selection could not be selected and verified",
+                    format!(
+                        "explicit model/reasoning selection could not be selected and verified: {shown}"
+                    ),
                 )
                 .with_source(StringError(detail)));
             }

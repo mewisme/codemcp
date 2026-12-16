@@ -6,6 +6,13 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 
 ### Added
 
+- **Rules from memory**: `project_context` has a new `memory` source that lists the `instruction` and `preference` entries of
+  workspace and user memory. Entries the user verified in Manage Memory are listed as rules; unverified ones follow as labelled
+  notes (at most 10, clipped first). A new `learn` tool lets an agent save a lesson as such an unverified note without editing
+  `AGENTS.md`; it is a write (permission mode applies) and is never delegated to a managed agent. Memory text stays data and
+  cannot change tool policy. The MCP `initialize` instructions now tell the agent to call `project_context` at the start of a
+  session, and `workspace_info` reports `projectContext` (the call to make and how many memory rules and notes exist) for clients
+  that ignore those instructions.
 - **Model and effort for managed web agents**: the readiness check reads the models and reasoning-effort levels the signed-in
   account's picker offers; `agent_fanout` shows them per backend (`capacity.backends[].catalog`), and `agent_spawn` `model` and
   `effort` are validated against them and selected in the page before the prompt is sent (Gemini model and thinking level,
@@ -13,6 +20,10 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
   agent limit. Two owner ceilings keep subagents on mid-tier models: `maxModelTier` (default 3, balanced; flagships such as
   Astra, Carbon and the `Pro` variants need 4) and `maxEffort` (default `high`), set per backend from the Backends page or
   `managed.configure`.
+- **Managed agents whose connection changes between calls** (Gemini opens a new MCP session for each tool call):
+  `agent_reasoning`, `agent_checkpoint` and `agent_complete` accept the agent's `agentId` and `claimToken`; a call that proves
+  them takes over the claimed attempt, so the agent can complete. The bootstrap tells web agents to pass both on those
+  calls. A ChatGPT model/effort pick waits for the picker to be drawn and an effort error now names what failed.
 - **Permission prompts allowed for managed web agents**: while a managed agent runs, the driver presses the provider's own
   allow button (found by meaning, in dialogs and the newest answer, never a refusal) when ChatGPT or Gemini asks to approve
   a tool call or to turn the connector on. The gateway's policy remains the guard; a prompt it cannot recognise still ends

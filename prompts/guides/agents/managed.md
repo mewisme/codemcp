@@ -74,6 +74,7 @@ Limits for chat tasks: 2 running at once (1 per provider), 16 queued, one child 
 If your first message is a CodeMCP bootstrap containing an agent id and a one-time claim token, you are a managed child. Then:
 
 1. `agent_claim {agentId, claimToken}` first. It needs an MCP session. Any failure answers `claim rejected` with no reason. No other workspace tool works before it.
+   Some providers open a new MCP connection for every tool call. Pass the same `agentId` and `claimToken` on every `agent_reasoning`, `agent_checkpoint` and `agent_complete` call as well: a call that proves them takes over your claimed attempt, a wrong or missing proof from an unbound connection is refused as from a session that never claimed. Never put the token anywhere else.
 2. Work with the delegated tools only. Each call is re-checked against your attempt, your scopes and the workspace; a fenced or finished child can call nothing. `agent_fanout`, the other `agent_*` tools, `browser_*`, `review_assist`, `memory_save`, `memory_update`, `memory_delete`, `git_commit_plan`, `git_commit_apply`, `eval_interrupt`, `eval_reset`, `process_cancel`, `test_cancel` and every `control` tool are never delegated.
 3. `agent_reasoning {text}`: one short progress line (512 bytes, secrets redacted).
 4. `agent_checkpoint {text, ifRevision?}`: replace your recovery note (8192 bytes); a replacement attempt gets it only as a hint.

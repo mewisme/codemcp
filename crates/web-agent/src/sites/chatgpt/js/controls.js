@@ -7,9 +7,11 @@ const norm=s=>(s||'').replace(/\s+/g,' ').trim();
 const slug=s=>norm(s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\u0111/gi,'d').toLowerCase().replace(/&/g,' ').replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'');
 const firstLine=el=>norm(((el.innerText||el.textContent||'').split('\n').map(norm).find(l=>l!=='')||''));
 const requestedModel=slug(__MODEL__);const requestedEffort=slug(__EFFORT__);
-const findControl=()=>{const composers=[...document.querySelectorAll(__COMPOSER__)].filter(visible);if(composers.length!==1)throw new Error('expected one visible composer');const form=composers[0].closest('form');if(!form)throw new Error('composer form missing');const controls=[...form.querySelectorAll(__EFFORT_CONTROL__)].filter(visible);if(controls.length!==1)throw new Error('model/effort control unavailable or ambiguous');return controls[0];};
+// The picker is drawn a moment after the composer, so it is waited for; it normally sits in the composer's form.
+const lookup=()=>{const composers=[...document.querySelectorAll(__COMPOSER__)].filter(visible);if(composers.length!==1)throw new Error('expected one visible composer');const form=composers[0].closest('form');if(!form)throw new Error('composer form missing');const inForm=[...form.querySelectorAll(__EFFORT_CONTROL__)].filter(visible);return inForm.length?inForm:[...document.querySelectorAll(__EFFORT_CONTROL__)].filter(visible);};
+const findControl=async()=>{let controls=lookup();for(let i=0;i<24&&controls.length===0;i++){await sleep(250);controls=lookup();}if(controls.length!==1)throw new Error('model/effort control unavailable or ambiguous');return controls[0];};
 const isOpen=c=>c.getAttribute('aria-expanded')==='true'||c.getAttribute('data-state')==='open';
-const openMenu=async()=>{const c=findControl();if(!isOpen(c)){c.click();await sleep(300);}const ms=[...document.querySelectorAll(__EFFORT_MENU__)].filter(visible).filter(m=>m.querySelector(__EFFORT_ITEM__)||m.querySelector('[role="slider"]'));const inner=ms.filter(m=>!ms.some(o=>o!==m&&m.contains(o)));if(inner.length!==1)throw new Error('model/effort menu unavailable or ambiguous');return inner[0];};
+const openMenu=async()=>{const c=await findControl();if(!isOpen(c)){c.click();await sleep(300);}const ms=[...document.querySelectorAll(__EFFORT_MENU__)].filter(visible).filter(m=>m.querySelector(__EFFORT_ITEM__)||m.querySelector('[role="slider"]'));const inner=ms.filter(m=>!ms.some(o=>o!==m&&m.contains(o)));if(inner.length!==1)throw new Error('model/effort menu unavailable or ambiguous');return inner[0];};
 const view=m=>{const v=[...m.querySelectorAll('[data-model-picker-view]')].concat(m.hasAttribute('data-model-picker-view')?[m]:[]);return v.length?v[0].getAttribute('data-model-picker-view'):'';};
 const toggleToAdvanced=async()=>{let m=await openMenu();if(view(m)==='simple'){let t=[];for(let i=0;i<8;i++){m=await openMenu();t=[...m.querySelectorAll('[data-model-picker-view-toggle="true"]')].filter(visible).filter(el=>el.getAttribute('aria-hidden')!=='true');if(t.length>=1)break;await sleep(150);}if(t.length!==1)throw new Error('advanced model picker toggle unavailable or ambiguous');t[0].click();await sleep(300);m=await openMenu();}return m;};
 const rowsAny=m=>[...m.querySelectorAll(__EFFORT_ITEM__)].filter(el=>el.isConnected);
@@ -56,5 +58,5 @@ try{
     }
   }
   return {available_models:available,model_verified:modelVerified,effort_supported:effortSupported,effort_verified:effortVerified};
-}finally{try{const c=findControl();if(isOpen(c)){c.click();await sleep(120);}}catch{}}
+}finally{try{const c=await findControl();if(isOpen(c)){c.click();await sleep(120);}}catch{}}
 })()

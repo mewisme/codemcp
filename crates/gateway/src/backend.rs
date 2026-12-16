@@ -339,6 +339,11 @@ impl HubBackend {
             {
                 rt.route_spawn(&mut args)?;
             }
+            if crate::managed_authority::is_child_tool(tool.name)
+                && let Some(rt) = &managed_rt
+            {
+                rt.rebind_child(ctx, &mut args);
+            }
             let caller_kind = match &managed_rt {
                 Some(rt) => rt.caller_kind(ctx)?,
                 None => crate::managed::tools::Caller::Normal,

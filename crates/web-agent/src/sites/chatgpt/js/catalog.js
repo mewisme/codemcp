@@ -6,7 +6,10 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const norm=s=>(s||'').replace(/\s+/g,' ').trim();
 const slug=s=>norm(s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\u0111/gi,'d').toLowerCase().replace(/&/g,' ').replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'');
 const lines=el=>(el.innerText||el.textContent||'').split('\n').map(norm).filter(Boolean);
-const controls=[...document.querySelectorAll(__EFFORT_CONTROL__)].filter(visible);
+// The picker is drawn a moment after the composer, so a page is only called pickerless once it has stayed without one.
+const find=()=>[...document.querySelectorAll(__EFFORT_CONTROL__)].filter(visible);
+let controls=find();
+for(let i=0;i<20&&controls.length===0;i++){await sleep(250);controls=find();}
 // A page without a picker (a free plan shows only a `Think` toggle) is an observation, not a failure: nothing to choose.
 if(controls.length===0)return {models:[],efforts:[]};
 if(controls.length!==1)throw new Error('model picker ambiguous');
