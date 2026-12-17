@@ -280,6 +280,8 @@ exports.run = async function run() {
         assert.equal((await call("browser_close", { sessionId: sid })).isError, false);
         assert.deepEqual((await call("browser_list", {})).structuredContent.sessions, []);
         globalThis.__cmBrowserRan = true;
+        // Waiting for the browser download polls browser_list hundreds of times and the page holds only the newest 100 calls.
+        assert.equal((await call("read_file", { path: "a.txt" })).isError, false);
         await vscode.commands.executeCommand("codemcp.views.refresh");
         const page = await vscode.commands.executeCommand("_codemcp.viewModel", "tools.activity");
         // Until a call is chosen the list has the whole page (no split); once one is chosen it sits in the split's primary pane.

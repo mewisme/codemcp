@@ -56,6 +56,7 @@ async fn open_snapshot_click_type_screenshot_close() {
         })
         .await
         .expect("open");
+    #[cfg(windows)]
     let pid = m.process_id("o", &info.id).expect("pid");
     let snap = m.snapshot("o", Some(1), &info.id).await.expect("snapshot");
     let elements = snap["elements"].as_array().expect("elements");

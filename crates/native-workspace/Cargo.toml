@@ -10,6 +10,9 @@ rust-version.workspace = true
 [lib]
 name = "codemcp_native_workspace"
 crate-type = ["cdylib", "rlib"]
+# No unit tests live here, and a test executable cannot link the N-API symbols only a Node host provides.
+test = false
+doctest = false
 
 [dependencies]
 codemcp-agents = { path = "../agents" }
