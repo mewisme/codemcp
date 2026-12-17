@@ -3049,6 +3049,17 @@ export interface Messages {
   "ui.plans_vscode.the_plan_changed_since_you_opened_it": undefined;
   "ui.plans_vscode.the_plan_changed_since_you_opened_it_your_edits_are_kept": undefined;
   "ui.plans_vscode.your_edits_stay_in_the_editor_until_you_choose_reload": undefined;
+  "ui.profile_migration.delete_old_profiles": undefined;
+  "ui.profile_migration.deleted": undefined;
+  "ui.profile_migration.detail": { problems: Arg };
+  "ui.profile_migration.keep_old_profiles": undefined;
+  "ui.profile_migration.moved": undefined;
+  "ui.profile_migration.problem": { name: Arg; reason: Arg };
+  "ui.profile_migration.reason_challenge": undefined;
+  "ui.profile_migration.reason_no_sign_in": undefined;
+  "ui.profile_migration.reason_signed_out": undefined;
+  "ui.profile_migration.reason_unknown": { code: Arg };
+  "ui.profile_migration.sign_ins_were_not_moved": undefined;
   "ui.runtime.connection_failed": undefined;
   "ui.runtime.ping_failed": undefined;
   "ui.runtimes_flow.a_fresh_copy_is_downloaded_from": undefined;

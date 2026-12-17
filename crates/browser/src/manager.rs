@@ -57,6 +57,9 @@ pub struct Config {
     pub owner_caps: std::collections::HashMap<String, usize>,
     /// Directory for throw-away and persistent provider profiles (outside any project).
     pub profile_root: PathBuf,
+    /// How long the background browser of a provider profile stays up after its last tab closed, so that the readiness
+    /// checks of every backend and the next agent reuse one start. Zero (the default): it closes with its last tab.
+    pub shared_linger: std::time::Duration,
 }
 
 impl Config {
@@ -74,6 +77,7 @@ impl Config {
             max_per_owner: 2,
             owner_caps: std::collections::HashMap::new(),
             profile_root,
+            shared_linger: std::time::Duration::ZERO,
         }
     }
 }
@@ -108,9 +112,9 @@ pub enum ProfileChoice<'a> {
     Private,
     /// A durable `tool-persisted` profile by opaque id; the caller's principal needs a grant for it.
     Persisted(&'a str),
-    /// The `managed-agent` profile of a provider account. Only provider and managed-agent code may ask for this: no
-    /// `browser_*` path constructs it.
-    Managed(&'a str),
+    /// The one shared `managed-agent` profile every provider account signs in to. Only provider and managed-agent
+    /// code may ask for this: no `browser_*` path constructs it.
+    Managed,
 }
 
 /// What a session asks for beyond [`OpenSpec`]: its profile and how its window behaves.
@@ -358,6 +362,11 @@ pub(crate) fn now_ms() -> u64 {
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
+/// A cookie call that failed: the browser's own message repeats the cookies, so only this fixed text leaves.
+fn cookie_failure(what: &str) -> BrowserError {
+    BrowserError::Failed(format!("the browser could not {what} the sign-in cookies"))
+}
+
 fn valid_ref_name(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 40
@@ -581,18 +590,98 @@ impl Manager {
         spec: &OpenSpec<'_>,
         extras: &OpenExtras<'_>,
     ) -> Result<Connected, BrowserError> {
-        let st = self.settings();
-        let exe = st
+        let exe = self.camoufox_exe()?;
+        self.connect_camoufox(spec, extras, exe, self.settings().headless)
+            .await
+    }
+
+    fn camoufox_exe(&self) -> Result<PathBuf, BrowserError> {
+        self.settings()
             .camoufox_executable
-            .clone()
             .filter(|p| p.is_file())
             .ok_or_else(|| {
                 BrowserError::Unavailable(
                     "the Camoufox browser is not installed yet. Install it in Runtimes & Assets."
                         .to_owned(),
                 )
-            })?;
-        self.connect_camoufox(spec, extras, exe, st.headless).await
+            })
+    }
+
+    /// Copies the sign-in cookies of a profile of the old per-account layout into the shared `managed-agent` profile
+    /// and returns how many it copied (`0`: that profile holds no sign-in the browser can read, for example the
+    /// leftover of another browser engine). Nothing is deleted. The cookie values stay in this process.
+    pub async fn import_legacy_session(&self, legacy_id: &str) -> Result<usize, BrowserError> {
+        let pm = &self.inner.profiles;
+        let legacy = pm
+            .legacy_managed()
+            .map_err(profile_failure)?
+            .into_iter()
+            .find(|p| p.id == legacy_id)
+            .ok_or_else(|| BrowserError::InvalidRequest("no such old profile".to_owned()))?;
+        let exe = self.camoufox_exe()?;
+        let lease = pm.acquire(&legacy.id).map_err(profile_failure)?;
+        let old = self
+            .start_camoufox(exe.clone(), pm.dir_of(&legacy), true, true, lease, false)
+            .await?;
+        let read = old.browser.cookies(None).await;
+        old.shut().await;
+        drop(old);
+        // The browser's own error text carries the cookie values: it is never passed on.
+        let cookies = crate::ops::normalise_cookies(
+            read.map_err(|_| cookie_failure("read"))?
+                .iter()
+                .map(|c| {
+                    json!({"name": c["name"], "value": c["value"], "domain": c["domain"], "path": c["path"],
+                           "expires": c["expires"], "httpOnly": c["httpOnly"], "secure": c["secure"], "sameSite": c["sameSite"]})
+                })
+                .collect(),
+        );
+        if cookies.is_empty() {
+            return Ok(0);
+        }
+        let n = cookies.len();
+        let shared = pm.managed().map_err(profile_failure)?;
+        let conn = self.join_managed(&shared, exe, true, false).await?;
+        let set = conn.browser.set_cookies(None, cookies).await;
+        conn.shut().await;
+        set.map_err(|_| cookie_failure("write"))?;
+        Ok(n)
+    }
+
+    /// Removes the cookies of `domains` (and their subdomains) from the shared `managed-agent` profile and returns how
+    /// many it removed: the account's sign-in, without touching the other accounts. This Camoufox has no removal call,
+    /// so each cookie is overwritten with an expired one, which the cookie store treats as a deletion.
+    pub async fn forget_cookies(&self, domains: &[&str]) -> Result<usize, BrowserError> {
+        let pm = &self.inner.profiles;
+        let shared = pm.managed().map_err(profile_failure)?;
+        if !pm.dir_of(&shared).is_dir() {
+            return Ok(0);
+        }
+        let exe = self.camoufox_exe()?;
+        let conn = self.join_managed(&shared, exe, true, false).await?;
+        let all = conn.browser.cookies(None).await;
+        let doomed: Vec<Value> = all
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .filter(|c| {
+                let host = c["domain"].as_str().unwrap_or("").trim_start_matches('.');
+                domains
+                    .iter()
+                    .any(|d| host == *d || host.ends_with(&format!(".{d}")))
+            })
+            .map(|c| json!({"name": c["name"], "value": "", "domain": c["domain"], "path": c["path"], "expires": 1}))
+            .collect();
+        let n = doomed.len();
+        let removed = if doomed.is_empty() {
+            Ok(())
+        } else {
+            conn.browser.set_cookies(None, doomed).await
+        };
+        conn.shut().await;
+        all.map_err(|_| cookie_failure("read"))?;
+        removed.map_err(|_| cookie_failure("remove"))?;
+        Ok(n)
     }
 
     /// Resolves the profile and mode of a Camoufox session, takes the profile's lease and starts the browser.
@@ -605,7 +694,7 @@ impl Manager {
     ) -> Result<Connected, BrowserError> {
         let pm = &self.inner.profiles;
         let choice = match (extras.profile, spec.auth_profile) {
-            (ProfileChoice::Private, Some(name)) => ProfileChoice::Managed(name),
+            (ProfileChoice::Private, Some(_)) => ProfileChoice::Managed,
             (other, _) => other,
         };
         let mode = |default, allow| {
@@ -639,8 +728,8 @@ impl Manager {
                 let lease = pm.acquire(&rec.id).map_err(profile_failure)?;
                 (Some(rec), headless, lease)
             }
-            ProfileChoice::Managed(name) => {
-                let rec = pm.managed(name).map_err(profile_failure)?;
+            ProfileChoice::Managed => {
+                let rec = pm.managed().map_err(profile_failure)?;
                 let headless = mode(self.settings().agent_headless, rec.allow_mode_override)?;
                 let conn = self
                     .join_managed(&rec, exe, headless, extras.main_world)
@@ -681,6 +770,11 @@ impl Manager {
                     drop(map);
                     return shared_conn(existing, None).await;
                 }
+                Join::Mismatch { .. } if existing.is_idle() => {
+                    // Nobody uses it, it only waits out its linger: the other window mode may take its place.
+                    existing.retire().await;
+                    map.remove(&rec.id);
+                }
                 Join::Mismatch { headless: running } => {
                     return Err(BrowserError::Capacity(format!(
                         "that provider profile is already open in a {} window; finish that use first",
@@ -707,6 +801,7 @@ impl Manager {
             main_world,
             env: std::collections::BTreeMap::new(),
             proxy: self.filter_proxy().await?,
+            linger: self.inner.cfg.shared_linger,
         })
         .await?;
         let Join::Joined = shared.join(headless, main_world) else {
@@ -738,6 +833,7 @@ impl Manager {
             main_world,
             env: std::collections::BTreeMap::new(),
             proxy: self.filter_proxy().await?,
+            linger: std::time::Duration::ZERO,
         })
         .await
     }
@@ -1406,6 +1502,18 @@ impl Manager {
         let all: Vec<Arc<Session>> = lock(&self.inner.sessions).drain().map(|(_, s)| s).collect();
         for s in all {
             self.shut(&s).await;
+        }
+        // A provider browser that only waits out its linger goes too.
+        let idle: Vec<Arc<CfShared>> = self
+            .inner
+            .cf_shared
+            .lock()
+            .await
+            .drain()
+            .map(|(_, s)| s)
+            .collect();
+        for s in idle {
+            s.retire().await;
         }
     }
 

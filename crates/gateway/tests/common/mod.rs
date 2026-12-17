@@ -40,6 +40,7 @@ pub fn cfg(dir: &std::path::Path) -> Config {
         browser_headless: true,
         // The fixtures serve their pages from loopback; the default policy refuses it, so the fixture config says otherwise.
         browser_allow_private: true,
+        browser_linger: Duration::ZERO,
         account_ttl: Duration::from_secs(3600),
         account_origins: std::collections::HashMap::new(),
         tunnel_redial: codemcp_gateway::redial::Redial::default(),
@@ -208,6 +209,12 @@ impl Client {
     }
 
     pub async fn request(&self, method: &str, payload: Value) -> Envelope {
+        self.request_within(method, payload, Duration::from_secs(15))
+            .await
+    }
+
+    /// Like [`Self::request`] for an operation that starts browsers and may take longer than an ordinary reply.
+    pub async fn request_within(&self, method: &str, payload: Value, limit: Duration) -> Envelope {
         let id = format!(
             "{}-{}",
             self.window,
@@ -218,9 +225,9 @@ impl Client {
         let (otx, orx) = oneshot::channel();
         self.waiting.lock().unwrap().insert(id, otx);
         self.tx.send(e.encode().unwrap()).unwrap();
-        tokio::time::timeout(Duration::from_secs(15), orx)
+        tokio::time::timeout(limit, orx)
             .await
-            .expect("response in time")
+            .unwrap_or_else(|_| panic!("{method}: no response in time"))
             .expect("channel")
     }
 

@@ -503,7 +503,7 @@ impl Accounts {
                     url: Some(&url),
                 },
                 OpenExtras {
-                    profile: ProfileChoice::Managed(p.id),
+                    profile: ProfileChoice::Managed,
                     ..OpenExtras::default()
                 },
             )

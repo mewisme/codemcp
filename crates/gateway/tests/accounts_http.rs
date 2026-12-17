@@ -228,7 +228,7 @@ async fn sign_in_is_verified_in_context_survives_the_tab_and_ages_without_openin
     assert_eq!(login["status"], "login_in_progress", "{login}");
     assert!(login.get("adapter").is_none(), "{login}");
     assert_eq!(login["loginTabOpen"], true);
-    assert!(r.dir.join("browser-profiles/auth/chatgpt-web").exists());
+    assert!(r.dir.join("browser-profiles/auth/managed-agents").exists());
     assert_eq!(
         r.call("accounts.login", "chatgpt-web").await["loginTabOpen"],
         true,
@@ -259,7 +259,7 @@ async fn sign_in_is_verified_in_context_survives_the_tab_and_ages_without_openin
     assert_eq!(done["status"], "connected_verified", "{done}");
     assert_eq!(done["loginTabOpen"], false);
     assert_eq!(r.hub().browser.count(), 0);
-    assert!(r.dir.join("browser-profiles/auth/chatgpt-web").exists());
+    assert!(r.dir.join("browser-profiles/auth/managed-agents").exists());
 
     // With no tab to renew it, the verification ages into "unknown", never into a fresh "connected"; nothing was launched.
     tokio::time::sleep(Duration::from_millis(3300)).await;
@@ -297,7 +297,7 @@ async fn sign_in_is_verified_in_context_survives_the_tab_and_ages_without_openin
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn providers_do_not_share_profiles_and_disconnect_and_forget_do_what_they_say() {
+async fn providers_share_one_profile_and_disconnect_and_forget_do_what_they_say() {
     let Some(r) = rig("prov-iso", Duration::from_secs(3600)).await else {
         return;
     };
@@ -308,12 +308,14 @@ async fn providers_do_not_share_profiles_and_disconnect_and_forget_do_what_they_
         "connected_verified"
     );
 
-    // The other provider has its OWN profile: it is not signed in even though the page is the same.
+    // There is no account pool: the other provider signs in to the SAME profile, so its tab sees the sign-in the person
+    // just made (both mock pages are on one origin) and no second profile exists.
     r.call("accounts.login", "gemini-web").await;
-    assert!(r.dir.join("browser-profiles/auth/gemini-web").exists());
+    assert!(r.dir.join("browser-profiles/auth/managed-agents").exists());
+    assert!(!r.dir.join("browser-profiles/auth/gemini-web").exists());
+    assert!(!r.dir.join("browser-profiles/auth/chatgpt-web").exists());
     let other = r.call("accounts.verify", "gemini-web").await;
-    assert_eq!(other["status"], "login_in_progress", "{other}");
-    assert_eq!(other["lastErrorCode"], "login_screen");
+    assert_eq!(other["status"], "connected_verified", "{other}");
     assert_eq!(
         r.status("chatgpt-web").await["status"],
         "connected_verified"
@@ -322,15 +324,17 @@ async fn providers_do_not_share_profiles_and_disconnect_and_forget_do_what_they_
     // Disconnect ends CodeMCP's use (tab closed, verification forgotten) but keeps the profile.
     let d = r.call("accounts.disconnect", "gemini-web").await;
     assert_eq!(d["status"], "not_connected");
-    assert_eq!(r.hub().browser.count(), 0);
-    assert!(r.dir.join("browser-profiles/auth/gemini-web").exists());
+    assert!(r.dir.join("browser-profiles/auth/managed-agents").exists());
 
-    // Forget also deletes the profile CodeMCP owns, and only that provider's.
+    // Forget removes the sign-in cookies from the shared profile; the profile itself stays.
     let f = r.call("accounts.forget", "chatgpt-web").await;
-    assert_eq!(f["status"], "not_connected");
-    assert_eq!(f["profileDeleted"], true);
-    assert!(!r.dir.join("browser-profiles/auth/chatgpt-web").exists());
-    assert!(r.dir.join("browser-profiles/auth/gemini-web").exists());
+    assert_eq!(f["status"], "not_connected", "{f}");
+    assert!(f["cookiesRemoved"].as_u64().unwrap() >= 1, "{f}");
+    assert!(r.dir.join("browser-profiles/auth/managed-agents").exists());
+    // The sign-in is really gone: the next sign-in tab shows the login screen.
+    r.call("accounts.login", "chatgpt-web").await;
+    let after = r.call("accounts.verify", "chatgpt-web").await;
+    assert_eq!(after["lastErrorCode"], "login_screen", "{after}");
     assert_eq!(r.call("accounts.nope", "x").await["code"], "UnknownMethod");
     assert_eq!(
         r.call("accounts.login", "claude-code-web").await["error"],
@@ -710,8 +714,8 @@ async fn gemini_signs_in_verifies_disconnects_and_forgets_like_the_other_account
     assert_eq!(id, "gemini-web");
     let login = r.call("accounts.login", id).await;
     assert_eq!(login["status"], "login_in_progress", "{login}");
-    // The profile is the one named after the backend id: the managed backend and the account share it.
-    assert!(r.dir.join("browser-profiles/auth/gemini-web").exists());
+    // The managed backend and the account share the one managed-agent profile.
+    assert!(r.dir.join("browser-profiles/auth/managed-agents").exists());
     let early = r.call("accounts.verify", id).await;
     assert_eq!(early["lastErrorCode"], "login_screen", "{early}");
     r.human_signs_in(id).await;
@@ -730,9 +734,133 @@ async fn gemini_signs_in_verifies_disconnects_and_forgets_like_the_other_account
     assert_eq!(r.hub().browser.count(), 0);
     let d = r.call("accounts.disconnect", id).await;
     assert_eq!(d["status"], "not_connected");
-    assert!(r.dir.join("browser-profiles/auth/gemini-web").exists());
+    assert!(r.dir.join("browser-profiles/auth/managed-agents").exists());
     let f = r.call("accounts.forget", id).await;
-    assert_eq!(f["profileDeleted"], true);
-    assert!(!r.dir.join("browser-profiles/auth/gemini-web").exists());
+    assert!(f["cookiesRemoved"].as_u64().unwrap() >= 1, "{f}");
+    assert!(r.dir.join("browser-profiles/auth/managed-agents").exists());
+    r.g.shutdown().await;
+}
+
+/// Turns a `tool-persisted` profile that a real browser just used into a profile of the old per-account layout
+/// (`auth/<label>`), the way an earlier version left it.
+fn make_legacy(r: &Rig, rec: &codemcp_browser::ProfileRecord, label: &str) {
+    let root = r.dir.join("browser-profiles");
+    let to = root.join("auth").join(label);
+    std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+    std::fs::rename(root.join(&rec.dir), &to).unwrap();
+    let index = root.join("profiles").join("index.json");
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&index).unwrap()).unwrap();
+    for p in v["profiles"].as_array_mut().unwrap() {
+        if p["id"] == rec.id.as_str() {
+            p["kind"] = json!("managed-agent");
+            p["label"] = json!(label);
+            p["dir"] = json!(format!("auth/{label}"));
+            p["grants"] = json!([]);
+        }
+    }
+    std::fs::write(&index, v.to_string()).unwrap();
+}
+
+/// A legacy profile whose browser data holds the mock sign-in cookie (`signed_in`) or nothing at all.
+async fn legacy_profile(r: &Rig, label: &str, signed_in: bool) {
+    let m = &r.hub().browser;
+    let rec = m
+        .profiles()
+        .create_persisted(&format!("old-{label}"), true)
+        .unwrap();
+    if signed_in {
+        m.profiles().grant(&rec.id, "legacy").unwrap();
+        let url = format!("{}/do-login", r.base);
+        let info = m
+            .open_with(
+                codemcp_browser::OpenSpec {
+                    owner: "legacy",
+                    workspace: "",
+                    generation: None,
+                    provider: None,
+                    auth_profile: None,
+                    task_id: None,
+                    allowed_origins: None,
+                    url: Some(&url),
+                },
+                codemcp_browser::OpenExtras {
+                    profile: codemcp_browser::ProfileChoice::Persisted(&rec.id),
+                    ..codemcp_browser::OpenExtras::default()
+                },
+            )
+            .await
+            .expect("old browser");
+        m.close("legacy", &info.id).await;
+    } else {
+        std::fs::create_dir_all(r.dir.join("browser-profiles").join(&rec.dir)).unwrap();
+    }
+    make_legacy(r, &rec, label);
+}
+
+/// The migration starts two browsers and probes each account: give it far longer than an ordinary reply.
+async fn migrate(r: &Rig) -> Value {
+    let e =
+        r.w.request_within("accounts.migrate", json!({}), Duration::from_secs(240))
+            .await;
+    assert!(e.error.is_none(), "{:?}", e.error);
+    e.payload
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn old_per_account_profiles_move_into_the_shared_one_only_when_the_sign_in_carries_over() {
+    let Some(r) = rig("prov-migrate", Duration::from_secs(3600)).await else {
+        return;
+    };
+    let root = r.dir.join("browser-profiles");
+    // Nothing old: nothing to do, and no browser starts.
+    assert_eq!(migrate(&r).await["state"], "none");
+
+    // An old signed-in profile (plus a leftover of a retired account) moves over and is probed; all old ones go.
+    legacy_profile(&r, "chatgpt-web", true).await;
+    legacy_profile(&r, "claude-web", false).await;
+    let done = migrate(&r).await;
+    assert_eq!(done["state"], "done", "{done}");
+    assert_eq!(done["results"][0]["provider"], "chatgpt-web");
+    assert_eq!(done["results"][0]["ok"], true, "{done}");
+    assert!(done["results"][0]["imported"].as_u64().unwrap() >= 1);
+    assert!(!root.join("auth/chatgpt-web").exists());
+    assert!(!root.join("auth/claude-web").exists());
+    assert!(root.join("auth/managed-agents").exists());
+    assert!(
+        r.hub()
+            .browser
+            .profiles()
+            .legacy_managed()
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        r.status("chatgpt-web").await["status"],
+        "connected_verified"
+    );
+    assert_eq!(r.hub().browser.count(), 0);
+
+    // An old profile that holds no sign-in: nothing is deleted, the person is asked.
+    legacy_profile(&r, "gemini-web", false).await;
+    let ask = migrate(&r).await;
+    assert_eq!(ask["state"], "needs_decision", "{ask}");
+    assert_eq!(ask["results"][0]["provider"], "gemini-web");
+    assert_eq!(ask["results"][0]["ok"], false);
+    assert_eq!(ask["results"][0]["reason"], "no_cookies");
+    assert!(root.join("auth/gemini-web").exists());
+
+    // Keep: never asked again and the old profile stays.
+    let keep =
+        r.w.request("accounts.migrateResolve", json!({"action": "keep"}))
+            .await;
+    assert!(keep.error.is_none(), "{:?}", keep.error);
+    assert_eq!(migrate(&r).await["state"], "none");
+    assert!(root.join("auth/gemini-web").exists());
+    // Delete (an explicit choice, whatever was decided before) removes it.
+    let del =
+        r.w.request("accounts.migrateResolve", json!({"action": "delete"}))
+            .await;
+    assert_eq!(del.payload["state"], "done", "{:?}", del.payload);
+    assert!(!root.join("auth/gemini-web").exists());
     r.g.shutdown().await;
 }

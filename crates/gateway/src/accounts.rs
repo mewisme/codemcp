@@ -9,6 +9,7 @@
 //! `unknown_stale`, never silently `connected`.
 
 mod auto;
+mod migrate;
 
 pub use auto::{
     CredentialBroker, CredentialError, Credentials, FlowOutcome, FormFlow, LoginFlow, Secret,
@@ -37,7 +38,7 @@ pub const DEFAULT_TTL_MS: u64 = 12 * 60 * 60 * 1000;
 /// What an account may be used for. `blocked_by_terms` outranks every test result.
 #[derive(Debug, Clone, Copy)]
 pub struct AccountDef {
-    /// Stable id (also the persistent profile name).
+    /// Stable id.
     pub id: &'static str,
     /// Display name.
     pub name: &'static str,
@@ -45,6 +46,9 @@ pub struct AccountDef {
     pub origin: &'static str,
     /// Where the sign-in tab starts.
     pub login_url: &'static str,
+    /// Cookie domains (and their subdomains) that hold the sign-in inside the shared browser profile; forgetting the
+    /// account removes exactly these.
+    pub cookie_domains: &'static [&'static str],
     /// Highest grade the reviewed terms allow for unattended use.
     pub unattended_grade: &'static str,
     /// Grade of what the extension actually offers.
@@ -83,6 +87,7 @@ pub const ACCOUNTS: [AccountDef; 2] = [
         name: "ChatGPT Web",
         origin: "https://chatgpt.com",
         login_url: "https://chatgpt.com/",
+        cookie_domains: &["chatgpt.com", "openai.com"],
         unattended_grade: "blocked_by_terms",
         grade: "interactive_chat",
         terms_reviewed: "2026-12-09",
@@ -99,6 +104,7 @@ pub const ACCOUNTS: [AccountDef; 2] = [
         name: "Gemini Web",
         origin: "https://gemini.google.com",
         login_url: "https://gemini.google.com/app",
+        cookie_domains: &["google.com"],
         unattended_grade: "blocked_by_terms",
         grade: "sign_in_only",
         terms_reviewed: "2026-12-15",
@@ -173,7 +179,7 @@ impl Status {
 pub struct AuthRecord {
     /// Account id (a web backend id; `provider` in the wire shape).
     pub account: String,
-    /// Opaque reference of the profile (the account id: its Camoufox `managed-agent` profile).
+    /// Opaque reference of the profile (the account id; every account lives in the one shared `managed-agent` profile).
     pub profile_ref: Option<String>,
     /// Stored status (the effective status also depends on the TTL and on whether a tab is open).
     pub status: Status,
@@ -392,6 +398,8 @@ pub struct Accounts {
     /// Chat tabs by task attempt (`agent:attempt`): tab, privacy mode as requested and as verified, consent.
     chats: Mutex<HashMap<String, Chat>>,
     gates: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// One profile migration at a time (see [`migrate`]).
+    migration: tokio::sync::Mutex<()>,
     ttl_ms: u64,
     verify_in_context: AtomicBool,
     /// Reviewed automatic sign-ins by account (none in production, see [`auto`]).
@@ -419,6 +427,7 @@ impl Accounts {
             logins: Mutex::default(),
             chats: Mutex::default(),
             gates: Mutex::default(),
+            migration: tokio::sync::Mutex::new(()),
             ttl_ms,
             verify_in_context: AtomicBool::new(true),
             flows: Mutex::default(),
@@ -605,19 +614,19 @@ impl Accounts {
         json!({"providers": ACCOUNTS.iter().map(|p| self.describe(m, p, now)).collect::<Vec<_>>()})
     }
 
-    /// Opens a provider session in the provider's durable `managed-agent` profile (the one the managed agents use
-    /// too), visibly when `login`.
+    /// Opens a provider session in the shared `managed-agent` profile (the one the managed agents use too), visibly
+    /// when `login`.
     async fn open_provider(
         m: &Manager,
         spec: OpenSpec<'_>,
         login: bool,
     ) -> Result<SessionInfo, BrowserError> {
         match spec.provider {
-            Some(provider) => {
+            Some(_) => {
                 m.open_with(
                     spec,
                     OpenExtras {
-                        profile: ProfileChoice::Managed(provider),
+                        profile: ProfileChoice::Managed,
                         login,
                         ..OpenExtras::default()
                     },
@@ -701,34 +710,19 @@ impl Accounts {
         };
         let site = site_for(p.id, self.overrides.get(p.id).map(|o| o.0.as_str()))
             .ok_or(AccountError::Unknown)?;
-        let (auth_js, probe_js) = (site.auth_script(), site.challenge_script());
         let tab = SessionTab::new(m.clone(), USER_OWNER, None, session);
         let before = self.record(p.id).status;
         self.update(p.id, |r| r.status = Status::Verifying)?;
-        // A page that has just loaded may not show its signed-in controls yet: look a few times before saying so.
-        let mut attempt = 0;
-        let ev = loop {
-            attempt += 1;
-            let read = async {
-                let auth: AuthEvidence = eval_json(&tab, &auth_js, SCRIPT_TIMEOUT).await?;
-                let probe: ChallengeProbe = eval_json(&tab, &probe_js, SCRIPT_TIMEOUT).await?;
-                Ok::<_, codemcp_web_agent::TabError>(Evidence::read(&auth, &probe))
-            };
-            let ev = match read.await {
-                Ok(ev) => ev,
-                Err(e) => {
-                    let err = BrowserError::Failed(e.to_string());
-                    let _ = self.update(p.id, |r| {
-                        r.status = before;
-                        r.last_error_code = Some(err.kind().to_owned());
-                    });
-                    return Err(AccountError::Browser(err));
-                }
-            };
-            if ev.authenticated() || ev.reason() != "no_composer" || attempt >= 4 {
-                break ev;
+        let ev = match read_evidence(&tab, site.as_ref()).await {
+            Ok(ev) => ev,
+            Err(e) => {
+                let err = BrowserError::Failed(e.to_string());
+                let _ = self.update(p.id, |r| {
+                    r.status = before;
+                    r.last_error_code = Some(err.kind().to_owned());
+                });
+                return Err(AccountError::Browser(err));
             }
-            tokio::time::sleep(Duration::from_millis(1000)).await;
         };
         let now = now_ms();
         self.update(p.id, |r| {
@@ -790,33 +784,93 @@ impl Accounts {
         Ok(self.describe(m, p, now_ms()))
     }
 
-    /// Disconnects and deletes the Camoufox profile CodeMCP owns for the account.
-    pub async fn forget(
-        &self,
-        m: &Manager,
-        profile_root: &std::path::Path,
-        id: &str,
-    ) -> Result<Value, AccountError> {
+    /// Disconnects and removes the account's sign-in cookies from the shared Camoufox profile; the other accounts stay
+    /// signed in.
+    pub async fn forget(&self, m: &Manager, id: &str) -> Result<Value, AccountError> {
         let p = account(id).ok_or(AccountError::Unknown)?;
         self.disconnect(m, id).await?;
         let gate = self.gate(id);
         let _g = gate.lock().await;
-        let dir = profile_root.join("auth").join(p.id);
-        let deleted = dir.exists();
-        if deleted {
-            for _ in 0..20 {
-                if std::fs::remove_dir_all(&dir).is_ok() || !dir.exists() {
-                    break;
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-            }
+        // The registered domains plus the host of the origin in use (a local fixture page in tests).
+        let mut domains: Vec<String> = p.cookie_domains.iter().map(|d| (*d).to_owned()).collect();
+        if let Some((host, _)) = codemcp_browser::host_port(&self.origin(p)) {
+            domains.push(host);
         }
+        let domains: Vec<&str> = domains.iter().map(String::as_str).collect();
+        let removed = m
+            .forget_cookies(&domains)
+            .await
+            .map_err(AccountError::Browser)?;
         self.update(id, |r| {
             r.profile_ref = None;
         })?;
         let mut v = self.describe(m, p, now_ms());
-        v["profileDeleted"] = json!(deleted && !dir.exists());
+        v["cookiesRemoved"] = json!(removed);
         Ok(v)
+    }
+
+    /// Reads whether the account is signed in by opening a background tab of the shared profile on the provider's own
+    /// page, then closes it. Unlike [`Self::verify`] this opens a browser by itself: only the profile migration asks.
+    async fn probe_signed_in(&self, m: &Manager, id: &str) -> Result<Evidence, AccountError> {
+        let p = account(id).ok_or(AccountError::Unknown)?;
+        let gate = self.gate(id);
+        let _g = gate.lock().await;
+        let site = site_for(p.id, self.overrides.get(p.id).map(|o| o.0.as_str()))
+            .ok_or(AccountError::Unknown)?;
+        let url = self.login_url(p);
+        let info = Self::open_provider(
+            m,
+            OpenSpec {
+                owner: USER_OWNER,
+                workspace: "",
+                generation: None,
+                provider: Some(p.id),
+                auth_profile: None,
+                task_id: None,
+                allowed_origins: None,
+                url: Some(&url),
+            },
+            false,
+        )
+        .await
+        .map_err(AccountError::Browser)?;
+        let tab = SessionTab::new(m.clone(), USER_OWNER, None, info.id.clone());
+        let read = read_evidence(&tab, site.as_ref()).await;
+        m.close(USER_OWNER, &info.id).await;
+        let ev = read.map_err(|e| AccountError::Browser(BrowserError::Failed(e.to_string())))?;
+        let now = now_ms();
+        self.update(p.id, |r| {
+            if ev.authenticated() {
+                r.profile_ref = Some(p.id.to_owned());
+                r.status = Status::ConnectedVerified;
+                r.last_verified_at = Some(now);
+                r.verification_method = Some("in-context-ui".to_owned());
+                r.last_error_code = None;
+            } else {
+                r.last_error_code = Some(ev.reason().to_owned());
+            }
+        })?;
+        Ok(ev)
+    }
+}
+
+/// Reads the site's own sign-in proof and its challenge probe from the page of `tab`. A page that has just loaded may
+/// not show its signed-in controls yet, so it looks a few times before saying so.
+async fn read_evidence(
+    tab: &SessionTab,
+    site: &dyn SiteAdapter,
+) -> Result<Evidence, codemcp_web_agent::TabError> {
+    let (auth_js, probe_js) = (site.auth_script(), site.challenge_script());
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        let auth: AuthEvidence = eval_json(tab, &auth_js, SCRIPT_TIMEOUT).await?;
+        let probe: ChallengeProbe = eval_json(tab, &probe_js, SCRIPT_TIMEOUT).await?;
+        let ev = Evidence::read(&auth, &probe);
+        if ev.authenticated() || ev.reason() != "no_composer" || attempt >= 4 {
+            return Ok(ev);
+        }
+        tokio::time::sleep(Duration::from_millis(1000)).await;
     }
 }
 

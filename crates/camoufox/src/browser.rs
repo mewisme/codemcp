@@ -213,6 +213,60 @@ impl Browser {
     /// Opens a tab and waits until it reports its main frame. A tab whose content process never reports anything (seen
     /// now and then on a fresh browser, with no event at all) is closed and reported as a timeout, so the caller can
     /// start the browser again instead of holding a tab nothing can be done with.
+    /// Opens a tab in the window of `opener` (the browser's own `newPage` always creates a window of its own, so two
+    /// accounts in one browser would be two windows). The page is told to open an empty tab without a link back to it, so
+    /// the new page cannot reach the tab that made it. The tab is in the opener's browser context.
+    pub async fn new_tab_from(&self, opener: &Page) -> Result<Page> {
+        let mut events = self.conn.subscribe();
+        opener
+            .evaluate(
+                "(() => { window.open('about:blank', '_blank', 'noopener'); return true; })()",
+            )
+            .await?;
+        let opener_id = opener.target_id().to_owned();
+        let wait = async {
+            loop {
+                match events.recv().await {
+                    Ok(e)
+                        if e.method == "Browser.attachedToTarget"
+                            && e.params.pointer("/targetInfo/type").and_then(Value::as_str)
+                                == Some("page")
+                            && e.params
+                                .pointer("/targetInfo/openerId")
+                                .and_then(Value::as_str)
+                                == Some(opener_id.as_str()) =>
+                    {
+                        let session = e.params.get("sessionId").and_then(Value::as_str);
+                        let target = e
+                            .params
+                            .pointer("/targetInfo/targetId")
+                            .and_then(Value::as_str);
+                        return session
+                            .zip(target)
+                            .map(|(s, t)| (s.to_owned(), t.to_owned()));
+                    }
+                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(_) => return None,
+                }
+            }
+        };
+        let (session, target) = tokio::time::timeout(Duration::from_secs(15), wait)
+            .await
+            .map_err(|_| Error::Timeout("attachedToTarget".into()))?
+            .ok_or_else(|| Error::Closed("the pipe closed while opening a tab".into()))?;
+        let page = Page::attach(self.conn.clone(), session, target, events);
+        if let Err(e) = page
+            .wait_for("main frame", crate::page::FIRST_FRAME_TIMEOUT, |s| {
+                s.main_frame.clone()
+            })
+            .await
+        {
+            let _ = page.close().await;
+            return Err(e);
+        }
+        Ok(page)
+    }
+
     async fn open_in(&self, context_id: Option<String>) -> Result<Page> {
         let page = self.open_once(context_id).await?;
         if let Err(e) = page

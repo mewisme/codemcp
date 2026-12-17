@@ -5,7 +5,8 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import * as vscode from "vscode";
 import { ProtocolError, sanitizeDiagnostic, type FolderUri } from "@codemcp/protocol";
-import { askInput, confirmPick, pickItem } from "./flow-vscode.js";
+import { askInput, choosePick, confirmPick, pickItem } from "./flow-vscode.js";
+import { migrateProfiles } from "./profile-migration.js";
 import { Approvals } from "./approvals.js";
 import { createApprovalPrompt } from "./approval-detail.js";
 import { vscodeApprovalUi } from "./approval-vscode.js";
@@ -347,7 +348,19 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       allowNetwork: () => cfg().get<boolean>("assets.autoDownload", true),
     }),
     gatewayLink: () => { const l = rt.snapshot().link; return l.state === "attached" ? String(l.pid) : undefined; },
-    configureGateway: async (executable) => { await coordination.request("browser.configure", { camoufoxExecutable: executable }); },
+    configureGateway: async (executable) => {
+      await coordination.request("browser.configure", { camoufoxExecutable: executable });
+      // With a browser program the old per-account profiles can be moved into the shared agent profile (the gateway decides whether there is anything to move).
+      if (executable !== null) {
+        void migrateProfiles({
+          // Two browsers start and each account is probed: far longer than an ordinary request.
+          gateway: (method, payload) => coordination.request(method, payload, 240_000),
+          choose: (message, detail, buttons) => choosePick(message, detail, buttons),
+          info: (m) => void vscode.window.showInformationMessage(t("common.codemcp_codemcp", { codemcp: m })),
+          log,
+        }).catch((err: unknown) => log(`the browser profiles were not migrated: ${problem(err)}`));
+      }
+    },
     log,
   });
   context.subscriptions.push({ dispose: () => camoufox.dispose() }, rt.onDidChange(() => { void camoufox.sync(); }));

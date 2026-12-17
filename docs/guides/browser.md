@@ -41,8 +41,8 @@ destinations are refused, enforced by a filtering proxy) and `codemcp.providers.
   gets "no such browser session". It is bound to the workspace activation that created it and is closed when the lease
   changes or ends (every 0.5 s and on every call). A session is a browser CodeMCP started; your own browsers and tabs are never
   attached to or adopted. A private session uses a throw-away profile (deleted on close),
-  except for provider sign-in, which uses a persistent profile under the gateway's state directory
-  (`browser-profiles/auth/<provider>`, removed by Forget).
+  except for provider sign-in, which uses the one persistent agent profile under the gateway's state directory
+  (`browser-profiles/auth/managed-agents`; Forget removes only that account's sign-in cookies from it).
 - **Where it runs.** The gateway drives Camoufox itself over its automation pipe (journal, fencing, approvals); there is no network
   debugging port. Private and loopback destinations are refused unless the owner allows them.
 - **Approvals.** `browser_open`/`browser_navigate` (network) and `browser_click`/`browser_type` (control) need user
@@ -119,9 +119,9 @@ run does not download it again; the Asset Manager still hashes the cached archiv
 Managed web agents ([agents.md](chat-tasks-and-managed-agents.md), "Managed agents") open one isolated tab per attempt under
 the system owner `managed-agents`, bound to the workspace generation, on Camoufox.
 
-Every managed backend runs on CodeMCP's Camoufox browser, in the provider's own durable
-`managed-agent` profile (one per account, kept under the gateway's browser-profile folder, never reachable from the `browser_*` tools). The
-attempts of one account are windows of the ONE Camoufox browser that owns that profile, which closes with its last attempt and frees the
+Every managed backend runs on CodeMCP's Camoufox browser, in the one durable
+`managed-agent` profile that every provider account signs in to (`auth/managed-agents` under the gateway's browser-profile folder, never reachable from the `browser_*` tools). The
+attempts of all accounts are tabs of the ONE Camoufox browser that owns that profile, which closes with its last attempt and frees the
 profile. **Sign in** opens that profile in a visible window whatever the profile's window preference says; after that, managed attempts follow
 the preference (a background window or a visible one). A running profile keeps the window mode it started with: a visible sign-in is refused while
 attempts run in the background, and the reverse, instead of changing what you see. Nothing else is started when Camoufox is missing or

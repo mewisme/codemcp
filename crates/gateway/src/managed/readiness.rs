@@ -16,11 +16,24 @@ use std::time::{Duration, Instant};
 const READY_TTL: Duration = Duration::from_secs(60);
 /// How long a failed readiness check is reused (so a burst of spawns does not probe each time).
 const READY_FAIL_TTL: Duration = Duration::from_secs(5);
-/// How old a result may get, and how often a backend is probed on its own, before the background check runs again.
-const AUTO_PROBE_TTL: Duration = Duration::from_secs(300);
 /// The least time between two background probes of one backend, whatever changed in between (a settings write, the
-/// account flipping): a probe starts a browser, so it must never run in a loop.
+/// account flipping): a probe starts a browser, so it must never run in a loop. Each failed probe doubles the wait.
 const AUTO_PROBE_MIN_GAP: Duration = Duration::from_secs(60);
+/// Background probes that may fail in a row before the backend is left alone until the person checks it or signs in
+/// again (the first probe plus three retries).
+const AUTO_PROBE_MAX_FAILURES: u32 = 4;
+
+/// Whether the background check should probe a backend now. A backend is probed once when it first can be (gateway
+/// start, the browser got installed, the account got verified) and again only after a probe that did not find it ready:
+/// 1, 2, 4 minutes later, then not any more. A found-ready backend is never probed by itself again; the person's own
+/// check, a spawn and a settings write keep the result up to date.
+fn auto_probe_due(st: &super::runtime::AutoProbe, now: Instant) -> bool {
+    if st.done || st.failures >= AUTO_PROBE_MAX_FAILURES {
+        return false;
+    }
+    let wait = AUTO_PROBE_MIN_GAP * (1u32 << st.failures.saturating_sub(1).min(8));
+    st.last.is_none_or(|t| now.duration_since(t) >= wait)
+}
 
 use super::backends::item;
 
@@ -116,30 +129,23 @@ impl ManagedRuntime {
 
     /// The background readiness check, run by the watchdog tick: a backend that can be probed on its own (see
     /// [`ManagedBackend::auto_probe_ready`]) is probed once when it becomes probe-able (gateway start, the browser got
-    /// installed, the account got verified) and again when its result is older than [`AUTO_PROBE_TTL`]. At most one
-    /// probe per backend runs at a time and `managed.status` never waits for it.
+    /// installed, the account got verified), and again only while the probes fail (see [`auto_probe_due`]). At most
+    /// one probe per backend runs at a time and `managed.status` never waits for it.
     pub(super) fn auto_probe(self: &Arc<Self>) {
         for b in self.registry.iter() {
             let id = b.id().to_owned();
             let eligible = b.auto_probe_ready();
-            let cached = lock(&self.ready)
-                .get(&id)
-                .map(|r| (r.ok, r.at.elapsed(), r.stale));
+            let cached_ok = lock(&self.ready).get(&id).is_some_and(|r| r.ok);
             let mut auto = lock(&self.auto);
             let st = auto.entry(id.clone()).or_default();
             let flipped = eligible && !st.eligible;
             st.eligible = eligible;
-            if !eligible || st.in_flight {
-                continue;
+            if flipped && !cached_ok {
+                // The account was just signed in (or the browser just got installed): a new chance.
+                st.done = false;
+                st.failures = 0;
             }
-            let spaced = st.last.is_none_or(|t| t.elapsed() >= AUTO_PROBE_MIN_GAP);
-            let due = spaced
-                && if flipped {
-                    !matches!(cached, Some((true, age, false)) if age < AUTO_PROBE_TTL)
-                } else {
-                    cached.is_none_or(|(_, age, stale)| stale || age >= AUTO_PROBE_TTL)
-                };
-            if !due {
+            if !eligible || st.in_flight || !auto_probe_due(st, Instant::now()) {
                 continue;
             }
             st.in_flight = true;
@@ -148,7 +154,18 @@ impl ManagedRuntime {
             let me = Arc::clone(self);
             tokio::spawn(async move {
                 let _done = AutoProbeDone(&me, id.clone());
-                let _ = me.readiness(&id, true, None).await;
+                let ready = me
+                    .readiness(&id, true, None)
+                    .await
+                    .is_some_and(|(ok, ..)| ok);
+                if let Some(s) = lock(&me.auto).get_mut(&id) {
+                    if ready {
+                        s.done = true;
+                        s.failures = 0;
+                    } else {
+                        s.failures += 1;
+                    }
+                }
             });
         }
     }
@@ -417,4 +434,47 @@ fn storage_error() -> ProtocolError {
         ErrorCode::Internal,
         "the managed agent settings could not be saved",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::managed::runtime::AutoProbe;
+
+    fn after_failures(failures: u32, ago: Duration) -> (AutoProbe, Instant) {
+        let now = Instant::now();
+        let st = AutoProbe {
+            last: Some(now),
+            failures,
+            ..AutoProbe::default()
+        };
+        (st, now + ago)
+    }
+
+    #[test]
+    fn a_backend_is_probed_once_and_a_found_ready_one_never_again() {
+        let now = Instant::now();
+        assert!(
+            auto_probe_due(&AutoProbe::default(), now),
+            "the first probe"
+        );
+        let done = AutoProbe {
+            done: true,
+            last: Some(now),
+            ..AutoProbe::default()
+        };
+        assert!(!auto_probe_due(&done, now + Duration::from_secs(86_400)));
+    }
+
+    #[test]
+    fn failed_probes_are_retried_with_a_growing_wait_and_then_given_up() {
+        for (failures, wait) in [(1, 60), (2, 120), (3, 240)] {
+            let (st, early) = after_failures(failures, Duration::from_secs(wait - 1));
+            assert!(!auto_probe_due(&st, early), "{failures} failures, too soon");
+            let (st, late) = after_failures(failures, Duration::from_secs(wait));
+            assert!(auto_probe_due(&st, late), "{failures} failures, retry due");
+        }
+        let (st, late) = after_failures(AUTO_PROBE_MAX_FAILURES, Duration::from_secs(86_400));
+        assert!(!auto_probe_due(&st, late), "no retries without end");
+    }
 }

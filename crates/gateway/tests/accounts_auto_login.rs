@@ -272,7 +272,7 @@ async fn credentials_are_fetched_per_use_typed_into_the_form_and_kept_nowhere() 
         [("mew@example.com".to_owned(), "correct-horse".to_owned())]
     );
     assert_eq!(r.g.hub.browser.count(), 0, "the sign-in tab ended");
-    assert!(r.dir.join("browser-profiles/auth/chatgpt-web").exists());
+    assert!(r.dir.join("browser-profiles/auth/managed-agents").exists());
     // Nothing the gateway wrote holds a credential, and the reply does not either.
     let state = r.state_text();
     assert!(!state.contains("correct-horse") && !state.contains("mew@example.com"));

@@ -4,7 +4,7 @@
 //!
 //! | kind | data | reachable by |
 //! | --- | --- | --- |
-//! | `managed-agent` | durable, one per provider account (`<root>/auth/<name>`) | provider and managed-agent code only |
+//! | `managed-agent` | durable, ONE shared by every provider account (`<root>/auth/managed-agents`) | provider and managed-agent code only |
 //! | `tool-persisted` | durable, created by the user (`<root>/profiles/persisted/<id>`) | `browser_*` of a principal the user granted |
 //! | `tool-private` | disposable, one per session (`<root>/profiles/private/<id>`) | the session that owns it |
 //!
@@ -193,6 +193,9 @@ fn fresh_id(prefix: &str) -> String {
     format!("{prefix}_{a:016x}{b:016x}")
 }
 
+/// Label of the one shared `managed-agent` profile (its directory is `auth/<label>`).
+pub const MANAGED_LABEL: &str = "managed-agents";
+
 /// A plain name that is safe as a single path component (provider/account names).
 pub fn valid_name(s: &str) -> bool {
     !s.is_empty()
@@ -350,18 +353,13 @@ impl ProfileManager {
         })
     }
 
-    /// The `managed-agent` profile of a provider account, created on first use. It lives in the pre-existing
-    /// `<root>/auth/<name>` directory, which is never copied, merged or moved.
-    pub fn managed(&self, name: &str) -> Result<ProfileRecord, ProfileError> {
-        if !valid_name(name) {
-            return Err(ProfileError::Invalid(
-                "a managed profile name is lower-case letters, digits and dashes".to_owned(),
-            ));
-        }
+    /// The one `managed-agent` profile every provider account signs in to, created on first use. There is no account
+    /// pool, so the accounts share one browser and each agent works in its own tab.
+    pub fn managed(&self) -> Result<ProfileRecord, ProfileError> {
         self.with_store(|records| {
             if let Some(p) = records
                 .iter_mut()
-                .find(|p| p.kind == ProfileKind::ManagedAgent && p.label == name)
+                .find(|p| p.kind == ProfileKind::ManagedAgent && p.label == MANAGED_LABEL)
             {
                 // Records written before provider profiles ran in the background say visible; nothing can change that mode.
                 p.headless = true;
@@ -370,8 +368,8 @@ impl ProfileManager {
             let rec = ProfileRecord {
                 id: fresh_id("pm"),
                 kind: ProfileKind::ManagedAgent,
-                label: name.to_owned(),
-                dir: format!("auth/{name}"),
+                label: MANAGED_LABEL.to_owned(),
+                dir: format!("auth/{MANAGED_LABEL}"),
                 // A provider profile works in the background; a person's sign-in asks for a visible window by itself.
                 headless: true,
                 allow_mode_override: false,
@@ -381,6 +379,36 @@ impl ProfileManager {
             records.push(rec.clone());
             Ok(rec)
         })
+    }
+
+    /// The per-account `managed-agent` profiles of the time before the profile was shared (`auth/<account>`), which
+    /// are not used any more.
+    pub fn legacy_managed(&self) -> Result<Vec<ProfileRecord>, ProfileError> {
+        Ok(self
+            .list_all()?
+            .into_iter()
+            .filter(|p| p.kind == ProfileKind::ManagedAgent && p.label != MANAGED_LABEL)
+            .collect())
+    }
+
+    /// Deletes a per-account profile of the time before the profile was shared, with its data. Refused while a
+    /// browser owns it.
+    pub fn delete_legacy(&self, id: &str) -> Result<(), ProfileError> {
+        let rec = self.get(id)?;
+        if rec.kind != ProfileKind::ManagedAgent || rec.label == MANAGED_LABEL {
+            return Err(ProfileError::Invalid(
+                "only a profile that is no longer used can be deleted".to_owned(),
+            ));
+        }
+        let lease = self.acquire(&rec.id)?;
+        remove_dir_sync(&self.dir_of(&rec)).map_err(store_err)?;
+        self.with_store(|records| {
+            records.retain(|p| p.id != rec.id);
+            Ok(())
+        })?;
+        drop(lease);
+        let _ = std::fs::remove_file(self.base().join("locks").join(format!("{}.lock", rec.id)));
+        Ok(())
     }
 
     /// The directory of a durable profile, chosen by the host.
@@ -633,7 +661,7 @@ mod tests {
     fn a_provider_profile_runs_in_the_background_and_a_record_that_says_visible_is_corrected() {
         let r = root("managed-mode");
         let pm = ProfileManager::new(r.clone());
-        assert!(pm.managed("chatgpt-web").unwrap().headless);
+        assert!(pm.managed().unwrap().headless);
         // A record written before provider profiles ran in the background.
         let index = r.join("profiles").join("index.json");
         let text = std::fs::read_to_string(&index).unwrap();
@@ -647,7 +675,7 @@ mod tests {
                 .replace("\"headless\": true", "\"headless\": false"),
         )
         .unwrap();
-        assert!(pm.managed("chatgpt-web").unwrap().headless);
+        assert!(pm.managed().unwrap().headless);
         // A person's sign-in still gets a visible window: it does not look at the profile's mode.
         assert!(!effective_headless(true, false, None, true, false).unwrap());
     }
@@ -656,9 +684,9 @@ mod tests {
     fn kinds_stay_apart_and_grants_gate_tool_access() {
         let r = root("kinds");
         let pm = ProfileManager::new(r.clone());
-        let managed = pm.managed("chatgpt-web").unwrap();
+        let managed = pm.managed().unwrap();
         let persisted = pm.create_persisted("work", true).unwrap();
-        assert_eq!(pm.dir_of(&managed), r.join("auth").join("chatgpt-web"));
+        assert_eq!(pm.dir_of(&managed), r.join("auth").join("managed-agents"));
         assert!(
             pm.dir_of(&persisted)
                 .starts_with(r.join("profiles").join("persisted"))
@@ -696,8 +724,44 @@ mod tests {
             pm.authorize_tool(&persisted.id, "client-a"),
             Err(ProfileError::Unknown)
         ));
-        // `managed` is idempotent per name.
-        assert_eq!(pm.managed("chatgpt-web").unwrap().id, managed.id);
+        // `managed` is idempotent.
+        assert_eq!(pm.managed().unwrap().id, managed.id);
+        let _ = std::fs::remove_dir_all(r);
+    }
+
+    #[test]
+    fn a_profile_of_the_old_per_account_layout_is_listed_and_deleted_but_the_shared_one_is_not() {
+        let r = root("legacy");
+        let pm = ProfileManager::new(r.clone());
+        let shared = pm.managed().unwrap();
+        // What an earlier version stored: one record and one directory per account.
+        let dir = r.join("auth").join("chatgpt-web");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("cookies.sqlite"), b"x").unwrap();
+        let index = r.join("profiles").join("index.json");
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&index).unwrap()).unwrap();
+        v["profiles"].as_array_mut().unwrap().push(json!({
+            "id": "pm_old", "kind": "managed-agent", "label": "chatgpt-web", "dir": "auth/chatgpt-web",
+            "headless": true, "allowModeOverride": false, "createdMs": 1, "grants": [],
+        }));
+        std::fs::write(&index, v.to_string()).unwrap();
+        let legacy = pm.legacy_managed().unwrap();
+        assert_eq!(legacy.len(), 1);
+        assert_eq!(legacy[0].id, "pm_old");
+        assert!(
+            pm.delete_legacy(&shared.id).is_err(),
+            "the shared profile stays"
+        );
+        let lease = pm.acquire("pm_old").unwrap();
+        assert!(matches!(
+            pm.delete_legacy("pm_old"),
+            Err(ProfileError::InUse)
+        ));
+        drop(lease);
+        pm.delete_legacy("pm_old").unwrap();
+        assert!(!dir.exists());
+        assert!(pm.legacy_managed().unwrap().is_empty());
+        assert_eq!(pm.managed().unwrap().id, shared.id);
         let _ = std::fs::remove_dir_all(r);
     }
 
@@ -779,8 +843,6 @@ mod tests {
             "duplicate label"
         );
         assert!(pm.create_persisted("", true).is_err());
-        assert!(pm.managed("../x").is_err());
-        assert!(pm.managed("Bad Name").is_err());
         let _ = std::fs::remove_dir_all(r);
     }
 }

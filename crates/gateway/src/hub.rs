@@ -152,6 +152,7 @@ impl Hub {
     /// Creates the hub around an opened coordinator.
     pub fn new(coord: Coordinator, cfg: Config, token: String, recovered: bool) -> Arc<Self> {
         let cfg_allow_private = cfg.browser_allow_private;
+        let cfg_linger = cfg.browser_linger;
         let (cfg_profiles, cfg_headless) =
             (cfg.state_dir.join("browser-profiles"), cfg.browser_headless);
         crate::accounts::migrate_state_file(&cfg.state_dir);
@@ -183,6 +184,8 @@ impl Hub {
                     crate::managed::backends::web::MANAGED_OWNER.to_owned(),
                     crate::managed::backends::web::MAX_AGENTS_LIMIT + 2,
                 );
+                // The checks of both agent backends and the next agent share one start of the background browser.
+                b.shared_linger = cfg_linger;
                 b.settings.headless = cfg_headless;
                 b.settings.allow_private_network = cfg_allow_private;
                 let live = weak.clone();
@@ -549,12 +552,14 @@ impl Hub {
                 .disconnect(&self.browser, id)
                 .await
                 .map_err(fail),
-            "accounts.forget" => self
+            "accounts.forget" => self.accounts.forget(&self.browser, id).await.map_err(fail),
+            // Moves the sign-ins of the old per-account profiles into the shared one (see `accounts::migrate`).
+            "accounts.migrate" => self.accounts.migrate(&self.browser).await.map_err(fail),
+            "accounts.migrateResolve" => self
                 .accounts
-                .forget(
+                .migrate_resolve(
                     &self.browser,
-                    &self.cfg.state_dir.join("browser-profiles"),
-                    id,
+                    p.get("action").and_then(Value::as_str).unwrap_or(""),
                 )
                 .await
                 .map_err(fail),

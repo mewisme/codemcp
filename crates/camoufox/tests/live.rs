@@ -169,3 +169,71 @@ async fn a_fresh_headed_persistent_profile_keeps_running_through_its_first_start
     assert!(!browser.is_running());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Types `n` times into the input of a page the way the provider drivers do: focus the element by script, then insert text.
+async fn drive(p: &codemcp_camoufox::Page, ch: &str, n: usize) {
+    p.evaluate("document.getElementById('i').focus()")
+        .await
+        .expect("focus");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    for _ in 0..n {
+        p.evaluate("document.getElementById('i').focus()")
+            .await
+            .expect("focus");
+        p.insert_text(ch).await.expect("type");
+    }
+}
+
+/// `(animation frames, timer ticks)` a page has counted so far.
+async fn counters(p: &codemcp_camoufox::Page) -> (f64, f64) {
+    let read = |name: &'static str| async move {
+        p.evaluate(&format!("Number(document.documentElement.dataset.{name})"))
+            .await
+            .unwrap()
+            .as_f64()
+            .unwrap()
+    };
+    (read("raf").await, read("tick").await)
+}
+
+/// Two tabs of ONE window work at the same time: text input reaches the right tab whichever is on screen, and the tab that
+/// is not on screen keeps running its timers (throttled by the browser, not stopped). It does not paint, so animation
+/// frames stop there.
+#[tokio::test]
+async fn two_tabs_of_one_window_work_at_the_same_time() {
+    let dir = std::env::temp_dir().join(format!("codemcp-cf-tabs-{}", std::process::id()));
+    let Some(mut opts) = options(false, &dir) else {
+        eprintln!("SKIPPED: CODEMCP_CAMOUFOX_EXE not set");
+        return;
+    };
+    opts.persistent = true;
+    let browser = Browser::launch(&opts).await.expect("launch");
+    let page = "data:text/html,<input id=i style='position:fixed;left:10px;top:10px;width:200px;height:30px'><script>var n=0,m=0;(function f(){document.documentElement.dataset.raf=++n;requestAnimationFrame(f)})();setInterval(()=>{document.documentElement.dataset.tick=++m},50)</script>";
+    let a = browser.new_default_page().await.expect("first tab");
+    let b = browser
+        .new_tab_from(&a)
+        .await
+        .expect("second tab, same window");
+    for p in [&a, &b] {
+        p.goto(page, Duration::from_secs(20)).await.expect("goto");
+    }
+    const N: usize = 25;
+    tokio::join!(drive(&a, "a", N), drive(&b, "b", N));
+    for (p, ch) in [(&a, "a"), (&b, "b")] {
+        let v = p
+            .evaluate("document.getElementById('i').value")
+            .await
+            .unwrap();
+        assert_eq!(v, ch.repeat(N), "every keystroke reached its own tab");
+    }
+    let (ra, rb) = (counters(&a).await, counters(&b).await);
+    tokio::time::sleep(Duration::from_millis(2000)).await;
+    let (sa, sb) = (counters(&a).await, counters(&b).await);
+    assert!(sa.1 - ra.1 >= 1.0, "tab a keeps its timers: {ra:?} {sa:?}");
+    assert!(sb.1 - rb.1 >= 1.0, "tab b keeps its timers: {rb:?} {sb:?}");
+    let (shot_a, shot_b) = tokio::join!(a.screenshot(false), b.screenshot(false));
+    assert_eq!(&shot_a.expect("shot a")[1..4], b"PNG");
+    assert_eq!(&shot_b.expect("shot b")[1..4], b"PNG");
+    browser.close().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -60,6 +60,10 @@ pub(super) struct AutoProbe {
     pub(super) eligible: bool,
     /// When the last background probe started.
     pub(super) last: Option<Instant>,
+    /// A background probe found the backend ready: nothing probes it again by itself (a probe starts a browser).
+    pub(super) done: bool,
+    /// Background probes that did not find it ready since the last success or sign-in.
+    pub(super) failures: u32,
 }
 
 /// State of the managed agent database.

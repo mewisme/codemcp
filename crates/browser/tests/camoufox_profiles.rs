@@ -240,7 +240,7 @@ async fn managed_profiles_are_not_reachable_from_tools() {
     let root = temp_root("managed");
     let m = manager(&root, exe);
     let url = format!("http://127.0.0.1:{}/", serve().await);
-    let managed = m.profiles().managed("chatgpt-web").unwrap();
+    let managed = m.profiles().managed().unwrap();
     // A tool names the managed profile id (granted or not): refused as unknown.
     let by_id = OpenExtras {
         profile: ProfileChoice::Persisted(&managed.id),
@@ -254,7 +254,7 @@ async fn managed_profiles_are_not_reachable_from_tools() {
             .unwrap()
             .is_empty()
     );
-    // The provider path opens it, in the pre-existing `auth/<name>` directory.
+    // The provider path opens it, in the shared `auth/managed-agents` directory.
     let mut s = spec("provider", &url);
     s.auth_profile = Some("chatgpt-web");
     let info = m.open(s).await.expect("provider session");
@@ -265,7 +265,10 @@ async fn managed_profiles_are_not_reachable_from_tools() {
     // The host here cannot show windows, so even a profile that prefers a visible window runs headless.
     assert_eq!(sessions[0].headless, Some(true));
     m.close("provider", &info.id).await;
-    assert!(root.join("auth").join("chatgpt-web").is_dir(), "data stays");
+    assert!(
+        root.join("auth").join("managed-agents").is_dir(),
+        "data stays"
+    );
     let _ = std::fs::remove_dir_all(root);
 }
 

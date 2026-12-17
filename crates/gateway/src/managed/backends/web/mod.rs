@@ -173,7 +173,7 @@ impl WebBackend {
             .open_with(
                 spec,
                 OpenExtras {
-                    profile: ProfileChoice::Managed(self.profile.id),
+                    profile: ProfileChoice::Managed,
                     ..OpenExtras::default()
                 },
             )
