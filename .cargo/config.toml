@@ -1,3 +1,7 @@
 [env]
 # pcre2-sys (zsh pcre in the embedded shell) builds its bundled sources instead of probing for a system library.
 PCRE2_SYS_STATIC = "1"
+
+# Line tables keep backtraces readable; full debuginfo made every test binary a ~250 MB .pdb.
+[profile.dev]
+debug = "line-tables-only"
