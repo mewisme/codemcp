@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "digest": "7a9487698ca132f858f75b01255361fa9e51412a8800414535e0d46b01f55c9b",
+  "digest": "133c23cffa3845ff237e63315908cb3b194b251d8fcf2984711410c717781c40",
   "tools": [
     {
       "name": "agent_cancel",
@@ -39,8 +39,8 @@
     },
     {
       "name": "agent_poll",
-      "revision": "e4b3401e6d2f6bb99a7d48d5c65b7181ec4d00d956e4031a6131eb028df54fa9",
-      "bytes": 1221
+      "revision": "638da16c13012c5d91b626d0fc2a79d690883a7270c4c61ca43575d43c2e3163",
+      "bytes": 1053
     },
     {
       "name": "agent_reasoning",
@@ -59,8 +59,8 @@
     },
     {
       "name": "agent_spawn",
-      "revision": "2b12ed3f0f43e694fb73aad49a0a8a3b2f2363698ac42a5a36ca4bd02abc94aa",
-      "bytes": 1564
+      "revision": "085d004e4fe1c9b696a968c780d608ae43c5c6aea331df5306e658d44654494d",
+      "bytes": 1174
     },
     {
       "name": "artifact_read",
