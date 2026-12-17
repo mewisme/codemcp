@@ -4,9 +4,11 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 
 ## Unreleased
 
+## 0.4.0 - 2026-12-17
+
 ### Added
 
-- **One shared agent browser profile**: every provider account (ChatGPT Web, Gemini Web) now signs in to the single `managed-agent` profile `auth/managed-agents`, so the agent backends run in ONE Camoufox browser with one tab per agent or check instead of one browser per account. The first time the browser program is available, the sign-in cookies of the old per-account profiles are copied into it and each account is probed in a background tab; only when every probe sees a signed-in page are the old profiles deleted. Otherwise nothing is deleted and CodeMCP asks whether to delete them and sign in again or keep them (owner methods `accounts.migrate`, `accounts.migrateResolve`).
+- **One shared agent browser profile**: every provider account (ChatGPT Web, Gemini Web) now signs in to the single `managed-agent` profile `auth/managed-agents`, so the agent backends run in ONE Camoufox browser with one tab per agent or check instead of one browser per account. The first time the browser program is available, the sign-in cookies of the old per-account profiles are copied into it and each account is probed in a background tab; the browser's windows open as tabs of one window and a shared browser stays up for 90 seconds after its last tab closes so back-to-back checks reuse it. Only when every probe sees a signed-in page are the old profiles deleted. Otherwise nothing is deleted and CodeMCP asks whether to delete them and sign in again or keep them (owner methods `accounts.migrate`, `accounts.migrateResolve`).
 - **System notification for a waiting prompt**: when an approval or an OAuth access request is open for 3 seconds in a VS Code window that is in the background, the gateway shows one operating-system notification (Windows toast, macOS `osascript`, Linux `notify-send`). It says only that something is waiting, never what. Setting `codemcp.approvals.notifyWhenUnfocused` (on by default); the window reports its focus through the owner method `attention.set`.
 - **Work plans and plan mode**: a plan is a workspace-owned Markdown document with a structured ledger (locked decisions with reasons and
   rejected alternatives, open items, risks, sources with evidence tags and the step graph), kept in a private store with immutable
@@ -85,14 +87,13 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
   paths are set. There is no OS sandbox: a command an agent may run is not confined to the paths.
 - Every unattended agent, on any backend, asks with the full AUTONOMOUS approval (backend, scopes, restrictions, failover list, the
   whole task); an unknown backend is refused. While an agent waits for its claim, effectful calls of sessions bound to no agent ask for
-  approval even in Full Control and Auto (the claim guard, on by default).
+  approval in Auto and Auto Execute (the claim guard, on by default; Full Control asks nothing).
 
 ### Changed
 
 - **The background readiness check of an agent backend runs once** when VS Code starts (or when its browser is installed or its account is signed in) instead of every few minutes, and again only while it fails: 1, 2 and 4 minutes later, then not any more. The check you start yourself is unchanged.
 - **Forget sign-in data** removes the account's sign-in cookies from the shared agent profile instead of deleting a profile folder; the other accounts stay signed in.
 - **Commit plans are read only at `codemcp://git/plans/<id>`.** The `codemcp://plans/<id>` alias of 0.3.0 now belongs to work plans.
-
 - **Backends and accounts.** A *backend* is where a managed agent runs (`chatgpt-web`, `gemini-web`, `model-api`) and an
   *account* is the sign-in of a web backend, Gemini Web included (managed only, no chat task). The Providers page is gone: each web
   backend's card on the **Agent backends** page carries its account (Sign in, Done signing in, Check sign-in, Disconnect, Forget
@@ -107,6 +108,7 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 
 ### Fixed
 
+- A kept Camoufox profile that remembered a proxy from an earlier run no longer breaks a browser started with private networks allowed; the browser now always starts with no proxy in that case, so ChatGPT Web and Gemini Web no longer both report "not signed in".
 - The OpenAI tunnel and the Cloudflare Named Tunnel now reconnect by themselves. A tunnel that ended on its own (credentials
   rejected with `401`/`403`, the Edge refusing the connector, or a stopped connection) used to stay down until you pressed
   Reconnect; the gateway now starts it again, waiting 10 s longer after each failed attempt up to 5 minutes. Turning the tunnel

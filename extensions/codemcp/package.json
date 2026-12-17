@@ -3,7 +3,7 @@
   "displayName": "%extension.displayName%",
   "description": "%extension.description%",
   "icon": "media/icon.png",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "publisher": "mewisme",
   "private": true,
   "license": "MIT",
