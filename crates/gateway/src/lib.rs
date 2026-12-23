@@ -28,6 +28,7 @@ pub mod origin;
 pub mod plan_mode;
 pub mod plan_tools;
 pub mod policy;
+pub mod product_telemetry;
 pub(crate) mod profiles_ipc;
 pub mod redial;
 pub mod resources;

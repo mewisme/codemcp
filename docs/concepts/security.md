@@ -232,7 +232,9 @@ The gateway keeps a private, durable record of every tool call (input before any
 
 - Credentials: OpenAI key in SecretStorage and an HTTP header only; Cloudflare tunnel token in SecretStorage and gateway memory
   only (never argv, a child environment, settings or logs); MCP bearer tokens in a user-only state file. None is written to settings,
-  logs, audit records, diagnostics or error messages. There is no telemetry.
+  logs, audit records, diagnostics or error messages. Telemetry is off by default; when the owner turns it on it carries codes
+  only, never content, paths, arguments, URLs or names, and a support report is read by the owner before it is sent
+  ([telemetry and support reports](../guides/telemetry-and-support-reports.md)).
 - `scripts/verify-vsix.mjs` scans every file of every VSIX, binaries included, for developer paths, user directories,
   API-key, private-key, JWT patterns and release builds remap build paths.
 - The copied diagnostics keep their line structure but drop local paths, URL queries and token-like strings.

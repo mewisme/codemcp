@@ -129,7 +129,21 @@ jobs:
           cache-on-failure: true
           cache-all-crates: true
       - run: pnpm install --frozen-lockfile
+      # The addresses of the Mew telemetry and diagnostics services are baked into the gateway at build time (option_env!); a
+      # build without them never sends anything, which is what development and CI builds do.
+      - name: Check the telemetry addresses
+        shell: bash
+        env:
+          CODEMCP_TELEMETRY_URL: ${{ secrets.CODEMCP_TELEMETRY_URL }}
+          CODEMCP_DIAGNOSTICS_URL: ${{ secrets.CODEMCP_DIAGNOSTICS_URL }}
+        run: |
+          if [ -z "$CODEMCP_TELEMETRY_URL" ] || [ -z "$CODEMCP_DIAGNOSTICS_URL" ]; then
+            echo "::warning::CODEMCP_TELEMETRY_URL or CODEMCP_DIAGNOSTICS_URL is not set: this build cannot send telemetry or reports"
+          fi
       - run: pnpm run build
+        env:
+          CODEMCP_TELEMETRY_URL: ${{ secrets.CODEMCP_TELEMETRY_URL }}
+          CODEMCP_DIAGNOSTICS_URL: ${{ secrets.CODEMCP_DIAGNOSTICS_URL }}
       - run: pnpm run verify:prompts
       # Lint, typecheck, the test suites and the host tests already passed in vscode-ci at this exact code on every OS (preflight
       # requires it), so they are not compiled and run again here.

@@ -183,7 +183,7 @@ Mask/filter chạy **trước** enqueue/write: key/pattern secret, JWT/token/pri
 
 ## Secrets và dữ liệu riêng tư
 
-OpenAI key trong SecretStorage và HTTP auth header khi cần; Cloudflare connector token chỉ SecretStorage và RAM gateway (không argv/env con/settings/log); Local MCP bearer tại state file chỉ user đọc. Không ghi secrets vào settings/log/audit/diagnostics/error; **không telemetry**. `scripts/verify-vsix.mjs` scan toàn file VSIX (kể cả binary) nhằm phát hiện developer paths, user directories, API/private key/JWT pattern; release build remap path. Copy Diagnostics giữ dòng nhưng bỏ local paths, URL queries và token-like strings.
+OpenAI key trong SecretStorage và HTTP auth header khi cần; Cloudflare connector token chỉ SecretStorage và RAM gateway (không argv/env con/settings/log); Local MCP bearer tại state file chỉ user đọc. Không ghi secrets vào settings/log/audit/diagnostics/error; **telemetry mặc định tắt**, khi bật chỉ gửi mã, không nội dung/đường dẫn/tham số/URL/tên, và báo cáo hỗ trợ do chủ sở hữu đọc trước khi gửi. `scripts/verify-vsix.mjs` scan toàn file VSIX (kể cả binary) nhằm phát hiện developer paths, user directories, API/private key/JWT pattern; release build remap path. Copy Diagnostics giữ dòng nhưng bỏ local paths, URL queries và token-like strings.
 
 ## Telegram (tùy chọn, chỉ chat riêng)
 

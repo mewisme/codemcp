@@ -20,6 +20,7 @@ thiserror.workspace = true
 codemcp-protocol = { path = "../protocol" }
 codemcp-coordinator = { path = "../coordinator" }
 codemcp-trace = { path = "../trace" }
+codemcp-telemetry = { path = "../telemetry" }
 codemcp-browser = { path = "../browser" }
 codemcp-web-agent = { path = "../web-agent" }
 codemcp-mcp = { path = "../mcp" }

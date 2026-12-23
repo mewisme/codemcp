@@ -133,6 +133,21 @@ impl HubBackend {
         ctx: &CallCtx,
         env: &ExecutionEnvelope,
     ) -> Result<&'static str, ProtocolError> {
+        let answer = self.ask_owner(ctx, env).await;
+        // A call a standing grant covers shows no prompt, so there is nothing to count.
+        if !matches!(answer, Ok("grant")) {
+            self.hub
+                .telemetry
+                .approval(env.category.as_str(), answer.as_ref().map(|_| ()));
+        }
+        answer
+    }
+
+    async fn ask_owner(
+        &self,
+        ctx: &CallCtx,
+        env: &ExecutionEnvelope,
+    ) -> Result<&'static str, ProtocolError> {
         if self.hub.grants.covers(env) {
             return Ok("grant");
         }
@@ -634,6 +649,7 @@ impl HubBackend {
                     rt.cancel_agents(&ctx_task, &g.agents());
                 }
                 trace_finish(&span_task, name, started, sensitive, &r);
+                hub.telemetry.operation(name, category, r.as_ref().map(|_| ()).map_err(|e| e.code), started.elapsed());
                 hub.audit.record(AuditEvent {
                     seq: 0,
                     at_unix_ms: now_ms(),
@@ -679,6 +695,12 @@ impl HubBackend {
         }
         if !recorded {
             trace_finish(&span, tool.name, started, sensitive, &result);
+            self.hub.telemetry.operation(
+                tool.name,
+                tool.category.as_str(),
+                result.as_ref().map(|_| ()).map_err(|e| e.code),
+                started.elapsed(),
+            );
             let outcome = match &result {
                 Ok(_) => "ok".to_owned(),
                 Err(e) => e.code.to_string(),

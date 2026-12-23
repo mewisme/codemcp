@@ -757,6 +757,7 @@ dependencies = [
  "codemcp-protocol",
  "codemcp-shell-worker",
  "codemcp-telegram",
+ "codemcp-telemetry",
  "codemcp-trace",
  "codemcp-web-agent",
  "getrandom 0.4.4",
@@ -1119,6 +1120,17 @@ dependencies = [
  "thiserror",
  "tokio",
  "tokio-util",
+]
+
+[[package]]
+name = "codemcp-telemetry"
+version = "0.4.0"
+dependencies = [
+ "codemcp-protocol",
+ "crc32fast",
+ "getrandom 0.4.4",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

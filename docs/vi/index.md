@@ -25,6 +25,7 @@
 | [Chat task và managed agent](guides/chat-tasks-and-managed-agents.md) | Hội thoại do người dùng thao tác, managed agent opt-in trên backend bạn bật, định tuyến và failover, policy theo từng agent, MCP Tasks |
 | [Agent backends](guides/agent-backends.md) | Trang Control Center để thiết lập managed agent: ChatGPT Web, Gemini Web và model API endpoint, thứ tự failover, key, budget |
 | [Memory và skill](guides/memory-and-skills.md) | Skill, project context, memory |
+| [Telemetry và báo cáo hỗ trợ](guides/telemetry-and-support-reports.md) | Số liệu ẩn danh opt-in, các sự kiện và mã được gửi, báo cáo hỗ trợ đọc trước khi gửi |
 | [Activity và lịch sử cuộc gọi](guides/activity-and-call-history.md) | Input, output, approval, lưu giữ, export và xóa trace |
 
 ## Kết nối

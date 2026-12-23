@@ -37,6 +37,8 @@ import { CloudflareTunnels, type NamedSettings } from "./cloudflare.js";
 import { LocalHttp, type LocalDescriptor } from "./local-http.js";
 import { registerManagement } from "./manage.js";
 import { registerPlans } from "./plans-vscode.js";
+import { registerTelemetry } from "./telemetry-vscode.js";
+import { assetEvent } from "./telemetry.js";
 import { OpenAiTunnel, validateKey, validateTunnelId } from "./tunnel.js";
 import { CAMOUFOX, createAssetManager } from "../workspace/assets/index.js";
 import { CamoufoxAssets } from "./camoufox-assets.js";
@@ -327,6 +329,8 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     void coordination.request("browser.configure", { privateHeadless: payload.privateHeadless, agentHeadless: payload.agentHeadless, allowPrivateNetwork: payload.allowPrivateNetwork }).catch((err: unknown) => { browserSyncedFor = ""; log(`browser settings were not applied: ${problem(err)}`); });
   };
 
+  const telemetry = registerTelemetry({ context, request: (method, payload) => coordination.request(method, payload), snapshot: () => rt.snapshot(), log });
+
   /** Tells the gateway whether this window has the focus and whether the owner wants a system notification for a waiting prompt. */
   let attentionSyncedFor = "";
   const syncAttention = (): void => {
@@ -341,12 +345,17 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
 
   // The browser program (Camoufox) is provisioned here, in the half that owns the gateway: its own manager and storage, separate from
   // the workspace half's Bun manager. The gateway is told where the program is whenever the install or the gateway link changes.
+  const browserAssets = createAssetManager({
+    root: join(context.globalStorageUri.fsPath, "browser"),
+    definitions: [CAMOUFOX],
+    allowNetwork: () => cfg().get<boolean>("assets.autoDownload", true),
+  });
+  const browserAssetEvents = browserAssets.onDidChange((e) => {
+    const event = assetEvent(e.id, e.status);
+    if (event) telemetry.note(event);
+  });
   const camoufox = new CamoufoxAssets({
-    manager: createAssetManager({
-      root: join(context.globalStorageUri.fsPath, "browser"),
-      definitions: [CAMOUFOX],
-      allowNetwork: () => cfg().get<boolean>("assets.autoDownload", true),
-    }),
+    manager: browserAssets,
     gatewayLink: () => { const l = rt.snapshot().link; return l.state === "attached" ? String(l.pid) : undefined; },
     configureGateway: async (executable) => {
       await coordination.request("browser.configure", { camoufoxExecutable: executable });
@@ -363,7 +372,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     },
     log,
   });
-  context.subscriptions.push({ dispose: () => camoufox.dispose() }, rt.onDidChange(() => { void camoufox.sync(); }));
+  context.subscriptions.push(browserAssetEvents, { dispose: () => camoufox.dispose() }, rt.onDidChange(() => { void camoufox.sync(); }));
   camoufox.start();
 
   registerManagement(context, {
@@ -552,6 +561,8 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     vscode.commands.registerCommand("codemcp.operations.stopEligibleAndDeactivate", () => attempt(t("ui.activate.stop_what_can_be_stopped_and"), () => stopEligibleAndDeactivate(flowDeps, coordination))),
     vscode.commands.registerCommand("codemcp.reconcile", () => attempt(t("ui.activate.reconcile"), () => reconcileFlow(flowDeps, coordination))),
     vscode.commands.registerCommand("codemcp.pickWorkspace", pick),
+    ...telemetry.commands,
+    vscode.env.onDidChangeTelemetryEnabled(() => telemetry.sync()),
     vscode.commands.registerCommand("codemcp.restartGateway", async () => {
       // Restarting is an explicit verb with its own confirmation: it is never reachable by selecting a status row.
       const ok = await confirmPick(t("ui.activate.restart_the_codemcp_gateway"), t("ui.activate.requests_that_are_running_are_interrupted"), t("common.restart_gateway"));
@@ -580,9 +591,10 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       if (ev.affectsConfiguration("codemcp.localHttp")) syncLocalHttp();
       if (ev.affectsConfiguration("codemcp.browser") || ev.affectsConfiguration("codemcp.providers")) syncBrowser();
       if (ev.affectsConfiguration("codemcp.approvals.notifyWhenUnfocused")) syncAttention();
+      if (ev.affectsConfiguration("codemcp.telemetry")) telemetry.sync();
     }),
     vscode.window.onDidChangeWindowState(() => syncAttention()),
-    rt.onDidChange(() => { syncBrowser(); syncLocalHttp(); syncAttention(); }),
+    rt.onDidChange(() => { syncBrowser(); syncLocalHttp(); syncAttention(); telemetry.sync(); telemetry.observe(); }),
     rt.onDidChange(() => { if (rt.snapshot().link.state === "attached" && (tunnel.view().blocker === t("common.not_attached_to_the_gateway") || cloudflare.view().blocker === t("common.not_attached_to_the_gateway"))) syncTunnel(); }),
     vscode.commands.registerCommand("codemcp.cloudflare.setNamedToken", async () => {
       // The Control Center form is the primary path; the secure input box below stays as the fallback when the page cannot open.

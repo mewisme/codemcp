@@ -149,6 +149,17 @@ Reuses the flow, confirmation dialog and themed-page helpers of the OAuth and ap
 | Role and mode choices (`flow.choose`) | Quick Pick | no | one line per choice | Native |
 | Outcome and refusal messages (`flow.info` / `flow.warn`, `showErrorMessage` when a command fails) | notification | no | outcome, never the token or a pairing code | Kept |
 
+## `src/ui/telemetry-vscode.ts`
+
+Reuses the confirmation dialog, input box and Quick Pick helpers of the approval pages; it has no webview of its own. Rules: `src/ui/telemetry.ts`.
+
+| Purpose | Kind | Destructive | User is told | Decision |
+| --- | --- | --- | --- | --- |
+| Offer anonymous usage counts, once in a release build that has a service address (`confirmPick`; declining or closing changes nothing and is not asked again) | dialog | no (turns a setting on) | what is sent (codes only, never content, paths, arguments, URLs or names), that nothing is sent without agreement and where to change it; Cancel is the default | QP |
+| What went wrong, for a support report (`askInput`) | Input Box | no | the text is shown in the report before anything is sent | Input |
+| Send or save the support report, which is open in an editor in full (`choosePick`) | Quick Pick | send uploads the report the person just read | size, and that it holds counts, tool names, categories, outcomes and timings only; Cancel does neither | Native |
+| Report sent, saved or failed (`showInformationMessage`, `showErrorMessage`) | notification | no | outcome and a short report id, never the report | Kept |
+
 ## `src/ui/plans-vscode.ts`
 
 Reuses the confirmation dialog, input box, Quick Pick and themed-page helpers of the approval pages. Rules: `src/ui/plans-flow.ts`, `src/ui/plans-review.ts`, `src/ui/plan-documents.ts`.

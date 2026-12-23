@@ -95,5 +95,5 @@ Gateway chạy process với stdio pipe; stdin đóng thì gateway exit, không 
 - **Git transaction:** staging trong alternate index, so digest user index trước/sau; commit chỉ chứa nội dung đã duyệt. Không push/amend/rebase/reset/switch branch.
 - **Cloudflare connector nhúng:** QUIC trong gateway, không `cloudflared` và không origin port; connector token chỉ đăng ký connector, caller phải tự được xác thực.
 - **Một engine trình duyệt:** Camoufox, do gateway điều khiển qua automation pipe; Asset Manager tải và xác minh từ Runtimes & Assets, không bundle trong extension. Không còn Integrated Browser, installed browser hay driver CDP.
-- **Không OS sandbox/telemetry:** policy, Workspace Trust và path containment không thay thế sandbox. Dữ liệu local, trace riêng tư và export do người dùng chủ động.
+- **Không OS sandbox; telemetry là opt-in:** policy, Workspace Trust và path containment không thay thế sandbox. Dữ liệu local, trace riêng tư và export do người dùng chủ động. Số liệu ẩn danh (chỉ mã) chỉ rời máy sau khi chủ sở hữu bật `codemcp.telemetry.enabled` ([telemetry và báo cáo hỗ trợ](../guides/telemetry-and-support-reports.md)).
 - **Schema version:** protocol/tool/schema SQLite có ID riêng; store không mở được sẽ được báo hoặc quarantine, không lặng lẽ ghi đè ([Storage](../reference/storage.md)).

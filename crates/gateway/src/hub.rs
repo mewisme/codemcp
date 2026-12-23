@@ -105,6 +105,8 @@ pub struct Hub {
     pub nested: Arc<crate::nested::LiveEvals>,
     /// Announces a waiting prompt outside the editor when its window is in the background.
     pub attention: Arc<crate::attention::Attention>,
+    /// Opt-in product telemetry and the support report (owner methods `telemetry.*`).
+    pub telemetry: crate::product_telemetry::ProductTelemetry,
     backend: std::sync::OnceLock<std::sync::Weak<crate::backend::HubBackend>>,
     info: std::sync::OnceLock<Value>,
     started: std::time::Instant,
@@ -205,6 +207,7 @@ impl Hub {
             ops: crate::operations::Operations::default(),
             nested: Arc::new(crate::nested::LiveEvals::default()),
             attention: Arc::new(crate::attention::Attention::default()),
+            telemetry: crate::product_telemetry::ProductTelemetry::new(),
             backend: std::sync::OnceLock::new(),
             info: std::sync::OnceLock::new(),
             started: std::time::Instant::now(),
@@ -371,6 +374,14 @@ impl Hub {
             }
             "browser.configure" => self.browser_configure(&req.payload),
             "attention.set" => self.attention_set(window, &req.payload),
+            "telemetry.configure" => self.telemetry.configure(&req.payload),
+            "telemetry.record" => self.telemetry.record_from_window(&req.payload),
+            "telemetry.report.build" => self.telemetry.build_report(
+                &req.payload,
+                &self.audit.list(200),
+                &self.audit.metrics(),
+            ),
+            "telemetry.report.send" => self.telemetry.send_report(&req.payload).await,
             "browser.status" => Ok(self.browser_status()),
             "browser.test" => self.browser_test().await,
             m if m.starts_with("accounts.") => self.accounts_call(window, m, &req.payload).await,

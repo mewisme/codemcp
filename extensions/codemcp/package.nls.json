@@ -98,6 +98,8 @@
   "config.language.auto": "Follow the VS Code display language",
   "config.language.en": "English",
   "config.language.vi": "Vietnamese",
+  "config.telemetry.enabled.description": "Send anonymous usage and failure counts to the maintainer: tool names, categories, outcomes and timings, with a random install id. Never file content, paths, tool arguments, URLs or names. Off until you turn it on; VS Code's own telemetry switch also has to allow it.",
+  "command.telemetry.sendReport.title": "Send Support Report...",
   "config.approvals.notifyWhenUnfocused.description": "Show a system notification when an approval or access request is waiting and this VS Code window is not in the foreground. The notification says only that something is waiting, never what.",
   "config.approvals.timeoutSeconds.description": "How long an approval prompt may stay unanswered before it counts as a denial. Applies when the gateway next starts.",
   "config.section.1.title": "CodeMCP: Tunnels",

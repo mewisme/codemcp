@@ -236,6 +236,11 @@
         "icon": "$(debug-restart)"
       },
       {
+        "command": "codemcp.telemetry.sendReport",
+        "title": "%command.telemetry.sendReport.title%",
+        "category": "%command.category%"
+      },
+      {
         "command": "codemcp.openai.setCredential",
         "title": "%command.openai.setCredential.title%",
         "category": "%command.category%"
@@ -1123,6 +1128,12 @@
             "default": true,
             "scope": "machine",
             "description": "%config.approvals.notifyWhenUnfocused.description%"
+          },
+          "codemcp.telemetry.enabled": {
+            "type": "boolean",
+            "default": false,
+            "scope": "machine",
+            "description": "%config.telemetry.enabled.description%"
           }
         }
       },

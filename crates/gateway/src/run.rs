@@ -42,6 +42,7 @@ pub struct Running {
     pub cfg: Config,
     accept: JoinHandle<()>,
     sweeper: JoinHandle<()>,
+    link_watch: JoinHandle<()>,
     ticker: JoinHandle<()>,
     _lock: OwnerLock,
 }
@@ -150,6 +151,10 @@ pub async fn start_with(cfg: Config, options: StartOptions) -> Result<Running, S
     hub.set_managed(Arc::clone(&managed));
     let ticker = managed.start();
     let accept = tokio::spawn(accept_loop(Arc::clone(&hub), listener));
+    let link_watch = tokio::spawn(crate::product_telemetry::watch(
+        Arc::downgrade(&hub),
+        std::time::Duration::from_secs(5),
+    ));
     // Browser sessions belong to one workspace generation: when the lease changes or ends they are closed.
     let sweeper = {
         let hub = Arc::clone(&hub);
@@ -257,6 +262,7 @@ pub async fn start_with(cfg: Config, options: StartOptions) -> Result<Running, S
         cfg,
         accept,
         sweeper,
+        link_watch,
         ticker,
         _lock: lock,
     })
@@ -265,8 +271,10 @@ pub async fn start_with(cfg: Config, options: StartOptions) -> Result<Running, S
 impl Running {
     /// Stops accepting, removes the endpoint file (best effort) and releases the owner lock.
     pub async fn shutdown(self) {
+        self.hub.telemetry.stopped().await;
         self.accept.abort();
         self.sweeper.abort();
+        self.link_watch.abort();
         self.local_http.shutdown().await;
         if let Some(m) = self.hub.managed() {
             m.shutdown().await;

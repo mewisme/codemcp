@@ -226,6 +226,8 @@ export interface Messages {
   "forms.registry.run_python": undefined;
   "forms.registry.runtimes_and_downloads": undefined;
   "forms.registry.security_and_tools": undefined;
+  "forms.registry.sends_tool_names_categories_outcomes_and": undefined;
+  "forms.registry.share_anonymous_usage_and_failure_counts": undefined;
   "forms.registry.show_a_command_s_terminal": undefined;
   "forms.registry.sign_in_checks": undefined;
   "forms.registry.signing_in_is_always_done_by": undefined;
@@ -3293,6 +3295,19 @@ export interface Messages {
   "ui.telegram_vscode.test_the_telegram_connection": undefined;
   "ui.telegram_vscode.turn_telegram_off": undefined;
   "ui.telegram_vscode.turn_telegram_on": undefined;
+  "ui.telemetry.ask_detail": undefined;
+  "ui.telemetry.ask_enable": undefined;
+  "ui.telemetry.ask_title": undefined;
+  "ui.telemetry.report_failed": { reason: Arg };
+  "ui.telemetry.report_not_attached": undefined;
+  "ui.telemetry.report_prompt": undefined;
+  "ui.telemetry.report_review_detail": { size: Arg };
+  "ui.telemetry.report_review_message": undefined;
+  "ui.telemetry.report_save": undefined;
+  "ui.telemetry.report_saved": { name: Arg };
+  "ui.telemetry.report_send": undefined;
+  "ui.telemetry.report_sent": { id: Arg };
+  "ui.telemetry.report_title": undefined;
   "ui.trace_vscode.all_workspaces": undefined;
   "ui.trace_vscode.allows_much_larger_payloads_for_a": undefined;
   "ui.trace_vscode.also_writes_the_stored_content_which": undefined;

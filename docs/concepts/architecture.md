@@ -122,7 +122,9 @@ owns a state directory through an OS file lock.
   port. Every route authenticates callers itself; the connector token only registers the connector.
 - **One browser engine.** Camoufox, driven by the gateway over its automation pipe. It is downloaded and verified by the Asset
   Manager from Runtimes & Assets and never bundled in the extension. There is no Integrated Browser, installed browser or CDP driver.
-- **No OS sandbox, no telemetry.** Workspace Trust, path containment and approvals are policy. State is local; the call history
-  is private to the user and never uploaded; exports are user actions.
+- **No OS sandbox; telemetry is opt-in.** Workspace Trust, path containment and approvals are policy. State is local; the call
+  history is private to the user and never uploaded; exports are user actions. Anonymous usage and failure counts (codes only)
+  leave only after the owner turns on `codemcp.telemetry.enabled`, from the gateway, in a build that has a service address
+  ([telemetry and support reports](../guides/telemetry-and-support-reports.md)).
 - **Schemas in place.** Protocol, tool API, extension and SQLite schema identifiers keep their values while the product is
   unpublished; stores that cannot be opened are reported and quarantined, never silently rewritten ([storage](../reference/storage.md)).
