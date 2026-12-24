@@ -1,0 +1,1 @@
+          <span className="cm-brand-mark" aria-hidden="true" />

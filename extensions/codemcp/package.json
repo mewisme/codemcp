@@ -2,7 +2,7 @@
   "name": "codemcp",
   "displayName": "%extension.displayName%",
   "description": "%extension.description%",
-  "icon": "media/icon.png",
+  "icon": "media/branding/codemcp-solid-light-512.png",
   "version": "0.5.0",
   "publisher": "mewisme",
   "private": true,
@@ -86,7 +86,7 @@
         {
           "id": "codemcp",
           "title": "%viewsContainer.codemcp%",
-          "icon": "media/codemcp.svg"
+          "icon": "media/branding/codemcp-activitybar.svg"
         }
       ]
     },

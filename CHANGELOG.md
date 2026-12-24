@@ -4,6 +4,7 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 
 ## Unreleased
 
+- CodeMCP has a new logo, the Monogram, on the Marketplace listing, the Activity Bar, editor tabs, the Control Center header and the documentation, with matching light, dark and high-contrast versions.
 ## 0.5.0 - 2026-12-24
 
 ### Added

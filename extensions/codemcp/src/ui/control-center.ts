@@ -8,6 +8,7 @@ import { sanitizeDiagnostic } from "@codemcp/protocol";
 import { t } from "../i18n.js";
 import { displayLanguage } from "./language.js";
 import { escapeHtml } from "./approval-detail.js";
+import { brandTabIcon } from "./branding.js";
 import { devPageHtml, webviewDevOrigin } from "./webview-dev.js";
 import { legacyPageHtml, legacyWebview } from "../webview-legacy/host/page.js";
 import { isManagedAgentId } from "./managed.js";
@@ -156,11 +157,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     // Registered first: a panel that dies while it is being set up must still clear `this.panel`.
     this.subs.push(panel.onDidDispose(() => this.release()));
     panel.title = "CodeMCP";
-    // A tab icon is drawn as a plain image (no currentColor), so each theme kind gets its own colour.
-    panel.iconPath = {
-      light: vscode.Uri.joinPath(this.d.extensionUri, "media", "codemcp-tab-light.svg"),
-      dark: vscode.Uri.joinPath(this.d.extensionUri, "media", "codemcp-tab-dark.svg"),
-    };
+    brandTabIcon(panel, this.d.extensionUri);
     panel.webview.html = pageHtml(panel.webview, (...p) => vscode.Uri.joinPath(this.d.extensionUri, ...p), randomBytes(16).toString("base64"), displayLanguage());
     this.watch = this.d.store.watch(panel.visible ? topicsFor(this.route, this.view) : []);
     this.syncHold();

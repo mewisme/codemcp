@@ -46,6 +46,26 @@ MCP client → optional loopback HTTP (off by default; random bearer) / Cloudfla
 - Layout is **container-query first** (`@container`, `@md/name:`), never viewport-only; tables keep state in memory per table (not URL/history).
 - `node scripts/bundle.mjs --legacy` + `node scripts/package.mjs --legacy` build the previous hand-written Webviews (`src/webview-legacy/**`, host shells in `src/webview-legacy/host/`) into `dist-vsix/legacy/` as a rollback; the default build and package never ship them.
 
+## Brand identity (CodeMCP Monogram 06)
+The official identity is **CodeMCP Monogram 06**: the connected C and M. The canonical, complete set is `assets/branding/` (`svg/{light,dark,native}`, `png/{light,dark}`, `README.md` with the full rules); use those files unchanged. The `light`/`dark` suffix names the surface the file is drawn on.
+
+| Surface | Variant | File (under `assets/branding/`) |
+| --- | --- | --- |
+| Extension icon / Marketplace | Solid PNG | `png/light/codemcp-solid-light-512.png` |
+| Activity Bar | Dedicated native SVG | `svg/native/codemcp-activitybar.svg` |
+| Editor tab, compact navigation, native view icon | Outline | `svg/{light,dark}/codemcp-outline-*.svg` |
+| Control Center and other Webview brand glyph | Regular | `svg/{light,dark}/codemcp-regular-*.svg` |
+| Neutral toolbar, restrained secondary branding | Monochrome | `svg/{light,dark}/codemcp-monochrome-*.svg` |
+| README, documentation, website header, About | Wordmark | `svg/{light,dark}/codemcp-wordmark-*.svg` (PNG in the Marketplace README, which refuses SVG) |
+| Large product identity, welcome artwork | Solid | `svg/{light,dark}/codemcp-solid-*.svg` |
+| Any surface under a high-contrast theme | High Contrast | `svg/native/codemcp-high-contrast-{light,dark}.svg` |
+| Inline SVG that inherits CSS `color` | currentColor | `svg/native/codemcp-current-color.svg` |
+
+- **Theme selection:** light, dark, high-contrast light and high-contrast dark each get their own file; custom themes follow the editor's theme kind. Webview CSS switches on `body.vscode-dark` / `.vscode-high-contrast` / `.vscode-high-contrast-light` (that order, so HC light wins), so no reload is needed (`.cm-brand-mark` in `theme/globals.css`). Native tab icons go through `brandTabIcon` (`ui/branding.ts`). Never recolour with CSS filters.
+- **Packaging:** code never loads `assets/branding` at runtime by path. `scripts/bundle.mjs` copies the files the manifest and host need into `extensions/codemcp/media/branding/` (generated, gitignored) and `scripts/verify-vsix.mjs` requires them; a new runtime file goes into both lists. Webview CSS references the canonical file directly and Vite inlines it.
+- **Symbol vs Wordmark:** the standalone mark is 1:1; the Wordmark is horizontal and already contains the name, so never put a second "CodeMCP" title beside it. Keep aspect ratios and transparent backgrounds. Prefer SVG wherever it is supported.
+- **Never:** change the paths or stroke widths, add backgrounds, tiles, borders, shadows, gradients or new colours, redraw the mark in CSS, text or a codicon, create unofficial variants, or bring back the old node-graph logo (`codemcp.svg`, `codemcp-tab-*.svg`, the old `icon.png`). Provider and third-party logos are not part of this system.
+
 ## Key Directories
 - `crates/{protocol,mcp,coordinator,gateway,native-workspace,openai-tunnel,cf-tunnel,cloudflare,memory,agents,browser,web-agent,ast,vcs,…}` — Rust workspace (`cf-tunnel` = embedded Cloudflare connector, QUIC + Cap'n Proto, `mock-edge` feature for tests; `cloudflare` = Access JWT verification only).
 - `crates/shell-worker` + `crates/shell-*` — the embedded bash engine for `shell: "embedded"`: `shell-worker` is CodeMCP code (frame protocol, run loop; `codemcp-gateway --shell-worker` is handled before any gateway state), the other `shell-*` crates are ported oh-my-pi code (MIT) with their own lint tables, `disable_all_formatting` and disabled upstream tests; never reformat or lint-fix them, see `docs/development/shell-engine.md` before touching them. The host side is `extensions/codemcp/src/workspace/{shell-worker,runner}.ts`; `native` stays the default and a run is never retried on the other engine.

@@ -1,4 +1,11 @@
-<h1 align="center">CodeMCP documentation</h1>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../assets/branding/svg/dark/codemcp-wordmark-dark.svg">
+    <img src="../assets/branding/svg/light/codemcp-wordmark-light.svg" width="300" alt="CodeMCP">
+  </picture>
+</p>
+
+<h1 align="center">Documentation</h1>
 
 <p align="center">
   <strong>Language:</strong> English · <a href="vi/index.md">Tiếng Việt</a>

@@ -5,6 +5,7 @@
 import { randomBytes } from "node:crypto";
 import * as vscode from "vscode";
 import { t } from "../i18n.js";
+import { brandTabIcon } from "./branding.js";
 import { SESSION_ID } from "./browser-hub.js";
 import { decodeViewerMessage, ViewerController, type ViewerHostMessage } from "./browser-viewer.js";
 import { viewerHtml, viewerTitle } from "./browser-viewer-page.js";
@@ -46,7 +47,7 @@ export class BrowserViewers implements vscode.Disposable {
       retainContextWhenHidden: false,
       localResourceRoots: [vscode.Uri.joinPath(this.d.extensionUri, "media"), vscode.Uri.joinPath(this.d.extensionUri, "dist", "app")],
     });
-    panel.iconPath = { light: vscode.Uri.joinPath(this.d.extensionUri, "media", "codemcp-tab-light.svg"), dark: vscode.Uri.joinPath(this.d.extensionUri, "media", "codemcp-tab-dark.svg") };
+    brandTabIcon(panel, this.d.extensionUri);
     const asset = (...p: string[]): string => panel.webview.asWebviewUri(vscode.Uri.joinPath(this.d.extensionUri, ...p)).toString();
     // A frame can arrive after the tab went away: it is dropped, the controller is disposed by the dispose handler.
     const post = (m: ViewerHostMessage): void => { try { void panel.webview.postMessage(m); } catch { /* disposed */ } };

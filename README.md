@@ -1,4 +1,9 @@
-<h1 align="center">CodeMCP for Visual Studio Code</h1>
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/svg/dark/codemcp-wordmark-dark.svg">
+    <img src="assets/branding/svg/light/codemcp-wordmark-light.svg" width="360" alt="CodeMCP for Visual Studio Code">
+  </picture>
+</h1>
 
 <p align="center">
   <a href="https://marketplace.visualstudio.com/items?itemName=mewisme.codemcp"><img src="https://vsmarketplacebadges.dev/version-short/mewisme.codemcp.svg?style=flat-square&amp;label=VS%20Marketplace" alt="VS Marketplace version"></a>

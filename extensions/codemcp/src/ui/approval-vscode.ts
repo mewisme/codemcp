@@ -6,6 +6,7 @@ import type { ApprovalUi, DetailModel, PageContext } from "./approval-detail.js"
 import { detailHtml } from "./approval-detail.js";
 import { PREVIEW_SCHEME, type SnapshotRegistry } from "./approval-preview.js";
 import { showPreview } from "./approval-preview-vscode.js";
+import { brandTabIcon } from "./branding.js";
 import { t } from "../i18n.js";
 import { displayLanguage } from "./language.js";
 import { legacyWebview } from "../webview-legacy/host/page.js";
@@ -56,7 +57,7 @@ export function openThemedPage(extensionUri: vscode.Uri, viewType: string, title
     });
   });
   try {
-    panel.iconPath = { light: vscode.Uri.joinPath(extensionUri, "media", "codemcp-tab-light.svg"), dark: vscode.Uri.joinPath(extensionUri, "media", "codemcp-tab-dark.svg") };
+    brandTabIcon(panel, extensionUri);
     const asset = (...p: string[]): string => panel.webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, ...p)).toString();
     // The default build ships the React page; a `--legacy` build the previous hand-written one (same model, same gates).
     panel.webview.html = html({

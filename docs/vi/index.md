@@ -1,4 +1,11 @@
-<h1 align="center">Tài liệu CodeMCP</h1>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../../assets/branding/svg/dark/codemcp-wordmark-dark.svg">
+    <img src="../../assets/branding/svg/light/codemcp-wordmark-light.svg" width="300" alt="CodeMCP">
+  </picture>
+</p>
+
+<h1 align="center">Tài liệu</h1>
 
 <p align="center">
   <strong>Ngôn ngữ:</strong> <a href="../README.md">English</a> · <strong>Tiếng Việt</strong> · <a href="README.md">Trang giới thiệu dự án</a>

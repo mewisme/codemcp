@@ -110,3 +110,10 @@
 }
 :is(.vscode-dark, .vscode-high-contrast) { color-scheme: dark; }
 :is(.vscode-light, .vscode-high-contrast-light) { color-scheme: light; }
+
+/* CodeMCP Monogram 06 (assets/branding): the Regular variant for the surface the theme paints, the High Contrast one under
+   high contrast. VS Code switches the body class live, so no reload is needed. */
+.cm-brand-mark { display: inline-block; flex: none; width: 18px; height: 18px; background: url("../../../../assets/branding/svg/light/codemcp-regular-light.svg") center / contain no-repeat; }
+body.vscode-dark .cm-brand-mark { background-image: url("../../../../assets/branding/svg/dark/codemcp-regular-dark.svg"); }
+body.vscode-high-contrast .cm-brand-mark { background-image: url("../../../../assets/branding/svg/native/codemcp-high-contrast-dark.svg"); }
+body.vscode-high-contrast-light .cm-brand-mark { background-image: url("../../../../assets/branding/svg/native/codemcp-high-contrast-light.svg"); }

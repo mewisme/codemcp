@@ -9,6 +9,10 @@ restrictively, or could not be reviewed: never installed). All licences are MIT.
 changes are in `extensions/codemcp/src/components/registry/PROVENANCE.md`; `test/webview-registry-usage.test.ts` keeps the adoption honest.
 Vendored items are listed individually; other items are grouped by reason.
 
+### Brand mark
+
+The Control Center, sidebar and approval/consent page headers show the CodeMCP Monogram 06 Regular variant (High Contrast under high-contrast themes), selected by CSS on the body theme class. The variant rules for every surface are in [`assets/branding/README.md`](../../assets/branding/README.md).
+
 ## Grouped Settings Editor
 
 All host-described configuration forms use the same **Grouped Settings Editor**: `webview/control-center/forms/form-block.tsx` renders shadcn/Radix `Card`, `CardHeader`, `CardContent` sections; `forms/sections.ts` groups only fields that the host actually supplied. This covers Managed Agents, OpenAI/Cloudflare/Local connections, Telegram tokens, General Settings, Runtimes, Terminal, Logs, Browser, Providers and deprecated read-only settings. A section that has no visible fields is omitted; unknown future fields remain in an `Other settings` section.
