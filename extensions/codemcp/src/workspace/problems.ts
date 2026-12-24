@@ -228,7 +228,8 @@ function slice(source: string, from: number, to: number, maxBytes: number): Code
 /** The uncommitted hunks that touch `range`, unstaged and staged. */
 async function diffAround(c: ToolCtx, root: number, path: string, range: CodeSlice): Promise<string> {
   const cwd = rootFsPath(c.roots, root);
-  const groups = await Promise.all(
+  // Both are waited for even when one fails: no git may still run in the workspace after the call has answered.
+  const settled = await Promise.allSettled(
     [false, true].map(async (staged) => {
       const { stdout } = await runGit(gitArgs({ op: "diff", staged, paths: [path], literal: true }), cwd, 262_144, c.signal, true);
       const hunks = stdout.split(/^(?=@@ |diff --git )/m).filter((h) => {
@@ -241,6 +242,10 @@ async function diffAround(c: ToolCtx, root: number, path: string, range: CodeSli
       return hunks.length === 0 ? "" : `${staged ? "staged" : "unstaged"}:\n${hunks.join("")}`;
     }),
   );
+  const groups = settled.map((s) => {
+    if (s.status === "rejected") throw s.reason;
+    return s.value;
+  });
   return clipBytes(maskSecrets(groups.filter(Boolean).join("\n"), secretValues(process.env)), 8 * 1024);
 }
 

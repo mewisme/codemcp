@@ -1,6 +1,7 @@
 // "Copy prompt" and `problem_trace` through a real WorkspaceHost: what is captured before activation, what the agent gets
 // back, and what is masked or withheld on the way.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -29,7 +30,7 @@ beforeAll(() => {
   for (const file of ["src/main/java/com/acme/Main.java", "src/main/java/com/acme/Twice.java", "test/com/acme/Twice.java", "src/main/java/org/other/Util.java"]) writeFileSync(join(work, file), "class X {\n}\n");
   roots = [{ name: "r0", uri: uriOf(work), scheme: "file", authority: "", index: 0 }];
 });
-afterAll(() => rmSync(base, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 }));
+afterAll(() => rm(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
 
 const call = async (method: string, payload: Record<string, unknown>) => parseEnvelope((await host.handle(encodeEnvelope(makeRequest(`q${++seq}`, method, payload, { windowInstanceId: "w", proof: PAIR })))).frame);
 const exec = (tool: string, args: Record<string, unknown>, generation = 1) =>

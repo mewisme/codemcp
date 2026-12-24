@@ -211,6 +211,23 @@ impl Rig {
             .rfind(|m| m.chat_id == chat)
     }
 
+    /// Waits for a message `pick` accepts and returns the newest one, wherever a late notice landed among the messages.
+    async fn screen(
+        &self,
+        chat: i64,
+        what: &str,
+        pick: impl Fn(&SentMessage) -> bool,
+    ) -> SentMessage {
+        let find = || {
+            self.fake
+                .sent_messages()
+                .into_iter()
+                .rfind(|m| m.chat_id == chat && pick(m))
+        };
+        until(what, || async { find().is_some() }).await;
+        find().unwrap()
+    }
+
     fn message(&self, chat: i64, id: i64) -> Option<SentMessage> {
         self.fake
             .sent_messages()
@@ -1001,12 +1018,9 @@ async fn a_button_for_something_not_enabled_does_nothing() {
     let r = rig("tg-forged").await;
     r.pair(111).await;
     r.fake.push_private_message(111, "/menu");
-    until("the menu", || async {
-        r.last_message(111)
-            .is_some_and(|m| m.text.contains("Pick something"))
-    })
-    .await;
-    let home = r.last_message(111).unwrap();
+    let home = r
+        .screen(111, "the menu", |m| m.text.contains("Pick something"))
+        .await;
     let before = home.text.clone();
     for forged in [
         "n:ap", "n:us", "n:ac", "n:hl", "n:sp", "o:rc", "z:zzz", "x:nope",
@@ -1062,12 +1076,11 @@ async fn every_screen_renders_valid_html_within_telegrams_limits() {
     )
     .await;
     r.fake.push_private_message(111, "/menu");
-    until("the owner menu", || async {
-        r.last_message(111)
-            .is_some_and(|m| m.text.contains("Pick something") && button(&m, "Usage").is_some())
-    })
-    .await;
-    let home = r.last_message(111).unwrap();
+    let home = r
+        .screen(111, "the owner menu", |m| {
+            m.text.contains("Pick something") && button(m, "Usage").is_some()
+        })
+        .await;
     // The owner sees every screen on the home keyboard.
     for label in [
         "Status",
@@ -1254,12 +1267,11 @@ async fn pausing_silences_ordinary_notices_but_never_security_notices() {
     let r = rig("tg-pause").await;
     r.pair(111).await;
     r.fake.push_private_message(111, "/notify");
-    until("the notification page", || async {
-        r.last_message(111)
-            .is_some_and(|m| m.text.contains("Notifications"))
-    })
-    .await;
-    let page = r.last_message(111).unwrap();
+    let page = r
+        .screen(111, "the notification page", |m| {
+            m.text.contains("Notifications") && button(m, "1 h").is_some()
+        })
+        .await;
     let pause = button(&page, "1 h").unwrap();
     let cb = r.press(111, page.message_id, &pause);
     r.answered(&cb).await;
@@ -1316,12 +1328,11 @@ async fn a_live_message_refreshes_itself_until_the_person_navigates() {
     let r = rig("tg-live").await;
     r.pair(111).await;
     r.fake.push_private_message(111, "/status");
-    until("the status screen", || async {
-        r.last_message(111)
-            .is_some_and(|m| m.text.contains("CodeMCP status") && button(&m, "Live").is_some())
-    })
-    .await;
-    let page = r.last_message(111).unwrap();
+    let page = r
+        .screen(111, "the status screen", |m| {
+            m.text.contains("CodeMCP status") && button(m, "Live").is_some()
+        })
+        .await;
     let start = button(&page, "Live").unwrap();
     assert_eq!(start, "l:st");
     let cb = r.press(111, page.message_id, &start);
@@ -1889,12 +1900,12 @@ async fn a_dead_menu_button_shows_its_screen_again_and_does_not_act() {
         || async { r.w1.request("coordinator.status", json!({})).await.payload["lease"].clone() };
     let before = lease().await;
     r.fake.push_private_message(111, "/workspace");
-    until("the release buttons", || async {
-        r.last_message(111)
-            .is_some_and(|m| button(&m, "Release").is_some())
-    })
-    .await;
-    let id = r.last_message(111).unwrap().message_id;
+    let id = r
+        .screen(111, "the release buttons", |m| {
+            button(m, "Release").is_some()
+        })
+        .await
+        .message_id;
     let shown = || r.message(111, id).unwrap();
     let release = button(&shown(), "Release").unwrap();
     assert!(release.ends_with(":ws"), "{release}");
