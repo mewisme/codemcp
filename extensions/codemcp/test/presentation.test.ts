@@ -225,8 +225,8 @@ describe("every Control Center page is built from state, never from demo content
       expect(p.route).toBe(route);
       expect(p.blocks.length, route).toBeGreaterThan(0);
       expect(JSON.parse(JSON.stringify(p))).toEqual(p);
-      // Settings is built from the editor's own settings, not from gateway facts, so it asks the gateway for nothing.
-      if (route !== "settings") expect(topicsFor(route).length, route).toBeGreaterThan(0);
+      // Settings and What's New are built from the editor's own facts, not from gateway topics, so they ask for none.
+      if (route !== "settings" && route !== "whatsNew") expect(topicsFor(route).length, route).toBeGreaterThan(0);
     }
     expect(JSON.stringify(pageOf("overview", healthy, freshView()))).toContain("Ready: this workspace is active");
     expect(JSON.stringify(pageOf("overview", broken, freshView()))).toContain("CodeMCP needs attention");
@@ -297,9 +297,9 @@ describe("every Control Center page is built from state, never from demo content
       expect(shell.nav.map((g) => [g.label, g.items.map((n) => n.route)])).toEqual([
         ["Core", ["overview", "operations", "permissions", "plans", "connections", "authentication"]],
         ["Integrations", ["agents", "backends", "browser", "telegram"]],
-        ["Advanced", ["settings", "runtimes", "tools.activity", "diagnostics", "about"]],
+        ["Advanced", ["settings", "runtimes", "tools.activity", "diagnostics", "whatsNew", "about"]],
       ]);
-      expect(shell.nav.map((g) => g.items.map((n) => n.label))).toEqual([["Overview", "Operations", "Permissions", "Plans", "Connections", "Authentication"], ["Agents", "Agent backends", "Browser", "Telegram"], ["Settings", "Runtimes & Assets", "Tools & Data", "Diagnostics", "About"]]);
+      expect(shell.nav.map((g) => g.items.map((n) => n.label))).toEqual([["Overview", "Operations", "Permissions", "Plans", "Connections", "Authentication"], ["Agents", "Agent backends", "Browser", "Telegram"], ["Settings", "Runtimes & Assets", "Tools & Data", "Diagnostics", "What's New", "About"]]);
       const current = shell.nav.flatMap((g) => g.items).filter((n) => n.active);
       expect(current, route).toHaveLength(1);
       expect(current[0]!.route).toBe(route.startsWith("tools.") ? "tools.activity" : route === "managed" ? "agents" : route);

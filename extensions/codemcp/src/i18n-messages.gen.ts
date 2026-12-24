@@ -1845,6 +1845,15 @@ export interface Messages {
   "presentation.telegram_page.what_may_do": { what: Arg };
   "presentation.telegram_page.when_someone_sends_a_valid_code": undefined;
   "presentation.telegram_page.your_account_and_permissions": undefined;
+  "presentation.whats_new.done": undefined;
+  "presentation.whats_new.marked_done": undefined;
+  "presentation.whats_new.no_notes_for_this_version": undefined;
+  "presentation.whats_new.open": undefined;
+  "presentation.whats_new.refresh_then_enable_new_actions": undefined;
+  "presentation.whats_new.refresh_tools_of": { client: Arg };
+  "presentation.whats_new.title": undefined;
+  "presentation.whats_new.to_do": undefined;
+  "presentation.whats_new.version": { version: Arg };
   "ui.activate.a_cloudflare_named_tunnel_publishes_this": undefined;
   "ui.activate.a_quick_tunnel_publishes_codemcp_on": undefined;
   "ui.activate.activate_here": undefined;
@@ -3385,6 +3394,8 @@ export interface Messages {
   "ui.tunnel.that_does_not_look_like_an": undefined;
   "ui.tunnel.tunnel_id_must_be_1_128": undefined;
   "ui.view.codemcp_label": { label: Arg };
+  "ui.whats_new.codemcp_was_updated": { version: Arg };
+  "ui.whats_new.see_what_is_new": undefined;
   "ui.wire.native_credential_missing": undefined;
   "ui.wire.native_credential_ok": undefined;
   "ui.wire.native_enabled_off": undefined;

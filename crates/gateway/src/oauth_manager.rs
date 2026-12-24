@@ -952,6 +952,21 @@ impl OAuthManager {
             .collect()
     }
 
+    /// Principal, client display name and whether the grant is still usable, for every grant. Empty while OAuth is not
+    /// running.
+    pub(crate) fn grant_clients(&self) -> Vec<(String, String, bool)> {
+        let Ok(server) = self.server() else {
+            return Vec::new();
+        };
+        all_grants(&server)
+            .into_iter()
+            .map(|g| {
+                let principal = server.principal_id(&g.client_id, &g.id);
+                (principal, g.client_display, g.status == GrantStatus::Active)
+            })
+            .collect()
+    }
+
     fn server(&self) -> Result<Arc<OAuthServer>, ProtocolError> {
         self.st()
             .live

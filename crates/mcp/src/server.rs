@@ -5,6 +5,9 @@ use crate::session::{SessionError, SessionStore};
 use crate::{LEGACY_VERSIONS, MAX_REQUEST_BYTES, META_SERVER_INFO, META_VERSION, MODERN_VERSION};
 use codemcp_protocol::Category;
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
+use std::fmt::Write;
+use std::sync::OnceLock;
 
 /// Ingresses on which a provider-stamped conversation id may stand in for the MCP session: every remote ingress,
 /// each authenticated by a credential the owner issued. The local endpoint is not one of them.
@@ -119,6 +122,9 @@ pub trait Backend: Send + Sync {
     fn admit_discovery(&self, _ctx: &CallCtx) -> Result<(), ToolFailure> {
         Ok(())
     }
+    /// The caller was just sent the tool list of `mode`, identified by `fingerprint`
+    /// ([`McpServer::catalog_fingerprint`]).
+    fn tools_listed(&self, _ctx: &CallCtx, _fingerprint: &str, _mode: McpMode) {}
     /// Runs a tool. Arguments are already schema-validated.
     fn call_tool<'a>(
         &'a self,
@@ -262,6 +268,8 @@ pub struct McpServer {
     version: String,
     instructions: String,
     code: Option<CodeFacade>,
+    /// Catalog fingerprints of direct and code mode, computed on first use.
+    fingerprints: [OnceLock<String>; 2],
 }
 
 /// What a server needs to offer both modes.
@@ -303,6 +311,7 @@ impl McpServer {
             version: version.to_owned(),
             instructions: instructions.to_owned(),
             code: None,
+            fingerprints: Default::default(),
         }
     }
 
@@ -369,6 +378,43 @@ impl McpServer {
             (Some(c), McpMode::Code) => &c.instructions,
             _ => &self.instructions,
         }
+    }
+
+    /// The `tools/list` entries of `mode`; `shown` filters the native tools of direct mode.
+    fn advertised_tools(&self, mode: McpMode, shown: impl Fn(&ToolDef) -> bool) -> Vec<Value> {
+        match (&self.code, mode) {
+            (Some(c), McpMode::Code) => c.tools.tools().map(advertised).collect(),
+            (code, _) => self
+                .registry
+                .tools()
+                .filter(|t| shown(t))
+                .map(|t| {
+                    let public = code
+                        .as_ref()
+                        .filter(|_| t.name == EXECUTE_TOOL)
+                        .and_then(|c| c.tools.tool(EXECUTE_TOOL));
+                    advertised(public.unwrap_or(t))
+                })
+                .collect(),
+        }
+    }
+
+    /// Identifies what a client that caches the catalog of `mode` holds: every public tool definition, whatever the
+    /// caller's scopes, and the server instructions. The server version is not part of it.
+    pub fn catalog_fingerprint(&self, mode: McpMode) -> &str {
+        self.fingerprints[usize::from(mode == McpMode::Code)].get_or_init(|| {
+            let catalog = json!([
+                self.advertised_tools(mode, |_| true),
+                self.instructions_for(mode)
+            ]);
+            Sha256::digest(catalog.to_string().as_bytes()).iter().fold(
+                String::with_capacity(64),
+                |mut hex, b| {
+                    let _ = write!(hex, "{b:02x}");
+                    hex
+                },
+            )
+        })
     }
 
     /// Protocol revisions this server speaks, newest first.
@@ -751,26 +797,18 @@ impl McpServer {
         let shown = |t: &ToolDef| {
             ctx.allows(t.category) && self.backend.discoverable(ctx, t, Surface::List)
         };
-        let tools: Vec<Value> = match (&self.code, mode) {
-            // A credential with any scope needs both: `execute` with action "call" reaches the tools of its scopes,
-            // and what that call may do is decided by the tool it names.
-            (Some(c), McpMode::Code) if ctx.scopes.as_ref().is_none_or(|s| !s.is_empty()) => {
-                c.tools.tools().map(advertised).collect()
-            }
-            (Some(_), McpMode::Code) => Vec::new(),
-            (code, _) => self
-                .registry
-                .tools()
-                .filter(|t| shown(t))
-                .map(|t| {
-                    let public = code
-                        .as_ref()
-                        .filter(|_| t.name == EXECUTE_TOOL)
-                        .and_then(|c| c.tools.tool(EXECUTE_TOOL));
-                    advertised(public.unwrap_or(t))
-                })
-                .collect(),
+        // A credential with any scope needs both code-mode tools: `execute` with action "call" reaches the tools of
+        // its scopes, and what that call may do is decided by the tool it names.
+        let tools = if mode == McpMode::Code
+            && self.code.is_some()
+            && ctx.scopes.as_ref().is_some_and(Vec::is_empty)
+        {
+            Vec::new()
+        } else {
+            self.advertised_tools(mode, shown)
         };
+        self.backend
+            .tools_listed(ctx, self.catalog_fingerprint(mode), mode);
         ok(id, cacheable(json!({"tools": tools}), era))
     }
 

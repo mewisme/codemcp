@@ -3,6 +3,7 @@ import { t } from "../../i18n.js";
 import type { McpModeName } from "../mcp-mode.js";
 import type { Snapshot } from "../status.js";
 import type { Block } from "./blocks.js";
+import { staleClientBlocks } from "./whats-new-page.js";
 
 const modeName = (m: McpModeName): string => (m === "code" ? t("presentation.mcp_mode.code") : t("presentation.mcp_mode.direct"));
 
@@ -21,5 +22,5 @@ export function mcpModeBlocks(s: Snapshot): Block[] {
     t: "banner", tone: "warn", icon: "debug-restart", title: t("presentation.mcp_mode.reconnect_mcp_clients"),
     text: a.staleSessions > 0 ? t("presentation.mcp_mode.sessions_still_use_the_other_mode", { sessions: a.staleSessions }) : t("presentation.mcp_mode.clients_reconnect_to_refresh"),
   });
-  return blocks;
+  return [...blocks, ...staleClientBlocks(s)];
 }

@@ -1185,6 +1185,10 @@ impl Backend for HubBackend {
         crate::tools::normalize_provider_alias(tool, args);
     }
 
+    fn tools_listed(&self, ctx: &CallCtx, fingerprint: &str, mode: codemcp_mcp::McpMode) {
+        self.hub.catalogs.listed(&ctx.caller, fingerprint, mode);
+    }
+
     fn call_tool<'a>(
         &'a self,
         ctx: &'a CallCtx,

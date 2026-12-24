@@ -1,0 +1,38 @@
+{
+  "version": "0.5.0",
+  "highlights": [
+    {
+      "en": "Code mode is the default: MCP clients see two tools, search and execute, so the tool list uses much less context.",
+      "vi": "Code mode là mặc định: client MCP chỉ thấy hai tool search và execute, nên danh sách tool tốn ít ngữ cảnh hơn nhiều."
+    },
+    {
+      "en": "The eval tool is now execute. Old names no longer work.",
+      "vi": "Tool eval đổi tên thành execute. Tên cũ không còn dùng được."
+    },
+    {
+      "en": "Copy a ready prompt for your agent from any error, warning or stack trace.",
+      "vi": "Sao chép prompt soạn sẵn cho agent từ bất kỳ lỗi, cảnh báo hay stack trace nào."
+    },
+    {
+      "en": "Optional, off by default: anonymous telemetry and support reports.",
+      "vi": "Tuỳ chọn, mặc định tắt: telemetry ẩn danh và báo cáo hỗ trợ."
+    }
+  ],
+  "actions": [
+    {
+      "id": "mcp-mode",
+      "type": "openSetting",
+      "params": { "setting": "codemcp.mcp.mode" },
+      "title": {
+        "en": "Keep code mode, or switch to direct if your client needs every tool listed",
+        "vi": "Giữ code mode, hoặc chuyển sang direct nếu client cần thấy mọi tool"
+      }
+    },
+    {
+      "id": "mcp-modes-guide",
+      "type": "openDoc",
+      "params": { "path": "docs/reference/mcp-modes.md" },
+      "title": { "en": "Read how code mode works", "vi": "Đọc cách code mode hoạt động" }
+    }
+  ]
+}

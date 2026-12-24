@@ -36,6 +36,9 @@ import { GatewaySupervisor } from "./supervisor.js";
 import { CloudflareTunnels, type NamedSettings } from "./cloudflare.js";
 import { LocalHttp, type LocalDescriptor } from "./local-http.js";
 import { McpMode, type McpModeName } from "./mcp-mode.js";
+import { RELEASES } from "../releases.js";
+import { WhatsNew } from "./whats-new.js";
+import { registerWhatsNew } from "./whats-new-vscode.js";
 import { registerManagement } from "./manage.js";
 import { registerPlans } from "./plans-vscode.js";
 import { registerProblems } from "./problems-vscode.js";
@@ -87,7 +90,7 @@ export interface WorkspaceEndpoint {
  * UI side. Attaches to (or starts) this host's gateway, coordinates activation and shows status. The workspace runtime
  * is in the same extension host, so the typed envelope goes to it directly: there is no command to discover or impersonate.
  */
-export async function activateUi(context: vscode.ExtensionContext, workspace: WorkspaceEndpoint): Promise<void> {
+export async function activateUi(context: vscode.ExtensionContext, workspace: WorkspaceEndpoint, hadStorage: boolean): Promise<void> {
   applyLanguage();
   const channel = vscode.window.createOutputChannel("CodeMCP", { log: true });
   const log = (line: string): void => channel.info(sanitizeDiagnostic(line));
@@ -302,7 +305,9 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
   });
   const syncMcpMode = (): void => { void mcpMode.sync().catch((err: unknown) => log(`MCP tool mode sync failed: ${problem(err)}`)); };
   const syncLocalHttp = (force = false): void => { void localHttp.sync(force).catch((err: unknown) => log(`local MCP HTTP sync failed: ${problem(err)}`)); };
-  const snapshot = (): Snapshot => ({ ...rt.snapshot(), openai: tunnel.view(), cloudflare: cloudflare.view(), localHttp: localHttp.view(), mcp: mcpMode.view(), pendingApprovals: approvals.current?.pending ?? 0 });
+  const manifest = context.extension.packageJSON as { version: string; repository: { url: string } };
+  const whatsNew = new WhatsNew({ store: context.globalState, version: manifest.version, hadStorage, releases: RELEASES });
+  const snapshot = (): Snapshot => ({ ...rt.snapshot(), openai: tunnel.view(), cloudflare: cloudflare.view(), localHttp: localHttp.view(), mcp: mcpMode.view(), whatsNew: whatsNew.view(), pendingApprovals: approvals.current?.pending ?? 0 });
   const syncTunnel = (): void => {
     void tunnel.sync().catch((err: unknown) => log(`tunnel sync failed: ${problem(err)}`));
     // OAuth waits for the Named Tunnel settings: it uses the Named Tunnel when one is set up in OAuth mode and starts a Quick Tunnel
@@ -586,6 +591,8 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     cloudflare.onDidChange(refresh),
     localHttp.onDidChange(refresh),
     mcpMode.onDidChange(refresh),
+    whatsNew.onDidChange(refresh),
+    ...registerWhatsNew({ whatsNew, version: manifest.version, repository: manifest.repository.url, dismissClient: (principal) => mcpMode.dismissClient(principal), log }),
     // The gateway owns the connection; poll its sanitized status so the UI reflects reconnects and rejections.
     ((): { dispose(): void } => {
       const h = setInterval(() => { if (rt.snapshot().link.state !== "attached") return; if (tunnel.view().enabled) void tunnel.refresh().catch(() => undefined); if (cloudflare.view().namedEnabled || cloudflare.view().quick.configured) void cloudflare.refresh(); void localHttp.refresh(); void mcpMode.refresh(); }, 2000);

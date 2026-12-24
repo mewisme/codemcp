@@ -176,6 +176,10 @@ Reuses the confirmation dialog, input box, Quick Pick and themed-page helpers of
 
 Copies the prompt that hands a diagnostic or a stack trace to the agent. It opens no picker and no modal: a status bar message confirms the copy; a warning says when there is nothing to copy, or that the window is not active (with an **Activate** button); a failure is an error message.
 
+## `src/ui/whats-new-vscode.ts`
+
+One notification after an update, shown once per version with a single **See what is new** button that opens the Control Center page; ignoring or closing it changes nothing. A fresh install and a downgrade show nothing. Rules: `src/ui/whats-new.ts`.
+
 ## `src/ui/managed-vscode.ts`
 
 Reuses the OAuth Input Box, Quick Pick and notification helpers and adds one progress notification; it has no webview of its own.

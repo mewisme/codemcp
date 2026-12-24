@@ -30,6 +30,7 @@ for (const s of specs) {
   for (const f of readdirSync(src).filter((f) => /^package\.nls(\.[\w-]+)?\.json$/.test(f))) cpSync(join(src, f), join(stage, f));
   cpSync(join(root, "LICENSE"), join(stage, "LICENSE"));
   cpSync(join(root, "THIRD_PARTY_NOTICES.md"), join(stage, "THIRD_PARTY_NOTICES.md"));
+  cpSync(join(root, "CHANGELOG.md"), join(stage, "CHANGELOG.md"));
   cpSync(join(src, "dist", "extension.js"), join(stage, "dist", "extension.js"));
   if (legacy) {
     if (!existsSync(join(src, "dist", "webview", "control-center.js"))) throw new Error("no legacy Webview build; run node scripts/bundle.mjs --legacy first");

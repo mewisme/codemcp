@@ -33,6 +33,11 @@ whether clients still have to reconnect.
   list, its instructions and its calls stay consistent.
 - Clients must reconnect to refresh the instructions and the tool list they cached. The server does not send a list-changed
   notification.
+- The gateway remembers which tool list each client fetched last. The Control Center (Overview, Settings, Connections,
+  What's New) names a client that has not fetched the current one, until it lists the tools again or you choose
+  **Mark as done**. A remote connector that was already in use before an update is named too; local clients are named only
+  once they have listed tools. ChatGPT keeps the list it fetched: refresh the connector there, then enable and save any new
+  actions, which CodeMCP cannot see.
 - Nothing that is running is cancelled. Plan mode, permission mode, scopes, approvals and managed-agent restrictions are not
   affected.
 

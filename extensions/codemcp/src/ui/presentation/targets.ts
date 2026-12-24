@@ -64,6 +64,8 @@ export function knownTarget(kind: TargetKind, command: string, target: string, s
     case "planDecision": { const p = pair(target); return p !== undefined && isPlanId(p[0]) && ITEM_ID.test(p[1]) && st.planDetail?.read.plan.planId === p[0] && st.planDetail.read.ledger.lockedDecisions.some((d) => d.id === p[1]); }
     case "planComment": { const p = pair(target); return p !== undefined && isPlanId(p[0]) && COMMENT_ID.test(p[1]) && st.planDetail?.read.plan.planId === p[0] && st.planDetail.comments.some((c) => c.commentId === p[1] && !c.resolved); }
     case "planSession": return SESSION_HANDLE.test(target) && st.planSessions?.some((s) => s.handle === target) === true;
+    case "releaseAction": return st.snapshot.whatsNew?.releases.some((r) => r.actions.some((a) => `${r.version}/${a.id}` === target)) === true;
+    case "mcpClient": return st.snapshot.mcp?.actual?.clients.some((c) => c.principal === target) === true;
     case "managedAgent": return isManagedAgentId(target) && (st.managedAgents?.agents.some((a) => a.id === target) === true || st.managedDetail?.id === target);
   }
 }

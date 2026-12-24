@@ -56,7 +56,7 @@ The workflow then uses:
 
 OIDC in the GitHub Action job requires `permissions: id-token: write`. Both publisher policies must list **the exact file `release.yml`** and **the exact Environment `marketplace-production`**. The action authenticates automatically; do not manually create or paste an OIDC token.
 
-For a later version, synchronize the package versions first, review and finalize its changelog entry, push the commit and verify CI, then tag:
+For a later version, synchronize the package versions first, add `extensions/codemcp/releases/<version>.json` (the What's New notes in English and Vietnamese, plus any actions; import it in `src/releases.ts`), review and finalize its changelog entry, push the commit and verify CI, then tag:
 
 ```powershell
 pnpm versions:set 1.0.0

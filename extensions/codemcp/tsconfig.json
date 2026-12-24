@@ -14,7 +14,8 @@
   "include": [
     "src",
     "test",
-    "l10n/*.json"
+    "l10n/*.json",
+    "releases/*.json"
   ],
   "references": [
     {

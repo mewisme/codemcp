@@ -11,6 +11,15 @@ export interface McpModeActual {
   publicToolCount: number;
   /** Legacy MCP sessions still pinned to another mode; they apply the change after reconnecting. */
   staleSessions: number;
+  /** Clients that have not fetched the current tool list. */
+  clients: StaleClient[];
+}
+
+export interface StaleClient {
+  principal: string;
+  label: string;
+  /** The tool list this client has not fetched. */
+  fingerprint: string;
 }
 
 export interface McpModeView {
@@ -47,7 +56,12 @@ function parseActual(v: unknown): McpModeActual {
   const mode = o["mode"];
   if (mode !== "code" && mode !== "direct") throw new Error("the gateway did not report an MCP mode");
   const count = (k: string): number => (typeof o[k] === "number" ? o[k] : 0);
-  return { mode, toolCount: count("toolCount"), publicToolCount: count("publicToolCount"), staleSessions: count("staleSessions") };
+  const clients = (Array.isArray(o["clients"]) ? o["clients"] : []).flatMap((c: unknown): StaleClient[] => {
+    const r = (typeof c === "object" && c !== null ? c : {}) as Record<string, unknown>;
+    const { principal, label, fingerprint } = r;
+    return typeof principal === "string" && typeof label === "string" && typeof fingerprint === "string" ? [{ principal, label, fingerprint }] : [];
+  });
+  return { mode, toolCount: count("toolCount"), publicToolCount: count("publicToolCount"), staleSessions: count("staleSessions"), clients };
 }
 
 /**
@@ -114,6 +128,17 @@ export class McpMode {
       if (attachment === undefined) return this.detach();
       // A push that failed on attach is retried here.
       await this.ask(attachment, attachment !== this.attached && this.d.explicit());
+    });
+  }
+
+  /** The user says this client was refreshed: acknowledge the tool list it was warned about. */
+  dismissClient(principal: string): Promise<void> {
+    return this.serial(async () => {
+      const client = this.current.actual?.clients.find((c) => c.principal === principal);
+      const attachment = this.d.attachment();
+      if (!client || attachment === undefined) return;
+      const actual = parseActual(await this.d.request("mcp.client.dismiss", { principal, fingerprint: client.fingerprint }));
+      this.set({ ...this.current, actual });
     });
   }
 

@@ -8,6 +8,7 @@ pub mod accounts;
 pub mod attention;
 pub mod backend;
 pub mod browser_tools;
+pub(crate) mod client_catalogs;
 pub mod cloudflare;
 pub mod config;
 pub mod conn;

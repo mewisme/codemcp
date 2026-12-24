@@ -15,6 +15,7 @@ import { authenticationBlocks, oauthView, type AuthTab } from "./oauth-page.js";
 import { connectionsBlocks, type ConnTab } from "./connections-page.js";
 import { telegramBlocks, telegramTopics, type TelegramEphemeral, type TelegramTab } from "./telegram-page.js";
 import { settingsBlocks } from "./settings-page.js";
+import { staleClientBlocks, whatsNewBlocks } from "./whats-new-page.js";
 import { runtimesBlocks } from "./runtimes-page.js";
 import { plansBlocks, type PlanTab } from "./plans-page.js";
 import { agentSummaries, approvalsWaiting, browserSummary, connectionSummaries, gatewaySummary, groupLabel, modeWords, nextAction, operationsView, policyView, accountSummaries, readiness, workspaceSummary, type AgentGroup, type AgentSummary, type Summary } from "./selectors.js";
@@ -66,6 +67,7 @@ export function titleOf(route: Route): string {
     case "telegram": return t("presentation.pages.telegram");
     case "diagnostics": return t("common.diagnostics");
     case "about": return t("presentation.pages.about");
+    case "whatsNew": return t("presentation.whats_new.title");
     case "tools.activity": return t("presentation.pages.activity_approvals");
     case "tools.reviews": return t("presentation.pages.reviews_experiments");
     case "tools.changes": return t("presentation.activity_page.changes");
@@ -141,7 +143,7 @@ export function shellOf(st: UiState, route: Route): Shell {
     nav: [
       { label: t("presentation.pages.core"), items: [item("overview", "home"), item("operations", "pulse", waiting, t("common.approvals_waiting", { count: waiting })), item("permissions", "shield"), item("plans", "notebook", pendingPlans(st), t("presentation.plans_page.plans_waiting_for_your_review", { value: pendingPlans(st) })), item("connections", "plug"), item("authentication", "key", oauthView(st).pending, t("presentation.pages.oauth_connections_awaiting_approval", { count: oauthView(st).pending }))] },
       { label: t("presentation.pages.integrations"), items: [item("agents", "comment-discussion", needs, t("presentation.pages.need_you", { count: needs })), item("backends", "server-environment"), item("browser", "browser"), item("telegram", "comment", st.telegram?.counts.pending, (st.telegram?.counts.pending ?? 0) === 1 ? t("presentation.pages.n_1_pairing_request_awaiting_review") : t("presentation.pages.pairing_requests_awaiting_review", { value: st.telegram?.counts.pending ?? 0 }))] },
-      { label: t("presentation.pages.advanced"), items: [item("settings", "settings-gear"), item("runtimes", "server-process"), item("tools.activity", "tools"), item("diagnostics", "debug-alt"), item("about", "info")] },
+      { label: t("presentation.pages.advanced"), items: [item("settings", "settings-gear"), item("runtimes", "server-process"), item("tools.activity", "tools"), item("diagnostics", "debug-alt"), item("whatsNew", "megaphone"), item("about", "info")] },
     ],
   };
 }
@@ -151,7 +153,7 @@ export function shellOf(st: UiState, route: Route): Shell {
 function overview(st: UiState): Block[] {
   const r = readiness(st);
   const w = workspaceSummary(st.snapshot);
-  const blocks: Block[] = [{ t: "banner", tone: r.tone, icon: r.tone === "ok" ? "pass-filled" : r.tone === "error" ? "error" : "info", title: r.headline, text: r.detail }];
+  const blocks: Block[] = [{ t: "banner", tone: r.tone, icon: r.tone === "ok" ? "pass-filled" : r.tone === "error" ? "error" : "info", title: r.headline, text: r.detail }, ...staleClientBlocks(st.snapshot)];
   const pv = policyView(st);
   const conn = connectionSummaries(st.snapshot);
   const next = nextAction(st);
@@ -599,6 +601,7 @@ export function pageOf(route: Route, st: UiState, v: ViewState, forms: Forms = n
       case "runtimes": return runtimesBlocks(st, forms);
       case "diagnostics": return diagnostics(st);
       case "about": return about(st);
+      case "whatsNew": return whatsNewBlocks(st.snapshot);
       case "tools.activity": return activity(st);
       case "tools.reviews": return reviews(st);
       case "tools.changes": return changes(st);
@@ -636,6 +639,7 @@ export function topicsFor(route: Route, v?: Pick<ViewState, "telegramTab" | "sel
     case "runtimes": return ["runtimes"];
     case "diagnostics": return ["info", "accounts"];
     case "about": return ["info"];
+    case "whatsNew": return [];
     case "tools.activity": return ["trace", "changes", "logs"];
     case "tools.reviews": return ["work"];
     case "tools.changes": return ["changes"];

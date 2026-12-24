@@ -434,6 +434,30 @@
         "icon": "$(info)"
       },
       {
+        "command": "codemcp.whatsNew",
+        "title": "%command.whatsNew.title%",
+        "category": "%command.category%",
+        "icon": "$(megaphone)"
+      },
+      {
+        "command": "codemcp.release.run",
+        "title": "%command.release.run.title%",
+        "category": "%command.category%",
+        "icon": "$(link-external)"
+      },
+      {
+        "command": "codemcp.release.done",
+        "title": "%command.release.done.title%",
+        "category": "%command.category%",
+        "icon": "$(check)"
+      },
+      {
+        "command": "codemcp.mcp.dismissClient",
+        "title": "%command.mcp.dismissClient.title%",
+        "category": "%command.category%",
+        "icon": "$(close)"
+      },
+      {
         "command": "codemcp.about.copy",
         "title": "%command.about.copy.title%",
         "category": "%command.category%",
@@ -1526,6 +1550,18 @@
         }
       ],
       "commandPalette": [
+        {
+          "command": "codemcp.release.run",
+          "when": "false"
+        },
+        {
+          "command": "codemcp.release.done",
+          "when": "false"
+        },
+        {
+          "command": "codemcp.mcp.dismissClient",
+          "when": "false"
+        },
         {
           "command": "codemcp.telegram.review",
           "when": "false"

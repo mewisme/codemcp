@@ -119,6 +119,8 @@ pub struct Hub {
     pub(crate) oauth: std::sync::OnceLock<Arc<crate::oauth_manager::OAuthManager>>,
     pub(crate) telegram: std::sync::OnceLock<Arc<crate::telegram::TelegramManager>>,
     pub(crate) managed: std::sync::OnceLock<Arc<crate::managed::ManagedRuntime>>,
+    /// Which tool list each MCP client last fetched.
+    pub(crate) catalogs: crate::client_catalogs::ClientCatalogs,
     /// Runtime-only: the loopback endpoint accepts requests without a bearer token (never persisted).
     pub(crate) local_none: Arc<std::sync::atomic::AtomicBool>,
 }
@@ -132,7 +134,7 @@ pub(crate) fn perr(e: CoordError) -> ProtocolError {
     }
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
@@ -161,6 +163,7 @@ impl Hub {
             (cfg.state_dir.join("browser-profiles"), cfg.browser_headless);
         crate::accounts::migrate_state_file(&cfg.state_dir);
         let trace = crate::trace::Tracing::open(&cfg.state_dir);
+        let catalogs = crate::client_catalogs::ClientCatalogs::open(&cfg.state_dir);
         let account_store = cfg.state_dir.join("accounts.json");
         let policy_store = cfg.state_dir.join("permissions.json");
         let plan_sessions_store = cfg.state_dir.join("plan-sessions.json");
@@ -221,6 +224,7 @@ impl Hub {
             oauth: std::sync::OnceLock::new(),
             telegram: std::sync::OnceLock::new(),
             managed: std::sync::OnceLock::new(),
+            catalogs,
             local_none: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         });
         hub.install_trace_listener();
@@ -396,6 +400,7 @@ impl Hub {
             "tunnel.openai.clear" => self.tunnels().map(|t| t.clear()),
             "tunnel.openai.status" => self.tunnels().map(|t| t.status()),
             "mcp.configure" => self.mcp_configure(&req.payload),
+            "mcp.client.dismiss" => self.mcp_client_dismiss(&req.payload),
             "localhttp.configure" => self.local_http_configure(&req.payload).await,
             "localhttp.status" => self.local_http().map(|l| l.status()),
             m if m.starts_with("tunnel.cloudflare.") => self.cloudflare_call(m, &req.payload).await,
@@ -705,14 +710,22 @@ impl Hub {
             .map_or_else(McpMode::default, |m| m.mode())
     }
 
-    fn mcp_status(&self) -> Option<Value> {
+    pub(crate) fn mcp_status(&self) -> Option<Value> {
         let mcp = self.mcp.get()?.upgrade()?;
         Some(json!({
             "mode": mcp.mode().as_str(),
             "toolCount": mcp.registry().tools().count(),
             "publicToolCount": mcp.public_tool_count(),
             "staleSessions": mcp.stale_sessions(),
+            "clients": self.stale_clients(&mcp),
         }))
+    }
+
+    pub(crate) fn mcp_server(&self) -> Result<Arc<codemcp_mcp::McpServer>, ProtocolError> {
+        self.mcp
+            .get()
+            .and_then(std::sync::Weak::upgrade)
+            .ok_or_else(|| ProtocolError::new(ErrorCode::Internal, "the MCP server is not ready"))
     }
 
     /// `mcp.configure {mode}`: the owner's choice of public tool surface. It changes what clients are shown and may
@@ -726,13 +739,7 @@ impl Hub {
             .ok_or_else(|| {
                 ProtocolError::new(ErrorCode::InvalidRequest, "mode must be code or direct")
             })?;
-        let mcp = self
-            .mcp
-            .get()
-            .and_then(std::sync::Weak::upgrade)
-            .ok_or_else(|| {
-                ProtocolError::new(ErrorCode::Internal, "the MCP server is not ready")
-            })?;
+        let mcp = self.mcp_server()?;
         std::fs::write(self.cfg.mcp_mode_path(), mode.as_str()).map_err(|_| {
             ProtocolError::new(ErrorCode::Internal, "the MCP mode could not be saved")
         })?;
@@ -796,7 +803,12 @@ impl Hub {
             .get("enabled")
             .and_then(Value::as_bool)
             .ok_or_else(|| ProtocolError::new(ErrorCode::InvalidRequest, "enabled is required"))?;
-        self.local_http()?.set_enabled(enabled).await
+        let status = self.local_http()?.set_enabled(enabled).await?;
+        if !enabled {
+            // Disabling revokes the local token.
+            self.catalogs.forget("local-");
+        }
+        Ok(status)
     }
 
     /// Installs the Cloudflare manager (once, at startup).

@@ -31,6 +31,10 @@ cần kết nối lại hay không.
 - Phiên MCP legacy đang có (đã `initialize`) giữ chế độ lúc bắt đầu cho tới khi kết nối lại, nên danh sách công cụ, chỉ dẫn và
   lời gọi của nó nhất quán.
 - Client phải kết nối lại để làm mới chỉ dẫn và danh sách công cụ đã cache. Server không gửi thông báo list-changed.
+- Gateway nhớ danh sách công cụ mỗi client lấy lần gần nhất. Control Center (Tổng quan, Cài đặt, Kết nối, Có gì mới)
+  nêu tên client chưa lấy danh sách hiện tại, cho đến khi client lấy lại hoặc bạn chọn **Đánh dấu đã xong**. Connector từ
+  xa đã dùng trước khi cập nhật cũng được nêu; client cục bộ chỉ được nêu sau khi đã lấy danh sách. ChatGPT giữ danh sách
+  đã lấy: hãy làm mới connector ở đó, rồi bật và lưu các action mới (CodeMCP không nhìn thấy bước này).
 - Không thứ gì đang chạy bị huỷ. Plan mode, permission mode, scope, approval và giới hạn managed agent không đổi.
 
 ## `search`
