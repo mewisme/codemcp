@@ -520,7 +520,7 @@ mod tests {
         t.events.record(&Event::new("runtime.started"));
         let audit = json!({"events": [{
             "atUnixMs": 1, "tool": "read_file", "category": "read", "approval": "none", "mode": "ask", "outcome": "ok",
-            "durationMs": 3, "principal": "someone", "operationId": "op-1", "argsFingerprint": "abcd", "agentId": "a1",
+            "durationMs": 3, "principal": "someone", "operationId": "op-1", "argsFingerprint": "print-1", "agentId": "agent-1",
         }]});
         let out = t
             .build_report(
@@ -535,7 +535,8 @@ mod tests {
             .iter()
             .map(|f| f["text"].as_str().unwrap())
             .collect();
-        for leaked in ["someone", "op-1", "abcd", "a1\""] {
+        // None of these can occur by chance in the random hex ids of a report.
+        for leaked in ["someone", "op-1", "print-1", "agent-1"] {
             assert!(!all.contains(leaked), "{leaked} must not be in the report");
         }
         assert!(

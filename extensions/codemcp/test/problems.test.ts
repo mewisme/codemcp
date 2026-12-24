@@ -29,7 +29,7 @@ beforeAll(() => {
   for (const file of ["src/main/java/com/acme/Main.java", "src/main/java/com/acme/Twice.java", "test/com/acme/Twice.java", "src/main/java/org/other/Util.java"]) writeFileSync(join(work, file), "class X {\n}\n");
   roots = [{ name: "r0", uri: uriOf(work), scheme: "file", authority: "", index: 0 }];
 });
-afterAll(() => rmSync(base, { recursive: true, force: true }));
+afterAll(() => rmSync(base, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 }));
 
 const call = async (method: string, payload: Record<string, unknown>) => parseEnvelope((await host.handle(encodeEnvelope(makeRequest(`q${++seq}`, method, payload, { windowInstanceId: "w", proof: PAIR })))).frame);
 const exec = (tool: string, args: Record<string, unknown>, generation = 1) =>
