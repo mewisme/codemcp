@@ -6,6 +6,7 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 
 ### Added
 
+- **Problem prompts**: from an error or warning (hover link, Quick Fix, command) or from a stack trace in the terminal, editor or clipboard, copy a short prompt for the agent connected over MCP. The new read-only tool `problem_trace` (also `codemcp://problems`) gives it the code, definitions, references, uncommitted diff and last editor of that line. Setting `codemcp.problems.hover`. `get_diagnostics` now also returns the end of each range and related locations.
 - **Opt-in telemetry and support reports**: setting `codemcp.telemetry.enabled` (off by default; one modal question in a release build, and VS Code's own telemetry switch must allow it too) lets the gateway send anonymous counts to the maintainer: runtime start/stop, one `operation.completed` per tool (name, category, outcome code, duration), approvals, install, bootstrap and lost-link events, with a random install id and never content, paths, arguments, URLs or names. **CodeMCP: Send Support Report...** builds a metadata-only zip, opens it in the editor for you to read, then sends or saves it. Builds without `CODEMCP_TELEMETRY_URL` / `CODEMCP_DIAGNOSTICS_URL` never send. See `docs/guides/telemetry-and-support-reports.md`.
 
 ### Changed

@@ -417,6 +417,7 @@ pub const COVERAGE: &[(&str, Family)] = &[
     ("list_files", Family::Read),
     ("search_text", Family::Read),
     ("get_diagnostics", Family::Read),
+    ("problem_trace", Family::Read),
     ("find_symbols", Family::Read),
     ("go_to_definition", Family::Read),
     ("find_references", Family::Read),

@@ -43,7 +43,7 @@ const sections: Record<string, readonly SectionSpec[]> = {
   ],
   "settings.general": [
     { id: "general", label: () => t("web.forms.sections.general"), fields: ["language", "approvals.timeoutSeconds", "approvals.notifyWhenUnfocused", "telemetry.enabled"] },
-    { id: "tools", label: () => t("web.forms.sections.developer_tools"), fields: ["ast.downloadGrammars"] },
+    { id: "tools", label: () => t("web.forms.sections.developer_tools"), fields: ["ast.downloadGrammars", "problems.hover"] },
   ],
   "settings.connections": [
     { id: "openai", label: () => t("web.forms.sections.openai"), fields: ["openai.enabled", "openai.tunnelId"] },

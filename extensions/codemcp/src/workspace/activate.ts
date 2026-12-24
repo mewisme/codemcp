@@ -164,6 +164,8 @@ export function createWorkspaceRuntime(context: vscode.ExtensionContext): Worksp
   });
   context.subscriptions.push(
     settingsWatch,
+    // Stored problems name files of the folders that were open when they were captured.
+    vscode.workspace.onDidChangeWorkspaceFolders(() => host.problems.clear()),
     { dispose: () => { provisioning.abort(); assets.dispose(); setActiveAssetManager(undefined); void host.unbind(); host.dispose(); for (const h of memoryHandles.values()) h.close(); memoryHandles.clear(); for (const h of planHandles.values()) h.close(); planHandles.clear(); for (const h of engines.values()) h.close(); engines.clear(); } },
   );
   return host;

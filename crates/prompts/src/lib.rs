@@ -129,6 +129,7 @@ pub fn revisions() -> Vec<(&'static str, &'static str, &'static str)> {
         .map(|(n, _, r)| ("tool", *n, *r))
         .chain(GUIDES.iter().map(|g| ("guide", g.id, g.revision)))
         .chain(WORKFLOWS.iter().map(|w| ("workflow", w.name, w.revision)))
+        .chain(HANDOFFS.iter().map(|(n, r)| ("handoff", *n, *r)))
         .collect();
     v.sort_unstable();
     v

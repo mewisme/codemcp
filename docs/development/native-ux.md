@@ -172,6 +172,10 @@ Reuses the confirmation dialog, input box, Quick Pick and themed-page helpers of
 | Choose a plan for a Command Palette run, Compare / Reload after a refused save (`showQuickPick`) | Quick Pick | reload discards the edit (after a `confirmPick`) | one line per plan or choice | Native |
 | Outcome, refusal and failure messages (`showInformationMessage`, `showWarningMessage`, `showErrorMessage`) | notification | no | outcome; a refused save says the edits are kept and offers Compare or reload | Kept |
 
+## `src/ui/problems-vscode.ts`
+
+Copies the prompt that hands a diagnostic or a stack trace to the agent. It opens no picker and no modal: a status bar message confirms the copy; a warning says when there is nothing to copy, or that the window is not active (with an **Activate** button); a failure is an error message.
+
 ## `src/ui/managed-vscode.ts`
 
 Reuses the OAuth Input Box, Quick Pick and notification helpers and adds one progress notification; it has no webview of its own.

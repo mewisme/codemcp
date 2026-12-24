@@ -1092,6 +1092,31 @@
         "title": "%command.logs.clearAll.title%",
         "category": "%command.category%",
         "icon": "$(trash)"
+      },
+      {
+        "command": "codemcp.problem.copyPrompt",
+        "title": "%command.problem.copyPrompt.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "codemcp.problem.copyFilePrompt",
+        "title": "%command.problem.copyFilePrompt.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "codemcp.problem.fromTerminal",
+        "title": "%command.problem.fromTerminal.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "codemcp.problem.fromEditorSelection",
+        "title": "%command.problem.fromEditorSelection.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "codemcp.problem.fromClipboard",
+        "title": "%command.problem.fromClipboard.title%",
+        "category": "%command.category%"
       }
     ],
     "configuration": [
@@ -1099,6 +1124,12 @@
         "title": "%config.section.0.title%",
         "order": 2,
         "properties": {
+          "codemcp.problems.hover": {
+            "type": "boolean",
+            "default": true,
+            "scope": "machine",
+            "description": "%config.problems.hover.description%"
+          },
           "codemcp.language": {
             "type": "string",
             "enum": [
@@ -1466,6 +1497,20 @@
       }
     ],
     "menus": {
+      "editor/context": [
+        {
+          "command": "codemcp.problem.fromEditorSelection",
+          "when": "editorHasSelection",
+          "group": "9_codemcp@1"
+        }
+      ],
+      "terminal/context": [
+        {
+          "command": "codemcp.problem.fromTerminal",
+          "when": "terminalTextSelected",
+          "group": "9_codemcp@1"
+        }
+      ],
       "commandPalette": [
         {
           "command": "codemcp.telegram.review",

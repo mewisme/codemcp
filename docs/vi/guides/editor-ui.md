@@ -99,6 +99,19 @@ Managed agent tự làm việc, không có người ngồi trước bàn phím, 
 
 **Approval:** khởi động agent unattended hỏi trước như mọi `agent_spawn`, và câu hỏi ghi **AUTONOMOUS**, backend, scope, các hạn chế của agent, danh sách failover và toàn bộ task (task dài hơn 4000 ký tự bị từ chối); không bao giờ được session grant bao phủ. **Approval từ managed child:** hiển thị như approval thông thường nhưng thêm block **Managed agent** với agent ID (`magent-...`), attempt, task, claimedVia và scopes từ gateway; nếu gateway không trả metadata thì ghi unknown. Nội dung escape, quy tắc duyệt không thay đổi.
 
+## Problem prompts
+
+Sao chép một prompt ngắn để giao lỗi cho agent đang kết nối qua MCP. Dán vào chat của agent đó; agent đọc ngữ cảnh bằng `problem_trace`. Extension không gửi gì đi và không gọi model nào.
+
+| Nguồn | Cách làm |
+| --- | --- |
+| Lỗi hoặc cảnh báo trong editor | **Sao chép prompt cho CodeMCP** trong hover (`codemcp.problems.hover`), hoặc Quick Fix |
+| Mọi lỗi của file đang mở (tối đa 20) | **CodeMCP: Sao chép prompt cho các lỗi trong file này** |
+| Stack trace trong terminal | bôi đen rồi **Sao chép prompt từ đoạn chọn trong terminal** (menu chuột phải từ VS Code 1.83, bản 1.82 dùng Command Palette) |
+| Stack trace trong editor hoặc nơi khác | **Sao chép prompt từ đoạn chọn trong editor** hoặc **Sao chép prompt từ lỗi trong clipboard** |
+
+Lỗi đã lưu chỉ nằm trong bộ nhớ (tối đa 50) và mất khi đổi thư mục workspace hoặc reload cửa sổ; khi đó vẫn dùng được `path` và `line`. Secret được che như trong log lệnh nhưng không triệt để: hãy đọc lại trace trước khi gửi. Cửa sổ phải đang được kích hoạt cho CodeMCP thì agent mới đọc được.
+
 ## Settings (VS Code → Settings → CodeMCP)
 
 | Nhóm | Setting |

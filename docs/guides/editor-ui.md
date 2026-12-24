@@ -170,6 +170,19 @@ an autonomous managed child agent, not by you or a connected client directly."*,
 connected and its permissions, looked up from the gateway (and said to be unknown if the gateway cannot describe it). Everything in
 the block is escaped like the rest of the page, and the decision rules are unchanged.
 
+## Problem prompts
+
+Copies a short prompt that hands a problem to the agent connected over MCP. Paste it into that agent's chat; it reads the context with [`problem_trace`](../reference/tools.md). Nothing is sent by the extension and no model is called.
+
+| From | How |
+| --- | --- |
+| An error or warning in the editor | **Copy prompt for CodeMCP** in the hover (`codemcp.problems.hover`), or the Quick Fix |
+| All problems of the open file (at most 20) | **CodeMCP: Copy Prompt for Problems in This File** |
+| A stack trace in the terminal | select it, then **Copy Prompt from Terminal Selection** (context menu from VS Code 1.83, Command Palette on 1.82) |
+| A stack trace in an editor or elsewhere | **Copy Prompt from Editor Selection** or **Copy Prompt from Clipboard Error** |
+
+Captured problems are kept in memory only (at most 50) and are dropped when the workspace folders change or the window reloads; `path` and `line` still work then. Secrets are masked as in command logs, which is not complete: read a pasted trace before you hand it over. The window must be active for CodeMCP before the agent can read the problem.
+
 ## Settings (Settings → CodeMCP)
 
 | Category | Settings |

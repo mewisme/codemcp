@@ -21,6 +21,7 @@ import { CommitPlanStore, planDetail, vcsOf } from "./gitops.js";
 import { ExperimentStore, experimentOverview, isolationOf } from "./experiment.js";
 import { ReviewStore, reviewOverview } from "./review.js";
 import { ChangeJournal, journalled } from "./changes.js";
+import { ProblemStore, captureProblems } from "./problems.js";
 import { GitDraftStore } from "./drafts.js";
 import { ArtifactStore } from "./artifacts.js";
 import { ExecLogStore, LogOffsetError, LogStaleError, type LogPage } from "./exec-log.js";
@@ -147,6 +148,7 @@ export class WorkspaceHost {
   private readonly artifacts: ArtifactStore;
   private readonly execLog: ExecLogStore;
   private readonly changes = new ChangeJournal();
+  readonly problems = new ProblemStore();
   private readonly drafts = new GitDraftStore();
   private readonly experiments = new ExperimentStore(Date.now, () => isolationOf(this.deps.native.api));
   private readonly debug: DebugRegistry;
@@ -234,6 +236,9 @@ export class WorkspaceHost {
           return this.reply(okResponse(req, this.id(), await this.inspectRuntimes()));
         case "runtimes.act":
           return this.reply(okResponse(req, this.id(), await this.runtimesAct(req.payload)));
+        case "problem.capture":
+          // Reads no file, so neither a lease nor Workspace Trust is needed: the user may copy a prompt before activating.
+          return this.reply(okResponse(req, this.id(), captureProblems(this.problems, req.payload, this.deps.facts.workspaceRoots(), this.deps.files.caseInsensitive)));
         case "inspect.logs":
           return this.reply(okResponse(req, this.id(), this.inspectLogs()));
         case "inspect.logRead":
@@ -585,7 +590,7 @@ export class WorkspaceHost {
   private toolCtx(signal: AbortSignal, env?: ExecutionEnvelope): ToolCtx {
     const roots = this.deps.facts.workspaceRoots();
     const editor = env === undefined ? this.deps.editor : journalled(this.deps.editor, this.deps.files, roots, this.changes, env, () => this.leaseIs(env));
-    const ctx: ToolCtx = { artifacts: this.artifacts, execLog: this.execLog, changes: this.changes, drafts: this.drafts, files: this.deps.files, editor, roots, signal, memory: (id) => this.deps.memory(id), plans: (id) => this.deps.plans?.(id), agents: (id) => this.deps.agents.open(id), context: this.cache, home: this.deps.home, regex: this.deps.native.api ? (p, ci) => new this.deps.native.api!.RegexSearch(p, ci) : undefined, ast: astOf(this.deps.native.api, this.parseCache()), edit: editOf(this.deps.native.api), minimize: minimizeOf(this.deps.native.api), proposals: this.proposals, processes: this.processes, shellWorker: this.deps.shellWorker, shellSessions: this.shellSessions, commitPlans: this.commitPlans, reviews: this.reviews, experiments: this.experiments, isolation: isolationOf(this.deps.native.api), scratch: this.deps.scratch, vcs: vcsOf(this.deps.native.api), grammarFetch: this.deps.grammarFetch, debug: this.debug, eval: this.deps.eval, assets: this.deps.assets, leaseIs: (e) => this.leaseIs(e), workspaceInfo: (e) => this.workspaceInfo(e), hostStatus: () => ({ trusted: this.deps.facts.isTrusted(), remoteName: this.deps.facts.remoteName, rows: hostCapabilities({ native: this.deps.native, trusted: this.deps.facts.isTrusted(), remoteName: this.deps.facts.remoteName, artifactsEnabled: this.deps.scratch !== undefined }) }) };
+    const ctx: ToolCtx = { artifacts: this.artifacts, execLog: this.execLog, problems: this.problems, changes: this.changes, drafts: this.drafts, files: this.deps.files, editor, roots, signal, memory: (id) => this.deps.memory(id), plans: (id) => this.deps.plans?.(id), agents: (id) => this.deps.agents.open(id), context: this.cache, home: this.deps.home, regex: this.deps.native.api ? (p, ci) => new this.deps.native.api!.RegexSearch(p, ci) : undefined, ast: astOf(this.deps.native.api, this.parseCache()), edit: editOf(this.deps.native.api), minimize: minimizeOf(this.deps.native.api), proposals: this.proposals, processes: this.processes, shellWorker: this.deps.shellWorker, shellSessions: this.shellSessions, commitPlans: this.commitPlans, reviews: this.reviews, experiments: this.experiments, isolation: isolationOf(this.deps.native.api), scratch: this.deps.scratch, vcs: vcsOf(this.deps.native.api), grammarFetch: this.deps.grammarFetch, debug: this.debug, eval: this.deps.eval, assets: this.deps.assets, leaseIs: (e) => this.leaseIs(e), workspaceInfo: (e) => this.workspaceInfo(e), hostStatus: () => ({ trusted: this.deps.facts.isTrusted(), remoteName: this.deps.facts.remoteName, rows: hostCapabilities({ native: this.deps.native, trusted: this.deps.facts.isTrusted(), remoteName: this.deps.facts.remoteName, artifactsEnabled: this.deps.scratch !== undefined }) }) };
     return env === undefined ? ctx : confineToolCtx(ctx, env, this.deps.native.api?.PathPolicy, this.deps.facts.platform);
   }
 
@@ -730,6 +735,7 @@ export class WorkspaceHost {
     this.proposals.clear();
     this.commitPlans.clear();
     this.drafts.clear();
+    // `problems` is deliberately kept: the user may copy a prompt first and activate afterwards. A folder change clears it.
     this.artifacts.clear(); // outputs belong to the activation that produced them
     this.changes.clear();
     this.astCache?.reset(); // parses of the previous workspace are never reachable from the next one

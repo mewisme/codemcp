@@ -195,6 +195,7 @@ fn the_generated_manifest_matches_what_is_compiled_in() {
         ("tool", "tools", "name"),
         ("guide", "guides", "id"),
         ("workflow", "workflows", "name"),
+        ("handoff", "handoffs", "name"),
     ] {
         for e in manifest[key].as_array().unwrap() {
             from_manifest.push((

@@ -137,6 +137,7 @@ async fn discovery_lists_fixed_resources_and_templates_without_any_object_ids() 
         "codemcp://processes",
         "codemcp://agents",
         "codemcp://changes",
+        "codemcp://problems",
         "codemcp://capabilities",
         "codemcp://help/index",
     ] {
@@ -159,6 +160,7 @@ async fn discovery_lists_fixed_resources_and_templates_without_any_object_ids() 
         "codemcp://git/commits/{sha}",
         "codemcp://artifacts/{artifactId}",
         "codemcp://skills/{name}/{+path}",
+        "codemcp://problems/{problemId}",
     ] {
         assert!(names.contains(&want), "{want} is not a template");
     }

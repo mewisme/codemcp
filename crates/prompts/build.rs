@@ -99,6 +99,71 @@ fn str_list(v: &[String]) -> String {
     format!("&[{}]", items.join(", "))
 }
 
+/// The templated prompts of one directory (`workflows/`, `handoff/`): the same front matter and the same rules for both.
+struct Templated {
+    name: String,
+    front: meta::Front,
+    body: String,
+    revision: String,
+}
+
+fn templated(root: &Path, dir: &str) -> Vec<Templated> {
+    let mut out = Vec::new();
+    for p in list(&root.join(dir)) {
+        let file = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default()
+            .to_owned();
+        let Some(name) = file.strip_suffix(".md") else {
+            fail(&format!("{dir}/{file} is not a .md file"));
+        };
+        if !name_ok(name, true) || name.contains('-') {
+            fail(&format!(
+                "{dir}/{file}: the file name is the prompt name (lowercase, digits, underscore)"
+            ));
+        }
+        let text = read_normalised(&p);
+        let (front, body) =
+            meta::split(&text).unwrap_or_else(|e| fail(&format!("{dir}/{name}: {e}")));
+        let f = meta::parse(front, &["title", "description", "tools", "arguments"])
+            .unwrap_or_else(|e| fail(&format!("{dir}/{name}: {e}")));
+        if f.title.is_none() || f.description.is_none() {
+            fail(&format!("{dir}/{name}: title and description are required"));
+        }
+        if body.trim().is_empty() || body.len() > 8 * 1024 {
+            fail(&format!("{dir}/{name}: the template is 1 byte to 8 KiB"));
+        }
+        let t =
+            render::Template::parse(body).unwrap_or_else(|e| fail(&format!("{dir}/{name}: {e}")));
+        let declared: BTreeSet<&str> = f.arguments.iter().map(|a| a.name.as_str()).collect();
+        if declared.len() != f.arguments.len() {
+            fail(&format!("{dir}/{name}: duplicate argument"));
+        }
+        for a in &f.arguments {
+            if a.description.is_empty() {
+                fail(&format!(
+                    "{dir}/{name}: argument {} needs a description",
+                    a.name
+                ));
+            }
+        }
+        for v in t.free_variables() {
+            if !declared.contains(v.as_str()) {
+                fail(&format!("{dir}/{name}: reads undeclared variable {v}"));
+            }
+        }
+        let body = body.to_owned();
+        out.push(Templated {
+            name: name.to_owned(),
+            front: f,
+            body,
+            revision: sha(&text),
+        });
+    }
+    out
+}
+
 fn main() {
     let root =
         Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|e| fail(&e.to_string())))
@@ -115,7 +180,7 @@ fn main() {
             .to_owned();
         if !matches!(
             n.as_str(),
-            "tools" | "guides" | "workflows" | "README.md" | "manifest.json"
+            "tools" | "guides" | "workflows" | "handoff" | "README.md" | "manifest.json"
         ) {
             fail(&format!("unexpected entry {n:?} at the top of prompts/"));
         }
@@ -211,54 +276,8 @@ fn main() {
 
     // Workflows.
     code.push_str("pub(crate) static WORKFLOWS: &[crate::Workflow] = &[\n");
-    for p in list(&root.join("workflows")) {
-        let file = p
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or_default()
-            .to_owned();
-        let Some(name) = file.strip_suffix(".md") else {
-            fail(&format!("workflows/{file} is not a .md file"));
-        };
-        if !name_ok(name, true) || name.contains('-') {
-            fail(&format!(
-                "workflows/{file}: the file name is the prompt name (lowercase, digits, underscore)"
-            ));
-        }
-        let text = read_normalised(&p);
-        let (front, body) =
-            meta::split(&text).unwrap_or_else(|e| fail(&format!("workflows/{name}: {e}")));
-        let f = meta::parse(front, &["title", "description", "tools", "arguments"])
-            .unwrap_or_else(|e| fail(&format!("workflows/{name}: {e}")));
-        let (Some(title), Some(description)) = (&f.title, &f.description) else {
-            fail(&format!(
-                "workflows/{name}: title and description are required"
-            ));
-        };
-        if body.trim().is_empty() || body.len() > 8 * 1024 {
-            fail(&format!(
-                "workflows/{name}: the template is 1 byte to 8 KiB"
-            ));
-        }
-        let t = render::Template::parse(body)
-            .unwrap_or_else(|e| fail(&format!("workflows/{name}: {e}")));
-        let declared: BTreeSet<&str> = f.arguments.iter().map(|a| a.name.as_str()).collect();
-        if declared.len() != f.arguments.len() {
-            fail(&format!("workflows/{name}: duplicate argument"));
-        }
-        for a in &f.arguments {
-            if a.description.is_empty() {
-                fail(&format!(
-                    "workflows/{name}: argument {} needs a description",
-                    a.name
-                ));
-            }
-        }
-        for v in t.free_variables() {
-            if !declared.contains(v.as_str()) {
-                fail(&format!("workflows/{name}: reads undeclared variable {v}"));
-            }
-        }
+    for w in templated(&root, "workflows") {
+        let (f, name, rev) = (&w.front, &w.name, &w.revision);
         let args: Vec<String> = f
             .arguments
             .iter()
@@ -271,19 +290,26 @@ fn main() {
                 )
             })
             .collect();
-        let rev = sha(&text);
         let _ = writeln!(
             code,
             "    crate::Workflow {{ name: {}, title: {}, description: {}, arguments: &[{}], tools: {}, template: {}, revision: {} }},",
             lit(name),
-            lit(title),
-            lit(description),
+            lit(f.title.as_deref().unwrap_or_default()),
+            lit(f.description.as_deref().unwrap_or_default()),
             args.join(", "),
             str_list(&f.tools),
-            lit(body),
-            lit(&rev)
+            lit(&w.body),
+            lit(rev)
         );
-        digest_lines.push(("workflow".into(), name.to_owned(), rev));
+        digest_lines.push(("workflow".into(), name.clone(), rev.clone()));
+    }
+    code.push_str("];\n\n");
+
+    // Hand-off prompts are copied by the editor extension, so only their revisions are compiled in.
+    code.push_str("pub(crate) static HANDOFFS: &[(&str, &str)] = &[\n");
+    for h in templated(&root, "handoff") {
+        let _ = writeln!(code, "    ({}, {}),", lit(&h.name), lit(&h.revision));
+        digest_lines.push(("handoff".into(), h.name, h.revision));
     }
     code.push_str("];\n\n");
 

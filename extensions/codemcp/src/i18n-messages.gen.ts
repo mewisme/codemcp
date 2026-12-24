@@ -140,6 +140,7 @@ export interface Messages {
   "forms.registry.access_audience_aud": undefined;
   "forms.registry.access_cloudflare_access_verifies_every_caller": undefined;
   "forms.registry.access_team_domain": undefined;
+  "forms.registry.adds_a_link_to_the_hover_of": undefined;
   "forms.registry.agent_backends_work": undefined;
   "forms.registry.allow_private_addresses": undefined;
   "forms.registry.allow_private_network_addresses": undefined;
@@ -210,6 +211,7 @@ export interface Messages {
   "forms.registry.notify_me_outside_the_editor_when_a": undefined;
   "forms.registry.oauth": undefined;
   "forms.registry.off_by_default_while_on_it": undefined;
+  "forms.registry.offer_a_prompt_when_hovering_a_problem": undefined;
   "forms.registry.older_downloaded_versions_are_removed_beyond": undefined;
   "forms.registry.only_the_first_command": undefined;
   "forms.registry.only_when_it_failed": undefined;
@@ -3051,6 +3053,14 @@ export interface Messages {
   "ui.plans_vscode.the_plan_changed_since_you_opened_it": undefined;
   "ui.plans_vscode.the_plan_changed_since_you_opened_it_your_edits_are_kept": undefined;
   "ui.plans_vscode.your_edits_stay_in_the_editor_until_you_choose_reload": undefined;
+  "ui.problems.activate": undefined;
+  "ui.problems.copied": undefined;
+  "ui.problems.copied_inactive": undefined;
+  "ui.problems.copy_the_prompt": undefined;
+  "ui.problems.hover_link": undefined;
+  "ui.problems.no_problem": undefined;
+  "ui.problems.no_text": undefined;
+  "ui.problems.quick_fix": { message: Arg };
   "ui.profile_migration.delete_old_profiles": undefined;
   "ui.profile_migration.deleted": undefined;
   "ui.profile_migration.detail": { problems: Arg };

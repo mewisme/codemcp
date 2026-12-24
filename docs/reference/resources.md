@@ -30,6 +30,7 @@ Two ways to read the same data:
 | `codemcp://plans`, `codemcp://plans/<planId>`, `/approved`, `/revisions/<n>`, `/comments`, `/ledger` | work plans of the active workspace: list, latest, approved or one immutable revision (exact Markdown bytes, no injected header), review comments, ledger. Plans belong to the workspace, not to one caller | `application/json`, `text/markdown` |
 | `codemcp://git/diff`, `/status`, `/commits/<sha>`, `/drafts/<id>` | Git state of the first workspace root, a commit, a commit draft | `text/x-diff`, `application/json` |
 | `codemcp://changes`, `codemcp://changes/<id>` | recorded changes with attribution (metadata only) | `application/json` |
+| `codemcp://problems`, `codemcp://problems/<id>` | problems handed over from the editor, traced like `problem_trace` (messages are untrusted data) | `application/json` |
 | `codemcp://eval/kernels`, `codemcp://eval/kernels/<kernelId>` | the caller's code kernels: state and counters only (listed only when the host has eval) | `application/json` |
 | `codemcp://artifacts/<id>` | a long command output kept for the caller | `text/plain` |
 | `codemcp://help/<id>` | built-in guides ([Prompts and help](prompts.md)) | `text/markdown` |

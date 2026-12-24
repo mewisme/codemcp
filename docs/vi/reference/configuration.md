@@ -38,6 +38,7 @@ Cấu hình CodeMCP ngay trong VS Code: **Control Center → Settings** sửa m�
 | `codemcp.eval.python.enabled` | boolean | `true` | machine | Cho phép Python eval; tắt sẽ dừng Python kernel. CodeMCP không cài Python. |
 | `codemcp.eval.python.interpreter` | string | `""` | machine | Full path interpreter Python; trống thì tự tìm, có giá trị thì chỉ dùng candidate đó. |
 | `codemcp.ast.downloadGrammars` | boolean | `true` | machine | Cho phép `ast_grammar_install` tải grammar WebAssembly đã pin khi được phê duyệt. |
+| `codemcp.problems.hover` | boolean | `true` | machine | Thêm liên kết "Sao chép prompt cho CodeMCP" vào hover của lỗi và cảnh báo. |
 | `codemcp.logs.enabled` | boolean | `true` | machine | Giữ execution log đã mask output của command/process/test/eval; bật `codemcp.logs.logInput` mới lưu input. Tắt không ghi log mới, log cũ giữ đến khi clear/hết hạn. Không cấp log cho AI. |
 | `codemcp.logs.autoCleanup` | boolean | `true` | machine | Tự dọn log của run đã kết thúc sau retention, kiểm tra mỗi phút; tắt thì chỉ quota count/size và clear thủ công mới xóa. |
 | `codemcp.logs.retentionHours` | integer 1–168 | `24` | machine | Giờ giữ log run đã kết thúc; không tự xóa log đang chạy. |

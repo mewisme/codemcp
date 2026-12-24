@@ -81,7 +81,8 @@ function need(c: ToolCtx): AstApi {
   return c.ast;
 }
 
-async function sourceOf(c: ToolCtx, uri: string): Promise<string | undefined> {
+/** Text of a file as the editor sees it (an unsaved buffer wins); undefined when it is not a readable text file. */
+export async function sourceOf(c: ToolCtx, uri: string): Promise<string | undefined> {
   const open = c.files.openDocument(uri);
   if (open) return open.text;
   try {

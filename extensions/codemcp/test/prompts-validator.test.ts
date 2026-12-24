@@ -47,6 +47,7 @@ describe("prompt validator", () => {
   it.each([
     ["a tool that does not exist", () => mutate("guides/git/draft.md", (s) => `${s}\nAlso call \`git_nothing\` first.\n`), "git_nothing"],
     ["a typo in a guide link", () => mutate("guides/git/draft.md", (s) => `${s}\nSee codemcp://help/git/drft.\n`), "unknown guide codemcp://help/git/drft"],
+    ["an undeclared variable in a hand-off prompt", () => mutate("handoff/problem.md", (s) => `${s}\nSecret: {{ secret }}\n`), "undeclared variable"],
     ["an undeclared template variable", () => mutate("workflows/review_changes.md", (s) => `${s}\nSecret: {{ secret }}\n`), "undeclared variable"],
     ["an include directive in a workflow", () => mutate("workflows/review_changes.md", (s) => `${s}\n{% include '/etc/shadow' %}\n`), "unsupported tag"],
     ["an unknown front matter key", () => mutate("guides/git/draft.md", (s) => s.replace("---\n", "---\npermissions: all\n")), "unknown front matter key"],

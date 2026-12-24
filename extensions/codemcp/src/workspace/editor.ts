@@ -6,6 +6,9 @@ import { TerminalLifecycleManager, readTerminalSettings, type TerminalHandle, ty
 
 const SEVERITY: DiagnosticItem["severity"][] = ["error", "warning", "information", "hint"];
 
+/** The editor command of the "copy prompt for this problem" hover link and Quick Fix. */
+export const COPY_PROMPT_COMMAND = "codemcp.problem.copyPrompt";
+
 const MAX_OUTLINE_NODES = 2000;
 const MAX_RENAME_FILES = 200;
 
@@ -22,6 +25,25 @@ function hoverText(c: vscode.MarkdownString | vscode.MarkedString): string {
   if (typeof c === "string") return c;
   if (c instanceof vscode.MarkdownString) return c.value;
   return "language" in c ? "```" + c.language + "\n" + c.value + "\n```" : "";
+}
+
+const MAX_RELATED = 10;
+
+/** One editor diagnostic in the shape the tools and the hand-off prompt use. */
+export function diagnosticItem(uri: vscode.Uri, d: vscode.Diagnostic): DiagnosticItem {
+  const related = d.relatedInformation?.slice(0, MAX_RELATED).map((r) => ({ uri: r.location.uri.toString(), line: r.location.range.start.line + 1, column: r.location.range.start.character + 1, message: r.message }));
+  return {
+    uri: uri.toString(),
+    line: d.range.start.line + 1,
+    column: d.range.start.character + 1,
+    endLine: d.range.end.line + 1,
+    endColumn: d.range.end.character + 1,
+    severity: SEVERITY[d.severity] ?? "information",
+    message: d.message,
+    source: d.source,
+    code: typeof d.code === "object" ? String(d.code.value) : d.code === undefined ? undefined : String(d.code),
+    related: related && related.length > 0 ? related : undefined,
+  };
 }
 
 function toLoc(l: vscode.Location | vscode.LocationLink): Loc {
@@ -128,9 +150,7 @@ export function vscodeEditor(subscriptions: vscode.Disposable[]): EditorApi {
     diagnostics() {
       const out: DiagnosticItem[] = [];
       for (const [uri, list] of vscode.languages.getDiagnostics()) {
-        for (const d of list) {
-          out.push({ uri: uri.toString(), line: d.range.start.line + 1, column: d.range.start.character + 1, severity: SEVERITY[d.severity] ?? "information", message: d.message, source: d.source, code: typeof d.code === "object" ? String(d.code.value) : d.code === undefined ? undefined : String(d.code) });
-        }
+        for (const d of list) out.push(diagnosticItem(uri, d));
       }
       return out;
     },
@@ -162,7 +182,8 @@ export function vscodeEditor(subscriptions: vscode.Disposable[]): EditorApi {
 
     async hover(uri, line, column) {
       const r = await vscode.commands.executeCommand<vscode.Hover[]>("vscode.executeHoverProvider", vscode.Uri.parse(uri), new vscode.Position(line - 1, column - 1));
-      return (r ?? []).flatMap((h) => h.contents.map(hoverText)).filter((t) => t.length > 0);
+      // Our own hover link is user interface, not a fact about the code.
+      return (r ?? []).flatMap((h) => h.contents.map(hoverText)).filter((t) => t.length > 0 && !t.includes(`command:${COPY_PROMPT_COMMAND}`));
     },
 
     async implementations(uri, line, column) {
@@ -173,7 +194,8 @@ export function vscodeEditor(subscriptions: vscode.Disposable[]): EditorApi {
     async codeActions(uri, startLine, startColumn, endLine, endColumn) {
       const range = new vscode.Range(startLine - 1, startColumn - 1, endLine - 1, endColumn - 1);
       const r = await vscode.commands.executeCommand<(vscode.CodeAction | vscode.Command)[]>("vscode.executeCodeActionProvider", vscode.Uri.parse(uri), range);
-      return (r ?? []).map((a): CodeActionItem => {
+      const others = (r ?? []).filter((a) => (typeof a.command === "string" ? a.command : a.command?.command) !== COPY_PROMPT_COMMAND);
+      return others.map((a): CodeActionItem => {
         // A bare Command has none of the CodeAction fields; they are then absent or false, never invented.
         const ca = a as Partial<vscode.CodeAction>;
         return { title: a.title, kind: ca.kind?.value, isPreferred: ca.isPreferred === true, hasEdit: ca.edit !== undefined, disabledReason: ca.disabled?.reason };

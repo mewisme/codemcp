@@ -13,6 +13,7 @@ tools:
   - hover
   - code_actions
   - get_diagnostics
+  - problem_trace
   - read_file
   - workspace_info
 guides:
@@ -37,6 +38,7 @@ All of these are read-only and operate on the editor's view of the workspace: un
 | Which classes implement this interface/method? | `find_implementations` |
 | What type/signature is this? | `hover` |
 | Is the code broken? What can fix it? | `get_diagnostics`, then `code_actions` |
+| The user pasted a problem id, or why is this line failing? | `problem_trace` |
 
 ## Text versus syntax versus language server
 

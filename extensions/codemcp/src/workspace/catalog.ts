@@ -27,6 +27,7 @@ import { artifactRead, type ArtifactStore } from "./artifacts.js";
 import { NO_LOG, type ExecLogStore } from "./exec-log.js";
 import { changesList, type ChangeJournal } from "./changes.js";
 import { gitDraft, type GitDraftStore } from "./drafts.js";
+import { problemTrace, type ProblemStore } from "./problems.js";
 import { discoverSkills, readSkill } from "./skills.js";
 import { planEdits, type TextEdit } from "./textedit.js";
 import { evalInterrupt, evalReset, evalRun, evalSessions, evalStatus } from "./eval/tools.js";
@@ -84,6 +85,8 @@ export interface ToolCtx {
   artifacts?: ArtifactStore | undefined;
   /** Execution logs: what every command, process, test run and eval cell wrote to stdout and stderr (masked), for the editor user. */
   execLog?: ExecLogStore | undefined;
+  /** Problems the editor user handed to an agent; absent in contexts that never serve `problem_trace`. */
+  problems?: ProblemStore | undefined;
   /** Edits applied through the editor adapter, by author (no source text). */
   changes: ChangeJournal;
   /** Commit drafts created by git_draft and consumed by git_commit_plan. */
@@ -235,7 +238,11 @@ async function getDiagnostics(a: Args, c: ToolCtx): Promise<ToolResult> {
     if (only !== undefined && d.uri !== only) continue;
     const rel = relativize(c.roots, d.uri);
     if (!rel) continue;
-    items.push({ root: rel.root, path: rel.path, line: d.line, column: d.column, severity: d.severity, message: d.message.slice(0, 500), source: d.source, code: d.code });
+    const related = (d.related ?? []).flatMap((r) => {
+      const at = relativize(c.roots, r.uri);
+      return at ? [{ root: at.root, path: at.path, line: r.line, column: r.column, message: r.message.slice(0, 500) }] : [];
+    });
+    items.push({ root: rel.root, path: rel.path, line: d.line, column: d.column, endLine: d.endLine, endColumn: d.endColumn, severity: d.severity, message: d.message.slice(0, 500), source: d.source, code: d.code, ...(related.length > 0 ? { relatedInformation: related } : {}) });
     if (items.length >= max) break;
   }
   return result({ count: items.length, truncated: items.length >= max, diagnostics: items });
@@ -711,6 +718,7 @@ function readOnlyRunner(c: ToolCtx, env: ExecutionEnvelope): (tool: string, args
  *   skill_list, skill_read: read skill files with plain `fs`, also outside the workspace.
  *   project_context: manifests, directory tree, Git status and the active editor, gathered without a per-path filter.
  *   resource_read: delegates to tools of every class and to stores the policy does not know.
+ *   problem_trace: a stored problem can name files outside an agent's scope.
  *   operations_snapshot, operations_stop: internal view of every long-lived resource (command lines, working directories).
  */
 
@@ -727,6 +735,7 @@ export const CATALOG: Record<string, CatalogEntry> = {
   list_files: { category: "read", pathClass: "aware", run: listFiles },
   search_text: { category: "read", pathClass: "aware", run: searchText },
   get_diagnostics: { category: "read", pathClass: "aware", run: getDiagnostics },
+  problem_trace: { category: "read", pathClass: "unconfinable", run: problemTrace },
   find_symbols: { category: "read", pathClass: "aware", run: findSymbols },
   go_to_definition: { category: "read", pathClass: "aware", run: (a, c) => atPosition(a, c, "def") },
   find_references: { category: "read", pathClass: "aware", run: (a, c) => atPosition(a, c, "ref") },

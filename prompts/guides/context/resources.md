@@ -30,6 +30,7 @@ guides:
 | `codemcp://git/commits/<sha>` | one commit, by hexadecimal id | `git_show` |
 | `codemcp://git/drafts/<draftId>` | one commit draft with hunk attribution | `git_draft` |
 | `codemcp://changes`, `codemcp://changes/<id>` | recorded changes (metadata, no source text) | `changes_list` |
+| `codemcp://problems`, `codemcp://problems/<id>` | problems the user handed over from the editor | `problem_trace` |
 | `codemcp://eval/kernels`, `codemcp://eval/kernels/<kernelId>` | your code kernels: state and counters, no code or variables (only when the host has eval) | `eval_sessions` |
 | `codemcp://artifacts/<artifactId>` | a long command output kept for you; it expires | `artifact_read` |
 | `codemcp://workspace/info`, `/active`, `/roots` | workspace facts, a context manifest, the roots by index and name | `workspace_info`, `project_context` |

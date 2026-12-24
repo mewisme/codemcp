@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "digest": "133c23cffa3845ff237e63315908cb3b194b251d8fcf2984711410c717781c40",
+  "digest": "abe9e02ccf7a33b8c2dfa0ca33adb98689593f6b7683fcb2a6d0f2b0d0cccf8b",
   "tools": [
     {
       "name": "agent_cancel",
@@ -434,8 +434,8 @@
     },
     {
       "name": "get_diagnostics",
-      "revision": "6776a1619eb07c918e6b2deb83ee1c13582e84d46c7950f10b655826216cf39a",
-      "bytes": 178
+      "revision": "9721cbc44fc07d37dbe387a47a3868d9a1c8a17dffd3207f1c53f31cbb166e5a",
+      "bytes": 267
     },
     {
       "name": "git_commit_apply",
@@ -631,6 +631,11 @@
       "name": "plan_withdraw",
       "revision": "0e0e93cd207a7e3e300585f394789c8a5bb3d28ad8c9c649ff68e395562a80ee",
       "bytes": 66
+    },
+    {
+      "name": "problem_trace",
+      "revision": "a39352ded0603f33fdf5d9d6015e4149b5cc862ff23b8cc662dd254ee26cbd63",
+      "bytes": 512
     },
     {
       "name": "process_cancel",
@@ -906,6 +911,7 @@
         "hover",
         "code_actions",
         "get_diagnostics",
+        "problem_trace",
         "read_file",
         "workspace_info"
       ],
@@ -914,8 +920,8 @@
         "files/editing"
       ],
       "template": false,
-      "revision": "9009683b1e2d4902cfcf6a0f77d5b94549d67632496208b3272b76a92f05854c",
-      "bytes": 4126
+      "revision": "81f01591f3297d91524bb86d9a136d3c7ec45b5055f3c26362125ad5f0921521",
+      "bytes": 4207
     },
     {
       "id": "context/overview",
@@ -950,8 +956,8 @@
         "memory/provenance"
       ],
       "template": false,
-      "revision": "a38174140ba07aeb02ef7e155e21a6c34a4ac1289cfd6ce186dca6620cfb198b",
-      "bytes": 6271
+      "revision": "0316652eaeed38654ca155ca7290d7e5884740cb51e19c1e7ca5b80aa3ef8213",
+      "bytes": 6389
     },
     {
       "id": "context/skills",
@@ -1628,6 +1634,41 @@
       ],
       "revision": "ef206bf5936e9e9c852abaf0726c44e5ddd700a2ea5a2ca23fd28d5cff1c2b09",
       "bytes": 2614
+    }
+  ],
+  "handoffs": [
+    {
+      "name": "problem",
+      "title": "Fix a problem from the editor",
+      "description": "The prompt the user copies from a diagnostic or a stack trace and pastes to the agent.",
+      "arguments": [
+        {
+          "name": "many",
+          "description": "More than one problem was copied.",
+          "required": false
+        },
+        {
+          "name": "kind",
+          "description": "What a single problem is (error, warning, problem or runtime error).",
+          "required": false
+        },
+        {
+          "name": "problems",
+          "description": "One or more lines naming the problems.",
+          "required": false
+        },
+        {
+          "name": "id",
+          "description": "The id of a single problem.",
+          "required": false
+        }
+      ],
+      "tools": [
+        "problem_trace",
+        "get_diagnostics"
+      ],
+      "revision": "5f8e5d432d6e1def4e634b411277ca88ccffab8a7536e552526525d1cd84db00",
+      "bytes": 543
     }
   ]
 }

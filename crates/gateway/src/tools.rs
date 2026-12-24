@@ -130,6 +130,13 @@ fn catalogue() -> Vec<ToolDef> {
             category: Category::Read,
         },
         ToolDef {
+            name: "problem_trace",
+            title: "Trace a problem",
+            description: doc("problem_trace"),
+            input_schema: json!({"type": "object", "properties": {"id": {"type": "string", "pattern": "^p-[0-9a-f]{8}$", "description": "Id of a problem the user handed over."}, "path": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "File path relative to a workspace root."}, "root": {"type": "integer", "minimum": 0, "maximum": 63, "description": "Index of the workspace root (multi-root workspaces). Defaults to 0."}, "line": {"type": "integer", "minimum": 1, "maximum": 10000000, "description": "1-based line."}}, "required": [], "additionalProperties": false}),
+            category: Category::Read,
+        },
+        ToolDef {
             name: "find_symbols",
             title: "Find symbols",
             description: doc("find_symbols"),

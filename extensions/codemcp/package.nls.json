@@ -242,5 +242,11 @@
   "config.browser.privateMode.enum.0": "No window (default). The browser works in the background; you can watch it from the Browser page.",
   "config.browser.privateMode.enum.1": "A visible window.",
   "config.browser.privateMode.description": "The mode a private browser session starts in when the tool does not ask for one. A session that is already open keeps its mode.",
-  "config.browser.allowPrivateNetwork.description": "Let the browser tools open addresses on your own network (localhost, 192.168.x.x, internal names). Off by default; a page the browser opens could then reach services on this machine."
+  "config.browser.allowPrivateNetwork.description": "Let the browser tools open addresses on your own network (localhost, 192.168.x.x, internal names). Off by default; a page the browser opens could then reach services on this machine.",
+  "command.problem.copyPrompt.title": "Copy Prompt for This Problem",
+  "command.problem.copyFilePrompt.title": "Copy Prompt for Problems in This File",
+  "command.problem.fromTerminal.title": "Copy Prompt from Terminal Selection",
+  "command.problem.fromEditorSelection.title": "Copy Prompt from Editor Selection",
+  "command.problem.fromClipboard.title": "Copy Prompt from Clipboard Error",
+  "config.problems.hover.description": "Offer a prompt when hovering a problem. Adds a link to the hover of errors and warnings; Quick Fix and the commands stay available when this is off."
 }

@@ -192,6 +192,8 @@ describe("enumerating tools", () => {
     editor.diagnosticsList = [{ ...loc("src/a.ts"), severity: "error", message: "in" }, { ...loc("README.md"), severity: "error", message: "OUTSIDE" }];
     const d = await exec("get_diagnostics", {});
     expect((d.structured["diagnostics"] as { path: string }[]).map((x) => x.path)).toEqual(["src/a.ts"]);
+    editor.diagnosticsList = [{ ...loc("src/a.ts"), severity: "error", message: "in", related: [{ ...loc("README.md"), message: "OUTSIDE" }] }];
+    expect((await exec("get_diagnostics", {})).text).not.toMatch(/README|OUTSIDE/);
     editor.symbolList = [{ ...loc("src/a.ts"), name: "marker", kind: "const" }, { ...loc("docs/a.md"), name: "marker", kind: "const" }];
     const s = await exec("find_symbols", { query: "marker" });
     expect((s.structured["symbols"] as { path: string }[]).map((x) => x.path)).toEqual(["src/a.ts"]);
@@ -257,7 +259,7 @@ describe("tool classes", () => {
     const r = await exec("run_command", { command: `node -e "require('fs').writeFileSync('ran.txt','x')"` });
     expect(r.error?.code).toBe("UnsupportedCapability");
     expect(existsSync(join(ws, "ran.txt"))).toBe(false);
-    for (const tool of ["eval", "process_start", "test_run", "debug_launch", "git_show", "skill_read", "project_context", "review_diff", "resource_read"]) {
+    for (const tool of ["eval", "process_start", "test_run", "debug_launch", "git_show", "skill_read", "project_context", "review_diff", "resource_read", "problem_trace"]) {
       expect((await exec(tool, {})).error?.code, tool).toBe("UnsupportedCapability");
     }
   });

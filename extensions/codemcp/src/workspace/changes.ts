@@ -366,7 +366,7 @@ export class ChangeJournal {
 
 // ---- capture at the editor boundary ----------------------------------------------------------------------------------
 
-function relOf(roots: readonly WorkspaceRoot[], uri: string): { root: number; path: string } | undefined {
+export function relOf(roots: readonly WorkspaceRoot[], uri: string): { root: number; path: string } | undefined {
   for (const r of roots) {
     const base = r.uri.replace(/\/+$/, "") + "/";
     if (uri.startsWith(base)) {

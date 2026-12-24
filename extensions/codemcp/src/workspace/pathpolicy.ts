@@ -217,7 +217,8 @@ export function guardEditor(inner: EditorApi, g: PathGuard): EditorApi {
       const index = g.roots.find((r) => r.uri === root.uri)?.index ?? 0;
       return found.filter((rel) => g.allows("read", index, rel.split("/"))).slice(0, max);
     },
-    diagnostics: () => inner.diagnostics().filter((d) => g.allowsUri("read", d.uri)),
+    diagnostics: () =>
+      inner.diagnostics().filter((d) => g.allowsUri("read", d.uri)).map((d) => (d.related ? { ...d, related: d.related.filter((r) => g.allowsUri("read", r.uri)) } : d)),
     async workspaceSymbols(query) {
       return (await inner.workspaceSymbols(query)).filter((s) => g.allowsUri("read", s.uri));
     },

@@ -360,10 +360,11 @@ async fn no_mcp_surface_exposes_the_trace_even_in_full_control() {
         .iter()
         .map(|t| t["name"].as_str().unwrap())
         .collect();
+    // `problem_trace` explains one editor problem; it reads nothing of the call history.
     assert!(
         !names
             .iter()
-            .any(|n| n.contains("trace") || n.contains("audit")),
+            .any(|n| (n.contains("trace") && *n != "problem_trace") || n.contains("audit")),
         "{names:?}"
     );
     for n in ["trace_list", "trace.list", "trace_clear", "trace_export"] {

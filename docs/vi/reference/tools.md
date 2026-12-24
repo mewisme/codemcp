@@ -13,6 +13,7 @@ Tên, schema và category được khai báo **một lần** tại `crates/gatew
 | `list_files` | read | no | Glob qua `findFiles` của editor; loại `node_modules` và folder VCS. |
 | `search_text` | read | no | Tìm literal/regex, gồm buffer chưa lưu; bỏ file binary và file >1 MiB. |
 | `get_diagnostics` | read | no | Diagnostics từ `languages.getDiagnostics`, chỉ trong workspace roots. |
+| `problem_trace` | read | no | Một lỗi kèm code, definitions, references, diff chưa commit và người sửa dòng gần nhất. Truyền `id` (từ prompt đã sao chép), hoặc `path` + `line`, hoặc để trống để liệt kê; `stillPresent` cho biết editor còn báo lỗi không; phần không đọc được nằm trong `missing`. Frame có đường dẫn không phải là file sẽ được khớp với file duy nhất cùng tên trong workspace (frame JVM khớp thêm theo package) và đánh dấu `matched: "name"`; có hai ứng viên thì không khớp. Không giao cho managed agent. |
 | `find_symbols`, `go_to_definition`, `find_references`, `find_implementations` | read | no | Language providers của editor; đếm location ngoài roots nhưng không trả nội dung. |
 | `document_symbols`, `hover`, `code_actions` | read | no | Language provider; hover tối đa 4000 ký tự; outline fallback sang grammar có sẵn (`ast:<language>`); chỉ liệt kê code action, **không áp dụng**. |
 | `ast_search` | read | no | Tìm cấu trúc với metavariable `$A`/`$$A` trên 57 ngôn ngữ (18 builtin, 39 tải theo yêu cầu), gồm buffer chưa lưu; file thiếu grammar ở `missingGrammars`, đếm file lỗi cú pháp. |
@@ -213,7 +214,7 @@ Một bảng `managed_authority.rs` trong gateway phân loại **mọi** tool v�
 
 **Được phép nếu category nằm trong delegated scopes:** `workspace_info`, `read_file`, `list_files`, `search_text`, `get_diagnostics`, `find_symbols`, `go_to_definition`, `find_references`, `find_implementations`, `document_symbols`, `hover`, `code_actions`, `ast_search`, `ast_grammars`, `git_status`, `git_diff`, `git_log`, `git_hunks`, `git_show`, `git_conflicts`, `git_resolve_preview`, `changes_list`, `artifact_read`, `edit_file`, `edit_lines`, `edit_apply`, `lsp_rename`, `ast_rewrite`, `write_file`, `delete_path`, `rename_path`, `run_command`, `eval`, `eval_sessions`, `eval_status`, `process_start`, `process_status`, `process_output`, `process_list`, `test_discover`, `test_run`, `test_status`, `test_failures`, `skill_list`, `skill_read`, `project_context`, `memory_search`, `memory_list`, `resource_read` (không `codemcp://agents/...`), `resource_list`, `review_diff`, `review_commit`, `review_branch`, `review_status`.
 
-**Không bao giờ delegate:** các `agent_*` khác, `browser_*`, `review_assist`, `review_import`, `learn`, `memory_save/update/delete`, `git_commit_plan/apply`, `debug_*`, `experiment_*`, `ast_grammar_install`, `process_cancel`, `test_cancel`, `eval_interrupt`, `eval_reset` và mọi tool category `control`.
+**Không bao giờ delegate:** các `agent_*` khác, `browser_*`, `problem_trace`, `review_assist`, `review_import`, `learn`, `memory_save/update/delete`, `git_commit_plan/apply`, `debug_*`, `experiment_*`, `ast_grammar_install`, `process_cancel`, `test_cancel`, `eval_interrupt`, `eval_reset` và mọi tool category `control`.
 
 Gateway kiểm tra workspace/generation trùng agent trước dispatch; envelope có `agentId` và `attemptGeneration`; effectful call hỏi owner như thường và prompt hiển thị agent.
 

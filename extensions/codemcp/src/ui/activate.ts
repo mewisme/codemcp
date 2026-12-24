@@ -37,6 +37,7 @@ import { CloudflareTunnels, type NamedSettings } from "./cloudflare.js";
 import { LocalHttp, type LocalDescriptor } from "./local-http.js";
 import { registerManagement } from "./manage.js";
 import { registerPlans } from "./plans-vscode.js";
+import { registerProblems } from "./problems-vscode.js";
 import { registerTelemetry } from "./telemetry-vscode.js";
 import { assetEvent } from "./telemetry.js";
 import { OpenAiTunnel, validateKey, validateTunnelId } from "./tunnel.js";
@@ -487,6 +488,8 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     refresh: () => panels.refreshPlans(),
     log,
   });
+  // "Copy prompt for CodeMCP" on diagnostics and stack traces.
+  registerProblems(context, { host: (method, payload) => bridge.call(method, payload), isActive: () => coordination.view().role === "holder", log });
   const devOrigin = setWebviewDevOrigin(process.env["CODEMCP_WEBVIEW_DEV"], context.extensionMode !== vscode.ExtensionMode.Production);
   if (process.env["CODEMCP_WEBVIEW_DEV"] !== undefined) log(devOrigin !== undefined ? `webview dev server: pages load from ${devOrigin}` : "webview dev server ignored: a Production build, or not a plain http loopback origin with a port");
   if (context.extensionMode !== vscode.ExtensionMode.Production && process.env["CODEMCP_VISUAL_FIXTURE"]) context.subscriptions.push(watchVisualFixture(process.env["CODEMCP_VISUAL_FIXTURE"], panels.force, panels.stats, log));

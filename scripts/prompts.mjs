@@ -24,7 +24,7 @@ const GUIDE_KEYS = ["title", "summary", "tools", "guides", "template"];
 const WORKFLOW_KEYS = ["title", "description", "tools", "arguments"];
 const GUIDE_VARIABLES = ["trusted", "location", "nativeLoaded", "artifacts", "pythonReady", "python", "bunReady", "bun", "features", "problems"];
 // Tool-name families: a backticked snake_case word starting with one of these must be a real tool.
-const TOOL_FAMILIES = /^(git|ast|edit|review|experiment|process|test|debug|browser|memory|skill|agent|eval|resource|find|lsp|changes|get|go|list|search|read|write|delete|rename|run|code|document|project|workspace|artifact)_[a-z_]+$/;
+const TOOL_FAMILIES = /^(git|ast|edit|review|experiment|process|test|debug|browser|memory|skill|agent|eval|resource|find|lsp|changes|get|go|list|search|read|write|delete|rename|run|code|document|project|workspace|artifact|problem)_[a-z_]+$/;
 // Backticked words that merely look like tool names (prelude helpers, error codes, fields).
 const NOT_TOOLS = new Set(["eval_cell", "artifact_id"]);
 
@@ -96,10 +96,53 @@ function walkGuides(dir, prefix, out) {
   }
 }
 
+/** The templated prompts of one directory (`workflows/`, `handoff/`): the same front matter and the same rules for both. */
+function loadTemplated(dir) {
+  const out = [];
+  for (const file of list(join(promptsDir, dir))) {
+    const label = `${dir}/${file}`;
+    if (!file.endsWith(".md")) {
+      fail(`${label}: not a .md file`);
+      continue;
+    }
+    const name = file.slice(0, -3);
+    if (!nameOk(name, true) || name.includes("-")) fail(`${label}: file name is the prompt name (lowercase, digits, underscore)`);
+    const path = join(promptsDir, dir, file);
+    const text = readText(path);
+    const parts = splitFront(text, label);
+    if (!parts) continue;
+    const { front, body } = parts;
+    checkKeys(front, WORKFLOW_KEYS, label);
+    for (const k of ["title", "description"]) if (typeof front[k] !== "string" || front[k].length === 0) fail(`${label}: ${k} is required`);
+    const args = Array.isArray(front.arguments) ? front.arguments : front.arguments === undefined ? [] : (fail(`${label}: arguments must be a list`), []);
+    const declared = [];
+    for (const a of args) {
+      if (typeof a !== "object" || a === null || typeof a.name !== "string" || typeof a.description !== "string") {
+        fail(`${label}: each argument needs name and description`);
+        continue;
+      }
+      for (const k of Object.keys(a)) if (!["name", "description", "required"].includes(k)) fail(`${label}: unknown argument field ${k}`);
+      if (declared.includes(a.name)) fail(`${label}: duplicate argument ${a.name}`);
+      declared.push(a.name);
+    }
+    if (body.trim().length === 0 || Buffer.byteLength(body) > 8 * 1024) fail(`${label}: template is 1 byte to 8 KiB`);
+    // Variables: only declared arguments; only the supported tag forms.
+    const stripped = body.replace(/\{% raw %\}[\s\S]*?\{% endraw %\}/g, "");
+    for (const m of stripped.matchAll(/\{\{\s*([^}]*?)\s*\}\}/g)) if (!declared.includes(m[1])) fail(`${label}: reads undeclared variable ${JSON.stringify(m[1])}`);
+    for (const m of stripped.matchAll(/\{%\s*([^%]*?)\s*%\}/g)) {
+      const t = m[1].split(/\s+/);
+      const ok = (t[0] === "else" && t.length === 1) || (t[0] === "endif" && t.length === 1) || (t[0] === "if" && ((t.length === 2 && declared.includes(t[1])) || (t.length === 3 && t[1] === "not" && declared.includes(t[2]))));
+      if (!ok) fail(`${label}: unsupported tag {% ${m[1]} %}`);
+    }
+    out.push({ name, title: String(front.title ?? ""), description: String(front.description ?? ""), arguments: args.filter((a) => typeof a === "object" && a !== null).map((a) => ({ name: a.name, description: a.description, required: a.required === true })), tools: strList(front.tools, label, "tools"), template: body, revision: sha(text), bytes: Buffer.byteLength(body) });
+  }
+  return out;
+}
+
 /** Loads and validates every file; returns the catalogue (no generated output yet). */
 function load() {
-  const cat = { tools: [], guides: [], workflows: [] };
-  for (const name of list(promptsDir)) if (!["tools", "guides", "workflows", "README.md", "manifest.json"].includes(name)) fail(`prompts/${name}: unexpected entry`);
+  const cat = { tools: [], guides: [], workflows: [], handoffs: [] };
+  for (const name of list(promptsDir)) if (!["tools", "guides", "workflows", "handoff", "README.md", "manifest.json"].includes(name)) fail(`prompts/${name}: unexpected entry`);
   for (const file of list(join(promptsDir, "tools"))) {
     const label = `tools/${file}`;
     if (!file.endsWith(".md")) {
@@ -127,50 +170,15 @@ function load() {
     if (body.trim().length === 0 || Buffer.byteLength(body) > 24 * 1024) fail(`${label}: body is 1 byte to 24 KiB`);
     cat.guides.push({ id, uri: `codemcp://help/${id}`, title: String(front.title ?? ""), summary: String(front.summary ?? ""), tools: strList(front.tools, label, "tools"), guides: strList(front.guides, label, "guides"), template: front.template === true, body, revision: sha(readText(path)), bytes: Buffer.byteLength(body) });
   }
-  for (const file of list(join(promptsDir, "workflows"))) {
-    const label = `workflows/${file}`;
-    if (!file.endsWith(".md")) {
-      fail(`${label}: not a .md file`);
-      continue;
-    }
-    const name = file.slice(0, -3);
-    if (!nameOk(name, true) || name.includes("-")) fail(`${label}: file name is the prompt name (lowercase, digits, underscore)`);
-    const path = join(promptsDir, "workflows", file);
-    const text = readText(path);
-    const parts = splitFront(text, label);
-    if (!parts) continue;
-    const { front, body } = parts;
-    checkKeys(front, WORKFLOW_KEYS, label);
-    for (const k of ["title", "description"]) if (typeof front[k] !== "string" || front[k].length === 0) fail(`${label}: ${k} is required`);
-    const args = Array.isArray(front.arguments) ? front.arguments : front.arguments === undefined ? [] : (fail(`${label}: arguments must be a list`), []);
-    const declared = [];
-    for (const a of args) {
-      if (typeof a !== "object" || a === null || typeof a.name !== "string" || typeof a.description !== "string") {
-        fail(`${label}: each argument needs name and description`);
-        continue;
-      }
-      for (const k of Object.keys(a)) if (!["name", "description", "required"].includes(k)) fail(`${label}: unknown argument field ${k}`);
-      if (declared.includes(a.name)) fail(`${label}: duplicate argument ${a.name}`);
-      declared.push(a.name);
-    }
-    if (body.trim().length === 0 || Buffer.byteLength(body) > 8 * 1024) fail(`${label}: template is 1 byte to 8 KiB`);
-    // Variables: only declared arguments; only the supported tag forms.
-    const stripped = body.replace(/\{% raw %\}[\s\S]*?\{% endraw %\}/g, "");
-    for (const m of stripped.matchAll(/\{\{\s*([^}]*?)\s*\}\}/g)) if (!declared.includes(m[1])) fail(`${label}: reads undeclared variable ${JSON.stringify(m[1])}`);
-    for (const m of stripped.matchAll(/\{%\s*([^%]*?)\s*%\}/g)) {
-      const t = m[1].split(/\s+/);
-      const ok = (t[0] === "else" && t.length === 1) || (t[0] === "endif" && t.length === 1) || (t[0] === "if" && ((t.length === 2 && declared.includes(t[1])) || (t.length === 3 && t[1] === "not" && declared.includes(t[2]))));
-      if (!ok) fail(`${label}: unsupported tag {% ${m[1]} %}`);
-    }
-    cat.workflows.push({ name, title: String(front.title ?? ""), description: String(front.description ?? ""), arguments: args.filter((a) => typeof a === "object" && a !== null).map((a) => ({ name: a.name, description: a.description, required: a.required === true })), tools: strList(front.tools, label, "tools"), template: body, revision: sha(text), bytes: Buffer.byteLength(body) });
-  }
+  cat.workflows = loadTemplated("workflows");
+  cat.handoffs = loadTemplated("handoff");
   return cat;
 }
 
 const byKey = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 function digestOf(cat) {
-  const rows = [...cat.tools.map((t) => ["tool", t.name, t.revision]), ...cat.guides.map((g) => ["guide", g.id, g.revision]), ...cat.workflows.map((w) => ["workflow", w.name, w.revision])];
+  const rows = [...cat.tools.map((t) => ["tool", t.name, t.revision]), ...cat.guides.map((g) => ["guide", g.id, g.revision]), ...cat.workflows.map((w) => ["workflow", w.name, w.revision]), ...cat.handoffs.map((h) => ["handoff", h.name, h.revision])];
   rows.sort((x, y) => byKey(x[0], y[0]) || byKey(x[1], y[1]) || byKey(x[2], y[2]));
   return sha(rows.map((r) => `${r.join(":")}\n`).join(""));
 }
@@ -191,7 +199,7 @@ function loadCatalogue(path, required) {
 function crossCheck(cat, catalogue) {
   const guideIds = new Set(cat.guides.map((g) => g.id));
   const known = new Set(catalogue?.map((t) => t.name));
-  const text = [...cat.tools.map((t) => [`tools/${t.name}`, t.body]), ...cat.guides.map((g) => [`guides/${g.id}`, g.body]), ...cat.workflows.map((w) => [`workflows/${w.name}`, w.template])];
+  const text = [...cat.tools.map((t) => [`tools/${t.name}`, t.body]), ...cat.guides.map((g) => [`guides/${g.id}`, g.body]), ...cat.workflows.map((w) => [`workflows/${w.name}`, w.template]), ...cat.handoffs.map((h) => [`handoff/${h.name}`, h.template])];
   for (const [label, body] of text) {
     for (const m of body.matchAll(/codemcp:\/\/help\/([A-Za-z0-9._:/-]*)/g)) {
       const id = m[1].replace(/[.,;:]+$/, "");
@@ -216,6 +224,7 @@ function crossCheck(cat, catalogue) {
   else for (const g of cat.guides) if (g.id !== "index" && !index.body.includes(`codemcp://help/${g.id}`)) fail(`guides/index: does not link codemcp://help/${g.id}`);
   if (index) for (const w of cat.workflows) if (!index.body.includes(`\`${w.name}\``)) fail(`guides/index: does not mention workflow prompt ${w.name}`);
   for (const w of cat.workflows) for (const t of w.tools) if (known.size > 0 && !known.has(t)) fail(`workflows/${w.name}: tool ${t} is not in the catalogue`);
+  for (const h of cat.handoffs) for (const t of h.tools) if (known.size > 0 && !known.has(t)) fail(`handoff/${h.name}: tool ${t} is not in the catalogue`);
   for (const g of cat.guides) for (const t of g.tools) if (known.size > 0 && !known.has(t)) fail(`guides/${g.id}: tool ${t} is not in the catalogue`);
   if (catalogue) {
     const have = new Set(cat.tools.map((t) => t.name));
@@ -224,6 +233,8 @@ function crossCheck(cat, catalogue) {
   }
 }
 
+const templatedEntry = ({ name, title, description, arguments: args, tools, revision, bytes }) => ({ name, title, description, arguments: args, tools, revision, bytes });
+
 function generated(cat) {
   const digest = digestOf(cat);
   const manifest = {
@@ -231,13 +242,15 @@ function generated(cat) {
     digest,
     tools: cat.tools.map(({ name, revision, bytes }) => ({ name, revision, bytes })),
     guides: cat.guides.map(({ id, uri, title, summary, tools, guides, template, revision, bytes }) => ({ id, uri, title, summary, tools, guides, template, revision, bytes })),
-    workflows: cat.workflows.map(({ name, title, description, arguments: args, tools, revision, bytes }) => ({ name, title, description, arguments: args, tools, revision, bytes })),
+    workflows: cat.workflows.map(templatedEntry),
+    handoffs: cat.handoffs.map(templatedEntry),
   };
-  const bundle = `// Generated by scripts/prompts.mjs from prompts/guides. Do not edit; run \`node scripts/prompts.mjs generate\`.\n` +
+  const bundle = `// Generated by scripts/prompts.mjs from prompts/guides and prompts/handoff. Do not edit; run \`node scripts/prompts.mjs generate\`.\n` +
     `// The digest covers every embedded prompt entry and equals the one compiled into the gateway.\n\n` +
     `export interface HelpGuide {\n  readonly id: string;\n  readonly uri: string;\n  readonly title: string;\n  readonly summary: string;\n  readonly tools: readonly string[];\n  readonly guides: readonly string[];\n  readonly template: boolean;\n  readonly body: string;\n  readonly revision: string;\n}\n\n` +
     `export const HELP_DIGEST = ${JSON.stringify(digest)};\n\n` +
-    `export const HELP_GUIDES: readonly HelpGuide[] = ${JSON.stringify(cat.guides.map(({ id, uri, title, summary, tools, guides, template, body, revision }) => ({ id, uri, title, summary, tools, guides, template, body, revision })), null, 2)};\n`;
+    `export const HELP_GUIDES: readonly HelpGuide[] = ${JSON.stringify(cat.guides.map(({ id, uri, title, summary, tools, guides, template, body, revision }) => ({ id, uri, title, summary, tools, guides, template, body, revision })), null, 2)};\n` +
+    `\n/** Templates of the prompts the editor copies for the agent, by name. */\nexport const HANDOFF_PROMPTS: Readonly<Record<string, string>> = ${JSON.stringify(Object.fromEntries(cat.handoffs.map((h) => [h.name, h.template])), null, 2)};\n`;
   return { manifest: `${JSON.stringify(manifest, null, 2)}\n`, bundle };
 }
 
@@ -276,7 +289,7 @@ if (cmd === "generate") {
     console.error(`generated prompt files are out of date: ${stale.join(", ")}\nrun: node scripts/prompts.mjs generate`);
     process.exit(1);
   }
-  console.log(`prompt catalogue ok: ${cat.tools.length} tools, ${cat.guides.length} guides, ${cat.workflows.length} workflows, digest ${JSON.parse(out.manifest).digest.slice(0, 12)}`);
+  console.log(`prompt catalogue ok: ${cat.tools.length} tools, ${cat.guides.length} guides, ${cat.workflows.length} workflows, ${cat.handoffs.length} hand-off prompts, digest ${JSON.parse(out.manifest).digest.slice(0, 12)}`);
 } else if (cmd === "stats") {
   console.log(stats(cat, catalogue, args.includes("--json")));
 } else {

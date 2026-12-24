@@ -194,6 +194,9 @@ describe("read tools", () => {
     expect(d["diagnostics"]).toEqual([{ root: 0, path: "src/main.ts", line: 3, column: 5, severity: "error", message: "boom", source: "ts", code: "2304" }]);
     expect(sc(await run("get_diagnostics", { severity: "hint" }))["count"]).toBe(2);
     expect(sc(await run("get_diagnostics", { path: "src/util.ts", severity: "hint" }))["count"]).toBe(1);
+    const main = `${uriOf(a)}/src/main.ts`;
+    editor.diagnosticsList = [{ uri: main, line: 1, column: 2, endLine: 1, endColumn: 9, severity: "error", message: "range", related: [{ uri: main, line: 2, column: 1, message: "declared here" }, { uri: `${uriOf(outside)}/secret.txt`, line: 1, column: 1, message: "outside" }] }];
+    expect(sc(await run("get_diagnostics", {}))["diagnostics"]).toEqual([{ root: 0, path: "src/main.ts", line: 1, column: 2, endLine: 1, endColumn: 9, severity: "error", message: "range", relatedInformation: [{ root: 0, path: "src/main.ts", line: 2, column: 1, message: "declared here" }] }]);
     editor.symbolList = [{ name: "answer", kind: "Variable", uri: `${uriOf(a)}/src/main.ts`, line: 1, column: 14 }, { name: "answerElsewhere", kind: "Function", uri: `${uriOf(outside)}/x.ts`, line: 1, column: 1 }];
     expect((sc(await run("find_symbols", { query: "answer" }))["symbols"] as unknown[]).length).toBe(1);
     editor.defs = [{ uri: `${uriOf(a)}/src/main.ts`, line: 1, column: 14 }, { uri: "file:///c%3A/Windows/system.ini", line: 1, column: 1 }];

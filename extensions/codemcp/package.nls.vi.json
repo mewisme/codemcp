@@ -242,5 +242,11 @@
   "config.browser.privateMode.enum.0": "Không có cửa sổ (mặc định). Trình duyệt chạy nền; bạn có thể xem nó trên trang Trình duyệt.",
   "config.browser.privateMode.enum.1": "Một cửa sổ hiển thị.",
   "config.browser.privateMode.description": "Chế độ mà một phiên trình duyệt riêng tư bắt đầu khi công cụ không yêu cầu chế độ nào. Phiên đang mở giữ nguyên chế độ của nó.",
-  "config.browser.allowPrivateNetwork.description": "Cho phép công cụ trình duyệt mở các địa chỉ trong mạng của bạn (localhost, 192.168.x.x, tên nội bộ). Mặc định tắt; khi bật, trang mà trình duyệt mở có thể truy cập các dịch vụ trên máy này."
+  "config.browser.allowPrivateNetwork.description": "Cho phép công cụ trình duyệt mở các địa chỉ trong mạng của bạn (localhost, 192.168.x.x, tên nội bộ). Mặc định tắt; khi bật, trang mà trình duyệt mở có thể truy cập các dịch vụ trên máy này.",
+  "command.problem.copyPrompt.title": "Sao chép prompt cho lỗi này",
+  "command.problem.copyFilePrompt.title": "Sao chép prompt cho các lỗi trong file này",
+  "command.problem.fromTerminal.title": "Sao chép prompt từ đoạn chọn trong terminal",
+  "command.problem.fromEditorSelection.title": "Sao chép prompt từ đoạn chọn trong editor",
+  "command.problem.fromClipboard.title": "Sao chép prompt từ lỗi trong clipboard",
+  "config.problems.hover.description": "Gợi ý sao chép prompt khi rê chuột vào lỗi. Thêm một liên kết vào hover của lỗi và cảnh báo; Quick Fix và các lệnh vẫn dùng được khi tắt mục này."
 }

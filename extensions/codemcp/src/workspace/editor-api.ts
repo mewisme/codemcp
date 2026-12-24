@@ -14,6 +14,11 @@ export interface DiagnosticItem extends Loc {
   message: string;
   source?: string | undefined;
   code?: string | undefined;
+  /** 1-based end of the reported range. */
+  endLine?: number | undefined;
+  endColumn?: number | undefined;
+  /** Related locations the language server attached (at most 10). */
+  related?: (Loc & { message: string })[] | undefined;
 }
 
 export interface SymbolItem extends Loc {
