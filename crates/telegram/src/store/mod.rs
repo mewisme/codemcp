@@ -350,7 +350,27 @@ CREATE TABLE activity (
 
 const SCHEMA_V2: &str = "ALTER TABLE settings ADD COLUMN language TEXT;";
 
-const SCHEMA_VERSION: i64 = 2;
+// A message holding decision buttons that is still open. It names only where the message is and what kind of
+// decision it asks for: never a tool argument, subject text or any other request content.
+const SCHEMA_V3: &str = "CREATE TABLE IF NOT EXISTS decision_messages (
+  bot_id INTEGER NOT NULL, chat_id INTEGER NOT NULL, message_id INTEGER NOT NULL, kind TEXT NOT NULL,
+  PRIMARY KEY (bot_id, chat_id, message_id)
+);";
+
+const SCHEMA_VERSION: i64 = 3;
+
+/// A message with decision buttons that nobody has settled yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DecisionMessage {
+    /// Bot that sent it.
+    pub bot_id: i64,
+    /// Chat holding it.
+    pub chat_id: i64,
+    /// The message.
+    pub message_id: i64,
+    /// Opaque kind of the decision.
+    pub kind: String,
+}
 
 /// Languages the bot can speak.
 pub const LANGUAGES: [&str; 2] = ["en", "vi"];
@@ -754,6 +774,65 @@ impl Store {
         })
     }
 
+    // ---- open decision messages ----
+
+    /// Remember a message holding decision buttons until it is settled.
+    ///
+    /// # Errors
+    /// Database failure.
+    pub fn remember_decision(
+        &self,
+        bot_id: i64,
+        chat_id: i64,
+        message_id: i64,
+        kind: &str,
+    ) -> Result<()> {
+        let kind = clean(kind, 16);
+        self.write(|tx| {
+            tx.execute(
+                "INSERT OR REPLACE INTO decision_messages (bot_id, chat_id, message_id, kind) \
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![bot_id, chat_id, message_id, kind],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Forget a settled decision message.
+    ///
+    /// # Errors
+    /// Database failure.
+    pub fn forget_decision(&self, bot_id: i64, chat_id: i64, message_id: i64) -> Result<()> {
+        self.write(|tx| {
+            tx.execute(
+                "DELETE FROM decision_messages \
+                 WHERE bot_id = ?1 AND chat_id = ?2 AND message_id = ?3",
+                params![bot_id, chat_id, message_id],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Every decision message not yet settled.
+    ///
+    /// # Errors
+    /// Database failure.
+    pub fn open_decisions(&self) -> Result<Vec<DecisionMessage>> {
+        self.read(|c| {
+            let mut st =
+                c.prepare("SELECT bot_id, chat_id, message_id, kind FROM decision_messages")?;
+            let rows = st.query_map([], |r| {
+                Ok(DecisionMessage {
+                    bot_id: r.get(0)?,
+                    chat_id: r.get(1)?,
+                    message_id: r.get(2)?,
+                    kind: r.get(3)?,
+                })
+            })?;
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+    }
+
     // ---- notification preferences ----
 
     /// Stored preferences of an account (callers apply defaults when `None`).
@@ -891,6 +970,9 @@ fn migrate(conn: &mut Connection) -> Result<()> {
     }
     if v < 2 {
         tx.execute_batch(SCHEMA_V2)?;
+    }
+    if v < 3 {
+        tx.execute_batch(SCHEMA_V3)?;
     }
     if v < SCHEMA_VERSION {
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;

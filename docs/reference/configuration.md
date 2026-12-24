@@ -18,7 +18,7 @@ Machine scope means the value is read from user (machine) settings and is not ta
 | `codemcp.language` | `auto` \| `en` \| `vi` | `auto` | application | Language of CodeMCP's own pages and messages. `auto` follows the VS Code display language. Command and setting names always follow VS Code; open pages change when reopened |
 | `codemcp.approvals.notifyWhenUnfocused` | boolean | `true` | machine | Show a system notification when an approval or access request has been waiting for 3 seconds and this window is in the background. It says only that something is waiting |
 | `codemcp.approvals.timeoutSeconds` | number | `120` | machine | Seconds an approval prompt may stay unanswered before it counts as a denial. Applies when the gateway next starts |
-| `codemcp.mcp.mode` | `code` \| `direct` | `code` | machine | Public MCP tool surface: `code` offers `search` and `execute`, `direct` every native tool. Clients must reconnect to refresh tools and instructions ([MCP modes](mcp-modes.md)) |
+| `codemcp.mcp.mode` | `code` \| `direct` | `code` | machine | Public MCP tool surface: `code` offers `search`, `execute` and `approval_wait`, `direct` every native tool. Clients must reconnect to refresh tools and instructions ([MCP modes](mcp-modes.md)) |
 | `codemcp.localHttp.enabled` | boolean | `false` | machine | Loopback, bearer-protected MCP endpoint. Off means no listening socket, no token and no `mcp-endpoint.json` ([mcp.md](../connections/local-http.md)) |
 | `codemcp.openai.enabled` | boolean | `false` | window | Connect to your OpenAI Secure MCP Tunnel ([openai-tunnel.md](../connections/openai-tunnel.md)) |
 | `codemcp.openai.tunnelId` | string | `""` | machine | Tunnel ID (not secret) |
@@ -70,7 +70,9 @@ Read by the gateway at start. They exist mainly for tests, CI and diagnostics; t
 | `CODEMCP_LOCAL_HTTP` | unset (off) | `1` or `true` starts with the local MCP endpoint enabled |
 | `CODEMCP_MCP_PORT` | `0` (random) | Port for the local MCP endpoint |
 | `CODEMCP_MCP_MODE` | unset | `code` or `direct` forces the MCP mode a gateway starts in, over the saved choice. For CI and tests |
-| `CODEMCP_APPROVAL_TIMEOUT_MS` | `120000` | Approval timeout (clamped to 50 ms – 600000 ms) |
+| `CODEMCP_APPROVAL_TIMEOUT_MS` | `120000` | Approval timeout of a client that cannot use `approval_wait` (clamped to 50 ms – 600000 ms) |
+| `CODEMCP_APPROVAL_INLINE_MS` | `20000` | How long a request waits for the owner before it returns `pending_approval` (same limits) |
+| `CODEMCP_APPROVAL_TICKET_TTL_MS` | `600000` | How long a prompt stays open for a client that can use `approval_wait`, and a request to move a connection (same limits) |
 | `CODEMCP_TRANSFER_DEADLINE_MS` | `10000` | How long a workspace handoff waits for effectful calls to finish (same clamp) |
 | `CODEMCP_HOLDER_GRACE_MS` | `15000` | Grace period before a disconnected holder loses the lease (same clamp) |
 | `CODEMCP_OPENAI_BASE_URL` | `https://api.openai.com` | OpenAI API base URL (tests point it at a local double) |

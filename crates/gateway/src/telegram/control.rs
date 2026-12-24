@@ -10,7 +10,7 @@ use codemcp_telegram::api::InlineButton;
 
 fn back(op: &Control) -> Screen {
     match op {
-        Control::Release { .. } => Screen::Workspace,
+        Control::Release { .. } | Control::Activate { .. } => Screen::Workspace,
         Control::BrowserTest | Control::BrowserClose => Screen::Browser,
         Control::ProviderVerify(_) | Control::ProviderDisconnect(_) => Screen::Providers,
     }
@@ -19,6 +19,7 @@ fn back(op: &Control) -> Screen {
 fn name_of(op: &Control) -> &'static str {
     match op {
         Control::Release { .. } => "release",
+        Control::Activate { .. } => "workspace switch",
         Control::BrowserTest => "browser test",
         Control::BrowserClose => "browser close",
         Control::ProviderVerify(_) => "provider verify",
@@ -49,6 +50,20 @@ async fn confirm_view(ctx: &Ctx<'_>, op: &Control) -> View {
             l.m("control.stop_the_work_and_release").to_owned(),
             l.m("control.work_that_can_be_stopped_is").to_owned(),
         ),
+        Control::Activate { name, .. } => {
+            (l.f("control.switch_to", &[("name", &esc(name, 60))]), {
+                let mut body = l.m("control.switch_effect").to_owned();
+                if let Some(ms) = ctx.hub.switches.last_call_ms() {
+                    let ago = now_ms() - i64::try_from(ms).unwrap_or(0);
+                    body.push_str(&format!(
+                        "\n\n{}: {}",
+                        l.m("control.last_client_call"),
+                        super::ui::span(l, ago.max(0))
+                    ));
+                }
+                body
+            })
+        }
         Control::BrowserClose => (
             l.m("control.close_every_browser_session").to_owned(),
             l.m("control.open_pages_are_closed_sign_ins").to_owned(),
@@ -68,14 +83,8 @@ async fn confirm_view(ctx: &Ctx<'_>, op: &Control) -> View {
         l.m("control.keep_it"),
         back(op).go(),
     )];
-    if let Some(tok) = ctx.mgr.mint(
-        ctx.account.user_id,
-        ctx.account.chat_id,
-        Act::ControlConfirm(op.clone()),
-    ) {
-        row.push(
-            InlineButton::callback(l.m("control.yes_do_it"), format!("x:{tok}")).styled("danger"),
-        );
+    if let Some(data) = ctx.button_data(&back(op), Act::ControlConfirm(op.clone())) {
+        row.push(InlineButton::callback(l.m("control.yes_do_it"), data).styled("danger"));
     }
     v.rows.push(row);
     v
@@ -137,6 +146,11 @@ impl TelegramManager {
                 .telegram_release(*stop)
                 .await
                 .map(|()| l.m("control.the_workspace_was_released").to_owned()),
+            Control::Activate { window, .. } => ctx
+                .hub
+                .switch_workspace(window)
+                .await
+                .map(|name| format!("{}: {name}", l.m("control.the_active_workspace_is_now"))),
             Control::BrowserClose => {
                 ctx.hub.telegram_browser_close().await;
                 Ok(l.m("control.every_browser_session_was_closed").to_owned())

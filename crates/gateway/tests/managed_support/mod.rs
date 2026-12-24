@@ -383,6 +383,18 @@ impl Mcp {
         .unwrap()
     }
 
+    /// Sends a notification in the session of this client; true when the server accepted it.
+    pub async fn notify(&self, method: &str, params: Value) -> bool {
+        self.post(
+            json!({"jsonrpc": "2.0", "method": method, "params": params}),
+            self.session.as_deref(),
+            self.session.is_none(),
+        )
+        .await
+        .status()
+        .is_success()
+    }
+
     /// The instructions of a fresh `initialize`.
     pub async fn initialize_instructions(&self) -> String {
         let v: Value = self

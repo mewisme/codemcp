@@ -2,8 +2,16 @@
   "version": "0.5.0",
   "highlights": [
     {
-      "en": "Code mode is the default: MCP clients see two tools, search and execute, so the tool list uses much less context.",
-      "vi": "Code mode là mặc định: client MCP chỉ thấy hai tool search và execute, nên danh sách tool tốn ít ngữ cảnh hơn nhiều."
+      "en": "Code mode is the default: MCP clients see only search, execute and approval_wait, so the tool list uses much less context.",
+      "vi": "Code mode là mặc định: client MCP chỉ thấy search, execute và approval_wait, nên danh sách tool tốn ít ngữ cảnh hơn nhiều."
+    },
+    {
+      "en": "Approvals no longer time out with the client: the agent waits with approval_wait and the call runs once when you allow it, for up to 10 minutes.",
+      "vi": "Phê duyệt không còn hết hạn theo client: agent chờ bằng approval_wait và lời gọi chạy đúng một lần khi bạn cho phép, trong tối đa 10 phút."
+    },
+    {
+      "en": "From Telegram you can switch to another open workspace and let a connection follow you there.",
+      "vi": "Từ Telegram, bạn có thể chuyển sang workspace khác đang mở và cho kết nối chuyển theo."
     },
     {
       "en": "The eval tool is now execute. Old names no longer work.",
@@ -33,6 +41,15 @@
       "type": "openDoc",
       "params": { "path": "docs/reference/mcp-modes.md" },
       "title": { "en": "Read how code mode works", "vi": "Đọc cách code mode hoạt động" }
+    },
+    {
+      "id": "telegram-switch",
+      "type": "openRoute",
+      "params": { "route": "telegram" },
+      "title": {
+        "en": "Optional: allow an owner account to switch workspaces from Telegram",
+        "vi": "Tuỳ chọn: cho phép tài khoản owner chuyển workspace từ Telegram"
+      }
     }
   ]
 }

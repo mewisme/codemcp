@@ -77,9 +77,20 @@ impl<'a> Ctx<'a> {
         self.perm.get(capability).copied().unwrap_or(false)
     }
 
-    fn mint(&self, act: Act) -> Option<String> {
-        self.mgr
-            .mint(self.account.user_id, self.account.chat_id, act)
+    /// Callback data of a single-use button shown on the screen `here`, so a press that comes too late can show
+    /// that screen again.
+    pub(in crate::telegram) fn button_data(&self, here: &Screen, act: Act) -> Option<String> {
+        let token = self
+            .mgr
+            .mint(self.account.user_id, self.account.chat_id, act)?;
+        let mut data = format!("x:{token}");
+        let code = here.encode();
+        // Telegram allows 64 bytes; a screen that does not fit is left out.
+        if data.len() + 1 + code.len() <= 64 {
+            data.push(':');
+            data.push_str(&code);
+        }
+        Some(data)
     }
 }
 
@@ -445,19 +456,63 @@ async fn workspace(ctx: &Ctx<'_>) -> View {
         }
         None => html.push_str(l.m("screen.no_workspace_is_active_open_a")),
     }
+    // Names of other open projects are shown only to an account that may switch to them.
+    let mut switches = Vec::new();
+    if ctx.can("workspace.activate") {
+        let windows = ctx.hub.open_windows();
+        if !windows.is_empty() {
+            html.push_str(&format!("\n<b>🗂 {}</b>\n", l.m("screen.open_workspaces")));
+        }
+        for w in windows.into_iter().take(12) {
+            html.push_str(&format!(
+                "{} {} · {}{}\n",
+                if w.active { "●" } else { "○" },
+                esc(&w.label, 60),
+                esc(&w.environment, 30),
+                if w.ready || w.active {
+                    String::new()
+                } else {
+                    format!(" · {}", l.m("screen.not_ready"))
+                }
+            ));
+            if w.ready
+                && !w.active
+                && let Some(tok) = ctx.button_data(
+                    &Screen::Workspace,
+                    Act::ControlSelect(Control::Activate {
+                        window: w.id,
+                        name: w.label.clone(),
+                    }),
+                )
+            {
+                let short: String = w.label.chars().take(30).collect();
+                switches.push(vec![btn(
+                    format!("{} {short}", l.m("screen.switch_to")),
+                    tok,
+                )]);
+            }
+        }
+    }
     html.push_str(&stamp(ctx));
     let mut v = View::new(html);
+    v.rows.append(&mut switches);
     if ctx.can("monitoring.operations") {
         v.rows
             .push(vec![btn(l.m("screen.operations"), Screen::Operations.go())]);
     }
     if ctx.can("workspace.release") && ctx.hub.telegram_workspace().is_some() {
         let mut row = Vec::new();
-        if let Some(tok) = ctx.mint(Act::ControlSelect(Control::Release { stop: false })) {
-            row.push(btn(l.m("screen.release"), format!("x:{tok}")).styled("danger"));
+        if let Some(tok) = ctx.button_data(
+            &Screen::Workspace,
+            Act::ControlSelect(Control::Release { stop: false }),
+        ) {
+            row.push(btn(l.m("screen.release"), tok).styled("danger"));
         }
-        if let Some(tok) = ctx.mint(Act::ControlSelect(Control::Release { stop: true })) {
-            row.push(btn(l.m("screen.stop_work_and_release"), format!("x:{tok}")).styled("danger"));
+        if let Some(tok) = ctx.button_data(
+            &Screen::Workspace,
+            Act::ControlSelect(Control::Release { stop: true }),
+        ) {
+            row.push(btn(l.m("screen.stop_work_and_release"), tok).styled("danger"));
         }
         v.rows.push(row);
     }
@@ -591,10 +646,13 @@ fn agent(ctx: &Ctx<'_>, id: &str) -> View {
     let mut v = View::new(html);
     if active_agent(state)
         && ctx.can("agents.cancel")
-        && let Some(tok) = ctx.mint(Act::StopSelect(Target::Agent(id.to_owned())))
+        && let Some(tok) = ctx.button_data(
+            &Screen::Agent(id.to_owned()),
+            Act::StopSelect(Target::Agent(id.to_owned())),
+        )
     {
         v.rows.push(vec![
-            btn(l.m("screen.cancel_this_agent"), format!("x:{tok}")).styled("danger"),
+            btn(l.m("screen.cancel_this_agent"), tok).styled("danger"),
         ]);
     }
     let mut nav = vec![btn(l.m("screen.agents"), Screen::Agents(0).go())];
@@ -740,8 +798,11 @@ async fn stop(ctx: &Ctx<'_>) -> View {
                 "• <b>{}</b>\n",
                 codemcp_telegram::format::html_escape(&name)
             ));
-            if let Some(tok) = ctx.mint(Act::StopSelect(Target::Operation(id.to_owned()))) {
-                buttons.push(btn(format!("⏹ {name}"), format!("x:{tok}")));
+            if let Some(tok) = ctx.button_data(
+                &Screen::Stop,
+                Act::StopSelect(Target::Operation(id.to_owned())),
+            ) {
+                buttons.push(btn(format!("⏹ {name}"), tok));
             }
         }
     }
@@ -757,10 +818,12 @@ async fn stop(ctx: &Ctx<'_>) -> View {
         {
             let Some(id) = a["id"].as_str() else { continue };
             lines.push_str(&format!("• 🤖 <code>{}</code>\n", short_id(id)));
-            if let Some(tok) = ctx.mint(Act::StopSelect(Target::Agent(id.to_owned()))) {
+            if let Some(tok) =
+                ctx.button_data(&Screen::Stop, Act::StopSelect(Target::Agent(id.to_owned())))
+            {
                 buttons.push(btn(
                     format!("⏹ 🤖 {}", sanitize_display(&short_id(id), 20)),
-                    format!("x:{tok}"),
+                    tok,
                 ));
             }
         }
@@ -830,8 +893,8 @@ pub(in crate::telegram) async fn confirm_view(ctx: &Ctx<'_>, target: &Target) ->
     );
     let mut v = View::new(html);
     let mut row = vec![btn(l.m("screen.keep_running"), Screen::Stop.go())];
-    if let Some(tok) = ctx.mint(Act::StopConfirm(token_target)) {
-        row.push(btn(l.m("screen.yes_stop"), format!("x:{tok}")).styled("danger"));
+    if let Some(tok) = ctx.button_data(&Screen::Stop, Act::StopConfirm(token_target)) {
+        row.push(btn(l.m("screen.yes_stop"), tok).styled("danger"));
     }
     v.rows.push(row);
     v

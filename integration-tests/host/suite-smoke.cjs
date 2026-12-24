@@ -40,9 +40,9 @@ exports.run = async function run() {
   };
   const noauth = await fetch(ep.url, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
   assert.equal(noauth.status, 401, "the endpoint refuses unauthenticated callers");
-  // The default is code mode: clients are shown search and execute only.
+  // The default is code mode: clients are shown search, execute and approval_wait only.
   const listTools = async () => (await call("tools/list", {})).tools.map((t) => t.name);
-  assert.deepEqual((await listTools()).sort(), ["execute", "search"], "code mode is the default");
+  assert.deepEqual((await listTools()).sort(), ["approval_wait", "execute", "search"], "code mode is the default");
   // The calls below use native tools, so the user's setting selects direct mode (the extension pushes it to the gateway).
   await vscode.workspace.getConfiguration("codemcp").update("mcp.mode", "direct", vscode.ConfigurationTarget.Global);
   let tools = await listTools();

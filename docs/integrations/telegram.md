@@ -80,6 +80,10 @@ A command runs only if **all** of these hold: Telegram is enabled and the bot is
 
 On `/workspace`, an owner with *Release the active workspace* also sees **Release** and **Stop work and release**; both ask first, and a workspace with work that cannot be stopped refuses the release.
 
+An owner with *Switch to another open workspace* sees the open VS Code windows there, by workspace name, and can make one of them the active workspace. It asks first and shows when a client last made a call. It is refused, with the reason, while anything runs or waits for an approval. Only windows that are already open can be chosen. See [what connected clients notice](../guides/permissions-and-operations.md#waiting-for-an-approval).
+
+An account that may decide approvals also gets the request to move a connection to the active workspace: client, permissions, from and to, with **Move it** and **Deny**.
+
 Telegram commands never edit settings, roles, the permission mode, what you are subscribed to, or the token. What a person can change from the chat is their own **pause** of non-security notifications and the controls above, each behind its own capability that is read again when the button is tapped. `/settings` only explains that the rest lives in VS Code.
 
 ### Deciding approvals from Telegram
@@ -88,6 +92,7 @@ With the opt-in **Decide approvals** capability (owner only, off by default), an
 
 * The request is shown **completely or not allowed here**. A request that carries a stored edit proposal or commit plan, a preview that is too big to send, or text that would take more than six messages can only be denied from Telegram and is allowed in VS Code. Control and bidirectional characters are written out as `\u{…}`.
 * A button works only for an account the request was sent to, only while the request is waiting, and only while the account still holds the capability. A forged button is refused.
+* If the gateway restarts while a request is waiting, its message is replaced once the bot is connected again: the request was not decided, and the buttons are gone. CodeMCP keeps only where that message is, never what the request contains.
 * The decision goes through the same pipeline as one made in the window: the permission mode is checked again, a session grant is recorded the same way, and the call is audited.
 * If no VS Code window is connected, there is no workspace and so no approval to decide.
 
@@ -95,7 +100,8 @@ With the opt-in **Decide approvals** capability (owner only, off by default), an
 
 * **One message that you navigate.** `/menu` sends a home screen. Tapping a button *edits that same message* into the next screen, with **Refresh**, **Menu** and (on monitoring screens) **Live** underneath. Notifications are separate messages; their shortcut buttons open a screen as a new message so the notification stays.
 * **Live view.** **Live** refreshes a screen every few seconds for three minutes. Tapping **Stop live** or any other button ends it; it also ends if the message can no longer be edited or the account loses the capability. At most four live messages per chat.
-* **Buttons follow permissions.** A button for something you may not use is not shown, and a stale button is checked again when it is tapped. Stopping always asks for confirmation first.
+* **Buttons follow permissions.** A button for something you may not use is not shown, and a stale button is checked again when it is tapped. Stopping always asks for confirmation first. A button that expired or was already used does nothing; when the bot knows which screen it was on, it shows that screen again with new buttons. Allow and Deny are never renewed.
+* **Too many messages or taps.** The bot ignores what goes over the limit and says so once, not for every message.
 * **Typing `/`** lists exactly the commands you may use, with a one-line description in the bot language. The list is updated when the owner changes a role or a feature, when the account is disabled, and when the language changes. People who are not paired see only `/start` and `/help`.
 * **The bot profile** (the text on an empty chat and on the bot page) is set by CodeMCP in the bot language.
 

@@ -7,6 +7,7 @@ use crate::governance::{
 };
 use crate::hub::Hub;
 use crate::nested::{LiveEval, is_bridge_refused, parent_gone};
+use crate::pending::{Key, Kind, NewTicket, Owner, Ticket, WAIT_TOOL};
 use crate::tools::WORKSPACE_RESOURCE;
 use codemcp_coordinator::State;
 use codemcp_mcp::{
@@ -93,6 +94,7 @@ impl HubBackend {
         category: codemcp_protocol::Category,
         args: Value,
     ) -> Result<ExecutionEnvelope, ProtocolError> {
+        let _gate = self.hub.switches.binding();
         let lease = self
             .hub
             .lease()
@@ -159,8 +161,10 @@ impl HubBackend {
         &self,
         ctx: &CallCtx,
         env: &ExecutionEnvelope,
+        parent: Option<&LiveEval>,
+        ticket: Option<&Ticket>,
     ) -> Result<&'static str, ProtocolError> {
-        let answer = self.ask_owner(ctx, env).await;
+        let answer = self.ask_owner(ctx, env, parent, ticket).await;
         // A call a standing grant covers shows no prompt, so there is nothing to count.
         if !matches!(answer, Ok("grant")) {
             self.hub
@@ -174,6 +178,8 @@ impl HubBackend {
         &self,
         ctx: &CallCtx,
         env: &ExecutionEnvelope,
+        parent: Option<&LiveEval>,
+        ticket: Option<&Ticket>,
     ) -> Result<&'static str, ProtocolError> {
         if self.hub.grants.covers(env) {
             return Ok("grant");
@@ -181,6 +187,19 @@ impl HubBackend {
         let grant_epoch = self.hub.grants.epoch();
         let fp = fingerprint(env);
         let approval_id = self.next("apr");
+        // A caller that can wait outside its request gives the person more time; a call made by code never outlives
+        // the call that runs the code.
+        let mut ttl = match ticket {
+            Some(_) => self.hub.cfg.approval_ticket_ttl,
+            None => self.hub.cfg.approval_timeout,
+        };
+        if let (Some(_), Some(p)) = (ticket, parent) {
+            ttl = ttl.min(std::time::Duration::from_millis(
+                p.deadline_unix_ms.saturating_sub(now_ms()),
+            ));
+        }
+        let asked_ms = now_ms();
+        let expires_ms = asked_ms + u64::try_from(ttl.as_millis()).unwrap_or(0);
         let mut lines = summary(&env.tool, &env.args, self.reviewers());
         if let Some(parent) = &env.parent_operation_id {
             // The page shows what the person is deciding: this is a separate decision from the one that let the code
@@ -196,7 +215,7 @@ impl HubBackend {
         let payload = json!({
             "approvalId": approval_id,
             "fingerprint": fp,
-            "expiresAtUnixMs": now_ms() + u64::try_from(self.hub.cfg.approval_timeout.as_millis()).unwrap_or(0),
+            "expiresAtUnixMs": expires_ms,
             "tool": env.tool,
             "category": env.category,
             "principal": ctx.caller,
@@ -227,8 +246,8 @@ impl HubBackend {
                 preview: approval_preview(&env.tool, &env.args),
                 has_subject: approval_subject(&env.tool, &env.args).is_some(),
                 session_label: grant_label(&env.tool, &env.args),
-                expires_ms: i64::try_from(now_ms()).unwrap_or(0)
-                    + i64::try_from(self.hub.cfg.approval_timeout.as_millis()).unwrap_or(0),
+                expires_ms: i64::try_from(expires_ms).unwrap_or(0),
+                rebind: None,
             })
         });
         let _pending = self.hub.ops.pending(
@@ -237,9 +256,8 @@ impl HubBackend {
                 tool: env.tool.clone(),
                 principal: ctx.caller.clone(),
                 ingress: ctx.transport.clone(),
-                created_ms: now_ms(),
-                expires_ms: now_ms()
-                    + u64::try_from(self.hub.cfg.approval_timeout.as_millis()).unwrap_or(0),
+                created_ms: asked_ms,
+                expires_ms,
             },
         );
         let denied = |m: &str| ProtocolError::new(ErrorCode::ApprovalDenied, m);
@@ -251,12 +269,26 @@ impl HubBackend {
             approval_id: approval_id.clone(),
             armed: true,
         };
-        let window_ask = self.hub.request_window(
-            &env.window_instance_id,
-            "ui.approve",
-            payload,
-            self.hub.cfg.approval_timeout,
-        );
+        let window_ask =
+            self.hub
+                .request_window(&env.window_instance_id, "ui.approve", payload, ttl);
+        let _waiting = ticket.map(|t| t.waiting(expires_ms));
+        // Only the call itself can be cancelled this way; the calls of a cell end with their cell.
+        let given_up = async {
+            match ticket {
+                Some(t) if parent.is_none() => tokio::select! {
+                    () = t.cancelled() => ProtocolError::new(
+                        ErrorCode::Cancelled,
+                        "this call was cancelled before it was approved; nothing ran",
+                    ),
+                    () = self.lease_moved(env) => ProtocolError::new(
+                        ErrorCode::WorkspaceChanged,
+                        "the active workspace changed before this call was approved; nothing ran",
+                    ),
+                },
+                _ => std::future::pending().await,
+            }
+        };
         let _attention = self
             .hub
             .attention
@@ -266,6 +298,7 @@ impl HubBackend {
             Some(o) => {
                 tokio::select! {
                     r = window_ask => r,
+                    e = given_up => return Err(e),
                     Ok(d) = &mut o.rx => {
                         from_telegram = true;
                         Ok(json!({
@@ -280,7 +313,10 @@ impl HubBackend {
                     }
                 }
             }
-            None => window_ask.await,
+            None => tokio::select! {
+                r = window_ask => r,
+                e = given_up => return Err(e),
+            },
         };
         // An answer from Telegram leaves the prompt open in the window: it is taken down when `withdraw` drops.
         withdraw.armed = from_telegram;
@@ -289,6 +325,9 @@ impl HubBackend {
             Ok(a) => a,
             Err(e) if e.code == ErrorCode::UntrustedWorkspace => return Err(e),
             Err(e) if e.code == ErrorCode::DeadlineExceeded => {
+                if let (Some(t), None) = (ticket, parent) {
+                    t.expired();
+                }
                 return Err(denied("the approval prompt timed out"));
             }
             Err(_) => return Err(denied("no approval UI is available in the active window")),
@@ -316,13 +355,159 @@ impl HubBackend {
         }
     }
 
+    /// Resolves when the workspace activation the call is bound to is no longer the active one.
+    async fn lease_moved(&self, env: &ExecutionEnvelope) {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            if self.hub.lease().is_ok_and(|l| {
+                l.state != State::Active
+                    || u64::try_from(l.generation).ok() != Some(env.activation_generation)
+            }) {
+                return;
+            }
+        }
+    }
+
     async fn run(
         &self,
         ctx: &CallCtx,
         tool: &ToolDef,
         args: Value,
     ) -> Result<Value, ProtocolError> {
-        self.run_with(ctx, tool, args, None).await
+        self.run_with(ctx, tool, args, None, None).await
+    }
+
+    /// Whose tickets the caller may see.
+    fn ticket_owner(&self, ctx: &CallCtx) -> Result<Owner, ProtocolError> {
+        let agent = match self
+            .hub
+            .managed()
+            .map(|rt| rt.caller_kind(ctx))
+            .transpose()?
+        {
+            Some(
+                crate::managed::tools::Caller::Child(a)
+                | crate::managed::tools::Caller::Draining(a),
+            ) => Some((a.agent_id, a.attempt)),
+            _ => None,
+        };
+        Ok(Owner {
+            principal: ctx.caller.clone(),
+            agent,
+        })
+    }
+
+    /// Whether the caller can wait for a ticket: it may use `approval_wait`, and the tool list it holds has it. A client
+    /// with an older list would not know what to do with a ticket, so its calls wait inside the request.
+    fn can_poll(&self, ctx: &CallCtx) -> bool {
+        ctx.allows(codemcp_protocol::Category::Read)
+            && self.hub.mcp_server().is_ok_and(|m| {
+                use codemcp_mcp::McpMode::{Code, Direct};
+                self.hub.catalogs.holds(
+                    &ctx.caller,
+                    [m.catalog_fingerprint(Direct), m.catalog_fingerprint(Code)],
+                )
+            })
+    }
+
+    /// A direct call of an MCP client. A call that may need a person is run by a task of its own: when the person takes
+    /// longer than the inline wait, or the client goes away while the prompt is open, the call goes on under its ticket.
+    async fn run_direct(
+        &self,
+        ctx: &CallCtx,
+        tool: &ToolDef,
+        args: Value,
+    ) -> Result<Value, ProtocolError> {
+        self.hub.switches.seen(&ctx.caller);
+        let polls = self.can_poll(ctx);
+        let me = self.hub.backend().filter(|_| {
+            polls
+                && needs_approval(tool.category, tool.name)
+                // An unknown name would mean a registry other than ours.
+                && self.registry.tool(tool.name).is_some()
+        });
+        let result = match (me, self.ticket_owner(ctx)) {
+            (Some(me), Ok(owner)) => self.run_ticketed(me, owner, ctx, tool.name, args).await,
+            _ => self.run(ctx, tool, args).await,
+        };
+        match result {
+            Err(e)
+                if polls && e.code == ErrorCode::WorkspaceChanged && ctx.transport == "oauth" =>
+            {
+                match self.hub.tickets.open_rebind(&ctx.caller) {
+                    Some(t) => Ok(t.pending_answer()),
+                    None => Err(e),
+                }
+            }
+            r => r,
+        }
+    }
+
+    async fn run_ticketed(
+        &self,
+        me: Arc<Self>,
+        owner: Owner,
+        ctx: &CallCtx,
+        tool: &'static str,
+        args: Value,
+    ) -> Result<Value, ProtocolError> {
+        let tickets = &self.hub.tickets;
+        let lease = self.hub.lease().ok();
+        // How a retry words its purpose does not make it another call.
+        let mut same = args.clone();
+        let _ = take_meta(&mut same, "intent");
+        let key = Key {
+            args: audit_args_fingerprint(&same),
+            workspace: lease.as_ref().and_then(|l| l.workspace_identity.clone()),
+            generation: lease.map_or(0, |l| l.generation),
+        };
+        if let Some(t) = tickets.same_call(&owner, tool, &key) {
+            return Ok(t.pending_answer());
+        }
+        let ticket = tickets.create(NewTicket {
+            owner,
+            kind: Kind::Tool,
+            tool,
+            key: Some(key),
+            session: ctx.session.clone(),
+            request_id: ctx.request_id.clone(),
+            expires_ms: 0,
+        });
+        let mut task = {
+            let (ctx, ticket) = (ctx.clone(), Arc::clone(&ticket));
+            tokio::spawn(async move {
+                let r = match me.registry.tool(tool) {
+                    Some(def) => me.run_with(&ctx, def, args, None, Some(&ticket)).await,
+                    None => Err(ProtocolError::new(ErrorCode::Internal, "unknown tool")),
+                };
+                ticket.finish(r);
+            })
+        };
+        let mut request = Request {
+            hub: Arc::clone(&self.hub),
+            ticket: Arc::clone(&ticket),
+            task: task.abort_handle(),
+            open: true,
+        };
+        let overdue = tokio::select! {
+            _ = &mut task => false,
+            () = ticket.overdue(self.hub.cfg.approval_inline) => true,
+        };
+        if overdue {
+            if tickets.detach(&ticket, false) {
+                request.open = false;
+                return Ok(ticket.pending_answer());
+            }
+            let _ = task.await;
+        }
+        request.open = false;
+        tickets.remove(&ticket.id);
+        ticket.take().unwrap_or_else(|| {
+            Err(ProtocolError::new(
+                ErrorCode::Internal,
+                "the call ended unexpectedly",
+            ))
+        })
     }
 
     /// The one pipeline every tool call goes through. `parent` is the running `execute` whose code makes the call (the
@@ -334,11 +519,14 @@ impl HubBackend {
         tool: &ToolDef,
         args: Value,
         parent: Option<&Arc<LiveEval>>,
+        ticket: Option<&Arc<Ticket>>,
     ) -> Result<Value, ProtocolError> {
         let started = Instant::now();
         let parent_id = parent.map(|p| p.operation_id.clone());
         let fp = audit_args_fingerprint(&args);
-        let sensitive = codemcp_trace::redact::touches_sensitive_path(&args)
+        // What `approval_wait` returns is the result of another call, whose own record already has (or withholds) it.
+        let sensitive = tool.name == WAIT_TOOL
+            || codemcp_trace::redact::touches_sensitive_path(&args)
             || crate::browser_tools::carries_secrets(tool.name);
         // The trace sees the call as it arrives, before any gate: a call refused later still has its record.
         let span: Span = self.hub.trace.store.as_ref().map(|t| {
@@ -422,6 +610,20 @@ impl HubBackend {
                     }
                 }
             }
+            // Tickets are the gateway's own: waiting for one must work while the workspace is the thing decided on.
+            if tool.name == WAIT_TOOL {
+                return self
+                    .hub
+                    .tickets
+                    .wait(
+                        &Owner {
+                            principal: ctx.caller.clone(),
+                            agent: agent.clone(),
+                        },
+                        &args,
+                    )
+                    .await;
+            }
             // The tool catalogue is the gateway's own data: it needs no workspace and goes through no host.
             if tool.name == "resource_read"
                 && let Some(local) = crate::resources::read_local(ctx, &args, &|t| {
@@ -452,6 +654,19 @@ impl HubBackend {
                     .map(|p| codemcp_protocol::PathPolicy {
                         layers: p.path_layers.clone(),
                     });
+            }
+            if parent.is_none()
+                && tool.category.is_effectful()
+                && !crate::governance::is_own_stop(tool.name)
+                && let Some(w) =
+                    self.hub
+                        .switches
+                        .owed(&ctx.caller, env.activation_generation, true)
+            {
+                return Err(ProtocolError::new(
+                    ErrorCode::WorkspaceChanged,
+                    crate::switch::notice_text(&w, true),
+                ));
             }
             if let Some(p) = parent {
                 if env.window_instance_id != p.window
@@ -537,7 +752,8 @@ impl HubBackend {
                             && matches!(caller_kind, crate::managed::tools::Caller::Normal)
                             && managed_rt.as_ref().is_some_and(|rt| rt.claim_window_open()) =>
                     {
-                        self.approve(ctx, &env).await?
+                        self.approve(ctx, &env, parent.map(Arc::as_ref), ticket.map(Arc::as_ref))
+                            .await?
                     }
                     crate::policy::Verdict::Auto => "auto",
                     crate::policy::Verdict::Ask | crate::policy::Verdict::Allow => {
@@ -553,7 +769,8 @@ impl HubBackend {
                                 },
                             );
                         }
-                        self.approve(ctx, &env).await?
+                        self.approve(ctx, &env, parent.map(Arc::as_ref), ticket.map(Arc::as_ref))
+                            .await?
                     }
                 };
                 // The wait for the user must not eat the call's own time budget.
@@ -618,7 +835,7 @@ impl HubBackend {
             // A running `execute` is what the calls of its cells are bound to; the registration ends with the call, whatever
             // the way out.
             let live = (tool.name == "execute" && parent.is_none())
-                .then(|| self.hub.nested.begin(&env, ctx));
+                .then(|| self.hub.nested.begin(&env, ctx, ticket.cloned()));
             let parent_audit = parent_id.clone();
             let (name, category, principal, op, generation, approval, fp) = (
                 tool.name,
@@ -710,6 +927,13 @@ impl HubBackend {
         }
         .await;
         let mut result = result;
+        if parent.is_none()
+            && generation != 0
+            && let Ok(v) = &mut result
+            && let Some(w) = self.hub.switches.owed(&ctx.caller, generation, false)
+        {
+            crate::switch::annotate(v, &w);
+        }
         if let (Ok(v), Some(g)) = (&mut result, &plan_gate)
             && self.hub.plan_sessions.take_notice(g)
             && let Some(sc) = v
@@ -858,6 +1082,29 @@ impl Drop for Withdraw {
     }
 }
 
+/// The request of a ticketed call. When it is dropped before it was answered, a call that is (or was) in front of a
+/// person goes on under its ticket; any other call ends as it did before there were tickets.
+struct Request {
+    hub: Arc<Hub>,
+    ticket: Arc<Ticket>,
+    task: tokio::task::AbortHandle,
+    open: bool,
+}
+
+impl Drop for Request {
+    fn drop(&mut self) {
+        if !self.open {
+            return;
+        }
+        if self.ticket.asked() {
+            self.hub.tickets.detach(&self.ticket, true);
+        } else {
+            self.task.abort();
+            self.hub.tickets.remove(&self.ticket.id);
+        }
+    }
+}
+
 /// Identifier the host picks for a request of a cell: bounded and made of the characters ids are made of.
 fn valid_request_id(s: &str) -> bool {
     !s.is_empty()
@@ -962,7 +1209,7 @@ impl HubBackend {
         ctx.request_id = format!("{}.{request_id}", parent.operation_id);
         let remaining = parent.deadline_unix_ms.saturating_sub(now_ms());
         let payload = tokio::select! {
-            r = self.run_with(&ctx, tool, args, Some(&parent)) => r?,
+            r = self.run_with(&ctx, tool, args, Some(&parent), parent.ticket.as_ref()) => r?,
             () = child.cancelled() => {
                 return Err(ProtocolError::new(ErrorCode::Cancelled, "the cell gave up on this tool call"));
             }
@@ -1185,6 +1432,10 @@ impl Backend for HubBackend {
         crate::tools::normalize_provider_alias(tool, args);
     }
 
+    fn request_cancelled(&self, caller: &str, session: &str, request_id: &str) {
+        self.hub.tickets.cancel_request(caller, session, request_id);
+    }
+
     fn tools_listed(&self, ctx: &CallCtx, fingerprint: &str, mode: codemcp_mcp::McpMode) {
         self.hub.catalogs.listed(&ctx.caller, fingerprint, mode);
     }
@@ -1196,7 +1447,7 @@ impl Backend for HubBackend {
         args: Value,
     ) -> BoxFuture<'a, Result<ToolOutput, ToolFailure>> {
         Box::pin(async move {
-            let payload = self.run(ctx, tool, args).await.map_err(failure)?;
+            let payload = self.run_direct(ctx, tool, args).await.map_err(failure)?;
             let content = payload
                 .get("content")
                 .and_then(Value::as_array)

@@ -59,7 +59,7 @@ describe("capture", () => {
     const { ids, prompt } = await capture(items(diagnostic()));
     expect(prompt).toContain("Fix this error in the workspace");
     expect(prompt).toContain("src/a.ts:2:9  2322  Type 'string'");
-    expect(prompt).toContain("advertises only search and execute");
+    expect(prompt).toContain("advertises only search, execute and approval_wait");
     await activate(1);
     await activate(2);
     expect((await trace({ id: ids[0] }, 2))["problem"]).toMatchObject({ path: "src/a.ts", line: 2 });

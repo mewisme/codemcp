@@ -63,6 +63,9 @@ struct Script {
     /// `ui.oauth.rebind` prompts this window received, and whether it approves them.
     rebinds: Mutex<Vec<Value>>,
     rebind_approves: std::sync::atomic::AtomicBool,
+    /// Nobody looks at the rebind page.
+    rebind_ignored: std::sync::atomic::AtomicBool,
+    rebinds_withdrawn: std::sync::atomic::AtomicUsize,
 }
 
 impl Script {
@@ -73,6 +76,8 @@ impl Script {
             seen: Mutex::default(),
             rebinds: Mutex::default(),
             rebind_approves: std::sync::atomic::AtomicBool::new(false),
+            rebind_ignored: std::sync::atomic::AtomicBool::new(false),
+            rebinds_withdrawn: std::sync::atomic::AtomicUsize::new(0),
         })
     }
     fn approve_rebinds(&self, yes: bool) {
@@ -113,11 +118,18 @@ fn window(script: Arc<Script>) -> Responder {
         }
         Some("ui.oauth.rebind") => {
             script.rebinds.lock().unwrap().push(e.payload.clone());
+            if script.rebind_ignored.load(Ordering::SeqCst) {
+                return None;
+            }
             Some(Ok(json!({
                 "requestId": e.payload["requestId"],
                 "decisionToken": e.payload["decisionToken"],
                 "approve": script.rebind_approves.load(Ordering::SeqCst),
             })))
+        }
+        Some("ui.oauth.rebind.withdraw") => {
+            script.rebinds_withdrawn.fetch_add(1, Ordering::SeqCst);
+            Some(Ok(json!({})))
         }
         Some("host.exec") => Some(Ok(json!({
             "content": [{"type": "text", "text": "ok"}],
@@ -157,6 +169,16 @@ async fn boot_with(
 ) -> Env {
     let dir = cfg.state_dir.clone();
     let g = start(cfg).await.unwrap();
+    boot_on(g, dir, script, configure, activate).await
+}
+
+async fn boot_on(
+    g: Running,
+    dir: PathBuf,
+    script: Arc<Script>,
+    configure: Option<Value>,
+    activate: bool,
+) -> Env {
     let w = Client::connect(&dir, "wa", window(script.clone())).await;
     w.register("/proj/a").await;
     if activate {
@@ -1182,6 +1204,249 @@ async fn a_grant_follows_the_owner_to_another_workspace_only_after_the_owner_app
         )
         .await;
     assert!(w.status() == 403 || w.json::<Value>().await.unwrap()["result"]["isError"] == true);
+    e.g.shutdown().await;
+}
+
+async fn sc(e: &Env, access: &str, tool: &str, args: Value) -> Value {
+    let v: Value = e.call(access, tool, args).await.json().await.unwrap();
+    v["result"]["structuredContent"].clone()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_client_waits_for_the_owner_to_move_it_and_learns_the_answer() {
+    let e = env("oauth-rebind-wait", &["read"], Act::Approve(vec!["read"])).await;
+    let t = connect_client(&e, "Waiter", "read").await;
+    e.mcp(&t.access, "tools/list", json!({})).await;
+    let wb_script = Script::new(Act::Approve(vec!["read"]));
+    wb_script.approve_rebinds(false);
+    let _wb = switch_to_b(&e, wb_script.clone()).await;
+    let read = json!({"path": "a.txt"});
+    let v = sc(&e, &t.access, "read_file", read.clone()).await;
+    assert_eq!(v["status"], "pending_approval", "{v}");
+    assert_eq!(v["kind"], "workspace");
+    let v = sc(
+        &e,
+        &t.access,
+        "approval_wait",
+        json!({"approvalId": v["approvalId"]}),
+    )
+    .await;
+    assert_eq!(v["status"], "denied", "{v}");
+    // Right after a denial the owner is not asked again: the plain refusal comes back.
+    let v = sc(&e, &t.access, "read_file", read).await;
+    assert_eq!(v["error"]["code"], "WorkspaceChanged", "{v}");
+    assert_eq!(wb_script.rebinds().len(), 1);
+    e.g.shutdown().await;
+}
+
+/// An owner on Telegram (a labelled FAKE of the Bot API) with every right this test needs.
+struct Phone {
+    fake: codemcp_telegram::fake::FakeTelegram,
+    presses: std::sync::atomic::AtomicUsize,
+}
+
+const OWNER: i64 = 111;
+
+impl Phone {
+    async fn pair(&self, w: &Client, capabilities: &[&str]) {
+        let ok = |m: &'static str, p: Value| async move {
+            let r = w.request(m, p).await;
+            assert!(r.error.is_none(), "{m}: {:?}", r.error);
+            r.payload
+        };
+        ok(
+            "telegram.setCredential",
+            json!({"token": "123456:TEST_fake"}),
+        )
+        .await;
+        ok("telegram.configure", json!({"enabled": true})).await;
+        eventually_async_poll(|| async {
+            ok("telegram.status", json!({})).await["state"] == "connected"
+        })
+        .await;
+        let code = ok("telegram.pairing.regenerate", json!({})).await["code"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        self.fake
+            .push_private_message(OWNER, &format!("/start {code}"));
+        eventually_async_poll(|| async {
+            ok("telegram.pairing.pending", json!({})).await["requests"]
+                .as_array()
+                .is_some_and(|r| r.len() == 1)
+        })
+        .await;
+        let id =
+            ok("telegram.pairing.pending", json!({})).await["requests"][0]["requestId"].clone();
+        let review = ok("telegram.pairing.review", json!({"requestId": id})).await;
+        ok(
+            "telegram.pairing.decide",
+            json!({"requestId": id, "decisionToken": review["decisionToken"], "approve": true}),
+        )
+        .await;
+        let mut overrides = json!({});
+        for c in capabilities {
+            overrides[*c] = json!(true);
+            ok(
+                "telegram.features.set",
+                json!({"id": c, "enabled": true, "confirm": true}),
+            )
+            .await;
+        }
+        ok(
+            "telegram.accounts.update",
+            json!({"userId": OWNER.to_string(), "role": "owner", "overrides": overrides}),
+        )
+        .await;
+    }
+
+    /// Waits for a message whose text contains `text` and that has a button containing `label`, and presses it.
+    async fn press(&self, text: &str, label: &str) -> String {
+        let find = || {
+            self.fake
+                .sent_messages()
+                .into_iter()
+                .rev()
+                .filter(|m| m.chat_id == OWNER && m.text.contains(text))
+                .find_map(|m| {
+                    let rows = m.reply_markup.as_ref()?["inline_keyboard"]
+                        .as_array()?
+                        .clone();
+                    rows.iter()
+                        .filter_map(Value::as_array)
+                        .flatten()
+                        .find(|b| b["text"].as_str().is_some_and(|t| t.contains(label)))
+                        .and_then(|b| b["callback_data"].as_str().map(str::to_owned))
+                        .map(|d| (m.message_id, m.text.clone(), d))
+                })
+        };
+        eventually_async_poll(|| async { find().is_some() }).await;
+        let (id, shown, data) = find().unwrap();
+        let n = self.presses.fetch_add(1, Ordering::SeqCst);
+        self.fake
+            .push_callback_on(OWNER, &format!("cb-{n}"), &data, id);
+        shown
+    }
+
+    async fn says(&self, text: &str) {
+        eventually_async_poll(|| async {
+            self.fake
+                .sent_messages()
+                .iter()
+                .any(|m| m.chat_id == OWNER && m.text.contains(text))
+        })
+        .await;
+    }
+}
+
+async fn eventually_async_poll<F, Fut>(mut f: F)
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = bool>,
+{
+    for _ in 0..600 {
+        if f().await {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    panic!("timed out");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_owner_moves_a_connection_and_switches_the_workspace_from_telegram() {
+    let dir = temp_state_dir("oauth-telegram");
+    let phone = Phone {
+        fake: codemcp_telegram::fake::FakeTelegram::start(
+            "123456:TEST_fake",
+            123_456,
+            "codemcp_test_bot",
+        )
+        .await,
+        presses: std::sync::atomic::AtomicUsize::new(0),
+    };
+    let g = start_with(
+        cfg(&dir),
+        StartOptions {
+            telegram: codemcp_gateway::telegram::TelegramSeams {
+                base_url: Some(phone.fake.base_url()),
+                long_poll_secs: Some(1),
+                supervise_ms: Some(150),
+                watch_ms: Some(100),
+                backoff_ms: Some((50, 200)),
+                rate_max: Some(200),
+                live_ms: Some(200),
+            },
+            ..StartOptions::default()
+        },
+    )
+    .await
+    .unwrap();
+    let scopes = ["read", "write"];
+    let script = Script::new(Act::Approve(scopes.to_vec()));
+    let e = boot_on(g, dir, script, Some(dev(&scopes)), true).await;
+    // Full Control on A: a write runs without a prompt, so nothing but the switch itself can hold it back.
+    let r =
+        e.w.request(
+            "policy.set",
+            json!({"mode": "full_control", "confirmed": true}),
+        )
+        .await;
+    assert!(r.error.is_none(), "{:?}", r.error);
+    phone
+        .pair(&e.w, &["approvals.decide", "workspace.activate"])
+        .await;
+    let t = connect_client(&e, "Mover", "read write").await;
+    e.mcp(&t.access, "tools/list", json!({})).await;
+    let read = json!({"path": "a.txt"});
+    let write = json!({"path": "a.txt", "content": "x"});
+
+    // Moving a connection: nobody is at the window, the phone decides.
+    let b_script = Script::new(Act::Approve(scopes.to_vec()));
+    b_script.rebind_ignored.store(true, Ordering::SeqCst);
+    let wb = switch_to_b(&e, b_script.clone()).await;
+    let v = sc(&e, &t.access, "read_file", read.clone()).await;
+    assert_eq!(v["kind"], "workspace", "{v}");
+    let id = v["approvalId"].clone();
+    phone.says("Client: <b>Mover</b>").await;
+    phone
+        .press("Move a connection to the active workspace", "Move it")
+        .await;
+    let v = sc(&e, &t.access, "approval_wait", json!({"approvalId": id})).await;
+    assert_eq!(v["status"], "done", "{v}");
+    assert_eq!(v["result"]["workspace"], "wb");
+    assert_eq!(
+        sc(&e, &t.access, "read_file", read.clone()).await["tool"],
+        "read_file"
+    );
+    eventually(
+        || b_script.rebinds_withdrawn.load(Ordering::SeqCst) == 1,
+        "the page in the window to be withdrawn",
+    )
+    .await;
+
+    // Switching: the connection follows without a prompt, and the client is told once.
+    let ran = |w: &Client| w.exec_seen.load(Ordering::Relaxed);
+    phone.fake.push_private_message(OWNER, "/workspace");
+    phone.press("Open workspaces", "Switch to wa").await;
+    phone.press("Switch to wa?", "Yes, do it").await;
+    phone.says("The active workspace is now: wa").await;
+    let v = sc(&e, &t.access, "read_file", read.clone()).await;
+    assert_eq!(v["tool"], "read_file", "{v}");
+    assert!(
+        v["notice"].as_str().is_some_and(|n| n.contains("\"wa\"")),
+        "{v}"
+    );
+    let before = ran(&e.w);
+    let v = sc(&e, &t.access, "write_file", write.clone()).await;
+    assert_eq!(v["error"]["code"], "WorkspaceChanged", "{v}");
+    assert_eq!(ran(&e.w), before, "the first write did not run");
+    let v = sc(&e, &t.access, "write_file", write).await;
+    assert_eq!(v["tool"], "write_file", "{v}");
+    let v = sc(&e, &t.access, "read_file", read).await;
+    assert!(v["notice"].is_null(), "{v}");
+    assert!(e.script.rebinds().is_empty(), "nobody was asked");
+    wb.close();
     e.g.shutdown().await;
 }
 

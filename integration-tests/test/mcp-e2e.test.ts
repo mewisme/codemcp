@@ -95,12 +95,12 @@ async function rpc(ep: { url: string; token: string }, method: string, params: R
 }
 
 describe("a real MCP client reads real files through the whole chain", () => {
-  it("is in code mode by default: exactly search and execute are public", async () => {
+  it("is in code mode by default: exactly search, execute and approval_wait are public", async () => {
     const { env, state } = setup();
     delete env["CODEMCP_MCP_MODE"];
     await window("alpha", env, {});
     const list = await rpc(mcpEndpoint(state), "tools/list", {});
-    expect((list.body!["result"].tools as { name: string }[]).map((x) => x.name).sort()).toEqual(["execute", "search"]);
+    expect((list.body!["result"].tools as { name: string }[]).map((x) => x.name).sort()).toEqual(["approval_wait", "execute", "search"]);
   }, 60_000);
 
   it("official TypeScript SDK (legacy handshake): initialize, list, read the active workspace's file", async () => {

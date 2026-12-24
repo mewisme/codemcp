@@ -7,7 +7,7 @@ trong `tools/call`. Nó không bao giờ thay đổi quyền của caller.
 
 | Chế độ | Công cụ công khai | Dùng khi |
 | --- | --- | --- |
-| `code` (mặc định) | `search` và `execute` | muốn giảm ngữ cảnh do danh sách công cụ: client tìm công cụ khi cần và có thể gộp lời gọi trong code |
+| `code` (mặc định) | `search`, `execute` và [`approval_wait`](../guides/permissions-and-operations.md#chờ-phê-duyệt) | muốn giảm ngữ cảnh do danh sách công cụ: client tìm công cụ khi cần và có thể gộp lời gọi trong code |
 | `direct` | toàn bộ công cụ gốc, gồm [`execute`](eval.md) | client thích gọi từng công cụ theo tên |
 
 Thiết kế lấy cảm hứng từ mô hình khám phá công cụ kết hợp chạy code mà Cloudflare mô tả là Code Mode. Đây là bản triển khai

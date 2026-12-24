@@ -16,6 +16,8 @@ export interface CoordinationDeps {
   approve(payload: unknown): Promise<Record<string, unknown>>;
   /** Takes a prompt down that the gateway no longer waits for (`ui.approve.withdraw`). */
   withdraw?(approvalId: string): boolean;
+  /** The same for a request to move an OAuth grant (`ui.oauth.rebind.withdraw`). */
+  withdrawRebind?(requestId: string): boolean;
   /** Answers a gateway OAuth consent request (`ui.oauth.consent`); absent in a window that cannot show one (the request then fails, which is a denial). */
   oauthConsent?(payload: unknown): Promise<Record<string, unknown>>;
   /** Answers a gateway request to move an OAuth grant to the active workspace (`ui.oauth.rebind`); absent in a window that cannot show one (a denial). */
@@ -125,6 +127,8 @@ export class Coordination {
     if (consent) client.handle("ui.oauth.consent", (p) => consent(p));
     const rebind = this.d.oauthRebind;
     if (rebind) client.handle("ui.oauth.rebind", (p) => rebind(p));
+    const withdrawRebind = this.d.withdrawRebind;
+    if (withdrawRebind) client.handle("ui.oauth.rebind.withdraw", (p) => Promise.resolve({ withdrawn: typeof p["requestId"] === "string" && withdrawRebind(p["requestId"]) }));
     client.onEvent((method, payload) => {
       if (method === "state.changed") this.setSnapshot(payload["snapshot"]);
       for (const l of [...this.eventListeners]) l(method, payload);

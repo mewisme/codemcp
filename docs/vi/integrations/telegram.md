@@ -82,12 +82,17 @@ Lệnh Telegram không bao giờ sửa cài đặt, vai trò, chế độ quyề
 
 Trên `/workspace`, owner có quyền *Giải phóng workspace đang hoạt động* còn thấy **Giải phóng** và **Dừng việc và giải phóng**; cả hai đều hỏi trước, và workspace còn việc không thể dừng sẽ từ chối giải phóng.
 
+Owner có quyền *Chuyển sang workspace khác đang mở* thấy ở đó các cửa sổ VS Code đang mở theo tên workspace và chọn được một cửa sổ làm workspace đang hoạt động. Bot hỏi trước và cho biết lần cuối client gọi. Việc chuyển bị từ chối, kèm lý do, khi còn việc đang chạy hoặc phê duyệt đang chờ. Chỉ chọn được cửa sổ đã mở sẵn. Xem [client đang kết nối nhận thấy gì](../guides/permissions-and-operations.md#chờ-phê-duyệt).
+
+Tài khoản được quyết định phê duyệt cũng nhận yêu cầu chuyển một kết nối sang workspace đang hoạt động: client, quyền, từ đâu, sang đâu, cùng nút **Chuyển** và **Từ chối**.
+
 ### Quyết định phê duyệt từ Telegram
 
 Với quyền tùy chọn **Quyết định phê duyệt** (chỉ owner, mặc định tắt), một yêu cầu phê duyệt đang chờ cũng đến trong chat: một tin có công cụ và bên yêu cầu, các dòng tóm tắt chính xác, đúng văn bản mà editor sẽ hiển thị (lệnh, nội dung tệp, mã), kích thước và vài ký tự đầu của SHA-256, rồi một tin có **Cho phép một lần**, **Cho phép cả phiên** (chỉ khi editor cho phép với lệnh gọi đó) và **Từ chối**. Câu trả lời đầu tiên được áp dụng, ở Telegram hay VS Code; bên còn lại bị gỡ xuống.
 
 * Yêu cầu được hiển thị **đầy đủ hoặc không được cho phép ở đây**. Yêu cầu mang theo đề xuất chỉnh sửa hay kế hoạch commit đã lưu, bản xem trước quá lớn để gửi, hoặc văn bản cần hơn sáu tin nhắn thì chỉ có thể từ chối từ Telegram và được cho phép trong VS Code. Ký tự điều khiển và ký tự đổi chiều văn bản được viết ra dạng `\u{…}`.
 * Một nút chỉ hoạt động với tài khoản đã nhận yêu cầu, khi yêu cầu còn đang chờ, và khi tài khoản vẫn còn quyền. Nút giả mạo bị từ chối.
+* Nếu gateway khởi động lại khi một yêu cầu đang chờ, tin nhắn của yêu cầu đó được thay thế khi bot kết nối lại: yêu cầu chưa được quyết định và các nút biến mất. CodeMCP chỉ lưu vị trí của tin nhắn đó, không bao giờ lưu nội dung yêu cầu.
 * Quyết định đi qua đúng đường ống như quyết định trong cửa sổ: chế độ quyền được kiểm tra lại, quyền cấp theo phiên được ghi như nhau và lệnh gọi được ghi audit.
 * Nếu không có cửa sổ VS Code nào kết nối thì không có workspace và do đó không có phê duyệt nào để quyết định.
 
@@ -95,7 +100,8 @@ Với quyền tùy chọn **Quyết định phê duyệt** (chỉ owner, mặc �
 
 * **Một tin nhắn để điều hướng.** `/menu` gửi màn hình chính. Chạm vào một nút sẽ *sửa chính tin nhắn đó* thành màn hình kế tiếp, kèm **Làm mới**, **Menu** và (trên các màn hình giám sát) **Tự làm mới** ở dưới. Thông báo là các tin nhắn riêng; nút tắt của chúng mở màn hình dưới dạng tin nhắn mới để thông báo vẫn còn.
 * **Tự làm mới.** **Tự làm mới** làm mới màn hình mỗi vài giây trong ba phút. Chạm **Dừng tự làm mới** hoặc bất kỳ nút nào khác sẽ kết thúc; nó cũng kết thúc khi tin nhắn không còn sửa được hoặc tài khoản mất quyền. Tối đa bốn tin nhắn tự làm mới mỗi cuộc trò chuyện.
-* **Nút theo quyền.** Nút cho thứ bạn không được dùng sẽ không hiện, và nút cũ được kiểm tra lại khi chạm. Dừng luôn hỏi xác nhận trước.
+* **Nút theo quyền.** Nút cho thứ bạn không được dùng sẽ không hiện, và nút cũ được kiểm tra lại khi chạm. Dừng luôn hỏi xác nhận trước. Nút đã hết hạn hoặc đã dùng rồi không làm gì cả; khi bot biết nút đó nằm trên màn hình nào, nó hiển thị lại màn hình ấy với các nút mới. Cho phép và Từ chối không bao giờ được cấp lại.
+* **Quá nhiều tin nhắn hoặc lần chạm.** Bot bỏ qua phần vượt giới hạn và chỉ báo một lần, không báo cho từng tin.
 * **Gõ `/`** liệt kê đúng các lệnh bạn được dùng, kèm mô tả một dòng bằng ngôn ngữ của bot. Danh sách được cập nhật khi chủ sở hữu đổi vai trò hoặc tính năng, khi tài khoản bị tắt và khi đổi ngôn ngữ. Người chưa ghép đôi chỉ thấy `/start` và `/help`.
 * **Hồ sơ của bot** (văn bản trên cuộc trò chuyện trống và trang của bot) do CodeMCP đặt theo ngôn ngữ của bot.
 

@@ -145,6 +145,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     folders,
     bridgeCall: (method, payload, timeoutMs) => bridge.call(method, payload, timeoutMs),
     withdraw: (id) => approvals.current?.withdraw(id) ?? false,
+    withdrawRebind: (id) => oauth.rebind?.withdraw(id) ?? false,
     approve: (payload) => (approvals.current ? approvals.current.handle(payload) : Promise.reject(new ProtocolError("ApprovalDenied", "approvals are not ready"))),
     oauthConsent: async (payload) => {
       if (!oauth.consent) throw new ProtocolError("ApprovalDenied", "OAuth consent is not ready");

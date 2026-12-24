@@ -1785,6 +1785,7 @@
   "presentation.telegram_page.start_an_agent": "Khởi động một agent",
   "presentation.telegram_page.starting_an_agent_from_a_chat": "Khởi động agent từ một tin nhắn chat cần một bộ chuyển agent mà CodeMCP chưa có.",
   "presentation.telegram_page.stop_new_pairing": "Dừng ghép nối mới",
+  "presentation.telegram_page.switch_the_active_workspace": "Chuyển sang workspace khác đang mở",
   "presentation.telegram_page.telegram": "Telegram: {label}",
   "presentation.telegram_page.telegram_accounts": "Tài khoản Telegram",
   "presentation.telegram_page.telegram_actions": "Thao tác Telegram",

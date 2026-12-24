@@ -11,7 +11,7 @@ guides:
 ---
 # Calling CodeMCP tools from a cell
 
-Both kernels expose thin wrappers over the native CodeMCP tools, also in code mode, where only `search` and `execute` are public. They are not shortcuts around anything.
+Both kernels expose thin wrappers over the native CodeMCP tools, also in code mode, where only `search`, `execute` and `approval_wait` are public. They are not shortcuts around anything.
 
 | Need | Python | JavaScript / TypeScript (promises) |
 | --- | --- | --- |

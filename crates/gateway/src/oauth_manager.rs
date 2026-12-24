@@ -26,7 +26,6 @@ const MAX_TEST_BODY: usize = 64 * 1024;
 /// Pages of grants walked when counting (200 per page).
 const MAX_GRANT_PAGES: usize = 50;
 /// How long the owner has to answer a request to move a grant to the active workspace.
-const REBIND_TTL_MS: i64 = 120_000;
 /// After a request that was denied, unanswered or failed, the same grant is not asked about again for this long.
 const REBIND_QUIET_MS: i64 = 60_000;
 /// Requests to move grants that may wait for an answer at once (other grants are refused until one settles).
@@ -359,10 +358,34 @@ impl OAuthManager {
             }
             r.pending.insert(principal.to_owned());
         }
+        let Some(hub) = self.hub.upgrade() else {
+            return;
+        };
+        let ttl = hub.cfg.approval_ticket_ttl;
+        let ticket = hub.tickets.create(crate::pending::NewTicket {
+            owner: crate::pending::Owner {
+                principal: principal.to_owned(),
+                agent: None,
+            },
+            kind: crate::pending::Kind::Rebind,
+            tool: crate::operations::MOVE_CONNECTION,
+            key: None,
+            session: None,
+            request_id: String::new(),
+            expires_ms: crate::hub::now_ms() + u64::try_from(ttl.as_millis()).unwrap_or(0),
+        });
+        hub.tickets.detach(&ticket, true);
         let me = Arc::clone(self);
         let principal = principal.to_owned();
         rt.spawn(async move {
-            let approved = me.run_rebind(&principal).await;
+            let answer = me.run_rebind(&hub, &principal, &ticket, ttl).await;
+            let approved = answer.is_ok();
+            ticket.finish(answer.map(|workspace| {
+                let text = format!(
+                    "The owner moved this connection to the workspace {workspace:?}. Read again what you rely on, then make your call again."
+                );
+                json!({"content": [{"type": "text", "text": text}], "structuredContent": {"workspace": workspace}})
+            }));
             let mut r = me
                 .rebinds
                 .lock()
@@ -377,14 +400,35 @@ impl OAuthManager {
         });
     }
 
-    /// The prompt itself. True only when the owner approved this exact activation and the grant was moved.
-    async fn run_rebind(&self, principal: &str) -> bool {
-        let Some(hub) = self.hub.upgrade() else {
-            return false;
-        };
+    /// Moves every active grant to the workspace the owner just switched to.
+    pub(crate) fn move_grants(&self, identity: &str, generation: i64) {
         let Ok(server) = self.server() else {
-            return false;
+            return;
         };
+        let binding = WorkspaceBinding {
+            identity: identity.to_owned(),
+            generation: u64::try_from(generation).unwrap_or(0),
+        };
+        for g in all_grants(&server) {
+            if g.status == GrantStatus::Active && server.rebind_grant(&g.id, &binding) {
+                self.bindings
+                    .set(&server.principal_id(&g.client_id, &g.id), Some(identity));
+            }
+        }
+    }
+
+    /// The prompt itself, in the window and in front of the Telegram accounts that decide approvals; the first answer
+    /// wins. Returns the workspace name only when the owner approved this exact activation and the grant was moved.
+    async fn run_rebind(
+        &self,
+        hub: &Arc<Hub>,
+        principal: &str,
+        ticket: &crate::pending::Ticket,
+        ttl: Duration,
+    ) -> Result<String, ProtocolError> {
+        let moot = |m: &str| ProtocolError::new(ErrorCode::WorkspaceChanged, m);
+        let denied = |m: &str| ProtocolError::new(ErrorCode::ApprovalDenied, m);
+        let server = self.server()?;
         let active = |hub: &Hub| {
             let lease = hub.lease().ok()?;
             match (lease.state, lease.window_id, lease.workspace_identity) {
@@ -394,8 +438,8 @@ impl OAuthManager {
                 _ => None,
             }
         };
-        let Some((window, identity, generation)) = active(&hub) else {
-            return false;
+        let Some((window, identity, generation)) = active(hub) else {
+            return Err(moot("no workspace is active any more"));
         };
         let find = || {
             all_grants(&server).into_iter().find(|g| {
@@ -404,22 +448,30 @@ impl OAuthManager {
             })
         };
         let Some(grant) = find() else {
-            return false;
+            return Err(denied("this connection is no longer authorized"));
         };
         if grant
             .workspace
             .as_ref()
             .is_some_and(|w| w.identity == identity)
         {
-            return false;
+            return Err(moot(
+                "the connection already belongs to the active workspace; make your call again",
+            ));
         }
+        let label = hub
+            .open_windows()
+            .into_iter()
+            .find(|w| w.id == window)
+            .map_or_else(|| "workspace".to_owned(), |w| w.label);
         let (Ok(request_id), Ok(token)) = (
             crate::endpoint::random_token(),
             crate::endpoint::random_token(),
         ) else {
-            return false;
+            return Err(denied("the request could not be prepared"));
         };
-        let expires = now_ms() + REBIND_TTL_MS;
+        let expires = now_ms() + i64::try_from(ttl.as_millis()).unwrap_or(0);
+        let expires_u = u64::try_from(expires).unwrap_or(0);
         let (identity_kind, host) = match &grant.identity {
             ClientIdentity::CimdVerifiedDocument { host } => ("cimd", Some(host.clone())),
             ClientIdentity::DynamicUnverified => ("dynamic", None),
@@ -435,43 +487,109 @@ impl OAuthManager {
             "generation": generation,
             "expiresAtUnixMs": expires,
         });
-        let Ok(answer) = hub
-            .request_window(
-                &window,
-                "ui.oauth.rebind",
-                payload,
-                Duration::from_millis(u64::try_from(REBIND_TTL_MS).unwrap_or(1)),
-            )
-            .await
-        else {
-            return false;
+        let mut offer = hub.telegram_manager().and_then(|m| {
+            m.offer_approval(crate::telegram::ApprovalNotice {
+                approval_id: ticket.id.clone(),
+                tool: crate::operations::MOVE_CONNECTION.to_owned(),
+                category: "control".to_owned(),
+                principal: grant.client_display.clone(),
+                transport: "oauth".to_owned(),
+                summary: Vec::new(),
+                preview: None,
+                has_subject: false,
+                session_label: None,
+                expires_ms: expires,
+                rebind: Some(crate::telegram::RebindNotice {
+                    client: grant.client_display.clone(),
+                    scopes: grant.scopes.iter().map(ToString::to_string).collect(),
+                    from: grant
+                        .workspace
+                        .as_ref()
+                        .map(|w| crate::operations::short_workspace(&w.identity)),
+                    to: label.clone(),
+                }),
+            })
+        });
+        let _pending = hub.ops.pending(
+            &ticket.id,
+            crate::operations::PendingApproval {
+                tool: crate::operations::MOVE_CONNECTION.to_owned(),
+                principal: principal.to_owned(),
+                ingress: "oauth".to_owned(),
+                created_ms: crate::hub::now_ms(),
+                expires_ms: expires_u,
+            },
+        );
+        let _attention = hub
+            .attention
+            .watch(&window, crate::attention::Need::Consent);
+        let _waiting = ticket.waiting(expires_u);
+        let ask = hub.request_window(&window, "ui.oauth.rebind", payload, ttl);
+        let window_says = |a: Value| {
+            a["requestId"] == json!(request_id)
+                && a["decisionToken"] == json!(token)
+                && a["approve"] == json!(true)
         };
-        if answer["requestId"] != json!(request_id)
-            || answer["decisionToken"] != json!(token)
-            || answer["approve"] != json!(true)
-        {
-            return false;
+        let approved = match offer.as_mut() {
+            Some(o) => {
+                tokio::select! {
+                    r = ask => r.map(window_says),
+                    Ok(d) = &mut o.rx => {
+                        // The page is still open in the window; an answer to it could not do anything any more.
+                        let (hub, window, id) = (Arc::clone(hub), window.clone(), request_id.clone());
+                        tokio::spawn(async move {
+                            let _ = hub
+                                .request_window(
+                                    &window,
+                                    "ui.oauth.rebind.withdraw",
+                                    json!({"requestId": id}),
+                                    Duration::from_secs(5),
+                                )
+                                .await;
+                        });
+                        Ok(d != crate::governance::Decision::Deny)
+                    }
+                }
+            }
+            None => ask.await.map(window_says),
+        };
+        drop(offer);
+        match approved {
+            Ok(true) => {}
+            Ok(false) if now_ms() < expires => {
+                return Err(denied("the owner did not move this connection"));
+            }
+            Err(e) if e.code != ErrorCode::DeadlineExceeded => {
+                return Err(denied("no approval UI is available in the active window"));
+            }
+            _ => {
+                ticket.expired();
+                return Err(denied("the request timed out"));
+            }
         }
         // The owner approved one exact activation and one exact grant: if either moved on while the prompt was open,
-        // the answer is for something that no longer exists.
-        if active(&hub) != Some((window, identity.clone(), generation)) {
-            return false;
+        // the answer is for something that no longer exists. Nothing can switch the workspace from here to the end.
+        let _gate = hub.switches.binding();
+        if active(hub) != Some((window, identity.clone(), generation)) {
+            return Err(moot(
+                "the active workspace changed meanwhile; make your call again",
+            ));
         }
-        let Some(current) = find() else {
-            return false;
-        };
+        let current = find().ok_or_else(|| denied("this connection is no longer authorized"))?;
         if current.workspace != grant.workspace || current.scopes != grant.scopes {
-            return false;
+            return Err(moot(
+                "the connection changed meanwhile; make your call again",
+            ));
         }
         let binding = WorkspaceBinding {
             identity: identity.clone(),
             generation: u64::try_from(generation).unwrap_or(0),
         };
         if !server.rebind_grant(&grant.id, &binding) {
-            return false;
+            return Err(denied("this connection is no longer authorized"));
         }
         self.bindings.set(principal, Some(&identity));
-        true
+        Ok(label)
     }
 
     /// True when the public address is chosen by CodeMCP (the Named Tunnel, else a Quick Tunnel) rather than typed in.

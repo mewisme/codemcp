@@ -39,6 +39,11 @@ impl Hub {
         v.into_iter().map(|(w, _)| w.clone()).collect()
     }
 
+    /// Ids of the connected windows.
+    pub(crate) fn connected_windows(&self) -> Vec<String> {
+        self.window_order()
+    }
+
     /// Number of connected editor windows.
     pub(crate) fn telegram_window_count(&self) -> usize {
         self.lock().conns.len()
@@ -102,6 +107,10 @@ pub struct Hub {
     pub plan_sessions: crate::plan_mode::PlanSessions,
     /// Operation registry state: quiescing, stop signals, pending approvals.
     pub ops: crate::operations::Operations,
+    /// Calls that wait for a person outside their request.
+    pub(crate) tickets: crate::pending::Tickets,
+    /// Workspace switches made outside the editor.
+    pub(crate) switches: crate::switch::Switches,
     /// Running `execute` operations: what the calls made by their code are bound to.
     pub nested: Arc<crate::nested::LiveEvals>,
     /// Announces a waiting prompt outside the editor when its window is in the background.
@@ -164,6 +173,7 @@ impl Hub {
         crate::accounts::migrate_state_file(&cfg.state_dir);
         let trace = crate::trace::Tracing::open(&cfg.state_dir);
         let catalogs = crate::client_catalogs::ClientCatalogs::open(&cfg.state_dir);
+        let switches = crate::switch::Switches::open(&cfg.state_dir);
         let account_store = cfg.state_dir.join("accounts.json");
         let policy_store = cfg.state_dir.join("permissions.json");
         let plan_sessions_store = cfg.state_dir.join("plan-sessions.json");
@@ -210,6 +220,8 @@ impl Hub {
             grants: crate::governance::Grants::default(),
             plan_sessions: crate::plan_mode::PlanSessions::open(plan_sessions_store),
             ops: crate::operations::Operations::default(),
+            tickets: crate::pending::Tickets::default(),
+            switches,
             nested: Arc::new(crate::nested::LiveEvals::default()),
             attention: Arc::new(crate::attention::Attention::default()),
             telemetry: crate::product_telemetry::ProductTelemetry::new(),
@@ -424,6 +436,11 @@ impl Hub {
     /// Installs the backend that runs the calls of eval cells through the one tool pipeline (once, at startup).
     pub fn set_backend(&self, b: std::sync::Weak<crate::backend::HubBackend>) {
         let _ = self.backend.set(b);
+    }
+
+    /// The backend every call goes through.
+    pub(crate) fn backend(&self) -> Option<Arc<crate::backend::HubBackend>> {
+        self.backend.get()?.upgrade()
     }
 
     /// `eval.toolCall`, `eval.toolCancel` and `eval.toolList`: the capability bridge of the eval cells of this window.
@@ -959,7 +976,7 @@ impl Hub {
         Ok(transfer_json(&t))
     }
 
-    fn schedule_deadline(self: &Arc<Self>, generation: i64) {
+    pub(crate) fn schedule_deadline(self: &Arc<Self>, generation: i64) {
         let hub = Arc::clone(self);
         tokio::spawn(async move {
             tokio::time::sleep(hub.cfg.transfer_deadline).await;

@@ -382,7 +382,12 @@ impl TelegramManager {
     }
 
     /// A single-use button: select (show the confirmation) or confirm (do it).
-    async fn on_action(&self, ctx: &Ctx<'_>, token: &str, callback_id: &str, message_id: i64) {
+    async fn on_action(&self, ctx: &Ctx<'_>, data: &str, callback_id: &str, message_id: i64) {
+        // `<token>:<screen that carried the button>`; the screen only says what to show when the token is dead.
+        let (token, screen) = match data.split_once(':') {
+            Some((token, code)) => (token, Screen::decode(code)),
+            None => (data, None),
+        };
         let l = ctx.l;
         let account = &ctx.account;
         let chat = account.chat_id;
@@ -393,17 +398,16 @@ impl TelegramManager {
             c.user_id == account.user_id && c.chat_id == account.chat_id && c.expires_ms > now
         });
         let Some(cb) = valid else {
-            self.answer_callback(
-                callback_id,
-                Some(l.m("chat.this_button_expired_open_the_list")),
-                false,
-            )
-            .await;
-            // Show the fresh list instead of leaving a dead keyboard.
-            if ctx.can(Screen::Stop.capability()) {
-                let view = screens::render(ctx, &Screen::Stop).await;
-                let _ = self.edit_view(chat, message_id, &view).await;
-            }
+            // Never the old action: at most the screen it came from, with buttons of its own.
+            let text = match screen.filter(|s| ctx.can(s.capability())) {
+                Some(screen) => {
+                    let view = screens::render(ctx, &screen).await;
+                    let _ = self.edit_view(chat, message_id, &view).await;
+                    l.m("chat.button_expired_refreshed")
+                }
+                None => l.m("chat.this_button_expired"),
+            };
+            self.answer_callback(callback_id, Some(text), false).await;
             return;
         };
         let (target, confirmed) = match cb.action {

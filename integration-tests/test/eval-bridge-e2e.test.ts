@@ -232,7 +232,7 @@ describe("code mode through the real gateway and kernels", () => {
     const { env, state } = setup("code");
     const w = await window(env);
     const listed = await method(state, "tools/list", {});
-    expect((listed.tools as any[]).map((t) => t.name)).toEqual(["search", "execute"]);
+    expect((listed.tools as any[]).map((t) => t.name)).toEqual(["search", "execute", "approval_wait"]);
     const found = await rpc(state, "search", { query: "read_file" });
     expect(found.structuredContent.results[0].inputSchema.required).toEqual(["path"]);
     const read = await rpc(state, "execute", { action: "call", tool: "read_file", args: { path: "hello.txt" } });

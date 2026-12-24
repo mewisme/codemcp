@@ -23,6 +23,10 @@ pub struct Config {
     pub mcp_mode: Option<McpMode>,
     /// How long an approval prompt may stay unanswered before it counts as a denial.
     pub approval_timeout: Duration,
+    /// How long a request waits for the person before it is answered with a ticket (see [`crate::pending`]).
+    pub approval_inline: Duration,
+    /// How long a prompt stays open for a caller that can wait for it with `approval_wait`.
+    pub approval_ticket_ttl: Duration,
     /// OpenAI API origin used by the tunnel (override only for tests).
     pub openai_base_url: String,
     /// The host has no display (`CODEMCP_BROWSER_HEADLESS`; tests and servers): Camoufox windows open headless.
@@ -74,6 +78,8 @@ impl Config {
                 .ok()
                 .and_then(|v| McpMode::parse(&v)),
             approval_timeout: env_ms("CODEMCP_APPROVAL_TIMEOUT_MS", 120_000),
+            approval_inline: env_ms("CODEMCP_APPROVAL_INLINE_MS", 20_000),
+            approval_ticket_ttl: env_ms("CODEMCP_APPROVAL_TICKET_TTL_MS", 600_000),
             openai_base_url: std::env::var("CODEMCP_OPENAI_BASE_URL")
                 .unwrap_or_else(|_| "https://api.openai.com".to_owned()),
             browser_headless: matches!(

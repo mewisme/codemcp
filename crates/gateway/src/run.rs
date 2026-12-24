@@ -204,6 +204,7 @@ pub async fn start_with(cfg: Config, options: StartOptions) -> Result<Running, S
             instructions: codemcp_prompts::instructions(true, fanout),
             search_description: tools::search_description(),
             prompt_note: codemcp_prompts::code_mode_note(),
+            also_public: &[crate::pending::WAIT_TOOL],
         })
         .map_err(StartError::Storage)?,
     );

@@ -143,6 +143,13 @@ export class OAuthRebind {
     for (const e of [...this.entries.values()]) e.cancel(why);
   }
 
+  /** Takes a page down whose request was answered elsewhere (Telegram). False when no such request waits here. */
+  withdraw(requestId: string): boolean {
+    const e = this.entries.get(requestId);
+    e?.cancel("answered elsewhere");
+    return e !== undefined;
+  }
+
   private life(req: RebindRequest): "ok" | "expired" | "workspace" {
     if (this.d.now() >= req.expiresAtUnixMs) return "expired";
     return this.d.current(req) ? "ok" : "workspace";

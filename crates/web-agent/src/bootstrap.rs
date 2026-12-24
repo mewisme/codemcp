@@ -87,9 +87,9 @@ pub fn build_bootstrap(input: &BootstrapInput<'_>) -> String {
         token = input.claim_token,
     ));
     out.push_str(if input.code_mode {
-        "\nThe CodeMCP connector is in code mode: it offers only `search` and `execute`. Call every tool named below as execute {\"action\":\"call\",\"tool\":\"<name>\",\"args\":{...}} (no code runtime is needed), and find other tools with search. If your tool list shows the named tools themselves, call them directly instead.\n"
+        "\nThe CodeMCP connector is in code mode: it offers only `search`, `execute` and `approval_wait`. Call every tool named below as execute {\"action\":\"call\",\"tool\":\"<name>\",\"args\":{...}} (no code runtime is needed), and find other tools with search. If your tool list shows the named tools themselves, call them directly instead.\n"
     } else {
-        "\nCall the tools named below directly. If your tool list shows only `search` and `execute`, call them as execute {\"action\":\"call\",\"tool\":\"<name>\",\"args\":{...}}.\n"
+        "\nCall the tools named below directly. If your tool list shows only `search`, `execute` and `approval_wait`, call them as execute {\"action\":\"call\",\"tool\":\"<name>\",\"args\":{...}}.\n"
     });
     let context = t.context.join(", ");
     out.push_str(&format!(

@@ -117,6 +117,30 @@ auto`, the mode, no arguments), and stopping one's own work never asks in any mo
 it ends every session grant. A prompt that is open when the mode changes is not approved by the change; and a mode that
 now refuses wins over an answer that arrives afterwards. Choosing Full Control needs the person's explicit confirmation.
 
+### Waiting for an approval
+
+MCP clients give up on a tool call after a time of their own, often sooner than you can answer. So a call waits for you inside its request
+for about 20 seconds only. After that:
+
+1. The client gets `status: pending_approval` with an `approvalId`. The prompt stays open in VS Code (and on Telegram, if you use it) for 10 minutes.
+2. The client calls `approval_wait` until you decided. When you allow the call, the gateway runs it once and the client collects the result.
+3. A client that repeats the call instead gets the same ticket: one prompt, one run. A client that disconnects does not take the prompt down;
+   a client that cancels the request does. When the workspace changes or the connection is revoked, the ticket ends and nothing runs.
+
+A ticket belongs to the client that made the call (and to the managed agent, if it was one); at most 8 are open per client, further calls wait
+inside their request. Tickets are kept in memory: after a gateway restart an id is unknown and the client is told to check the effect first.
+A client that has not fetched the current tool list does not know `approval_wait`, so its calls wait up to 2 minutes as before: refresh its tool list.
+A call made by code inside `execute` cannot outlive its cell, so its prompt closes with the cell's `timeoutMs`.
+
+**Moving a connection.** An OAuth connection belongs to the workspace it was approved for. When its client calls a tool after you activated
+another workspace, the call is refused and you are asked, in VS Code and on Telegram, whether the connection may follow. The client waits with `approval_wait`;
+the refused call is never run for it, because its paths belong to the old workspace.
+
+**Switching from Telegram.** An owner with *Switch to another open workspace* can activate any open VS Code window from `/workspace`. All
+connections follow without being asked about. It is refused while anything runs or waits for an approval. Every client known at that moment
+is told: its reads carry a notice, and its first call that changes something is returned once with `WorkspaceChanged` without running. Chats that share one
+connection count as one client, so only the first of them is stopped.
+
 ### Plan mode and work plans
 
 Plan mode is not a permission mode and changes none of the table above. `plan_mode_enter` restricts one main MCP session (to reading,

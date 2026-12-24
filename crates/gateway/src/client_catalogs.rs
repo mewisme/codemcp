@@ -68,6 +68,19 @@ impl ClientCatalogs {
         self.save(&records);
     }
 
+    /// Whether the last list this client fetched is one of `current`.
+    pub(crate) fn holds(&self, principal: &str, current: [&str; 2]) -> bool {
+        self.records()
+            .get(principal)
+            .and_then(|r| r.fingerprint.as_deref())
+            .is_some_and(|f| current.contains(&f))
+    }
+
+    /// Every client that ever fetched a list.
+    pub(crate) fn principals(&self) -> Vec<String> {
+        self.records().keys().cloned().collect()
+    }
+
     fn dismiss(&self, principal: &str, fingerprint: &str) {
         let mut records = self.records();
         records.entry(principal.to_owned()).or_default().dismissed = Some(fingerprint.to_owned());
@@ -99,7 +112,7 @@ fn label(principal: &str) -> &str {
 impl Hub {
     /// Whether the OpenAI tunnel has ever carried a tool call, going by the call history. Without a history to ask, a
     /// configured tunnel counts as used.
-    fn tunnel_used_before(&self) -> bool {
+    pub(crate) fn tunnel_used_before(&self) -> bool {
         let Some(store) = &self.trace.store else {
             return true;
         };

@@ -1367,6 +1367,13 @@ async fn a_live_message_refreshes_itself_until_the_person_navigates() {
 /// A rig whose window hangs on every approval prompt (a person who is not at the keyboard) and counts the prompts
 /// that are taken down again; one owner (user 111) may decide approvals from Telegram.
 async fn approver_rig(name: &str) -> (Rig, std::sync::Arc<std::sync::atomic::AtomicU64>) {
+    approver_rig_with(name, Duration::from_secs(10)).await
+}
+
+async fn approver_rig_with(
+    name: &str,
+    timeout: Duration,
+) -> (Rig, std::sync::Arc<std::sync::atomic::AtomicU64>) {
     use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
     let withdrawn = std::sync::Arc::new(AtomicU64::new(0));
     let counter = withdrawn.clone();
@@ -1383,7 +1390,7 @@ async fn approver_rig(name: &str) -> (Rig, std::sync::Arc<std::sync::atomic::Ato
             json!({"content": [{"type": "text", "text": "done"}], "structuredContent": {"tool": e.payload["tool"]}}),
         )),
     });
-    let r = rig_with(name, responder, Some(Duration::from_secs(10))).await;
+    let r = rig_with(name, responder, Some(timeout)).await;
     r.w1.register("/proj/a").await;
     r.w1.activate().await;
     r.pair(111).await;
@@ -1602,6 +1609,77 @@ async fn releasing_the_workspace_needs_its_capability_and_a_second_tap() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn switching_the_workspace_waits_for_open_work_and_tells_a_local_client_once() {
+    let (r, _) = approver_rig("tg-switch").await;
+    r.w2.register("/proj/b").await;
+    let lease = |r: &Rig| r.gw.hub.lease().unwrap().window_id;
+    r.fake.push_private_message(111, "/workspace");
+    r.says(111, "Active workspace").await;
+    let ws = r
+        .fake
+        .sent_messages()
+        .into_iter()
+        .rfind(|m| m.text.contains("Active workspace"))
+        .unwrap();
+    // Other open projects are not even named without the capability.
+    assert!(!ws.text.contains("w2"), "{}", ws.text);
+    ok(
+        &r.w1,
+        "telegram.features.set",
+        json!({"id": "workspace.activate", "enabled": true, "confirm": true}),
+    )
+    .await;
+    ok(
+        &r.w1,
+        "telegram.accounts.update",
+        json!({"userId": "111", "role": "owner", "overrides": {"approvals.decide": true, "workspace.activate": true}}),
+    )
+    .await;
+    // Opens the screen afresh, taps the window and confirms; returns what the bot says.
+    let switch = || async {
+        let cb = r.press(111, ws.message_id, "n:ws");
+        r.answered(&cb).await;
+        let m = r.message(111, ws.message_id).unwrap();
+        let pick = button(&m, "Switch to w2").expect("the other window is offered");
+        let cb = r.press(111, ws.message_id, &pick);
+        r.answered(&cb).await;
+        let m = r.message(111, ws.message_id).unwrap();
+        let yes = button(&m, "Yes, do it").unwrap();
+        let cb = r.press(111, ws.message_id, &yes);
+        r.answered(&cb).await;
+        r.message(111, ws.message_id).unwrap().text
+    };
+    let m = std::sync::Arc::new(mcp(&r.dir));
+    let edit = json!({"path": "a.txt", "edits": [{"oldText": "a", "newText": "b"}]});
+    let call = {
+        let (m, edit) = (m.clone(), edit.clone());
+        tokio::spawn(async move { mcp_call(&m, "edit_file", edit).await })
+    };
+    let msg = decision_message(&r, 111).await;
+    let said = switch().await;
+    assert!(said.contains("waiting for an approval"), "{said}");
+    assert_eq!(lease(&r).as_deref(), Some("w1"));
+    let cb = r.press(111, msg.message_id, &button(&msg, "Deny").unwrap());
+    r.answered(&cb).await;
+    call.await.unwrap();
+
+    let said = switch().await;
+    assert!(said.contains("now: w2"), "{said}");
+    assert_eq!(lease(&r).as_deref(), Some("w2"));
+    let read = mcp_call(&m, "read_file", json!({"path": "a.txt"})).await;
+    assert_eq!(read["isError"], false, "{read}");
+    assert!(read["content"].to_string().contains("switched CodeMCP"));
+    let first = mcp_call(&m, "edit_file", edit).await;
+    assert_eq!(
+        first["structuredContent"]["error"]["code"], "WorkspaceChanged",
+        "{first}"
+    );
+    let read = mcp_call(&m, "read_file", json!({"path": "a.txt"})).await;
+    assert!(!read["content"].to_string().contains("switched CodeMCP"));
+    r.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_failed_tool_call_is_reported_with_what_failed_and_why() {
     let responder: Responder = std::sync::Arc::new(|e| match e.method.as_deref() {
         Some("host.exec") => Some(Err((
@@ -1726,4 +1804,226 @@ async fn a_press_from_another_user_or_on_another_message_decides_nothing() {
     assert!(!r.answered(&cb).await.alert);
     assert_eq!(call.await.unwrap()["isError"], false);
     r.stop();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dropped_messages_are_answered_once_per_window() {
+    let dir = temp_state_dir("tg-rate-reply");
+    let fake = FakeTelegram::start(TOKEN, BOT_ID, "codemcp_test_bot").await;
+    let gw = start_with(
+        cfg(&dir),
+        StartOptions {
+            telegram: TelegramSeams {
+                rate_max: Some(2),
+                ..seams(&fake.base_url())
+            },
+            ..StartOptions::default()
+        },
+    )
+    .await
+    .unwrap();
+    let w = Client::connect(&dir, "w1", ok_responder()).await;
+    ok(&w, "telegram.setCredential", json!({"token": TOKEN})).await;
+    ok(&w, "telegram.configure", json!({"enabled": true})).await;
+    let replies = |chat: i64| {
+        fake.sent_messages()
+            .into_iter()
+            .filter(|m| m.chat_id == chat)
+            .map(|m| m.text)
+            .collect::<Vec<_>>()
+    };
+    for _ in 0..8 {
+        fake.push_private_message(555, "/status");
+    }
+    // A press that is dropped is still answered, without a second notice.
+    fake.push_callback_on(555, "cb-dropped", "n:st", 1);
+    until("the dropped press to be answered", || async {
+        fake.answered_callbacks()
+            .iter()
+            .any(|a| a.id == "cb-dropped")
+    })
+    .await;
+    // Updates are handled in order, so this reply means all of the above were.
+    fake.push_private_message(556, "/status");
+    until("the later chat to be answered", || async {
+        !replies(556).is_empty() && replies(555).len() >= 3
+    })
+    .await;
+    let got = replies(555);
+    assert_eq!(got.len(), 3, "{got:?}");
+    assert_eq!(
+        got.iter().filter(|t| t.contains("Slow down")).count(),
+        1,
+        "{got:?}"
+    );
+    let pressed = fake.answered_callbacks();
+    let pressed = pressed.iter().find(|a| a.id == "cb-dropped").unwrap();
+    assert!(
+        pressed.text.as_deref().is_none_or(str::is_empty),
+        "{pressed:?}"
+    );
+    w.close();
+    gw.shutdown().await;
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dead_menu_button_shows_its_screen_again_and_does_not_act() {
+    let r = rig("tg-dead-button").await;
+    r.w1.register("/proj/a").await;
+    r.w1.activate().await;
+    r.pair(111).await;
+    ok(
+        &r.w1,
+        "telegram.features.set",
+        json!({"id": "workspace.release", "enabled": true, "confirm": true}),
+    )
+    .await;
+    ok(
+        &r.w1,
+        "telegram.accounts.update",
+        json!({"userId": "111", "role": "owner", "overrides": {"workspace.release": true}}),
+    )
+    .await;
+    let lease =
+        || async { r.w1.request("coordinator.status", json!({})).await.payload["lease"].clone() };
+    let before = lease().await;
+    r.fake.push_private_message(111, "/workspace");
+    until("the release buttons", || async {
+        r.last_message(111)
+            .is_some_and(|m| button(&m, "Release").is_some())
+    })
+    .await;
+    let id = r.last_message(111).unwrap().message_id;
+    let shown = || r.message(111, id).unwrap();
+    let release = button(&shown(), "Release").unwrap();
+    assert!(release.ends_with(":ws"), "{release}");
+    r.answered(&r.press(111, id, &release)).await;
+    assert!(button(&shown(), "Yes").is_some());
+    // The same button again: it is used up.
+    let answer = r.answered(&r.press(111, id, &release)).await;
+    assert!(
+        answer.text.as_deref().unwrap_or("").contains("expired"),
+        "{answer:?}"
+    );
+    let fresh = button(&shown(), "Release").expect("the workspace screen is back");
+    assert_ne!(fresh, release);
+    assert!(button(&shown(), "Yes").is_none(), "nothing was re-armed");
+    assert_eq!(lease().await, before);
+    r.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_expired_decision_button_decides_nothing_and_is_not_rearmed() {
+    let (r, _) = approver_rig("tg-decide-expired").await;
+    let m = mcp(&r.dir);
+    let call = tokio::spawn(async move {
+        mcp_call(
+            &m,
+            "edit_file",
+            json!({"path": "a.txt", "edits": [{"oldText": "a", "newText": "b"}]}),
+        )
+        .await
+    });
+    let msg = decision_message(&r, 111).await;
+    let once = button(&msg, "Allow once").unwrap();
+    let result = call.await.unwrap();
+    assert_eq!(result["isError"], true, "{result}");
+    until("the buttons to come down", || async {
+        button(&r.message(111, msg.message_id).unwrap(), "Deny").is_none()
+    })
+    .await;
+    assert!(r.answered(&r.press(111, msg.message_id, &once)).await.alert);
+    let after = r.message(111, msg.message_id).unwrap();
+    assert!(
+        buttons(&after).iter().all(|b| {
+            b["callback_data"]
+                .as_str()
+                .is_none_or(|d| !d.starts_with("d:") && !d.starts_with("x:"))
+        }),
+        "{after:?}"
+    );
+    r.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_restart_takes_down_the_buttons_of_a_request_it_never_decided() {
+    // A long approval timeout: the request is still open when the gateway goes away.
+    let (r, _) = approver_rig_with("tg-decide-restart", Duration::from_secs(120)).await;
+    let m = mcp(&r.dir);
+    let call = tokio::spawn(async move {
+        mcp_call(
+            &m,
+            "edit_file",
+            json!({"path": "a.txt", "edits": [{"oldText": "a", "newText": "b"}]}),
+        )
+        .await
+    });
+    let msg = decision_message(&r, 111).await;
+    let db = r.dir.join("telegram.db");
+    let open = || {
+        codemcp_telegram::store::Store::open(&db)
+            .unwrap()
+            .open_decisions()
+            .unwrap()
+    };
+    until("the open message to be stored", || async {
+        open().len() == 1
+    })
+    .await;
+    let Rig {
+        mut dir,
+        fake,
+        gw,
+        w1,
+        w2,
+    } = r;
+    gw.shutdown().await;
+    assert_eq!(open()[0].message_id, msg.message_id);
+    // Stopping inside one runtime cannot kill the first gateway's tasks, so the next start reads a copy of the
+    // database as a killed process would have left it.
+    let killed = temp_state_dir("tg-decide-restarted");
+    for name in ["telegram.db", "telegram.db-wal"] {
+        if dir.join(name).exists() {
+            std::fs::copy(dir.join(name), killed.join(name)).unwrap();
+        }
+    }
+    let old = std::mem::replace(&mut dir, killed);
+    let db = dir.join("telegram.db");
+    let open = || {
+        codemcp_telegram::store::Store::open(&db)
+            .unwrap()
+            .open_decisions()
+            .unwrap()
+    };
+
+    let gw = boot(&dir, &fake).await;
+    let w = Client::connect(&dir, "w1", ok_responder()).await;
+    ok(&w, "telegram.setCredential", json!({"token": TOKEN})).await;
+    let shown = || {
+        fake.sent_messages()
+            .into_iter()
+            .find(|m| m.chat_id == 111 && m.message_id == msg.message_id)
+            .unwrap()
+    };
+    until("the old message to be edited", || async {
+        shown().text.contains("gateway restarted") && open().is_empty()
+    })
+    .await;
+    assert!(buttons(&shown()).is_empty());
+    let edits = fake
+        .recorded_calls()
+        .iter()
+        .filter(|(method, args)| {
+            method == "editMessageText" && args["message_id"] == msg.message_id
+        })
+        .count();
+    assert_eq!(edits, 1);
+    call.abort();
+    w1.close();
+    w2.close();
+    w.close();
+    gw.shutdown().await;
+    let _ = std::fs::remove_dir_all(dir);
+    let _ = std::fs::remove_dir_all(old);
 }

@@ -125,6 +125,8 @@ pub trait Backend: Send + Sync {
     /// The caller was just sent the tool list of `mode`, identified by `fingerprint`
     /// ([`McpServer::catalog_fingerprint`]).
     fn tools_listed(&self, _ctx: &CallCtx, _fingerprint: &str, _mode: McpMode) {}
+    /// The client cancelled request `request_id` of its session (`notifications/cancelled`).
+    fn request_cancelled(&self, _caller: &str, _session: &str, _request_id: &str) {}
     /// Runs a tool. Arguments are already schema-validated.
     fn call_tool<'a>(
         &'a self,
@@ -253,6 +255,15 @@ fn advertised(t: &ToolDef) -> Value {
     })
 }
 
+/// A JSON-RPC id as text.
+fn id_text(id: &Value) -> Option<String> {
+    match id {
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
 fn supported_versions() -> Vec<&'static str> {
     std::iter::once(MODERN_VERSION)
         .chain(LEGACY_VERSIONS)
@@ -282,13 +293,15 @@ pub struct CodeMode {
     pub search_description: &'static str,
     /// Put before every workflow prompt in code mode, whose text names native tools.
     pub prompt_note: &'static str,
+    /// Native tools that are public in code mode too, under their own name.
+    pub also_public: &'static [&'static str],
 }
 
 struct CodeFacade {
     mode: ModeCell,
     instructions: String,
     prompt_note: &'static str,
-    /// `search` and the public `execute`, in the order code mode lists them.
+    /// `search`, the public `execute` and the native tools that stay public, in the order code mode lists them.
     tools: Registry,
 }
 
@@ -322,7 +335,7 @@ impl McpServer {
             .registry
             .tool(EXECUTE_TOOL)
             .ok_or_else(|| format!("the registry has no {EXECUTE_TOOL} tool"))?;
-        let tools = vec![
+        let mut tools = vec![
             ToolDef {
                 name: SEARCH_TOOL,
                 title: "Search tools",
@@ -338,6 +351,13 @@ impl McpServer {
                 category: run.category,
             },
         ];
+        for name in code.also_public {
+            let t = self.registry.tool(name);
+            tools.push(
+                t.ok_or_else(|| format!("the registry has no {name} tool"))?
+                    .clone(),
+            );
+        }
         self.code = Some(CodeFacade {
             mode: ModeCell::new(code.mode),
             instructions: code.instructions,
@@ -380,10 +400,15 @@ impl McpServer {
         }
     }
 
-    /// The `tools/list` entries of `mode`; `shown` filters the native tools of direct mode.
+    /// The `tools/list` entries of `mode`; `shown` filters the native tools (the two facade tools are always listed).
     fn advertised_tools(&self, mode: McpMode, shown: impl Fn(&ToolDef) -> bool) -> Vec<Value> {
         match (&self.code, mode) {
-            (Some(c), McpMode::Code) => c.tools.tools().map(advertised).collect(),
+            (Some(c), McpMode::Code) => c
+                .tools
+                .tools()
+                .filter(|t| matches!(t.name, SEARCH_TOOL | EXECUTE_TOOL) || shown(t))
+                .map(advertised)
+                .collect(),
             (code, _) => self
                 .registry
                 .tools()
@@ -514,12 +539,20 @@ impl McpServer {
             );
         }
         let Some(id) = id else {
-            return self.notification(ing, method);
+            return self.notification(ing, method, &params);
         };
         self.request(ing, id, method, &params).await
     }
 
-    fn notification(&self, ing: &Ingress<'_>, method: &str) -> Reply {
+    fn notification(&self, ing: &Ingress<'_>, method: &str, params: &Value) -> Reply {
+        // Request ids are unique within one session only, so a cancellation without a session names nothing.
+        if method == "notifications/cancelled"
+            && let Some(s) = ing.session
+            && self.sessions.touch(s, ing.caller).is_ok()
+            && let Some(id) = params.get("requestId").and_then(id_text)
+        {
+            self.backend.request_cancelled(ing.caller, s, &id);
+        }
         if method == "notifications/initialized"
             && let Some(s) = ing.session
             && self.sessions.mark_initialized(s, ing.caller).is_err()
@@ -565,10 +598,7 @@ impl McpServer {
             caller: ing.caller.to_owned(),
             transport: ing.transport.to_owned(),
             era,
-            request_id: match &id {
-                Value::String(s) => s.clone(),
-                other => other.to_string(),
-            },
+            request_id: id_text(&id).unwrap_or_default(),
             scopes: ing.scopes.map(<[Category]>::to_vec),
             session: if era == Era::Legacy && ing.session.is_some() {
                 ing.session.map(str::to_owned)
@@ -956,7 +986,7 @@ impl McpServer {
                 SEARCH_TOOL if mode == McpMode::Code => {
                     return self.search(ctx, id, &args, era, &c.tools);
                 }
-                _ if mode == McpMode::Code => {
+                _ if mode == McpMode::Code && c.tools.tool(name).is_none() => {
                     return err(
                         200,
                         id,

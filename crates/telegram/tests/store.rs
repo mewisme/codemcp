@@ -623,12 +623,12 @@ fn migration_sets_version_and_reopen_is_a_noop() {
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap()
     };
-    assert_eq!(version(&path), 2);
+    assert_eq!(version(&path), 3);
     let s = Store::open(&path).unwrap();
     let st = s.settings().unwrap();
     assert!(st.enabled);
     assert_eq!(st.revision, 1);
-    assert_eq!(version(&path), 2);
+    assert_eq!(version(&path), 3);
     drop(s);
     let c = rusqlite::Connection::open(&path).unwrap();
     c.pragma_update(None, "user_version", 99).unwrap();

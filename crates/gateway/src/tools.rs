@@ -604,6 +604,13 @@ fn catalogue() -> Vec<ToolDef> {
             category: Category::Control,
         },
         ToolDef {
+            name: crate::pending::WAIT_TOOL,
+            title: "Wait for approval",
+            description: doc(crate::pending::WAIT_TOOL),
+            input_schema: json!({"type": "object", "properties": {"approvalId": {"type": "string", "minLength": 1, "maxLength": 64, "description": "The id a call returned with status `pending_approval`. Omit to list your open approvals."}, "timeoutMs": {"type": "integer", "minimum": 0, "maximum": crate::pending::WAIT_MAX_MS, "description": "How long this call may wait. Default 20000."}}, "required": [], "additionalProperties": false}),
+            category: Category::Read,
+        },
+        ToolDef {
             name: "resource_read",
             title: "Read resource",
             description: doc("resource_read"),

@@ -7,7 +7,7 @@ CodeMCP presents its tools to MCP clients in one of two modes. A mode decides wh
 
 | Mode | Public tools | Use it when |
 | --- | --- | --- |
-| `code` (default) | `search` and `execute` | you want less tool-list context: the client finds a tool when it needs it, and can batch calls in code |
+| `code` (default) | `search`, `execute` and [`approval_wait`](../guides/permissions-and-operations.md#waiting-for-an-approval) | you want less tool-list context: the client finds a tool when it needs it, and can batch calls in code |
 | `direct` | every native tool, including [`execute`](eval.md) | the client prefers to invoke each tool by name |
 
 The design follows the discovery plus code execution idea that Cloudflare described as Code Mode. It is CodeMCP's own

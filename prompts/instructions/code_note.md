@@ -1,1 +1,1 @@
-Code mode: only search and execute are public. Run each tool named below with execute {"action":"call","tool":"<name>","args":{...}} (find its schema with search), or through tool.* inside execute code. Do not call it directly.
+Code mode: only search, execute and approval_wait are public. Run each tool named below with execute {"action":"call","tool":"<name>","args":{...}} (find its schema with search), or through tool.* inside execute code. Do not call it directly.

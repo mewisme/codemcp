@@ -227,6 +227,7 @@ Gateway kiểm tra workspace/generation trùng agent trước dispatch; envelope
 - `skill_list`/`skill_read` có SKILL.md revision; `skill_read` với `expectedRevision` cũ vẫn trả nhưng `outdated:true`. Precedence: project roots trước personal, `.github` > `.claude` > `.agents`, bản bị che liệt kê trong `shadows`.
 - `memory_update`/`memory_delete` nhận `expectedRevision`; revision cũ → `Conflict`, không thay đổi.
 - `project_context` chứa `digest` cho từng source, result có `revision`. `mode:"manifest"` chỉ trả digest; `mode:"delta"` + `known` chỉ trả phần đổi, phần còn lại ở `unchanged`. Editor/diagnostic không cache nên unsaved buffer xuất hiện ngay trong delta.
+- `approval_wait` chờ quyết định của chủ sở hữu cho lời gọi đã trả `pending_approval` rồi trả kết quả của lời gọi đó; không truyền id thì liệt kê các phê duyệt đang mở của bạn. Cũng công khai ở code mode. Xem [Chờ phê duyệt](../guides/permissions-and-operations.md#chờ-phê-duyệt).
 - `resource_read` đọc `codemcp://` (skills, memory, agents, processes/output, proposals/plans, Git, changes, artifacts, workspace, capabilities, help) theo trang UTF-8 kèm MIME và checksum. `offset`/`maxBytes`/`expectedChecksum` bảo đảm không trộn version; đổi revision → `Conflict` không page. URI chỉ là tên, không cấp capability hoặc tự chọn tool. Đọc theo tool read-only cố định với owner/root/activation checks ([Resources](resources.md)). `resource_list` chỉ liệt kê shape.
 
 ## Reviews

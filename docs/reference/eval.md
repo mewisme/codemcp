@@ -8,7 +8,7 @@ kernels. Everything runs in the workspace host (local, SSH, WSL or container), n
 itself.
 
 The tool was called `eval` in earlier releases; there is no alias. `execute` also has a second action, `call`, which invokes one
-native tool without starting a runtime. In [code mode](mcp-modes.md), the default, clients see only `search` and `execute`; this
+native tool without starting a runtime. In [code mode](mcp-modes.md), the default, clients see only `search`, `execute` and `approval_wait`; this
 page describes running code (`action: "run"`, the default).
 
 ## Trust: this is arbitrary code execution

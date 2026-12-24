@@ -872,6 +872,7 @@ export function gatewayLocalPathClasses(): [string, PathClass][] {
     ["agent_complete", "pure"],
     ["agent_fanout", "pure"],
     ["agent_reasoning", "pure"],
+    ["approval_wait", "pure"],
     ["plan_mode_enter", "pure"],
     ["browser_actionables", "unconfinable"],
     ["browser_activate", "unconfinable"],

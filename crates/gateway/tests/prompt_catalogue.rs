@@ -76,9 +76,10 @@ fn descriptions_never_grow_past_what_the_rust_literals_cost() {
     // every connection, so the migration must not cost more; detail belongs in the guides. The 30 tools that make the
     // browser contract complete (tabs, scripts, input devices, reading, storage, observation) added 2 900 bytes. Later browser,
     // agent and memory tools and the 19 work plan tools (4 140 bytes, none over 550) brought it to 37 008. `agent_poll`
-    // (replacing `agent_wait`), the `learn` tool and the longer agent guidance brought it to 38 135.
+    // (replacing `agent_wait`), the `learn` tool and the longer agent guidance brought it to 38 135, and `approval_wait` to
+    // 38 700.
     let total: usize = tools().iter().map(|t| t.description.len()).sum();
-    assert!(total <= 38_200, "tool descriptions total {total} bytes");
+    assert!(total <= 38_750, "tool descriptions total {total} bytes");
     assert!(
         tools().iter().all(|t| t.description.len() <= 1_200),
         "one description is too long; move detail to a guide"

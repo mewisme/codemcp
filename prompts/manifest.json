@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "digest": "1251bf38dd5f0c435374a24bf713c6948a71942ea2e7aae669a154535e51cfee",
+  "digest": "a2ae37266b49c8489e79546168b3112275fefc6f61e903b0b95d25ea5d3a4347",
   "tools": [
     {
       "name": "agent_cancel",
@@ -61,6 +61,11 @@
       "name": "agent_spawn",
       "revision": "085d004e4fe1c9b696a968c780d608ae43c5c6aea331df5306e658d44654494d",
       "bytes": 1174
+    },
+    {
+      "name": "approval_wait",
+      "revision": "ee429b1dde9bf1fe4f125137f7771afc88f8bc9d359da9ebbe7e3d9d5692574a",
+      "bytes": 518
     },
     {
       "name": "artifact_read",
@@ -1094,8 +1099,8 @@
         "eval/jobs"
       ],
       "template": false,
-      "revision": "e6a0eaabb98a49c02d6068caccad08ab849547838d581afa7d589f1aaf794934",
-      "bytes": 4112
+      "revision": "d84a480b5f55d05369e053465f321e3ee9c44bf6cc6850ac62ac88f378b02fc5",
+      "bytes": 4129
     },
     {
       "id": "experiments/overview",
@@ -1209,8 +1214,8 @@
         "status"
       ],
       "template": false,
-      "revision": "f11284fa1ab19f664564a57fcbb6391aa208bc0b4f2604c7d8f63d85f39e85b9",
-      "bytes": 4061
+      "revision": "800425ab8ae6ed6ac4509212f6ce133f7dd47b3fab91c08707be236e66c57e5f",
+      "bytes": 4078
     },
     {
       "id": "memory/provenance",
@@ -1246,7 +1251,8 @@
         "test_status",
         "test_cancel",
         "debug_launch",
-        "artifact_read"
+        "artifact_read",
+        "approval_wait"
       ],
       "guides": [
         "processes/commands",
@@ -1254,8 +1260,8 @@
         "debug/overview"
       ],
       "template": false,
-      "revision": "37e4779d4e8e4df9a489bbd776323a12fe621c562a45f8a43706f8dde5421afb",
-      "bytes": 7005
+      "revision": "fdc6dff1e07aafdf06515b484bc3e8a486050acf862dcac58d13240388636992",
+      "bytes": 8657
     },
     {
       "id": "plans/workflow",
@@ -1674,7 +1680,7 @@
         },
         {
           "name": "code",
-          "description": "The gateway is in code mode (only search and execute are public).",
+          "description": "The gateway is in code mode (only search, execute and approval_wait are public).",
           "required": false
         }
       ],
@@ -1682,25 +1688,25 @@
         "problem_trace",
         "get_diagnostics"
       ],
-      "revision": "30b0996cbda5fee48f5fb1d67286f01823631c954f062f52eaf4e69e3f35a365",
-      "bytes": 1434
+      "revision": "63efafd41b2f0d067ecb89b2298d6c64342068be6a4daf2ee2c3a361391e5a14",
+      "bytes": 1469
     }
   ],
   "instructions": [
     {
       "name": "code",
-      "revision": "dc165eb1487d84f5a60232f0e4b50b15b79280b84717478827f504d4db7e69ff",
-      "bytes": 881
+      "revision": "e832886945fafa7a88f2e8cc717f5c6ecb5c2e20e75b95fcd678479a635d9a0c",
+      "bytes": 896
     },
     {
       "name": "code_note",
-      "revision": "5d07e3046c580bc1632a22d70407d0dee42c6595ed0fec465bf368df49a62868",
-      "bytes": 227
+      "revision": "933fc9d1c51d0d833d88601b8efd853fbe9926f98136e5cad22206571998155d",
+      "bytes": 242
     },
     {
       "name": "common",
-      "revision": "2cb98102ef15760a79ae372fdc6d1abba5f4319f8ef0414127f033739bf8ceea",
-      "bytes": 619
+      "revision": "744e9f70959c92117fbcf5f1a39c9a9d51c22f1df1f9b4c446faee96b137cbdf",
+      "bytes": 773
     },
     {
       "name": "direct",

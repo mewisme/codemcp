@@ -21,9 +21,9 @@ use super::ui::screens::Ctx;
 use super::ui::{L, View, esc, id_fits};
 use super::{TelegramManager, now_ms, registry};
 use crate::governance::Decision;
-use codemcp_telegram::api::InlineButton;
+use codemcp_telegram::api::{Client, InlineButton};
 use codemcp_telegram::format;
-use codemcp_telegram::store::{Account, AccountStatus, NotifyMode};
+use codemcp_telegram::store::{Account, AccountStatus, DecisionMessage, NotifyMode};
 use serde_json::Value;
 use std::sync::Arc;
 use tokio::sync::oneshot;
@@ -32,6 +32,9 @@ use tokio::sync::oneshot;
 const CHUNK: usize = 3400;
 /// How many messages of preview text one request may take.
 const MAX_CHUNKS: usize = 6;
+/// The stored kind of an approval's decision message. A second kind of decision gets its own name and uses the
+/// same remember, forget and restart handling.
+const KIND_APPROVAL: &str = "approval";
 
 /// What an approval request is about, as the gateway knows it.
 pub(crate) struct ApprovalNotice {
@@ -47,10 +50,32 @@ pub(crate) struct ApprovalNotice {
     /// What a session grant would cover; `None` when only "allow once" is offered.
     pub session_label: Option<&'static str>,
     pub expires_ms: i64,
+    /// The request is to move a connection to the active workspace, not a tool call.
+    pub rebind: Option<RebindNotice>,
+}
+
+/// A connection that asks to follow the owner to the active workspace.
+pub(crate) struct RebindNotice {
+    pub client: String,
+    pub scopes: Vec<String>,
+    /// Short, path-free names.
+    pub from: Option<String>,
+    pub to: String,
+}
+
+impl ApprovalNotice {
+    /// What the message calls the request.
+    fn title(&self, l: L) -> String {
+        match &self.rebind {
+            Some(_) => l.m("prompt.move_connection").to_owned(),
+            None => self.tool.clone(),
+        }
+    }
 }
 
 /// One chat a request was sent to.
 pub(crate) struct Recipient {
+    bot_id: i64,
     pub user_id: i64,
     pub chat_id: i64,
     /// The message holding the decision buttons, once it is sent. A press counts only on this message.
@@ -149,7 +174,33 @@ fn pieces(text: &str) -> Vec<String> {
     out
 }
 
+fn rebind_plan(l: L, r: &RebindNotice) -> Plan {
+    let mut head = format!("<b>🛡 {}</b>\n", l.m("prompt.move_connection"));
+    for (label, value) in [
+        ("prompt.move_client", r.client.as_str()),
+        ("prompt.move_scopes", &r.scopes.join(", ")),
+        ("prompt.move_from", r.from.as_deref().unwrap_or("—")),
+        ("prompt.move_to", r.to.as_str()),
+    ] {
+        head.push_str(&format!(
+            "{}: <b>{}</b>\n",
+            l.m(label),
+            esc(&visible(value), 120)
+        ));
+    }
+    head.push_str(l.m("prompt.move_effect"));
+    Plan {
+        head,
+        chunks: Vec::new(),
+        complete: true,
+        digest: None,
+    }
+}
+
 fn plan(l: L, n: &ApprovalNotice, workspace: Option<&str>) -> Plan {
+    if let Some(r) = &n.rebind {
+        return rebind_plan(l, r);
+    }
     let mut head = format!("<b>🛡 {}</b>\n", l.m("prompt.approval_needed"));
     head.push_str(&format!(
         "<b>{}</b> · {} · {} {}\n",
@@ -251,7 +302,7 @@ fn plan(l: L, n: &ApprovalNotice, workspace: Option<&str>) -> Plan {
 /// The decision message. `allow` is whether the Allow buttons are offered: the request is complete and every
 /// message of it was delivered to this chat; otherwise only Deny is shown, with a warning.
 fn decision_view(l: L, n: &ApprovalNotice, p: &Plan, allow: bool, now: i64) -> View {
-    let mut html = format!("<b>🛡 {}</b>", esc(&n.tool, 60));
+    let mut html = format!("<b>🛡 {}</b>", esc(&n.title(l), 60));
     if let Some(d) = &p.digest {
         html.push_str(&format!("\n<code>{}</code>", esc(d, 80)));
     }
@@ -279,7 +330,15 @@ fn decision_view(l: L, n: &ApprovalNotice, p: &Plan, allow: bool, now: i64) -> V
     let id = &n.approval_id;
     if allow {
         let mut row = vec![
-            InlineButton::callback(l.m("prompt.allow_once"), format!("d:o:{id}")).styled("success"),
+            InlineButton::callback(
+                l.m(if n.rebind.is_some() {
+                    "prompt.move_allow"
+                } else {
+                    "prompt.allow_once"
+                }),
+                format!("d:o:{id}"),
+            )
+            .styled("success"),
         ];
         if n.session_label.is_some() {
             row.push(InlineButton::callback(
@@ -364,6 +423,7 @@ impl TelegramManager {
         let recipients: Vec<Recipient> = accounts
             .iter()
             .map(|a| Recipient {
+                bot_id: a.bot_id,
                 user_id: a.user_id,
                 chat_id: a.chat_id,
                 message_id: None,
@@ -397,17 +457,17 @@ impl TelegramManager {
     }
 
     async fn send_approval(self: Arc<Self>, n: ApprovalNotice, workspace: Option<String>) {
-        let targets: Vec<(i64, i64, bool)> = {
+        let targets: Vec<(i64, i64, i64, bool)> = {
             let g = self.lock();
             let Some(e) = g.approvals.get(&n.approval_id) else {
                 return;
             };
             e.recipients
                 .iter()
-                .map(|r| (r.user_id, r.chat_id, r.vi))
+                .map(|r| (r.bot_id, r.user_id, r.chat_id, r.vi))
                 .collect()
         };
-        for (user_id, chat_id, vi) in targets {
+        for (bot_id, user_id, chat_id, vi) in targets {
             let l = L { vi };
             let p = plan(l, &n, workspace.as_deref());
             if self
@@ -435,6 +495,10 @@ impl TelegramManager {
             else {
                 continue;
             };
+            // Stored before the message id is published, so whoever settles the request forgets it afterwards.
+            if let Some(store) = &self.store {
+                let _ = store.remember_decision(bot_id, chat_id, message_id, KIND_APPROVAL);
+            }
             let late = {
                 let mut g = self.lock();
                 match g.approvals.get_mut(&n.approval_id) {
@@ -461,7 +525,50 @@ impl TelegramManager {
                     &format!("<i>{}</i>", l.m("prompt.no_longer_waiting_it_was_decided")),
                 );
                 let _ = self.edit_view(chat_id, message_id, &v).await;
+                self.forget_decision(bot_id, chat_id, message_id);
             }
+        }
+    }
+
+    fn forget_decision(&self, bot_id: i64, chat_id: i64, message_id: i64) {
+        if let Some(store) = &self.store {
+            let _ = store.forget_decision(bot_id, chat_id, message_id);
+        }
+    }
+
+    /// Decision messages an earlier run never settled: say so, take the buttons down and forget them. One try
+    /// each; a message that cannot be edited is forgotten all the same.
+    pub(super) async fn close_leftovers(
+        &self,
+        client: Client,
+        bot_id: i64,
+        leftovers: Vec<DecisionMessage>,
+    ) {
+        for d in leftovers {
+            // Another bot's message ids mean nothing to this one.
+            if d.bot_id == bot_id {
+                // These are private chats: the chat id is the user id.
+                let language = self
+                    .store
+                    .as_ref()
+                    .and_then(|s| s.account(bot_id, d.chat_id).ok().flatten())
+                    .and_then(|a| a.language_code);
+                let l = L {
+                    vi: format::is_vi(self.lang(language.as_deref()).as_deref()),
+                };
+                let _ = tokio::time::timeout(
+                    super::SEND_TIMEOUT,
+                    client.edit_message_text(
+                        d.chat_id,
+                        d.message_id,
+                        l.m("prompt.gateway_restarted"),
+                        None,
+                        None,
+                    ),
+                )
+                .await;
+            }
+            self.forget_decision(d.bot_id, d.chat_id, d.message_id);
         }
     }
 
@@ -474,6 +581,7 @@ impl TelegramManager {
             let Some(message_id) = r.message_id else {
                 continue;
             };
+            self.forget_decision(r.bot_id, r.chat_id, message_id);
             let l = L { vi: r.vi };
             let v = settled_view(
                 l,
@@ -592,6 +700,7 @@ impl TelegramManager {
         let who = esc(&account.first_name, 30);
         for r in recipients {
             let Some(mid) = r.message_id else { continue };
+            self.forget_decision(r.bot_id, r.chat_id, mid);
             let rl = L { vi: r.vi };
             let line = if !delivered {
                 rl.m("prompt.no_longer_waiting_it_was_decided").to_owned()
@@ -639,7 +748,27 @@ mod tests {
             has_subject: subject,
             session_label: Some("Allow this exact command for the session"),
             expires_ms: 0,
+            rebind: None,
         }
+    }
+
+    #[test]
+    fn a_move_names_both_workspaces_and_offers_no_session_grant() {
+        let mut n = notice(Vec::new(), None, false);
+        n.session_label = None;
+        n.rebind = Some(RebindNotice {
+            client: "Chat\u{202E}GPT".into(),
+            scopes: vec!["read".into(), "write".into()],
+            from: Some("workspace …1234".into()),
+            to: "api <server>".into(),
+        });
+        let l = L { vi: false };
+        let p = plan(l, &n, None);
+        assert!(p.complete);
+        assert!(p.head.contains("api &lt;server&gt;") && p.head.contains("…1234"));
+        assert!(p.head.contains("read, write") && p.head.contains("\\u{202E}"));
+        let v = decision_view(l, &n, &p, true, 0);
+        assert_eq!(v.rows.iter().map(Vec::len).sum::<usize>(), 2);
     }
 
     #[test]

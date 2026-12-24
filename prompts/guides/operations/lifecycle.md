@@ -11,6 +11,7 @@ tools:
   - test_cancel
   - debug_launch
   - artifact_read
+  - approval_wait
 guides:
   - processes/commands
   - processes/tests
@@ -31,6 +32,20 @@ Prefer the call that returns an id and a status tool over one call that waits fo
 
 Every call has a deadline: 30 seconds for ordinary tools, the command timeout plus 15 seconds for `run_command` and `test_run` (the timeout counts at most 10 minutes there), the cell timeout plus a margin for `execute`, and the wait time plus 15 seconds for `agent_poll`. A call that has not finished by then fails with `DeadlineExceeded`. Starting a resource (`process_start`, `test_run` with `wait: false`, `debug_launch`) returns quickly and the resource keeps its own limits (for example `timeoutMs` of a process, at most 1 hour).
 
+## Waiting for the owner
+
+A call that needs the owner's approval waits for it inside the request for about 20 seconds. After that it returns `status` `pending_approval` with an `approvalId`: the call is kept by CodeMCP, stays open for 10 minutes and runs once, by itself, when the owner approves it.
+
+1. Call `approval_wait` with that `approvalId`, and again while `status` is `pending` or `running`. Do not end your turn: the owner may just be away.
+2. `done` carries the original result in `result`. `denied` is final. `expired` means nobody answered: say so, and ask before trying again. `cancelled` and `failed` say why in `error`.
+3. Do not make the original call again while it is open. If you do, or if your client lost the answer, you get the same ticket back and nothing runs twice.
+
+A ticket of `kind` `workspace` is different: your connection belongs to a workspace the owner left, and the owner is asked to let it follow. Nothing runs by itself after `done`: read again what you rely on, then make your call again.
+
+A tool call made by code inside `execute` never outlives its cell, so its prompt stays open only as long as the cell's `timeoutMs`. For an action that needs approval, use `execute` with action `call`, or give the cell more time.
+
+An unknown `approvalId` was collected long ago, belongs to someone else, or the gateway restarted. Check whether the action took effect before repeating it.
+
 ## Cancellation and stop states
 
 You can stop your own resources: `process_cancel`, `test_cancel`, `debug_control` with `terminate`, and the owner tools of agents, code cells and the browser. The user can also stop anything from the Operations page, which ends a call with `Cancelled` ("stopped at the person's request"). A stop has stages:
@@ -48,12 +63,12 @@ Never describe `requested`, `signal_sent` or `unknown` as "stopped". Re-check wi
 | Code | Meaning | What you do |
 | --- | --- | --- |
 | `NotActive` | No workspace is active, this one is not held by the calling window, it is being handed to another window, it is blocked awaiting reconciliation, or it is being released and accepts no new work. | Nothing you start now can run. Say so; do not retry in a loop. Reads may still work while a workspace is released; effectful calls will not. |
-| `WorkspaceChanged` | The active workspace or its activation changed after the call (or the agent or execute call that made it) was created. Its authority ended. | Resources from before are gone. Re-read the state (`workspace_info`, status tools) and start again only if the task is still wanted. Never reuse old ids. |
+| `WorkspaceChanged` | The active workspace or its activation changed after the call (or the agent or execute call that made it) was created. Its authority ended. | Resources from before are gone. Re-read the state (`workspace_info`, status tools) and start again only if the task is still wanted. Never reuse old ids. When the message says the owner switched the workspace, the call was returned once so that you notice: check that the change still makes sense in the new project before making it again. |
 | `DeadlineExceeded` | The call ran out of time, or the window did not answer in time. | For a read, retry with a smaller request. For an effectful call the outcome is unknown: see below. |
 | `RemoteDisconnected` / `TransportUnavailable` | The window, remote host or a transport dropped. Effects may be unknown. | Same as an unknown outcome. |
 | `Cancelled` | The call was stopped, usually by the user. | Stop the plan; do not rerun it. |
 | `RateLimited` | Too many requests for your credential (reads: bursts of 60 refilling at 30 per second; everything else: bursts of 10 refilling at 2 per second), or a capacity limit such as 8 running processes or the browser or agent limits. | Wait and slow down, batch work, cancel something you no longer need. |
-| `ApprovalDenied` | The user or the permission mode refused, or the prompt timed out or had no window to appear in. | Do not repeat the same request. Explain what you needed or propose a narrower step. |
+| `ApprovalDenied` | The user or the permission mode refused, or the prompt timed out or had no window to appear in (`pending_approval` is not this error: see above). | Do not repeat the same request. Explain what you needed or propose a narrower step. |
 | `UntrustedWorkspace` | The workspace is not trusted. | Only `workspace_info` works; ask the user. |
 | `Conflict` | The target changed since you last saw it, or an `idempotencyKey` was already used. | Re-read, then decide. A reused key is refused, never rerun. |
 | `InvalidRequest` | Bad arguments or an id that is unknown, expired or not yours. | Fix the call or list what exists. |

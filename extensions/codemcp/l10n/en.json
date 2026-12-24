@@ -1807,6 +1807,7 @@
   "presentation.telegram_page.start_an_agent": "Start an agent",
   "presentation.telegram_page.starting_an_agent_from_a_chat": "Starting an agent from a chat message needs an agent adapter that CodeMCP does not have.",
   "presentation.telegram_page.stop_new_pairing": "Stop new pairing",
+  "presentation.telegram_page.switch_the_active_workspace": "Switch to another open workspace",
   "presentation.telegram_page.telegram": "Telegram: {label}",
   "presentation.telegram_page.telegram_accounts": "Telegram accounts",
   "presentation.telegram_page.telegram_actions": "Telegram actions",

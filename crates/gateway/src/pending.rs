@@ -1,0 +1,607 @@
+//! Calls that wait for a person.
+//!
+//! MCP clients give up on a tool call after a time of their own (often a minute), which is shorter than a person needs
+//! to answer a prompt. So a call that waits for a decision is not tied to the request that made it: after a short wait
+//! the request is answered with a **ticket**, the call stays with the gateway, runs once when it is approved, and its
+//! caller collects the result with `approval_wait`.
+//!
+//! * A ticket belongs to its principal (and, for a managed agent, to that agent). Another caller's id looks unknown.
+//! * Repeating the same call while its ticket is open, or before its result was collected, returns the same ticket: the
+//!   action never runs twice because a client retried.
+//! * Tickets live in memory only. After a restart an id is unknown and its caller is told to check the effect.
+
+use crate::hub::now_ms;
+use codemcp_protocol::{ErrorCode, ProtocolError};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+use tokio::sync::watch;
+
+/// The tool that waits for a ticket.
+pub const WAIT_TOOL: &str = "approval_wait";
+/// Longest one `approval_wait` call waits.
+pub const WAIT_MAX_MS: u64 = 25_000;
+const WAIT_DEFAULT_MS: u64 = 20_000;
+/// Open tickets of one owner; the calls beyond it wait inside their request, as if there were no tickets.
+const MAX_OPEN: usize = 8;
+/// How long a finished ticket can still be collected.
+const RETAIN: Duration = Duration::from_secs(600);
+/// Bytes of finished results kept over all tickets; the oldest go first.
+const MAX_RESULT_BYTES: usize = 16 * 1024 * 1024;
+
+/// Who may see a ticket.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Owner {
+    pub principal: String,
+    /// The managed agent (and its attempt) that made the call.
+    pub agent: Option<(String, i64)>,
+}
+
+/// What makes two calls the same call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Key {
+    pub args: String,
+    pub workspace: Option<String>,
+    pub generation: i64,
+}
+
+/// What the person decides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// A tool call; it runs when approved.
+    Tool,
+    /// Moving a connection to the active workspace; nothing runs afterwards.
+    Rebind,
+}
+
+#[derive(Default)]
+struct St {
+    /// Prompts open right now.
+    waiting: usize,
+    since: Option<Instant>,
+    /// Time spent waiting in earlier prompts of the same call.
+    waited: Duration,
+    /// The caller was given the id, or its request is gone: only `approval_wait` can deliver the result now.
+    detached: bool,
+    expired: bool,
+    collected: bool,
+    outcome: Option<Result<Value, ProtocolError>>,
+    finished: Option<Instant>,
+    bytes: usize,
+}
+
+/// One call (or one connection move) that waits, or waited, for a person.
+pub(crate) struct Ticket {
+    pub id: String,
+    pub owner: Owner,
+    pub kind: Kind,
+    pub tool: String,
+    key: Option<Key>,
+    session: Option<String>,
+    request_id: String,
+    expires_ms: AtomicU64,
+    st: Mutex<St>,
+    changed: watch::Sender<()>,
+    cancel: watch::Sender<bool>,
+}
+
+/// Marks a prompt of the ticket's call as open until dropped.
+pub(crate) struct Waiting<'a>(&'a Ticket);
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        {
+            let mut s = self.0.st();
+            s.waiting = s.waiting.saturating_sub(1);
+            if s.waiting == 0
+                && let Some(t) = s.since.take()
+            {
+                s.waited += t.elapsed();
+            }
+        }
+        self.0.changed.send_replace(());
+    }
+}
+
+impl Ticket {
+    fn st(&self) -> MutexGuard<'_, St> {
+        self.st.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A prompt that stays open until `expires_ms` was put in front of the person.
+    pub fn waiting(&self, expires_ms: u64) -> Waiting<'_> {
+        self.expires_ms.store(expires_ms, Ordering::Relaxed);
+        {
+            let mut s = self.st();
+            s.waiting += 1;
+            s.since.get_or_insert_with(Instant::now);
+        }
+        self.changed.send_replace(());
+        Waiting(self)
+    }
+
+    /// Whether the call was ever put in front of a person.
+    pub fn asked(&self) -> bool {
+        let s = self.st();
+        s.waiting > 0 || s.waited > Duration::ZERO
+    }
+
+    /// Takes the outcome of a call that ended inside its request.
+    pub fn take(&self) -> Option<Result<Value, ProtocolError>> {
+        self.st().outcome.take()
+    }
+
+    /// The prompt of the call itself ran out (as opposed to being denied).
+    pub fn expired(&self) {
+        self.st().expired = true;
+    }
+
+    /// Resolves when the caller cancelled the request.
+    pub async fn cancelled(&self) {
+        let mut rx = self.cancel.subscribe();
+        let _ = rx.wait_for(|c| *c).await;
+    }
+
+    /// Resolves once the call is waiting for a person and has done so for `limit` in total.
+    pub async fn overdue(&self, limit: Duration) {
+        let mut rx = self.changed.subscribe();
+        loop {
+            rx.borrow_and_update();
+            let left = {
+                let s = self.st();
+                s.since
+                    .map(|t| limit.saturating_sub(s.waited + t.elapsed()))
+            };
+            match left {
+                Some(d) if d.is_zero() => return,
+                Some(d) => {
+                    let _ = tokio::time::timeout(d, rx.changed()).await;
+                }
+                None => {
+                    let _ = rx.changed().await;
+                }
+            }
+        }
+    }
+
+    /// Records how the call ended.
+    pub fn finish(&self, outcome: Result<Value, ProtocolError>) {
+        {
+            let mut s = self.st();
+            s.bytes = outcome.as_ref().map_or(0, |v| v.to_string().len());
+            s.outcome = Some(outcome);
+            s.finished = Some(Instant::now());
+        }
+        self.changed.send_replace(());
+    }
+
+    fn state(&self) -> &'static str {
+        let s = self.st();
+        match &s.outcome {
+            None if s.waiting > 0 => "pending",
+            None => "running",
+            Some(Ok(_)) => "done",
+            Some(Err(_)) if s.expired => "expired",
+            Some(Err(e)) => match e.code {
+                ErrorCode::ApprovalDenied => "denied",
+                ErrorCode::Cancelled => "cancelled",
+                _ => "failed",
+            },
+        }
+    }
+
+    fn open(&self) -> bool {
+        self.st().outcome.is_none()
+    }
+
+    /// Waits until the call ended, at most `limit`.
+    async fn settled(&self, limit: Duration) {
+        let mut rx = self.changed.subscribe();
+        let _ = tokio::time::timeout(limit, async {
+            while self.open() {
+                if rx.changed().await.is_err() {
+                    return;
+                }
+            }
+        })
+        .await;
+    }
+
+    fn view(&self) -> Value {
+        json!({
+            "approvalId": self.id,
+            "kind": match self.kind { Kind::Tool => "tool", Kind::Rebind => "workspace" },
+            "tool": self.tool,
+            "status": self.state(),
+            "expiresAt": self.expires_ms.load(Ordering::Relaxed),
+        })
+    }
+
+    /// The answer to the request that made the call: it is not finished, and this is how to get its result.
+    pub fn pending_answer(&self) -> Value {
+        let text = match self.kind {
+            Kind::Tool => format!(
+                "Waiting for the owner to approve `{tool}`. The call is kept and runs by itself once approved. Next: call {WAIT_TOOL} with {{\"approvalId\": \"{id}\"}}, and again while its status is \"pending\" or \"running\". Do not repeat the original call, and do not end your turn while it is pending.",
+                tool = self.tool,
+                id = self.id,
+            ),
+            Kind::Rebind => format!(
+                "WorkspaceChanged: this connection belongs to another workspace, so nothing ran. The owner was asked to move it to the active workspace. Next: call {WAIT_TOOL} with {{\"approvalId\": \"{id}\"}}, and again while its status is \"pending\". Once it is \"done\", read again what you rely on (paths and files are those of the new workspace), then make your call again.",
+                id = self.id,
+            ),
+        };
+        let mut v = self.view();
+        v["status"] = json!("pending_approval");
+        v["next"] = json!({"tool": WAIT_TOOL, "arguments": {"approvalId": self.id}});
+        json!({"content": [{"type": "text", "text": text}], "structuredContent": v})
+    }
+
+    /// The answer of `approval_wait`; a result that is handed out counts as collected.
+    fn answer(&self) -> Value {
+        let mut view = self.view();
+        let status = view["status"].as_str().unwrap_or_default().to_owned();
+        let (id, tool) = (&self.id, &self.tool);
+        let mut s = self.st();
+        s.collected = s.outcome.is_some();
+        let line = |t: String| json!({"type": "text", "text": t});
+        let content = match &s.outcome {
+            None => {
+                view["next"] = json!({"tool": WAIT_TOOL, "arguments": {"approvalId": id}});
+                vec![line(if status == "pending" {
+                    format!(
+                        "Still waiting for the owner. Call {WAIT_TOOL} again with the same approvalId."
+                    )
+                } else {
+                    format!(
+                        "`{tool}` is running. Call {WAIT_TOOL} again with the same approvalId for its result."
+                    )
+                })]
+            }
+            Some(Ok(v)) => {
+                if let Some(r) = v.get("structuredContent") {
+                    view["result"] = r.clone();
+                    // The handle of the Tasks extension belongs to the answer of the original request only.
+                    if let Some(o) = view["result"].as_object_mut() {
+                        o.remove("_task");
+                    }
+                }
+                let mut c = match self.kind {
+                    Kind::Tool => vec![line(format!("`{tool}` was approved and ran. Its result:"))],
+                    Kind::Rebind => Vec::new(),
+                };
+                c.extend(
+                    v.get("content")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .cloned(),
+                );
+                c
+            }
+            Some(Err(e)) => {
+                view["error"] = json!({"code": e.code.to_string(), "message": e.message});
+                vec![line(format!(
+                    "`{tool}` did not complete ({status}): {}: {}",
+                    e.code, e.message
+                ))]
+            }
+        };
+        json!({"content": content, "structuredContent": view})
+    }
+}
+
+/// A new ticket's call.
+pub(crate) struct NewTicket<'a> {
+    pub owner: Owner,
+    pub kind: Kind,
+    pub tool: &'a str,
+    pub key: Option<Key>,
+    pub session: Option<String>,
+    pub request_id: String,
+    pub expires_ms: u64,
+}
+
+/// All tickets of the gateway.
+#[derive(Default)]
+pub(crate) struct Tickets {
+    map: Mutex<HashMap<String, Arc<Ticket>>>,
+    seq: AtomicU64,
+}
+
+impl Tickets {
+    fn map(&self) -> MutexGuard<'_, HashMap<String, Arc<Ticket>>> {
+        self.map.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Records a call that may have to wait. It is private to its request until [`Self::detach`].
+    pub fn create(&self, n: NewTicket<'_>) -> Arc<Ticket> {
+        // The time makes ids of an earlier run of the gateway unknown instead of somebody else's.
+        let id = format!(
+            "ask-{:x}-{}",
+            now_ms(),
+            self.seq.fetch_add(1, Ordering::Relaxed) + 1
+        );
+        let t = Arc::new(Ticket {
+            id: id.clone(),
+            owner: n.owner,
+            kind: n.kind,
+            tool: n.tool.to_owned(),
+            key: n.key,
+            session: n.session,
+            request_id: n.request_id,
+            expires_ms: AtomicU64::new(n.expires_ms),
+            st: Mutex::new(St::default()),
+            changed: watch::Sender::new(()),
+            cancel: watch::Sender::new(false),
+        });
+        self.map().insert(id, Arc::clone(&t));
+        self.prune();
+        t
+    }
+
+    pub fn remove(&self, id: &str) {
+        self.map().remove(id);
+    }
+
+    /// Hands the call over to its ticket. False when the owner already has as many open tickets as allowed; `forced`
+    /// (the request is gone, there is nobody to wait inside it) ignores that limit.
+    pub fn detach(&self, t: &Ticket, forced: bool) -> bool {
+        let map = self.map();
+        let open = map
+            .values()
+            .filter(|o| o.owner == t.owner && o.id != t.id && o.open() && o.st().detached)
+            .count();
+        if !forced && open >= MAX_OPEN {
+            return false;
+        }
+        t.st().detached = true;
+        true
+    }
+
+    /// The ticket the same call already has: still open, or finished and not collected.
+    pub fn same_call(&self, owner: &Owner, tool: &str, key: &Key) -> Option<Arc<Ticket>> {
+        self.map()
+            .values()
+            .find(|t| {
+                t.kind == Kind::Tool
+                    && t.tool == tool
+                    && t.owner == *owner
+                    && {
+                        let s = t.st();
+                        s.detached && !s.collected
+                    }
+                    && t.key.as_ref() == Some(key)
+            })
+            .cloned()
+    }
+
+    /// The open request to move this principal's connection.
+    pub fn open_rebind(&self, principal: &str) -> Option<Arc<Ticket>> {
+        self.map()
+            .values()
+            .find(|t| t.kind == Kind::Rebind && t.owner.principal == principal && t.open())
+            .cloned()
+    }
+
+    /// Calls of anyone that wait for a person or run detached (not the requests to move a connection).
+    pub fn open_calls(&self) -> usize {
+        self.map()
+            .values()
+            .filter(|t| t.kind == Kind::Tool && t.open() && (t.st().detached || t.st().waiting > 0))
+            .count()
+    }
+
+    /// The client cancelled a request of its session: its prompt is withdrawn.
+    pub fn cancel_request(&self, principal: &str, session: &str, request_id: &str) {
+        for t in self.map().values() {
+            if t.owner.principal == principal
+                && t.session.as_deref() == Some(session)
+                && t.request_id == request_id
+                && t.open()
+            {
+                t.cancel.send_replace(true);
+            }
+        }
+    }
+
+    /// The credential of these principals ended: nothing they asked for may still be approved.
+    pub fn revoke(&self, prefix: &str) {
+        for t in self.map().values() {
+            if t.owner.principal.starts_with(prefix) && t.open() {
+                t.cancel.send_replace(true);
+            }
+        }
+    }
+
+    /// Drops what nobody can collect any more, then the oldest results over the memory limit.
+    fn prune(&self) {
+        let mut map = self.map();
+        map.retain(|_, t| t.st().finished.is_none_or(|f| f.elapsed() < RETAIN));
+        let mut done: Vec<(Instant, usize, String)> = map
+            .values()
+            .filter_map(|t| {
+                let s = t.st();
+                s.finished.map(|f| (f, s.bytes, t.id.clone()))
+            })
+            .collect();
+        let mut total: usize = done.iter().map(|d| d.1).sum();
+        done.sort();
+        for (_, bytes, id) in done {
+            if total <= MAX_RESULT_BYTES {
+                break;
+            }
+            total -= bytes;
+            map.remove(&id);
+        }
+    }
+
+    /// `approval_wait {approvalId?, timeoutMs?}`: waits for one ticket, or lists the caller's.
+    pub async fn wait(&self, owner: &Owner, args: &Value) -> Result<Value, ProtocolError> {
+        self.prune();
+        let Some(id) = args.get("approvalId").and_then(Value::as_str) else {
+            let mut list: Vec<Arc<Ticket>> = self
+                .map()
+                .values()
+                .filter(|t| t.owner == *owner && t.st().detached)
+                .cloned()
+                .collect();
+            list.sort_by(|a, b| a.id.cmp(&b.id));
+            let views: Vec<Value> = list.iter().map(|t| t.view()).collect();
+            let text = if views.is_empty() {
+                "No approvals of yours are open.".to_owned()
+            } else {
+                views
+                    .iter()
+                    .map(|v| {
+                        format!(
+                            "{} {}: {}",
+                            v["approvalId"].as_str().unwrap_or_default(),
+                            v["tool"].as_str().unwrap_or_default(),
+                            v["status"].as_str().unwrap_or_default()
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+            return Ok(json!({
+                "content": [{"type": "text", "text": text}],
+                "structuredContent": {"approvals": views},
+            }));
+        };
+        let ticket = self
+            .map()
+            .get(id)
+            .filter(|t| t.owner == *owner && t.st().detached)
+            .cloned()
+            .ok_or_else(|| {
+                ProtocolError::new(
+                    ErrorCode::InvalidRequest,
+                    "unknown approval: it was collected long ago, the gateway restarted, or it is not yours. Check whether the action took effect before repeating it",
+                )
+            })?;
+        let ms = args
+            .get("timeoutMs")
+            .and_then(Value::as_u64)
+            .unwrap_or(WAIT_DEFAULT_MS)
+            .min(WAIT_MAX_MS);
+        ticket.settled(Duration::from_millis(ms)).await;
+        Ok(ticket.answer())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn owner(p: &str) -> Owner {
+        Owner {
+            principal: p.into(),
+            agent: None,
+        }
+    }
+
+    fn key() -> Key {
+        Key {
+            args: "h".into(),
+            workspace: Some("ws".into()),
+            generation: 1,
+        }
+    }
+
+    fn ticket(t: &Tickets, p: &str) -> Arc<Ticket> {
+        t.create(NewTicket {
+            owner: owner(p),
+            kind: Kind::Tool,
+            tool: "run_command",
+            key: Some(key()),
+            session: Some("s".into()),
+            request_id: "7".into(),
+            expires_ms: 0,
+        })
+    }
+
+    #[tokio::test]
+    async fn the_waits_of_all_prompts_of_a_call_add_up() {
+        let all = Tickets::default();
+        let t = ticket(&all, "a");
+        let due = |within: u64| {
+            let t = Arc::clone(&t);
+            async move {
+                tokio::time::timeout(
+                    Duration::from_millis(within),
+                    t.overdue(Duration::from_millis(200)),
+                )
+                .await
+                .is_ok()
+            }
+        };
+        assert!(!due(300).await, "work that waits for nobody never detaches");
+        let first = t.waiting(0);
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        drop(first);
+        assert!(!due(300).await, "the prompt was answered in time");
+        let _second = t.waiting(0);
+        let started = Instant::now();
+        assert!(due(5_000).await);
+        assert!(started.elapsed() < Duration::from_millis(190));
+    }
+
+    #[test]
+    fn a_repeated_call_finds_its_ticket_until_the_result_is_collected() {
+        let all = Tickets::default();
+        let t = ticket(&all, "a");
+        let find = |p: &str| all.same_call(&owner(p), "run_command", &key()).is_some();
+        assert!(!find("a"), "a call still inside its request is not shared");
+        assert!(all.detach(&t, false));
+        assert!(find("a") && !find("b"));
+        t.finish(Ok(json!({"content": [], "structuredContent": {"x": 1}})));
+        assert!(find("a"), "finished but nobody has the result yet");
+        assert_eq!(t.answer()["structuredContent"]["result"]["x"], 1);
+        assert!(!find("a"), "a later identical call is a new call");
+    }
+
+    #[test]
+    fn open_tickets_are_limited_per_owner() {
+        let all = Tickets::default();
+        for _ in 0..MAX_OPEN {
+            assert!(all.detach(&ticket(&all, "a"), false));
+        }
+        assert!(!all.detach(&ticket(&all, "a"), false));
+        assert!(all.detach(&ticket(&all, "b"), false));
+        assert!(all.detach(&ticket(&all, "a"), true));
+    }
+
+    #[tokio::test]
+    async fn only_the_owner_can_wait_and_only_its_session_can_cancel() {
+        let all = Tickets::default();
+        let t = ticket(&all, "a");
+        all.detach(&t, false);
+        let args = json!({"approvalId": t.id, "timeoutMs": 1});
+        assert!(all.wait(&owner("b"), &args).await.is_err());
+        let v = all.wait(&owner("a"), &args).await.unwrap();
+        assert_eq!(v["structuredContent"]["status"], "running");
+        all.cancel_request("a", "other", "7");
+        assert!(!*t.cancel.borrow());
+        all.cancel_request("a", "s", "7");
+        assert!(*t.cancel.borrow());
+    }
+
+    #[test]
+    fn results_over_the_memory_limit_are_dropped_oldest_first() {
+        let all = Tickets::default();
+        let big = "x".repeat(MAX_RESULT_BYTES / 2);
+        let ids: Vec<String> = (0..3)
+            .map(|_| {
+                let t = ticket(&all, "a");
+                t.finish(Ok(json!({ "content": big })));
+                std::thread::sleep(Duration::from_millis(2));
+                t.id.clone()
+            })
+            .collect();
+        all.prune();
+        let map = all.map();
+        assert!(!map.contains_key(&ids[0]) && map.contains_key(&ids[2]));
+    }
+}

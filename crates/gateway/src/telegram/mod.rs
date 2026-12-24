@@ -19,7 +19,7 @@ mod profile;
 pub mod registry;
 mod ui;
 
-pub(crate) use approvals::ApprovalNotice;
+pub(crate) use approvals::{ApprovalNotice, RebindNotice};
 
 use crate::hub::Hub;
 use codemcp_telegram::api::{ApiError, Client, ParseMode};
@@ -28,7 +28,7 @@ use codemcp_telegram::ingress::{Command, Identity as TgIdentity, Inbound};
 use codemcp_telegram::poller::{
     Cursor, CursorError, Handler, HandlerOutcome, Poller, PollerConfig, PollerHandle, PollerState,
 };
-use codemcp_telegram::store::{AccountStatus, Identity, Store, SubmitOutcome};
+use codemcp_telegram::store::{AccountStatus, DecisionMessage, Identity, Store, SubmitOutcome};
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
@@ -64,6 +64,8 @@ const REVIEW_TTL_MS: i64 = 10 * 60 * 1000;
 const CALLBACK_TTL_MS: i64 = 2 * 60 * 1000;
 const RATE_WINDOW_MS: i64 = 10_000;
 const RATE_MAX: usize = 20;
+/// Single-use buttons kept at once; past it the oldest give way.
+const CALLBACK_MAX: usize = 256;
 const SEND_TIMEOUT: Duration = Duration::from_secs(20);
 
 pub(crate) fn now_ms() -> i64 {
@@ -121,6 +123,8 @@ pub(crate) enum Target {
 pub(crate) enum Control {
     /// Release the active workspace; with `stop`, stop the work that can be stopped first.
     Release { stop: bool },
+    /// Make the workspace of another open window the active one.
+    Activate { window: String, name: String },
     /// Probe the chosen browser backend.
     BrowserTest,
     /// Close every browser session.
@@ -136,6 +140,7 @@ impl Control {
     pub(crate) fn capability(&self) -> &'static str {
         match self {
             Self::Release { .. } => "workspace.release",
+            Self::Activate { .. } => "workspace.activate",
             Self::BrowserTest | Self::BrowserClose => "browser.control",
             Self::ProviderVerify(_) | Self::ProviderDisconnect(_) => "providers.control",
         }
@@ -161,6 +166,16 @@ pub(crate) struct ActionToken {
     pub chat_id: i64,
     pub action: Act,
     pub expires_ms: i64,
+    /// Order of minting, to find the oldest.
+    seq: u64,
+}
+
+/// What one account sent lately.
+#[derive(Default)]
+pub(crate) struct Rate {
+    seen: VecDeque<i64>,
+    /// When the account was last told that messages are being dropped.
+    warned_ms: Option<i64>,
 }
 
 #[derive(Default)]
@@ -178,6 +193,9 @@ pub(crate) struct Inner {
     pub live: Option<Live>,
     pub reviews: HashMap<i64, Review>,
     pub callbacks: HashMap<String, ActionToken>,
+    callback_seq: u64,
+    /// Decision messages an earlier run of the gateway never settled.
+    leftovers: Vec<DecisionMessage>,
     /// Approval requests that can be decided from a chat, by approval id.
     pub approvals: HashMap<String, approvals::PendingApproval>,
     /// Messages that refresh themselves: (chat, message) -> generation of the refreshing task.
@@ -187,7 +205,7 @@ pub(crate) struct Inner {
     pub surface: HashMap<i64, u64>,
     /// Signature of the profile texts and default commands last pushed for the current bot.
     pub profile_sig: Option<u64>,
-    pub rate: HashMap<i64, VecDeque<i64>>,
+    pub rate: HashMap<i64, Rate>,
     pub auth_failed: bool,
     pub watch: events::WatchState,
     pub batches: HashMap<i64, Vec<String>>,
@@ -262,6 +280,8 @@ impl TelegramManager {
         if let Some(s) = &store {
             let _ = s.recover_outbox();
             first.language = s.settings().ok().and_then(|x| x.language);
+            // Read before anything can be sent, so it holds only what an earlier run left open.
+            first.leftovers = s.open_decisions().unwrap_or_default();
         }
         Arc::new(Self {
             hub,
@@ -456,6 +476,11 @@ impl TelegramManager {
             return;
         }
         self.adopt_bot(&store, &bot);
+        let leftovers = std::mem::take(&mut self.lock().leftovers);
+        if !leftovers.is_empty() {
+            let (me, client, bot_id) = (Arc::clone(self), client.clone(), bot.id);
+            tokio::spawn(async move { me.close_leftovers(client, bot_id, leftovers).await });
+        }
         match client.get_webhook_info().await {
             Ok(w) if w.is_active() => {
                 self.lock().webhook_active = true;
@@ -666,9 +691,19 @@ impl TelegramManager {
         let now = now_ms();
         let mut g = self.lock();
         g.callbacks.retain(|_, c| c.expires_ms > now);
-        if g.callbacks.len() > 256 {
-            g.callbacks.clear();
+        while g.callbacks.len() >= CALLBACK_MAX {
+            let Some(oldest) = g
+                .callbacks
+                .iter()
+                .min_by_key(|(_, c)| c.seq)
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            g.callbacks.remove(&oldest);
         }
+        g.callback_seq += 1;
+        let seq = g.callback_seq;
         g.callbacks.insert(
             token.clone(),
             ActionToken {
@@ -676,6 +711,7 @@ impl TelegramManager {
                 chat_id,
                 action: act,
                 expires_ms: now + CALLBACK_TTL_MS,
+                seq,
             },
         );
         Some(token)
@@ -710,21 +746,27 @@ impl TelegramManager {
 
     // ---------------------------------------------------------------- inbound
 
-    fn rate_limited(&self, user: i64) -> bool {
+    /// `None` when the message may be handled. Otherwise it is dropped, and the value says whether this is the
+    /// drop to answer: one per account per window.
+    fn rate_limited(&self, user: i64) -> Option<bool> {
         let now = now_ms();
         let mut g = self.lock();
         if g.rate.len() > 2048 {
             g.rate.clear();
         }
-        let q = g.rate.entry(user).or_default();
-        while q.front().is_some_and(|t| now - *t > RATE_WINDOW_MS) {
-            q.pop_front();
+        let r = g.rate.entry(user).or_default();
+        while r.seen.front().is_some_and(|t| now - *t > RATE_WINDOW_MS) {
+            r.seen.pop_front();
         }
-        if q.len() >= self.seams.rate_max.unwrap_or(RATE_MAX) {
-            return true;
+        if r.seen.len() >= self.seams.rate_max.unwrap_or(RATE_MAX) {
+            let warn = r.warned_ms.is_none_or(|t| now - t > RATE_WINDOW_MS);
+            if warn {
+                r.warned_ms = Some(now);
+            }
+            return Some(warn);
         }
-        q.push_back(now);
-        false
+        r.seen.push_back(now);
+        None
     }
 
     async fn on_inbound(self: &Arc<Self>, inbound: Inbound) -> HandlerOutcome {
@@ -740,12 +782,26 @@ impl TelegramManager {
             Err(_) => return HandlerOutcome::Retry,
         };
         let id = &inbound.identity;
-        if self.rate_limited(id.user_id) {
-            // A button must never be left spinning.
+        if let Some(warn) = self.rate_limited(id.user_id) {
+            // A disabled account hears nothing, here as everywhere.
+            let warn = warn
+                && !matches!(
+                    store.account(bot.id, id.user_id),
+                    Ok(Some(a)) if a.status != AccountStatus::Paired
+                );
+            let text = warn.then(|| {
+                say(
+                    self.lang(id.language_code.as_deref()).as_deref(),
+                    "manager.slow_down_a_little_too_many",
+                )
+            });
+            // A button must never be left spinning, even when there is nothing more to say.
             if let Command::Callback { id: cb, .. } = &inbound.command {
                 let me = Arc::clone(self);
-                let (cb, text) = (cb.clone(), self.m("manager.slow_down_a_little_too_many"));
-                tokio::spawn(async move { me.answer_callback(&cb, Some(text), false).await });
+                let cb = cb.clone();
+                tokio::spawn(async move { me.answer_callback(&cb, text, false).await });
+            } else if let Some(text) = text {
+                self.reply_later(id.chat_id, text.to_owned());
             }
             return HandlerOutcome::Done;
         }
@@ -955,5 +1011,30 @@ impl Hub {
             audit_seq,
             agents,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_full_button_table_gives_up_the_oldest_and_keeps_the_newest() {
+        let dir = std::env::temp_dir().join(format!("codemcp-tg-mint-{}", random_token(8)));
+        let m = TelegramManager::open(Weak::new(), &dir, TelegramSeams::default());
+        let minted: Vec<String> = (0..CALLBACK_MAX + 10)
+            .map(|i| {
+                let user = i64::try_from(i % 3).unwrap();
+                m.mint(user, user, Act::ControlSelect(Control::BrowserClose))
+                    .unwrap()
+            })
+            .collect();
+        let g = m.lock();
+        assert_eq!(g.callbacks.len(), CALLBACK_MAX);
+        assert!(minted[..10].iter().all(|t| !g.callbacks.contains_key(t)));
+        assert!(minted[10..].iter().all(|t| g.callbacks.contains_key(t)));
+        drop(g);
+        drop(m);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

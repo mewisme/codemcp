@@ -63,7 +63,7 @@ struct Book {
     sent: Vec<SentMessage>,
     answered: Vec<AnsweredCallback>,
     commands: Vec<SetCommands>,
-    /// Every call of a method the fake only records (`method`, args).
+    /// Every call of a method the fake only records (`method`, args), and every `editMessageText`.
     recorded: Vec<(String, Value)>,
     failures: HashMap<String, VecDeque<(u16, Value)>>,
     /// `sendMessage` calls whose text contains one of these fail with a 500 every time.
@@ -218,6 +218,7 @@ async fn dispatch(inner: &Inner, method: &str, args: &Value) -> (u16, Value) {
             }
             let markup = args.get("reply_markup").cloned();
             let mut st = inner.lock();
+            st.recorded.push((method.to_owned(), args.clone()));
             let Some(m) = st
                 .sent
                 .iter_mut()

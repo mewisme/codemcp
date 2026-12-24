@@ -19,7 +19,7 @@ const GRACE: Duration = Duration::from_secs(3);
 pub enum Need {
     /// A tool call needs an Allow or Deny.
     Approval,
-    /// An MCP client asks for access (OAuth consent).
+    /// An MCP client asks for access (OAuth consent) or to move to the active workspace.
     Consent,
 }
 

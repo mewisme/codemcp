@@ -1,0 +1,359 @@
+//! Calls that wait for a person through the real gateway: the ticket a slow approval turns into, `approval_wait`, and
+//! that an approved action runs exactly once whatever the client does meanwhile.
+#![allow(missing_docs)]
+
+mod common;
+mod managed_support;
+
+use codemcp_gateway::run::{Running, StartOptions, start_with};
+use common::{Client, Responder, cfg, eventually, temp_state_dir};
+use managed_support::{Mcp, is_error, structured, text};
+use serde_json::{Value, json};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+/// A window whose person answers when told to.
+#[derive(Default)]
+struct Person {
+    answer: Mutex<Option<&'static str>>,
+    decided: Condvar,
+    prompts: Mutex<Vec<Value>>,
+    ran: Mutex<Vec<String>>,
+    withdrawn: Mutex<usize>,
+}
+
+impl Person {
+    fn decide(&self, d: &'static str) {
+        *self.answer.lock().unwrap() = Some(d);
+        self.decided.notify_all();
+    }
+    fn prompts(&self) -> usize {
+        self.prompts.lock().unwrap().len()
+    }
+    fn runs(&self, tool: &str) -> usize {
+        self.ran
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|t| *t == tool)
+            .count()
+    }
+    fn responder(self: &Arc<Self>) -> Responder {
+        let me = Arc::clone(self);
+        Arc::new(move |e| match e.method.as_deref() {
+            Some("ui.approve") => {
+                me.prompts.lock().unwrap().push(e.payload.clone());
+                let g = me.answer.lock().unwrap();
+                let (g, _) = me
+                    .decided
+                    .wait_timeout_while(g, Duration::from_secs(8), |a| a.is_none())
+                    .unwrap();
+                let d = (*g)?;
+                Some(Ok(
+                    json!({"approvalId": e.payload["approvalId"], "fingerprint": e.payload["fingerprint"], "decision": d}),
+                ))
+            }
+            Some("ui.approve.withdraw") => {
+                *me.withdrawn.lock().unwrap() += 1;
+                Some(Ok(json!({})))
+            }
+            Some("host.exec") => {
+                let tool = e.payload["tool"].as_str().unwrap_or("").to_owned();
+                me.ran.lock().unwrap().push(tool.clone());
+                Some(Ok(
+                    json!({"content": [{"type": "text", "text": format!("ran {tool}")}], "structuredContent": {"path": e.payload["args"]["path"]}}),
+                ))
+            }
+            _ => Some(Ok(json!({}))),
+        })
+    }
+}
+
+struct Rig {
+    running: Running,
+    dir: std::path::PathBuf,
+    win: Client,
+    person: Arc<Person>,
+}
+
+async fn rig(name: &str, ticket_ttl: Duration) -> Rig {
+    let dir = temp_state_dir(name);
+    let mut c = cfg(&dir);
+    c.approval_inline = Duration::from_millis(400);
+    c.approval_ticket_ttl = ticket_ttl;
+    c.approval_timeout = Duration::from_secs(2);
+    let running = start_with(c, StartOptions::default()).await.unwrap();
+    let person = Arc::new(Person::default());
+    let win = Client::connect(&dir, "wa", person.responder()).await;
+    win.register("/proj/a").await;
+    win.activate().await;
+    Rig {
+        running,
+        dir,
+        win,
+        person,
+    }
+}
+
+impl Rig {
+    async fn new(name: &str) -> Self {
+        rig(name, Duration::from_secs(20)).await
+    }
+    fn mcp(&self) -> Mcp {
+        let v: Value =
+            serde_json::from_slice(&std::fs::read(self.dir.join("mcp-endpoint.json")).unwrap())
+                .unwrap();
+        Mcp::new(
+            v["url"].as_str().unwrap(),
+            Some(v["token"].as_str().unwrap().to_owned()),
+        )
+    }
+    /// A client that fetched the current tool list, so it knows `approval_wait`.
+    async fn listed(&self) -> Mcp {
+        let m = self.mcp();
+        m.request("tools/list", json!({})).await;
+        m
+    }
+    async fn end(self) {
+        self.win.close();
+        self.running.shutdown().await;
+    }
+}
+
+fn write(path: &str) -> Value {
+    json!({"path": path, "content": "x"})
+}
+
+async fn wait(m: &Mcp, id: &Value, ms: u64) -> Value {
+    m.call("approval_wait", json!({"approvalId": id, "timeoutMs": ms}))
+        .await
+}
+
+/// Makes a call nobody answers yet and returns its ticket id.
+async fn ticket(m: &Mcp, path: &str) -> Value {
+    let r = m.call("write_file", write(path)).await;
+    assert!(!is_error(&r), "{}", text(&r));
+    let s = structured(&r);
+    assert_eq!(s["status"], "pending_approval", "{r}");
+    assert_eq!(s["next"]["tool"], "approval_wait");
+    assert!(text(&r).contains(s["approvalId"].as_str().unwrap()));
+    s["approvalId"].clone()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_quick_answer_is_the_ordinary_result() {
+    let h = Rig::new("pend-quick").await;
+    let m = h.listed().await;
+    h.person.decide("allowOnce");
+    let r = m.call("write_file", write("a.txt")).await;
+    assert_eq!(text(&r), "ran write_file");
+    assert_eq!(structured(&r), &json!({"path": "a.txt"}));
+    let list = m.call("approval_wait", json!({})).await;
+    assert_eq!(structured(&list)["approvals"], json!([]));
+    h.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_answer_becomes_a_ticket_that_runs_once() {
+    let h = Rig::new("pend-slow").await;
+    let m = h.listed().await;
+    let id = ticket(&m, "a.txt").await;
+    let r = wait(&m, &id, 50).await;
+    assert_eq!(structured(&r)["status"], "pending");
+    // A client that retries instead of polling gets the same ticket and no second prompt.
+    assert_eq!(ticket(&m, "a.txt").await, id);
+    assert_eq!(h.person.prompts(), 1);
+    // Another call is another ticket; both are listed.
+    let other = ticket(&m, "b.txt").await;
+    assert_ne!(other, id);
+    let list = m.call("approval_wait", json!({})).await;
+    assert_eq!(structured(&list)["approvals"].as_array().unwrap().len(), 2);
+
+    h.person.decide("allowOnce");
+    let r = wait(&m, &id, 5_000).await;
+    assert_eq!(structured(&r)["status"], "done", "{r}");
+    assert_eq!(structured(&r)["result"], json!({"path": "a.txt"}));
+    wait(&m, &other, 5_000).await;
+    assert_eq!(h.person.runs("write_file"), 2);
+    // The same call after its result was collected is a new call.
+    let r = m.call("write_file", write("a.txt")).await;
+    assert_eq!(text(&r), "ran write_file");
+    assert_eq!(h.person.runs("write_file"), 3);
+    h.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_denial_and_an_expiry_are_told_apart_and_run_nothing() {
+    let h = Rig::new("pend-deny").await;
+    let m = h.listed().await;
+    let id = ticket(&m, "a.txt").await;
+    h.person.decide("deny");
+    let r = wait(&m, &id, 5_000).await;
+    assert_eq!(structured(&r)["status"], "denied", "{r}");
+    assert_eq!(structured(&r)["error"]["code"], "ApprovalDenied");
+    assert_eq!(h.person.runs("write_file"), 0);
+    h.end().await;
+
+    let h = rig("pend-expire", Duration::from_millis(1_200)).await;
+    let m = h.listed().await;
+    let id = ticket(&m, "a.txt").await;
+    let r = wait(&m, &id, 5_000).await;
+    assert_eq!(structured(&r)["status"], "expired", "{r}");
+    assert_eq!(h.person.runs("write_file"), 0);
+    h.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn another_principal_cannot_see_a_ticket() {
+    let h = Rig::new("pend-owner").await;
+    let m = h.listed().await;
+    let id = ticket(&m, "a.txt").await;
+    let app = axum_ingress(&h, "someone-else").await;
+    let r = wait(&app, &id, 10).await;
+    let unknown = wait(&app, &json!("ask-0-0"), 10).await;
+    assert!(is_error(&r));
+    assert_eq!(text(&r), text(&unknown));
+    let list = app.call("approval_wait", json!({})).await;
+    assert_eq!(structured(&list)["approvals"], json!([]));
+    h.end().await;
+}
+
+async fn axum_ingress(h: &Rig, principal: &'static str) -> Mcp {
+    use axum::{Router, body::Bytes, extract::State, http::HeaderMap, routing::post};
+    let app = Router::new()
+        .route(
+            "/mcp",
+            post(
+                move |State(mcp): State<Arc<codemcp_mcp::McpServer>>,
+                      headers: HeaderMap,
+                      body: Bytes| async move {
+                    let p = codemcp_gateway::http::Principal {
+                        id: principal,
+                        transport: "local-http",
+                        scopes: None,
+                    };
+                    codemcp_gateway::http::dispatch(&mcp, &p, &headers, &body).await
+                },
+            ),
+        )
+        .with_state(h.running.mcp.clone());
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/mcp", l.local_addr().unwrap());
+    tokio::spawn(async move {
+        let _ = axum::serve(l, app).await;
+    });
+    Mcp::new(&url, None)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_with_an_older_tool_list_waits_inside_its_request() {
+    let h = Rig::new("pend-old").await;
+    let m = h.mcp();
+    let started = Instant::now();
+    let r = m.call("write_file", write("a.txt")).await;
+    assert!(is_error(&r));
+    assert!(text(&r).contains("timed out"), "{}", text(&r));
+    assert!(started.elapsed() >= Duration::from_secs(2));
+    h.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dropped_connection_keeps_the_prompt_and_a_retry_finds_it() {
+    let h = Rig::new("pend-drop").await;
+    let m = h.listed().await;
+    let cut = tokio::time::timeout(
+        Duration::from_millis(250),
+        m.call("write_file", write("a.txt")),
+    )
+    .await;
+    assert!(cut.is_err(), "the client gave up first");
+    eventually(|| h.person.prompts() == 1, "the prompt").await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(*h.person.withdrawn.lock().unwrap(), 0);
+    let id = ticket(&m, "a.txt").await;
+    h.person.decide("allowOnce");
+    let r = wait(&m, &id, 5_000).await;
+    assert_eq!(structured(&r)["status"], "done", "{r}");
+    assert_eq!((h.person.prompts(), h.person.runs("write_file")), (1, 1));
+    h.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelling_the_request_withdraws_the_prompt() {
+    let h = Rig::new("pend-cancel").await;
+    h.mcp().request("tools/list", json!({})).await;
+    let m = h.mcp().init().await;
+    let id = ticket(&m, "a.txt").await;
+    // The first call of a client has request id 2.
+    let r = m
+        .notify("notifications/cancelled", json!({"requestId": 2}))
+        .await;
+    assert!(r);
+    let r = wait(&m, &id, 5_000).await;
+    assert_eq!(structured(&r)["status"], "cancelled", "{r}");
+    eventually(
+        || *h.person.withdrawn.lock().unwrap() == 1,
+        "the withdrawal",
+    )
+    .await;
+    h.person.decide("allowOnce");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(h.person.runs("write_file"), 0);
+    h.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_of_workspace_ends_the_ticket() {
+    let h = Rig::new("pend-lease").await;
+    let m = h.listed().await;
+    let id = ticket(&m, "a.txt").await;
+    let other = Client::connect(&h.dir, "wb", Arc::new(Person::default()).responder()).await;
+    other.register("/proj/b").await;
+    other.activate().await;
+    let r = wait(&m, &id, 8_000).await;
+    assert_eq!(structured(&r)["status"], "failed", "{r}");
+    assert_eq!(structured(&r)["error"]["code"], "WorkspaceChanged");
+    h.person.decide("allowOnce");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(h.person.runs("write_file"), 0);
+    other.close();
+    h.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_ninth_open_call_waits_inside_its_request() {
+    let h = Rig::new("pend-cap").await;
+    let m = Arc::new(h.listed().await);
+    for i in 0..8 {
+        ticket(&m, &format!("{i}.txt")).await;
+    }
+    let ninth = {
+        let m = Arc::clone(&m);
+        tokio::spawn(async move { m.call("write_file", write("9.txt")).await })
+    };
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    assert!(!ninth.is_finished());
+    h.person.decide("allowOnce");
+    assert_eq!(text(&ninth.await.unwrap()), "ran write_file");
+    h.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn code_mode_has_the_tool_and_a_call_through_execute_gets_a_ticket() {
+    let h = Rig::new("pend-code").await;
+    let r = h
+        .win
+        .request("mcp.configure", json!({"mode": "code"}))
+        .await;
+    assert!(r.error.is_none());
+    assert_eq!(r.payload["publicToolCount"], 3);
+    let m = h.listed().await;
+    let args = json!({"action": "call", "tool": "write_file", "args": write("a.txt")});
+    let r = m.call("execute", args).await;
+    assert_eq!(structured(&r)["status"], "pending_approval", "{r}");
+    let id = structured(&r)["approvalId"].clone();
+    h.person.decide("allowOnce");
+    let r = wait(&m, &id, 5_000).await;
+    assert_eq!(structured(&r)["status"], "done", "{r}");
+    h.end().await;
+}

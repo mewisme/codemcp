@@ -25,8 +25,10 @@ use tokio::sync::watch;
 
 /// Tools a cell can never call through the bridge: `execute` itself (a cell waiting on a cell of the same kernel is a
 /// deadlock) and the tools that manage eval sessions (a cell could end its own kernel, or inspect its siblings).
-pub const BRIDGE_REFUSED: [&str; 5] = [
+pub const BRIDGE_REFUSED: [&str; 6] = [
     "execute",
+    // A cell could wait for the ticket of its own call.
+    crate::pending::WAIT_TOOL,
     "execute_sessions",
     "execute_status",
     "execute_interrupt",
@@ -71,6 +73,8 @@ pub struct LiveEval {
     total: AtomicU64,
     agent_starts: AtomicU64,
     agents: Mutex<Vec<String>>,
+    /// The ticket of the call: a prompt of its code counts as the call waiting for the person.
+    pub(crate) ticket: Option<Arc<crate::pending::Ticket>>,
 }
 
 /// Waits until the flag turns true or its sender is gone (both mean: stop).
@@ -206,7 +210,12 @@ pub struct LiveEvals {
 impl LiveEvals {
     /// Records a dispatched `execute` call. The returned guard removes it (and cancels its children) when dropped, whatever
     /// the path out.
-    pub fn begin(self: &Arc<Self>, env: &ExecutionEnvelope, ctx: &CallCtx) -> EvalGuard {
+    pub(crate) fn begin(
+        self: &Arc<Self>,
+        env: &ExecutionEnvelope,
+        ctx: &CallCtx,
+        ticket: Option<Arc<crate::pending::Ticket>>,
+    ) -> EvalGuard {
         let (ended, _) = watch::channel(false);
         let live = Arc::new(LiveEval {
             operation_id: env.operation_id.clone(),
@@ -220,6 +229,7 @@ impl LiveEvals {
             total: AtomicU64::new(0),
             agent_starts: AtomicU64::new(0),
             agents: Mutex::new(Vec::new()),
+            ticket,
         });
         lock(&self.map).insert(env.operation_id.clone(), live);
         EvalGuard {

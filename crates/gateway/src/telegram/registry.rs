@@ -284,6 +284,17 @@ pub const CAPABILITIES: &[Capability] = &[
         min_role: Role::Owner,
     },
     Capability {
+        id: "workspace.activate",
+        command: None,
+        group: "remote",
+        risk: Risk::Effectful,
+        supported: true,
+        unsupported_reason: None,
+        default_global: false,
+        default_account: false,
+        min_role: Role::Owner,
+    },
+    Capability {
         id: "agents.cancel",
         command: None,
         group: "remote",

@@ -73,11 +73,13 @@ pub(super) async fn operation(ctx: &Ctx<'_>, id: &str) -> View {
             v = View::new(html);
             if ctx.can("operations.stop")
                 && (op["cancellable"] == true || op["terminable"] == true)
-                && let Some(tok) = ctx.mint(Act::StopSelect(Target::Operation(id.to_owned())))
+                && let Some(tok) = ctx.button_data(
+                    &Screen::Operation(id.to_owned()),
+                    Act::StopSelect(Target::Operation(id.to_owned())),
+                )
             {
-                v.rows.push(vec![
-                    btn(l.m("screen.stop_2"), format!("x:{tok}")).styled("danger"),
-                ]);
+                v.rows
+                    .push(vec![btn(l.m("screen.stop_2"), tok).styled("danger")]);
             }
         }
     }
@@ -215,16 +217,19 @@ pub(super) async fn browser(ctx: &Ctx<'_>) -> View {
     let mut v = View::new(html);
     if ctx.can("browser.control") {
         let mut row = Vec::new();
-        if let Some(tok) = ctx.mint(Act::ControlConfirm(Control::BrowserTest)) {
-            row.push(btn(l.m("screen.test_backend"), format!("x:{tok}")));
+        if let Some(tok) =
+            ctx.button_data(&Screen::Browser, Act::ControlConfirm(Control::BrowserTest))
+        {
+            row.push(btn(l.m("screen.test_backend"), tok));
         }
         if !sessions.is_empty()
-            && let Some(tok) = ctx.mint(Act::ControlSelect(Control::BrowserClose))
+            && let Some(tok) =
+                ctx.button_data(&Screen::Browser, Act::ControlSelect(Control::BrowserClose))
         {
             row.push(
                 btn(
                     format!("{} ({})", l.m("screen.close_all"), sessions.len()),
-                    format!("x:{tok}"),
+                    tok,
                 )
                 .styled("danger"),
             );
@@ -275,21 +280,24 @@ pub(super) async fn providers(ctx: &Ctx<'_>) -> View {
         if ctx.can("providers.control")
             && let Some(id) = p["id"].as_str()
         {
-            if let Some(tok) = ctx.mint(Act::ControlConfirm(Control::ProviderVerify(id.to_owned())))
-            {
+            if let Some(tok) = ctx.button_data(
+                &Screen::Providers,
+                Act::ControlConfirm(Control::ProviderVerify(id.to_owned())),
+            ) {
                 buttons.push(btn(
                     format!(
                         "✔ {} {}",
                         l.m("screen.verify"),
                         sanitize_display(p["name"].as_str().unwrap_or(id), 16)
                     ),
-                    format!("x:{tok}"),
+                    tok,
                 ));
             }
             if status == "connected"
-                && let Some(tok) = ctx.mint(Act::ControlSelect(Control::ProviderDisconnect(
-                    id.to_owned(),
-                )))
+                && let Some(tok) = ctx.button_data(
+                    &Screen::Providers,
+                    Act::ControlSelect(Control::ProviderDisconnect(id.to_owned())),
+                )
             {
                 buttons.push(
                     btn(
@@ -298,7 +306,7 @@ pub(super) async fn providers(ctx: &Ctx<'_>) -> View {
                             l.m("screen.disconnect"),
                             sanitize_display(p["name"].as_str().unwrap_or(id), 16)
                         ),
-                        format!("x:{tok}"),
+                        tok,
                     )
                     .styled("danger"),
                 );

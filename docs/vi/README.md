@@ -24,7 +24,7 @@ CodeMCP là **một extension duy nhất** (`mewisme.codemcp`). Extension hoạt
 
 | Nhóm | Khả năng | Chi tiết |
 | --- | --- | --- |
-| Chế độ công cụ MCP | Code mode (mặc định): client chỉ thấy `search` và `execute`, dùng để tìm công cụ gốc rồi gọi chúng hoặc chạy Python/JavaScript/TypeScript. Direct mode liệt kê mọi công cụ. Mô hình khám phá và chạy code lấy cảm hứng từ Cloudflare, chạy trên runtime cục bộ và cơ chế phân quyền của CodeMCP; không phải Cloudflare Workers và code không bị sandbox | [Chế độ MCP](reference/mcp-modes.md) |
+| Chế độ công cụ MCP | Code mode (mặc định): client chỉ thấy `search`, `execute` và `approval_wait`, dùng để tìm công cụ gốc rồi gọi chúng hoặc chạy Python/JavaScript/TypeScript. Direct mode liệt kê mọi công cụ. Mô hình khám phá và chạy code lấy cảm hứng từ Cloudflare, chạy trên runtime cục bộ và cơ chế phân quyền của CodeMCP; không phải Cloudflare Workers và code không bị sandbox | [Chế độ MCP](reference/mcp-modes.md) |
 | Công cụ tích hợp editor | Đọc buffer chưa lưu, tìm kiếm, diagnostics, symbol, định nghĩa/tham chiếu, tìm kiếm AST, sửa nhiều file có xác minh, Git, debug, test và chạy lệnh trong terminal | [Tools](reference/tools.md) |
 | Một workspace hoạt động | Mỗi máy chỉ có một workspace active tại một thời điểm; mỗi lời gọi gắn với window, workspace và activation generation | [Điều phối](concepts/coordination.md) |
 | Phê duyệt và phân quyền | Các thao tác ghi, chạy lệnh, mạng, điều khiển mặc định hỏi người dùng. Năm chế độ: Read Only, Ask for Approval, Auto Execute, Trusted Workspace, Full Control | [Quyền và thao tác](guides/permissions-and-operations.md) |

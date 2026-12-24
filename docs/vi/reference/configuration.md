@@ -15,7 +15,7 @@ Cấu hình CodeMCP ngay trong VS Code: **Control Center → Settings** sửa m�
 | `codemcp.language` | `auto` \| `en` \| `vi` | `auto` | application | Ngôn ngữ trang và thông báo của extension. `auto` theo ngôn ngữ VS Code; tên command/setting vẫn theo editor và trang đã mở đổi khi mở lại. |
 | `codemcp.approvals.notifyWhenUnfocused` | boolean | `true` | machine | Hiện thông báo hệ thống khi một approval hoặc yêu cầu truy cập chờ 3 giây mà cửa sổ này đang ở nền. Thông báo chỉ nói có việc đang chờ |
 | `codemcp.approvals.timeoutSeconds` | number | `120` | machine | Số giây chờ approval trước khi tự Deny; áp dụng sau lần khởi động gateway tiếp theo. |
-| `codemcp.mcp.mode` | `code` \| `direct` | `code` | machine | Bề mặt công cụ MCP: `code` chỉ có `search` và `execute`, `direct` có mọi công cụ gốc. Client phải kết nối lại để làm mới ([Chế độ MCP](mcp-modes.md)) |
+| `codemcp.mcp.mode` | `code` \| `direct` | `code` | machine | Bề mặt công cụ MCP: `code` chỉ có `search`, `execute` và `approval_wait`, `direct` có mọi công cụ gốc. Client phải kết nối lại để làm mới ([Chế độ MCP](mcp-modes.md)) |
 | `codemcp.localHttp.enabled` | boolean | `false` | machine | MCP HTTP loopback được bảo vệ bằng bearer; tắt thì không socket, không token, không `mcp-endpoint.json`. |
 | `codemcp.openai.enabled` | boolean | `false` | window | Kết nối OpenAI Secure MCP Tunnel. |
 | `codemcp.openai.tunnelId` | string | `""` | machine | Tunnel ID của OpenAI, không phải secret. |
@@ -63,7 +63,9 @@ Gateway đọc khi khởi động. Chủ yếu phục vụ test/CI/diagnostics; 
 | `CODEMCP_LOCAL_HTTP` | unset (off) | `1` hoặc `true` bật Local MCP endpoint lúc khởi động. |
 | `CODEMCP_MCP_PORT` | `0` (random) | Port Local MCP endpoint. |
 | `CODEMCP_MCP_MODE` | unset | `code` hoặc `direct` ép chế độ MCP lúc gateway khởi động, ưu tiên hơn lựa chọn đã lưu. Dành cho CI và test. |
-| `CODEMCP_APPROVAL_TIMEOUT_MS` | `120000` | Timeout approval (giới hạn 50–600000 ms). |
+| `CODEMCP_APPROVAL_TIMEOUT_MS` | `120000` | Timeout approval của client không dùng được `approval_wait` (giới hạn 50–600000 ms). |
+| `CODEMCP_APPROVAL_INLINE_MS` | `20000` | Thời gian một request chờ chủ sở hữu trước khi trả `pending_approval` (cùng giới hạn). |
+| `CODEMCP_APPROVAL_TICKET_TTL_MS` | `600000` | Thời gian prompt còn mở với client dùng được `approval_wait`, và với yêu cầu chuyển kết nối (cùng giới hạn). |
 | `CODEMCP_TRANSFER_DEADLINE_MS` | `10000` | Thời gian handoff đợi effectful call hoàn thành, cùng clamp. |
 | `CODEMCP_HOLDER_GRACE_MS` | `15000` | Grace period khi holder mất kết nối trước khi nhả lease, cùng clamp. |
 | `CODEMCP_OPENAI_BASE_URL` | `https://api.openai.com` | Base URL OpenAI API; test dùng local double. |

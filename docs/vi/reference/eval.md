@@ -5,7 +5,7 @@
 `execute` chạy một cell Python hoặc JavaScript/TypeScript trong **kernel giữ trạng thái**, trả kết quả theo thứ tự. Globals tồn tại qua các cell cùng session để client tải dữ liệu một lần rồi tiếp tục phân tích. Có bốn tool nhỏ để quản lý kernel. Toàn bộ chạy trên **workspace host** (local, WSL, SSH, container), **không chạy trong extension host process của VS Code**.
 
 Công cụ này tên là `eval` ở các bản trước; không có alias. `execute` còn có action `call` để gọi một công cụ gốc mà không khởi
-động runtime. Trong [code mode](mcp-modes.md) (mặc định), client chỉ thấy `search` và `execute`; trang này mô tả việc chạy code
+động runtime. Trong [code mode](mcp-modes.md) (mặc định), client chỉ thấy `search`, `execute` và `approval_wait`; trang này mô tả việc chạy code
 (`action: "run"`, mặc định).
 
 ## Tin cậy: đây là thực thi mã bất kỳ

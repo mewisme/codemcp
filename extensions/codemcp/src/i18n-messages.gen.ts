@@ -1788,6 +1788,7 @@ export interface Messages {
   "presentation.telegram_page.start_an_agent": undefined;
   "presentation.telegram_page.starting_an_agent_from_a_chat": undefined;
   "presentation.telegram_page.stop_new_pairing": undefined;
+  "presentation.telegram_page.switch_the_active_workspace": undefined;
   "presentation.telegram_page.telegram": { label: Arg };
   "presentation.telegram_page.telegram_accounts": undefined;
   "presentation.telegram_page.telegram_actions": undefined;

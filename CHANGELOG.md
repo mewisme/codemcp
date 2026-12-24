@@ -4,12 +4,19 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 
 ## Unreleased
 
+### Fixed
+
+- Installing or updating the Camoufox browser on Windows no longer fails its health check with a "Couldn't load XPCOM" dialog or leaves a browser process behind.
+
 ## 0.5.0 - 2026-12-24
 
 ### Added
 
+- **Approvals no longer time out with the client**: a call you have not answered after about 20 seconds returns `pending_approval`, and the new read-only tool `approval_wait` (public in code mode too) lets the agent wait for your decision and collect the result. The prompt stays open for 10 minutes, and an approved call runs exactly once even when the client disconnected or called again. A client that has not refreshed its tool list keeps waiting inside the request as before.
+- **Workspace switching from Telegram**: an owner you allow (*Switch to another open workspace*, off by default) sees the open VS Code windows on `/workspace` and can activate one. Connections follow without `WorkspaceChanged`; it is refused while work runs or an approval waits, and each client's first change afterwards is returned once so that it reads the new project first.
+- **Moving a connection from Telegram**: accounts that decide approvals can also let an OAuth connection follow you to the active workspace, and the agent can wait for that answer.
 - **What's New**: after an update CodeMCP offers once to show what changed and what is left to do (**CodeMCP: What's New**, in English and Vietnamese). When a client such as a ChatGPT connector still holds the previous tool list, the Control Center says to refresh it until it lists the tools again or you mark it done.
-- **MCP code mode (now the default)**: MCP clients see two tools, `search` (find CodeMCP tools by what they do) and `execute` (run Python, JavaScript or TypeScript, or call any tool with `action: "call"`), so the tool list costs much less context. Every call keeps the target tool's own permissions and approval. It is inspired by Cloudflare's discovery and code execution model but runs on CodeMCP's local runtimes, not Cloudflare Workers, and code is not sandboxed. Setting `codemcp.mcp.mode` (`direct` lists every tool as before); the Control Center shows the mode and whether clients must reconnect. See `docs/reference/mcp-modes.md`.
+- **MCP code mode (now the default)**: MCP clients see `search` (find CodeMCP tools by what they do), `execute` (run Python, JavaScript or TypeScript, or call any tool with `action: "call"`) and `approval_wait`, so the tool list costs much less context. Every call keeps the target tool's own permissions and approval. It is inspired by Cloudflare's discovery and code execution model but runs on CodeMCP's local runtimes, not Cloudflare Workers, and code is not sandboxed. Setting `codemcp.mcp.mode` (`direct` lists every tool as before); the Control Center shows the mode and whether clients must reconnect. See `docs/reference/mcp-modes.md`.
 - **Problem prompts**: from an error or warning (hover link, Quick Fix, command) or from a stack trace in the terminal, editor or clipboard, copy a short prompt for the agent connected over MCP. The new read-only tool `problem_trace` (also `codemcp://problems`) gives it the code, definitions, references, uncommitted diff and last editor of that line. Setting `codemcp.problems.hover`. `get_diagnostics` now also returns the end of each range and related locations.
 - **Opt-in telemetry and support reports**: setting `codemcp.telemetry.enabled` (off by default; one modal question in a release build, and VS Code's own telemetry switch must allow it too) lets the gateway send anonymous counts to the maintainer: runtime start/stop, one `operation.completed` per tool (name, category, outcome code, duration), approvals, install, bootstrap and lost-link events, with a random install id and never content, paths, arguments, URLs or names. **CodeMCP: Send Support Report...** builds a metadata-only zip, opens it in the editor for you to read, then sends or saves it. Builds without `CODEMCP_TELEMETRY_URL` / `CODEMCP_DIAGNOSTICS_URL` never send. See `docs/guides/telemetry-and-support-reports.md`.
 
@@ -21,6 +28,7 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 
 ### Fixed
 
+- Telegram: old buttons no longer all stop working when many were sent, an expired menu button refreshes its screen, messages dropped by the rate limit get one reply, and approval messages left open by a gateway restart say so.
 - Updated the bundled WebAssembly runtime (wasmtime 36.0.25) for its security fixes.
 
 ## 0.4.0 - 2026-12-17

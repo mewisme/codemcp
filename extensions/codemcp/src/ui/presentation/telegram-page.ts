@@ -128,6 +128,7 @@ const CAPABILITY_WORDS: Record<string, () => string> = {
   "browser.control": () => t("presentation.telegram_page.test_the_browser_and_close_its"),
   "providers.control": () => t("presentation.telegram_page.verify_or_disconnect_a_provider_sign"),
   "workspace.release": () => t("presentation.telegram_page.release_the_active_workspace"),
+  "workspace.activate": () => t("presentation.telegram_page.switch_the_active_workspace"),
   "agents.start": () => t("presentation.telegram_page.start_an_agent"),
   "tools.execute": () => t("presentation.telegram_page.run_a_tool"),
   "approvals.decide": () => t("presentation.telegram_page.decide_approvals_allowed_only_for_requests"),

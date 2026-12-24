@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum McpMode {
-    /// Only `search` and `execute` are public; native tools are reached through `execute`.
+    /// Only `search`, `execute` and the few tools the server keeps public are listed; native tools are reached through `execute`.
     #[default]
     Code,
     /// Every native tool is public.

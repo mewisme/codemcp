@@ -160,6 +160,18 @@ describe("rebind flow", () => {
     expect(st.panels).toHaveLength(1);
   });
 
+  it("takes down only the request that was answered elsewhere and shows the next one", async () => {
+    const { st, rebind } = rig();
+    const first = rebind.present(payload());
+    const second = rebind.present(payload({ requestId: "rebind-5678", decisionToken: "OTHER_TOKEN_value" }));
+    expect(rebind.withdraw("rebind-0000")).toBe(false);
+    expect(rebind.withdraw("rebind-1234")).toBe(true);
+    expect(await first).toMatchObject({ requestId: "rebind-1234", approve: false });
+    expect(st.panels).toHaveLength(2);
+    st.panels[1]!.post(decide("approve"));
+    expect(await second).toMatchObject({ requestId: "rebind-5678", approve: true });
+  });
+
   it("never puts the decision token in a page model, the page, a notification or a log line", async () => {
     const { st, rebind } = rig();
     const answer = rebind.present(payload({ client: { ...REQUEST.client, display: "App" } }));

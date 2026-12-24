@@ -237,7 +237,7 @@ mod tests {
             assert!(text.contains("NotActive") && text.contains("project_context"));
             assert!(text.contains("codemcp://help/index") && !text.contains("agent_fanout"));
         }
-        assert!(code.contains("only the tools search and execute are public"));
+        assert!(code.contains("only the tools search, execute and approval_wait are public"));
         assert!(code.contains("execute {\"action\":\"call\""));
         assert!(!direct.contains("Code mode"));
         for mode in [true, false] {

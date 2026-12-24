@@ -503,6 +503,7 @@ pub const COVERAGE: &[(&str, Family)] = &[
     ("plan_delete", Family::Plan),
     ("agent_spawn", Family::Agent),
     ("agent_revive", Family::Agent),
+    ("approval_wait", Family::Context),
     ("resource_read", Family::Context),
     ("resource_list", Family::Context),
     ("review_diff", Family::Review),

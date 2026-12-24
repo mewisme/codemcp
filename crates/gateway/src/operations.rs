@@ -24,6 +24,9 @@ use tokio::sync::Notify;
 /// Caller id of the gateway's own requests on behalf of the local UI. It is never a credential.
 pub const UI_CALLER: &str = "ui-operations";
 
+/// What a request to move a connection to the active workspace is called in the list of pending approvals.
+pub(crate) const MOVE_CONNECTION: &str = "move_connection";
+
 /// How long "stop eligible" waits for the owners to confirm.
 const CONFIRM_WAIT: Duration = Duration::from_secs(10);
 const PAGE_DEFAULT: usize = 50;
@@ -127,6 +130,14 @@ impl Operations {
         })).collect::<Vec<_>>()})
     }
 
+    /// Number of tool calls whose prompt waits for the person.
+    pub(crate) fn prompts(&self) -> usize {
+        lock(&self.approvals)
+            .values()
+            .filter(|p| p.tool != MOVE_CONNECTION)
+            .count()
+    }
+
     /// Number of prompts waiting for the person.
     pub fn pending_count(&self) -> usize {
         lock(&self.approvals).len()
@@ -191,7 +202,7 @@ fn now_ms() -> u64 {
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
-fn short_workspace(id: &str) -> String {
+pub(crate) fn short_workspace(id: &str) -> String {
     // Identity strings are `ws1:<hash>`: the hash tail is enough to tell workspaces apart and says nothing about paths.
     let tail: String = id
         .chars()
@@ -918,6 +929,30 @@ impl Hub {
             tokio::time::sleep(Duration::from_millis(150)).await;
         };
         Ok(json!({"results": results, "blockers": remaining}))
+    }
+
+    /// Refuses, naming it, when anything of the active workspace still runs or its host cannot say.
+    pub(crate) async fn refuse_running_work(self: &Arc<Self>) -> Result<(), String> {
+        let s = self.scope().map_err(|e| e.message)?;
+        let (blockers, known) = self.blocker_views(&s).await.map_err(|e| e.message)?;
+        if !known {
+            return Err(
+                "the workspace host did not answer, so running work could not be checked".into(),
+            );
+        }
+        if blockers.is_empty() {
+            return Ok(());
+        }
+        let names: Vec<&str> = blockers
+            .iter()
+            .take(3)
+            .map(|v| v["summary"].as_str().unwrap_or("work"))
+            .collect();
+        Err(format!(
+            "{} still running: {}",
+            blockers.len(),
+            names.join(", ")
+        ))
     }
 
     /// `coordinator.deactivate`: the workspace is quiesced (no new effectful call is admitted) for the whole attempt;
