@@ -57,11 +57,14 @@ await mcp("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clien
 await fetch(prm.resource, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${tok.access_token}`, "mcp-session-id": session ?? "" }, body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) });
 const list = await mcp("tools/list");
 console.log("TOOLS_LIST", list.status, list.j?.error?.message, list.j?.result?.tools?.length, "write_file listed:", Boolean(list.j?.result?.tools?.some((t) => t.name === "write_file")));
-const info = await mcp("tools/call", { name: "workspace_info", arguments: {} });
+// In code mode native tools are not public: they are called through execute.
+const codeMode = Boolean(list.j?.result?.tools?.some((t) => t.name === "search"));
+const callTool = (name, args) => mcp("tools/call", codeMode ? { name: "execute", arguments: { action: "call", tool: name, args } } : { name, arguments: args });
+const info = await callTool("workspace_info", {});
 console.log("WORKSPACE_INFO", info.status, info.j?.result?.isError ?? false);
-const rd = await mcp("tools/call", { name: "read_file", arguments: { path: "LICENSE", startLine: 1, endLine: 1 } });
+const rd = await callTool("read_file", { path: "LICENSE", startLine: 1, endLine: 1 });
 console.log("READ_FILE", rd.status, rd.j?.result?.isError ?? false, (rd.j?.result?.content?.[0]?.text ?? "").slice(0, 60).replace(/\n/g, " "));
-const wr = await mcp("tools/call", { name: "write_file", arguments: { path: "LIVE_OAUTH_SHOULD_NOT_EXIST.txt", content: "x" } });
+const wr = await callTool("write_file", { path: "LIVE_OAUTH_SHOULD_NOT_EXIST.txt", content: "x" });
 console.log("WRITE_FILE_WITH_READ_SCOPE", wr.status, wr.www);
 const bad = await mcp("tools/list", {}, "not-a-token");
 console.log("BAD_TOKEN", bad.status, bad.www);

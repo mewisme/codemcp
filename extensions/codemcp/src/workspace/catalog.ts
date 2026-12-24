@@ -707,11 +707,11 @@ function readOnlyRunner(c: ToolCtx, env: ExecutionEnvelope): (tool: string, args
  *
  * pure (no workspace file data: the tool only touches the host's private stores or engines):
  *   ast_grammars, ast_grammar_install (grammar assets in extension storage), artifact_read (private spill directory, owner
- *   bound), eval_sessions, eval_status, eval_interrupt, eval_reset (kernel bookkeeping; `eval` itself is unconfinable),
+ *   bound), execute_sessions, execute_status, execute_interrupt, execute_reset (kernel bookkeeping; `execute` itself is unconfinable),
  *   resource_list (static shapes), agent_* and agent_task_* (conversation engine), memory_* (private SQLite).
  *
  * unconfinable (reaches files by means no path matcher can follow, or reads a whole repository):
- *   run_command, eval, process_*, test_*, debug_*, experiment_*: run arbitrary code or programs.
+ *   run_command, execute, process_*, test_*, debug_*, experiment_*: run arbitrary code or programs.
  *   git_hunks, git_show, git_conflicts, git_resolve_preview, git_draft, git_commit_plan, git_commit_apply: read or stage paths
  *     through Git (revisions, the index, conflict stages) that the file wrappers do not see.
  *   review_diff, review_commit, review_branch, review_assist, review_import, review_status: read whole diffs and run the tools above.
@@ -767,11 +767,11 @@ export const CATALOG: Record<string, CatalogEntry> = {
   delete_path: { category: "write", pathClass: "aware", run: deletePath },
   rename_path: { category: "write", pathClass: "aware", run: renamePath },
   run_command: { category: "execute", pathClass: "unconfinable", run: runCommandTool },
-  eval: { category: "execute", pathClass: "unconfinable", run: evalRun },
-  eval_sessions: { category: "read", pathClass: "pure", run: evalSessions },
-  eval_status: { category: "read", pathClass: "pure", run: evalStatus },
-  eval_interrupt: { category: "control", pathClass: "pure", run: evalInterrupt },
-  eval_reset: { category: "control", pathClass: "pure", run: evalReset },
+  execute: { category: "execute", pathClass: "unconfinable", run: evalRun },
+  execute_sessions: { category: "read", pathClass: "pure", run: evalSessions },
+  execute_status: { category: "read", pathClass: "pure", run: evalStatus },
+  execute_interrupt: { category: "control", pathClass: "pure", run: evalInterrupt },
+  execute_reset: { category: "control", pathClass: "pure", run: evalReset },
   debug_sessions: { category: "read", pathClass: "unconfinable", run: debugSessions },
   debug_launch: { category: "execute", pathClass: "unconfinable", run: debugLaunch },
   debug_adopt: { category: "control", pathClass: "unconfinable", run: debugAdopt },

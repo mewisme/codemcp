@@ -365,6 +365,39 @@ impl Mcp {
         r.json::<Value>().await.unwrap()
     }
 
+    /// Any request in the session of this client (or stateless modern when it has none).
+    pub async fn request(&self, method: &str, mut params: Value) -> Value {
+        let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
+        let modern = self.session.is_none();
+        if modern {
+            params["_meta"] = json!({"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}});
+        }
+        self.post(
+            json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}),
+            self.session.as_deref(),
+            modern,
+        )
+        .await
+        .json::<Value>()
+        .await
+        .unwrap()
+    }
+
+    /// The instructions of a fresh `initialize`.
+    pub async fn initialize_instructions(&self) -> String {
+        let v: Value = self
+            .post(
+                json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}}}),
+                None,
+                false,
+            )
+            .await
+            .json()
+            .await
+            .unwrap();
+        v["result"]["instructions"].as_str().unwrap().to_owned()
+    }
+
     /// Native `resources/read` in the session of this client.
     pub async fn read_resource(&self, uri: &str) -> Value {
         let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;

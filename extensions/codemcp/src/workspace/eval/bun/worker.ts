@@ -512,7 +512,7 @@ async function installPackages(specs: unknown, opts: unknown): Promise<unknown> 
 
 // ---- capability bridge ------------------------------------------------------------------------------------------------------
 // `tool.<name>(...)`, `read`, `write`, `sh`: thin wrappers that ask the host to run a CodeMCP tool. The gateway decides every call like
-// a direct call (the person may be asked, the permission mode applies); calling `eval` from here is refused. `Bun.spawn`, `node:fs`
+// a direct call (the person may be asked, the permission mode applies); calling `execute` from here is refused. `Bun.spawn`, `node:fs`
 // and friends are NOT policy-controlled: a cell is arbitrary code with the rights of the editor's user.
 const TOOL_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 /** Names `tool` never turns into a call, so that it stays a well-behaved object (and is never mistaken for a thenable). */

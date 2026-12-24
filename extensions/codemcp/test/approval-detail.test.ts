@@ -184,7 +184,7 @@ describe("fail closed when the subject cannot be shown completely", () => {
     expect(a.st.panels).toHaveLength(0);
   });
 
-  it.each(["run_command", "process_start", "test_run", "experiment_prepare", "write_file", "edit_file", "edit_lines", "eval"])("%s without its exact subject is refused, not summarised", async (tool) => {
+  it.each(["run_command", "process_start", "test_run", "experiment_prepare", "write_file", "edit_file", "edit_lines", "execute"])("%s without its exact subject is refused, not summarised", async (tool) => {
     const a = fake();
     await denied(a, REQ({ tool, summary: ["Command: ls"], preview: null }));
   });
@@ -375,7 +375,7 @@ describe("the exact subject and its previews", () => {
   });
 
   it("offers a code cell its runtime's language and the proposal's per-file diffs from the host", async () => {
-    const eval_ = REQ({ tool: "eval", category: "execute", preview: SRC("print(1)", { kind: "code", language: "py", runtime: "python" }) });
+    const eval_ = REQ({ tool: "execute", category: "execute", preview: SRC("print(1)", { kind: "code", language: "py", runtime: "python" }) });
     const e = await openPanel(eval_);
     expect(e.panel.model.facts.find((f) => f.label === "Runtime")?.value).toBe("Python");
     e.panel.post({ type: "openPreview", previewId: e.panel.model.previews[0]!.previewId });

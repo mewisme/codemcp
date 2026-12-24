@@ -157,7 +157,7 @@ describe("every state the host can report", () => {
     const bs = page(facts({ trusted: false, activation: false }));
     expect(text(bs)).toContain("This workspace is not trusted");
     expect(text(bs)).not.toContain("No workspace is active on this host");
-    expect(list(bs, "Active eval kernels")).toEqual([]);
+    expect(list(bs, "Active execute kernels")).toEqual([]);
   });
 
   it("settings that were ignored are listed in words", () => {
@@ -175,7 +175,7 @@ describe("kernels: owner-safe metadata with Stop and Reset", () => {
   const k = { kernelId: "ek-0123456789abcdef", runtime: "python" as const, state: "running", persistent: true, ageMs: 5 * 60_000, idleMs: 0, cellRunning: true, queued: 1 };
   it("shows runtime, age and whether a cell runs; Stop and Reset name only the kernel id", () => {
     const bs = page(facts({ kernels: [k, { ...k, kernelId: "ek-aaaaaaaaaaaaaaaa", runtime: "bun", state: "ready", cellRunning: false, idleMs: 3 * 60_000, persistent: false, queued: 0 }] }));
-    const rows = list(bs, "Active eval kernels");
+    const rows = list(bs, "Active execute kernels");
     expect(rows.map((r) => [r.title, r.status?.label])).toEqual([["Python kernel", "A cell is running"], ["JavaScript and TypeScript (Bun) kernel", "Idle"]]);
     expect(rows[0]!.subtitle).toBe("age 5m · 1 cell(s) waiting");
     expect(rows[1]!.subtitle).toContain("single use");

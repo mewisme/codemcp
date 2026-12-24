@@ -1,16 +1,16 @@
 ---
-title: Eval Python kernel
+title: Execute Python kernel
 summary: What a py cell can do, its magics, built-in helpers, rich output and interrupt behavior
 tools:
-  - eval
+  - execute
 guides:
   - eval/overview
   - eval/tools
   - eval/jobs
 ---
-# Eval: the Python kernel
+# Execute: the Python kernel
 
-`eval {language: "py"}` runs cells in one retained CPython process per session (3.9 to 3.14; PyPy is unavailable). The interpreter is chosen from: an explicitly configured one, the active `VIRTUAL_ENV`/`CONDA_PREFIX`, the project's `.venv` or `venv`, then `python3`, `python`, the Windows `py -3` launcher. CodeMCP never installs Python. A cell is arbitrary code with the editor user's rights (see `codemcp://help/eval/overview`).
+`execute {language: "py"}` runs cells in one retained CPython process per session (3.9 to 3.14; PyPy is unavailable). The interpreter is chosen from: an explicitly configured one, the active `VIRTUAL_ENV`/`CONDA_PREFIX`, the project's `.venv` or `venv`, then `python3`, `python`, the Windows `py -3` launcher. CodeMCP never installs Python. A cell is arbitrary code with the editor user's rights (see `codemcp://help/eval/overview`).
 
 ## Cells
 
@@ -54,7 +54,7 @@ A stop raises `KeyboardInterrupt` in the main thread. A cell that unwinds ends `
 ## Example
 
 ```
-eval {language: "py", code: "import json\nrows = json.loads(read('data/items.json'))\nlen(rows)"}
-eval {language: "py", code: "display_table(rows[:20], title='first rows')\nsum(r['qty'] for r in rows)"}
+execute {language: "py", code: "import json\nrows = json.loads(read('data/items.json'))\nlen(rows)"}
+execute {language: "py", code: "display_table(rows[:20], title='first rows')\nsum(r['qty'] for r in rows)"}
 ```
 The second cell reuses `rows` from the first, as long as the kernel is alive; if the result says the earlier kernel ended, run the first cell again.

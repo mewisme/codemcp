@@ -124,7 +124,7 @@ export class KernelRegistry {
     if (own.length >= this.caps.maxKernelsPerOwner) {
       const victim = idle(own);
       if (victim) return victim;
-      throw new ProtocolError("RateLimited", `at most ${this.caps.maxKernelsPerOwner} kernels per caller; every one of yours is busy (stop one with eval_reset or wait)`);
+      throw new ProtocolError("RateLimited", `at most ${this.caps.maxKernelsPerOwner} kernels per caller; every one of yours is busy (stop one with execute_reset or wait)`);
     }
     if (this.live() >= this.caps.maxKernelsTotal) {
       const victim = idle(this.all());

@@ -1,17 +1,17 @@
-//! Calls that the code of an `eval` cell makes through the capability bridge.
+//! Calls that the code of an `execute` cell makes through the capability bridge.
 //!
 //! The cell runs in the workspace host's kernel; its `tool.*` helpers ask the host, the host asks the gateway over the
 //! window's own authenticated connection (`eval.toolCall`), and the gateway runs the call through the SAME pipeline as a
 //! direct MCP call (rate limit, managed-agent authority, permission mode, review, the person's approval, session grants,
 //! dispatch, audit). What this module adds is only the identity of the call and its lifetime:
 //!
-//! * a **registry of live `eval` operations**, filled when `eval` is dispatched and emptied when it ends, holds the
+//! * a **registry of live `execute` operations**, filled when `execute` is dispatched and emptied when it ends, holds the
 //!   principal (the parent's own [`CallCtx`], so a managed agent's call stays that agent's call), the window, the
 //!   workspace identity, the activation generation and the deadline. A child takes all of them from there; the cell
 //!   never names a principal, an agent, a root or a window;
 //! * a child is refused when its parent is unknown, belongs to another window, has ended, or when the lease moved;
 //! * a child is cancelled when its parent ends (cancelled, timed out, window gone) and is bounded by the parent's deadline;
-//! * `eval` and the eval management tools cannot be called from a cell (no recursion, no waiting cycles).
+//! * `execute` and the eval management tools cannot be called from a cell (no recursion, no waiting cycles).
 //!
 //! Nothing here takes a lock across an await: the registry is a short critical section, and the wait for the person's
 //! approval happens in the ordinary pipeline with no gateway state held.
@@ -23,14 +23,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
 
-/// Tools a cell can never call through the bridge: `eval` itself (a cell waiting on a cell of the same kernel is a
+/// Tools a cell can never call through the bridge: `execute` itself (a cell waiting on a cell of the same kernel is a
 /// deadlock) and the tools that manage eval sessions (a cell could end its own kernel, or inspect its siblings).
 pub const BRIDGE_REFUSED: [&str; 5] = [
-    "eval",
-    "eval_sessions",
-    "eval_status",
-    "eval_interrupt",
-    "eval_reset",
+    "execute",
+    "execute_sessions",
+    "execute_status",
+    "execute_interrupt",
+    "execute_reset",
 ];
 
 /// True for a tool the bridge refuses.
@@ -40,10 +40,10 @@ pub fn is_bridge_refused(tool: &str) -> bool {
 
 /// Most nested calls of one cell that may be in flight at once.
 pub const MAX_CHILDREN_IN_FLIGHT: usize = 8;
-/// Most nested calls one `eval` operation may make in total.
+/// Most nested calls one `execute` operation may make in total.
 pub const MAX_CHILDREN_TOTAL: u64 = 1000;
-/// Most managed agents one `eval` operation may start in total, and at most this many of them working at once. An agent a
-/// cell started never outlives the call: when the `eval` call ends, the ones still running are cancelled.
+/// Most managed agents one `execute` operation may start in total, and at most this many of them working at once. An agent a
+/// cell started never outlives the call: when the `execute` call ends, the ones still running are cancelled.
 pub const MAX_AGENTS_STARTED: u64 = 8;
 /// See [`MAX_AGENTS_STARTED`].
 pub const MAX_AGENTS_RUNNING: usize = 4;
@@ -52,9 +52,9 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// One running `eval` operation, as far as nested calls are concerned.
+/// One running `execute` operation, as far as nested calls are concerned.
 pub struct LiveEval {
-    /// Operation id of the `eval` call (the parent of every child).
+    /// Operation id of the `execute` call (the parent of every child).
     pub operation_id: String,
     /// Window the call was dispatched to; children run in this window only.
     pub window: String,
@@ -64,7 +64,7 @@ pub struct LiveEval {
     pub generation: u64,
     /// The principal's call context, exactly as the parent had it.
     pub ctx: CallCtx,
-    /// When the `eval` call ends, in ms since the epoch; a child never outlives it.
+    /// When the `execute` call ends, in ms since the epoch; a child never outlives it.
     pub deadline_unix_ms: u64,
     ended: watch::Sender<bool>,
     children: Mutex<HashMap<String, watch::Sender<bool>>>,
@@ -104,7 +104,7 @@ impl LiveEval {
         if self.total.fetch_add(1, Ordering::SeqCst) >= MAX_CHILDREN_TOTAL {
             return Err(ProtocolError::new(
                 ErrorCode::RateLimited,
-                "this eval call has made too many tool calls",
+                "this execute call has made too many tool calls",
             ));
         }
         let (tx, rx) = watch::channel(false);
@@ -113,7 +113,7 @@ impl LiveEval {
             if g.len() >= MAX_CHILDREN_IN_FLIGHT {
                 return Err(ProtocolError::new(
                     ErrorCode::RateLimited,
-                    "too many tool calls of this eval cell are waiting; wait for some to finish",
+                    "too many tool calls of this execute cell are waiting; wait for some to finish",
                 ));
             }
             if g.contains_key(request_id) {
@@ -138,12 +138,12 @@ impl LiveEval {
             .is_some_and(|tx| tx.send(true).is_ok())
     }
 
-    /// Admits one more managed-agent start (a cell may start at most [`MAX_AGENTS_STARTED`] per `eval` call).
+    /// Admits one more managed-agent start (a cell may start at most [`MAX_AGENTS_STARTED`] per `execute` call).
     pub fn reserve_agent_start(&self) -> Result<(), ProtocolError> {
         if self.agent_starts.fetch_add(1, Ordering::SeqCst) >= MAX_AGENTS_STARTED {
             return Err(ProtocolError::new(
                 ErrorCode::RateLimited,
-                "this eval call has started too many managed agents",
+                "this execute call has started too many managed agents",
             ));
         }
         Ok(())
@@ -193,18 +193,18 @@ impl Drop for Child {
 pub fn parent_gone() -> ProtocolError {
     ProtocolError::new(
         ErrorCode::Cancelled,
-        "the eval call that made this request is not running (any more)",
+        "the execute call that made this request is not running (any more)",
     )
 }
 
-/// All running `eval` operations of the gateway.
+/// All running `execute` operations of the gateway.
 #[derive(Default)]
 pub struct LiveEvals {
     map: Mutex<HashMap<String, Arc<LiveEval>>>,
 }
 
 impl LiveEvals {
-    /// Records a dispatched `eval` call. The returned guard removes it (and cancels its children) when dropped, whatever
+    /// Records a dispatched `execute` call. The returned guard removes it (and cancels its children) when dropped, whatever
     /// the path out.
     pub fn begin(self: &Arc<Self>, env: &ExecutionEnvelope, ctx: &CallCtx) -> EvalGuard {
         let (ended, _) = watch::channel(false);
@@ -237,25 +237,25 @@ impl LiveEvals {
         }
     }
 
-    /// Number of running `eval` calls.
+    /// Number of running `execute` calls.
     pub fn len(&self) -> usize {
         lock(&self.map).len()
     }
 
-    /// True when no `eval` call is running.
+    /// True when no `execute` call is running.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 }
 
-/// Ends the registration of one `eval` call.
+/// Ends the registration of one `execute` call.
 pub struct EvalGuard {
     registry: Arc<LiveEvals>,
     operation_id: String,
 }
 
 impl EvalGuard {
-    /// The managed agents the `eval` call started (for cleanup when it ends).
+    /// The managed agents the `execute` call started (for cleanup when it ends).
     pub fn agents(&self) -> Vec<String> {
         lock(&self.registry.map)
             .get(&self.operation_id)

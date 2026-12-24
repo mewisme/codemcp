@@ -1,5 +1,6 @@
 //! Legacy-era sessions: bounded, expiring, opaque ids. Modern requests never use them.
 
+use crate::mode::McpMode;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -11,7 +12,8 @@ struct Entry {
     created: Instant,
     last_seen: Instant,
     initialized: bool,
-    version: String,
+    /// The mode in force at `initialize`: the instructions the client holds describe it, so the session keeps it.
+    mode: McpMode,
     /// The principal that created the session; another principal can never use it.
     owner: String,
 }
@@ -44,8 +46,8 @@ impl SessionStore {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// Creates a session for `owner` negotiated at `version`. Evicts the oldest when full.
-    pub fn create(&self, owner: &str, version: &str) -> String {
+    /// Creates a session for `owner` pinned to `mode`. Evicts the oldest when full.
+    pub fn create(&self, owner: &str, mode: McpMode) -> String {
         let mut g = self.lock();
         let now = Instant::now();
         g.retain(|_, e| now.duration_since(e.last_seen) < TTL);
@@ -64,7 +66,7 @@ impl SessionStore {
                 created: now,
                 last_seen: now,
                 initialized: false,
-                version: version.to_owned(),
+                mode,
                 owner: owner.to_owned(),
             },
         );
@@ -92,15 +94,24 @@ impl SessionStore {
         }
     }
 
-    /// Looks up a usable session; returns its negotiated version.
-    pub fn touch(&self, id: &str, owner: &str) -> Result<String, SessionError> {
+    /// Live sessions pinned to a mode other than `mode`.
+    pub fn pinned_elsewhere(&self, mode: McpMode) -> usize {
+        let now = Instant::now();
+        self.lock()
+            .values()
+            .filter(|e| e.mode != mode && now.duration_since(e.last_seen) < TTL)
+            .count()
+    }
+
+    /// Looks up a usable session; returns the mode it is pinned to.
+    pub fn touch(&self, id: &str, owner: &str) -> Result<McpMode, SessionError> {
         let mut g = self.lock();
         let now = Instant::now();
         match g.get_mut(id) {
             Some(e) if e.owner == owner && now.duration_since(e.last_seen) < TTL => {
                 e.last_seen = now;
                 if e.initialized {
-                    Ok(e.version.clone())
+                    Ok(e.mode)
                 } else {
                     Err(SessionError::NotInitialized)
                 }

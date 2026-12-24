@@ -31,7 +31,7 @@ guides:
 | `codemcp://git/drafts/<draftId>` | one commit draft with hunk attribution | `git_draft` |
 | `codemcp://changes`, `codemcp://changes/<id>` | recorded changes (metadata, no source text) | `changes_list` |
 | `codemcp://problems`, `codemcp://problems/<id>` | problems the user handed over from the editor | `problem_trace` |
-| `codemcp://eval/kernels`, `codemcp://eval/kernels/<kernelId>` | your code kernels: state and counters, no code or variables (only when the host has eval) | `eval_sessions` |
+| `codemcp://eval/kernels`, `codemcp://eval/kernels/<kernelId>` | your code kernels: state and counters, no code or variables (only when the host runs code) | `execute_sessions` |
 | `codemcp://artifacts/<artifactId>` | a long command output kept for you; it expires | `artifact_read` |
 | `codemcp://workspace/info`, `/active`, `/roots` | workspace facts, a context manifest, the roots by index and name | `workspace_info`, `project_context` |
 | `codemcp://tools`, `codemcp://tools/<name>` | the tools your credential may call, with category, description and input schema; needs no workspace | gateway tool definitions |

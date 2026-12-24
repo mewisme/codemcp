@@ -110,7 +110,7 @@ export function parseHostPreview(raw: unknown): HostPreview {
 }
 
 /** The tools whose approval must show their exact subject; without a complete one the request is refused. */
-export const PREVIEW_REQUIRED: Readonly<Record<string, true>> = { run_command: true, process_start: true, test_run: true, experiment_prepare: true, write_file: true, edit_file: true, edit_lines: true, eval: true };
+export const PREVIEW_REQUIRED: Readonly<Record<string, true>> = { run_command: true, process_start: true, test_run: true, experiment_prepare: true, write_file: true, edit_file: true, edit_lines: true, execute: true };
 
 export interface ExactSubject {
   heading: string;

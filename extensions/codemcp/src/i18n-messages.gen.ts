@@ -200,6 +200,10 @@ export interface Messages {
   "forms.registry.lets_the_eval_tool_run_javascript": undefined;
   "forms.registry.lets_the_eval_tool_run_python": undefined;
   "forms.registry.local_mcp_over_http": undefined;
+  "forms.registry.mcp_mode": undefined;
+  "forms.registry.mcp_mode_code": undefined;
+  "forms.registry.mcp_mode_direct": undefined;
+  "forms.registry.mcp_mode_help": undefined;
   "forms.registry.minutes_a_terminal_of_a_command": undefined;
   "forms.registry.minutes_a_terminal_of_a_command_2": undefined;
   "forms.registry.named_tunnel_origin_port": undefined;
@@ -865,6 +869,16 @@ export interface Messages {
   "presentation.managed_page.unknown_gateway_not_attached": undefined;
   "presentation.managed_page.usage": undefined;
   "presentation.managed_page.usage_of_attempt": { calls: Arg; input: Arg; output: Arg; requests: Arg };
+  "presentation.mcp_mode.clients_reconnect_to_refresh": undefined;
+  "presentation.mcp_mode.code": undefined;
+  "presentation.mcp_mode.direct": undefined;
+  "presentation.mcp_mode.effective_mode": undefined;
+  "presentation.mcp_mode.mcp_tool_mode": undefined;
+  "presentation.mcp_mode.native_tools": undefined;
+  "presentation.mcp_mode.publicly_exposed_tools": undefined;
+  "presentation.mcp_mode.reconnect_mcp_clients": undefined;
+  "presentation.mcp_mode.requested_mode": undefined;
+  "presentation.mcp_mode.sessions_still_use_the_other_mode": { sessions: Arg };
   "presentation.oauth_page.a_client_asked_to_connect_you": undefined;
   "presentation.oauth_page.a_quick_tunnel_started_for_oauth": undefined;
   "presentation.oauth_page.authentication_sections": undefined;

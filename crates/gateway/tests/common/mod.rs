@@ -30,6 +30,8 @@ pub fn temp_state_dir(name: &str) -> PathBuf {
 
 pub fn cfg(dir: &std::path::Path) -> Config {
     Config {
+        // These suites drive the native tools one by one.
+        mcp_mode: Some(codemcp_mcp::McpMode::Direct),
         state_dir: dir.to_path_buf(),
         transfer_deadline: Duration::from_millis(600),
         holder_grace: Duration::from_millis(400),

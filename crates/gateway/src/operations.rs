@@ -155,7 +155,7 @@ pub fn safe_summary(tool: &str, args: &Value) -> String {
             .and_then(|c| c.split_whitespace().next())
             .map(|p| p.rsplit(['/', '\\']).next().unwrap_or(p))
             .filter(|p| !p.contains('=') && p.len() <= 40 && p.chars().all(|c| !c.is_control())),
-        "eval" => args
+        "execute" => args
             .get("language")
             .and_then(Value::as_str)
             .filter(|l| matches!(*l, "py" | "js" | "ts")),

@@ -7,7 +7,7 @@ use crate::endpoint::{EndpointFile, random_token, write_endpoint};
 use crate::hub::Hub;
 use crate::tools;
 use codemcp_coordinator::{CoordError, Coordinator, LockOutcome, OwnerLock, State, try_owner_lock};
-use codemcp_mcp::{McpServer, Registry};
+use codemcp_mcp::{CodeMode, McpServer, Registry};
 use std::sync::Arc;
 use tokio::task::JoinHandle;
 
@@ -177,12 +177,8 @@ pub async fn start_with(cfg: Config, options: StartOptions) -> Result<Running, S
         .and_then(|r| r.with_resource_templates(crate::resources::templates().collect()))
         .and_then(|r| r.with_prompts(tools::prompts()))
         .map_err(StartError::Storage)?;
-    // One short sentence about the advisory fan-out tool, left out when the owner configured fan-out `off`.
-    let instructions = if managed.config().fanout_mode == codemcp_agents::managed::FanoutMode::Off {
-        "CodeMCP exposes the single active VS Code workspace. Tools fail with NotActive until the user activates a window in the editor. Tool descriptions are short; read resource codemcp://help/index (native resources/read or the resource_read tool) for detailed guides. At the start of a session call project_context (mode manifest, then include instructions and memory) for the project rules.".to_owned()
-    } else {
-        "CodeMCP exposes the single active VS Code workspace. Tools fail with NotActive until the user activates a window in the editor. Tool descriptions are short; read resource codemcp://help/index (native resources/read or the resource_read tool) for detailed guides. At the start of a session call project_context (mode manifest, then include instructions and memory) for the project rules. To split work across managed agents, agent_fanout gives advice and starts nothing.".to_owned()
-    };
+    // The instructions mention the advisory fan-out tool unless the owner configured fan-out `off`.
+    let fanout = managed.config().fanout_mode != codemcp_agents::managed::FanoutMode::Off;
     let backend = Arc::new(HubBackend::new(Arc::clone(&hub)).map_err(StartError::Storage)?);
     hub.set_backend(Arc::downgrade(&backend));
     // Backends that run tools themselves use this very instance, so every call they make passes the same limiter,
@@ -195,13 +191,23 @@ pub async fn start_with(cfg: Config, options: StartOptions) -> Result<Running, S
             tool_defs: tools::tools().into(),
         });
     }
-    let mcp = Arc::new(McpServer::new(
-        registry,
-        backend,
-        "codemcp",
-        crate::VERSION,
-        &instructions,
-    ));
+    let mcp = Arc::new(
+        McpServer::new(
+            registry,
+            backend,
+            "codemcp",
+            crate::VERSION,
+            &codemcp_prompts::instructions(false, fanout),
+        )
+        .with_code_mode(CodeMode {
+            mode: cfg.initial_mcp_mode(),
+            instructions: codemcp_prompts::instructions(true, fanout),
+            search_description: tools::search_description(),
+            prompt_note: codemcp_prompts::code_mode_note(),
+        })
+        .map_err(StartError::Storage)?,
+    );
+    hub.set_mcp(&mcp);
     let tunnels = Arc::new(crate::tunnel::TunnelManager::new(
         Arc::clone(&mcp),
         cfg.openai_base_url.clone(),

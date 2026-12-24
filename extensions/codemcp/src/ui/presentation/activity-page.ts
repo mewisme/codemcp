@@ -216,7 +216,7 @@ function changes(st: UiState, d: NonNullable<TraceView["detail"]>): Block[] {
   const blocks: Block[] = [];
   const recs = c.operationId ? (st.changes?.recent ?? []).filter((r) => r.operationId === c.operationId) : [];
   if (recs.length === 0) {
-    const text = c.tool === "run_command" || c.tool === "process_start" || c.tool === "eval" || c.tool === "test_run"
+    const text = c.tool === "run_command" || c.tool === "process_start" || c.tool === "execute" || c.tool === "test_run"
       ? t("presentation.activity_page.a_program_can_change_files_outside")
       : st.changes === undefined ? t("presentation.activity_page.change_records_are_loading_or_unavailable") : t("presentation.activity_page.no_change_record_is_kept_for");
     blocks.push({ t: "text", text });

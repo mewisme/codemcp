@@ -125,7 +125,7 @@ impl ManagedRuntime {
             .unwrap_or(false)
     }
 
-    /// Cancels the managed agents an `eval` call started that are still working: an agent a cell started never outlives
+    /// Cancels the managed agents an `execute` call started that are still working: an agent a cell started never outlives
     /// the call. They end like after `agent_cancel`.
     pub fn cancel_agents(self: &Arc<Self>, ctx: &CallCtx, ids: &[String]) {
         let Some(m) = self.manager() else { return };

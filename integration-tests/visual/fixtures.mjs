@@ -28,7 +28,7 @@ const DAY = 86_400_000;
 const CALLERS = ["chatgpt-connector", "claude-desktop", "cursor-agent", "gemini-cli", "local-script", "Trợ lý mã nguồn (Claude)"];
 const TOOLS = [
   ["read_file", "read"], ["search_text", "read"], ["run_command", "execute"], ["edit_file", "write"], ["git_status", "read"], ["git_commit", "write"],
-  ["list_directory", "read"], ["run_tests", "execute"], ["browser_navigate", "network"], ["web_fetch", "network"], ["eval", "execute"], ["agent_spawn", "control"],
+  ["list_directory", "read"], ["run_tests", "execute"], ["browser_navigate", "network"], ["web_fetch", "network"], ["execute", "execute"], ["agent_spawn", "control"],
 ];
 const SUMMARIES = [
   "read src/ui/presentation/pages.ts",

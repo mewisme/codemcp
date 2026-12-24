@@ -124,7 +124,7 @@ function oneLine(text: string): string {
   return clip(text.replace(/\s+/g, " ").trim(), 500);
 }
 
-/** Stores what the user picked and returns the prompt to paste to the agent. */
+/** Stores what the user picked and returns the prompt to paste to the agent, worded for `payload.mcpMode`. */
 export function captureProblems(store: ProblemStore, payload: Record<string, unknown>, roots: WorkspaceRoot[], caseInsensitive: boolean): { ids: string[]; prompt: string } {
   let ids: string[];
   let lines: string[];
@@ -167,7 +167,8 @@ export function captureProblems(store: ProblemStore, payload: Record<string, unk
   }
   const many = ids.length > 1;
   const problems = many ? lines.map((l, i) => `- ${l} (id ${ids[i]})`).join("\n") : lines[0]!;
-  return { ids, prompt: renderTemplate(HANDOFF_PROMPTS["problem"]!, { many, kind, problems, id: ids[0]! }).trim() };
+  const mode = payload["mcpMode"];
+  return { ids, prompt: renderTemplate(HANDOFF_PROMPTS["problem"]!, { many, kind, problems, id: ids[0]!, direct: mode === "direct", code: mode === "code" }).trim() };
 }
 
 // ---- problem_trace -----------------------------------------------------------------------------------------------------

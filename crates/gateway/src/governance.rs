@@ -41,8 +41,8 @@ pub fn is_own_stop(tool: &str) -> bool {
             | "process_cancel"
             | "test_cancel"
             | "experiment_cancel"
-            | "eval_interrupt"
-            | "eval_reset"
+            | "execute_interrupt"
+            | "execute_reset"
     )
 }
 
@@ -260,7 +260,7 @@ pub fn review(tool: &str, args: &Value, backends: &dyn UnattendedReview) -> Resu
         "ast_grammar_install" => fits("the language", s("language"), 32),
         "git_commit_apply" => fits("the plan id", s("planId"), 128),
         "debug_evaluate" => fits("the expression", s("expression"), 1500),
-        "eval" => review_eval(args),
+        "execute" => review_eval(args),
         "debug_breakpoint_add" => {
             fits("the path", s("path"), 4096)?;
             fits("the condition", s("condition"), 500)?;
@@ -306,7 +306,7 @@ pub fn review(tool: &str, args: &Value, backends: &dyn UnattendedReview) -> Resu
     }
 }
 
-/// Combinations of `eval` arguments the schema cannot express: a throw-away kernel has no session to name or reset, and the
+/// Combinations of `execute` arguments the schema cannot express: a throw-away kernel has no session to name or reset, and the
 /// foreground wait only means something for a background cell.
 pub fn eval_args_problem(args: &Value) -> Option<&'static str> {
     if args.get("foregroundMs").is_some()
@@ -358,7 +358,7 @@ fn review_eval(args: &Value) -> Result<(), String> {
     eval_args_problem(args).map_or(Ok(()), |m| Err(m.to_owned()))
 }
 
-/// Prompt lines of an `eval` call: what kind of code, the trust statement, how the kernel is used and the code itself.
+/// Prompt lines of an `execute` call: what kind of code, the trust statement, how the kernel is used and the code itself.
 fn eval_summary(args: &Value) -> Vec<String> {
     let s = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("");
     let root = args.get("root").and_then(Value::as_u64).unwrap_or(0);
@@ -471,7 +471,7 @@ pub fn approval_preview(tool: &str, args: &Value) -> Option<Value> {
         }
         "experiment_run" => ("patch", s("patch").filter(|p| !p.is_empty())?.to_owned()),
         // The runtime follows from the language the call names: Python for `py`, Bun for `js` and `ts`.
-        "eval" => {
+        "execute" => {
             let language = s("language")?;
             let runtime = match language {
                 "py" => "python",
@@ -508,7 +508,7 @@ pub fn grant_label(tool: &str, args: &Value) -> Option<&'static str> {
         }
         // The exact code is what runs, so only the identical cell is covered; the grant is for this tool alone and never
         // for anything the code might ask other tools to do.
-        "eval" => Some("Allow this exact code for the session"),
+        "execute" => Some("Allow this exact code for the session"),
         // A proposal's files are known only to the workspace host, so every apply is asked about on its own.
         "edit_apply" | "git_commit_apply" => None,
         // Running code in the debuggee or starting a program is asked about every time.
@@ -552,7 +552,9 @@ pub fn grant_label(tool: &str, args: &Value) -> Option<&'static str> {
 fn grant_scope(tool: &str, args: &Value) -> String {
     let g = |k: &str| args.get(k).cloned().unwrap_or(Value::Null);
     match tool {
-        "run_command" | "process_start" | "test_run" | "browser_type" | "eval" => args_hash(args),
+        "run_command" | "process_start" | "test_run" | "browser_type" | "execute" => {
+            args_hash(args)
+        }
         "debug_control" => args_hash(&json!([g("sessionId")])),
         "write_file" | "edit_file" | "edit_lines" | "delete_path" => {
             args_hash(&json!([g("path"), g("root")]))
@@ -740,7 +742,7 @@ fn summary_raw(tool: &str, args: &Value, backends: &dyn UnattendedReview) -> Vec
             format!("Workspace root index: {root}"),
             "A debug session runs the program with the debugger attached.".to_owned(),
         ],
-        "eval" => eval_summary(args),
+        "execute" => eval_summary(args),
         "debug_adopt" => vec![
             format!("Let this client control the debug session {} that you started", s("sessionId")),
             "It can then step, continue, inspect variables and stop the session.".to_owned(),
@@ -1168,7 +1170,7 @@ pub struct AuditEvent {
     pub agent_id: Option<String>,
     /// Attempt of that managed agent.
     pub attempt: Option<u64>,
-    /// The `eval` operation whose code made this call through the capability bridge.
+    /// The `execute` operation whose code made this call through the capability bridge.
     pub parent_operation_id: Option<String>,
 }
 
@@ -2102,7 +2104,8 @@ mod tests {
                 .contains("\"start\": \"1#aa\"")
         );
 
-        let py = approval_preview("eval", &json!({"language": "py", "code": "print(1)"})).unwrap();
+        let py =
+            approval_preview("execute", &json!({"language": "py", "code": "print(1)"})).unwrap();
         assert_eq!(
             (
                 py["kind"].as_str(),
@@ -2112,10 +2115,10 @@ mod tests {
             (Some("code"), Some("python"), Some("py"))
         );
         for lang in ["js", "ts"] {
-            let b = approval_preview("eval", &json!({"language": lang, "code": "1"})).unwrap();
+            let b = approval_preview("execute", &json!({"language": lang, "code": "1"})).unwrap();
             assert_eq!(b["runtime"], "bun");
         }
-        assert!(approval_preview("eval", &json!({"language": "rb", "code": "1"})).is_none());
+        assert!(approval_preview("execute", &json!({"language": "rb", "code": "1"})).is_none());
         assert!(approval_preview("read_file", &json!({"path": "a"})).is_none());
         assert!(approval_preview("run_command", &json!({})).is_none());
     }

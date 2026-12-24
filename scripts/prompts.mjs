@@ -22,9 +22,12 @@ const BUNDLE = join(root, "extensions", "codemcp", "src", "workspace", "prompt-b
 
 const GUIDE_KEYS = ["title", "summary", "tools", "guides", "template"];
 const WORKFLOW_KEYS = ["title", "description", "tools", "arguments"];
+// Public tools of code mode that are a facade of the gateway, not part of `--print-tools`.
+const FACADE_TOOLS = new Set(["search"]);
+const INSTRUCTIONS = ["code", "code_note", "common", "direct", "fanout"];
 const GUIDE_VARIABLES = ["trusted", "location", "nativeLoaded", "artifacts", "pythonReady", "python", "bunReady", "bun", "features", "problems"];
 // Tool-name families: a backticked snake_case word starting with one of these must be a real tool.
-const TOOL_FAMILIES = /^(git|ast|edit|review|experiment|process|test|debug|browser|memory|skill|agent|eval|resource|find|lsp|changes|get|go|list|search|read|write|delete|rename|run|code|document|project|workspace|artifact|problem)_[a-z_]+$/;
+const TOOL_FAMILIES = /^(git|ast|edit|review|experiment|process|test|debug|browser|memory|skill|agent|eval|execute|resource|find|lsp|changes|get|go|list|search|read|write|delete|rename|run|code|document|project|workspace|artifact|problem)_[a-z_]+$/;
 // Backticked words that merely look like tool names (prelude helpers, error codes, fields).
 const NOT_TOOLS = new Set(["eval_cell", "artifact_id"]);
 
@@ -141,8 +144,17 @@ function loadTemplated(dir) {
 
 /** Loads and validates every file; returns the catalogue (no generated output yet). */
 function load() {
-  const cat = { tools: [], guides: [], workflows: [], handoffs: [] };
-  for (const name of list(promptsDir)) if (!["tools", "guides", "workflows", "handoff", "README.md", "manifest.json"].includes(name)) fail(`prompts/${name}: unexpected entry`);
+  const cat = { tools: [], guides: [], workflows: [], handoffs: [], instructions: [] };
+  for (const name of list(promptsDir)) if (!["tools", "guides", "workflows", "handoff", "instructions", "README.md", "manifest.json"].includes(name)) fail(`prompts/${name}: unexpected entry`);
+  const expected = INSTRUCTIONS.map((n) => `${n}.md`).sort();
+  if (list(join(promptsDir, "instructions")).join() !== expected.join()) fail(`instructions/ must hold exactly ${expected.join(", ")}`);
+  else
+    for (const name of INSTRUCTIONS) {
+      const text = readText(join(promptsDir, "instructions", `${name}.md`));
+      const body = text.trim();
+      if (text.startsWith("---") || body.length === 0 || Buffer.byteLength(body) > 4000) fail(`instructions/${name}.md: 1 to 4000 bytes without front matter`);
+      cat.instructions.push({ name, body, revision: sha(text), bytes: Buffer.byteLength(body) });
+    }
   for (const file of list(join(promptsDir, "tools"))) {
     const label = `tools/${file}`;
     if (!file.endsWith(".md")) {
@@ -178,7 +190,7 @@ function load() {
 const byKey = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 function digestOf(cat) {
-  const rows = [...cat.tools.map((t) => ["tool", t.name, t.revision]), ...cat.guides.map((g) => ["guide", g.id, g.revision]), ...cat.workflows.map((w) => ["workflow", w.name, w.revision]), ...cat.handoffs.map((h) => ["handoff", h.name, h.revision])];
+  const rows = [...cat.tools.map((t) => ["tool", t.name, t.revision]), ...cat.guides.map((g) => ["guide", g.id, g.revision]), ...cat.workflows.map((w) => ["workflow", w.name, w.revision]), ...cat.handoffs.map((h) => ["handoff", h.name, h.revision]), ...cat.instructions.map((i) => ["instructions", i.name, i.revision])];
   rows.sort((x, y) => byKey(x[0], y[0]) || byKey(x[1], y[1]) || byKey(x[2], y[2]));
   return sha(rows.map((r) => `${r.join(":")}\n`).join(""));
 }
@@ -199,7 +211,7 @@ function loadCatalogue(path, required) {
 function crossCheck(cat, catalogue) {
   const guideIds = new Set(cat.guides.map((g) => g.id));
   const known = new Set(catalogue?.map((t) => t.name));
-  const text = [...cat.tools.map((t) => [`tools/${t.name}`, t.body]), ...cat.guides.map((g) => [`guides/${g.id}`, g.body]), ...cat.workflows.map((w) => [`workflows/${w.name}`, w.template]), ...cat.handoffs.map((h) => [`handoff/${h.name}`, h.template])];
+  const text = [...cat.tools.map((t) => [`tools/${t.name}`, t.body]), ...cat.guides.map((g) => [`guides/${g.id}`, g.body]), ...cat.workflows.map((w) => [`workflows/${w.name}`, w.template]), ...cat.handoffs.map((h) => [`handoff/${h.name}`, h.template]), ...cat.instructions.map((i) => [`instructions/${i.name}`, i.body])];
   for (const [label, body] of text) {
     for (const m of body.matchAll(/codemcp:\/\/help\/([A-Za-z0-9._:/-]*)/g)) {
       const id = m[1].replace(/[.,;:]+$/, "");
@@ -229,7 +241,7 @@ function crossCheck(cat, catalogue) {
   if (catalogue) {
     const have = new Set(cat.tools.map((t) => t.name));
     for (const t of known) if (!have.has(t)) fail(`tools/${t}.md is missing`);
-    for (const t of have) if (!known.has(t)) fail(`tools/${t}.md has no tool in the catalogue`);
+    for (const t of have) if (!known.has(t) && !FACADE_TOOLS.has(t)) fail(`tools/${t}.md has no tool in the catalogue`);
   }
 }
 
@@ -244,6 +256,7 @@ function generated(cat) {
     guides: cat.guides.map(({ id, uri, title, summary, tools, guides, template, revision, bytes }) => ({ id, uri, title, summary, tools, guides, template, revision, bytes })),
     workflows: cat.workflows.map(templatedEntry),
     handoffs: cat.handoffs.map(templatedEntry),
+    instructions: cat.instructions.map(({ name, revision, bytes }) => ({ name, revision, bytes })),
   };
   const bundle = `// Generated by scripts/prompts.mjs from prompts/guides and prompts/handoff. Do not edit; run \`node scripts/prompts.mjs generate\`.\n` +
     `// The digest covers every embedded prompt entry and equals the one compiled into the gateway.\n\n` +

@@ -1,3 +1,5 @@
+use crate::facade::{self, EXECUTE_TOOL, Execute, SEARCH_TOOL, SearchQuery};
+use crate::mode::{McpMode, ModeCell};
 use crate::registry::{PromptDef, Registry, ToolDef};
 use crate::session::{SessionError, SessionStore};
 use crate::{LEGACY_VERSIONS, MAX_REQUEST_BYTES, META_SERVER_INFO, META_VERSION, MODERN_VERSION};
@@ -97,8 +99,26 @@ pub struct PromptOutput {
     pub messages: Vec<Value>,
 }
 
+/// Which discovery surface asks whether a caller may see a tool.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Surface {
+    /// `tools/list`: fetched once per connection, before the caller's role can change.
+    List,
+    /// An on-demand lookup (`search`, the bridge of running code, the catalogue resources): the caller as it is now.
+    Search,
+}
+
 /// Where tool calls and resource reads are executed.
 pub trait Backend: Send + Sync {
+    /// Whether `surface` may show `tool` to this caller, beyond the credential's scopes (already applied). Showing a
+    /// tool grants nothing: every call is decided again.
+    fn discoverable(&self, _ctx: &CallCtx, _tool: &ToolDef, _surface: Surface) -> bool {
+        true
+    }
+    /// Admits one discovery request that costs work (rate limit).
+    fn admit_discovery(&self, _ctx: &CallCtx) -> Result<(), ToolFailure> {
+        Ok(())
+    }
     /// Runs a tool. Arguments are already schema-validated.
     fn call_tool<'a>(
         &'a self,
@@ -210,6 +230,23 @@ fn ok(id: Value, result: Value) -> Reply {
     }
 }
 
+/// One entry of `tools/list`.
+fn advertised(t: &ToolDef) -> Value {
+    json!({
+        "name": t.name,
+        "title": t.title,
+        "description": t.description,
+        "inputSchema": t.input_schema,
+        "annotations": {
+            "title": t.title,
+            "readOnlyHint": t.category == Category::Read,
+            "destructiveHint": matches!(t.category, Category::Write | Category::Execute),
+            "idempotentHint": t.category == Category::Read,
+            "openWorldHint": matches!(t.category, Category::Network),
+        },
+    })
+}
+
 fn supported_versions() -> Vec<&'static str> {
     std::iter::once(MODERN_VERSION)
         .chain(LEGACY_VERSIONS)
@@ -224,6 +261,27 @@ pub struct McpServer {
     name: String,
     version: String,
     instructions: String,
+    code: Option<CodeFacade>,
+}
+
+/// What a server needs to offer both modes.
+pub struct CodeMode {
+    /// The mode to start in.
+    pub mode: McpMode,
+    /// Server instructions in code mode (the constructor's instructions are those of direct mode).
+    pub instructions: String,
+    /// Description of the `search` tool.
+    pub search_description: &'static str,
+    /// Put before every workflow prompt in code mode, whose text names native tools.
+    pub prompt_note: &'static str,
+}
+
+struct CodeFacade {
+    mode: ModeCell,
+    instructions: String,
+    prompt_note: &'static str,
+    /// `search` and the public `execute`, in the order code mode lists them.
+    tools: Registry,
 }
 
 const MAX_RESULT_BYTES: usize = 900 * 1024;
@@ -244,6 +302,72 @@ impl McpServer {
             name: name.to_owned(),
             version: version.to_owned(),
             instructions: instructions.to_owned(),
+            code: None,
+        }
+    }
+
+    /// Adds the public `search` and `execute` tools and the mode switch. The registry must hold the runtime tool
+    /// [`EXECUTE_TOOL`]; it stays the canonical definition that `action: "run"` runs.
+    pub fn with_code_mode(mut self, code: CodeMode) -> Result<Self, String> {
+        let run = self
+            .registry
+            .tool(EXECUTE_TOOL)
+            .ok_or_else(|| format!("the registry has no {EXECUTE_TOOL} tool"))?;
+        let tools = vec![
+            ToolDef {
+                name: SEARCH_TOOL,
+                title: "Search tools",
+                description: code.search_description,
+                input_schema: facade::search_schema(),
+                category: Category::Read,
+            },
+            ToolDef {
+                name: EXECUTE_TOOL,
+                title: run.title,
+                description: run.description,
+                input_schema: facade::execute_schema(&run.input_schema),
+                category: run.category,
+            },
+        ];
+        self.code = Some(CodeFacade {
+            mode: ModeCell::new(code.mode),
+            instructions: code.instructions,
+            prompt_note: code.prompt_note,
+            tools: Registry::new(tools, Vec::new())?,
+        });
+        Ok(self)
+    }
+
+    /// The effective mode (direct for a server without the facade).
+    pub fn mode(&self) -> McpMode {
+        self.code.as_ref().map_or(McpMode::Direct, |c| c.mode.get())
+    }
+
+    /// Switches the mode. Requests admitted afterwards see it; legacy sessions keep the one they started with, and
+    /// nothing running is interrupted. No effect on a server without the facade.
+    pub fn set_mode(&self, mode: McpMode) {
+        if let Some(c) = &self.code {
+            c.mode.set(mode);
+        }
+    }
+
+    /// Number of tools a full-access client is offered in the effective mode.
+    pub fn public_tool_count(&self) -> usize {
+        match (&self.code, self.mode()) {
+            (Some(c), McpMode::Code) => c.tools.tools().count(),
+            _ => self.registry.tools().count(),
+        }
+    }
+
+    /// Legacy sessions still pinned to another mode; they change when the client reconnects.
+    pub fn stale_sessions(&self) -> usize {
+        self.sessions.pinned_elsewhere(self.mode())
+    }
+
+    fn instructions_for(&self, mode: McpMode) -> &str {
+        match (&self.code, mode) {
+            (Some(c), McpMode::Code) => &c.instructions,
+            _ => &self.instructions,
         }
     }
 
@@ -371,6 +495,8 @@ impl McpServer {
         let meta_version = meta
             .and_then(|m| m.get(META_VERSION))
             .and_then(Value::as_str);
+        // Read once: everything this request lists, calls and describes agrees on one mode.
+        let mut mode = self.mode();
         let era = if meta_version.is_some() {
             if let Some(r) =
                 self.check_modern(ing, &id, method, params, meta_version.unwrap_or_default())
@@ -382,7 +508,10 @@ impl McpServer {
             Era::Modern // discovery is the era-neutral entry point
         } else {
             match self.legacy_session(ing, &id) {
-                Ok(()) => Era::Legacy,
+                Ok(pinned) => {
+                    mode = pinned;
+                    Era::Legacy
+                }
                 Err(r) => return r,
             }
         };
@@ -422,13 +551,15 @@ impl McpServer {
         };
         match method {
             "ping" => ok(id, with_type(json!({}), era)),
-            "server/discover" => self.discover(id),
-            "tools/list" if self.registry.has_tools() => self.tools_list(&ctx, id, params, era),
+            "server/discover" => self.discover(id, mode),
+            "tools/list" if self.registry.has_tools() => {
+                self.tools_list(&ctx, id, params, era, mode)
+            }
             "prompts/list" if self.registry.has_prompts() => {
                 self.prompts_list(&ctx, id, params, era)
             }
             "prompts/get" if self.registry.has_prompts() => {
-                self.prompts_get(&ctx, id, params, era).await
+                self.prompts_get(&ctx, id, params, era, mode).await
             }
             "tasks/get" | "tasks/update" | "tasks/cancel"
                 if era == Era::Modern && self.backend.supports_tasks() =>
@@ -436,7 +567,7 @@ impl McpServer {
                 self.tasks_method(&ctx, id, method, params).await
             }
             "tools/call" if self.registry.has_tools() => {
-                self.tools_call(&ctx, id, params, era).await
+                self.tools_call(&ctx, id, params, era, mode).await
             }
             "resources/list" if self.registry.has_resources() => {
                 if let Some(r) = bad_cursor(&id, params) {
@@ -487,21 +618,22 @@ impl McpServer {
         let version = requested
             .filter(|v| LEGACY_VERSIONS.contains(v))
             .unwrap_or(LEGACY_VERSIONS[0]);
-        let session = self.sessions.create(ing.caller, version);
+        let mode = self.mode();
+        let session = self.sessions.create(ing.caller, mode);
         let mut reply = ok(
             id,
             json!({
                 "protocolVersion": version,
                 "capabilities": self.capabilities(),
                 "serverInfo": {"name": self.name, "version": self.version},
-                "instructions": self.instructions,
+                "instructions": self.instructions_for(mode),
             }),
         );
         reply.session_id = Some(session);
         reply
     }
 
-    fn legacy_session(&self, ing: &Ingress<'_>, id: &Value) -> Result<(), Reply> {
+    fn legacy_session(&self, ing: &Ingress<'_>, id: &Value) -> Result<McpMode, Reply> {
         let Some(s) = ing.session else {
             return Err(err(
                 400,
@@ -512,7 +644,7 @@ impl McpServer {
             ));
         };
         match self.sessions.touch(s, ing.caller) {
-            Ok(_) => Ok(()),
+            Ok(mode) => Ok(mode),
             Err(SessionError::Unknown) => Err(err(
                 404,
                 id.clone(),
@@ -590,7 +722,7 @@ impl McpServer {
         None
     }
 
-    fn discover(&self, id: Value) -> Reply {
+    fn discover(&self, id: Value, mode: McpMode) -> Reply {
         ok(
             id,
             json!({
@@ -598,37 +730,47 @@ impl McpServer {
                 "supportedVersions": supported_versions(),
                 "capabilities": self.discover_capabilities(),
                 "_meta": { META_SERVER_INFO: {"name": self.name, "version": self.version} },
-                "instructions": self.instructions,
+                "instructions": self.instructions_for(mode),
                 "ttlMs": 60_000,
                 "cacheScope": "private",
             }),
         )
     }
 
-    fn tools_list(&self, ctx: &CallCtx, id: Value, params: &Value, era: Era) -> Reply {
+    fn tools_list(
+        &self,
+        ctx: &CallCtx,
+        id: Value,
+        params: &Value,
+        era: Era,
+        mode: McpMode,
+    ) -> Reply {
         if let Some(r) = bad_cursor(&id, params) {
             return r;
         }
-        let tools: Vec<Value> = self
-            .registry
-            .tools()
-            .filter(|t| ctx.allows(t.category))
-            .map(|t| {
-                json!({
-                    "name": t.name,
-                    "title": t.title,
-                    "description": t.description,
-                    "inputSchema": t.input_schema,
-                    "annotations": {
-                        "title": t.title,
-                        "readOnlyHint": t.category == Category::Read,
-                        "destructiveHint": matches!(t.category, Category::Write | Category::Execute),
-                        "idempotentHint": t.category == Category::Read,
-                        "openWorldHint": matches!(t.category, Category::Network),
-                    },
+        let shown = |t: &ToolDef| {
+            ctx.allows(t.category) && self.backend.discoverable(ctx, t, Surface::List)
+        };
+        let tools: Vec<Value> = match (&self.code, mode) {
+            // A credential with any scope needs both: `execute` with action "call" reaches the tools of its scopes,
+            // and what that call may do is decided by the tool it names.
+            (Some(c), McpMode::Code) if ctx.scopes.as_ref().is_none_or(|s| !s.is_empty()) => {
+                c.tools.tools().map(advertised).collect()
+            }
+            (Some(_), McpMode::Code) => Vec::new(),
+            (code, _) => self
+                .registry
+                .tools()
+                .filter(|t| shown(t))
+                .map(|t| {
+                    let public = code
+                        .as_ref()
+                        .filter(|_| t.name == EXECUTE_TOOL)
+                        .and_then(|c| c.tools.tool(EXECUTE_TOOL));
+                    advertised(public.unwrap_or(t))
                 })
-            })
-            .collect();
+                .collect(),
+        };
         ok(id, cacheable(json!({"tools": tools}), era))
     }
 
@@ -659,7 +801,14 @@ impl McpServer {
         ok(id, cacheable(json!({"prompts": prompts}), era))
     }
 
-    async fn prompts_get(&self, ctx: &CallCtx, id: Value, params: &Value, era: Era) -> Reply {
+    async fn prompts_get(
+        &self,
+        ctx: &CallCtx,
+        id: Value,
+        params: &Value,
+        era: Era,
+        mode: McpMode,
+    ) -> Reply {
         let Some(name) = params.get("name").and_then(Value::as_str) else {
             return err(200, id, -32602, "name is required", None);
         };
@@ -684,7 +833,15 @@ impl McpServer {
             return err(200, id, -32602, &format!("invalid arguments: {m}"), None);
         }
         match self.backend.get_prompt(ctx, def, &args).await {
-            Ok(out) => {
+            Ok(mut out) => {
+                if let Some(c) = self.code.as_ref().filter(|_| mode == McpMode::Code)
+                    && let Some(Value::String(text)) = out
+                        .messages
+                        .first_mut()
+                        .and_then(|m| m.pointer_mut("/content/text"))
+                {
+                    text.insert_str(0, &format!("{}\n\n", c.prompt_note.trim_end()));
+                }
                 let r = json!({"description": out.description, "messages": out.messages});
                 // A prompt is bounded text; one that is not would be a catalogue bug, so it is refused, not truncated.
                 if serde_json::to_vec(&r).map_or(usize::MAX, |v| v.len()) > MAX_RESULT_BYTES {
@@ -702,10 +859,77 @@ impl McpServer {
         }
     }
 
-    async fn tools_call(&self, ctx: &CallCtx, id: Value, params: &Value, era: Era) -> Reply {
-        let Some(name) = params.get("name").and_then(Value::as_str) else {
+    /// The `search` tool: reads definitions of the canonical registry the caller may discover; runs nothing.
+    fn search(&self, ctx: &CallCtx, id: Value, args: &Value, era: Era, tools: &Registry) -> Reply {
+        if let Err(m) = tools.validate(SEARCH_TOOL, args) {
+            return err(200, id, -32602, &format!("invalid arguments: {m}"), None);
+        }
+        if let Err(f) = self.backend.admit_discovery(ctx) {
+            return ok(id, with_type(failure_result(&f), era));
+        }
+        let empty = Map::new();
+        let query = SearchQuery::new(args.as_object().unwrap_or(&empty));
+        let visible = self.registry.tools().filter(|t| {
+            ctx.allows(t.category) && self.backend.discoverable(ctx, t, Surface::Search)
+        });
+        let (text, structured) = facade::search(&query, visible);
+        ok(
+            id,
+            with_type(
+                json!({"content": [{"type": "text", "text": text}], "structuredContent": structured, "isError": false}),
+                era,
+            ),
+        )
+    }
+
+    async fn tools_call(
+        &self,
+        ctx: &CallCtx,
+        id: Value,
+        params: &Value,
+        era: Era,
+        mode: McpMode,
+    ) -> Reply {
+        let Some(mut name) = params.get("name").and_then(Value::as_str) else {
             return err(200, id, -32602, "name is required", None);
         };
+        let mut args = params
+            .get("arguments")
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        if !args.is_object() {
+            return err(200, id, -32602, "arguments must be an object", None);
+        }
+        // The facade is resolved first, so scopes, validation and every later gate see the canonical tool only.
+        let target;
+        if let Some(c) = &self.code {
+            match name {
+                EXECUTE_TOOL => match facade::resolve_execute(args) {
+                    Ok(Execute::Run(a)) => args = a,
+                    Ok(Execute::Call { tool, args: a }) => {
+                        target = tool;
+                        name = &target;
+                        args = a;
+                    }
+                    Err(m) => {
+                        return err(200, id, -32602, &format!("invalid arguments: {m}"), None);
+                    }
+                },
+                SEARCH_TOOL if mode == McpMode::Code => {
+                    return self.search(ctx, id, &args, era, &c.tools);
+                }
+                _ if mode == McpMode::Code => {
+                    return err(
+                        200,
+                        id,
+                        -32602,
+                        "unknown tool: this server is in code mode; call tools through execute with action \"call\" (reconnect if your tool list is old)",
+                        None,
+                    );
+                }
+                _ => {}
+            }
+        }
         let Some(tool) = self.registry.tool(name) else {
             return err(200, id, -32602, "unknown tool", None);
         };
@@ -723,13 +947,6 @@ impl McpServer {
                     era,
                 ),
             );
-        }
-        let mut args = params
-            .get("arguments")
-            .cloned()
-            .unwrap_or_else(|| json!({}));
-        if !args.is_object() {
-            return err(200, id, -32602, "arguments must be an object", None);
         }
         self.backend.normalize_args(name, &mut args);
         if let Err(m) = self.registry.validate(name, &args) {

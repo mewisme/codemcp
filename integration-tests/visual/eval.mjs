@@ -1,4 +1,4 @@
-// `eval` through the whole product in a real VS Code window: an MCP client calls the real gateway endpoint, the window shows the
+// `execute` through the whole product in a real VS Code window: an MCP client calls the real gateway endpoint, the window shows the
 // approval page with the exact code, the real workspace host runs it in a REAL Python kernel (and, when the Asset Manager could
 // provision it from the official release, a real Bun kernel), a nested tool.write_file asks for its own approval, Operations and
 // Runtimes & Assets show the kernels truthfully, and releasing the workspace leaves no kernel process behind.
@@ -52,7 +52,7 @@ const page = async () => { for (let i = 0; i < 40; i++) { const p = await pageSe
 const gotoNav = async (label) => { const p = await page(); try { await p.eval(`[...document.querySelectorAll('nav [data-key^="nav:"]')].find((e) => e.textContent.includes(${JSON.stringify(label)})).click()`); } finally { p.close(); } await sleep(1500); };
 const pageText = async () => { const p = await page(); try { return await p.eval("document.querySelector('main').innerText"); } finally { p.close(); } };
 const closeActive = () => key(ed, "w", { ctrl: true, code: "KeyW", vk: 87 });
-const runtimes = async () => Object.fromEntries(((await mcp(ed, "eval_status", {})).structuredContent?.runtimes ?? []).map((r) => [r.runtime, r]));
+const runtimes = async () => Object.fromEntries(((await mcp(ed, "execute_status", {})).structuredContent?.runtimes ?? []).map((r) => [r.runtime, r]));
 const pids = [];
 const stopButtons = async () => { const p = await page(); try { return await p.eval(`[...document.querySelectorAll('main button')].filter((e) => /^Stop/.test(e.textContent.trim())).length`); } finally { p.close(); } };
 const pidOf = (r) => Number(/pid (\d+)/.exec(r.structuredContent?.stdout ?? "")?.[1]);
@@ -67,7 +67,7 @@ try {
   await runCommand(ed, "CodeMCP: Activate Here");
   await waitFor(ed, `document.body.innerText.includes('Active in this window')`, 20000, "activation");
 
-  await check("the runtimes are reported truthfully by eval_status: Python ready on this machine, Bun provisioned from its release or not ready and saying why", async () => {
+  await check("the runtimes are reported truthfully by execute_status: Python ready on this machine, Bun provisioned from its release or not ready and saying why", async () => {
     let r;
     const end = Date.now() + (wantBun ? 240000 : 20000);
     do { r = await runtimes(); if (r.python?.state === "ready" && (!wantBun || r.bun?.state === "ready" || ["unavailable", "failed", "unsupported", "offline", "rateLimited"].includes(r.bun?.state))) break; await sleep(1500); } while (Date.now() < end);
@@ -80,7 +80,7 @@ try {
     const file = "eval-nested-py.txt";
     const marker = `marker-${Date.now()}`;
     const code = NESTED_PY(file) + `# ${marker} "quoted" \`tick\` <b>x</b>\n`;
-    const c1 = call("eval", { language: "py", code, sessionId: "win-py" });
+    const c1 = call("execute", { language: "py", code, sessionId: "win-py" });
     const text = await pageMatching(/Request ID/);
     await noGhost();
     assert(/eval/.test(text) && text.includes(marker) && text.includes("await tool.write_file(path='eval-nested-py.txt'"), `the page shows the exact code: ${text.slice(0, 400)}`);
@@ -97,7 +97,7 @@ try {
     assert(/nested ApprovalDenied/.test(r1.structuredContent.stdout), `the cell saw the denial: ${r1.structuredContent.stdout}`);
     assert(!existsSync(join(ed.folder, file)), "a denied nested write created nothing");
     // Same session: the kernel (and its pid) persists, and this time the nested write is allowed.
-    const c2 = call("eval", { language: "py", code: NESTED_PY(file), sessionId: "win-py" });
+    const c2 = call("execute", { language: "py", code: NESTED_PY(file), sessionId: "win-py" });
     await pageMatching(/Request ID/); await decide("allowOnce");
     await pageMatching(/write_file/); await decide("allowOnce");
     const r2 = await c2.p;
@@ -108,7 +108,7 @@ try {
   });
 
   await check("closing the eval approval page denies the call and runs nothing", async () => {
-    const c = call("eval", { language: "py", code: "open('eval-should-not-run.txt', 'w').write('x')\n", sessionId: "win-py" });
+    const c = call("execute", { language: "py", code: "open('eval-should-not-run.txt', 'w').write('x')\n", sessionId: "win-py" });
     await pageMatching(/Request ID/);
     await closeActive();
     const r = await settle(c.p, 15000);
@@ -120,7 +120,7 @@ try {
   if (bunReady) {
     await check("a JavaScript cell on the provisioned Bun: approval with the exact code, a persistent kernel, a nested write that asks on its own", async () => {
       const file = "eval-nested-js.txt";
-      const c1 = call("eval", { language: "js", code: NESTED_JS(file), sessionId: "win-js" });
+      const c1 = call("execute", { language: "js", code: NESTED_JS(file), sessionId: "win-js" });
       const text = await pageMatching(/Request ID/);
       assert(text.includes("await tool.write_file({ path: 'eval-nested-js.txt'"), `the page shows the exact code: ${text.slice(0, 300)}`);
       await decide("allowOnce");
@@ -137,7 +137,7 @@ try {
   } else skip("a JavaScript cell on the provisioned Bun", wantBun ? "Bun could not be provisioned in this run (no network or release unavailable)" : "--no-bun");
 
   await check("a running cell and its kernels are shown by Operations and Runtimes & Assets, and the kernel's Stop ends the process", async () => {
-    const c = call("eval", { language: "py", code: "import os, time\nprint('pid', os.getpid(), flush=True)\ntime.sleep(300)\n", sessionId: "win-sleep" });
+    const c = call("execute", { language: "py", code: "import os, time\nprint('pid', os.getpid(), flush=True)\ntime.sleep(300)\n", sessionId: "win-sleep" });
     await pageMatching(/Request ID/); await decide("allowOnce");
     await sleep(2500);
     await runCommand(ed, "CodeMCP: Open Control Center");

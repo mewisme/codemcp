@@ -259,7 +259,7 @@ describe("tool classes", () => {
     const r = await exec("run_command", { command: `node -e "require('fs').writeFileSync('ran.txt','x')"` });
     expect(r.error?.code).toBe("UnsupportedCapability");
     expect(existsSync(join(ws, "ran.txt"))).toBe(false);
-    for (const tool of ["eval", "process_start", "test_run", "debug_launch", "git_show", "skill_read", "project_context", "review_diff", "resource_read", "problem_trace"]) {
+    for (const tool of ["execute", "process_start", "test_run", "debug_launch", "git_show", "skill_read", "project_context", "review_diff", "resource_read", "problem_trace"]) {
       expect((await exec(tool, {})).error?.code, tool).toBe("UnsupportedCapability");
     }
   });

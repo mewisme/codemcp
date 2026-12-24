@@ -129,6 +129,18 @@ fn tool_name_ok(name: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
 }
 
+/// The name a tool has now, for a list stored before `eval` became `execute`: a stored deny must keep denying.
+fn current_name(tool: &str) -> &str {
+    match tool {
+        "eval" => "execute",
+        "eval_sessions" => "execute_sessions",
+        "eval_status" => "execute_status",
+        "eval_interrupt" => "execute_interrupt",
+        "eval_reset" => "execute_reset",
+        other => other,
+    }
+}
+
 impl AgentPolicy {
     /// Nothing restricted.
     pub fn is_empty(&self) -> bool {
@@ -172,12 +184,12 @@ impl AgentPolicy {
 
     /// Whether the tool passes the allow and deny lists.
     pub fn permits_tool(&self, tool: &str) -> bool {
-        if self.tools_deny.iter().any(|t| t == tool) {
+        if self.tools_deny.iter().any(|t| current_name(t) == tool) {
             return false;
         }
         self.tools_allow
             .as_ref()
-            .is_none_or(|a| a.iter().any(|t| t == tool))
+            .is_none_or(|a| a.iter().any(|t| current_name(t) == tool))
     }
 
     /// This policy narrowed by `parent`: the allow lists intersect, the deny lists unite and the

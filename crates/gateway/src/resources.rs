@@ -4,7 +4,7 @@
 //! lists drift. Every family is read-only: a reference never changes anything, and reading one is the same call, with
 //! the same checks, as the `resource_read` tool.
 
-use codemcp_mcp::{CallCtx, ResourceDef, ResourceTemplateDef, parse_resource_uri};
+use codemcp_mcp::{CallCtx, ResourceDef, ResourceTemplateDef, ToolDef, parse_resource_uri};
 use codemcp_protocol::{ErrorCode, ProtocolError};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -272,7 +272,7 @@ pub const FAMILIES: &[Family] = &[
         "eval.kernel",
         "codemcp://eval/kernels/{kernelId}",
         "Eval kernel",
-        "One kernel of the caller (state, queue, age); stopping it stays with eval_interrupt and eval_reset.",
+        "One kernel of the caller (state, queue, age); stopping it stays with execute_interrupt and execute_reset.",
         "application/json"
     ),
     family!(
@@ -346,7 +346,7 @@ pub fn need(family_id: &str) -> Option<Need> {
         "processes.item" => Need::Tool("process_status"),
         "processes.output" => Need::Tool("process_output"),
         "artifacts.item" => Need::Tool("artifact_read"),
-        "eval.kernels" | "eval.kernel" => Need::Tool("eval_sessions"),
+        "eval.kernels" | "eval.kernel" => Need::Tool("execute_sessions"),
         "memory.item" => Need::Tool("memory_list"),
         "skills.skill" | "skills.file" => Need::Tool("skill_read"),
         _ => return None,
@@ -403,13 +403,21 @@ fn bad(message: &str) -> ProtocolError {
 /// The tool catalogue as text for `codemcp://tools[/<name>]`, or None when the URI is not one of the gateway's own.
 /// Tools outside the credential's scopes are neither listed nor readable, exactly like `tools/list`; an unknown name and a
 /// name out of scope fail identically.
-fn tools_document(ctx: &CallCtx, uri: &str) -> Option<Result<String, ProtocolError>> {
+fn tools_document(
+    ctx: &CallCtx,
+    uri: &str,
+    discoverable: &dyn Fn(&ToolDef) -> bool,
+) -> Option<Result<String, ProtocolError>> {
     let (kind, segments) = parse_resource_uri(uri)?;
     if kind != "tools" || segments.len() > 1 {
         return None;
     }
     let tools = crate::tools::tools();
-    let visible = || tools.iter().filter(|t| ctx.allows(t.category));
+    let visible = || {
+        tools
+            .iter()
+            .filter(|t| ctx.allows(t.category) && discoverable(t))
+    };
     let doc = match segments.first() {
         None => {
             let items: Vec<Value> = visible()
@@ -430,9 +438,13 @@ fn tools_document(ctx: &CallCtx, uri: &str) -> Option<Result<String, ProtocolErr
 /// Answers `resource_read` for the gateway-local families with the same fields, paging and revision rules as the
 /// workspace host (UTF-8 byte offsets, `checksum` over the whole text, `Conflict` and no page when `expectedChecksum`
 /// differs).
-pub fn read_local(ctx: &CallCtx, args: &Value) -> Option<Result<Value, ProtocolError>> {
+pub fn read_local(
+    ctx: &CallCtx,
+    args: &Value,
+    discoverable: &dyn Fn(&ToolDef) -> bool,
+) -> Option<Result<Value, ProtocolError>> {
     let uri = args.get("uri").and_then(Value::as_str)?;
-    let doc = tools_document(ctx, uri)?;
+    let doc = tools_document(ctx, uri, discoverable)?;
     Some(doc.and_then(|text| page(uri, &text, args)))
 }
 

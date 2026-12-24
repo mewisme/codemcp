@@ -1,16 +1,16 @@
 ---
-title: Eval JavaScript and TypeScript kernel
+title: Execute JavaScript and TypeScript kernel
 summary: What js and ts cells can do on Bun, built-in helpers, packages and interrupt behavior
 tools:
-  - eval
+  - execute
 guides:
   - eval/overview
   - eval/tools
   - eval/jobs
 ---
-# Eval: JavaScript and TypeScript on Bun
+# Execute: JavaScript and TypeScript on Bun
 
-`js` and `ts` cells run in one retained Bun worker per session (they share the kernel; `ts` just erases types, JSX is unsupported). The Bun binary is the one the editor downloaded and verified; no global `node` or `bun` is used. A cell is arbitrary code with the editor user's rights (see `codemcp://help/eval/overview`). `eval_status` shows whether Bun is `ready`, `provisioning`, `unavailable` or `unsupported`.
+`js` and `ts` cells run in one retained Bun worker per session (they share the kernel; `ts` just erases types, JSX is unsupported). The Bun binary is the one the editor downloaded and verified; no global `node` or `bun` is used. A cell is arbitrary code with the editor user's rights (see `codemcp://help/eval/overview`). `execute_status` shows whether Bun is `ready`, `provisioning`, `unavailable` or `unsupported`.
 
 ## Cells
 
@@ -42,5 +42,5 @@ An async cell (awaiting a promise, timer or fetch) ends `cancelled` or `timedOut
 ## Example
 
 ```
-eval {language: "ts", code: "const files: string[] = JSON.parse(await read('manifest.json')).files;\ndisplay.json({count: files.length});\nfiles.length"}
+execute {language: "ts", code: "const files: string[] = JSON.parse(await read('manifest.json')).files;\ndisplay.json({count: files.length});\nfiles.length"}
 ```

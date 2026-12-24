@@ -5,6 +5,7 @@ use codemcp_coordinator::{
     Admission, CoordError, Coordinator, FolderUri, Lease, OpMeta, Outcome, State, Transfer,
     WindowInfo, workspace_identity,
 };
+use codemcp_mcp::McpMode;
 use codemcp_protocol::{Envelope, ErrorCode, ExecutionEnvelope, Kind, ProtocolError};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -101,7 +102,7 @@ pub struct Hub {
     pub plan_sessions: crate::plan_mode::PlanSessions,
     /// Operation registry state: quiescing, stop signals, pending approvals.
     pub ops: crate::operations::Operations,
-    /// Running `eval` operations: what the calls made by their code are bound to.
+    /// Running `execute` operations: what the calls made by their code are bound to.
     pub nested: Arc<crate::nested::LiveEvals>,
     /// Announces a waiting prompt outside the editor when its window is in the background.
     pub attention: Arc<crate::attention::Attention>,
@@ -114,6 +115,7 @@ pub struct Hub {
     tunnels: std::sync::OnceLock<Arc<crate::tunnel::TunnelManager>>,
     cloudflare: std::sync::OnceLock<Arc<crate::cloudflare::CloudflareManager>>,
     local_http: std::sync::OnceLock<Arc<crate::local_http::LocalHttpService>>,
+    mcp: std::sync::OnceLock<std::sync::Weak<codemcp_mcp::McpServer>>,
     pub(crate) oauth: std::sync::OnceLock<Arc<crate::oauth_manager::OAuthManager>>,
     pub(crate) telegram: std::sync::OnceLock<Arc<crate::telegram::TelegramManager>>,
     pub(crate) managed: std::sync::OnceLock<Arc<crate::managed::ManagedRuntime>>,
@@ -215,6 +217,7 @@ impl Hub {
             tunnels: std::sync::OnceLock::new(),
             cloudflare: std::sync::OnceLock::new(),
             local_http: std::sync::OnceLock::new(),
+            mcp: std::sync::OnceLock::new(),
             oauth: std::sync::OnceLock::new(),
             telegram: std::sync::OnceLock::new(),
             managed: std::sync::OnceLock::new(),
@@ -392,6 +395,7 @@ impl Hub {
             "tunnel.openai.configure" => self.tunnel_configure(&req.payload),
             "tunnel.openai.clear" => self.tunnels().map(|t| t.clear()),
             "tunnel.openai.status" => self.tunnels().map(|t| t.status()),
+            "mcp.configure" => self.mcp_configure(&req.payload),
             "localhttp.configure" => self.local_http_configure(&req.payload).await,
             "localhttp.status" => self.local_http().map(|l| l.status()),
             m if m.starts_with("tunnel.cloudflare.") => self.cloudflare_call(m, &req.payload).await,
@@ -688,6 +692,54 @@ impl Hub {
         let _ = self.info.set(v);
     }
 
+    /// Installs the MCP dispatcher (once, at startup). Weak: the dispatcher's backend owns the hub.
+    pub fn set_mcp(&self, mcp: &Arc<codemcp_mcp::McpServer>) {
+        let _ = self.mcp.set(Arc::downgrade(mcp));
+    }
+
+    /// The effective public MCP mode.
+    pub fn mcp_mode(&self) -> McpMode {
+        self.mcp
+            .get()
+            .and_then(std::sync::Weak::upgrade)
+            .map_or_else(McpMode::default, |m| m.mode())
+    }
+
+    fn mcp_status(&self) -> Option<Value> {
+        let mcp = self.mcp.get()?.upgrade()?;
+        Some(json!({
+            "mode": mcp.mode().as_str(),
+            "toolCount": mcp.registry().tools().count(),
+            "publicToolCount": mcp.public_tool_count(),
+            "staleSessions": mcp.stale_sessions(),
+        }))
+    }
+
+    /// `mcp.configure {mode}`: the owner's choice of public tool surface. It changes what clients are shown and may
+    /// name, never what they may do, so nothing running is interrupted and no policy state is touched. Kept in the
+    /// state directory so that every window and a restart agree.
+    fn mcp_configure(&self, p: &Value) -> Result<Value, ProtocolError> {
+        let mode = p
+            .get("mode")
+            .and_then(Value::as_str)
+            .and_then(McpMode::parse)
+            .ok_or_else(|| {
+                ProtocolError::new(ErrorCode::InvalidRequest, "mode must be code or direct")
+            })?;
+        let mcp = self
+            .mcp
+            .get()
+            .and_then(std::sync::Weak::upgrade)
+            .ok_or_else(|| {
+                ProtocolError::new(ErrorCode::Internal, "the MCP server is not ready")
+            })?;
+        std::fs::write(self.cfg.mcp_mode_path(), mode.as_str()).map_err(|_| {
+            ProtocolError::new(ErrorCode::Internal, "the MCP mode could not be saved")
+        })?;
+        mcp.set_mode(mode);
+        Ok(self.mcp_status().unwrap_or_default())
+    }
+
     /// Health facts for the editor's management UI. Contains no tokens, credentials or arguments.
     fn gateway_info(&self) -> Value {
         let mut v = self.info.get().cloned().unwrap_or_else(|| json!({}));
@@ -696,6 +748,9 @@ impl Hub {
         v["uptimeMs"] =
             json!(u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX));
         v["metrics"] = self.audit.metrics();
+        if let Some(mcp) = self.mcp_status() {
+            v["mcp"] = mcp;
+        }
         v["localAuth"] = json!(self.local_auth_mode());
         let local = self.local_http.get();
         v["localHttp"] = local.map_or_else(|| json!({"enabled": false}), |l| l.status());

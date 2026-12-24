@@ -99,7 +99,7 @@ export interface HostDeps {
   shellWorker?: string | undefined;
   /** Retained code kernels (eval). Stopped whenever the workspace activation ends and when the host is disposed. */
   eval?: EvalManager | undefined;
-  /** The Asset Manager (downloaded programs) and the checked runtime settings; with `eval` they make the Runtimes & Assets view. */
+  /** The Asset Manager (downloaded programs) and the checked runtime settings; with `execute` they make the Runtimes & Assets view. */
   assets?: AssetManager | undefined;
   runtimeSettings?: (() => RuntimeSettingsReading) | undefined;
   /** The execution log settings, read at every use (codemcp.logs.*); logging is on with a 24 h retention when absent. */
@@ -557,7 +557,7 @@ export class WorkspaceHost {
     let parentSignal: AbortSignal | undefined;
     if (env.parentOperationId !== undefined) {
       const parent = this.runningEnvs.get(env.parentOperationId);
-      const same = parent !== undefined && parent.tool === "eval" && parent.callerId === env.callerId && parent.windowInstanceId === env.windowInstanceId && parent.workspaceIdentity === env.workspaceIdentity && parent.activationGeneration === env.activationGeneration && parent.agentId === env.agentId && parent.attemptGeneration === env.attemptGeneration;
+      const same = parent !== undefined && parent.tool === "execute" && parent.callerId === env.callerId && parent.windowInstanceId === env.windowInstanceId && parent.workspaceIdentity === env.workspaceIdentity && parent.activationGeneration === env.activationGeneration && parent.agentId === env.agentId && parent.attemptGeneration === env.attemptGeneration;
       parentSignal = same ? this.running.get(env.parentOperationId)?.signal : undefined;
       if (parentSignal === undefined || parentSignal.aborted) throw new ProtocolError("Cancelled", "the eval call that made this request is not running on this host");
     }

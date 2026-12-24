@@ -34,6 +34,6 @@ describe("resource families", () => {
       expect(CATALOG[t], t).toBeDefined();
       expect(CATALOG[t]!.category, t).toBe("read");
     }
-    for (const forbidden of ["process_cancel", "agent_send", "agent_cancel", "git_commit_apply", "write_file", "edit_apply", "run_command", "process_start", "eval", "memory_save"]) expect(READ_DELEGATES as readonly string[]).not.toContain(forbidden);
+    for (const forbidden of ["process_cancel", "agent_send", "agent_cancel", "git_commit_apply", "write_file", "edit_apply", "run_command", "process_start", "execute", "memory_save"]) expect(READ_DELEGATES as readonly string[]).not.toContain(forbidden);
   });
 });

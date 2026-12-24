@@ -49,7 +49,8 @@ fn all_texts() -> Vec<(String, &'static str)> {
 #[test]
 fn every_tool_has_exactly_one_description_and_advertises_it() {
     let registry = tool_names();
-    let files: BTreeSet<&str> = p::tool_names().collect();
+    // `search` is the public discovery facade: described like a tool, but not a native one.
+    let files: BTreeSet<&str> = p::tool_names().filter(|n| *n != "search").collect();
     assert_eq!(
         registry, files,
         "tools and prompts/tools/*.md must match one to one"
@@ -140,7 +141,7 @@ fn tool_like_words_in_guides_and_workflows_name_real_tools() {
         "memory",
         "skill",
         "agent",
-        "eval",
+        "execute",
         "resource",
         "find",
         "lsp",
@@ -353,7 +354,7 @@ fn descriptions_still_route_the_model_to_the_right_neighbour() {
         ("git_draft", "git_commit_plan"),
         ("edit_apply", "lsp_rename"),
         ("edit_lines", "read_file"),
-        ("eval", "run_command"),
+        ("execute", "run_command"),
         ("debug_evaluate", "debug_inspect"),
         ("process_cancel", "process_status"),
         ("browser_click", "browser_snapshot"),
@@ -373,8 +374,8 @@ fn descriptions_still_route_the_model_to_the_right_neighbour() {
 fn critical_safety_statements_survive_pruning() {
     // Facts the JSON Schema cannot carry and a model must not lose when descriptions are shortened.
     let must = [
-        ("eval", "not a sandbox"),
-        ("eval", "never re-run"),
+        ("execute", "not a sandbox"),
+        ("execute", "never re-run"),
         ("git_commit_apply", "never pushes"),
         ("git_commit_apply", "--no-verify"),
         ("run_command", "never re-run"),

@@ -12,7 +12,7 @@ const form = (formId: string, title: string): ResolvedForm => ({
 describe("Unified Webview layouts", () => {
   it("groups Settings into categories rather than emitting every form as a top-level block", () => {
     const groups = new Map([["settings.general", form("settings.general", "General")], ["settings.runtimes", form("settings.runtimes", "Runtimes")]]);
-    const page = settingsBlocks("", groups);
+    const page = settingsBlocks("", groups, state().snapshot);
     const layout = page.find((b) => b.t === "settingsGroups");
     expect(layout).toMatchObject({ t: "settingsGroups", query: "", head: [{ t: "search" }], groups: [
       { id: "settings.general", title: "General" }, { id: "settings.runtimes", title: "Runtimes" },
@@ -20,7 +20,7 @@ describe("Unified Webview layouts", () => {
     expect(page.some((b) => b.t === "form")).toBe(false);
   });
   it("does not display nonexistent categories when the host search has no matching fields", () => {
-    const page = settingsBlocks("not-found", new Map());
+    const page = settingsBlocks("not-found", new Map(), state().snapshot);
     const layout = page.find((b) => b.t === "settingsGroups");
     expect(layout).toMatchObject({ t: "settingsGroups", groups: [] });
     expect(page.some((b) => b.t === "banner")).toBe(true);

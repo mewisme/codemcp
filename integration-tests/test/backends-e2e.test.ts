@@ -71,7 +71,7 @@ beforeAll(async () => {
 
   dir = mkdtempSync(join(tmpdir(), "cm-be-e2e-"));
   folder = mkdtempSync(join(tmpdir(), "cm-be-ws-"));
-  const env: NodeJS.ProcessEnv = { ...process.env, CODEMCP_STATE_DIR: dir, CODEMCP_LOCAL_HTTP: "1", CODEMCP_TRANSFER_DEADLINE_MS: "800", CODEMCP_HOLDER_GRACE_MS: "800" };
+  const env: NodeJS.ProcessEnv = { ...process.env, CODEMCP_STATE_DIR: dir, CODEMCP_LOCAL_HTTP: "1", CODEMCP_MCP_MODE: "direct", CODEMCP_TRANSFER_DEADLINE_MS: "800", CODEMCP_HOLDER_GRACE_MS: "800" };
   const host = new WorkspaceHost({
     identity: ID, native: { state: { state: "loaded", version: ID.componentVersion } }, now: () => Date.now(), files: nodeFileAccess(), editor: fakeEditor(new Map()), memory: () => undefined, home: undefined,
     agents: { open: () => { throw new Error("no conversation-task engine in this test"); }, fenceAll: () => undefined },

@@ -35,6 +35,7 @@ import { computeOverall, type Snapshot } from "./status.js";
 import { GatewaySupervisor } from "./supervisor.js";
 import { CloudflareTunnels, type NamedSettings } from "./cloudflare.js";
 import { LocalHttp, type LocalDescriptor } from "./local-http.js";
+import { McpMode, type McpModeName } from "./mcp-mode.js";
 import { registerManagement } from "./manage.js";
 import { registerPlans } from "./plans-vscode.js";
 import { registerProblems } from "./problems-vscode.js";
@@ -291,8 +292,17 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     descriptor: readDescriptor,
     log,
   });
+  const mcpModeSetting = (): McpModeName => (cfg().get<string>("mcp.mode", "code") === "direct" ? "direct" : "code");
+  const mcpMode = new McpMode({
+    requested: mcpModeSetting,
+    explicit: () => cfg().inspect<string>("mcp.mode")?.globalValue !== undefined,
+    attachment: () => { const l = rt.snapshot().link; return l.state === "attached" ? String(l.pid) : undefined; },
+    request: (method, payload) => coordination.request(method, payload),
+    log,
+  });
+  const syncMcpMode = (): void => { void mcpMode.sync().catch((err: unknown) => log(`MCP tool mode sync failed: ${problem(err)}`)); };
   const syncLocalHttp = (force = false): void => { void localHttp.sync(force).catch((err: unknown) => log(`local MCP HTTP sync failed: ${problem(err)}`)); };
-  const snapshot = (): Snapshot => ({ ...rt.snapshot(), openai: tunnel.view(), cloudflare: cloudflare.view(), localHttp: localHttp.view(), pendingApprovals: approvals.current?.pending ?? 0 });
+  const snapshot = (): Snapshot => ({ ...rt.snapshot(), openai: tunnel.view(), cloudflare: cloudflare.view(), localHttp: localHttp.view(), mcp: mcpMode.view(), pendingApprovals: approvals.current?.pending ?? 0 });
   const syncTunnel = (): void => {
     void tunnel.sync().catch((err: unknown) => log(`tunnel sync failed: ${problem(err)}`));
     // OAuth waits for the Named Tunnel settings: it uses the Named Tunnel when one is set up in OAuth mode and starts a Quick Tunnel
@@ -575,9 +585,10 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     tunnel.onDidChange(refresh),
     cloudflare.onDidChange(refresh),
     localHttp.onDidChange(refresh),
+    mcpMode.onDidChange(refresh),
     // The gateway owns the connection; poll its sanitized status so the UI reflects reconnects and rejections.
     ((): { dispose(): void } => {
-      const h = setInterval(() => { if (rt.snapshot().link.state !== "attached") return; if (tunnel.view().enabled) void tunnel.refresh().catch(() => undefined); if (cloudflare.view().namedEnabled || cloudflare.view().quick.configured) void cloudflare.refresh(); void localHttp.refresh(); }, 2000);
+      const h = setInterval(() => { if (rt.snapshot().link.state !== "attached") return; if (tunnel.view().enabled) void tunnel.refresh().catch(() => undefined); if (cloudflare.view().namedEnabled || cloudflare.view().quick.configured) void cloudflare.refresh(); void localHttp.refresh(); void mcpMode.refresh(); }, 2000);
       return { dispose: () => clearInterval(h) };
     })(),
     context.secrets.onDidChange((ev) => {
@@ -592,12 +603,13 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       if (ev.affectsConfiguration("codemcp")) panels.formsChanged();
       if (ev.affectsConfiguration("codemcp.openai") || ev.affectsConfiguration("codemcp.cloudflare")) syncTunnel();
       if (ev.affectsConfiguration("codemcp.localHttp")) syncLocalHttp();
+      if (ev.affectsConfiguration("codemcp.mcp.mode")) void mcpMode.apply().catch((err: unknown) => log(`MCP tool mode sync failed: ${problem(err)}`));
       if (ev.affectsConfiguration("codemcp.browser") || ev.affectsConfiguration("codemcp.providers")) syncBrowser();
       if (ev.affectsConfiguration("codemcp.approvals.notifyWhenUnfocused")) syncAttention();
       if (ev.affectsConfiguration("codemcp.telemetry")) telemetry.sync();
     }),
     vscode.window.onDidChangeWindowState(() => syncAttention()),
-    rt.onDidChange(() => { syncBrowser(); syncLocalHttp(); syncAttention(); telemetry.sync(); telemetry.observe(); }),
+    rt.onDidChange(() => { syncBrowser(); syncLocalHttp(); syncMcpMode(); syncAttention(); telemetry.sync(); telemetry.observe(); }),
     rt.onDidChange(() => { if (rt.snapshot().link.state === "attached" && (tunnel.view().blocker === t("common.not_attached_to_the_gateway") || cloudflare.view().blocker === t("common.not_attached_to_the_gateway"))) syncTunnel(); }),
     vscode.commands.registerCommand("codemcp.cloudflare.setNamedToken", async () => {
       // The Control Center form is the primary path; the secure input box below stays as the fallback when the page cannot open.
@@ -689,7 +701,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     { dispose: () => void rt.dispose() },
   );
   // Never block activation on the (bounded) companion wait and the gateway election.
-  void rt.start().then(refresh).then(() => { syncLocalHttp(); syncTunnel(); });
+  void rt.start().then(refresh).then(() => { syncLocalHttp(); syncMcpMode(); syncTunnel(); });
 }
 
 export async function deactivateUi(): Promise<void> {

@@ -164,6 +164,9 @@ fn templated(root: &Path, dir: &str) -> Vec<Templated> {
     out
 }
 
+/// The files of `instructions/`, without extension.
+const INSTRUCTIONS: &[&str] = &["code", "code_note", "common", "direct", "fanout"];
+
 fn main() {
     let root =
         Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|e| fail(&e.to_string())))
@@ -180,7 +183,13 @@ fn main() {
             .to_owned();
         if !matches!(
             n.as_str(),
-            "tools" | "guides" | "workflows" | "handoff" | "README.md" | "manifest.json"
+            "tools"
+                | "guides"
+                | "workflows"
+                | "handoff"
+                | "instructions"
+                | "README.md"
+                | "manifest.json"
         ) {
             fail(&format!("unexpected entry {n:?} at the top of prompts/"));
         }
@@ -219,6 +228,40 @@ fn main() {
         digest_lines.push(("tool".into(), name.to_owned(), rev));
     }
     code.push_str("];\n\n");
+
+    // Server instructions: a fixed set of plain Markdown pieces, trimmed.
+    let dir = root.join("instructions");
+    let found: Vec<String> = list(&dir)
+        .iter()
+        .map(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default()
+                .to_owned()
+        })
+        .collect();
+    let mut expected: Vec<String> = INSTRUCTIONS.iter().map(|n| format!("{n}.md")).collect();
+    expected.sort();
+    if found != expected {
+        fail(&format!("instructions/ must hold exactly {expected:?}"));
+    }
+    for name in INSTRUCTIONS {
+        let text = read_normalised(&dir.join(format!("{name}.md")));
+        let body = text.trim();
+        if text.starts_with("---") || body.is_empty() || body.len() > 4000 {
+            fail(&format!(
+                "instructions/{name}.md: 1 to 4000 bytes without front matter"
+            ));
+        }
+        let _ = writeln!(
+            code,
+            "pub(crate) static INSTRUCTIONS_{}: &str = {};",
+            name.to_ascii_uppercase(),
+            lit(body)
+        );
+        digest_lines.push(("instructions".into(), (*name).to_owned(), sha(&text)));
+    }
+    code.push('\n');
 
     // Guides.
     let mut guides = Vec::new();

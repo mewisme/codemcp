@@ -1,6 +1,6 @@
 // The host side of the capability bridge: what a cell's `tool.*` helpers reach. A cell can call CodeMCP tools only by asking this
 // broker; the broker asks the gateway, over this window's own authenticated connection, to run the call as a CHILD of the running
-// `eval` operation (eval.toolCall). The gateway decides it exactly like a direct call (rate limit, managed-agent authority,
+// `execute` operation (eval.toolCall). The gateway decides it exactly like a direct call (rate limit, managed-agent authority,
 // permission mode, review, the person's own approval, session grants, audit); an approval of the eval call itself is never a
 // grant for what its code calls. Nothing here runs a tool: `CATALOG[tool].run` is not reachable from this module, and nothing here
 // can allow, deny or widen anything.
@@ -21,7 +21,7 @@ export interface GatewayLink {
 
 /** What the bridge needs to know about the cell that is asking. */
 export interface BridgeCall {
-  /** The envelope of the running `eval` call: the identity every nested call inherits. */
+  /** The envelope of the running `execute` call: the identity every nested call inherits. */
   env: ExecutionEnvelope;
   kernelId: string;
   cellId: string;
@@ -73,7 +73,7 @@ export interface DefinedTool {
 /** Tool names a cell may ask the gateway for: the shape of CodeMCP's own tool names. */
 const GATEWAY_TOOL_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 /** The tools a bridge never calls (the gateway refuses them too; this keeps the request from leaving the host). */
-const REFUSED = new Set(["eval", "eval_sessions", "eval_status", "eval_interrupt", "eval_reset"]);
+const REFUSED = new Set(["execute", "execute_sessions", "execute_status", "execute_interrupt", "execute_reset"]);
 
 const hex = (n: number): string => randomBytes(n).toString("hex");
 const noop = (): void => undefined;

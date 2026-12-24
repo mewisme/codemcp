@@ -4,6 +4,7 @@ import * as vscode from "vscode";
 import { sanitizeDiagnostic } from "@codemcp/protocol";
 import { COPY_PROMPT_COMMAND, diagnosticItem } from "../workspace/editor.js";
 import { t } from "../i18n.js";
+import { effectiveMcpMode } from "./mcp-mode.js";
 
 export interface ProblemsDeps {
   /** The workspace host (`problem.capture` needs no active lease). */
@@ -31,7 +32,7 @@ export function registerProblems(context: vscode.ExtensionContext, d: ProblemsDe
   };
 
   const capture = async (payload: Record<string, unknown>): Promise<void> => {
-    const { prompt } = await d.host("problem.capture", payload);
+    const { prompt } = await d.host("problem.capture", { ...payload, mcpMode: effectiveMcpMode() });
     if (typeof prompt !== "string") throw new Error(t("common.request_failed"));
     await vscode.env.clipboard.writeText(prompt);
     if (d.isActive()) {

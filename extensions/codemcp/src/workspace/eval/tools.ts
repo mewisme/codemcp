@@ -61,7 +61,7 @@ export function narrate(o: EvalOutput): string {
   return `${parts.length > 0 ? `${parts.join("\n")}\n` : ""}${head}`;
 }
 
-/** `eval`: runs one cell in a session's kernel. */
+/** `execute`: runs one cell in a session's kernel. */
 export async function evalRun(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
   const m = manager(c);
   const args = parseEvalArgs(a);
@@ -70,16 +70,16 @@ export async function evalRun(a: Args, c: ToolCtx, env: ExecutionEnvelope): Prom
   return { content: [{ type: "text", text: narrate(out) }], structuredContent: out as unknown as Record<string, unknown> };
 }
 
-/** `eval_sessions`: the caller's own kernels. */
+/** `execute_sessions`: the caller's own kernels. */
 export async function evalSessions(_a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
   const list = manager(c).sessions(env);
   return done({ count: list.length, sessions: list }, list.length === 0 ? "No eval sessions." : list.map((s) => `${s.runtime}/${s.sessionId} (root ${s.root}): ${s.state}${s.queued > 0 ? `, ${s.queued} queued` : ""}`).join("\n"));
 }
 
-/** `eval_status`: runtime availability, limits, and optionally one session or one background job of the caller. */
+/** `execute_status`: runtime availability, limits, and optionally one session or one background job of the caller. */
 export async function evalStatus(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
   const m = manager(c);
-  const which = parseJobOrSelector(a, "eval_status");
+  const which = parseJobOrSelector(a, "execute_status");
   if (which.jobId !== undefined) {
     const job = await m.jobStatus(env, which.jobId, which.waitMs, c.signal);
     if (!job) return done({ jobId: which.jobId, found: false }, "No such background job (it never existed, belongs to someone else, has expired or the workspace activation ended).");
@@ -105,9 +105,9 @@ function stopText(what: string, r: { found: boolean; stopped: boolean; outcome: 
   return r.outcome === "ended" ? `The cell stopped on request.` : r.outcome === "killed" ? `The cell did not stop in time; the kernel's process tree was killed (confirmed) and the session's state is gone.` : `The cell was asked to stop and the kernel was killed, but it could not be confirmed that every process ended (${r.outcome}).`;
 }
 
-/** `eval_interrupt`: cancels the running cell of one of the caller's sessions. */
+/** `execute_interrupt`: cancels the running cell of one of the caller's sessions. */
 export async function evalInterrupt(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
-  const which = parseJobOrSelector(a, "eval_interrupt");
+  const which = parseJobOrSelector(a, "execute_interrupt");
   const m = manager(c);
   if (which.jobId !== undefined) {
     const r = await m.interruptJob(env, which.jobId);
@@ -119,7 +119,7 @@ export async function evalInterrupt(a: Args, c: ToolCtx, env: ExecutionEnvelope)
   return done({ runtime: sel.runtime, sessionId: sel.sessionId, ...r }, stopText("interrupt", r));
 }
 
-/** `eval_reset`: fresh globals for one of the caller's sessions. */
+/** `execute_reset`: fresh globals for one of the caller's sessions. */
 export async function evalReset(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
   const sel = parseSelector(a, true);
   const r = await manager(c).reset(env, { ...sel, runtime: sel.runtime! });

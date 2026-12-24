@@ -311,9 +311,9 @@ describe("a reference is only a name", () => {
     for (const t of READ_DELEGATES) expect(CATALOG[t]!.category, t).toBe("read");
   });
 
-  it("lists eval kernels only when the host has eval, through eval_sessions only, and never another kernel", async () => {
+  it("lists eval kernels only when the host has eval, through execute_sessions only, and never another kernel", async () => {
     const run = (tool: string): Promise<{ content: Record<string, unknown>[]; structuredContent: Record<string, unknown> }> => {
-      expect(tool).toBe("eval_sessions");
+      expect(tool).toBe("execute_sessions");
       return Promise.resolve({ content: [{ type: "text", text: "x" }], structuredContent: { count: 1, sessions: [{ kernelId: "k-1", runtime: "python", state: "idle" }] } });
     };
     const { resourceRead } = await import("../src/workspace/resources.js");

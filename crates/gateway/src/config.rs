@@ -1,5 +1,6 @@
 //! Runtime configuration: where coordination state lives and the timing knobs.
 
+use codemcp_mcp::McpMode;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -17,6 +18,9 @@ pub struct Config {
     /// Start the optional local HTTP endpoint at startup (`CODEMCP_LOCAL_HTTP=1`; CI and tests). Product runs leave
     /// it off and the extension applies the owner's `codemcp.localHttp.enabled` setting after connecting.
     pub local_http_enabled: bool,
+    /// Public MCP mode forced at startup (`CODEMCP_MCP_MODE=code|direct`; CI and tests). Product runs leave it unset:
+    /// the saved choice applies, else code mode, and the extension pushes the owner's `codemcp.mcp.mode`.
+    pub mcp_mode: Option<McpMode>,
     /// How long an approval prompt may stay unanswered before it counts as a denial.
     pub approval_timeout: Duration,
     /// OpenAI API origin used by the tunnel (override only for tests).
@@ -66,6 +70,9 @@ impl Config {
                 std::env::var("CODEMCP_LOCAL_HTTP").as_deref(),
                 Ok("1" | "true")
             ),
+            mcp_mode: std::env::var("CODEMCP_MCP_MODE")
+                .ok()
+                .and_then(|v| McpMode::parse(&v)),
             approval_timeout: env_ms("CODEMCP_APPROVAL_TIMEOUT_MS", 120_000),
             openai_base_url: std::env::var("CODEMCP_OPENAI_BASE_URL")
                 .unwrap_or_else(|_| "https://api.openai.com".to_owned()),
@@ -99,6 +106,20 @@ impl Config {
     /// Path of the coordination database.
     pub fn db_path(&self) -> PathBuf {
         self.state_dir.join("coordinator.db")
+    }
+    /// Path of the saved public MCP mode.
+    pub fn mcp_mode_path(&self) -> PathBuf {
+        self.state_dir.join("mcp-mode")
+    }
+    /// The mode a starting gateway is in.
+    pub fn initial_mcp_mode(&self) -> McpMode {
+        self.mcp_mode
+            .or_else(|| {
+                std::fs::read_to_string(self.mcp_mode_path())
+                    .ok()
+                    .and_then(|s| McpMode::parse(s.trim()))
+            })
+            .unwrap_or_default()
     }
     /// Path of the local MCP endpoint description (URL and bearer token; owner-readable).
     pub fn mcp_endpoint_path(&self) -> PathBuf {

@@ -23,17 +23,17 @@ guides:
 Two different things exist, and they have different ids:
 
 - A **call** is one tool request. It is short, bounded by a deadline, and journalled by the gateway with an operation id (shown to the user, not something you pass around). Effectful calls (write, execute, network, control) are tracked until they settle.
-- A **resource** is something a call created that outlives it: a background process (`processId`), a test run (`runId`, the same kind of id), a debug session (`sessionId`), a browser session, a chat task or agent, an eval kernel or cell. You address it with the id the creating call returned. Resources belong to the caller that created them and to one workspace activation. An id that is unknown, expired, another caller's or from an earlier activation answers with the same `InvalidRequest` error, so a missing id never reveals what else exists.
+- A **resource** is something a call created that outlives it: a background process (`processId`), a test run (`runId`, the same kind of id), a debug session (`sessionId`), a browser session, a chat task or agent, a code kernel or cell. You address it with the id the creating call returned. Resources belong to the caller that created them and to one workspace activation. An id that is unknown, expired, another caller's or from an earlier activation answers with the same `InvalidRequest` error, so a missing id never reveals what else exists.
 
 Prefer the call that returns an id and a status tool over one call that waits for a long time. `wait` options and `timeoutMs` bound how long a call may block, never how long the work is allowed to exist.
 
 ## Deadlines
 
-Every call has a deadline: 30 seconds for ordinary tools, the command timeout plus 15 seconds for `run_command` and `test_run` (the timeout counts at most 10 minutes there), the cell timeout plus a margin for `eval`, and the wait time plus 15 seconds for `agent_poll`. A call that has not finished by then fails with `DeadlineExceeded`. Starting a resource (`process_start`, `test_run` with `wait: false`, `debug_launch`) returns quickly and the resource keeps its own limits (for example `timeoutMs` of a process, at most 1 hour).
+Every call has a deadline: 30 seconds for ordinary tools, the command timeout plus 15 seconds for `run_command` and `test_run` (the timeout counts at most 10 minutes there), the cell timeout plus a margin for `execute`, and the wait time plus 15 seconds for `agent_poll`. A call that has not finished by then fails with `DeadlineExceeded`. Starting a resource (`process_start`, `test_run` with `wait: false`, `debug_launch`) returns quickly and the resource keeps its own limits (for example `timeoutMs` of a process, at most 1 hour).
 
 ## Cancellation and stop states
 
-You can stop your own resources: `process_cancel`, `test_cancel`, `debug_control` with `terminate`, and the owner tools of agents, eval and the browser. The user can also stop anything from the Operations page, which ends a call with `Cancelled` ("stopped at the person's request"). A stop has stages:
+You can stop your own resources: `process_cancel`, `test_cancel`, `debug_control` with `terminate`, and the owner tools of agents, code cells and the browser. The user can also stop anything from the Operations page, which ends a call with `Cancelled` ("stopped at the person's request"). A stop has stages:
 
 | State | Meaning |
 | --- | --- |
@@ -48,7 +48,7 @@ Never describe `requested`, `signal_sent` or `unknown` as "stopped". Re-check wi
 | Code | Meaning | What you do |
 | --- | --- | --- |
 | `NotActive` | No workspace is active, this one is not held by the calling window, it is being handed to another window, it is blocked awaiting reconciliation, or it is being released and accepts no new work. | Nothing you start now can run. Say so; do not retry in a loop. Reads may still work while a workspace is released; effectful calls will not. |
-| `WorkspaceChanged` | The active workspace or its activation changed after the call (or the agent or eval call that made it) was created. Its authority ended. | Resources from before are gone. Re-read the state (`workspace_info`, status tools) and start again only if the task is still wanted. Never reuse old ids. |
+| `WorkspaceChanged` | The active workspace or its activation changed after the call (or the agent or execute call that made it) was created. Its authority ended. | Resources from before are gone. Re-read the state (`workspace_info`, status tools) and start again only if the task is still wanted. Never reuse old ids. |
 | `DeadlineExceeded` | The call ran out of time, or the window did not answer in time. | For a read, retry with a smaller request. For an effectful call the outcome is unknown: see below. |
 | `RemoteDisconnected` / `TransportUnavailable` | The window, remote host or a transport dropped. Effects may be unknown. | Same as an unknown outcome. |
 | `Cancelled` | The call was stopped, usually by the user. | Stop the plan; do not rerun it. |
@@ -61,7 +61,7 @@ Never describe `requested`, `signal_sent` or `unknown` as "stopped". Re-check wi
 
 ## Unknown outcomes: never run them again blindly
 
-If an effectful call (a command, a write, a commit, an agent spawn, a debug launch, an eval cell) ends with `DeadlineExceeded`, `RemoteDisconnected` or `TransportUnavailable`, the gateway records its fate as **unknown**: it may have completed, partly completed, or still be running. It is never replayed. You must not replay it either, just because the answer is missing:
+If an effectful call (a command, a write, a commit, an agent spawn, a debug launch, an execute cell) ends with `DeadlineExceeded`, `RemoteDisconnected` or `TransportUnavailable`, the gateway records its fate as **unknown**: it may have completed, partly completed, or still be running. It is never replayed. You must not replay it either, just because the answer is missing:
 
 1. Check the effects with read-only tools (`git_status`, `read_file`, `process_list`, `debug_sessions`, `agent_list`, status tools).
 2. If it is a resource you can name, ask its status tool.

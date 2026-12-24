@@ -1056,7 +1056,7 @@ def _helpers(kernel):
 
 # ---- capability bridge -------------------------------------------------------------------------------------------
 # `tool.<name>(...)`, `read`, `write`, `sh`: thin wrappers that ask the host to run a CodeMCP tool. The gateway decides every call
-# like a direct call (the person may be asked, the permission mode applies); calling `eval` from here is refused. Direct `open()`,
+# like a direct call (the person may be asked, the permission mode applies); calling `execute` from here is refused. Direct `open()`,
 # `subprocess` and friends are NOT policy-controlled: this cell is arbitrary Python with the rights of the editor's user.
 _TOOL_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
 _MAX_SCHEMA_DEPTH = 16

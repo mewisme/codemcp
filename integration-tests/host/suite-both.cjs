@@ -26,6 +26,9 @@ exports.run = async function run() {
   assert.equal(s.link.owner, true, "the only window owns the gateway");
   assert.equal(s.coordination.state, "none", "nothing is active until the user activates a window");
 
+  // This suite calls native tools over MCP, which only direct mode exposes: the user's setting selects it (re-applied after every gateway restart).
+  await vscode.workspace.getConfiguration("codemcp").update("mcp.mode", "direct", vscode.ConfigurationTarget.Global);
+
   assert.deepEqual(await vscode.commands.executeCommand("_codemcp.bridgeCall", "ping", { n: 1 }), { pong: true, echo: { n: 1 } });
   await assert.rejects(() => vscode.commands.executeCommand("_codemcp.bridgeCall", "nope"), /unknown method|UnknownMethod/i);
 

@@ -83,6 +83,8 @@ export async function launch(o) {
     "codemcp.browser.privateMode": "headless",
     // Local MCP HTTP is off by default; the harness drives the real endpoint, so it asks for it like a user would.
     "codemcp.localHttp.enabled": true,
+    // The harness calls native tools through MCP, which only direct mode exposes.
+    "codemcp.mcp.mode": "direct",
     ...(o.settings ?? {}),
   };
   writeFileSync(join(user, "User", "settings.json"), JSON.stringify(settings, null, 2));

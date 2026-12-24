@@ -50,7 +50,7 @@ export function gatewayDouble(): GatewayDouble {
 export const answer = (text: string, structured?: Record<string, unknown>): Record<string, unknown> => ({ content: [{ type: "text", text }], structuredContent: structured ?? null });
 
 let n = 0;
-export const envelope = (over: Partial<ExecutionEnvelope> = {}): ExecutionEnvelope => ({ requestId: "r", operationId: `op-real-${++n}`, callerId: "alice", windowInstanceId: "w", workspaceIdentity: "ws", activationGeneration: 1, tool: "eval", category: "execute", args: {}, deadlineUnixMs: Date.now() + 120_000, ...over });
+export const envelope = (over: Partial<ExecutionEnvelope> = {}): ExecutionEnvelope => ({ requestId: "r", operationId: `op-real-${++n}`, callerId: "alice", windowInstanceId: "w", workspaceIdentity: "ws", activationGeneration: 1, tool: "execute", category: "execute", args: {}, deadlineUnixMs: Date.now() + 120_000, ...over });
 
 export interface RunOpts {
   env?: ExecutionEnvelope;

@@ -41,7 +41,7 @@ afterEach(async () => { for (const f of cleanup.splice(0).reverse()) await f(); 
 function setup(): { env: NodeJS.ProcessEnv; state: string } {
   const state = mkdtempSync(join(tmpdir(), "cm-mcp-state-"));
   cleanup.push(() => rmSync(state, { recursive: true, force: true }));
-  return { state, env: { ...process.env, CODEMCP_STATE_DIR: state, CODEMCP_LOCAL_HTTP: "1", CODEMCP_TRANSFER_DEADLINE_MS: "800" } };
+  return { state, env: { ...process.env, CODEMCP_STATE_DIR: state, CODEMCP_LOCAL_HTTP: "1", CODEMCP_MCP_MODE: "direct", CODEMCP_TRANSFER_DEADLINE_MS: "800" } };
 }
 
 async function window(name: string, env: NodeJS.ProcessEnv, files: Record<string, string>): Promise<Win> {
@@ -95,6 +95,14 @@ async function rpc(ep: { url: string; token: string }, method: string, params: R
 }
 
 describe("a real MCP client reads real files through the whole chain", () => {
+  it("is in code mode by default: exactly search and execute are public", async () => {
+    const { env, state } = setup();
+    delete env["CODEMCP_MCP_MODE"];
+    await window("alpha", env, {});
+    const list = await rpc(mcpEndpoint(state), "tools/list", {});
+    expect((list.body!["result"].tools as { name: string }[]).map((x) => x.name).sort()).toEqual(["execute", "search"]);
+  }, 60_000);
+
   it("official TypeScript SDK (legacy handshake): initialize, list, read the active workspace's file", async () => {
     const { env, state } = setup();
     const a = await window("alpha", env, { "src/hello.txt": "hello from alpha\n" });

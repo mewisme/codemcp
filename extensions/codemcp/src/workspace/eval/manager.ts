@@ -52,7 +52,7 @@ export interface EvalManagerDeps {
   toolBridge?: ToolBridge | undefined;
 }
 
-/** One call to `eval`, with everything the manager must not take from the caller's arguments. */
+/** One call to `execute`, with everything the manager must not take from the caller's arguments. */
 export interface EvalCall {
   env: ExecutionEnvelope;
   args: EvalArgs;
@@ -67,7 +67,7 @@ export interface EvalCall {
   execLog?: ExecLogStore | undefined;
 }
 
-/** What a call to `eval` ends in: a cell state, or `background` when the cell keeps running and the call returns a job. */
+/** What a call to `execute` ends in: a cell state, or `background` when the cell keeps running and the call returns a job. */
 export type EvalState = CellState | "background";
 
 export interface EvalOutput {
@@ -98,7 +98,7 @@ export interface EvalOutput {
   /** `phase(...)` and `log(...)` messages of the cell, in order (bounded). */
   notes?: { op: "phase" | "log"; message: string }[];
   termination?: { outcome: Termination["outcome"]; survivors: number };
-  /** Set when the cell continues in the background: read it with `eval_status {jobId}`, stop it with `eval_interrupt {jobId}`. */
+  /** Set when the cell continues in the background: read it with `execute_status {jobId}`, stop it with `execute_interrupt {jobId}`. */
   jobId?: string;
 }
 
@@ -302,7 +302,7 @@ export class EvalManager {
     this.pruneJobs();
     const owner = ownerOf(call.env);
     const running = [...this.jobs.values()].filter((j) => j.settledAt === undefined);
-    if (running.filter((j) => ownerKey(j.owner) === ownerKey(owner)).length >= this.limits.maxJobsPerOwner) throw new ProtocolError("RateLimited", `you already have ${this.limits.maxJobsPerOwner} background jobs running; wait for one or stop it with eval_interrupt {jobId}`);
+    if (running.filter((j) => ownerKey(j.owner) === ownerKey(owner)).length >= this.limits.maxJobsPerOwner) throw new ProtocolError("RateLimited", `you already have ${this.limits.maxJobsPerOwner} background jobs running; wait for one or stop it with execute_interrupt {jobId}`);
     if (running.length >= this.limits.maxJobs) throw new ProtocolError("RateLimited", "too many background eval jobs are running in this editor; try again when one has finished");
     const link = new AbortController();
     const forward = (): void => link.abort();
@@ -349,7 +349,7 @@ export class EvalManager {
       displays: [],
       chunks: [],
       chunksTruncated: false,
-      warnings: [`the cell is still running in the background (job ${job.id}); its output is not returned yet. Read the result with eval_status {jobId}, stop it with eval_interrupt {jobId}. The original timeout of ${call.args.timeoutMs} ms still applies and the cell can no longer call CodeMCP tools.`],
+      warnings: [`the cell is still running in the background (job ${job.id}); its output is not returned yet. Read the result with execute_status {jobId}, stop it with execute_interrupt {jobId}. The original timeout of ${call.args.timeoutMs} ms still applies and the cell can no longer call CodeMCP tools.`],
     };
   }
 
@@ -915,7 +915,7 @@ export class EvalManager {
     return {
       kind: "eval_cell",
       id: c.id,
-      tool: "eval",
+      tool: "execute",
       principal: k.owner.principal,
       generation: k.owner.generation,
       state: mapped,
@@ -931,7 +931,7 @@ export class EvalManager {
   }
 
   private kernelResource(k: Kernel, state: string, cancel: HostResource["cancel"], live: boolean): HostResource {
-    return { kind: "eval_kernel", id: k.id, tool: "eval", principal: k.owner.principal, generation: k.owner.generation, state, startedAt: k.createdAt, updatedAt: this.now(), cancel, summary: `${k.runtime} kernel ${k.persistent ? k.session.sessionId : THROWAWAY}`.slice(0, 80), parentId: k.parentId, owner: "mcp", cancellable: false, terminable: live && state === "running" };
+    return { kind: "eval_kernel", id: k.id, tool: "execute", principal: k.owner.principal, generation: k.owner.generation, state, startedAt: k.createdAt, updatedAt: this.now(), cancel, summary: `${k.runtime} kernel ${k.persistent ? k.session.sessionId : THROWAWAY}`.slice(0, 80), parentId: k.parentId, owner: "mcp", cancellable: false, terminable: live && state === "running" };
   }
 
   private endedKernel(k: Kernel, t: Termination | undefined, kind: "normal" | "failed" | "killed"): HostResource {

@@ -43,10 +43,10 @@ describe("planPreviews", () => {
     const file = planPreviews(req("write_file", src("fn main() {}\n", { kind: "file", path: "src/main.rs", overwrite: true })), undefined, undefined);
     expect(file.exact).toMatchObject({ text: "fn main() {}\n", languageId: "rust" });
     expect(file.specs[0]).toMatchObject({ languageId: "rust", name: "main.rs", text: "fn main() {}\n" });
-    const code = planPreviews(req("eval", src("1+1", { kind: "code", language: "ts", runtime: "bun" })), undefined, undefined);
+    const code = planPreviews(req("execute", src("1+1", { kind: "code", language: "ts", runtime: "bun" })), undefined, undefined);
     expect(code.specs[0]?.languageId).toBe("typescript");
     expect(code.facts.find((f) => f.label === "Runtime")?.value).toBe("Bun (TypeScript)");
-    const py = planPreviews(req("eval", src("print(1)", { kind: "code", language: "py", runtime: "python" })), undefined, undefined);
+    const py = planPreviews(req("execute", src("print(1)", { kind: "code", language: "py", runtime: "python" })), undefined, undefined);
     expect([py.specs[0]?.languageId, py.facts[0]?.value]).toEqual(["python", "Python"]);
     expect(planPreviews(req("edit_file", src("{}", { kind: "json" })), undefined, undefined).specs[0]?.languageId).toBe("json");
     expect(planPreviews(req("experiment_run", src("--- a", { kind: "patch" })), undefined, undefined).specs[0]?.languageId).toBe("diff");
@@ -54,7 +54,7 @@ describe("planPreviews", () => {
 
   it("refuses to approve a summary: a required subject that is missing or incomplete refuses", () => {
     expect(planPreviews(req("run_command", null), undefined, undefined).refusal).toMatch(/exact run_command/);
-    expect(planPreviews(req("eval", null), undefined, undefined).refusal).toBeDefined();
+    expect(planPreviews(req("execute", null), undefined, undefined).refusal).toBeDefined();
     const big = planPreviews(req("write_file", { kind: "file", complete: false, bytes: 300 * 1024, sha256: sha("x") }), undefined, undefined);
     expect(big.refusal).toMatch(/300 KiB/);
     expect(big.specs).toEqual([]);

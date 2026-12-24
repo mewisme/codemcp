@@ -24,8 +24,10 @@ async function rpc(method, params = {}, notify = false) {
 }
 await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "live-parent", version: "0" } });
 await rpc("notifications/initialized", {}, true);
+// In code mode native tools are not public: they are called through execute.
+const codeMode = (await rpc("tools/list")).result?.tools?.some((t) => t.name === "search") === true;
 const call = async (name, args) => {
-  const r = await rpc("tools/call", { name, arguments: args });
+  const r = await rpc("tools/call", codeMode ? { name: "execute", arguments: { action: "call", tool: name, args } } : { name, arguments: args });
   return r.result ?? r;
 };
 const sc = (r) => r.structuredContent ?? {};

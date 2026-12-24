@@ -297,7 +297,7 @@ describe("input of every run is logged, masked and first", () => {
 });
 
 describe("eval cell log", () => {
-  const evalEnv = (op: string): ExecutionEnvelope => ({ ...env(op, "eval") });
+  const evalEnv = (op: string): ExecutionEnvelope => ({ ...env(op, "execute") });
   const mkManager = (): { m: EvalManager; store: ExecLogStore; art: ArtifactStore } => {
     const m = new EvalManager({ backends: { python: new FakeBackend("python"), bun: new FakeBackend("bun") }, storageDir: base, baseEnv: { PATH: "/bin", MY_API_TOKEN: SECRET }, limits: { graceMs: 120 } });
     return { m, store: new ExecLogStore(logDir()), art: new ArtifactStore(join(base, "eart")) };

@@ -376,6 +376,10 @@ impl LiveAttempt for Live {
                 attempt: u32::try_from(spec.attempt).unwrap_or(1),
                 recovery,
                 tool_names: &tools,
+                code_mode: self
+                    .hub
+                    .upgrade()
+                    .is_none_or(|h| h.mcp_mode() == codemcp_mcp::McpMode::Code),
             });
             // What the spawn asked of the page's own pickers; the driver selects it and reads it back before sending.
             let option = |key: &str| {

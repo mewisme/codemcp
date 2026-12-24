@@ -1,4 +1,4 @@
-// The Eval manager with a REAL CPython and a REAL Bun behind it: the `eval` tool's path end to end below the gateway
+// The Eval manager with a REAL CPython and a REAL Bun behind it: the `execute` tool's path end to end below the gateway
 // (arguments, owner, session, queue, kernel, output pipeline). Persistent globals, reset, cancel with a descendant, ordered output,
 // per-session serialisation and a kernel that dies are checked on both runtimes with the same expectations.
 import { readFileSync, existsSync } from "node:fs";

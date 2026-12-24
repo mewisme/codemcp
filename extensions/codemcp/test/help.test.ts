@@ -121,15 +121,15 @@ describe("resource_read of help guides", () => {
     const r = await read("codemcp://help/status", ctx(host(), [{ runtime: "python", state: "ready", version: "3.12.1" }, { runtime: "bun", state: "unavailable", reason: "not downloaded yet" }]));
     const t = text(r);
     expect(t).toContain("Workspace trust: trusted");
-    expect(t).toContain("Python runtime for `eval` (`py`): ready (3.12.1)");
-    expect(t).toContain("Bun runtime for `eval` (`js`, `ts`): unavailable (not downloaded yet). `eval` with `js` or `ts` fails with `UnsupportedCapability`");
+    expect(t).toContain("Python runtime for `execute` (`py`): ready (3.12.1)");
+    expect(t).toContain("Bun runtime for `execute` (`js`, `ts`): unavailable (not downloaded yet). `execute` with `js` or `ts` fails with `UnsupportedCapability`");
     expect(t).toContain("Syntax-aware search, outline and rewrite: unavailable (the native module is older than the extension and lacks it)");
     expect(t).toContain("## Not fully available");
     expect(t).not.toMatch(/\{\{|\{%/);
     const untrusted = text(await read("codemcp://help/status", ctx(host({ trusted: false, remoteName: "wsl" }), [])));
     expect(untrusted).toContain("NOT trusted");
     expect(untrusted).toContain("remote workspace (wsl)");
-    expect(untrusted).toContain("Python runtime for `eval` (`py`): unknown");
+    expect(untrusted).toContain("Python runtime for `execute` (`py`): unknown");
   });
 
   it("the status page is a fact report, not a grant: it never lists permissions", () => {

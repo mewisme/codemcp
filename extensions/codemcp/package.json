@@ -1177,6 +1177,20 @@
             "default": false,
             "description": "%config.openai.enabled.description%"
           },
+          "codemcp.mcp.mode": {
+            "type": "string",
+            "enum": [
+              "code",
+              "direct"
+            ],
+            "enumDescriptions": [
+              "%config.mcp.mode.code%",
+              "%config.mcp.mode.direct%"
+            ],
+            "default": "code",
+            "scope": "machine",
+            "description": "%config.mcp.mode.description%"
+          },
           "codemcp.localHttp.enabled": {
             "type": "boolean",
             "default": false,

@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "digest": "abe9e02ccf7a33b8c2dfa0ca33adb98689593f6b7683fcb2a6d0f2b0d0cccf8b",
+  "digest": "9aca8e24af31677288b698332f9aeb5bef3e0c459910e2f6932084bd25ce8648",
   "tools": [
     {
       "name": "agent_cancel",
@@ -368,29 +368,29 @@
       "bytes": 258
     },
     {
-      "name": "eval",
-      "revision": "2083d3c574b6c04521046f145793f7584e7a8ba683a37f811c865db154fd64cd",
-      "bytes": 824
+      "name": "execute",
+      "revision": "b0092a4a2d29b4df5d8d6eae02a07cf5fe82797f5677897ae718e9a79a956163",
+      "bytes": 822
     },
     {
-      "name": "eval_interrupt",
+      "name": "execute_interrupt",
       "revision": "018e3b2f27c8ed5354d70db41c6b4b1383d040ba9351c63c91f4b089f4cbf21a",
       "bytes": 267
     },
     {
-      "name": "eval_reset",
+      "name": "execute_reset",
       "revision": "22aa1e31f371b9f928affccb825babebb0fed9d72273628ef18a978496095c0f",
       "bytes": 205
     },
     {
-      "name": "eval_sessions",
-      "revision": "f889fe0c1fc6755fab752e5e2850bc09a4c3de342d2c761476b00b0ec665d447",
+      "name": "execute_sessions",
+      "revision": "d51c57548f9e461c8ec2b6a8216c548dbee498f628c6547a59265f87fa30cc09",
       "bytes": 218
     },
     {
-      "name": "eval_status",
-      "revision": "99382536967defe7e8b51166403b578891e514e3775b01ad1de694344fb92ba6",
-      "bytes": 335
+      "name": "execute_status",
+      "revision": "6cc41e9781da12920ae2de14460fad6dd8761a5efcec4ff6349dad5b7ae7d827",
+      "bytes": 344
     },
     {
       "name": "experiment_cancel",
@@ -723,6 +723,11 @@
       "bytes": 898
     },
     {
+      "name": "search",
+      "revision": "502583fdc2e3fed01700e28d37cc8a83a71786b1632f7921ef04189875cd2a40",
+      "bytes": 418
+    },
+    {
       "name": "search_text",
       "revision": "5cbc6e54e94f7e407aea69a76c886ac4a9afb3e0fb312e2a72507f153722f1b2",
       "bytes": 249
@@ -792,14 +797,14 @@
         "agent_checkpoint",
         "agent_reasoning",
         "agent_complete",
-        "eval"
+        "execute"
       ],
       "guides": [
         "eval/tools"
       ],
       "template": false,
-      "revision": "42c2969b149676e600494c890f59c6fb2cda1b84164f2a5a1b19bcca2f2b6e6e",
-      "bytes": 15747
+      "revision": "10a1f23bc09a17a4b76e1959ac0c24e4a404731f0508594cb5572ad7008fa351",
+      "bytes": 15764
     },
     {
       "id": "agents/model-api",
@@ -956,8 +961,8 @@
         "memory/provenance"
       ],
       "template": false,
-      "revision": "0316652eaeed38654ca155ca7290d7e5884740cb51e19c1e7ca5b80aa3ef8213",
-      "bytes": 6389
+      "revision": "9e38ca15341455104b6e2f5130efbfd5286b0e1413ce6c6f3a5088a124967dcf",
+      "bytes": 6393
     },
     {
       "id": "context/skills",
@@ -1003,10 +1008,10 @@
     {
       "id": "eval/bun",
       "uri": "codemcp://help/eval/bun",
-      "title": "Eval JavaScript and TypeScript kernel",
+      "title": "Execute JavaScript and TypeScript kernel",
       "summary": "What js and ts cells can do on Bun, built-in helpers, packages and interrupt behavior",
       "tools": [
-        "eval"
+        "execute"
       ],
       "guides": [
         "eval/overview",
@@ -1014,38 +1019,38 @@
         "eval/jobs"
       ],
       "template": false,
-      "revision": "f5dc8fbb5f74ffc9bba47c73c4c0f8fdac374f94f954c1de26a78dc161e64069",
-      "bytes": 4158
+      "revision": "cd4e21931d7ad03fb3785a9e4d316b77d955f291f817de1918a7371821c31ac3",
+      "bytes": 4167
     },
     {
       "id": "eval/jobs",
       "uri": "codemcp://help/eval/jobs",
-      "title": "Eval background jobs",
-      "summary": "Running long cells in the background with background and foregroundMs, reading them with eval_status and stopping them",
+      "title": "Execute background jobs",
+      "summary": "Running long cells in the background with background and foregroundMs, reading them with execute_status and stopping them",
       "tools": [
-        "eval",
-        "eval_status",
-        "eval_interrupt"
+        "execute",
+        "execute_status",
+        "execute_interrupt"
       ],
       "guides": [
         "eval/overview",
         "eval/tools"
       ],
       "template": false,
-      "revision": "a804ccda2b16088776093c22906a86d0b517ecdb44c9d7eb0466cb4e952862e7",
-      "bytes": 2491
+      "revision": "d1b3f09b3765c45c7b82006d72d252be16553a9b5fda1c4f0b07905b2537f4ee",
+      "bytes": 2515
     },
     {
       "id": "eval/overview",
       "uri": "codemcp://help/eval/overview",
-      "title": "Eval overview",
+      "title": "Execute overview",
       "summary": "Languages, runtime states, sessions, limits, interrupt, reset and what happens when a kernel dies",
       "tools": [
-        "eval",
-        "eval_sessions",
-        "eval_status",
-        "eval_interrupt",
-        "eval_reset"
+        "execute",
+        "execute_sessions",
+        "execute_status",
+        "execute_interrupt",
+        "execute_reset"
       ],
       "guides": [
         "eval/python",
@@ -1054,16 +1059,16 @@
         "eval/jobs"
       ],
       "template": false,
-      "revision": "84194ede139ed6e1916d543b79ba6560af3d0f513ad3be757251f360a08181a6",
-      "bytes": 6652
+      "revision": "915cdfc08ef9989c7fd5333043f6f3e72f1a1a5622609f7419b6565544312075",
+      "bytes": 6882
     },
     {
       "id": "eval/python",
       "uri": "codemcp://help/eval/python",
-      "title": "Eval Python kernel",
+      "title": "Execute Python kernel",
       "summary": "What a py cell can do, its magics, built-in helpers, rich output and interrupt behavior",
       "tools": [
-        "eval"
+        "execute"
       ],
       "guides": [
         "eval/overview",
@@ -1071,16 +1076,16 @@
         "eval/jobs"
       ],
       "template": false,
-      "revision": "88e566f41307bc0ad2cdb5f45b48d19c3673e3dbaddc5820341b4fe53697928e",
-      "bytes": 5245
+      "revision": "1901e0b69bd522ca71afa089b75b00d93fc76bad555e1a0da43680164edd574e",
+      "bytes": 5257
     },
     {
       "id": "eval/tools",
       "uri": "codemcp://help/eval/tools",
-      "title": "Calling CodeMCP tools from an eval cell",
+      "title": "Calling CodeMCP tools from an execute cell",
       "summary": "tool, read, write and sh helpers, how nested calls are approved, ToolError codes and which tools a cell cannot call",
       "tools": [
-        "eval"
+        "execute"
       ],
       "guides": [
         "eval/overview",
@@ -1089,8 +1094,8 @@
         "eval/jobs"
       ],
       "template": false,
-      "revision": "578673c6bb838d92b86927c7ba507b081ba0751197edb60ef8f8b4fa46e3e7ab",
-      "bytes": 4036
+      "revision": "e6a0eaabb98a49c02d6068caccad08ab849547838d581afa7d589f1aaf794934",
+      "bytes": 4112
     },
     {
       "id": "experiments/overview",
@@ -1204,8 +1209,8 @@
         "status"
       ],
       "template": false,
-      "revision": "417b642cf1f1e4051f30552296e9333bbb0964b0a975cda53fb6d80edd25e805",
-      "bytes": 3885
+      "revision": "f11284fa1ab19f664564a57fcbb6391aa208bc0b4f2604c7d8f63d85f39e85b9",
+      "bytes": 4061
     },
     {
       "id": "memory/provenance",
@@ -1249,8 +1254,8 @@
         "debug/overview"
       ],
       "template": false,
-      "revision": "7812f21e1fc229285eb04473c70e00daf46d1f95480c8f8acb96fcd331cec763",
-      "bytes": 6991
+      "revision": "37e4779d4e8e4df9a489bbd776323a12fe621c562a45f8a43706f8dde5421afb",
+      "bytes": 7005
     },
     {
       "id": "plans/workflow",
@@ -1355,17 +1360,17 @@
       "id": "status",
       "uri": "codemcp://help/status",
       "title": "Workspace status",
-      "summary": "What this workspace host can do right now (trust, native features, eval runtimes), rendered when read",
+      "summary": "What this workspace host can do right now (trust, native features, code runtimes), rendered when read",
       "tools": [
         "workspace_info",
-        "eval_status"
+        "execute_status"
       ],
       "guides": [
         "index"
       ],
       "template": true,
-      "revision": "08f07d8ee85054390b4be43de56de7bc09da7ff60d3afe823c95f370abe65fd6",
-      "bytes": 1428
+      "revision": "6de0a5b494f0b4fe444171916d110603a8d07ab826d912793c4f5f490c49c631",
+      "bytes": 1500
     }
   ],
   "workflows": [
@@ -1584,8 +1589,8 @@
     },
     {
       "name": "run_analysis",
-      "title": "Analyze data in an eval cell",
-      "description": "Plan and run a step-by-step analysis in small eval cells, showing the person every cell",
+      "title": "Analyze data in an execute cell",
+      "description": "Plan and run a step-by-step analysis in small execute cells, showing the person every cell",
       "arguments": [
         {
           "name": "question",
@@ -1599,13 +1604,13 @@
         }
       ],
       "tools": [
-        "eval",
-        "eval_status",
-        "eval_reset",
+        "execute",
+        "execute_status",
+        "execute_reset",
         "read_file"
       ],
-      "revision": "5261bafb4cb3d503fb9ee2b30ef60f5a4468bb26805a4ce1b805a6722e05452c",
-      "bytes": 1889
+      "revision": "72d5f011f18fd12daaabe72f2ba4c65944750154a2fd12d1732e7823f8ccad02",
+      "bytes": 1901
     },
     {
       "name": "selective_commit",
@@ -1661,14 +1666,51 @@
           "name": "id",
           "description": "The id of a single problem.",
           "required": false
+        },
+        {
+          "name": "direct",
+          "description": "The gateway advertises the native tools.",
+          "required": false
+        },
+        {
+          "name": "code",
+          "description": "The gateway is in code mode (only search and execute are public).",
+          "required": false
         }
       ],
       "tools": [
         "problem_trace",
         "get_diagnostics"
       ],
-      "revision": "5f8e5d432d6e1def4e634b411277ca88ccffab8a7536e552526525d1cd84db00",
-      "bytes": 543
+      "revision": "30b0996cbda5fee48f5fb1d67286f01823631c954f062f52eaf4e69e3f35a365",
+      "bytes": 1434
+    }
+  ],
+  "instructions": [
+    {
+      "name": "code",
+      "revision": "7fa747b89bcdb2266294d1a3d207e7a53c71bb3c8ee3a985b54684ae0adb4894",
+      "bytes": 763
+    },
+    {
+      "name": "code_note",
+      "revision": "5d07e3046c580bc1632a22d70407d0dee42c6595ed0fec465bf368df49a62868",
+      "bytes": 227
+    },
+    {
+      "name": "common",
+      "revision": "2cb98102ef15760a79ae372fdc6d1abba5f4319f8ef0414127f033739bf8ceea",
+      "bytes": 619
+    },
+    {
+      "name": "direct",
+      "revision": "289236bb120a3b40e742017942f9e101ce99b97c315c22fc2f12bb4006222a5d",
+      "bytes": 173
+    },
+    {
+      "name": "fanout",
+      "revision": "f01427c345213ca4010d6ca061b3c7b277ac94acc84f77eeb49889630a290900",
+      "bytes": 82
     }
   ]
 }

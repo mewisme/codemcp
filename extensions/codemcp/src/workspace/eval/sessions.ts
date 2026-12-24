@@ -86,7 +86,7 @@ function languageOf(v: unknown): EvalLanguage {
 }
 
 /**
- * Validates `eval` arguments exactly as the gateway does (schema plus approval review); the two are held together by a shared
+ * Validates `execute` arguments exactly as the gateway does (schema plus approval review); the two are held together by a shared
  * fixture (`crates/gateway/tests/fixtures/eval-args.json`).
  */
 export function parseEvalArgs(a: Record<string, unknown>): EvalArgs {
@@ -113,7 +113,7 @@ export function parseEvalArgs(a: Record<string, unknown>): EvalArgs {
   return { language, code, title: title as string | undefined, root: rootOf(a["root"]), sessionId: persistent ? (sessionId ?? DEFAULT_SESSION) : undefined, timeoutMs: (timeout as number | undefined) ?? DEFAULT_TIMEOUT_MS, reset, persistent, background: a["background"] === true, foregroundMs: (foreground as number | undefined) ?? DEFAULT_FOREGROUND_MS };
 }
 
-/** The arguments of `eval_status`, `eval_interrupt` and `eval_reset`: a language (runtime), a session alias and a root. */
+/** The arguments of `execute_status`, `execute_interrupt` and `execute_reset`: a language (runtime), a session alias and a root. */
 export interface Selector {
   runtime: EvalRuntime | undefined;
   sessionId: string;
@@ -126,20 +126,20 @@ export function parseSelector(a: Record<string, unknown>, languageRequired: bool
   return { runtime: a["language"] === undefined ? undefined : runtimeOf(languageOf(a["language"])), sessionId: sessionOf(a["sessionId"]) ?? DEFAULT_SESSION, root: rootOf(a["root"]) };
 }
 
-/** The arguments of `eval_status` and `eval_interrupt`: either a session selector or the id of a background job. */
+/** The arguments of `execute_status` and `execute_interrupt`: either a session selector or the id of a background job. */
 export type JobOrSelector = { jobId: string; waitMs: number } | { jobId?: undefined; selector: Selector };
 
-export function parseJobOrSelector(a: Record<string, unknown>, tool: "eval_status" | "eval_interrupt"): JobOrSelector {
+export function parseJobOrSelector(a: Record<string, unknown>, tool: "execute_status" | "execute_interrupt"): JobOrSelector {
   for (const k of Object.keys(a)) if (!JOB_KEYS.has(k)) throw bad(`unknown argument ${k.slice(0, 40)}`);
   const id = a["jobId"];
   if (id === undefined) {
     if (a["waitMs"] !== undefined) throw bad("waitMs only applies with jobId");
-    return { selector: parseSelector(a, tool === "eval_interrupt") };
+    return { selector: parseSelector(a, tool === "execute_interrupt") };
   }
   if (typeof id !== "string" || !JOB_ID.test(id)) throw bad("jobId is the id a background eval returned");
   if (a["language"] !== undefined || a["sessionId"] !== undefined || a["root"] !== undefined) throw bad("jobId cannot be combined with language, sessionId or root");
   const wait = a["waitMs"];
-  if (wait !== undefined && (tool !== "eval_status" || typeof wait !== "number" || !Number.isInteger(wait) || wait < 0 || wait > MAX_FOREGROUND_MS)) throw bad(`waitMs must be an integer from 0 to ${MAX_FOREGROUND_MS} and only applies to eval_status`);
+  if (wait !== undefined && (tool !== "execute_status" || typeof wait !== "number" || !Number.isInteger(wait) || wait < 0 || wait > MAX_FOREGROUND_MS)) throw bad(`waitMs must be an integer from 0 to ${MAX_FOREGROUND_MS} and only applies to execute_status`);
   return { jobId: id, waitMs: (wait as number | undefined) ?? 0 };
 }
 

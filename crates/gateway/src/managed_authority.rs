@@ -61,11 +61,11 @@ pub const TABLE: &[(&str, Delegation)] = &[
     ("delete_path", Delegation::Allowed),
     ("rename_path", Delegation::Allowed),
     ("run_command", Delegation::Allowed),
-    ("eval", Delegation::Allowed),
-    ("eval_sessions", Delegation::Allowed),
-    ("eval_status", Delegation::Allowed),
-    ("eval_interrupt", Delegation::Denied),
-    ("eval_reset", Delegation::Denied),
+    ("execute", Delegation::Allowed),
+    ("execute_sessions", Delegation::Allowed),
+    ("execute_status", Delegation::Allowed),
+    ("execute_interrupt", Delegation::Denied),
+    ("execute_reset", Delegation::Denied),
     ("debug_sessions", Delegation::Denied),
     ("debug_launch", Delegation::Denied),
     ("debug_adopt", Delegation::Denied),
@@ -279,11 +279,11 @@ pub const PATH_CLASSES: &[(&str, PathClass)] = &[
     ("delete_path", PathClass::Aware),
     ("rename_path", PathClass::Aware),
     ("run_command", PathClass::Unconfinable),
-    ("eval", PathClass::Unconfinable),
-    ("eval_sessions", PathClass::Pure),
-    ("eval_status", PathClass::Pure),
-    ("eval_interrupt", PathClass::Pure),
-    ("eval_reset", PathClass::Pure),
+    ("execute", PathClass::Unconfinable),
+    ("execute_sessions", PathClass::Pure),
+    ("execute_status", PathClass::Pure),
+    ("execute_interrupt", PathClass::Pure),
+    ("execute_reset", PathClass::Pure),
     ("debug_sessions", PathClass::Unconfinable),
     ("debug_launch", PathClass::Unconfinable),
     ("debug_adopt", PathClass::Unconfinable),
@@ -383,6 +383,19 @@ pub fn authorize(
     args: &Value,
     authority: &ChildAuthority,
 ) -> Result<(), ProtocolError> {
+    permits(tool, category, authority)?;
+    if tool == "resource_read" && classify(tool) == Some(Delegation::Allowed) {
+        authorize_resource(args, authority)?;
+    }
+    Ok(())
+}
+
+/// The part of [`authorize`] that does not depend on the arguments: also what discovery shows a bound child.
+pub fn permits(
+    tool: &str,
+    category: Category,
+    authority: &ChildAuthority,
+) -> Result<(), ProtocolError> {
     match classify(tool) {
         Some(Delegation::Child) => Ok(()),
         Some(Delegation::Allowed) => {
@@ -404,9 +417,6 @@ pub fn authorize(
                         "this tool cannot be confined to the path policy of this managed agent",
                     ));
                 }
-            }
-            if tool == "resource_read" {
-                authorize_resource(args, authority)?;
             }
             Ok(())
         }
@@ -644,7 +654,7 @@ mod tests {
     fn nothing_that_runs_code_is_path_aware() {
         for name in [
             "run_command",
-            "eval",
+            "execute",
             "process_start",
             "test_run",
             "debug_launch",

@@ -7,6 +7,7 @@ import type { UiState } from "../models.js";
 import type { CfSlotView } from "../cloudflare.js";
 import type { Block, Forms, GridRow } from "./blocks.js";
 import { integrationStateWord, plain } from "./copy.js";
+import { mcpModeBlocks } from "./mcp-mode-blocks.js";
 import { noAuthBanner } from "./oauth-page.js";
 import { connectionSummaries, type Summary } from "./selectors.js";
 
@@ -66,6 +67,7 @@ function overview(st: UiState): Block[] {
   return [
     { t: "grid", label: t("presentation.connections_page.connections"), head: [t("presentation.connections_page.connection"), t("common.status"), t("common.details")], rows,
       pagination: false, empty: { title: t("presentation.connections_page.the_gateway_has_not_reported_its"), text: t("presentation.connections_page.connections_appear_once_the_gateway_is") } },
+    ...mcpModeBlocks(st.snapshot),
     { t: "buttons", label: t("presentation.connections_page.related"), layout: "related", items: [{ label: t("presentation.connections_page.mcp_client_sign_in"), icon: "key", route: "authentication" }, { label: t("presentation.connections_page.accounts"), icon: "account", route: "backends" }] },
   ];
 }

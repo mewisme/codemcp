@@ -4,6 +4,7 @@ import type { Link } from "./supervisor.js";
 import type { CloudflareView } from "./cloudflare.js";
 import type { TunnelView } from "./tunnel.js";
 import type { LocalHttpView } from "./local-http.js";
+import type { McpModeView } from "./mcp-mode.js";
 import { t } from "../i18n.js";
 
 export type Severity = "ok" | "warn" | "error" | "pending";
@@ -26,6 +27,7 @@ export interface Snapshot {
   cloudflare?: CloudflareView | undefined;
   /** The opt-in loopback MCP endpoint: requested (setting) and actual (gateway). */
   localHttp?: LocalHttpView | undefined;
+  mcp?: McpModeView | undefined;
   pendingApprovals?: number | undefined;
 }
 

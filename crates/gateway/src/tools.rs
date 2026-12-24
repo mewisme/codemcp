@@ -16,6 +16,11 @@ fn doc(name: &str) -> &'static str {
     })
 }
 
+/// The description of the public `search` tool. It is not a native tool: it has no entry in the catalogue.
+pub fn search_description() -> &'static str {
+    doc("search")
+}
+
 /// Optional call metadata every effectful tool accepts. The gateway lifts both out of the arguments into the execution
 /// envelope, so tool implementations never see them.
 pub const CALL_META_KEYS: [&str; 2] = ["idempotencyKey", "intent"];
@@ -354,37 +359,37 @@ fn catalogue() -> Vec<ToolDef> {
             category: Category::Execute,
         },
         ToolDef {
-            name: "eval",
+            name: "execute",
             title: "Run code in a kernel",
-            description: doc("eval"),
+            description: doc("execute"),
             input_schema: json!({"type": "object", "properties": {"language": {"enum": ["py", "js", "ts"], "description": "py = Python; js and ts = Bun (js and ts cells of one sessionId share a kernel)."}, "code": {"type": "string", "minLength": 1, "maxLength": 65536}, "title": {"type": "string", "minLength": 1, "maxLength": 120, "description": "Short label for the operations list."}, "root": {"type": "integer", "minimum": 0, "maximum": 63, "description": "Index of the workspace root the kernel starts in (multi-root workspaces). Defaults to 0."}, "sessionId": {"type": "string", "pattern": "^[A-Za-z0-9._:-]{1,64}$", "description": "Name of your kernel session. Defaults to default. Never shared with other callers."}, "timeoutMs": {"type": "integer", "minimum": 1, "maximum": 600000, "description": "Default 120000."}, "reset": {"type": "boolean", "description": "Start this session with fresh globals before the cell runs."}, "persistent": {"type": "boolean", "description": "Default true. false runs the cell in a throw-away kernel (no sessionId, no reset)."}, "background": {"type": "boolean", "description": "Default false. true lets a cell that is still running after foregroundMs continue in the background; the call then returns a jobId instead of a result."}, "foregroundMs": {"type": "integer", "minimum": 0, "maximum": 30000, "description": "With background: how long the call waits for the cell before it returns a jobId. Default 5000."}}, "required": ["language", "code"], "additionalProperties": false}),
             category: Category::Execute,
         },
         ToolDef {
-            name: "eval_sessions",
-            title: "List eval sessions",
-            description: doc("eval_sessions"),
+            name: "execute_sessions",
+            title: "List execute sessions",
+            description: doc("execute_sessions"),
             input_schema: json!({"type": "object", "properties": {}, "required": [], "additionalProperties": false}),
             category: Category::Read,
         },
         ToolDef {
-            name: "eval_status",
-            title: "Eval runtime status",
-            description: doc("eval_status"),
-            input_schema: json!({"type": "object", "properties": {"language": {"enum": ["py", "js", "ts"]}, "sessionId": {"type": "string", "pattern": "^[A-Za-z0-9._:-]{1,64}$"}, "root": {"type": "integer", "minimum": 0, "maximum": 63}, "jobId": {"type": "string", "pattern": "^evj-[0-9a-f]{16}$", "description": "A background eval job of yours."}, "waitMs": {"type": "integer", "minimum": 0, "maximum": 30000, "description": "With jobId: wait this long for the job to finish. Default 0."}}, "required": [], "additionalProperties": false}),
+            name: "execute_status",
+            title: "Execute runtime status",
+            description: doc("execute_status"),
+            input_schema: json!({"type": "object", "properties": {"language": {"enum": ["py", "js", "ts"]}, "sessionId": {"type": "string", "pattern": "^[A-Za-z0-9._:-]{1,64}$"}, "root": {"type": "integer", "minimum": 0, "maximum": 63}, "jobId": {"type": "string", "pattern": "^evj-[0-9a-f]{16}$", "description": "A background execute job of yours."}, "waitMs": {"type": "integer", "minimum": 0, "maximum": 30000, "description": "With jobId: wait this long for the job to finish. Default 0."}}, "required": [], "additionalProperties": false}),
             category: Category::Read,
         },
         ToolDef {
-            name: "eval_interrupt",
-            title: "Interrupt an eval cell",
-            description: doc("eval_interrupt"),
-            input_schema: json!({"type": "object", "properties": {"language": {"enum": ["py", "js", "ts"]}, "sessionId": {"type": "string", "pattern": "^[A-Za-z0-9._:-]{1,64}$"}, "root": {"type": "integer", "minimum": 0, "maximum": 63}, "jobId": {"type": "string", "pattern": "^evj-[0-9a-f]{16}$", "description": "A background eval job of yours."}}, "required": [], "additionalProperties": false}),
+            name: "execute_interrupt",
+            title: "Interrupt an execute cell",
+            description: doc("execute_interrupt"),
+            input_schema: json!({"type": "object", "properties": {"language": {"enum": ["py", "js", "ts"]}, "sessionId": {"type": "string", "pattern": "^[A-Za-z0-9._:-]{1,64}$"}, "root": {"type": "integer", "minimum": 0, "maximum": 63}, "jobId": {"type": "string", "pattern": "^evj-[0-9a-f]{16}$", "description": "A background execute job of yours."}}, "required": [], "additionalProperties": false}),
             category: Category::Control,
         },
         ToolDef {
-            name: "eval_reset",
-            title: "Reset an eval session",
-            description: doc("eval_reset"),
+            name: "execute_reset",
+            title: "Reset an execute session",
+            description: doc("execute_reset"),
             input_schema: json!({"type": "object", "properties": {"language": {"enum": ["py", "js", "ts"]}, "sessionId": {"type": "string", "pattern": "^[A-Za-z0-9._:-]{1,64}$"}, "root": {"type": "integer", "minimum": 0, "maximum": 63}}, "required": ["language"], "additionalProperties": false}),
             category: Category::Control,
         },
@@ -425,7 +430,7 @@ fn catalogue() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "debug_evaluate",
-            title: "Evaluate in debuggee",
+            title: "Executeuate in debuggee",
             description: doc("debug_evaluate"),
             input_schema: json!({"type": "object", "properties": {"sessionId": {"type": "string", "minLength": 1, "maxLength": 256}, "expression": {"type": "string", "minLength": 1, "maxLength": 4096}, "frameId": {"type": "integer", "minimum": 0}, "context": {"enum": ["repl", "watch", "hover"]}}, "required": ["sessionId", "expression"], "additionalProperties": false}),
             category: Category::Execute,

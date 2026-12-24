@@ -19,7 +19,7 @@ fn ctx(scopes: Option<Vec<Category>>) -> CallCtx {
 }
 
 fn read(c: &CallCtx, args: Value) -> Result<Value, codemcp_protocol::ProtocolError> {
-    read_local(c, &args).expect("a gateway-local reference")
+    read_local(c, &args, &|_| true).expect("a gateway-local reference")
 }
 
 fn names(v: &Value) -> Vec<String> {
@@ -44,7 +44,10 @@ fn only_the_gateways_own_references_are_answered_here() {
         "codemcp://tools?x=1",
         "codemcp://tools/%2e",
     ] {
-        assert!(read_local(&c, &json!({"uri": uri})).is_none(), "{uri}");
+        assert!(
+            read_local(&c, &json!({"uri": uri}), &|_| true).is_none(),
+            "{uri}"
+        );
     }
 }
 

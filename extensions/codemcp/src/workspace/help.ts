@@ -10,7 +10,7 @@ export interface HostStatus {
   rows: CapabilityRow[];
 }
 
-/** State of one eval runtime as `eval_status` reports it. */
+/** State of one eval runtime as `execute_status` reports it. */
 export interface RuntimeFact {
   runtime: string;
   state: string;

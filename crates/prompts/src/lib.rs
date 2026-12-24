@@ -91,6 +91,28 @@ pub fn tool_description(name: &str) -> Option<&'static str> {
         .map(|i| TOOLS[i].1)
 }
 
+/// The server instructions of an MCP mode: `code_mode` exposes only `search` and `execute`, otherwise the native tools
+/// are public. `fanout` adds the sentence about the advisory fan-out tool.
+pub fn instructions(code_mode: bool, fanout: bool) -> String {
+    let mode = if code_mode {
+        INSTRUCTIONS_CODE
+    } else {
+        INSTRUCTIONS_DIRECT
+    };
+    let mut out = format!("{INSTRUCTIONS_COMMON}\n\n{mode}");
+    if fanout {
+        out.push_str("\n\n");
+        out.push_str(INSTRUCTIONS_FANOUT);
+    }
+    out
+}
+
+/// The note put before workflow prompts and help guides in code mode: the tools they name are hidden and are run
+/// through `execute`.
+pub fn code_mode_note() -> &'static str {
+    INSTRUCTIONS_CODE_NOTE
+}
+
 /// Every tool that has a description file, sorted.
 pub fn tool_names() -> impl Iterator<Item = &'static str> {
     TOOLS.iter().map(|(n, _, _)| *n)
@@ -208,6 +230,25 @@ mod tests {
     }
 
     #[test]
+    fn instructions_follow_the_mode_and_the_fanout_setting() {
+        let code = instructions(true, false);
+        let direct = instructions(false, false);
+        for text in [&code, &direct] {
+            assert!(text.contains("NotActive") && text.contains("project_context"));
+            assert!(text.contains("codemcp://help/index") && !text.contains("agent_fanout"));
+        }
+        assert!(code.contains("only the tools search and execute are public"));
+        assert!(code.contains("execute {\"action\":\"call\""));
+        assert!(!direct.contains("Code mode"));
+        for mode in [true, false] {
+            assert!(
+                instructions(mode, true).ends_with("agent_fanout gives advice and starts nothing.")
+            );
+        }
+        assert!(code_mode_note().contains("execute {\"action\":\"call\""));
+    }
+
+    #[test]
     fn the_embedded_catalogue_is_sorted_unique_and_digested() {
         let names: Vec<_> = tool_names().collect();
         assert!(
@@ -220,6 +261,7 @@ mod tests {
         assert_eq!(manifest_digest().len(), 64);
         assert!(guides().iter().all(|g| g.uri == help_uri(g.id)));
         assert!(tool_description("no_such_tool").is_none());
+        assert!(tool_description("search").is_some() && tool_description("execute").is_some());
         assert_eq!(help_id("codemcp://help/git/draft"), Some("git/draft"));
         assert_eq!(help_id("codemcp://skills/x"), None);
     }

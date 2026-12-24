@@ -11,18 +11,22 @@
 //! Capabilities are advertised only when implemented: prompts appear when the registry holds prompt templates (the
 //! methods `prompts/list` and `prompts/get` exist only then); tasks only when the backend supports them.
 
+mod facade;
+mod mode;
 mod registry;
 mod server;
 mod session;
 
+pub use facade::{EXECUTE_TOOL, SEARCH_TOOL};
+pub use mode::McpMode;
 pub use registry::{
     Completer, MAX_PROMPT_ARG_BYTES, MAX_PROMPT_ARGS_TOTAL_BYTES, MAX_RESOURCE_URI_BYTES,
     PromptArgDef, PromptDef, Registry, ResourceDef, ResourceMatch, ResourceTemplateDef, ToolDef,
     parse_resource_uri,
 };
 pub use server::{
-    Backend, BoxFuture, CallCtx, Era, HeaderView, Ingress, McpServer, PromptOutput, Reply, TaskOp,
-    ToolFailure, ToolOutput,
+    Backend, BoxFuture, CallCtx, CodeMode, Era, HeaderView, Ingress, McpServer, PromptOutput,
+    Reply, Surface, TaskOp, ToolFailure, ToolOutput,
 };
 pub use session::SessionStore;
 

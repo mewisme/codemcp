@@ -58,7 +58,8 @@ fn the_schema_and_the_review_accept_exactly_what_the_fixture_says() {
     for case in fixture["cases"].as_array().unwrap() {
         let name = case["name"].as_str().unwrap();
         let args = expand(&case["args"]);
-        let verdict = registry.validate("eval", &args).is_ok() && review("eval", &args).is_ok();
+        let verdict =
+            registry.validate("execute", &args).is_ok() && review("execute", &args).is_ok();
         assert_eq!(verdict, case["valid"].as_bool().unwrap(), "{name}");
     }
 }
@@ -66,29 +67,29 @@ fn the_schema_and_the_review_accept_exactly_what_the_fixture_says() {
 #[test]
 fn categories_and_who_asks_follow_the_rules_for_stopping_ones_own_work() {
     let by_name = |n: &str| tools().into_iter().find(|t| t.name == n).unwrap();
-    assert_eq!(by_name("eval").category, Category::Execute);
-    assert_eq!(by_name("eval_sessions").category, Category::Read);
-    assert_eq!(by_name("eval_status").category, Category::Read);
-    assert_eq!(by_name("eval_interrupt").category, Category::Control);
-    assert_eq!(by_name("eval_reset").category, Category::Control);
-    assert!(needs_approval(Category::Execute, "eval"));
-    for t in ["eval_sessions", "eval_status"] {
+    assert_eq!(by_name("execute").category, Category::Execute);
+    assert_eq!(by_name("execute_sessions").category, Category::Read);
+    assert_eq!(by_name("execute_status").category, Category::Read);
+    assert_eq!(by_name("execute_interrupt").category, Category::Control);
+    assert_eq!(by_name("execute_reset").category, Category::Control);
+    assert!(needs_approval(Category::Execute, "execute"));
+    for t in ["execute_sessions", "execute_status"] {
         assert!(!needs_approval(Category::Read, t));
     }
-    for t in ["eval_interrupt", "eval_reset"] {
+    for t in ["execute_interrupt", "execute_reset"] {
         assert!(
             is_own_stop(t) && !needs_approval(Category::Control, t),
             "{t} only ends the caller's own work"
         );
     }
-    let d = by_name("eval").description;
+    let d = by_name("execute").description;
     assert!(d.contains("ARBITRARY CODE") && d.contains("NOT A SANDBOX"));
 }
 
 #[test]
 fn the_prompt_names_the_runtime_shows_the_code_and_the_grant_covers_only_that_code() {
     let args = json!({"language": "ts", "code": "const x: number = 1;\nconsole.log(x)", "sessionId": "work"});
-    let lines = summary("eval", &args).join("\n");
+    let lines = summary("execute", &args).join("\n");
     assert!(
         lines.contains("TypeScript") && lines.contains("bun") && lines.contains("session work")
     );
@@ -97,22 +98,22 @@ fn the_prompt_names_the_runtime_shows_the_code_and_the_grant_covers_only_that_co
         "the code is shown exactly"
     );
     assert!(lines.contains("NOT A SANDBOX"));
-    let preview = approval_preview("eval", &args).unwrap();
+    let preview = approval_preview("execute", &args).unwrap();
     assert_eq!(
         (preview["complete"].as_bool(), preview["runtime"].as_str()),
         (Some(true), Some("bun"))
     );
     assert_eq!(preview["text"], args["code"]);
-    assert!(grant_label("eval", &args).is_some());
+    assert!(grant_label("execute", &args).is_some());
     let other = json!({"language": "ts", "code": "Deno.exit()", "sessionId": "work"});
     assert!(
-        review("eval", &other).is_ok(),
+        review("execute", &other).is_ok(),
         "a different cell is a different decision"
     );
     // The throw-away kernel and the restart are said in words.
     assert!(
         summary(
-            "eval",
+            "execute",
             &json!({"language": "py", "code": "1", "persistent": false})
         )
         .join(" ")
@@ -120,7 +121,7 @@ fn the_prompt_names_the_runtime_shows_the_code_and_the_grant_covers_only_that_co
     );
     assert!(
         summary(
-            "eval",
+            "execute",
             &json!({"language": "py", "code": "1", "reset": true})
         )
         .join(" ")
@@ -128,7 +129,7 @@ fn the_prompt_names_the_runtime_shows_the_code_and_the_grant_covers_only_that_co
     );
     // A cell that may keep running after the call says so, with the wait and the limits of what it can still do.
     let shown = summary(
-        "eval",
+        "execute",
         &json!({"language": "py", "code": "1", "background": true, "foregroundMs": 1500}),
     )
     .join(" ");
@@ -136,7 +137,7 @@ fn the_prompt_names_the_runtime_shows_the_code_and_the_grant_covers_only_that_co
     assert!(shown.contains("after 1500 ms"), "{shown}");
     assert!(shown.contains("cannot call CodeMCP tools"), "{shown}");
     assert!(
-        !summary("eval", &json!({"language": "py", "code": "1"}))
+        !summary("execute", &json!({"language": "py", "code": "1"}))
             .join(" ")
             .contains("background")
     );
@@ -216,14 +217,14 @@ async fn an_eval_call_asks_with_the_exact_code_and_a_cell_that_cannot_be_shown_i
     let code = "import os\nprint(os.getcwd())  # ünïcode ok";
     let ok = call(
         &m,
-        "eval",
+        "execute",
         json!({"language": "py", "code": code, "sessionId": "s1"}),
     )
     .await;
     assert_eq!(ok["isError"], false, "{ok}");
     let prompts = w.prompts.lock().unwrap().clone();
     assert_eq!(prompts.len(), 1);
-    assert_eq!(prompts[0]["tool"], "eval");
+    assert_eq!(prompts[0]["tool"], "execute");
     assert_eq!(
         prompts[0]["preview"]["text"], code,
         "the editor receives the exact cell"
@@ -232,7 +233,7 @@ async fn an_eval_call_asks_with_the_exact_code_and_a_cell_that_cannot_be_shown_i
     assert!(prompts[0]["summary"].to_string().contains("os.getcwd()"));
     assert_eq!(
         w.execs.lock().unwrap().last().unwrap()["tool"],
-        "eval",
+        "execute",
         "the host got the approved call"
     );
 
@@ -240,7 +241,7 @@ async fn an_eval_call_asks_with_the_exact_code_and_a_cell_that_cannot_be_shown_i
         json!({"language": "py", "code": "x\u{202e}y"}),
         json!({"language": "py", "code": "1", "persistent": false, "sessionId": "s"}),
     ] {
-        let r = call(&m, "eval", bad).await;
+        let r = call(&m, "execute", bad).await;
         assert_eq!(r["isError"], true);
         assert_eq!(
             r["structuredContent"]["error"]["code"], "InvalidRequest",
@@ -255,10 +256,13 @@ async fn an_eval_call_asks_with_the_exact_code_and_a_cell_that_cannot_be_shown_i
 
     // Stopping one's own kernel never asks.
     for (tool, args) in [
-        ("eval_interrupt", json!({"language": "py"})),
-        ("eval_reset", json!({"language": "js", "sessionId": "s1"})),
-        ("eval_sessions", json!({})),
-        ("eval_status", json!({})),
+        ("execute_interrupt", json!({"language": "py"})),
+        (
+            "execute_reset",
+            json!({"language": "js", "sessionId": "s1"}),
+        ),
+        ("execute_sessions", json!({})),
+        ("execute_status", json!({})),
     ] {
         let r = call(&m, tool, args).await;
         assert_eq!(r["isError"], false, "{tool}: {r}");
@@ -267,9 +271,12 @@ async fn an_eval_call_asks_with_the_exact_code_and_a_cell_that_cannot_be_shown_i
 
     // A job is stopped or read by id alone and never asks; the id has a fixed shape, and a job id cannot be mixed with a session.
     for (tool, args) in [
-        ("eval_interrupt", json!({"jobId": "evj-0123456789abcdef"})),
         (
-            "eval_status",
+            "execute_interrupt",
+            json!({"jobId": "evj-0123456789abcdef"}),
+        ),
+        (
+            "execute_status",
             json!({"jobId": "evj-0123456789abcdef", "waitMs": 100}),
         ),
     ] {
@@ -277,13 +284,13 @@ async fn an_eval_call_asks_with_the_exact_code_and_a_cell_that_cannot_be_shown_i
         assert_eq!(r["isError"], false, "{tool}: {r}");
     }
     for (tool, args) in [
-        ("eval_status", json!({"jobId": "job-1"})),
+        ("execute_status", json!({"jobId": "job-1"})),
         (
-            "eval_interrupt",
+            "execute_interrupt",
             json!({"jobId": "evj-0123456789abcdef", "waitMs": 1, "extra": 1}),
         ),
         (
-            "eval_status",
+            "execute_status",
             json!({"jobId": "evj-0123456789abcdef", "waitMs": 30001}),
         ),
     ] {

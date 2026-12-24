@@ -7,7 +7,7 @@
 //   enable | disable           create / remove the `enabled` flag
 //   windows                    live editor windows (id, folders, CodeMCP version)
 //   status                     the selected window's descriptor, as the window itself reports it
-//   reload [--force]           reload the window (refused while eval sessions or agents run, unless --force)
+//   reload [--force]           reload the window (refused while execute sessions or agents run, unless --force)
 //   activate [--open]          make the window's workspace the active one; --open opens a window for the folder first
 //   cycle [--skip-build]       build, stop the gateway, install the VSIX, reload, activate, verify
 //   (--folder defaults to the current directory)
@@ -95,10 +95,15 @@ async function loopback() {
   const init = await post({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "dev-ctl", version: "0" } } });
   const sid = init.sid ?? undefined;
   await post({ jsonrpc: "2.0", method: "notifications/initialized" }, sid);
-  return async (name, args = {}) => {
-    const { text } = await post({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name, arguments: args } }, sid);
+  const rpc = async (method, params) => {
+    const { text } = await post({ jsonrpc: "2.0", id: 2, method, params }, sid);
     const line = text.split("\n").find((l) => l.startsWith("data:"));
-    const msg = JSON.parse(line ? line.slice(5) : text);
+    return JSON.parse(line ? line.slice(5) : text);
+  };
+  // In code mode native tools are not public: they are called through execute.
+  const codeMode = (await rpc("tools/list", {})).result?.tools?.some((t) => t.name === "search") === true;
+  return async (name, args = {}) => {
+    const msg = await rpc("tools/call", codeMode ? { name: "execute", arguments: { action: "call", tool: name, args } } : { name, arguments: args });
     if (msg.error) return { error: msg.error.message ?? "error" };
     const r = msg.result ?? {};
     return r.isError ? { error: String(r.content?.[0]?.text ?? "error").slice(0, 200) } : { value: r.structuredContent ?? {} };
@@ -129,8 +134,8 @@ async function verifyActive(target, ms) {
 async function activeWork() {
   const call = await loopback();
   const found = [];
-  const ev = await call("eval_sessions");
-  if (ev.value?.count > 0) found.push(`${ev.value.count} eval session(s)`);
+  const ev = await call("execute_sessions");
+  if (ev.value?.count > 0) found.push(`${ev.value.count} execute session(s)`);
   const ag = await call("agent_list");
   const running = (ag.value?.agents ?? []).filter((a) => !["completed", "failed", "cancelled", "interrupted", "idle"].includes(String(a.status ?? a.state ?? "")));
   if (running.length > 0) found.push(`${running.length} agent(s)`);

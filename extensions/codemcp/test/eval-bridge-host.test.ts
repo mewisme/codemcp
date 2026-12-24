@@ -95,7 +95,7 @@ afterAll(async () => {
   rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }, T);
 
-const evalEnv = (callerId: string, code: string, language: "py" | "js"): ExecutionEnvelope => ({ requestId: `r${++seq}`, operationId: `op-eval-${seq}`, callerId, windowInstanceId: "w", workspaceIdentity: "ws", activationGeneration: 1, tool: "eval", category: "execute", args: { language, code, sessionId: `s${seq}` }, deadlineUnixMs: Date.now() + 80_000 });
+const evalEnv = (callerId: string, code: string, language: "py" | "js"): ExecutionEnvelope => ({ requestId: `r${++seq}`, operationId: `op-eval-${seq}`, callerId, windowInstanceId: "w", workspaceIdentity: "ws", activationGeneration: 1, tool: "execute", category: "execute", args: { language, code, sessionId: `s${seq}` }, deadlineUnixMs: Date.now() + 80_000 });
 const runEval = async (env: ExecutionEnvelope) => {
   parent = env;
   return call("exec", env as unknown as Record<string, unknown>);
@@ -133,7 +133,7 @@ for (const c of CELLS) {
       expect(JSON.stringify(mine)).not.toContain(`direct-${tag}.txt`);
       // The eval call itself is an observation that claims no file; another caller sees none of it.
       const recent = ((await call("inspect.changes", {})).payload as { recent: { tool: string; evidence: string; files: unknown[] }[] }).recent;
-      expect(recent.find((x) => x.tool === "eval")).toMatchObject({ evidence: "observed", files: [] });
+      expect(recent.find((x) => x.tool === "execute")).toMatchObject({ evidence: "observed", files: [] });
       expect(await changes("bob")).toEqual([]);
       // git_draft: the file written through the bridge is the caller's own edit; the file the script wrote itself is not claimed.
       const files = await draftFiles("alice");

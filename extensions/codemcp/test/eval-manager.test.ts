@@ -20,7 +20,7 @@ let managers: EvalManager[] = [];
 let clock = 1_000_000;
 const SECRET = "s3cr3t-value-123456";
 
-const env = (over: Partial<ExecutionEnvelope> = {}): ExecutionEnvelope => ({ requestId: "r", operationId: `op-${++n}`, callerId: "alice", windowInstanceId: "w", workspaceIdentity: "ws", activationGeneration: 1, tool: "eval", category: "execute", args: {}, deadlineUnixMs: Date.now() + 60_000, ...over });
+const env = (over: Partial<ExecutionEnvelope> = {}): ExecutionEnvelope => ({ requestId: "r", operationId: `op-${++n}`, callerId: "alice", windowInstanceId: "w", workspaceIdentity: "ws", activationGeneration: 1, tool: "execute", category: "execute", args: {}, deadlineUnixMs: Date.now() + 60_000, ...over });
 
 function manager(limits: Partial<EvalLimits> = {}, baseEnv: NodeJS.ProcessEnv = { PATH: "/bin", MY_API_TOKEN: SECRET }): EvalManager {
   const m = new EvalManager({ backends: { python: py, bun: js }, storageDir: base, baseEnv, now: () => clock, limits: { graceMs: 120, ...limits } });
@@ -670,7 +670,7 @@ describe("operations", () => {
     expect(live.map((r) => r.kind).sort()).toEqual(["eval_cell", "eval_kernel"]);
     const c = live.find((r) => r.kind === "eval_cell")!;
     const k = live.find((r) => r.kind === "eval_kernel")!;
-    expect(c).toMatchObject({ state: "running", principal: "alice", generation: 1, parentId: e.operationId, tool: "eval", terminable: true, owner: "mcp", summary: "python cell: my cell" });
+    expect(c).toMatchObject({ state: "running", principal: "alice", generation: 1, parentId: e.operationId, tool: "execute", terminable: true, owner: "mcp", summary: "python cell: my cell" });
     expect(k).toMatchObject({ state: "running", parentId: expect.stringMatching(/^op-/), summary: "python kernel default" });
     expect(JSON.stringify(live)).not.toContain("hang");
     expect(m.resources(2)).toEqual([]);

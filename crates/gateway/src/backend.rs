@@ -10,7 +10,8 @@ use crate::nested::{LiveEval, is_bridge_refused, parent_gone};
 use crate::tools::WORKSPACE_RESOURCE;
 use codemcp_coordinator::State;
 use codemcp_mcp::{
-    Backend, BoxFuture, CallCtx, PromptOutput, Registry, TaskOp, ToolDef, ToolFailure, ToolOutput,
+    Backend, BoxFuture, CallCtx, PromptOutput, Registry, Surface, TaskOp, ToolDef, ToolFailure,
+    ToolOutput,
 };
 use codemcp_protocol::{ErrorCode, ExecutionEnvelope, ProtocolError};
 use serde_json::{Value, json};
@@ -47,6 +48,32 @@ impl HubBackend {
             std::process::id(),
             self.seq.fetch_add(1, Ordering::Relaxed) + 1
         )
+    }
+
+    /// Whether discovery may show `tool` to the caller as it is now (scopes are checked by the asker). Anything that
+    /// cannot be determined hides the tool.
+    fn visible(&self, ctx: &CallCtx, tool: &ToolDef, surface: Surface) -> bool {
+        let rt = self.hub.managed();
+        let kind = match &rt {
+            Some(rt) => match rt.caller_kind(ctx) {
+                Ok(kind) => kind,
+                Err(_) => return false,
+            },
+            None => crate::managed::tools::Caller::Normal,
+        };
+        match kind {
+            crate::managed::tools::Caller::Child(a) => {
+                crate::managed_authority::permits(tool.name, tool.category, &a).is_ok()
+            }
+            crate::managed::tools::Caller::Draining(_) => tool.name == "agent_complete",
+            // A client keeps the list it fetched before its agent claimed, so the list shows the lifecycle tools;
+            // a lookup shows them only while there is someone who can claim.
+            crate::managed::tools::Caller::Normal => {
+                surface == Surface::List
+                    || !crate::managed_authority::is_child_tool(tool.name)
+                    || rt.is_some_and(|rt| rt.claim_window_open())
+            }
+        }
     }
 
     /// Builds the envelope from the CURRENT lease. This is the single place where "which workspace" is decided.
@@ -162,7 +189,7 @@ impl HubBackend {
             lines.insert(
                 0,
                 format!(
-                    "Requested by code running in an eval cell (operation {parent}). Allowing that eval call did not allow this action; it needs its own decision."
+                    "Requested by code running in an execute cell (operation {parent}). Allowing that execute call did not allow this action; it needs its own decision."
                 ),
             );
         }
@@ -298,7 +325,7 @@ impl HubBackend {
         self.run_with(ctx, tool, args, None).await
     }
 
-    /// The one pipeline every tool call goes through. `parent` is the running `eval` whose code makes the call (the
+    /// The one pipeline every tool call goes through. `parent` is the running `execute` whose code makes the call (the
     /// capability bridge): the call is then bound to that eval's window, workspace and generation, bounded by its
     /// deadline and recorded as its child. Everything else is identical to a direct call.
     async fn run_with(
@@ -397,7 +424,9 @@ impl HubBackend {
             }
             // The tool catalogue is the gateway's own data: it needs no workspace and goes through no host.
             if tool.name == "resource_read"
-                && let Some(local) = crate::resources::read_local(ctx, &args)
+                && let Some(local) = crate::resources::read_local(ctx, &args, &|t| {
+                    self.visible(ctx, t, Surface::Search)
+                })
             {
                 return local;
             }
@@ -431,7 +460,7 @@ impl HubBackend {
                 {
                     return Err(ProtocolError::new(
                         ErrorCode::WorkspaceChanged,
-                        "the workspace changed after the eval call that made this request started",
+                        "the workspace changed after the execute call that made this request started",
                     ));
                 }
                 if p.is_ended() {
@@ -586,9 +615,9 @@ impl HubBackend {
                 _ => None,
             };
             let agent_audit = agent.clone();
-            // A running `eval` is what the calls of its cells are bound to; the registration ends with the call, whatever
+            // A running `execute` is what the calls of its cells are bound to; the registration ends with the call, whatever
             // the way out.
-            let live = (tool.name == "eval" && parent.is_none())
+            let live = (tool.name == "execute" && parent.is_none())
                 .then(|| self.hub.nested.begin(&env, ctx));
             let parent_audit = parent_id.clone();
             let (name, category, principal, op, generation, approval, fp) = (
@@ -644,7 +673,7 @@ impl HubBackend {
                 if let (Some(a), Some(rt)) = (&child_call, &managed) {
                     rt.end_child_call(&ctx_task, &op, a, &env_keep, &r);
                 }
-                // The managed agents the code of an `eval` call started end with it.
+                // The managed agents the code of an `execute` call started end with it.
                 if let (Some(g), Some(rt)) = (&_live, &managed) {
                     rt.cancel_agents(&ctx_task, &g.agents());
                 }
@@ -860,13 +889,13 @@ impl HubBackend {
         if !current {
             return Err(ProtocolError::new(
                 ErrorCode::WorkspaceChanged,
-                "the workspace changed after the eval call that made this request started",
+                "the workspace changed after the execute call that made this request started",
             ));
         }
         Ok(parent)
     }
 
-    /// `eval.toolCall`: one tool call made by the code of a running `eval` cell of `window`.
+    /// `eval.toolCall`: one tool call made by the code of a running `execute` cell of `window`.
     ///
     /// The cell cannot choose who it is: the principal, managed-agent identity, workspace, generation and window are the
     /// running eval's own. The call is then decided exactly like a direct one; an approval or session grant of the eval
@@ -890,7 +919,7 @@ impl HubBackend {
         crate::tools::normalize_provider_alias(name, &mut args);
         if is_bridge_refused(name) {
             return Err(bad(
-                "eval and the eval session tools cannot be called from code running in eval",
+                "execute and the execute session tools cannot be called from code running in execute",
             ));
         }
         let tool = self
@@ -924,7 +953,7 @@ impl HubBackend {
                 if running >= crate::nested::MAX_AGENTS_RUNNING {
                     return Err(ProtocolError::new(
                         ErrorCode::RateLimited,
-                        "this eval call already has the most managed agents it may run at once; wait for one to finish",
+                        "this execute call already has the most managed agents it may run at once; wait for one to finish",
                     ));
                 }
             }
@@ -939,7 +968,7 @@ impl HubBackend {
             }
             () = parent.parent_ended() => return Err(parent_gone()),
             () = tokio::time::sleep(std::time::Duration::from_millis(remaining)) => {
-                return Err(ProtocolError::new(ErrorCode::DeadlineExceeded, "the eval call ran out of time"));
+                return Err(ProtocolError::new(ErrorCode::DeadlineExceeded, "the execute call ran out of time"));
             }
         };
         let content = payload
@@ -990,19 +1019,13 @@ impl HubBackend {
     /// the credential's scopes forbid and the tools a bridge refuses). Calling one still decides it on its own.
     pub fn nested_list(&self, window: &str, p: &Value) -> Result<Value, ProtocolError> {
         let parent = self.nested_parent(window, p)?;
-        let normal = self.hub.managed().is_none_or(|rt| {
-            matches!(
-                rt.caller_kind(&parent.ctx),
-                Ok(crate::managed::tools::Caller::Normal)
-            )
-        });
         let tools: Vec<Value> = self
             .registry
             .tools()
             .filter(|t| {
                 parent.ctx.allows(t.category)
                     && !is_bridge_refused(t.name)
-                    && !(normal && crate::managed_authority::is_child_tool(t.name))
+                    && self.visible(&parent.ctx, t, Surface::Search)
             })
             .map(|t| {
                 json!({
@@ -1038,7 +1061,7 @@ fn now_ms() -> u64 {
 
 /// Time budget of a call: the command timeout (plus slack) for `run_command` and `test_run`, a fixed budget otherwise.
 fn deadline_ms(tool: &str, args: &Value) -> u64 {
-    if tool == "eval" {
+    if tool == "execute" {
         // The cell's own timeout plus room for a kernel that has to start and for the cells queued before it.
         args.get("timeoutMs")
             .and_then(Value::as_u64)
@@ -1148,6 +1171,16 @@ fn failure(e: ProtocolError) -> ToolFailure {
 }
 
 impl Backend for HubBackend {
+    fn discoverable(&self, ctx: &CallCtx, tool: &ToolDef, surface: Surface) -> bool {
+        self.visible(ctx, tool, surface)
+    }
+
+    fn admit_discovery(&self, ctx: &CallCtx) -> Result<(), ToolFailure> {
+        self.limiter
+            .check(&ctx.caller, codemcp_protocol::Category::Read)
+            .map_err(failure)
+    }
+
     fn normalize_args(&self, tool: &str, args: &mut Value) {
         crate::tools::normalize_provider_alias(tool, args);
     }

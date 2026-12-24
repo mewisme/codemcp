@@ -595,7 +595,7 @@ export function pageOf(route: Route, st: UiState, v: ViewState, forms: Forms = n
       case "telegram": return telegramBlocks(st, v.telegramTab, forms, eph, v.telegramActivityType);
       case "connections": return connectionsBlocks(st, v.connTab, forms);
       case "authentication": return authenticationBlocks(st, v.authTab);
-      case "settings": return settingsBlocks(v.settingsQuery, forms);
+      case "settings": return settingsBlocks(v.settingsQuery, forms, st.snapshot);
       case "runtimes": return runtimesBlocks(st, forms);
       case "diagnostics": return diagnostics(st);
       case "about": return about(st);

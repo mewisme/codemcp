@@ -112,6 +112,7 @@ export const FIELDS: readonly FieldDef[] = [
 
   { id: "telegram.botToken", kind: "secret", get label() { return t("forms.registry.bot_token"); }, get help() { return t("forms.registry.the_token_botfather_gave_you_for"); }, storage: { kind: "secret", secret: "telegram.botToken" }, impact: "reconnect", maxLength: 256 },
 
+  { id: "mcp.mode", kind: "select", get label() { return t("forms.registry.mcp_mode"); }, get help() { return t("forms.registry.mcp_mode_help"); }, storage: config("mcp.mode", "code"), impact: "live", options: [{ value: "code", get label() { return t("forms.registry.mcp_mode_code"); } }, { value: "direct", get label() { return t("forms.registry.mcp_mode_direct"); } }] },
   { id: "localHttp.enabled", kind: "boolean", get label() { return t("forms.registry.local_mcp_over_http"); }, get help() { return t("forms.registry.a_loopback_only_endpoint_protected_by"); }, storage: config("localHttp.enabled", false), impact: "live" },
 
   { id: "cloudflare.named.enabled", kind: "boolean", get label() { return t("forms.registry.connect_the_cloudflare_named_tunnel"); }, get help() { return t("forms.registry.the_gateway_connects_to_cloudflare_itself"); }, storage: config("cloudflare.named.enabled", false), impact: "reconnect" },
@@ -154,6 +155,7 @@ export const FORMS: readonly FormDef[] = [
     get description() { return t("forms.registry.the_token_of_your_own_telegram"); },
   },
   { id: "connection.local", get title() { return t("forms.registry.local_mcp_over_http"); }, fields: ["localHttp.enabled"], confirms: [], get description() { return t("forms.registry.off_by_default_while_on_it"); } },
+  { id: "settings.mcp", get title() { return t("forms.registry.mcp_mode"); }, fields: ["mcp.mode"], confirms: [] },
   {
     id: "settings.runtimes", get title() { return t("forms.registry.runtimes_and_downloads"); }, confirms: [],
     get description() { return t("forms.registry.what_the_eval_tool_runs_on"); },

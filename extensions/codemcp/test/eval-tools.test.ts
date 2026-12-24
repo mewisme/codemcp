@@ -38,7 +38,7 @@ const processes = new ProcessSupervisor();
 const ctx = (over: Partial<ToolCtx> = {}): ToolCtx => ({ files: nodeFileAccess(open), editor, roots, signal: new AbortController().signal, memory: () => undefined, context: new ContextCache(), agents: () => undefined, home: undefined, proposals: new ProposalStore(), changes: new ChangeJournal(), drafts: new GitDraftStore(), commitPlans: new CommitPlanStore(), reviews: new ReviewStore(), experiments: new ExperimentStore(), processes, debug: new DebugRegistry(editor.debug), artifacts: store, eval: manager, leaseIs: () => lease, ...over });
 const env = (tool: string, args: Record<string, unknown>, over: Partial<ExecutionEnvelope> = {}): ExecutionEnvelope => ({ requestId: "r", operationId: `op-${++n}`, callerId: "alice", windowInstanceId: "w", workspaceIdentity: "ws", activationGeneration: 1, tool, category: CATALOG[tool]!.category, args, deadlineUnixMs: Date.now() + 60_000, ...over });
 const call = (tool: string, args: Record<string, unknown>, over: Partial<ExecutionEnvelope> = {}, c: ToolCtx = ctx()) => CATALOG[tool]!.run(args, c, env(tool, args, over));
-const evalPy = (...ops: Op[]) => call("eval", { language: "py", code: cell(...ops) });
+const evalPy = (...ops: Op[]) => call("execute", { language: "py", code: cell(...ops) });
 
 beforeEach(() => {
   base = mkdtempSync(join(tmpdir(), "cm-evalt-"));
@@ -79,14 +79,14 @@ describe("argument validation matches the gateway", () => {
   });
 
   it("the tool refuses invalid arguments before anything starts", async () => {
-    await expect(call("eval", { language: "rb", code: "1" })).rejects.toMatchObject({ code: "InvalidRequest" });
+    await expect(call("execute", { language: "rb", code: "1" })).rejects.toMatchObject({ code: "InvalidRequest" });
     expect(py.starts + js.starts).toBe(0);
   });
 });
 
-describe("eval", () => {
+describe("execute", () => {
   it("runs a cell in the requested root and returns the ordered output as text and as structured content", async () => {
-    const r = await call("eval", { language: "py", code: cell({ out: "hello\n" }, { err: "warn\n" }, { spec: true }), root: 1, sessionId: "work" });
+    const r = await call("execute", { language: "py", code: cell({ out: "hello\n" }, { err: "warn\n" }, { spec: true }), root: 1, sessionId: "work" });
     const s = r.structuredContent as unknown as { runtime: string; sessionId: string; state: string; stdout: string; stderr: string };
     expect(s).toMatchObject({ runtime: "python", sessionId: "work", state: "completed", stderr: "warn\n" });
     expect(s.stdout.startsWith("hello\n")).toBe(true);
@@ -98,7 +98,7 @@ describe("eval", () => {
   });
 
   it("names a long output's artifact in the text so the caller can page it", async () => {
-    const r = await call("eval", { language: "js", code: cell({ repeat: ["x".repeat(99) + "\n", 2000] }) });
+    const r = await call("execute", { language: "js", code: cell({ repeat: ["x".repeat(99) + "\n", 2000] }) });
     const id = (r.structuredContent as { artifactId?: string }).artifactId;
     expect(id).toMatch(/^art-/);
     expect((r.content[0] as { text: string }).text).toContain(`artifact_read ${id}`);
@@ -113,19 +113,19 @@ describe("eval", () => {
   });
 
   it("refuses a root that does not exist or is not on a file system, and runs nothing", async () => {
-    await expect(call("eval", { language: "py", code: cell({ out: "x" }), root: 5 })).rejects.toMatchObject({ code: "InvalidRequest" });
+    await expect(call("execute", { language: "py", code: cell({ out: "x" }), root: 5 })).rejects.toMatchObject({ code: "InvalidRequest" });
     const remote = [{ name: "r", uri: "vscode-remote://ssh/x", scheme: "vscode-remote", authority: "ssh", index: 0 }];
-    await expect(call("eval", { language: "py", code: cell({ out: "x" }) }, {}, ctx({ roots: remote }))).rejects.toMatchObject({ code: "UnsupportedCapability" });
+    await expect(call("execute", { language: "py", code: cell({ out: "x" }) }, {}, ctx({ roots: remote }))).rejects.toMatchObject({ code: "UnsupportedCapability" });
     expect(py.starts).toBe(0);
   });
 
   it("fails clearly when the host has no eval manager", async () => {
-    await expect(call("eval", { language: "py", code: "[]" }, {}, ctx({ eval: undefined }))).rejects.toMatchObject({ code: "UnsupportedCapability" });
-    await expect(call("eval_sessions", {}, {}, ctx({ eval: undefined }))).rejects.toMatchObject({ code: "UnsupportedCapability" });
+    await expect(call("execute", { language: "py", code: "[]" }, {}, ctx({ eval: undefined }))).rejects.toMatchObject({ code: "UnsupportedCapability" });
+    await expect(call("execute_sessions", {}, {}, ctx({ eval: undefined }))).rejects.toMatchObject({ code: "UnsupportedCapability" });
   });
 
   it("drops the result when the lease is lost while the cell runs", async () => {
-    const p = call("eval", { language: "py", code: cell({ sleep: 150 }, { out: "done" }) });
+    const p = call("execute", { language: "py", code: cell({ sleep: 150 }, { out: "done" }) });
     await until(cellRunning);
     lease = false;
     await expect(p).rejects.toMatchObject({ code: "WorkspaceChanged" });
@@ -140,42 +140,42 @@ async function until(p: () => boolean): Promise<void> {
 }
 
 describe("the management tools", () => {
-  it("eval_sessions lists only the caller's kernels, without code or paths", async () => {
+  it("execute_sessions lists only the caller's kernels, without code or paths", async () => {
     await evalPy({ out: "x" });
-    await call("eval", { language: "py", code: cell({ out: "secret-code-marker" }) }, { callerId: "bob" });
-    const mine = (await call("eval_sessions", {})).structuredContent as { count: number; sessions: Record<string, unknown>[] };
+    await call("execute", { language: "py", code: cell({ out: "secret-code-marker" }) }, { callerId: "bob" });
+    const mine = (await call("execute_sessions", {})).structuredContent as { count: number; sessions: Record<string, unknown>[] };
     expect(mine.count).toBe(1);
     expect(Object.keys(mine.sessions[0]!).sort()).toEqual(["ageMs", "cells", "idleMs", "kernelId", "persistent", "queued", "root", "runtime", "sessionId", "state"]);
     expect(JSON.stringify(mine)).not.toMatch(/secret-code-marker|cm-evalt/);
   });
 
-  it("eval_status reports each runtime's state and version, limits, and one session of the caller", async () => {
+  it("execute_status reports each runtime's state and version, limits, and one session of the caller", async () => {
     js.status = { runtime: "bun", state: "provisioning", reason: "downloading Bun", retryable: true };
     await evalPy({ set: ["a", 1] });
-    const s = (await call("eval_status", {})).structuredContent as { runtimes: Record<string, unknown>[]; limits: Record<string, number>; yourSessions: number; session?: unknown };
+    const s = (await call("execute_status", {})).structuredContent as { runtimes: Record<string, unknown>[]; limits: Record<string, number>; yourSessions: number; session?: unknown };
     expect(s.runtimes).toEqual([{ runtime: "python", state: "ready", version: "3.12.4" }, { runtime: "bun", state: "provisioning", reason: "downloading Bun", retryable: true }]);
     expect(s.limits).toMatchObject({ kernelsPerCaller: 8, kernels: 16, concurrentCells: 4 });
     expect(s.yourSessions).toBe(1);
     expect(s.session).toBeUndefined();
-    const one = (await call("eval_status", { language: "py" })).structuredContent as { session: { state: string; sessionId: string } | null };
+    const one = (await call("execute_status", { language: "py" })).structuredContent as { session: { state: string; sessionId: string } | null };
     expect(one.session).toMatchObject({ state: "ready", sessionId: "default" });
-    expect(((await call("eval_status", { language: "py" }, { callerId: "bob" })).structuredContent as { session: unknown }).session).toBeNull();
+    expect(((await call("execute_status", { language: "py" }, { callerId: "bob" })).structuredContent as { session: unknown }).session).toBeNull();
   });
 
-  it("eval_interrupt and eval_reset act on the caller's own session only and say what happened", async () => {
+  it("execute_interrupt and execute_reset act on the caller's own session only and say what happened", async () => {
     await evalPy({ set: ["a", 1] });
     const hanging = evalPy({ hang: true });
     await until(cellRunning);
-    const foreign = await call("eval_interrupt", { language: "py" }, { callerId: "bob" });
+    const foreign = await call("execute_interrupt", { language: "py" }, { callerId: "bob" });
     expect(foreign.structuredContent).toMatchObject({ found: false });
-    const mine = await call("eval_interrupt", { language: "py" });
+    const mine = await call("execute_interrupt", { language: "py" });
     expect(mine.structuredContent).toMatchObject({ found: true, stopped: true, outcome: "ended" });
     expect(((await hanging).structuredContent as { state: string }).state).toBe("cancelled");
-    expect((await call("eval_reset", { language: "py" }, { callerId: "bob" })).structuredContent).toMatchObject({ existed: false });
-    expect((await call("eval_reset", { language: "py" })).structuredContent).toMatchObject({ existed: true, reset: true });
+    expect((await call("execute_reset", { language: "py" }, { callerId: "bob" })).structuredContent).toMatchObject({ existed: false });
+    expect((await call("execute_reset", { language: "py" })).structuredContent).toMatchObject({ existed: true, reset: true });
     expect(((await evalPy({ get: "a" })).structuredContent as { stdout: string }).stdout).toBe("a=null\n");
-    await expect(call("eval_interrupt", {})).rejects.toMatchObject({ code: "InvalidRequest" });
-    await expect(call("eval_reset", { language: "py", extra: 1 })).rejects.toMatchObject({ code: "InvalidRequest" });
+    await expect(call("execute_interrupt", {})).rejects.toMatchObject({ code: "InvalidRequest" });
+    await expect(call("execute_reset", { language: "py", extra: 1 })).rejects.toMatchObject({ code: "InvalidRequest" });
   });
 });
 
@@ -183,7 +183,7 @@ describe("operations tools", () => {
   const opsEnv = (tool: string, args: Record<string, unknown>): ExecutionEnvelope => env(tool, args, { callerId: "ui-operations" });
 
   it("the snapshot lists running eval kernels and cells of every caller and the trusted UI can stop them", async () => {
-    const running = call("eval", { language: "py", code: cell({ hang: true }), title: "long" }, { callerId: "bob" });
+    const running = call("execute", { language: "py", code: cell({ hang: true }), title: "long" }, { callerId: "bob" });
     await until(cellRunning);
     const snap = (await CATALOG["operations_snapshot"]!.run({}, ctx(), opsEnv("operations_snapshot", {}))).structuredContent as { resources: { kind: string; id: string; principal: string; state: string }[] };
     const cellRes = snap.resources.find((r) => r.kind === "eval_cell")!;

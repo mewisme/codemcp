@@ -1,4 +1,4 @@
-//! The capability bridge of `eval`: a call made by the code of a running eval cell reaches the gateway as a CHILD of the
+//! The capability bridge of `execute`: a call made by the code of a running eval cell reaches the gateway as a CHILD of the
 //! eval operation and is decided on its own through the ordinary pipeline. The window is a labelled test double that
 //! answers `ui.approve`, `host.exec` and `host.cancel` the way the extension does and keeps the eval call running until
 //! the test lets it end; the gateway, the dispatcher, the permission modes, the grants, the audit and the registry of
@@ -110,7 +110,7 @@ fn responder(h: Arc<Host>) -> Responder {
                 return Some(Ok(json!({"structuredContent": {"resources": []}})));
             }
             h.execs.lock().unwrap().push(e.payload.clone());
-            if tool == "eval" {
+            if tool == "execute" {
                 // The eval call keeps running (its code is "making calls") until the test ends it.
                 let mut g = h.ended.lock().unwrap();
                 let deadline = std::time::Instant::now() + Duration::from_secs(30);
@@ -183,7 +183,7 @@ async fn rig(name: &str) -> Rig {
     Rig { g, dir, w, host, m }
 }
 
-/// Starts an `eval` call through MCP and returns its operation id once the host is running it.
+/// Starts an `execute` call through MCP and returns its operation id once the host is running it.
 async fn start_eval(r: &Rig) -> (tokio::task::JoinHandle<Value>, String) {
     let m = Mcp {
         url: r.m.url.clone(),
@@ -192,18 +192,18 @@ async fn start_eval(r: &Rig) -> (tokio::task::JoinHandle<Value>, String) {
     let task = tokio::spawn(async move {
         call(
             &m,
-            "eval",
+            "execute",
             json!({"language": "py", "code": "tool.write_file(path='a.txt', content='x')", "sessionId": "s1"}),
         )
         .await
     });
     let host = r.host.clone();
     eventually(
-        || !host.ran("eval").is_empty(),
+        || !host.ran("execute").is_empty(),
         "the eval call to be running",
     )
     .await;
-    let op = r.host.ran("eval")[0]["operationId"]
+    let op = r.host.ran("execute")[0]["operationId"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -258,7 +258,7 @@ async fn a_call_of_a_cell_is_a_child_with_its_own_prompt_and_its_own_audit_row()
         prompts[0]["summary"][0]
             .as_str()
             .unwrap()
-            .contains("eval cell"),
+            .contains("execute cell"),
         "the page says where the request comes from: {}",
         prompts[0]["summary"]
     );
@@ -269,10 +269,10 @@ async fn a_call_of_a_cell_is_a_child_with_its_own_prompt_and_its_own_audit_row()
         op.as_str(),
         "the host receives the parent link"
     );
-    assert_eq!(ran[0]["callerId"], r.host.ran("eval")[0]["callerId"]);
+    assert_eq!(ran[0]["callerId"], r.host.ran("execute")[0]["callerId"]);
     assert_eq!(
         ran[0]["activationGeneration"],
-        r.host.ran("eval")[0]["activationGeneration"]
+        r.host.ran("execute")[0]["activationGeneration"]
     );
     assert_ne!(ran[0]["operationId"], op.as_str());
 
@@ -312,7 +312,7 @@ async fn a_call_of_a_cell_is_a_child_with_its_own_prompt_and_its_own_audit_row()
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     let calls = parent["calls"].as_array().expect("trace settled");
-    let eval_row = calls.iter().find(|c| c["tool"] == "eval").unwrap();
+    let eval_row = calls.iter().find(|c| c["tool"] == "execute").unwrap();
     let child_row = calls.iter().find(|c| c["tool"] == "write_file").unwrap();
     assert_eq!(child_row["parentOperationId"], op.as_str());
     assert_eq!(eval_row["operationId"], op.as_str());
@@ -333,10 +333,10 @@ async fn a_call_of_a_cell_is_a_child_with_its_own_prompt_and_its_own_audit_row()
 async fn a_denied_child_never_reaches_the_host_and_an_allowed_eval_covers_nothing() {
     let r = rig("br-deny").await;
     // The eval call itself is allowed for the whole session.
-    r.host.answer("eval", Answer::Session);
+    r.host.answer("execute", Answer::Session);
     r.host.answer("write_file", Answer::Deny);
     let (eval, op) = start_eval(&r).await;
-    assert_eq!(r.host.prompted("eval").len(), 1);
+    assert_eq!(r.host.prompted("execute").len(), 1);
 
     let res = tool_call(&r, &op, "c1", "write_file", WRITE()).await;
     assert_eq!(code(&res), "ApprovalDenied", "{:?}", res.error);
@@ -467,11 +467,11 @@ async fn unknown_finished_foreign_and_recursive_requests_are_refused_without_pro
     let (eval, op) = start_eval(&r).await;
     // Eval and its management tools cannot be called from a cell.
     for tool in [
-        "eval",
-        "eval_reset",
-        "eval_interrupt",
-        "eval_sessions",
-        "eval_status",
+        "execute",
+        "execute_reset",
+        "execute_interrupt",
+        "execute_sessions",
+        "execute_status",
     ] {
         let res = tool_call(
             &r,
@@ -484,7 +484,7 @@ async fn unknown_finished_foreign_and_recursive_requests_are_refused_without_pro
         assert_eq!(code(&res), "InvalidRequest", "{tool}: {:?}", res.error);
     }
     assert_eq!(
-        r.host.prompted("eval").len(),
+        r.host.prompted("execute").len(),
         1,
         "only the original eval ever asked"
     );
@@ -531,7 +531,7 @@ async fn unknown_finished_foreign_and_recursive_requests_are_refused_without_pro
         .map(|t| t["name"].as_str().unwrap())
         .collect();
     assert!(names.contains(&"read_file") && names.contains(&"write_file"));
-    assert!(!names.iter().any(|n| n.starts_with("eval")));
+    assert!(!names.iter().any(|n| n.starts_with("execute")));
     assert!(list.payload["tools"][0]["inputSchema"].is_object());
 
     // After the eval call ended, its id is a dead parent.
@@ -689,18 +689,18 @@ async fn the_cell_of_a_managed_agent_makes_calls_as_that_agent_within_its_scopes
     let m2 = mcp.clone();
     let eval = tokio::spawn(async move {
         m2.call(
-            "eval",
+            "execute",
             json!({"language": "py", "code": "1", "sessionId": "s"}),
         )
         .await
     });
     let hh = host.clone();
     eventually(
-        || !hh.ran("eval").is_empty(),
+        || !hh.ran("execute").is_empty(),
         "the child's eval call to run",
     )
     .await;
-    let first = host.ran("eval")[0].clone();
+    let first = host.ran("execute")[0].clone();
     assert_eq!(first["agentId"], agent.as_str());
     let op = first["operationId"].as_str().unwrap().to_owned();
 
@@ -779,22 +779,22 @@ async fn managed_rig(
     (h, seam, host)
 }
 
-/// Starts an `eval` call as `mcp` and returns the task and the eval's operation id once the host runs it.
+/// Starts an `execute` call as `mcp` and returns the task and the eval's operation id once the host runs it.
 async fn eval_as(
     mcp: Arc<managed_support::Mcp>,
     host: &Arc<Host>,
 ) -> (tokio::task::JoinHandle<Value>, String) {
-    let before = host.ran("eval").len();
+    let before = host.ran("execute").len();
     let task = tokio::spawn(async move {
         mcp.call(
-            "eval",
+            "execute",
             json!({"language": "py", "code": "1", "sessionId": "s"}),
         )
         .await
     });
     let hh = host.clone();
-    eventually(|| hh.ran("eval").len() > before, "the eval call to run").await;
-    let op = host.ran("eval")[before]["operationId"]
+    eventually(|| hh.ran("execute").len() > before, "the eval call to run").await;
+    let op = host.ran("execute")[before]["operationId"]
         .as_str()
         .unwrap()
         .to_owned();

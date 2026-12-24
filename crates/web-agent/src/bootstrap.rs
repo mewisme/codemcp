@@ -50,6 +50,8 @@ pub struct BootstrapInput<'a> {
     pub recovery: Option<&'a str>,
     /// Tool names to reference.
     pub tool_names: &'a BootstrapTools,
+    /// The connector is in code mode: the tools are reached through `execute`.
+    pub code_mode: bool,
 }
 
 fn bounded(text: &str, max: usize) -> &str {
@@ -84,6 +86,11 @@ pub fn build_bootstrap(input: &BootstrapInput<'_>) -> String {
         claim = t.claim,
         token = input.claim_token,
     ));
+    out.push_str(if input.code_mode {
+        "\nThe CodeMCP connector is in code mode: it offers only `search` and `execute`. Call every tool named below as execute {\"action\":\"call\",\"tool\":\"<name>\",\"args\":{...}} (no code runtime is needed), and find other tools with search. If your tool list shows the named tools themselves, call them directly instead.\n"
+    } else {
+        "\nCall the tools named below directly. If your tool list shows only `search` and `execute`, call them as execute {\"action\":\"call\",\"tool\":\"<name>\",\"args\":{...}}.\n"
+    });
     let context = t.context.join(", ");
     out.push_str(&format!(
         "\nAfter a successful claim, load fresh canonical workspace context with the CodeMCP tools ({context}) before substantial work. \
@@ -126,6 +133,7 @@ mod tests {
             attempt: 2,
             recovery,
             tool_names: tools,
+            code_mode: true,
         }
     }
 
