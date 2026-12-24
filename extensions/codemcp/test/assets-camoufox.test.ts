@@ -330,6 +330,16 @@ describe("updating, offline and the download policy", () => {
     expect((await m.ensure("camoufox", { userInitiated: true, force: true })).tag).toBe(NEXT);
   });
 
+  it("keeps the installed version when the latest release moves back to an older one", async () => {
+    env.gh.add(second());
+    const m = make();
+    const newer = await m.ensure("camoufox");
+    env.gh.add(release());
+    expect((await m.ensure("camoufox", { userInitiated: true, force: true })).path).toBe(newer.path);
+    expect(await m.status("camoufox")).toMatchObject({ state: "ready", active: { tag: NEXT } });
+    expect(env.gh.count("/download/")).toBe(1);
+  });
+
   it("refuses a pinned tag that is not a Camoufox beta tag", () => {
     const m = make();
     for (const bad of ["v152.0.4", "152.0.4-beta.30", "main", "v159.0-beta.48/../x"]) expect(() => m.configure("camoufox", { channel: "pinned", releaseTag: bad }), bad).toThrowError(/exact release tag/);

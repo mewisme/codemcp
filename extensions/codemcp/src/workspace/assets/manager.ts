@@ -478,6 +478,12 @@ export class AssetManager {
           if (isUnavailable(e) && isAssetError(e)) this.set(id, { state: "failed", offline: true, error: { code: e.code, message: e.message, ...(e.retryAtMs === undefined ? {} : { retryAtMs: e.retryAtMs }) }, retryNotBefore: e.retryAtMs ?? this.now() + 60_000 });
           throw e;
         }
+        // A publisher's "latest" can move back (a release marked prerelease again). An update never does: an older program may refuse
+        // what a newer one wrote (a browser profile), and the newer install would be deleted. Reinstall still takes what is published.
+        if (channel === "latest" && !replace && st.active && compareVersions(release.version, st.active.version) < 0 && (await this.quickOk(paths, st.active))) {
+          this.set(id, { state: "ready", offline: false });
+          return { ref: st.active, stale: false };
+        }
         if (channel === "compatible" && def.compatibleRange !== undefined && !satisfies(release.version, def.compatibleRange)) {
           const fit = await this.usableInstalled(def, channel, st, paths);
           if (fit) {
