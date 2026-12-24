@@ -2,7 +2,7 @@
 // Manager and Eval manager without a reload. Free of `vscode` so the rules are testable: the caller passes a reader for one
 // setting. A value that is not valid is never half-applied: the previous valid choice stays and the problem is reported, so the
 // Center page can say what was ignored and why.
-import type { AssetManager } from "./assets/index.js";
+import { provisionPython, type AssetManager } from "./assets/index.js";
 import type { EvalManager } from "./eval/manager.js";
 import type { EvalRuntime } from "./eval/types.js";
 
@@ -12,12 +12,11 @@ export type BunChannel = (typeof BUN_CHANNELS)[number];
 export interface RuntimeSettings {
   autoDownload: boolean;
   updateCheckIntervalHours: number;
-  maxCacheSizeMB: number;
   bun: { enabled: boolean; channel: BunChannel; /** The tag a pinned channel installs, normalised (`bun-v1.2.3`), or empty. */ tag: string };
   python: { enabled: boolean; /** The configured interpreter path; empty means auto-detect. */ interpreter: string };
 }
 
-export const LIMITS = { updateCheckIntervalHours: { min: 1, max: 720, default: 24 }, maxCacheSizeMB: { min: 100, max: 20_480, default: 600 } } as const;
+export const LIMITS = { updateCheckIntervalHours: { min: 1, max: 720, default: 24 } } as const;
 
 export interface RuntimeSettingsReading {
   settings: RuntimeSettings;
@@ -74,7 +73,6 @@ export function readRuntimeSettings(get: <T>(key: string, fallback: T) => T): Ru
     settings: {
       autoDownload: bool("assets.autoDownload", true),
       updateCheckIntervalHours: num("assets.updateCheckIntervalHours", LIMITS.updateCheckIntervalHours),
-      maxCacheSizeMB: num("assets.maxCacheSizeMB", LIMITS.maxCacheSizeMB),
       bun: { enabled: bool("eval.bun.enabled", true), channel, tag: tag ?? "" },
       python: { enabled: bool("eval.python.enabled", true), interpreter },
     },
@@ -83,7 +81,9 @@ export function readRuntimeSettings(get: <T>(key: string, fallback: T) => T): Ru
 }
 
 export interface ApplyDeps {
-  assets: Pick<AssetManager, "configure" | "setMaxCacheBytes" | "cancel" | "ensure">;
+  assets: Pick<AssetManager, "configure" | "cancel" | "ensure">;
+  /** Whether the machine has a usable interpreter of its own, so none needs to be downloaded. */
+  hasOwnPython(): Promise<boolean>;
   eval: Pick<EvalManager, "stopRuntime" | "forgetProbes">;
 }
 
@@ -94,7 +94,6 @@ export interface ApplyResult {
   provisioning: boolean;
 }
 
-const MiB = 1024 * 1024;
 const HOUR = 60 * 60 * 1000;
 
 /**
@@ -103,11 +102,14 @@ const HOUR = 60 * 60 * 1000;
  * background when automatic downloads allow it. Nothing here blocks on the network.
  */
 export async function applyRuntimeSettings(d: ApplyDeps, next: RuntimeSettings, before: RuntimeSettings | undefined): Promise<ApplyResult> {
-  d.assets.setMaxCacheBytes(next.maxCacheSizeMB * MiB);
   d.assets.configure("bun", { channel: next.bun.channel, releaseTag: next.bun.channel === "pinned" ? next.bun.tag : undefined, updateCheckIntervalMs: next.updateCheckIntervalHours * HOUR });
+  d.assets.configure("python", { updateCheckIntervalMs: next.updateCheckIntervalHours * HOUR });
   d.eval.forgetProbes();
   const stopped: Record<EvalRuntime, number> = { python: 0, bun: 0 };
-  if (before?.python.enabled === true && !next.python.enabled) stopped.python = await d.eval.stopRuntime("python", "the Python runtime was turned off in settings");
+  if (before?.python.enabled === true && !next.python.enabled) {
+    d.assets.cancel("python");
+    stopped.python = await d.eval.stopRuntime("python", "the Python runtime was turned off in settings");
+  }
   if (before?.bun.enabled === true && !next.bun.enabled) {
     d.assets.cancel("bun");
     stopped.bun = await d.eval.stopRuntime("bun", "the JavaScript runtime was turned off in settings");
@@ -115,5 +117,8 @@ export async function applyRuntimeSettings(d: ApplyDeps, next: RuntimeSettings, 
   const changed = before === undefined ? false : !before.bun.enabled || before.bun.channel !== next.bun.channel || before.bun.tag !== next.bun.tag || before.autoDownload !== next.autoDownload;
   const provisioning = before !== undefined && next.bun.enabled && next.bun.channel !== "installed" && next.autoDownload && changed;
   if (provisioning) d.assets.ensure("bun").catch(() => undefined);
+  // Python is downloaded only for a machine without one: looked at again when a setting that decides it changed.
+  const needsLook = before !== undefined && next.python.enabled && next.autoDownload && next.python.interpreter === "" && (!before.python.enabled || !before.autoDownload || before.python.interpreter !== "");
+  if (needsLook) void provisionPython(d.assets, () => d.hasOwnPython());
   return { stopped, provisioning };
 }

@@ -1,6 +1,6 @@
 // The Camoufox browser program: downloaded, verified and kept by this host's UI half, which is where the gateway (and so the browser it
 // launches) lives. It has its own Asset Manager and its own storage directory, separate from the workspace half's Bun manager, so the two
-// never share a lock or a cache and Bun's paths are untouched. This class adds what only the UI half knows: telling the gateway where
+// never share a lock or a cache and the workspace half's paths are untouched. This class adds what only the UI half knows: telling the gateway where
 // the program is, and the facts and buttons of the Runtimes & Assets page. Free of `vscode`, so the rules can be tested.
 import { CAMOUFOX, startBackgroundProvisioning, type AssetManager } from "../workspace/assets/index.js";
 import { actOnAsset, assetFactOf, eligibilityOf, pendingFactsOf, type AssetAction } from "../workspace/runtimes-asset.js";
@@ -8,7 +8,7 @@ import type { AssetFact, PendingFact, RuntimeActResult } from "../workspace/runt
 
 export const CAMOUFOX_ASSET = CAMOUFOX.id;
 
-export type CamoufoxManager = Pick<AssetManager, "status" | "installedPath" | "operations" | "ensure" | "reinstall" | "rollback" | "cleanup" | "cancel" | "onDidChange" | "dispose">;
+export type CamoufoxManager = Pick<AssetManager, "status" | "installedPath" | "operations" | "ensure" | "reinstall" | "cleanup" | "cancel" | "onDidChange" | "dispose">;
 
 export interface CamoufoxAssetsDeps {
   manager: CamoufoxManager;
@@ -36,7 +36,7 @@ export class CamoufoxAssets {
   private again = false;
 
   constructor(private readonly d: CamoufoxAssetsDeps) {
-    // What matters to the gateway is where an install ended (a new version, a rollback, a program that vanished), never a progress tick:
+    // What matters to the gateway is where an install ended (a new version, a program that vanished), never a progress tick:
     // every event of a running install carries progress, the final one (ready, failed, cancelled) does not.
     this.subscription = d.manager.onDidChange((e) => {
       if (e.id !== CAMOUFOX_ASSET || e.status.progress !== undefined) return;

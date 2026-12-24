@@ -49,7 +49,7 @@ public class W { public delegate bool P(IntPtr h, IntPtr l);
  public static int Count(HashSet<uint> pids){ int n=0; EnumWindows((h,l)=>{ uint p; GetWindowThreadProcessId(h,out p); if(pids.Contains(p) && IsWindowVisible(h)){var c=new StringBuilder(256);GetClassName(h,c,256); if(c.ToString()=="MozillaWindowClass") n++;} return true;}, IntPtr.Zero); return n;} }
 "@
 $ids = New-Object "System.Collections.Generic.HashSet[uint32]"
-Get-CimInstance Win32_Process -Filter "Name='camoufox.exe'" | ? { $_.CommandLine -like "*ROOT*" } | % { [void]$ids.Add([uint32]$_.ProcessId) }
+Get-CimInstance Win32_Process -Filter "Name='camoufox.exe' OR Name='camoucat.exe'" | ? { $_.CommandLine -like "*ROOT*" } | % { [void]$ids.Add([uint32]$_.ProcessId) }
 [W]::Count($ids)
 "#
     .replace("ROOT", &root.to_string_lossy());

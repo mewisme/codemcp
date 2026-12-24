@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, execFileSync, type ChildProcess } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -25,15 +25,37 @@ function cleanEnv(home: string): NodeJS.ProcessEnv {
   return env;
 }
 
+/**
+ * Ends the program and everything it started. On Windows `kill()` ends one process only, and a survivor whose files are then removed
+ * stays behind with an error dialog. Synchronous, so it is done before the caller removes the files or the extension host exits.
+ */
+function killTree(child: ChildProcess): void {
+  if (process.platform === "win32" && child.pid !== undefined && child.exitCode === null) {
+    try {
+      execFileSync(path.join(process.env["SystemRoot"] ?? "C:\\Windows", "System32", "taskkill.exe"), ["/pid", String(child.pid), "/t", "/f"], { stdio: "ignore", windowsHide: true, timeout: 10_000 });
+      return;
+    } catch {
+      // It ended in between, or taskkill is unavailable: end what can be ended.
+    }
+  }
+  child.kill();
+}
+
 function run(exe: string, args: string[], cwd: string, env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile(exe, args, { cwd, env, timeout: 30_000, windowsHide: true, maxBuffer: 64 * 1024, signal }, (err, stdout) => {
-      if (err) {
-        if (signal.aborted) return reject(new AssetError("cancelled", "the operation was cancelled"));
-        return reject(fail(err.killed ? "it did not finish in time" : "it exited with an error", err));
-      }
+    if (signal.aborted) return reject(new AssetError("cancelled", "the operation was cancelled"));
+    let late = false;
+    const child = execFile(exe, args, { cwd, env, windowsHide: true, maxBuffer: 64 * 1024 }, (err, stdout) => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", onAbort);
+      if (signal.aborted) return reject(new AssetError("cancelled", "the operation was cancelled"));
+      if (late) return reject(fail("it did not finish in time", err));
+      if (err) return reject(fail("it exited with an error", err));
       resolve(stdout);
     });
+    const onAbort = (): void => killTree(child);
+    const timer = setTimeout(() => { late = true; killTree(child); }, 30_000);
+    signal.addEventListener("abort", onAbort, { once: true });
   });
 }
 
@@ -59,19 +81,34 @@ export const bunSmoke: SmokeTest = async ({ executable, version, signal }) => {
 export const namesVersion = (output: string, version: string): boolean => output.trim().split(/\s+/).includes(version);
 
 /**
- * `camoufox --version` must name the release version (it prints `Camoufox Camoufox 152.0.4-beta.30`). That proves the program starts,
+ * `camoufox --version` must name the release version (it prints `Camoucat Camoucat 159.0-beta.48`). That proves the program starts,
  * loads its libraries and is the build the release claims; a full launch is the browser runtime's own job.
+ *
+ * On Windows the program is a Firefox launcher: without `--wait-for-browser` it can exit before the real process has answered, which
+ * leaves no output and a process running from files that the failed install then removes ("Couldn't load XPCOM").
  */
 export const camoufoxSmoke: SmokeTest = async ({ executable, version, signal }) => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "codemcp-smoke-"));
   try {
-    if (!namesVersion(await run(executable, ["--version"], dir, cleanEnv(dir), signal), version)) throw fail("it reports a different version than the release");
+    const args = process.platform === "win32" ? ["--version", "--wait-for-browser"] : ["--version"];
+    if (!namesVersion(await run(executable, args, dir, cleanEnv(dir), signal), version)) throw fail("it reports a different version than the release");
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => undefined);
   }
 };
 
-export const SMOKE_TESTS: Readonly<Record<string, SmokeTest>> = { bun: bunSmoke, camoufox: camoufoxSmoke };
+/** The interpreter must be exactly the release's version and load the native modules a kernel and pip rely on. */
+export const pythonSmoke: SmokeTest = async ({ executable, version, signal }) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "codemcp-smoke-"));
+  try {
+    const probe = 'import sys,ssl,sqlite3,ctypes,zlib,venv;print("%d.%d.%d" % sys.version_info[:3])';
+    if ((await run(executable, ["-I", "-B", "-c", probe], dir, cleanEnv(dir), signal)).trim() !== version) throw fail("it reports a different version than the release");
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+  }
+};
+
+export const SMOKE_TESTS: Readonly<Record<string, SmokeTest>> = { bun: bunSmoke, camoufox: camoufoxSmoke, python: pythonSmoke };
 
 export function smokeTestFor(id: SmokeTestId, tests: Readonly<Record<string, SmokeTest>>): SmokeTest {
   const t = tests[id];

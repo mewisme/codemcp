@@ -14,7 +14,7 @@ describe("reading the runtime settings", () => {
   it("defaults: Bun and Python on, latest channel, automatic downloads on", () => {
     const r = readRuntimeSettings(reader({}));
     expect(r.problems).toEqual([]);
-    expect(r.settings).toEqual({ autoDownload: true, updateCheckIntervalHours: 24, maxCacheSizeMB: 600, bun: { enabled: true, channel: "latest", tag: "" }, python: { enabled: true, interpreter: "" } });
+    expect(r.settings).toEqual({ autoDownload: true, updateCheckIntervalHours: 24, bun: { enabled: true, channel: "latest", tag: "" }, python: { enabled: true, interpreter: "" } });
   });
 
   it("accepts 1.2.3, v1.2.3 and bun-v1.2.3 as the same pinned tag and nothing else", () => {
@@ -25,13 +25,11 @@ describe("reading the runtime settings", () => {
   });
 
   it("never half-applies an invalid choice: it falls back, and says what was ignored", () => {
-    const r = readRuntimeSettings(reader({ "eval.bun.releaseChannel": "pinned", "eval.bun.version": "", "assets.maxCacheSizeMB": 5, "assets.updateCheckIntervalHours": 1.5, "eval.python.interpreter": "py\u0000thon", "eval.bun.enabled": "yes" }));
+    const r = readRuntimeSettings(reader({ "eval.bun.releaseChannel": "pinned", "eval.bun.version": "", "assets.updateCheckIntervalHours": 1.5, "eval.python.interpreter": "py\u0000thon", "eval.bun.enabled": "yes" }));
     expect(r.settings.bun).toEqual({ enabled: true, channel: "latest", tag: "" });
-    expect(r.settings.maxCacheSizeMB).toBe(600);
     expect(r.settings.updateCheckIntervalHours).toBe(24);
     expect(r.settings.python.interpreter).toBe("");
     expect(r.problems.join("\n")).toMatch(/pinned channel needs/);
-    expect(r.problems.join("\n")).toMatch(/maxCacheSizeMB/);
     expect(r.problems.join("\n")).toMatch(/updateCheckIntervalHours/);
     expect(r.problems.join("\n")).toMatch(/interpreter/);
     expect(r.problems.join("\n")).toMatch(/eval\.bun\.enabled/);
@@ -44,22 +42,21 @@ describe("applying the runtime settings live", () => {
     const calls: string[] = [];
     const assets = {
       configure: vi.fn((_id: string, p: object) => { calls.push(`configure ${JSON.stringify(p)}`); }),
-      setMaxCacheBytes: vi.fn((n: number | undefined) => { calls.push(`cache ${String(n)}`); }),
       cancel: vi.fn((id: string) => { calls.push(`cancel ${id}`); return true; }),
-      ensure: vi.fn(() => { calls.push("ensure"); return Promise.reject(new Error("offline")); }),
+      ensure: vi.fn((id: string) => { calls.push(`ensure ${id}`); return Promise.reject(new Error("offline")); }),
     };
     const ev = {
       stopRuntime: vi.fn((rt: string) => { calls.push(`stop ${rt}`); return Promise.resolve(2); }),
       forgetProbes: vi.fn(() => { calls.push("forget"); }),
     };
-    return { calls, assets, ev, apply: (next: RuntimeSettings, before?: RuntimeSettings) => applyRuntimeSettings({ assets: assets as never, eval: ev as never }, next, before) };
+    const own = { python: true };
+    return { calls, assets, ev, own, apply: (next: RuntimeSettings, before?: RuntimeSettings) => applyRuntimeSettings({ assets: assets as never, eval: ev as never, hasOwnPython: () => Promise.resolve(own.python) }, next, before) };
   };
 
-  it("start-up sets the channel and the cache limit but starts no install by itself", async () => {
+  it("start-up sets the channel but starts no install by itself", async () => {
     const t = rig();
-    const s = readRuntimeSettings(reader({ "eval.bun.releaseChannel": "pinned", "eval.bun.version": "1.2.3", "assets.maxCacheSizeMB": 300 })).settings;
+    const s = readRuntimeSettings(reader({ "eval.bun.releaseChannel": "pinned", "eval.bun.version": "1.2.3" })).settings;
     expect(await t.apply(s, undefined)).toEqual({ stopped: { python: 0, bun: 0 }, provisioning: false });
-    expect(t.assets.setMaxCacheBytes).toHaveBeenCalledWith(300 * 1024 * 1024);
     expect(t.assets.configure).toHaveBeenCalledWith("bun", { channel: "pinned", releaseTag: "bun-v1.2.3", updateCheckIntervalMs: 24 * 3600_000 });
     expect(t.assets.ensure).not.toHaveBeenCalled();
   });
@@ -94,6 +91,18 @@ describe("applying the runtime settings live", () => {
     const off = { ...on, bun: { ...on.bun, enabled: false } };
     expect((await t.apply(on, off)).provisioning).toBe(true);
   });
+
+  it("Python is downloaded only for a machine without one, when a setting that decides it changed", async () => {
+    const on = defaults();
+    const off = { ...on, autoDownload: false };
+    for (const [own, next, expected] of [[true, on, false], [false, on, true], [false, { ...on, python: { ...on.python, interpreter: "/x/python" } }, false]] as const) {
+      const t = rig();
+      t.own.python = own;
+      await t.apply(next, off);
+      await new Promise((r) => setTimeout(r, 1));
+      expect(t.calls.includes("ensure python")).toBe(expected);
+    }
+  });
 });
 
 // ---- the host's view ----------------------------------------------------------------------------------------------------
@@ -108,11 +117,10 @@ function rig(opts: { asset?: AssetStatus; settings?: Partial<RuntimeSettings>; b
   const settings = { ...defaults(), ...opts.settings };
   const deps: RuntimesDeps = {
     assets: {
-      status: () => Promise.resolve(asset),
+      status: (id: string) => Promise.resolve(id === "python" ? status({ id: "python", state: "missing" }) : asset),
       operations: () => (opts.ops ?? []).map((o) => ({ kind: "asset" as const, id: `asset:${o.id}`, tool: "asset_install" as const, state: "running" as const, startedAt: 10, updatedAt: 11, summary: "Installing bun", cancellable: true as const, progress: { phase: "downloading" as const, receivedBytes: 5, totalBytes: 10, bytesPerSecond: 2 } })),
       ensure: vi.fn((id: string, o?: object) => { calls.push(`ensure ${id} ${JSON.stringify(o)}`); return Promise.reject(new Error("x")); }),
       reinstall: vi.fn((id: string) => { calls.push(`reinstall ${id}`); return Promise.reject(new Error("x")); }),
-      rollback: vi.fn((id: string) => { calls.push(`rollback ${id}`); return Promise.resolve({ ...active, tag: "bun-v1.4.4", version: "1.4.4" }); }),
       cleanup: vi.fn((id: string) => { calls.push(`cleanup ${id}`); return Promise.resolve({ removed: ["1.0.0 x"], freedBytes: 50 * 1024 * 1024, keptBytes: 0, warnings: ["in use"] }); }),
       cancel: vi.fn((id: string) => { calls.push(`cancel ${id}`); return (opts.ops ?? []).some((o) => o.id === id); }),
     },
@@ -133,10 +141,10 @@ const signal = new AbortController().signal;
 
 describe("the host's Runtimes facts", () => {
   it("reports Bun as the Asset Manager records it, Python without a path, kernels without code or owners", async () => {
-    const { r } = rig({ asset: status({ active, previous: { ...active, tag: "bun-v1.4.4", version: "1.4.4" }, installedVersions: [active], provenance: { level: "github-digest", signed: false, source: "github.com/oven-sh/bun", releaseId: 1, tag: "bun-v1.4.5", assetName: "bun-windows-x64.zip", archiveSha256: "cd".repeat(32), stale: false }, lastCheckedAt: 5 }), ops: [{ id: "bun" }] });
+    const { r } = rig({ asset: status({ active, installedVersions: [active], provenance: { level: "github-digest", signed: false, source: "github.com/oven-sh/bun", releaseId: 1, tag: "bun-v1.4.5", assetName: "bun-windows-x64.zip", archiveSha256: "cd".repeat(32), stale: false }, lastCheckedAt: 5 }), ops: [{ id: "bun" }] });
     const f = await r.facts(signal);
     expect(f).toMatchObject({ platform: "win32-x64", remote: null, trusted: true, activation: true });
-    expect(f.assets[0]).toMatchObject({ id: "bun", state: "ready", channel: "latest", active: { tag: "bun-v1.4.5", size: 99 * 1024 * 1024 }, previous: { tag: "bun-v1.4.4" }, provenance: { level: "github-digest", signed: false, source: "github.com/oven-sh/bun", assetName: "bun-windows-x64.zip" }, can: { retry: "alreadyReady", reinstall: null, rollback: null, cleanup: null } });
+    expect(f.assets[0]).toMatchObject({ id: "bun", state: "ready", channel: "latest", active: { tag: "bun-v1.4.5", size: 99 * 1024 * 1024 }, provenance: { level: "github-digest", signed: false, source: "github.com/oven-sh/bun", assetName: "bun-windows-x64.zip" }, can: { retry: "alreadyReady", reinstall: null, cleanup: null } });
     expect(f.runtimes).toEqual([{ runtime: "python", state: "ready", version: "3.12.4", source: "project", venv: true }, { runtime: "bun", state: "ready", version: "1.4.5" }]);
     expect(f.kernels).toEqual([expect.objectContaining({ kernelId: "ek-0123456789abcdef", cellRunning: false })]);
     expect(f.pending).toEqual([{ id: "bun", summary: "Installing bun", state: "running", startedAt: 10, progress: { phase: "downloading", receivedBytes: 5, totalBytes: 10, bytesPerSecond: 2 } }]);
@@ -161,9 +169,8 @@ describe("the host's Runtimes facts", () => {
     const on = defaults();
     expect(await can({ settings: { bun: { ...on.bun, enabled: false } } })).toMatchObject({ retry: "turnedOff", reinstall: "turnedOff", cleanup: null });
     expect(await can({ asset: status({ channel: "installed", state: "missing" }) })).toMatchObject({ retry: "installedChannel", reinstall: "installedChannel" });
-    expect(await can({ asset: status({ state: "unsupported", unsupportedReason: "no build" }) })).toEqual({ retry: "unsupported", reinstall: "unsupported", rollback: "unsupported", cleanup: "unsupported" });
-    expect(await can({ asset: status({ state: "downloading", active }) })).toEqual({ retry: "busy", reinstall: "busy", rollback: "busy", cleanup: "busy" });
-    expect(await can({ asset: status({ state: "ready", active }) })).toMatchObject({ rollback: "noPrevious" });
+    expect(await can({ asset: status({ state: "unsupported", unsupportedReason: "no build" }) })).toEqual({ retry: "unsupported", reinstall: "unsupported", cleanup: "unsupported" });
+    expect(await can({ asset: status({ state: "downloading", active }) })).toEqual({ retry: "busy", reinstall: "busy", cleanup: "busy" });
     expect(await can({ asset: status({ state: "failed", error: { code: "network", message: "x" } }) })).toMatchObject({ retry: null });
   });
 });
@@ -182,10 +189,7 @@ describe("runtimes.act", () => {
     const { r, calls } = rig({ settings: { bun: { ...on.bun, enabled: false } } });
     expect(await r.act({ action: "retry", target: "bun" })).toEqual({ ok: false, code: "refused", reason: "turnedOff" });
     expect(await r.act({ action: "reinstall", target: "bun" })).toEqual({ ok: false, code: "refused", reason: "turnedOff" });
-    const noPrev = rig();
-    expect(await noPrev.r.act({ action: "rollback", target: "bun" })).toEqual({ ok: false, code: "refused", reason: "noPrevious" });
     expect(calls).toEqual([]);
-    expect(noPrev.calls).toEqual([]);
   });
 
   it("runs the allowed ones as user-initiated and reports what happened", async () => {
@@ -195,9 +199,8 @@ describe("runtimes.act", () => {
     const ready = rig();
     expect(await ready.r.act({ action: "reinstall", target: "bun" })).toEqual({ ok: true, code: "reinstallStarted" });
     expect(ready.calls).toEqual(["reinstall bun"]);
-    const withPrev = rig({ asset: status({ active, previous: { ...active, tag: "bun-v1.4.4", version: "1.4.4" } }) });
-    expect(await withPrev.r.act({ action: "rollback", target: "bun" })).toEqual({ ok: true, code: "rolledBack", detail: "bun-v1.4.4" });
-    expect(await withPrev.r.act({ action: "cleanup", target: "bun" })).toEqual({ ok: true, code: "cleaned", removed: 1, freedMB: 50, kept: 1 });
+    const tidy = rig();
+    expect(await tidy.r.act({ action: "cleanup", target: "bun" })).toEqual({ ok: true, code: "cleaned", removed: 1, freedMB: 50, kept: 1 });
   });
 
   it("cancels a running download only when one is running", async () => {

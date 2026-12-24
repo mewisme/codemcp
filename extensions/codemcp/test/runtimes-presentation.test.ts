@@ -13,16 +13,16 @@ import { NOW, snap, state } from "./support/ui-state.js";
 
 const ACTIVE = { tag: "bun-v1.4.5", version: "1.4.5", size: 99 * 1024 * 1024, installedAt: NOW - 3 * 3600_000 };
 const PROVENANCE = { level: "github-digest", signed: false, source: "github.com/oven-sh/bun", tag: "bun-v1.4.5", assetName: "bun-windows-x64.zip", archiveSha256: "ab".repeat(32), stale: false };
-const none = { retry: null, reinstall: null, rollback: null, cleanup: null } as const;
+const none = { retry: null, reinstall: null, cleanup: null } as const;
 /** A Bun fact; a field given as `undefined` is left out, as the host leaves out what it does not know. */
 const asset = (over: { [K in keyof AssetFact]?: AssetFact[K] | undefined } = {}): AssetFact => {
-  const merged: Record<string, unknown> = { id: "bun", state: "ready", channel: "latest", target: "windows-x64", active: ACTIVE, installedCount: 1, provenance: PROVENANCE, can: { ...none, retry: "alreadyReady", rollback: "noPrevious" }, ...over };
+  const merged: Record<string, unknown> = { id: "bun", state: "ready", channel: "latest", target: "windows-x64", active: ACTIVE, installedCount: 1, provenance: PROVENANCE, can: { ...none, retry: "alreadyReady" }, ...over };
   for (const k of Object.keys(merged)) if (merged[k] === undefined) delete merged[k];
   return merged as unknown as AssetFact;
 };
 const facts = (over: Partial<RuntimesFacts> = {}): RuntimesFacts => ({
   platform: "win32-x64", remote: null, trusted: true, activation: true,
-  settings: { autoDownload: true, updateCheckIntervalHours: 24, maxCacheSizeMB: 600, bun: { enabled: true, channel: "latest", tag: "" }, python: { enabled: true, customInterpreter: false }, problems: [] },
+  settings: { autoDownload: true, updateCheckIntervalHours: 24, bun: { enabled: true, channel: "latest", tag: "" }, python: { enabled: true, customInterpreter: false }, problems: [] },
   assets: [asset()],
   runtimes: [{ runtime: "python", state: "ready", version: "3.12.4", source: "project", venv: true }, { runtime: "bun", state: "ready", version: "1.4.5" }],
   kernels: [], pending: [], ...over,
@@ -67,21 +67,20 @@ describe("every state the host can report", () => {
   });
 
   it("ready: Bun's installed tag, size, verification label exactly as recorded, and the last known good", () => {
-    const bs = page(facts({ assets: [asset({ previous: { ...ACTIVE, tag: "bun-v1.4.4", version: "1.4.4" }, can: { ...none, retry: "alreadyReady" }, lastCheckedAt: NOW - 60_000 })] }));
+    const bs = page(facts({ assets: [asset({ can: { ...none, retry: "alreadyReady" }, lastCheckedAt: NOW - 60_000 })] }));
     expect(banners(bs)).toEqual([]);
     expect(facts_(bs)).toMatchObject({
       Status: "Ready", Channel: "Latest release", "Installed version": "1.4.5 (release bun-v1.4.5)", Size: "99 MB",
-      "Last known good": "1.4.4 (release bun-v1.4.4)", "Publisher signature": expect.stringContaining("Not signed"),
+      "Publisher signature": expect.stringContaining("Not signed"),
       Source: "github.com/oven-sh/bun", "Release asset": "bun-windows-x64.zip in bun-v1.4.5", "SHA-256 of the archive": "ab".repeat(32),
       Verification: expect.stringContaining("github-digest"),
     });
-    expect(button(bs, "Roll back").disabledReason).toBeUndefined();
     expect(button(bs, "Retry").disabledReason).toContain("installed and ready");
     expect(button(bs, "Retry").target).toBe("bun");
     expect(button(bs, "Clean up").danger).toBe(true);
     const group = bs.find((b) => b.t === "buttons");
     expect(group).toMatchObject({ t: "buttons", layout: "equal" });
-    if (group?.t === "buttons") expect(group.items).toHaveLength(4);
+    if (group?.t === "buttons") expect(group.items).toHaveLength(3);
   });
 
   it("a pinned channel shows the pinned tag; the stand-in earlier install is labelled when the network could not be used", () => {
@@ -92,18 +91,17 @@ describe("every state the host can report", () => {
   });
 
   it("not installed", () => {
-    const bs = page(facts({ assets: [asset({ state: "missing", active: undefined, provenance: undefined, installedCount: 0, can: { retry: null, reinstall: null, rollback: "noPrevious", cleanup: null } })], runtimes: [{ runtime: "python", state: "ready", version: "3.12.4", source: "system" }, { runtime: "bun", state: "unavailable", reason: "the JavaScript runtime is not installed and could not be downloaded (offline?)", retryable: true }] }));
-    expect(facts_(bs)).toMatchObject({ Status: "Not installed", "Installed version": "None", "Last known good": "No earlier version is kept" });
+    const bs = page(facts({ assets: [asset({ state: "missing", active: undefined, provenance: undefined, installedCount: 0, can: { retry: null, reinstall: null, cleanup: null } })], runtimes: [{ runtime: "python", state: "ready", version: "3.12.4", source: "system" }, { runtime: "bun", state: "unavailable", reason: "the JavaScript runtime is not installed and could not be downloaded (offline?)", retryable: true }] }));
+    expect(facts_(bs)).toMatchObject({ Status: "Not installed", "Installed version": "None" });
     expect(banners(bs)[0]!.title).toBe("Python is ready; JavaScript and TypeScript are not");
     expect(text(bs)).toContain("JavaScript and TypeScript (Bun) cannot run: the JavaScript runtime is not installed");
     expect(button(bs, "Retry")).toMatchObject({ primary: true });
-    expect(button(bs, "Roll back").disabledReason).toBe("There is no earlier version to go back to.");
   });
 
   it("provisioning: the phase, progress and speed are shown while downloading and the buttons wait", () => {
-    const bs = page(facts({ assets: [asset({ state: "downloading", active: undefined, provenance: undefined, installedCount: 0, progress: { phase: "downloading", receivedBytes: 22 * 1024 * 1024, totalBytes: 88 * 1024 * 1024, bytesPerSecond: 3 * 1024 * 1024 }, can: { retry: "busy", reinstall: "busy", rollback: "busy", cleanup: "busy" } })], runtimes: [{ runtime: "python", state: "ready", version: "3.12.4" }, { runtime: "bun", state: "provisioning", reason: "the JavaScript runtime is being installed" }], pending: [{ id: "bun", summary: "Installing bun", state: "running", startedAt: NOW - 30_000, progress: { phase: "downloading", receivedBytes: 22 * 1024 * 1024, totalBytes: 88 * 1024 * 1024 } }] }));
+    const bs = page(facts({ assets: [asset({ state: "downloading", active: undefined, provenance: undefined, installedCount: 0, progress: { phase: "downloading", receivedBytes: 22 * 1024 * 1024, totalBytes: 88 * 1024 * 1024, bytesPerSecond: 3 * 1024 * 1024 }, can: { retry: "busy", reinstall: "busy", cleanup: "busy" } })], runtimes: [{ runtime: "python", state: "ready", version: "3.12.4" }, { runtime: "bun", state: "provisioning", reason: "the JavaScript runtime is being installed" }], pending: [{ id: "bun", summary: "Installing bun", state: "running", startedAt: NOW - 30_000, progress: { phase: "downloading", receivedBytes: 22 * 1024 * 1024, totalBytes: 88 * 1024 * 1024 } }] }));
     expect(facts_(bs)).toMatchObject({ Status: "Downloading", Download: "22 MB of 88 MB (25%) · 3.0 MB/s" });
-    for (const label of ["Retry", "Reinstall", "Roll back", "Clean up"]) expect(button(bs, label).disabledReason, label).toContain("install is already running");
+    for (const label of ["Retry", "Reinstall", "Clean up"]) expect(button(bs, label).disabledReason, label).toContain("install is already running");
     const pending = list(bs, "Downloads in progress");
     expect(pending).toHaveLength(1);
     expect(pending[0]!.progress).toEqual({ value: 25, text: "22 MB of 88 MB (25%)" });
@@ -112,7 +110,7 @@ describe("every state the host can report", () => {
   });
 
   it("failed: the error is shown with its code and Retry is the main action", () => {
-    const bs = page(facts({ assets: [asset({ state: "failed", active: undefined, provenance: undefined, installedCount: 0, error: { code: "digest_mismatch", message: "the download did not match the checksum GitHub publishes" }, can: { retry: null, reinstall: null, rollback: "noPrevious", cleanup: null } })] }));
+    const bs = page(facts({ assets: [asset({ state: "failed", active: undefined, provenance: undefined, installedCount: 0, error: { code: "digest_mismatch", message: "the download did not match the checksum GitHub publishes" }, can: { retry: null, reinstall: null, cleanup: null } })] }));
     expect(banners(bs).find((b) => b.tone === "error")).toMatchObject({ title: "The install failed", text: "the download did not match the checksum GitHub publishes (code: digest_mismatch)" });
     expect(button(bs, "Retry").primary).toBe(true);
   });
@@ -130,25 +128,25 @@ describe("every state the host can report", () => {
   });
 
   it("unsupported platform: nothing is offered and the reason is the manager's", () => {
-    const bs = page(facts({ platform: "freebsd-x64", assets: [asset({ state: "unsupported", active: undefined, provenance: undefined, installedCount: 0, unsupportedReason: "Bun has no build for freebsd-x64", can: { retry: "unsupported", reinstall: "unsupported", rollback: "unsupported", cleanup: "unsupported" } })], runtimes: [{ runtime: "python", state: "ready", version: "3.12.4" }, { runtime: "bun", state: "unsupported", reason: "this platform has no Bun build" }] }));
+    const bs = page(facts({ platform: "freebsd-x64", assets: [asset({ state: "unsupported", active: undefined, provenance: undefined, installedCount: 0, unsupportedReason: "Bun has no build for freebsd-x64", can: { retry: "unsupported", reinstall: "unsupported", cleanup: "unsupported" } })], runtimes: [{ runtime: "python", state: "ready", version: "3.12.4" }, { runtime: "bun", state: "unsupported", reason: "this platform has no Bun build" }] }));
     expect(banners(bs).find((b) => b.title === "Bun is not available on this platform")!.text).toBe("Bun has no build for freebsd-x64");
-    expect(["Retry", "Reinstall", "Roll back", "Clean up"].every((l) => button(bs, l).disabledReason === "There is no build of it for this platform.")).toBe(true);
+    expect(["Retry", "Reinstall", "Clean up"].every((l) => button(bs, l).disabledReason === "There is no build of it for this platform.")).toBe(true);
     expect(text(bs)).toContain("this platform is not supported");
     expect(text(bs)).toContain("freebsd-x64");
   });
 
   it("Bun turned off in settings", () => {
     const on = facts();
-    const bs = page({ ...on, settings: { ...on.settings, bun: { ...on.settings.bun, enabled: false } }, assets: [asset({ can: { retry: "turnedOff", reinstall: "turnedOff", rollback: "noPrevious", cleanup: null } })], runtimes: [on.runtimes[0]!, { runtime: "bun", state: "disabled", reason: "turned off in the codemcp.eval.bun.enabled setting" }] });
+    const bs = page({ ...on, settings: { ...on.settings, bun: { ...on.settings.bun, enabled: false } }, assets: [asset({ can: { retry: "turnedOff", reinstall: "turnedOff", cleanup: null } })], runtimes: [on.runtimes[0]!, { runtime: "bun", state: "disabled", reason: "turned off in the codemcp.eval.bun.enabled setting" }] });
     expect(facts_(bs)["Status"]).toBe("Turned off in settings");
     expect(button(bs, "Reinstall").disabledReason).toContain("turned off in settings");
   });
 
-  it("Python: version and where it came from, never a path; unavailable says CodeMCP does not install it", () => {
+  it("Python: version and where it came from, never a path; unavailable says what can be done", () => {
     const ok = page(facts());
     expect(facts_(ok, "Python")).toMatchObject({ Version: "3.12.4", "Found in": "the project's virtual environment", "Interpreter setting": "Empty: found automatically" });
     const gone = page(facts({ runtimes: [{ runtime: "python", state: "unavailable", reason: "no Python 3.9 or newer was found", retryable: true }, { runtime: "bun", state: "ready", version: "1.4.5" }], settings: { ...facts().settings, python: { enabled: true, customInterpreter: true } } }));
-    expect(banners(gone).find((b) => b.title === "Python is not available")!.text).toBe("no Python 3.9 or newer was found. CodeMCP never installs Python. Install Python 3 yourself or choose an interpreter in settings.");
+    expect(banners(gone).find((b) => b.title === "Python is not available")!.text).toBe("no Python 3.9 or newer was found. Install Python 3 or choose an interpreter in settings. With neither, CodeMCP downloads its own when automatic downloads are on.");
     expect(facts_(gone, "Python")["Interpreter setting"]).toContain("only candidate");
     expect(text(gone)).toContain("Python cannot run: no Python 3.9 or newer was found.");
   });
@@ -161,8 +159,8 @@ describe("every state the host can report", () => {
   });
 
   it("settings that were ignored are listed in words", () => {
-    const bs = page(facts({ settings: { ...facts().settings, problems: ["codemcp.assets.maxCacheSizeMB must be a whole number from 100 to 20480; 600 is used"] } }));
-    expect(banners(bs).find((b) => b.title === "Some settings were ignored")!.text).toContain("maxCacheSizeMB");
+    const bs = page(facts({ settings: { ...facts().settings, problems: ["codemcp.assets.updateCheckIntervalHours must be a whole number from 1 to 720; 24 is used"] } }));
+    expect(banners(bs).find((b) => b.title === "Some settings were ignored")!.text).toContain("updateCheckIntervalHours");
   });
 
   it("the grammar summary comes from the host's grammar status", () => {
@@ -201,7 +199,7 @@ describe("the actions the page offers are allowlisted, validated, and never carr
   it("each button is a registered action with a valid target kind", () => {
     const bs = page(facts({ kernels: [{ kernelId: "ek-0123456789abcdef", runtime: "bun", state: "ready", persistent: true, ageMs: 1, idleMs: 1, cellRunning: false, queued: 0 }], pending: [{ id: "bun", summary: "s", state: "running", startedAt: NOW }] }));
     const runtimeButtons = buttons(bs).filter((b) => b.action?.startsWith("runtimes."));
-    expect(runtimeButtons.map((b) => b.action).sort()).toEqual(["runtimes.cancelInstall", "runtimes.cleanup", "runtimes.reinstall", "runtimes.resetKernel", "runtimes.retry", "runtimes.rollback", "runtimes.stopKernel"].sort());
+    expect(runtimeButtons.map((b) => b.action).sort()).toEqual(["runtimes.cancelInstall", "runtimes.cleanup", "runtimes.reinstall", "runtimes.resetKernel", "runtimes.retry", "runtimes.stopKernel"].sort());
     for (const b of runtimeButtons) expect(ACTIONS[b.action!]).toMatchObject({ kind: "command", target: expect.stringMatching(/^(asset|kernel)$/) });
   });
 
@@ -277,7 +275,7 @@ describe("the flow behind each button", () => {
   };
 
   it("asks first for what discards something, and does nothing when the answer is no", async () => {
-    for (const [action, button] of [["reinstall", "Reinstall"], ["rollback", "Roll back"], ["cleanup", "Clean up"]] as const) {
+    for (const [action, button] of [["reinstall", "Reinstall"], ["cleanup", "Clean up"]] as const) {
       const t = rig(facts({ assets: [asset({ can: none })] }), false);
       expect(await runtimeAction(t.d, action, "bun"), action).toBe("cancelled");
       expect(t.asked[0]).toMatch(new RegExp(`\\|${button}$`));
@@ -336,8 +334,6 @@ describe("the flow behind each button", () => {
   it("every result code has words, and counts come from the host's numbers", () => {
     expect(resultWords({ ok: true, code: "cleaned", removed: 2, freedMB: 150, kept: 0 }, "Bun")).toBe("Bun: removed 2 older version(s) and freed 150 MB.");
     expect(resultWords({ ok: true, code: "cleaned", removed: 0 }, "Bun")).toContain("nothing to remove");
-    expect(resultWords({ ok: true, code: "rolledBack", detail: "bun-v1.4.4" }, "Bun")).toBe("Bun: went back to bun-v1.4.4.");
-    expect(resultWords({ ok: false, code: "refused", reason: "noPrevious" }, "Bun")).toContain("no earlier version");
   });
 });
 
@@ -345,7 +341,7 @@ describe("the Camoufox row", () => {
   const CAM = "Browser (Camoufox)";
   const camActive = { tag: "v152.0.4-beta.30", version: "152.0.4-beta.30", size: 981_226_456, installedAt: NOW - 3600_000 };
   const cam = (over: { [K in keyof AssetFact]?: AssetFact[K] | undefined } = {}): AssetFact =>
-    asset({ id: "camoufox", channel: "pinned", target: "win-x64", active: camActive, provenance: { ...PROVENANCE, source: "github.com/daijro/camoucat", tag: camActive.tag, assetName: "camoufox-152.0.4-beta.30-win.x86_64.zip" }, ...over });
+    asset({ id: "camoufox", channel: "pinned", target: "win-x64", active: camActive, provenance: { ...PROVENANCE, source: "github.com/mewisme/camoufox-mirror", tag: camActive.tag, assetName: "camoufox-152.0.4-beta.30-win.x86_64.zip" }, ...over });
   const withCam = (c: AssetFact, extra: Partial<RuntimesFacts> = {}): Block[] => page(facts({ assets: [asset(), c], ...extra }));
 
   it("shows its own section after Bun's, with the real installed size and the pinned release", () => {
@@ -353,7 +349,7 @@ describe("the Camoufox row", () => {
     const headings = bs.flatMap((b) => (b.t === "heading" && b.level === 2 ? [b.text] : []));
     expect(headings.indexOf("JavaScript and TypeScript (Bun)")).toBeLessThan(headings.indexOf(CAM));
     expect(facts_(bs, CAM)).toMatchObject({ Status: "Ready", Channel: "Pinned version: v152.0.4-beta.30", "Installed version": "152.0.4-beta.30 (release v152.0.4-beta.30)", Size: "936 MB", "Build for this machine": "win-x64" });
-    expect(text(bs)).toContain("github.com/daijro/camoucat");
+    expect(text(bs)).toContain("github.com/mewisme/camoufox-mirror");
     expect(Object.keys(facts_(bs, CAM))).not.toContain("Reported by the runtime");
   });
 
@@ -362,27 +358,26 @@ describe("the Camoufox row", () => {
     const mine = flat(bs).filter((b) => b.t === "buttons" && b.label === "Camoufox actions");
     expect(mine).toHaveLength(1);
     const items = (mine[0] as Extract<Block, { t: "buttons" }>).items;
-    expect(items.map((i) => [i.label, i.action, i.target])).toEqual([["Retry", "runtimes.retry", "camoufox"], ["Reinstall", "runtimes.reinstall", "camoufox"], ["Roll back", "runtimes.rollback", "camoufox"], ["Clean up", "runtimes.cleanup", "camoufox"]]);
+    expect(items.map((i) => [i.label, i.action, i.target])).toEqual([["Retry", "runtimes.retry", "camoufox"], ["Reinstall", "runtimes.reinstall", "camoufox"], ["Clean up", "runtimes.cleanup", "camoufox"]]);
     expect(items.find((i) => i.label === "Retry")?.disabledReason).toMatch(/installed and ready/);
-    expect(items.find((i) => i.label === "Roll back")?.disabledReason).toMatch(/no earlier version/);
   });
 
   it("not installed: says how large it is before anything is downloaded", () => {
-    const bs = withCam(cam({ state: "missing", active: undefined, provenance: undefined, installedCount: 0, can: { retry: null, reinstall: null, rollback: "noPrevious", cleanup: null } }));
+    const bs = withCam(cam({ state: "missing", active: undefined, provenance: undefined, installedCount: 0, can: { retry: null, reinstall: null, cleanup: null } }));
     expect(banners(bs).find((b) => b.title === "A large download")?.text).toMatch(/0\.3 to 0\.7 GB.*1\.3 GB.*never inside a project/);
     expect(facts_(bs, CAM)).toMatchObject({ Status: "Not installed", "Installed version": "None" });
     expect(button(bs, "Retry")).toBeDefined();
   });
 
   it("automatic downloads off: says so and still offers an install on demand", () => {
-    const bs = withCam(cam({ state: "disabled", active: undefined, provenance: undefined, installedCount: 0, can: { retry: null, reinstall: null, rollback: "noPrevious", cleanup: null } }));
+    const bs = withCam(cam({ state: "disabled", active: undefined, provenance: undefined, installedCount: 0, can: { retry: null, reinstall: null, cleanup: null } }));
     expect(facts_(bs, CAM).Status).toBe("Automatic downloads are off");
     const retry = (flat(bs).find((b) => b.t === "buttons" && b.label === "Camoufox actions") as Extract<Block, { t: "buttons" }>).items.find((i) => i.label === "Retry")!;
     expect(retry.disabledReason).toBeUndefined();
   });
 
   it("unsupported: names Camoufox, gives the manager's reason, shows no large-download notice and no working button", () => {
-    const bs = withCam(cam({ state: "unsupported", active: undefined, provenance: undefined, installedCount: 0, target: undefined, unsupportedReason: "camoufox has no build for this system (linux x64 musl)", can: { retry: "unsupported", reinstall: "unsupported", rollback: "unsupported", cleanup: "unsupported" } }));
+    const bs = withCam(cam({ state: "unsupported", active: undefined, provenance: undefined, installedCount: 0, target: undefined, unsupportedReason: "camoufox has no build for this system (linux x64 musl)", can: { retry: "unsupported", reinstall: "unsupported", cleanup: "unsupported" } }));
     const un = banners(bs).find((b) => b.title === "Camoufox is not available on this platform");
     expect(un?.text).toContain("linux x64 musl");
     expect(banners(bs).some((b) => b.title === "A large download")).toBe(false);
@@ -391,7 +386,7 @@ describe("the Camoufox row", () => {
   });
 
   it("offline with nothing installed: says the browser tools cannot run until a download succeeds", () => {
-    const bs = withCam(cam({ state: "failed", offline: true, active: undefined, provenance: undefined, installedCount: 0, error: { code: "network", message: "the network request failed" }, can: { retry: null, reinstall: null, rollback: "noPrevious", cleanup: null } }));
+    const bs = withCam(cam({ state: "failed", offline: true, active: undefined, provenance: undefined, installedCount: 0, error: { code: "network", message: "the network request failed" }, can: { retry: null, reinstall: null, cleanup: null } }));
     expect(banners(bs).find((b) => b.title === "Offline or GitHub could not be reached")?.text).toBe("Nothing is installed yet, so the browser tools cannot run until a download succeeds.");
   });
 
@@ -401,12 +396,12 @@ describe("the Camoufox row", () => {
   });
 
   it("the download and the unpacking each show measured progress, in the row and in the running list", () => {
-    const down = withCam(cam({ state: "downloading", progress: { phase: "downloading", receivedBytes: 200 * 1024 * 1024, totalBytes: 493 * 1024 * 1024, bytesPerSecond: 40 * 1024 * 1024 }, can: { retry: "busy", reinstall: "busy", rollback: "busy", cleanup: "busy" } }), { pending: [{ id: "camoufox", summary: "Installing camoufox", state: "running", startedAt: NOW - 5000, progress: { phase: "downloading", receivedBytes: 200 * 1024 * 1024, totalBytes: 493 * 1024 * 1024, bytesPerSecond: 40 * 1024 * 1024 } }] });
+    const down = withCam(cam({ state: "downloading", progress: { phase: "downloading", receivedBytes: 200 * 1024 * 1024, totalBytes: 493 * 1024 * 1024, bytesPerSecond: 40 * 1024 * 1024 }, can: { retry: "busy", reinstall: "busy", cleanup: "busy" } }), { pending: [{ id: "camoufox", summary: "Installing camoufox", state: "running", startedAt: NOW - 5000, progress: { phase: "downloading", receivedBytes: 200 * 1024 * 1024, totalBytes: 493 * 1024 * 1024, bytesPerSecond: 40 * 1024 * 1024 } }] });
     expect(facts_(down, CAM)).toMatchObject({ Status: "Downloading", Download: "200 MB of 493 MB (40%) · 40 MB/s" });
     const it1 = list(down, "Downloads in progress")[0]!;
     expect(it1).toMatchObject({ title: "Camoufox download", progress: { value: 40 } });
     expect(it1.actions).toEqual([{ label: "Cancel download", icon: "close", action: "runtimes.cancelInstall", target: "camoufox" }]);
-    const unpack = withCam(cam({ state: "extracting", progress: { phase: "extracting", receivedBytes: 500 * 1024 * 1024, totalBytes: 1000 * 1024 * 1024 }, can: { retry: "busy", reinstall: "busy", rollback: "busy", cleanup: "busy" } }), { pending: [{ id: "camoufox", summary: "Installing camoufox", state: "running", startedAt: NOW - 5000, progress: { phase: "extracting", receivedBytes: 500 * 1024 * 1024, totalBytes: 1000 * 1024 * 1024 } }] });
+    const unpack = withCam(cam({ state: "extracting", progress: { phase: "extracting", receivedBytes: 500 * 1024 * 1024, totalBytes: 1000 * 1024 * 1024 }, can: { retry: "busy", reinstall: "busy", cleanup: "busy" } }), { pending: [{ id: "camoufox", summary: "Installing camoufox", state: "running", startedAt: NOW - 5000, progress: { phase: "extracting", receivedBytes: 500 * 1024 * 1024, totalBytes: 1000 * 1024 * 1024 } }] });
     expect(facts_(unpack, CAM)).toMatchObject({ Status: "Unpacking", Unpacking: "500 MB of 1000 MB unpacked (50%)" });
     expect(list(unpack, "Downloads in progress")[0]!.progress).toEqual({ value: 50, text: "500 MB of 1000 MB unpacked (50%)" });
   });

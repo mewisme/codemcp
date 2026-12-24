@@ -191,7 +191,6 @@ export interface Messages {
   "forms.registry.keep_execution_logs": undefined;
   "forms.registry.kept_in_the_editor_s_secret": undefined;
   "forms.registry.language": undefined;
-  "forms.registry.largest_download_cache_mb": undefined;
   "forms.registry.latest_follow_the_newest_official_release": undefined;
   "forms.registry.latest_release": undefined;
   "forms.registry.let_check_read_inside_your_own": undefined;
@@ -216,7 +215,6 @@ export interface Messages {
   "forms.registry.oauth": undefined;
   "forms.registry.off_by_default_while_on_it": undefined;
   "forms.registry.offer_a_prompt_when_hovering_a_problem": undefined;
-  "forms.registry.older_downloaded_versions_are_removed_beyond": undefined;
   "forms.registry.only_the_first_command": undefined;
   "forms.registry.only_when_it_failed": undefined;
   "forms.registry.openai_secure_mcp_tunnel": undefined;
@@ -1385,13 +1383,14 @@ export interface Messages {
   "presentation.runtimes_page.cell_s_waiting": { queued: Arg };
   "presentation.runtimes_page.channel": undefined;
   "presentation.runtimes_page.clean_up": undefined;
-  "presentation.runtimes_page.codemcp_never_installs_python_install_python": undefined;
+  "presentation.runtimes_page.codemcp_s_python_is_not_available": undefined;
   "presentation.runtimes_page.compatible_versions": undefined;
   "presentation.runtimes_page.damaged": undefined;
   "presentation.runtimes_page.download": undefined;
   "presentation.runtimes_page.download_cancelled": undefined;
   "presentation.runtimes_page.download_of": { value: Arg };
   "presentation.runtimes_page.downloaded_and_verified": undefined;
+  "presentation.runtimes_page.downloaded_python": undefined;
   "presentation.runtimes_page.downloading": undefined;
   "presentation.runtimes_page.downloads": undefined;
   "presentation.runtimes_page.downloads_in_progress": undefined;
@@ -1403,6 +1402,7 @@ export interface Messages {
   "presentation.runtimes_page.github_s_rate_limit_was_reached": undefined;
   "presentation.runtimes_page.idle_idle": { idle: Arg };
   "presentation.runtimes_page.install_failed": undefined;
+  "presentation.runtimes_page.install_python_or_let_codemcp_download_its": undefined;
   "presentation.runtimes_page.installed": undefined;
   "presentation.runtimes_page.installed_version": undefined;
   "presentation.runtimes_page.interpreter_setting": undefined;
@@ -1412,10 +1412,9 @@ export interface Messages {
   "presentation.runtimes_page.javascript_and_typescript_are_ready_python": undefined;
   "presentation.runtimes_page.javascript_and_typescript_bun": undefined;
   "presentation.runtimes_page.languages": undefined;
-  "presentation.runtimes_page.last_known_good": undefined;
   "presentation.runtimes_page.last_update_check": undefined;
   "presentation.runtimes_page.looking_up_the_release": undefined;
-  "presentation.runtimes_page.no_earlier_version_is_kept": undefined;
+  "presentation.runtimes_page.no_python_is_downloaded_your_own": undefined;
   "presentation.runtimes_page.no_usable_python_was_found": undefined;
   "presentation.runtimes_page.not_available_on_this_platform": undefined;
   "presentation.runtimes_page.not_installed": undefined;
@@ -1428,6 +1427,8 @@ export interface Messages {
   "presentation.runtimes_page.offline_or_github_could_not_be": undefined;
   "presentation.runtimes_page.publisher_signature": undefined;
   "presentation.runtimes_page.python": undefined;
+  "presentation.runtimes_page.python_actions": undefined;
+  "presentation.runtimes_page.python_download": undefined;
   "presentation.runtimes_page.python_is_not_available": undefined;
   "presentation.runtimes_page.python_is_ready_javascript_and_typescript": undefined;
   "presentation.runtimes_page.ready_offline": undefined;
@@ -1437,7 +1438,6 @@ export interface Messages {
   "presentation.runtimes_page.reported_by_the_runtime": undefined;
   "presentation.runtimes_page.reset": undefined;
   "presentation.runtimes_page.retry": undefined;
-  "presentation.runtimes_page.roll_back": undefined;
   "presentation.runtimes_page.runtimes_and_downloads_belong_to_the": undefined;
   "presentation.runtimes_page.sha_256_of_the_archive": undefined;
   "presentation.runtimes_page.signed": undefined;
@@ -1456,6 +1456,7 @@ export interface Messages {
   "presentation.runtimes_page.the_list_below_says_why_and": undefined;
   "presentation.runtimes_page.the_official_release_has_no_build": undefined;
   "presentation.runtimes_page.the_project_s_virtual_environment": undefined;
+  "presentation.runtimes_page.the_python_codemcp_downloaded": undefined;
   "presentation.runtimes_page.the_release_could_not_be_looked": { value: Arg };
   "presentation.runtimes_page.the_runtimes_could_not_be_read": undefined;
   "presentation.runtimes_page.the_system_python": undefined;
@@ -3102,10 +3103,9 @@ export interface Messages {
   "ui.runtimes_flow.a_fresh_download_started_the_installed": { subject: Arg };
   "ui.runtimes_flow.an_install_is_already_running_wait": undefined;
   "ui.runtimes_flow.bun": undefined;
-  "ui.runtimes_flow.bun_is_turned_off_in_settings": undefined;
   "ui.runtimes_flow.camoufox": undefined;
   "ui.runtimes_flow.download_again": { subject: Arg };
-  "ui.runtimes_flow.go_back_to_the_earlier": { subject: Arg };
+  "ui.runtimes_flow.downloaded_python": undefined;
   "ui.runtimes_flow.its_running_cell_is_interrupted_and": undefined;
   "ui.runtimes_flow.its_running_cell_is_interrupted_then": undefined;
   "ui.runtimes_flow.javascript_kernel": undefined;
@@ -3127,7 +3127,6 @@ export interface Messages {
   "ui.runtimes_flow.that_program_is_no_longer_listed": undefined;
   "ui.runtimes_flow.the_download_started_this_page_shows": { subject: Arg };
   "ui.runtimes_flow.the_download_was_cancelled_what_was": { subject: Arg };
-  "ui.runtimes_flow.the_earlier_already_verified_version_becomes": undefined;
   "ui.runtimes_flow.the_installed_only_channel_never_downloads": undefined;
   "ui.runtimes_flow.the_kernel_and_its_processes_are": undefined;
   "ui.runtimes_flow.the_kernel_s_processes_are_ended": undefined;
@@ -3137,9 +3136,8 @@ export interface Messages {
   "ui.runtimes_flow.the_workspace_host_has_not_answered": undefined;
   "ui.runtimes_flow.the_workspace_host_sent_an_answer": undefined;
   "ui.runtimes_flow.there_is_no_build_of_it": undefined;
-  "ui.runtimes_flow.there_is_no_earlier_version_to": undefined;
+  "ui.runtimes_flow.this_runtime_is_turned_off_in_settings": undefined;
   "ui.runtimes_flow.versions_that_are_neither_active_nor": undefined;
-  "ui.runtimes_flow.went_back_to": { subject: Arg; value: Arg };
   "ui.status.active_here": undefined;
   "ui.status.another_window_is_the_active_workspace": { holderLabel: Arg };
   "ui.status.another_window_is_the_active_workspace_2": undefined;

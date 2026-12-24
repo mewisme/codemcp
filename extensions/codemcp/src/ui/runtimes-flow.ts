@@ -30,16 +30,15 @@ export type RuntimeActionOutcome = "done" | "refused" | "cancelled";
 /** The reasons an action on a downloaded program can be unavailable, in words (also used by the page next to a disabled button). */
 export function refusalWords(r: RefusalReason): string {
   switch (r) {
-    case "turnedOff": return t("ui.runtimes_flow.bun_is_turned_off_in_settings");
+    case "turnedOff": return t("ui.runtimes_flow.this_runtime_is_turned_off_in_settings");
     case "installedChannel": return t("ui.runtimes_flow.the_installed_only_channel_never_downloads");
     case "unsupported": return t("ui.runtimes_flow.there_is_no_build_of_it");
     case "busy": return t("ui.runtimes_flow.an_install_is_already_running_wait");
     case "alreadyReady": return t("ui.runtimes_flow.nothing_failed_it_is_installed_and");
-    case "noPrevious": return t("ui.runtimes_flow.there_is_no_earlier_version_to");
   }
 }
 
-const ASSET_NAME: Record<string, () => string> = { bun: () => t("ui.runtimes_flow.bun"), camoufox: () => t("ui.runtimes_flow.camoufox") };
+const ASSET_NAME: Record<string, () => string> = { bun: () => t("ui.runtimes_flow.bun"), camoufox: () => t("ui.runtimes_flow.camoufox"), python: () => t("ui.runtimes_flow.downloaded_python") };
 const assetName = (id: string): string => ASSET_NAME[id]?.() ?? id;
 
 /** The sentence for what the host did. */
@@ -47,7 +46,6 @@ export function resultWords(r: RuntimeActResult, subject: string): string {
   switch (r.code) {
     case "started": return t("ui.runtimes_flow.the_download_started_this_page_shows", { subject });
     case "reinstallStarted": return t("ui.runtimes_flow.a_fresh_download_started_the_installed", { subject });
-    case "rolledBack": return t("ui.runtimes_flow.went_back_to", { subject, value: r.detail ?? "" });
     case "cleaned": return r.removed === 0 ? t("ui.runtimes_flow.nothing_to_remove_only_the_active", { subject }) : t("ui.runtimes_flow.removed_older_version_s_and_freed", { subject, removed: r.removed ?? 0, freed: r.freedMB ?? 0 }) + ((r.kept ?? 0) > 0 ? ` ${t("ui.runtimes_flow.some_were_kept_because_they_are")}` : "");
     case "installCancelled": return t("ui.runtimes_flow.the_download_was_cancelled_what_was", { subject });
     case "noInstall": return t("ui.runtimes_flow.nothing_is_being_downloaded", { subject });
@@ -109,7 +107,6 @@ export async function runtimeAction(d: RuntimesFlowDeps, action: RuntimeAction, 
     }
     const detail: Partial<Record<RuntimeAction, [string, string, string]>> = {
       reinstall: [t("ui.runtimes_flow.download_again", { subject }), t("ui.runtimes_flow.a_fresh_copy_is_downloaded_from"), t("presentation.runtimes_page.reinstall")],
-      rollback: [t("ui.runtimes_flow.go_back_to_the_earlier", { subject }), t("ui.runtimes_flow.the_earlier_already_verified_version_becomes"), t("presentation.runtimes_page.roll_back")],
       cleanup: [t("ui.runtimes_flow.remove_old_versions", { subject }), t("ui.runtimes_flow.versions_that_are_neither_active_nor"), t("presentation.runtimes_page.clean_up")],
     };
     const q = detail[action];

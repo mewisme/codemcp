@@ -1,5 +1,5 @@
 // What the Runtimes & Assets page says about one downloaded program and what its buttons do, independent of which Asset Manager owns
-// the program: Bun lives in the workspace half's manager, Camoufox in the UI half's. Both feed the same page rows through this module,
+// the program: Bun and Python live in the workspace half's manager, Camoufox in the UI half's. Both feed the same page rows through this module,
 // so the facts, the reasons an action is unavailable and the actions themselves cannot drift apart.
 import { ProtocolError } from "@codemcp/protocol";
 import { isAssetError, type AssetManager, type AssetOperation, type AssetStatus } from "./assets/index.js";
@@ -21,7 +21,6 @@ export function eligibilityOf(s: AssetStatus, turnedOff: boolean): AssetFact["ca
   return {
     retry: net ?? (s.state === "ready" && s.offline !== true ? "alreadyReady" : null),
     reinstall: net,
-    rollback: base ?? (s.previous === undefined ? "noPrevious" : null),
     cleanup: base,
   };
 }
@@ -37,7 +36,6 @@ export function assetFactOf(s: AssetStatus, can: AssetFact["can"]): AssetFact {
     ...(s.unsupportedReason !== undefined ? { unsupportedReason: safe(s.unsupportedReason) } : {}),
     ...(p ? { progress: { phase: p.phase, receivedBytes: p.receivedBytes, ...(p.totalBytes !== undefined ? { totalBytes: p.totalBytes } : {}), ...(p.bytesPerSecond !== undefined ? { bytesPerSecond: p.bytesPerSecond } : {}) } } : {}),
     ...(s.active ? { active: install(s.active) } : {}),
-    ...(s.previous ? { previous: install(s.previous) } : {}),
     installedCount: s.installedVersions.length,
     ...(s.provenance ? { provenance: { level: s.provenance.level, signed: s.provenance.signed, source: s.provenance.source, tag: s.provenance.tag, assetName: s.provenance.assetName, archiveSha256: s.provenance.archiveSha256, stale: s.provenance.stale } } : {}),
     ...(s.lastCheckedAt !== undefined ? { lastCheckedAt: s.lastCheckedAt } : {}),
@@ -52,8 +50,8 @@ export function pendingFactsOf(ops: readonly AssetOperation[]): PendingFact[] {
   return ops.map((o) => ({ id: o.id.replace(/^asset:/, ""), summary: safe(o.summary), state: o.state, startedAt: o.startedAt, ...(o.progress ? { progress: { phase: o.progress.phase, receivedBytes: o.progress.receivedBytes, ...(o.progress.totalBytes !== undefined ? { totalBytes: o.progress.totalBytes } : {}), ...(o.progress.bytesPerSecond !== undefined ? { bytesPerSecond: o.progress.bytesPerSecond } : {}) } } : {}) }));
 }
 
-export type AssetAction = "retry" | "reinstall" | "rollback" | "cleanup" | "cancelInstall";
-export type ActingManager = Pick<AssetManager, "status" | "ensure" | "reinstall" | "rollback" | "cleanup" | "cancel">;
+export type AssetAction = "retry" | "reinstall" | "cleanup" | "cancelInstall";
+export type ActingManager = Pick<AssetManager, "status" | "ensure" | "reinstall" | "cleanup" | "cancel">;
 
 /** Runs one button for one program. Re-validates against the manager's live state; a request that cannot be real throws `InvalidRequest`. */
 export async function actOnAsset(m: ActingManager, action: AssetAction, target: string, turnedOff: boolean): Promise<RuntimeActResult> {
@@ -72,10 +70,6 @@ export async function actOnAsset(m: ActingManager, action: AssetAction, target: 
       case "reinstall":
         m.reinstall(target).catch(() => undefined);
         return { ok: true, code: "reinstallStarted" };
-      case "rollback": {
-        const i = await m.rollback(target);
-        return { ok: true, code: "rolledBack", detail: i.tag };
-      }
       case "cleanup": {
         const r = await m.cleanup(target);
         return { ok: true, code: "cleaned", removed: r.removed.length, freedMB: Math.round(r.freedBytes / MiB), kept: r.warnings.length };

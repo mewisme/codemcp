@@ -13,7 +13,8 @@ import { nodeGrammarFetch } from "./grammars.js";
 import { nodeFileAccess } from "./files-node.js";
 import type { FileAccess } from "./files.js";
 import { loadNative } from "./native.js";
-import { createAssetManager, setActiveAssetManager, startBackgroundProvisioning } from "./assets/index.js";
+import { createAssetManager, provisionPython, setActiveAssetManager, startBackgroundProvisioning } from "./assets/index.js";
+import { InterpreterResolver } from "./eval/python/index.js";
 import { createEvalHost } from "./eval/index.js";
 import { applyRuntimeSettings, readRuntimeSettings, type RuntimeSettingsReading } from "./runtime-settings.js";
 
@@ -100,12 +101,13 @@ export function createWorkspaceRuntime(context: vscode.ExtensionContext): Worksp
       for (const h of engines.values()) h.fenceAll();
     },
   };
-  // Runtime programs (Bun) are downloaded on this host into private storage, never bundled and never in the project.
+  // Runtime programs (Bun, and Python for a machine without one) are downloaded on this host into private storage, never bundled and never in the project.
   const read = (): RuntimeSettingsReading => readRuntimeSettings((key, fallback) => vscode.workspace.getConfiguration("codemcp").get(key, fallback));
   let reading = read();
   const assets = createAssetManager({
     root: path.join(context.globalStorageUri.fsPath, "assets"),
     allowNetwork: () => reading.settings.autoDownload,
+    autoUpdate: (id) => (id === "bun" || id === "python" ? reading.settings[id].enabled : true),
   });
   setActiveAssetManager(assets);
   const provisioning = new AbortController();
@@ -119,15 +121,22 @@ export function createWorkspaceRuntime(context: vscode.ExtensionContext): Worksp
     python: { configured: () => (reading.settings.python.interpreter === "" ? undefined : { path: reading.settings.python.interpreter, scope: "user" }) },
     enabled: (runtime) => reading.settings[runtime].enabled,
   });
+  const ownInterpreters = new InterpreterResolver();
+  const hasOwnPython = async (): Promise<boolean> =>
+    reading.settings.python.interpreter !== "" ||
+    (await ownInterpreters.resolve({ env: process.env, roots: (vscode.workspace.workspaceFolders ?? []).filter((f) => f.uri.scheme === "file").map((f) => f.uri.fsPath) })).ok;
   // The first application sets the Bun channel before anything is installed; later ones follow the settings live.
   let applied = reading.settings;
-  void applyRuntimeSettings({ assets, eval: evalHost }, applied, undefined).then(() => startBackgroundProvisioning(assets, { signal: provisioning.signal, ids: applied.bun.enabled ? ["bun"] : [] }));
+  void applyRuntimeSettings({ assets, eval: evalHost, hasOwnPython }, applied, undefined).then(() => {
+    startBackgroundProvisioning(assets, { signal: provisioning.signal, ids: applied.bun.enabled ? ["bun"] : [] });
+    if (applied.python.enabled) void provisionPython(assets, hasOwnPython, provisioning.signal);
+  });
   const settingsWatch = vscode.workspace.onDidChangeConfiguration((e) => {
     if (!e.affectsConfiguration("codemcp.eval") && !e.affectsConfiguration("codemcp.assets")) return;
     const before = applied;
     reading = read();
     applied = reading.settings;
-    void applyRuntimeSettings({ assets, eval: evalHost }, applied, before);
+    void applyRuntimeSettings({ assets, eval: evalHost, hasOwnPython }, applied, before);
   });
   // The gateway binary doubles as the isolated shell worker; it is the one shipped for THIS host's platform.
   const workerPath = path.join(context.extensionUri.fsPath, "bin", process.platform === "win32" ? "codemcp-gateway.exe" : "codemcp-gateway");

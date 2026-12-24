@@ -29,6 +29,8 @@ export interface KernelConfig {
   /** Largest host → kernel frame (a cell's source travels in one). */
   hostMaxFrameBytes: number;
   startupTimeoutMs: number;
+  /** Releases what protects the interpreter from cleanup; called once the kernel process is gone. */
+  release?: () => Promise<void>;
 }
 
 const MARKER_PREFIX = Buffer.from([0x00, 0x1e, 0x43, 0x4d, 0x58, 0x3a]); // NUL RS "CMX:"
@@ -218,7 +220,10 @@ export class PythonKernel implements KernelHandle {
     this.child.stderr?.on("data", raw(this.err, this.errText, "stderr"));
     this.child.stdout?.on("error", () => undefined);
     this.child.stderr?.on("error", () => undefined);
-    void this.exited.then((info) => this.onExit(info));
+    void this.exited.then((info) => {
+      void this.cfg.release?.();
+      this.onExit(info);
+    });
   }
 
   private sendHost(type: HostFrameType, body: Record<string, unknown>): void {

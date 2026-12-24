@@ -21,7 +21,7 @@ describe.skipIf(!net)("Bun from the real oven-sh/bun release", () => {
     }
     if (r.status !== "ok") throw new Error("expected a full answer");
     expect(parseRelease(JSON.parse(JSON.stringify({ id: r.release.id, tag_name: r.release.tag, draft: false, prerelease: false, assets: r.release.assets.map((a) => ({ name: a.name, size: a.size, digest: a.digest, browser_download_url: a.url })) })), BUN).tag).toBe(r.release.tag);
-    for (const v of Object.values(BUN.targets).flat()) expect(requireDigest(pickAsset(r.release, v.assetName)), v.assetName).toMatch(/^[0-9a-f]{64}$/);
+    for (const v of Object.values(BUN.targets).flat()) expect(requireDigest(pickAsset(r.release, v.assetName as string)), v.assetName as string).toMatch(/^[0-9a-f]{64}$/);
   }, 60_000);
 
   it("installs the real Bun for this host: digest verified, extracted, smoke tested with a real JS and TS program", async (ctx) => {

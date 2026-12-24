@@ -1,22 +1,21 @@
 import { createHash, randomBytes } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { copyFile, lstat, mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { copyFile, lstat, mkdir, readdir, rename, rm, rmdir, writeFile } from "node:fs/promises";
 import * as path from "node:path";
 import { AssetError, cancelled, isAssetError, isUnavailable } from "./errors.js";
-import { compareVersions, digestsEqual, lookupRelease, pickAsset, requireDigest, reviveRelease, satisfies, type ResolvedRelease } from "./github.js";
+import { chooseAsset, compareVersions, digestsEqual, lookupRelease, requireDigest, reviveRelease, satisfies, type ResolvedRelease } from "./github.js";
 import { acquireLock, defaultLockDeps, type LockDeps } from "./lock.js";
 import { downloadToFile, GITHUB_API_HOSTS, GITHUB_DOWNLOAD_HOSTS, nodeTransport, sleepMs, withRetry, type NetPolicy, type RetryOptions, type Transport } from "./net.js";
 import { smokeTestFor, SMOKE_TESTS, type SmokeTest } from "./smoke.js";
 import { AssetPaths, dirSize, emptyState, ensurePrivateDir, hostName, INSTALL_MARKER, parseRef, parseState, readJson, readLeases, writeJsonAtomic, writeLease, type StoredState } from "./store.js";
 import { detectHost, targetKey, variantsFor, type HostFacts } from "./target.js";
 import type { AssetChannel, AssetDefinition, AssetHandle, AssetInstallInfo, AssetLease, AssetOperation, AssetProgress, AssetProvenance, AssetState, AssetStatus, AssetStatusEvent, AssetVariant, CleanupReport, EnsureOptions, InstallRef } from "./types.js";
+import { extractTarGz } from "./tar.js";
 import { extractZip } from "./zip.js";
 
-const MiB = 1024 * 1024;
 const SWEEP_MS = 10 * 60_000;
 /** A periodic sweep waits this long for the install lock before leaving that asset for the next run. */
 const SWEEP_LOCK_MS = 2000;
-const RETAIN_UNUSED_MS = 30 * 24 * 60 * 60_000;
 
 export interface AssetManagerDeps {
   /** Private directory for all assets (`<globalStorage>/assets`). Never inside a project. */
@@ -24,6 +23,8 @@ export interface AssetManagerDeps {
   definitions: readonly AssetDefinition[];
   /** `false` blocks every automatic download (installed versions keep working). Defaults to allowed. */
   allowNetwork?: () => boolean;
+  /** `false` keeps the sweep from updating that asset (its runtime is turned off). Defaults to allowed. */
+  autoUpdate?: (id: string) => boolean;
   transport?: Transport;
   host?: () => HostFacts;
   now?: () => number;
@@ -33,15 +34,11 @@ export interface AssetManagerDeps {
   lockTimeoutMs?: number;
   headerTimeoutMs?: number;
   idleTimeoutMs?: number;
-  /** Total bytes of installed versions kept per asset before unprotected ones are evicted. */
-  maxCacheBytes?: number;
   /** Concurrent downloads across all assets. */
   downloadConcurrency?: number;
   isLeaseLive?: (pid: number, host: string) => boolean;
-  /** How often every asset is swept (stale scratch, unused versions past retention, size quota). 0 disables the timer. Default 10 min. */
+  /** How often every asset is swept (stale scratch, superseded versions) and updated. 0 disables the timer. Default 10 min. */
   sweepMs?: number;
-  /** How long an unprotected installed version is kept after it was installed. Default 30 days. */
-  retainMs?: number;
   /**
    * A directory that keeps verified archives named `<sha256>.zip` so repeated installs (test harnesses) skip the download. An archive
    * taken from it is hashed again and must equal the digest GitHub published, exactly like a downloaded one. Off by default.
@@ -60,7 +57,7 @@ interface Runtime {
   retryNotBefore?: number;
   /** Last download-speed sample (time, bytes) and the smoothed rate. */
   speed?: { at: number; bytes: number; rate?: number };
-  snapshot?: { active?: InstallRef; previous?: InstallRef; installs: InstallRef[]; lastCheckedAt?: number };
+  snapshot?: { active?: InstallRef; installs: InstallRef[]; lastCheckedAt?: number };
 }
 
 interface Op {
@@ -100,8 +97,6 @@ class Semaphore {
 }
 
 const info = (r: InstallRef): AssetInstallInfo => ({ version: r.version, tag: r.tag, releaseId: r.releaseId, target: r.target, digest: r.digest, installedAt: r.installedAt, size: r.installBytes ?? r.executableSize });
-/** The release asset a build names: `{version}` in the definition's name becomes the release's version. */
-const assetNameOf = (v: AssetVariant, r: ResolvedRelease): string => v.assetName.replaceAll("{version}", r.version);
 const ID = /^[a-z][a-z0-9-]{0,31}$/;
 const provenanceOf = (def: AssetDefinition, ref: InstallRef, stale: boolean): AssetProvenance => ({ level: "github-digest", signed: false, source: `github.com/${def.source.owner}/${def.source.repo}`, releaseId: ref.releaseId, tag: ref.tag, assetName: ref.assetName, archiveSha256: ref.digest, stale });
 
@@ -122,9 +117,7 @@ export class AssetManager {
   private readonly lockDeps: LockDeps;
   private disposed = false;
   private sweeping = false;
-  private readonly retainMs: number;
   private readonly sweeper: NodeJS.Timeout | undefined;
-  private maxCacheBytes: number | undefined;
 
   constructor(private readonly deps: AssetManagerDeps) {
     for (const d of deps.definitions) {
@@ -132,14 +125,12 @@ export class AssetManager {
       this.defs.set(d.id, d);
     }
     this.now = deps.now ?? Date.now;
-    this.maxCacheBytes = deps.maxCacheBytes;
     this.lockDeps = deps.lockDeps ?? defaultLockDeps();
     this.dlGate = new Semaphore(deps.downloadConcurrency ?? 2);
     const base = { transport: deps.transport ?? nodeTransport(), maxRedirects: 3, headerTimeoutMs: deps.headerTimeoutMs ?? 30_000, idleTimeoutMs: deps.idleTimeoutMs ?? 60_000, userAgent: "codemcp-vscode-assets", now: this.now };
     this.api = { ...base, allowedHosts: GITHUB_API_HOSTS };
     this.dl = { ...base, allowedHosts: GITHUB_DOWNLOAD_HOSTS };
     this.retry = { attempts: 3, baseMs: 750, maxMs: 10_000, sleep: sleepMs, random: Math.random, ...deps.retry };
-    this.retainMs = deps.retainMs ?? RETAIN_UNUSED_MS;
     const every = deps.sweepMs ?? SWEEP_MS;
     this.sweeper = every > 0 ? setInterval(() => void this.sweepAll(), every).unref() : undefined;
   }
@@ -165,11 +156,6 @@ export class AssetManager {
     if (next.channel === def.channel && next.releaseTag === def.releaseTag && next.updateCheckIntervalMs === def.updateCheckIntervalMs) return;
     this.defs.set(id, next);
     this.emit(id);
-  }
-
-  /** Total bytes of installed versions kept per asset before unprotected ones are evicted (applies at the next install or cleanup). */
-  setMaxCacheBytes(bytes: number | undefined): void {
-    this.maxCacheBytes = bytes;
   }
 
   onDidChange(listener: (e: AssetStatusEvent) => void): { dispose(): void } {
@@ -250,66 +236,32 @@ export class AssetManager {
       const before = st.cache?.fetchedAt;
       const release = await this.lookup(def, channel, st, o.force === true, signal);
       await this.save(paths, id, st);
-      const asset = pickAsset(release, assetNameOf(variants[0]!, release));
-      return { tag: release.tag, version: release.version, releaseId: release.id, target: variants[0]!.target, assetName: asset.name, size: asset.size, sha256: requireDigest(asset), fromCache: before !== undefined && st.cache?.fetchedAt === before };
+      const { asset, version } = chooseAsset(release, variants[0]!.assetName);
+      return { tag: release.tag, version, releaseId: release.id, target: variants[0]!.target, assetName: asset.name, size: asset.size, sha256: requireDigest(asset), fromCache: before !== undefined && st.cache?.fetchedAt === before };
     } finally {
       await lock.release();
     }
   }
 
-  /** Switches back to the previous (last-known-good) version. */
-  async rollback(id: string, signal: AbortSignal = new AbortController().signal): Promise<AssetInstallInfo> {
-    const def = this.def(id);
-    const paths = this.paths(id);
-    await this.prepare(paths);
-    const lock = await acquireLock(paths.lock, { signal, timeoutMs: this.deps.lockTimeoutMs ?? 120_000 }, this.lockDeps);
-    try {
-      const st = await this.loadState(paths);
-      const prev = st.previous;
-      if (!prev || !(await this.quickOk(paths, prev))) throw new AssetError("not_installed", "there is no previous version to go back to");
-      const cur = st.active;
-      st.active = prev;
-      if (cur) st.previous = cur;
-      else delete st.previous;
-      await this.save(paths, id, st);
-      this.set(def.id, { state: "ready" });
-      return info(prev);
-    } finally {
-      await lock.release();
-    }
-  }
-
-  /**
-   * Checks the active install byte for byte. A damaged one is replaced by the previous version when that one is intact,
-   * otherwise it is reinstalled from the network.
-   */
-  async repair(id: string, o: EnsureOptions = {}): Promise<{ action: "none" | "rolledBack" | "reinstalled" }> {
-    const def = this.def(id);
+  /** Checks the active install byte for byte; a damaged one is removed and reinstalled from the network. */
+  async repair(id: string, o: EnsureOptions = {}): Promise<{ action: "none" | "reinstalled" }> {
+    this.def(id);
     const paths = this.paths(id);
     await this.prepare(paths);
     const signal = o.signal ?? new AbortController().signal;
-    const outcome = await this.withLock(paths, signal, async (): Promise<"none" | "rolledBack" | "install"> => {
+    const intact = await this.withLock(paths, signal, async (): Promise<boolean> => {
       const st = await this.loadState(paths);
-      if (st.active && (await this.fullOk(paths, st.active))) return "none";
+      if (st.active && (await this.fullOk(paths, st.active))) return true;
       const bad = st.active;
-      if (st.previous && (await this.fullOk(paths, st.previous))) {
-        st.active = st.previous;
-        delete st.previous;
-        if (bad) st.installs = st.installs.filter((r) => r.dir !== bad.dir);
-        await this.save(paths, id, st);
-        if (bad) await this.removeDir(paths, bad.dir).catch(() => undefined);
-        this.set(def.id, { state: "ready" });
-        return "rolledBack";
-      }
       if (bad) {
         st.installs = st.installs.filter((r) => r.dir !== bad.dir);
         delete st.active;
         await this.save(paths, id, st);
         await this.removeDir(paths, bad.dir).catch(() => undefined);
       }
-      return "install";
+      return false;
     });
-    if (outcome !== "install") return { action: outcome };
+    if (intact) return { action: "none" };
     await this.obtain(id, { ...o, force: true, userInitiated: true }, false);
     return { action: "reinstalled" };
   }
@@ -323,8 +275,8 @@ export class AssetManager {
     }
   }
 
-  /** Removes installs that are neither active, previous, nor leased (older ones first beyond the quota) and stale scratch space. */
-  async cleanup(id?: string, o: { signal?: AbortSignal; purge?: boolean; lockTimeoutMs?: number } = {}): Promise<CleanupReport> {
+  /** Removes superseded installs that nothing is using, and stale scratch space. */
+  async cleanup(id?: string, o: { signal?: AbortSignal; lockTimeoutMs?: number } = {}): Promise<CleanupReport> {
     const report: CleanupReport = { removed: [], freedBytes: 0, keptBytes: 0, warnings: [] };
     for (const d of id === undefined ? [...this.defs.values()] : [this.def(id)]) {
       const paths = this.paths(d.id);
@@ -333,7 +285,7 @@ export class AssetManager {
       try {
         const st = await this.loadState(paths);
         await this.sweep(paths);
-        await this.gc(paths, d.id, st, report, o.purge === true);
+        await this.gc(paths, d.id, st, report);
       } finally {
         await lock.release();
       }
@@ -349,9 +301,9 @@ export class AssetManager {
   }
 
   /**
-   * One sweep of every asset: stale scratch space, versions past their retention and versions over the size quota go; the active,
-   * previous, pinned and leased ones stay. Runs on the timer, so collection does not depend on someone installing or asking.
-   * A busy lock skips the asset until the next run. Never throws.
+   * One sweep of every asset: stale scratch space and superseded versions nothing uses go (a busy lock or a running program leaves them
+   * for the next run), then every installed `latest` asset is brought up to date. Runs on the timer, so neither depends on someone
+   * installing or asking. Never throws.
    */
   async sweepAll(): Promise<void> {
     if (this.disposed || this.sweeping) return;
@@ -360,6 +312,19 @@ export class AssetManager {
       for (const d of this.defs.values()) await this.cleanup(d.id, { lockTimeoutMs: SWEEP_LOCK_MS }).catch(() => undefined);
     } finally {
       this.sweeping = false;
+    }
+    await Promise.all([...this.defs.keys()].map((id) => this.update(id)));
+  }
+
+  /** `ensure` for an asset this manager installed before; it asks the network only once the check interval has passed. */
+  private async update(id: string): Promise<void> {
+    try {
+      if (this.disposed || this.def(id).channel !== "latest" || this.deps.allowNetwork?.() === false || this.deps.autoUpdate?.(id) === false) return;
+      const raw = await readJson(this.paths(id).state);
+      if (raw === undefined || raw === null || parseState(raw)?.active === undefined) return;
+      await this.ensure(id);
+    } catch {
+      // recorded in the asset's status
     }
   }
 
@@ -528,7 +493,7 @@ export class AssetManager {
             const ref = await this.installVariant(def, paths, st, release, v, signal, replace);
             await this.publish(paths, id, st, ref, targetKey(this.hostFacts()));
             this.set(id, { state: "ready", offline: false });
-            await this.gc(paths, id, st, { removed: [], freedBytes: 0, keptBytes: 0, warnings: [] }, false).catch(() => undefined);
+            await this.gc(paths, id, st, { removed: [], freedBytes: 0, keptBytes: 0, warnings: [] }).catch(() => undefined);
             return { ref, stale: false };
           } catch (e) {
             firstError ??= e;
@@ -581,10 +546,11 @@ export class AssetManager {
 
   private async installVariant(def: AssetDefinition, paths: AssetPaths, st: StoredState, release: ResolvedRelease, v: AssetVariant, signal: AbortSignal, replace: boolean): Promise<InstallRef> {
     const id = def.id;
-    const asset = pickAsset(release, assetNameOf(v, release));
+    const { asset, version } = chooseAsset(release, v.assetName);
+    const executable = v.executable.replace("{minor}", version.split(".").slice(0, 2).join("."));
     const digest = requireDigest(asset);
     if (asset.size > def.maxArchiveBytes) throw new AssetError("too_large", "the archive is larger than this asset allows");
-    const dir = `${release.version}/${v.target}/${digest}`;
+    const dir = `${version}/${v.target}/${digest}`;
     const existing = st.installs.find((r) => r.dir === dir);
     if (existing && !replace && (await this.quickOk(paths, existing))) return existing;
     if (replace && (await readLeases(paths, (r) => this.leaseLive(r.pid, r.host))).has(dir)) throw new AssetError("in_use", "that version is running and cannot be replaced now");
@@ -593,8 +559,9 @@ export class AssetManager {
     await mkdir(stage, { mode: 0o700 });
     const archive = path.join(stage, "archive.partial");
     const tree = path.join(stage, "tree");
+    const tar = asset.name.endsWith(".tar.gz");
     try {
-      const cacheFile = this.deps.archiveCache === undefined ? undefined : path.join(this.deps.archiveCache, `${digest}.zip`);
+      const cacheFile = this.deps.archiveCache === undefined ? undefined : path.join(this.deps.archiveCache, `${digest}${tar ? ".tar.gz" : ".zip"}`);
       const fromCache = cacheFile === undefined ? undefined : await this.takeCached(cacheFile, archive, digest, asset.size);
       if (fromCache === undefined) this.set(id, { state: "downloading", progress: { phase: "downloading", receivedBytes: 0, totalBytes: asset.size } });
       const got = fromCache ?? await this.dlGate.run(
@@ -610,31 +577,34 @@ export class AssetManager {
       if (!digestsEqual(digest, got.sha256)) throw new AssetError("digest_mismatch", "the downloaded file does not match the SHA-256 GitHub published for it");
       if (cacheFile !== undefined && fromCache === undefined) await this.storeCached(archive, cacheFile);
       this.set(id, { state: "extracting", progress: { phase: "extracting", receivedBytes: 0 } });
-      const extracted = await extractZip(archive, tree, {
+      const options = {
         limits: { maxEntries: def.maxEntries, maxEntryBytes: def.maxEntryBytes ?? def.maxExtractedBytes, maxTotalBytes: def.maxExtractedBytes, maxPathLength: 200, maxDepth: def.maxDepth ?? 8, maxRatio: 200 },
         root: v.root,
-        executables: new Set([v.executable]),
+        executables: new Set([executable]),
         keepExecutableBit: def.preserveExecutableBits === true,
         signal,
-        onProgress: (written, total) => this.progress(id, { phase: "extracting", receivedBytes: written, totalBytes: total }),
-      });
+        onProgress: (written: number, total: number) => this.progress(id, { phase: "extracting", receivedBytes: written, totalBytes: total }),
+      };
+      const extracted = tar
+        ? await extractTarGz(archive, tree, { ...options, caseSensitive: process.platform === "linux", symlinks: process.platform !== "win32" })
+        : await extractZip(archive, tree, options);
       await rm(archive, { force: true });
-      const exe = path.join(tree, ...v.executable.split("/"));
+      const exe = path.join(tree, ...executable.split("/"));
       const est = await lstat(exe).catch(() => undefined);
       if (!est?.isFile()) throw new AssetError("unsafe_archive", "the archive does not contain the expected program");
       if (def.smokeTest !== undefined) {
         this.set(id, { state: "smokeTesting", progress: { phase: "smokeTesting", receivedBytes: 0 } });
-        await smokeTestFor(def.smokeTest, this.deps.smokeTests ?? SMOKE_TESTS)({ executable: exe, version: release.version, signal });
+        await smokeTestFor(def.smokeTest, this.deps.smokeTests ?? SMOKE_TESTS)({ executable: exe, version, signal });
       }
-      const ref: InstallRef = { version: release.version, tag: release.tag, releaseId: release.id, target: v.target, digest, assetName: asset.name, installedAt: this.now(), dir, executable: v.executable, executableSize: est.size, executableSha256: await sha256File(exe), installBytes: extracted.totalBytes };
+      const ref: InstallRef = { version, tag: release.tag, releaseId: release.id, target: v.target, digest, assetName: asset.name, installedAt: this.now(), dir, executable, executableSize: est.size, executableSha256: await sha256File(exe), installBytes: extracted.totalBytes };
       await writeFile(path.join(tree, INSTALL_MARKER), JSON.stringify(ref), { mode: 0o600 });
       const final = paths.install(ref);
-      await ensurePrivateDir(path.dirname(final));
       const leased = await readLeases(paths, (r) => this.leaseLive(r.pid, r.host));
       if (await lstat(final).then(() => true, () => false)) {
         if (leased.has(dir)) throw new AssetError("in_use", "that version is running and cannot be replaced now");
         await this.removeDir(paths, dir);
       }
+      await ensurePrivateDir(path.dirname(final));
       await rename(tree, final);
       this.set(id, { state: "installed", progress: { phase: "smokeTesting", receivedBytes: 0 } });
       return ref;
@@ -672,9 +642,7 @@ export class AssetManager {
   }
 
   private async activate(paths: AssetPaths, id: string, st: StoredState, ref: InstallRef): Promise<void> {
-    if (st.active && st.active.dir !== ref.dir) st.previous = st.active;
     st.active = ref;
-    if (st.previous?.dir === ref.dir) delete st.previous;
     await this.save(paths, id, st);
   }
 
@@ -758,6 +726,9 @@ export class AssetManager {
     }
     // The version is out of the install path now; what cannot be deleted yet is left in the trash and swept with the next cleanup.
     await rm(aside, { recursive: true, force: true, maxRetries: 4, retryDelay: 50 }).catch(() => undefined);
+    // the `<version>/<target>` directories above it, when that was their last install (`rmdir` refuses a directory that is not empty)
+    const target = path.dirname(paths.install({ dir }));
+    await rmdir(target).then(() => rmdir(path.dirname(target))).catch(() => undefined);
   }
 
   private leaseLive(pid: number, host: string): boolean {
@@ -765,31 +736,19 @@ export class AssetManager {
     return host !== hostName() || this.lockDeps.isAlive(pid);
   }
 
-  private async gc(paths: AssetPaths, id: string, st: StoredState, report: CleanupReport, purge: boolean): Promise<void> {
+  /** Only the active version is kept; a superseded one stays while a live lease holds it or its grace period lasts. */
+  private async gc(paths: AssetPaths, id: string, st: StoredState, report: CleanupReport): Promise<void> {
+    const active = st.active;
+    if (!active) return;
     const leased = await readLeases(paths, (r) => this.leaseLive(r.pid, r.host));
-    const keep = new Set([st.active?.dir, st.previous?.dir].filter((x): x is string => x !== undefined));
-    const quota = this.maxCacheBytes ?? 600 * MiB;
-    let used = 0;
-    const sizes = new Map<string, number>();
-    for (const r of st.installs) {
+    const grace = this.defs.get(id)?.supersededGraceMs;
+    const recent = grace !== undefined && this.hostFacts().platform !== "win32" && this.now() - active.installedAt < grace;
+    let kept = await dirSize(paths.install(active));
+    for (const r of st.installs.filter((x) => x.dir !== active.dir)) {
       const s = await dirSize(paths.install(r));
-      sizes.set(r.dir, s);
-      if (keep.has(r.dir)) used += s;
-    }
-    const rest = st.installs.filter((r) => !keep.has(r.dir)).sort((a, b) => b.installedAt - a.installedAt);
-    const def = this.defs.get(id);
-    for (const r of rest) {
-      const s = sizes.get(r.dir) ?? 0;
-      if (leased.has(r.dir)) {
-        used += s;
-        report.warnings.push(`${r.version} (${r.target}) is in use and was kept`);
-        continue;
-      }
-      // Past its retention an unprotected version goes even under the size quota; the pinned version is exempt.
-      const pinned = def?.channel === "pinned" && def.releaseTag === r.tag;
-      const aged = !pinned && this.now() - r.installedAt > this.retainMs;
-      if (!purge && !aged && used + s <= quota) {
-        used += s;
+      if (recent || leased.has(r.dir)) {
+        kept += s;
+        if (!recent) report.warnings.push(`${r.version} (${r.target}) is in use and was kept`);
         continue;
       }
       try {
@@ -799,12 +758,11 @@ export class AssetManager {
         report.removed.push(`${r.version} ${r.target}`);
         report.freedBytes += s;
       } catch {
-        used += s;
+        kept += s;
         report.warnings.push(`${r.version} (${r.target}) could not be removed (in use?) and was kept`);
       }
     }
-    if (used > quota) report.warnings.push("the cache is over its size limit but every remaining version is active, previous or in use");
-    report.keptBytes += used;
+    report.keptBytes += kept;
     await this.save(paths, id, st);
   }
 
@@ -831,7 +789,7 @@ export class AssetManager {
 
   private snapshot(id: string, st: StoredState): void {
     const rt = this.runtime.get(id) ?? { state: "missing" as AssetState };
-    rt.snapshot = { ...(st.active ? { active: st.active } : {}), ...(st.previous ? { previous: st.previous } : {}), installs: st.installs, ...(st.lastCheckedAt === undefined ? {} : { lastCheckedAt: st.lastCheckedAt }) };
+    rt.snapshot = { ...(st.active ? { active: st.active } : {}), installs: st.installs, ...(st.lastCheckedAt === undefined ? {} : { lastCheckedAt: st.lastCheckedAt }) };
     this.runtime.set(id, rt);
   }
 
@@ -885,7 +843,6 @@ export class AssetManager {
       ...(target === undefined ? {} : { target }),
       ...(rt.progress ? { progress: rt.progress } : {}),
       ...(snap?.active ? { active: info(snap.active), provenance: provenanceOf(def, snap.active, rt.offline === true) } : {}),
-      ...(snap?.previous ? { previous: info(snap.previous) } : {}),
       installedVersions: (snap?.installs ?? []).map(info).sort((a, b) => compareVersions(b.version, a.version)),
       ...(snap?.lastCheckedAt === undefined ? {} : { lastCheckedAt: snap.lastCheckedAt }),
       ...(rt.offline ? { offline: true } : {}),

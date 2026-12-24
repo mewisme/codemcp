@@ -31,7 +31,7 @@ const sections: Record<string, readonly SectionSpec[]> = {
   "settings.runtimes": [
     { id: "bun", label: () => t("web.forms.sections.bun"), fields: ["eval.bun.enabled", "eval.bun.releaseChannel", "eval.bun.version"] },
     { id: "python", label: () => t("web.forms.sections.python"), fields: ["eval.python.enabled", "eval.python.interpreter"] },
-    { id: "downloads", label: () => t("web.forms.sections.downloads"), fields: ["assets.autoDownload", "assets.updateCheckIntervalHours", "assets.maxCacheSizeMB"] },
+    { id: "downloads", label: () => t("web.forms.sections.downloads"), fields: ["assets.autoDownload", "assets.updateCheckIntervalHours"] },
   ],
   "settings.terminal": [
     { id: "cleanup", label: () => t("web.forms.sections.cleanup"), fields: ["terminal.cleanup.enabled", "terminal.cleanup.maxCompleted", "terminal.cleanup.successTtlMinutes", "terminal.cleanup.failureTtlMinutes", "terminal.cleanup.onDeactivate"] },

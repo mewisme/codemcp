@@ -45,7 +45,7 @@ export interface ZipInspection {
   declaredBytes: number;
 }
 
-const unsafe = (why: string): AssetError => new AssetError("unsafe_archive", `the archive was refused: ${why}`);
+export const unsafe = (why: string): AssetError => new AssetError("unsafe_archive", `the archive was refused: ${why}`);
 
 const CRC_TABLE = (() => {
   const t = new Uint32Array(256);
@@ -81,7 +81,7 @@ interface Entry {
 const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
 
 /** Validates one entry name; returns its segments. Names are compared as given, never normalised into safety. */
-function segmentsOf(name: string, lim: ExtractLimits): string[] {
+export function segmentsOf(name: string, lim: ExtractLimits): string[] {
   if (name.length === 0) throw unsafe("an entry has no name");
   // eslint-disable-next-line no-control-regex
   if (/[\u0000-\u001f\u007f:\\*?"<>|]/.test(name)) throw unsafe("an entry name has a forbidden character");

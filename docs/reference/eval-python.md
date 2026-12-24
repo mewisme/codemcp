@@ -15,7 +15,7 @@ The first usable candidate wins:
 3. The project's `.venv` or `venv` (it must contain `pyvenv.cfg`) in the workspace folder that contains the cell's directory.
 4. `python3`, then `python` on `PATH`, then the Windows launcher `py -3`. The Microsoft Store stub in `WindowsApps` is skipped.
 
-Each candidate is asked for its version with a bounded (8 s) probe that never goes through a shell; results are cached by the executable's path, size and modification time. **Supported: CPython 3.9 to 3.14.** Other versions and other implementations (PyPy) are reported as unavailable. CodeMCP never downloads or installs Python; when nothing is found the status says so (without any path) and the rest of the extension, including the Bun runtime, is unaffected.
+Each candidate is asked for its version with a bounded (8 s) probe that never goes through a shell; results are cached by the executable's path, size and modification time. **Supported: CPython 3.9 to 3.14.** Other versions and other implementations (PyPy) are reported as unavailable. When no interpreter is configured and none of these is usable, CodeMCP downloads the newest supported CPython from the [`astral-sh/python-build-standalone`](https://github.com/astral-sh/python-build-standalone) releases (`install_only_stripped` builds), verified, kept up to date and kept from cleanup while a kernel runs on it (source `managed`). It follows `codemcp.assets.autoDownload`; with it off and nothing downloaded, the status says why (without any path) and the rest of the extension, including the Bun runtime, is unaffected. See [Runtimes & Assets](../guides/runtimes-and-assets.md#python).
 
 ## How the kernel runs
 

@@ -32,11 +32,10 @@ Cấu hình CodeMCP ngay trong VS Code: **Control Center → Settings** sửa m�
 | `codemcp.providers.verifyInContext` | boolean | `true` | machine | Cho phép **Check** xác minh composer có hiện trong tab đăng nhập của bạn; không đọc nội dung trang/cookie/token. |
 | `codemcp.assets.autoDownload` | boolean | `true` | machine | Tự tải Bun từ release `oven-sh/bun` chính thức vào private storage, xác minh SHA-256 GitHub. Tắt thì không tự tải, bản đã cài vẫn chạy. |
 | `codemcp.assets.updateCheckIntervalHours` | integer 1–720 | `24` | machine | Số giờ tin kết quả truy vấn latest release trước khi hỏi lại GitHub (latest channel). |
-| `codemcp.assets.maxCacheSizeMB` | integer 100–20480 | `600` | machine | Dung lượng cache runtime tải về; xóa phiên bản cũ vượt mức nhưng giữ bản active và previous. |
 | `codemcp.eval.bun.enabled` | boolean | `true` | machine | Cho phép JS/TS eval; tắt dừng Bun kernel và Bun download. |
 | `codemcp.eval.bun.releaseChannel` | `latest` \| `pinned` \| `installed` | `latest` | machine | `latest` theo bản chính thức mới nhất; `pinned` đúng version cấu hình; `installed` không tải. |
 | `codemcp.eval.bun.version` | string | `""` | machine | Version Bun được pin, ví dụ `1.2.3`, `v1.2.3`, `bun-v1.2.3`. |
-| `codemcp.eval.python.enabled` | boolean | `true` | machine | Cho phép Python eval; tắt sẽ dừng Python kernel. CodeMCP không cài Python. |
+| `codemcp.eval.python.enabled` | boolean | `true` | machine | Cho phép Python eval; tắt sẽ dừng Python kernel. Máy không có Python dùng được thì CodeMCP tải một bản. |
 | `codemcp.eval.python.interpreter` | string | `""` | machine | Full path interpreter Python; trống thì tự tìm, có giá trị thì chỉ dùng candidate đó. |
 | `codemcp.ast.downloadGrammars` | boolean | `true` | machine | Cho phép `ast_grammar_install` tải grammar WebAssembly đã pin khi được phê duyệt. |
 | `codemcp.problems.hover` | boolean | `true` | machine | Thêm liên kết "Sao chép prompt cho CodeMCP" vào hover của lỗi và cảnh báo. |
@@ -109,7 +108,7 @@ Trong Command Palette, lệnh có tiền tố `CodeMCP:`. Các identifier đư�
 | --- | --- |
 | Trạng thái và workspace | `codemcp.showStatus`, `codemcp.controlCenter.open`, `codemcp.pickWorkspace`, `codemcp.activateHere`, `codemcp.deactivate`, `codemcp.reconcile`, `codemcp.restartGateway`, `codemcp.views.refresh`, `codemcp.diagnostics.copy`, `codemcp.settings.open` |
 | Operations và phân quyền | `codemcp.operations.show`, `codemcp.operations.stop`, `codemcp.operations.stopEligibleAndDeactivate`, `codemcp.terminals.open`, `codemcp.terminals.cleanup`, `codemcp.logs.open`, `codemcp.logs.clear`, `.clearWorkspace`, `.clearAll`, `codemcp.permissions.setMode`, `codemcp.permissions.reset` |
-| Runtimes | `codemcp.runtimes.retry`, `.reinstall`, `.rollback`, `.cleanup`, `.cancelInstall`, `.stopKernel`, `.resetKernel` (the last two are reached from the Runtimes & Assets page only) |
+| Runtimes | `codemcp.runtimes.retry`, `.reinstall`, `.cleanup`, `.cancelInstall`, `.stopKernel`, `.resetKernel` (the last two are reached from the Runtimes & Assets page only) |
 | Local MCP | `codemcp.localHttp.enable`, `codemcp.localHttp.disable`, `codemcp.mcp.copyConnection` |
 | OpenAI Tunnel | `codemcp.openai.setCredential`, `.removeCredential`, `.enable`, `.disable`, `.test`, `.reconnect` |
 | Cloudflare | `codemcp.cloudflare.setNamedToken`, `.removeNamedToken`, `.startQuick`, `.stopQuick`, `.named.enable`, `.named.disable`, `.named.reconnect` |

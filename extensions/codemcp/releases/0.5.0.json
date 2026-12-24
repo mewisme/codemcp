@@ -24,13 +24,19 @@
     {
       "en": "Optional, off by default: anonymous telemetry and support reports.",
       "vi": "Tuỳ chọn, mặc định tắt: telemetry ẩn danh và báo cáo hỗ trợ."
+    },
+    {
+      "en": "Camoufox, Bun and Python update themselves to the latest version and old versions are deleted; Python is downloaded when the machine has none.",
+      "vi": "Camoufox, Bun và Python tự cập nhật lên bản mới nhất và xoá bản cũ; Python được tải khi máy chưa có."
     }
   ],
   "actions": [
     {
       "id": "mcp-mode",
       "type": "openSetting",
-      "params": { "setting": "codemcp.mcp.mode" },
+      "params": {
+        "setting": "codemcp.mcp.mode"
+      },
       "title": {
         "en": "Keep code mode, or switch to direct if your client needs every tool listed",
         "vi": "Giữ code mode, hoặc chuyển sang direct nếu client cần thấy mọi tool"
@@ -39,13 +45,20 @@
     {
       "id": "mcp-modes-guide",
       "type": "openDoc",
-      "params": { "path": "docs/reference/mcp-modes.md" },
-      "title": { "en": "Read how code mode works", "vi": "Đọc cách code mode hoạt động" }
+      "params": {
+        "path": "docs/reference/mcp-modes.md"
+      },
+      "title": {
+        "en": "Read how code mode works",
+        "vi": "Đọc cách code mode hoạt động"
+      }
     },
     {
       "id": "telegram-switch",
       "type": "openRoute",
-      "params": { "route": "telegram" },
+      "params": {
+        "route": "telegram"
+      },
       "title": {
         "en": "Optional: allow an owner account to switch workspaces from Telegram",
         "vi": "Tuỳ chọn: cho phép tài khoản owner chuyển workspace từ Telegram"

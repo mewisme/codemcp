@@ -59,6 +59,10 @@ impl Browser {
         if options.headless {
             args.push("--headless".into());
         }
+        // On Windows the program is a Firefox launcher that may exit at once; this keeps it running for as long as the browser.
+        if cfg!(windows) {
+            args.push("--wait-for-browser".into());
+        }
         args.extend(options.args.iter().cloned());
         args.push("-silent".into());
         let spawned = spawn(&SpawnSpec {

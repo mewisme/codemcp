@@ -220,9 +220,9 @@ describe("ETag, TTL, rate limits and offline behaviour", () => {
     expect(env.gh.count("api.github.com")).toBe(2);
   });
 
-  it("installs a newer release when the answer changed and keeps the old one as last-known-good", async () => {
+  it("installs a newer release when the answer changed and deletes the superseded one", async () => {
     env.gh.add(rel("1.4.5", 1));
-    await env.mgr.ensure("bun");
+    const old = await env.mgr.ensure("bun");
     env.gh.add(rel("1.5.0", 2));
     env.gh.etag = 'W/"etag-2"';
     env.clock.t += 2 * DAY;
@@ -230,12 +230,9 @@ describe("ETag, TTL, rate limits and offline behaviour", () => {
     expect(h.version).toBe("1.5.0");
     const st = await env.mgr.status("bun");
     expect(st.active?.version).toBe("1.5.0");
-    expect(st.previous?.version).toBe("1.4.5");
-    expect(st.installedVersions.map((v) => v.version)).toEqual(["1.5.0", "1.4.5"]);
-    const back = await env.mgr.rollback("bun");
-    expect(back.version).toBe("1.4.5");
-    expect((await env.mgr.ensure("bun", { channel: "installed" })).version).toBe("1.4.5");
-    expect((await env.mgr.status("bun")).previous?.version).toBe("1.5.0");
+    expect(st.installedVersions.map((v) => v.version)).toEqual(["1.5.0"]);
+    expect(existsSync(old.path)).toBe(false);
+    expect(readdirSync(join(env.root, "bun")).filter((n) => !n.startsWith(".")).sort()).toEqual(["1.5.0", "state.json"]);
   });
 
   it("falls back to the installed version on a 403 rate limit and does not hammer GitHub afterwards", async () => {
@@ -334,13 +331,14 @@ describe("targets", () => {
       [host("darwin", "arm64"), ["bun-darwin-aarch64.zip"]],
     ];
     for (const [h, names] of table) {
-      expect(variantsFor(BUN, h).map((v) => v.assetName), `${h.platform} ${h.arch}`).toEqual(names);
+      expect(variantsFor(BUN, h).map((v) => v.assetName as string), `${h.platform} ${h.arch}`).toEqual(names);
       for (const n of names) expect(PUBLISHED.has(n), n).toBe(true);
     }
     for (const v of Object.values(BUN.targets).flat()) {
-      expect(v.root).toBe(v.assetName.replace(/\.zip$/, ""));
-      expect(v.executable).toBe(v.assetName.includes("windows") ? "bun.exe" : "bun");
-      expect(PUBLISHED.has(v.assetName)).toBe(true);
+      const name = v.assetName as string;
+      expect(v.root).toBe(name.replace(/\.zip$/, ""));
+      expect(v.executable).toBe(name.includes("windows") ? "bun.exe" : "bun");
+      expect(PUBLISHED.has(name)).toBe(true);
     }
   });
 
@@ -520,53 +518,34 @@ describe("leases, cleanup, repair and storage", () => {
     }
   };
 
-  it("keeps a leased version through cleanup and removes it once released", async () => {
+  it("deletes superseded versions at once but keeps a leased one until it is released", async () => {
     await releaseVersions(["1.0.0"]);
     const old = await env.mgr.ensure("bun", { lease: true });
     await releaseVersions(["1.1.0", "1.2.0", "1.3.0"]);
-    const report = await env.mgr.cleanup("bun", { purge: true });
+    const versions = async (): Promise<string[]> => (await env.mgr.status("bun")).installedVersions.map((v) => v.version);
+    expect(await versions()).toEqual(["1.3.0", "1.0.0"]);
+    expect((await env.mgr.cleanup("bun")).warnings.join()).toMatch(/1\.0\.0.*in use/);
     expect(existsSync(old.path)).toBe(true);
-    expect(report.warnings.join()).toMatch(/1\.0\.0.*in use/);
-    expect(report.removed.some((r) => r.startsWith("1.1.0"))).toBe(true);
-    expect((await env.mgr.status("bun")).installedVersions.map((v) => v.version).sort()).toEqual(["1.0.0", "1.2.0", "1.3.0"]);
     await old.lease!.release();
-    const after = await env.mgr.cleanup("bun", { purge: true });
+    const after = await env.mgr.cleanup("bun");
     expect(after.removed.some((r) => r.startsWith("1.0.0"))).toBe(true);
     expect(existsSync(old.path)).toBe(false);
-    expect((await env.mgr.status("bun")).installedVersions.map((v) => v.version)).toEqual(["1.3.0", "1.2.0"]);
+    expect(await versions()).toEqual(["1.3.0"]);
   });
 
   it("ignores a lease whose process is gone", async () => {
     await releaseVersions(["1.0.0"]);
     const m = env.make({ isLeaseLive: () => true });
     const old = await m.ensure("bun", { lease: true });
-    await releaseVersions(["1.1.0", "1.2.0"]);
-    expect((await m.cleanup("bun", { purge: true })).warnings.join()).toContain("in use");
+    await releaseVersions(["1.1.0"]);
+    expect((await m.cleanup("bun")).warnings.join()).toContain("in use");
     const dead = env.make({ isLeaseLive: () => false });
-    const r = await dead.cleanup("bun", { purge: true });
+    const r = await dead.cleanup("bun");
     expect(r.removed.some((x) => x.startsWith("1.0.0"))).toBe(true);
     expect(existsSync(old.path)).toBe(false);
   });
 
-  it("evicts oldest unprotected versions beyond the quota, never the active or previous one, and warns when over quota", async () => {
-    const m = env.make({ maxCacheBytes: 1 });
-    env.mgr.dispose();
-    env.gh.add(rel("1.0.0", 1));
-    await m.ensure("bun");
-    for (const [v, i] of [["1.1.0", 2], ["1.2.0", 3], ["1.3.0", 4]] as const) {
-      env.gh.add(rel(v, i));
-      env.gh.etag = `W/"${v}"`;
-      env.clock.t += 2 * DAY;
-      await m.ensure("bun");
-    }
-    const st = await m.status("bun");
-    expect(st.installedVersions.map((v) => v.version)).toEqual(["1.3.0", "1.2.0"]);
-    const report = await m.cleanup("bun");
-    expect(report.warnings.join()).toMatch(/over its size limit/);
-    expect(existsSync((await m.ensure("bun", { channel: "installed" })).path)).toBe(true);
-  });
-
-  it("repair verifies the active install by content, rolls back to an intact previous one, else reinstalls", async () => {
+  it("repair verifies the active install by content, reinstalls a damaged one", async () => {
     env.gh.add(rel("1.4.5", 1));
     const h = await env.mgr.ensure("bun");
     expect(await env.mgr.repair("bun")).toEqual({ action: "none" });
@@ -584,8 +563,8 @@ describe("leases, cleanup, repair and storage", () => {
     env.clock.t += 2 * DAY;
     const v2 = await env.mgr.ensure("bun");
     writeFileSync(v2.path, Buffer.alloc(3));
-    expect(await env.mgr.repair("bun")).toEqual({ action: "rolledBack" });
-    expect((await env.mgr.ensure("bun", { channel: "installed" })).version).toBe("1.4.5");
+    expect(await env.mgr.repair("bun")).toEqual({ action: "reinstalled" });
+    expect((await env.mgr.ensure("bun", { channel: "installed" })).version).toBe("1.5.0");
   });
 
   it("reinstall downloads again and replaces the same version in place unless it is leased", async () => {
@@ -698,7 +677,7 @@ describe("channels", () => {
   });
 
   it("only knows the bundled definitions", async () => {
-    await expect(env.mgr.ensure("python")).rejects.toMatchObject({ code: "unknown_asset" });
+    await expect(env.mgr.ensure("deno")).rejects.toMatchObject({ code: "unknown_asset" });
     expect(() => createAssetManager({ root: env.root, definitions: [{ ...BUN, id: "../escape" }] })).toThrow();
   });
 });

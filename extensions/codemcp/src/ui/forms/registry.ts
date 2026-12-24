@@ -93,7 +93,6 @@ export const FIELDS: readonly FieldDef[] = [
   { id: "eval.python.interpreter", kind: "text", get label() { return t("forms.registry.python_interpreter"); }, get help() { return t("forms.registry.the_full_path_of_the_python"); }, storage: config("eval.python.interpreter", ""), impact: "live", pick: "file", maxLength: 1024, get placeholder() { return t("forms.registry.empty_find_python_automatically"); }, check: (v) => { const s = asString(v).trim(); return s === "" || (noControl(s) && (/^[A-Za-z]:[\\/]/.test(s) || s.startsWith("/") || s.startsWith("\\\\")) && !/(^|[\\/])\.\.([\\/]|$)/.test(s)) ? undefined : t("forms.registry.enter_the_full_path_of_the"); } },
   { id: "assets.autoDownload", kind: "boolean", get label() { return t("forms.registry.download_runtime_programs_automatically"); }, get help() { return t("forms.registry.download_the_programs_codemcp_needs_currently"); }, storage: config("assets.autoDownload", true), impact: "live" },
   { id: "assets.updateCheckIntervalHours", kind: "number", get label() { return t("forms.registry.update_check_interval_hours"); }, get help() { return t("forms.registry.how_long_a_looked_up_latest"); }, storage: config("assets.updateCheckIntervalHours", LIMITS.updateCheckIntervalHours.default), impact: "live", min: LIMITS.updateCheckIntervalHours.min, max: LIMITS.updateCheckIntervalHours.max, integer: true, step: 6 },
-  { id: "assets.maxCacheSizeMB", kind: "number", get label() { return t("forms.registry.largest_download_cache_mb"); }, get help() { return t("forms.registry.older_downloaded_versions_are_removed_beyond"); }, storage: config("assets.maxCacheSizeMB", LIMITS.maxCacheSizeMB.default), impact: "live", min: LIMITS.maxCacheSizeMB.min, max: LIMITS.maxCacheSizeMB.max, integer: true, step: 100 },
 
   { id: "terminal.cleanup.enabled", kind: "boolean", get label() { return t("forms.registry.close_finished_terminals_automatically"); }, get help() { return t("forms.registry.close_the_terminals_of_finished_commands"); }, storage: config("terminal.cleanup.enabled", true), impact: "live" },
   { id: "terminal.cleanup.maxCompleted", kind: "number", get label() { return t("forms.registry.finished_terminals_to_keep"); }, get help() { return t("forms.registry.how_many_terminals_of_finished_commands"); }, storage: config("terminal.cleanup.maxCompleted", TERMINAL_LIMITS.maxCompleted.default), impact: "live", min: TERMINAL_LIMITS.maxCompleted.min, max: TERMINAL_LIMITS.maxCompleted.max, integer: true, step: 1, showWhen: { field: "terminal.cleanup.enabled", equals: true } },
@@ -159,7 +158,7 @@ export const FORMS: readonly FormDef[] = [
   {
     id: "settings.runtimes", get title() { return t("forms.registry.runtimes_and_downloads"); }, confirms: [],
     get description() { return t("forms.registry.what_the_eval_tool_runs_on"); },
-    fields: ["eval.bun.enabled", "eval.bun.releaseChannel", "eval.bun.version", "eval.python.enabled", "eval.python.interpreter", "assets.autoDownload", "assets.updateCheckIntervalHours", "assets.maxCacheSizeMB"],
+    fields: ["eval.bun.enabled", "eval.bun.releaseChannel", "eval.bun.version", "eval.python.enabled", "eval.python.interpreter", "assets.autoDownload", "assets.updateCheckIntervalHours"],
   },
   {
     id: "settings.terminal", get title() { return t("forms.registry.terminal_management"); }, confirms: [],

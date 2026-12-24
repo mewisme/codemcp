@@ -4,10 +4,6 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 
 ## Unreleased
 
-### Fixed
-
-- Installing or updating the Camoufox browser on Windows no longer fails its health check with a "Couldn't load XPCOM" dialog or leaves a browser process behind.
-
 ## 0.5.0 - 2026-12-24
 
 ### Added
@@ -19,17 +15,25 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 - **MCP code mode (now the default)**: MCP clients see `search` (find CodeMCP tools by what they do), `execute` (run Python, JavaScript or TypeScript, or call any tool with `action: "call"`) and `approval_wait`, so the tool list costs much less context. Every call keeps the target tool's own permissions and approval. It is inspired by Cloudflare's discovery and code execution model but runs on CodeMCP's local runtimes, not Cloudflare Workers, and code is not sandboxed. Setting `codemcp.mcp.mode` (`direct` lists every tool as before); the Control Center shows the mode and whether clients must reconnect. See `docs/reference/mcp-modes.md`.
 - **Problem prompts**: from an error or warning (hover link, Quick Fix, command) or from a stack trace in the terminal, editor or clipboard, copy a short prompt for the agent connected over MCP. The new read-only tool `problem_trace` (also `codemcp://problems`) gives it the code, definitions, references, uncommitted diff and last editor of that line. Setting `codemcp.problems.hover`. `get_diagnostics` now also returns the end of each range and related locations.
 - **Opt-in telemetry and support reports**: setting `codemcp.telemetry.enabled` (off by default; one modal question in a release build, and VS Code's own telemetry switch must allow it too) lets the gateway send anonymous counts to the maintainer: runtime start/stop, one `operation.completed` per tool (name, category, outcome code, duration), approvals, install, bootstrap and lost-link events, with a random install id and never content, paths, arguments, URLs or names. **CodeMCP: Send Support Report...** builds a metadata-only zip, opens it in the editor for you to read, then sends or saves it. Builds without `CODEMCP_TELEMETRY_URL` / `CODEMCP_DIAGNOSTICS_URL` never send. See `docs/guides/telemetry-and-support-reports.md`.
+- **Python when the machine has none**: if no usable Python 3.9 to 3.14 is found (configured, active environment, project `.venv`, system), CodeMCP downloads CPython from the `astral-sh/python-build-standalone` releases, verifies it like its other downloads and keeps it up to date. It follows `codemcp.assets.autoDownload` and `codemcp.eval.python.enabled`, and has its own section on Runtimes & Assets.
 
 ### Changed
 
+- The Camoufox browser is no longer pinned to 152: the newest release that is not a prerelease is installed and kept up to date, downloaded from `mewisme/camoucat-mirror`, an unmodified copy of the publisher's releases. The download is now about 1.3 GB (2.6 GB on disk).
 - **`eval` is now `execute`** (also `execute_sessions`, `execute_status`, `execute_interrupt`, `execute_reset`). The old names no longer work; the `codemcp.eval.*` settings, `codemcp://` resource addresses and stored agent tool policies are unaffected.
 - Because code mode is the default, connected MCP clients must reconnect after updating; set `codemcp.mcp.mode` to `direct` if a client needs every tool listed.
 - The docs no longer say "no telemetry": it exists, is off by default and is described in the new guide.
+- Downloaded programs on the latest channel (Camoufox, Bun, Python) are now updated on their own, also in a window that stays open, and only the version in use is kept: an older one is deleted once nothing runs it (on macOS and Linux an older browser stays for a day).
 
 ### Fixed
 
+- Installing or updating the Camoufox browser on Windows no longer fails its health check with a "Couldn't load XPCOM" dialog or leaves a browser process behind.
 - Telegram: old buttons no longer all stop working when many were sent, an expired menu button refreshes its screen, messages dropped by the rate limit get one reply, and approval messages left open by a gateway restart say so.
 - Updated the bundled WebAssembly runtime (wasmtime 36.0.25) for its security fixes.
+
+### Removed
+
+- **Roll Back** for downloaded programs (button and command), and the setting `codemcp.assets.maxCacheSizeMB`: older versions are no longer kept.
 
 ## 0.4.0 - 2026-12-17
 

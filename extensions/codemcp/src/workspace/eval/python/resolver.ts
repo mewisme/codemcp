@@ -1,4 +1,4 @@
-// Finds the CPython interpreter a kernel runs on. It never downloads or installs anything and never goes through a shell:
+// Finds the CPython interpreter a kernel runs on. It never downloads or installs anything (the fallback of `managed.ts` does) and never goes through a shell:
 // candidates are absolute executables, asked for their version with a bounded `-c` probe, and cached by file identity.
 import { execFile } from "node:child_process";
 import { accessSync, constants, existsSync, realpathSync, statSync } from "node:fs";
@@ -8,7 +8,7 @@ import { delimiter, isAbsolute, join, relative } from "node:path";
 export const MIN_PYTHON: readonly [number, number] = [3, 9];
 export const MAX_PYTHON: readonly [number, number] = [3, 14];
 
-export type InterpreterSource = "configured" | "active-env" | "project" | "system";
+export type InterpreterSource = "configured" | "active-env" | "project" | "system" | "managed";
 
 export interface ConfiguredInterpreter {
   path: string;

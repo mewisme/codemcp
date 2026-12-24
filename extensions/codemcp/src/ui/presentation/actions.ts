@@ -152,7 +152,6 @@ export const ACTIONS = {
   "backends.routing.setEffort": cmd("codemcp.backends.routing.setEffort"),
   "runtimes.retry": cmd("codemcp.runtimes.retry", "asset"),
   "runtimes.reinstall": cmd("codemcp.runtimes.reinstall", "asset"),
-  "runtimes.rollback": cmd("codemcp.runtimes.rollback", "asset"),
   "runtimes.cleanup": cmd("codemcp.runtimes.cleanup", "asset"),
   "runtimes.cancelInstall": cmd("codemcp.runtimes.cancelInstall", "asset"),
   "runtimes.stopKernel": cmd("codemcp.runtimes.stopKernel", "kernel"),

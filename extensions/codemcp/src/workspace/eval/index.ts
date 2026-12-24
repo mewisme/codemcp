@@ -1,11 +1,11 @@
 // Eval: retained Python and Bun kernels behind one manager. `createEvalHost` is the single place that decides which backends exist.
 import { join } from "node:path";
 import { ProtocolError } from "@codemcp/protocol";
-import type { AssetHandle, EnsureOptions } from "../assets/types.js";
+import type { AssetManager } from "../assets/index.js";
 import { BUN_WORKER_RELATIVE_PATH, bunResolverFromAssets, createBunBackend } from "./bun/index.js";
 import type { ToolBridge } from "./bridge.js";
 import { EvalManager, type EvalLimits } from "./manager.js";
-import { BUNDLED_RUNNER, createPythonBackend, type PythonBackendDeps } from "./python/index.js";
+import { BUNDLED_RUNNER, createPythonBackend, pythonResolverFromAssets, type PythonBackendDeps } from "./python/index.js";
 import type { EvalBackend, EvalRuntime } from "./types.js";
 
 export { EvalManager, DEFAULT_LIMITS, scrubReason, type EvalCall, type EvalLimits, type EvalManagerDeps, type EvalOutput, type KernelOverview, type SessionInfo, type StopOutcome } from "./manager.js";
@@ -20,8 +20,8 @@ export interface EvalHostDeps {
   storageDir: string | undefined;
   /** The extension's own folder: the bundled Python runner and the Bun worker are looked up below it. */
   extensionDir: string;
-  /** The Asset Manager that provisions Bun; without it the JavaScript runtime reports itself unavailable. */
-  assets?: { ensure(id: string, o?: EnsureOptions): Promise<AssetHandle> } | undefined;
+  /** The Asset Manager that provisions Bun and, on a machine without one, Python; without it only an installed Python works. */
+  assets?: Pick<AssetManager, "ensure" | "status"> | undefined;
   workspaceRoots?: (() => readonly string[]) | undefined;
   isTrusted?: (() => boolean) | undefined;
   /** Extra options of the Python backend (a configured interpreter, limits). */
@@ -59,6 +59,7 @@ export function createEvalHost(deps: EvalHostDeps): EvalManager {
       ...(deps.baseEnv !== undefined ? { env: deps.baseEnv } : {}),
       ...(deps.workspaceRoots !== undefined ? { workspaceRoots: deps.workspaceRoots } : {}),
       ...(deps.isTrusted !== undefined ? { trustWorkspace: deps.isTrusted } : {}),
+      ...(deps.assets ? { managed: pythonResolverFromAssets(deps.assets) } : {}),
       ...deps.python,
     }), () => deps.enabled?.("python") ?? true),
     bun: gated(createBunBackend({ resolveBun: deps.assets ? bunResolverFromAssets(deps.assets) : unavailable, workerPath: join(deps.extensionDir, BUN_WORKER_RELATIVE_PATH) }), () => deps.enabled?.("bun") ?? true),

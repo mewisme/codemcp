@@ -19,8 +19,9 @@ export interface ResolvedAsset {
   url: string;
 }
 
-const MAX_METADATA_BYTES = 4 * 1024 * 1024;
-const MAX_ASSETS = 1000;
+// python-build-standalone lists about a thousand assets per release.
+const MAX_METADATA_BYTES = 8 * 1024 * 1024;
+const MAX_ASSETS = 4000;
 const DIGEST = /^sha256:([0-9a-fA-F]{64})$/;
 
 const bad = (why: string): AssetError => new AssetError("metadata_invalid", `the release metadata is not usable: ${why}`);
@@ -31,6 +32,13 @@ const repoPath = (d: AssetDefinition): string => `${d.source.owner}/${d.source.r
 /** The one URL a release asset may be downloaded from, rebuilt from the definition and the validated tag. */
 export function expectedDownloadUrl(d: AssetDefinition, tag: string, name: string): string {
   return `https://github.com/${repoPath(d)}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(name)}`;
+}
+
+/** For a definition that picks by pattern, only the assets it could ever pick are kept (and cached): a release may list hundreds of others. */
+function wanted(d: AssetDefinition): (name: string) => boolean {
+  const patterns = Object.values(d.targets).flatMap((list) => list.map((v) => v.assetName));
+  if (!patterns.every((p): p is RegExp => p instanceof RegExp)) return () => true;
+  return (name) => patterns.some((p) => p.test(name));
 }
 
 /** Validates GitHub's release JSON against the definition. Everything a later step trusts is checked here. */
@@ -51,6 +59,7 @@ export function parseRelease(json: unknown, d: AssetDefinition, expectTag?: stri
   const raw = json["assets"];
   if (!Array.isArray(raw) || raw.length > MAX_ASSETS) throw bad("no asset list");
   const assets: ResolvedAsset[] = [];
+  const keep = wanted(d);
   for (const a of raw as unknown[]) {
     if (!isObj(a)) throw bad("an asset is not an object");
     const name = a["name"];
@@ -63,6 +72,7 @@ export function parseRelease(json: unknown, d: AssetDefinition, expectTag?: stri
     if (a["state"] !== undefined && a["state"] !== "uploaded") continue; // an unfinished upload is not an asset yet
     if (url !== expectedDownloadUrl(d, tag, name)) throw new AssetError("tag_mismatch", "an asset's download address does not belong to this release");
     if (digest !== undefined && digest !== null && typeof digest !== "string") throw bad("an asset has a malformed digest");
+    if (!keep(name)) continue;
     assets.push({ name, size, digest: typeof digest === "string" ? digest : undefined, url });
   }
   return { id, tag, version, assets };
@@ -74,6 +84,22 @@ export function pickAsset(r: ResolvedRelease, name: string): ResolvedAsset {
   if (hits.length === 0) throw new AssetError("asset_not_found", "the release has no build for this system");
   if (hits.length > 1) throw new AssetError("ambiguous_asset", "the release lists the same asset more than once");
   return hits[0]!;
+}
+
+/**
+ * The asset a build names and the version of the program in it: `{version}` in a plain name is the release's version; a pattern picks
+ * the highest version the release carries.
+ */
+export function chooseAsset(r: ResolvedRelease, name: string | RegExp): { asset: ResolvedAsset; version: string } {
+  if (typeof name === "string") return { asset: pickAsset(r, name.replaceAll("{version}", r.version)), version: r.version };
+  let best: string | undefined;
+  let bestName = "";
+  for (const a of r.assets) {
+    const v = name.exec(a.name)?.[1];
+    if (v !== undefined && (best === undefined || compareVersions(v, best) > 0)) [best, bestName] = [v, a.name];
+  }
+  if (best === undefined) throw new AssetError("asset_not_found", "the release has no build for this system");
+  return { asset: pickAsset(r, bestName), version: best };
 }
 
 /** `sha256:<64 hex>` → lowercase hex. Anything else (missing included) fails closed. */
@@ -112,13 +138,18 @@ export const downloadHosts = (): readonly string[] => GITHUB_DOWNLOAD_HOSTS;
 /** Numeric parts of a version (`1.4.5`, `152.0.4-beta.30`): the digit runs in order, words ignored. Versions come from a validated tag pattern. */
 const numbers = (v: string): number[] => (v.match(/\d+/g) ?? []).map(Number);
 
-/** Stable comparison of validated versions: part by part, a missing part counts as 0. */
+/**
+ * Stable comparison of validated versions: the part before `-` first, then the part after it, each number by number with a missing
+ * one counting as 0. Taken apart so that `159.0.1-beta.49` is newer than `159.0-beta.50`.
+ */
 export function compareVersions(a: string, b: string): number {
-  const pa = numbers(a);
-  const pb = numbers(b);
-  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
-    if (d !== 0) return d < 0 ? -1 : 1;
+  const [coreA = "", restA = ""] = a.split("-");
+  const [coreB = "", restB = ""] = b.split("-");
+  for (const [pa, pb] of [[numbers(coreA), numbers(coreB)], [numbers(restA), numbers(restB)]] as const) {
+    for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+      const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+      if (d !== 0) return d < 0 ? -1 : 1;
+    }
   }
   return 0;
 }

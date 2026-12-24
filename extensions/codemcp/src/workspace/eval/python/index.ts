@@ -1,11 +1,13 @@
-// The CPython Eval backend: finds an interpreter (never installs one) and starts retained kernels on it.
+// The CPython Eval backend: finds an interpreter of the machine, else the one CodeMCP downloads, and starts retained kernels on it.
 import { ProtocolError } from "@codemcp/protocol";
 import type { BackendStatus, EvalBackend, KernelHandle, KernelSpec } from "../types.js";
 import { PythonKernel } from "./kernel.js";
+import type { ManagedPython, ManagedPythonResolver } from "./managed.js";
 import { InterpreterResolver, type ConfiguredInterpreter, type Resolution } from "./resolver.js";
 
 export { InterpreterResolver, SUPPORTED_RANGE, type ConfiguredInterpreter, type Interpreter, type Resolution } from "./resolver.js";
 export { PythonKernel } from "./kernel.js";
+export { pythonResolverFromAssets, type ManagedPython, type ManagedPythonResolver } from "./managed.js";
 
 /** Where the packaged runner lives, relative to the extension folder (`scripts/bundle.mjs` copies it there). */
 export const BUNDLED_RUNNER = "dist/eval/python/runner.py";
@@ -31,33 +33,44 @@ export interface PythonBackendDeps {
   hostMaxFrameBytes?: number;
   startupTimeoutMs?: number;
   resolver?: InterpreterResolver;
+  /** The downloaded interpreter used when the machine has no usable one (never instead of a configured one). */
+  managed?: ManagedPythonResolver;
 }
 
 export interface PythonBackend extends EvalBackend {
-  /** The interpreter a kernel started in `cwd` would use, and why none is available when it is not. */
-  resolve(cwd?: string): Promise<Resolution>;
+  /** The interpreter a kernel started in `cwd` would use, and why none is available when it is not. Downloads nothing. */
+  resolve(cwd?: string): Promise<Resolution | ManagedPython>;
 }
 
 export function createPythonBackend(deps: PythonBackendDeps): PythonBackend {
   const resolver = deps.resolver ?? new InterpreterResolver();
   const roots = (): readonly string[] => deps.workspaceRoots?.() ?? [];
-  const resolve = (cwd?: string): Promise<Resolution> =>
-    resolver.resolve({ configured: deps.configured?.(), env: deps.env ?? process.env, roots: roots(), cwd, trustWorkspace: deps.trustWorkspace?.() ?? false });
+  const find = async (cwd: string | undefined, signal: AbortSignal, download: boolean): Promise<Resolution | ManagedPython> => {
+    const configured = deps.configured?.();
+    const own = await resolver.resolve({ configured, env: deps.env ?? process.env, roots: roots(), cwd, trustWorkspace: deps.trustWorkspace?.() ?? false });
+    // A configured interpreter is the user's choice: when it is broken that is said, not papered over with another one.
+    if (own.ok || configured !== undefined || !deps.managed) return own;
+    const managed = await deps.managed(signal, download);
+    return managed.ok ? managed : { ...managed, reason: `${own.reason}; ${managed.reason}` };
+  };
+  const resolve = (cwd?: string): Promise<Resolution | ManagedPython> => find(cwd, new AbortController().signal, false);
 
   return {
     runtime: "python",
     resolve,
     async probe(signal: AbortSignal): Promise<BackendStatus> {
-      const r = await resolve();
+      const r = await find(undefined, signal, false);
       if (signal.aborted) return { runtime: "python", state: "unavailable", reason: "the check was cancelled", retryable: true };
       if (r.ok) return { runtime: "python", state: "ready", version: r.interpreter.version, source: r.interpreter.source, venv: r.interpreter.venv };
-      return { runtime: "python", state: "unavailable", reason: r.reason, retryable: r.retryable };
+      return { runtime: "python", state: "state" in r ? r.state : "unavailable", reason: r.reason, retryable: r.retryable };
     },
     async start(spec: KernelSpec, signal: AbortSignal): Promise<KernelHandle> {
-      const r = await resolve(spec.cwd);
+      const r = await find(spec.cwd, signal, true);
       if (!r.ok) throw new ProtocolError("UnsupportedCapability", `Python is not available: ${r.reason}`);
+      const release = "release" in r ? r.release : undefined;
       return PythonKernel.launch(
         {
+          ...(release ? { release } : {}),
           interpreter: r.interpreter,
           runnerPath: deps.runnerPath,
           spec,
@@ -69,7 +82,10 @@ export function createPythonBackend(deps: PythonBackendDeps): PythonBackend {
           startupTimeoutMs: deps.startupTimeoutMs ?? 20000,
         },
         signal,
-      );
+      ).catch(async (e: unknown) => {
+        await release?.();
+        throw e;
+      });
     },
   };
 }

@@ -39,14 +39,16 @@ const leaseFiles = (): string[] => {
 
 describe("acquiring a lease against a running collection", () => {
   it("never hands out a version that a collection that already looked is about to remove", async () => {
-    await install(env.mgr, ["1.0.0", "1.1.0", "1.2.0"]);
+    await install(env.mgr, ["1.2.0"]);
     const chosen = gate();
     const sweeping = gate();
+    let chose = false;
     let sweepReached = false;
     // A chooses the active version (1.2.0) on the fast path and is held just before it leases it.
-    const a = env.make({ faults: { beforeLease: () => chosen.p } });
+    const a = env.make({ faults: { beforeLease: () => { chose = true; return chosen.p; } } });
     const leasing = a.ensure("bun", { lease: true, channel: "installed" }).then((h) => ({ h }), (e: unknown) => ({ e }));
-    // Meanwhile 1.2.0 stops being active or previous.
+    await until(() => chose);
+    // B updates: its collection reads the leases (none) and is paused right before it removes 1.2.0.
     const b = env.make({
       faults: {
         beforeRemove: async (dir) => {
@@ -56,14 +58,12 @@ describe("acquiring a lease against a running collection", () => {
         },
       },
     });
-    await install(b, ["1.3.0", "1.4.0"], 200);
-    // B's collection read the leases (none), and is paused right before it removes 1.2.0.
-    const collecting = b.cleanup("bun", { purge: true });
+    const updating = install(b, ["1.3.0"], 200);
     await until(() => sweepReached);
     chosen.open(); // A now tries to lease 1.2.0
     await new Promise((r) => setTimeout(r, 50));
     sweeping.open();
-    await collecting;
+    await updating;
     const out = await leasing;
     if ("h" in out) {
       expect(existsSync(out.h.path), "a handle that was returned must point at something that exists").toBe(true);
@@ -76,11 +76,11 @@ describe("acquiring a lease against a running collection", () => {
     b.dispose();
   });
 
-  it("a lease taken first keeps the version through the collection", async () => {
-    await install(env.mgr, ["1.0.0", "1.1.0", "1.2.0"]);
+  it("a lease taken first keeps the version through the update", async () => {
+    await install(env.mgr, ["1.2.0"]);
     const h = await env.mgr.ensure("bun", { lease: true, channel: "installed" });
-    await install(env.mgr, ["1.3.0", "1.4.0"], 200);
-    const report = await env.mgr.cleanup("bun", { purge: true });
+    await install(env.mgr, ["1.3.0"], 200);
+    const report = await env.mgr.cleanup("bun");
     expect(existsSync(h.path)).toBe(true);
     expect(report.warnings.join()).toMatch(/1\.2\.0.*in use/);
     await h.lease!.release();
@@ -88,18 +88,42 @@ describe("acquiring a lease against a running collection", () => {
 });
 
 describe("periodic sweeps", () => {
-  it("remove unprotected versions past their retention on a timer, keeping active, previous and leased ones", async () => {
-    const m = env.make({ sweepMs: 15, retainMs: 10 * DAY });
-    await install(m, ["1.0.0", "1.1.0", "1.2.0", "1.3.0"]);
-    const leased = await m.ensure("bun", { lease: true, channel: "installed" }); // 1.3.0 is active: lease it anyway to prove it is kept
+  it("update an installed latest asset on the timer and drop the superseded one once its lease is gone", async () => {
+    await install(env.mgr, ["1.0.0"]);
+    const leased = await env.mgr.ensure("bun", { lease: true, channel: "installed" });
+    const m = env.make({ sweepMs: 15 });
+    env.gh.add(rel("1.1.0", 2));
+    env.gh.etag = 'W/"1.1.0"';
+    env.clock.t += 2 * DAY;
     const versions = async (): Promise<string[]> => (await m.status("bun")).installedVersions.map((v) => v.version).sort();
-    expect(await versions()).toEqual(["1.0.0", "1.1.0", "1.2.0", "1.3.0"]);
-    env.clock.t += 30 * DAY;
-    for (let i = 0; i < 400 && (await versions()).length > 2; i++) await new Promise((r) => setTimeout(r, 10));
-    expect(await versions()).toEqual(["1.2.0", "1.3.0"]);
+    const wait = async (n: number, active: string): Promise<void> => { for (let i = 0; i < 400 && ((await versions()).length !== n || (await m.status("bun")).active?.version !== active); i++) await new Promise((r) => setTimeout(r, 10)); };
+    await wait(2, "1.1.0");
+    expect(await versions()).toEqual(["1.0.0", "1.1.0"]);
     expect(existsSync(leased.path)).toBe(true);
     await leased.lease!.release();
+    await wait(1, "1.1.0");
+    expect(await versions()).toEqual(["1.1.0"]);
+    expect(existsSync(leased.path)).toBe(false);
     m.dispose();
+  });
+
+  it("never install what was never installed, and leave a turned-off or offline-by-choice asset alone", async () => {
+    env.gh.add(rel("1.0.0", 1));
+    await env.mgr.sweepAll();
+    expect(env.gh.hits).toEqual([]);
+    await env.mgr.ensure("bun");
+    env.gh.add(rel("1.1.0", 2));
+    env.gh.etag = 'W/"1.1.0"';
+    env.clock.t += 2 * DAY;
+    const hits = env.gh.hits.length;
+    for (const off of [{ allowNetwork: () => false }, { autoUpdate: () => false }]) {
+      const m = env.make(off);
+      await m.sweepAll();
+      m.dispose();
+    }
+    expect(env.gh.hits.length).toBe(hits);
+    await env.mgr.sweepAll();
+    expect((await env.mgr.status("bun")).active?.version).toBe("1.1.0");
   });
 
   it("a disposed manager's timer is gone and an unref'd one never holds the process", async () => {

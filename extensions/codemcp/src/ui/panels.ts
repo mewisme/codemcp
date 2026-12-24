@@ -399,7 +399,6 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     })),
     vscode.commands.registerCommand("codemcp.runtimes.retry", runtimesCommand("retry", "bun")),
     vscode.commands.registerCommand("codemcp.runtimes.reinstall", runtimesCommand("reinstall", "bun")),
-    vscode.commands.registerCommand("codemcp.runtimes.rollback", runtimesCommand("rollback", "bun")),
     vscode.commands.registerCommand("codemcp.runtimes.cleanup", runtimesCommand("cleanup", "bun")),
     vscode.commands.registerCommand("codemcp.runtimes.cancelInstall", runtimesCommand("cancelInstall", "bun")),
     vscode.commands.registerCommand("codemcp.runtimes.stopKernel", runtimesCommand("stopKernel", undefined)),

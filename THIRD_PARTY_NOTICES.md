@@ -65,13 +65,21 @@ Cloudflare is implied.
 
 ## Camoufox (`daijro/camoufox`), MPL-2.0 (downloaded at run time, not distributed)
 
-The browser engine of the browser tools is Camoufox, a modified Firefox, pinned to release `v152.0.4-beta.30`. CodeMCP does not
-bundle or redistribute it: the extension downloads the release archive from GitHub into private extension storage after you
-install it from Runtimes & Assets, verifies its SHA-256 and keeps it out of the VSIX. Firefox and Camoufox are covered by the
+The browser engine of the browser tools is Camoufox, a modified Firefox, taken from the newest release that is not a prerelease. CodeMCP does not
+bundle or redistribute it in the extension: it downloads the release archive from `mewisme/camoucat-mirror` on GitHub (an
+unmodified copy of the publisher's release assets) into private extension storage after you install it from Runtimes &
+Assets, verifies its SHA-256 and keeps it out of the VSIX. Firefox and Camoufox are covered by the
 Mozilla Public License 2.0 and their own component licences, shipped inside the archive. `crates/camoufox` speaks the browser's
 Juggler automation protocol; it is original code written for CodeMCP after reading the protocol sources that ship inside the
 archive and the published behaviour of `Pedrvisk/camoufox-rust` (MPL-2.0) and `jo-inc/camofox-browser`; no source of either was
 copied. The Camoufox and Firefox names are used only to identify the upstream projects.
+
+## CPython (`astral-sh/python-build-standalone`), PSF-2.0 (downloaded at run time, not distributed)
+
+When the machine has no usable Python, the eval runtime downloads a CPython build published by
+`astral-sh/python-build-standalone` into private extension storage and verifies its SHA-256. CodeMCP does not bundle or
+redistribute it. CPython is covered by the PSF License; the licences of the libraries built into it are shipped inside the
+archive. The Python name is used only to identify the upstream project.
 
 ## RTK (`rtk-ai/rtk`), MIT (output filters only)
 

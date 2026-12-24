@@ -15,7 +15,6 @@ export interface CachedRelease {
 export interface StoredState {
   schema: 1;
   active?: InstallRef;
-  previous?: InstallRef;
   installs: InstallRef[];
   /** When GitHub was last asked (or answered 304) for the `latest` channel. */
   lastCheckedAt?: number;
@@ -46,9 +45,7 @@ export function parseState(v: unknown): StoredState | undefined {
   const installs = (Array.isArray(v["installs"]) ? v["installs"] : []).map(parseRef).filter((r): r is InstallRef => r !== undefined);
   const out: StoredState = { schema: 1, installs };
   const active = parseRef(v["active"]);
-  const previous = parseRef(v["previous"]);
   if (active) out.active = active;
-  if (previous) out.previous = previous;
   if (typeof v["lastCheckedAt"] === "number") out.lastCheckedAt = v["lastCheckedAt"];
   const c = v["cache"];
   if (isObj(c) && typeof c["etag"] === "string" && typeof c["fetchedAt"] === "number" && c["release"] !== undefined) out.cache = { etag: c["etag"], fetchedAt: c["fetchedAt"], release: c["release"] };

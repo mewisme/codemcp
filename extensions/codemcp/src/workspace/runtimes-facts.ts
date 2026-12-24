@@ -5,7 +5,7 @@
 export type AssetStateFact = "missing" | "resolving" | "downloading" | "verifying" | "extracting" | "smokeTesting" | "installed" | "ready" | "failed" | "cancelled" | "unsupported" | "disabled";
 
 /** Why an action on a downloaded program cannot be used now (the page turns the code into words). */
-export type RefusalReason = "turnedOff" | "installedChannel" | "unsupported" | "busy" | "alreadyReady" | "noPrevious";
+export type RefusalReason = "turnedOff" | "installedChannel" | "unsupported" | "busy" | "alreadyReady";
 
 export interface InstallFact { tag: string; version: string; size: number; installedAt: number }
 
@@ -20,7 +20,6 @@ export interface AssetFact {
   unsupportedReason?: string;
   progress?: { phase: string; receivedBytes: number; totalBytes?: number; bytesPerSecond?: number };
   active?: InstallFact;
-  previous?: InstallFact;
   installedCount: number;
   /** How the active install was verified, exactly as the Asset Manager recorded it. */
   provenance?: { level: string; signed: boolean; source: string; tag: string; assetName: string; archiveSha256: string; stale: boolean };
@@ -28,7 +27,7 @@ export interface AssetFact {
   offline?: boolean;
   error?: { code: string; message: string; retryAtMs?: number };
   /** Per action: null when it may be used now, otherwise why not. The host re-checks every request itself. */
-  can: Record<"retry" | "reinstall" | "rollback" | "cleanup", RefusalReason | null>;
+  can: Record<"retry" | "reinstall" | "cleanup", RefusalReason | null>;
 }
 
 export interface RuntimeFact {
@@ -37,7 +36,7 @@ export interface RuntimeFact {
   version?: string;
   reason?: string;
   retryable?: boolean;
-  /** Python only: `configured`, `active-env`, `project` or `system`. */
+  /** Python only: `configured`, `active-env`, `project`, `system` or `managed` (downloaded by CodeMCP). */
   source?: string;
   venv?: boolean;
 }
@@ -67,7 +66,6 @@ export interface RuntimesFacts {
   settings: {
     autoDownload: boolean;
     updateCheckIntervalHours: number;
-    maxCacheSizeMB: number;
     bun: { enabled: boolean; channel: string; tag: string };
     python: { enabled: boolean; customInterpreter: boolean };
     /** Values that were ignored, in words. */
@@ -80,18 +78,18 @@ export interface RuntimesFacts {
   grammars?: { release: string; total: number; linked: number; installed: number; notInstalled: number; invalid: number; downloadsAllowed: boolean };
 }
 
-export const RUNTIME_ACTIONS = ["retry", "reinstall", "rollback", "cleanup", "cancelInstall", "stopKernel", "resetKernel"] as const;
+export const RUNTIME_ACTIONS = ["retry", "reinstall", "cleanup", "cancelInstall", "stopKernel", "resetKernel"] as const;
 export type RuntimeAction = (typeof RUNTIME_ACTIONS)[number];
 export const isRuntimeAction = (v: unknown): v is RuntimeAction => typeof v === "string" && (RUNTIME_ACTIONS as readonly string[]).includes(v);
 
 /** What an action did. The editor turns `code` into words; the numbers fill in the blanks. */
-export type ActCode = "started" | "reinstallStarted" | "rolledBack" | "cleaned" | "installCancelled" | "noInstall" | "refused" | "kernelStopped" | "kernelUnconfirmed" | "kernelReset" | "kernelGone" | "noActivation" | "failed";
+export type ActCode = "started" | "reinstallStarted" | "cleaned" | "installCancelled" | "noInstall" | "refused" | "kernelStopped" | "kernelUnconfirmed" | "kernelReset" | "kernelGone" | "noActivation" | "failed";
 
 export interface RuntimeActResult {
   ok: boolean;
   code: ActCode;
   reason?: RefusalReason;
-  /** `rolledBack`: the tag now active. `failed`: the manager's own path-free explanation. */
+  /** `failed`: the manager's own path-free explanation. */
   detail?: string;
   /** `cleaned`: how many versions were removed, how many MB that freed, how many stayed because they are in use. */
   removed?: number;

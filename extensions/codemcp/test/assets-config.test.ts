@@ -19,12 +19,12 @@ describe("configure", () => {
     expect((await env.mgr.status("bun")).channel).toBe("pinned");
     const h = await env.mgr.ensure("bun");
     expect(h.tag).toBe("bun-v1.0.0");
-    // going back to latest installs the newest and keeps the pinned one as the earlier version
+    // going back to latest installs the newest and drops the pinned one
     env.mgr.configure("bun", { channel: "latest" });
     env.clock.t += 2 * DAY;
     const latest = await env.mgr.ensure("bun");
     expect(latest.tag).toBe("bun-v2.0.0");
-    expect((await env.mgr.status("bun")).previous).toMatchObject({ tag: "bun-v1.0.0" });
+    expect((await env.mgr.status("bun")).installedVersions.map((v) => v.tag)).toEqual(["bun-v2.0.0"]);
   });
 
   it("refuses a pinned channel without a real release tag, an unknown channel and a tiny interval, and changes nothing", async () => {
@@ -66,21 +66,6 @@ describe("configure", () => {
     env.gh.etag = 'W/"changed"';
     await env.mgr.ensure("bun");
     expect(env.gh.hits.length).toBeGreaterThan(n);
-  });
-
-  it("a smaller cache limit evicts older unprotected versions at the next cleanup", async () => {
-    env.gh.add(rel("1.0.0", 1));
-    await env.mgr.ensure("bun");
-    for (const [v, i] of [["1.1.0", 2], ["1.2.0", 3], ["1.3.0", 4]] as const) {
-      env.gh.add(rel(v, i));
-      env.gh.etag = `W/"${v}"`;
-      env.clock.t += 2 * DAY;
-      await env.mgr.ensure("bun");
-    }
-    expect((await env.mgr.status("bun")).installedVersions.length).toBeGreaterThan(2);
-    env.mgr.setMaxCacheBytes(1);
-    await env.mgr.cleanup("bun");
-    expect((await env.mgr.status("bun")).installedVersions.map((v) => v.version)).toEqual(["1.3.0", "1.2.0"]);
   });
 });
 

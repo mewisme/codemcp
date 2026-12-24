@@ -15,7 +15,7 @@ Candidate hợp lệ **đầu tiên** được dùng:
 3. `.venv` hoặc `venv` của project chứa thư mục cell, phải có `pyvenv.cfg`.
 4. `python3` rồi `python` từ `PATH`, cuối cùng Windows launcher `py -3`; bỏ qua Microsoft Store stub trong WindowsApps.
 
-Mỗi candidate được probe không qua shell, timeout **8 giây**; cache theo path/size/mtime. Hỗ trợ **CPython 3.9–3.14**; PyPy và version khác unavailable. CodeMCP **không tải/cài Python**; khi không tìm được thì status nêu lý do (không lộ path), các tool khác và Bun vẫn hoạt động.
+Mỗi candidate được probe không qua shell, timeout **8 giây**; cache theo path/size/mtime. Hỗ trợ **CPython 3.9–3.14**; PyPy và version khác unavailable. Khi không cấu hình interpreter và không candidate nào dùng được, CodeMCP tải CPython hỗ trợ mới nhất từ release của [`astral-sh/python-build-standalone`](https://github.com/astral-sh/python-build-standalone) (bản `install_only_stripped`), xác minh, tự cập nhật và giữ không bị dọn khi kernel đang chạy (nguồn `managed`). Việc tải theo `codemcp.assets.autoDownload`; nếu tắt và chưa tải gì thì status nêu lý do (không lộ path), các tool khác và Bun vẫn hoạt động. Xem [Runtimes & Assets](../guides/runtimes-and-assets.md#python).
 
 ## Cách kernel chạy
 

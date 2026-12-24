@@ -73,7 +73,7 @@ impl Page {
         // Subscribe first: the first frame can arrive before the start command is answered.
         let events = self.conn.subscribe();
         let (tx, frames) = mpsc::channel(1);
-        let pump = tokio::spawn(pump(events, self.session_id.clone(), tx));
+        let pump = tokio::spawn(pump(events, self.session_id.clone(), options, tx));
         let reply = self
             .call(
                 "Page.startScreencast",
@@ -103,9 +103,21 @@ impl Page {
     }
 }
 
+/// The size of the picture for a page of `w` x `h`: fitted inside the requested bounds, never enlarged. Older builds report
+/// the picture's size in `deviceWidth`/`deviceHeight` (which this leaves as it is), newer ones report the page's.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn fit(w: f64, h: f64, options: ScreencastOptions) -> (u32, u32) {
+    let scale = (f64::from(options.width) / w)
+        .min(f64::from(options.height) / h)
+        .min(1.0);
+    let edge = |v: f64| (v * scale).round().clamp(0.0, f64::from(MAX_EDGE)) as u32;
+    (edge(w), edge(h))
+}
+
 async fn pump(
     mut events: broadcast::Receiver<crate::conn::Event>,
     session_id: String,
+    options: ScreencastOptions,
     out: mpsc::Sender<ScreencastFrame>,
 ) {
     loop {
@@ -126,12 +138,11 @@ async fn pump(
         ) else {
             continue;
         };
+        let (width, height) = fit(w, h, options);
         let frame = ScreencastFrame {
             data: data.to_owned(),
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            width: w.clamp(0.0, f64::from(MAX_EDGE)) as u32,
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            height: h.clamp(0.0, f64::from(MAX_EDGE)) as u32,
+            width,
+            height,
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             timestamp_ms: p
                 .get("timestamp")

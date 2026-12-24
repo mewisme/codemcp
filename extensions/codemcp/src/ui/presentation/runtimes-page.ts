@@ -63,7 +63,7 @@ function runtimeBadge(r: RuntimeFact | undefined): Badge {
   }
 }
 
-const sourceWords = (s: string | undefined): string => (s === "configured" ? t("presentation.runtimes_page.the_interpreter_you_chose_in_settings") : s === "active-env" ? t("presentation.runtimes_page.the_active_environment") : s === "project" ? t("presentation.runtimes_page.the_project_s_virtual_environment") : s === "system" ? t("presentation.runtimes_page.the_system_python") : t("presentation.runtimes_page.an_interpreter_codemcp_found"));
+const sourceWords = (s: string | undefined): string => (s === "managed" ? t("presentation.runtimes_page.the_python_codemcp_downloaded") : s === "configured" ? t("presentation.runtimes_page.the_interpreter_you_chose_in_settings") : s === "active-env" ? t("presentation.runtimes_page.the_active_environment") : s === "project" ? t("presentation.runtimes_page.the_project_s_virtual_environment") : s === "system" ? t("presentation.runtimes_page.the_system_python") : t("presentation.runtimes_page.an_interpreter_codemcp_found"));
 
 /** The words that differ per downloaded program; everything else on its row is the same. */
 interface AssetCopy {
@@ -75,6 +75,7 @@ interface AssetCopy {
 
 const ASSET_COPY: Record<string, AssetCopy> = {
   bun: { heading: () => t("presentation.runtimes_page.javascript_and_typescript_bun"), notAvailable: () => t("presentation.runtimes_page.bun_is_not_available_on_this"), nothingInstalled: () => t("presentation.runtimes_page.nothing_is_installed_yet_so_javascript"), actions: () => t("presentation.runtimes_page.bun_actions") },
+  python: { heading: () => t("presentation.runtimes_page.downloaded_python"), notAvailable: () => t("presentation.runtimes_page.codemcp_s_python_is_not_available"), nothingInstalled: () => t("presentation.runtimes_page.no_python_is_downloaded_your_own"), actions: () => t("presentation.runtimes_page.python_actions") },
   camoufox: { heading: () => t("presentation.runtimes_page.browser_camoufox"), notAvailable: () => t("presentation.runtimes_page.camoufox_is_not_available_on_this"), nothingInstalled: () => t("presentation.runtimes_page.nothing_is_installed_yet_so_the_browser"), actions: () => t("presentation.runtimes_page.camoufox_actions") },
 };
 
@@ -82,7 +83,9 @@ const ASSET_COPY: Record<string, AssetCopy> = {
 function assetBlocks(f: RuntimesFacts, a: AssetFact, now: number): Block[] {
   const copy = ASSET_COPY[a.id] ?? { heading: () => plain(a.id, 30), notAvailable: () => t("presentation.runtimes_page.not_available_on_this_platform"), nothingInstalled: () => t("presentation.runtimes_page.nothing_is_installed_yet"), actions: () => plain(a.id, 30) };
   const isBun = a.id === "bun";
-  const enabled = !isBun || f.settings.bun.enabled;
+  const enabled = isBun ? f.settings.bun.enabled : a.id !== "python" || f.settings.python.enabled;
+  // A missing download is nothing to act on while the machine's own Python is running the cells.
+  const unneeded = a.id === "python" && a.state === "missing" && f.runtimes.some((r) => r.runtime === "python" && r.state === "ready");
   const badge = stateBadge(a, enabled);
   const blocks: Block[] = [{ t: "heading", text: copy.heading(), level: 2 }];
   const bunRuntime = isBun ? f.runtimes.find((r) => r.runtime === "bun") : undefined;
@@ -105,7 +108,6 @@ function assetBlocks(f: RuntimesFacts, a: AssetFact, now: number): Block[] {
   if (a.target !== undefined) facts.push({ k: t("presentation.runtimes_page.build_for_this_machine"), v: plain(a.target, 30) });
   if (a.progress !== undefined && measured(a.progress)) facts.push({ k: a.progress.phase === "extracting" ? t("presentation.runtimes_page.unpacking") : t("presentation.runtimes_page.download"), v: progressText(a.progress) });
   if (a.lastCheckedAt !== undefined) facts.push({ k: t("presentation.runtimes_page.last_update_check"), v: ago(now - a.lastCheckedAt) });
-  facts.push({ k: t("presentation.runtimes_page.last_known_good"), v: a.previous ? t("presentation.runtimes_page.value_release_release", { value: plain(a.previous.version, 20), release: plain(a.previous.tag, 30) }) : t("presentation.runtimes_page.no_earlier_version_is_kept") });
   if (a.installedCount > 0) facts.push({ k: t("presentation.runtimes_page.versions_on_disk"), v: String(a.installedCount) });
   if (bunRuntime?.state === "ready" && bunRuntime.version !== undefined) facts.push({ k: t("presentation.runtimes_page.reported_by_the_runtime"), v: plain(bunRuntime.version, 20) });
   blocks.push({ t: "facts", items: facts });
@@ -123,9 +125,8 @@ function assetBlocks(f: RuntimesFacts, a: AssetFact, now: number): Block[] {
   const reason = (act: keyof AssetFact["can"]): string | undefined => { const r = a.can[act]; return r === null ? undefined : refusalWords(r); };
   const btn = (label: string, icon: string, action: Button["action"], act: keyof AssetFact["can"], extra: Partial<Button> = {}): Button => ({ label, icon, ...(action !== undefined ? { action } : {}), target: a.id, ...extra, ...(reason(act) !== undefined ? { disabledReason: reason(act)! } : {}) });
   blocks.push({ t: "buttons", label: copy.actions(), layout: "equal", items: [
-    btn(t("presentation.runtimes_page.retry"), "debug-restart", "runtimes.retry", "retry", { primary: a.state === "failed" || a.state === "cancelled" || a.state === "missing" }),
+    btn(t("presentation.runtimes_page.retry"), "debug-restart", "runtimes.retry", "retry", { primary: a.state === "failed" || a.state === "cancelled" || (a.state === "missing" && !unneeded) }),
     btn(t("presentation.runtimes_page.reinstall"), "cloud-download", "runtimes.reinstall", "reinstall"),
-    btn(t("presentation.runtimes_page.roll_back"), "history", "runtimes.rollback", "rollback"),
     btn(t("presentation.runtimes_page.clean_up"), "trash", "runtimes.cleanup", "cleanup", { danger: true }),
   ] });
   return blocks;
@@ -135,7 +136,7 @@ function pythonBlocks(f: RuntimesFacts): Block[] {
   const r = f.runtimes.find((x) => x.runtime === "python");
   const badge = runtimeBadge(r);
   const blocks: Block[] = [{ t: "heading", text: t("presentation.runtimes_page.python"), level: 2 }];
-  if (r?.state === "unavailable") blocks.push({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.runtimes_page.python_is_not_available"), text: `${r.reason !== undefined ? `${plain(r.reason, 240).replace(/\.$/, "")}.` : t("presentation.runtimes_page.no_usable_python_was_found")} ${t("presentation.runtimes_page.codemcp_never_installs_python_install_python")}` });
+  if (r?.state === "unavailable") blocks.push({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.runtimes_page.python_is_not_available"), text: `${r.reason !== undefined ? `${plain(r.reason, 240).replace(/\.$/, "")}.` : t("presentation.runtimes_page.no_usable_python_was_found")} ${t("presentation.runtimes_page.install_python_or_let_codemcp_download_its")}` });
   blocks.push({ t: "facts", items: [
     { k: t("common.status"), v: badge.label },
     ...(r?.state === "ready" ? [
@@ -170,7 +171,7 @@ function pendingItems(f: RuntimesFacts, now: number): Item[] {
     const started = t("presentation.runtimes_page.started_started", { started: ago(now - p.startedAt) });
     return {
       id: `pending.${p.id}`,
-      title: p.id === "bun" ? t("presentation.runtimes_page.bun_download") : p.id === "camoufox" ? t("presentation.runtimes_page.camoufox_download") : t("presentation.runtimes_page.download_of", { value: plain(p.id, 30) }),
+      title: p.id === "bun" ? t("presentation.runtimes_page.bun_download") : p.id === "python" ? t("presentation.runtimes_page.python_download") : p.id === "camoufox" ? t("presentation.runtimes_page.camoufox_download") : t("presentation.runtimes_page.download_of", { value: plain(p.id, 30) }),
       subtitle: shown === undefined || bar !== undefined ? started : `${started} · ${progressText(shown)}`,
       ...(bar !== undefined ? { progress: bar } : {}),
       status: p.state === "terminating" ? { label: t("presentation.copy.stopping"), tone: "warn", icon: "sync" } : { label: t("common.running"), tone: "neutral", icon: "sync" },

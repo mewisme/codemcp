@@ -10,7 +10,7 @@ import { actOnAsset, assetFactOf, eligibilityOf, pendingFactsOf } from "./runtim
 import { isRuntimeAction, type KernelFact, type RuntimeActResult, type RuntimeFact, type RuntimesFacts } from "./runtimes-facts.js";
 
 export interface RuntimesDeps {
-  assets: Pick<AssetManager, "status" | "operations" | "ensure" | "reinstall" | "rollback" | "cleanup" | "cancel">;
+  assets: Pick<AssetManager, "status" | "operations" | "ensure" | "reinstall" | "cleanup" | "cancel">;
   eval: Pick<EvalManager, "runtimes" | "overview" | "stopResource" | "resetAny">;
   settings(): RuntimeSettingsReading;
   platform: string;
@@ -36,7 +36,7 @@ export class Runtimes {
   async facts(signal: AbortSignal): Promise<RuntimesFacts> {
     const { settings, problems } = this.d.settings();
     const gen = this.d.generation();
-    const [bun, runtimes] = await Promise.all([this.d.assets.status("bun"), this.d.eval.runtimes(signal)]);
+    const [bun, python, runtimes] = await Promise.all([this.d.assets.status("bun"), this.d.assets.status("python"), this.d.eval.runtimes(signal)]);
     const kernels: KernelFact[] = gen === undefined ? [] : this.d.eval.overview(gen).map((k) => ({ kernelId: k.kernelId, runtime: k.runtime, state: k.state, persistent: k.persistent, ageMs: k.ageMs, idleMs: k.idleMs, cellRunning: k.cellRunning, queued: k.queued }));
     const pending = pendingFactsOf(this.d.assets.operations());
     const grammars = this.d.grammars();
@@ -48,12 +48,11 @@ export class Runtimes {
       settings: {
         autoDownload: settings.autoDownload,
         updateCheckIntervalHours: settings.updateCheckIntervalHours,
-        maxCacheSizeMB: settings.maxCacheSizeMB,
         bun: { enabled: settings.bun.enabled, channel: settings.bun.channel, tag: settings.bun.tag },
         python: { enabled: settings.python.enabled, customInterpreter: settings.python.interpreter !== "" },
         problems,
       },
-      assets: [assetFactOf(bun, eligibilityOf(bun, !settings.bun.enabled))],
+      assets: [assetFactOf(bun, eligibilityOf(bun, !settings.bun.enabled)), assetFactOf(python, eligibilityOf(python, !settings.python.enabled))],
       runtimes: runtimes.map((r) => this.runtimeFact(r)),
       kernels,
       pending,
@@ -68,7 +67,8 @@ export class Runtimes {
     if (!isRuntimeAction(action)) throw new ProtocolError("InvalidRequest", "unknown runtime action");
     if (typeof target !== "string") throw new ProtocolError("InvalidRequest", "this action needs a target");
     if (action === "stopKernel" || action === "resetKernel") return this.kernelAct(action, target);
-    return actOnAsset(this.d.assets, action, target, target === "bun" && !this.d.settings().settings.bun.enabled);
+    const { settings } = this.d.settings();
+    return actOnAsset(this.d.assets, action, target, (target === "bun" || target === "python") && !settings[target].enabled);
   }
 
   private async kernelAct(action: "stopKernel" | "resetKernel", id: string): Promise<RuntimeActResult> {

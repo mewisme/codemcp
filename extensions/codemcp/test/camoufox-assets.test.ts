@@ -3,15 +3,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CamoufoxAssets, CAMOUFOX_ASSET, type CamoufoxAssetsDeps } from "../src/ui/camoufox-assets.js";
 import { runtimeAction, type RuntimesFlowDeps } from "../src/ui/runtimes-flow.js";
-import { CAMOUFOX, CAMOUFOX_TAG } from "../src/workspace/assets/index.js";
+import { CAMOUFOX } from "../src/workspace/assets/index.js";
 import type { HostFacts } from "../src/workspace/assets/target.js";
 import type { RuntimesFacts } from "../src/workspace/runtimes-facts.js";
 import { fixtureSmoke, setupEnv, type Env } from "./support/assets-env.js";
 import { GOOD_BINARY, buildZip, type FixtureRelease } from "./support/assets-fixture.js";
 
+const TAG = "v159.0-beta.48";
 const WIN: HostFacts = { platform: "win32", arch: "x64" };
-const zip = (extra: Buffer = Buffer.alloc(0)) => buildZip([{ name: "camoufox.exe", data: Buffer.concat([GOOD_BINARY, extra]), mode: 0o755 }, { name: "fonts/a.ttf", data: Buffer.alloc(3000, 4) }]);
-const release = (tag = CAMOUFOX_TAG, extra?: Buffer): FixtureRelease => ({ id: 380139564, tag, repo: "daijro/camoucat", assets: [{ name: `camoufox-${tag.slice(1)}-win.x86_64.zip`, archive: zip(extra) }] });
+const zip = (extra: Buffer = Buffer.alloc(0)) => buildZip([{ name: "camoucat.exe", data: Buffer.concat([GOOD_BINARY, extra]), mode: 0o755 }, { name: "fonts/a.ttf", data: Buffer.alloc(3000, 4) }]);
+const release = (tag = TAG, extra?: Buffer): FixtureRelease => ({ id: 380139564, tag, repo: "mewisme/camoucat-mirror", assets: [{ name: `camoucat-${tag.slice(1)}-win.x86_64.zip`, archive: zip(extra) }] });
 
 let env: Env;
 let link: string | undefined;
@@ -34,7 +35,7 @@ const build = (over: Partial<CamoufoxAssetsDeps> = {}, allowNetwork = () => true
 };
 const until = async (f: () => boolean | Promise<boolean>, what = "the condition"): Promise<void> => { for (let i = 0; i < 600 && !(await f()); i++) await new Promise((r) => setTimeout(r, 5)); expect(await f(), `${what} (told: ${JSON.stringify(told.map((p) => p && p.slice(-90)))})`).toBe(true); };
 
-beforeEach(() => { env = setupEnv(); link = "4242"; told = []; failTell = false; env.gh.add(release(), false); owner = build(); });
+beforeEach(() => { env = setupEnv(); link = "4242"; told = []; failTell = false; env.gh.add(release()); owner = build(); });
 afterEach(() => { owner.dispose(); env.cleanup(); });
 
 describe("telling the gateway where the browser program is", () => {
@@ -43,9 +44,9 @@ describe("telling the gateway where the browser program is", () => {
     expect(told).toEqual([null]);
     await owner.act("retry", CAMOUFOX_ASSET);
     await until(() => told.length === 2);
-    expect(told[1]).toMatch(/camoufox[\\/]152\.0\.4-beta\.30[\\/]win-x64[\\/][0-9a-f]{64}[\\/]camoufox\.exe$/);
+    expect(told[1]).toMatch(/camoufox[\\/]159\.0-beta\.48[\\/]win-x64[\\/][0-9a-f]{64}[\\/]camoucat\.exe$/);
     const st = await owner.facts();
-    expect(st.assets[0]).toMatchObject({ id: "camoufox", state: "ready", channel: "pinned", target: "win-x64" });
+    expect(st.assets[0]).toMatchObject({ id: "camoufox", state: "ready", channel: "latest", target: "win-x64" });
   });
 
   it("does not repeat itself while nothing changed, and says it again when the gateway restarted", async () => {
@@ -71,7 +72,7 @@ describe("telling the gateway where the browser program is", () => {
     await until(() => owner.facts().then((f) => f.assets[0]!.state === "ready"));
     await owner.sync();
     expect(told).toHaveLength(1);
-    expect(told[0]).toMatch(/camoufox\.exe$/);
+    expect(told[0]).toMatch(/camoucat\.exe$/);
   });
 
   it("retries after the gateway refused the path", async () => {
@@ -86,8 +87,8 @@ describe("telling the gateway where the browser program is", () => {
     expect(told).toHaveLength(3);
   });
 
-  it("follows an update and a rollback", async () => {
-    const second = "v152.0.5-beta.1";
+  it("follows an update", async () => {
+    const second = "v159.0.1-beta.49";
     env.gh.add(release(second, Buffer.from("second")), false);
     await owner.act("retry", CAMOUFOX_ASSET);
     await until(() => told.length === 2);
@@ -97,8 +98,6 @@ describe("telling the gateway where the browser program is", () => {
     await until(() => mgr.operations().length === 0, "the first install to finish");
     expect((await mgr.ensure(CAMOUFOX_ASSET)).tag).toBe(second);
     await until(() => told.at(-1) !== first, "the update is announced");
-    expect((await owner.act("rollback", CAMOUFOX_ASSET)).code).toBe("rolledBack");
-    await until(() => told.at(-1) === first, "the rollback is announced");
   });
 
   it("goes back to null when the installed program disappears", async () => {
@@ -115,7 +114,7 @@ describe("telling the gateway where the browser program is", () => {
 describe("what the page shows and what its buttons do", () => {
   it("lists the row with the manager's own facts and a running download", async () => {
     const before = await owner.facts();
-    expect(before.assets[0]).toMatchObject({ id: "camoufox", state: "missing", can: { retry: null, reinstall: null, rollback: "noPrevious", cleanup: null } });
+    expect(before.assets[0]).toMatchObject({ id: "camoufox", state: "missing", can: { retry: null, reinstall: null, cleanup: null } });
     expect(before.pending).toEqual([]);
     env.gh.behavior = { chunkSize: 200, beforeChunk: async (i) => { if (i === 1) await new Promise((r) => setTimeout(r, 30)); } };
     expect((await owner.act("retry", CAMOUFOX_ASSET)).code).toBe("started");
@@ -125,7 +124,7 @@ describe("what the page shows and what its buttons do", () => {
     expect(mid.assets[0]!.can.retry).toBe("busy");
     await until(() => owner.facts().then((f) => f.assets[0]!.state === "ready"));
     const done = await owner.facts();
-    expect(done.assets[0]).toMatchObject({ state: "ready", can: { retry: "alreadyReady", reinstall: null, rollback: "noPrevious", cleanup: null }, provenance: { source: "github.com/daijro/camoucat", signed: false } });
+    expect(done.assets[0]).toMatchObject({ state: "ready", can: { retry: "alreadyReady", reinstall: null, cleanup: null }, provenance: { source: "github.com/mewisme/camoucat-mirror", signed: false } });
     expect(JSON.stringify(done)).not.toContain(env.dir.replace(/\\/g, "\\\\"));
   });
 
@@ -142,7 +141,7 @@ describe("what the page shows and what its buttons do", () => {
     const e = setupEnv();
     const u = new CamoufoxAssets({ manager: e.make({ definitions: [CAMOUFOX], host: () => ({ platform: "linux", arch: "x64", glibc: false }) }), gatewayLink: () => undefined, configureGateway: async () => undefined, log: () => undefined });
     expect((await u.act("retry", CAMOUFOX_ASSET))).toMatchObject({ ok: false, code: "refused", reason: "unsupported" });
-    expect((await u.facts()).assets[0]).toMatchObject({ state: "unsupported", can: { retry: "unsupported", reinstall: "unsupported", rollback: "unsupported", cleanup: "unsupported" } });
+    expect((await u.facts()).assets[0]).toMatchObject({ state: "unsupported", can: { retry: "unsupported", reinstall: "unsupported", cleanup: "unsupported" } });
     expect(e.gh.hits).toEqual([]);
     u.dispose();
     e.cleanup();
@@ -176,7 +175,7 @@ describe("what the page shows and what its buttons do", () => {
 describe("the page flow routes the program to its owner, never to the workspace host", () => {
   const facts = async (): Promise<RuntimesFacts> => {
     const f = await owner.facts();
-    return { platform: "win32-x64", remote: null, trusted: true, activation: true, settings: { autoDownload: true, updateCheckIntervalHours: 24, maxCacheSizeMB: 600, bun: { enabled: true, channel: "latest", tag: "" }, python: { enabled: true, customInterpreter: false }, problems: [] }, assets: [...f.assets, { id: "bun", state: "missing", channel: "latest", installedCount: 0, can: { retry: null, reinstall: null, rollback: "noPrevious", cleanup: null } }], runtimes: [], kernels: [], pending: f.pending };
+    return { platform: "win32-x64", remote: null, trusted: true, activation: true, settings: { autoDownload: true, updateCheckIntervalHours: 24, bun: { enabled: true, channel: "latest", tag: "" }, python: { enabled: true, customInterpreter: false }, problems: [] }, assets: [...f.assets, { id: "bun", state: "missing", channel: "latest", installedCount: 0, can: { retry: null, reinstall: null, cleanup: null } }], runtimes: [], kernels: [], pending: f.pending };
   };
   const rig = async () => {
     let current = await facts();
@@ -198,8 +197,8 @@ describe("the page flow routes the program to its owner, never to the workspace 
     const r = await rig();
     r.ui.confirm.mockResolvedValueOnce(false);
     expect(await runtimeAction(r.d, "cleanup", "camoufox")).toBe("cancelled");
-    expect(await runtimeAction(r.d, "rollback", "camoufox")).toBe("refused");
-    expect(r.ui.warn).toHaveBeenCalledWith(expect.stringMatching(/Camoufox.*no earlier version/s));
+    expect(await runtimeAction(r.d, "cancelInstall", "camoufox")).toBe("refused");
+    expect(r.ui.warn).toHaveBeenCalledWith(expect.stringMatching(/nothing is being downloaded/i));
     expect(r.host).not.toHaveBeenCalled();
   });
 

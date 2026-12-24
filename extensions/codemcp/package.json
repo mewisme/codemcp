@@ -176,12 +176,6 @@
         "icon": "$(cloud-download)"
       },
       {
-        "command": "codemcp.runtimes.rollback",
-        "title": "%command.runtimes.rollback.title%",
-        "category": "%command.category%",
-        "icon": "$(history)"
-      },
-      {
         "command": "codemcp.runtimes.cleanup",
         "title": "%command.runtimes.cleanup.title%",
         "category": "%command.category%",
@@ -1389,14 +1383,6 @@
             "maximum": 720,
             "scope": "machine",
             "description": "%config.assets.updateCheckIntervalHours.description%"
-          },
-          "codemcp.assets.maxCacheSizeMB": {
-            "type": "integer",
-            "default": 600,
-            "minimum": 100,
-            "maximum": 20480,
-            "scope": "machine",
-            "description": "%config.assets.maxCacheSizeMB.description%"
           },
           "codemcp.eval.bun.enabled": {
             "type": "boolean",

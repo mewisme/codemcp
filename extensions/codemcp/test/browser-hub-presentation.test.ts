@@ -14,7 +14,7 @@ import { snap, state } from "./support/ui-state.js";
 /** The program as the Asset Manager reports it; `gone` is a program with no active install. */
 const asset = (over: Partial<AssetFact> & { gone?: true } = {}): AssetFact => {
   const { gone, ...rest } = over;
-  const base: AssetFact = { id: "camoufox", state: "ready", channel: "pinned", installedCount: 1, active: { tag: "v152", version: "152.0.4", size: 1, installedAt: 1 }, can: { retry: null, reinstall: null, rollback: null, cleanup: null }, ...rest };
+  const base: AssetFact = { id: "camoufox", state: "ready", channel: "pinned", installedCount: 1, active: { tag: "v152", version: "152.0.4", size: 1, installedAt: 1 }, can: { retry: null, reinstall: null, cleanup: null }, ...rest };
   if (gone) delete base.active;
   return base;
 };

@@ -9,11 +9,15 @@ export type HostTargetKey = string;
 export interface AssetVariant {
   /** Stable id of the build (`linux-x64-baseline`); part of the install path. */
   target: string;
-  /** Exact release asset name; `{version}` is replaced by the resolved release's version (for publishers that put it in the file name). */
-  assetName: string;
+  /**
+   * Exact release asset name; `{version}` is replaced by the resolved release's version (for publishers that put it in the file name).
+   * A RegExp is for a release that carries several program versions: the matching asset with the highest captured version (group 1)
+   * is installed, and that version is the install's version.
+   */
+  assetName: string | RegExp;
   /** Top-level directory every archive entry must live in; it is stripped on extraction. `""` for an archive that has no top-level directory. */
   root: string;
-  /** Path of the executable relative to the stripped root. */
+  /** Path of the executable relative to the stripped root; `{minor}` is replaced by the installed version's `major.minor`. */
   executable: string;
 }
 
@@ -49,6 +53,11 @@ export interface AssetDefinition {
   /** Give files the archive marks executable the owner-execute bit (a program that ships helper binaries and libraries). Everything else stays 0600. */
   preserveExecutableBits?: boolean;
   smokeTest?: SmokeTestId;
+  /**
+   * For a program that is run without a lease: how long a superseded version stays after its successor was installed. Not used on
+   * Windows, where a running program cannot be moved aside and so is kept by that alone.
+   */
+  supersededGraceMs?: number;
   /** How long a resolved `latest` stays fresh before GitHub is asked again. */
   updateCheckIntervalMs: number;
 }
@@ -142,7 +151,6 @@ export interface AssetStatus {
   active?: AssetInstallInfo;
   /** How the active install was verified, as the manager recorded it (never a path). */
   provenance?: AssetProvenance;
-  previous?: AssetInstallInfo;
   installedVersions: AssetInstallInfo[];
   lastCheckedAt?: number;
   /** The network or GitHub could not be used on the last check; an installed version (if any) is in use. */

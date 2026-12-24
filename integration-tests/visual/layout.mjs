@@ -18,8 +18,8 @@ const assert = (test, reason) => { if (!test) throw new Error(reason); };
 const now = Date.now();
 const runtimeFixture = {
   platform: "win32-x64", remote: null, trusted: true, activation: true,
-  settings: { autoDownload: true, updateCheckIntervalHours: 24, maxCacheSizeMB: 600, bun: { enabled: true, channel: "latest", tag: "" }, python: { enabled: true, customInterpreter: false }, problems: [] },
-  assets: [{ id: "bun", state: "ready", channel: "latest", target: "windows-x64", active: { tag: "bun-v1.0.0", version: "1.0.0", size: 98000000, installedAt: now - 3600000 }, installedCount: 1, can: { retry: "alreadyReady", reinstall: null, rollback: "noPrevious", cleanup: null } }],
+  settings: { autoDownload: true, updateCheckIntervalHours: 24, bun: { enabled: true, channel: "latest", tag: "" }, python: { enabled: true, customInterpreter: false }, problems: [] },
+  assets: [{ id: "bun", state: "ready", channel: "latest", target: "windows-x64", active: { tag: "bun-v1.0.0", version: "1.0.0", size: 98000000, installedAt: now - 3600000 }, installedCount: 1, can: { retry: "alreadyReady", reinstall: null, cleanup: null } }],
   runtimes: [{ runtime: "python", state: "ready", version: "3.12.4", source: "system", venv: false }, { runtime: "bun", state: "ready", version: "1.0.0" }],
   kernels: [], pending: [],
 };
