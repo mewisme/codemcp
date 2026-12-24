@@ -28,6 +28,7 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 ### Fixed
 
 - Installing or updating the Camoufox browser on Windows no longer fails its health check with a "Couldn't load XPCOM" dialog or leaves a browser process behind.
+- `code_actions` works on files that are not open in the editor, and `lsp_rename` and `debug_launch` say why the language server or the editor refused instead of `Internal: request failed`.
 - Telegram: old buttons no longer all stop working when many were sent, an expired menu button refreshes its screen, messages dropped by the rate limit get one reply, and approval messages left open by a gateway restart say so.
 - Updated the bundled WebAssembly runtime (wasmtime 36.0.25) for its security fixes.
 

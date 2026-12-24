@@ -1,5 +1,5 @@
 import * as vscode from "vscode";
-import { ProtocolError } from "@codemcp/protocol";
+import { ProtocolError, sanitizeDiagnostic } from "@codemcp/protocol";
 import type { BreakpointInfo, DebugApi, DebugSessionInfo } from "./editor-api.js";
 
 interface Tracked {
@@ -60,22 +60,32 @@ export function vscodeDebug(subscriptions: vscode.Disposable[]): DebugApi {
       const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.parse(folderUri));
       if (!folder) throw new ProtocolError("InvalidRequest", "no such workspace folder");
       const before = new Set(live.keys());
-      const started = new Promise<vscode.DebugSession>((resolve, reject) => {
+      let stopWaiting = (): void => undefined;
+      const started = new Promise<vscode.DebugSession | undefined>((resolve) => {
         const sub = vscode.debug.onDidStartDebugSession((s) => {
-          if (!before.has(s.id)) {
-            sub.dispose();
-            clearTimeout(timer);
-            resolve(s);
-          }
+          if (!before.has(s.id)) resolve(s);
         });
-        const timer = setTimeout(() => {
+        const timer = setTimeout(() => resolve(undefined), 20_000);
+        stopWaiting = () => {
           sub.dispose();
-          reject(new ProtocolError("DeadlineExceeded", "the debug session did not start in time"));
-        }, 20_000);
+          clearTimeout(timer);
+        };
       });
-      const ok = await vscode.debug.startDebugging(folder, config, { noDebug });
-      if (!ok) throw new ProtocolError("InvalidRequest", "the editor could not start this debug configuration");
-      return info(await started);
+      try {
+        let ok: boolean;
+        try {
+          ok = await vscode.debug.startDebugging(folder, config, { noDebug });
+        } catch (e) {
+          // Rejects for a configuration name that launch.json does not have, among others.
+          throw new ProtocolError("InvalidRequest", `the editor could not start this debug configuration: ${sanitizeDiagnostic(e instanceof Error ? e.message : String(e))}`);
+        }
+        if (!ok) throw new ProtocolError("InvalidRequest", "the editor could not start this debug configuration");
+        const s = await started;
+        if (!s) throw new ProtocolError("DeadlineExceeded", "the debug session did not start in time");
+        return info(s);
+      } finally {
+        stopWaiting();
+      }
     },
     async request(id, command, args) {
       const s = session(id);

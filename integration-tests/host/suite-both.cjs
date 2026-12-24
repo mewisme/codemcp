@@ -488,6 +488,12 @@ exports.run = async function run() {
     } finally {
       renameSub.dispose();
     }
+    const refuseSub = vscode.languages.registerRenameProvider({ pattern: "**/*.ts" }, { provideRenameEdits: () => Promise.reject(new Error("No references found at position")) });
+    try {
+      await assert.rejects(() => tool("lsp_rename", { path: "suite/second.ts", line: 1, column: 1, newName: "renamed" }), /the language server refused the rename: No references found/);
+    } finally {
+      refuseSub.dispose();
+    }
     await sc("delete_path", { path: "suite", recursive: true });
 
     // outside-root and traversal attempts are refused before anything is touched
@@ -527,6 +533,15 @@ exports.run = async function run() {
       assert.ok(ds.symbols.some((x) => x.name === "outer" && x.kind === "Class" && x.startLine === 1), JSON.stringify(ds));
       const ca = await sc("code_actions", { path: "a.txt", startLine: 1 });
       assert.ok(ca.actions.some((x) => x.title === "suite fix" && x.isPreferred && x.hasEdit), JSON.stringify(ca));
+      // A file no editor has loaded: the code action command of VS Code refuses it unless it is opened first.
+      const unloaded = vscode.Uri.joinPath(folder, "unloaded.txt");
+      await vscode.workspace.fs.writeFile(unloaded, Buffer.from("not loaded\n"));
+      try {
+        assert.ok(!vscode.workspace.textDocuments.some((x) => x.uri.toString() === unloaded.toString()));
+        assert.ok((await sc("code_actions", { path: "unloaded.txt", startLine: 1 })).actions.some((x) => x.title === "suite fix"));
+      } finally {
+        await vscode.workspace.fs.delete(unloaded);
+      }
       const ro = await sc("read_file", { path: "a.txt", outline: true });
       assert.ok(/^sha256:[0-9a-f]{64}$/.test(ro.revision) && ro.outline.length === 1, JSON.stringify(ro));
       const lr = await sc("read_file", { path: "a.txt", startLine: 1, endLine: 1 });
@@ -606,6 +621,7 @@ exports.run = async function run() {
     const waitFor = async (f, what) => { for (let i = 0; i < 80; i++) { const v = await f(); if (v) return v; await new Promise((r) => setTimeout(r, 100)); } throw new Error("timed out waiting for " + what); };
     const program = vscode.Uri.joinPath(folder, "a.txt").fsPath;
     const dbgBp = await sc("debug_breakpoint_add", { path: "a.txt", line: 1 });
+    await assert.rejects(() => tool("debug_launch", { configuration: "no such configuration" }), /could not start this debug configuration/);
     const launched = await sc("debug_launch", { configuration: { type: "codemcp-fixture", request: "launch", name: "Fixture", program } });
     assert.equal(launched.origin, "codemcp");
     assert.equal(launched.capabilities.supportsEvaluateForHovers, true, JSON.stringify(launched));

@@ -1,5 +1,5 @@
 import * as vscode from "vscode";
-import { ProtocolError } from "@codemcp/protocol";
+import { ProtocolError, sanitizeDiagnostic } from "@codemcp/protocol";
 import { vscodeDebug } from "./debug-editor.js";
 import type { CodeActionItem, DiagnosticItem, DocOutcome, EditorApi, FileEdit, Loc, OutlineItem, SymbolItem } from "./editor-api.js";
 import { TerminalLifecycleManager, readTerminalSettings, type TerminalHandle, type TerminalHost } from "./terminal-manager.js";
@@ -192,6 +192,8 @@ export function vscodeEditor(subscriptions: vscode.Disposable[]): EditorApi {
     },
 
     async codeActions(uri, startLine, startColumn, endLine, endColumn) {
+      // Unlike the other provider commands, this one fails for a file the editor has not loaded.
+      await openDoc(vscode.Uri.parse(uri));
       const range = new vscode.Range(startLine - 1, startColumn - 1, endLine - 1, endColumn - 1);
       const r = await vscode.commands.executeCommand<(vscode.CodeAction | vscode.Command)[]>("vscode.executeCodeActionProvider", vscode.Uri.parse(uri), range);
       const others = (r ?? []).filter((a) => (typeof a.command === "string" ? a.command : a.command?.command) !== COPY_PROMPT_COMMAND);
@@ -203,7 +205,15 @@ export function vscodeEditor(subscriptions: vscode.Disposable[]): EditorApi {
     },
 
     async renameEdits(uri, line, column, newName) {
-      const we = await vscode.commands.executeCommand<vscode.WorkspaceEdit | undefined>("vscode.executeDocumentRenameProvider", vscode.Uri.parse(uri), new vscode.Position(line - 1, column - 1), newName);
+      const target = vscode.Uri.parse(uri);
+      await openDoc(target);
+      let we: vscode.WorkspaceEdit | undefined;
+      try {
+        we = await vscode.commands.executeCommand<vscode.WorkspaceEdit | undefined>("vscode.executeDocumentRenameProvider", target, new vscode.Position(line - 1, column - 1), newName);
+      } catch (e) {
+        // The command rejects with the provider's reason (nothing to rename here, an invalid name, still loading).
+        throw new ProtocolError("InvalidRequest", `the language server refused the rename: ${sanitizeDiagnostic(e instanceof Error ? e.message : String(e))}`);
+      }
       if (!we) return { files: [] };
       const entries = we.entries();
       // `size` counts every affected resource; text entries are only the documents. A difference means file operations.
