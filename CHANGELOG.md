@@ -6,11 +6,14 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 
 ### Added
 
+- **MCP code mode (now the default)**: MCP clients see two tools, `search` (find CodeMCP tools by what they do) and `execute` (run Python, JavaScript or TypeScript, or call any tool with `action: "call"`), so the tool list costs much less context. Every call keeps the target tool's own permissions and approval. It is inspired by Cloudflare's discovery and code execution model but runs on CodeMCP's local runtimes, not Cloudflare Workers, and code is not sandboxed. Setting `codemcp.mcp.mode` (`direct` lists every tool as before); the Control Center shows the mode and whether clients must reconnect. See `docs/reference/mcp-modes.md`.
 - **Problem prompts**: from an error or warning (hover link, Quick Fix, command) or from a stack trace in the terminal, editor or clipboard, copy a short prompt for the agent connected over MCP. The new read-only tool `problem_trace` (also `codemcp://problems`) gives it the code, definitions, references, uncommitted diff and last editor of that line. Setting `codemcp.problems.hover`. `get_diagnostics` now also returns the end of each range and related locations.
 - **Opt-in telemetry and support reports**: setting `codemcp.telemetry.enabled` (off by default; one modal question in a release build, and VS Code's own telemetry switch must allow it too) lets the gateway send anonymous counts to the maintainer: runtime start/stop, one `operation.completed` per tool (name, category, outcome code, duration), approvals, install, bootstrap and lost-link events, with a random install id and never content, paths, arguments, URLs or names. **CodeMCP: Send Support Report...** builds a metadata-only zip, opens it in the editor for you to read, then sends or saves it. Builds without `CODEMCP_TELEMETRY_URL` / `CODEMCP_DIAGNOSTICS_URL` never send. See `docs/guides/telemetry-and-support-reports.md`.
 
 ### Changed
 
+- **`eval` is now `execute`** (also `execute_sessions`, `execute_status`, `execute_interrupt`, `execute_reset`). The old names no longer work; the `codemcp.eval.*` settings, `codemcp://` resource addresses and stored agent tool policies are unaffected.
+- Because code mode is the default, connected MCP clients must reconnect after updating; set `codemcp.mcp.mode` to `direct` if a client needs every tool listed.
 - The docs no longer say "no telemetry": it exists, is off by default and is described in the new guide.
 
 ## 0.4.0 - 2026-12-17

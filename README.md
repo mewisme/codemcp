@@ -26,6 +26,7 @@ Works with **Microsoft Visual Studio Code** (Stable and Insiders), on your machi
 
 | Area | What it provides | Details |
 | --- | --- | --- |
+| MCP tool modes | Code mode (default): clients see only `search` and `execute`, which finds native tools and calls them or runs Python/JavaScript/TypeScript. Direct mode lists every tool. A Cloudflare-inspired discovery and code execution model on CodeMCP's own local runtimes and authorization; not Cloudflare Workers, and code is not sandboxed | [MCP modes](docs/reference/mcp-modes.md) |
 | Editor-native tools | Read (unsaved buffers preferred), search, diagnostics, symbols, definitions and references, structural AST search, verified multi-file edits, Git status, hunks and atomic commits, debug and test tools, `run_command` in a visible terminal | [Tools](docs/reference/tools.md) |
 | One active workspace | One workspace per machine is active at a time. Every call is bound to window, workspace and activation generation; stale calls fail and are never re-routed | [Coordination](docs/concepts/coordination.md) |
 | Approvals and permission modes | Writes, commands, network and control actions ask in the editor by default. Five modes (Read Only, Ask for Approval, Auto Execute, Trusted Workspace, Full Control) decide whether a category asks, runs or is refused | [Permissions and operations](docs/guides/permissions-and-operations.md) |
@@ -37,7 +38,7 @@ Works with **Microsoft Visual Studio Code** (Stable and Insiders), on your machi
 | Skills, context and memory | Read-only skills and project context, plus SQLite/FTS5 memory in private extension storage | [Memory and skills](docs/guides/memory-and-skills.md) |
 | Operations view | Running calls, processes, tests, debug and browser sessions, with stop and release-blocker reporting | [Permissions and operations](docs/guides/permissions-and-operations.md) |
 
-Persistent Python and Bun eval kernels are described in [Eval](docs/reference/eval.md). Not provided: OS automation and web search.
+Persistent Python and Bun kernels behind `execute` are described in [Execute](docs/reference/eval.md). Not provided: OS automation and web search.
 
 ## Requirements
 

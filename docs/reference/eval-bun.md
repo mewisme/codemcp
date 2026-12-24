@@ -2,7 +2,7 @@
 
 **Language:** English · [Tiếng Việt](../vi/reference/eval-bun.md).
 
-The Bun backend of `eval` runs `js` and `ts` cells in a retained Bun process per session. It uses the managed Bun binary provisioned by
+The Bun backend of `execute` runs `js` and `ts` cells in a retained Bun process per session. It uses the managed Bun binary provisioned by
 the asset manager and a worker script that ships inside the extension. It never runs
 a global `node` or a global `bun`, and no Bun binary is part of the extension package.
 

@@ -45,7 +45,7 @@ Hoạt động với **Microsoft Visual Studio Code** (từ 1.82, Stable/Insider
 - **Merge conflict:** liệt kê mọi vùng xung đột với ba phía, preview giải quyết một vùng.
 - **Commit plan:** `git_draft` phân loại hunk theo provenance own/other/mixed/unattributed; `git_commit_plan` validate message và nhóm; `git_commit_apply` tạo commit qua alternate index, **không đụng user-staged content**, chạy hooks của user và không push/amend/reset.
 
-## Run, test, debug và eval
+## Run, test, debug và execute
 
 - **Commands:** `run_command` và `process_start` trong terminal `CodeMCP:` hiển thị, exit code thật, cancel kill process tree; output mask secrets, output dài đọc qua `artifact_read`.
 - **Tests:** `test_discover` tìm entry point npm/cargo/go/pytest; `test_run` đọc JUnit/TAP và chỉ công nhận report tạo trong lần chạy hiện tại.
@@ -93,7 +93,7 @@ Mỗi MCP client có principal riêng: task/browser session/memory của caller 
 - Policy ở **Rust gateway**; extension chỉ hiện prompt và chạy call đã được duyệt, fail closed.
 - Credential file (`.env*`, `.npmrc`, key, `.git/config`) không được trả bởi read/search.
 - Secret lưu trong SecretStorage, không trong settings/log/command line. Call history mask trước khi lưu, riêng tư và không tự upload.
-- **Approval và Workspace Trust không phải sandbox.** Command hoặc eval cell được duyệt chạy với quyền user. Untrusted workspace chỉ báo status; virtual workspace không hỗ trợ.
+- **Approval và Workspace Trust không phải sandbox.** Command hoặc `execute` cell được duyệt chạy với quyền user. Untrusted workspace chỉ báo status; virtual workspace không hỗ trợ.
 
 ## Bắt đầu
 
@@ -134,14 +134,14 @@ Các cấu hình khác ở Control Center và VS Code Settings → CodeMCP.
 - **Chỉ hiện “reporting”:** workspace chưa trusted; Trust rồi **Activate Here**.
 - **`NotActive`/`WorkspaceChanged`:** window khác đã chiếm lease hoặc workspace đã đổi; Activate Here workspace mong muốn và thử lại.
 - **Cloudflare không kết nối:** kiểm tra published hostname route và OAuth mode. Connector Named nhúng **không có origin port**. Quick Tunnel restart sẽ đổi URL và client phải cập nhật.
-- **`eval` thiếu runtime:** Control Center → Runtimes & Assets để cài Bun hoặc chọn Python interpreter.
+- **`execute` thiếu runtime:** Control Center → Runtimes & Assets để cài Bun hoặc chọn Python interpreter.
 - **Copy diagnostics** trong Control Center → About khi báo lỗi. Các trường hợp khác: [Troubleshooting](../../troubleshooting.md).
 
 ## Yêu cầu
 
 - VS Code 1.82+ (Stable/Insiders).
 - Gói `win32-x64`, `linux-x64`, `darwin-arm64`. Remote window cần gói cho nền tảng remote; WSL có kiểm thử.
-- Python và Bun tùy chọn cho `eval` (Bun tải on demand vào extension storage).
+- Python và Bun tùy chọn cho `execute` (Bun tải on demand vào extension storage).
 - Hỗ trợ giao diện English/Tiếng Việt; setting `codemcp.language` có thể ghi đè ngôn ngữ editor.
 
 ## Đọc thêm

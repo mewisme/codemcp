@@ -6,6 +6,10 @@ Tên, schema và category được khai báo **một lần** tại `crates/gatew
 
 ## Catalogue
 
+Đây là danh mục công cụ gốc. Mặc định gateway chạy ở [code mode](mcp-modes.md): client MCP chỉ thấy `search` (tra cứu chỉ đọc
+trên danh mục này) và `execute` (chạy code, hoặc gọi một công cụ dưới đây với `action: "call"`). Ở direct mode mọi công cụ dưới
+đây đều công khai. Trong cả hai, quy tắc approval, category và scope áp dụng cho công cụ được gọi.
+
 | Tool | Nhóm | Xác nhận | Ghi chú |
 | --- | --- | --- | --- |
 | `workspace_info` | read | no | Roots, Trust, remote, generation; hoạt động kể cả khi workspace chưa Trust. |
@@ -54,15 +58,15 @@ Tên, schema và category được khai báo **một lần** tại `crates/gatew
 | `memory_save`, `memory_update`, `memory_delete` | write | yes | Memory được MCP ghi luôn là **assistant claim chưa được user xác minh**. |
 | `learn` | write | yes | Lưu bài học thành note `instruction` (assistant claim chưa xác minh); `project_context` liệt kê nó ở source `memory` như gợi ý, chỉ note user đã xác minh trong Manage Memory mới được liệt kê là rule. |
 | `run_command` | execute | yes | Chạy lệnh trong terminal `CodeMCP:` hiển thị, exit code thật; timeout/cancel kill process tree. |
-| `eval` | execute | yes | **Chạy mã tùy ý, không sandbox**: Python (`py`) hoặc Bun (`js`/`ts`) cell có trạng thái. Approval hiển thị runtime và **code đầy đủ**, không hiển thị đủ thì refuse; mỗi nested tool qua bridge/approval riêng, cell không gọi `eval` lồng nhau ([Eval](eval.md)). |
-| `eval_sessions`, `eval_status` | read | no | Kernel của caller, trạng thái/version/limit mỗi runtime, và background job theo `jobId`. |
+| `execute` | execute | yes | **Chạy mã tùy ý, không sandbox**: Python (`py`) hoặc Bun (`js`/`ts`) cell có trạng thái. Approval hiển thị runtime và **code đầy đủ**, không hiển thị đủ thì refuse; mỗi nested tool qua bridge/approval riêng, cell không gọi `execute` lồng nhau ([Eval](eval.md)). |
+| `execute_sessions`, `execute_status` | read | no | Kernel của caller, trạng thái/version/limit mỗi runtime, và background job theo `jobId`. |
 | `plan_list`, `plan_read`, `plan_history`, `plan_status`, `plan_lint`, `plan_implement_prompt` | read | không | Work plan của workspace đang hoạt động: danh sách, một revision cùng ledger (đúng byte, phân trang), lịch sử, dòng `Locked / Open / Next`, lint và implement prompt của plan đã duyệt. |
 | `plan_create`, `plan_update`, `plan_patch`, `plan_ledger_update`, `plan_comment`, `plan_withdraw`, `plan_archive`, `plan_restore` | write | không | Chỉ sửa plan store riêng (không bao giờ sửa dự án); mỗi thay đổi là một revision/ledger version bất biến mới, có `expectedRevision` / `expectedLedgerVersion`. |
 | `plan_submit` | control | không | Đánh dấu revision và ledger mới nhất để review sau khi lint không còn lỗi; không duyệt gì: người dùng duyệt trong Control Center (Plans). |
 | `plan_progress`, `plan_complete` | write | không | Ghi tiến độ cho plan đã duyệt; bị từ chối khi session đang ở plan mode; hoàn tất chỉ là lời tự xác nhận. |
 | `plan_delete` | write | có | Xóa plan chưa từng được duyệt. |
 | `plan_mode_enter` | control | không | Giới hạn đúng một session: chỉ đọc, sửa work plan và agent nghiên cứu chỉ-đọc; không ảnh hưởng session/agent khác. |
-| `eval_interrupt`, `eval_reset` | control | no | Dừng cell/background job hoặc reset globals của session thuộc caller; không hỏi khi dừng việc mình; báo `ended/killed/survivors/unknown`. |
+| `execute_interrupt`, `execute_reset` | control | no | Dừng cell/background job hoặc reset globals của session thuộc caller; không hỏi khi dừng việc mình; báo `ended/killed/survivors/unknown`. |
 
 Các nhóm chưa liệt kê trong catalogue trên: agent/task, tool mạng và skill installer. Công cụ trình duyệt được mô tả ở mục [Công cụ trình duyệt](#công-cụ-trình-duyệt).
 ## Plan mode
@@ -212,9 +216,9 @@ Parent `agent_get`/`agent_poll`/`agent_send`/`agent_cancel` khi ID bắt đầu 
 
 Một bảng `managed_authority.rs` trong gateway phân loại **mọi** tool và test xác nhận đầy đủ; bound session không còn active không được gọi bất kỳ tool nào.
 
-**Được phép nếu category nằm trong delegated scopes:** `workspace_info`, `read_file`, `list_files`, `search_text`, `get_diagnostics`, `find_symbols`, `go_to_definition`, `find_references`, `find_implementations`, `document_symbols`, `hover`, `code_actions`, `ast_search`, `ast_grammars`, `git_status`, `git_diff`, `git_log`, `git_hunks`, `git_show`, `git_conflicts`, `git_resolve_preview`, `changes_list`, `artifact_read`, `edit_file`, `edit_lines`, `edit_apply`, `lsp_rename`, `ast_rewrite`, `write_file`, `delete_path`, `rename_path`, `run_command`, `eval`, `eval_sessions`, `eval_status`, `process_start`, `process_status`, `process_output`, `process_list`, `test_discover`, `test_run`, `test_status`, `test_failures`, `skill_list`, `skill_read`, `project_context`, `memory_search`, `memory_list`, `resource_read` (không `codemcp://agents/...`), `resource_list`, `review_diff`, `review_commit`, `review_branch`, `review_status`.
+**Được phép nếu category nằm trong delegated scopes:** `workspace_info`, `read_file`, `list_files`, `search_text`, `get_diagnostics`, `find_symbols`, `go_to_definition`, `find_references`, `find_implementations`, `document_symbols`, `hover`, `code_actions`, `ast_search`, `ast_grammars`, `git_status`, `git_diff`, `git_log`, `git_hunks`, `git_show`, `git_conflicts`, `git_resolve_preview`, `changes_list`, `artifact_read`, `edit_file`, `edit_lines`, `edit_apply`, `lsp_rename`, `ast_rewrite`, `write_file`, `delete_path`, `rename_path`, `run_command`, `execute`, `execute_sessions`, `execute_status`, `process_start`, `process_status`, `process_output`, `process_list`, `test_discover`, `test_run`, `test_status`, `test_failures`, `skill_list`, `skill_read`, `project_context`, `memory_search`, `memory_list`, `resource_read` (không `codemcp://agents/...`), `resource_list`, `review_diff`, `review_commit`, `review_branch`, `review_status`.
 
-**Không bao giờ delegate:** các `agent_*` khác, `browser_*`, `problem_trace`, `review_assist`, `review_import`, `learn`, `memory_save/update/delete`, `git_commit_plan/apply`, `debug_*`, `experiment_*`, `ast_grammar_install`, `process_cancel`, `test_cancel`, `eval_interrupt`, `eval_reset` và mọi tool category `control`.
+**Không bao giờ delegate:** các `agent_*` khác, `browser_*`, `problem_trace`, `review_assist`, `review_import`, `learn`, `memory_save/update/delete`, `git_commit_plan/apply`, `debug_*`, `experiment_*`, `ast_grammar_install`, `process_cancel`, `test_cancel`, `execute_interrupt`, `execute_reset` và mọi tool category `control`.
 
 Gateway kiểm tra workspace/generation trùng agent trước dispatch; envelope có `agentId` và `attemptGeneration`; effectful call hỏi owner như thường và prompt hiển thị agent.
 
@@ -245,4 +249,4 @@ Gateway kiểm tra workspace/generation trùng agent trước dispatch; envelope
 
 ## Không cung cấp
 
-Không có OS-level computer automation trong build này. `eval` là **arbitrary code không sandbox** ([Eval](eval.md)); chưa có runtime đảm bảo containment/quota trên mọi platform hỗ trợ nên API ngôn ngữ trong cell chỉ được bảo vệ bởi quyết định approval `eval`. Browser automation nằm trong browser tools; không cung cấp web search hoặc page reading ngoài các tool browser.
+Không có OS-level computer automation trong build này. `execute` là **arbitrary code không sandbox** ([Eval](eval.md)); chưa có runtime đảm bảo containment/quota trên mọi platform hỗ trợ nên API ngôn ngữ trong cell chỉ được bảo vệ bởi quyết định approval `execute`. Browser automation nằm trong browser tools; không cung cấp web search hoặc page reading ngoài các tool browser.

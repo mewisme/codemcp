@@ -136,7 +136,7 @@ Delivery status is honest: **queued**, **accepted by Telegram** (the API accepte
 * Private chats only; group, channel, business and inline traffic never reaches a command.
 * The bot token stays in SecretStorage and gateway memory. The database holds a hash of the code, never the code.
 * Pairing needs your local approval in VS Code every time.
-* Telegram administration is a window-only gateway method. It is not an MCP tool, resource or prompt, and `eval` cannot call it.
+* Telegram administration is a window-only gateway method. It is not an MCP tool, resource or prompt, and `execute` cannot call it.
 * Telegram is an external service: do not enable more than you are comfortable sending there.
 
 See also [Security](../concepts/security.md) and [Storage](../reference/storage.md).

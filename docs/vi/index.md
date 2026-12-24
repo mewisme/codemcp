@@ -60,9 +60,10 @@
 | --- | --- |
 | [Cấu hình](reference/configuration.md) | Settings, biến môi trường và lệnh |
 | [Tools](reference/tools.md) | Danh mục công cụ, nhóm quyền và approval |
+| [Chế độ MCP](reference/mcp-modes.md) | Code mode (`search` + `execute`) và direct mode, chuyển chế độ, hợp đồng hai tool, chuyển từ `eval` |
 | [Resources](reference/resources.md) | Tài nguyên chỉ đọc với URI `codemcp://` |
 | [Prompts và Help](reference/prompts.md) | MCP workflow prompts và help guides |
-| [Eval](reference/eval.md) | Kernel Python/JS/TS, quyền, trạng thái và output |
+| [Execute](reference/eval.md) | Kernel Python/JS/TS, quyền, trạng thái và output |
 | [Python Eval](reference/eval-python.md) | Chi tiết môi trường Python |
 | [Bun Eval](reference/eval-bun.md) | Chi tiết môi trường JavaScript/TypeScript |
 | [Storage](reference/storage.md) | Dữ liệu, nâng cấp, sao lưu và khôi phục |

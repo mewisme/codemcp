@@ -18,6 +18,7 @@ Machine scope means the value is read from user (machine) settings and is not ta
 | `codemcp.language` | `auto` \| `en` \| `vi` | `auto` | application | Language of CodeMCP's own pages and messages. `auto` follows the VS Code display language. Command and setting names always follow VS Code; open pages change when reopened |
 | `codemcp.approvals.notifyWhenUnfocused` | boolean | `true` | machine | Show a system notification when an approval or access request has been waiting for 3 seconds and this window is in the background. It says only that something is waiting |
 | `codemcp.approvals.timeoutSeconds` | number | `120` | machine | Seconds an approval prompt may stay unanswered before it counts as a denial. Applies when the gateway next starts |
+| `codemcp.mcp.mode` | `code` \| `direct` | `code` | machine | Public MCP tool surface: `code` offers `search` and `execute`, `direct` every native tool. Clients must reconnect to refresh tools and instructions ([MCP modes](mcp-modes.md)) |
 | `codemcp.localHttp.enabled` | boolean | `false` | machine | Loopback, bearer-protected MCP endpoint. Off means no listening socket, no token and no `mcp-endpoint.json` ([mcp.md](../connections/local-http.md)) |
 | `codemcp.openai.enabled` | boolean | `false` | window | Connect to your OpenAI Secure MCP Tunnel ([openai-tunnel.md](../connections/openai-tunnel.md)) |
 | `codemcp.openai.tunnelId` | string | `""` | machine | Tunnel ID (not secret) |
@@ -35,17 +36,17 @@ Machine scope means the value is read from user (machine) settings and is not ta
 | `codemcp.assets.autoDownload` | boolean | `true` | machine | Download runtime programs CodeMCP needs (Bun, from the official `oven-sh/bun` release) into private extension storage in the background after startup, each checked against the SHA-256 GitHub publishes for it. Off: nothing is downloaded automatically; installed versions keep working |
 | `codemcp.assets.updateCheckIntervalHours` | integer 1–720 | `24` | machine | How many hours a looked-up latest release of a downloaded program is trusted before GitHub is asked again (latest channel only) |
 | `codemcp.assets.maxCacheSizeMB` | integer 100–20480 | `600` | machine | Largest total size of downloaded program versions kept; older unprotected versions beyond it are removed, the active and the previous one are always kept |
-| `codemcp.eval.bun.enabled` | boolean | `true` | machine | Allow `eval` to run JavaScript and TypeScript in a Bun kernel. Off stops Bun kernels and any Bun download ([runtimes-and-assets.md](../guides/runtimes-and-assets.md)) |
+| `codemcp.eval.bun.enabled` | boolean | `true` | machine | Allow `execute` to run JavaScript and TypeScript in a Bun kernel. Off stops Bun kernels and any Bun download ([runtimes-and-assets.md](../guides/runtimes-and-assets.md)) |
 | `codemcp.eval.bun.releaseChannel` | `latest` \| `pinned` \| `installed` | `latest` | machine | `latest`: the newest official release; `pinned`: exactly `codemcp.eval.bun.version`; `installed`: never download |
 | `codemcp.eval.bun.version` | string | `""` | machine | The exact Bun release for the pinned channel (`1.2.3`, `v1.2.3` or `bun-v1.2.3`) |
-| `codemcp.eval.python.enabled` | boolean | `true` | machine | Allow `eval` to run Python. Off stops Python kernels. CodeMCP never installs Python |
+| `codemcp.eval.python.enabled` | boolean | `true` | machine | Allow `execute` to run Python. Off stops Python kernels. CodeMCP never installs Python |
 | `codemcp.eval.python.interpreter` | string | `""` | machine | Full path of the Python to use; empty finds one automatically. When set it is the only candidate and is checked when Python is used |
 | `codemcp.ast.downloadGrammars` | boolean | `true` | machine | Allow `ast_grammar_install` (after approval) to download a pinned WebAssembly grammar ([tools.md](tools.md)) |
 | `codemcp.problems.hover` | boolean | `true` | machine | Add a "Copy prompt for CodeMCP" link to the hover of errors and warnings ([Problem prompts](../guides/editor-ui.md#problem-prompts)) |
-| `codemcp.logs.enabled` | boolean | `true` | machine | Keep a masked log of the output (and, with `codemcp.logs.logInput`, the input) of each command, process, test run and eval cell, so you can open it in the editor ([permissions-and-operations.md](../guides/permissions-and-operations.md#execution-logs)). Off stops new logs; existing ones stay until cleared or expired. Never given to AI tools |
+| `codemcp.logs.enabled` | boolean | `true` | machine | Keep a masked log of the output (and, with `codemcp.logs.logInput`, the input) of each command, process, test run and `execute` cell, so you can open it in the editor ([permissions-and-operations.md](../guides/permissions-and-operations.md#execution-logs)). Off stops new logs; existing ones stay until cleared or expired. Never given to AI tools |
 | `codemcp.logs.autoCleanup` | boolean | `true` | machine | Remove the log of a finished run on its own once its retention time has passed (checked every minute). Off: finished logs stay until cleared; only the count and size limits remove older ones. Clearing by hand always works |
 | `codemcp.logs.retentionHours` | integer 1–168 | `24` | machine | Hours the log of a finished run is kept. The log of a run that is still going is never removed |
-| `codemcp.logs.logInput` | boolean | `false` | machine | Also store the input of each run (command text, eval cell source) in its log. Off: a log holds only a note that input is not recorded. On: known secrets are masked and values of options such as `--password`, `--token`, `-p=`, `Authorization` headers and credentials in URLs are hidden; this is a best-effort filter, not a guarantee |
+| `codemcp.logs.logInput` | boolean | `false` | machine | Also store the input of each run (command text, `execute` cell source) in its log. Off: a log holds only a note that input is not recorded. On: known secrets are masked and values of options such as `--password`, `--token`, `-p=`, `Authorization` headers and credentials in URLs are hidden; this is a best-effort filter, not a guarantee |
 
 ### Deprecated and ignored
 
@@ -68,6 +69,7 @@ Read by the gateway at start. They exist mainly for tests, CI and diagnostics; t
 | `CODEMCP_STATE_DIR` | per-user state directory ([storage.md](storage.md)) | Where the coordination database, endpoint files and browser profiles live. Use a separate directory for each test gateway: one gateway owns a state directory (a second one exits `Busy`) |
 | `CODEMCP_LOCAL_HTTP` | unset (off) | `1` or `true` starts with the local MCP endpoint enabled |
 | `CODEMCP_MCP_PORT` | `0` (random) | Port for the local MCP endpoint |
+| `CODEMCP_MCP_MODE` | unset | `code` or `direct` forces the MCP mode a gateway starts in, over the saved choice. For CI and tests |
 | `CODEMCP_APPROVAL_TIMEOUT_MS` | `120000` | Approval timeout (clamped to 50 ms – 600000 ms) |
 | `CODEMCP_TRANSFER_DEADLINE_MS` | `10000` | How long a workspace handoff waits for effectful calls to finish (same clamp) |
 | `CODEMCP_HOLDER_GRACE_MS` | `15000` | Grace period before a disconnected holder loses the lease (same clamp) |

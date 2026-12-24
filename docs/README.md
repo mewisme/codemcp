@@ -25,7 +25,7 @@ The [project README](../README.md) explains what CodeMCP is and how to install i
 | --- | --- |
 | [Editor UI](guides/editor-ui.md) | Sidebar views, Control Center pages, status bar |
 | [Permissions and operations](guides/permissions-and-operations.md) | The five permission modes, approvals, what is running, stopping it |
-| [Runtimes & Assets](guides/runtimes-and-assets.md) | The Control Center page for eval's runtimes: Bun download and verification, Python, kernels, settings, actions |
+| [Runtimes & Assets](guides/runtimes-and-assets.md) | The Control Center page for `execute`'s runtimes: Bun download and verification, Python, kernels, settings, actions |
 | [Browser](guides/browser.md) | The Camoufox browser, profiles, live viewer, provider sign-in |
 | [Chat tasks and managed agents](guides/chat-tasks-and-managed-agents.md) | Person-mediated chat tasks, opt-in managed agents on any backend you enable, routing and failover, per-agent policy, MCP Tasks |
 | [Agent backends](guides/agent-backends.md) | The Control Center page where managed agents are set up: ChatGPT Web, Gemini Web and model API endpoints, failover order, keys, budgets |
@@ -59,9 +59,10 @@ The [project README](../README.md) explains what CodeMCP is and how to install i
 | --- | --- |
 | [Configuration](reference/configuration.md) | Settings, environment variables, commands |
 | [Tools](reference/tools.md) | Tool catalogue, categories, approval rules |
+| [MCP modes](reference/mcp-modes.md) · [Tiếng Việt](vi/reference/mcp-modes.md) | Code mode (`search` + `execute`) and direct mode, switching, the two contracts, migration from `eval` |
 | [Resources](reference/resources.md) | The `codemcp://` read-only references: families, grammar, paging, native MCP resources |
 | [Prompts and help](reference/prompts.md) | MCP workflow prompts, `codemcp://help/...` guides, what they are and are not |
-| [Eval](reference/eval.md) | Running Python and JavaScript/TypeScript cells in retained kernels: trust, state, limits, output |
+| [Execute](reference/eval.md) | Running Python and JavaScript/TypeScript cells in retained kernels: trust, state, limits, output |
 | [Storage](reference/storage.md) | Where state lives, schema handling, backup and export |
 
 ## Development

@@ -9,7 +9,7 @@ Tài liệu giải thích CodeMCP đang chạy công việc nào, cách dừng, 
 | | **Call** | **Resource** |
 | --- | --- | --- |
 | Bản chất | Một MCP tool request | Thứ do call tạo nhưng tồn tại lâu hơn call |
-| Ví dụ | `edit_file`, `run_command` trong lúc thực thi | Process, test run, debug session, browser session, chat task, kernel/cell eval, program download |
+| Ví dụ | `edit_file`, `run_command` trong lúc thực thi | Process, test run, debug session, browser session, chat task, kernel/cell `execute`, program download |
 | Nơi quản lý | SQLite journal của coordinator (bảng `operations`) | Owner thực sự: workspace host hoặc gateway |
 | Kết thúc | Khi call trả result hoặc hết deadline | Khi owner quan sát resource đã kết thúc |
 | Liên kết | Không | `parentId` của operation đã tạo ra resource |

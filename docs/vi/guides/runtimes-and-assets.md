@@ -2,7 +2,7 @@
 
 **Ngôn ngữ:** [English](../../guides/runtimes-and-assets.md) · **Tiếng Việt**.
 
-Trang **Control Center → Advanced → Runtimes & Assets** hoặc card trên Overview cho biết tool [`eval`](../reference/eval.md) dùng runtime gì và CodeMCP đã tải gì. Chỉ báo dữ liệu do Asset Manager/Eval manager của workspace host cung cấp, không tự đoán từ cache; host disconnect thì báo unavailable thay vì hiển thị trạng thái cũ. Trang cập nhật khi đang mở.
+Trang **Control Center → Advanced → Runtimes & Assets** hoặc card trên Overview cho biết tool [`execute`](../reference/eval.md) dùng runtime gì và CodeMCP đã tải gì. Chỉ báo dữ liệu do Asset Manager/Eval manager của workspace host cung cấp, không tự đoán từ cache; host disconnect thì báo unavailable thay vì hiển thị trạng thái cũ. Trang cập nhật khi đang mở.
 
 ## Những gì trang hiển thị
 
@@ -56,7 +56,7 @@ Camoufox là một bản tải riêng và lớn (khoảng 0,3–0,7 GB tùy nề
 ## Lưu ý
 
 - **Bun là quyết định về chuỗi cung ứng:** tải từ GitHub release chính thức của `oven-sh/bun` vào private storage của **host chạy runtime**, không tải vào project và không đóng trong VSIX. Có thể tắt bằng `codemcp.eval.bun.enabled` hoặc `codemcp.assets.autoDownload`.
-- **Eval chạy mã bất kỳ với quyền của user**, không phải sandbox ([Eval](../reference/eval.md)).
+- **`execute` chạy mã bất kỳ với quyền của user**, không phải sandbox ([Eval](../reference/eval.md)).
 - Python tùy chọn và CodeMCP **không tự cài**.
 - Cài package qua `pip`/`bun add` trong cell có thể chạy install script với quyền của bạn.
 - Ở WSL/SSH/container, chương trình chạy trên máy remote; Linux Bun được tải tại host đó.

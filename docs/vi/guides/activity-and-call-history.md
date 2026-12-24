@@ -4,11 +4,11 @@
 
 ![Activity trong Control Center: cài đặt capture, bộ lọc và danh sách cuộc gọi trực tiếp](../../images/activity-call-history-dark.png)
 
-**Control Center → Tools & Data → Activity** ghi lại hoạt động của AI client qua CodeMCP: ai gọi tool nào, input, kết quả CodeMCP trả về, approval và thời điểm. Đây là dữ liệu **riêng tư, lưu cục bộ** do bạn kiểm soát. Không MCP client, remote caller, managed agent hay cell `eval` nào có thể đọc, thay đổi, export hoặc xóa lịch sử này — kể cả ở permission mode Full Control. `trace.*` chỉ có trên kết nối của VS Code window đã xác thực, **không phải** MCP tool/resource/prompt.
+**Control Center → Tools & Data → Activity** ghi lại hoạt động của AI client qua CodeMCP: ai gọi tool nào, input, kết quả CodeMCP trả về, approval và thời điểm. Đây là dữ liệu **riêng tư, lưu cục bộ** do bạn kiểm soát. Không MCP client, remote caller, managed agent hay cell `execute` nào có thể đọc, thay đổi, export hoặc xóa lịch sử này — kể cả ở permission mode Full Control. `trace.*` chỉ có trên kết nối của VS Code window đã xác thực, **không phải** MCP tool/resource/prompt.
 
 ## Những gì được ghi
 
-Gateway ghi mọi tool call từ Local HTTP, OpenAI Tunnel, Cloudflare Tunnel, nested `eval` và managed agents.
+Gateway ghi mọi tool call từ Local HTTP, OpenAI Tunnel, Cloudflare Tunnel, nested `execute` và managed agents.
 
 | Mục | Dữ liệu hiển thị |
 | --- | --- |
@@ -16,7 +16,7 @@ Gateway ghi mọi tool call từ Local HTTP, OpenAI Tunnel, Cloudflare Tunnel, n
 | Policy | Permission mode và bước approval: đang đợi, cho phép một lần, cho phép phiên, cho phép theo mode, deny |
 | Result | Result chính xác gateway trả về lớp MCP (content/structured content) hoặc error, chụp khi trả về; **không đọc lại file** để tái tạo |
 | Outcome | `completed`, `failed`, `refused`, `cancelled`, `unknown`; duration |
-| Liên kết | Nested eval calls gắn call cha; managed agent ghi agent/attempt; thay đổi do editor và execution log liên kết operation ID; start process/test/debug/browser không có nghĩa resource đó đã kết thúc (xem Operations) |
+| Liên kết | Nested `execute` calls gắn call cha; managed agent ghi agent/attempt; thay đổi do editor và execution log liên kết operation ID; start process/test/debug/browser không có nghĩa resource đó đã kết thúc (xem Operations) |
 | Timeline | Nhận request, bind workspace, xin approval, dispatch, hoàn tất; trạng thái phục hồi sau restart là unknown |
 
 Input/output có **capture state** riêng: *Captured*, *Captured, secrets masked*, *Cut at the size limit*, *Withheld: credential content*, *Not captured: capture is metadata only*, *Not available*, *Lost: recorder busy / storage failed*. UI không tự biến **không có dữ liệu** thành **chưa capture**, vì đó là hai tình huống khác nhau.

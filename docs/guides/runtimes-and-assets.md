@@ -3,7 +3,7 @@
 **Language:** English · [Tiếng Việt](../vi/guides/runtimes-and-assets.md).
 
 The **Runtimes & Assets** page of the [Control Center](editor-ui.md) (Advanced → Runtimes & Assets, or the *Runtimes & Assets* card
-on Overview) shows what the [`eval`](../reference/eval.md) tool runs on and what CodeMCP downloaded for it. It reports only what the
+on Overview) shows what the [`execute`](../reference/eval.md) tool runs on and what CodeMCP downloaded for it. It reports only what the
 workspace host's Asset Manager and Eval manager say; a fact the host did not send is shown as unknown, and while the workspace
 host is not connected the page says so instead of showing the last thing it knew. The page updates while it is open.
 
@@ -71,7 +71,7 @@ Camoufox is a separate, large download (about 0.3 to 0.7 GB depending on the pla
 - **Bun is a supply-chain decision.** It is downloaded from the official `oven-sh/bun` GitHub release into the extension's private
   storage on the host that runs it, never into your project and never inside the VSIX. Turn `codemcp.eval.bun.enabled` or
   `codemcp.assets.autoDownload` off to avoid it.
-- **Eval runs arbitrary code with your permissions.** It is not a sandbox. See [Eval](../reference/eval.md#trust-this-is-arbitrary-code-execution).
+- **`execute` runs arbitrary code with your permissions.** It is not a sandbox. See [Eval](../reference/eval.md#trust-this-is-arbitrary-code-execution).
 - **Python is optional** and never installed by CodeMCP.
 - **Packages.** Installing project packages from a cell (`pip`, `bun add`) runs their install code as you.
 - **Remote windows.** In WSL, SSH and dev containers the programs run on the remote machine, so a Linux Bun is downloaded there; the

@@ -1,15 +1,19 @@
-# Eval: code kernels for MCP clients
+# Execute: code kernels for MCP clients
 
 **Language:** English · [Tiếng Việt](../vi/reference/eval.md).
 
-`eval` runs a cell of Python or JavaScript/TypeScript in a retained kernel and returns its ordered output. Globals persist
+`execute` runs a cell of Python or JavaScript/TypeScript in a retained kernel and returns its ordered output. Globals persist
 between cells of the same session, so a client can load data once and keep working with it. Four small tools manage the
 kernels. Everything runs in the workspace host (local, SSH, WSL or container), never in the VS Code extension host process
 itself.
 
+The tool was called `eval` in earlier releases; there is no alias. `execute` also has a second action, `call`, which invokes one
+native tool without starting a runtime. In [code mode](mcp-modes.md), the default, clients see only `search` and `execute`; this
+page describes running code (`action: "run"`, the default).
+
 ## Trust: this is arbitrary code execution
 
-`eval` is category **execute**. A cell runs with the operating-system rights of the user who runs the editor. It can read and
+`execute` is category **execute**. A cell runs with the operating-system rights of the user who runs the editor. It can read and
 write every file that user can, start programs and use the network. CodeMCP does **not** sandbox it, and the environment
 filter below reduces accidental exposure only.
 
@@ -17,7 +21,7 @@ filter below reduces accidental exposure only.
   code**, taken from the validated arguments and not from a shortened summary. A cell that cannot be shown completely (more than
   64 KiB of characters or 256 KiB of text, control or bidirectional formatting characters other than newline, tab and carriage
   return, or an over-long title) is refused before any prompt.
-- Allow once covers that call. Allow for the session covers only the identical cell, for `eval` alone: it never authorizes any
+- Allow once covers that call. Allow for the session covers only the identical cell, for `execute` alone: it never authorizes any
   other tool.
 - The workspace must be trusted, as for every execute tool.
 - A cell can also call CodeMCP tools through the [capability bridge](#calling-codemcp-tools-from-a-cell). Every such call is a
@@ -29,20 +33,21 @@ filter below reduces accidental exposure only.
 
 | Tool | Category | Asks | Purpose |
 | --- | --- | --- | --- |
-| `eval` | execute | per permission mode | run one cell |
-| `eval_sessions` | read | no | list the caller's own kernels |
-| `eval_status` | read | no | runtime states, versions, limits; optionally one session, or one background job with its result |
-| `eval_interrupt` | control | never | stop the running cell of one of the caller's sessions, or one background job |
-| `eval_reset` | control | never | discard one session's globals |
+| `execute` | execute | per permission mode | run one cell |
+| `execute_sessions` | read | no | list the caller's own kernels |
+| `execute_status` | read | no | runtime states, versions, limits; optionally one session, or one background job with its result |
+| `execute_interrupt` | control | never | stop the running cell of one of the caller's sessions, or one background job |
+| `execute_reset` | control | never | discard one session's globals |
 
-`eval_interrupt` and `eval_reset` end only the caller's own work and start nothing, so, like `process_cancel`, they never ask
-and no permission mode refuses them. A managed agent can use `eval` and the two read tools within its delegated scopes; it cannot
-call the control tools (it has `timeoutMs` and `reset` on `eval` itself).
+`execute_interrupt` and `execute_reset` end only the caller's own work and start nothing, so, like `process_cancel`, they never ask
+and no permission mode refuses them. A managed agent can use `execute` and the two read tools within its delegated scopes; it cannot
+call the control tools (it has `timeoutMs` and `reset` on `execute` itself).
 
-### `eval` arguments
+### `execute` arguments
 
 | Argument | Meaning |
 | --- | --- |
+| `action` | `run` (default) runs the cell described below. `call` invokes one tool given by `tool` and `args` instead; see [MCP modes](mcp-modes.md#execute). |
 | `language` | `py` (Python) or `js` / `ts` (Bun). `ts` is typed JavaScript on the same Bun kernel. Required. |
 | `code` | 1 to 65 536 characters. Required. |
 | `title` | Optional label (up to 120 characters) shown in the operations list. |
@@ -64,8 +69,8 @@ is checked by both test suites).
 | `py` | CPython | The interpreter CodeMCP finds (never installed by CodeMCP) |
 | `js`, `ts` | Bun | The Bun release the Asset Manager downloads, verifies and keeps in private storage |
 
-`eval_status` reports each runtime as `ready`, `provisioning`, `unavailable`, `unsupported` or `disabled` (turned off in `codemcp.eval.<runtime>.enabled`), with a version and a short reason
-that never contains a path. A runtime that is not ready makes `eval` fail with `UnsupportedCapability` and that reason; one runtime
+`execute_status` reports each runtime as `ready`, `provisioning`, `unavailable`, `unsupported` or `disabled` (turned off in `codemcp.eval.<runtime>.enabled`), with a version and a short reason
+that never contains a path. A runtime that is not ready makes `execute` fail with `UnsupportedCapability` and that reason; one runtime
 being unavailable never affects the other or any other tool. The person sees the same states, the downloaded Bun with its verification, the live kernels and the settings on the Control Center's [Runtimes & Assets](../guides/runtimes-and-assets.md) page.
 
 ## Sessions and state
@@ -79,7 +84,7 @@ activation or another root never sees, reaches or resets the kernel; a foreign s
 - **Order.** Cells of one session run one at a time in the order they were submitted; at most 8 may wait. Cells of different
   sessions run concurrently, at most 4 at a time in the whole editor; further cells wait their turn in order.
 - **Success keeps state; failure may have changed it.** A cell that raises leaves the globals it had set before the error.
-- **Reset.** `reset: true` on a cell, or `eval_reset`, gives that one session (that runtime) fresh globals. `eval_reset` also
+- **Reset.** `reset: true` on a cell, or `execute_reset`, gives that one session (that runtime) fresh globals. `execute_reset` also
   stops a running cell and drops the cells still waiting. The other runtime and the other sessions are untouched.
 - **Death.** If the kernel's process goes away during a cell the result says `died` and `stateLost: true`. The cell is **never
   run again**, and the cells that were waiting behind it fail with `Conflict`. The next cell starts a fresh kernel and says that
@@ -104,10 +109,10 @@ expects a long cell can opt in with `background: true`:
 - The call waits `foregroundMs` for the cell. If the cell ends in that time the result is the normal one (no job exists).
 - Otherwise the call returns `state: "background"` with a `jobId` (`evj-` and 16 hex digits) and **no output**: the cell keeps
   running in its kernel. Nothing is reported as finished while it runs.
-- `eval_status {jobId}` returns the job: `queued` (still waiting behind another cell of the session), `running`, `stopping` (a
+- `execute_status {jobId}` returns the job: `queued` (still waiting behind another cell of the session), `running`, `stopping` (a
   stop was asked and the process tree is not yet confirmed gone) or how the cell ended (`completed`, `failed`, `cancelled`,
   `timedOut`, `died`) together with the complete result a foreground call would have returned. `waitMs` (0 to 30 000) waits that
-  long for it to finish. `eval_interrupt {jobId}` stops it exactly like an interrupt stops a cell (same grace period, same
+  long for it to finish. `execute_interrupt {jobId}` stops it exactly like an interrupt stops a cell (same grace period, same
   `termination` outcome); a job still queued is dropped.
 - The original `timeoutMs` counts from the start of the cell and is **not** extended. The cell stays one `eval_cell` in the
   operations list, can be stopped there, and ends with the activation (so does its job record: nothing survives a handoff).
@@ -115,8 +120,8 @@ expects a long cell can opt in with `background: true`:
   exactly like an unknown one. At most 4 jobs per caller and 8 in the editor run at once (`RateLimited` beyond that); a finished
   job's result stays readable for ten minutes (at most 40 finished jobs).
 - The approval of a `background` cell says that the code keeps running in the background.
-- Once the eval call has returned, the cell **can no longer call CodeMCP tools** (`ToolError` with code `UnsupportedCapability`):
-  the approval of the eval call covered its foreground, and the nested-call path needs the running eval call. Tool calls still in
+- Once the `execute` call has returned, the cell **can no longer call CodeMCP tools** (`ToolError` with code `UnsupportedCapability`):
+  the approval of the `execute` call covered its foreground, and the nested-call path needs the running `execute` call. Tool calls still in
   flight at that moment are cancelled.
 
 ## Calling CodeMCP tools from a cell
@@ -145,31 +150,31 @@ when it was too large (see limits). A refused or failed call raises `ToolError` 
 
 The cell asks the host, the host asks the gateway over the window's own authenticated connection (`eval.toolCall`), and the
 gateway runs the call through the **same pipeline as a call from an MCP client**: rate limit, managed-agent authority, permission
-mode, review of the arguments, the person's approval (its own prompt, which says it was requested by an eval cell), session grants,
+mode, review of the arguments, the person's approval (its own prompt, which says it was requested by an `execute` cell), session grants,
 dispatch to the workspace host and the audit trail. Consequences:
 
-- The call is a **child of the `eval` operation**. The principal, the managed agent and its attempt, the window, the workspace
-  identity and the activation come from the running `eval` call; the cell cannot name another one, another root or another
+- The call is a **child of the `execute` operation**. The principal, the managed agent and its attempt, the window, the workspace
+  identity and the activation come from the running `execute` call; the cell cannot name another one, another root or another
   window. A managed agent's cell keeps that agent's identity and delegated scopes. The call carries `parentOperationId` in the
   execution envelope, the operations list shows it under its parent, and the audit trail records the parent.
-- Allowing an `eval` call, once or for the session, allows **nothing** that its code calls. Reads need no prompt; writes,
+- Allowing an `execute` call, once or for the session, allows **nothing** that its code calls. Reads need no prompt; writes,
   commands, network and control tools ask exactly as they do for a direct call. Full Control and Trusted Workspace skip the
   prompt exactly where they skip it for a direct call, and Read-only refuses what it refuses. A prompt that finds no window to
   show it denies. A permission-mode change while a prompt is open beats an earlier "allow".
-- `eval`, `eval_sessions`, `eval_status`, `eval_interrupt` and `eval_reset` are **refused** from a cell (`InvalidRequest`): a cell
+- `execute`, `execute_sessions`, `execute_status`, `execute_interrupt` and `execute_reset` are **refused** from a cell (`InvalidRequest`): a cell
   waiting for a cell of the same kernel would never end, and a cell could end its own kernel. The depth of nesting is therefore
   one.
-- A nested call never outlives its `eval` call: it is bounded by the parent's deadline, cancelled when the parent is stopped,
+- A nested call never outlives its `execute` call: it is bounded by the parent's deadline, cancelled when the parent is stopped,
   times out or loses its window, and refused when the parent is not running, belongs to another window or the workspace
   activation changed. A prompt still open for a cancelled call is taken down. The host rechecks the activation after every wait and
   drops an answer that arrives too late; nothing waits for another call while holding a lock.
-- Limits: 4 calls in flight per kernel, 16 per host, 200 per cell (the gateway also allows 8 in flight and 1000 in total per `eval` call), arguments up to 256 KiB and 20 levels deep, results up to
+- Limits: 4 calls in flight per kernel, 16 per host, 200 per cell (the gateway also allows 8 in flight and 1000 in total per `execute` call), arguments up to 256 KiB and 20 levels deep, results up to
   256 KiB inline (a larger result is stored whole in an artifact that only the caller can read, and the cell gets the beginning and
   the id; images over 2 MiB in total are left out and said so). Bad requests fail inside the host with a typed error before the
   gateway sees them.
 - A file written through `write_file` (or `edit_file`) from a cell is journalled by the editor adapter and attributed to the caller
   like a direct call. A file the cell writes with `open()` or `Bun.write` is **not** attributed to anybody: `changes_list` does not list
-  it and `git_draft` does not mark it as the caller's. The `eval` call itself is recorded as an observation that claims no file.
+  it and `git_draft` does not mark it as the caller's. The `execute` call itself is recorded as an observation that claims no file.
 
 ### Managed agents, `wait` and `workpool`
 
@@ -190,21 +195,21 @@ Both languages have `agent`, `wait` and `workpool`, built on the bridge above (n
   `maxTokens`, `maxWallSeconds`) and `policy` (tool and path restrictions, see [tools](tools.md#managed-child-tools-and-managed-agent-parent-tools)),
   passed on unchanged; `model`, `effort`, `workload` and `budget` steer a `model-api` agent and other backends ignore them
   (Python: `backend=`, `model=`, `effort=`, `workload=`, `budget=`, `policy=`). The handle's members are exactly the parent tools the backend has: `agent_get` (`status`, `output`), `agent_poll`
-  (`wait`), `agent_cancel`, `agent_send`. Every call is its own gateway-decided child of the `eval` operation: `agent_spawn` and
+  (`wait`), `agent_cancel`, `agent_send`. Every call is its own gateway-decided child of the `execute` operation: `agent_spawn` and
   `agent_send` ask the person like a direct call.
 - **No more authority than the parent.** `scopes` is a subset of the credential's own `read`, `write`, `execute`, `network` (default
   `read`); asking for more is `InvalidRequest`, `control` is never delegated, a credential without the `control` scope cannot start an
   agent at all (`ApprovalDenied`), and everything the agent later calls is decided by its scopes and the permission mode at that
   moment. The code of a managed agent cannot start agents (depth 1: `InvalidRequest`, in the kernel and again in the gateway). One
-  `eval` call starts at most 8 agents and has at most 4 working at once (`RateLimited`); the editor's own capacity applies too.
+  `execute` call starts at most 8 agents and has at most 4 working at once (`RateLimited`); the editor's own capacity applies too.
 - **Unavailable backend.** With no backend on that can take the agent (or the named one off or not ready), `agent()` raises `ToolError` `UnsupportedCapability` with the reason,
   `pool.agent(...)` jobs end `failed` with that error, and `tool.help()` / `tool.help("agent")` print `agent(...)` as `unavailable (reason)`
   (the answer of `agent_fanout`). Nothing is simulated.
 - **Lifetime and ownership.** A handle is only an id inside the kernel that made it: it works for the same caller, managed agent
   attempt and activation (another caller gets "no such agent" from the gateway), and a Python handle that survives a reset is
-  refused with `Cancelled`. **An agent a cell started never outlives the `eval` call:** when the call ends (the cell finished, was
+  refused with `Cancelled`. **An agent a cell started never outlives the `execute` call:** when the call ends (the cell finished, was
   stopped, timed out, or the window went away) the gateway cancels every agent of that call that is still working. Waiting for
-  longer than `timeoutMs` of `eval` (at most 10 minutes) is therefore not possible; use `agent_spawn` directly for longer work. A
+  longer than `timeoutMs` of `execute` (at most 10 minutes) is therefore not possible; use `agent_spawn` directly for longer work. A
   [background](#background-jobs) cell cannot call tools, so it cannot use agents.
 - **`wait`.** One row per handle in the order given: `{id, label, ok, state, ...}`. A failed agent (`AgentFailed`), a timeout
   (`DeadlineExceeded`) and an abort (`Cancelled`) are rows with `ok: false` and an `error` `{code, message}`; the others are unaffected
@@ -241,15 +246,15 @@ exists only in that kernel's `tool` namespace (`await tool.add(a=1, b=2)`).
   `{ signal }`) and is cancelled when the cell is stopped.
 - It is **never** an MCP tool and never reaches the gateway: another kernel, another session, another caller and the gateway's tool
   list never see it, and calling its name from another kernel goes to the gateway as an unknown tool. It ends with `tool.remove`,
-  a reset (`eval_reset`, `reset: true`), a restart, the end of the kernel, and the end of the activation. It is not offered to
+  a reset (`execute_reset`, `reset: true`), a restart, the end of the kernel, and the end of the activation. It is not offered to
   managed-agent jobs; when that exists it will be offered only to jobs the owner explicitly authorizes.
 
 ### What the bridge does not control
 
 The bridge secures **bridged calls only**. A cell is arbitrary code: it can read and write files, start programs and open
-connections with its own language's APIs, and the approval of the `eval` call is the decision about that. A cell can also tamper
+connections with its own language's APIs, and the approval of the `execute` call is the decision about that. A cell can also tamper
 with its own kernel (for example, replace `tool`); the worst this gains is confusing itself, because the identity of every call is
-fixed by the gateway from the running `eval` call and nothing a cell sends can change it. What a cell prints is data: a line that
+fixed by the gateway from the running `execute` call and nothing a cell sends can change it. What a cell prints is data: a line that
 looks like a control message is just output, and no bridge secret exists as a global.
 
 ## Environment and storage
@@ -286,9 +291,9 @@ Results carry `structuredContent` with `runtime`, `language`, `sessionId`, `kern
 
 ## Operations
 
-While a cell runs, the operations list shows an `eval_cell` (and its `eval_kernel`) as a child of the `eval` call that asked for it, with the
+While a cell runs, the operations list shows an `eval_cell` (and its `eval_kernel`) as a child of the `execute` call that asked for it, with the
 caller's principal and a label, never the code. Stopping either from the list goes through the same honest outcome states as
 other processes: `cancelled` only when the kernel is demonstrably gone, `unknown` otherwise. Finished cells and kernels stay
-listed with their outcome for ten minutes. Idle kernels are not listed (they do not block deactivation); `eval_sessions` shows them.
+listed with their outcome for ten minutes. Idle kernels are not listed (they do not block deactivation); `execute_sessions` shows them.
 
 Bun (JavaScript and TypeScript) kernels: [Eval on Bun](eval-bun.md).

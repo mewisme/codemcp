@@ -45,7 +45,7 @@ MCP prompt là template **do người dùng lựa chọn**, thường xuất hi�
 | `investigate_symbol` | `symbol` (bắt buộc), `area` | Tìm định nghĩa, sử dụng, phụ thuộc |
 | `plan` | `task` (bắt buộc) | Lập plan cho một việc kèm ledger, gửi để người dùng duyệt rồi dừng (xem `codemcp://help/plans/workflow`) |
 | `review_changes` | `focus` | Review thay đổi chưa commit bằng static checks |
-| `run_analysis` | `question` (bắt buộc), `data` | Phân tích qua eval cells |
+| `run_analysis` | `question` (bắt buộc), `data` | Phân tích qua `execute` cells |
 | `selective_commit` | `message`, `scope` | Lập commit có chọn lọc, chỉ commit khi người dùng yêu cầu |
 
 **Quy tắc do dispatcher `crates/mcp` kiểm tra cả ở modern/legacy:**

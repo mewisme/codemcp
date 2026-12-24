@@ -22,7 +22,7 @@ Plain Markdown guides, one per area. Start at `codemcp://help/index`.
 A verbatim guide is embedded in the gateway and needs no active workspace. `codemcp://help/status` is the one dynamic page:
 it is rendered by the active workspace host at read time from facts that host attests about itself (workspace trust, remote
 or local, native module and its features, whether long output can be stored, the state of the Python and Bun runtimes of
-`eval`). It lists problems and the reason; it never lists permissions, because what a credential may call is decided by the
+`execute`). It lists problems and the reason; it never lists permissions, because what a credential may call is decided by the
 gateway and shown by `tools/list`, and reading it installs or downloads nothing. Without an active workspace the status page
 fails like any workspace tool (`NotActive`).
 
@@ -57,7 +57,7 @@ model to use the existing tools, with the same approvals as any other call.
 | `investigate_symbol` | `symbol` (required), `area` | find the definition, uses and dependents of a symbol |
 | `plan` | `task` (required) | plan a task with a ledger, submit it for a person's approval and stop (see `codemcp://help/plans/workflow`) |
 | `review_changes` | `focus` | review the uncommitted changes with static checks |
-| `run_analysis` | `question` (required), `data` | plan an analysis in small eval cells |
+| `run_analysis` | `question` (required), `data` | plan an analysis in small `execute` cells |
 | `selective_commit` | `message`, `scope` | plan commits from the changes made, commit only if the person asks |
 
 Rules, all enforced by the dispatcher (`crates/mcp`) and tested in both protocol eras:
@@ -80,5 +80,5 @@ Rules, all enforced by the dispatcher (`crates/mcp`) and tested in both protocol
 
 No system prompt injection; no automatic selection of a prompt by a client; no prompt per tool; no user-editable built-in
 prompts; no remote or workspace-supplied templates (a workspace's `AGENTS.md` and skills stay lower-trust data); no
-help for runtimes or tools that do not exist (`eval` guides describe the Python and Bun kernels that ship; they never promise
+help for runtimes or tools that do not exist (`execute` guides describe the Python and Bun kernels that ship; they never promise
 helpers that are absent).

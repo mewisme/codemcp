@@ -145,7 +145,7 @@ Mỗi lỗi nêu tên điều kiện còn thiếu (chưa đăng nhập, không t
 - `tools.allow` giới hạn agent trong các tool đó, `tools.deny` loại tool; deny thắng.
 - `paths.*` là glob kiểu gitignore tính từ gốc workspace (nhiều root thì thêm tiền tố root); `deny` luôn thắng. Không có `paths` nghĩa là cả workspace như trước.
 - **Thực thi ở biên file.** Gateway phân loại mọi tool; host kiểm tra đường dẫn chuẩn hóa (đã resolve symlink, từ chối `..`) của mọi file tool đọc hoặc ghi. Rename cần quyền ghi ở cả hai đầu; `lsp_rename`, `edit_apply` và `ast_rewrite` tính trọn bộ edit trước và từ chối tất cả nếu một đích nằm ngoài; tool tìm kiếm và liệt kê không bao giờ duyệt file ngoài policy.
-- **Tool không thể bó vào đường dẫn bị từ chối** khi đã đặt `paths`: lệnh và process (`run_command`, `eval`, `process_*`, `test_*`, `debug_*`), trình duyệt, và tool đọc repository không có bộ lọc đường dẫn. Chủ sở hữu vẫn có thể cấp `execute` cho agent không có `paths`.
+- **Tool không thể bó vào đường dẫn bị từ chối** khi đã đặt `paths`: lệnh và process (`run_command`, `execute`, `process_*`, `test_*`, `debug_*`), trình duyệt, và tool đọc repository không có bộ lọc đường dẫn. Chủ sở hữu vẫn có thể cấp `execute` cho agent không có `paths`.
 - Policy của agent con là policy của chính nó thu hẹp bởi cha: không bao giờ rộng hơn. Approval hiển thị policy hiệu lực đầy đủ.
 - Chủ sở hữu có danh sách mẫu **không agent nào được chạm tới**, bất kể policy (`pathDeny`, mục **Paths agents may never touch** trên trang).
 
@@ -196,7 +196,7 @@ Nếu managed-agent database hỏng và bị reset, các tombstone mất theo: c
 4. Parent **tự đọc và xác minh file/dòng** trước khi tổng hợp.
 5. Không ghi tự động; write conflict được fanout tách đợt, fix do parent hoặc child được duyệt riêng thực hiện.
 
-### Khởi động agent từ `eval`
+### Khởi động agent từ `execute`
 
 Cell [eval](../reference/eval.md) dùng `agent(...)`, `wait([...])`, `workpool(...)`, tất cả qua bridge. Mỗi start là `agent_spawn` với cùng opt-in/readiness/approval/scope/limits, tối đa **8 agent/eval call**, **4 working cùng lúc**; cell kết thúc thì agent của cell bị cancel. Managed child không tự start agent. Không có `backend` thì thứ tự định tuyến của chủ sở hữu chọn backend.
 

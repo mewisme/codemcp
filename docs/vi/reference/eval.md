@@ -1,15 +1,19 @@
-# Eval — kernel thực thi mã cho MCP client
+# Execute — kernel thực thi mã cho MCP client
 
 **Ngôn ngữ:** [English](../../reference/eval.md) · **Tiếng Việt**.
 
-`eval` chạy một cell Python hoặc JavaScript/TypeScript trong **kernel giữ trạng thái**, trả kết quả theo thứ tự. Globals tồn tại qua các cell cùng session để client tải dữ liệu một lần rồi tiếp tục phân tích. Có bốn tool nhỏ để quản lý kernel. Toàn bộ chạy trên **workspace host** (local, WSL, SSH, container), **không chạy trong extension host process của VS Code**.
+`execute` chạy một cell Python hoặc JavaScript/TypeScript trong **kernel giữ trạng thái**, trả kết quả theo thứ tự. Globals tồn tại qua các cell cùng session để client tải dữ liệu một lần rồi tiếp tục phân tích. Có bốn tool nhỏ để quản lý kernel. Toàn bộ chạy trên **workspace host** (local, WSL, SSH, container), **không chạy trong extension host process của VS Code**.
+
+Công cụ này tên là `eval` ở các bản trước; không có alias. `execute` còn có action `call` để gọi một công cụ gốc mà không khởi
+động runtime. Trong [code mode](mcp-modes.md) (mặc định), client chỉ thấy `search` và `execute`; trang này mô tả việc chạy code
+(`action: "run"`, mặc định).
 
 ## Tin cậy: đây là thực thi mã bất kỳ
 
-`eval` thuộc category **execute**. Cell chạy với quyền hệ điều hành của user mở editor, có thể đọc/ghi mọi file user truy cập được, khởi động process, dùng mạng. **CodeMCP không sandbox**; lọc environment chỉ giảm lộ bí mật vô tình.
+`execute` thuộc category **execute**. Cell chạy với quyền hệ điều hành của user mở editor, có thể đọc/ghi mọi file user truy cập được, khởi động process, dùng mạng. **CodeMCP không sandbox**; lọc environment chỉ giảm lộ bí mật vô tình.
 
 - Permission mode quyết định có hỏi không. Nếu hỏi, approval hiển thị runtime và **toàn bộ code** đã validate, không lấy từ summary bị cắt. Cell không hiển thị đủ (>65536 ký tự hoặc >256 KiB text, có control/Bidi formatting ngoài newline/tab/carriage return, title quá dài) bị từ chối trước khi mở trang.
-- Allow once chỉ áp dụng call đó. Allow for session chỉ áp dụng **cell giống hệt** và riêng `eval`, không cấp quyền cho tool khác.
+- Allow once chỉ áp dụng call đó. Allow for session chỉ áp dụng **cell giống hệt** và riêng `execute`, không cấp quyền cho tool khác.
 - Workspace phải trusted như mọi execute tool.
 - Cell có thể gọi CodeMCP tool qua [capability bridge](#gọi-codemcp-tool-từ-cell). **Mỗi nested call** tự đi qua permission mode/approval như call trực tiếp. Đồng ý chạy code **không** đồng nghĩa đồng ý các tool nó sẽ gọi.
 - Chỉ bridged calls được policy kiểm soát riêng. `open()`, `subprocess`, `Bun.spawn`, `node:fs` và các API ngôn ngữ thông thường vẫn có quyền của user.
@@ -18,18 +22,19 @@
 
 | Tool | Category | Approval | Mục đích |
 | --- | --- | --- | --- |
-| `eval` | execute | Theo permission mode | Chạy một cell |
-| `eval_sessions` | read | Không | Liệt kê kernel của caller |
-| `eval_status` | read | Không | Trạng thái, version, limit của runtime; tùy chọn session hoặc background job |
-| `eval_interrupt` | control | Không | Dừng cell đang chạy hoặc background job của caller |
-| `eval_reset` | control | Không | Bỏ globals của một session |
+| `execute` | execute | Theo permission mode | Chạy một cell |
+| `execute_sessions` | read | Không | Liệt kê kernel của caller |
+| `execute_status` | read | Không | Trạng thái, version, limit của runtime; tùy chọn session hoặc background job |
+| `execute_interrupt` | control | Không | Dừng cell đang chạy hoặc background job của caller |
+| `execute_reset` | control | Không | Bỏ globals của một session |
 
-`eval_interrupt`/`eval_reset` chỉ dừng công việc **của caller**, không khởi động tác vụ, nên không bị permission mode chặn và không hỏi. Managed agent có thể dùng eval/read tools trong delegated scopes, **không** gọi control tools trực tiếp (có `timeoutMs` và `reset` trên `eval`).
+`execute_interrupt`/`execute_reset` chỉ dừng công việc **của caller**, không khởi động tác vụ, nên không bị permission mode chặn và không hỏi. Managed agent có thể dùng eval/read tools trong delegated scopes, **không** gọi control tools trực tiếp (có `timeoutMs` và `reset` trên `execute`).
 
-### Arguments của `eval`
+### Arguments của `execute`
 
 | Argument | Ý nghĩa |
 | --- | --- |
+| `action` | `run` (mặc định) chạy cell theo các argument dưới. `call` gọi một công cụ qua `tool` và `args`; xem [Chế độ MCP](mcp-modes.md#execute). |
 | `language` | Bắt buộc `py` (CPython), `js` hoặc `ts` (Bun). `ts` dùng chung kernel Bun với JavaScript |
 | `code` | Bắt buộc, 1–65536 ký tự |
 | `title` | Nhãn tùy chọn tối đa 120 ký tự cho Operations |
@@ -50,7 +55,7 @@ Gateway và workspace host validate cùng fixture `crates/gateway/tests/fixtures
 | `py` | CPython | Interpreter có sẵn trong máy, CodeMCP không cài |
 | `js`, `ts` | Bun | Asset Manager tự tải và xác minh SHA-256, giữ ở private storage |
 
-`eval_status` báo `ready`, `provisioning`, `unavailable`, `unsupported`, `disabled` (theo `codemcp.eval.<runtime>.enabled`); có version và lý do không lộ path. Runtime không ready → `UnsupportedCapability`, không ảnh hưởng runtime khác. UI **Control Center → Runtimes & Assets** dùng cùng trạng thái ([Hướng dẫn](../guides/runtimes-and-assets.md)).
+`execute_status` báo `ready`, `provisioning`, `unavailable`, `unsupported`, `disabled` (theo `codemcp.eval.<runtime>.enabled`); có version và lý do không lộ path. Runtime không ready → `UnsupportedCapability`, không ảnh hưởng runtime khác. UI **Control Center → Runtimes & Assets** dùng cùng trạng thái ([Hướng dẫn](../guides/runtimes-and-assets.md)).
 
 ## Session và state
 
@@ -58,7 +63,7 @@ Kernel gắn với **workspace identity/activation, principal đã xác thực, 
 
 - **Thứ tự:** mỗi session chạy cell tuần tự theo thứ tự submit, tối đa **8 cell đang chờ**. Session khác chạy đồng thời, toàn editor tối đa **4 cell cùng chạy**; vượt sẽ đợi theo thứ tự.
 - **State:** cell thành công giữ globals; cell lỗi có thể đã thay đổi globals trước khi fail.
-- **Reset:** `reset:true` hoặc `eval_reset` xóa globals của **một runtime/session**; eval_reset còn dừng cell đang chạy và drop hàng đợi, không ảnh hưởng session/runtime khác.
+- **Reset:** `reset:true` hoặc `execute_reset` xóa globals của **một runtime/session**; execute_reset còn dừng cell đang chạy và drop hàng đợi, không ảnh hưởng session/runtime khác.
 - **Kernel chết:** result `died`, `stateLost:true`, cell **không replay**, cell đang đợi cùng kernel fail `Conflict`. Cell tiếp theo tạo kernel mới và báo state cũ đã mất. Tương tự sau idle stop, LRU eviction, kill timeout hoặc kill ngoài.
 - **Interrupt/timeout:** yêu cầu cooperative stop, nếu backend không kết thúc trong khoảng **3 giây**, kill cả process tree; result phân biệt state vẫn còn hay mất và `termination.outcome=gone/survivors/unknown`. Không báo confirmed nếu không chứng minh được.
 - **Quota:** tối đa **8 kernel/caller**, **16/editor**. Khi full, LRU idle kernel bị stop; nếu tất cả busy thì `RateLimited`. Idle **30 phút** sẽ stop.
@@ -66,16 +71,16 @@ Kernel gắn với **workspace identity/activation, principal đã xác thực, 
 
 ## Background jobs
 
-Mặc định eval call đồng bộ: trả khi cell xong; cell không được chạy lâu hơn call. Bật `background:true` khi dự kiến công việc lâu:
+Mặc định `execute` call đồng bộ: trả khi cell xong; cell không được chạy lâu hơn call. Bật `background:true` khi dự kiến công việc lâu:
 
 1. Call chờ tối đa `foregroundMs`. Nếu cell xong trong thời gian này, trả result bình thường, **không tạo job**.
 2. Nếu chưa xong, trả `state:"background"` và `jobId` (`evj-` + 16 hex), **không kèm output**; cell tiếp tục trong kernel.
-3. `eval_status {jobId}` hiển thị `queued`/`running`/`stopping` hoặc trạng thái cuối `completed`/`failed`/`cancelled`/`timedOut`/`died` và kết quả hoàn chỉnh. `waitMs` 0–30000 đợi hoàn tất.
-4. `eval_interrupt {jobId}` interrupt như cell thường; queued job được drop.
+3. `execute_status {jobId}` hiển thị `queued`/`running`/`stopping` hoặc trạng thái cuối `completed`/`failed`/`cancelled`/`timedOut`/`died` và kết quả hoàn chỉnh. `waitMs` 0–30000 đợi hoàn tất.
+4. `execute_interrupt {jobId}` interrupt như cell thường; queued job được drop.
 
 `timeoutMs` gốc tính từ lúc **cell bắt đầu**, không kéo dài. Cell vẫn là một operation `eval_cell`, dừng được trên Operations, kết thúc khi activation hết. Job thuộc principal/agent/attempt/activation của caller; ID ngoại lai như unknown. Tối đa **4 job/caller**, **8/editor** đồng thời; kết quả đã xong đọc được **10 phút**, tối đa 40 completed jobs. Approval cảnh báo code tiếp tục chạy nền.
 
-**Quan trọng:** Sau khi eval call trả về background job, cell **không còn gọi CodeMCP tools được**: nested call trả `ToolError UnsupportedCapability` vì bridge cần parent eval call đang chạy. Nested call còn dở lúc chuyển sang nền bị cancel.
+**Quan trọng:** Sau khi `execute` call trả về background job, cell **không còn gọi CodeMCP tools được**: nested call trả `ToolError UnsupportedCapability` vì bridge cần parent `execute` call đang chạy. Nested call còn dở lúc chuyển sang nền bị cancel.
 
 ## Gọi CodeMCP tool từ cell
 
@@ -100,12 +105,12 @@ ToolResult gồm `text`, `structured`, `images` (`mime` + base64 `data`), `conte
 
 Cell → host → gateway qua authenticated window connection (`eval.toolCall`) → **đúng pipeline của MCP call**: rate limit, managed agent authority, permission mode, review argument, approval riêng, session grant, dispatch, audit.
 
-- Nested call là **con của operation eval**. Principal/agent/attempt/window/workspace/generation được lấy từ **parent eval đang chạy**, không tin cell tự khai; envelope mang `parentOperationId`.
-- Duyệt eval không duyệt tool mà cell gọi. Read thường không hỏi; write/command/network/control hỏi theo mode. Nếu không mở được approval window thì deny. Mode đổi có thể vô hiệu hóa Allow đang tới.
-- Từ cell **cấm** `eval`, `eval_sessions`, `eval_status`, `eval_interrupt`, `eval_reset` (`InvalidRequest`): tránh deadlock và kernel tự hủy. Độ sâu nested bằng **1**.
-- Nested call không vượt lifetime/deadline của eval cha; cancel khi parent dừng, timeout hoặc đổi window/activation. Prompt chưa xong bị thu hồi; late result bị drop; không đợi call khác khi giữ lock.
-- Limit: **4 in-flight/kernel**, **16/host**, **200/cell** (gateway thêm tối đa 8 inflight và 1000 tổng mỗi eval call); argument ≤256 KiB/20 level; inline result ≤256 KiB, lớn hơn lưu artifact thuộc caller; ảnh tổng >2 MiB bị bỏ và báo.
-- File edit/ghi qua bridge được journal/attributed như call trực tiếp. File ghi trực tiếp bằng `open()` hoặc `Bun.write` **không** được ghi provenance trong `changes_list`/`git_draft`. Bản thân eval là observation, không claim file.
+- Nested call là **con của operation `execute`**. Principal/agent/attempt/window/workspace/generation được lấy từ **parent `execute` đang chạy**, không tin cell tự khai; envelope mang `parentOperationId`.
+- Duyệt `execute` không duyệt tool mà cell gọi. Read thường không hỏi; write/command/network/control hỏi theo mode. Nếu không mở được approval window thì deny. Mode đổi có thể vô hiệu hóa Allow đang tới.
+- Từ cell **cấm** `execute`, `execute_sessions`, `execute_status`, `execute_interrupt`, `execute_reset` (`InvalidRequest`): tránh deadlock và kernel tự hủy. Độ sâu nested bằng **1**.
+- Nested call không vượt lifetime/deadline của `execute` cha; cancel khi parent dừng, timeout hoặc đổi window/activation. Prompt chưa xong bị thu hồi; late result bị drop; không đợi call khác khi giữ lock.
+- Limit: **4 in-flight/kernel**, **16/host**, **200/cell** (gateway thêm tối đa 8 inflight và 1000 tổng mỗi `execute` call); argument ≤256 KiB/20 level; inline result ≤256 KiB, lớn hơn lưu artifact thuộc caller; ảnh tổng >2 MiB bị bỏ và báo.
+- File edit/ghi qua bridge được journal/attributed như call trực tiếp. File ghi trực tiếp bằng `open()` hoặc `Bun.write` **không** được ghi provenance trong `changes_list`/`git_draft`. Bản thân `execute` là observation, không claim file.
 
 ### Managed agent, `wait` và `workpool`
 
@@ -117,9 +122,9 @@ Cell → host → gateway qua authenticated window connection (`eval.toolCall`) 
 | Pool | `pool=workpool(3,max_queue=64)`, `pool.submit(fn,label=,after=[jobs],priority=)`, `pool.agent`, `pool.join`/`cancel`/`close` | `pool=workpool({concurrency:3,maxQueue:64})`, `pool.submit(fn,{label,after,priority})`, `pool.agent`, `pool.join`/`cancel`/`close` |
 
 - `agent()` gọi `agent_spawn` với `automation:"unattended"`: managed agent trên backend mà owner đã bật ([Agent backends](../guides/agent-backends.md)). Không có `backend` thì thứ tự định tuyến của owner chọn backend (và cũng là thứ tự failover); chỉ định một cái thì chỉ chạy trên backend đó. Ngoài `scopes`, `timeout_ms` và `output_schema`, nó nhận `backend`, `model`, `effort`, `workload` (`light`, `coding`, `reasoning`, `multimodal`), `budget` (`maxTurns`, `maxToolCalls`, `maxTokens`, `maxWallSeconds`) và `policy` (hạn chế tool và đường dẫn, xem [tools](tools.md)) và chuyển nguyên vẹn đi; `model`, `effort`, `workload`, `budget` điều hướng agent `model-api`, backend khác bỏ qua (Python: `provider=`, `model=`, `effort=`, `workload=`, `budget=`, `policy=`). Handle được hiện thực bằng `agent_get`/`agent_poll`/`agent_cancel`/`agent_send`, mỗi tool call vẫn qua gateway và approval.
-- Child chỉ được cấp **subset** scopes `read`/`write`/`execute`/`network` (mặc định read); **không delegate control**; credential thiếu `control` không start agent được. Child không start child khác (depth 1). Một eval call tối đa **8 agent**, **4 working** cùng lúc; quota editor vẫn áp dụng.
+- Child chỉ được cấp **subset** scopes `read`/`write`/`execute`/`network` (mặc định read); **không delegate control**; credential thiếu `control` không start agent được. Child không start child khác (depth 1). Một `execute` call tối đa **8 agent**, **4 working** cùng lúc; quota editor vẫn áp dụng.
 - Không có backend nào bật nhận được agent (hoặc backend được chỉ định tắt/chưa sẵn sàng) → `ToolError UnsupportedCapability`, `pool.agent` job failed, `tool.help("agent")` hiển thị unavailable/reason; không giả lập kết quả.
-- Agent của cell **không sống quá eval call**. Khi cell kết thúc/cancel/timeout/mất window, gateway cancel agent đang làm việc. `eval.timeoutMs` tối đa 10 phút nên muốn agent dài hơn phải gọi `agent_spawn` trực tiếp. Background cell không được gọi tool.
+- Agent của cell **không sống quá `execute` call**. Khi cell kết thúc/cancel/timeout/mất window, gateway cancel agent đang làm việc. `eval.timeoutMs` tối đa 10 phút nên muốn agent dài hơn phải gọi `agent_spawn` trực tiếp. Background cell không được gọi tool.
 - `wait` trả từng row theo thứ tự handle: `{id,label,ok,state,...}`. Lỗi agent/timeouts/abort là `ok:false` và `error {code,message}`, **không throw toàn barrier**. Tối đa 64 handle. `h.wait()` riêng có thể throw. Polling tối đa 3 call inflight, 20 giây/poll, abort/timeout cancel call ở gateway. Không tự chờ chính mình (`Conflict`). Output agent có `provenance:"child-attested"`: untrusted data.
 - `workpool`: concurrency **1–8**, maxQueue **1–256**; full → `RateLimited`. Agent jobs bị giới hạn theo `agent_fanout` (max 4; chưa rõ capacity thì tuần tự). Dependency `after` chỉ chạy khi dependency thành công; lỗi → `skipped DependencyFailed`. Priority cao chạy trước, sau đó FIFO. `cancel` khóa pool, cancel queued/running và agent. `join` trả một row/job không throw; timeout ghi `DeadlineExceeded` cho job chưa xong nhưng không tự dừng chúng. **Pool kết thúc cùng cell**, không chạy xuyên cell.
 - **Không có `completion()` hoặc `judge()`**: CodeMCP không có model completion cho cell. Managed agent là vòng lặp agent làm việc qua các tool của CodeMCP, không phải lời gọi trả về một completion; `runtime()["completion"]["available"]` bằng false.
@@ -135,7 +140,7 @@ Python `@tool(name="add",parameters={...JSON Schema...})` và JS `await tool(fn,
 
 ### Bridge không kiểm soát gì?
 
-Bridge chỉ bảo vệ **bridged calls**. Cell là mã tùy ý có thể tự dùng API filesystem/network/process của ngôn ngữ, với quyền của user. Approval chạy `eval` là quyết định về mã đó. Cell thay thế biến `tool` chỉ làm chính nó rối, không thay đổi principal đã bind ở gateway. Text in ra dù giống control frame vẫn là dữ liệu; không có bridge secret trong global.
+Bridge chỉ bảo vệ **bridged calls**. Cell là mã tùy ý có thể tự dùng API filesystem/network/process của ngôn ngữ, với quyền của user. Approval chạy `execute` là quyết định về mã đó. Cell thay thế biến `tool` chỉ làm chính nó rối, không thay đổi principal đã bind ở gateway. Text in ra dù giống control frame vẫn là dữ liệu; không có bridge secret trong global.
 
 ## Environment và storage
 
@@ -153,6 +158,6 @@ Result `structuredContent` gồm `runtime`, `language`, `sessionId`, `kernelId`,
 
 ## Operations
 
-Khi cell chạy, Operations hiển thị `eval_cell` và `eval_kernel` là con của call `eval`, kèm principal và title **không hiển thị code**. Stop tuân theo trạng thái xác minh: `cancelled` chỉ khi kernel thực sự gone, nếu không `unknown`. Cell/kernel đã xong lưu trong Operations thêm **10 phút**. Kernel idle không được liệt kê (không block Deactivate), xem qua `eval_sessions`.
+Khi cell chạy, Operations hiển thị `eval_cell` và `eval_kernel` là con của call `execute`, kèm principal và title **không hiển thị code**. Stop tuân theo trạng thái xác minh: `cancelled` chỉ khi kernel thực sự gone, nếu không `unknown`. Cell/kernel đã xong lưu trong Operations thêm **10 phút**. Kernel idle không được liệt kê (không block Deactivate), xem qua `execute_sessions`.
 
 Chi tiết backend: [Python](eval-python.md) · [Bun](eval-bun.md).

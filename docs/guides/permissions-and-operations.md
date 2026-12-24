@@ -127,7 +127,7 @@ and [Security](../concepts/security.md#plan-mode).
 
 ## Execution logs
 
-Everything a command, process, test run or eval cell is given (the command, the cell source, stdin) and writes to stdout and stderr is also kept as a **log**, one per run, in a
+Everything a command, process, test run or `execute` cell is given (the command, the cell source, stdin) and writes to stdout and stderr is also kept as a **log**, one per run, in a
 private folder on the workspace host (`globalStorage/.../scratch/exec-logs/`; folders `0700` and files `0600` on macOS and Linux, set and verified when the folder is made; on Windows the window's folder gets a permission list for your user only, applied with `icacls` and read back before anything is written to it; the first runs wait for that). If the private folder cannot be made or secured, new runs are not logged (output already waiting is discarded) until the window is reloaded: the Operations page says so, and no run is affected. A log is a copy: it holds only the
 text CodeMCP already masked (secrets are masked per stream, also across chunks), never raw output, and it is independent of the
 terminal that shows the run. A terminal is only a display: closing or cleaning terminals never touches a log, and removing a
@@ -155,7 +155,7 @@ log never touches a run or a terminal.
   folder left by a window that crashed is removed by a later window only when that window's process is gone and its heartbeat is
   more than five minutes old; a folder of a window that may still be running is never removed, however old. `codemcp.logs.enabled`
   (default on) turns recording off for new runs; the Operations page then says logging is off and points at the setting.
-- **Input is not recorded by default.** A command or eval cell can carry a password or token that no pattern recognises, so a log
+- **Input is not recorded by default.** A command or `execute` cell can carry a password or token that no pattern recognises, so a log
   starts with the note "input not recorded (logging of input is off)". Turn on `codemcp.logs.logInput` to store the input too: it is
   then masked with the known secrets and the values of options such as `--password`, `--token`, `-p=`, `Authorization` headers and
   credentials in URLs are hidden. That is a best-effort filter and cannot promise every secret is found. The title of a log still

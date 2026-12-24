@@ -238,7 +238,7 @@ never readable or changeable by the agent:
   resolved, `..` refused) of every file the tool reads or writes. A rename needs write on both ends; `lsp_rename`, `edit_apply` and
   `ast_rewrite` compute the whole edit first and refuse all of it if one target is outside; search and listing tools never walk files
   outside the policy.
-- **Tools that cannot be confined are refused** once `paths` is set: commands and processes (`run_command`, `eval`, `process_*`,
+- **Tools that cannot be confined are refused** once `paths` is set: commands and processes (`run_command`, `execute`, `process_*`,
   `test_*`, `debug_*`), the browser, and tools that read the repository without a path filter. The owner may still grant `execute`
   to such an agent without `paths`.
 - A child agent's policy is its own narrowed by its parent's: never wider. The approval shows the effective policy in full.
@@ -389,12 +389,12 @@ parent to split it into independent scopes (a crate, a directory or a concern su
 `agent_fanout` for the batches, spawn one agent per scope and poll them all. Queued agents (more scopes than `maxAgents`)
 are part of the same poll.
 
-### Starting agents from code (`eval`)
+### Starting agents from code (`execute`)
 
-A cell of [`eval`](../reference/eval.md#managed-agents-wait-and-workpool) can start managed agents with `agent(...)`, wait for
+A cell of [`execute`](../reference/eval.md#managed-agents-wait-and-workpool) can start managed agents with `agent(...)`, wait for
 several with `wait([...])` and run them in a bounded `workpool(...)`. Each start is an ordinary `agent_spawn` of the caller (same
-opt-in, readiness, approval, scope ceiling and limits), at most 8 per `eval` call and 4 working at once, and an agent a cell started
-is cancelled when that `eval` call ends. An agent's own code cannot start agents. Without a `backend` the owner's routing order
+opt-in, readiness, approval, scope ceiling and limits), at most 8 per `execute` call and 4 working at once, and an agent a cell started
+is cancelled when that `execute` call ends. An agent's own code cannot start agents. Without a `backend` the owner's routing order
 picks the backend.
 
 ### Recovery semantics

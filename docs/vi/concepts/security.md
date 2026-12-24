@@ -6,7 +6,7 @@ CodeMCP mở quyền truy cập **một workspace VS Code** cho MCP client, có 
 
 ## Đây không phải là gì?
 
-**Workspace Trust, path containment và approvals là chính sách, không phải OS sandbox.** Khi người dùng duyệt shell command, chương trình chạy bằng toàn bộ quyền của user và có thể đọc, ghi hoặc gửi bất kỳ dữ liệu nào user truy cập được. Chat task thông thường không tự mở chương trình, không có quyền file system; provider reply là dữ liệu **không tin cậy**. Không thể đảm bảo kill process trên remote host khi mất kết nối. Tương tự `eval` thực thi code bằng quyền user, không sandbox ([Eval](../reference/eval.md)).
+**Workspace Trust, path containment và approvals là chính sách, không phải OS sandbox.** Khi người dùng duyệt shell command, chương trình chạy bằng toàn bộ quyền của user và có thể đọc, ghi hoặc gửi bất kỳ dữ liệu nào user truy cập được. Chat task thông thường không tự mở chương trình, không có quyền file system; provider reply là dữ liệu **không tin cậy**. Không thể đảm bảo kill process trên remote host khi mất kết nối. Tương tự `execute` thực thi code bằng quyền user, không sandbox ([Eval](../reference/eval.md)).
 
 ## Ranh giới tin cậy và route
 
@@ -45,7 +45,7 @@ Plan mode (`plan_mode_enter`) giới hạn đúng một session MCP chính: ch�
 
 | Nguy cơ | Bảo vệ | Kiểm thử |
 | --- | --- | --- |
-| Arbitrary code | `eval` thuộc `execute`, chạy với quyền user, không sandbox. Prompt hiển thị **toàn code**, nếu không hiển thị đủ → refuse. Filter env chỉ giảm lộ bí mật vô ý | [Eval](../reference/eval.md), gateway/eval tests |
+| Arbitrary code | `execute` thuộc `execute`, chạy với quyền user, không sandbox. Prompt hiển thị **toàn code**, nếu không hiển thị đủ → refuse. Filter env chỉ giảm lộ bí mật vô ý | [Eval](../reference/eval.md), gateway/eval tests |
 | Kernel của caller khác | Kernel bind workspace identity/activation/principal/agent attempt/root/runtime/session; session lạ như missing, kill tree khi activation kết thúc | `eval-manager.test.ts` |
 | Bun supply chain | Bun là chương trình duy nhất CodeMCP tự tải: release chính thức `oven-sh/bun` từ GitHub HTTPS, file/format/smoke check từ code, SHA-256 GitHub khớp **trước** atomic install; không digest → không cài. Đây không phải chữ ký publisher. Private storage, không đóng VSIX/project, extraction giới hạn và từ chối symlink/path escape, lỗi giữ bản cũ | `assets-*.test.ts` |
 | Tắt tự tải | `codemcp.assets.autoDownload` tắt auto download; `codemcp.eval.bun.enabled` tắt kernel/download, channel `installed` không truy cập mạng | `assets-config.test.ts`, `runtimes.test.ts` |
@@ -128,7 +128,7 @@ Managed agent setting trong form đi qua `managed.configure` hiện có; Save **
 
 ## Lịch sử tool call (Activity)
 
-Gateway lưu **bền vững, riêng tư** mọi tool call: input **trước** gate, result chính xác đã trả, approval/outcome. Chỉ kết nối window đã xác thực truy cập; **không** có MCP tool/resource/prompt/alias để caller, tunnel, managed agent hay cell eval đọc, export, clear hoặc cấu hình, kể cả Full Control.
+Gateway lưu **bền vững, riêng tư** mọi tool call: input **trước** gate, result chính xác đã trả, approval/outcome. Chỉ kết nối window đã xác thực truy cập; **không** có MCP tool/resource/prompt/alias để caller, tunnel, managed agent hay cell `execute` đọc, export, clear hoặc cấu hình, kể cả Full Control.
 
 Mask/filter chạy **trước** enqueue/write: key/pattern secret, JWT/token/private key và hình ảnh được che/bỏ; call tới credential file giữ lại toàn payload; search index **không chứa text payload**. Bộ lọc là heuristic nên UI giải thích giới hạn. Unix quyền 0700/0600; Windows dựa vào ACL thư mục state user (không xác minh riêng). Không chống tamper từ process cùng user. Không upload/sync. Xem [Activity](../guides/activity-and-call-history.md).
 

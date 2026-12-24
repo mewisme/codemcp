@@ -136,7 +136,7 @@ Trạng thái gửi là trung thực: **queued** (đã xếp hàng), **accepted 
 * Chỉ chat riêng; lưu lượng nhóm, kênh, business và inline không bao giờ tới được một lệnh.
 * Token bot nằm trong SecretStorage và bộ nhớ gateway. Cơ sở dữ liệu chỉ lưu băm của mã, không lưu mã.
 * Ghép đôi luôn cần bạn phê duyệt cục bộ trong VS Code.
-* Quản trị Telegram là một method chỉ dành cho cửa sổ của gateway. Nó không phải công cụ, resource hay prompt MCP, và `eval` không gọi được.
+* Quản trị Telegram là một method chỉ dành cho cửa sổ của gateway. Nó không phải công cụ, resource hay prompt MCP, và `execute` không gọi được.
 * Telegram là dịch vụ bên ngoài: đừng bật nhiều hơn mức bạn thấy thoải mái khi gửi tới đó.
 
 Xem thêm [Bảo mật](../concepts/security.md) và [Lưu trữ](../reference/storage.md).

@@ -2,9 +2,9 @@
 
 **Ngôn ngữ:** [English](../../reference/eval-python.md) · **Tiếng Việt**.
 
-`eval` với `language:"py"` chạy từng cell trong một **CPython process được giữ lại** cho mỗi session.
+`execute` với `language:"py"` chạy từng cell trong một **CPython process được giữ lại** cho mỗi session.
 
-> **Cell Python là thực thi mã tùy ý** với toàn bộ quyền của user mở VS Code: có thể đọc file, chạy chương trình và dùng mạng. Kênh điều khiển bảo đảm tính toàn vẹn **giao thức**, **không phải sandbox**. Duyệt eval call nghĩa là duyệt mã đó.
+> **Cell Python là thực thi mã tùy ý** với toàn bộ quyền của user mở VS Code: có thể đọc file, chạy chương trình và dùng mạng. Kênh điều khiển bảo đảm tính toàn vẹn **giao thức**, **không phải sandbox**. Duyệt `execute` call nghĩa là duyệt mã đó.
 
 ## Python nào được chọn?
 

@@ -55,7 +55,7 @@ After any Rust change rebuild the native pieces before running vitest or the hos
 | TypeScript | `vitest` over `packages/*/test`, `extensions/*/test`, `integration-tests/test` | needs the staged gateway and `.node` file and the bundles, otherwise `beforeAll` fails |
 | Host | `integration-tests/host/suite-*.cjs` through `pnpm test:host` | runs inside real VS Code |
 | Smoke and remote | `integration-tests/smoke.mjs`, `run-remote.mjs` | clean install; Remote - WSL |
-| Real window | `integration-tests/visual/{approvals,oauth,eval}.mjs --out <dir>` | a real desktop VS Code on Windows driven over DevTools: approval and consent pages, previews, nested eval approvals, kernels and the Runtimes & Assets page; not run in CI |
+| Real window | `integration-tests/visual/{approvals,oauth,eval}.mjs --out <dir>` | a real desktop VS Code on Windows driven over DevTools: approval and consent pages, previews, nested `execute` approvals, kernels and the Runtimes & Assets page; not run in CI |
 
 Rules for tests:
 

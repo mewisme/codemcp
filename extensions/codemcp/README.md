@@ -29,6 +29,16 @@ Works with **Microsoft Visual Studio Code** (1.82 or newer, Stable or Insiders),
 - **Browse and remember:** browser tools, project skills and a private memory the AI can use between sessions.
 - **Off until you turn it on:** no port, tunnel or login is opened by default, and nothing is installed separately.
 
+## MCP tool modes
+
+- **Code mode** (default): the client sees two tools. `search` finds capabilities and `execute` calls one
+  (`{"action":"call","tool":"read_file","args":{"path":"a.ts"}}`) or runs code that calls several. This keeps tool definitions
+  out of the model's context.
+- **Direct mode:** every native tool is advertised individually, for clients that prefer that.
+
+Set `codemcp.mcp.mode`, then reconnect your client. Permissions and approvals are the same in both. The tool names below are
+the native ones in either mode.
+
 ## Code tools
 
 | Area | What the client can do |
@@ -48,7 +58,7 @@ Works with **Microsoft Visual Studio Code** (1.82 or newer, Stable or Insiders),
   validates messages and grouping; `git_commit_apply` builds each commit in an alternate index, so your staged changes are never
   touched. It runs your hooks and never pushes, amends or resets.
 
-## Run, test, debug and eval
+## Run, test, debug and execute
 
 - **Commands:** `run_command` and `process_start` run in a visible `CodeMCP:` terminal with the real exit code. Cancelling stops
   the whole process tree. Output is masked for secrets, and long output is pageable with `artifact_read`.
@@ -56,7 +66,7 @@ Works with **Microsoft Visual Studio Code** (1.82 or newer, Stable or Insiders),
   results the run actually produced.
 - **Debugging:** launch a `launch.json` configuration, adopt a session you started, step, inspect scopes and variables, set
   breakpoints and evaluate expressions, all through the public Debug API.
-- **Eval:** persistent Python and Bun (JS/TS) kernels. Code in a cell can call other CodeMCP tools through a bridge, and each
+- **Execute:** persistent Python and Bun (JS/TS) kernels. Code in a cell can call other CodeMCP tools through a bridge, and each
   nested call needs its own approval.
 - **Embedded shell:** optional bash engine for the same behaviour on every platform; native shell stays the default.
 
@@ -106,7 +116,7 @@ Each client is its own principal: its tasks, browser sessions and memories are i
 - Policy lives in the Rust gateway; the extension only shows prompts and runs approved calls. Approval fails closed.
 - Credential files (`.env*`, `.npmrc`, keys, `.git/config`) are never returned by read or search.
 - Secrets are kept in SecretStorage, never in settings, logs or command lines. The call history masks credentials before anything is stored, is private to you and is never uploaded.
-- **Approvals and Workspace Trust are policy, not an OS sandbox.** An approved command or `eval` cell runs with your full
+- **Approvals and Workspace Trust are policy, not an OS sandbox.** An approved command or `execute` cell runs with your full
   privileges. In an untrusted workspace the extension only reports status; virtual workspaces are not supported.
 
 ## Get started
@@ -132,11 +142,12 @@ Open the Command Palette and type **CodeMCP**.
 
 | Setting | Purpose |
 | --- | --- |
+| `codemcp.mcp.mode` | `code` (default) or `direct` tool surface; clients reconnect to apply |
 | `codemcp.localHttp.enabled` | Loopback HTTP endpoint (off by default) |
 | `codemcp.approvals.timeoutSeconds` | How long an approval waits before it answers Deny |
 | `codemcp.approvals.notifyWhenUnfocused` | System notification when a decision waits and the window is in the background |
 | `codemcp.browser.privateMode`, `codemcp.browser.agentMode`, `codemcp.browser.allowPrivateNetwork` | How private Camoufox sessions and the agent backends' browsers start, and whether private sessions may reach private networks |
-| `codemcp.eval.python.enabled`, `codemcp.eval.bun.enabled` | Enable the eval runtimes |
+| `codemcp.eval.python.enabled`, `codemcp.eval.bun.enabled` | Enable the `execute` runtimes |
 | `codemcp.assets.autoDownload` | Allow background download of Bun |
 | `codemcp.ast.downloadGrammars` | Allow downloading structural-search grammars |
 | `codemcp.language` | `auto`, `en` or `vi` |
@@ -152,7 +163,7 @@ Everything else is in the Control Center and the Settings editor under **CodeMCP
   workspace you want and retry.
 - **Cloudflare tunnel cannot connect:** check the published hostname route and OAuth mode. The embedded Named connector has no origin port; a restarted Quick Tunnel has a new
   address you must give the client again.
-- **`eval` says a runtime is missing:** open Control Center → Runtimes and Assets to install Bun or choose a Python interpreter.
+- **`execute` says a runtime is missing:** open Control Center → Runtimes and Assets to install Bun or choose a Python interpreter.
 - Copy diagnostics from the Control Center About page when you report an issue. More cases: [Troubleshooting](https://github.com/mewisme/codemcp/blob/vscode/docs/troubleshooting.md).
 
 ## Requirements
@@ -160,7 +171,7 @@ Everything else is in the Control Center and the Settings editor under **CodeMCP
 - Visual Studio Code 1.82.0 or newer (Stable or Insiders).
 - Platform packages: `win32-x64`, `linux-x64` and `darwin-arm64` (Apple silicon). For remote windows the package for the remote platform is installed on the
   remote host. Remote - WSL is tested.
-- Optional: Python and Bun for `eval` (Bun is downloaded on demand into extension storage).
+- Optional: Python and Bun for `execute` (Bun is downloaded on demand into extension storage).
 - Available in English and Vietnamese; the `codemcp.language` setting overrides the editor language.
 
 ## Learn more

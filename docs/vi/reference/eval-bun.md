@@ -2,7 +2,7 @@
 
 **Ngôn ngữ:** [English](../../reference/eval-bun.md) · **Tiếng Việt**.
 
-Backend Bun của `eval` chạy `js`/`ts` trong **Bun process bền vững theo session**, dùng binary Bun **do Asset Manager quản lý** và worker script đóng gói trong extension. Không sử dụng global `node` hay `bun` trên PATH; **không đóng Bun binary trong VSIX**.
+Backend Bun của `execute` chạy `js`/`ts` trong **Bun process bền vững theo session**, dùng binary Bun **do Asset Manager quản lý** và worker script đóng gói trong extension. Không sử dụng global `node` hay `bun` trên PATH; **không đóng Bun binary trong VSIX**.
 
 **Cell là mã tùy ý**: `Bun.spawn`, đọc file, truy cập mạng, `process.exit`… có đầy đủ quyền như Bun thông thường; đây **không phải sandbox**. Cơ chế bảo vệ tập trung vào tính toàn vẹn control channel, không tự thay đổi project package và quản lý process tree.
 
