@@ -4,6 +4,8 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 
 ## Unreleased
 
+## 0.5.0 - 2026-12-24
+
 ### Added
 
 - **MCP code mode (now the default)**: MCP clients see two tools, `search` (find CodeMCP tools by what they do) and `execute` (run Python, JavaScript or TypeScript, or call any tool with `action: "call"`), so the tool list costs much less context. Every call keeps the target tool's own permissions and approval. It is inspired by Cloudflare's discovery and code execution model but runs on CodeMCP's local runtimes, not Cloudflare Workers, and code is not sandboxed. Setting `codemcp.mcp.mode` (`direct` lists every tool as before); the Control Center shows the mode and whether clients must reconnect. See `docs/reference/mcp-modes.md`.
@@ -15,6 +17,10 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 - **`eval` is now `execute`** (also `execute_sessions`, `execute_status`, `execute_interrupt`, `execute_reset`). The old names no longer work; the `codemcp.eval.*` settings, `codemcp://` resource addresses and stored agent tool policies are unaffected.
 - Because code mode is the default, connected MCP clients must reconnect after updating; set `codemcp.mcp.mode` to `direct` if a client needs every tool listed.
 - The docs no longer say "no telemetry": it exists, is off by default and is described in the new guide.
+
+### Fixed
+
+- Updated the bundled WebAssembly runtime (wasmtime 36.0.25) for its security fixes.
 
 ## 0.4.0 - 2026-12-17
 

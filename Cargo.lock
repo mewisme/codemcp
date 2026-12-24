@@ -579,7 +579,7 @@ dependencies = [
 
 [[package]]
 name = "codemcp-agent-runtime"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "codemcp-llm-api",
@@ -594,7 +594,7 @@ dependencies = [
 
 [[package]]
 name = "codemcp-agents"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "codemcp-path-policy",
  "codemcp-protocol",
@@ -610,7 +610,7 @@ dependencies = [
 
 [[package]]
 name = "codemcp-ast"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "ast-grep-core",
@@ -645,7 +645,7 @@ dependencies = [
 
 [[package]]
 name = "codemcp-browser"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "base64",
  "codemcp-camoufox",
@@ -656,7 +656,7 @@ dependencies = [
 
 [[package]]
 name = "codemcp-camoufox"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "base64",
  "libc",
@@ -668,7 +668,7 @@ dependencies = [
 
 [[package]]
 name = "codemcp-cf-tunnel"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "base64",
  "bytes",
@@ -694,7 +694,7 @@ dependencies = [
 
 [[package]]
 name = "codemcp-cloudflare"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "axum",
  "jsonwebtoken",
@@ -709,7 +709,7 @@ dependencies = [
 
 [[package]]
 name = "codemcp-coordinator"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "codemcp-protocol",
  "rand 0.10.4",
@@ -722,11 +722,11 @@ dependencies = [
 
 [[package]]
 name = "codemcp-diff"
-version = "0.4.0"
+version = "0.5.0"
 
 [[package]]
 name = "codemcp-edit"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "codemcp-diff",
  "serde",
@@ -736,7 +736,7 @@ dependencies = [
 
 [[package]]
 name = "codemcp-gateway"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -783,7 +783,7 @@ dependencies = [
 
 [[package]]
 name = "codemcp-llm-api"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "bytes",
@@ -799,7 +799,7 @@ dependencies = [
 
 [[package]]
 name = "codemcp-mcp"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "codemcp-protocol",
  "getrandom 0.4.4",
@@ -811,7 +811,7 @@ dependencies = [
 
 [[package]]
 name = "codemcp-memory"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "getrandom 0.4.4",
  "rand 0.10.4",
@@ -823,7 +823,7 @@ dependencies = [
 
 [[package]]
 name = "codemcp-native-workspace"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "codemcp-agents",
  "codemcp-ast",
@@ -844,7 +844,7 @@ dependencies = [
 
 [[package]]
 name = "codemcp-oauth"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "axum",
  "getrandom 0.4.4",
@@ -862,7 +862,7 @@ dependencies = [
 
 [[package]]
 name = "codemcp-openai-tunnel"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "axum",
  "jsonschema",
@@ -876,7 +876,7 @@ dependencies = [
 
 [[package]]
 name = "codemcp-path-policy"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -885,7 +885,7 @@ dependencies = [
 
 [[package]]
 name = "codemcp-plans"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "getrandom 0.4.4",
  "rusqlite",
@@ -897,7 +897,7 @@ dependencies = [
 
 [[package]]
 name = "codemcp-prompts"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "serde_json",
  "sha2 0.11.3",
@@ -905,7 +905,7 @@ dependencies = [
 
 [[package]]
 name = "codemcp-protocol"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "codemcp-path-policy",
  "serde",
@@ -915,7 +915,7 @@ dependencies = [
 
 [[package]]
 name = "codemcp-shell-engine"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -951,7 +951,7 @@ dependencies = [
 
 [[package]]
 name = "codemcp-shell-iso"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "codemcp-shell-textdiff",
@@ -964,14 +964,14 @@ dependencies = [
 
 [[package]]
 name = "codemcp-shell-textdiff"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "xutf",
 ]
 
 [[package]]
 name = "codemcp-shell-utils"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1051,7 +1051,7 @@ dependencies = [
 
 [[package]]
 name = "codemcp-shell-vfs"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "libc",
@@ -1065,7 +1065,7 @@ dependencies = [
 
 [[package]]
 name = "codemcp-shell-worker"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "bytes",
  "codemcp-shell-engine",
@@ -1078,7 +1078,7 @@ dependencies = [
 
 [[package]]
 name = "codemcp-shell-xfs"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "codemcp-shell-vfs",
@@ -1105,7 +1105,7 @@ dependencies = [
 
 [[package]]
 name = "codemcp-telegram"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "axum",
  "getrandom 0.4.4",
@@ -1124,7 +1124,7 @@ dependencies = [
 
 [[package]]
 name = "codemcp-telemetry"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "codemcp-protocol",
  "crc32fast",
@@ -1135,7 +1135,7 @@ dependencies = [
 
 [[package]]
 name = "codemcp-trace"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "regex",
  "rusqlite",
@@ -1147,7 +1147,7 @@ dependencies = [
 
 [[package]]
 name = "codemcp-vcs"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "serde",
  "sha2 0.11.3",
@@ -1156,7 +1156,7 @@ dependencies = [
 
 [[package]]
 name = "codemcp-web-agent"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "codemcp-browser",
  "serde",
