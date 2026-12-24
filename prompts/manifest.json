@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "digest": "9aca8e24af31677288b698332f9aeb5bef3e0c459910e2f6932084bd25ce8648",
+  "digest": "1251bf38dd5f0c435374a24bf713c6948a71942ea2e7aae669a154535e51cfee",
   "tools": [
     {
       "name": "agent_cancel",
@@ -1689,8 +1689,8 @@
   "instructions": [
     {
       "name": "code",
-      "revision": "7fa747b89bcdb2266294d1a3d207e7a53c71bb3c8ee3a985b54684ae0adb4894",
-      "bytes": 763
+      "revision": "dc165eb1487d84f5a60232f0e4b50b15b79280b84717478827f504d4db7e69ff",
+      "bytes": 881
     },
     {
       "name": "code_note",
