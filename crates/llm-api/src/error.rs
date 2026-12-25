@@ -135,6 +135,15 @@ impl ApiError {
         if is_context_length(&detail) {
             class = ErrorClass::ContextLength;
         }
+        // Gemini answers 400, not 401, for a bad key.
+        if status == 400
+            && detail
+                .message
+                .as_deref()
+                .is_some_and(|m| m.contains("pass a valid API key"))
+        {
+            class = ErrorClass::Auth;
+        }
         let message = match (&detail.message, parsed.is_some()) {
             (Some(m), _) => secrets.clean(m),
             (None, true) => format!("HTTP {status} without an error message"),
@@ -221,9 +230,11 @@ struct ErrorDetail {
 }
 
 impl ErrorDetail {
-    /// Reads both documented shapes: `{"error":{"message","type","code"}}` (OpenAI) and
-    /// `{"type":"error","error":{"type","message","details":{"error_code"}}}` (Anthropic).
+    /// Reads the shapes `{"error":{"message","type","code"}}` (OpenAI; Gemini wraps it in a
+    /// one-element list), `{"type":"error","error":{"type","message","details":{"error_code"}}}`
+    /// (Anthropic) and `{"detail": "..."}` or `{"detail":[{"msg"}]}` (Mistral).
     fn from_body(body: &Value) -> Self {
+        let body = body.get(0).unwrap_or(body);
         let err = body.get("error").unwrap_or(body);
         let text = |v: Option<&Value>| v.and_then(Value::as_str).map(str::to_owned);
         let code = text(err.get("code"))
@@ -231,7 +242,10 @@ impl ErrorDetail {
         Self {
             kind: text(err.get("type")).filter(|t| t != "error"),
             code,
-            message: text(err.get("message")).or_else(|| text(body.get("message"))),
+            message: text(err.get("message"))
+                .or_else(|| text(body.get("message")))
+                .or_else(|| text(body.get("detail")))
+                .or_else(|| text(body.pointer("/detail/0/msg"))),
         }
     }
 }

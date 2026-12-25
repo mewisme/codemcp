@@ -36,7 +36,7 @@ pub use anthropic_messages::AnthropicMessages;
 pub use client::{Family, ModelClient};
 pub use config::{Config, DEFAULT_ANTHROPIC_VERSION};
 pub use error::{ApiError, ErrorClass};
-pub use openai_chat::OpenAiChat;
+pub use openai_chat::{ChatDialect, OpenAiChat};
 pub use openai_responses::OpenAiResponses;
 pub use secret::Secret;
 pub use tokio_util::sync::CancellationToken;

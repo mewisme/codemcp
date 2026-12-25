@@ -4,8 +4,9 @@
 mod support;
 
 use codemcp_llm_api::{
-    CancellationToken, Config, ContentBlock, ErrorClass, ImageSource, Message, ModelClient,
-    OpenAiChat, OpenAiResponses, Request, StopReason, StreamEvent, ToolChoice, ToolSpec, Usage,
+    CancellationToken, ChatDialect, Config, ContentBlock, ErrorClass, ImageSource, Message,
+    ModelClient, OpenAiChat, OpenAiResponses, Request, StopReason, StreamEvent, ToolChoice,
+    ToolSpec, Usage,
 };
 use serde_json::json;
 use support::{Reply, Server, sse_data, sse_events};
@@ -185,23 +186,18 @@ async fn chat_parallel_tool_calls_and_tool_message_shape() {
 }
 
 #[tokio::test]
-async fn chat_invalid_arguments_and_missing_ids_and_max_tokens_field() {
+async fn chat_invalid_arguments_and_missing_ids() {
     let stream = sse_data(&[
         r#"{"id":"c","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"name":"get_time","arguments":"{\"tz\":"}}]},"finish_reason":null}]}"#,
         r#"{"id":"c","choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"function":{"name":"get_weather","arguments":""}}]},"finish_reason":null}]}"#,
         r#"{"id":"c","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}"#,
     ]); // no [DONE]: a clean close after finish_reason is accepted
     let server = Server::start(vec![Reply::sse(&stream)]).await;
-    let client = OpenAiChat::new(cfg(&server))
-        .unwrap()
-        .with_max_tokens_field("max_tokens");
-    let mut r = req();
-    r.max_output_tokens = Some(77);
+    let client = OpenAiChat::new(cfg(&server)).unwrap();
     let done = client
-        .complete(&r, &CancellationToken::new())
+        .complete(&req(), &CancellationToken::new())
         .await
         .unwrap();
-    assert_eq!(server.requests()[0].json()["max_tokens"], 77);
     // `stop` with tool calls is reported as ToolUse.
     assert_eq!(done.stop_reason, StopReason::ToolUse);
     assert_eq!(done.invalid_tool_calls.len(), 1);
@@ -212,6 +208,199 @@ async fn chat_invalid_arguments_and_missing_ids_and_max_tokens_field() {
     assert_eq!(calls[0].0, "call_0");
     assert_eq!(calls[0].2, &json!({}));
     assert_eq!(calls[1].2, &json!({}), "empty arguments mean no arguments");
+}
+
+fn ok_stream() -> Reply {
+    Reply::sse(&sse_data(&[
+        r#"{"id":"z","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}"#,
+        "[DONE]",
+    ]))
+}
+
+#[tokio::test]
+async fn google_signatures_come_back_on_the_call_that_carried_them() {
+    // Two parallel calls that share index 0; only the first carries a signature.
+    let server = Server::start(vec![
+        Reply::sse(&sse_data(&[
+            r#"{"id":"g","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"function-call-1","type":"function","extra_content":{"google":{"thought_signature":"SIG_A"}},"function":{"name":"get_weather","arguments":"{\"location\":\"Paris\"}"}}]}}]}"#,
+            r#"{"id":"g","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"function-call-2","type":"function","function":{"name":"get_time","arguments":"{}"}}]},"finish_reason":"stop"}]}"#,
+            "[DONE]",
+        ])),
+        ok_stream(),
+        ok_stream(),
+    ])
+    .await;
+    let cancel = CancellationToken::new();
+    let google = OpenAiChat::new(cfg(&server))
+        .unwrap()
+        .with_dialect(ChatDialect::Google);
+    let done = google.complete(&req(), &cancel).await.unwrap();
+    assert_eq!(done.stop_reason, StopReason::ToolUse);
+    let calls: Vec<_> = done.tool_calls().map(|c| (c.0, c.1, c.2.clone())).collect();
+    assert_eq!(
+        calls,
+        vec![
+            (
+                "function-call-1",
+                "get_weather",
+                json!({"location":"Paris"})
+            ),
+            ("function-call-2", "get_time", json!({})),
+        ]
+    );
+    let mut next = req();
+    next.messages.push(done.message.clone());
+    next.messages.push(Message::tool_results(vec![
+        ContentBlock::tool_result_text("function-call-1", "18C"),
+        ContentBlock::tool_result_text("function-call-2", "12:00"),
+    ]));
+    google.complete(&next, &cancel).await.unwrap();
+    // The same history sent to another provider carries nothing of Gemini's.
+    let other = OpenAiChat::new(cfg(&server)).unwrap();
+    other.complete(&next, &cancel).await.unwrap();
+    let sent = server.requests();
+    let sent_calls = sent[1].json()["messages"][2]["tool_calls"].clone();
+    assert_eq!(
+        sent_calls[0]["extra_content"],
+        json!({"google":{"thought_signature":"SIG_A"}})
+    );
+    assert!(sent_calls[1].get("extra_content").is_none());
+    assert!(!sent[2].json().to_string().contains("extra_content"));
+    assert!(!sent[2].json().to_string().contains("SIG_A"));
+}
+
+#[tokio::test]
+async fn google_marks_only_calls_of_another_provider_as_unsigned() {
+    let server = Server::start(vec![
+        Reply::sse(&sse_data(&[
+            r#"{"id":"g","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"own","function":{"name":"get_time","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}"#,
+            "[DONE]",
+        ])),
+        ok_stream(),
+    ])
+    .await;
+    let cancel = CancellationToken::new();
+    let google = OpenAiChat::new(cfg(&server))
+        .unwrap()
+        .with_dialect(ChatDialect::Google);
+    let own = google.complete(&req(), &cancel).await.unwrap().message;
+    let call = |id: &str| ContentBlock::ToolUse {
+        id: id.into(),
+        name: "get_time".into(),
+        input: json!({}),
+        item_id: None,
+    };
+    let mut next = req();
+    next.messages
+        .push(Message::assistant(vec![call("a"), call("b")]));
+    next.messages.push(Message::tool_results(vec![
+        ContentBlock::tool_result_text("a", "1"),
+        ContentBlock::tool_result_text("b", "2"),
+    ]));
+    next.messages.push(own);
+    next.messages
+        .push(Message::tool_results(vec![ContentBlock::tool_result_text(
+            "own", "3",
+        )]));
+    google.complete(&next, &cancel).await.unwrap();
+    let m = server.requests()[1].json()["messages"].clone();
+    assert_eq!(
+        m[2]["tool_calls"][0]["extra_content"]["google"]["thought_signature"],
+        "skip_thought_signature_validator"
+    );
+    assert!(m[2]["tool_calls"][1].get("extra_content").is_none());
+    assert_eq!(m[5]["tool_calls"][0]["id"], "own");
+    assert!(m[5]["tool_calls"][0].get("extra_content").is_none());
+}
+
+#[tokio::test]
+async fn mistral_request_fields_ids_and_chunked_content() {
+    let server = Server::start(vec![Reply::sse(&sse_data(&[
+        r#"{"id":"m","model":"s","choices":[{"index":0,"delta":{"content":[{"type":"thinking","thinking":[{"type":"text","text":"let me "}]}]},"finish_reason":null}]}"#,
+        r#"{"id":"m","choices":[{"index":0,"delta":{"content":[{"type":"thinking","thinking":[{"type":"text","text":"see"}],"closed":true},{"type":"text","text":"Do"}]},"finish_reason":null}]}"#,
+        r#"{"id":"m","choices":[{"index":0,"delta":{"content":"ne"},"finish_reason":"stop"}],"usage":{"prompt_tokens":9,"completion_tokens":4,"total_tokens":13}}"#,
+        "[DONE]",
+    ]))])
+    .await;
+    let client = OpenAiChat::new(cfg(&server))
+        .unwrap()
+        .with_dialect(ChatDialect::Mistral);
+    let mut r = req();
+    r.max_output_tokens = Some(77);
+    let call = |id: &str| ContentBlock::ToolUse {
+        id: id.into(),
+        name: "get_time".into(),
+        input: json!({}),
+        item_id: None,
+    };
+    r.messages.push(Message::assistant(vec![
+        call("D681PevKs"),
+        call("call_from_elsewhere"),
+    ]));
+    r.messages.push(Message::tool_results(vec![
+        ContentBlock::tool_result_text("D681PevKs", "1"),
+        ContentBlock::tool_result_text("call_from_elsewhere", "2"),
+    ]));
+    let done = client
+        .complete(&r, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(
+        done.message.content,
+        vec![
+            ContentBlock::Thinking {
+                text: "let me see".into(),
+                signature: None,
+                redacted: false
+            },
+            ContentBlock::text("Done"),
+        ]
+    );
+    assert_eq!((done.usage.input, done.usage.output), (9, 4));
+    let b = server.requests()[0].json();
+    assert_eq!(b["max_tokens"], 77);
+    assert!(b.get("max_completion_tokens").is_none());
+    assert!(b.get("stream_options").is_none());
+    let m = &b["messages"];
+    assert_eq!(m[2]["tool_calls"][0]["id"], "D681PevKs");
+    assert_eq!(m[3]["tool_call_id"], "D681PevKs");
+    let id = m[2]["tool_calls"][1]["id"].as_str().unwrap();
+    assert!(
+        id.len() == 9 && id.bytes().all(|c| c.is_ascii_alphanumeric()),
+        "{id}"
+    );
+    assert_eq!(m[4]["tool_call_id"], id);
+}
+
+#[tokio::test]
+async fn google_and_mistral_errors_and_model_facts() {
+    let server = Server::start(vec![
+        Reply::json(400, r#"[{"error":{"code":400,"message":"Please pass a valid API key","status":"INVALID_ARGUMENT"}}]"#),
+        Reply::json(400, r#"[{"error":{"code":400,"message":"Function call is missing a thought_signature","status":"INVALID_ARGUMENT"}}]"#),
+        Reply::json(401, r#"{"detail":"Invalid API Key"}"#),
+        Reply::json(422, r#"{"detail":[{"type":"extra_forbidden","msg":"Extra inputs are not permitted"}]}"#),
+        Reply::json(200, r#"{"data":[{"id":"x","max_context_length":131072,"capabilities":{"function_calling":true,"vision":false}}]}"#),
+    ])
+    .await;
+    let client = OpenAiChat::new(cfg(&server)).unwrap();
+    let cancel = CancellationToken::new();
+    for (class, message) in [
+        (ErrorClass::Auth, "Please pass a valid API key"),
+        (
+            ErrorClass::InvalidRequest,
+            "Function call is missing a thought_signature",
+        ),
+        (ErrorClass::Auth, "Invalid API Key"),
+        (ErrorClass::InvalidRequest, "Extra inputs are not permitted"),
+    ] {
+        let e = client.complete(&req(), &cancel).await.unwrap_err();
+        assert_eq!((e.class, e.message.as_str()), (class, message));
+    }
+    let m = &client.list_models(&cancel).await.unwrap()[0];
+    assert_eq!(m.context_window, Some(131_072));
+    assert_eq!(m.capabilities.tools, Some(true));
+    assert_eq!(m.capabilities.vision, Some(false));
+    assert_eq!(m.capabilities.thinking, None);
 }
 
 #[tokio::test]
