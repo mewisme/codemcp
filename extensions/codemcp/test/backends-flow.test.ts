@@ -3,7 +3,7 @@ import {
   addAccount, addEndpoint, addModel, addPathDeny, checkBackend, disableBackend, discoverModels, editEndpoint, enableBackend, moveBackend, removeAccount, removeAccountKey, removeEndpoint, removePathDeny, setAccountKey,
   setBackendConcurrency, setConnectorName, setEffortCeiling, setModelCeiling, setBudget, setScopeCeiling, setWorkloadModels, testEndpoint, toggleClaimGuard, type BackendsFlowDeps, type BackendsFlowUi,
 } from "../src/ui/backends-flow.js";
-import { parseEndpoints } from "../src/ui/backends.js";
+import { PROVIDER_PRESETS, parseEndpoints, validateBaseUrl, validateEndpointId } from "../src/ui/backends.js";
 import { EndpointCredentials, keyOfAccount, keyOfHeader } from "../src/ui/endpoint-credentials.js";
 import { isDangerButton } from "../src/ui/danger-buttons.js";
 import { parseManagedStatus } from "../src/ui/managed.js";
@@ -246,7 +246,7 @@ describe("scope limit, budget and guard", () => {
 describe("adding an endpoint and its key", () => {
   it("sends no secret in the endpoint, and the key only in setCredential", async () => {
     const r = rig({ endpoints: { ...ENDPOINTS, endpoints: [] } });
-    r.script.choices.push(r.pick("Chat Completions"));
+    r.script.choices.push(r.pick("Other provider"), r.pick("Chat Completions"));
     r.script.inputs.push("acme", "https://api.acme.test/v1", "main", SECRET);
     await addEndpoint(r.d);
     const [upsert, set] = [r.calls.find((c) => c[0] === "managed.endpoint.upsert")!, r.calls.find((c) => c[0] === "managed.endpoint.setCredential")!];
@@ -263,15 +263,31 @@ describe("adding an endpoint and its key", () => {
   });
   it("refuses an address that is not https (except this computer), a duplicate id and a bad label before any call", async () => {
     const r = rig();
-    r.script.choices.push(r.pick("Responses"));
+    r.script.choices.push(r.pick("Other provider"), r.pick("Responses"));
     r.script.inputs.push("openai");
     await addEndpoint(r.d);
+    expect(r.asked.at(-1)!.title).toBe("Name the endpoint");
     expect(r.methods().filter((m) => m !== "managed.endpoint.list")).toEqual([]);
     const http = rig({ endpoints: { ...ENDPOINTS, endpoints: [] } });
-    http.script.choices.push(http.pick("Anthropic"));
+    http.script.choices.push(http.pick("Other provider"), http.pick("Anthropic"));
     http.script.inputs.push("x", "http://api.example.com", undefined);
     await addEndpoint(http.d);
     expect(http.methods().filter((m) => m !== "managed.endpoint.list")).toEqual([]);
+  });
+  it("adds a known provider with only its key asked, and gives a second one the next free id", async () => {
+    const r = rig({ endpoints: { ...ENDPOINTS, endpoints: [] } });
+    for (let i = 0; i < 2; i += 1) { r.script.choices.push(r.pick("DeepSeek")); r.script.inputs.push(SECRET); await addEndpoint(r.d); }
+    const sent = r.calls.filter((c) => c[0] === "managed.endpoint.upsert").map((c) => c[1]["endpoint"] as Json);
+    expect(sent.map((e) => [e["id"], e["label"], e["family"], e["baseUrl"]])).toEqual([
+      ["deepseek", "DeepSeek", "anthropic", "https://api.deepseek.com/anthropic"],
+      ["deepseek-2", "DeepSeek 2", "anthropic", "https://api.deepseek.com/anthropic"],
+    ]);
+    expect(r.asked.filter((a) => a.kind === "input").map((a) => a.title)).toEqual(["API key for main on deepseek", "API key for main on deepseek-2"]);
+    expect(r.calls.filter((c) => c[0] === "managed.endpoint.discover").map((c) => c[1]["endpoint"])).toEqual(["deepseek", "deepseek-2"]);
+  });
+  it("offers only providers whose id and address the editor itself would accept", () => {
+    for (const p of PROVIDER_PRESETS) expect([p.id, validateEndpointId(p.id), validateBaseUrl(p.baseUrl)]).toEqual([p.id, undefined, undefined]);
+    expect(new Set(PROVIDER_PRESETS.map((p) => p.id)).size).toBe(PROVIDER_PRESETS.length);
   });
   it("sends nothing when the first question is dismissed", async () => {
     const r = rig();

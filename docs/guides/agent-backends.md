@@ -71,7 +71,9 @@ window. Turning it off asks first.
 
 ## Setting up a model endpoint
 
-1. **Add an endpoint**: a short id (lowercase letters, digits, dashes), a protocol (**OpenAI-compatible Chat Completions**,
+1. **Add an endpoint**: choose a provider (**OpenRouter**, **OpenAI**, **Anthropic**, **DeepSeek**, **Google Gemini**, **Mistral**, **xAI**, **Groq**) and only its
+   key is asked; the id, protocol, address and an account named `main` are filled in, and you can change the address later. For any
+   other API choose **Other provider…** and enter a short id (lowercase letters, digits, dashes), a protocol (**OpenAI-compatible Chat Completions**,
    **OpenAI-compatible Responses** or **Anthropic-compatible Messages**) and the base address, for example
    `https://api.example.com/v1`. `https` is required (plain `http` only for this computer's own addresses); no user name, password,
    query or fragment in the address; redirects are never followed. You add the **first account** in the same step, with a label.

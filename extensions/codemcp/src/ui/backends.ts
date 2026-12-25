@@ -20,6 +20,20 @@ export const isEndpointId = (v: unknown): v is string => typeof v === "string" &
 
 export const FAMILIES = ["openai-chat", "openai-responses", "anthropic"] as const;
 export type Family = (typeof FAMILIES)[number];
+/** A provider whose address and protocol are known, so adding it only asks for a key. `id` is a valid endpoint id; `label` is a brand name (never translated). */
+export interface ProviderPreset { id: string; label: string; family: Family; baseUrl: string }
+/** Only providers whose agent loop (streaming, tool calls over several turns) fits the family as the gateway speaks it. */
+export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
+  { id: "openrouter", label: "OpenRouter", family: "openai-chat", baseUrl: "https://openrouter.ai/api/v1" },
+  { id: "openai", label: "OpenAI", family: "openai-responses", baseUrl: "https://api.openai.com/v1" },
+  { id: "anthropic", label: "Anthropic", family: "anthropic", baseUrl: "https://api.anthropic.com/v1" },
+  // Its Chat Completions refuses a tool turn whose reasoning is not sent back, which that family never does; Messages replays it.
+  { id: "deepseek", label: "DeepSeek", family: "anthropic", baseUrl: "https://api.deepseek.com/anthropic" },
+  { id: "gemini", label: "Google Gemini", family: "openai-chat", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai" },
+  { id: "mistral", label: "Mistral", family: "openai-chat", baseUrl: "https://api.mistral.ai/v1" },
+  { id: "xai", label: "xAI (Grok)", family: "openai-chat", baseUrl: "https://api.x.ai/v1" },
+  { id: "groq", label: "Groq", family: "openai-chat", baseUrl: "https://api.groq.com/openai/v1" },
+];
 export const WORKLOADS = ["light", "coding", "reasoning", "multimodal"] as const;
 export type Workload = (typeof WORKLOADS)[number];
 export const FANOUT_MODES = ["off", "auto", "conservative", "aggressive"] as const;

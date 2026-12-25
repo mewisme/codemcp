@@ -299,7 +299,7 @@ describe("the flows drive the real gateway", () => {
 
   it("adds an endpoint with its first key, finds its models, adds an account and a model, sets the defaults, tests it and removes it", async () => {
     seen.length = 0;
-    script.choices.push(pick("Chat Completions"));
+    script.choices.push(pick("Other provider"), pick("Chat Completions"));
     script.inputs.push("flow", base, "main", SECRET);
     await addEndpoint(d);
     expect(said.filter((m) => m.startsWith("warn")), said.join("\n")).toEqual([]);

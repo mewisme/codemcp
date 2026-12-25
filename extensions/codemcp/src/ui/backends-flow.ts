@@ -6,10 +6,10 @@
 // gateway is neutralised before it is put in a message.
 import { t } from "../i18n.js";
 import {
-  BUDGET_KEYS, BUDGET_LABEL, FAMILIES, MAX_ACCOUNT_REQUESTS, MAX_ENDPOINTS, MAX_WORKLOAD_MODELS, FAMILY_LABEL, FANOUT_LABEL, FANOUT_MODES, MAX_PATH_DENY, WORKLOADS, WORKLOAD_LABEL, parseDiscovered, parseEndpointTest,
+  BUDGET_KEYS, BUDGET_LABEL, FAMILIES, MAX_ACCOUNT_REQUESTS, MAX_ENDPOINTS, MAX_WORKLOAD_MODELS, FAMILY_LABEL, FANOUT_LABEL, FANOUT_MODES, MAX_PATH_DENY, PROVIDER_PRESETS, WORKLOADS, WORKLOAD_LABEL, parseDiscovered, parseEndpointTest,
   termsFor, validateConnectorName, validateAccountLabel, validateHeaderName, validateBaseUrl, validateEndpointId, validateModelId, validatePathPattern, validateSecret, validateWholeNumber,
   EFFORT_CEILINGS, MODEL_TIERS,
-  type BackendInfo, type Budget, type BudgetKey, type Endpoint, type EndpointModel, type EndpointsState, type Family, type ModelRef, type Workload,
+  type BackendInfo, type Budget, type BudgetKey, type Endpoint, type EndpointModel, type EndpointsState, type Family, type ModelRef, type ProviderPreset, type Workload,
 } from "./backends.js";
 import { keyOfAccount, type EndpointCredentials } from "./endpoint-credentials.js";
 import { MAX_AGENTS_LIMIT } from "./managed.js";
@@ -335,22 +335,45 @@ async function askKey(d: BackendsFlowDeps, endpoint: string, account: string): P
   return true;
 }
 
+const DEFAULT_ACCOUNT = "main";
+type NewEndpoint = Pick<Endpoint, "id" | "label" | "family" | "baseUrl"> & { account: string };
+
+/** A known provider: nothing to type but the key. A second endpoint of the same provider gets the next free id. */
+function presetEndpoint(p: ProviderPreset, taken: ReadonlySet<string>): NewEndpoint {
+  let n = 1;
+  while (taken.has(n === 1 ? p.id : `${p.id}-${n}`)) n += 1;
+  return { id: n === 1 ? p.id : `${p.id}-${n}`, label: n === 1 ? p.label : `${p.label} ${n}`, family: p.family, baseUrl: p.baseUrl, account: DEFAULT_ACCOUNT };
+}
+
+async function askCustomEndpoint(d: BackendsFlowDeps, taken: ReadonlySet<string>): Promise<NewEndpoint | undefined> {
+  const family = await d.ui.choose<Family>(t("ui.backends_flow.add_a_model_endpoint"), t("ui.backends_flow.which_protocol_does_the_api_speak"), FAMILIES.map((f) => ({ label: FAMILY_LABEL(f), value: f })));
+  if (family === undefined) return undefined;
+  const id = await d.ui.input({ title: t("ui.backends_flow.name_the_endpoint"), prompt: t("ui.backends_flow.a_short_id_you_will_see_in_lists"), validate: (v) => validateEndpointId(v) ?? (taken.has(v.trim()) ? t("ui.backends_flow.an_endpoint_with_that_id_exists") : undefined) });
+  if (id === undefined) return undefined;
+  const baseUrl = await d.ui.input({ title: t("ui.backends_flow.address_of_the_api"), prompt: t("ui.backends_flow.the_base_address_for_example_https_api_example_com_v1"), validate: validateBaseUrl });
+  if (baseUrl === undefined) return undefined;
+  const account = await d.ui.input({ title: t("ui.backends_flow.first_account"), prompt: t("ui.backends_flow.a_label_for_the_first_account_a_key_is_asked_next"), value: DEFAULT_ACCOUNT, validate: validateAccountLabel });
+  if (account === undefined) return undefined;
+  return { id: id.trim(), label: id.trim(), family, baseUrl: baseUrl.trim(), account: account.trim() };
+}
+
 export async function addEndpoint(d: BackendsFlowDeps): Promise<void> {
   const s = await endpointsOf(d);
   if (!s) return;
   if (s.endpoints.length >= MAX_ENDPOINTS) { d.ui.warn(t("ui.backends_flow.there_are_too_many_endpoints")); return; }
-  const family = await d.ui.choose<Family>(t("ui.backends_flow.add_a_model_endpoint"), t("ui.backends_flow.which_protocol_does_the_api_speak"), FAMILIES.map((f) => ({ label: FAMILY_LABEL(f), value: f })));
-  if (family === undefined) return;
-  const id = await d.ui.input({ title: t("ui.backends_flow.name_the_endpoint"), prompt: t("ui.backends_flow.a_short_id_you_will_see_in_lists"), validate: (v) => validateEndpointId(v) ?? (s.endpoints.some((e) => e.id === v.trim()) ? t("ui.backends_flow.an_endpoint_with_that_id_exists") : undefined) });
-  if (id === undefined) return;
-  const baseUrl = await d.ui.input({ title: t("ui.backends_flow.address_of_the_api"), prompt: t("ui.backends_flow.the_base_address_for_example_https_api_example_com_v1"), validate: validateBaseUrl });
-  if (baseUrl === undefined) return;
-  const account = await d.ui.input({ title: t("ui.backends_flow.first_account"), prompt: t("ui.backends_flow.a_label_for_the_first_account_a_key_is_asked_next"), value: "main", validate: validateAccountLabel });
-  if (account === undefined) return;
-  const wire: Endpoint = { id: id.trim(), label: id.trim(), family, baseUrl: baseUrl.trim(), headers: [], accounts: [{ label: account.trim(), maxConcurrent: DEFAULT_CONCURRENCY, hasKey: false, health: { state: "healthy", untilMs: null, reason: "", inFlight: 0 } }], models: [], timeoutMs: DEFAULT_TIMEOUT_MS };
+  const taken = new Set(s.endpoints.map((e) => e.id));
+  const provider = await d.ui.choose<ProviderPreset | "custom">(t("ui.backends_flow.add_a_model_endpoint"), t("ui.backends_flow.choose_a_provider_or_enter_an_address"), [
+    ...PROVIDER_PRESETS.map((p): Choice<ProviderPreset | "custom"> => ({ label: p.label, description: p.baseUrl, value: p })),
+    { label: t("ui.backends_flow.other_provider"), description: t("ui.backends_flow.you_enter_the_protocol_and_the_address"), value: "custom" },
+  ]);
+  if (provider === undefined) return;
+  const chosen = provider === "custom" ? await askCustomEndpoint(d, taken) : presetEndpoint(provider, taken);
+  if (chosen === undefined) return;
+  const { account, ...rest } = chosen;
+  const wire: Endpoint = { ...rest, headers: [], accounts: [{ label: account, maxConcurrent: DEFAULT_CONCURRENCY, hasKey: false, health: { state: "healthy", untilMs: null, reason: "", inFlight: 0 } }], models: [], timeoutMs: DEFAULT_TIMEOUT_MS };
   if (!(await upsert(d, wire, t("ui.backends_flow.the_endpoint_was_not_added")))) return;
   d.ui.info(t("ui.backends_flow.endpoint_added", { endpoint: shown(wire.id, 48) }));
-  if (await askKey(d, wire.id, wire.accounts[0]?.label ?? account.trim())) await discoverModels(d, wire.id);
+  if (await askKey(d, wire.id, account)) await discoverModels(d, wire.id);
 }
 
 export async function removeEndpoint(d: BackendsFlowDeps, id: string | undefined): Promise<void> {

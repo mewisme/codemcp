@@ -2052,6 +2052,7 @@ export interface Messages {
   "ui.backends_flow.choose_a_backend": undefined;
   "ui.backends_flow.choose_a_header": undefined;
   "ui.backends_flow.choose_a_model": undefined;
+  "ui.backends_flow.choose_a_provider_or_enter_an_address": undefined;
   "ui.backends_flow.choose_an_account": undefined;
   "ui.backends_flow.choose_an_endpoint": undefined;
   "ui.backends_flow.choose_the_first_model_to_try": undefined;
@@ -2103,6 +2104,7 @@ export interface Messages {
   "ui.backends_flow.no_detail": undefined;
   "ui.backends_flow.no_new_agent_can_start_on_it": undefined;
   "ui.backends_flow.nothing_starts_until_an_agent_asks_for_this_backend": undefined;
+  "ui.backends_flow.other_provider": undefined;
   "ui.backends_flow.remove_a_denied_path": undefined;
   "ui.backends_flow.remove_a_header": undefined;
   "ui.backends_flow.remove_a_model": undefined;
@@ -2225,6 +2227,7 @@ export interface Messages {
   "ui.backends_flow.what_do_you_want_to_change": undefined;
   "ui.backends_flow.whether_an_agent_may_start_helper_agents": undefined;
   "ui.backends_flow.which_protocol_does_the_api_speak": undefined;
+  "ui.backends_flow.you_enter_the_protocol_and_the_address": undefined;
   "ui.backends_vscode.add_the_account": undefined;
   "ui.backends_vscode.add_the_model": undefined;
   "ui.backends_vscode.add_the_model_endpoint": undefined;
