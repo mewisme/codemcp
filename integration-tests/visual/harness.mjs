@@ -6,8 +6,8 @@
 import { spawn } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { basename, dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const root = resolve(here, "../..");
@@ -101,7 +101,7 @@ export async function launch(o) {
   o.seed?.({ work, state: join(work, "state"), folder });
   // A window covered by another one must still paint, or its screenshots time out.
   const unoccluded = ["--disable-features=CalculateNativeWinOcclusion", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows"];
-  const args = [...base, `--remote-debugging-port=${port}`, "--new-window", ...(o.extensionDevelopmentPath ? [`--extensionDevelopmentPath=${o.extensionDevelopmentPath}`] : []), "--disable-gpu", ...unoccluded, folder];
+  const args = [...base, `--remote-debugging-port=${port}`, "--new-window", ...(o.extensionDevelopmentPath ? [`--extensionDevelopmentPath=${o.extensionDevelopmentPath}`] : []), "--disable-gpu", ...unoccluded, `--folder-uri=${pathToFileURL(folder).href}`];
   const proc = spawn(o.vscodeExe, args, { stdio: "ignore", env: { ...process.env, CODEMCP_STATE_DIR: join(work, "state"), CODEMCP_VISUAL_FIXTURE: join(work, "fixture.json"), CODEMCP_ASSET_CACHE: process.env.CODEMCP_ASSET_CACHE ?? join(root, ".local/camoufox-cache"), ...(o.env ?? {}) } });
   const ed = { port, work, proc, folder, closed: false, settingsPath: join(user, "User", "settings.json"), fixturePath: join(work, "fixture.json") };
   // wait for the workbench page
@@ -119,6 +119,9 @@ export async function launch(o) {
   await ed.cdp.send("Page.enable");
   await ed.cdp.send("Runtime.enable");
   await waitFor(ed, () => `!!document.querySelector('.monaco-workbench .part.activitybar')`, 60000);
+  // Without its folder every view shows the no-workspace state, which would pass for the real one.
+  try { await waitFor(ed, `document.title.includes(${JSON.stringify(basename(folder))})`, 30000, "the fixture folder to open"); }
+  catch (error) { await close(ed); throw error; }
   if (o.width) await resize(ed, o.width, o.height ?? 900);
   return ed;
 }
