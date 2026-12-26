@@ -483,15 +483,26 @@ export function BlockView({ b }: { b: Block }): React.ReactNode {
   }
 }
 
+/** A list of rows, or a fold holding nothing else: it takes part in the columns shared down the page. */
+const isRowList = (b: Block): boolean => b.t === "rows" || (b.t === "disclosure" && b.blocks.every((x) => x.t === "rows"));
+/** What may sit between two such lists without ending the shared columns: each spans the whole width. */
+const RIDES: Partial<Record<Block["t"], true>> = { heading: true, text: true, card: true, banner: true, buttons: true };
+
 export function Blocks({ blocks }: { blocks: Block[] }) {
   const out: React.ReactNode[] = [];
   for (let i = 0; i < blocks.length; ) {
-    // Sibling sections of rows (headings and lists) are wrapped together so their columns line up.
+    // Sibling sections of rows are wrapped together, from the first heading or list to the last list, so their columns line up.
     let end = i;
     let lists = 0;
-    while (end < blocks.length && (blocks[end]!.t === "heading" || blocks[end]!.t === "rows")) if (blocks[end++]!.t === "rows") lists++;
+    if (blocks[i]!.t === "heading" || isRowList(blocks[i]!)) {
+      for (let k = i; k < blocks.length; k++) {
+        if (isRowList(blocks[k]!)) { lists++; end = k + 1; }
+        else if (!RIDES[blocks[k]!.t]) break;
+      }
+    }
     if (lists < 2) {
-      for (end = Math.max(end, i + 1); i < end; i++) out.push(<BlockView key={i} b={blocks[i]!} />);
+      out.push(<BlockView key={i} b={blocks[i]!} />);
+      i++;
       continue;
     }
     const start = i;

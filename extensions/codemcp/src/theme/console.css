@@ -136,6 +136,11 @@ button.cc-row-hit { padding: 0; border: 0; background: transparent; color: inher
   .cc-row-groups > .cc-rows { grid-template-columns: subgrid; margin-bottom: 0; container: none; }
   .cc-row-groups:has(> :first-child:is(.cc-section-title, .cc-section-line)) { margin-top: 24px; }
   .cc-row-groups > :first-child { margin-top: 0; }
+  .cc-row-groups > .cc-rows + :not(.cc-section-title, .cc-section-line) { margin-top: 8px; }
+  /* A fold of rows between them hands the same tracks on to its list; closed, it stays hidden. */
+  .cc-row-groups > .cc-disclosure, .cc-row-groups > .cc-disclosure > .cc-disclosure-body:not([hidden]) { display: grid; grid-template-columns: subgrid; }
+  .cc-row-groups > .cc-disclosure > *, .cc-row-groups > .cc-disclosure > .cc-disclosure-body > * { grid-column: 1 / -1; }
+  .cc-row-groups > .cc-disclosure > .cc-disclosure-body > .cc-rows { grid-template-columns: subgrid; margin-bottom: 0; container: none; }
   /* A narrow group keeps the state under its object. */
   @container rows (max-width: 520px) {
     .cc-row > .cc-row-status { grid-column: copy; grid-row: 2; margin-inline-start: 0; }

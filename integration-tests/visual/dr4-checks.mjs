@@ -38,16 +38,23 @@ export const ROWS = `(() => {
   const out = [];
   const mid = (e) => { const r = e.getBoundingClientRect(); return r.left + r.width / 2; };
   const spread = (xs) => (xs.length ? Math.max(...xs) - Math.min(...xs) : 0);
+  // Trailing tracks are shared by the sibling groups of a page column (see AXIS), so a group may hold them empty.
+  const column = (e) => e.closest('[data-detail], [data-slot="resizable-panel"], .cc-split > *, .cc-content') ?? document.body;
+  const holds = (group, selector) => [...column(group).querySelectorAll(selector)].some(shown);
+  // Status tracks are shared too: only a gap behind the column's widest status is dead space.
+  const columnGaps = new Map();
   for (const group of document.querySelectorAll('ul.cc-rows, ul.cc-list:not(.cc-list-tiles)')) {
     if (!shown(group) || inOverlay(group)) continue;
     // Direct rows only: an inline detail nests its own list inside an item of this one.
     const rows = [...group.children].map((li) => (li.matches('.cc-row, [data-slot="item"]') ? li : li.querySelector(':scope > .cc-row, :scope > [data-slot="item"]'))).filter((r) => shown(r) && !r.closest('.cc-action-card'));
     if (!rows.length) continue;
     const label = name(rows[0]);
-    const icons = [], chevrons = [], ends = [], gaps = [];
-    // A group reserves its action and chevron tracks: a row with an empty cell is not short of anything.
-    const hasChevron = rows.some((r) => shown(r.querySelector('.cc-row-chevron')));
-    const hasActions = rows.some((r) => shown(r.querySelector('.cc-row-end, [data-slot="item-actions"]')));
+    const icons = [], chevrons = [], ends = [];
+    const gaps = columnGaps.get(column(group)) ?? [];
+    columnGaps.set(column(group), gaps);
+    // Action and chevron tracks are reserved: a row with an empty cell is not short of anything.
+    const hasChevron = holds(group, '.cc-row-chevron');
+    const hasActions = holds(group, '.cc-row-end, .cc-list [data-slot="item-actions"]');
     for (const row of rows) {
       const status = row.querySelector('.cc-row-status, .cc-item-status');
       const end = row.querySelector('.cc-row-end, [data-slot="item-actions"]');
@@ -60,9 +67,9 @@ export const ROWS = `(() => {
       }
       if (shown(chevron)) {
         chevrons.push(mid(chevron));
-        if (shown(status) && !hasActions) {
+        if (shown(status) && !hasActions && getComputedStyle(status).gridRowStart !== '2') {
           const content = Math.max(...[...status.querySelectorAll('*')].filter(shown).map((x) => x.getBoundingClientRect().right), 0);
-          if (content) gaps.push(chevron.getBoundingClientRect().left - content);
+          if (content) gaps.push({ px: chevron.getBoundingClientRect().left - content, label });
         }
       }
       const trail = [end, chevron].filter(shown).map((x) => x.getBoundingClientRect().right);
@@ -72,7 +79,10 @@ export const ROWS = `(() => {
     if (spread(icons) > 1.5) out.push('status icons on ' + Math.round(spread(icons)) + 'px different axes in the group of ' + label);
     if (spread(chevrons) > 1.5) out.push('chevrons ' + Math.round(spread(chevrons)) + 'px apart in the group of ' + label);
     if (spread(ends) > 1.5) out.push('actions right edges ' + Math.round(spread(ends)) + 'px apart in the group of ' + label);
-    if (gaps.length && Math.min(...gaps) > 48) out.push('dead space of ' + Math.round(Math.min(...gaps)) + 'px between status and chevron in the group of ' + label);
+  }
+  for (const gaps of columnGaps.values()) {
+    const least = gaps.sort((a, b) => a.px - b.px)[0];
+    if (least && least.px > 48) out.push('dead space of ' + Math.round(least.px) + 'px between status and chevron in the group of ' + least.label);
   }
   return [...new Set(out)];
 })()`;
@@ -146,18 +156,23 @@ export const HELP = `(() => {
 export const WRAP = `(() => {
   ${SHARED}
   const out = [];
+  // The boxes laid out in a parent: a display:contents wrapper stands for its children.
+  const boxes = (p) => [...p.children].flatMap((x) => (getComputedStyle(x).display === 'contents' ? boxes(x) : [x]));
   for (const e of document.querySelectorAll('main .cc-setting-help, main .cc-row-text, main .cc-row-title, main label, main p, main legend')) {
     if (!shown(e) || inOverlay(e) || !e.textContent.trim() || e.textContent.length > 240) continue;
     const range = document.createRange(); range.selectNodeContents(e);
     const lines = new Set([...range.getClientRects()].filter((r) => r.width > 1).map((r) => Math.round(r.top / 8)));
     if (lines.size < 2) continue;
     for (let n = e; n.parentElement && !n.matches('main, .cc-content'); n = n.parentElement) {
+      if (getComputedStyle(n).display === 'contents') continue;
       let p = n.parentElement;
       while (p && getComputedStyle(p).display === 'contents') p = p.parentElement;
       if (!p) break;
       const r = n.getBoundingClientRect(), s = getComputedStyle(p);
       const inner = p.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight);
-      const beside = [...p.children].filter((x) => x !== n && shown(x)).map((x) => x.getBoundingClientRect()).filter((o) => Math.min(o.bottom, r.bottom) - Math.max(o.top, r.top) > 2 && (o.left >= r.right - 1 || o.right <= r.left + 1));
+      const beside = boxes(p).filter((x) => x !== n && shown(x)).map((x) => x.getBoundingClientRect()).filter((o) => Math.min(o.bottom, r.bottom) - Math.max(o.top, r.top) > 2 && (o.left >= r.right - 1 || o.right <= r.left + 1));
+      // A row's tracks are shared with its siblings' rows: a cell it leaves empty is reserved, not spare.
+      if (n.matches('.cc-row-copy') && p.matches('.cc-row')) continue;
       const spare = inner - r.width - beside.reduce((sum, o) => sum + o.width, 0);
       if (spare > (beside.length ? 96 : 48)) { out.push('wraps with ' + Math.round(spare) + 'px spare in ' + cls(p) + ': ' + name(e)); break; }
     }
@@ -207,7 +222,11 @@ export const SIDEBAR = `(() => {
     if (b.right > view + 1) out.push(cls(part) + ' past the edge: ' + name(part));
     if (view - b.width > 40) out.push(cls(part) + ' only ' + Math.round(b.width) + 'px of ' + view + ': ' + name(part));
   }
-  for (const t of sb.querySelectorAll('.sb-row .sb-trail')) if (shown(t)) trails.push(t.getBoundingClientRect().right);
+  for (const t of sb.querySelectorAll('.sb-row .sb-trail')) {
+    // A row whose block button sits beside its text ends at that button, not at the trail.
+    const block = t.parentElement.querySelector('.sb-block');
+    if (shown(t) && !(shown(block) && block.getBoundingClientRect().top < t.getBoundingClientRect().bottom)) trails.push(t.getBoundingClientRect().right);
+  }
   if (trails.length && Math.max(...trails) - Math.min(...trails) > 1.5) out.push('row trails ' + Math.round(Math.max(...trails) - Math.min(...trails)) + 'px apart');
   return [...new Set(out)];
 })()`;
