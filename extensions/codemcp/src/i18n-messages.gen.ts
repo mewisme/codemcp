@@ -75,6 +75,7 @@ export interface Messages {
   "capabilities.bundle.replace": undefined;
   "capabilities.bundle.requires": { list: Arg };
   "capabilities.bundle.same": undefined;
+  "capabilities.bundle.shared": { path: Arg };
   "capabilities.bundle.title": undefined;
   "capabilities.bundle.too_large": undefined;
   "capabilities.button.add": undefined;
