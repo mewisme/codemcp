@@ -37,7 +37,7 @@
 .cc-shell [data-slot="button"].cc-link:hover > span { text-decoration: underline; text-underline-offset: 3px; }
 .cc-shell [data-slot="button"].cc-link-danger { color: var(--ds-danger); }
 .cc-shell [data-slot="button"][aria-pressed="true"]:not([data-size^="icon"]) { border-color: var(--ds-accent); background: transparent; color: var(--ds-accent-text); font-weight: 600; }
-body:is(.vscode-high-contrast, .vscode-high-contrast-light) .cc-shell [data-slot="button"] { border: 1px solid var(--ds-line); }
+body:is(.vscode-high-contrast, .vscode-high-contrast-light) .cc-shell [data-slot="button"]:not(.cc-link) { border: 1px solid var(--ds-line); }
 
 /* ---------- Header ---------- */
 .cc-header { position: sticky; top: 0; z-index: 20; min-height: 49px; background: var(--ds-bg); border-bottom: 1px solid var(--ds-line); overflow: hidden; }

@@ -85,6 +85,10 @@ describe("the Control Center layout contract", () => {
     expect(css("console.css")).toContain(".cc-row-groups > .cc-rows { grid-template-columns: subgrid; margin-bottom: 0; container: none; }");
   });
 
+  it("draws no contrast border around a link button, which has no padding to hold one", () => {
+    expect(css("console.css")).toContain('.cc-shell [data-slot="button"]:not(.cc-link) { border: 1px solid var(--ds-line); }');
+  });
+
   it("switches the endpoint form at the same width as the lists", () => {
     expect([...css("endpoints.css").matchAll(/@media \(max-width: (\d+)px\)/g)].map((m) => Number(m[1]))).toEqual([SPLIT_MIN - 1]);
   });
