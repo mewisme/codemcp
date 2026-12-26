@@ -223,6 +223,9 @@ pub(crate) fn spawn(
     #[cfg(windows)]
     {
         use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED};
+        // A batch script or `cmd.exe` in the tree must not run a program just because it lies in the working directory.
+        // Set last, so no definition can turn it off.
+        process.env("NoDefaultCurrentDirectoryInExePath", "1");
         process.creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW);
     }
     #[cfg(unix)]

@@ -622,22 +622,26 @@ pub async fn revoke(tokens: &Tokens, config: &OAuthConfig) -> Result<bool, Upstr
         let access = std::iter::once((tokens.access_token.as_str(), "access_token"));
         for (token, hint) in refresh.chain(access) {
             let (url, client) = discovery.http.client(endpoint).await?;
-            let mut form = url::form_urlencoded::Serializer::new(String::new());
-            form.append_pair("token", token)
-                .append_pair("token_type_hint", hint)
-                .append_pair("client_id", &tokens.client_id);
             let mut request = client
                 .post(url)
                 .header("content-type", "application/x-www-form-urlencoded");
-            if let Some(secret) = &tokens.client_secret {
-                if post_only {
-                    form.append_pair("client_secret", secret);
-                } else {
-                    request = request.basic_auth(&tokens.client_id, Some(secret));
+            // The serializer is not `Send`, so it ends before the request is awaited.
+            let body = {
+                let mut form = url::form_urlencoded::Serializer::new(String::new());
+                form.append_pair("token", token)
+                    .append_pair("token_type_hint", hint)
+                    .append_pair("client_id", &tokens.client_id);
+                if let Some(secret) = &tokens.client_secret {
+                    if post_only {
+                        form.append_pair("client_secret", secret);
+                    } else {
+                        request = request.basic_auth(&tokens.client_id, Some(secret));
+                    }
                 }
-            }
+                form.finish()
+            };
             let response = request
-                .body(form.finish())
+                .body(body)
                 .send()
                 .await
                 .map_err(|_| UpstreamError::Unavailable("revocation request failed".into()))?;

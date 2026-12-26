@@ -23,11 +23,26 @@ const MAX_RESULT_BYTES: usize = 860 * 1024;
 /// A dynamic tool's binding. A route is immutable: any change publishes a new one, which makes this one stale.
 pub(crate) enum Route {
     Upstream(Upstream),
+    /// A `custom__` or `workflow__` definition.
+    Composite(super::custom::Composite),
 }
 
-/// The binding of an upstream tool.
+/// What of a server a route reaches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Target {
+    /// `tools/call`.
+    Tool,
+    /// `prompts/get`; the arguments are the prompt's.
+    Prompt,
+    /// `resources/read`; the only argument is the `uri`, which the gateway built from its own listing.
+    Resource,
+}
+
+/// The binding of an upstream tool, prompt or resource.
 pub(crate) struct Upstream {
     pub(crate) alias: String,
+    pub(crate) target: Target,
+    /// The server's own name (or URI).
     pub(crate) original: String,
     pub(crate) definition_digest: String,
     pub(crate) schema_digest: String,
@@ -45,22 +60,19 @@ pub(crate) struct Upstream {
     pub(crate) conn: Arc<Connection>,
     pub(crate) slots: Arc<Semaphore>,
     /// Secret values the server holds; never passed back to a caller.
-    pub(crate) secret: Option<String>,
+    pub(crate) secrets: Arc<[String]>,
 }
 
 /// Why a dispatched call failed, and whether it may have had its effect anyway.
 pub(crate) struct Failure {
     pub(crate) error: ProtocolError,
     pub(crate) unknown: bool,
+    /// The server refused the credentials.
+    pub(crate) auth: bool,
 }
 
 pub(crate) fn schema_digest(schema: &Value) -> String {
     sha256_digest(codemcp_capability_config::canonical_json(schema).as_bytes())
-}
-
-/// Characters that would make a prompt show something other than what is sent.
-fn hidden(c: char) -> bool {
-    matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
 }
 
 impl Route {
@@ -69,6 +81,7 @@ impl Route {
         match self {
             Route::Upstream(u) => json!([
                 u.alias,
+                u.original,
                 u.definition_digest,
                 u.schema_digest,
                 u.destination,
@@ -78,12 +91,33 @@ impl Route {
                 u.lease_generation,
             ])
             .to_string(),
+            Route::Composite(c) => json!([
+                c.name,
+                c.definition_digest,
+                c.schema_digest,
+                c.targets
+                    .iter()
+                    .map(|(name, identity, category)| json!([name, identity, category.as_str()]))
+                    .collect::<Vec<_>>(),
+                c.workspace,
+                c.lease_generation,
+            ])
+            .to_string(),
         }
     }
 
     pub(crate) fn timeout_ms(&self) -> u64 {
         match self {
             Route::Upstream(u) => u.timeout_ms,
+            Route::Composite(c) => c.timeout_ms,
+        }
+    }
+
+    /// The upstream server the route leads to.
+    pub(crate) fn alias(&self) -> Option<&str> {
+        match self {
+            Route::Upstream(u) => Some(&u.alias),
+            Route::Composite(_) => None,
         }
     }
 
@@ -91,6 +125,7 @@ impl Route {
     pub(crate) fn matches(&self, tool: &ToolDef) -> bool {
         match self {
             Route::Upstream(u) => u.schema_digest == schema_digest(&tool.input_schema),
+            Route::Composite(c) => c.schema_digest == schema_digest(&tool.input_schema),
         }
     }
 
@@ -98,6 +133,7 @@ impl Route {
     pub(crate) fn bound_to(&self, workspace: &str, generation: u64) -> bool {
         match self {
             Route::Upstream(u) => u.workspace == workspace && u.lease_generation == generation,
+            Route::Composite(c) => c.workspace == workspace && c.lease_generation == generation,
         }
     }
 
@@ -108,10 +144,12 @@ impl Route {
             Route::Upstream(u) => {
                 let shown = serde_json::to_string_pretty(args)
                     .map_err(|_| refuse("the arguments cannot be shown"))?;
+                // Pretty JSON breaks lines itself and escapes control characters, so only those breaks may remain.
                 if shown.chars().count() > MAX_SHOWN_ARGS
                     || u.destination.chars().count() > MAX_SHOWN_DESTINATION
-                    || shown.chars().chain(u.destination.chars()).any(hidden)
-                    || u.destination.chars().any(char::is_control)
+                    || !shown.split('\n').all(super::printable)
+                    || !super::printable(&u.destination)
+                    || !super::printable(&u.original)
                 {
                     return Err(refuse(
                         "the call cannot be shown completely and faithfully in the approval prompt, so it is not asked about; pass smaller, plain arguments",
@@ -119,11 +157,21 @@ impl Route {
                 }
                 Ok(vec![
                     format!("MCP server: {} ({} definition)", u.alias, u.scope),
-                    format!("Tool: {}", u.original),
+                    format!(
+                        "{}: {}",
+                        match u.target {
+                            Target::Tool => "Tool",
+                            Target::Prompt => "Prompt",
+                            Target::Resource => "Resource",
+                        },
+                        u.original
+                    ),
                     format!("Destination: {}", u.destination),
                     format!("Arguments:\n{shown}"),
                 ])
             }
+            // Never asked about as a whole: each of its steps is.
+            Route::Composite(_) => Err(refuse("a composite is approved step by step")),
         }
     }
 }
@@ -137,27 +185,30 @@ fn scrub(v: &mut Value, secret: &str) {
     }
 }
 
-fn payload(result: CallResult, secret: Option<&str>) -> Value {
-    let is_error = result.is_error;
-    let mut content = Value::Array(
-        result
-            .content
-            .into_iter()
-            .filter(Value::is_object)
-            .collect(),
-    );
-    let mut structured = result.structured.filter(Value::is_object);
-    if let Some(s) = secret.filter(|s| s.len() >= 4) {
-        scrub(&mut content, s);
-        if let Some(v) = &mut structured {
-            scrub(v, s);
-        }
+fn scrubbed(mut v: Value, secrets: &[String]) -> Value {
+    for s in secrets.iter().filter(|s| s.len() >= 4) {
+        scrub(&mut v, s);
     }
+    v
+}
+
+fn size(v: &Value) -> usize {
+    serde_json::to_vec(v).map_or(usize::MAX, |v| v.len())
+}
+
+fn payload(result: CallResult, secrets: &[String]) -> Value {
+    let is_error = result.is_error;
+    let content: Vec<Value> = result
+        .content
+        .into_iter()
+        .filter(Value::is_object)
+        .collect();
     let mut out = json!({"content": content, "isError": is_error});
-    if let Some(v) = structured {
+    if let Some(v) = result.structured.filter(Value::is_object) {
         out["structuredContent"] = v;
     }
-    let size = serde_json::to_vec(&out).map_or(usize::MAX, |v| v.len());
+    let out = scrubbed(out, secrets);
+    let size = size(&out);
     if size > MAX_RESULT_BYTES {
         return json!({
             "content": [{"type": "text", "text": format!("The tool ran, but its result ({size} bytes) is too large to return. Do not repeat the call only to see it; ask for less.")}],
@@ -165,6 +216,22 @@ fn payload(result: CallResult, secret: Option<&str>) -> Value {
         });
     }
     out
+}
+
+/// A prompt or resource answer, which has no way to say it was cut.
+fn read_payload(out: Value, secrets: &[String]) -> Result<Value, Failure> {
+    let out = scrubbed(out, secrets);
+    if size(&out) > MAX_RESULT_BYTES {
+        return Err(Failure {
+            error: ProtocolError::new(
+                ErrorCode::PayloadTooLarge,
+                "the server's answer is too large to return",
+            ),
+            unknown: false,
+            auth: false,
+        });
+    }
+    Ok(out)
 }
 
 fn failure(e: UpstreamError) -> Failure {
@@ -189,6 +256,7 @@ fn failure(e: UpstreamError) -> Failure {
     Failure {
         error: ProtocolError::new(code, message),
         unknown,
+        auth: matches!(e, UpstreamError::AuthRequired { .. }),
     }
 }
 
@@ -203,6 +271,7 @@ impl Upstream {
         let not_sent = |code, message: &str| Failure {
             error: ProtocolError::new(code, message),
             unknown: false,
+            auth: false,
         };
         let _slot = self.slots.try_acquire().map_err(|_| {
             not_sent(
@@ -210,19 +279,46 @@ impl Upstream {
                 "this MCP server already has the most calls it may run at once",
             )
         })?;
-        let Value::Object(args) = args else {
+        let Value::Object(mut args) = args else {
             return Err(not_sent(
                 ErrorCode::InvalidRequest,
                 "arguments must be an object",
             ));
         };
-        match self.conn.call_tool(&self.original, args, cancel).await {
-            Ok(r) => Ok(payload(r, self.secret.as_deref())),
-            Err(e) => {
-                let mut f = failure(e);
-                // A read has no effect to be unsure about.
-                f.unknown &= category.is_effectful();
-                Err(f)
+        let failed = |e| {
+            let mut f = failure(e);
+            // A read has no effect to be unsure about.
+            f.unknown &= category.is_effectful();
+            f
+        };
+        let cancelled = || not_sent(ErrorCode::Cancelled, "the read was abandoned");
+        match self.target {
+            Target::Tool => self
+                .conn
+                .call_tool(&self.original, args, cancel)
+                .await
+                .map(|r| payload(r, &self.secrets))
+                .map_err(failed),
+            Target::Prompt => {
+                let r = tokio::select! {
+                    r = self.conn.get_prompt(&self.original, args) => r.map_err(failed)?,
+                    () = cancel.cancelled() => return Err(cancelled()),
+                };
+                read_payload(
+                    json!({"description": r.description, "messages": r.messages}),
+                    &self.secrets,
+                )
+            }
+            Target::Resource => {
+                let uri = match args.remove("uri") {
+                    Some(Value::String(uri)) => uri,
+                    _ => return Err(not_sent(ErrorCode::InvalidRequest, "uri is required")),
+                };
+                let contents = tokio::select! {
+                    r = self.conn.read_resource(&uri) => r.map_err(failed)?,
+                    () = cancel.cancelled() => return Err(cancelled()),
+                };
+                read_payload(json!({"contents": contents}), &self.secrets)
             }
         }
     }

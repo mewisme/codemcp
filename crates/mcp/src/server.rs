@@ -161,6 +161,31 @@ pub trait Backend: Send + Sync {
             })
         })
     }
+    /// Prompts defined at runtime that the caller may see, in the shape of `prompts/list`.
+    fn dynamic_prompts(&self, _ctx: &CallCtx) -> Vec<Value> {
+        Vec::new()
+    }
+    /// Renders a prompt defined at runtime; `None` when there is none of that name.
+    fn get_dynamic_prompt<'a>(
+        &'a self,
+        _ctx: &'a CallCtx,
+        _name: &'a str,
+        _args: &'a Map<String, Value>,
+    ) -> BoxFuture<'a, Option<Result<PromptOutput, ToolFailure>>> {
+        Box::pin(async { None })
+    }
+    /// Resources defined at runtime that the caller may see, in the shape of `resources/list`.
+    fn dynamic_resources(&self, _ctx: &CallCtx) -> Vec<Value> {
+        Vec::new()
+    }
+    /// Resource templates defined at runtime, in the shape of `resources/templates/list`.
+    fn dynamic_templates(&self, _ctx: &CallCtx) -> Vec<Value> {
+        Vec::new()
+    }
+    /// Whether `uri` names a resource defined at runtime; [`read_resource`](Self::read_resource) reads it.
+    fn has_dynamic_resource(&self, _ctx: &CallCtx, _uri: &str) -> bool {
+        false
+    }
     /// Whether durable tasks are available; the extension is advertised only then.
     fn supports_tasks(&self) -> bool {
         false
@@ -674,7 +699,7 @@ impl McpServer {
                     return r;
                 }
                 // Resources need the `read` scope; a credential without it sees none, like it sees no tools it may not call.
-                let list: Vec<Value> = if ctx.allows(Category::Read) {
+                let mut list: Vec<Value> = if ctx.allows(Category::Read) {
                     registry
                         .resources()
                         .iter()
@@ -683,13 +708,16 @@ impl McpServer {
                 } else {
                     Vec::new()
                 };
+                if ctx.allows(Category::Read) {
+                    list.extend(self.backend.dynamic_resources(&ctx));
+                }
                 ok(id, cacheable(json!({"resources": list}), era))
             }
             "resources/templates/list" if registry.has_resources() => {
                 if let Some(r) = bad_cursor(&id, params) {
                     return r;
                 }
-                let list: Vec<Value> = if ctx.allows(Category::Read) {
+                let mut list: Vec<Value> = if ctx.allows(Category::Read) {
                     registry
                         .resource_templates()
                         .map(|t| json!({"uriTemplate": t.uri_template, "name": t.name, "description": t.description, "mimeType": t.mime_type}))
@@ -697,6 +725,9 @@ impl McpServer {
                 } else {
                     Vec::new()
                 };
+                if ctx.allows(Category::Read) {
+                    list.extend(self.backend.dynamic_templates(&ctx));
+                }
                 ok(id, cacheable(json!({"resourceTemplates": list}), era))
             }
             "resources/read" if registry.has_resources() => {
@@ -880,7 +911,7 @@ impl McpServer {
         }
         // Prompts are text for the person's model; a credential that may not read gets an empty list rather than an
         // error, like a tool list filtered to nothing.
-        let prompts: Vec<Value> = if ctx.allows(Category::Read) {
+        let mut prompts: Vec<Value> = if ctx.allows(Category::Read) {
             registry
                 .prompts()
                 .map(|p| {
@@ -898,6 +929,9 @@ impl McpServer {
         } else {
             Vec::new()
         };
+        if ctx.allows(Category::Read) {
+            prompts.extend(self.backend.dynamic_prompts(ctx));
+        }
         ok(id, cacheable(json!({"prompts": prompts}), era))
     }
 
@@ -922,18 +956,24 @@ impl McpServer {
                 None,
             );
         }
-        let Some(def) = registry.prompt(name) else {
-            return err(200, id, -32602, "unknown prompt", None);
-        };
         let args = match params.get("arguments") {
             None | Some(Value::Null) => Map::new(),
             Some(Value::Object(o)) => o.clone(),
             Some(_) => return err(200, id, -32602, "arguments must be an object", None),
         };
-        if let Err(m) = def.check_arguments(&args) {
-            return err(200, id, -32602, &format!("invalid arguments: {m}"), None);
-        }
-        match self.backend.get_prompt(ctx, def, &args).await {
+        let rendered = match registry.prompt(name) {
+            Some(def) => {
+                if let Err(m) = def.check_arguments(&args) {
+                    return err(200, id, -32602, &format!("invalid arguments: {m}"), None);
+                }
+                self.backend.get_prompt(ctx, def, &args).await
+            }
+            None => match self.backend.get_dynamic_prompt(ctx, name, &args).await {
+                Some(rendered) => rendered,
+                None => return err(200, id, -32602, "unknown prompt", None),
+            },
+        };
+        match rendered {
             Ok(mut out) => {
                 if let Some(c) = self.code.as_ref().filter(|_| mode == McpMode::Code)
                     && let Some(Value::String(text)) = out
@@ -1160,7 +1200,7 @@ impl McpServer {
                 Some(json!({"uri": uri})),
             )
         };
-        if registry.match_resource(uri).is_none() {
+        if registry.match_resource(uri).is_none() && !self.backend.has_dynamic_resource(ctx, uri) {
             return not_found(id);
         }
         match self.backend.read_resource(ctx, uri).await {

@@ -102,10 +102,17 @@ impl Manager {
             if mine as usize >= c.limits.max_agents_per_controller {
                 return Err(ManagedError::Limit("agents_per_controller".into()));
             }
+            // Delegated servers are never inherited: a child has those it asks for, and only ones its parent has.
             let policy = match (&req.policy, &parent_policy) {
-                (Some(own), Some(parent)) => Some(own.within(parent)),
-                (Some(own), None) => Some(own.clone()),
-                (None, parent) => parent.clone(),
+                (own, Some(parent)) => Some(own.clone().unwrap_or_default().within(parent)),
+                (Some(own), None) => {
+                    let mut own = own.clone();
+                    if req.parent_id.is_some() {
+                        own.capabilities.clear();
+                    }
+                    Some(own)
+                }
+                (None, None) => None,
             }
             .filter(|p| !p.is_empty());
             if let Some(p) = &policy {

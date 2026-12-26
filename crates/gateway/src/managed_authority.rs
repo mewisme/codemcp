@@ -392,6 +392,33 @@ pub fn authorize(
     Ok(())
 }
 
+/// Whether a bound child may call the tool of the upstream server `alias`: only servers the owner delegated at spawn,
+/// within the child's scopes and tool lists. A child confined to paths gets none: what a remote server reaches cannot
+/// be confined.
+pub fn permits_upstream(
+    alias: &str,
+    tool: &str,
+    category: Category,
+    authority: &ChildAuthority,
+) -> Result<(), ProtocolError> {
+    let policy = authority
+        .policy
+        .as_ref()
+        .filter(|p| p.capabilities.iter().any(|a| a == alias))
+        .ok_or_else(|| refuse("this MCP server was not delegated to this managed agent"))?;
+    if category == Category::Control || !authority.scopes.contains(&category) {
+        return Err(refuse(
+            "this tool is outside the scopes delegated to this managed agent",
+        ));
+    }
+    if !policy.permits_tool(tool) || policy.has_paths() {
+        return Err(refuse(
+            "this tool is outside the tools allowed to this managed agent",
+        ));
+    }
+    Ok(())
+}
+
 /// The part of [`authorize`] that does not depend on the arguments: also what discovery shows a bound child.
 pub fn permits(
     tool: &str,
@@ -428,16 +455,23 @@ pub fn permits(
     }
 }
 
-/// The restrictions an `agent_spawn` call asks for (`policy: {tools: {allow, deny}, paths: {read, write, deny}}`), as the
-/// stored form. `None` when the call asks for none. A malformed or uncompilable policy is refused, never ignored: an
-/// agent must not start with less restriction than its parent asked for.
+/// The restrictions an `agent_spawn` call asks for (`policy: {tools: {allow, deny}, paths: {read, write, deny}}`) and
+/// the upstream servers it delegates (`capabilities: [alias]`), as the stored form. `None` when the call asks for none.
+/// A malformed or uncompilable policy is refused, never ignored: an agent must not start with less restriction than its
+/// parent asked for.
 pub fn parse_policy(args: &Value) -> Result<Option<AgentPolicy>, ProtocolError> {
-    let Some(p) = args.get("policy").filter(|v| !v.is_null()) else {
+    let delegated = args.get("capabilities").filter(|v| !v.is_null());
+    let restrictions = args.get("policy").filter(|v| !v.is_null());
+    if delegated.is_none() && restrictions.is_none() {
         return Ok(None);
+    }
+    let empty = serde_json::Map::new();
+    let obj = match restrictions {
+        Some(p) => p
+            .as_object()
+            .ok_or_else(|| refuse("policy must be an object"))?,
+        None => &empty,
     };
-    let obj = p
-        .as_object()
-        .ok_or_else(|| refuse("policy must be an object"))?;
     if obj.keys().any(|k| k != "tools" && k != "paths") {
         return Err(refuse("policy accepts only tools and paths"));
     }
@@ -473,6 +507,11 @@ pub fn parse_policy(args: &Value) -> Result<Option<AgentPolicy>, ProtocolError> 
                 refuse("policy.paths accepts only read, write and deny (lists of strings)")
             })?;
         policy.path_layers.push(spec);
+    }
+    if let Some(c) = delegated {
+        policy.capabilities = list(c, "capabilities")?;
+        policy.capabilities.sort();
+        policy.capabilities.dedup();
     }
     policy
         .validate()
@@ -685,6 +724,7 @@ mod tests {
                 tools_allow: Some(vec!["read_file".into()]),
                 tools_deny: vec!["list_files".into()],
                 path_layers: Vec::new(),
+                capabilities: Vec::new(),
             },
         );
         let no = serde_json::json!({});

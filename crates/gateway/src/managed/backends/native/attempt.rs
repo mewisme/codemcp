@@ -96,8 +96,13 @@ impl Shared {
 fn offered_tools<'a>(
     auth: &ChildAuthority,
     defs: impl Iterator<Item = &'a ToolDef>,
+    delegated: impl Fn(&ToolDef) -> bool,
 ) -> Vec<ToolInfo> {
     defs.filter(|d| {
+        // An upstream tool is offered when the gateway would show it to this child.
+        if d.is_dynamic() {
+            return delegated(d);
+        }
         if is_child_tool(&d.name) {
             return true;
         }
@@ -466,12 +471,18 @@ impl Live {
             "model-api",
             auth.attempt,
         );
+        let backend = self.shared.tools.upgrade();
+        let ctx = self.shared.ctx("offer");
         *self
             .shared
             .offered
             .write()
             .unwrap_or_else(PoisonError::into_inner) =
-            offered_tools(&auth, self.shared.registry.load().tools());
+            offered_tools(&auth, self.shared.registry.load().tools(), |d| {
+                backend
+                    .as_ref()
+                    .is_some_and(|b| b.discoverable(&ctx, d, codemcp_mcp::Surface::Search))
+            });
         if let (Some(tap), Some(tools)) = (&self.tap, self.shared.tools.upgrade()) {
             tap(super::ChildHandle {
                 agent_id: spec.agent_id.clone(),

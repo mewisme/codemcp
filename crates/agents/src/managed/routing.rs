@@ -17,6 +17,8 @@ pub const MAX_ROUTE_FIELD: usize = 128;
 pub const MAX_POLICY_TOOLS: usize = 64;
 /// Longest tool name in a policy list.
 pub const MAX_POLICY_TOOL_NAME: usize = 64;
+/// Upstream servers one agent can be delegated.
+pub const MAX_POLICY_CAPABILITIES: usize = 16;
 /// Most path layers of a policy (a policy of a child adds one to its parent's).
 pub const MAX_POLICY_LAYERS: usize = codemcp_path_policy::MAX_LAYERS;
 
@@ -119,14 +121,22 @@ pub struct AgentPolicy {
     /// Path constraints; a path must satisfy EVERY layer (conjunction).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub path_layers: Vec<PolicySpec>,
+    /// Upstream MCP servers (aliases) whose tools the agent was delegated; none by default.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capabilities: Vec<String>,
 }
 
 fn tool_name_ok(name: &str) -> bool {
+    // Upstream tool names keep the server's letters and may hold `-`.
+    let upstream = name.starts_with("mcp__");
     !name.is_empty()
         && name.len() <= MAX_POLICY_TOOL_NAME
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        && name.bytes().all(|b| {
+            b.is_ascii_lowercase()
+                || b.is_ascii_digit()
+                || b == b'_'
+                || (upstream && (b.is_ascii_uppercase() || b == b'-'))
+        })
 }
 
 /// The name a tool has now, for a list stored before `eval` became `execute`: a stored deny must keep denying.
@@ -144,7 +154,10 @@ fn current_name(tool: &str) -> &str {
 impl AgentPolicy {
     /// Nothing restricted.
     pub fn is_empty(&self) -> bool {
-        self.tools_allow.is_none() && self.tools_deny.is_empty() && self.path_layers.is_empty()
+        self.tools_allow.is_none()
+            && self.tools_deny.is_empty()
+            && self.path_layers.is_empty()
+            && self.capabilities.is_empty()
     }
 
     /// There is at least one path constraint (every tool must then be path-aware).
@@ -162,6 +175,17 @@ impl AgentPolicy {
             if list.iter().any(|t| !tool_name_ok(t)) {
                 return Err(invalid("policy tool names must be snake_case tool names"));
             }
+        }
+        if self.capabilities.len() > MAX_POLICY_CAPABILITIES
+            || self.capabilities.iter().any(|a| {
+                a.is_empty()
+                    || a.len() > MAX_POLICY_TOOL_NAME
+                    || !a
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            })
+        {
+            return Err(invalid("policy capabilities must be a few MCP server ids"));
         }
         if self.path_layers.len() > MAX_POLICY_LAYERS {
             return Err(invalid("policy has too many path layers"));
@@ -209,10 +233,17 @@ impl AgentPolicy {
         }
         let mut path_layers = parent.path_layers.clone();
         path_layers.extend(self.path_layers.iter().cloned());
+        let capabilities = self
+            .capabilities
+            .iter()
+            .filter(|c| parent.capabilities.contains(c))
+            .cloned()
+            .collect();
         AgentPolicy {
             tools_allow,
             tools_deny,
             path_layers,
+            capabilities,
         }
     }
 
@@ -224,6 +255,12 @@ impl AgentPolicy {
         }
         if !self.tools_deny.is_empty() {
             lines.push(format!("tools denied: {}", self.tools_deny.join(", ")));
+        }
+        if !self.capabilities.is_empty() {
+            lines.push(format!(
+                "MCP servers delegated (their tools act with your rights): {}",
+                self.capabilities.join(", ")
+            ));
         }
         if let Ok(Some(c)) = self.compile_paths(&Options::default()) {
             lines.push(format!("paths: {}", c.to_summary()));

@@ -182,7 +182,7 @@ pub async fn start_with(cfg: Config, options: StartOptions) -> Result<Running, S
         .map_err(StartError::Storage)?;
     // One catalogue for the server, the pipeline and the in-process backends.
     let registry = RegistryHandle::from(registry);
-    hub.capabilities.set_registry(registry.clone());
+    hub.capabilities.install(&hub, registry.clone());
     // The instructions mention the advisory fan-out tool unless the owner configured fan-out `off`.
     let fanout = managed.config().fanout_mode != codemcp_agents::managed::FanoutMode::Off;
     let backend = Arc::new(HubBackend::new(Arc::clone(&hub), registry.clone()));

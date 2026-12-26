@@ -4,13 +4,20 @@
 //!
 //! Lock order: the state lock is taken before the hub's lock, never the other way around.
 
+mod connect;
+mod context;
+mod custom;
 mod ipc;
+mod items;
+mod oauth;
 mod route;
 mod trust;
+mod workflow;
 
+pub(crate) use custom::run;
 pub(crate) use route::{Failure, Route};
 
-use crate::hub::{Hub, now_ms};
+use crate::hub::Hub;
 use codemcp_capability_config::{
     Auth, LockStatus, Lockfile, Resolution, ResolvedServer, Scope, Selectable, ServerState,
     Severity, SourceFile, ToolCategory, Transport, canonical_json, exposed_tool_name,
@@ -19,20 +26,16 @@ use codemcp_capability_config::{
 use codemcp_coordinator::State as LeaseState;
 use codemcp_mcp::{RegistryHandle, ToolDef};
 use codemcp_protocol::{Category, ErrorCode, ProtocolError};
-use codemcp_upstream::{Connection, Limits, Secretish, ToolDesc, TransportSpec, UpstreamError};
+use codemcp_upstream::oauth::{OAuthConfig, Tokens};
+use codemcp_upstream::{Secretish, ToolDesc, TransportSpec};
+use connect::Server;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
-use std::time::Duration;
-use tokio::sync::{Semaphore, watch};
 use trust::{Trust, TrustStore};
 
-/// Most servers connected at once.
-const MAX_CONNECTED: usize = 32;
-/// Most calls one server runs at once.
-const MAX_CALLS_PER_SERVER: usize = 8;
 /// Longest tool description passed on to models, in characters.
 const MAX_DESCRIPTION: usize = 2000;
 
@@ -95,18 +98,6 @@ struct Credential {
     id: u64,
 }
 
-/// A new connection with its tools and the number of its resources and prompts.
-type Opened = Result<
-    (
-        Arc<Connection>,
-        watch::Receiver<u64>,
-        Vec<ToolDesc>,
-        usize,
-        usize,
-    ),
-    UpstreamError,
->;
-
 /// What a connection was opened for; any difference closes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Identity {
@@ -118,9 +109,12 @@ struct Identity {
 /// Everything needed to open a connection.
 struct Launch {
     spec: TransportSpec,
+    /// Stored tokens of an OAuth server and how they are renewed.
+    oauth: Option<(Tokens, OAuthConfig)>,
     identity: Identity,
     destination: String,
-    secret: Option<String>,
+    /// Values never to be passed back to a caller.
+    secrets: Arc<[String]>,
     timeout_ms: u64,
 }
 
@@ -149,37 +143,6 @@ impl Health {
     }
 }
 
-/// A server the owner asked to connect.
-struct Server {
-    generation: u64,
-    health: Health,
-    reason: Option<String>,
-    checked_ms: u64,
-    identity: Identity,
-    destination: String,
-    secret: Option<String>,
-    timeout_ms: u64,
-    conn: Option<Arc<Connection>>,
-    watcher: Option<tokio::task::AbortHandle>,
-    tools: Vec<ToolDesc>,
-    resources: usize,
-    prompts: usize,
-    slots: Arc<Semaphore>,
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        if let Some(w) = self.watcher.take() {
-            w.abort();
-        }
-        if let Some(conn) = self.conn.take()
-            && let Ok(rt) = tokio::runtime::Handle::try_current()
-        {
-            rt.spawn(async move { conn.close().await });
-        }
-    }
-}
-
 #[derive(Default)]
 struct Inner {
     windows: HashMap<String, WindowSnapshot>,
@@ -190,13 +153,25 @@ struct Inner {
     active: Option<Active>,
     /// By server alias.
     servers: BTreeMap<String, Server>,
-    /// By exposed tool name.
+    /// By exposed tool name, and by the synthetic name of a prompt or resource.
     routes: HashMap<String, Arc<Route>>,
+    /// Published prompts, resources and templates, by synthetic name.
+    items: BTreeMap<String, items::Item>,
+    /// (workspace, alias) the owner disconnected: not connected again by itself.
+    held_back: HashSet<(String, String)>,
+    /// Last `WWW-Authenticate` challenge of a server, by alias.
+    challenges: HashMap<String, String>,
+    /// Authorizations waiting for the browser, by `state`.
+    authorizations: HashMap<String, oauth::Authorization>,
     /// Tool names the registry refused, by server alias.
     rejected: HashMap<String, usize>,
+    /// Why a `custom__` or `workflow__` definition of the active window is not offered.
+    unoffered: Vec<Value>,
     /// Source of connection generations and credential ids.
     seq: u64,
     revision: u64,
+    /// Where global stdio servers run: a directory of their own each, never a workspace folder.
+    neutral: PathBuf,
 }
 
 impl Inner {
@@ -214,6 +189,7 @@ pub(crate) struct Capabilities {
     inner: Mutex<Inner>,
     trust: TrustStore,
     registry: OnceLock<RegistryHandle>,
+    hub: OnceLock<Weak<Hub>>,
 }
 
 fn invalid(m: impl Into<String>) -> ProtocolError {
@@ -291,6 +267,33 @@ fn working_directory(root: &str, cwd: Option<&str>) -> Result<PathBuf, String> {
         Some(plain) if !plain.starts_with("UNC\\") => PathBuf::from(plain),
         _ => dir,
     })
+}
+
+/// Whether a name or URI from a server or a definition shows as what it is: no control, hidden, line breaking or
+/// bidirectional formatting characters.
+fn printable(s: &str) -> bool {
+    !s.chars().any(|c| {
+        c.is_control()
+            || matches!(c, '\u{00AD}' | '\u{061C}' | '\u{180E}' | '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
+    })
+}
+
+/// Why a global stdio definition cannot be launched: it has no folder a relative path could be relative to.
+fn global_problem(server: &ResolvedServer) -> Option<&'static str> {
+    if !matches!(server.source.scope, Scope::Global | Scope::Builtin) {
+        return None;
+    }
+    match &server.spec.as_ref()?.transport {
+        Transport::Stdio { cwd: Some(_), .. } => {
+            Some("a global server cannot set a relative `cwd`")
+        }
+        Transport::Stdio { command, .. }
+            if command.contains(['/', '\\', ':']) && !Path::new(command).is_absolute() =>
+        {
+            Some("a global server needs a bare command name or an absolute path")
+        }
+        _ => None,
+    }
 }
 
 fn command_line(command: &str, args: &[String]) -> String {
@@ -396,6 +399,11 @@ fn launch(
     };
     let secret = held.map(|c| c.secret.clone());
     let (_, target) = destination(server);
+    let mut oauth_tokens = None;
+    let secrets: Vec<String> = match (&spec.auth, &secret) {
+        (Auth::Oauth { .. }, Some(s)) => oauth::secrets_of(s),
+        (_, s) => s.iter().cloned().collect(),
+    };
     let (transport, cwd) = match &spec.transport {
         Transport::Stdio {
             command,
@@ -403,9 +411,23 @@ fn launch(
             env,
             cwd,
         } => {
-            let root = root_path(&snap.roots, server.root.unwrap_or(0))
-                .ok_or_else(|| no("the server needs a local workspace folder"))?;
-            let dir = working_directory(root, cwd.as_deref()).map_err(|m| (Health::Failed, m))?;
+            let dir = if matches!(server.source.scope, Scope::Global | Scope::Builtin) {
+                if let Some(problem) = global_problem(server) {
+                    return Err((Health::Failed, problem.to_owned()));
+                }
+                let dir = inner.neutral.join(&server.alias);
+                std::fs::create_dir_all(&dir).map_err(|_| {
+                    (
+                        Health::Failed,
+                        "the server's directory could not be created".to_owned(),
+                    )
+                })?;
+                dir
+            } else {
+                let root = root_path(&snap.roots, server.root.unwrap_or(0))
+                    .ok_or_else(|| no("the server needs a local workspace folder"))?;
+                working_directory(root, cwd.as_deref()).map_err(|m| (Health::Failed, m))?
+            };
             let mut env: Vec<(String, Secretish)> = env
                 .iter()
                 .map(|(k, v)| (k.clone(), Secretish::new(v.clone())))
@@ -425,8 +447,24 @@ fn launch(
             )
         }
         Transport::StreamableHttp { url } => {
+            if let (
+                Auth::Oauth {
+                    client_id, scopes, ..
+                },
+                Some(s),
+            ) = (&spec.auth, &secret)
+            {
+                let tokens = oauth::parse_tokens(s, url).ok_or_else(|| {
+                    (
+                        Health::AuthRequired,
+                        "the stored authorization is not usable; authorize again".to_owned(),
+                    )
+                })?;
+                let config = oauth::config(url, client_id.clone(), scopes.clone(), None);
+                oauth_tokens = Some((tokens, config));
+            }
             let headers = match (&spec.auth, &secret) {
-                (Auth::Bearer { .. } | Auth::Oauth { .. }, Some(s)) => vec![(
+                (Auth::Bearer { .. }, Some(s)) => vec![(
                     "Authorization".to_owned(),
                     Secretish::new(format!("Bearer {s}")),
                 )],
@@ -435,17 +473,11 @@ fn launch(
                 }
                 _ => Vec::new(),
             };
-            let loopback = url::Url::parse(url).is_ok_and(|u| match u.host() {
-                Some(url::Host::Domain(d)) => d.eq_ignore_ascii_case("localhost"),
-                Some(url::Host::Ipv4(a)) => a.is_loopback(),
-                Some(url::Host::Ipv6(a)) => a.is_loopback(),
-                None => false,
-            });
             (
                 TransportSpec::Http {
                     url: url.clone(),
                     headers,
-                    allow_loopback_http: loopback,
+                    allow_loopback_http: loopback(url),
                     allow_private_network: false,
                 },
                 None,
@@ -454,18 +486,37 @@ fn launch(
     };
     Ok(Launch {
         spec: transport,
+        oauth: oauth_tokens,
         identity: Identity {
             definition: server.digest.clone(),
             credential: held.map_or(0, |c| c.id),
             cwd,
         },
         destination: target,
-        secret,
+        secrets: secrets.into(),
         timeout_ms: spec
             .timeout_ms
             .unwrap_or(60_000)
             .min(codemcp_capability_config::MAX_TIMEOUT_MS),
     })
+}
+
+fn loopback(url: &str) -> bool {
+    url::Url::parse(url).is_ok_and(|u| match u.host() {
+        Some(url::Host::Domain(d)) => d.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(a)) => a.is_loopback(),
+        Some(url::Host::Ipv6(a)) => a.is_loopback(),
+        None => false,
+    })
+}
+
+fn scope_label(scope: Scope) -> &'static str {
+    match scope {
+        Scope::Global => "global",
+        Scope::Project => "project",
+        Scope::ProjectLocal => "project-local",
+        _ => "session",
+    }
 }
 
 fn tool_digest(t: &ToolDesc) -> String {
@@ -496,17 +547,37 @@ fn lock_blocks_tool(snap: &WindowSnapshot, server: &ResolvedServer, tool: &ToolD
 }
 
 impl Capabilities {
-    pub(crate) fn open(trust_store: PathBuf) -> Self {
+    pub(crate) fn open(state_dir: &Path) -> Self {
         Self {
-            inner: Mutex::new(Inner::default()),
-            trust: TrustStore::open(trust_store),
+            inner: Mutex::new(Inner {
+                neutral: state_dir.join("capability-servers"),
+                ..Inner::default()
+            }),
+            trust: TrustStore::open(state_dir.join("capability-trust.json")),
             registry: OnceLock::new(),
+            hub: OnceLock::new(),
         }
     }
 
-    /// Installs the registry tools are published into (once, at startup).
-    pub(crate) fn set_registry(&self, registry: RegistryHandle) {
+    /// Installs the registry tools are published into and the hub connections report to (once, at startup).
+    pub(crate) fn install(&self, hub: &Arc<Hub>, registry: RegistryHandle) {
         let _ = self.registry.set(registry);
+        let _ = self.hub.set(Arc::downgrade(hub));
+    }
+
+    /// Whether the lease holder's workspace defines the server `alias`.
+    pub(crate) fn knows(&self, alias: &str) -> bool {
+        self.lock()
+            .active_snapshot()
+            .is_some_and(|s| find(&s.resolution, alias).is_some())
+    }
+
+    /// The server a published name leads to.
+    pub(crate) fn alias_of(&self, name: &str) -> Option<String> {
+        self.lock()
+            .routes
+            .get(name)
+            .and_then(|r| r.alias().map(str::to_owned))
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -601,8 +672,9 @@ impl Capabilities {
         for alias in &stale {
             inner.servers.remove(alias);
         }
+        let started = self.autoconnect(inner);
         let published = self.republish(inner);
-        published || !stale.is_empty()
+        published || started || !stale.is_empty()
     }
 
     /// Publishes the eligible tools of the connected servers, replacing every dynamic tool. Returns whether the
@@ -614,6 +686,8 @@ impl Capabilities {
         let mut defs = Vec::new();
         let mut routes: HashMap<String, Arc<Route>> = HashMap::new();
         let mut owners: HashMap<String, String> = HashMap::new();
+        let mut unprintable: HashMap<String, usize> = HashMap::new();
+        let mut unoffered = Vec::new();
         if let (Some(active), Some(snap)) = (&inner.active, inner.active_snapshot())
             && !snap.broken
         {
@@ -627,9 +701,13 @@ impl Capabilities {
                 if !matches!(s.health, Health::Ready | Health::Degraded) {
                     continue;
                 }
-                let mut tools: Vec<&ToolDesc> = s.tools.iter().collect();
+                let mut tools: Vec<&ToolDesc> = s.listing.tools.iter().collect();
                 tools.sort_by(|a, b| a.name.cmp(&b.name));
                 for tool in tools {
+                    if !printable(&tool.name) {
+                        *unprintable.entry(alias.clone()).or_default() += 1;
+                        continue;
+                    }
                     let filter = &spec.tools;
                     if filter.exclude.contains(&tool.name)
                         || (!filter.include.is_empty() && !filter.include.contains(&tool.name))
@@ -661,16 +739,12 @@ impl Capabilities {
                         name.clone(),
                         Arc::new(Route::Upstream(route::Upstream {
                             alias: alias.clone(),
+                            target: route::Target::Tool,
                             original: tool.name.clone(),
                             definition_digest: server.digest.clone(),
                             schema_digest: route::schema_digest(&tool.input_schema),
                             destination: s.destination.clone(),
-                            scope: match server.source.scope {
-                                Scope::Global => "global",
-                                Scope::Project => "project",
-                                Scope::ProjectLocal => "project-local",
-                                _ => "session",
-                            },
+                            scope: scope_label(server.source.scope),
                             generation: s.generation,
                             credential: s.identity.credential,
                             workspace: active.workspace.clone(),
@@ -678,13 +752,25 @@ impl Capabilities {
                             timeout_ms: s.timeout_ms,
                             conn: Arc::clone(conn),
                             slots: Arc::clone(&s.slots),
-                            secret: s.secret.clone(),
+                            secrets: Arc::clone(&s.secrets),
                         })),
                     );
                 }
             }
+            custom::publish(
+                &self.trust,
+                registry,
+                snap,
+                active,
+                profile,
+                &mut defs,
+                &mut routes,
+                &mut unoffered,
+            );
         }
-        let same = routes.len() == inner.routes.len()
+        let items = items::publish(inner, &mut routes);
+        let same = items.keys().eq(inner.items.keys())
+            && routes.len() == inner.routes.len()
             && routes.iter().all(|(name, r)| {
                 inner
                     .routes
@@ -692,8 +778,9 @@ impl Capabilities {
                     .is_some_and(|old| old.identity() == r.identity())
             });
         // Published every time: a changed title, description or category does not change a binding.
-        let publication = registry.publish(defs);
-        inner.rejected.clear();
+        let publication = custom::register(registry, defs, &mut routes, &mut unoffered);
+        inner.unoffered = unoffered;
+        inner.rejected = unprintable;
         for (name, _) in &publication.rejected {
             routes.remove(name);
             if let Some(alias) = owners.get(name) {
@@ -701,6 +788,7 @@ impl Capabilities {
             }
         }
         inner.routes = routes;
+        inner.items = items;
         !same
     }
 
@@ -740,7 +828,7 @@ impl Capabilities {
 
     /// Closes every connection (shutdown).
     pub(crate) async fn shutdown(&self) {
-        let connections: Vec<Arc<Connection>> = {
+        let connections: Vec<_> = {
             let mut inner = self.lock();
             inner.routes.clear();
             let taken = std::mem::take(&mut inner.servers);
@@ -753,204 +841,6 @@ impl Capabilities {
             c.close().await;
         }
     }
-
-    /// Opens the connection of `alias` for the window that holds the workspace.
-    async fn connect(
-        &self,
-        hub: &Arc<Hub>,
-        window: &str,
-        alias: &str,
-    ) -> Result<(), ProtocolError> {
-        let (spec, generation, limits) = {
-            let mut inner = self.lock();
-            Self::require_holder(&inner, window)?;
-            let server = inner
-                .active_snapshot()
-                .and_then(|s| find(&s.resolution, alias))
-                .ok_or_else(|| invalid("unknown server"))?;
-            let launch = match launch(&inner, &self.trust, server) {
-                Ok(l) => l,
-                // Shown as the server's state rather than as a failed request.
-                Err((Health::AuthRequired, _)) => return Ok(()),
-                Err((_, reason)) => return Err(invalid(reason)),
-            };
-            if inner.servers.get(alias).is_some_and(|s| {
-                s.identity == launch.identity
-                    && matches!(s.health, Health::Ready | Health::Connecting)
-            }) {
-                return Ok(());
-            }
-            inner.servers.remove(alias);
-            if inner.servers.values().filter(|s| s.conn.is_some()).count() >= MAX_CONNECTED {
-                return Err(ProtocolError::new(
-                    ErrorCode::RateLimited,
-                    "too many servers are connected; disconnect one first",
-                ));
-            }
-            let generation = inner.next();
-            let limits = Limits {
-                call_timeout: Duration::from_millis(launch.timeout_ms),
-                max_concurrent_calls: MAX_CALLS_PER_SERVER,
-                ..Limits::default()
-            };
-            inner.servers.insert(
-                alias.to_owned(),
-                Server {
-                    generation,
-                    health: Health::Connecting,
-                    reason: None,
-                    checked_ms: now_ms(),
-                    identity: launch.identity,
-                    destination: launch.destination,
-                    secret: launch.secret,
-                    timeout_ms: launch.timeout_ms,
-                    conn: None,
-                    watcher: None,
-                    tools: Vec::new(),
-                    resources: 0,
-                    prompts: 0,
-                    slots: Arc::new(Semaphore::new(MAX_CALLS_PER_SERVER)),
-                },
-            );
-            self.republish(&mut inner);
-            self.announce(hub, inner);
-            (launch.spec, generation, limits)
-        };
-        let outcome = match Connection::connect(spec, limits).await {
-            Ok(conn) => {
-                let conn = Arc::new(conn);
-                // Subscribed before listing, so that a change announced meanwhile is not missed.
-                let changes = conn.changes();
-                match conn.list_tools().await {
-                    Ok(tools) => {
-                        let resources = conn.list_resources().await.map_or(0, |r| r.len());
-                        let prompts = conn.list_prompts().await.map_or(0, |r| r.len());
-                        Ok((conn, changes, tools, resources, prompts))
-                    }
-                    Err(e) => {
-                        conn.close().await;
-                        Err(e)
-                    }
-                }
-            }
-            Err(e) => Err(e),
-        };
-        if let Some(superseded) = self.opened(hub, alias, generation, outcome) {
-            superseded.close().await;
-        }
-        Ok(())
-    }
-
-    /// Records how opening a connection ended. Returns the connection when nothing wants it any more (revoked,
-    /// redefined or superseded while it was being opened).
-    fn opened(
-        &self,
-        hub: &Arc<Hub>,
-        alias: &str,
-        generation: u64,
-        outcome: Opened,
-    ) -> Option<Arc<Connection>> {
-        let mut inner = self.lock();
-        let Some(s) = inner
-            .servers
-            .get_mut(alias)
-            .filter(|s| s.generation == generation)
-        else {
-            return outcome.ok().map(|o| o.0);
-        };
-        s.checked_ms = now_ms();
-        match outcome {
-            Ok((conn, changes, tools, resources, prompts)) => {
-                s.watcher = Some(watch_changes(
-                    Arc::downgrade(hub),
-                    Arc::clone(&conn),
-                    changes,
-                    alias,
-                    generation,
-                ));
-                s.health = Health::Ready;
-                s.conn = Some(conn);
-                s.tools = tools;
-                s.resources = resources;
-                s.prompts = prompts;
-            }
-            Err(e) => {
-                s.health = match e {
-                    UpstreamError::AuthRequired { .. } => Health::AuthRequired,
-                    UpstreamError::IncompatibleProtocol { .. } => Health::Incompatible,
-                    _ => Health::Failed,
-                };
-                s.reason = Some(clip(&e.to_string(), 300));
-            }
-        }
-        self.republish(&mut inner);
-        self.announce(hub, inner);
-        None
-    }
-
-    /// Applies what a watched connection reports: a changed tool list, or the end of the connection.
-    async fn changed(&self, hub: &Hub, alias: &str, generation: u64, conn: &Connection) -> bool {
-        let listed = if conn.is_alive() {
-            Some(conn.list_tools().await)
-        } else {
-            None
-        };
-        let mut inner = self.lock();
-        let Some(s) = inner
-            .servers
-            .get_mut(alias)
-            .filter(|s| s.generation == generation)
-        else {
-            return false;
-        };
-        s.checked_ms = now_ms();
-        let alive = match listed {
-            Some(Ok(tools)) => {
-                (s.health, s.reason, s.tools) = (Health::Ready, None, tools);
-                true
-            }
-            Some(Err(e)) if conn.is_alive() => {
-                s.health = Health::Degraded;
-                s.reason = Some(clip(&e.to_string(), 300));
-                true
-            }
-            _ => {
-                s.health = Health::Failed;
-                s.reason = Some("the server stopped or the connection was lost".into());
-                // Never restarted by itself: the owner connects it again.
-                s.conn = None;
-                s.tools = Vec::new();
-                false
-            }
-        };
-        self.republish(&mut inner);
-        self.announce(hub, inner);
-        alive
-    }
-}
-
-fn watch_changes(
-    hub: Weak<Hub>,
-    conn: Arc<Connection>,
-    mut changes: watch::Receiver<u64>,
-    alias: &str,
-    generation: u64,
-) -> tokio::task::AbortHandle {
-    let alias = alias.to_owned();
-    tokio::spawn(async move {
-        while changes.changed().await.is_ok() {
-            let Some(hub) = hub.upgrade() else { break };
-            if !hub
-                .capabilities
-                .changed(&hub, &alias, generation, &conn)
-                .await
-            {
-                break;
-            }
-        }
-        conn.close().await;
-    })
-    .abort_handle()
 }
 
 /// Whether a problem or diagnostic path names a file that decides which servers and tools exist.

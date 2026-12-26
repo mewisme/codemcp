@@ -828,7 +828,8 @@ impl Hub {
                 if !marked {
                     return Err(bad("it is no longer running"));
                 }
-                if tool.starts_with("browser_") {
+                // Browser tools and dynamic tools run inside the gateway; the window has nothing to cancel.
+                if tool.starts_with("browser_") || codemcp_mcp::is_dynamic_name(tool) {
                     self.ops.cancel_local(&id);
                 } else if let Some(w) = &s.window {
                     let _ = self

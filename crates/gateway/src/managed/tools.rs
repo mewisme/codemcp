@@ -58,10 +58,10 @@ pub fn route(tool: &str, args: &Value) -> Result<Route, ProtocolError> {
         "agent_spawn" => {
             if s("automation") == "unattended" {
                 Route::Spawn
-            } else if args.get("scopes").is_some() {
+            } else if args.get("scopes").is_some() || args.get("capabilities").is_some() {
                 return Err(ProtocolError::new(
                     ErrorCode::InvalidRequest,
-                    "scopes apply only to an unattended managed agent",
+                    "scopes and capabilities apply only to an unattended managed agent",
                 ));
             } else {
                 Route::Host
@@ -540,6 +540,15 @@ impl ManagedRuntime {
             ));
         }
         let mut policy = crate::managed_authority::parse_policy(a)?;
+        if let Some(unknown) = policy
+            .iter()
+            .flat_map(|p| &p.capabilities)
+            .find(|alias| !hub.capabilities.knows(alias))
+        {
+            return Err(invalid(&format!(
+                "there is no MCP server {unknown:?} in this workspace to delegate"
+            )));
+        }
         // The owner's workspace-wide deny list binds every managed agent: a path layer that only denies.
         let owner_deny = self.config().path_deny;
         if !owner_deny.is_empty() {

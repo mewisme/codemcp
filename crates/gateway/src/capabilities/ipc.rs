@@ -2,17 +2,19 @@
 
 use super::{
     Capabilities, Credential, Health, Inner, SyncPayload, WindowSnapshot, auth_ref, category,
-    credential, destination, find, invalid, launch, lock_blocks, origin_of, root_path, trust,
-    trust_key, window_snapshot,
+    credential, destination, find, global_problem, invalid, launch, lock_blocks, oauth, origin_of,
+    root_path, trust, trust_key, window_snapshot,
 };
 use crate::hub::Hub;
-use codemcp_capability_config::{Auth, Provenance, Resolved, ResolvedServer, Scope, ServerState};
+use codemcp_capability_config::{
+    Auth, Provenance, Resolved, ResolvedServer, Scope, ServerState, Transport,
+};
 use codemcp_protocol::{ErrorCode, ProtocolError};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-/// Largest secret accepted.
-const MAX_SECRET: usize = 16 * 1024;
+/// Largest secret accepted (stored OAuth tokens are a JSON object).
+const MAX_SECRET: usize = 32 * 1024;
 const MAX_DEFINITIONS: usize = 1024;
 const MAX_DIAGNOSTICS: usize = 200;
 /// Room a page of `capabilities.tools` may use of an IPC frame.
@@ -23,6 +25,36 @@ fn text<'a>(p: &'a Value, key: &str) -> Result<&'a str, ProtocolError> {
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| invalid(format!("{key} is required")))
+}
+
+/// What the trust dialog shows: rendered from exactly the definition that is digested, complete and unmasked (it cannot
+/// hold a secret).
+fn review(server: &ResolvedServer) -> Option<Value> {
+    let spec = server.spec.as_ref()?;
+    let (mut out, env, cwd) = match &spec.transport {
+        Transport::Stdio {
+            command,
+            args,
+            env,
+            cwd,
+        } => {
+            let argv: Vec<&String> = std::iter::once(command).chain(args).collect();
+            (
+                json!({"argv": argv}),
+                env.iter().map(|(k, v)| json!([k, v])).collect::<Vec<_>>(),
+                cwd.as_deref(),
+            )
+        }
+        Transport::StreamableHttp { url } => (json!({"url": url}), Vec::new(), None),
+    };
+    out["env"] = json!(env);
+    out["auth"] = json!(spec.auth);
+    out["toolCategories"] = json!(spec.tool_categories);
+    out["cwd"] = json!(cwd);
+    out["runOn"] = json!(spec.run_on);
+    out["timeoutMs"] = json!(spec.timeout_ms);
+    out["tools"] = json!(spec.tools);
+    Some(out)
 }
 
 fn server_view(
@@ -61,7 +93,11 @@ fn server_view(
     let published = inner
         .routes
         .values()
-        .filter(|r| holder && matches!(&***r, super::Route::Upstream(u) if u.alias == server.alias))
+        .filter(|r| {
+            holder
+                && matches!(&***r, super::Route::Upstream(u)
+                    if u.alias == server.alias && u.target == super::route::Target::Tool)
+        })
         .count();
     let mut view = json!({
         "id": server.id,
@@ -78,10 +114,13 @@ fn server_view(
         "auth": {"type": kind, "credential": held},
         "counts": {
             "tools": published,
-            "resources": running.map_or(0, |s| s.resources),
-            "prompts": running.map_or(0, |s| s.prompts),
+            "resources": running.map_or(0, |s| s.listing.resources.len()),
+            "prompts": running.map_or(0, |s| s.listing.prompts.len()),
         },
     });
+    if let Some(review) = review(server) {
+        view["review"] = review;
+    }
     if let Some(root) = server.root {
         view["root"] = json!(root);
     }
@@ -113,10 +152,11 @@ fn entries<'a, T>(
     list: &'a [Resolved<T>],
     description: fn(&T) -> &str,
 ) -> impl Iterator<Item = Entry<'a>> {
+    let mut taken = std::collections::HashSet::new();
     list.iter().map(move |r| Entry {
         kind,
         name: &r.name,
-        exposed: prefix.map(|p| format!("{p}{}", r.name)),
+        exposed: prefix.map(|p| super::custom::exposed_name(p, &r.name, r.root, &mut taken)),
         root: r.root,
         state: r.state,
         digest: &r.digest,
@@ -217,9 +257,17 @@ impl Capabilities {
                 json!({"severity": "warning", "code": "toolRejected", "path": "",
                     "message": format!("{n} tools of `{alias}` have a name or schema that cannot be offered")})
             });
+        let unusable = snap.resolution.servers.iter().filter_map(|s| {
+            global_problem(s).map(|m| {
+                json!({"severity": "error", "code": "invalidValue", "path": s.source.path,
+                    "pointer": s.source.pointer, "message": format!("`{}`: {m}", s.alias)})
+            })
+        });
         let diagnostics: Vec<Value> = problems
+            .chain(unusable)
             .chain(locked)
             .chain(rejected)
+            .chain(inner.unoffered.iter().filter(|_| holder).cloned())
             .chain(snap.resolution.diagnostics.iter().map(|d| json!(d)))
             .take(MAX_DIAGNOSTICS)
             .collect();
@@ -337,7 +385,9 @@ impl Capabilities {
 
     fn disconnect(&self, hub: &Hub, window: &str, alias: &str) -> Result<(), ProtocolError> {
         let mut inner = self.lock();
-        Self::require_holder(&inner, window)?;
+        let active = Self::require_holder(&inner, window)?;
+        // Stays disconnected until the owner connects it again.
+        inner.held_back.insert((active.workspace, alias.to_owned()));
         if inner.servers.remove(alias).is_some() {
             self.republish(&mut inner);
             self.announce(hub, inner);
@@ -392,7 +442,8 @@ impl Capabilities {
             let Some(desc) = inner
                 .servers
                 .get(&u.alias)
-                .and_then(|s| s.tools.iter().find(|t| t.name == u.original))
+                .filter(|_| u.target == super::route::Target::Tool)
+                .and_then(|s| s.listing.tools.iter().find(|t| t.name == u.original))
             else {
                 continue;
             };
@@ -433,6 +484,12 @@ impl Capabilities {
             .active_snapshot()
             .and_then(|s| find(&s.resolution, alias))
             .ok_or_else(|| invalid("unknown server"))?;
+        if kind == "oauth"
+            && !matches!(server.spec.as_ref().map(|s| &s.transport),
+                Some(Transport::StreamableHttp { url }) if oauth::parse_tokens(secret, url).is_some())
+        {
+            return Err(invalid("these tokens were not issued for this server"));
+        }
         let auth: Option<&Auth> = server.spec.as_ref().map(|s| &s.auth);
         if auth.and_then(auth_ref) != Some((kind, reference))
             || origin_of(server).as_deref() != Some(origin)
@@ -539,6 +596,20 @@ impl Hub {
             "capabilities.credential.set" => caps.set_credential(self, window, p),
             "capabilities.credential.clear" => caps.clear_credential(self, window, p),
             "capabilities.profile.set" => caps.set_profile(self, window, p),
+            "capabilities.items" => {
+                Ok(caps.items_view(window, p.get("alias").and_then(Value::as_str)))
+            }
+            "capabilities.effective" => Ok(caps.effective(window)),
+            "capabilities.oauth.begin" => {
+                let redirect = p.get("redirectUri").and_then(Value::as_str);
+                caps.oauth_begin(window, text(p, "alias")?, redirect).await
+            }
+            "capabilities.oauth.complete" => {
+                let (state, code) = (text(p, "state")?, text(p, "code")?);
+                let iss = p.get("iss").and_then(Value::as_str);
+                caps.oauth_complete(self, window, state, code, iss).await
+            }
+            "capabilities.oauth.revoke" => caps.oauth_revoke(self, window, text(p, "alias")?).await,
             _ => Err(ProtocolError::new(
                 ErrorCode::UnknownMethod,
                 "unknown method",

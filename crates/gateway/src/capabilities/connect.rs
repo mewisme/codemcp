@@ -1,0 +1,490 @@
+//! Opening, watching and ending upstream connections. A trusted, enabled server is connected by itself when the lease
+//! or its definition appears; only discovery is retried (bounded, with jitter). Calls are never retried, and a server
+//! that stopped or that the owner disconnected is not started again by itself.
+
+use super::{Capabilities, Health, Identity, Inner, Launch, clip, find, invalid, launch};
+use crate::hub::{Hub, now_ms};
+use codemcp_capability_config::ServerState;
+use codemcp_protocol::{ErrorCode, ProtocolError};
+use codemcp_upstream::oauth::{OAuthConfig, OAuthSession, Tokens};
+use codemcp_upstream::{
+    Connection, Limits, PromptDesc, ResourceDesc, ResourceTemplateDesc, ToolDesc, TransportSpec,
+    UpstreamError,
+};
+use std::sync::{Arc, Weak};
+use std::time::Duration;
+use tokio::sync::{Semaphore, watch};
+use tokio::task::AbortHandle;
+
+/// Most servers connected (or connecting) at once.
+const MAX_CONNECTED: usize = 32;
+/// Most calls one server runs at once.
+const MAX_CALLS_PER_SERVER: usize = 8;
+/// Discovery attempts of an automatic connection.
+const AUTO_ATTEMPTS: u32 = 4;
+/// Delay before the first retry; it doubles each time and is jittered to between half and all of it.
+const RETRY_BASE_MS: u64 = 500;
+
+/// Everything a server lists.
+#[derive(Default)]
+pub(super) struct Listing {
+    pub(super) tools: Vec<ToolDesc>,
+    pub(super) resources: Vec<ResourceDesc>,
+    pub(super) templates: Vec<ResourceTemplateDesc>,
+    pub(super) prompts: Vec<PromptDesc>,
+}
+
+type Opened = Result<(Arc<Connection>, watch::Receiver<u64>, Listing), UpstreamError>;
+
+/// A server that is connected, being connected, or failed to.
+pub(super) struct Server {
+    pub(super) generation: u64,
+    pub(super) health: Health,
+    pub(super) reason: Option<String>,
+    pub(super) checked_ms: u64,
+    pub(super) identity: Identity,
+    pub(super) destination: String,
+    pub(super) secrets: Arc<[String]>,
+    pub(super) timeout_ms: u64,
+    pub(super) conn: Option<Arc<Connection>>,
+    pub(super) listing: Listing,
+    pub(super) slots: Arc<Semaphore>,
+    /// Turns true once the first attempt ended.
+    settled: watch::Receiver<bool>,
+    /// The connecting task and the watchers of the connection and its tokens.
+    tasks: Vec<AbortHandle>,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.tasks.iter().for_each(AbortHandle::abort);
+        if let Some(conn) = self.conn.take()
+            && let Ok(rt) = tokio::runtime::Handle::try_current()
+        {
+            rt.spawn(async move { conn.close().await });
+        }
+    }
+}
+
+struct Attempt {
+    spec: TransportSpec,
+    session: Option<OAuthSession>,
+    limits: Limits,
+}
+
+async fn open(a: &Attempt) -> Opened {
+    let conn = match &a.session {
+        Some(s) => {
+            Connection::connect_with_tokens(a.spec.clone(), a.limits, Arc::new(s.clone())).await?
+        }
+        None => Connection::connect(a.spec.clone(), a.limits).await?,
+    };
+    let conn = Arc::new(conn);
+    // Subscribed before listing, so that a change announced meanwhile is not missed.
+    let changes = conn.changes();
+    match list(&conn).await {
+        Ok(listing) => Ok((conn, changes, listing)),
+        Err(e) => {
+            conn.close().await;
+            Err(e)
+        }
+    }
+}
+
+/// Tools decide whether the server works; a listing of anything else that fails is empty.
+async fn list(conn: &Connection) -> Result<Listing, UpstreamError> {
+    Ok(Listing {
+        tools: conn.list_tools().await?,
+        resources: conn.list_resources().await.unwrap_or_default(),
+        templates: conn.list_resource_templates().await.unwrap_or_default(),
+        prompts: conn.list_prompts().await.unwrap_or_default(),
+    })
+}
+
+/// Failures another attempt may not repeat: nothing was run by discovery.
+fn transient(e: &UpstreamError) -> bool {
+    matches!(
+        e,
+        UpstreamError::Unavailable(_)
+            | UpstreamError::Timeout { .. }
+            | UpstreamError::UnknownOutcome(_)
+    )
+}
+
+fn backoff(attempt: u32) -> Duration {
+    let full = RETRY_BASE_MS << attempt.min(8).saturating_sub(1);
+    let jitter = u64::from(getrandom::u32().unwrap_or(0)) % (full / 2 + 1);
+    Duration::from_millis(full / 2 + jitter)
+}
+
+enum Step {
+    Done,
+    Retry,
+    /// Nothing wants the outcome any more.
+    Gone(Option<Arc<Connection>>),
+}
+
+async fn drive(
+    hub: Weak<Hub>,
+    alias: String,
+    generation: u64,
+    attempt: Attempt,
+    attempts: u32,
+    settled: watch::Sender<bool>,
+) {
+    for n in 1..=attempts {
+        let outcome = open(&attempt).await;
+        let retry = n < attempts && outcome.as_ref().is_err_and(transient);
+        let Some(hub) = hub.upgrade() else { return };
+        let step = hub
+            .capabilities
+            .opened(&hub, &alias, generation, outcome, retry);
+        settled.send_replace(true);
+        match step {
+            Step::Done => return,
+            Step::Gone(conn) => {
+                if let Some(c) = conn {
+                    c.close().await;
+                }
+                return;
+            }
+            Step::Retry => {}
+        }
+        drop(hub);
+        // Removing the server aborts this task.
+        tokio::time::sleep(backoff(n)).await;
+    }
+}
+
+async fn watch_changes(
+    hub: Weak<Hub>,
+    conn: Arc<Connection>,
+    mut changes: watch::Receiver<u64>,
+    alias: String,
+    generation: u64,
+) {
+    while changes.changed().await.is_ok() {
+        let Some(hub) = hub.upgrade() else { break };
+        if !hub
+            .capabilities
+            .changed(&hub, &alias, generation, &conn)
+            .await
+        {
+            break;
+        }
+    }
+    conn.close().await;
+}
+
+async fn watch_tokens(
+    hub: Weak<Hub>,
+    mut updates: watch::Receiver<Tokens>,
+    alias: String,
+    generation: u64,
+) {
+    while updates.changed().await.is_ok() {
+        let tokens = updates.borrow_and_update().clone();
+        let Some(hub) = hub.upgrade() else { break };
+        hub.capabilities.rotated(&hub, &alias, generation, &tokens);
+    }
+}
+
+impl Capabilities {
+    /// Records `alias` as connecting and starts doing it. `None` when no more servers can be connected.
+    fn start(
+        &self,
+        inner: &mut Inner,
+        alias: &str,
+        launch: Launch,
+        attempts: u32,
+    ) -> Result<watch::Receiver<bool>, ProtocolError> {
+        inner.servers.remove(alias);
+        let busy = inner
+            .servers
+            .values()
+            .filter(|s| {
+                matches!(
+                    s.health,
+                    Health::Connecting | Health::Ready | Health::Degraded
+                )
+            })
+            .count();
+        if busy >= MAX_CONNECTED {
+            return Err(ProtocolError::new(
+                ErrorCode::RateLimited,
+                "too many servers are connected; disconnect one first",
+            ));
+        }
+        let (Some(hub), Ok(runtime)) = (self.hub.get(), tokio::runtime::Handle::try_current())
+        else {
+            return Err(ProtocolError::new(
+                ErrorCode::Internal,
+                "connections cannot be opened now",
+            ));
+        };
+        let generation = inner.next();
+        let limits = Limits {
+            call_timeout: Duration::from_millis(launch.timeout_ms),
+            max_concurrent_calls: MAX_CALLS_PER_SERVER,
+            ..Limits::default()
+        };
+        let session = match (launch.oauth, &launch.spec) {
+            (Some((tokens, config)), TransportSpec::Http { url, .. }) => {
+                Some(session(tokens, url, config)?)
+            }
+            _ => None,
+        };
+        let (settled, ready) = watch::channel(false);
+        let mut tasks = Vec::with_capacity(3);
+        if let Some(s) = &session {
+            let updates = s.updates();
+            tasks.push(
+                runtime
+                    .spawn(watch_tokens(
+                        hub.clone(),
+                        updates,
+                        alias.to_owned(),
+                        generation,
+                    ))
+                    .abort_handle(),
+            );
+        }
+        let attempt = Attempt {
+            spec: launch.spec,
+            session,
+            limits,
+        };
+        tasks.push(
+            runtime
+                .spawn(drive(
+                    hub.clone(),
+                    alias.to_owned(),
+                    generation,
+                    attempt,
+                    attempts,
+                    settled,
+                ))
+                .abort_handle(),
+        );
+        inner.servers.insert(
+            alias.to_owned(),
+            Server {
+                generation,
+                health: Health::Connecting,
+                reason: None,
+                checked_ms: now_ms(),
+                identity: launch.identity,
+                destination: launch.destination,
+                secrets: launch.secrets,
+                timeout_ms: launch.timeout_ms,
+                conn: None,
+                listing: Listing::default(),
+                slots: Arc::new(Semaphore::new(MAX_CALLS_PER_SERVER)),
+                settled: ready.clone(),
+                tasks,
+            },
+        );
+        Ok(ready)
+    }
+
+    /// Connects every eligible server that has no connection and was not disconnected by the owner. Returns whether
+    /// any was started.
+    pub(super) fn autoconnect(&self, inner: &mut Inner) -> bool {
+        let (Some(active), Some(snap)) = (&inner.active, inner.active_snapshot()) else {
+            return false;
+        };
+        let wanted: Vec<(String, Launch)> = snap
+            .resolution
+            .servers
+            .iter()
+            .filter(|s| {
+                s.state == ServerState::Effective
+                    && !inner.servers.contains_key(&s.alias)
+                    && !inner
+                        .held_back
+                        .contains(&(active.workspace.clone(), s.alias.clone()))
+            })
+            .filter_map(|s| Some((s.alias.clone(), launch(inner, &self.trust, s).ok()?)))
+            .collect();
+        let mut started = false;
+        for (alias, launch) in wanted {
+            started |= self.start(inner, &alias, launch, AUTO_ATTEMPTS).is_ok();
+        }
+        started
+    }
+
+    /// The owner's `connect`: one attempt (or the one already running), awaited.
+    pub(super) async fn connect(
+        &self,
+        hub: &Arc<Hub>,
+        window: &str,
+        alias: &str,
+    ) -> Result<(), ProtocolError> {
+        let mut settled = {
+            let mut inner = self.lock();
+            let active = Self::require_holder(&inner, window)?;
+            inner
+                .held_back
+                .remove(&(active.workspace, alias.to_owned()));
+            let server = inner
+                .active_snapshot()
+                .and_then(|s| find(&s.resolution, alias))
+                .ok_or_else(|| invalid("unknown server"))?;
+            let launch = match launch(&inner, &self.trust, server) {
+                Ok(l) => l,
+                // Shown as the server's state rather than as a failed request.
+                Err((Health::AuthRequired, _)) => return Ok(()),
+                Err((_, reason)) => return Err(invalid(reason)),
+            };
+            let running = inner
+                .servers
+                .get(alias)
+                .filter(|s| s.identity == launch.identity)
+                .filter(|s| matches!(s.health, Health::Ready | Health::Connecting))
+                .map(|s| s.settled.clone());
+            match running {
+                Some(settled) => settled,
+                None => {
+                    let settled = self.start(&mut inner, alias, launch, 1)?;
+                    self.republish(&mut inner);
+                    self.announce(hub, inner);
+                    settled
+                }
+            }
+        };
+        // Fails only when the server was removed meanwhile.
+        let _ = settled.wait_for(|done| *done).await;
+        Ok(())
+    }
+
+    /// Records how an attempt ended.
+    fn opened(
+        &self,
+        hub: &Arc<Hub>,
+        alias: &str,
+        generation: u64,
+        outcome: Opened,
+        retry: bool,
+    ) -> Step {
+        let mut inner = self.lock();
+        let inner_ref = &mut *inner;
+        let Some(s) = inner_ref
+            .servers
+            .get_mut(alias)
+            .filter(|s| s.generation == generation)
+        else {
+            return Step::Gone(outcome.ok().map(|o| o.0));
+        };
+        s.checked_ms = now_ms();
+        let step = match outcome {
+            Ok((conn, changes, listing)) => {
+                if let Ok(rt) = tokio::runtime::Handle::try_current() {
+                    s.tasks.push(
+                        rt.spawn(watch_changes(
+                            Arc::downgrade(hub),
+                            Arc::clone(&conn),
+                            changes,
+                            alias.to_owned(),
+                            generation,
+                        ))
+                        .abort_handle(),
+                    );
+                }
+                (s.health, s.reason, s.listing) = (Health::Ready, None, listing);
+                s.conn = Some(conn);
+                Step::Done
+            }
+            Err(e) => {
+                s.health = match &e {
+                    UpstreamError::AuthRequired { .. } => Health::AuthRequired,
+                    UpstreamError::IncompatibleProtocol { .. } => Health::Incompatible,
+                    _ if retry => Health::Connecting,
+                    _ => Health::Failed,
+                };
+                s.reason = Some(clip(&e.to_string(), 300));
+                if let UpstreamError::AuthRequired {
+                    www_authenticate: Some(challenge),
+                } = e
+                {
+                    inner_ref.challenges.insert(alias.to_owned(), challenge);
+                }
+                if retry { Step::Retry } else { Step::Done }
+            }
+        };
+        self.republish(&mut inner);
+        self.announce(hub, inner);
+        step
+    }
+
+    /// Applies what a watched connection reports: changed lists, or the end of the connection. Returns whether to keep
+    /// watching.
+    pub(super) async fn changed(
+        &self,
+        hub: &Hub,
+        alias: &str,
+        generation: u64,
+        conn: &Connection,
+    ) -> bool {
+        let listed = if conn.is_alive() {
+            Some(list(conn).await)
+        } else {
+            None
+        };
+        let mut inner = self.lock();
+        let Some(s) = inner
+            .servers
+            .get_mut(alias)
+            .filter(|s| s.generation == generation)
+        else {
+            return false;
+        };
+        s.checked_ms = now_ms();
+        let alive = match listed {
+            Some(Ok(listing)) => {
+                (s.health, s.reason, s.listing) = (Health::Ready, None, listing);
+                true
+            }
+            Some(Err(e)) if conn.is_alive() => {
+                s.health = if matches!(e, UpstreamError::AuthRequired { .. }) {
+                    Health::AuthRequired
+                } else {
+                    Health::Degraded
+                };
+                s.reason = Some(clip(&e.to_string(), 300));
+                true
+            }
+            _ => {
+                s.health = Health::Failed;
+                s.reason = Some("the server stopped or the connection was lost".into());
+                // Never restarted by itself: the owner connects it again.
+                s.conn = None;
+                s.listing = Listing::default();
+                false
+            }
+        };
+        self.republish(&mut inner);
+        self.announce(hub, inner);
+        alive
+    }
+
+    /// A call was refused for its credentials.
+    pub(crate) fn auth_required(&self, hub: &Hub, alias: &str, generation: u64) {
+        let mut inner = self.lock();
+        let Some(s) = inner
+            .servers
+            .get_mut(alias)
+            .filter(|s| s.generation == generation)
+        else {
+            return;
+        };
+        s.health = Health::AuthRequired;
+        s.reason = Some("the server refused the credentials; authorize again".into());
+        self.republish(&mut inner);
+        self.announce(hub, inner);
+    }
+}
+
+fn session(tokens: Tokens, url: &str, config: OAuthConfig) -> Result<OAuthSession, ProtocolError> {
+    OAuthSession::new(tokens, url, config)
+        .map_err(|e| ProtocolError::new(ErrorCode::InvalidRequest, e.to_string()))
+}

@@ -218,12 +218,17 @@ impl Rig {
     }
 
     fn upstream_prompts(&self) -> Vec<Value> {
+        self.upstream_prompts_of("mcp__")
+    }
+
+    /// Approval prompts of tools whose name starts with `prefix`.
+    fn upstream_prompts_of(&self, prefix: &str) -> Vec<Value> {
         self.host
             .prompts
             .lock()
             .unwrap()
             .iter()
-            .filter(|p| p["tool"].as_str().is_some_and(|t| t.starts_with("mcp__")))
+            .filter(|p| p["tool"].as_str().is_some_and(|t| t.starts_with(prefix)))
             .cloned()
             .collect()
     }
@@ -242,10 +247,20 @@ fn text_of(result: &Value) -> String {
 
 /// A server with one tool named like the shadcn registry's.
 async fn shadcn() -> String {
+    listing(json!([{"name": "get_components",
+        "description": "List registry components",
+        "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}}},
+        "annotations": {"readOnlyHint": true}}]))
+    .await
+}
+
+/// A server listing exactly `tools`.
+async fn listing(tools: Value) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/mcp", listener.local_addr().unwrap());
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
+            let tools = tools.clone();
             tokio::spawn(async move {
                 let mut stream = BufReader::new(stream);
                 let mut length = 0;
@@ -271,10 +286,7 @@ async fn shadcn() -> String {
                         "cacheScope": "private", "supportedVersions": ["2026-07-28"],
                         "capabilities": {"tools": {}}}),
                     Some("tools/list") => json!({"resultType": "complete", "ttlMs": 0,
-                        "cacheScope": "private", "tools": [{"name": "get_components",
-                        "description": "List registry components",
-                        "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}}},
-                        "annotations": {"readOnlyHint": true}}]}),
+                        "cacheScope": "private", "tools": tools}),
                     _ => json!({"resultType": "complete",
                         "content": [{"type": "text", "text": "button, card"}]}),
                 };
@@ -291,6 +303,292 @@ async fn shadcn() -> String {
         }
     });
     url
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_trusted_server_connects_by_itself_until_the_owner_disconnects_it() {
+    let r = rig("cap-auto").await;
+    let fake = FakeHttp::start(Scenario::Modern).await.unwrap();
+    let files = vec![servers(json!({"fake": http(&fake.url)}))];
+    r.sync(files.clone()).await;
+    r.trust("fake").await;
+    for _ in 0..100 {
+        if r.server("fake").await["health"] == "ready" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(r.server("fake").await["health"], "ready");
+    let review = r.server("fake").await["review"].clone();
+    assert_eq!(review["url"], fake.url.as_str());
+    assert_eq!(review["auth"]["type"], "none");
+
+    ok(&r.w, "capabilities.disconnect", json!({"alias": "fake"})).await;
+    let discovers = fake.methods().len();
+    r.sync(files).await;
+    r.trust("fake").await;
+    assert_eq!(r.server("fake").await["health"], "stopped");
+    assert_eq!(fake.methods().len(), discovers);
+    assert_eq!(r.connect("fake").await["health"], "ready");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_global_server_never_runs_in_a_workspace_folder() {
+    let r = rig("cap-global").await;
+    let command = if cfg!(windows) {
+        json!({"transport": "stdio", "command": "cmd", "args": ["/c", "echo x> started"]})
+    } else {
+        json!({"transport": "stdio", "command": "sh", "args": ["-c", "echo x > started"]})
+    };
+    r.sync(vec![servers(json!({
+        "bare": command,
+        "relative": {"transport": "stdio", "command": "./server"},
+        "there": {"transport": "stdio", "command": "node", "cwd": "sub"},
+    }))])
+    .await;
+    for alias in ["relative", "there"] {
+        r.trust(alias).await;
+        assert_eq!(r.server(alias).await["health"], "failed", "{alias}");
+    }
+    let snap = ok(&r.w, "capabilities.snapshot", json!({})).await;
+    assert!(
+        snap["diagnostics"].to_string().contains("global server"),
+        "{snap}"
+    );
+    r.trust("bare").await;
+    r.connect("bare").await;
+    let marker = r
+        .dir
+        .join("capability-servers")
+        .join("bare")
+        .join("started");
+    eventually(
+        || marker.exists(),
+        "the server to start in its own directory",
+    )
+    .await;
+    assert!(!r.root.join("started").exists());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_name_that_would_show_as_another_is_never_published() {
+    let r = rig("cap-names").await;
+    let schema = json!({"type": "object"});
+    let url = listing(json!([
+        {"name": "fine", "inputSchema": schema},
+        {"name": "se\u{202e}cret", "inputSchema": schema},
+        {"name": "soft\u{ad}hyphen", "inputSchema": schema},
+        {"name": "line\u{2028}break", "inputSchema": schema},
+    ]))
+    .await;
+    r.ready("odd", http(&url)).await;
+    let upstream: Vec<String> = r
+        .listed()
+        .await
+        .into_iter()
+        .filter(|n| n.starts_with("mcp__"))
+        .collect();
+    assert_eq!(upstream, ["mcp__odd_fine"]);
+    let refused = r.call("mcp__odd_fine", json!({"x": "a\u{202e}b"})).await;
+    assert_eq!(refused["isError"], true, "{refused}");
+    assert!(r.upstream_prompts().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn upstream_prompts_and_resources_are_governed_and_bounded_to_the_listing() {
+    let r = rig("cap-items").await;
+    let fake = FakeHttp::start(Scenario::Modern).await.unwrap();
+    r.ready("fake", http(&fake.url)).await;
+    let items = ok(&r.w, "capabilities.items", json!({"alias": "fake"})).await;
+    let resource = items["resources"][0]["uri"].as_str().unwrap().to_owned();
+    let template = items["templates"][0]["uriTemplate"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(items["prompts"][0]["exposed"], "mcp__fake_greet");
+    assert_eq!(items["prompts"][0]["category"], "network");
+
+    let prompts = r.rpc("prompts/list", None, json!({})).await;
+    assert!(prompts.to_string().contains("mcp__fake_greet"), "{prompts}");
+    let got = r
+        .rpc(
+            "prompts/get",
+            Some("mcp__fake_greet"),
+            json!({"name": "mcp__fake_greet", "arguments": {"who": "bob"}}),
+        )
+        .await;
+    assert_eq!(
+        got["result"]["messages"][0]["content"]["text"], "hi bob",
+        "{got}"
+    );
+
+    let listed = r.rpc("resources/list", None, json!({})).await;
+    assert!(listed.to_string().contains(&resource), "{listed}");
+    let read = |uri: String| {
+        let params = json!({"uri": uri});
+        let r = &r;
+        async move { r.rpc("resources/read", Some(&uri), params).await }
+    };
+    let got = read(resource.clone()).await;
+    assert_eq!(got["result"]["contents"][0]["text"], "hello", "{got}");
+    assert_eq!(got["result"]["contents"][0]["uri"], resource.as_str());
+    let filled = template.replace("{path}", "notes");
+    let got = read(filled.clone()).await;
+    assert!(got["result"].is_object(), "{got}");
+    assert!(
+        fake.requests()
+            .iter()
+            .any(|q| q.body["params"]["uri"] == "file:///notes")
+    );
+    assert_eq!(r.upstream_prompts_of("mcp__").len(), 3);
+    for outside in [
+        "codemcp://mcp/fake/r000000000000".to_owned(),
+        format!("{filled}/more"),
+        "file:///etc/passwd".to_owned(),
+    ] {
+        let got = read(outside.clone()).await;
+        assert!(got["error"].is_object(), "{outside}: {got}");
+    }
+    *r.host.deny.lock().unwrap() = true;
+    let denied = read(resource).await;
+    assert!(denied.to_string().contains("denied"), "{denied}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn oauth_tokens_are_obtained_held_and_revoked() {
+    let r = rig("cap-oauth").await;
+    let server = FakeHttp::start_protected(codemcp_upstream::testing::Quirk::None)
+        .await
+        .unwrap();
+    let mut definition = http(&server.url);
+    definition["auth"] = json!({"type": "oauth", "credentialRef": "me"});
+    r.sync(vec![servers(json!({"cloud": definition}))]).await;
+    r.trust("cloud").await;
+    assert_eq!(r.server("cloud").await["health"], "authRequired");
+    let begun = ok(&r.w, "capabilities.oauth.begin", json!({"alias": "cloud"})).await;
+    let callback = server
+        .auth()
+        .unwrap()
+        .authorize(begun["url"].as_str().unwrap())
+        .unwrap();
+    let done = ok(
+        &r.w,
+        "capabilities.oauth.complete",
+        json!({"state": callback.state, "code": callback.code, "iss": callback.iss}),
+    )
+    .await;
+    assert_eq!(done["credentialRef"], "me");
+    assert!(done["tokens"]["accessToken"].is_string(), "{done}");
+    eventually(
+        || {
+            r.w.events.lock().unwrap().iter().any(|e| {
+                e.method.as_deref() == Some("capabilities.tokens")
+                    && e.payload["tokens"] == done["tokens"]
+            })
+        },
+        "the tokens event",
+    )
+    .await;
+    assert_eq!(r.connect("cloud").await["health"], "ready");
+    let echoed = r.call("mcp__cloud_echo", json!({})).await;
+    assert_eq!(echoed["isError"], false, "{echoed}");
+    let origin = server.url.trim_end_matches("/mcp");
+    // What the window stored is accepted back unchanged; tokens of another server are not.
+    let set = |secret: String| {
+        json!({"credentialRef": "me", "alias": "cloud", "origin": origin, "kind": "oauth",
+            "secret": secret})
+    };
+    ok(
+        &r.w,
+        "capabilities.credential.set",
+        set(done["tokens"].to_string()),
+    )
+    .await;
+    let mut foreign = done["tokens"].clone();
+    foreign["serverUrl"] = json!("https://elsewhere.example/mcp");
+    let refused =
+        r.w.request("capabilities.credential.set", set(foreign.to_string()))
+            .await;
+    assert_eq!(code(&refused), "InvalidRequest");
+
+    let revoked = ok(&r.w, "capabilities.oauth.revoke", json!({"alias": "cloud"})).await;
+    assert_eq!(revoked["revoked"], true);
+    assert!(!r.listed().await.iter().any(|t| t.starts_with("mcp__")));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_owners_prompts_rules_and_skills_follow_trust_and_profile() {
+    let r = rig("cap-context").await;
+    let text = |scope: &str, path: &str, body: &str| {
+        let mut f = json!({"scope": scope, "path": path, "content": body, "digest": "sha256:0"});
+        if scope != "global" {
+            f["root"] = json!(0);
+        }
+        f
+    };
+    let files = vec![
+        text(
+            "global",
+            "prompts/review.md",
+            "---\ndescription: d\narguments: [what]\n---\nReview {{what}}.",
+        ),
+        text("global", "rules/style.md", "---\n---\nBe brief."),
+        text(
+            "project",
+            ".agents/rules/local.md",
+            "---\n---\nProject rule.",
+        ),
+        file(
+            "global",
+            "profiles/narrow.json",
+            &json!({"schemaVersion": 1, "description": "d", "include": ["*"], "skills": ["doc-*"], "rules": ["style"]}),
+        ),
+    ];
+    r.sync(files.clone()).await;
+    let got = r
+        .rpc(
+            "prompts/get",
+            Some("user__review"),
+            json!({"name": "user__review", "arguments": {"what": "this"}}),
+        )
+        .await;
+    assert_eq!(
+        got["result"]["messages"][0]["content"]["text"], "Review this.",
+        "{got}"
+    );
+    let effective = ok(&r.w, "capabilities.effective", json!({})).await;
+    assert_eq!(effective["skills"], Value::Null);
+    assert_eq!(
+        effective["rules"].as_array().unwrap().len(),
+        2,
+        "{effective}"
+    );
+
+    ok(&r.w, "capabilities.profile.set", json!({"name": "narrow"})).await;
+    let effective = ok(&r.w, "capabilities.effective", json!({})).await;
+    assert_eq!(effective["skills"], json!(["doc-*"]));
+    assert_eq!(
+        effective["rules"].as_array().unwrap().len(),
+        1,
+        "{effective}"
+    );
+
+    ok(
+        &r.w,
+        "capabilities.sync",
+        json!({"seq": r.next(), "trusted": false, "roots": [{"index": 0, "name": "a", "path": r.root}],
+            "files": files, "problems": []}),
+    )
+    .await;
+    ok(&r.w, "capabilities.profile.set", json!({"name": null})).await;
+    let effective = ok(&r.w, "capabilities.effective", json!({})).await;
+    assert_eq!(
+        effective["rules"].as_array().unwrap().len(),
+        1,
+        "{effective}"
+    );
+    let prompts = r.rpc("prompts/list", None, json!({})).await;
+    assert!(!prompts.to_string().contains("user__review"), "{prompts}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -330,7 +628,6 @@ async fn an_untrusted_server_is_never_started_or_reached() {
         .await;
     assert_eq!(code(&stale), "Conflict");
     // An untrusted editor workspace launches nothing even for a trusted definition.
-    r.trust("local").await;
     ok(
         &r.w,
         "capabilities.sync",
@@ -341,6 +638,7 @@ async fn an_untrusted_server_is_never_started_or_reached() {
             "problems": []}),
     )
     .await;
+    r.trust("local").await;
     let refused =
         r.w.request("capabilities.connect", json!({"alias": "local"}))
             .await;

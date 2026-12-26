@@ -398,6 +398,8 @@ async fn the_child_sees_only_the_allowed_environment_and_exact_arguments() {
         .unwrap();
     assert_eq!(seen["env"]["GIVEN"], "value");
     assert!(seen["env"].get("CARGO_MANIFEST_DIR").is_none());
+    #[cfg(windows)]
+    assert_eq!(seen["env"]["NoDefaultCurrentDirectoryInExePath"], "1");
     assert_eq!(&seen["args"].as_array().unwrap()[2..], hostile);
     assert!(!scratch.0.join("pwned.txt").exists());
 }

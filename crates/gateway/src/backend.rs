@@ -26,11 +26,11 @@ const CALL_DEADLINE_MS: u64 = 30_000;
 
 /// Backend over the hub.
 pub struct HubBackend {
-    hub: Arc<Hub>,
+    pub(crate) hub: Arc<Hub>,
     seq: AtomicU64,
     limiter: RateLimiter,
     /// The server's catalogue: what a call of an eval cell is looked up in and validated against.
-    registry: RegistryHandle,
+    pub(crate) registry: RegistryHandle,
 }
 
 impl HubBackend {
@@ -65,7 +65,22 @@ impl HubBackend {
         };
         match kind {
             crate::managed::tools::Caller::Child(a) => {
-                crate::managed_authority::permits(&tool.name, tool.category, &a).is_ok()
+                if tool.is_dynamic() {
+                    self.hub
+                        .capabilities
+                        .alias_of(&tool.name)
+                        .is_some_and(|alias| {
+                            crate::managed_authority::permits_upstream(
+                                &alias,
+                                &tool.name,
+                                tool.category,
+                                &a,
+                            )
+                            .is_ok()
+                        })
+                } else {
+                    crate::managed_authority::permits(&tool.name, tool.category, &a).is_ok()
+                }
             }
             crate::managed::tools::Caller::Draining(_) => tool.name == "agent_complete",
             // A client keeps the list it fetched before its agent claimed, so the list shows the lifecycle tools;
@@ -218,15 +233,21 @@ impl HubBackend {
             Some(r) => r.summary(&env.args)?,
             None => summary(&env.tool, &env.args, self.reviewers()),
         };
-        if let Some(parent) = &env.parent_operation_id {
+        if let Some(id) = &env.parent_operation_id {
             // The page shows what the person is deciding: this is a separate decision from the one that let the code
             // run, and the code can never have it made for it.
             lines.truncate(19);
             lines.insert(
                 0,
-                format!(
-                    "Requested by code running in an execute cell (operation {parent}). Allowing that execute call did not allow this action; it needs its own decision."
-                ),
+                match parent.and_then(|p| p.composite.as_ref()) {
+                    Some(c) => format!(
+                        "A step of {} (operation {id}). Calling it did not allow this action; it needs its own decision.",
+                        c.name
+                    ),
+                    None => format!(
+                        "Requested by code running in an execute cell (operation {id}). Allowing that execute call did not allow this action; it needs its own decision."
+                    ),
+                },
             );
         }
         let payload = json!({
@@ -532,9 +553,10 @@ impl HubBackend {
     }
 
     /// The one pipeline every tool call goes through. `parent` is the running `execute` whose code makes the call (the
-    /// capability bridge): the call is then bound to that eval's window, workspace and generation, bounded by its
-    /// deadline and recorded as its child. Everything else is identical to a direct call.
-    async fn run_with(
+    /// capability bridge) or the composite call that makes a step: the call is then bound to the parent's window,
+    /// workspace and generation, bounded by its deadline and recorded as its child. Everything else is identical to a
+    /// direct call.
+    pub(crate) async fn run_with(
         &self,
         ctx: &CallCtx,
         tool: &ToolDef,
@@ -548,7 +570,8 @@ impl HubBackend {
         // What `approval_wait` returns is the result of another call, whose own record already has (or withholds) it.
         let sensitive = tool.name == WAIT_TOOL
             || codemcp_trace::redact::touches_sensitive_path(&args)
-            || crate::browser_tools::carries_secrets(&tool.name);
+            || crate::browser_tools::carries_secrets(&tool.name)
+            || (tool.is_dynamic() && self.hub.capabilities.sensitive(&tool.name));
         // Dynamic names carry the user's server and tool names, which stay on this machine.
         let telemetry_name: &str = if tool.is_dynamic() { "mcp" } else { &tool.name };
         // The trace sees the call as it arrives, before any gate: a call refused later still has its record.
@@ -629,7 +652,20 @@ impl HubBackend {
             };
             match &caller_kind {
                 crate::managed::tools::Caller::Child(a) => {
-                    crate::managed_authority::authorize(&tool.name, tool.category, &args, a)?;
+                    match upstream.as_deref().and_then(Route::alias) {
+                        Some(alias) => crate::managed_authority::permits_upstream(
+                            alias,
+                            &tool.name,
+                            tool.category,
+                            a,
+                        )?,
+                        None => crate::managed_authority::authorize(
+                            &tool.name,
+                            tool.category,
+                            &args,
+                            a,
+                        )?,
+                    }
                 }
                 crate::managed::tools::Caller::Draining(_) => {
                     if tool.name != "agent_complete" {
@@ -780,7 +816,20 @@ impl HubBackend {
                 &ctx.transport,
                 &crate::operations::safe_summary(&tool.name, &env.args),
             );
-            if needs_approval(tool.category, &tool.name) {
+            if matches!(upstream.as_deref(), Some(Route::Composite(_))) {
+                // A composite does nothing itself: every call it makes is asked about on its own. Only a mode that
+                // refuses its most restricted target refuses it as a whole.
+                let mode = self.hub.policy.mode(&env.workspace_identity);
+                policy_mode = mode.id();
+                if mode.verdict(tool.category) == crate::policy::Verdict::Deny {
+                    approval = "denied";
+                    return Err(ProtocolError::new(
+                        ErrorCode::ApprovalDenied,
+                        format!("denied by the permission mode ({})", mode.id()),
+                    ));
+                }
+                approval = "steps";
+            } else if needs_approval(tool.category, &tool.name) {
                 match &upstream {
                     // Refused here, before anything is asked, when it cannot be shown completely.
                     Some(r) => drop(r.summary(&env.args)?),
@@ -870,6 +919,9 @@ impl HubBackend {
             if let Some(r) = &upstream {
                 self.hub.capabilities.ensure_current(&tool.name, r)?;
             }
+            if let Some(c) = parent.and_then(|p| p.composite.as_ref()) {
+                self.hub.capabilities.ensure_current(&c.name, &c.route)?;
+            }
             // From here the call is dispatched. It is finished and audited by a task of its own, so a caller that
             // disconnects (or a tunnel deadline that drops this future) can neither leave the operation open in the
             // coordinator nor skip the audit record.
@@ -912,6 +964,20 @@ impl HubBackend {
             let live = (tool.name == "execute" && parent.is_none())
                 .then(|| self.hub.nested.begin(&env, ctx, ticket.cloned()));
             let parent_audit = parent_id.clone();
+            let composite = match &upstream {
+                Some(r) if matches!(**r, Route::Composite(_)) => Some((
+                    self.hub.backend().ok_or_else(|| {
+                        ProtocolError::new(ErrorCode::Internal, "the gateway is shutting down")
+                    })?,
+                    ctx.clone(),
+                    ticket.cloned(),
+                    parent.cloned(),
+                )),
+                _ => None,
+            };
+            if let Some(p) = parent {
+                p.note_dispatched(&env.operation_id);
+            }
             let reported = if upstream.is_some() {
                 "mcp".into()
             } else {
@@ -929,9 +995,27 @@ impl HubBackend {
             let task = tokio::spawn(async move {
                 let _live = live;
                 let r = if let Some(route) = upstream {
+                    let refused = Arc::clone(&hub);
                     hub.execute_upstream(env, move |env, cancel| async move {
-                        match &*route {
-                            Route::Upstream(u) => u.call(env.args, env.category, cancel).await,
+                        match (&*route, composite) {
+                            (Route::Upstream(u), _) => {
+                                let r = u.call(env.args, env.category, cancel).await;
+                                if r.as_ref().is_err_and(|f| f.auth) {
+                                    refused.capabilities.auth_required(
+                                        &refused,
+                                        &u.alias,
+                                        u.generation,
+                                    );
+                                }
+                                r
+                            }
+                            (Route::Composite(_), Some((backend, ctx, ticket, outer))) => {
+                                crate::capabilities::run(
+                                    backend, ctx, env, route, ticket, outer, cancel,
+                                )
+                                .await
+                            }
+                            (Route::Composite(_), None) => unreachable!("set for every composite"),
                         }
                     })
                     .await
@@ -1639,6 +1723,9 @@ impl Backend for HubBackend {
             if let Some(id) = codemcp_prompts::help_id(uri) {
                 return self.read_help(ctx, uri, id).await;
             }
+            if uri.starts_with("codemcp://mcp/") {
+                return self.read_upstream(ctx, uri).await;
+            }
             if uri != WORKSPACE_RESOURCE {
                 return self.read_through_tool(ctx, uri).await;
             }
@@ -1657,6 +1744,41 @@ impl Backend for HubBackend {
                 json!({"uri": uri, "mimeType": "application/json", "text": text}),
             ])
         })
+    }
+
+    fn dynamic_prompts(&self, ctx: &CallCtx) -> Vec<Value> {
+        let capabilities = &self.hub.capabilities;
+        let mut out = capabilities.user_prompts();
+        out.extend(capabilities.listed_prompts(|_, def| self.may_list(ctx, def)));
+        out
+    }
+
+    fn dynamic_resources(&self, ctx: &CallCtx) -> Vec<Value> {
+        self.hub
+            .capabilities
+            .listed_resources(|_, def| self.may_list(ctx, def))
+    }
+
+    fn dynamic_templates(&self, ctx: &CallCtx) -> Vec<Value> {
+        self.hub
+            .capabilities
+            .listed_templates(|_, def| self.may_list(ctx, def))
+    }
+
+    fn has_dynamic_resource(&self, ctx: &CallCtx, uri: &str) -> bool {
+        self.hub
+            .capabilities
+            .resource_call(uri)
+            .is_some_and(|(def, _)| self.may_list(ctx, &def))
+    }
+
+    fn get_dynamic_prompt<'a>(
+        &'a self,
+        ctx: &'a CallCtx,
+        name: &'a str,
+        args: &'a serde_json::Map<String, Value>,
+    ) -> BoxFuture<'a, Option<Result<PromptOutput, ToolFailure>>> {
+        Box::pin(async move { self.dynamic_prompt(ctx, name, args).await })
     }
 
     fn get_prompt<'a>(
@@ -1697,6 +1819,88 @@ impl Backend for HubBackend {
 }
 
 impl HubBackend {
+    /// Whether a published prompt or resource is listed for the caller: the same rule as for a dynamic tool.
+    fn may_list(&self, ctx: &CallCtx, def: &ToolDef) -> bool {
+        ctx.allows(def.category) && self.visible(ctx, def, Surface::Search)
+    }
+
+    /// `prompts/get` of the owner's `user__` prompts (inert text) or of an upstream server's (a governed call).
+    async fn dynamic_prompt(
+        &self,
+        ctx: &CallCtx,
+        name: &str,
+        args: &serde_json::Map<String, Value>,
+    ) -> Option<Result<PromptOutput, ToolFailure>> {
+        let invalid = |m: String| ToolFailure {
+            code: ErrorCode::InvalidRequest.to_string(),
+            message: m,
+        };
+        let mut values = std::collections::BTreeMap::new();
+        let mut total = 0;
+        for (k, v) in args {
+            let Some(s) = v.as_str() else {
+                return Some(Err(invalid(format!("argument {k} must be a string"))));
+            };
+            total += s.len();
+            values.insert(k.clone(), s.to_owned());
+        }
+        if total > codemcp_mcp::MAX_PROMPT_ARGS_TOTAL_BYTES {
+            return Some(Err(invalid("the arguments are too long".to_owned())));
+        }
+        if let Some(rendered) = self.hub.capabilities.user_prompt(name, &values) {
+            let admitted = self
+                .hub
+                .authorize(ctx, codemcp_protocol::Category::Read)
+                .and_then(|()| {
+                    self.limiter
+                        .check(&ctx.caller, codemcp_protocol::Category::Read)
+                });
+            return Some(admitted.map_err(failure).and_then(|()| {
+                rendered
+                    .map_err(invalid)
+                    .map(|(description, text)| PromptOutput {
+                        description,
+                        messages: vec![
+                            json!({"role": "user", "content": {"type": "text", "text": text}}),
+                        ],
+                    })
+            }));
+        }
+        let def = self.hub.capabilities.prompt_call(name)?;
+        let answer = self.run(ctx, &def, Value::Object(args.clone())).await;
+        Some(answer.map_err(failure).map(|mut v| {
+            PromptOutput {
+                description: v["description"].as_str().unwrap_or_default().to_owned(),
+                messages: v["messages"]
+                    .as_array_mut()
+                    .map(std::mem::take)
+                    .unwrap_or_default(),
+            }
+        }))
+    }
+
+    /// `resources/read` of an upstream resource: a governed call, answered under the URI the caller asked for.
+    async fn read_upstream(&self, ctx: &CallCtx, uri: &str) -> Result<Vec<Value>, ToolFailure> {
+        let Some((def, args)) = self.hub.capabilities.resource_call(uri) else {
+            return Err(ToolFailure {
+                code: ErrorCode::InvalidRequest.to_string(),
+                message: "resource not found".to_owned(),
+            });
+        };
+        let upstream = args["uri"].clone();
+        let mut answer = self.run(ctx, &def, args).await.map_err(failure)?;
+        let mut contents = answer["contents"]
+            .as_array_mut()
+            .map(std::mem::take)
+            .unwrap_or_default();
+        for c in &mut contents {
+            if c["uri"] == upstream {
+                c["uri"] = json!(uri);
+            }
+        }
+        Ok(contents)
+    }
+
     /// Reads every other registered resource for the native `resources/read` through the `resource_read` tool, as the
     /// same call a tool client makes: the whole gateway pipeline (rate limit, lease, review, approval, dispatch, audit)
     /// and the host's own owner checks apply, and the answer is the same bytes with the same revision. The URI was

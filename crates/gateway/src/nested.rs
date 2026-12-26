@@ -75,6 +75,18 @@ pub struct LiveEval {
     agents: Mutex<Vec<String>>,
     /// The ticket of the call: a prompt of its code counts as the call waiting for the person.
     pub(crate) ticket: Option<Arc<crate::pending::Ticket>>,
+    /// Set when the parent is a `custom__` or `workflow__` call rather than running code.
+    pub(crate) composite: Option<CompositeStep>,
+}
+
+/// One call a composite makes.
+pub(crate) struct CompositeStep {
+    /// Exposed name of the composite.
+    pub(crate) name: String,
+    /// The binding the composite call was admitted with.
+    pub(crate) route: Arc<crate::capabilities::Route>,
+    /// Operation id of the step, once it was dispatched.
+    dispatched: std::sync::OnceLock<String>,
 }
 
 /// Waits until the flag turns true or its sender is gone (both mean: stop).
@@ -90,6 +102,52 @@ async fn flagged(mut rx: watch::Receiver<bool>) {
 }
 
 impl LiveEval {
+    /// The parent of one call of the composite that runs as `env`: the call is bound to the same window, workspace and
+    /// generation, never outlives it and is recorded as its child.
+    pub(crate) fn step(
+        env: &ExecutionEnvelope,
+        ctx: &CallCtx,
+        ticket: Option<Arc<crate::pending::Ticket>>,
+        name: String,
+        route: Arc<crate::capabilities::Route>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            operation_id: env.operation_id.clone(),
+            window: env.window_instance_id.clone(),
+            workspace: env.workspace_identity.clone(),
+            generation: env.activation_generation,
+            ctx: ctx.clone(),
+            deadline_unix_ms: env.deadline_unix_ms,
+            ended: watch::channel(false).0,
+            children: Mutex::default(),
+            total: AtomicU64::new(0),
+            agent_starts: AtomicU64::new(0),
+            agents: Mutex::default(),
+            ticket,
+            composite: Some(CompositeStep {
+                name,
+                route,
+                dispatched: std::sync::OnceLock::new(),
+            }),
+        })
+    }
+
+    /// Records that the step was dispatched as `operation_id`.
+    pub(crate) fn note_dispatched(&self, operation_id: &str) {
+        if let Some(c) = &self.composite {
+            let _ = c.dispatched.set(operation_id.to_owned());
+        }
+    }
+
+    /// The operation of a composite's step that was dispatched.
+    pub(crate) fn dispatched(&self) -> Option<&str> {
+        self.composite
+            .as_ref()?
+            .dispatched
+            .get()
+            .map(String::as_str)
+    }
+
     /// Resolves when the parent has ended (or was cancelled).
     pub async fn parent_ended(&self) {
         flagged(self.ended.subscribe()).await;
@@ -230,6 +288,7 @@ impl LiveEvals {
             agent_starts: AtomicU64::new(0),
             agents: Mutex::new(Vec::new()),
             ticket,
+            composite: None,
         });
         lock(&self.map).insert(env.operation_id.clone(), live);
         EvalGuard {

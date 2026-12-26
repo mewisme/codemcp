@@ -186,7 +186,7 @@ impl Hub {
         let policy_store = cfg.state_dir.join("permissions.json");
         let tokens = Arc::new(crate::tokens::TokenStore::open(cfg.tokens_path()));
         let plan_sessions_store = cfg.state_dir.join("plan-sessions.json");
-        let trust_store = cfg.state_dir.join("capability-trust.json");
+        let capability_state = cfg.state_dir.clone();
         let account_ttl = u64::try_from(cfg.account_ttl.as_millis()).unwrap_or(u64::MAX);
         let account_origins = cfg.account_origins.clone();
         let hub = Arc::new_cyclic(|weak: &std::sync::Weak<Hub>| Self {
@@ -231,7 +231,7 @@ impl Hub {
             grants: crate::governance::Grants::default(),
             plan_sessions: crate::plan_mode::PlanSessions::open(plan_sessions_store),
             ops: crate::operations::Operations::default(),
-            capabilities: crate::capabilities::Capabilities::open(trust_store),
+            capabilities: crate::capabilities::Capabilities::open(&capability_state),
             tickets: crate::pending::Tickets::default(),
             switches,
             nested: Arc::new(crate::nested::LiveEvals::default()),

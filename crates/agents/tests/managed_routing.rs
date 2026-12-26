@@ -228,6 +228,7 @@ fn a_childs_policy_is_never_wider_than_its_parents() {
         tools_allow: Some(vec!["read_file".into(), "search_text".into()]),
         tools_deny: vec!["delete_path".into()],
         path_layers: vec![layer(&["src/**"], &["src/**/*.ts"])],
+        capabilities: Vec::new(),
     });
     let parent = m.spawn(parent_req).unwrap();
 
@@ -237,6 +238,7 @@ fn a_childs_policy_is_never_wider_than_its_parents() {
         tools_allow: Some(vec!["read_file".into(), "write_file".into()]),
         tools_deny: vec!["rename_path".into()],
         path_layers: vec![layer(&["src/a/**"], &["src/a/**"])],
+        capabilities: Vec::new(),
     });
     let child = m.spawn(child_req).unwrap();
     let view = m.owner_get(&child.agent_id).unwrap();
