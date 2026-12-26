@@ -47,7 +47,7 @@ The page has four tabs. **Backends** lists one row per backend; opening a row sh
 | Budget per agent | the defaults of a `model-api` agent: model requests, tool calls, tokens, seconds of run time | Set budget |
 
 Confirmations, text inputs and choices are asked as dialogs on the page when you start them there, and as the editor's own Quick Pick or
-Input Box from the Command Palette (**CodeMCP: Enable Agent Backend**, **Add Model Endpoint**, and so on). Everything that removes
+Input Box from the Command Palette (**CodeMCP: Enable Agent Backend** and so on; **Add Model Endpoint** opens a profile tab). Everything that removes
 something asks first.
 
 ### The order
@@ -77,11 +77,12 @@ window. Turning it off asks first.
 
 A **profile** is one API address with its accounts and models (the gateway and the settings files call it an *endpoint*). A
 **provider** is a reusable name, protocol and address a profile is made from; it never holds a key. An **account** is one key.
-Open **Model endpoints** from the Model API backend (there is a link back).
+Open **Model endpoints** from the Model API backend (there is a link back). Profiles, custom gateways, model details and
+routing are edited in [form editor tabs](editor-ui.md#form-editor-tabs): nothing is written until you press the tab's main button.
 
 1. **Add profile**: choose a built-in provider (**OpenRouter**, **OpenAI**, **Anthropic**, **DeepSeek**, **Google Gemini**,
    **Mistral**, **xAI**, **Groq**), one of your saved providers, or a **Custom gateway**. A built-in provider needs an API key
-   before anything is created; cancelling leaves nothing behind. A custom gateway asks for a name, protocol (**OpenAI-compatible
+   before anything is created: it is asked in a masked dialog as the last step, and cancelling leaves nothing behind. A custom gateway has a name, protocol (**OpenAI-compatible
    Chat Completions**, **OpenAI-compatible Responses** or **Anthropic-compatible Messages**) and base address such as
    `https://api.example.com/v1`, and can be saved without a key: the profile then **needs a key** and takes no part in routing
    until it has one. `https` is required (plain `http` only for this computer's own addresses); no user name, password, query or
@@ -100,9 +101,10 @@ Open **Model endpoints** from the Model API backend (there is a link back).
    model** by hand with its context window, largest answer, what it supports (tools, images, thinking) and the effort levels you
    verified with the provider (empty: unknown; `none`: the model takes no effort).
 5. **Test the endpoint** checks the address and the key with a request that sends no prompt.
-6. **Set models** (**Configure routing**): for each kind of work (`light`, `coding`, `reasoning`, `multimodal`) search the
+6. **Set models**: each kind of work (`light`, `coding`, `reasoning`, `multimodal`) has its own routing tab. Search the
    available models, add up to 8 profile/model pairs, order them with the move buttons, choose each one's effort and **Save
-   routing**; **Cancel** drops the edit. A save is refused if the routing changed elsewhere in the meantime. An empty list means
+   routing**; **Discard changes** drops the edit. Refreshing models saves nothing. If the routing changed elsewhere in the
+   meantime, nothing is written and the tab shows the difference. An empty list means
    the gateway chooses: models you routed for other work, models you added by hand, then listed models known to accept tools. A
    spawn's `workload` picks the list; its `model` and `effort` override it.
    **Effort** defaults to **Auto** and offers only the levels the model is known to have. The default effort is applied only to

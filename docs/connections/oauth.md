@@ -53,7 +53,8 @@ local endpoint, and a connection's principal (`oauth:<id>`) is distinct per gran
   Registration is lenient: a client that asks for a client secret, other grant types or unknown scopes is answered with what
   CodeMCP supports (a public client with PKCE and no secret), not refused.
 * Connectors that cannot register themselves and ask for an OAuth client ID and secret (for example Gemini's custom MCP
-  connector) use an **owner-created client**: in the OAuth page choose *Create client*, enter the redirect URI the connector
+  connector) use an **owner-created client**: in the OAuth page choose *Create client* (it opens a
+  [form editor tab](../guides/editor-ui.md#form-editor-tabs); you confirm before anything is created), enter the redirect URI the connector
   shows, then paste the client ID and secret into the connector. The secret is shown once and only its hash is stored. Such a
   client authenticates with `client_secret_basic` or `client_secret_post` on every token request and appears as a *Known
   client* in the approval page. Deleting it revokes its grants.

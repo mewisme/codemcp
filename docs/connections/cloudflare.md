@@ -27,7 +27,8 @@ different scheme, and an unknown `Host` is refused (403) before any router sees 
    hostname you will use. The route's service can be any HTTP URL (for example `http://localhost:80`): the connector never
    contacts it. Services that are not HTTP(S)/WebSocket or `http_status:N` (TCP, SSH, RDP, Unix sockets, bastion, private
    network) make the **whole** configuration unusable here; the previous valid one stays in force.
-2. Settings (`codemcp.cloudflare.named.*`): `hostname`, `authMode`, and for `access`: `teamDomain`
+2. Settings (`codemcp.cloudflare.named.*`, edited with **Edit** on **Control Center → Connections → Cloudflare Named**, which opens a
+   [form editor tab](../guides/editor-ui.md#form-editor-tabs)): `hostname`, `authMode`, and for `access`: `teamDomain`
    (`<team>.cloudflareaccess.com`), `audience` (the Access AUD tag), `allowedCallers` (emails or service-token client IDs),
    `scopes` (default `["read"]`), optional `allowedOrigins`. Store the token with **CodeMCP: Cloudflare: Set Named Tunnel
    Token**, then enable `codemcp.cloudflare.named.enabled`.

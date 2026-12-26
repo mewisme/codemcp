@@ -31,7 +31,9 @@ chạy được từ tệp của dự án chỉ dùng trong workspace VS Code đ
 CodeMCP chỉ nói MCP `2026-07-28`; máy chủ cũ hơn bị báo là không tương thích. `auth` là `none`, `bearer`, `header`,
 `env` hoặc `oauth`. Tệp chỉ chứa tham chiếu (`credentialRef`), không bao giờ chứa bí mật.
 
-1. **Thêm** hoặc **Nhập** máy chủ, hoặc tìm bằng **Tìm trong registry**.
+1. **Thêm** hoặc **Nhập** máy chủ, hoặc tìm bằng **Tìm trong registry**. Thêm và sửa máy chủ diễn ra trong một
+   [tab trình sửa biểu mẫu](editor-ui.md#tab-trình-sửa-biểu-mẫu); **Xem lại thay đổi** hiện diff của tệp trước khi ghi, và lưu không
+   bao giờ tin cậy, kết nối hay chạy máy chủ.
 2. **Xem lại và tin cậy**: hiện đúng lệnh hoặc URL và digest của định nghĩa. Mọi thay đổi đều cần tin cậy lại.
 3. Đặt thông tin xác thực hoặc **Cấp quyền**. Với OAuth, trình duyệt mở trang của nhà cấp quyền; sau khi đồng ý, chép địa
    chỉ trình duyệt được chuyển về (bản thân trang đó không tải được) rồi dán vào trình soạn thảo. **Đăng xuất** thu hồi quyền
@@ -55,7 +57,7 @@ bạn (giữ trong bộ nhớ). Chi tiết máy chủ hiện prompt, tài nguyê
 
 Công cụ và quy trình của dự án chỉ chạy sau khi bạn tin cậy. Chọn hồ sơ đang dùng bằng **Chọn hồ sơ**, hoặc đặt
 `defaultProfile` trong `settings` của `capabilities.json`. Lựa chọn được nhớ theo từng workspace. Danh sách `include` không có
-`execute` sẽ chặn cả việc chạy code, còn `capabilities.json` không đọc được thì chỉ còn các công cụ cố định. Nội dung rule là dữ liệu từ tệp: không đổi được chính sách công cụ
+`execute` sẽ chặn cả việc chạy code, còn `capabilities.json` không đọc được thì chỉ còn các công cụ cố định (`search`, `execute`, `approval_wait`, `workspace_info` và các công cụ vòng đời của managed agent). Nội dung rule là dữ liệu từ tệp: không đổi được chính sách công cụ
 hay quyền. Skill theo [Memory và skill](memory-and-skills.md); `.cm/skills` và `~/.cm/skills` cũng được đọc.
 
 ## Khi có gì không chạy

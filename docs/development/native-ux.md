@@ -38,11 +38,11 @@ Legend: **Kept** = non-modal notification; **QP** = confirmation dialog (`confir
 | Only the active window can deactivate itself | notification | no | outcome | Kept |
 | Status row detail (`showInformationMessage`) | notification | no | explains a state | Kept |
 | Restart gateway | was modal | yes (interrupts requests, token changes) | tasks marked interrupted, token changes, workspace unchanged | QP: Cancel default, `Restart gateway` |
-| Named Tunnel token (`showInputBox`, password) | Input Box | no | what is stored where | Input; **fallback only**: the command opens Control Center → Connections → Cloudflare Named and uses this box only if the page cannot open |
+| Named Tunnel token (`showInputBox`, password) | Input Box | no | what is stored where | Input |
 | Quick Tunnel start | was modal | exposes the endpoint publicly | public URL, token, who can read files, no uptime guarantee | QP: states the risk at action time |
 | Missing `cloudflaredPath` (`showErrorMessage`) | notification | no | what to set | Kept |
 | Quick Tunnel started, Copy Token (`showInformationMessage`) | notification | no | URL and how to use the token | Kept |
-| OpenAI tunnel ID / API key (`showInputBox`) | Input Box | no | what is stored where, validated | Input; **fallback only**: the command opens Control Center → Connections → OpenAI first |
+| OpenAI tunnel ID / API key (`showInputBox`) | Input Box | no | what is stored where, validated | Input |
 | Copy local MCP connection | was modal | exposes a bearer token | who can use it, it changes on restart | QP |
 | Enable Named Tunnel | was modal | exposes the endpoint publicly | Access policy requirement | QP |
 | Generic outcome notification (`showInformationMessage`) | notification | no | outcome | Kept |
@@ -144,7 +144,7 @@ calls of its own, it uses the same `confirmPick` and notification helpers.
 | Turn OAuth off, change the public URL, No authentication, Revoke, Revoke all (`confirmPick`) | dialog | yes (clients lose access, or the endpoint loses its token) | what stops working and what does not; Cancel is the default | QP |
 | Authorized clients list, pending connection list, authentication mode (`flow.choose`) | Quick Pick | revoke is a chosen action followed by a confirmation | one line per client with identity, scopes and times | Native |
 | OAuth outcome and refusal messages (`flow.info` / `flow.warn`) | notification | no | outcome | Kept |
-| New connector client: name and redirect URI (`showInputBox`), the one-time client ID and secret (`flow.choose`, a line copies its value and the list stays open until Escape), Delete connector client (`confirmPick`) | Input Box / Quick Pick | delete: yes (its connections stop working) | the client ID and secret are shown only once; delete names the client and what stops | Native |
+| New connector client (form editor tab; the one-time client ID and secret in its reveal dialog), Delete connector client (`confirmPick`) | editor tab / dialog | delete: yes (its connections stop working) | the client ID and secret are shown only once; delete names the client and what stops | Kept |
 
 ## `src/ui/telegram-vscode.ts`
 
@@ -212,11 +212,13 @@ Routine configuration is now edited in Control Center forms (`docs/guides/editor
 | Managed agents: Enable / Disable (terms), Check readiness | the terms are accepted natively; the readiness check runs for about 30 seconds behind a progress notification |
 | Permission modes | each preset is a deliberate choice with its own confirmation where it widens access |
 | Set HTTPS URL (OAuth) | OAuth backend semantics are unchanged; the existing validated Input Box is kept |
-| Named token / OpenAI key Input Boxes | fallback when the Control Center cannot open |
+| Named token / OpenAI key / Telegram bot token | secrets are asked in a masked dialog (on the page, or an Input Box), never a form field |
 | Old commands `managed.configureConnector`, `managed.chooseBrowser`, `managed.setProfile`, `managed.setMaxAgents` | removed; the same settings are per-backend actions on the cards of the Agent backends page |
 
-Converted to page forms: OpenAI tunnel ID, enabled and API key; the whole Named Tunnel configuration; Local MCP; every browser and sign-in-check setting; the managed
-agents connector name and agents at once; all other `codemcp.*` settings (Settings page).
+Inline page forms: OpenAI tunnel ID and enabled; Local MCP; every browser and sign-in-check setting; the managed
+agents connector name and agents at once; all other `codemcp.*` settings (Settings page). Objects edited as a whole, including
+the Named Tunnel configuration, open [form editor tabs](webview-components.md#form-editors), whose confirmations and secret
+prompts are dialogs on that tab.
 
 ## `src/ui/change-diff.ts`
 

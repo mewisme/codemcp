@@ -60,9 +60,12 @@ Một **profile** là một địa chỉ API cùng các tài khoản và model c
 **Provider** là tên, giao thức và địa chỉ dùng lại được để tạo profile; provider không bao giờ giữ key. **Tài khoản** là một
 key. Mở **Model endpoints** từ backend Model API (có liên kết quay lại).
 
+Profile, custom gateway, chi tiết model và routing được sửa trong [tab trình sửa biểu mẫu](editor-ui.md#tab-trình-sửa-biểu-mẫu):
+không ghi gì cho đến khi bạn bấm nút chính của tab.
+
 1. **Add profile**: chọn provider có sẵn (**OpenRouter**, **OpenAI**, **Anthropic**, **DeepSeek**, **Google Gemini**,
    **Mistral**, **xAI**, **Groq**), một provider bạn đã lưu, hoặc **Custom gateway**. Provider có sẵn cần API key trước khi
-   tạo bất cứ thứ gì; hủy thì không để lại gì. Custom gateway hỏi tên, giao thức (**OpenAI-compatible Chat Completions**,
+   tạo bất cứ thứ gì: key được hỏi trong hộp thoại che nội dung ở bước cuối, hủy thì không để lại gì. Custom gateway có tên, giao thức (**OpenAI-compatible Chat Completions**,
    **OpenAI-compatible Responses** hoặc **Anthropic-compatible Messages**) và địa chỉ gốc như `https://api.example.com/v1`,
    và lưu được khi chưa có key: profile khi đó **cần key** và chưa tham gia định tuyến. Bắt buộc `https` (`http` thường chỉ
    cho địa chỉ của chính máy này); không user name, mật khẩu, query hay fragment; redirect không bao giờ được theo.
@@ -80,9 +83,9 @@ key. Mở **Model endpoints** từ backend Model API (có liên kết quay lại
    lời lớn nhất, khả năng (tools, images, thinking) và các mức effort bạn đã kiểm chứng với provider (để trống: chưa rõ;
    `none`: model không nhận effort).
 5. **Test the endpoint** kiểm tra địa chỉ và key bằng một request không gửi prompt.
-6. **Set models** (**Configure routing**): với mỗi loại công việc (`light`, `coding`, `reasoning`, `multimodal`) tìm trong
+6. **Set models**: mỗi loại công việc (`light`, `coding`, `reasoning`, `multimodal`) có tab routing riêng. Tìm trong
    các model khả dụng, thêm tối đa 8 cặp profile/model, sắp thứ tự bằng nút di chuyển, chọn effort từng cái rồi **Save
-   routing**; **Cancel** bỏ thay đổi. Lưu bị từ chối nếu định tuyến đã bị đổi ở nơi khác trong lúc đó. Danh sách trống nghĩa
+   routing**; **Bỏ thay đổi** hủy chỉnh sửa. Làm mới model không lưu gì. Nếu định tuyến đã bị đổi ở nơi khác trong lúc đó thì không ghi gì và tab hiện khác biệt. Danh sách trống nghĩa
    là gateway chọn: model bạn đã định tuyến cho loại việc khác, model thêm bằng tay, rồi model trong danh sách được biết là
    nhận tools. `workload` của spawn chọn danh sách; `model` và `effort` của nó ghi đè.
    **Effort** mặc định là **Auto** và chỉ đưa ra các mức model được biết là có. Effort mặc định chỉ áp dụng cho model nhận

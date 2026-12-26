@@ -122,12 +122,13 @@ English is source and default; `vi` ships. VS Code picks the language.
 
 ## Webviews (React)
 - React 19 + Vite + Tailwind v4 + shadcn/ui on **Radix only** (no `@base-ui/*`, no Next.js nuqs adapter; tests and `verify-vsix` enforce it). `@/` = `extensions/codemcp/src`; `import { cn } from "cn"`.
-- Entries: `control-center`, `approval-detail`, `browser-viewer`, `sidebar`. A new page goes in `ENTRIES` (`vite.config.mts`), `scripts/bundle.mjs` and `scripts/verify-vsix.mjs`.
+- Entries: `control-center`, `approval-detail`, `browser-viewer`, `sidebar`, `form-editor`. A new page goes in `ENTRIES` (`vite.config.mts`), `scripts/bundle.mjs` and `scripts/verify-vsix.mjs`.
 - Host is the authority: pages render host-built `Shell/Page/Block` snapshots (`ui/presentation/blocks.ts`) and send only decoded `WebviewMessage` shapes. Types-only imports from host code.
 - Buttons send only wire ids matching `TARGET` (`presentation/protocol.ts`, `wire-ids.ts`, `targets.ts`); never widen it or decode page values. The sidebar sends back only opaque action keys.
 - Connection state/wording comes only from `presentation/channels.ts` `channelFacts`; all four channels are always listed.
 - `choose` dialog for multiple answers, `confirm` for risk (Cancel focused); both resolve once (`ui/dialog-types.ts`). `.cc-rows`/`.cc-list` share one subgrid (`theme/console.css`). Colours/sizes only from `theme/tokens.css`.
-- Layout (`control-center/layout-widths.ts`, `test/layout-contract.test.ts`): width ≥ 640 (below that only the outer container scrolls), content ≤ 1440; compact 640–859, side-by-side from 860; container queries first; prose/forms at `--ds-reading-width`. Visual QA at 640 and 1440 only.
+- Layout (`control-center/layout-widths.ts`, `test/layout-contract.test.ts`): width ≥ 640 (below that only the outer container scrolls), content ≤ 1440; compact 640–859, side-by-side from 860; container queries first. Only long prose is held to `--ds-reading-width`; forms and rows use the width there is. Visual QA at 640 and 1440 only.
+- Form editors (`ui/editors/**`, `webview/editor/**`): a form that creates or changes a whole object is a tab over `codemcp://forms/<kind>/<id>.cmform`, not an inline page form. Apply is manual (footer button, Ctrl+S): never write from save/close/blur/backup callbacks or make the document dirty. Drafts live in host memory (30 min after close) and never hold secrets: ask those with `dialogs.input`, show one-time values with `dialogs.reveal`. Risky changes return `review` and need their own click. One writer per target: the adapter calls the existing host operation. To add a kind: `EDITOR_KINDS` (`protocol.ts`), an `EditorAdapter` in `ui/editors/kinds` (strict `decode`, `revision`, `home` page for the draft list), `service.register` (`ui/panels.ts`), a form in `webview/editor/kinds` listed in `FORMS`, `en`/`vi` strings, tests.
 - Add components with `pnpm dlx shadcn@latest add <item> -y -o` inside `extensions/codemcp`, then grep for `base-ui`. See `docs/development/webview-components.md`.
 
 ## Brand (CodeMCP Monogram 06)

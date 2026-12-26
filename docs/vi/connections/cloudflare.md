@@ -38,7 +38,7 @@ Chỉ coi hostname sẵn sàng khi `ready`. Khi đổi config, gateway chạy co
 
 ### Cấu hình bằng giao diện editor
 
-Vào **Control Center → Connections → Cloudflare Named**. Hostname, auth mode và các trường Access được gộp vào **một form**; không cần chuỗi native prompt. Token connector có thao tác riêng **Set token** / **Update** / **Delete** trong hộp thoại che nội dung, được lưu trong SecretStorage và không hiện lại. Token thay thế bị Cloudflare từ chối hoặc không kết nối được sẽ không được giữ (token cũ được khôi phục), và **Delete** hỏi trước.
+Vào **Control Center → Connections → Cloudflare Named**. Hostname, auth mode và các trường Access nằm trong **một tab trình sửa biểu mẫu** mở bằng **Sửa** ([Editor UI](../guides/editor-ui.md#tab-trình-sửa-biểu-mẫu)); không cần chuỗi native prompt. Token connector có thao tác riêng **Set token** / **Update** / **Delete** trong hộp thoại che nội dung, được lưu trong SecretStorage và không hiện lại. Token thay thế bị Cloudflare từ chối hoặc không kết nối được sẽ không được giữ (token cũ được khôi phục), và **Delete** hỏi trước.
 
 Mode mặc định là **Access**; form không tự chuyển hostname sang OAuth. Bật tunnel bị chặn nếu thiếu token hoặc hostname; Access mode còn yêu cầu team domain, AUD, ít nhất một allowed caller và một nhóm tool. Trước khi bật sẽ có xác nhận.
 

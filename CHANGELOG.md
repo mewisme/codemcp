@@ -4,6 +4,11 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 
 ## Unreleased
 
+### Changed
+
+- **Forms open in their own editor tabs**: Bearer tokens, endpoint profiles, custom gateways, model details, model routing, the Cloudflare Named Tunnel, OAuth connector clients and MCP servers are each edited in a tab instead of inline forms and chains of prompts. Nothing is written until you press the tab's button or Ctrl+S (Cmd+S); Auto Save and Save All apply nothing. Risky changes show what is in use and what is proposed before a separate confirmation, secrets are asked in masked dialogs, and if the saved values changed meanwhile the tab compares them instead of overwriting.
+- **Drafts**: an unapplied form tab keeps its draft in memory for 30 minutes after it closes; the page it belongs to offers to continue or discard it. A window reload discards drafts.
+
 ### Added
 
 - **Upstream MCP servers**: CodeMCP can connect to MCP 2026-07-28 servers defined in `mcp.json` under `.agents`, `.cm` and `~/.cm` (STDIO and Streamable HTTP, older protocol versions are refused). A server does nothing until you trust its exact definition; its tools appear as `mcp__<server>_<tool>` in direct and code mode and go through the same approval, audit and call history as built-in tools. A call whose outcome cannot be known is reported as unknown and never retried. Upstream resources and prompts, OAuth sign-in and per-spawn delegation to managed agents are included.

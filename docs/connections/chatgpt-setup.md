@@ -86,7 +86,10 @@ The Cloudflare tunnel **UUID**, **tunnel name**, **run token**, **public hostnam
 | **Allowed callers** | Not applicable | Access-mode email/service-token allow-list. |
 | **Tool categories exposed** | Not applicable in OAuth mode | OAuth's own scopes govern permissions. |
 | **Allowed browser origins** | Leave empty | Only needed for separately allowed browser origins. |
-| **Connect the Cloudflare Named Tunnel** | On | Save the form and confirm public exposure. |
+| **Connect the Cloudflare Named Tunnel** | On | Switch it on after saving the fields, and confirm public exposure. |
+
+**Edit** on that tab opens the Named Tunnel form editor for the hostname and access fields; the token and the on/off switch stay
+on the Connections page.
 
 The tunnel may show **Waiting for remote configuration** until its public hostname route is configured in Cloudflare. **Ready** means the connector registered and received routes, **not** that ChatGPT successfully connected.
 

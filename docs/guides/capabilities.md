@@ -32,7 +32,9 @@ may hold `mcp.json`, `capabilities.json` (settings), `capabilities.lock.json`, a
 CodeMCP speaks MCP `2026-07-28` only; an older server is reported as incompatible. `auth` is `none`, `bearer`, `header`,
 `env` or `oauth`. A file holds a reference (`credentialRef`), never a secret.
 
-1. **Add** or **Import** a server, or find one with **Search registry**.
+1. **Add** or **Import** a server, or find one with **Search registry**. Adding and editing a server happen in a
+   [form editor tab](editor-ui.md#form-editor-tabs); **Review change** shows the file diff before anything is written, and saving
+   never trusts, connects or runs a server.
 2. **Review and trust** it: the exact command or URL and the definition digest are shown. Any change needs trust again.
 3. Give it its credential (**Set credential**) or **Authorize** it. For OAuth the browser opens the issuer's page; after you
    approve, copy the address the browser was sent back to (the page itself does not load) and paste it into the editor.
@@ -57,7 +59,7 @@ to copy.
 
 Tools and workflows from a project run only after you trust them. Choose the active profile with **Select profile**, or name
 a `defaultProfile` under `settings` in `capabilities.json`. A choice is remembered per workspace. An `include` list without
-`execute` also stops code runs, and a `capabilities.json` that cannot be read leaves only the fixed tools. Rule texts are data from files: they cannot change tool policy
+`execute` also stops code runs, and a `capabilities.json` that cannot be read leaves only the fixed tools (`search`, `execute`, `approval_wait`, `workspace_info` and the lifecycle tools of a managed agent). Rule texts are data from files: they cannot change tool policy
 or permissions. Skills follow [Skills, context and memory](memory-and-skills.md); `.cm/skills` and `~/.cm/skills` are read too.
 
 ## When something does not work

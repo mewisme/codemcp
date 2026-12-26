@@ -25,7 +25,8 @@ Quick Tunnel and a Cloudflare Named Tunnel in OAuth mode; the OpenAI tunnel and 
 while the **Bearer token** switch on the Sign-in tab is on (see [authentication methods](oauth.md#authentication-methods)).
 Creating a token never changes that switch.
 
-* **Create.** Name the application and choose its **connections** (**Local**, **Quick Tunnel**, **Cloudflare Named Tunnel**),
+* **Create.** **New token** opens a [form editor tab](../guides/editor-ui.md#form-editor-tabs), and creating is confirmed
+  after a review of what the token may do. Name the application and choose its **connections** (**Local**, **Quick Tunnel**, **Cloudflare Named Tunnel**),
   **permissions** (`read`, `write`, `execute`, `network`, `control`) and **expiry**: 24 hours (the default, with `read` on
   the local connection), 7 days, 30 days or a custom date and time up to 366 days away. The full value (`cmcp_…`) is shown
   once, in a dialog where you can copy it. Only a hash is stored, so it cannot be read again. At most 64 records.

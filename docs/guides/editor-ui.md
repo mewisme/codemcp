@@ -83,23 +83,56 @@ survive.
 
 ## Forms
 
-Routine configuration is edited on the page, not through a chain of Input Boxes. A form is described by the host (the registry in
-`src/ui/forms/registry.ts`); the page draws it from text nodes and can answer only with field ids the host listed.
+Routine configuration is edited on a page, not through a chain of Input Boxes. There are two places: **form editor tabs** for
+objects you create or change as a whole, and **inline settings** on the Control Center pages for single values.
 
-- **Where forms are**: Connections → OpenAI, Cloudflare Named and Local MCP; Browser; Agent backends (account sign-in checks); Managed Agents (connector,
-  agents at once); Settings (all 36 active settings, searchable).
+### Form editor tabs
+
+These open in their own editor tab: **Bearer tokens** (create, edit), **endpoint profiles**, **custom gateways**, **model
+details**, **model routing** (one tab per kind of work), the **Cloudflare Named Tunnel** (hostname and access policy), **OAuth
+connector clients** (create) and **MCP servers** (add, edit). The same object opened from two places shows the same tab; for a
+new object, CodeMCP first offers to continue an unfinished draft. A tab is a view over values held by the extension, not a
+file: there is nothing on disk to open.
+
+- **Manual apply.** Nothing is written until you press the main button in the footer or **Ctrl+S** (**Cmd+S** on macOS) while
+  the tab is active. Auto Save, **Save**, **Save All**, switching tabs, hiding, closing and reloading apply nothing, and the tab
+  never shows VS Code's dirty dot: it says **Not applied** beside the title instead.
+- **Review and confirm.** A change that needs a decision (creating a token or an OAuth client, widening a token, moving the
+  address of a profile or gateway, a risky Named Tunnel change, any MCP server write, which shows the file diff) first shows
+  what is in use and what is proposed, with **Back** and a confirm button. Ctrl+S never presses the confirm button.
+- **Drafts.** What you type is kept in the extension host's memory, never on disk. Closing a tab (Tab X, **Close All**) keeps an
+  unapplied draft for **30 minutes**; **Close** in the tab or **Ctrl+W** (**Cmd+W**) asks whether to keep or discard it. The
+  page the editor belongs to lists **Drafts in this window** with **Continue editing** and **Discard draft**. Reloading the
+  window loses every draft, and removing a workspace folder drops the drafts that belonged to it.
+- **Changed elsewhere.** If the saved values changed since the tab started, nothing is written: the tab compares them and offers
+  **Load current** or **Keep my changes**.
+- **Secrets** are never typed into a tab. A key or token is asked in a short masked dialog at the step that uses it, and a new
+  token or client secret is shown once in a dialog with a copy button, even if the tab was closed meanwhile. A draft refuses
+  values that look like a credential.
+- **Partial writes** are reported: when only some fields were saved, the tab says which ones and keeps the rest in the draft.
+
+### Inline settings
+
+Everything else stays on its page: Connections → **OpenAI** (enable, tunnel ID) and **Local MCP**, **Browser**, account
+sign-in checks in Agent backends, the connector name and agents at once, and **Settings** (every `codemcp.*` setting,
+searchable). On the **Cloudflare Named** tab the on/off switch stays inline and **Edit** opens the form editor; Settings shows
+the same switch and a summary, and a search for one of its fields leads there.
+
+A form is described by the host (the registry in `src/ui/forms/registry.ts`); the page draws it from text nodes and can answer
+only with field ids the host listed.
+
 - **Draft rules**: nothing is saved while typing. A field edited and not saved is marked *(edited)*; a refresh from the editor, the
   gateway or `settings.json` updates untouched fields and never replaces what you are typing, the focus or the caret (it waits while an
   input method is composing). **Save** sends only the edited fields and shows *Saved* only after the host has written and read each
   value back; **Cancel** drops the edits; **Reset to default** is per field. Enter saves from a text field.
-- **A change made elsewhere** while a form is open (for example in `settings.json`, another window, or after a secret changed) is flagged on the field with
+- **A change made elsewhere** while a form is open (for example in `settings.json` or another window) is flagged on the field with
   *Use the new value* / *Keep mine*, and Save refuses rather than overwriting; *Save only the fields that did not change elsewhere* saves the rest.
-- **Secrets** (OpenAI API key) show only *Stored* / *Not stored* (the Named Tunnel token has its own dialog on the Named tab). Typing a new value replaces the stored one on Save;
-  an empty box keeps it; **Remove…** asks first. The typed value exists only in the page's memory until Save, Cancel, leaving the section or closing the page; it is not part of the saved page state and is never drawn back.
-- **Asked first**: turning the Named Tunnel on, allowing private-network browsing, removing a secret. These use the same native confirmation (Cancel is the default) as before.
-- **Not atomic**: settings and secrets are separate stores, so a save applies secrets first and `enabled` switches last, stops at the first failure and says which fields were applied and which were not.
+- **Secrets** (OpenAI API key, Named Tunnel token, Telegram bot token) are not fields: the page shows whether one is stored and
+  asks for a new one in a masked dialog; removing one asks first. `CodeMCP: Cloudflare: Set Named Tunnel Token` and
+  `CodeMCP: OpenAI Tunnel: Set ID and API Key` use the same dialogs (the OpenAI one asks for the tunnel ID too when none is set).
+- **Asked first**: turning the Named Tunnel on, allowing private-network browsing, removing a secret. These use a confirmation with Cancel as the default.
+- **Not atomic**: settings and secrets are separate stores, so a save applies `enabled` switches last, stops at the first failure and says which fields were applied and which were not.
 - **Not forms** (kept, with their own confirmations): permission modes, turning managed agents on or off, Quick Tunnel, copying a connection or token, revoking grants, and the OS file pickers.
-- **Native fallback**: `CodeMCP: Cloudflare: Set Named Tunnel Token` and `CodeMCP: OpenAI Tunnel: Set ID and API Key` open the form; the native password box is used only if the Control Center cannot open.
 
 ## OAuth connections (MCP clients)
 
@@ -207,7 +240,7 @@ Captured problems are kept in memory only (at most 50) and are dropped when the 
 | Runtimes & downloads | `codemcp.eval.bun.enabled`, `.releaseChannel`, `.version`; `codemcp.eval.python.enabled`, `.interpreter`; `codemcp.assets.autoDownload`, `.updateCheckIntervalHours` ([Runtimes & Assets](runtimes-and-assets.md)) |
 | Browser & accounts | `codemcp.browser.privateMode`, `codemcp.browser.agentMode`, `codemcp.browser.allowPrivateNetwork`, `codemcp.providers.verifyInContext` |
 
-The Control Center → Settings page edits all 36 active settings at the user level (never at workspace level; a workspace value that would override one is reported, not ignored) and lists the three deprecated keys read-only with their reason. It keeps no settings of its own; `CodeMCP: Open Settings` still opens the editor's Settings UI.
+The Control Center → Settings page edits all 36 active settings at the user level (never at workspace level; a workspace value that would override one is reported, not ignored; the Named Tunnel fields are edited in their form tab) and lists the three deprecated keys read-only with their reason. It keeps no settings of its own; `CodeMCP: Open Settings` still opens the editor's Settings UI.
 
 ## Approvals
 

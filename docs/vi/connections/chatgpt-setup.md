@@ -104,7 +104,10 @@ Mở **Control Center → Connections → Cloudflare Named**:
 | **Allowed callers** | Không cần | Danh sách email/service token dành riêng cho Access mode. |
 | **Tool categories exposed** | Không áp dụng ở OAuth mode | Quyền của OAuth do scopes của CodeMCP quyết định. |
 | **Allowed browser origins** | Để trống | Chỉ thêm origin HTTPS khi có lý do cụ thể. |
-| **Connect the Cloudflare Named Tunnel** | **On** | Save và xác nhận bật kết nối công khai. |
+| **Connect the Cloudflare Named Tunnel** | **On** | Lưu các field xong rồi bật công tắc và xác nhận kết nối công khai. |
+
+**Sửa** ở tab đó mở trình sửa biểu mẫu Named Tunnel cho hostname và các field truy cập; token và công tắc bật/tắt vẫn nằm trên
+trang Connections.
 
 Khi route chưa thiết lập, trạng thái có thể là **Waiting for remote configuration**. **Ready** chỉ có nghĩa connector đã đăng ký và nhận route từ Cloudflare, **chưa đảm bảo** URL từ Internet hoạt động.
 

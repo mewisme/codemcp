@@ -17,7 +17,8 @@ Tunnel và Cloudflare Named Tunnel ở chế độ OAuth; OpenAI tunnel và Clou
 động khi công tắc **Bearer token** ở tab Sign-in đang bật (xem [phương thức xác thực](oauth.md#phương-thức-xác-thực)).
 Tạo token không bao giờ đổi công tắc này.
 
-* **Tạo.** Đặt tên ứng dụng và chọn **kết nối** (**Local**, **Quick Tunnel**, **Cloudflare Named Tunnel**), **quyền** (`read`,
+* **Tạo.** Nút tạo token mở một [tab trình sửa biểu mẫu](../guides/editor-ui.md#tab-trình-sửa-biểu-mẫu), và việc tạo được xác
+  nhận sau khi xem lại quyền của token. Đặt tên ứng dụng và chọn **kết nối** (**Local**, **Quick Tunnel**, **Cloudflare Named Tunnel**), **quyền** (`read`,
   `write`, `execute`, `network`, `control`) và **thời hạn**: 24 giờ (mặc định, với `read` trên kết nối cục bộ), 7 ngày,
   30 ngày hoặc ngày giờ tùy chọn, xa nhất 366 ngày. Giá trị đầy đủ (`cmcp_…`) chỉ hiện một lần trong hộp thoại có nút sao
   chép. Chỉ lưu mã băm nên không đọc lại được. Tối đa 64 bản ghi.

@@ -73,16 +73,49 @@ Dữ liệu (agent, account, browser, gateway, audit, review, skill, memory) ch�
 
 ## Forms
 
-Cấu hình thường chỉnh trực tiếp trên Control Center, không nối chuỗi Input Box. Host mô tả form từ `src/ui/forms/registry.ts`; page render text nodes và chỉ trả field IDs được host cho phép.
+Cấu hình thường chỉnh trên trang, không nối chuỗi Input Box. Có hai nơi: **tab trình sửa biểu mẫu** cho đối tượng được tạo
+hoặc đổi trọn vẹn, và **thiết lập tại chỗ** trên các trang Control Center cho từng giá trị.
 
-- **Vị trí form:** Connections → OpenAI/Cloudflare Named/Local MCP; Browser; Agent backends (kiểm tra đăng nhập của account); Agent backends (connector name của từng web backend và, trong More settings, số agent chạy cùng lúc); Settings (36 active settings, searchable).
+### Tab trình sửa biểu mẫu
+
+Các mục sau mở thành tab editor riêng: **Bearer token** (tạo, sửa), **profile endpoint**, **custom gateway**, **chi tiết
+model**, **routing model** (mỗi loại công việc một tab), **Cloudflare Named Tunnel** (hostname và chính sách truy cập),
+**OAuth connector client** (tạo) và **máy chủ MCP** (thêm, sửa). Cùng một đối tượng mở từ hai nơi dùng chung một tab; khi tạo
+mới, CodeMCP hỏi trước có muốn tiếp tục bản nháp dở không. Tab chỉ hiển thị giá trị do extension giữ, không phải tệp: trên
+đĩa không có gì để mở.
+
+- **Áp dụng thủ công.** Không ghi gì cho đến khi bạn bấm nút chính ở chân tab hoặc **Ctrl+S** (**Cmd+S** trên macOS) khi tab
+  đang hoạt động. Auto Save, **Save**, **Save All**, chuyển tab, ẩn, đóng và reload không áp dụng gì; tab không hiện chấm
+  "chưa lưu" của VS Code mà ghi **Chưa áp dụng** cạnh tiêu đề.
+- **Xem lại và xác nhận.** Thay đổi cần quyết định (tạo token hoặc OAuth client, mở rộng token, đổi địa chỉ của profile hay
+  gateway, thay đổi rủi ro của Named Tunnel, mọi lần ghi máy chủ MCP kèm diff tệp) hiện giá trị đang dùng và giá trị đề xuất,
+  với nút **Back** và nút xác nhận. Ctrl+S không bao giờ bấm nút xác nhận.
+- **Bản nháp.** Nội dung đang gõ nằm trong bộ nhớ của extension host, không ghi ra đĩa. Đóng tab (nút X, **Close All**) giữ
+  bản nháp chưa áp dụng trong **30 phút**; nút **Đóng** trong tab hoặc **Ctrl+W** (**Cmd+W**) hỏi giữ hay bỏ. Trang tương
+  ứng liệt kê **Bản nháp trong cửa sổ này** với **Tiếp tục sửa** và **Bỏ nháp**. Reload window làm mất mọi bản nháp; gỡ một
+  thư mục workspace thì bản nháp thuộc thư mục đó bị bỏ.
+- **Bị đổi ở nơi khác.** Nếu giá trị đã lưu thay đổi kể từ khi bắt đầu sửa thì không ghi gì: tab so sánh và cho chọn
+  **Tải bản hiện tại** hoặc **Giữ thay đổi của tôi**.
+- **Secret** không bao giờ gõ trong tab. Key hay token được hỏi trong hộp thoại che nội dung đúng ở bước cần dùng; token hoặc
+  client secret mới chỉ hiện một lần trong hộp thoại có nút copy, kể cả khi tab đã đóng. Bản nháp từ chối giá trị trông giống
+  thông tin xác thực.
+- **Ghi một phần** được báo rõ: khi chỉ lưu được vài field, tab nêu tên và giữ phần còn lại trong bản nháp.
+
+### Thiết lập tại chỗ
+
+Phần còn lại vẫn nằm trên trang: Connections → **OpenAI** (bật, tunnel ID) và **Local MCP**, **Browser**, kiểm tra đăng nhập
+account trong Agent backends, connector name và số agent chạy cùng lúc, và **Settings** (mọi `codemcp.*` setting, tìm kiếm
+được). Ở tab **Cloudflare Named**, công tắc bật/tắt vẫn tại chỗ còn **Sửa** mở trình sửa; Settings hiện cùng công tắc và một
+dòng tóm tắt, tìm theo tên field sẽ dẫn tới đó.
+
+Host mô tả form từ `src/ui/forms/registry.ts`; page render text nodes và chỉ trả field IDs được host cho phép.
+
 - **Draft:** gõ chưa Save thì không ghi setting. Field modified có nhãn **(edited)**; refresh từ gateway/`settings.json` chỉ cập nhật field chưa sửa, không ghi đè con trỏ/focus/caret, đợi IME composition. **Save** gửi field đã đổi, báo Saved **chỉ sau write + read back**. **Cancel** bỏ draft, **Reset to default** cho từng field, Enter trong text field dùng để Save.
-- **Concurrent edits:** thay đổi từ window/`settings.json`/secret khác làm field báo **Use the new value** / **Keep mine**; Save từ chối ghi đè trừ lựa chọn **Save only fields that did not change elsewhere**.
-- **Secrets:** OpenAI key chỉ hiển thị **Stored / Not stored** (token Named Tunnel có hộp thoại riêng ở tab Named). Nhập mới thay secret khi Save, ô trống giữ secret cũ, **Remove…** hỏi trước. Text secret tồn tại trong memory webview khi đang nhập, bị xóa sau Save/Cancel/leave/close, không persist vào state hoặc render lại.
-- **Hỏi trước:** bật Named, cho phép duyệt mạng private, xóa secret; dùng native confirmation có Cancel mặc định.
-- **Không atomic trên nhiều store:** secret và settings khác store; Save secret trước, enabled switch sau, dừng tại lỗi đầu và báo field đã thành công/thất bại.
+- **Concurrent edits:** thay đổi từ window/`settings.json` khác làm field báo **Use the new value** / **Keep mine**; Save từ chối ghi đè trừ lựa chọn **Save only fields that did not change elsewhere**.
+- **Secrets** (OpenAI API key, Named Tunnel token, Telegram bot token) không phải field: trang chỉ cho biết đã lưu hay chưa và hỏi giá trị mới bằng hộp thoại che nội dung; xóa thì hỏi trước. Lệnh **Cloudflare: Set Named Tunnel Token** và **OpenAI Tunnel: Set ID and API Key** dùng cùng hộp thoại đó (lệnh OpenAI hỏi luôn tunnel ID nếu chưa có).
+- **Hỏi trước:** bật Named, cho phép duyệt mạng private, xóa secret; hộp xác nhận có Cancel mặc định.
+- **Không atomic trên nhiều store:** secret và settings khác store; công tắc `enabled` ghi sau cùng, dừng tại lỗi đầu và báo field đã thành công/thất bại.
 - **Không dùng form:** permission mode, managed agent enable/disable, Quick Tunnel, copy connection/token, revoke grants, OS file picker.
-- **Native fallback:** các lệnh **Cloudflare: Set Named Tunnel Token** và **OpenAI: Set ID and API Key** mở form trước, chỉ dùng password input nếu Control Center không mở được.
 
 ## Kết nối OAuth (MCP clients)
 
@@ -135,7 +168,7 @@ Lỗi đã lưu chỉ nằm trong bộ nhớ (tối đa 50) và mất khi đổi
 | Runtimes/downloads | `codemcp.eval.bun.enabled`, `.releaseChannel`, `.version`; `codemcp.eval.python.enabled`, `.interpreter`; `codemcp.assets.autoDownload`, `.updateCheckIntervalHours` |
 | Browser/accounts | `codemcp.browser.privateMode`, `codemcp.browser.agentMode`, `codemcp.browser.allowPrivateNetwork`, `codemcp.providers.verifyInContext` |
 
-**Control Center → Settings** sửa 36 setting active ở **user level** (không workspace level), report lỗi khi workspace override. Ba key deprecated read-only có lý do. **CodeMCP: Open Settings** vẫn mở Settings UI của editor.
+**Control Center → Settings** sửa 36 setting active ở **user level** (không workspace level), report lỗi khi workspace override; các field Named Tunnel sửa trong tab trình sửa riêng. Ba key deprecated read-only có lý do. **CodeMCP: Open Settings** vẫn mở Settings UI của editor.
 
 ## Tool approvals
 

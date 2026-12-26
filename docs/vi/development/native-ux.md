@@ -27,7 +27,7 @@ Tài liệu này kiểm kê các lời gọi `showWarningMessage`, `showInformat
 | Start Quick Tunnel | QP | Giải thích URL/token công khai, quyền đọc file, không cam kết uptime |
 | Không tìm thấy `cloudflaredPath` | Kept | Chỉ là thông báo lỗi trong code legacy |
 | Quick Tunnel đã khởi động / Copy Token | Kept | URL và cách dùng token |
-| Nhập OpenAI Tunnel ID/API key | Input fallback | Command ưu tiên form OpenAI, input box chỉ khi Control Center không mở được |
+| Nhập OpenAI Tunnel ID/API key | Input | Hộp thoại che nội dung cho key; hỏi tunnel ID nếu chưa có |
 | Copy Local MCP Connection | QP | Bearer token nhạy cảm và thay đổi sau restart |
 | Bật Named Tunnel | QP | Giải thích việc công khai endpoint và Access policy |
 | Thông báo kết quả chung | Kept | Không yêu cầu quyết định |
@@ -137,10 +137,10 @@ Hầu hết cấu hình thông thường đã chuyển sang **Control Center for
 | Managed agents Enable/Disable, Check readiness | Đồng ý điều khoản trong Native UI; readiness dùng progress |
 | Permission mode | Chọn mode mới phải chủ động, tăng quyền có confirmation |
 | OAuth Set HTTPS URL | Giữ Input Box hiện có với validation |
-| Named token / OpenAI key | **Fallback** khi Control Center không mở được |
+| Named token / OpenAI key / Telegram bot token | Secret được hỏi bằng hộp thoại che nội dung (trên trang hoặc Input Box), không phải field của form |
 | Lệnh managed legacy | ID Command Palette giữ nguyên, nhưng Managed Agents page dùng form thay vì nhiều nút |
 
-Các form hiện gồm OpenAI ID/enabled/key, Named Tunnel đầy đủ, Local MCP, browser, provider sign-in check, cấu hình managed agents và mọi `codemcp.*` setting trong Settings page.
+Form tại chỗ gồm OpenAI ID/enabled, Local MCP, browser, provider sign-in check, cấu hình managed agents và mọi `codemcp.*` setting trong Settings page. Đối tượng sửa trọn vẹn (kể cả Named Tunnel) mở [tab trình sửa biểu mẫu](../guides/editor-ui.md#tab-trình-sửa-biểu-mẫu), xác nhận và hỏi secret bằng hộp thoại trên tab đó.
 
 ## `src/ui/change-diff.ts`
 

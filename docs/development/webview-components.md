@@ -30,7 +30,32 @@ All host-described configuration forms use the same **Grouped Settings Editor**:
 
 `forms/fields.tsx` renders the accessible Radix `ToggleGroup` for short single-choice options, bounded `+ / −` number steppers, end-aligned switches and content-sized inputs. An info `Popover` exposes field defaults, setting origin and impact without repeating metadata in every row. Important security guidance stays readable without disclosure. Reset is an icon-only button, visible only when the field differs from its default. `Save / Cancel` uses the existing ButtonGroup and appears only for dirty/pending forms. CSS in `theme/console.css` uses container queries for VS Code's sidebar, split editor and full editor.
 
+The Cloudflare Named fields are not grouped-settings cards: they are edited in a form editor (below).
+
 **Authority is unchanged:** the Webview never defines setting keys, storage locations, permissions, confirmation rules or secret values. Source of truth remains `ui/forms/registry.ts`, `FormHost`, the existing `FormsStore` revision/conflict/IME rules and the typed `form.submit` message. Secret fields are never restored/persisted. New forms automatically get an ungrouped shadcn Card until a semantic grouping is added; `test/webview-settings-editor.test.ts` ensures every known form field maps exactly once.
+
+## Form editors
+
+Objects edited as a whole (Bearer token, endpoint profile, custom gateway, model, routing, Named Tunnel, OAuth client, MCP
+server) open as virtual `codemcp://forms/<kind>/<id>.cmform` documents in a `CustomEditorProvider` (`ui/editors/vscode.ts`),
+rendered by the `form-editor` entry (`webview/form-editor.tsx`, `webview/editor/App.tsx`, one `webview/editor/kinds/<kind>.tsx`
+per kind). The URI is only a handle to a draft of this window and authorizes nothing.
+
+- **Manual apply.** The provider fires no change event, so the document is never dirty and the VS Code save callbacks do
+  nothing. The footer button and `codemcp.form.submit` (Ctrl+S / Cmd+S, only while the tab is active) submit; `Ctrl+W` runs the
+  close prompt. A review is confirmed only by its button, with a token that dies with any change to the draft.
+- **State.** The page posts every change (`editor.draft`, ordered by `seq`, at most 64 KiB of JSON); the host keeps it in
+  memory only (`ui/editors/drafts.ts`: 30 minutes after the tab closes, at most 32 drafts). `retainContextWhenHidden` is off:
+  the page is rebuilt from the host's state.
+- **Submit.** The session (`ui/editors/session.ts`) locks the target, reloads it, compares `revision` (a difference shows the
+  comparison), then calls the adapter once; it ignores repeated and stale messages.
+- **Secrets** go through the tab's dialog surface (`dialogs.input`, `dialogs.reveal`), never through the draft or the state.
+- **Layout.** `theme/editor.css`: fixed header and footer, one scrolling body, the Control Center's 640 to 1440 px range.
+  Field groups (`.cm-editor-group` in `.cm-editor-groups[data-columns]`) take two columns from 760 px of body width and three
+  from 960 px, using the space that is there.
+
+Reading width (`--ds-reading-width`, 760 px) applies to prose only: `.cc-reading`, the empty state and `.cm-editor-note`.
+Forms, rows, help and labels use the available width.
 
 ## Shared notices and reference tables
 
