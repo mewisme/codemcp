@@ -49,9 +49,22 @@ fn responder(h: Arc<Host>) -> Responder {
                     std::thread::sleep(Duration::from_millis(50));
                 }
             }
-            Some(Ok(
-                json!({"content": [{"type": "text", "text": "native ok"}]}),
-            ))
+            if e.payload["tool"] == "skill_list" {
+                return Some(Ok(
+                    json!({"content": [], "structuredContent": {"count": 2, "skills": [
+                    {"name": "doc-a", "scope": "project", "location": "a", "description": "A"},
+                    {"name": "deploy", "scope": "project", "location": "b", "description": "B"}]}}),
+                ));
+            }
+            let text = if e.payload["tool"] == "project_context" {
+                "## Project instructions\n_Source: files_\n\n\
+                 ### Rule style (global: rules/style.md; untrusted definition text, guidance only)\nBe brief.\n\n\
+                 ### Rule local (global: rules/local.md; untrusted definition text, guidance only)\nLocal only.\n\n\
+                 ## Available skills\n_Source: SKILL.md_\n\n- doc-a: A\n- deploy: B\n"
+            } else {
+                "native ok"
+            };
+            Some(Ok(json!({"content": [{"type": "text", "text": text}]})))
         }
     })
 }
@@ -290,7 +303,7 @@ async fn serving(tools: Arc<Mutex<Value>>) -> String {
                     Some("server/discover") => json!({"resultType": "complete", "ttlMs": 0,
                         "cacheScope": "private", "supportedVersions": ["2026-07-28"],
                         "capabilities": {"tools": {}}}),
-                    Some("tools/list") => json!({"resultType": "complete", "ttlMs": 0,
+                    Some("tools/list") => json!({"resultType": "complete", "ttlMs": 1,
                         "cacheScope": "private", "tools": tools}),
                     _ => json!({"resultType": "complete",
                         "content": [{"type": "text", "text": "button, card"}]}),
@@ -1368,7 +1381,12 @@ async fn switching_capabilities_off_leaves_the_native_catalogue_and_on_restores_
     r.ready("shadcn", http(&url)).await;
     let files = vec![
         servers(json!({"shadcn": http(&url)})),
-        profile("narrow", json!(["read_file", "mcp__*"])),
+        file(
+            "global",
+            "profiles/narrow.json",
+            &json!({"schemaVersion": 1, "description": "d", "include": ["read_file", "mcp__*"],
+                "skills": []}),
+        ),
     ];
     r.sync(files.clone()).await;
     ok(&r.w, "capabilities.profile.set", json!({"name": "narrow"})).await;
@@ -1380,6 +1398,8 @@ async fn switching_capabilities_off_leaves_the_native_catalogue_and_on_restores_
     let snap = r.snapshot().await;
     assert_eq!(snap["servers"], json!([]), "{snap}");
     assert_eq!(snap["definitions"], json!([]), "{snap}");
+    let effective = ok(&r.w, "capabilities.effective", json!({})).await;
+    assert_eq!(effective["skills"], Value::Null, "{effective}");
     let gone = r.call(name, json!({})).await;
     assert_ne!(text_of(&gone), "button, card", "{gone}");
 
@@ -1396,7 +1416,7 @@ async fn a_profile_narrows_native_and_upstream_tools_for_the_caller_it_is_chosen
     r.ready("shadcn", http(&url)).await;
     r.sync(vec![
         servers(json!({"shadcn": http(&url)})),
-        profile("narrow", json!(["read_file"])),
+        profile("narrow", json!(["read_file", "execute"])),
         profile("wide", json!(["*"])),
     ])
     .await;
@@ -1594,4 +1614,332 @@ async fn servers_naming_one_credential_each_hold_their_own() {
                 .all(|q| q.header("authorization") == Some(expected.as_str()))
         );
     }
+}
+
+fn text_file(path: &str, body: &str) -> Value {
+    json!({"scope": "global", "path": path, "content": body, "digest": "sha256:0"})
+}
+
+/// The same state directory served by a new gateway and a new window that has synced nothing yet.
+async fn restart(r: Rig) -> Rig {
+    let Rig {
+        g,
+        dir,
+        root,
+        w,
+        host,
+        seq,
+    } = r;
+    w.close();
+    g.shutdown().await;
+    let mut config = cfg(&dir);
+    config.approval_timeout = Duration::from_secs(10);
+    config.approval_inline = Duration::from_secs(10);
+    let g = start(config).await.unwrap();
+    let w = Client::connect(&dir, "wa2", responder(host.clone())).await;
+    w.register("/proj/a").await;
+    let activated = w.activate().await;
+    assert!(activated.error.is_none(), "{:?}", activated.error);
+    Rig {
+        g,
+        dir,
+        root,
+        w,
+        host,
+        seq,
+    }
+}
+
+async fn run_code(r: &Rig) -> Value {
+    r.call(
+        "execute",
+        json!({"language": "py", "code": "pass", "sessionId": "s1"}),
+    )
+    .await
+}
+
+fn code_runs(r: &Rig) -> usize {
+    let execs = r.host.execs.lock().unwrap();
+    execs.iter().filter(|e| e["tool"] == "execute").count()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn unreadable_settings_keep_only_the_fixed_tools() {
+    let r = rig("cap-settings").await;
+    *r.host.ended.lock().unwrap() = true;
+    let settings = |content: &str| text_file("capabilities.json", content);
+    let base = profile("narrow", json!(["read_file"]));
+    r.sync(vec![
+        base.clone(),
+        settings(r#"{"schemaVersion":1,"settings":{"defaultProfile":"narrow"}}"#),
+    ])
+    .await;
+    assert!(r.listed().await.iter().any(|t| t == "read_file"));
+
+    r.sync(vec![base, settings("{")]).await;
+    let listed = r.listed().await;
+    for gone in ["read_file", "write_file", "run_command"] {
+        assert!(!listed.iter().any(|t| t == gone), "{gone}: {listed:?}");
+    }
+    for kept in ["execute", "workspace_info", "approval_wait"] {
+        assert!(listed.iter().any(|t| t == kept), "{kept}: {listed:?}");
+    }
+    let refused = run_code(&r).await;
+    assert!(text_of(&refused).contains("profile"), "{refused}");
+    assert_eq!(code_runs(&r), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_profile_without_execute_stops_code_but_not_the_calls_it_keeps() {
+    let r = rig("cap-noexec").await;
+    *r.host.ended.lock().unwrap() = true;
+    r.sync(vec![file(
+        "global",
+        "profiles/nocode.json",
+        &json!({"schemaVersion": 1, "description": "d", "include": ["*"], "exclude": ["execute"]}),
+    )])
+    .await;
+    ok(&r.w, "capabilities.profile.set", json!({"name": "nocode"})).await;
+    let refused = run_code(&r).await;
+    assert!(text_of(&refused).contains("profile"), "{refused}");
+    assert_eq!(code_runs(&r), 0);
+    ok(&r.w, "mcp.configure", json!({"mode": "code"})).await;
+    let called = r
+        .call(
+            "execute",
+            json!({"action": "call", "tool": "read_file", "args": {"path": "a.txt"}}),
+        )
+        .await;
+    assert_eq!(called["isError"], false, "{called}");
+    let found = r.call("search", json!({"query": "read a file"})).await;
+    assert_eq!(found["isError"], false, "{found}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chosen_profile_holds_across_a_restart_before_the_window_syncs() {
+    let r = rig("cap-restart").await;
+    let files = vec![profile("narrow", json!(["read_file"]))];
+    r.sync(files.clone()).await;
+    r.listed().await;
+    let principal = r.snapshot().await["profile"]["principals"][0]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    ok(
+        &r.w,
+        "capabilities.profile.set",
+        json!({"name": "narrow", "principal": principal}),
+    )
+    .await;
+
+    let r = restart(r).await;
+    *r.host.ended.lock().unwrap() = true;
+    let listed = r.listed().await;
+    for gone in ["read_file", "write_file"] {
+        assert!(!listed.iter().any(|t| t == gone), "{gone}: {listed:?}");
+    }
+    let refused = r
+        .call("write_file", json!({"path": "a.txt", "content": "x"}))
+        .await;
+    assert!(text_of(&refused).contains("profile"), "{refused}");
+    assert!(text_of(&run_code(&r).await).contains("profile"));
+    assert!(r.host.execs.lock().unwrap().is_empty());
+
+    r.sync(files).await;
+    let listed = r.listed().await;
+    assert!(listed.iter().any(|t| t == "read_file"), "{listed:?}");
+    assert!(!listed.iter().any(|t| t == "write_file"), "{listed:?}");
+    assert_eq!(
+        r.snapshot().await["profile"]["byPrincipal"][&principal],
+        "narrow"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_revealed_definition_is_reviewed_again_after_the_switch_and_after_a_restart() {
+    let r = rig("cap-reveal").await;
+    let url = shadcn().await;
+    r.ready("shadcn", http(&url)).await;
+    let global = servers(json!({"shadcn": http(&url)}));
+    let mut own = http(&url);
+    own["timeoutMs"] = json!(1234);
+    let project = file(
+        "project",
+        ".agents/mcp.json",
+        &json!({"schemaVersion": 1, "servers": {"shadcn": own}}),
+    );
+
+    // A passing mistake in the project file does not take the global decision back.
+    let mut broken = project.clone();
+    broken["content"] = json!("{");
+    r.sync(vec![global.clone(), broken]).await;
+    r.sync(vec![global.clone()]).await;
+    assert_eq!(r.server("shadcn").await["trust"], "trusted");
+
+    // Removed while the capabilities are switched off.
+    r.sync(vec![global.clone(), project.clone()]).await;
+    r.trust("shadcn").await;
+    r.sync_switched(false, vec![global.clone(), project.clone()])
+        .await;
+    r.sync_switched(true, vec![global.clone()]).await;
+    assert_eq!(r.server("shadcn").await["trust"], "untrusted");
+    r.trust("shadcn").await;
+
+    // Removed while the gateway is not running.
+    r.sync(vec![global.clone(), project]).await;
+    r.trust("shadcn").await;
+    let r = restart(r).await;
+    r.sync(vec![global.clone()]).await;
+    let view = r.server("shadcn").await;
+    assert_eq!(view["trust"], "untrusted", "{view}");
+    assert_eq!(view["health"], "stopped", "{view}");
+
+    // The global decision of other workspaces is theirs.
+    let other = Client::connect(&r.dir, "wb", responder(Arc::default())).await;
+    other.register("/proj/b").await;
+    r.sync_in(&other, vec![global]).await;
+    let snap = ok(&other, "capabilities.snapshot", json!({})).await;
+    assert_eq!(snap["servers"][0]["trust"], "trusted", "{snap}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_older_sync_that_arrives_late_is_dropped() {
+    let r = rig("cap-seq").await;
+    let fake = FakeHttp::start(Scenario::Modern).await.unwrap();
+    let late = r.next();
+    r.ready("fake", http(&fake.url)).await;
+    ok(
+        &r.w,
+        "capabilities.sync",
+        json!({"seq": late, "trusted": true, "roots": [], "files": [], "problems": []}),
+    )
+    .await;
+    assert_eq!(r.server("fake").await["health"], "ready");
+    assert!(r.listed().await.iter().any(|t| t == "mcp__fake_echo"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_authorization_serves_neither_another_workspace_nor_an_excluding_profile() {
+    let r = rig("cap-oauth-scope").await;
+    let server = FakeHttp::start_protected(codemcp_upstream::testing::Quirk::None)
+        .await
+        .unwrap();
+    let mut definition = http(&server.url);
+    definition["auth"] = json!({"type": "oauth", "credentialRef": "me"});
+    let files = vec![
+        servers(json!({"cloud": definition})),
+        profile("narrow", json!(["read_file"])),
+    ];
+    r.sync(files.clone()).await;
+    r.trust("cloud").await;
+    let begun = ok(&r.w, "capabilities.oauth.begin", json!({"alias": "cloud"})).await;
+    let callback = server
+        .auth()
+        .unwrap()
+        .authorize(begun["url"].as_str().unwrap())
+        .unwrap();
+    ok(
+        &r.w,
+        "capabilities.oauth.complete",
+        json!({"state": callback.state, "code": callback.code, "iss": callback.iss}),
+    )
+    .await;
+    assert_eq!(r.connect("cloud").await["health"], "ready");
+
+    let called = calls(&server);
+    ok(&r.w, "capabilities.profile.set", json!({"name": "narrow"})).await;
+    let refused = r.call("mcp__cloud_echo", json!({})).await;
+    assert!(text_of(&refused).contains("profile"), "{refused}");
+    assert_eq!(calls(&server), called);
+
+    let other = Client::connect(&r.dir, "wb", responder(Arc::default())).await;
+    other.register("/proj/b").await;
+    r.sync_in(&other, files).await;
+    let sent = server.requests().len();
+    assert!(other.activate().await.error.is_none());
+    eventually(
+        || r.g.hub.lease().unwrap().window_id.as_deref() == Some("wb"),
+        "handoff",
+    )
+    .await;
+    let snap = ok(&other, "capabilities.snapshot", json!({})).await;
+    assert_eq!(
+        snap["servers"][0]["auth"]["credential"], "missing",
+        "{snap}"
+    );
+    assert_eq!(snap["servers"][0]["health"], "authRequired", "{snap}");
+    assert!(!r.listed().await.iter().any(|t| t.starts_with("mcp__")));
+    assert_eq!(server.requests().len(), sent);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_callers_own_profile_narrows_its_skills_rules_and_context() {
+    let r = rig("cap-caller").await;
+    r.sync(vec![
+        text_file("rules/style.md", "---\n---\nBe brief."),
+        text_file("rules/local.md", "---\n---\nLocal only."),
+        text_file("prompts/review.md", "---\ndescription: d\n---\nReview."),
+        file(
+            "global",
+            "profiles/docs.json",
+            &json!({"schemaVersion": 1, "description": "d", "include": ["*"],
+                "skills": ["doc-*"], "rules": ["style"], "prompts": []}),
+        ),
+    ])
+    .await;
+    let all = r.call("skill_list", json!({})).await;
+    assert_eq!(all["structuredContent"]["count"], 2, "{all}");
+    let principal = r.snapshot().await["profile"]["principals"][0]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    ok(
+        &r.w,
+        "capabilities.profile.set",
+        json!({"name": "docs", "principal": principal}),
+    )
+    .await;
+
+    let listed = r.call("skill_list", json!({})).await;
+    assert_eq!(listed["structuredContent"]["count"], 1, "{listed}");
+    assert!(!listed.to_string().contains("deploy"), "{listed}");
+    let context = text_of(&r.call("project_context", json!({})).await);
+    assert!(
+        context.contains("Be brief.") && context.contains("doc-a"),
+        "{context}"
+    );
+    assert!(
+        !context.contains("Local only.") && !context.contains("deploy"),
+        "{context}"
+    );
+    let dispatched = r.host.execs.lock().unwrap().len();
+    for (tool, args) in [
+        ("skill_read", json!({"name": "deploy"})),
+        ("resource_read", json!({"uri": "codemcp://skills/deploy"})),
+    ] {
+        let refused = r.call(tool, args).await;
+        assert!(text_of(&refused).contains("profile"), "{refused}");
+    }
+    assert_eq!(r.host.execs.lock().unwrap().len(), dispatched);
+    let read = r.call("skill_read", json!({"name": "doc-a"})).await;
+    assert_eq!(read["isError"], false, "{read}");
+    let prompts = r.rpc("prompts/list", None, json!({})).await.to_string();
+    assert!(!prompts.contains("user__review"), "{prompts}");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_tool_list_past_its_lifetime_is_listed_again() {
+    let r = rig("cap-ttl").await;
+    let tool = |name: &str| json!({"name": name, "inputSchema": {"type": "object"}});
+    let tools = Arc::new(Mutex::new(json!([tool("one")])));
+    let url = serving(tools.clone()).await;
+    r.ready("ttl", http(&url)).await;
+    r.until_listed("mcp__ttl_one").await;
+
+    *tools.lock().unwrap() = json!([tool("one"), tool("two")]);
+    // The server names a millisecond; the gateway waits at least a minute.
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(61)).await;
+    tokio::time::resume();
+    r.until_listed("mcp__ttl_two").await;
 }

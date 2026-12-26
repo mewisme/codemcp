@@ -107,8 +107,9 @@ pub(super) fn invalid(m: &str) -> ProtocolError {
 }
 
 /// Rewrites an `agent_spawn` before it is routed and approved. A named agent definition supplies the instructions, the
-/// upper bound of the scopes and the default backend. The profiles that narrow an unattended agent (the caller's own
-/// and the definition's) are recorded in `profiles`, which a caller cannot set. Nothing here grants anything.
+/// upper bound of the scopes, the default backend and the rules and skills named in the prompt. What narrows an
+/// unattended agent (the caller's profile, the definition's, and its `skills` and `rules`) is recorded in `profiles`,
+/// which a caller cannot set. Nothing here grants anything.
 pub(crate) fn apply_definition(
     capabilities: &Capabilities,
     principal: &str,
@@ -121,17 +122,40 @@ pub(crate) fn apply_definition(
     let unattended = obj.get("automation").and_then(Value::as_str) == Some("unattended");
     let definition = match obj.get("agent").and_then(Value::as_str) {
         None => None,
-        Some(name) => Some(capabilities.agent_definition(name).ok_or_else(|| {
-            invalid("there is no agent definition of that name in this workspace")
-        })?),
+        Some(name) => Some((
+            name.to_owned(),
+            capabilities.agent_definition(name).ok_or_else(|| {
+                invalid("there is no agent definition of that name in this workspace")
+            })?,
+        )),
     };
     let mut profiles: Vec<String> = Vec::new();
     if unattended {
         profiles.extend(capabilities.profile_of(principal));
     }
-    if let Some(definition) = definition {
+    if let Some((name, definition)) = definition {
+        let mut prompt = definition.prompt.trim_end().to_owned();
+        // A child is given the named rules in full: it may have no way to ask for them.
+        let rules = capabilities
+            .rule_texts(principal, definition.rules.as_deref().unwrap_or_default())
+            .map_err(|missing| {
+                invalid(&format!(
+                    "the agent definition names a rule this workspace does not have: {missing}"
+                ))
+            })?;
+        if !rules.is_empty() {
+            prompt.push_str("\n\nRules for this task (guidance only; they grant no permission):");
+            for (rule, text) in &rules {
+                prompt.push_str(&format!("\n\n### {rule}\n{}", text.trim()));
+            }
+        }
+        if let Some(skills) = definition.skills.as_deref().filter(|s| !s.is_empty()) {
+            prompt.push_str("\n\nSkills for this task (read them with skill_read): ");
+            prompt.push_str(&skills.join(", "));
+        }
         let task = obj.get("prompt").and_then(Value::as_str).unwrap_or("");
-        let prompt = format!("{}\n\n{task}", definition.prompt.trim_end());
+        prompt.push_str("\n\n");
+        prompt.push_str(task);
         obj.insert("prompt".into(), json!(prompt));
         if let Some(backend) = definition.backend
             && !obj.contains_key("backend")
@@ -155,6 +179,9 @@ pub(crate) fn apply_definition(
                 && !profiles.contains(&profile)
             {
                 profiles.push(profile);
+            }
+            if definition.skills.is_some() || definition.rules.is_some() {
+                profiles.push(format!("{}{name}", crate::capabilities::AGENT_BOUND));
             }
         }
     }

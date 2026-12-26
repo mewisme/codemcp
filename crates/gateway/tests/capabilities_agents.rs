@@ -192,3 +192,82 @@ async fn an_agent_definition_instructs_and_only_narrows_the_agent() {
     assert_eq!(calls(&r.fake), 1);
     r.h.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_agent_definitions_rules_and_skills_are_what_the_agent_is_given() {
+    let r = rig("cap-given").await;
+    let owner = r.h.local_mcp().init().await;
+    let file = |path: &str, content: String| json!({"scope": "global", "path": path, "content": content, "digest": "sha256:0"});
+    let agent = |skills: &[&str], rules: &[&str]| {
+        json!({"schemaVersion": 1, "description": "d", "prompt": "Write docs.",
+            "scopes": ["read"], "profile": "quiet", "skills": skills, "rules": rules})
+        .to_string()
+    };
+    r.h.ipc(
+        "capabilities.sync",
+        json!({"seq": 2, "trusted": true, "roots": [], "problems": [], "files": [
+            file("rules/style.md", "---\n---\nBe brief.".into()),
+            file("rules/local.md", "---\n---\nLocal only.".into()),
+            file("prompts/review.md", "---\ndescription: d\n---\nReview.".into()),
+            file("profiles/quiet.json", json!({"schemaVersion": 1, "description": "d",
+                "include": ["*"], "prompts": []}).to_string()),
+            file("agents/writer.json", agent(&["doc-a"], &["style"])),
+            file("agents/noskill.json", agent(&["nope"], &[])),
+            file("agents/norule.json", agent(&[], &["nope"]))]}),
+    )
+    .await;
+    for (name, missing) in [("noskill", "skill"), ("norule", "rule")] {
+        let (refusal, _) = spawn_agent(&owner, "task", json!({"agent": name})).await;
+        assert!(
+            refused(&refusal) && refusal.to_string().contains(&format!("a {missing} this")),
+            "{refusal}"
+        );
+    }
+
+    let child = spawn_and_claim(&r.h, &r.seam, &owner, 0, json!({"agent": "writer"})).await;
+    let asked =
+        r.h.log
+            .prompts
+            .lock()
+            .unwrap()
+            .iter()
+            .rfind(|p| p["tool"] == "agent_spawn")
+            .map(ToString::to_string)
+            .unwrap();
+    assert!(
+        asked.contains("Be brief.") && asked.contains("doc-a"),
+        "{asked}"
+    );
+    assert!(!asked.contains("Local only."), "{asked}");
+
+    let skills = child.mcp.call("skill_list", json!({})).await.to_string();
+    assert!(
+        skills.contains("doc-a") && !skills.contains("deploy"),
+        "{skills}"
+    );
+    let other = child
+        .mcp
+        .call("skill_read", json!({"name": "deploy"}))
+        .await;
+    assert!(refused(&other), "{other}");
+    let context = child
+        .mcp
+        .call("project_context", json!({}))
+        .await
+        .to_string();
+    assert!(
+        context.contains("Be brief.") && !context.contains("Local only."),
+        "{context}"
+    );
+
+    // The owner's prompts follow the agent's profile too.
+    let owned = owner.request("prompts/list", json!({})).await.to_string();
+    assert!(owned.contains("user__review"), "{owned}");
+    let bound = child
+        .mcp
+        .request("prompts/list", json!({}))
+        .await
+        .to_string();
+    assert!(!bound.contains("user__review"), "{bound}");
+    r.h.shutdown().await;
+}

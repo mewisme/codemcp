@@ -56,7 +56,8 @@ to copy.
 | Bundle | `bundles/<name>.json` | definition files and servers to preview and write into a scope |
 
 Tools and workflows from a project run only after you trust them. Choose the active profile with **Select profile**, or name
-a `defaultProfile` under `settings` in `capabilities.json`. Rule texts are data from files: they cannot change tool policy
+a `defaultProfile` under `settings` in `capabilities.json`. A choice is remembered per workspace. An `include` list without
+`execute` also stops code runs, and a `capabilities.json` that cannot be read leaves only the fixed tools. Rule texts are data from files: they cannot change tool policy
 or permissions. Skills follow [Skills, context and memory](memory-and-skills.md); `.cm/skills` and `~/.cm/skills` are read too.
 
 ## When something does not work

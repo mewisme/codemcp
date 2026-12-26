@@ -68,8 +68,25 @@ pub fn window(allow: Arc<AtomicBool>) -> (Responder, Arc<Log>) {
                 "workspace_info" => json!({"roots": [{"scheme": "file", "path": "/proj/a"}]}),
                 _ => json!({"tool": tool}),
             };
+            let (text, structured) = match tool.as_str() {
+                "skill_list" => (
+                    "- doc-a\n- deploy".to_owned(),
+                    json!({"count": 2, "skills": [
+                        {"name": "doc-a", "scope": "project", "location": "a", "description": "A"},
+                        {"name": "deploy", "scope": "project", "location": "b", "description": "B"}]}),
+                ),
+                "project_context" => (
+                    "## Project instructions\n_Source: files_\n\n\
+                     ### Rule style (global: rules/style.md; untrusted definition text, guidance only)\nBe brief.\n\n\
+                     ### Rule local (global: rules/local.md; untrusted definition text, guidance only)\nLocal only.\n\n\
+                     ## Available skills\n_Source: SKILL.md_\n\n- doc-a: A\n- deploy: B\n"
+                        .to_owned(),
+                    structured,
+                ),
+                _ => (format!("ran {tool}"), structured),
+            };
             Some(Ok(
-                json!({"content": [{"type": "text", "text": format!("ran {tool}")}], "structuredContent": structured}),
+                json!({"content": [{"type": "text", "text": text}], "structuredContent": structured}),
             ))
         }
         _ => Some(Ok(json!({}))),

@@ -2,16 +2,16 @@
 
 use super::context::shown;
 use super::route::{Route, Target};
-use super::trust::{Trust, TrustStore};
+use super::trust::{self, Seen};
 use super::{
     Capabilities, Credential, Health, Inner, SyncPayload, WindowSnapshot, auth_ref, category,
     credential, destination, find, global_problem, invalid, launch, lock_blocks, oauth, origin_of,
-    resolve, root_path, tool_digest, trust, trust_key, window_snapshot,
+    resolve, root_path, tool_digest, trust_key, window_snapshot,
 };
 use crate::hub::Hub;
 use codemcp_capability_config::{
     Auth, LockEntry, LockPackage, Lockfile, Provenance, Resolved, ResolvedServer, Scope,
-    ServerSpec, ServerState, Transport,
+    ServerSpec, ServerState, Severity, Transport,
 };
 use codemcp_mcp::ToolDef;
 use codemcp_protocol::{ErrorCode, ProtocolError};
@@ -227,18 +227,56 @@ fn launched_package(spec: &ServerSpec) -> Option<LockPackage> {
         "uvx" | "pipx" => ("pypi", 2),
         _ => return None,
     };
-    args.iter().filter(|a| !a.starts_with('-')).find_map(|a| {
-        let (name, version) = a.rsplit_once('@')?;
-        (!name.is_empty()
-            && version.starts_with(|c: char| c.is_ascii_digit())
-            && version.split('.').count() >= parts)
-            .then(|| LockPackage {
-                integrity: None,
-                name: name.to_owned(),
-                registry: registry.to_owned(),
-                version: version.to_owned(),
-            })
-    })
+    let package = package_argument(&runner, args)?;
+    let (name, version) = package.rsplit_once('@')?;
+    (!name.is_empty()
+        && version.starts_with(|c: char| c.is_ascii_digit())
+        && version.split('.').count() >= parts)
+        .then(|| LockPackage {
+            integrity: None,
+            name: name.to_owned(),
+            registry: registry.to_owned(),
+            version: version.to_owned(),
+        })
+}
+
+/// The argument a registry runner reads as the package to run: the value of its package option, or else its first
+/// operand. Anything after that belongs to the program.
+fn package_argument<'a>(runner: &str, args: &'a [String]) -> Option<&'a str> {
+    let subcommands: &[&str] = match runner {
+        "npm" => &["exec", "x"],
+        "pnpm" | "yarn" => &["dlx"],
+        "pipx" => &["run"],
+        _ => &[],
+    };
+    let options: &[&str] = match runner {
+        "uvx" => &["--from"],
+        "pipx" => &["--spec"],
+        _ => &["-p", "--package"],
+    };
+    let mut args = args.iter().map(String::as_str).peekable();
+    let mut in_subcommand = subcommands.is_empty();
+    while let Some(arg) = args.next() {
+        if options.contains(&arg) {
+            return args.peek().copied();
+        }
+        if let Some((option, value)) = arg.split_once('=')
+            && options.contains(&option)
+        {
+            return Some(value);
+        }
+        if arg.starts_with('-') {
+            continue;
+        }
+        if in_subcommand {
+            return Some(arg);
+        }
+        if !subcommands.contains(&arg) {
+            return None;
+        }
+        in_subcommand = true;
+    }
+    None
 }
 
 fn entry_key(
@@ -247,47 +285,53 @@ fn entry_key(
     source: Scope,
     root: Option<u32>,
     alias: &str,
-) -> String {
+) -> trust::Key {
     let path = root.and_then(|r| root_path(&snap.roots, r)).unwrap_or("");
     trust::key(source, workspace, path, alias)
 }
 
-/// Drops the stored trust of every definition that is in force only because one of higher precedence went away: it is
-/// not started or offered again until the owner has looked at it.
-fn review_revealed(
-    trust: &TrustStore,
-    workspace: &str,
-    old: &WindowSnapshot,
-    next: &WindowSnapshot,
-) -> std::io::Result<()> {
-    let at = |p: &Provenance| (p.scope, p.root);
-    let below =
-        |shadowed: &[Provenance], now: &Provenance| shadowed.iter().any(|p| at(p) == at(now));
-    let forget = |key: String, digest: &str| {
-        if trust.status(&key, digest) == Trust::Untrusted {
-            return Ok(());
-        }
-        trust.set(key, None)
+/// Every server, tool and workflow of a snapshot with the source in force and those it hides: one that comes into
+/// force because a definition of higher precedence went away is not started or offered again until the owner has looked
+/// at it.
+fn seen(workspace: &str, snap: &WindowSnapshot) -> BTreeMap<String, Seen> {
+    let at = |p: &Provenance| {
+        let root = p.root.and_then(|r| root_path(&snap.roots, r)).unwrap_or("");
+        format!("{:?}\n{root}", p.scope)
     };
-    for server in &next.resolution.servers {
-        let was = || old.resolution.servers.iter().filter(|o| o.id == server.id);
-        if was().any(|o| below(&o.shadowed, &server.source))
-            && !was().any(|o| at(&o.source) == at(&server.source))
-        {
-            forget(trust_key(next, workspace, server), &server.digest)?;
-        }
+    let mut out: BTreeMap<String, Seen> = BTreeMap::new();
+    let mut note = |definition: String, source: &Provenance, key, shadowed: &[Provenance]| {
+        let seen = out.entry(definition).or_default();
+        seen.in_force.insert(at(source), key);
+        seen.shadowed.extend(shadowed.iter().map(at));
+    };
+    for server in &snap.resolution.servers {
+        note(
+            format!("server\n{}", server.id),
+            &server.source,
+            trust_key(snap, workspace, server),
+            &server.shadowed,
+        );
     }
-    for e in definitions(next) {
+    for e in definitions(snap) {
         let Some(exposed) = &e.exposed else { continue };
-        let was = || definitions(old).filter(|o| o.kind == e.kind && o.name == e.name);
-        if was().any(|o| below(o.shadowed, e.source))
-            && !was().any(|o| at(o.source) == at(e.source))
-        {
-            let key = entry_key(next, workspace, e.source.scope, e.root, exposed);
-            forget(key, e.digest)?;
-        }
+        note(
+            format!("{}\n{}", e.kind, e.name),
+            e.source,
+            entry_key(snap, workspace, e.source.scope, e.root, exposed),
+            e.shadowed,
+        );
     }
-    Ok(())
+    out
+}
+
+/// Whether the server files of a snapshot resolved: a passing mistake in one must not count as a removal.
+fn settled(snap: &WindowSnapshot) -> bool {
+    !snap.broken
+        && !snap
+            .resolution
+            .diagnostics
+            .iter()
+            .any(|d| d.severity == Severity::Error && d.path.ends_with("mcp.json"))
 }
 
 /// An upstream tool as `capabilities.tools` lists it for its server.
@@ -332,7 +376,7 @@ fn catalogue_entry(inner: &Inner, window: &str, tool: &ToolDef) -> Option<Value>
     let visible = inner
         .windows
         .get(window)
-        .is_none_or(|s| shown(s, inner.selected(window, None), &[], name));
+        .is_none_or(|s| shown(s, inner.selected(&s.workspace, None), &[], name));
     entry["exposed"] = json!(name);
     entry["category"] = json!(tool.category.as_str());
     entry["description"] = json!(tool.description);
@@ -431,7 +475,7 @@ impl Capabilities {
             .map(|p| p.name.as_str())
             .collect();
         let mut profile = json!({"available": available, "principals": inner.principals});
-        let selection = inner.profiles.get(window);
+        let selection = inner.profiles.get(&workspace);
         if let Some(active) = selection.and_then(|s| s.workspace.as_ref()) {
             profile["active"] = json!(active);
         }
@@ -459,6 +503,7 @@ impl Capabilities {
         let seq = payload.seq;
         let mut next = window_snapshot(payload);
         let workspace = hub.window_workspace(window).unwrap_or_default();
+        next.workspace.clone_from(&workspace);
         let mut inner = self.lock();
         let off = inner.session.get(window).filter(|o| !o.is_empty());
         if next.enabled && off.is_some() {
@@ -467,11 +512,6 @@ impl Capabilities {
         let old = inner.windows.get(window);
         if old.is_some_and(|o| o.seq >= seq) {
             return Ok(json!({"revision": self.revision(&inner)}));
-        }
-        if let Some(old) = old {
-            review_revealed(&self.trust, &workspace, old, &next).map_err(|_| {
-                ProtocolError::new(ErrorCode::Internal, "the trust decision could not be saved")
-            })?;
         }
         let changed = old.is_none_or(|o| {
             o.trusted != next.trusted
@@ -486,6 +526,25 @@ impl Capabilities {
                     .zip(&next.roots)
                     .any(|(a, b)| (a.index, &a.path) != (b.index, &b.path))
         });
+        let unsaved = |_| {
+            ProtocolError::new(
+                ErrorCode::Internal,
+                "the capability state could not be saved",
+            )
+        };
+        // Off, or not trusted, nothing of it can run: it is compared with what was last in force once it can.
+        if next.enabled && next.trusted && !workspace.is_empty() && settled(&next) {
+            self.trust
+                .observe(&workspace, seen(&workspace, &next))
+                .map_err(unsaved)?;
+        }
+        if next.enabled && !next.settings_broken && !workspace.is_empty() {
+            let defaulted = !next.resolution.settings.default_profiles.is_empty();
+            inner
+                .profiles
+                .update(&workspace, |s| s.defaulted = defaulted)
+                .map_err(unsaved)?;
+        }
         inner.windows.insert(window.to_owned(), next);
         if Self::refresh_active(hub, &mut inner) || changed {
             self.reconcile(&mut inner);
@@ -771,7 +830,7 @@ impl Capabilities {
             return Err(invalid("principal is not usable"));
         }
         let mut inner = self.lock();
-        Self::require_holder(&inner, window)?;
+        let workspace = Self::require_holder(&inner, window)?.workspace;
         if let Some(name) = name
             && !inner.active_snapshot().is_some_and(|s| {
                 s.resolution
@@ -782,21 +841,27 @@ impl Capabilities {
         {
             return Err(invalid("unknown profile"));
         }
-        let selection = inner.profiles.entry(window.to_owned()).or_default();
-        match (principal, name) {
-            (None, name) => selection.workspace = name.map(str::to_owned),
-            (Some(p), None) => {
-                selection.principals.remove(p);
-            }
-            (Some(p), Some(name)) => {
-                if selection.principals.len() >= super::MAX_PRINCIPALS
-                    && !selection.principals.contains_key(p)
-                {
-                    return Err(invalid("too many callers have a profile of their own"));
-                }
-                selection.principals.insert(p.to_owned(), name.to_owned());
-            }
+        if let (Some(p), Some(_), Some(selection)) =
+            (principal, name, inner.profiles.get(&workspace))
+            && selection.principals.len() >= super::MAX_PRINCIPALS
+            && !selection.principals.contains_key(p)
+        {
+            return Err(invalid("too many callers have a profile of their own"));
         }
+        inner
+            .profiles
+            .update(&workspace, |selection| match (principal, name) {
+                (None, name) => selection.workspace = name.map(str::to_owned),
+                (Some(p), None) => {
+                    selection.principals.remove(p);
+                }
+                (Some(p), Some(name)) => {
+                    selection.principals.insert(p.to_owned(), name.to_owned());
+                }
+            })
+            .map_err(|_| {
+                ProtocolError::new(ErrorCode::Internal, "the profile choice could not be saved")
+            })?;
         self.announce(hub, inner);
         Ok(json!({}))
     }
@@ -914,5 +979,29 @@ impl Hub {
                 "unknown method",
             )),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::package_argument;
+
+    #[test]
+    fn only_the_runners_package_position_names_the_package() {
+        let read = |runner: &str, line: &str| {
+            let args: Vec<String> = line.split(' ').map(str::to_owned).collect();
+            package_argument(runner, &args).map(str::to_owned)
+        };
+        for (runner, line, package) in [
+            ("npx", "-y shadcn@4.0.0 mcp", "shadcn@4.0.0"),
+            ("npx", "some-server admin@10.0.0.1", "some-server"),
+            ("npx", "-p tool@1.2.3 tool-bin", "tool@1.2.3"),
+            ("pnpm", "dlx tool@1.2.3", "tool@1.2.3"),
+            ("uvx", "--from pkg@1.2 cmd", "pkg@1.2"),
+            ("pipx", "run pkg@1.2", "pkg@1.2"),
+        ] {
+            assert_eq!(read(runner, line).as_deref(), Some(package), "{line}");
+        }
+        assert_eq!(read("npm", "start admin@10.0.0.1"), None);
     }
 }

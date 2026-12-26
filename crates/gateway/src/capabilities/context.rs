@@ -2,6 +2,7 @@
 //! (`capabilities.effective`) and the owner's prompts, offered as MCP prompts named `user__<name>`. All of it is inert
 //! text; project definitions of a workspace the editor does not trust are left out. A profile only narrows.
 
+use super::filter::{ContextFilter, matches};
 use super::{Capabilities, Inner, MAX_PRINCIPALS, WindowSnapshot, printable};
 use codemcp_capability_config::{
     Agent, Prompt, Resolution, Resolved, Scope, Selectable, ServerState, render_prompt,
@@ -12,12 +13,20 @@ use std::collections::BTreeMap;
 /// The prefix of the owner's prompts.
 const PREFIX: &str = "user__";
 
-/// Tools no profile takes away: finding tools, running code, waiting for a decision and knowing the workspace.
+/// A bound entry that stands for the `skills` and `rules` of an agent definition. No profile name holds a `:`.
+pub(crate) const AGENT_BOUND: &str = "agent:";
+
+/// The code-running tool. It stays listed as the way to call other tools, but runs code only for a caller whose
+/// profiles keep it.
+const EXECUTE: &str = "execute";
+
+/// Tools no profile takes away: finding tools, the `execute` facade, waiting for a decision and knowing the workspace.
 const ALWAYS: [&str; 4] = ["search", "execute", "approval_wait", "workspace_info"];
 
 /// Whether the default profiles and `active` keep the tool `name`, or the upstream prompt or resource behind the
 /// synthetic `name` of its definition.
 fn keeps(resolution: &Resolution, active: Option<&str>, name: &str) -> bool {
+    let active = profile(active);
     if let Some(prompt) = name.strip_prefix("mcp__prompt/") {
         return resolution.allows(active, Selectable::Prompt, prompt);
     }
@@ -30,26 +39,38 @@ fn keeps(resolution: &Resolution, active: Option<&str>, name: &str) -> bool {
     resolution.allows(active, Selectable::Tool, name)
 }
 
-/// Whether the profiles in force for `chosen` and every one of `also` keep `name`.
+/// An agent definition's binding filters skills and rules only; tools and prompts follow the default profiles.
+fn profile(bound: Option<&str>) -> Option<&str> {
+    bound.filter(|p| !p.starts_with(AGENT_BOUND))
+}
+
+/// Whether the default profiles, `chosen` and every one of `also` all keep the tool `name`.
+fn kept(snap: &WindowSnapshot, chosen: Option<&str>, also: &[String], name: &str) -> bool {
+    keeps(&snap.resolution, chosen, name)
+        && also
+            .iter()
+            .all(|p| keeps(&snap.resolution, Some(p.as_str()), name))
+}
+
+/// Whether the profiles in force for `chosen` and every one of `also` keep `name`. While a settings file cannot be
+/// read, it may name any default profile: only the fixed tools are kept.
 pub(super) fn shown(
     snap: &WindowSnapshot,
     chosen: Option<&str>,
     also: &[String],
     name: &str,
 ) -> bool {
-    !snap.enabled
-        || ALWAYS.contains(&name)
-        || crate::managed_authority::is_child_tool(name)
-        || (keeps(&snap.resolution, chosen, name)
-            && also
-                .iter()
-                .all(|p| keeps(&snap.resolution, Some(p.as_str()), name)))
+    !snap.enabled || fixed(name) || (!snap.settings_broken && kept(snap, chosen, also, name))
+}
+
+fn fixed(name: &str) -> bool {
+    ALWAYS.contains(&name) || crate::managed_authority::is_child_tool(name)
 }
 
 impl Inner {
     /// The profile the window chose for `principal`: its own, or else the workspace's.
-    pub(super) fn selected(&self, window: &str, principal: Option<&str>) -> Option<&str> {
-        let selection = self.profiles.get(window)?;
+    pub(super) fn selected(&self, workspace: &str, principal: Option<&str>) -> Option<&str> {
+        let selection = self.profiles.get(workspace)?;
         principal
             .and_then(|p| selection.principals.get(p))
             .or(selection.workspace.as_ref())
@@ -141,6 +162,7 @@ fn skills(snap: &WindowSnapshot, active: Option<&str>) -> Option<Vec<String>> {
 fn prompts<'a>(
     snap: &'a WindowSnapshot,
     active: Option<&'a str>,
+    also: &'a [String],
 ) -> impl Iterator<Item = (&'a Resolved<Prompt>, &'a Prompt)> {
     let mut seen = std::collections::HashSet::new();
     snap.resolution.prompts.iter().filter_map(move |r| {
@@ -150,32 +172,150 @@ fn prompts<'a>(
             && readable(r.source.scope, snap.trusted)
             && p.arguments.iter().all(|a| printable(&a.name))
             && snap.resolution.allows(active, Selectable::Prompt, &r.name)
+            && also.iter().all(|p| {
+                snap.resolution
+                    .allows(profile(Some(p)), Selectable::Prompt, &r.name)
+            })
             && seen.insert(&r.name))
         .then_some((r, p))
     })
 }
 
+/// The skill and rule selectors a bound entry adds: a profile's, or an agent definition's. `None` when it cannot be
+/// used, which keeps nothing.
+#[allow(clippy::type_complexity)]
+fn context_lists<'a>(
+    snap: &'a WindowSnapshot,
+    bound: &str,
+) -> Option<(Option<&'a [String]>, Option<&'a [String]>)> {
+    if let Some(name) = bound.strip_prefix(AGENT_BOUND) {
+        let agent = snap
+            .resolution
+            .agents
+            .iter()
+            .find(|a| a.name == name && a.state == ServerState::Effective)?
+            .value
+            .as_ref()?;
+        return Some((agent.skills.as_deref(), agent.rules.as_deref()));
+    }
+    let found = snap
+        .resolution
+        .profiles
+        .iter()
+        .find(|p| p.name == bound && p.state == ServerState::Effective)?
+        .value
+        .as_ref()?;
+    Some((found.skills.as_deref(), found.rules.as_deref()))
+}
+
 impl Capabilities {
+    /// What the active window's sources say about a caller. Before they arrived, a caller something narrowed earlier is
+    /// kept to the fixed tools.
+    fn judge(
+        &self,
+        principal: &str,
+        also: &[String],
+        decide: impl FnOnce(&WindowSnapshot, Option<&str>) -> bool,
+    ) -> bool {
+        let mut inner = self.lock();
+        inner.seen(principal);
+        let Some(active) = &inner.active else {
+            return true;
+        };
+        match inner.windows.get(&active.window) {
+            Some(snap) => decide(snap, inner.selected(&active.workspace, Some(principal))),
+            None => {
+                also.is_empty()
+                    && inner.profiles.get(&active.workspace).is_none_or(|s| {
+                        !s.defaulted
+                            && s.workspace.is_none()
+                            && !s.principals.contains_key(principal)
+                    })
+            }
+        }
+    }
+
     /// Whether the profiles in force keep the tool `name` for the caller `principal`, further narrowed by the profiles
     /// `also` a managed agent is bound to.
     pub(crate) fn permits(&self, principal: &str, name: &str, also: &[String]) -> bool {
-        let mut inner = self.lock();
-        inner.seen(principal);
-        let Some(window) = inner.active.as_ref().map(|a| a.window.as_str()) else {
-            return true;
-        };
-        inner
-            .windows
-            .get(window)
-            .is_none_or(|snap| shown(snap, inner.selected(window, Some(principal)), also, name))
+        self.judge(principal, also, |snap, chosen| {
+            shown(snap, chosen, also, name)
+        }) || fixed(name)
+    }
+
+    /// Whether this caller may run code with `execute`.
+    pub(crate) fn permits_code(&self, principal: &str, also: &[String]) -> bool {
+        self.judge(principal, also, |snap, chosen| {
+            !snap.enabled || (!snap.settings_broken && kept(snap, chosen, also, EXECUTE))
+        })
+    }
+
+    /// The skills and rules to take out of what the window answers this caller, when there is anything to add to the
+    /// workspace's own choice.
+    pub(crate) fn context_filter(&self, principal: &str, also: &[String]) -> Option<ContextFilter> {
+        let inner = self.lock();
+        let active = inner.active.as_ref()?;
+        let snap = inner.windows.get(&active.window).filter(|s| s.enabled)?;
+        let chosen = inner
+            .selected(&active.workspace, Some(principal))
+            .filter(|p| Some(*p) != inner.selected(&active.workspace, None));
+        let mut filter = ContextFilter::default();
+        for bound in chosen.into_iter().chain(also.iter().map(String::as_str)) {
+            let (skills, rules) = match context_lists(snap, bound) {
+                Some(lists) => lists,
+                None => (Some(&[][..]), Some(&[][..])),
+            };
+            filter.skills.extend(skills.map(<[String]>::to_vec));
+            if let Some(rules) = rules {
+                let dropped = snap.resolution.rules.iter().map(|r| &r.name);
+                filter
+                    .rules
+                    .extend(dropped.filter(|n| !matches(rules, n)).cloned());
+            }
+        }
+        (!filter.skills.is_empty() || !filter.rules.is_empty()).then_some(filter)
     }
 
     /// The profile in force for `principal` in the active workspace: what an agent it starts is bound to.
     pub(crate) fn profile_of(&self, principal: &str) -> Option<String> {
         let inner = self.lock();
-        let window = &inner.active.as_ref()?.window;
-        inner.windows.get(window).filter(|s| s.enabled)?;
-        inner.selected(window, Some(principal)).map(str::to_owned)
+        let active = inner.active.as_ref()?;
+        inner.windows.get(&active.window).filter(|s| s.enabled)?;
+        inner
+            .selected(&active.workspace, Some(principal))
+            .map(str::to_owned)
+    }
+
+    /// The texts of the rules an agent definition names, as far as `principal` has them; the first missing name
+    /// otherwise.
+    pub(crate) fn rule_texts(
+        &self,
+        principal: &str,
+        names: &[String],
+    ) -> Result<Vec<(String, String)>, String> {
+        let inner = self.lock();
+        let found = |name: &str| {
+            let active = inner.active.as_ref()?;
+            let snap = inner.active_snapshot().filter(|s| !s.broken)?;
+            let chosen = profile(inner.selected(&active.workspace, Some(principal)));
+            let bodies: Vec<&str> = snap
+                .resolution
+                .rules
+                .iter()
+                .filter(|r| {
+                    r.name == name
+                        && r.state == ServerState::Effective
+                        && readable(r.source.scope, snap.trusted)
+                        && snap.resolution.allows(chosen, Selectable::Rule, name)
+                })
+                .filter_map(|r| Some(r.value.as_ref()?.body.as_str()))
+                .collect();
+            (!bodies.is_empty()).then(|| bodies.join("\n\n"))
+        };
+        names
+            .iter()
+            .map(|n| Ok((n.clone(), found(n).ok_or_else(|| n.clone())?)))
+            .collect()
     }
 
     /// The agent definition `name` of the active workspace.
@@ -196,7 +336,10 @@ impl Capabilities {
         let Some(snap) = inner.windows.get(window) else {
             return json!({"revision": self.revision(&inner), "rules": [], "skills": null, "agents": []});
         };
-        let active = inner.selected(window, None);
+        // Switched off, nothing is selected: the skills of the other tools stay as they are.
+        let active = inner
+            .selected(&snap.workspace, None)
+            .filter(|_| snap.enabled);
         let rules: Vec<Value> = snap
             .resolution
             .rules
@@ -239,13 +382,13 @@ impl Capabilities {
     }
 
     /// The owner's prompts of the active workspace, as `prompts/list` shows them.
-    pub(crate) fn user_prompts(&self, principal: &str) -> Vec<Value> {
+    pub(crate) fn user_prompts(&self, principal: &str, also: &[String]) -> Vec<Value> {
         let inner = self.lock();
         let (Some(active), Some(snap)) = (&inner.active, inner.active_snapshot()) else {
             return Vec::new();
         };
-        let profile = inner.selected(&active.window, Some(principal));
-        prompts(snap, profile)
+        let profile = inner.selected(&active.workspace, Some(principal));
+        prompts(snap, profile, also)
             .filter(|_| snap.trusted)
             .map(|(r, p)| {
                 let mut v = json!({"name": format!("{PREFIX}{}", r.name), "title": r.name,
@@ -268,13 +411,14 @@ impl Capabilities {
         principal: &str,
         name: &str,
         args: &BTreeMap<String, String>,
+        also: &[String],
     ) -> Option<Result<(String, String), String>> {
         let name = name.strip_prefix(PREFIX)?;
         let inner = self.lock();
         let active = inner.active.as_ref()?;
         let snap = inner.active_snapshot().filter(|s| s.trusted)?;
-        let profile = inner.selected(&active.window, Some(principal));
-        let (_, p) = prompts(snap, profile).find(|(r, _)| r.name == name)?;
+        let profile = inner.selected(&active.workspace, Some(principal));
+        let (_, p) = prompts(snap, profile, also).find(|(r, _)| r.name == name)?;
         Some(
             render_prompt(p, args)
                 .map(|text| (p.description.clone(), text))

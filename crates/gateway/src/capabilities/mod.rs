@@ -7,13 +7,16 @@
 mod connect;
 mod context;
 mod custom;
+mod filter;
 mod ipc;
 mod items;
 mod oauth;
 mod route;
+mod selection;
 mod trust;
 mod workflow;
 
+pub(crate) use context::AGENT_BOUND;
 pub(crate) use custom::{Link, run};
 pub(crate) use route::{Failure, Route};
 
@@ -28,6 +31,7 @@ use codemcp_protocol::{Category, ErrorCode, ProtocolError};
 use codemcp_upstream::oauth::{OAuthConfig, Tokens};
 use codemcp_upstream::{Secretish, ToolDesc, TransportSpec};
 use connect::Server;
+use selection::Selections;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -74,13 +78,6 @@ fn yes() -> bool {
     true
 }
 
-/// The profiles a window chose: the workspace's and those of single inbound callers.
-#[derive(Default)]
-struct Selection {
-    workspace: Option<String>,
-    principals: BTreeMap<String, String>,
-}
-
 /// What a window's session switched off, by server id: the tool entries the server offered when it was, by name.
 type Overlay = BTreeMap<String, Vec<(String, Value)>>;
 
@@ -89,6 +86,8 @@ const MAX_PRINCIPALS: usize = 32;
 
 /// What one window last sent.
 struct WindowSnapshot {
+    /// The window's workspace identity.
+    workspace: String,
     seq: u64,
     trusted: bool,
     /// Off: nothing of the capability files is offered and no profile narrows anything.
@@ -103,6 +102,8 @@ struct WindowSnapshot {
     problems: Vec<Problem>,
     /// A settings or server file is unreadable or invalid: nothing upstream may be offered.
     broken: bool,
+    /// A settings file is, so the default profiles are unknown.
+    settings_broken: bool,
 }
 
 /// The lease the runtime serves.
@@ -171,8 +172,8 @@ struct Inner {
     windows: HashMap<String, WindowSnapshot>,
     /// (window, server alias, credential reference).
     credentials: HashMap<(String, String, String), Credential>,
-    /// Profiles chosen for a window's session.
-    profiles: HashMap<String, Selection>,
+    /// Profiles chosen per workspace, kept across restarts.
+    profiles: Selections,
     /// The session overlay of each window.
     session: HashMap<String, Overlay>,
     /// Inbound callers seen recently, oldest first.
@@ -235,7 +236,7 @@ fn root_path(roots: &[Root], index: u32) -> Option<&str> {
     roots.iter().find(|r| r.index == index)?.path.as_deref()
 }
 
-fn trust_key(snap: &WindowSnapshot, workspace: &str, server: &ResolvedServer) -> String {
+fn trust_key(snap: &WindowSnapshot, workspace: &str, server: &ResolvedServer) -> trust::Key {
     let root = server
         .root
         .and_then(|r| root_path(&snap.roots, r))
@@ -577,6 +578,7 @@ impl Capabilities {
         Self {
             inner: Mutex::new(Inner {
                 neutral: state_dir.join("capability-servers"),
+                profiles: Selections::open(state_dir.join("capability-profiles.json")),
                 ..Inner::default()
             }),
             trust: TrustStore::open(state_dir.join("capability-trust.json")),
@@ -842,7 +844,6 @@ impl Capabilities {
         let mut inner = self.lock();
         let known = inner.windows.remove(window).is_some();
         inner.credentials.retain(|(w, _, _), _| w != window);
-        inner.profiles.remove(window);
         inner.session.remove(window);
         if Self::refresh_active(hub, &mut inner) || known {
             self.reconcile(&mut inner);
@@ -920,12 +921,15 @@ fn window_snapshot(mut p: SyncPayload) -> WindowSnapshot {
                 .map(|_| (None, None)),
         )
         .collect();
-    let broken = p.problems.iter().any(|p| decides_upstream(&p.path))
-        || resolution
-            .diagnostics
-            .iter()
-            .any(|d| d.severity == Severity::Error && d.path.ends_with("capabilities.json"));
+    let settings_broken = p.problems.iter().any(|p| {
+        Path::new(&p.path).file_name().and_then(|n| n.to_str()) == Some("capabilities.json")
+    }) || resolution
+        .diagnostics
+        .iter()
+        .any(|d| d.severity == Severity::Error && d.path.ends_with("capabilities.json"));
+    let broken = settings_broken || p.problems.iter().any(|p| decides_upstream(&p.path));
     WindowSnapshot {
+        workspace: String::new(),
         seq: p.seq,
         trusted: p.trusted,
         enabled: p.enabled,
@@ -936,5 +940,6 @@ fn window_snapshot(mut p: SyncPayload) -> WindowSnapshot {
         locks,
         problems: p.problems,
         broken,
+        settings_broken,
     }
 }

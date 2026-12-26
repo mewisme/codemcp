@@ -107,10 +107,10 @@ impl HubBackend {
         tool: &str,
         kind: &crate::managed::tools::Caller,
     ) -> Result<(), ProtocolError> {
-        if self
-            .hub
-            .capabilities
-            .permits(&ctx.caller, tool, kind.profiles())
+        let capabilities = &self.hub.capabilities;
+        // `execute` with `action: "call"` was rewritten into the tool it calls: what arrives under this name runs code.
+        if capabilities.permits(&ctx.caller, tool, kind.profiles())
+            && (tool != "execute" || capabilities.permits_code(&ctx.caller, kind.profiles()))
         {
             return Ok(());
         }
@@ -118,6 +118,48 @@ impl HubBackend {
             ErrorCode::UnsupportedCapability,
             "this tool is not part of the active capability profile",
         ))
+    }
+
+    /// The profiles bound to the caller's managed agent; `None` when that cannot be determined.
+    fn bound_profiles(&self, ctx: &CallCtx) -> Option<Vec<String>> {
+        match self.hub.managed() {
+            Some(rt) => Some(rt.caller_kind(ctx).ok()?.profiles().to_vec()),
+            None => Some(Vec::new()),
+        }
+    }
+
+    /// The skills an agent definition names by exact name must exist in the workspace.
+    async fn require_skills(&self, ctx: &CallCtx, args: &Value) -> Result<(), ProtocolError> {
+        let definition = args
+            .get("agent")
+            .and_then(Value::as_str)
+            .and_then(|name| self.hub.capabilities.agent_definition(name));
+        let mut wanted = definition.and_then(|d| d.skills).unwrap_or_default();
+        wanted.retain(|s| !s.ends_with('*'));
+        if wanted.is_empty() {
+            return Ok(());
+        }
+        let env = self.bind_named(
+            ctx,
+            "skill_list",
+            codemcp_protocol::Category::Read,
+            json!({}),
+        )?;
+        let listed = self.hub.execute(env).await?;
+        let listed = listed
+            .pointer("/structuredContent/skills")
+            .and_then(Value::as_array);
+        match wanted.iter().find(|name| {
+            !listed.is_some_and(|l| l.iter().any(|s| s["name"].as_str() == Some(name.as_str())))
+        }) {
+            Some(missing) => Err(ProtocolError::new(
+                ErrorCode::InvalidRequest,
+                format!(
+                    "the agent definition names a skill this workspace does not have: {missing}"
+                ),
+            )),
+            None => Ok(()),
+        }
     }
 
     /// Builds the envelope from the CURRENT lease. This is the single place where "which workspace" is decided.
@@ -660,6 +702,7 @@ impl HubBackend {
             let managed_rt = self.hub.managed();
             let mut args = args;
             if tool.name == "agent_spawn" {
+                self.require_skills(ctx, &args).await?;
                 crate::managed::tools::apply_definition(
                     &self.hub.capabilities,
                     &ctx.caller,
@@ -684,6 +727,20 @@ impl HubBackend {
                 agent = Some((a.agent_id.clone(), a.attempt));
             }
             self.in_profile(ctx, &tool.name, &caller_kind)?;
+            // What the window answers about skills and rules is narrowed to this caller's own profiles.
+            let context = matches!(
+                &*tool.name,
+                "skill_list" | "skill_read" | "project_context" | "resource_read"
+            )
+            .then(|| {
+                self.hub
+                    .capabilities
+                    .context_filter(&ctx.caller, caller_kind.profiles())
+            })
+            .flatten();
+            if let Some(filter) = &context {
+                filter.admit(&tool.name, &args)?;
+            }
             let route = if upstream.is_some() {
                 crate::managed::tools::Route::Host
             } else {
@@ -1109,6 +1166,12 @@ impl HubBackend {
                 } else {
                     hub.execute(env).await
                 };
+                let r = r.map(|mut answer| {
+                    if let Some(filter) = &context {
+                        filter.apply(&name, &mut answer);
+                    }
+                    answer
+                });
                 if let (Some(a), Some(rt)) = (&child_call, &managed) {
                     rt.end_child_call(&ctx_task, &op, a, &env_keep, &r);
                 }
@@ -1809,7 +1872,9 @@ impl Backend for HubBackend {
 
     fn dynamic_prompts(&self, ctx: &CallCtx) -> Vec<Value> {
         let capabilities = &self.hub.capabilities;
-        let mut out = capabilities.user_prompts(&ctx.caller);
+        let mut out = self.bound_profiles(ctx).map_or_else(Vec::new, |also| {
+            capabilities.user_prompts(&ctx.caller, &also)
+        });
         out.extend(capabilities.listed_prompts(|_, def| self.may_list(ctx, def)));
         out
     }
@@ -1908,10 +1973,11 @@ impl HubBackend {
         if total > codemcp_mcp::MAX_PROMPT_ARGS_TOTAL_BYTES {
             return Some(Err(invalid("the arguments are too long".to_owned())));
         }
-        if let Some(rendered) = self
-            .hub
-            .capabilities
-            .user_prompt(&ctx.caller, name, &values)
+        if let Some(also) = self.bound_profiles(ctx)
+            && let Some(rendered) =
+                self.hub
+                    .capabilities
+                    .user_prompt(&ctx.caller, name, &values, &also)
         {
             let admitted = self
                 .hub

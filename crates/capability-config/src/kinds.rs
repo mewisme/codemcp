@@ -93,10 +93,10 @@ pub struct Agent {
     pub backend: Option<String>,
     /// Profile that filters what it sees.
     pub profile: Option<String>,
-    /// Skills to give it.
-    pub skills: Vec<String>,
-    /// Rules to give it.
-    pub rules: Vec<String>,
+    /// Skills to give it (names or `prefix*`); `None` leaves them as they are.
+    pub skills: Option<Vec<String>>,
+    /// Rules to give it, by name; `None` leaves them as they are.
+    pub rules: Option<Vec<String>>,
 }
 
 /// A custom tool: a fixed call of an existing tool. It has no authority of its own.
@@ -417,9 +417,13 @@ pub(crate) fn agent(text: &str) -> Parsed<Agent> {
         if let Some(p) = &profile {
             named(entry, std::slice::from_ref(p), "profile");
         }
-        let skills = entry.list(map.get("skills"), &["skills"], MAX_LIST, MAX_NAME);
-        let rules = entry.list(map.get("rules"), &["rules"], MAX_LIST, MAX_NAME);
-        named(entry, &rules, "rules");
+        let skills = map
+            .get("skills")
+            .map(|v| selectors(entry, Some(v), "skills"));
+        let rules = map
+            .get("rules")
+            .map(|v| entry.list(Some(v), &["rules"], MAX_LIST, MAX_NAME));
+        named(entry, rules.as_deref().unwrap_or_default(), "rules");
         Agent {
             description,
             prompt,

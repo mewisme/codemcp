@@ -320,7 +320,7 @@ fn cross_references(definitions: &Definitions, sink: &mut Sink) {
     let workflows = usable(&definitions.workflows);
     for agent in &definitions.agents {
         let Some(value) = &agent.value else { continue };
-        for name in &value.rules {
+        for name in value.rules.iter().flatten() {
             if !rules.contains(name.as_str()) {
                 missing(sink, &agent.source, format!("no rule `{name}`"));
             }
