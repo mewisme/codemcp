@@ -179,6 +179,11 @@ export async function writeLock(target: EditTarget, write: PlannedWrite, o: Pick
   await put(write, modeOf(target));
 }
 
+/** The files that bundle entries other than `key` list. */
+function claimedByOthers(entries: Record<string, unknown>, key: string): Set<string> {
+  return new Set(Object.entries(entries).flatMap(([k, entry]) => (k !== key && k.startsWith(BUNDLE_KEY) && isObject(entry) && isObject(entry["files"]) ? Object.keys(entry["files"]) : [])));
+}
+
 /** Writes the plan and records the bundle in the lockfile. Every revision is checked before the first write; any later failure restores what was written. */
 export async function applyBundle(plan: BundlePlan, o: ApplyOptions = {}): Promise<number> {
   const writes = plan.writes.filter((w) => w.change !== "same");
@@ -195,10 +200,14 @@ export async function applyBundle(plan: BundlePlan, o: ApplyOptions = {}): Promi
       const lock = await planLock(target, (entries) => {
         for (const [id, definitionDigest] of digests) entries[`mcpServer:${id}`] = { definitionDigest, source: target.scope };
         if (bundle.files.length === 0) return;
-        // Files an earlier version of the bundle wrote stay recorded, so removing it can still remove them.
+        // Removal deletes what is recorded: a file the bundle created, one an earlier version of it recorded (kept in the
+        // entry, so it can still be removed), or one another bundle holds too. A file that was already there is the owner's.
         const key = `${BUNDLE_KEY}${bundle.name}`;
         const old = isObject(entries[key]) && isObject(entries[key]["files"]) ? entries[key]["files"] : {};
-        entries[key] = { source: target.scope, files: { ...old, ...Object.fromEntries(bundle.files.map((file) => [file.path, digestOf(file.content)])) } };
+        const shared = claimedByOthers(entries, key);
+        const created = new Set(writes.filter((w) => w.change === "new").map((w) => w.relative));
+        const own = bundle.files.filter((file) => created.has(file.path) || Object.hasOwn(old, file.path) || shared.has(file.path));
+        entries[key] = { source: target.scope, files: { ...old, ...Object.fromEntries(own.map((file) => [file.path, digestOf(file.content)])) } };
       });
       if (lock.change !== "same") {
         await put(lock, modeOf(target));
@@ -214,23 +223,33 @@ export async function applyBundle(plan: BundlePlan, o: ApplyOptions = {}): Promi
   return done.length;
 }
 
-/** What removing an installed bundle would do: only files that still are what the bundle wrote are deleted. */
-export interface RemovalPlan { name: string; target: EditTarget; lock: PlannedWrite; remove: { path: string; relative: string; before: string }[]; keep: string[] }
+/** What removing an installed bundle would do: only files that still are what the bundle wrote, and that no other bundle lists, are deleted. */
+export interface RemovalPlan { name: string; target: EditTarget; lock: PlannedWrite; remove: { path: string; relative: string; before: string }[]; keep: string[]; shared: string[] }
 
 export async function planRemoval(installed: CapBundle, target: EditTarget): Promise<RemovalPlan> {
   const remove: RemovalPlan["remove"] = [];
   const keep: string[] = [];
+  const shared: string[] = [];
+  let claimed = new Set<string>();
+  const key = `${BUNDLE_KEY}${installed.name}`;
+  const lock = await planLock(target, (entries) => {
+    claimed = claimedByOthers(entries, key);
+    delete entries[key];
+  });
   for (const [relative, digest] of Object.entries(installed.files)) {
     if (!ALLOWED.test(relative)) throw bad("the lockfile names a file a bundle cannot have written");
     const before = await current(target, relative);
     if (before === null) continue;
+    if (claimed.has(relative)) {
+      shared.push(relative);
+      continue;
+    }
     const path = join(dirOf(target), ...relative.split("/"));
     // The digest is of the bytes on disk, so a byte order mark added since counts as a change.
     if (digestOf(await fsp.readFile(path, "utf8")) === digest) remove.push({ path, relative, before });
     else keep.push(relative);
   }
-  const lock = await planLock(target, (entries) => { delete entries[`${BUNDLE_KEY}${installed.name}`]; });
-  return { name: installed.name, target, lock, remove, keep };
+  return { name: installed.name, target, lock, remove, keep, shared };
 }
 
 /** Deletes the unchanged files, then forgets the bundle. A file that changed since the preview stops it before anything is deleted. */

@@ -27,8 +27,9 @@ exports.run = async function run() {
   const ui = vscode.extensions.getExtension("mewisme.codemcp");
   assert.ok(ui);
   await ui.activate();
-  await vscode.commands.executeCommand("_codemcp.activate");
   const status = await waitForStatus((s) => s.link?.state === "attached", 30_000, "the gateway link");
+  await vscode.commands.executeCommand("_codemcp.activate");
+  await waitForStatus((s) => s.coordination.role === "holder", 20_000, "this window to become active");
 
   const root = vscode.workspace.workspaceFolders[0].uri.fsPath;
   fs.mkdirSync(path.join(root, ".agents"), { recursive: true });

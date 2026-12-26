@@ -17,6 +17,7 @@ import { CREDENTIAL_REF, type CapabilityCredentials } from "./capability-credent
 import { searchRegistry, type RegistryEntry, type RegistryPage } from "./capability-registry.js";
 import type { FlowUi } from "./operations-flow.js";
 import type { InputRequest } from "./page-dialogs.js";
+import { scopeWord } from "./presentation/capabilities-page.js";
 import { plain } from "./presentation/copy.js";
 
 export interface CapabilityFlowDeps {
@@ -284,7 +285,8 @@ export class CapabilityFlows {
         await applyServerEdit(target, edit, file.revision, { isDirty: (path) => this.d.isDirty(path) });
       } catch (e) {
         if (!(e instanceof ProtocolError) || e.code !== "Conflict") throw e;
-        if (!(await this.d.ui.confirm(t("capabilities.conflict.title"), failure(e), t("capabilities.conflict.review")))) return false;
+        const why = this.d.isDirty(file.path) ? t("capabilities.conflict.dirty") : t("capabilities.conflict.body");
+        if (!(await this.d.ui.confirm(t("capabilities.conflict.title"), why, t("capabilities.conflict.review")))) return false;
         continue;
       }
       await this.d.sync();
@@ -306,7 +308,7 @@ export class CapabilityFlows {
       const lines = trust ? describeReview(server.review!) : [t("capabilities.detail.target", { target: server.target })];
       // A stored credential is bound to the origin or command, so a changed definition may still receive it: say so.
       if (trust && server.auth.type !== "none" && this.d.credentials.saved().includes(server.alias)) lines.push(t("capabilities.trust.credential_reused"));
-      const detail = [...lines, t("capabilities.detail.source", { scope: server.source.scope, path: server.source.path, pointer: server.source.pointer }), t("capabilities.detail.digest", { digest: server.digest }), trust ? t("capabilities.trust.consequence") : t("capabilities.revoke.consequence")].join("\n");
+      const detail = [...lines, t("capabilities.detail.source", { scope: scopeWord(server.source.scope), path: server.source.path, pointer: server.source.pointer }), t("capabilities.detail.digest", { digest: server.digest }), trust ? t("capabilities.trust.consequence") : t("capabilities.revoke.consequence")].join("\n");
       const yes = await this.askWhole(trust ? t("capabilities.trust.title", { name: server.alias }) : t("capabilities.revoke.title", { name: server.alias }), `${server.alias}.txt`, detail, trust ? t("capabilities.trust.confirm") : t("capabilities.revoke.confirm"));
       if (!yes) return;
       if (trust) {
@@ -327,7 +329,7 @@ export class CapabilityFlows {
       // What the gateway digested, not the file as it reads now.
       if (trust && def.review === undefined) return this.d.ui.warn(t("capabilities.trust.cannot_show"));
       const detail = [
-        t("capabilities.detail.source", { scope: def.source.scope, path: def.source.path, pointer: def.source.pointer }),
+        t("capabilities.detail.source", { scope: scopeWord(def.source.scope), path: def.source.path, pointer: def.source.pointer }),
         t("capabilities.detail.digest", { digest: def.digest }),
         trust ? visible(def.review!) : "",
         trust ? t("capabilities.trust.consequence_definition") : t("capabilities.revoke.consequence"),
@@ -798,6 +800,7 @@ export class CapabilityFlows {
         t("capabilities.bundle.remove_impact"),
         ...plan.remove.map((x) => t("capabilities.bundle.deletes", { path: x.relative })),
         ...plan.keep.map((path) => t("capabilities.bundle.keeps", { path })),
+        ...plan.shared.map((path) => t("capabilities.bundle.shared", { path })),
       ].join("\n");
       if (!(await this.askWhole(t("capabilities.bundle.remove_title", { name: plan.name }), `${plan.name}.txt`, detail, t("capabilities.bundle.remove_confirm")))) return;
       await removeBundle(plan, { isDirty: (path) => this.d.isDirty(path) });

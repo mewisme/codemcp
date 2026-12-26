@@ -114,6 +114,8 @@ export interface Messages {
   "capabilities.catalog.pick": undefined;
   "capabilities.catalog.prompt": undefined;
   "capabilities.catalog.title": undefined;
+  "capabilities.conflict.body": undefined;
+  "capabilities.conflict.dirty": undefined;
   "capabilities.conflict.gave_up": undefined;
   "capabilities.conflict.review": undefined;
   "capabilities.conflict.title": undefined;
@@ -306,6 +308,7 @@ export interface Messages {
   "capabilities.revoke.title": { name: Arg };
   "capabilities.scope.builtin": undefined;
   "capabilities.scope.global": undefined;
+  "capabilities.scope.personal": undefined;
   "capabilities.scope.project": undefined;
   "capabilities.scope.project_local": undefined;
   "capabilities.scope.session": undefined;

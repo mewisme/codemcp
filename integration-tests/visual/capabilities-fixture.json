@@ -110,6 +110,42 @@
         "sessionDisabled": false
       },
       {
+        "id": "session-off",
+        "alias": "session-off",
+        "scope": "project",
+        "state": "disabled",
+        "trust": "trusted",
+        "health": "stopped",
+        "transport": "streamableHttp",
+        "target": "https://healthy.example.com/mcp",
+        "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "source": {
+          "scope": "project",
+          "root": 0,
+          "path": ".agents/mcp.json",
+          "pointer": "/servers/healthy"
+        },
+        "shadowed": [
+          {
+            "scope": "global",
+            "root": 0,
+            "path": "mcp.json",
+            "pointer": "/servers/healthy"
+          }
+        ],
+        "auth": {
+          "type": "none",
+          "credential": "none"
+        },
+        "counts": {
+          "tools": 0,
+          "resources": 0,
+          "prompts": 0
+        },
+        "checkedAtUnixMs": 1766800000000,
+        "sessionDisabled": true
+      },
+      {
         "id": "untrusted",
         "alias": "untrusted",
         "scope": "project",

@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { applyBundle, parseBundle, planBundle } from "../src/ui/capability-bundles.js";
+import { applyBundle, parseBundle, planBundle, planRemoval, removeBundle } from "../src/ui/capability-bundles.js";
 import { parseRegistryPage, searchRegistry } from "../src/ui/capability-registry.js";
 
 let dir: string;
@@ -53,6 +53,35 @@ describe("a bundle", () => {
     expect(await read("rules/style.md")).toBe("old");
     await expect(read("prompts/ask.md")).rejects.toMatchObject({ code: "ENOENT" });
     await expect(read("mcp.json")).rejects.toMatchObject({ code: "ENOENT" });
+  });
+});
+
+describe("removing a bundle", () => {
+  const install = async (name: string): Promise<void> => {
+    await applyBundle(await planBundle(parseBundle(bundle({ name, servers: {} })), target()));
+  };
+  /** Removes `name` as its lockfile entry records it. */
+  const uninstall = async (name: string): Promise<void> => {
+    const { entries } = JSON.parse(await read("capabilities.lock.json")) as { entries: Record<string, { files: Record<string, string> }> };
+    await removeBundle(await planRemoval({ scope: "project", name, files: entries[`bundle:${name}`]!.files }, target()));
+  };
+
+  it("keeps a file that was there before the bundle, also an identical one", async () => {
+    await mkdir(join(dir, ".agents", "rules"), { recursive: true });
+    await writeFile(join(dir, ".agents", "rules", "style.md"), "Be brief.\n");
+    await install("a");
+    await uninstall("a");
+    expect(await read("rules/style.md")).toBe("Be brief.\n");
+    await expect(read("prompts/ask.md")).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("keeps a file another installed bundle holds, until the last one goes", async () => {
+    await install("a");
+    await install("b");
+    await uninstall("a");
+    expect(await read("rules/style.md")).toBe("Be brief.\n");
+    await uninstall("b");
+    await expect(read("rules/style.md")).rejects.toMatchObject({ code: "ENOENT" });
   });
 });
 

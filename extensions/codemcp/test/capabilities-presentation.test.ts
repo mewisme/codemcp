@@ -150,10 +150,11 @@ describe("the overview", () => {
     for (const capTab of CAP_TABS) expect(flat(page(s, { capTab }).blocks).some((b) => b.t === "banner" && b.title === "Capabilities are off"), capTab).toBe(true);
   });
 
-  it("keeps a session disabled server from being connected", () => {
-    const got = actions(page(st({ servers: [rawServer({ health: "stopped", sessionDisabled: true })] })).blocks);
+  it("offers to enable a session disabled server again, not the file's switch", () => {
+    // What the gateway sends: the session overlay resolves as "disabled".
+    const got = actions(page(st({ servers: [rawServer({ state: "disabled", health: "stopped", sessionDisabled: true })] })).blocks);
     expect(got).toContain("capabilities.server.sessionEnable");
-    expect(got).not.toContain("capabilities.server.connect");
+    for (const hidden of ["connect", "enable", "disable"]) expect(got).not.toContain(`capabilities.server.${hidden}`);
   });
 });
 

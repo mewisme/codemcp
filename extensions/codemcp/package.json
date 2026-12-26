@@ -1605,7 +1605,7 @@
           "codemcp.capabilities.enabled": {
             "type": "boolean",
             "default": true,
-            "scope": "window",
+            "scope": "machine",
             "description": "%config.capabilities.enabled.description%"
           }
         },

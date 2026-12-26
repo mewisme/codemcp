@@ -85,6 +85,10 @@ describe("form registry covers the manifest", () => {
     }
     expect(FIELDS.flatMap((f) => (configKeyOf(f) !== undefined ? [configKeyOf(f)!] : [])).sort()).toEqual(Object.keys(props).sort());
   });
+  it("keeps the capabilities switch out of a repository's reach: it lifts the profiles of running agents", () => {
+    expect(props["codemcp.capabilities.enabled"]!.scope).toBe("machine");
+  });
+
   it("counts 40 active and 3 deprecated keys against the current manifest", () => {
     const all = Object.values(props);
     expect([all.length, all.filter((p) => p.deprecationMessage === undefined).length, all.filter((p) => p.deprecationMessage !== undefined).length]).toEqual([43, 40, 3]);

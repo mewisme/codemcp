@@ -57,8 +57,10 @@ function stateBadge(state: CapState): Badge {
 
 /** The one word of a server: what keeps it from working comes before how it is doing. */
 export function serverBadge(s: CapServer): Badge {
-  if (s.state !== "effective") return stateBadge(s.state);
+  if (s.state === "invalid") return stateBadge(s.state);
+  // The session overlay resolves as "disabled": it is told apart from the file's own switch first.
   if (s.sessionDisabled) return badge(t("capabilities.session.badge"), "neutral", "circle-slash");
+  if (s.state !== "effective") return stateBadge(s.state);
   if (s.trust === "changed") return badge(t("capabilities.trust_state.changed"), "warn", "shield");
   if (s.trust === "untrusted") return badge(t("capabilities.trust_state.untrusted"), "warn", "shield");
   return healthBadge(s.health);
@@ -84,9 +86,9 @@ function serverButtons(s: CapServer, saved: boolean): Block[] {
   const primary: Button[] = [];
   const menu: Button[] = [];
   const usable = s.state === "effective";
-  if (usable && s.sessionDisabled) primary.push(button(t("capabilities.button.session_enable"), "check", "capabilities.server.sessionEnable", at, { primary: true }));
+  if (s.sessionDisabled) primary.push(button(t("capabilities.button.session_enable"), "check", "capabilities.server.sessionEnable", at, { primary: true }));
   if (usable && s.trust !== "trusted") primary.push(button(t("capabilities.button.trust"), "shield", "capabilities.server.trust", at, { primary: true }));
-  if (usable && s.trust === "trusted" && !s.sessionDisabled) {
+  if (usable && s.trust === "trusted") {
     if (s.auth.type === "oauth" && s.auth.credential !== "configured") primary.push(button(t("capabilities.button.authorize"), "key", "capabilities.server.authorize", at, { primary: true }));
     if (s.health === "stopped" || s.health === "failed") primary.push(button(t("capabilities.button.connect"), "plug", "capabilities.server.connect", at, { primary: primary.length === 0 }));
     else primary.push(button(t("capabilities.button.disconnect"), "debug-disconnect", "capabilities.server.disconnect", at), button(t("capabilities.button.refresh"), "refresh", "capabilities.server.refresh", at));
@@ -104,7 +106,8 @@ function serverButtons(s: CapServer, saved: boolean): Block[] {
   menu.unshift(
     button(t("capabilities.button.edit"), "edit", "capabilities.server.edit", at),
     ...(s.scope === "projectLocal" ? [] : [button(t("capabilities.button.override"), "copy", "capabilities.server.override", at)]),
-    s.state === "disabled" ? button(t("capabilities.button.enable"), "check", "capabilities.server.enable", at) : button(t("capabilities.button.disable"), "circle-slash", "capabilities.server.disable", at),
+    // Under the session overlay the file's switch cannot be read from the state, and would not lift the overlay.
+    ...(s.sessionDisabled ? [] : [s.state === "disabled" ? button(t("capabilities.button.enable"), "check", "capabilities.server.enable", at) : button(t("capabilities.button.disable"), "circle-slash", "capabilities.server.disable", at)]),
     button(t("capabilities.button.remove"), "trash", "capabilities.server.remove", at, { danger: true }),
   );
   return [{ t: "buttons", label: t("capabilities.server.actions"), items: primary, menu }];
@@ -178,7 +181,8 @@ function serverDetail(st: UiState, s: CapServer): Block[] {
     { k: t("capabilities.fact.shadowed"), v: s.shadowed.length > 0 ? s.shadowed.map(sourceWords).join("; ") : t("capabilities.fact.none") },
     { k: t("capabilities.fact.definition"), v: stateBadge(s.state).label },
     { k: t("capabilities.fact.trust"), v: trustWord(s.trust) },
-    { k: t("capabilities.fact.health"), v: s.reason ? `${healthBadge(s.health).label} · ${clean(s.reason, 240)}` : healthBadge(s.health).label },
+    // The gateway's reason is detail for the owner; where trust or the switch already says why, it would only repeat it in English.
+    { k: t("capabilities.fact.health"), v: s.reason && (s.state === "invalid" || (s.state === "effective" && s.trust === "trusted")) ? `${healthBadge(s.health).label} · ${clean(s.reason, 240)}` : healthBadge(s.health).label },
     { k: t("capabilities.fact.auth"), v: authWord(s, saved) },
     ...permissionFacts(st, s),
     ...(s.sessionDisabled ? [{ k: t("capabilities.fact.session"), v: t("capabilities.session.badge") }] : []),
@@ -294,7 +298,7 @@ function definitionsTab(st: UiState, snapshot: CapSnapshot): Block[] {
   const skills = st.skills?.list ?? [];
   return [
     { t: "heading", text: `${t("presentation.pages.skills")} · ${skills.length}`, level: 2 },
-    st.skills ? { t: "rows", label: t("presentation.pages.skills"), items: skills.map((s): Row => ({ id: `skill.${s.scope}.${s.name}`, icon: "book", title: plain(s.name, 80), text: [plain(s.scope, 50), clean(s.description, 180)].join(" · ") })), empty: { title: t("capabilities.definitions.empty"), text: t("capabilities.definitions.empty_text") } }
+    st.skills ? { t: "rows", label: t("presentation.pages.skills"), items: skills.map((s): Row => ({ id: `skill.${s.scope}.${s.name}`, icon: "book", title: plain(s.name, 80), text: [s.scope === "personal" ? t("capabilities.scope.personal") : s.scope === "project" ? t("capabilities.scope.project") : plain(s.scope, 50), clean(s.description, 180)].join(" · ") })), empty: { title: t("capabilities.definitions.empty"), text: t("capabilities.definitions.empty_text") } }
       : unavailable(t("presentation.pages.skills"), st.skillsError),
     ...definitionGroup(snapshot, "rule", t("capabilities.definitions.rules")),
     ...definitionGroup(snapshot, "prompt", t("capabilities.definitions.prompts")),
