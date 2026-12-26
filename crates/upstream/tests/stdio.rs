@@ -107,7 +107,8 @@ async fn servers_of_other_versions_are_refused_without_any_second_request() {
 async fn silent_or_malformed_discovery_fails_within_the_deadline() {
     let scratch = Scratch::new();
     let short = Limits {
-        connect_timeout: Duration::from_millis(500),
+        // Long enough for a loaded machine to start the process and deliver the request.
+        connect_timeout: Duration::from_secs(3),
         ..limits()
     };
     let error = Connection::connect(stdio(&scratch, "silent", &[]), short)

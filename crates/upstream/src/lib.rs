@@ -10,6 +10,7 @@
 mod connection;
 mod error;
 mod http;
+pub mod oauth;
 mod stdio;
 #[cfg(feature = "test-support")]
 pub mod testing;

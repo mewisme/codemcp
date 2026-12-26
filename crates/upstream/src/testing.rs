@@ -8,6 +8,10 @@
 //! answers), `big {bytes}`, `mutate` (adds a tool and announces it), `crash`, `drop` (cuts the stream), `badtype`,
 //! `inputreq`, `error` (JSON-RPC error echoing `message`).
 
+mod oauth;
+
+pub use oauth::{Callback, FakeAuth, Quirk};
+
 use std::io::Write as _;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -386,6 +390,10 @@ pub async fn run_stdio(args: &[String]) {
 pub struct Recorded {
     /// HTTP method.
     pub verb: String,
+    /// Request path.
+    pub path: String,
+    /// Raw body.
+    pub raw: String,
     /// Header names (lower case) and values.
     pub headers: Vec<(String, String)>,
     /// JSON body (`null` if none).
@@ -417,6 +425,7 @@ struct Log {
 pub struct FakeHttp {
     /// Endpoint URL.
     pub url: String,
+    auth: Option<Arc<FakeAuth>>,
     log: Arc<Mutex<Log>>,
     task: tokio::task::JoinHandle<()>,
 }
@@ -430,17 +439,39 @@ impl Drop for FakeHttp {
 impl FakeHttp {
     /// Starts serving.
     pub async fn start(scenario: Scenario) -> std::io::Result<Self> {
+        Self::bind(scenario, None).await
+    }
+
+    /// Starts a modern server that requires a token from its own mock authorization server.
+    pub async fn start_protected(quirk: Quirk) -> std::io::Result<Self> {
+        Self::bind(Scenario::Modern, Some(quirk)).await
+    }
+
+    async fn bind(scenario: Scenario, quirk: Option<Quirk>) -> std::io::Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
-        let url = format!("http://{}/mcp", listener.local_addr()?);
+        let base = format!("http://{}", listener.local_addr()?);
+        let url = format!("{base}/mcp");
+        let auth = quirk.map(|quirk| Arc::new(FakeAuth::new(base, quirk)));
         let log = Arc::new(Mutex::new(Log::default()));
         let server = Server::new(scenario);
-        let shared = log.clone();
+        let (shared, protection) = (log.clone(), auth.clone());
         let task = tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
-                tokio::spawn(serve(stream, server.clone(), shared.clone()));
+                let served = serve(stream, server.clone(), protection.clone(), shared.clone());
+                tokio::spawn(served);
             }
         });
-        Ok(Self { url, log, task })
+        Ok(Self {
+            url,
+            auth,
+            log,
+            task,
+        })
+    }
+
+    /// The authorization server of a protected fake.
+    pub fn auth(&self) -> Option<&FakeAuth> {
+        self.auth.as_deref()
     }
 
     /// Everything received so far.
@@ -469,7 +500,9 @@ impl FakeHttp {
 async fn read_request(stream: &mut BufReader<TcpStream>) -> Option<Recorded> {
     let mut line = String::new();
     stream.read_line(&mut line).await.ok()?;
-    let verb = line.split(' ').next()?.to_owned();
+    let mut start = line.split(' ');
+    let verb = start.next()?.to_owned();
+    let path = start.next()?.to_owned();
     let mut headers = Vec::new();
     let mut length = 0usize;
     loop {
@@ -491,8 +524,10 @@ async fn read_request(stream: &mut BufReader<TcpStream>) -> Option<Recorded> {
     stream.read_exact(&mut body).await.ok()?;
     Some(Recorded {
         verb,
+        path,
         headers,
         body: serde_json::from_slice(&body).unwrap_or(Value::Null),
+        raw: String::from_utf8_lossy(&body).into_owned(),
     })
 }
 
@@ -522,12 +557,24 @@ async fn open_stream(stream: &mut BufReader<TcpStream>) -> std::io::Result<()> {
     stream.flush().await
 }
 
-async fn serve(stream: TcpStream, server: Arc<Server>, log: Arc<Mutex<Log>>) {
+async fn serve(
+    stream: TcpStream,
+    server: Arc<Server>,
+    auth: Option<Arc<FakeAuth>>,
+    log: Arc<Mutex<Log>>,
+) {
     let mut stream = BufReader::new(stream);
     let Some(request) = read_request(&mut stream).await else {
         return;
     };
     let message = request.body.clone();
+    let refusal = auth.as_deref().and_then(|auth| {
+        if request.path != "/mcp" {
+            return Some(auth.serve(&request.verb, &request.path, &request.raw));
+        }
+        let authorized = auth.accepts(request.header("authorization"));
+        (!authorized).then(|| ("401 Unauthorized", auth.challenge(), String::new()))
+    });
     log.lock()
         .unwrap_or_else(PoisonError::into_inner)
         .requests
@@ -537,6 +584,9 @@ async fn serve(stream: TcpStream, server: Arc<Server>, log: Arc<Mutex<Log>>) {
             .unwrap_or_else(PoisonError::into_inner)
             .closed_streams += 1;
     };
+    if let Some((status, headers, body)) = refusal {
+        return respond(&mut stream, status, &headers, &body).await;
+    }
     match server.scenario {
         Scenario::Unauthorized => {
             let challenge =

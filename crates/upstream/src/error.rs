@@ -1,10 +1,13 @@
 //! Error type, bounding and secret scrubbing, and mapping of SDK errors.
 
+use std::collections::VecDeque;
 use std::error::Error as StdError;
+use std::sync::{Mutex, PoisonError};
 
 use rmcp::ErrorData;
 use rmcp::service::ServiceError;
 use rmcp::transport::DynamicTransportError;
+use rmcp::transport::auth::AuthError;
 use rmcp::transport::streamable_http_client::{
     AuthRequiredError, InsufficientScopeError, StreamableHttpError,
 };
@@ -67,9 +70,12 @@ const MAX_MESSAGE: usize = 1024;
 /// Shorter configuration values are not scrubbed: replacing them would garble messages and they cannot be secrets.
 const MIN_SECRET: usize = 4;
 
+/// Tokens remembered beyond the configured values; older ones have expired.
+const REMEMBERED: usize = 8;
+
 /// Removes configured values from text that originates at the server or in the OS.
 #[derive(Default)]
-pub(crate) struct Redactor(Vec<String>);
+pub(crate) struct Redactor(Vec<String>, Mutex<VecDeque<String>>);
 
 impl Redactor {
     pub(crate) fn new(values: &[(String, Secretish)]) -> Self {
@@ -85,12 +91,24 @@ impl Redactor {
         }
         // Longest first, so a value containing another is removed whole.
         secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
-        Self(secrets)
+        Self(secrets, Mutex::default())
+    }
+
+    /// Adds a secret learned after the connection started, such as an access token.
+    pub(crate) fn remember(&self, secret: &str) {
+        let mut recent = self.1.lock().unwrap_or_else(PoisonError::into_inner);
+        if secret.len() >= MIN_SECRET && !recent.iter().any(|s| s == secret) {
+            if recent.len() == REMEMBERED {
+                recent.pop_front();
+            }
+            recent.push_back(secret.to_owned());
+        }
     }
 
     pub(crate) fn scrub(&self, text: &str) -> String {
         let mut out = text.to_owned();
-        for secret in &self.0 {
+        let recent = self.1.lock().unwrap_or_else(PoisonError::into_inner);
+        for secret in self.0.iter().chain(recent.iter()) {
             if out.contains(secret.as_str()) {
                 out = out.replace(secret.as_str(), "[redacted]");
             }
@@ -160,6 +178,15 @@ impl Redactor {
                 match e {
                     StreamableHttpError::Client(e) if e.is_connect() => {
                         return UpstreamError::Unavailable("connection failed".into());
+                    }
+                    // The token source failed before anything was sent.
+                    StreamableHttpError::Auth(AuthError::AuthorizationRequired) => {
+                        return UpstreamError::AuthRequired {
+                            www_authenticate: None,
+                        };
+                    }
+                    StreamableHttpError::Auth(AuthError::InternalError(m)) => {
+                        return UpstreamError::Unavailable(self.message(m));
                     }
                     StreamableHttpError::AuthRequired(e) => {
                         return auth(&e.www_authenticate_header);

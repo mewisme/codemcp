@@ -2,13 +2,23 @@
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
 
 use codemcp_oauth::{Resolve, is_loopback_host, is_public_ip};
+use futures::stream::BoxStream;
 use reqwest::header::{HeaderName, HeaderValue};
+use rmcp::model::ClientJsonRpcMessage;
+use rmcp::transport::auth::AuthError;
 use rmcp::transport::common::client_side_sse::FixedInterval;
-use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
+use rmcp::transport::streamable_http_client::{
+    SseError, StreamableHttpClient, StreamableHttpClientTransportConfig, StreamableHttpError,
+    StreamableHttpPostResponse, StreamableHttpResponseLimits,
+};
+use sse_stream::Sse;
 use url::{Host, Url};
 
+use crate::error::Redactor;
+use crate::oauth::TokenSource;
 use crate::{Limits, Secretish, UpstreamError};
 
 /// Headers the protocol or the HTTP stack owns.
@@ -58,7 +68,7 @@ impl Policy {
 }
 
 /// Validates the endpoint and resolves its host once; the returned addresses are the only ones ever connected to.
-async fn pin(
+pub(crate) async fn pin(
     url: &str,
     allow_loopback_http: bool,
     allow_private_network: bool,
@@ -111,6 +121,160 @@ async fn pin(
     ))
 }
 
+/// A client that connects only to the checked addresses, follows no redirect and uses no proxy.
+pub(crate) fn builder(
+    url: &Url,
+    addrs: &[SocketAddr],
+) -> Result<reqwest::ClientBuilder, UpstreamError> {
+    let host = url.host_str().ok_or_else(|| blocked("missing host"))?;
+    Ok(reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .referer(false)
+        .no_proxy()
+        .resolve_to_addrs(host.trim_matches(['[', ']']), addrs))
+}
+
+/// The HTTP client of a transport: the pinned client, plus a bearer token asked for before every request.
+#[derive(Clone)]
+pub(crate) struct Client {
+    inner: reqwest::Client,
+    tokens: Option<Arc<dyn TokenSource>>,
+    redactor: Arc<Redactor>,
+}
+
+impl Client {
+    pub(crate) fn new(
+        inner: reqwest::Client,
+        tokens: Option<Arc<dyn TokenSource>>,
+        redactor: Arc<Redactor>,
+    ) -> Self {
+        Self {
+            inner,
+            tokens,
+            redactor,
+        }
+    }
+
+    async fn token(&self) -> Result<Option<Secretish>, StreamableHttpError<reqwest::Error>> {
+        let Some(source) = &self.tokens else {
+            return Ok(None);
+        };
+        match source.access_token().await {
+            Ok(token) => {
+                self.redactor.remember(token.expose());
+                Ok(Some(token))
+            }
+            Err(UpstreamError::AuthRequired { .. }) => {
+                Err(StreamableHttpError::Auth(AuthError::AuthorizationRequired))
+            }
+            Err(error) => Err(StreamableHttpError::Auth(AuthError::InternalError(
+                error.to_string(),
+            ))),
+        }
+    }
+
+    /// Tells the source about a refused token. The request is not sent again.
+    fn observe<T>(
+        &self,
+        token: Option<&Secretish>,
+        result: Result<T, StreamableHttpError<reqwest::Error>>,
+    ) -> Result<T, StreamableHttpError<reqwest::Error>> {
+        let refused = match &result {
+            Err(StreamableHttpError::AuthRequired(_)) => true,
+            Err(StreamableHttpError::UnexpectedServerResponse(m)) => m.starts_with("HTTP 401"),
+            _ => false,
+        };
+        if refused && let (Some(source), Some(token)) = (&self.tokens, token) {
+            source.rejected(token);
+        }
+        result
+    }
+}
+
+fn expose(token: Option<&Secretish>) -> Option<String> {
+    token.map(|t| t.expose().to_owned())
+}
+
+impl StreamableHttpClient for Client {
+    type Error = reqwest::Error;
+
+    async fn post_message(
+        &self,
+        uri: Arc<str>,
+        message: ClientJsonRpcMessage,
+        session_id: Option<Arc<str>>,
+        _: Option<String>,
+        custom_headers: HashMap<HeaderName, HeaderValue>,
+    ) -> Result<StreamableHttpPostResponse, StreamableHttpError<Self::Error>> {
+        self.post_message_with_response_limits(
+            uri,
+            message,
+            session_id,
+            None,
+            custom_headers,
+            StreamableHttpResponseLimits::default(),
+        )
+        .await
+    }
+
+    async fn post_message_with_response_limits(
+        &self,
+        uri: Arc<str>,
+        message: ClientJsonRpcMessage,
+        session_id: Option<Arc<str>>,
+        _: Option<String>,
+        custom_headers: HashMap<HeaderName, HeaderValue>,
+        limits: StreamableHttpResponseLimits,
+    ) -> Result<StreamableHttpPostResponse, StreamableHttpError<Self::Error>> {
+        let token = self.token().await?;
+        let result = self
+            .inner
+            .post_message_with_response_limits(
+                uri,
+                message,
+                session_id,
+                expose(token.as_ref()),
+                custom_headers,
+                limits,
+            )
+            .await;
+        self.observe(token.as_ref(), result)
+    }
+
+    async fn delete_session(
+        &self,
+        uri: Arc<str>,
+        session_id: Arc<str>,
+        _: Option<String>,
+        custom_headers: HashMap<HeaderName, HeaderValue>,
+    ) -> Result<(), StreamableHttpError<Self::Error>> {
+        let token = self.token().await?;
+        self.inner
+            .delete_session(uri, session_id, expose(token.as_ref()), custom_headers)
+            .await
+    }
+
+    async fn get_stream(
+        &self,
+        uri: Arc<str>,
+        session_id: Option<Arc<str>>,
+        last_event_id: Option<String>,
+        _: Option<String>,
+        custom_headers: HashMap<HeaderName, HeaderValue>,
+    ) -> Result<BoxStream<'static, Result<Sse, SseError>>, StreamableHttpError<Self::Error>> {
+        let token = self.token().await?;
+        self.inner
+            .get_stream(
+                uri,
+                session_id,
+                last_event_id,
+                expose(token.as_ref()),
+                custom_headers,
+            )
+            .await
+    }
+}
+
 /// The pinned client and hardened transport configuration for one endpoint.
 pub(crate) async fn endpoint(
     url: &str,
@@ -135,13 +299,8 @@ pub(crate) async fn endpoint(
         }
     }
     let (url, addrs) = pin(url, allow_loopback_http, allow_private_network, dns).await?;
-    let host = url.host_str().ok_or_else(|| blocked("missing host"))?;
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .referer(false)
-        .no_proxy()
+    let client = builder(&url, &addrs)?
         .connect_timeout(limits.connect_timeout)
-        .resolve_to_addrs(host.trim_matches(['[', ']']), &addrs)
         .build()
         .map_err(|_| UpstreamError::Unavailable("http client setup failed".into()))?;
 
@@ -149,7 +308,7 @@ pub(crate) async fn endpoint(
     // The SDK default resumes broken streams with a legacy `GET` + `Last-Event-ID`; a zero-retry policy never does.
     let mut never = FixedInterval::default();
     never.max_times = Some(0);
-    config.retry_config = std::sync::Arc::new(never);
+    config.retry_config = Arc::new(never);
     config.reinit_on_expired_session = false;
     config.custom_headers = custom;
     config.max_json_response_size = limits.max_response_bytes;

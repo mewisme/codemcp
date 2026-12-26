@@ -28,6 +28,7 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::error::Redactor;
+use crate::oauth::TokenSource;
 use crate::{
     CacheHint, CallResult, Limits, ListKind, PromptArg, PromptDesc, PromptResult, ResourceDesc,
     ResourceTemplateDesc, ToolDesc, TransportSpec, UpstreamError, http, stdio,
@@ -149,6 +150,41 @@ impl Connection {
         limits: Limits,
         dns: &dyn Resolve,
     ) -> Result<Self, UpstreamError> {
+        Self::open(spec, limits, dns, None).await
+    }
+
+    /// Connects to an HTTP server authorizing every request with `tokens`, which must belong to that URL. A 401 is
+    /// [`UpstreamError::AuthRequired`]; nothing is sent twice.
+    pub async fn connect_with_tokens(
+        spec: TransportSpec,
+        limits: Limits,
+        tokens: Arc<dyn TokenSource>,
+    ) -> Result<Self, UpstreamError> {
+        let TransportSpec::Http { url, headers, .. } = &spec else {
+            return Err(UpstreamError::Blocked("tokens are for HTTP only".into()));
+        };
+        if url != tokens.resource() {
+            return Err(UpstreamError::Blocked(
+                "tokens were issued for another server".into(),
+            ));
+        }
+        if headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+        {
+            return Err(UpstreamError::Blocked(
+                "an Authorization header conflicts with tokens".into(),
+            ));
+        }
+        Self::open(spec, limits, &SystemDns, Some(tokens)).await
+    }
+
+    async fn open(
+        spec: TransportSpec,
+        limits: Limits,
+        dns: &dyn Resolve,
+        tokens: Option<Arc<dyn TokenSource>>,
+    ) -> Result<Self, UpstreamError> {
         let (changes, _) = watch::channel(0);
         let changes = Arc::new(changes);
         let handler = Handler {
@@ -186,7 +222,7 @@ impl Connection {
                         });
                     }
                 };
-                (service, Some(child.guard), child.stderr, redactor)
+                (service, Some(child.guard), child.stderr, Arc::new(redactor))
             }
             TransportSpec::Http {
                 url,
@@ -194,7 +230,7 @@ impl Connection {
                 allow_loopback_http,
                 allow_private_network,
             } => {
-                let redactor = Redactor::new(&headers);
+                let redactor = Arc::new(Redactor::new(&headers));
                 let stderr = stdio::Stderr::default();
                 let (client, config) = tokio::time::timeout_at(
                     deadline,
@@ -209,6 +245,7 @@ impl Connection {
                 )
                 .await
                 .map_err(|_| UpstreamError::Timeout { sent: false })??;
+                let client = http::Client::new(client, tokens, redactor.clone());
                 let transport = StreamableHttpClientTransport::with_client(client, config);
                 let service = tokio::time::timeout_at(
                     deadline,
@@ -240,7 +277,7 @@ impl Connection {
             permits: Semaphore::new(limits.max_concurrent_calls.max(1)),
             changes,
             closed: CancellationToken::new(),
-            redactor: Arc::new(redactor),
+            redactor,
             hints: Mutex::new([None; 4]),
         };
         connection.watch_exit();
