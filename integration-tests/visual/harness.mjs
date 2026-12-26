@@ -57,7 +57,8 @@ class Cdp {
  * (installed into the profile) selects what is under test.
  */
 export async function launch(o) {
-  const port = o.port ?? 9400 + Math.floor(Math.random() * 400);
+  // Several isolated windows may run at once: the debugging port is one the system says is free, never a guess.
+  const port = o.port ?? (await (await import("./oauth-client.mjs")).freePort());
   const work = mkdtempSync(join(tmpdir(), "codemcp-vis-"));
   const user = join(work, "user");
   const ext = join(work, "ext");
@@ -98,7 +99,9 @@ export async function launch(o) {
   }
   // Files the gateway reads when it starts (e.g. OAuth settings) are written before the editor exists.
   o.seed?.({ work, state: join(work, "state"), folder });
-  const args = [...base, `--remote-debugging-port=${port}`, "--new-window", ...(o.extensionDevelopmentPath ? [`--extensionDevelopmentPath=${o.extensionDevelopmentPath}`] : []), "--disable-gpu", folder];
+  // A window covered by another one must still paint, or its screenshots time out.
+  const unoccluded = ["--disable-features=CalculateNativeWinOcclusion", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows"];
+  const args = [...base, `--remote-debugging-port=${port}`, "--new-window", ...(o.extensionDevelopmentPath ? [`--extensionDevelopmentPath=${o.extensionDevelopmentPath}`] : []), "--disable-gpu", ...unoccluded, folder];
   const proc = spawn(o.vscodeExe, args, { stdio: "ignore", env: { ...process.env, CODEMCP_STATE_DIR: join(work, "state"), CODEMCP_VISUAL_FIXTURE: join(work, "fixture.json"), CODEMCP_ASSET_CACHE: process.env.CODEMCP_ASSET_CACHE ?? join(root, ".local/camoufox-cache"), ...(o.env ?? {}) } });
   const ed = { port, work, proc, folder, closed: false, settingsPath: join(user, "User", "settings.json"), fixturePath: join(work, "fixture.json") };
   // wait for the workbench page

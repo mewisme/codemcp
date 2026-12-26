@@ -65,7 +65,7 @@ export async function activityPopover(ed, evidence, meta) {
     assert(await exists(ed, ".cc-activity"), "Enter did not open the activity panel");
     assert((await mainClass(ed)) === page, "opening the panel navigated");
     const rows = await inPage(ed, `[...document.querySelectorAll('[data-key^="activity:"]')].map((e) => e.getAttribute('data-key'))`);
-    evidence.check("activity rows", ["gateway", "workspace", "mode", "connection", "auth", "running", "decisions"].filter((k) => !rows.includes(`activity:${k}`)).map((k) => `no ${k} row`), meta);
+    evidence.check("activity rows", ["gateway", "workspace", "mode", "local", "openai", "named", "quick", "auth", "running", "decisions"].filter((k) => !rows.includes(`activity:${k}`)).map((k) => `no ${k} row`), meta);
     evidence.check("popup collision", (await inPage(ed, POPUPS)).problems, { ...meta, width: 1440, state: "activity" });
     await evidence.shot(ed, { ...meta, surface: "activity-panel", state: "open", width: 1440 });
     await escape(ed);
@@ -244,9 +244,12 @@ export async function tokens(ed, evidence, meta) {
     await capture(ed, evidence, { ...meta, surface: "tokens", state: "list" }, 640);
     await capture(ed, evidence, { ...meta, surface: "tokens", state: "list" }, 1440);
     evidence.check("a managed token is accepted locally", (await callStatus(ed, secret)) === 200 ? [] : ["refused"], meta);
-    const revoke = await tokenRowKey(ed, "revoke", "CI review");
-    assert(revoke, "no revoke action on CI review");
-    await press(ed, `[data-key="${revoke}"]`);
+    // Revoke waits in the row's "more" menu, beside the visible Edit.
+    const edit = await tokenRowKey(ed, "edit", "CI review");
+    assert(edit, "no Edit action on CI review");
+    assert(await inPage(ed, `(() => { let n = document.querySelector('[data-key="${edit}"]'); while (n && !n.querySelector('[aria-haspopup="menu"]')) n = n.parentElement; const m = n?.querySelector('[aria-haspopup="menu"]'); m?.setAttribute('data-qa', 'more'); return !!m; })()`), "no row menu on CI review");
+    await press(ed, '[data-qa="more"]');
+    assert(await pressText(ed, '[role="menuitem"]', /revoke|thu hồi/i), "no Revoke in the row menu");
     assert(await pageDialog(ed), "revoke asked nothing");
     await evidence.shot(ed, { ...meta, surface: "tokens", state: "revoke-confirm", width: 1440 });
     assert(await pressText(ed, '[role="alertdialog"] button, [role="dialog"] button', /revoke|thu hồi/i), "no confirm button");

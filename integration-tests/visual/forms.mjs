@@ -172,43 +172,50 @@ try {
     });
   });
 
-  await check("Connections: the Named form takes token and hostname in one page, never shows a stored token, and the Dashboard hint is labelled as a hint", async () => {
+  /** The token is typed only into the dialog its Set / Update button opens; the box is blank and masked every time. */
+  const openTokenDialog = async (p) => {
+    await p.eval(`document.querySelector('[data-key^="cloudflare.setNamedToken:"]').click()`);
+    await waitUntil(p, `!!document.querySelector('[role="dialog"] input')`, 8000, "the token dialog");
+    const box = await p.eval(`(() => { const i = document.querySelector('[role="dialog"] input'); return { type: i.type, value: i.value }; })()`);
+    assert(box.type === "password" && box.value === "", `the box is blank and masked: ${JSON.stringify(box)}`);
+  };
+  const tokenButton = `document.querySelector('[data-key^="cloudflare.setNamedToken:"]')?.textContent ?? ''`;
+
+  await check("Connections: the Named tab takes the token in a dialog and the hostname in the form, never shows a stored token, and the Dashboard hint is labelled as a hint", async () => {
     await go("Connections");
     await tab("Cloudflare Named");
     const FAKE = "FAKE-TUNNEL-TOKEN-0123456789abcdefghijklmnopqrstuvwxyz";
     return withPage(async (p) => {
-      await focusAndType(p, sel("connection.named", "cloudflare.named.token"), FAKE);
+      await openTokenDialog(p);
+      await focusAndType(p, '[role="dialog"] input', FAKE);
+      await press(p, "Enter", "Enter", 13, "\r");
+      await waitUntil(p, `!document.querySelector('[role="dialog"]') && /Update/.test(${tokenButton})`, 15000, "the token stored");
       await focusAndType(p, sel("connection.named", "cloudflare.named.hostname"), "mcp.example.com");
       await waitUntil(p, `document.querySelector('[data-key="save:connection.named"]').getAttribute('aria-disabled') === null`, 5000, "Save available");
       await p.eval(`document.querySelector('[data-key="save:connection.named"]').click()`);
       await waitUntil(p, `!!document.querySelector('[data-form="connection.named"] [role=status].text-success')`, 15000, "Saved");
       const r = await p.eval(`(() => ({
-        tokenInput: document.querySelector('${sel("connection.named", "cloudflare.named.token")}').value,
-        stored: document.querySelector('[data-field="cloudflare.named.token"]').innerText,
         html: document.documentElement.outerHTML.includes(${JSON.stringify(FAKE)}),
         hostname: document.querySelector('${sel("connection.named", "cloudflare.named.hostname")}').value,
         hint: document.body.textContent.includes('Service URL for the Cloudflare Dashboard route') && document.body.textContent.includes('Cloudflare Dashboard route'),
       }))()`);
-      assert(r.tokenInput === "", "the password field emptied after the save");
-      assert(/Stored/.test(r.stored), `the token shows as stored: ${r.stored}`);
       assert(!r.html, "the token is not in the page");
       assert(r.hostname === "mcp.example.com", `hostname saved: ${r.hostname}`);
       assert(userSettings()["codemcp.cloudflare.named.hostname"] === "mcp.example.com", "hostname is in the real settings");
       assert(!JSON.stringify(userSettings()).includes(FAKE), "the token is not in settings.json");
       assert(r.hint, "the Dashboard route hint is shown and labelled");
-      return { stored: r.stored.replace(/\s+/g, " ") };
+      return { hostname: r.hostname };
     });
   });
 
-  await check("a blank token field never deletes or changes the stored token,", async () => {
+  await check("a dismissed token dialog never deletes or changes the stored token", async () => {
     return withPage(async (p) => {
-      await focusAndType(p, sel("connection.named", "cloudflare.named.hostname"), "mcp2.example.com");
-      await p.eval(`document.querySelector('[data-key="save:connection.named"]').click()`);
-      await waitUntil(p, `!!document.querySelector('[data-form="connection.named"] [role=status].text-success')`, 15000, "Saved");
-      const stored = await p.eval(`document.querySelector('[data-field="cloudflare.named.token"]').innerText`);
-      assert(/Stored/.test(stored), `the token is still stored: ${stored}`);
-      patchSettings({ "codemcp.cloudflare.named.hostname": "mcp.example.com" });
-      return { stored: stored.replace(/\s+/g, " ") };
+      await openTokenDialog(p);
+      await press(p, "Escape", "Escape", 27);
+      await waitUntil(p, `!document.querySelector('[role="dialog"]')`, 8000, "the dialog closed");
+      const button = await p.eval(tokenButton);
+      assert(/Update/.test(button), `the token is still stored: ${button}`);
+      return { button };
     });
   });
 
@@ -244,7 +251,7 @@ try {
     return withPage(async (p) => {
       const t = await p.eval(`document.querySelector('main').innerText`);
       assert(!/Authorized clients|Copy MCP URL/.test(t), "OAuth is not on Connections");
-      assert(/OpenAI Secure Tunnel/.test(t) && /Cloudflare Named Tunnel/.test(t) && /Local MCP/.test(t) && /Quick/.test(t), "all four transports are listed");
+      assert(/Local MCP/.test(t) && /OpenAI/.test(t) && /Cloudflare Named/.test(t) && /Cloudflare Quick/.test(t), "all four transports are listed");
       return true;
     });
   });

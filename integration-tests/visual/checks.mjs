@@ -26,7 +26,7 @@ export const GEOMETRY = `(() => {
     const off = Math.abs((a.top + a.bottom) / 2 - (copy.top + copy.bottom) / 2);
     if (off > 3) out.push('switch off centre by ' + Math.round(off) + 'px: ' + title.textContent.trim().slice(0, 40));
   }
-  for (const row of document.querySelectorAll('.cc-row[data-selected], .cc-choice-selected')) {
+  for (const row of document.querySelectorAll('.cc-row[data-selected]')) {
     const list = row.parentElement.getBoundingClientRect(), r = row.getBoundingClientRect();
     if (Math.abs(r.left - list.left) > 2 || Math.abs(r.right - list.right) > 2) out.push('selection does not fill its list');
   }

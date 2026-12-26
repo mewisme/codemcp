@@ -182,7 +182,7 @@ exports.run = async function run() {
     assert.ok(diag.includes("127.0.0.1:"), "real bind address in diagnostics: " + diag.slice(0, 300));
     assert.ok(!/bearer|token=/i.test(diag), "diagnostics carry no token");
     const conn = JSON.stringify(await vscode.commands.executeCommand("_codemcp.viewModel", "connections"));
-    for (const id of ["Local MCP", "OpenAI Secure Tunnel", "Cloudflare Named Tunnel", "Cloudflare Quick Tunnel"]) assert.ok(conn.includes(id), id);
+    for (const id of ["Local MCP", "OpenAI", "Cloudflare Named", "Cloudflare Quick"]) assert.ok(conn.includes(id), id);
     assert.ok(conn.includes("Not set up"), "nothing is configured in the suite: no fake health");
     // The Control Center opens as ONE editor tab, and the page can only ask for allowlisted things.
     await vscode.commands.executeCommand("codemcp.controlCenter.open", "backends");

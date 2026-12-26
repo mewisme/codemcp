@@ -14,7 +14,7 @@ export const HEIGHT = 820;
 
 const slug = (s) => String(s).replace(/[^A-Za-z0-9.-]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "default";
 
-export function createEvidence(out) {
+export function createEvidence(out, title = "DR3 evidence") {
   const indexPath = join(out, "index.json");
   const index = existsSync(indexPath) ? JSON.parse(readFileSync(indexPath, "utf8")) : { build: {}, images: [], checks: [], failures: [], skipped: [] };
   index.build.head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
@@ -22,7 +22,7 @@ export function createEvidence(out) {
   const save = () => {
     mkdirSync(out, { recursive: true });
     writeFileSync(indexPath, JSON.stringify(index, null, 1));
-    writeFileSync(join(out, "index.md"), markdown(index));
+    writeFileSync(join(out, "index.md"), markdown(index, title));
   };
   return {
     index,
@@ -59,8 +59,8 @@ export function createEvidence(out) {
   };
 }
 
-function markdown(index) {
-  const lines = ["# DR3 evidence", "", `head ${index.build.head} · dist ${index.build.dist}`, "", "## Images", "", "| surface | state | width | locale | theme | file |", "| --- | --- | --- | --- | --- | --- |"];
+function markdown(index, title) {
+  const lines = [`# ${title}`, "", `head ${index.build.head} · dist ${index.build.dist}`, "", "## Images", "", "| surface | state | width | locale | theme | file |", "| --- | --- | --- | --- | --- | --- |"];
   for (const i of [...index.images].sort((a, b) => a.file.localeCompare(b.file))) lines.push(`| ${i.surface} | ${i.state} | ${i.width} | ${i.locale} | ${i.theme} | [${i.file.split("/").pop()}](${i.file}) |`);
   const bad = index.checks.filter((c) => !c.ok);
   lines.push("", "## Checks", "", `${index.checks.length - bad.length} passed, ${bad.length} failed`, "");
