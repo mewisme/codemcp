@@ -21,6 +21,11 @@ impl Secret {
         self.0.is_empty()
     }
 
+    /// Whether both hold the same value; says nothing about what it is.
+    pub fn same(&self, other: &Self) -> bool {
+        self.expose() == other.expose()
+    }
+
     /// The raw value. Only adapters call this.
     pub(crate) fn expose(&self) -> &str {
         &self.0

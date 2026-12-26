@@ -354,9 +354,64 @@ pub(crate) fn parse_models(v: &Value) -> Vec<ModelInfo> {
             info.capabilities.tools = can("function_calling");
             info.capabilities.vision = can("vision");
             info.capabilities.thinking = can("reasoning");
+            openrouter_fields(m, &mut info);
+            listed_efforts(m, &mut info);
             Some(info)
         })
         .collect()
+}
+
+/// The strings of a JSON array; `None` when `v` is not an array.
+fn strings(v: Option<&Value>) -> Option<Vec<String>> {
+    v.and_then(Value::as_array).map(|a| {
+        a.iter()
+            .filter_map(|x| x.as_str().map(str::to_owned))
+            .collect()
+    })
+}
+
+/// The effort levels a model record enumerates, in the provider's documented field: OpenRouter's
+/// `reasoning.supported_efforts`, xAI's `capabilities.reasoning_effort` or DeepSeek's `effort.supported_levels`.
+fn listed_efforts(m: &Value, info: &mut ModelInfo) {
+    let levels = [
+        ("reasoning", "supported_efforts"),
+        ("capabilities", "reasoning_effort"),
+        ("effort", "supported_levels"),
+    ]
+    .into_iter()
+    .find_map(|(o, k)| strings(m.get(o).and_then(|o| o.get(k))).filter(|l| !l.is_empty()));
+    if let Some(levels) = levels {
+        let caps = &mut info.capabilities;
+        caps.thinking = Some(true);
+        caps.effort = Some(true);
+        caps.effort_levels = Some(levels);
+    }
+}
+
+/// OpenRouter's model records state their parameters, input kinds (DeepSeek states these at the top level) and
+/// output limit. Servers that send none of these fields leave everything as it was.
+fn openrouter_fields(m: &Value, info: &mut ModelInfo) {
+    let caps = &mut info.capabilities;
+    if let Some(p) = strings(m.get("supported_parameters")) {
+        let has = |k: &str| p.iter().any(|x| x == k);
+        caps.tools = Some(has("tools"));
+        if !has("reasoning") && !has("reasoning_effort") {
+            caps.effort = Some(false);
+        }
+    }
+    let modalities = m
+        .get("architecture")
+        .and_then(|a| a.get("input_modalities"))
+        .or_else(|| m.get("input_modalities"));
+    if let Some(i) = strings(modalities) {
+        caps.vision = Some(i.iter().any(|x| x == "image"));
+    }
+    if info.max_output.is_none() {
+        info.max_output = m
+            .get("top_provider")
+            .and_then(|t| t.get("max_completion_tokens"))
+            .and_then(Value::as_u64);
+    }
 }
 
 /// Parse tool-call arguments. Empty text means "no arguments".
@@ -766,5 +821,37 @@ mod tests {
             let client = OpenAiChat::new(Config::new(base, "key-1234")).unwrap();
             assert_eq!(client.dialect, dialect, "{base}");
         }
+    }
+
+    /// The model records as xAI (`GET /v1/models`) and DeepSeek (`GET /models`) document them.
+    #[test]
+    fn documented_effort_lists_are_read() {
+        let models = parse_models(&json!({"object":"list","data":[
+            {"id":"grok-r","object":"model","owned_by":"xai","context_length":256000,
+             "capabilities":{"reasoning_effort":["low","medium","high","xhigh"],
+                             "default_reasoning_effort":"high"}},
+            {"id":"deepseek-flash","object":"model","owned_by":"deepseek","name":"DeepSeek-V4.1-Flash",
+             "context_window":1048576,"max_output_tokens":393216,"input_modalities":["text","image"],
+             "effort":{"supported_levels":["low","high","max"],"default_level":"high"}},
+            {"id":"gpt-x","object":"model","created":1686935002,"owned_by":"openai","shutdown_date":null}
+        ]}));
+        let caps = &models[0].capabilities;
+        assert_eq!(
+            caps.effort_levels.as_deref().unwrap(),
+            ["low", "medium", "high", "xhigh"]
+        );
+        assert_eq!((caps.effort, caps.thinking), (Some(true), Some(true)));
+        assert_eq!(models[0].context_window, Some(256_000));
+        let ds = &models[1];
+        assert_eq!(
+            ds.capabilities.effort_levels.as_deref().unwrap(),
+            ["low", "high", "max"]
+        );
+        assert_eq!(ds.capabilities.vision, Some(true));
+        assert_eq!(
+            (ds.context_window, ds.max_output),
+            (Some(1_048_576), Some(393_216))
+        );
+        assert_eq!(models[2].capabilities, Default::default());
     }
 }

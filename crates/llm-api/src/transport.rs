@@ -160,6 +160,29 @@ impl Transport {
         self.read_json(rb, cancel).await
     }
 
+    /// [`Transport::get_json`] for a list that takes the `x-api-key` key as a bearer token.
+    pub(crate) async fn get_json_as_bearer(
+        &self,
+        url: Url,
+        cancel: &CancellationToken,
+    ) -> Result<Value, ApiError> {
+        let mut headers = self.headers.clone();
+        if let Some(key) = headers.remove("x-api-key") {
+            let mut v =
+                HeaderValue::from_bytes(&[b"Bearer ", key.as_bytes()].concat()).map_err(|_| {
+                    ApiError::invalid("api_key contains characters not allowed in a header")
+                })?;
+            v.set_sensitive(true);
+            headers.insert(reqwest::header::AUTHORIZATION, v);
+        }
+        let rb = self
+            .client
+            .get(url)
+            .headers(headers)
+            .header(reqwest::header::ACCEPT, "application/json");
+        self.read_json(rb, cancel).await
+    }
+
     fn post(
         &self,
         url: Url,

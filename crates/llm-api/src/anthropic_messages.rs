@@ -39,6 +39,8 @@ const MAX_MODEL_PAGES: usize = 50;
 pub struct AnthropicMessages {
     t: Transport,
     versioned: bool,
+    /// Where the models are listed when that is not under this API (see [`deepseek_models_url`]).
+    models_url: Option<url::Url>,
 }
 
 impl std::fmt::Debug for AnthropicMessages {
@@ -52,7 +54,12 @@ impl AnthropicMessages {
     pub fn new(cfg: Config) -> Result<Self, ApiError> {
         let t = Transport::new(&cfg, Auth::Anthropic)?;
         let versioned = t.url("").path().ends_with("/v1");
-        Ok(Self { t, versioned })
+        let models_url = deepseek_models_url(t.url(""));
+        Ok(Self {
+            t,
+            versioned,
+            models_url,
+        })
     }
 
     fn path(&self, suffix: &str) -> url::Url {
@@ -240,6 +247,10 @@ impl ModelClient for AnthropicMessages {
     }
 
     async fn list_models(&self, cancel: &CancellationToken) -> Result<Vec<ModelInfo>, ApiError> {
+        if let Some(url) = &self.models_url {
+            let v = self.t.get_json_as_bearer(url.clone(), cancel).await?;
+            return Ok(crate::openai_chat::parse_models(&v));
+        }
         let mut out = Vec::new();
         let mut after: Option<String> = None;
         for _ in 0..MAX_MODEL_PAGES {
@@ -284,6 +295,16 @@ impl ModelClient for AnthropicMessages {
             .map(Some)
             .ok_or_else(|| ApiError::protocol("count_tokens answer has no input_tokens"))
     }
+}
+
+/// DeepSeek documents one model list, `GET https://api.deepseek.com/models` (bearer key, OpenAI shape with
+/// `effort.supported_levels`), and none under its Messages base `/anthropic`.
+fn deepseek_models_url(mut base: url::Url) -> Option<url::Url> {
+    if base.host_str() != Some("api.deepseek.com") || !base.path().starts_with("/anthropic") {
+        return None;
+    }
+    base.set_path("/models");
+    Some(base)
 }
 
 /// Parse one `/v1/models` page: unknown fields are ignored, missing ones stay unknown.
@@ -666,5 +687,29 @@ impl Decoder for AnthropicDecoder {
 
     fn finished(&self) -> bool {
         self.finished
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deepseek_lists_models_outside_its_messages_base() {
+        for (base, models) in [
+            (
+                "https://api.deepseek.com/anthropic",
+                Some("https://api.deepseek.com/models"),
+            ),
+            (
+                "https://api.deepseek.com/anthropic/v1/",
+                Some("https://api.deepseek.com/models"),
+            ),
+            ("https://api.anthropic.com/v1", None),
+            ("https://api.deepseek.com.example.com/anthropic", None),
+        ] {
+            let url = deepseek_models_url(url::Url::parse(base).unwrap());
+            assert_eq!(url.as_ref().map(url::Url::as_str), models, "{base}");
+        }
     }
 }

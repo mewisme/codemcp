@@ -34,7 +34,7 @@ pub mod types;
 
 pub use anthropic_messages::AnthropicMessages;
 pub use client::{Family, ModelClient};
-pub use config::{Config, DEFAULT_ANTHROPIC_VERSION};
+pub use config::{Config, DEFAULT_ANTHROPIC_VERSION, normalize_base_url};
 pub use error::{ApiError, ErrorClass};
 pub use openai_chat::{ChatDialect, OpenAiChat};
 pub use openai_responses::OpenAiResponses;

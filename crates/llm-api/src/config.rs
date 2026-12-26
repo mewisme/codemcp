@@ -105,6 +105,13 @@ const FORBIDDEN_HEADERS: &[&str] = &[
     "user-agent",
 ];
 
+/// The canonical text of a base URL under the client's own rules (`https`, or `http` for a loopback host; no user
+/// info, query or fragment): lowercase scheme and host, no default port, no trailing slash. Two spellings of one
+/// destination give the same text.
+pub fn normalize_base_url(raw: &str) -> Result<String, ApiError> {
+    validate_base_url(raw).map(|u| u.as_str().trim_end_matches('/').to_owned())
+}
+
 /// Validate `cfg.base_url`; returns the URL with its path normalised (no trailing slash).
 pub(crate) fn validate_base_url(raw: &str) -> Result<Url, ApiError> {
     let mut url = Url::parse(raw.trim())
