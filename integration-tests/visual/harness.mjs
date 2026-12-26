@@ -262,7 +262,7 @@ export async function answerPick(ed, label, ms = 15000) {
 export async function approvalPage(ed, ms = 20000) {
   const end = Date.now() + ms;
   while (Date.now() < end) {
-    const wv = await pageSession(ed, "Request ID").catch(() => undefined);
+    const wv = await pageSession(ed, "Request ID|ID yêu cầu").catch(() => undefined);
     if (wv) return wv;
     await sleep(250);
   }
@@ -317,7 +317,8 @@ export async function pageSession(ed, match, where) {
     const session = { cdp, on: (m, fn) => cdp.on(m, fn), eval: async (expr, ms) => { const r = await cdp.send("Runtime.evaluate", { expression: `(() => { const D = (document.querySelector("iframe")?.contentDocument) ?? document; const W = (document.querySelector("iframe")?.contentWindow) ?? window; return (function (document, window) { return (${expr}); })(D, W); })()`, returnByValue: true, awaitPromise: true }, ms); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text); return r.result.value; }, close: () => cdp.close() };
     // With `match` (a regular expression source) only the webview whose text matches is returned: several can be open.
     if (where !== undefined) { if (await session.eval(where, 4000).catch(() => false)) return session; session.close(); continue; }
-    if (match === undefined) return session;
+    // Without a selector the sidebar view is skipped: it is a webview too, and callers mean the page in the editor area.
+    if (match === undefined) { if (await session.eval("!document.querySelector('.sb, .sb-skeleton')", 4000).catch(() => false)) return session; session.close(); continue; }
     const text = await session.eval("document.body ? document.body.innerText : ''", 4000).catch(() => "");
     if (new RegExp(match).test(text)) return session;
     session.close();
@@ -325,15 +326,33 @@ export async function pageSession(ed, match, where) {
   return undefined;
 }
 
-/** Clicks a row of a sidebar tree by the start of its accessible label, like a user pointing at it. */
+/** The words of the sidebar view; empty while it is not there. */
+export async function sidebarText(ed) {
+  const page = await pageSession(ed, undefined, "!!document.querySelector('.sb')");
+  if (!page) return "";
+  try { return await page.eval("document.body.innerText"); } finally { page.close(); }
+}
+
+export async function waitSidebar(ed, pattern, ms = 15000, what = String(pattern)) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (pattern.test(await sidebarText(ed).catch(() => ""))) return;
+    await sleep(300);
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+/** Clicks a row of the sidebar view by the start of its title, like a user pointing at it. */
 export async function clickRow(ed, labelPrefix) {
-  const r = await evaluate(ed, `(() => { const row = [...document.querySelectorAll('.part.sidebar .monaco-list-row')].find((x) => (x.getAttribute('aria-label') || '').startsWith(${JSON.stringify(labelPrefix)})); if (!row) return null; const b = row.getBoundingClientRect(); return { x: b.x + Math.min(b.width / 2, 120), y: b.y + b.height / 2 }; })()`);
-  if (!r) throw new Error(`no sidebar row "${labelPrefix}"`);
-  await click(ed, r.x, r.y);
+  const page = await pageSession(ed, undefined, "!!document.querySelector('.sb')");
+  if (!page) throw new Error("no sidebar view");
+  try {
+    await page.eval(`(() => { const row = [...document.querySelectorAll('.sb-title, .sb-inline, .sb-btn')].find((x) => x.textContent.startsWith(${JSON.stringify(labelPrefix)})); if (!row) throw new Error('no sidebar row'); row.click(); return true; })()`);
+  } finally { page.close(); }
   await sleep(900);
 }
 
-/** The counters the extension writes while a fixture is attached (fetches, change notifications, tree redraws). */
+/** The counters the extension writes while a fixture is attached (fetches, change notifications, sidebar redraws). */
 export function stats(ed) {
   try { return JSON.parse(readFileSync(`${ed.fixturePath}.stats.json`, "utf8")); } catch { return undefined; }
 }
@@ -346,12 +365,14 @@ export const endpointToken = (ed) => { try { return JSON.parse(readFileSync(join
  * domain of its own, and the workbench cannot be made as narrow as a narrow panel.
  */
 export async function setWebviewSize(ed, width, height) {
-  await evaluate(ed, `(() => { let s = document.getElementById("qa-webview-size"); if (!s) { s = document.createElement("style"); s.id = "qa-webview-size"; document.head.append(s); } s.textContent = "iframe.webview.ready { width: ${width}px !important; height: ${height}px !important; }"; })()`);
+  await evaluate(ed, `(() => { document.querySelectorAll("iframe[data-qa-editor]").forEach((f) => f.removeAttribute("data-qa-editor")); ${EDITOR_WEBVIEW}?.setAttribute("data-qa-editor", ""); let s = document.getElementById("qa-webview-size"); if (!s) { s = document.createElement("style"); s.id = "qa-webview-size"; document.head.append(s); } s.textContent = "iframe[data-qa-editor] { width: ${width}px !important; height: ${height}px !important; }"; })()`);
   await sleep(450);
 }
 export const clearWebviewSize = (ed) => evaluate(ed, `document.getElementById("qa-webview-size")?.remove()`);
-/** The visible webview frame in workbench coordinates (screenshots are clipped to it). */
-export const webviewRect = (ed) => evaluate(ed, `(() => { const f = [...document.querySelectorAll("iframe.webview.ready")].find((x) => x.getBoundingClientRect().width > 0); if (!f) return null; const r = f.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })()`);
+/** The page in the editor area: the visible webview that starts right of the sidebar (the sidebar view is a webview too). */
+const EDITOR_WEBVIEW = `[...document.querySelectorAll("iframe.webview.ready")].filter((x) => x.getBoundingClientRect().width > 0 && x.getBoundingClientRect().x >= (document.querySelector(".part.editor")?.getBoundingClientRect().x ?? 0) - 4)[0]`;
+/** The editor's webview frame in workbench coordinates (screenshots are clipped to it). */
+export const webviewRect = (ed) => evaluate(ed, `(() => { const f = ${EDITOR_WEBVIEW}; if (!f) return null; const r = f.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })()`);
 
 // ---- semantic helpers for the React pages (roles, aria-labels and the data-key attributes the components keep) ----------------
 
@@ -369,11 +390,23 @@ export async function ccPage(ed, ms = 15000) {
 export async function withCC(ed, fn) { const p = await ccPage(ed); try { return await fn(p); } finally { p.close(); } }
 /** The text of the page's main region. */
 export const mainText = (ed) => withCC(ed, (p) => p.eval(`document.querySelector("main").innerText`));
-/** Opens a section like a user: presses the navigation button whose route is `label` or whose text contains it. */
+/** Opens a Radix menu or popover trigger the way a pointer does (it opens on pointerdown, not on click). */
+export const openTrigger = (p, selector) => p.eval(`(() => { const e = document.querySelector(${JSON.stringify(selector)}); if (!e) return false; e.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" })); return true; })()`);
+
+/** Opens a section like a user: a header tab or menu item whose route is `label` or whose text contains it. */
 export async function navTo(ed, label, settle = 1500) {
   await withCC(ed, async (p) => {
-    const done = await p.eval(`(() => { const want = ${JSON.stringify(label)}; const b = [...document.querySelectorAll('nav [data-key^="nav:"]')].find((e) => e.dataset.key === "nav:" + want || e.textContent.includes(want)); if (!b) return false; b.click(); return true; })()`);
-    if (!done) throw new Error(`no navigation entry "${label}" (the page may be narrower than the breakpoint where the navigation turns into a picker)`);
+    const pick = `(() => { const want = ${JSON.stringify(label)}; const b = [...document.querySelectorAll('[data-key^="nav:"]')].find((e) => e.dataset.key === "nav:" + want || e.textContent.includes(want)); if (!b) return false; b.click(); return true; })()`;
+    if (await p.eval(pick)) return;
+    const groups = await p.eval(`[...document.querySelectorAll('[data-key^="group:"]')].map((e) => e.dataset.key)`);
+    for (const g of groups) {
+      await openTrigger(p, `[data-key="${g}"]`);
+      await sleep(300);
+      if (await p.eval(pick)) return;
+      await p.eval(`(() => { document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); return true; })()`);
+      await sleep(200);
+    }
+    throw new Error(`no navigation entry "${label}" (a narrow page has only "Find a page")`);
   });
   await sleep(settle);
 }
@@ -382,3 +415,33 @@ export async function navTo(ed, label, settle = 1500) {
  * disabled (aria-disabled or disabled) is never pressed. Returns false when none matches.
  */
 export const pressText = (p, text, scope = "main") => p.eval(`(() => { const s = ${JSON.stringify(scope)}; const b = [...document.querySelectorAll(s + " button, " + s + " [role=tab], " + s + " a[href]")].find((e) => e.textContent.trim().startsWith(${JSON.stringify(text)}) && e.getAttribute("aria-disabled") !== "true" && !e.disabled); if (!b) return false; b.click(); return true; })()`);
+
+// ---- confirmations ------------------------------------------------------------------------------------------------------------
+// A command run from the palette or the sidebar asks in the editor's modal dialog; a button of a Control Center page asks in the
+// page's own dialog. Both are read and answered by their visible words.
+const MODAL = `[...document.querySelectorAll('.monaco-dialog-box')].find((e) => e.getBoundingClientRect().width > 0)`;
+const PAGE_DIALOG = `[...document.querySelectorAll('[role=alertdialog],[role=dialog]')].find((e) => e.getBoundingClientRect().width > 0)`;
+// A choice dialog lists options (label first, then its description); the other dialogs have buttons.
+const press = (box, label) => `(() => { const d = ${box}; const want = ${JSON.stringify(label)}; const b = [...(d?.querySelectorAll('[role=option]') ?? [])].find((x) => x.textContent.trim().startsWith(want)) ?? [...(d?.querySelectorAll('button, a.monaco-button') ?? [])].find((x) => x.textContent.trim() === want); if (!b) return false; b.click(); return true; })()`;
+
+/** The words of the editor's modal dialog, once it is open. */
+export const modalText = (ed, ms = 15000) => waitFor(ed, `(${MODAL})?.innerText`, ms, "a modal dialog");
+export async function answerModal(ed, label, ms = 15000) {
+  await waitFor(ed, press(MODAL, label), ms, `a modal dialog button "${label}"`);
+  await sleep(500);
+}
+const inPage = async (ed, expr, ms, what) => {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    const v = await withCC(ed, (p) => p.eval(expr)).catch(() => undefined);
+    if (v) return v;
+    await sleep(250);
+  }
+  throw new Error(`timed out waiting for ${what}`);
+};
+/** The words of the Control Center's own dialog, once it is open. */
+export const pageDialogText = (ed, ms = 10000) => inPage(ed, `(${PAGE_DIALOG})?.innerText`, ms, "a page dialog");
+export async function answerPageDialog(ed, label, ms = 10000) {
+  await inPage(ed, press(PAGE_DIALOG, label), ms, `a page dialog button "${label}"`);
+  await sleep(500);
+}

@@ -1,0 +1,230 @@
+{
+ "plans": [
+  {
+   "planId": "plan-0123456789ab",
+   "title": "Improve connection recovery",
+   "status": "in_review",
+   "archived": false,
+   "revision": 3,
+   "ledgerVersion": 1,
+   "approved": null,
+   "hasNewerDraft": false,
+   "progress": null,
+   "submittedSessionHandle": null,
+   "createdBy": "chatgpt",
+   "createdAtUnixMs": 9400000,
+   "updatedAtUnixMs": 9940000
+  },
+  {
+   "planId": "plan-ba9876543210",
+   "title": "Refine task filtering",
+   "status": "approved",
+   "archived": false,
+   "revision": 2,
+   "ledgerVersion": 1,
+   "approved": {
+    "revision": 2,
+    "ledgerVersion": 1,
+    "bodyHash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "ledgerHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "approvedAtUnixMs": 9999000,
+    "approvedBy": "user"
+   },
+   "hasNewerDraft": true,
+   "progress": {
+    "done": 1,
+    "total": 4
+   },
+   "submittedSessionHandle": null,
+   "createdBy": "chatgpt",
+   "createdAtUnixMs": 9400000,
+   "updatedAtUnixMs": 9940000
+  }
+ ],
+ "planDetail": {
+  "read": {
+   "plan": {
+    "planId": "plan-0123456789ab",
+    "title": "Improve connection recovery",
+    "status": "in_review",
+    "archived": false,
+    "revision": 1,
+    "ledgerVersion": 1,
+    "approved": null,
+    "hasNewerDraft": false,
+    "progress": null,
+    "submittedSessionHandle": null,
+    "createdBy": "chatgpt",
+    "createdAtUnixMs": 9400000,
+    "updatedAtUnixMs": 9940000
+   },
+   "revision": 1,
+   "body": "# Plan\n\n## 1. Goal\nShip it.\n",
+   "bodyHash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "bodyBytes": 28,
+   "ledgerVersion": 1,
+   "ledger": {
+    "goal": {
+     "text": "Ship plans",
+     "successCriteria": [
+      "a human approves"
+     ]
+    },
+    "constraints": {
+     "fixed": [
+      "no self approval"
+     ],
+     "userSet": []
+    },
+    "lockedDecisions": [
+     {
+      "id": "d1",
+      "decision": "Use SQLite",
+      "why": "private per workspace",
+      "rejectedAlternatives": [
+       "repo files"
+      ],
+      "source": "agent-reported"
+     },
+     {
+      "id": "d2",
+      "decision": "Human approves",
+      "why": "safety",
+      "rejectedAlternatives": [],
+      "source": "user"
+     }
+    ],
+    "openItems": [
+     {
+      "id": "o1",
+      "text": "How many revisions?",
+      "blocking": true,
+      "recommendedDefault": "50"
+     },
+     {
+      "id": "o2",
+      "text": "Naming",
+      "blocking": false
+     }
+    ],
+    "assumptions": [
+     {
+      "text": "one workspace",
+      "tag": "I"
+     }
+    ],
+    "risks": [
+     {
+      "risk": "stale plan",
+      "mitigation": "CAS"
+     }
+    ],
+    "sources": [
+     {
+      "url": "https://example.com/a",
+      "readOn": "2026-12-16",
+      "supports": "design",
+      "tag": "W"
+     }
+    ],
+    "steps": [
+     {
+      "id": "s1",
+      "title": "Store",
+      "dependsOn": [],
+      "parallelizable": false,
+      "acceptanceCriteria": [
+       "tests"
+      ],
+      "verification": [
+       {
+        "type": "test",
+        "value": "cargo test"
+       }
+      ]
+     },
+     {
+      "id": "s2",
+      "title": "UI",
+      "dependsOn": [
+       "s1"
+      ],
+      "parallelizable": false,
+      "acceptanceCriteria": [],
+      "verification": []
+     }
+    ]
+   },
+   "ledgerHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "author": "chatgpt",
+   "createdAtUnixMs": 9940000
+  },
+  "history": {
+   "revisions": [
+    {
+     "revision": 1,
+     "bodyHash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "author": "chatgpt",
+     "createdAtUnixMs": 9400000
+    }
+   ],
+   "ledgerVersions": [
+    {
+     "version": 1,
+     "ledgerHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "author": "chatgpt",
+     "createdAtUnixMs": 9400000
+    }
+   ],
+   "events": [
+    {
+     "kind": "created",
+     "at": 9400000,
+     "actor": "chatgpt",
+     "detail": ""
+    }
+   ]
+  },
+  "comments": [
+   {
+    "commentId": "c1",
+    "revision": 1,
+    "text": "please shorten",
+    "author": "user",
+    "createdAtUnixMs": 9970000,
+    "resolved": false
+   }
+  ],
+  "lint": {
+   "errors": [],
+   "warnings": [
+    {
+     "code": "step_no_verification",
+     "message": "step s2 has no verification"
+    }
+   ],
+   "ok": true
+  },
+  "status": {
+   "locked": 2,
+   "open": 2,
+   "blocking": 1,
+   "next": "How many revisions?",
+   "line": "Locked: 2 | Open: 2 (blocking: 1) | Next: How many revisions?"
+  }
+ },
+ "planSessions": [
+  {
+   "handle": "h-0123456789abcdef",
+   "principal": "chatgpt",
+   "transport": "openai-tunnel",
+   "workspace": "ws1:0123456789abcdef0123456789abcdef",
+   "state": "planning",
+   "main": true,
+   "stamped": true,
+   "enteredAtUnixMs": 9880000,
+   "lastSeenUnixMs": 9990000,
+   "idleExpiresAtUnixMs": 13600000
+  }
+ ]
+}

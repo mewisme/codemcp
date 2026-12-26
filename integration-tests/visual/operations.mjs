@@ -1,4 +1,3 @@
-/* global fetch */
 // Operations, Permissions, deactivation and the complete-detail approval, in a real VS Code window with the real extension, gateway,
 // workspace host and real child processes: screenshots plus the checks that only a running editor can answer.
 // usage: node integration-tests/visual/operations.mjs --out <dir> [--version stable|insiders|x.y.z]
@@ -6,7 +5,7 @@
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { answerApproval, answerPick, approvalPage, clickRow, promptSurfaces, close, evaluate, launch, mcp, openActivity, pageSession, pickText, root, runCommand, screenshot, setTheme, sleep, vscodeExePath, waitFor, resize } from "./harness.mjs";
+import { answerApproval, approvalPage, clickRow, promptSurfaces, close, evaluate, launch, mcp, openActivity, pageSession, pickText, root, runCommand, screenshot, setTheme, sleep, vscodeExePath, waitFor, resize, sidebarText, navTo, pageDialogText, answerPageDialog, answerModal, pressText, answerPick } from "./harness.mjs";
 
 const arg = (n, d) => (process.argv.includes(n) ? process.argv[process.argv.indexOf(n) + 1] : d);
 const out = arg("--out");
@@ -24,7 +23,7 @@ const check = async (name, fn) => {
   catch (e) { report.push({ name, pass: false, evidence: String(e.message ?? e).slice(0, 600) }); process.stdout.write(`FAIL ${name}: ${String(e.message ?? e).slice(0, 300)}\n`); await shot(`fail-${report.length}`).catch(() => undefined); }
 };
 const page = async () => { for (let i = 0; i < 40; i++) { const p = await pageSession(ed).catch(() => undefined); if (p) { const ok = await p.eval("!!document.querySelector('#page-title')").catch(() => false); if (ok) return p; p.close(); } await sleep(300); } throw new Error("no Control Center page"); };
-const gotoNav = async (label) => { const p = await page(); try { await p.eval(`[...document.querySelectorAll('nav [data-key^="nav:"]')].find((e) => e.textContent.includes(${JSON.stringify(label)})).click()`); } finally { p.close(); } await sleep(1500); };
+const gotoNav = (label) => navTo(ed, label);
 const pageText = async () => { const p = await page(); try { return await p.eval("document.querySelector('main').innerText"); } finally { p.close(); } };
 const approve = async (choice = "allowOnce") => answerApproval(ed, choice, 20000);
 const workspace = ed.folder;
@@ -33,7 +32,7 @@ try {
   await sleep(6000);
   await openActivity(ed, "CodeMCP");
   await runCommand(ed, "CodeMCP: Activate Here");
-  await waitFor(ed, `document.body.innerText.includes('Active in this window')`, 20000, "activation");
+  await waitFor(ed, `document.body.innerText.includes('CodeMCP: active here')`, 20000, "activation");
   await sleep(1000);
 
   await check("Overview names the workspace, the permission mode, running operations and waiting approvals", async () => {
@@ -43,7 +42,7 @@ try {
     const t = await pageText();
     assert(/Ask for Approval/.test(t), "the mode is named");
     assert(/operation/i.test(t) && /approval/i.test(t), "operations and approvals are counted");
-    const side = await evaluate(ed, "document.querySelector('.part.sidebar').innerText");
+    const side = await sidebarText(ed);
     assert(/Permissions|Ask for Approval/.test(side), `the sidebar shows the mode: ${side.slice(0, 160)}`);
     return { overview: t.slice(0, 200) };
   });
@@ -63,17 +62,19 @@ try {
     return { listed: true };
   });
 
-  await check("Stop asks in a Quick Pick, says requested, and the process really ends", async () => {
+  await check("Stop asks first, says requested, and the process really ends", async () => {
     const p = await page();
     try { await p.eval(`(() => { const b = [...document.querySelectorAll('main button')].find((e) => e.textContent.trim() === 'Stop' && e.getAttribute('aria-disabled') !== 'true'); if (!b) throw new Error('no Stop button'); b.click(); return true; })()`); } finally { p.close(); }
-    await waitFor(ed, `!!document.querySelector('.quick-input-widget') && document.querySelector('.quick-input-widget').style.display !== 'none'`, 10000, "the stop confirmation");
-    const q = await pickText(ed);
+    const q = await pageDialogText(ed);
     assert(/Stop/.test(q) && /Cancel/.test(q), `the confirmation says what it does: ${q?.slice(0, 200)}`);
     await shot("03-stop-confirmation-dark-1440");
-    await answerPick(ed, "Stop process", 10000);
+    await answerPageDialog(ed, "Stop operation");
     await sleep(5000);
+    assert(/Nothing is running/.test(await pageText()), "the process left the running list");
+    { const p = await page(); try { await p.eval(`(() => { const b = [...document.querySelectorAll('main [role=tab]')].find((e) => e.textContent.trim().startsWith('History')); b.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 })); b.click(); return true; })()`); } finally { p.close(); } }
+    await sleep(2000);
     const t = await pageText();
-    assert(/confirmed|cancelled|ended|completed/i.test(t), `the page shows the outcome: ${t.slice(0, 300)}`);
+    assert(/process_start[\s\S]*(Stopped|Confirmed|Cancelled|Ended|Completed)/i.test(t), `the page shows the outcome: ${t.slice(0, 600)}`);
     await shot("04-operations-stopped-dark-1440");
     return { after: t.slice(0, 200) };
   });
@@ -83,19 +84,33 @@ try {
     await sleep(1500);
     const t = await pageText();
     for (const m of ["Read Only", "Ask for Approval", "Auto Execute", "Trusted Workspace", "Full Control"]) assert(t.includes(m), `${m} is offered`);
-    assert(/allow/i.test(t) && /ask/i.test(t) && /deny/i.test(t) && /auto/i.test(t), "the matrix uses words");
+    const press = async (text) => { const p = await page(); try { assert(await pressText(p, text), `no enabled "${text}" control`); } finally { p.close(); } await sleep(1800); };
+    // Choosing a mode only shows its rows of the policy matrix; the explicit button applies it.
+    const open = async (label) => {
+      const p = await page();
+      try { await p.eval(`(() => { const b = [...document.querySelectorAll('main .cc-row-hit')].find((e) => e.textContent.trim().startsWith(${JSON.stringify(label)})); if (!b) throw new Error('no mode ${label}'); if (!b.closest('[data-selected]')) b.click(); return true; })()`); } finally { p.close(); }
+      await sleep(800);
+    };
+    await open("Read Only");
+    const readOnly = await pageText();
+    assert(/allow/i.test(readOnly) && /denied/i.test(readOnly), "the matrix uses words");
+    await open("Ask for Approval");
+    assert(/ask first/i.test(await pageText()), "the matrix says when it asks first");
     await shot("05-permissions-dark-1440");
-    const pick = async (id) => { const p = await page(); try { await p.eval(`(() => { const r = document.querySelector('[data-key="radio:${id}"]'); if (!r) throw new Error('no radio ${id}'); r.click(); })()`); } finally { p.close(); } await sleep(1800); };
-    await pick("auto_execute");
-    assert(/Auto Execute/.test(await pageText()), "Auto Execute is the current mode");
-    await pick("full_control");
-    await waitFor(ed, `!!document.querySelector('.quick-input-widget') && document.querySelector('.quick-input-widget').style.display !== 'none'`, 10000, "the Full Control confirmation");
-    const q = await pickText(ed);
+    const pick = async (label) => {
+      await open(label);
+      await press(`Switch to ${label}`);
+    };
+    const current = async () => /In use\s*·\s*Auto Execute/.test(await pageText());
+    await pick("Auto Execute");
+    assert(await current(), "Auto Execute is the current mode");
+    await pick("Full Control");
+    const q = await pageDialogText(ed);
     assert(/Full Control/.test(q) && /Cancel/.test(q), `a warning with a Cancel: ${q?.slice(0, 240)}`);
     await shot("06-full-control-confirmation-dark-1440");
-    await answerPick(ed, "Cancel", 5000);
+    await answerPageDialog(ed, "Cancel");
     await sleep(1500);
-    assert(/Auto Execute/.test(await pageText()) && !/Current mode[^\n]*Full Control/.test(await pageText()), "Cancel kept Auto Execute");
+    assert(await current(), "Cancel kept Auto Execute");
     return { kept: "auto_execute" };
   });
 
@@ -158,43 +173,39 @@ try {
     await runCommand(ed, "CodeMCP: Deactivate");
     await waitFor(ed, `!!document.querySelector('.quick-input-widget') && document.querySelector('.quick-input-widget').style.display !== 'none'`, 15000, "the blockers list");
     const q = await pickText(ed);
-    assert(/Stop eligible/.test(q) && /Cancel/.test(q), `the blockers and the choices: ${q?.slice(0, 300)}`);
+    // A choice list, so there is no Cancel row: Escape keeps everything as it is.
+    assert(/Stop eligible/.test(q) && /Open Operations/.test(q), `the blockers and the choices: ${q?.slice(0, 300)}`);
     await shot("09-deactivate-blockers-dark-1440");
     await answerPick(ed, "Stop eligible & Deactivate", 5000);
-    await sleep(500);
-    if (await evaluate(ed, `!!document.querySelector('.quick-input-widget') && document.querySelector('.quick-input-widget').style.display !== 'none'`)) await answerPick(ed, "Stop and deactivate", 3000).catch(() => undefined);
-    await waitFor(ed, `!document.body.innerText.includes('Active in this window')`, 20000, "the workspace to be released");
+    await waitFor(ed, `!document.body.innerText.includes('CodeMCP: active here')`, 20000, "the workspace to be released");
     await sleep(1500);
     await shot("10-released-dark-1440");
     return { released: true };
   });
 
-  await check("the sign-in page opened for a provider is alive: it finishes loading and runs its scripts, so the person can use it", async () => {
+  // The sign-in page is a real Camoufox window, outside VS Code and without a DevTools port: what can be asserted from here is
+  // that the browser process started and stays up, and that the window asks the person to finish.
+  await check("Sign in opens a browser that stays open and the account asks to finish signing in", async () => {
+    const browsers = () => execFileSync("tasklist", ["/fo", "csv", "/nh"]).toString().split("\n").filter((l) => /^"(camoufox|camoucat)/i.test(l)).map((l) => l.split(",")[1]);
+    const before = new Set(browsers());
     await openActivity(ed, "CodeMCP");
     await clickRow(ed, "ChatGPT Web"); await sleep(1500);
     await clickRow(ed, "Sign in");
-    await answerPick(ed, "Open sign-in tab", 15000);
+    await answerModal(ed, "Open sign-in tab");
     await sleep(10000);
-    const list = await (await fetch(`http://127.0.0.1:${ed.port}/json/list`)).json();
-    const tgt = list.find((x) => x.type === "page" && x.url.startsWith("https://chatgpt.com"));
-    assert(tgt, "the sign-in page is open");
-    const ws = new WebSocket(tgt.webSocketDebuggerUrl);
-    await new Promise((r) => ws.addEventListener("open", r));
-    let n = 0; const pend = new Map();
-    ws.addEventListener("message", (m) => { const d = JSON.parse(m.data); if (d.id && pend.has(d.id)) { pend.get(d.id)(d); pend.delete(d.id); } });
-    const ev = (expression) => new Promise((res) => { const i = ++n; pend.set(i, res); ws.send(JSON.stringify({ id: i, method: "Runtime.evaluate", params: { expression, returnByValue: true, awaitPromise: true } })); setTimeout(() => res({}), 8000); }).then((d) => d.result?.result?.value);
-    try {
-      const state = await ev("document.readyState");
-      const ran = await ev("new Promise((r) => setTimeout(() => r('ran'), 300))");
-      assert(state === "complete", `the page finished loading (it is ${state}; a page still waiting for a debugger never does)`);
-      assert(ran === "ran", "the page runs its scripts");
-      return { state, ran };
-    } finally { ws.close(); }
+    const started = browsers().filter((pid) => !before.has(pid));
+    assert(started.length > 0, "a sign-in browser started");
+    await sleep(3000);
+    const alive = new Set(browsers());
+    assert(started.some((pid) => alive.has(pid)), "the browser stayed open");
+    const side = await sidebarText(ed);
+    assert(/Done signing in/.test(side), `the account asks to finish: ${side.slice(0, 300)}`);
+    return { processes: started.length };
   });
 
   // layout checks of the new pages in the other themes and a narrow editor
   await runCommand(ed, "CodeMCP: Activate Here");
-  await waitFor(ed, `document.body.innerText.includes('Active in this window')`, 20000, "activation").catch(() => undefined);
+  await waitFor(ed, `document.body.innerText.includes('CodeMCP: active here')`, 20000, "activation").catch(() => undefined);
   await runCommand(ed, "CodeMCP: Open Control Center");
   await sleep(2500);
   for (const [theme, tag] of [["light", "light"], ["hc", "hc"], ["hcLight", "hclight"]]) {

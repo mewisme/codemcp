@@ -3,9 +3,9 @@
 // usage: node integration-tests/visual/capture-shadcn.mjs [--out .local/capture-shadcn] [--version 1.149.1] [--only <prefix>] [--widths 1440,640,375,260]
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fx, NOW, rich, richKernels, richPending, bigTraceSelected } from "./fixtures.mjs";
+import { fx, NOW, rich, richKernels, richPending, bigTraceSelected, rtBase, bunReady } from "./fixtures.mjs";
 import { freePort, oauthClient, oauthSeed } from "./oauth-client.mjs";
-import { close, launch, mcp, navTo, openActivity, pageSession, resize, root, runCommand, screenshot, setFixture, setTheme, setWebviewSize, clearWebviewSize, sleep, vscodeExePath, waitFor, webviewRect, ccPage } from "./harness.mjs";
+import { close, launch, mcp, navTo, openActivity, pageSession, resize, root, runCommand, screenshot, setFixture, setTheme, setWebviewSize, clearWebviewSize, sleep, vscodeExePath, webviewRect, ccPage, waitSidebar } from "./harness.mjs";
 
 const arg = (n, d) => (process.argv.includes(n) ? process.argv[process.argv.indexOf(n) + 1] : d);
 const OUT = arg("--out", ".local/capture-shadcn");
@@ -19,8 +19,6 @@ const slug = (s) => s.replace(/[^A-Za-z0-9._-]+/g, "-");
 const want = (g) => ONLY === "" || g.startsWith(ONLY);
 const WIN_W = 1800;
 
-const bunReady = { id: "bun", state: "ready", channel: "latest", target: "windows-x64", active: { tag: "bun-v1.4.5", version: "1.4.5", size: 98_000_000, installedAt: NOW - 7_200_000 }, previous: { tag: "bun-v1.4.4", version: "1.4.4", size: 97_000_000, installedAt: NOW - 864_000_000 }, installedCount: 2, provenance: { level: "github-digest", signed: false, source: "github.com/oven-sh/bun", tag: "bun-v1.4.5", assetName: "bun-windows-x64.zip", archiveSha256: "ab".repeat(32), stale: false }, lastCheckedAt: NOW - 600_000, can: { retry: "alreadyReady", reinstall: null, cleanup: null } };
-const rtBase = { platform: "win32-x64", remote: null, trusted: true, activation: true, settings: { autoDownload: true, updateCheckIntervalHours: 24, bun: { enabled: true, channel: "latest", tag: "" }, python: { enabled: true, customInterpreter: false }, problems: [] }, assets: [bunReady], runtimes: [{ runtime: "python", state: "ready", version: "3.12.4", source: "project", venv: true }, { runtime: "bun", state: "ready", version: "1.4.5" }], kernels: [{ kernelId: "ek-0123456789abcdef", runtime: "python", state: "running", persistent: true, ageMs: 540_000, idleMs: 0, cellRunning: true, queued: 1 }, { kernelId: "ek-fedcba9876543210", runtime: "bun", state: "ready", persistent: true, ageMs: 3_600_000, idleMs: 120_000, cellRunning: false, queued: 0 }], pending: [], grammars: { release: "r1", total: 42, linked: 12, installed: 3, notInstalled: 27, invalid: 0, downloadsAllowed: true } };
 
 const NEED = `(() => { const vh = innerHeight; let need = Math.max(vh, document.documentElement.scrollHeight);
   for (const e of document.querySelectorAll("*")) { const s = getComputedStyle(e); if ((s.overflowY === "auto" || s.overflowY === "scroll") && e.scrollHeight > e.clientHeight + 1 && e.clientHeight >= vh * 0.4) need = Math.max(need, vh + e.scrollHeight - e.clientHeight); }
@@ -127,7 +125,7 @@ async function session(lang, body) {
     await sleep(6000);
     await openActivity(ed, "CodeMCP");
     await runCommand(ed, "CodeMCP: Activate Here");
-    await waitFor(ed, `/Active in this window|Đang hoạt động trong cửa sổ này/.test(document.querySelector(".part.sidebar")?.innerText ?? "")`, 25000, "activation");
+    await waitSidebar(ed, /Active in this window|Đang hoạt động trong cửa sổ này/, 25000, "activation");
     await runCommand(ed, "CodeMCP: Open Control Center");
     await sleep(1500);
     await body(ed);

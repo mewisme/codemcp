@@ -5,7 +5,7 @@
 // usage: node integration-tests/visual/eval.mjs --out <dir> [--version 1.149.1|stable|insiders] [--no-bun]
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { answerPick, approvalPage, close, evaluate, key, launch, mcp, openActivity, pageSession, promptSurfaces, root, runCommand, screenshot, sleep, vscodeExePath, waitFor } from "./harness.mjs";
+import { approvalPage, close, evaluate, key, launch, mcp, openActivity, pageSession, promptSurfaces, root, runCommand, screenshot, sleep, vscodeExePath, waitFor, navTo, answerApproval, answerPageDialog, answerPick } from "./harness.mjs";
 
 const arg = (n, d) => (process.argv.includes(n) ? process.argv[process.argv.indexOf(n) + 1] : d);
 const out = arg("--out");
@@ -42,14 +42,10 @@ async function pageMatching(re, ms = 30000) {
   }
   throw new Error(`no approval page matching ${re}`);
 }
-async function decide(choice) {
-  const wv = await approvalPage(ed, 20000);
-  try { assert(await wv.eval(`(() => { const b = document.querySelector('button[data-choice="${choice}"]'); if (!b || b.disabled) return false; b.click(); return true; })()`), `no enabled ${choice} button`); } finally { wv.close(); }
-  await sleep(500);
-}
+const decide = (choice) => answerApproval(ed, choice);
 const noGhost = async () => { const s = await promptSurfaces(ed); assert(!s.quick && !s.toasts.some((t) => /allow|deny|review|approv/i.test(t)), `no Quick Pick and no toast: ${JSON.stringify(s)}`); };
 const page = async () => { for (let i = 0; i < 40; i++) { const p = await pageSession(ed).catch(() => undefined); if (p) { const ok = await p.eval("!!document.querySelector('#page-title')").catch(() => false); if (ok) return p; p.close(); } await sleep(250); } throw new Error("no Control Center page"); };
-const gotoNav = async (label) => { const p = await page(); try { await p.eval(`[...document.querySelectorAll('nav [data-key^="nav:"]')].find((e) => e.textContent.includes(${JSON.stringify(label)})).click()`); } finally { p.close(); } await sleep(1500); };
+const gotoNav = async (label) => { await navTo(ed, label); };
 const pageText = async () => { const p = await page(); try { return await p.eval("document.querySelector('main').innerText"); } finally { p.close(); } };
 const closeActive = () => key(ed, "w", { ctrl: true, code: "KeyW", vk: 87 });
 const runtimes = async () => Object.fromEntries(((await mcp(ed, "execute_status", {})).structuredContent?.runtimes ?? []).map((r) => [r.runtime, r]));
@@ -65,7 +61,7 @@ try {
   await sleep(6000);
   await openActivity(ed, "CodeMCP");
   await runCommand(ed, "CodeMCP: Activate Here");
-  await waitFor(ed, `document.body.innerText.includes('Active in this window')`, 20000, "activation");
+  await waitFor(ed, `document.body.innerText.includes('CodeMCP: active here')`, 20000, "activation");
 
   await check("the runtimes are reported truthfully by execute_status: Python ready on this machine, Bun provisioned from its release or not ready and saying why", async () => {
     let r;
@@ -146,10 +142,12 @@ try {
     await runCommand(ed, "View: Close Panel").catch(() => undefined);
     await sleep(2500);
     const ops = await pageText();
-    assert(/eval/.test(ops) && /running/i.test(ops), `Operations lists the running eval call: ${ops.slice(0, 300)}`);
+    assert(/execute: python cell/.test(ops) && /running/i.test(ops), `Operations lists the running eval call: ${ops.slice(0, 300)}`);
     assert(!/time\.sleep|os\.getpid/.test(ops), "no code is shown");
     await shot("eval-operations-dark-1440");
     await gotoNav("Runtimes & Assets");
+    { const p = await page(); try { await p.eval(`(() => { const b = [...document.querySelectorAll('main [role=tab]')].find((e) => e.textContent.trim().startsWith('Kernels')); b.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 })); b.click(); return true; })()`); } finally { p.close(); } }
+    await sleep(1200);
     const t = await pageText();
     const before = await stopButtons();
     assert(/Python/.test(t) && /kernel/i.test(t), `the page lists the kernel: ${t.slice(0, 400)}`);
@@ -164,7 +162,7 @@ try {
       const clicked = await p.eval(`(() => { const row = [...document.querySelectorAll('li[data-id^="kernel."]')].find((r) => /A cell is running/.test(r.innerText)); const b = row && [...row.querySelectorAll('button')].find((x) => /^Stop/.test(x.textContent.trim())); if (!b) return false; b.click(); return true; })()`);
       assert(clicked, `the kernel with the running cell has a Stop button: ${JSON.stringify(rows)}`);
     } finally { p.close(); }
-    await answerPick(ed, "Stop kernel", 10000);
+    await answerPageDialog(ed, "Stop kernel");
     const r = await settle(c.p, 30000);
     assert(r !== undefined, "the running call settled once its kernel was stopped");
     const m = /pid (\d+)/.exec(r.structuredContent?.stdout ?? "");
@@ -179,7 +177,7 @@ try {
     await runCommand(ed, "CodeMCP: Deactivate");
     await sleep(1500);
     if (await evaluate(ed, `!!document.querySelector('.quick-input-widget') && document.querySelector('.quick-input-widget').style.display !== 'none'`)) await answerPick(ed, "Stop eligible & Deactivate", 5000);
-    await waitFor(ed, `!document.body.innerText.includes('Active in this window')`, 30000, "the workspace to be released");
+    await waitFor(ed, `!document.body.innerText.includes('CodeMCP: active here')`, 30000, "the workspace to be released");
     for (const p of pids) assert(await goneWithin(p, 20000), `kernel process ${p} outlived the release`);
     return { gone: pids };
   });

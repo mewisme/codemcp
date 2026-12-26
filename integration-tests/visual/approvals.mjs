@@ -37,7 +37,7 @@ try {
   await sleep(6000);
   await openActivity(ed, "CodeMCP");
   await runCommand(ed, "CodeMCP: Activate Here");
-  await waitFor(ed, `document.body.innerText.includes('Active in this window')`, 20000, "activation");
+  await waitFor(ed, `document.body.innerText.includes('CodeMCP: active here')`, 20000, "activation");
 
   await check("a command approval opens the page directly: no Quick Pick, no toast, exact command, Deny focused", async () => {
     const cmd = `echo exact-${++seq}-${"x".repeat(900)}`;
@@ -121,9 +121,10 @@ try {
     const call = mcp(ed, "edit_apply", { proposalId: plan.structuredContent.proposalId });
     const text = await pageEval("document.body.innerText");
     assert(/conflict\.txt/.test(text), "the page lists the file");
-    const labels = await pageEval("[...document.querySelectorAll('button[data-preview]')].map((b) => b.textContent.trim())");
-    assert(labels.length === 2 && /Open complete patch/.test(labels[0]) && /Open Diff 1\/1: conflict\.txt/.test(labels[1]), `previews: ${JSON.stringify(labels)}`);
-    assert(await pressInPage("Open Diff 1/1"), "pressed Open Diff");
+    const previews = await pageEval("[...document.querySelectorAll('button[data-preview]')].map((b) => ({ label: b.textContent.trim(), title: b.title }))");
+    // the diff is linked beside the change it shows (its title names the file); the whole patch stays in the review list
+    assert(previews.length === 2 && previews[0].label === "Open native diff" && /Open Diff 1\/1: conflict\.txt/.test(previews[0].title) && /^Open complete patch/.test(previews[1].label), `previews: ${JSON.stringify(previews)}`);
+    assert(await pressInPage("Open native diff"), "pressed Open Diff");
     await waitFor(ed, `!!document.querySelector('.monaco-diff-editor')`, 10000, "a diff editor");
     await sleep(800);
     const sides = await evaluate(ed, `(() => { const d = document.querySelector('.monaco-diff-editor'); const t = (s) => d.querySelector(s)?.innerText ?? ''; return { original: t('.editor.original .view-lines').replace(/\u00a0/g, ' '), modified: t('.editor.modified .view-lines').replace(/\u00a0/g, ' ') }; })()`);

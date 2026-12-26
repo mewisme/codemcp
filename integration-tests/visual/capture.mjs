@@ -30,7 +30,7 @@ try {
   {
   // ---- activate the workspace for real, start a real chat task through the real MCP endpoint
   await runCommand(ed, "CodeMCP: Activate Here");
-  await waitFor(ed, `document.body.innerText.includes('Active in this window')`, 20000, "activation").catch(() => note("activation text not seen"));
+  await waitFor(ed, `document.body.innerText.includes('CodeMCP: active here')`, 20000, "activation").catch(() => note("activation text not seen"));
   await sleep(1200);
   await shot("02-workspace-active-dark-1440x900");
   const spawn = mcp(ed, "agent_spawn", { backend: "chatgpt-web", prompt: "Summarise the open pull requests in this repository." });
@@ -58,11 +58,11 @@ try {
   await resize(ed, 1440, 900);
 
   // ---- Control Center, per destination
-  const routes = ["overview", "agents", "backends", "browser", "connections", "diagnostics", "tools.activity", "tools.reviews", "tools.skills", "tools.memory"];
+  const routes = ["overview", "operations", "permissions", "plans", "authentication", "telegram", "settings", "runtimes", "about", "agents", "backends", "browser", "connections", "diagnostics", "tools.activity", "tools.reviews", "tools.skills", "tools.memory"];
   await setFixture(ed, { ...fx, trace, memory: [{ id: "m1", scope: "workspace", kind: "fact", text: "The build uses pnpm and Rust 1.100; run the host suite before committing.", source: "user", principal: "u", confidence: 1, verified: true, createdAtUnixMs: NOW - 86_400_000 }, { id: "m2", scope: "workspace", kind: "preference", text: "Prefers small commits with a scope", source: "chatgpt-connector", principal: "p", confidence: 0.6, verified: false, createdAtUnixMs: NOW - 3_600_000 }], skills: { list: [{ name: "release-notes", description: "Writes release notes from the changelog and merged pull requests", scope: "project", location: "x", shadows: ["personal"], userInvocable: true, disableModelInvocation: false }, { name: "triage", description: "Sorts incoming issues by severity", scope: "personal", location: "y", shadows: [], userInvocable: false, disableModelInvocation: true }], problems: [{ location: "z", reason: "no frontmatter in SKILL.md" }] }, work: { reviews: [{ id: "review-1", description: "working tree against HEAD", head: "abc1234", mode: "static-only", counts: { P0: 0, P1: 1, P2: 2, P3: 0 }, reviewers: { started: 0, collected: 0, failed: 0 } }], experiments: [{ id: "exp-1", name: "parser speed", metric: { name: "ms", direction: "min" }, baseSha: "abc1234", environment: {}, labels: [{ label: "baseline", state: "complete", measured: 5, expected: 5, median: 102.3, cv: 0.02, patchFiles: 0 }] }] } });
   const navTo = async (route) => {
     // the way a user does: press the matching button in the page's navigation
-    const label = { overview: "Overview", agents: "Agents", backends: "Agent backends", browser: "Browser", connections: "Connections", diagnostics: "Diagnostics", runtimes: "Runtimes & Assets", "tools.activity": "Tools & Data", "tools.reviews": "Reviews & Experiments", "tools.skills": "Skills", "tools.memory": "Memory" }[route];
+    const label = { overview: "Overview", agents: "Agents", backends: "Agent backends", browser: "Browser", connections: "Connections", diagnostics: "Diagnostics", runtimes: "Runtimes & Assets", operations: "Operations", permissions: "Permissions", plans: "Plans", authentication: "Authentication", telegram: "Telegram", settings: "Settings", about: "About", "tools.activity": "Tools & Data", "tools.reviews": "Reviews & Experiments", "tools.skills": "Skills", "tools.memory": "Memory" }[route];
     // "Tools & Data" is one entry in the navigation; its sections are the tabs on each of its pages.
     const selector = route.startsWith("tools.") && route !== "tools.activity" ? "[data-key^=\"tab:\"]" : "nav [data-key^=\"nav:\"]";
     const p = await pageSession(ed);
@@ -72,7 +72,7 @@ try {
     } finally { p.close(); }
     await sleep(1200);
   };
-  for (const route of routes) { await navTo(route); await shot(`10-cc-${route}-fx-dark-1440x900`); }
+  for (const route of routes) { try { await navTo(route); await shot(`10-cc-${route}-fx-dark-1440x900`); } catch (e) { note(`route ${route}: ${String(e.message).split("\n")[0]}`); } }
   note(`page width at 1440 window: ${await ccWidth()}`);
 
   // ---- error and edge states (fixtures)

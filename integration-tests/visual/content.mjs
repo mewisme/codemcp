@@ -48,8 +48,8 @@ try {
       const status = rows.map((r) => r.querySelector("td span.inline-flex")).filter(Boolean);
       const tone = (e) => /text-(success|warning|destructive|muted-foreground)/.test(e.className);
       return { rows: rows.length, semantic: status.filter(tone).length,
-        icons: status.filter((e) => e.querySelector(".codicon")).length,
-        hasSuccess: status.some((e) => /text-success/.test(e.className) && e.querySelector(".codicon")),
+        icons: status.filter((e) => e.querySelector(".cm-icon")).length,
+        hasSuccess: status.some((e) => /text-success/.test(e.className) && e.querySelector(".cm-icon")),
         overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth };
     })()`));
     assert(diagnostics.rows > 0 && diagnostics.icons === diagnostics.rows, "every diagnostic state carries an icon beside its words (tone is only a third cue): " + JSON.stringify(diagnostics));

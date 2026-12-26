@@ -1,0 +1,52 @@
+// Small page actions for the dr3 flows: keyboard activation, focus, finding a control by its words, Escape, assertions.
+import { evaluate, key, sleep } from "./harness.mjs";
+import { inPage, press } from "./nav.mjs";
+
+export const assert = (ok, message) => { if (!ok) throw new Error(message); };
+export const q = JSON.stringify;
+
+export const enter = (ed) => key(ed, "Enter", { code: "Enter", vk: 13, text: "\r" });
+export const escape = async (ed) => { await key(ed, "Escape", { code: "Escape", vk: 27 }); await sleep(450); };
+export const tab = (ed, shift = false) => key(ed, "Tab", { code: "Tab", vk: 9, shift });
+export const arrow = (ed, dir) => key(ed, `Arrow${dir}`, { code: `Arrow${dir}`, vk: { Left: 37, Up: 38, Right: 39, Down: 40 }[dir] });
+export const typeInto = (ed, text) => ed.cdp.send("Input.insertText", { text });
+
+/** Focuses an element of the page and waits a beat; false when it is not there. */
+export async function focus(ed, selector) {
+  const ok = await inPage(ed, `(() => { const e = document.querySelector(${q(selector)}); if (!e) return false; e.scrollIntoView({ block: 'center' }); e.focus(); return document.activeElement === e; })()`);
+  await sleep(150);
+  return ok;
+}
+
+/** The data-key (or label) of the focused element, for "focus returned to the trigger" checks. */
+export const focused = (ed) => inPage(ed, `(() => { const e = document.activeElement; return e ? (e.getAttribute('data-key') || e.getAttribute('aria-label') || e.textContent.trim().slice(0, 40)) : ''; })()`);
+
+/** Marks the first enabled element matching `css` whose text matches `re` with data-qa="hit"; returns its selector or null. */
+export async function byText(ed, css, re) {
+  const found = await inPage(ed, `(() => { document.querySelectorAll('[data-qa="hit"]').forEach((e) => e.removeAttribute('data-qa')); const re = new RegExp(${q(re.source)}, ${q(re.flags)}); const e = [...document.querySelectorAll(${q(css)})].find((x) => x.getBoundingClientRect().width > 0 && !x.disabled && x.getAttribute('aria-disabled') !== 'true' && re.test((x.getAttribute('aria-label') || x.textContent).trim())); if (!e) return false; e.setAttribute('data-qa', 'hit'); return true; })()`);
+  return found ? '[data-qa="hit"]' : null;
+}
+
+export async function pressText(ed, css, re, options) {
+  const sel = await byText(ed, css, re);
+  return sel ? press(ed, sel, options) : false;
+}
+
+export const exists = (ed, selector) => inPage(ed, `!!document.querySelector(${q(selector)})`);
+export const textOf = (ed, selector) => inPage(ed, `document.querySelector(${q(selector)})?.innerText ?? ''`);
+export const mainClass = (ed) => inPage(ed, `document.querySelector('main')?.className ?? ''`);
+
+/** The open page dialog's words, or '' when none. */
+export const pageDialog = (ed) => inPage(ed, `[...document.querySelectorAll('[role="alertdialog"], [role="dialog"]')].find((e) => e.getBoundingClientRect().width > 0 && !e.classList.contains('cc-activity'))?.innerText ?? ''`);
+
+export async function waitPage(ed, expr, ms = 10000, what = expr) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    const v = await inPage(ed, expr).catch(() => undefined);
+    if (v) return v;
+    await sleep(250);
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+export const workbench = (ed, expr) => evaluate(ed, expr);

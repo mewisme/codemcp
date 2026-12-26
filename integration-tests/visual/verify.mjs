@@ -6,7 +6,7 @@
 // build (fixtures, counters) are skipped.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { answerApproval, answerPick, clickRow, click, close, endpointToken, evaluate, key, launch, mcp, openActivity, pageSession, pickOpen, pickText, root, runCommand, screenshot, setFixture, sleep, stats, vscodeExePath, waitFor } from "./harness.mjs";
+import { answerApproval, clickRow, click, close, endpointToken, evaluate, key, launch, mcp, openActivity, pageSession, pickOpen, root, runCommand, screenshot, setFixture, sleep, stats, vscodeExePath, waitFor, sidebarText, navTo, modalText, answerModal } from "./harness.mjs";
 
 const arg = (n, d) => (process.argv.includes(n) ? process.argv[process.argv.indexOf(n) + 1] : d);
 const out = arg("--out");
@@ -28,7 +28,7 @@ try {
   await sleep(6000);
   await openActivity(ed, "CodeMCP");
   await runCommand(ed, "CodeMCP: Activate Here");
-  await waitFor(ed, `document.body.innerText.includes('Active in this window')`, 20000, "activation");
+  await waitFor(ed, `document.body.innerText.includes('CodeMCP: active here')`, 20000, "activation");
   const spawn = mcp(ed, "agent_spawn", { backend: "chatgpt-web", prompt: "Summarise the open pull requests in this repository." });
   await answerApproval(ed, "allowOnce", 20000);
   const task = (await spawn).structuredContent;
@@ -58,7 +58,7 @@ try {
   await check("a real task goes Open chat -> sign-in needed, through the sidebar row, with a clear next step", async () => {
     await clickRow(ed, "Open chat");
     await sleep(4000);
-    const txt = await evaluate(ed, "document.querySelector('.part.sidebar').innerText");
+    const txt = await sidebarText(ed);
     assert(/Sign in to ChatGPT Web first/.test(txt) || /Log in/.test(txt), `the task now asks for sign-in: ${txt.slice(0, 200)}`);
     return { sidebar: txt.split("\n").filter((l) => /Sign in|Log in|Waiting/.test(l)).slice(0, 4) };
   });
@@ -71,7 +71,7 @@ try {
       const r = await p.eval(`(() => {
         const q = (s) => [...document.querySelectorAll(s)];
         const unnamed = q('button, input, a, summary').filter((e) => !(e.getAttribute('aria-label') || e.textContent || e.getAttribute('title') || (e.id && document.querySelector('label[for="' + e.id + '"]'))).trim());
-        return { h1: q('h1').length, nav: q('nav').length, main: q('main').length, header: q('header').length, current: q('nav [data-key^="nav:"][aria-current="page"]').length, unnamed: unnamed.map((e) => e.outerHTML.slice(0, 80)), lang: document.documentElement.lang };
+        return { h1: q('h1').length, nav: q('nav').length, main: q('main').length, header: q('header').length, current: q('nav [data-key^="nav:"][aria-current="page"], nav [data-key^="group:"][aria-current="true"]').length, unnamed: unnamed.map((e) => e.outerHTML.slice(0, 80)), lang: document.documentElement.lang };
       })()`);
       assert(r.h1 === 1 && r.main === 1 && r.nav >= 1 && r.header === 1, JSON.stringify(r));
       assert(r.current === 1, "exactly one current page");
@@ -96,9 +96,15 @@ try {
         order.push(await p.eval(`(() => { const e = document.activeElement; return e ? (e.getAttribute('data-key') || e.id || e.tagName) + '|' + (e.textContent || '').trim().slice(0, 24) : null; })()`));
       }
       const visibleRing = await p.eval(`(() => { const e = document.activeElement; const s = getComputedStyle(e); return s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0; })()`);
-      assert(order.some((o) => o && o.startsWith("nav:")), `Tab reaches the navigation: ${JSON.stringify(order)}`);
+      assert(order.some((o) => o && /^(nav|group):/.test(o)), `Tab reaches the navigation: ${JSON.stringify(order)}`);
       assert(visibleRing, "the focused control shows a visible focus ring");
-      await p.eval(`[...document.querySelectorAll('nav [data-key^="nav:"]')].find((e) => e.textContent.includes('Browser')).focus()`);
+      // The section lives in a header menu: open it with Enter, walk to the entry with the arrows and press Enter.
+      await p.eval(`document.querySelector('[data-key="group:integrations"]').focus()`);
+      await key(ed, "Enter", { code: "Enter", vk: 13, text: "\r" });
+      await sleep(500);
+      const focused = () => p.eval(`document.activeElement?.getAttribute('data-key') ?? ''`);
+      for (let i = 0; i < 10 && (await focused()) !== "nav:browser"; i++) { await key(ed, "ArrowDown", { code: "ArrowDown", vk: 40 }); await sleep(150); }
+      assert((await focused()) === "nav:browser", `the arrows reach the Browser entry (focus is on ${await focused()})`);
       await key(ed, "Enter", { code: "Enter", vk: 13, text: "\r" });
       await sleep(1500);
       const after = await p.eval(`document.activeElement && document.activeElement.id`);
@@ -132,7 +138,7 @@ try {
     await setFixture(ed, { agents: [{ agentId: "evil-1", state: "needs_user_action", provider: "chatgpt-web", promptPreview: evil, statusMessage: evil, createdAtUnixMs: Date.now(), updatedAtUnixMs: Date.now() }] });
     const p = await page();
     try {
-      await p.eval(`[...document.querySelectorAll('nav [data-key^="nav:"]')].find((e) => e.textContent.includes('Agents')).click()`);
+      await navTo(ed, "agents");
       await sleep(1500);
       const r = await p.eval(`({ pwned: window.__pwned ?? null, img: document.querySelectorAll('img').length, scripts: [...document.querySelectorAll('main script')].length, text: document.querySelector('main').innerText.includes('<img src=x') })`);
       assert(r.pwned === null && r.img === 0 && r.scripts === 0, JSON.stringify(r));
@@ -141,17 +147,22 @@ try {
     } finally { p.close(); await setFixture(ed, undefined); }
   });
 
-  await check("a task's Cancel button reaches the native confirmation and the real host (webview -> allowlist -> command -> Quick Pick)", async () => {
+  await check("a task's Cancel button reaches the native confirmation and the real host (webview -> allowlist -> command -> page dialog)", async () => {
     const p = await page();
     try {
-      await p.eval(`[...document.querySelectorAll('nav [data-key^="nav:"]')].find((e) => e.textContent.includes('Agents')).click()`);
+      await navTo(ed, "agents");
       await sleep(2000);
-      const got = await p.eval(`(() => { const b = [...document.querySelectorAll('main button')].find((e) => /Cancel task/.test(e.textContent)); if (!b) return null; b.click(); return true; })()`);
-      if (!got) { await p.eval(`document.querySelector('main [data-key^="ui.agent.select"]').click()`); await sleep(1200); await p.eval(`[...document.querySelectorAll('main button')].find((e) => /Cancel task/.test(e.textContent)).click()`); }
-      await waitFor(ed, `!!document.querySelector('.quick-input-widget') && document.querySelector('.quick-input-widget').offsetParent !== null`, 10000, "the cancel confirmation");
-      const text = await pickText(ed);
-      assert(/Cancel the chat task/.test(text) && /Nothing was sent by CodeMCP/.test(text), text.slice(0, 200));
-      await answerPick(ed, "Cancel task");
+      // Cancel waits in the selected task's own menu (the list opens the first task); it opens on a real pointer press.
+      const at = await p.eval(`(() => { const b = document.querySelector('main .cc-status-line button[data-key^="menu:"]'); if (!b) return null; b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+      assert(at, "no task menu");
+      for (const [type, extra] of [["mouseMoved", {}], ["mousePressed", { button: "left", clickCount: 1 }], ["mouseReleased", { button: "left", clickCount: 1 }]]) await p.cdp.send("Input.dispatchMouseEvent", { type, ...at, ...extra });
+      await sleep(600);
+      await p.eval(`[...document.querySelectorAll('[role="menuitem"]')].find((e) => /Cancel task/.test(e.textContent)).click()`);
+      // A button of the page is confirmed in the page's own dialog.
+      await sleep(1000);
+      const text = await p.eval(`document.querySelector('[role="alertdialog"], [role="dialog"]')?.innerText ?? ""`);
+      assert(/Cancel the chat task/.test(text) && /Nothing was sent by CodeMCP/.test(text), text.slice(0, 200) || "no confirmation dialog");
+      await p.eval(`[...document.querySelector('[role="alertdialog"], [role="dialog"]').querySelectorAll('button')].find((e) => e.textContent.trim() === "Cancel task").click()`);
       let state;
       for (let i = 0; i < 40; i++) { state = (await mcp(ed, "agent_get", { agentId: task.agentId })).structuredContent?.state; if (state === "cancelled") break; await sleep(300); }
       assert(state === "cancelled", `the task is cancelled (state ${state})`);
@@ -166,7 +177,7 @@ try {
     await sleep(60_000);
     const b = stats(ed);
     const d = { fetches: b.fetches - a.fetches, changes: b.changes - a.changes, redraws: b.redraws - a.redraws, seconds: Math.round((b.at - a.at) / 1000) };
-    assert(d.redraws <= 3, `tree redraws while idle: ${JSON.stringify(d)}`);
+    assert(d.redraws <= 3, `sidebar redraws while idle: ${JSON.stringify(d)}`);
     assert(d.fetches <= 80, `fetches while idle: ${JSON.stringify(d)}`);
     const r = await mcp(ed, "browser_list", {});
     assert(r.structuredContent.sessions.length === 0, "no browser session was started");
@@ -193,14 +204,13 @@ try {
   await check("Restart Gateway is an explicit verb: it asks first, Cancel keeps the gateway, Restart replaces it", async () => {
     const t0 = endpointToken(ed);
     await runCommand(ed, "CodeMCP: Restart Gateway");
-    await waitFor(ed, `!!document.querySelector('.quick-input-widget') && document.querySelector('.quick-input-widget').offsetParent !== null`, 10000, "the restart confirmation");
-    const text = await pickText(ed);
+    const text = await modalText(ed);
     assert(/Restart the CodeMCP gateway/.test(text) && /token changes/.test(text) && /marked interrupted/.test(text), `the prompt says what happens: ${text.slice(0, 160)}`);
-    await answerPick(ed, "Cancel");
+    await answerModal(ed, "Cancel");
     await sleep(2500);
     assert(endpointToken(ed) === t0, "Cancel left the gateway alone");
     await runCommand(ed, "CodeMCP: Restart Gateway");
-    await answerPick(ed, "Restart gateway");
+    await answerModal(ed, "Restart gateway");
     await waitFor(ed, `true`, 1000);
     let t1 = t0;
     for (let i = 0; i < 60 && t1 === t0; i++) { await sleep(500); t1 = endpointToken(ed); }

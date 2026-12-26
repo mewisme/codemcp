@@ -49,7 +49,7 @@ try {
   await sleep(6000);
   await openActivity(ed, "CodeMCP");
   await runCommand(ed, "CodeMCP: Activate Here");
-  await waitFor(ed, `document.body.innerText.includes('Active in this window')`, 20000, "activation");
+  await waitFor(ed, `document.body.innerText.includes('CodeMCP: active here')`, 20000, "activation");
   for (let i = 0; i < 60; i++) { try { await discover(); break; } catch { if (i === 59) throw new Error("the OAuth origin never came up"); await sleep(500); } }
 
   await check("a request opens the consent page directly: no toast, no Quick Pick, every offered scope listed, only the requested one ticked, Control not ticked", async () => {
@@ -135,7 +135,7 @@ try {
     const c = await authorize("Visual Orphan", "read");
     await consentPage().then((w) => w.close());
     await runCommand(ed, "CodeMCP: Deactivate");
-    await waitFor(ed, `!document.body.innerText.includes('Active in this window')`, 20000, "the workspace to be released");
+    await waitFor(ed, `!document.body.innerText.includes('CodeMCP: active here')`, 20000, "the workspace to be released");
     const loc = await c.outcome(20000);
     assert(loc?.searchParams.get("error") && !loc.searchParams.has("code"), `the pending request was denied: ${loc}`);
     assert((await consentTabs()).length === 0, "its page is gone");

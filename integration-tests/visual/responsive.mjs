@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { auditExpression, installViolationListener } from "./audit.mjs";
 import { fx, trace } from "./fixtures.mjs";
 import { freePort, oauthClient, oauthSeed } from "./oauth-client.mjs";
-import { click, clearWebviewSize, close, key, launch, mcp, navTo, openActivity, pageSession, root, runCommand, screenshot, setFixture, setTheme, setWebviewSize, sleep, vscodeExePath, waitFor, webviewRect } from "./harness.mjs";
+import { click, clearWebviewSize, close, key, launch, mcp, navTo, openActivity, pageSession, root, runCommand, screenshot, setFixture, setTheme, setWebviewSize, sleep, vscodeExePath, waitFor, webviewRect, waitSidebar } from "./harness.mjs";
 
 const arg = (n, d) => (process.argv.includes(n) ? process.argv[process.argv.indexOf(n) + 1] : d);
 const has = (n) => process.argv.includes(n);
@@ -117,7 +117,7 @@ async function session(lang, body) {
     await sleep(6000);
     await openActivity(ed, "CodeMCP");
     await runCommand(ed, "CodeMCP: Activate Here");
-    await waitFor(ed, `/Active in this window|Đang hoạt động trong cửa sổ này/.test(document.querySelector(".part.sidebar")?.innerText ?? "")`, 25000, "activation");
+    await waitSidebar(ed, /Active in this window|Đang hoạt động trong cửa sổ này/, 25000, "activation");
     await runCommand(ed, "CodeMCP: Open Control Center");
     await sleep(1500);
     await body(ed);

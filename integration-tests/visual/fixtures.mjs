@@ -1,5 +1,7 @@
 // Shared state fixtures for the visual scripts: parts of the shown state that cannot be reached on demand (an account, a failing
 // machine, a long call history). They are passed to harness.setFixture and go through the same rendering code as real data.
+import planData from "./plans-fixture.json" with { type: "json" };
+
 export const NOW = Date.now();
 export const agents = [
   { agentId: "task-a1", state: "needs_user_action", provider: "chatgpt-web", promptPreview: "Summarise the open pull requests and list anything blocking the release", createdAtUnixMs: NOW - 540_000, updatedAtUnixMs: NOW - 120_000, attempt: 1 },
@@ -10,7 +12,7 @@ export const agents = [
   { agentId: "task-a6", state: "interrupted", provider: "chatgpt-web", promptPreview: "Compare the two caching strategies", resumable: true, createdAtUnixMs: NOW - 172_800_000, updatedAtUnixMs: NOW - 172_000_000, attempt: 2 },
 ];
 export const prov = (id, name, status, extra = {}) => ({ id, name, chat: id !== "gemini-web", status, lastVerifiedAt: null, privacyMode: id === "chatgpt-web" ? "temporary-chat-unpersonalized" : "none", ttlMs: 3_600_000, ...extra });
-export const tcall = (i) => { const tool = ["read_file", "search_text", "run_command", "edit_file", "git_status"][i % 5]; const status = i === 2 ? "denied" : i === 7 ? "failed" : "completed"; return { firstSeq: 100 - i, spanId: `sp-${String(i).padStart(32, "0")}`, traceId: "tr-fx", parentOperationId: null, operationId: status === "denied" ? null : `op-${i}`, tool, category: ["read", "read", "execute", "write", "read"][i % 5], principal: ["chatgpt-connector", "claude-desktop"][i % 2], ingress: "local-http", workspace: status === "denied" ? null : "ws-fx", generation: 1, agentId: null, attempt: null, startedMs: NOW - i * 45_000, finishedMs: NOW - i * 45_000 + 120, status, outcome: status === "completed" ? "ok" : status === "denied" ? "ApprovalDenied" : "Conflict", approval: i % 5 === 2 || i % 5 === 3 ? "once" : "none", mode: null, durationMs: 120 + i * 7, summary: tool, input: { state: "redacted", bytes: 80 }, output: { state: status === "denied" ? "not_applicable" : "captured", bytes: 900 }, delivery: "not_tracked", lastSeq: 120 - i, epoch: 1 }; };
+export const tcall = (i) => { const tool = ["read_file", "search_text", "run_command", "edit_file", "git_status"][i % 5]; const status = i === 2 ? "denied" : i === 7 ? "failed" : "completed"; return { firstSeq: 100 - i, spanId: `sp-${String(i).padStart(32, "0")}`, traceId: "tr-fx", parentOperationId: null, operationId: status === "denied" ? null : `op-${i}`, tool, category: ["read", "read", "execute", "write", "read"][i % 5], principal: ["chatgpt-connector", "claude-desktop"][i % 2], clientName: null, ingress: "local-http", workspace: status === "denied" ? null : "ws-fx", generation: 1, agentId: null, attempt: null, startedMs: NOW - i * 45_000, finishedMs: NOW - i * 45_000 + 120, status, outcome: status === "completed" ? "ok" : status === "denied" ? "ApprovalDenied" : "Conflict", approval: i % 5 === 2 || i % 5 === 3 ? "once" : "none", mode: null, durationMs: 120 + i * 7, summary: tool, input: { state: "redacted", bytes: 80 }, output: { state: status === "denied" ? "not_applicable" : "captured", bytes: 900 }, delivery: "not_tracked", lastSeq: 120 - i, epoch: 1 }; };
 export const trace = { stream: "live", paused: false, newCount: 0, scope: "workspace", text: "", status: "all", rows: Array.from({ length: 14 }, (_, i) => tcall(i)), total: 14, counts: { all: 14, running: 0, failed: 1, denied: 1 }, hasMore: false, loaded: true, tab: "overview", excerpts: {}, health: { available: true, state: "ok", calls: 14, events: 42, indexBytes: 65536, payloadBytes: 40960, policy: { mode: "safe_full", debugExpiresMs: null, ttlDays: 30, maxBytes: 268435456, maxCalls: 50000, maxPayloadBytes: 262144 } } };
 export const fx = { agents, accounts: [prov("chatgpt-web", "ChatGPT Web", "connected_verified", { lastVerifiedAt: NOW - 600_000 }), prov("gemini-web", "Gemini Web", "not_connected")] };
 
@@ -58,7 +60,7 @@ export const bigCall = (i) => {
   const outcome = status === "completed" ? "ok" : status === "failed" ? at(["Conflict", "Timeout", "InvalidParams"], i) : status === "denied" ? "ApprovalDenied" : status === "cancelled" ? "Cancelled" : status === "unknown" ? "Unknown" : null;
   return {
     firstSeq: 900 - i, spanId: `sp-${pad(i, 32)}`, traceId: `tr-rich-${pad(i >> 3, 4)}`, parentOperationId: i % 9 === 3 ? `op-call-${pad(i + 1)}` : null,
-    operationId: status === "denied" ? null : `op-call-${pad(i)}`, tool, category, principal: at(CALLERS, i * 3 + (i >> 1)), ingress: at(["local-http", "openai-tunnel", "cloudflare-named", "local"], i),
+    operationId: status === "denied" ? null : `op-call-${pad(i)}`, tool, category, principal: at(CALLERS, i * 3 + (i >> 1)), clientName: null, ingress: at(["local-http", "openai-tunnel", "cloudflare-named", "local"], i),
     workspace: status === "denied" ? null : "ws-main", generation: 1, agentId: i % 11 === 4 ? `magent-${pad(i % 5 + 1, 4)}` : null, attempt: i % 11 === 4 ? 1 : null,
     startedMs, finishedMs: duration === null ? null : startedMs + duration, status, outcome,
     approval: category === "execute" || category === "write" ? at(["once", "session", "none"], i) : "none", mode: null, durationMs: duration,
@@ -252,6 +254,7 @@ export const richManagedAgents = (() => {
       claimedVia: i % 3 === 1 ? null : { atMs: createdMs + 20_000, via: at(["openai-tunnel", "http"], i) }, lastVisibleReply: i % 2 === 0 ? { text: "I found the cause in retry.ts.", atMs: NOW - i * MIN } : null,
       journal: { facts: 3, recent: [{ kind: "fact", text: "retry.ts retries on every status", attempt: 1, atMs: createdMs + 3 * MIN }] }, events: [{ atMs: createdMs, note: "queued" }, { atMs: createdMs + 20_000, note: "connected" }],
       result: state === "completed" ? { turn: 2, status: "completed", summary: "Fixed", resultMarkdown: "The retry loop now stops after three tries.", provenance: "child-attested", attempt: 1, atMs: NOW - 3 * MIN } : null, resultHistory: [],
+      candidates: ["chatgpt-web", "gemini-web"], policySummary: "read, write", attempts: [{ attempt: 1, backend: "chatgpt-web", state, startedMs: createdMs, route: null, usage: null }],
       createdMs, updatedMs: NOW - (i + 1) * 3 * MIN, lastActivityMs: NOW - (i + 1) * 2 * MIN,
     };
   };
@@ -260,7 +263,11 @@ export const richManagedAgents = (() => {
 })();
 export const richManaged = {
   enabled: true, ready: true, lastCheckedMs: NOW - 5 * MIN,
-  config: { enabled: true, connectorName: "CodeMCP", maxAgents: 4, responseGraceMs: 120_000, noCompletionGraceMs: 600_000 },
+  config: { enabled: true, connectorName: "CodeMCP", maxAgents: 4, responseGraceMs: 120_000, noCompletionGraceMs: 600_000, routingOrder: ["chatgpt-web", "gemini-web"], routingSpillover: true, claimGuard: true, pathDeny: [], fanoutMode: "auto" },
+  backends: [
+    { id: "chatgpt-web", family: "chatgpt", kind: "web", terms: { grade: "accepted", needsAcknowledge: false }, scopeCeiling: ["read", "write", "execute", "network"], enabled: true, ready: true, readiness: [{ id: "signedIn", ok: true, key: "web.signed_in_ok", params: {}, detail: "ChatGPT Web verified" }], lastCheckedMs: NOW - 5 * MIN, capacity: 2, running: 1, queued: 0, config: { connectorName: "CodeMCP", maxAgents: 2, maxModelTier: 3, maxEffort: "high" } },
+    { id: "gemini-web", family: "gemini", kind: "web", terms: { grade: "accepted", needsAcknowledge: false }, scopeCeiling: ["read"], enabled: false, ready: false, readiness: [{ id: "signedIn", ok: false, key: "web.signed_out", params: {}, detail: "Not signed in" }], lastCheckedMs: null, capacity: 1, running: 0, queued: 0, config: { connectorName: "", maxAgents: 1, maxModelTier: null, maxEffort: "medium" } },
+  ],
   readiness: [{ id: "enabled", ok: true, detail: "" }, { id: "browser", ok: true, detail: "Camoufox" }, { id: "signedIn", ok: true, detail: "ChatGPT Web verified 10 min ago" }, { id: "connector", ok: true, detail: "" }, { id: "storage", ok: true, detail: "" }],
   agents: { running: 3, queued: 1, total: 10 },
 };
@@ -328,7 +335,11 @@ export const richTelegramPending = [
 
 /** Every list above in the UiState shape: the base for the whole capture, so every table shows rows. */
 export const rich = {
-  ...fx, agents: richAgents, accounts: richAccounts, trace: bigTrace, operations: richOperations, logs: richLogs, approvals: richApprovals, gatewayApprovals: richGatewayApprovals,
+  ...fx, ...planData, plans: planData.plans.map((p, i) => ({ ...p, updatedAtUnixMs: NOW - (i + 1) * 300_000 })), agents: richAgents, accounts: richAccounts, trace: bigTrace, operations: richOperations, logs: richLogs, approvals: richApprovals, gatewayApprovals: richGatewayApprovals,
   memory: richMemory, skills: richSkills, changes: richChanges, work: richWork, capabilities: richCapabilities, oauthGrants: richGrants, managed: richManaged, managedAgents: richManagedAgents,
   telegram: richTelegram, telegramPending: richTelegramPending, telegramAccounts: richTelegramAccounts, telegramFeatures: richTelegramFeatures, telegramNotifications: richTelegramNotifications, telegramActivity: richTelegramActivity,
 };
+
+// A workspace host with the provisioned Bun and a project Python (the Runtimes & Assets page).
+export const bunReady = { id: "bun", state: "ready", channel: "latest", target: "windows-x64", active: { tag: "bun-v1.4.5", version: "1.4.5", size: 98_000_000, installedAt: NOW - 7_200_000 }, previous: { tag: "bun-v1.4.4", version: "1.4.4", size: 97_000_000, installedAt: NOW - 864_000_000 }, installedCount: 2, provenance: { level: "github-digest", signed: false, source: "github.com/oven-sh/bun", tag: "bun-v1.4.5", assetName: "bun-windows-x64.zip", archiveSha256: "ab".repeat(32), stale: false }, lastCheckedAt: NOW - 600_000, can: { retry: "alreadyReady", reinstall: null, cleanup: null } };
+export const rtBase = { platform: "win32-x64", remote: null, trusted: true, activation: true, settings: { autoDownload: true, updateCheckIntervalHours: 24, bun: { enabled: true, channel: "latest", tag: "" }, python: { enabled: true, customInterpreter: false }, problems: [] }, assets: [bunReady], runtimes: [{ runtime: "python", state: "ready", version: "3.12.4", source: "project", venv: true }, { runtime: "bun", state: "ready", version: "1.4.5" }], kernels: [{ kernelId: "ek-0123456789abcdef", runtime: "python", state: "running", persistent: true, ageMs: 540_000, idleMs: 0, cellRunning: true, queued: 1 }, { kernelId: "ek-fedcba9876543210", runtime: "bun", state: "ready", persistent: true, ageMs: 3_600_000, idleMs: 120_000, cellRunning: false, queued: 0 }], pending: [], grammars: { release: "r1", total: 42, linked: 12, installed: 3, notInstalled: 27, invalid: 0, downloadsAllowed: true } };

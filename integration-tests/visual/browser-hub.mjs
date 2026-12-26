@@ -9,7 +9,7 @@
 import { createServer } from "node:http";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { answerApproval, close, launch, mcp, navTo, openActivity, pageSession, pressText, root, runCommand, screenshot, sleep, vscodeExePath, waitFor, withCC } from "./harness.mjs";
+import { answerApproval, close, launch, mcp, navTo, openActivity, openTrigger, pageSession, pressText, root, runCommand, screenshot, sleep, vscodeExePath, waitFor, withCC } from "./harness.mjs";
 
 const arg = (n, d) => (process.argv.includes(n) ? process.argv[process.argv.indexOf(n) + 1] : d);
 const out = arg("--out");
@@ -45,6 +45,19 @@ const skip = (name, why) => { report.push({ name, pass: false, skipped: true, ev
 
 const text = () => withCC(ed, (p) => p.eval(`document.querySelector("main").innerText`));
 const until = async (fn, ms, what) => { const end = Date.now() + ms; let last; while (Date.now() < end) { last = await fn().catch((e) => e); if (last === true) return; await sleep(500); } throw new Error(`timed out waiting for ${what}${last instanceof Error ? `: ${last.message}` : ""}`); };
+// Every navigation entry of the header: the direct tabs plus what each group menu lists.
+const navKeys = () => withCC(ed, async (p) => {
+  const read = () => p.eval(`[...document.querySelectorAll('[data-key^="nav:"]')].map((e) => e.dataset.key)`);
+  const keys = new Set(await read());
+  for (const g of await p.eval(`[...document.querySelectorAll('[data-key^="group:"]')].map((e) => e.dataset.key)`)) {
+    await openTrigger(p, `[data-key="${g}"]`);
+    await sleep(300);
+    for (const k of await read()) keys.add(k);
+    await p.eval(`(() => { document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); return true; })()`);
+    await sleep(200);
+  }
+  return [...keys];
+});
 // Radix tabs activate on a real pointer press, not on element.click(): press the tab with real mouse events at its centre.
 const tab = async (label) => {
   await withCC(ed, async (p) => {
@@ -67,7 +80,8 @@ const dialog = (p) => p.eval(`(() => { const d = [...document.querySelectorAll('
 async function dialogText() { for (let i = 0; i < 160; i++) { const t = await withCC(ed, dialog); if (t) return t; await sleep(250); } const seen = await withCC(ed, (p) => p.eval(`document.body.innerText.slice(-500)`)); throw new Error(`no dialog opened; notices on the page: ${seen}`); }
 const answerConfirm = (button) => withCC(ed, async (p) => { const ok = await p.eval(`(() => { const d = [...document.querySelectorAll('[role=alertdialog],[role=dialog]')].find((e) => e.getBoundingClientRect().width > 0); const b = d && [...d.querySelectorAll('button')].find((x) => x.textContent.trim().startsWith(${JSON.stringify(button)})); if (!b) return false; b.click(); return true; })()`); if (!ok) throw new Error(`no "${button}" button in the dialog`); });
 const typeInDialog = (value) => withCC(ed, async (p) => { await p.eval(`(() => { const i = document.querySelector('[role=dialog] input'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set; set.call(i, ${JSON.stringify(value)}); i.dispatchEvent(new Event("input", { bubbles: true })); })()`); await sleep(200); const ok = await p.eval(`(() => { const d = document.querySelector('[role=dialog]'); const b = [...d.querySelectorAll('button')].filter((x) => !x.disabled).pop(); b.click(); return true; })()`); assert(ok, "no confirm button"); });
-const chooseOption = (label) => withCC(ed, async (p) => { const ok = await p.eval(`(() => { const o = [...document.querySelectorAll('[role=option]')].find((x) => x.innerText.trim().startsWith(${JSON.stringify(label)})); if (!o) return false; o.click(); return true; })()`); if (!ok) throw new Error(`no option "${label}"`); });
+// A choice dialog: picking a radio row sends nothing until Apply.
+const chooseOption = (label) => withCC(ed, async (p) => { const ok = await p.eval(`(async () => { const d = document.querySelector('[role=dialog]'); const row = [...(d?.querySelectorAll('label') ?? [])].find((x) => x.innerText.trim().startsWith(${JSON.stringify(label)})); if (!row) return false; row.click(); await new Promise((r) => setTimeout(r, 200)); const apply = [...d.querySelectorAll('button')].filter((x) => !x.disabled).pop(); apply.click(); return true; })()`); if (!ok) throw new Error(`no option "${label}"`); });
 const noDialog = () => until(async () => (await withCC(ed, dialog)) === null, 8000, "the dialog to close");
 
 // ---- the MCP client -----------------------------------------------------------------------------------------------------------
@@ -96,14 +110,14 @@ try {
   await sleep(6000);
   await openActivity(ed, "CodeMCP");
   await runCommand(ed, "CodeMCP: Activate Here");
-  await waitFor(ed, `document.body.innerText.includes('Active in this window') || document.body.innerText.includes('Hoạt động')`, 30000, "activation");
+  await waitFor(ed, `document.body.innerText.includes('CodeMCP: active here') || document.body.innerText.includes('Hoạt động')`, 30000, "activation");
   await runCommand(ed, "CodeMCP: Open Control Center");
   await sleep(2500);
   await navTo(ed, "browser");
 
   await check("the Browser page keeps its place in the navigation and shows Overview, Profiles, Sessions and Settings tabs", async () => {
-    const nav = await withCC(ed, (p) => p.eval(`[...document.querySelectorAll('nav [data-key^="nav:"]')].map((e) => e.dataset.key)`));
-    assert(nav.filter((k) => k === "nav:browser").length === 1, `one Browser entry: ${nav}`);
+    const nav = await navKeys();
+    assert(nav.includes("nav:browser"), `the Browser page is in the navigation: ${nav}`);
     assert(!nav.some((k) => /browser.?profiles/i.test(k)), "no second Browser Profiles page");
     const t = await withCC(ed, (p) => p.eval(`[...document.querySelectorAll('main [role=tab]')].map((e) => e.textContent.trim())`));
     if (locale === "en") assert(["Overview", "Profiles", "Sessions", "Settings"].every((x) => t.some((y) => y.startsWith(x))), `tabs: ${t}`);
@@ -113,7 +127,7 @@ try {
   });
 
   await check(`Camoufox becomes ready (the extension's Asset Manager installs it; up to ${waitMinutes} minutes)`, async () => {
-    await until(async () => { const t = await text(); return /Camoufox [0-9][^ \n]* is ready|Camoufox [0-9][^ \n]* đã sẵn sàng/.test(t); }, waitMinutes * 60_000, "Camoufox to be ready");
+    await until(async () => { const t = await text(); return (/Camoufox is ready|Camoufox đã sẵn sàng/.test(t)) && /\d+\.\d+[^\n]*(by default|mặc định)/.test(t); }, waitMinutes * 60_000, "Camoufox to be ready");
     ready = true;
     await shot("02-overview-ready");
     return (await text()).slice(0, 300);
@@ -132,14 +146,16 @@ try {
       await noDialog();
       await until(async () => /Hub QA/.test(await text()), 15000, "the profile in the list");
       await shot("03-profile-created");
+      await sleep(1500); // a press during a redraw is lost
       // Give a caller access by typing its id.
       await press(locale === "en" ? "Give a caller access" : "Cấp quyền");
       await dialogText();
-      await withCC(ed, (p) => p.eval(`(() => { const o = [...document.querySelectorAll('[role=option]')].pop(); o.click(); })()`));
+      await withCC(ed, (p) => p.eval(`(async () => { const d = document.querySelector('[role=dialog]'); [...d.querySelectorAll('label')].pop().click(); await new Promise((r) => setTimeout(r, 200)); [...d.querySelectorAll('button')].filter((x) => !x.disabled).pop().click(); })()`));
       await dialogText();
       await typeInDialog("hub-qa-caller");
       await until(async () => /hub-qa-caller/.test(await text()), 15000, "the grant in the table");
       // Taking access away asks first; Cancel changes nothing.
+      await sleep(1500); // the page redraws once more after the grant
       await press(locale === "en" ? "Take access away" : "Thu hồi");
       await sleep(1500);
       await shot("03b-revoke-asked");
@@ -189,13 +205,13 @@ try {
 
     await check("taking control refuses the agent, a click reaches the page, releasing control hands the browser back", async () => {
       await v.eval(`(() => { [...document.querySelectorAll('button')].find((b) => /Take control|Giành quyền/.test(b.textContent)).click(); })()`);
-      await until(async () => /controlling|điều khiển trình duyệt này/.test(await viewerText(v)), 15000, "control to be taken");
+      await until(async () => /You have control|Bạn đang điều khiển/.test(await viewerText(v)), 15000, "control to be taken");
       const refused = await mcp(ed, "browser_snapshot", { sessionId: sid });
       assert(refused.isError === true, `the agent is refused while a person controls: ${JSON.stringify(refused).slice(0, 300)}`);
       await clickAt(v, 0.25, 0.25);
       await sleep(600);
       await v.eval(`(() => { [...document.querySelectorAll('button')].find((b) => /Release control|Trả quyền/.test(b.textContent)).click(); })()`);
-      await until(async () => /watching|đang xem/.test(await viewerText(v)), 15000, "control to be released");
+      await until(async () => /You are watching|Bạn đang xem/.test(await viewerText(v)), 15000, "control to be released");
       const title = await approved("browser_evaluate", { sessionId: sid, expression: "document.title" });
       expectOk(title, "browser_evaluate");
       assert(title.structuredContent.value === "clicked", `the click reached the page: ${JSON.stringify(title.structuredContent)}`);

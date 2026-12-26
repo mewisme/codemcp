@@ -5,9 +5,8 @@ import assert from "node:assert/strict";
 import { agents } from "./fixtures.mjs";
 import { join } from "node:path";
 import {
-  launch, close, openActivity, runCommand, waitFor, sleep, root,
-  vscodeExePath, setWebviewSize, clearWebviewSize, setFixture, withCC,
-} from "./harness.mjs";
+  launch, close, openActivity, runCommand, sleep, root,
+  vscodeExePath, setWebviewSize, clearWebviewSize, setFixture, withCC, waitSidebar } from "./harness.mjs";
 
 const widths = [1280, 900, 700, 640, 375];
 const ed = await launch({
@@ -19,7 +18,7 @@ try {
   await sleep(5000);
   await openActivity(ed, "CodeMCP");
   await runCommand(ed, "CodeMCP: Activate Here");
-  await waitFor(ed, `/Active in this window|Đang hoạt động trong cửa sổ này/.test(document.querySelector(".part.sidebar")?.innerText ?? "")`, 25000, "workspace activation");
+  await waitSidebar(ed, /Active in this window|Đang hoạt động trong cửa sổ này/, 25000, "workspace activation");
   await runCommand(ed, "CodeMCP: Open Control Center");
   await sleep(1000);
   for (const cardId of ["workspace", "tasks-need-you"]) {

@@ -4,7 +4,7 @@
 // usage: node integration-tests/visual/activity.mjs --out <dir> [--version stable|insiders|x.y.z]
 import { cpSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { answerApproval, answerPick, close, launch, mcp, openActivity, pageSession, resize, root, runCommand, screenshot, setTheme, sleep, vscodeExePath, waitFor } from "./harness.mjs";
+import { answerApproval, close, launch, mcp, openActivity, pageSession, resize, root, runCommand, screenshot, setTheme, sleep, vscodeExePath, waitFor, navTo, answerModal, answerPick } from "./harness.mjs";
 
 const arg = (n, d) => (process.argv.includes(n) ? process.argv[process.argv.indexOf(n) + 1] : d);
 const out = arg("--out");
@@ -22,10 +22,12 @@ const check = async (name, fn) => {
 };
 const page = async () => { for (let i = 0; i < 40; i++) { const p = await pageSession(ed).catch(() => undefined); if (p) { const ok = await p.eval("!!document.querySelector('#page-title')").catch(() => false); if (ok) return p; p.close(); } await sleep(500); } throw new Error("no Control Center page"); };
 const withPage = async (fn) => { const p = await page(); try { return await fn(p); } finally { p.close(); } };
-const gotoNav = (label) => withPage((p) => p.eval(`[...document.querySelectorAll('nav [data-key^="nav:"]')].find((e) => e.textContent.includes(${JSON.stringify(label)})).click()`));
+// A selected call opens in its own editor tab, which hides (and so unloads) the Control Center: bring it back first.
+const openCC = async () => { await runCommand(ed, "CodeMCP: Open Control Center"); await sleep(2000); };
+const gotoNav = async (label) => { await openCC(); await navTo(ed, label); };
 const mainText = () => withPage((p) => p.eval("document.querySelector('main').innerText"));
 const selectRow = (tool) => withPage((p) => p.eval(`(() => { const row = [...document.querySelectorAll('main tbody tr, main li[data-id]')].find((e) => e.textContent.includes(${JSON.stringify(tool)})); const b = row && row.querySelector('button[data-key^="ui.trace.select"]'); if (!b) throw new Error('no row for ${tool}'); b.click(); return true; })()`));
-const click = (text) => withPage((p) => p.eval(`(() => { const b = [...document.querySelectorAll('main button, main [role=tab]')].find((e) => e.textContent.trim().startsWith(${JSON.stringify(text)}) && e.getAttribute('aria-disabled') !== 'true'); if (!b) throw new Error('no control ${text}'); b.click(); return true; })()`));
+const click = (text) => withPage((p) => p.eval(`(() => { const b = [...document.querySelectorAll('main button, main [role=tab]')].find((e) => e.textContent.trim().startsWith(${JSON.stringify(text)}) && e.getAttribute('aria-disabled') !== 'true'); if (!b) throw new Error('no control ${text}'); b.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 })); b.click(); return true; })()`));
 const until = async (re, ms, what) => { const t0 = Date.now(); for (;;) { const t = await mainText().catch(() => ""); if (re.test(t)) return { text: t, ms: Date.now() - t0 }; if (Date.now() - t0 > ms) throw new Error(`${what}: not seen in ${ms} ms: ${t.slice(0, 300)}`); await sleep(150); } };
 const overflow = () => withPage((p) => p.eval("({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth })"));
 
@@ -33,16 +35,20 @@ try {
   await sleep(6000);
   await openActivity(ed, "CodeMCP");
   await runCommand(ed, "CodeMCP: Activate Here");
-  await waitFor(ed, `document.body.innerText.includes('Active in this window')`, 20000, "activation");
+  await waitFor(ed, `document.body.innerText.includes('CodeMCP: active here')`, 20000, "activation");
   await sleep(1000);
   await runCommand(ed, "CodeMCP: Open Control Center");
   await sleep(2500);
-  await gotoNav("Tools");
+  await gotoNav("tools.activity");
   await sleep(2000);
 
   await check("an empty history says so and shows the capture mode, not an error", async () => {
     const t = await mainText();
-    assert(/Call history|Calls/.test(t) && /Safe full trace/.test(t), t.slice(0, 400));
+    assert(/Call history|Calls/.test(t), t.slice(0, 400));
+    // the capture mode is in the page's "Recording details" section
+    await click("Recording details");
+    await sleep(600);
+    assert(/Safe full trace/.test(await mainText()), "the capture mode is named");
     assert(/No tool calls yet|Loading/.test(t), "empty state");
     await shot("01-empty-dark-1440");
     return { head: t.slice(0, 160) };
@@ -84,6 +90,7 @@ try {
   });
 
   await check("an approved read shows the exact result CodeMCP returned", async () => {
+    await openCC();
     const r = await mcp(ed, "read_file", { path: "a.txt" });
     assert(r?.isError === false, JSON.stringify(r));
     await until(/read_file/, 6000, "the read call");
@@ -98,6 +105,7 @@ try {
   });
 
   await check("a running command's masked output follows live in the Output tab", async () => {
+    await openCC();
     const started = mcp(ed, "run_command", { command: 'node -e "console.log(\'tick-\'+\'a\');setTimeout(function(){console.log(\'tick-\'+\'b\')},9000)"' });
     await answerApproval(ed, "allowOnce", 20000);
     await until(/run_command[\s\S]*Running|Running[\s\S]*run_command/, 6000, "the running command");
@@ -114,6 +122,7 @@ try {
   });
 
   await check("Pause freezes the drawing, counts new calls, and Resume shows them", async () => {
+    await openCC();
     await click("Pause display");
     await sleep(600);
     await mcp(ed, "list_files", {}).catch(() => undefined);
@@ -133,7 +142,7 @@ try {
     await gotoNav("Overview");
     await sleep(1500);
     await mcp(ed, "workspace_info", {});
-    await gotoNav("Tools");
+    await gotoNav("tools.activity");
     await sleep(2500);
     const t = await mainText();
     assert((t.match(/workspace_info/g) ?? []).length >= 2, "both workspace_info calls, including the one made while away");
@@ -143,7 +152,7 @@ try {
   await check("history survives a gateway restart and new calls still arrive live", async () => {
     const before = (await mainText()).match(/\d+ calls/)?.[0];
     await runCommand(ed, "CodeMCP: Restart Gateway");
-    await answerPick(ed, "Restart gateway", 15000);
+    await answerModal(ed, "Restart gateway");
     await sleep(8000);
     await runCommand(ed, "CodeMCP: Activate Here").catch(() => undefined);
     await sleep(4000);
@@ -174,7 +183,7 @@ try {
   await check("clearing asks first, removes finished calls, and recording continues", async () => {
     await runCommand(ed, "CodeMCP: Clear Call History");
     await answerPick(ed, "Finished calls of this workspace", 15000);
-    await answerPick(ed, "Clear history", 15000);
+    await answerModal(ed, "Clear history");
     await sleep(2500);
     let t = await mainText();
     assert(/No tool calls yet/.test(t), t.slice(0, 300));

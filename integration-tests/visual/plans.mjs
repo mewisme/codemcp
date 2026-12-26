@@ -66,13 +66,14 @@ const LEDGER = {
 const audit = (label) => withCC(ed, (p) => p.eval(auditExpression({}))).then((a) => { report.push({ label, issues: a.issues }); if (a.issues.length) note(`AUDIT ${label}: ${a.issues.slice(0, 6).map((i) => `${i.kind} ${i.el}: ${i.detail}`).join(" | ")}`); });
 const shot = async (name) => { await screenshot(ed, join(out, `${name}.png`)); note(`shot ${name}`); };
 const press = (page, text, scope = "main") => page.eval(`(() => { const b = [...document.querySelectorAll(${JSON.stringify(scope)} + " button, " + ${JSON.stringify(scope)} + " [role=tab], " + ${JSON.stringify(scope)} + " [data-key]")].find((e) => e.textContent.trim().startsWith(${JSON.stringify(text)}) && !e.disabled); if (!b) return false; b.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })); b.click(); return true; })()`);
-const reviewPage = async (ms = 20000) => { const end = Date.now() + ms; while (Date.now() < end) { const p = await pageSession(ed, "Markdown source").catch(() => undefined); if (p) return p; await sleep(300); } throw new Error("no review page"); };
+// Selected by its decision buttons: the Control Center's plan detail shows the same words, and once it is hidden behind the review tab it stops answering.
+const reviewPage = async (ms = 20000) => { const end = Date.now() + ms; while (Date.now() < end) { const p = await pageSession(ed, undefined, `!!document.querySelector('button[data-choice="approve"]')`).catch(() => undefined); if (p) return p; await sleep(300); } throw new Error("no review page"); };
 
 try {
   await sleep(6000);
   await openActivity(ed, "CodeMCP");
   await runCommand(ed, "CodeMCP: Activate Here");
-  await waitFor(ed, `document.body.innerText.includes('Active in this window')`, 20000, "activation");
+  await waitFor(ed, `document.body.innerText.includes('CodeMCP: active here')`, 20000, "activation");
   await runCommand(ed, "CodeMCP: Open Control Center");
   await sleep(2500);
 
@@ -124,7 +125,8 @@ try {
         await shot(`plans-detail-${key}-${theme}-${width}`);
         await audit(`${key} ${theme} ${width}`);
       }
-      await withCC(ed, (p) => press(p, "Back to plans"));
+      // The open plan closes by pressing its row again.
+      await withCC(ed, (p) => p.eval(`(() => { const b = document.querySelector('main .cc-row[data-selected] .cc-row-hit'); if (!b) return false; b.click(); return true; })()`));
       await sleep(800);
     }
   }

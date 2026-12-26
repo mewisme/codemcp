@@ -5,12 +5,13 @@
 // the Telegram side (users 111, 222, 333) are driven through the fake's stdin.
 // usage: node integration-tests/visual/telegram.mjs --out <dir> [--version 1.149.1|stable|insiders]
 // Exit code 0 only when no step failed. A step the harness cannot automate is reported NOT_RUN with its reason, never as PASS.
+import { setPageWidth } from "./dr3-evidence.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { auditExpression } from "./audit.mjs";
-import { answerPick, clearWebviewSize, close, evaluate, key, launch, openActivity, pageSession, pickOpen, pickText, promptSurfaces, resize, setWebviewSize, root, runCommand, screenshot, setTheme, sleep, typeText, vscodeExePath, waitFor } from "./harness.mjs";
+import { clearWebviewSize, close, evaluate, key, launch, openActivity, pageSession, promptSurfaces, resize, root, runCommand, screenshot, setTheme, sleep, typeText, vscodeExePath, waitFor , navTo } from "./harness.mjs";
 
 const arg = (n, d) => (process.argv.includes(n) ? process.argv[process.argv.indexOf(n) + 1] : d);
 const out = arg("--out");
@@ -20,7 +21,8 @@ mkdirSync(out, { recursive: true });
 
 const TOKEN = "123456:TEST_fake_token_value";
 const BOT = "mew_test_bot";
-const WIDTHS = [320, 640, 1000];
+// The two standard widths of the Control Center layout contract; below 640 the page keeps 640 and scrolls.
+const WIDTHS = [640, 1440];
 const HEIGHT = 780;
 const J = JSON.stringify;
 const report = [];
@@ -75,12 +77,12 @@ function keepOnPrimary() {
 }
 
 /** The Control Center frame (never the review page) as a DevTools session, waiting for it to exist (a background tab has no frame). */
-const CC = "^(?![\\s\\S]*asks to be paired)[\\s\\S]*\\S";
+const CC = "!!document.querySelector('#main') && !document.body.innerText.includes('asks to be paired')";
 const REVIEW = "asks to be paired";
 const withPage = async (match, fn, ms = 20000) => {
   const end = Date.now() + ms;
   let p;
-  while (!(p = await pageSession(ed, match).catch(() => undefined)) && Date.now() < end) await sleep(250);
+  while (!(p = await (match === CC ? pageSession(ed, undefined, CC) : pageSession(ed, match)).catch(() => undefined)) && Date.now() < end) await sleep(250);
   if (!p) throw new Error(`no page matching ${match}`);
   try { return await fn(p); } finally { p.close(); }
 };
@@ -98,32 +100,33 @@ const clickBtn = async (label, { n = 0, exact = true, root: sel = "#main", withi
   return r;
 };
 const press = async (label, o) => { const r = await clickBtn(label, o); assert(r === "ok", `button "${label}": ${r}`); };
-const navTelegram = async () => { assert((await clickBtn("Telegram", { root: "body", within: "nav [data-key^=\"nav:\"]", exact: false })) === "ok", "no Telegram navigation entry"); await sleep(900); };
-const tab = async (label) => { await press(label, { exact: false }); await sleep(900); };
-/** Opens every collapsed section so what is inside is measured and photographed. */
-const openAll = () => cc((p) => p.eval(`[...document.querySelectorAll('#main button[aria-expanded="false"][data-state]')].forEach((b) => b.click()), true`));
-/** Cells of the table row whose first cell is `label`, and the labels of its buttons. */
-const rowOnPage = (label) => cc((p) => p.eval(`(() => { const r = [...document.querySelectorAll('#main tr')].find((x) => x.children[0]?.textContent.trim() === ${J(label)}); return r ? { cells: [...r.children].map((c) => c.textContent.trim()), buttons: [...r.querySelectorAll('button')].map((b) => b.textContent.trim()) } : null; })()`));
-/** The row for `label`, paging through the table (a grid shows 20 rows at a time) and returning to the first page. */
-const rowOf = async (label) => {
-  const first = () => cc((p) => p.eval(`(() => { const b = document.querySelector('#main [aria-label="Go to first page"]'); if (b && !b.disabled) { b.click(); return true; } return false; })()`));
-  if (await first()) await sleep(300);
-  for (let page = 0; page < 8; page++) {
-    const r = await rowOnPage(label);
-    if (r) return r;
-    const next = await cc((p) => p.eval(`(() => { const b = document.querySelector('#main [aria-label="Go to next page"]'); if (!b || b.disabled) return false; b.click(); return true; })()`));
-    if (!next) break;
-    await sleep(300);
-  }
-  await first();
-  await sleep(300);
-  return null;
+const navTelegram = async () => { await navTo(ed, "telegram", 900); };
+// Radix tabs activate on a real pointer press, not on element.click(): press the tab with mouse events at its centre.
+const tab = async (label) => {
+  await cc(async (p) => {
+    const r = await p.eval(`(() => { const b = [...document.querySelectorAll("#main [role=tab]")].find((e) => e.textContent.trim().startsWith(${J(label)})); if (!b) return null; b.scrollIntoView({ block: "center" }); const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+    if (!r) throw new Error(`no tab "${label}"`);
+    for (const [type, extra] of [["mouseMoved", {}], ["mousePressed", { button: "left", clickCount: 1 }], ["mouseReleased", { button: "left", clickCount: 1 }]]) await p.cdp.send("Input.dispatchMouseEvent", { type, ...r, ...extra });
+  });
+  await sleep(900);
 };
-const rowBtn = async (label, btn) => { await rowOf(label); const r = await cc((p) => p.eval(`(() => { const r = [...document.querySelectorAll('#main tr')].find((x) => x.children[0]?.textContent.trim() === ${J(label)}); const b = r && [...r.querySelectorAll('button')].find((x) => x.textContent.trim() === ${J(btn)}); if (!b) return 'none'; b.click(); return 'ok'; })()`)); await sleep(450); assert(r === "ok", `row "${label}" has no button "${btn}"`); };
+/** Opens every collapsed section so what is inside is measured and photographed. */
+const openAll = async () => { for (let i = 0; i < 2; i++) { await cc((p) => p.eval(`[...document.querySelectorAll('#main button[aria-expanded="false"][data-state], #main button.cc-row-hit[aria-expanded="false"]')].forEach((b) => b.click()), true`)); await sleep(200); } };
+/** Every row on the page: title, detail text, state word and the labels of its buttons. */
+const allRows = () => cc((p) => p.eval(`[...document.querySelectorAll('#main .cc-row')].map((r) => ({ name: r.querySelector('.cc-row-title')?.textContent.trim(), text: r.querySelector('.cc-row-text')?.textContent.trim() ?? "", state: r.querySelector('.cc-status')?.textContent.trim() ?? "", buttons: [...r.querySelectorAll(':scope > .cc-row-end button')].map((b) => b.getAttribute('role') === 'switch' ? (b.getAttribute('aria-checked') === 'true' ? 'Turn off' : 'Turn on') : b.textContent.trim()) }))`));
+const rowOf = async (label) => (await allRows()).find((r) => r.name === label) ?? null;
+const rowBtn = async (label, btn) => { const r = await cc((p) => p.eval(`(() => { const r = [...document.querySelectorAll('#main .cc-row')].find((x) => x.querySelector('.cc-row-title')?.textContent.trim() === ${J(label)}); const b = r && ([...r.querySelectorAll(':scope > .cc-row-end button')].find((x) => x.textContent.trim() === ${J(btn)}) ?? (${/^Turn /.test(btn)} ? r.querySelector(':scope > .cc-row-end [role=switch][aria-checked="${btn === "Turn off"}"]') : null)); if (!b) return 'none'; b.click(); return 'ok'; })()`)); await sleep(450); assert(r === "ok", `row "${label}" has no button "${btn}"`); };
+/** The title line of the page is the section name followed by the bot's state. */
+const inState = (text, states) => new RegExp(`^Telegram\\s+(?:${states})\\b`).test(text);
 const toasts = async () => (await promptSurfaces(ed)).toasts;
 const toastLike = (re) => until(async () => (await toasts()).find((t) => re.test(t)), 8000, `a notification matching ${re}`, 250);
-/** The native Input Box: its text and whether it hides what is typed. */
-const inputBox = () => evaluate(ed, `(() => { const w = document.querySelector('.quick-input-widget'); const i = w && w.style.display !== 'none' ? w.querySelector('input') : null; return i ? { type: i.type, text: w.innerText } : null; })()`);
+// The page's own dialogs (typed value and confirmation) took the place of the native Input Box and Quick Pick for the page's buttons.
+const DIALOG = `[...document.querySelectorAll('[role=dialog],[role=alertdialog]')].find((e) => e.getBoundingClientRect().width > 0)`;
+const dialogText = () => cc((p) => p.eval(`(${DIALOG})?.innerText ?? null`));
+/** The open dialog with a field: its text and whether it hides what is typed. */
+const inputBox = () => cc((p) => p.eval(`(() => { const d = ${DIALOG}; const i = d?.querySelector('input'); return i ? { type: i.type, text: d.innerText } : null; })()`));
+/** Presses the dialog's button with this label. */
+const answerDialog = async (label) => { await until(() => cc((p) => p.eval(`(() => { const b = [...((${DIALOG})?.querySelectorAll('button') ?? [])].find((x) => x.textContent.trim() === ${J(label)}); if (!b) return false; b.click(); return true; })()`)), 8000, `a dialog button "${label}"`); await sleep(450); };
 
 /** Layout problems of what is on screen (the shared measurements of audit.mjs): scroll, clipping, overlap, wrapped labels, unreachable scroll regions. */
 const AUDIT = () => `(() => { const r = ${auditExpression()}; return r.issues.map((i) => i.kind + " " + i.el + " " + i.detail); })()`;
@@ -132,7 +135,8 @@ const AUDIT = () => `(() => { const r = ${auditExpression()}; return r.issues.ma
 async function atWidths(name, where, rootSel, theme = "dark", widths = WIDTHS) {
   const issues = [];
   for (const w of widths) {
-    await setWebviewSize(ed, w, HEIGHT);
+    // Page widths, not editor widths: the page's own scrollbar is added on top.
+    await setPageWidth(ed, w);
     await sleep(600);
     const found = await where((p) => p.eval(AUDIT()));
     for (const f of found) issues.push(`@${w}px ${f}`);
@@ -193,7 +197,7 @@ try {
   await sleep(6000);
   await openActivity(ed, "CodeMCP");
   await runCommand(ed, "CodeMCP: Activate Here");
-  await waitFor(ed, `document.body.innerText.includes('Active in this window')`, 25000, "activation");
+  await waitFor(ed, `document.body.innerText.includes('CodeMCP: active here')`, 25000, "activation");
   await runCommand(ed, "CodeMCP: Open Control Center");
   await sleep(2500);
 
@@ -201,46 +205,45 @@ try {
   await check("1 overview says Disabled and offers no Enable without a token", async () => {
     await navTelegram();
     const t = await mainText();
-    assert(/Telegram: Disabled/.test(t) && /Not added/.test(t), t.slice(0, 300));
-    assert((await clickBtn("Enable")) === "disabled", "Enable must be disabled while there is no token");
-    assert(/Add the bot token first\./.test(t), "the reason is not on the page");
+    assert(inState(t, "Disabled") && /1 Add a bot token/.test(t) && !/Added \(the token/.test(t), t.slice(0, 300));
+    assert((await clickBtn("Enable")) === "none", "Enable must not be offered while there is no token");
+    assert(/Available after a token is added/.test(t) && /3 Enable and pair[\s\S]*?Waiting/.test(t), "the reason is not on the page");
     await shot("overview-disabled-dark-1440");
-    return "Disabled, token Not added, Enable disabled with its reason";
+    return "Disabled, no token yet, Enable not offered and the later steps say why";
   }, { fatal: true });
 
-  await check("1 token typed in the real hidden Input Box: stored, never shown", async () => {
+  await check("1 token typed in the real hidden token field: stored, never shown", async () => {
     await press("Configure token");
-    const box = await until(inputBox, 8000, "the token Input Box");
-    assert(box.type === "password", `the Input Box shows what is typed (type=${box.type})`);
-    assert(!box.text.includes(TOKEN), "the box text carries the token");
+    const box = await until(inputBox, 8000, "the token dialog");
+    assert(box.type === "password", `the token field shows what is typed (type=${box.type})`);
+    assert(!box.text.includes(TOKEN), "the dialog text carries the token");
     await typeText(ed, TOKEN);
     await sleep(300);
-    assert((await inputBox()).type === "password", "box changed type while typing");
+    assert((await inputBox()).type === "password", "the field changed type while typing");
     await key(ed, "Enter", { code: "Enter", vk: 13 });
     const note = await toastLike(/token was stored/i);
     assert(!note.includes(TOKEN), "the notification carries the token");
     await until(async () => /Added \(the token itself is never shown\)/.test(await mainText()), 8000, "Bot token: Added");
-    assert(!(await pickOpen(ed)), "the Input Box stayed open");
-    if (await evaluate(ed, `[...document.querySelectorAll('.quick-input-widget input')].some((i) => i.value.includes(${J(TOKEN)}))`)) findings.push("NOTE (VS Code core, not fixable from the extension): after Enter the hidden Input Box element of the workbench keeps the typed token in its value until the box is shown again. It is not visible, not in any page and not in a file.");
+    assert(!(await dialogText()), "the token dialog stayed open");
     return note;
   }, { fatal: true });
 
   await check("1 Enable -> Connected as @bot (status text from the gateway, not just a saved token)", async () => {
     await press("Enable");
-    await until(async () => /Telegram: (Starting|Connected)/.test(await mainText()), 10000, "Starting or Connected");
-    const sawStarting = /Telegram: Starting/.test(await mainText());
+    await until(async () => inState(await mainText(), "Starting|Connected"), 10000, "Starting or Connected");
+    const sawStarting = inState(await mainText(), "Starting");
     const t0 = Date.now();
     // Connected is reported after the first long poll returned (up to 25 s with nothing waiting); nobody touches the page meanwhile.
     let live = true;
-    try { await until(async () => /Telegram: Connected/.test(await mainText()), 45000, "Connected without touching the page", 1000); }
+    try { await until(async () => inState(await mainText(), "Connected"), 45000, "Connected without touching the page", 1000); }
     catch {
       live = false;
       await tab("Pairing"); await tab("Overview");
-      await until(async () => /Telegram: Connected/.test(await mainText()), 30000, "Connected after reopening the page");
+      await until(async () => inState(await mainText(), "Connected"), 30000, "Connected after reopening the page");
       findings.push("DEFECT (open): the Overview does not redraw on its own when Telegram turns Connected; it needed a tab switch.");
     }
     const t = await mainText();
-    assert(new RegExp(`Connected as @${BOT}`).test(t) && new RegExp(`@${BOT} \\(FakeBot\\)`).test(t), t.slice(0, 400));
+    assert(new RegExp(`@${BOT} \\(FakeBot\\)`).test(t), t.slice(0, 400));
     if (sawStarting) findings.push(`NOTE: "Starting" lasts ${Math.round((Date.now() - t0) / 1000)} s after Enable (state turns Connected only when the first 25 s long poll returns).`);
     await shot("overview-connected-dark-1440");
     return `Connected as @${BOT}${live ? " (page updated by itself)" : " (needed a tab switch)"}`;
@@ -253,7 +256,7 @@ try {
   await check("2 Generate code: QR picture, code and link on the page, matching", async () => {
     await tab("Pairing");
     await until(async () => (await clickBtn("Generate code")) === "ok", 20000, "an enabled Generate code (Connected)");
-    const v = await until(() => cc((p) => p.eval(`(() => { const rows = [...document.querySelectorAll('#main [data-slot="copy-row"]')]; const get = (l) => rows.find((r) => r.querySelector('[data-slot="copy-label"]')?.textContent === l)?.querySelector('[data-slot="copy-text"]')?.textContent; const img = document.querySelector('#main figure img'); return get('Pairing code') ? { code: get('Pairing code'), link: get('Pairing link'), qr: img ? { w: img.naturalWidth, alt: img.alt } : null, countdown: document.querySelector('#main [role=timer]')?.textContent } : null; })()`)), 10000, "the pairing code on the page");
+    const v = await until(() => cc((p) => p.eval(`(() => { const get = (l) => [...document.querySelectorAll('#main .cc-pair-field')].find((r) => r.querySelector('.cc-pair-label span')?.textContent === l)?.querySelector('[data-slot="copy-text"]')?.textContent; const img = document.querySelector('#main img.cc-pair-qr'); return get('Pairing code') ? { code: get('Pairing code'), link: get('Pairing link'), qr: img ? { w: img.naturalWidth, alt: img.alt } : null, countdown: document.querySelector('#main [role=timer]')?.textContent } : null; })()`)), 10000, "the pairing code on the page");
     code1 = v.code;
     secrets.code1 = code1;
     assert(/^[A-Za-z0-9_-]{22,64}$/.test(code1), `code shape ${code1.length}`);
@@ -277,21 +280,22 @@ try {
     const focus = () => review((p) => p.eval("document.activeElement && (document.activeElement.dataset.choice || document.activeElement.tagName)"));
     assert((await focus()) === "deny", `focus on open: ${await focus()}`);
     const order = await review((p) => p.eval(`[...document.querySelectorAll('button')].map((b) => b.dataset.choice + ':' + (b.disabled ? 'disabled' : 'tab' + b.tabIndex)).join(',')`));
-    assert(order === "approve:tab0,deny:tab0", `tab order ${order}`);
-    await key(ed, "Tab", { shift: true, code: "Tab", vk: 9 });
-    await sleep(300);
-    const afterShiftTab = await focus();
-    if (afterShiftTab !== "approve") throw new NotRun(`keyboard events reach the page? Shift+Tab left the focus on "${afterShiftTab}"`);
+    // the safe answer comes first in the page and in the Tab order
+    assert(order === "deny:tab0,approve:tab0", `tab order ${order}`);
     await key(ed, "Tab", { code: "Tab", vk: 9 });
     await sleep(300);
-    assert((await focus()) === "deny", "Tab did not move on to Deny");
+    const afterTab = await focus();
+    if (afterTab !== "approve") throw new NotRun(`keyboard events reach the page? Tab left the focus on "${afterTab}"`);
+    await key(ed, "Tab", { shift: true, code: "Tab", vk: 9 });
+    await sleep(300);
+    assert((await focus()) === "deny", "Shift+Tab did not move back to Deny");
     const before = (await fake({ op: "sent" })).sent.length;
     await key(ed, "Escape", { code: "Escape", vk: 27 });
     await sleep(1200);
     assert(await reviewOpen(), "Escape closed or decided the review");
     assert((await fake({ op: "sent" })).sent.length === before, "Escape sent something to Telegram");
     assert((await review((p) => p.eval("[...document.querySelectorAll('button')].every((b) => !b.disabled)"))), "buttons were disabled by Escape");
-    return `focus on open: deny; Shift+Tab -> approve, Tab -> deny; ${order}; Escape: page open, nothing sent`;
+    return `focus on open: deny; Tab -> approve, Shift+Tab -> deny; ${order}; Escape: page open, nothing sent`;
   });
 
   await layout("review", review, "main");
@@ -322,17 +326,17 @@ try {
     const t = await mainText();
     assert(/@user222/.test(t) && /Waiting for you/.test(t), `request of 222 not pending: ${t.slice(-500)}`);
     assert(!(await sentTo(222)).some((m) => /Paired|denied/i.test(m)), "B was answered although nothing was decided");
-    assert(/Accounts \(0\)/.test(t), "an account appeared");
+    assert(/Accounts\s+0\b/.test(t), "an account appeared");
     return "B stays Waiting for you; no decision message sent";
   });
 
   await check("2 Regenerate warns that waiting requests are cancelled; old code stops working", async () => {
     await press("Regenerate");
-    const q = await until(() => pickText(ed), 8000, "the confirmation");
+    const q = await until(() => dialogText(), 8000, "the confirmation");
     assert(/1 pairing request is waiting/.test(q), q);
-    await answerPick(ed, "Create new code");
-    await until(() => cc((p) => p.eval(`[...document.querySelectorAll('#main [data-slot="copy-row"]')].some((r) => r.textContent.includes('Pairing code') && !r.textContent.includes(${J(code1)}))`)), 10000, "a new code");
-    code2 = await cc((p) => p.eval(`[...document.querySelectorAll('#main [data-slot="copy-row"]')].find((r) => r.querySelector('[data-slot="copy-label"]').textContent === 'Pairing code').querySelector('[data-slot="copy-text"]').textContent`));
+    await answerDialog("Create new code");
+    await until(() => cc((p) => p.eval(`[...document.querySelectorAll('#main .cc-pair-field')].some((r) => r.textContent.includes('Pairing code') && !r.textContent.includes(${J(code1)}))`)), 10000, "a new code");
+    code2 = await cc((p) => p.eval(`[...document.querySelectorAll('#main .cc-pair-field')].find((r) => r.querySelector('.cc-pair-label span').textContent === 'Pairing code').querySelector('[data-slot="copy-text"]').textContent`));
     secrets.code2 = code2;
     assert(code2 !== code1, "same code again");
     await sleep(1500);
@@ -354,7 +358,7 @@ try {
     await tab("Pairing");
     const t = await mainText();
     assert(/Test \(@user111\)/.test(t) && /Waiting for you/.test(t), `A not pending: ${t.slice(-400)}`);
-    assert(/Accounts \(0\)/.test(t), "an account exists although nothing was approved");
+    assert(/Accounts\s+0\b/.test(t), "an account exists although nothing was approved");
     assert(!(await sentTo(111)).some((m) => /Paired with CodeMCP/.test(m)), "A was told they are paired");
     assert(!(await reviewOpen()), "the review re-opened by itself after being closed");
     return "pending, Accounts (0), no Paired message, page not reopened by itself";
@@ -402,7 +406,7 @@ try {
     assert(/Generate code/.test(pt) && /No request is waiting/.test(pt), `Pairing page after approval: ${pt.slice(-300)}`);
     await tab("Accounts");
     const at = await mainText();
-    assert(/Accounts \(1\)|Test \(@user111\)/.test(at) && /Role: Viewer/.test(at) && /Telegram user ID 111/.test(at), at.slice(0, 700));
+    assert(/Accounts\s+1\b/.test(at) && /Test \(@user111\)/.test(at) && /· Viewer/.test(at) && /Telegram user ID 111/.test(at), at.slice(0, 700));
     const n = (await sentTo(333)).length;
     await say(333, `/start ${code2}`);
     await until(async () => (await sentTo(333)).length > n, 10000, "a reply to C");
@@ -423,50 +427,51 @@ try {
   await layout("accounts", cc, "#main");
   await check("3 accounts: role change asks to confirm, then shows Operator", async () => {
     await tab("Accounts");
+    await openAll();
     await press("Operator", { within: "button" });
-    const q = await until(() => pickText(ed), 8000, "the role confirmation");
+    const q = await until(() => dialogText(), 8000, "the role confirmation");
     assert(/role/i.test(q), q);
-    await answerPick(ed, "Change role");
-    await until(async () => /Role: Operator/.test(await mainText()), 8000, "Role: Operator");
+    await answerDialog("Change role");
+    await until(async () => /· Operator/.test(await mainText()), 8000, "the Operator role on the row");
     assert((await clickBtn("Operator")) === "disabled", "the current role must be a disabled button");
-    return "Viewer -> Operator after the Quick Pick";
+    return "Viewer -> Operator after the confirmation";
   });
   await check("3 accounts: per-capability toggle (Deny then Allow) takes effect", async () => {
     await openAll();
     const before = await rowOf("Operations");
-    assert(before && before.cells[1] === "Allowed", JSON.stringify(before) + " " + JSON.stringify(await cc((p) => p.eval(`[...document.querySelectorAll('#main tr')].slice(0, 14).map((r) => r.innerText.replace(/\\s+/g, ' ').slice(0, 90))`))));
+    assert(before && before.state === "Allowed", JSON.stringify(before) + " " + JSON.stringify((await allRows()).slice(0, 14)));
     await rowBtn("Operations", "Deny");
-    await until(async () => (await rowOf("Operations"))?.cells[1] === "Not allowed", 8000, "Operations: Not allowed");
+    await until(async () => (await rowOf("Operations"))?.state === "Not allowed", 8000, "Operations: Not allowed");
     const row = await rowOf("Operations");
-    assert(/Set for this account/.test(row.cells[2]) && row.buttons[0] === "Allow", JSON.stringify(row));
+    assert(/Set for this account/.test(row.text) && row.buttons[0] === "Allow", JSON.stringify(row));
     const unsupported = await rowOf("Run a tool");
-    assert(unsupported && unsupported.buttons.length === 0 && /\S/.test(unsupported.cells[2]) && unsupported.cells[1] === "Unavailable", JSON.stringify(unsupported));
+    assert(unsupported && unsupported.buttons.length === 0 && /\S/.test(unsupported.text) && unsupported.state === "Unavailable", JSON.stringify(unsupported));
     await rowBtn("Operations", "Allow");
-    await until(async () => (await rowOf("Operations"))?.cells[1] === "Allowed", 8000, "Operations: Allowed again");
+    await until(async () => (await rowOf("Operations"))?.state === "Allowed", 8000, "Operations: Allowed again");
     return "Operations Allowed -> Not allowed (set for this account) -> Allowed; unsupported row has a reason and no button";
   });
   await check("3 features: unsupported listed disabled with a reason; a sensitive one asks to confirm (Escape = nothing)", async () => {
     await tab("Features");
     await openAll();
-    const rows = await cc((p) => p.eval(`[...document.querySelectorAll('#main tr')].slice(1).map((r) => ({ name: r.children[0]?.textContent.trim(), cells: [...r.children].map((c) => c.textContent.trim()), buttons: [...r.querySelectorAll('button')].map((b) => b.textContent.trim()) }))`));
-    const unsupported = rows.filter((r) => r.cells[3] === "Unavailable");
+    const rows = await allRows();
+    const unsupported = rows.filter((r) => r.state === "Unavailable");
     assert(unsupported.length > 0, "no unsupported feature listed");
-    for (const r of unsupported) assert(r.buttons.length === 0 && /\S/.test(r.cells[4]), `unsupported ${r.name}: ${JSON.stringify(r)}`);
-    const sensitive = rows.find((r) => /Sensitive|Acts on this machine/.test(r.cells[2]) && r.buttons[0] === "Turn on" && r.cells[3] === "Off");
+    for (const r of unsupported) assert(r.buttons.length === 0 && /\S/.test(r.text), `unsupported ${r.name}: ${JSON.stringify(r)}`);
+    const sensitive = rows.find((r) => /Sensitive|Acts on this machine/.test(r.text) && r.buttons[0] === "Turn on" && r.state === "Off");
     assert(sensitive, "no switchable sensitive feature to test the confirmation with");
     await rowBtn(sensitive.name, "Turn on");
-    const q = await until(() => pickText(ed), 8000, "the confirmation");
+    const q = await until(() => dialogText(), 8000, "the confirmation");
     assert(new RegExp(sensitive.name.slice(0, 12)).test(q), q);
     await key(ed, "Escape", { code: "Escape", vk: 27 });
     await sleep(800);
-    assert(!(await pickOpen(ed)), "the confirmation did not close on Escape");
-    assert((await rowOf(sensitive.name)).cells[3] === "Off", "Escape switched the feature on");
+    assert(!(await dialogText()), "the confirmation did not close on Escape");
+    assert((await rowOf(sensitive.name)).state === "Off", "Escape switched the feature on");
     await rowBtn(sensitive.name, "Turn on");
-    await until(() => pickText(ed), 8000, "the confirmation again");
-    await answerPick(ed, "Turn on");
-    await until(async () => (await rowOf(sensitive.name))?.cells[3] === "On", 8000, `${sensitive.name} On`);
+    await until(() => dialogText(), 8000, "the confirmation again");
+    await answerDialog("Turn on");
+    await until(async () => (await rowOf(sensitive.name))?.state === "On", 8000, `${sensitive.name} On`);
     await rowBtn(sensitive.name, "Turn off");
-    await until(async () => (await rowOf(sensitive.name))?.cells[3] === "Off", 8000, `${sensitive.name} Off`);
+    await until(async () => (await rowOf(sensitive.name))?.state === "Off", 8000, `${sensitive.name} Off`);
     return `${unsupported.length} unsupported rows disabled with a reason; "${sensitive.name}" needed confirmation (Escape changed nothing)`;
   });
   await openAll();
@@ -480,16 +485,16 @@ try {
     await until(async () => (await clickBtn("Detailed")) === "disabled", 8000, "Detailed is current");
     await press("Batched");
     await until(async () => (await clickBtn("Batched")) === "disabled", 8000, "Batched is current");
-    const ev = await cc((p) => p.eval(`[...document.querySelectorAll('#main tr')].slice(1).map((r) => ({ name: r.children[0]?.textContent.trim(), state: r.children[1]?.textContent.trim(), buttons: [...r.querySelectorAll('button')].map((b) => b.textContent.trim()) })).filter((r) => r.buttons.length > 0)`));
+    const ev = (await allRows()).filter((r) => r.buttons.length > 0);
     assert(ev.length > 0, "no switchable event");
     const e = ev[0];
     await rowBtn(e.name, e.buttons[0]);
-    await until(async () => (await rowOf(e.name))?.cells[1] !== e.state, 8000, `${e.name} changed`);
-    const flipped = (await rowOf(e.name)).cells[1];
+    await until(async () => (await rowOf(e.name))?.state !== e.state, 8000, `${e.name} changed`);
+    const flipped = (await rowOf(e.name)).state;
     await rowBtn(e.name, (await rowOf(e.name)).buttons[0]);
-    await until(async () => (await rowOf(e.name))?.cells[1] === e.state, 8000, `${e.name} back`);
-    const un = await cc((p) => p.eval(`[...document.querySelectorAll('#main tr')].slice(1).filter((r) => r.children[1]?.textContent.trim() === 'Unavailable').map((r) => r.querySelectorAll('button').length + ':' + r.children[2].textContent.trim().length)`));
-    assert(un.every((x) => /^0:[1-9]/.test(x)), `unavailable events: ${un}`);
+    await until(async () => (await rowOf(e.name))?.state === e.state, 8000, `${e.name} back`);
+    const un = (await allRows()).filter((r) => r.state === "Unavailable");
+    assert(un.every((r) => r.buttons.length === 0 && r.text.length > 0), `unavailable events: ${JSON.stringify(un)}`);
     return `level Detailed, mode Batched, event "${e.name}" ${e.state} -> ${flipped} -> ${e.state}; ${un.length} unavailable events disabled with a reason`;
   });
   await openAll();
@@ -501,13 +506,13 @@ try {
     await runCommand(ed, "Developer: Reload Window");
     await sleep(4000);
     await until(async () => /Telegram/.test(await mainText()), 30000, "the Control Center after the reload");
-    try { await until(async () => /Telegram: Connected/.test(await mainText()), 45000, "Connected after reload without touching the page", 1500); }
+    try { await until(async () => inState(await mainText(), "Connected"), 45000, "Connected after reload without touching the page", 1500); }
     catch {
-      await until(async () => /Telegram: Connected/.test(await clickAndRead("Overview")), 45000, "Connected after reload (page reopened)", 3000);
+      await until(async () => inState(await clickAndRead("Overview"), "Connected"), 45000, "Connected after reload (page reopened)", 3000);
       findings.push("DEFECT (open): after a window reload the Overview stays on Starting until the person switches tabs; it does not redraw by itself.");
     }
     const t = await mainText();
-    assert(new RegExp(`Connected as @${BOT}`).test(t) && /Paired accounts\n1/.test(t), t.slice(0, 500));
+    assert(inState(t, "Connected") && new RegExp(`@${BOT}`).test(t) && /Paired accounts\s+1\b/.test(t), t.slice(0, 500));
     const n = (await sentTo(333)).length;
     await say(333, `/start ${code2}`);
     await until(async () => (await sentTo(333)).length > n, 10000, "a reply to C after the reload");
@@ -519,11 +524,11 @@ try {
     const ep = await readEndpoint();
     process.kill(ep.pid);
     await until(async () => { try { const e = await readEndpoint(); return e.pid !== ep.pid; } catch { return false; } }, 60000, "a new gateway process");
-    await until(async () => /Telegram: Connected/.test(await clickAndRead("Overview")), 90000, "Connected after the gateway restart", 3000);
+    await until(async () => inState(await clickAndRead("Overview"), "Connected"), 90000, "Connected after the gateway restart", 3000);
     const gone = await mainText();
-    assert(!/Telegram: (Unavailable|Auth)/.test(gone), gone.slice(0, 200));
+    assert(!inState(gone, "Unavailable|Auth failed"), gone.slice(0, 200));
     const t = await mainText();
-    assert(/Paired accounts\n1/.test(t), t.slice(0, 500));
+    assert(/Paired accounts\s+1\b/.test(t), t.slice(0, 500));
     const n = (await sentTo(111)).length;
     await say(111, "/status");
     await until(async () => (await sentTo(111)).length > n, 15000, "a /status reply after the restart");
@@ -535,6 +540,7 @@ try {
   // ============================================================================================ 5. disable and revoke
   await check("3 accounts: Disable -> A's next /status gets no reply; Enable restores it", async () => {
     await navTelegramTab("Accounts");
+    await openAll();
     await press("Disable");
     await until(async () => /Disabled/.test(await mainText()), 8000, "account Disabled");
     const n = (await sentTo(111)).length;
@@ -550,11 +556,12 @@ try {
   });
   await check("3 accounts: Revoke asks to confirm, removes A; A gets no reply afterwards", async () => {
     await navTelegramTab("Accounts");
+    await openAll();
     await press("Revoke");
-    const q = await until(() => pickText(ed), 8000, "the revoke confirmation");
+    const q = await until(() => dialogText(), 8000, "the revoke confirmation");
     assert(/111/.test(q), q);
-    await answerPick(ed, "Revoke account");
-    await until(async () => /Accounts \(0\)/.test(await mainText()) || /No account is paired/.test(await mainText()), 8000, "no account");
+    await answerDialog("Revoke account");
+    await until(async () => /Accounts\s+0\b/.test(await mainText()) || /No account is paired/.test(await mainText()), 8000, "no account");
     const n = (await sentTo(111)).length;
     await say(111, "/status");
     await sleep(4000);

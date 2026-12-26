@@ -136,7 +136,9 @@ export const auditExpression = (opts = {}) => `((opts) => {
       if (cx < 0 || cx >= vw || cy < 0 || cy >= vh || !shownInRegions(el)) continue;
       const top = document.elementFromPoint(cx, cy);
       const bar = top ? stickyOf(top) : null;
-      if (bar && stickyOf(el) !== bar && !el.contains(top) && !top.contains(el)) add("covered-by-sticky", el, "still under " + describe(bar) + " with the page scrolled to its end");
+      // A sticky bar at the top keeps its own room in the page: what it covers here comes back by scrolling up.
+      const header = bar && window.getComputedStyle(bar).position === "sticky" && se.scrollTop > 0 && bar.getBoundingClientRect().top <= 0;
+      if (bar && !header && stickyOf(el) !== bar && !el.contains(top) && !top.contains(el)) add("covered-by-sticky", el, "still under " + describe(bar) + " with the page scrolled to its end");
     }
     se.scrollTop = was;
   }
