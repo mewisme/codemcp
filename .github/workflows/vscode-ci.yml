@@ -140,6 +140,9 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: node scripts/build-native.mjs --debug
       - run: pnpm run build:ts
+      # The official MCP client suite against codemcp-upstream; only the listed multi round-trip checks may fail.
+      - name: MCP client conformance (upstream)
+        run: pnpm run test:conformance
       # CODEMCP_REQUIRE_RUNTIMES turns "no Python / no Bun on this machine" from a silent skip into a failure, so a broken
       # toolchain step cannot make the real-kernel tests disappear. (The POSIX runner test runs natively on Linux and macOS; on
       # Windows it needs WSL, which the hosted runner lacks, and skips with its reason.)

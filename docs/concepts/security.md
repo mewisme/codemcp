@@ -201,6 +201,30 @@ The gateway keeps a private, durable record of every tool call (input before any
 | Grant used against another workspace | Each grant is bound to the workspace identity active at approval; other workspaces get `WorkspaceChanged`. The owner may move a grant to the active workspace on a page that shows the client, its permissions and the workspace; the answer counts only for the exact window, workspace and generation that were asked and for an unchanged grant, nothing but the workspace changes, and a denied or unanswered request is not repeated for a minute | `oauth_http.rs` (`consent_after_a_workspace_switch_is_denied_and_grants_stay_bound`, `a_grant_follows_the_owner_to_another_workspace_only_after_the_owner_approves`, `a_denied_or_repeated_rebind_prompt_keeps_the_grant_on_its_workspace`), `oauth-rebind.test.ts` | holds |
 | Unauthenticated loopback endpoint exposed publicly | No-auth mode needs explicit acknowledgement, is runtime-only, refuses while any tunnel or OAuth origin is configured and vice versa, and never applies to the OAuth origin | `oauth_http.rs` (`no_auth_loopback_is_explicit_runtime_only_and_exclusive_with_public_ingresses`) | holds |
 
+## Capabilities: upstream servers and definition files
+
+Upstream MCP servers are third-party code or services, and definition files can come from a repository you did not write.
+Everything they supply (tool names, descriptions, schemas, results, rules, prompts) is untrusted data. Adding a
+definition never grants a permission.
+
+| Attack | Defence |
+| --- | --- |
+| A repository adds a server that starts a program | Inert until the owner trusts the exact definition digest, shown with the command or URL; never launched from an untrusted VS Code workspace; any change needs trust again |
+| A lower definition takes over when a higher one is removed or disabled | It is not connected until it is trusted again |
+| A server shadows a CodeMCP tool or claims to be harmless | Dynamic names are namespaced and routed by a binding table; an upstream tool is `network` whatever its annotations say; only the global scope may lower a category |
+| A server changes a tool between approval and execution | The approval, session grant and ticket are bound to the definition and schema digests and the running connection, checked again before the call |
+| Secret theft through files, logs or the wrong destination | Files hold references only, plaintext secrets are rejected; values live in SecretStorage and gateway memory, bound to the server they were given for, scrubbed from results and call history; OAuth uses PKCE with issuer, resource and redirect checks |
+| SSRF and DNS rebinding | HTTPS, or HTTP to loopback; addresses are pinned at connect; private, link-local and metadata ranges are refused; redirects are checked |
+| Resource exhaustion, orphan processes | Bounded sizes, servers, tools, concurrency and time; the whole process tree of a stdio server is killed |
+| A retry repeats an effect | A timeout or disconnect after sending is `unknown` and is not retried |
+| A composite tool or workflow gains authority | Each step is an ordinary governed call; profiles and agent definitions only narrow |
+
+What remains: a trusted stdio server runs with your rights and is **not sandboxed**; trust covers the definition, not the
+code it downloads or the service behind a URL, so pin versions (`integrity` in a lockfile is not verified); callers of one
+window share its upstream connections; a model can still be persuaded by injected text. Set
+`codemcp.capabilities.enabled` to `false` to close every upstream connection. Decisions, unsupported features and the
+risk register are in [Capability infrastructure](../development/capability-infrastructure.md).
+
 ## Residual risks
 
 | Risk | Why it remains | What to do |

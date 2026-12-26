@@ -159,6 +159,30 @@ Mask/filter chạy **trước** enqueue/write: key/pattern secret, JWT/token/pri
 | Grant sang workspace khác | Grant bind workspace identity lúc approval, workspace khác → `WorkspaceChanged` | OAuth tests |
 | Local no-auth public | Phải acknowledge, runtime-only, exclusive với tunnel/OAuth; không bao giờ áp dụng OAuth origin | OAuth tests |
 
+## Capabilities: upstream server và file định nghĩa
+
+Upstream MCP server là code hoặc dịch vụ của bên thứ ba, còn file định nghĩa có thể đến từ repository bạn không viết.
+Mọi thứ chúng đưa vào (tên tool, mô tả, schema, kết quả, rule, prompt) đều là dữ liệu không đáng tin. Thêm một định
+nghĩa không bao giờ cấp thêm quyền.
+
+| Kiểu tấn công | Cách phòng |
+| --- | --- |
+| Repository thêm một server để chạy chương trình | Không hoạt động cho đến khi chủ máy tin cậy đúng digest của định nghĩa, hiển thị kèm lệnh hoặc URL; không bao giờ chạy từ VS Code workspace chưa được tin cậy; mọi thay đổi đều phải tin cậy lại |
+| Định nghĩa cấp thấp hơn lộ ra khi bản cấp cao bị xóa hoặc tắt | Không được kết nối cho đến khi được tin cậy lại |
+| Server giả mạo tool của CodeMCP hoặc tự nhận là vô hại | Tên động có namespace riêng và được định tuyến bằng bảng liên kết; tool upstream là `network` bất kể annotation nói gì; chỉ scope global được hạ category |
+| Server đổi tool giữa lúc approve và lúc chạy | Approval, session grant và ticket gắn với digest của định nghĩa, của schema và với kết nối đang chạy, được kiểm tra lại ngay trước khi gọi |
+| Lấy cắp secret qua file, log hoặc gửi nhầm đích | File chỉ chứa tham chiếu, secret dạng plaintext bị từ chối; giá trị nằm trong SecretStorage và bộ nhớ gateway, gắn với server được cấp, bị che trong kết quả và lịch sử call; OAuth dùng PKCE, kiểm tra issuer, resource và redirect |
+| SSRF và DNS rebinding | HTTPS, hoặc HTTP tới loopback; địa chỉ được ghim khi kết nối; dải private, link-local và metadata bị từ chối; redirect được kiểm tra |
+| Cạn tài nguyên, tiến trình mồ côi | Giới hạn kích thước, số server, số tool, số call đồng thời và thời gian; cả cây tiến trình của stdio server bị kill |
+| Retry làm lặp tác động | Timeout hoặc mất kết nối sau khi đã gửi là `unknown` và không được retry |
+| Tool tổng hợp hoặc workflow chiếm thêm quyền | Mỗi bước là một call được quản lý như thường; profile và agent definition chỉ thu hẹp |
+
+Phần còn lại: stdio server đã tin cậy chạy với quyền của bạn và **không có sandbox**; tin cậy áp dụng cho định nghĩa,
+không áp dụng cho code nó tải về hay dịch vụ sau URL, vì vậy hãy ghim version (`integrity` trong lockfile không được xác
+minh); các caller của cùng một window dùng chung kết nối upstream; model vẫn có thể bị văn bản chèn vào thuyết phục. Đặt
+`codemcp.capabilities.enabled` thành `false` để đóng mọi kết nối upstream. Quyết định thiết kế, phần chưa hỗ trợ và
+bảng rủi ro nằm ở [Capability infrastructure](../../development/capability-infrastructure.md).
+
 ## Rủi ro còn lại
 
 | Rủi ro | Vì sao còn | Hướng giảm thiểu |
