@@ -545,12 +545,24 @@ impl Capabilities {
                 .observe(&workspace, seen(&workspace, &next), settled(&next))
                 .map_err(unsaved)?;
         }
-        if next.enabled && !next.settings_broken && !workspace.is_empty() {
-            let defaulted = !next.resolution.settings.default_profiles.is_empty();
-            inner
-                .profiles
-                .update(&workspace, |s| s.defaulted = defaulted)
-                .map_err(unsaved)?;
+        // Remembered so that the gap before a window's next sync refuses instead of widening. An unreadable file is left
+        // as it is: it already narrows every caller to the fixed tools.
+        if next.enabled && !inner.profiles.unreadable() {
+            let defaults = &next.resolution.settings.default_profiles;
+            // Unreadable settings may name a default profile.
+            let defaulted = next.settings_broken || !defaults.is_empty();
+            if !workspace.is_empty() {
+                inner
+                    .profiles
+                    .update(&workspace, |s| s.defaulted = defaulted)
+                    .map_err(unsaved)?;
+            }
+            if !next.settings_broken {
+                let global = defaults
+                    .iter()
+                    .any(|d| !matches!(d.source.scope, Scope::Project | Scope::ProjectLocal));
+                inner.profiles.set_global_default(global).map_err(unsaved)?;
+            }
         }
         inner.windows.insert(window.to_owned(), next);
         if Self::refresh_active(hub, &mut inner) || changed {

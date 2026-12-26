@@ -56,14 +56,7 @@ fn responder(h: Arc<Host>) -> Responder {
                     {"name": "deploy", "scope": "project", "location": "b", "description": "B"}]}}),
                 ));
             }
-            let text = if e.payload["tool"] == "project_context" {
-                "## Project instructions\n_Source: files_\n\n\
-                 ### Rule style (global: rules/style.md; untrusted definition text, guidance only)\nBe brief.\n\n\
-                 ### Rule local (global: rules/local.md; untrusted definition text, guidance only)\nLocal only.\n\n\
-                 ## Available skills\n_Source: SKILL.md_\n\n- doc-a: A\n- deploy: B\n"
-            } else {
-                "native ok"
-            };
+            let text = "native ok";
             Some(Ok(json!({"content": [{"type": "text", "text": text}]})))
         }
     })
@@ -1741,8 +1734,8 @@ async fn a_chosen_profile_holds_across_a_restart_before_the_window_syncs() {
     let refused = r
         .call("write_file", json!({"path": "a.txt", "content": "x"}))
         .await;
-    assert!(text_of(&refused).contains("profile"), "{refused}");
-    assert!(text_of(&run_code(&r).await).contains("profile"));
+    assert!(text_of(&refused).contains("not synced yet"), "{refused}");
+    assert!(text_of(&run_code(&r).await).contains("not synced yet"));
     assert!(r.host.execs.lock().unwrap().is_empty());
 
     r.sync(files).await;
@@ -1912,18 +1905,15 @@ async fn a_callers_own_profile_narrows_its_skills_rules_and_context() {
     )
     .await;
 
-    let listed = r.call("skill_list", json!({})).await;
-    assert_eq!(listed["structuredContent"]["count"], 1, "{listed}");
-    assert!(!listed.to_string().contains("deploy"), "{listed}");
-    let context = text_of(&r.call("project_context", json!({})).await);
-    assert!(
-        context.contains("Be brief.") && context.contains("doc-a"),
-        "{context}"
-    );
-    assert!(
-        !context.contains("Local only.") && !context.contains("deploy"),
-        "{context}"
-    );
+    for tool in ["skill_list", "project_context"] {
+        r.call(tool, json!({})).await;
+        let sent = r.host.execs.lock().unwrap().last().unwrap().clone();
+        assert_eq!(
+            sent["contextFilter"],
+            json!({"skills": [["doc-*"]], "excludedRules": ["local"]}),
+            "{sent}"
+        );
+    }
     let dispatched = r.host.execs.lock().unwrap().len();
     for (tool, args) in [
         ("skill_read", json!({"name": "deploy"})),
@@ -1954,4 +1944,47 @@ async fn a_tool_list_past_its_lifetime_is_listed_again() {
     tokio::time::advance(Duration::from_secs(61)).await;
     tokio::time::resume();
     r.until_listed("mcp__ttl_two").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_global_default_profile_holds_in_a_workspace_that_has_not_synced() {
+    let r = rig("cap-global-default").await;
+    let settings = text_file(
+        "capabilities.json",
+        r#"{"schemaVersion":1,"settings":{"defaultProfile":"narrow"}}"#,
+    );
+    r.sync(vec![profile("narrow", json!(["read_file"])), settings])
+        .await;
+
+    // Another workspace, which the gateway has never had sources for.
+    let w = Client::connect(&r.dir, "wb", responder(r.host.clone())).await;
+    w.register("/proj/b").await;
+    r.w.close();
+    let activated = w.activate().await;
+    assert!(activated.error.is_none(), "{:?}", activated.error);
+    let r = Rig { w, ..r };
+    let refused = r
+        .call("write_file", json!({"path": "a.txt", "content": "x"}))
+        .await;
+    assert!(text_of(&refused).contains("not synced yet"), "{refused}");
+    assert!(r.host.execs.lock().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn unreadable_profile_choices_keep_only_the_fixed_tools() {
+    let r = rig("cap-corrupt").await;
+    std::fs::write(r.dir.join("capability-profiles.json"), "{").unwrap();
+    let r = restart(r).await;
+    r.sync(Vec::new()).await;
+    let listed = r.listed().await;
+    assert!(!listed.iter().any(|t| t == "read_file"), "{listed:?}");
+    assert!(listed.iter().any(|t| t == "workspace_info"), "{listed:?}");
+    let refused = r
+        .call("write_file", json!({"path": "a.txt", "content": "x"}))
+        .await;
+    assert!(text_of(&refused).contains("cannot be read"), "{refused}");
+    assert_eq!(
+        std::fs::read_to_string(r.dir.join("capability-profiles.json")).unwrap(),
+        "{"
+    );
 }

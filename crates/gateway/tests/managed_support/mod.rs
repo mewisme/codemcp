@@ -75,14 +75,6 @@ pub fn window(allow: Arc<AtomicBool>) -> (Responder, Arc<Log>) {
                         {"name": "doc-a", "scope": "project", "location": "a", "description": "A"},
                         {"name": "deploy", "scope": "project", "location": "b", "description": "B"}]}),
                 ),
-                "project_context" => (
-                    "## Project instructions\n_Source: files_\n\n\
-                     ### Rule style (global: rules/style.md; untrusted definition text, guidance only)\nBe brief.\n\n\
-                     ### Rule local (global: rules/local.md; untrusted definition text, guidance only)\nLocal only.\n\n\
-                     ## Available skills\n_Source: SKILL.md_\n\n- doc-a: A\n- deploy: B\n"
-                        .to_owned(),
-                    structured,
-                ),
                 _ => (format!("ran {tool}"), structured),
             };
             Some(Ok(

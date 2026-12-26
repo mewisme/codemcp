@@ -100,6 +100,7 @@ Mọi cuộc gọi đều đi qua gateway để kiểm tra rate limit, ràng bu�
 | Hiểu thiết kế và các rủi ro | [Architecture](concepts/architecture.md), [Security](concepts/security.md) |
 | Xử lý lỗi | [Troubleshooting](troubleshooting.md) |
 | Build, test và phát hành | [Building and testing](development/building-and-testing.md), [Releasing](development/releasing.md) |
+| Máy chủ MCP upstream và file định nghĩa: quyết định, chưa hỗ trợ, quay lại | [Hạ tầng capability](development/capability-infrastructure.md) |
 
 ## Giới hạn đã biết
 

@@ -240,25 +240,21 @@ async fn an_agent_definitions_rules_and_skills_are_what_the_agent_is_given() {
     );
     assert!(!asked.contains("Local only."), "{asked}");
 
-    let skills = child.mcp.call("skill_list", json!({})).await.to_string();
-    assert!(
-        skills.contains("doc-a") && !skills.contains("deploy"),
-        "{skills}"
-    );
     let other = child
         .mcp
         .call("skill_read", json!({"name": "deploy"}))
         .await;
     assert!(refused(&other), "{other}");
-    let context = child
-        .mcp
-        .call("project_context", json!({}))
-        .await
-        .to_string();
-    assert!(
-        context.contains("Be brief.") && !context.contains("Local only."),
-        "{context}"
-    );
+    // The window is told what to leave out of the child's answers.
+    for tool in ["skill_list", "project_context"] {
+        child.mcp.call(tool, json!({})).await;
+        let sent = r.h.log.exec.lock().unwrap().last().unwrap().clone();
+        assert_eq!(
+            sent["contextFilter"],
+            json!({"skills": [["doc-a"]], "excludedRules": ["local"]}),
+            "{sent}"
+        );
+    }
 
     // The owner's prompts follow the agent's profile too.
     let owned = owner.request("prompts/list", json!({})).await.to_string();

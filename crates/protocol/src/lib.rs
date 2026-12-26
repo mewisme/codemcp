@@ -398,6 +398,20 @@ pub struct ExecutionEnvelope {
     /// that carry a path policy. A path is allowed only when every layer allows it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path_policy: Option<PathPolicy>,
+    /// What the workspace host leaves out of skills and definition rules for this caller, on top of the workspace's own
+    /// choice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_filter: Option<ContextFilter>,
+}
+
+/// The narrowing of one caller's skills and definition rules, attached to an [`ExecutionEnvelope`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ContextFilter {
+    /// Selector lists (exact name or `prefix*`); a skill has to match every one of them.
+    pub skills: Vec<Vec<String>>,
+    /// Definition rules that are left out, by name.
+    pub excluded_rules: Vec<String>,
 }
 
 /// Layers of path policy attached to an [`ExecutionEnvelope`]. The protocol checks counts and

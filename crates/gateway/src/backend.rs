@@ -107,17 +107,10 @@ impl HubBackend {
         tool: &str,
         kind: &crate::managed::tools::Caller,
     ) -> Result<(), ProtocolError> {
-        let capabilities = &self.hub.capabilities;
         // `execute` with `action: "call"` was rewritten into the tool it calls: what arrives under this name runs code.
-        if capabilities.permits(&ctx.caller, tool, kind.profiles())
-            && (tool != "execute" || capabilities.permits_code(&ctx.caller, kind.profiles()))
-        {
-            return Ok(());
-        }
-        Err(ProtocolError::new(
-            ErrorCode::UnsupportedCapability,
-            "this tool is not part of the active capability profile",
-        ))
+        self.hub
+            .capabilities
+            .admit(&ctx.caller, tool, kind.profiles())
     }
 
     /// The profiles bound to the caller's managed agent; `None` when that cannot be determined.
@@ -236,6 +229,7 @@ impl HubBackend {
             idempotency_key,
             parent_operation_id: None,
             path_policy: None,
+            context_filter: None,
         })
     }
 
@@ -701,17 +695,7 @@ impl HubBackend {
             }
             let managed_rt = self.hub.managed();
             let mut args = args;
-            if tool.name == "agent_spawn" {
-                self.require_skills(ctx, &args).await?;
-                crate::managed::tools::apply_definition(
-                    &self.hub.capabilities,
-                    &ctx.caller,
-                    &mut args,
-                )?;
-                if let Some(rt) = &managed_rt {
-                    rt.route_spawn(&mut args)?;
-                }
-            }
+            // A child on a new connection proves itself here, before anything asks who is calling.
             if crate::managed_authority::is_child_tool(&tool.name)
                 && let Some(rt) = &managed_rt
             {
@@ -727,6 +711,21 @@ impl HubBackend {
                 agent = Some((a.agent_id.clone(), a.attempt));
             }
             self.in_profile(ctx, &tool.name, &caller_kind)?;
+            // Skills are asked of the window only for a caller that may go on, so note the named ones before the
+            // definition is applied.
+            let spawn_definition = (tool.name == "agent_spawn")
+                .then(|| args.clone())
+                .filter(|a| a.get("agent").is_some());
+            if tool.name == "agent_spawn" {
+                crate::managed::tools::apply_definition(
+                    &self.hub.capabilities,
+                    &ctx.caller,
+                    &mut args,
+                )?;
+                if let Some(rt) = &managed_rt {
+                    rt.route_spawn(&mut args)?;
+                }
+            }
             // What the window answers about skills and rules is narrowed to this caller's own profiles.
             let context = matches!(
                 &*tool.name,
@@ -739,7 +738,7 @@ impl HubBackend {
             })
             .flatten();
             if let Some(filter) = &context {
-                filter.admit(&tool.name, &args)?;
+                crate::capabilities::admit_read(filter, &tool.name, &args)?;
             }
             let route = if upstream.is_some() {
                 crate::managed::tools::Route::Host
@@ -780,6 +779,9 @@ impl HubBackend {
                     }
                 }
             }
+            if let Some(spawn) = &spawn_definition {
+                self.require_skills(ctx, spawn).await?;
+            }
             // Tickets are the gateway's own: waiting for one must work while the workspace is the thing decided on.
             if tool.name == WAIT_TOOL {
                 return self
@@ -806,6 +808,7 @@ impl HubBackend {
                 return local;
             }
             let mut env = self.bind(ctx, tool, args)?;
+            env.context_filter = context;
             if let Some(r) = &upstream {
                 if !r.bound_to(&env.workspace_identity, env.activation_generation) {
                     return Err(ProtocolError::new(
@@ -1166,12 +1169,6 @@ impl HubBackend {
                 } else {
                     hub.execute(env).await
                 };
-                let r = r.map(|mut answer| {
-                    if let Some(filter) = &context {
-                        filter.apply(&name, &mut answer);
-                    }
-                    answer
-                });
                 if let (Some(a), Some(rt)) = (&child_call, &managed) {
                     rt.end_child_call(&ctx_task, &op, a, &env_keep, &r);
                 }

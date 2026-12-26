@@ -18,6 +18,7 @@ mod workflow;
 
 pub(crate) use context::AGENT_BOUND;
 pub(crate) use custom::{Link, run};
+pub(crate) use filter::admit as admit_read;
 pub(crate) use route::{Failure, Route};
 
 use crate::hub::Hub;

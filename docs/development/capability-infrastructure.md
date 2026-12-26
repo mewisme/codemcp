@@ -35,6 +35,11 @@ skills) are built, what was decided, what is not supported, and how to back out.
   a lower one with the same name does not connect the lower one until it is trusted again. In an untrusted VS Code
   workspace project definitions are never launched.
 - **ADR-8 Unsupported, on purpose.** See [below](#unsupported).
+- **ADR-9 Narrowing never widens in a gap.** Chosen profiles are saved in the gateway's private state
+  (`capability-profiles.json`), as is the fact that a default profile was in force. Until a window has sent its sources
+  again, a caller any of these may narrow is refused with a retryable error; a file that cannot be read leaves only the
+  fixed tools. A caller's own skill selectors and excluded rules travel with each call (`contextFilter` in the execution
+  envelope), and the workspace host filters its answer by name, not by reading the assembled text.
 
 The official client conformance suite is pinned in `package.json`; `pnpm test:conformance` runs it against
 `codemcp-upstream` (CI: `vscode-ci`, `tests` jobs). Its only expected failures are the multi round-trip request checks,
@@ -52,7 +57,7 @@ listed in `scripts/conformance-upstream.mjs`.
 | Executable plugins | `plugins/<name>.json` is metadata, listed as disabled, never run |
 | Package integrity verification | A lock with `package` requires the exact `name@version` argument; `integrity` is recorded only |
 | Private-network upstream servers | Refused; only loopback may use plain HTTP |
-| Persistent profile or session choices | Kept in memory, gone after a gateway restart |
+| Persistent session server switches | Kept in memory, gone after a gateway restart (chosen profiles are saved) |
 
 ## Turning it off, rollback and migration
 

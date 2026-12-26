@@ -18,24 +18,48 @@ pub(super) struct Selection {
     pub(super) defaulted: bool,
 }
 
+/// The entry that records a default profile outside any workspace, which applies to all of them. No workspace identity
+/// is empty.
+const GLOBAL: &str = "";
+
 /// By workspace identity.
 #[derive(Default)]
 pub(super) struct Selections {
     path: PathBuf,
     map: BTreeMap<String, Selection>,
+    /// The file exists and cannot be read: what it narrowed is unknown, and it is never written over.
+    unreadable: bool,
 }
 
 impl Selections {
     pub(super) fn open(path: PathBuf) -> Self {
-        let map = std::fs::read(&path)
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
-        Self { path, map }
+        let read = match std::fs::read(&path) {
+            Ok(b) => serde_json::from_slice(&b).ok(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(BTreeMap::new()),
+            Err(_) => None,
+        };
+        Self {
+            path,
+            unreadable: read.is_none(),
+            map: read.unwrap_or_default(),
+        }
+    }
+
+    pub(super) fn unreadable(&self) -> bool {
+        self.unreadable
     }
 
     pub(super) fn get(&self, workspace: &str) -> Option<&Selection> {
         self.map.get(workspace)
+    }
+
+    /// The global settings named a default profile when they were last read.
+    pub(super) fn global_default(&self) -> bool {
+        self.get(GLOBAL).is_some_and(|s| s.defaulted)
+    }
+
+    pub(super) fn set_global_default(&mut self, defaulted: bool) -> std::io::Result<()> {
+        self.update(GLOBAL, |s| s.defaulted = defaulted)
     }
 
     /// Changes one workspace's selection; it takes effect only when it was saved.
@@ -44,6 +68,11 @@ impl Selections {
         workspace: &str,
         change: impl FnOnce(&mut Selection),
     ) -> std::io::Result<()> {
+        if self.unreadable {
+            return Err(std::io::Error::other(
+                "the saved profile choices cannot be read",
+            ));
+        }
         let old = self.map.get(workspace).cloned().unwrap_or_default();
         let mut new = old.clone();
         change(&mut new);

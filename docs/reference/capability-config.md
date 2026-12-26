@@ -205,7 +205,10 @@ may only use `{{name}}` of a declared argument. Substitution happens once: a val
 ```
 
 `scopes` (`read`, `write`, `execute`, `network`, `control`) is an upper bound, never a grant.
-`backend` is optional.
+`backend` is optional. `rules` names rules of the workspace; their text is added to the agent's prompt and no other
+definition rule reaches it. `skills` names skills (exact or `prefix*`); the agent is shown and may read only those.
+Leaving a member out filters nothing, an empty list removes all. A named rule or exact skill that does not exist
+refuses the spawn. Both apply to unattended agents, like the profile.
 
 ### Custom tools and workflows
 
@@ -247,6 +250,11 @@ step may not call `agent_*` or `eval`.
 
 A selector is an exact name or `prefix*`. `include` and `exclude` filter tools. `skills`, `prompts`
 and `rules` filter those only when present; an empty list removes all.
+
+A profile never takes away `search`, `execute`, `approval_wait`, `workspace_info` or the lifecycle tools of a managed
+agent. Leaving `execute` out keeps the tool listed, so that it can still call other tools, but it no longer runs code.
+After a gateway restart, a caller that a saved choice or a default profile may narrow is answered "capabilities not
+synced yet" until the window has sent its files again.
 
 ### Bundles
 

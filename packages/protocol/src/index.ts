@@ -287,6 +287,8 @@ export interface ExecutionEnvelope {
   parentOperationId?: string;
   /** Path confinement the host enforces for this call (set by the gateway for agents with a path policy). */
   pathPolicy?: PathPolicy;
+  /** What the host leaves out of skills and definition rules for this caller, on top of the workspace's own choice. */
+  contextFilter?: ContextFilter;
 }
 
 /** One path policy; `read`/`write` absent = unrestricted, `[]` = nothing allowed. Mirrors `codemcp-path-policy`. */
@@ -299,6 +301,14 @@ export interface PolicySpec {
 /** Layers of path policy; a path is allowed only when every layer allows it. */
 export interface PathPolicy {
   layers: PolicySpec[];
+}
+
+/** The narrowing of one caller's skills and definition rules. */
+export interface ContextFilter {
+  /** Selector lists (exact name or `prefix*`); a skill has to match every one of them. */
+  skills: string[][];
+  /** Definition rules that are left out, by name. */
+  excludedRules: string[];
 }
 
 export const MAX_INTENT_CHARS = 200;
@@ -315,7 +325,7 @@ const EXEC_KEYS = new Set([
   "requestId", "operationId", "callerId", "windowInstanceId", "workspaceIdentity", "activationGeneration",
   "taskId", "tool", "category", "args", "deadlineUnixMs", "cancellationId",
   "agentId", "attemptGeneration", "executionWorkspaceId", "sourceRevision", "intent", "idempotencyKey",
-  "parentOperationId", "pathPolicy",
+  "parentOperationId", "pathPolicy", "contextFilter",
 ]);
 const POLICY_KEYS = new Set(["read", "write", "deny"]);
 
@@ -398,7 +408,18 @@ export function parseExecution(value: unknown): ExecutionEnvelope {
     env.intent = intent;
   }
   if (value["pathPolicy"] !== undefined && value["pathPolicy"] !== null) env.pathPolicy = parsePathPolicy(value["pathPolicy"], bad);
+  if (value["contextFilter"] !== undefined && value["contextFilter"] !== null) env.contextFilter = parseContextFilter(value["contextFilter"], bad);
   return env;
+}
+
+const isStrings = (v: unknown): v is string[] => Array.isArray(v) && v.every((s) => typeof s === "string");
+
+function parseContextFilter(value: unknown, bad: () => ProtocolError): ContextFilter {
+  if (!isObject(value)) throw bad();
+  for (const k of Object.keys(value)) if (k !== "skills" && k !== "excludedRules") throw bad();
+  const { skills, excludedRules } = value;
+  if (!Array.isArray(skills) || !skills.every(isStrings) || !isStrings(excludedRules)) throw bad();
+  return { skills, excludedRules };
 }
 
 // ---- Coordination wire types (gateway <-> window) ------------------------------------------------------------

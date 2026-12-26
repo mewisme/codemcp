@@ -29,7 +29,7 @@ import { changesList, type ChangeJournal } from "./changes.js";
 import { gitDraft, type GitDraftStore } from "./drafts.js";
 import { problemTrace, type ProblemStore } from "./problems.js";
 import { discoverSkills, readSkill } from "./skills.js";
-import { selectByName, type EffectiveContext } from "./capabilities/effective.js";
+import { selectSkills, type EffectiveContext } from "./capabilities/effective.js";
 import { planEdits, type TextEdit } from "./textedit.js";
 import { evalInterrupt, evalReset, evalRun, evalSessions, evalStatus } from "./eval/tools.js";
 import type { EvalManager } from "./eval/manager.js";
@@ -469,13 +469,15 @@ function rootsForSkills(c: ToolCtx): { index: number; path: string | undefined }
 
 async function skillList(_a: Args, c: ToolCtx): Promise<ToolResult> {
   const { skills: found, problems } = await discoverSkills(rootsForSkills(c), c.home, c.capabilitiesEnabled);
-  const items = selectByName(found, c.capabilities?.skills).map((s) => ({ revision: s.revision, name: s.name, description: s.description, scope: s.scope, root: s.root, location: s.location, argumentHint: s.argumentHint, userInvocable: s.userInvocable, disableModelInvocation: s.disableModelInvocation, shadows: s.shadows }));
-  return result({ count: items.length, skills: items, problems }, items.length === 0 ? "No skills found." : items.map((s) => `- ${s.name} (${s.scope}, ${s.location}): ${s.description}`).join("\n"));
+  const items = selectSkills(found, c.capabilities).map((s) => ({ revision: s.revision, name: s.name, description: s.description, scope: s.scope, root: s.root, location: s.location, argumentHint: s.argumentHint, userInvocable: s.userInvocable, disableModelInvocation: s.disableModelInvocation, shadows: s.shadows }));
+  // A problem names its skill directory, so a caller with selectors of its own only hears of skills it has.
+  const own = c.capabilities?.callerSkills?.length ? selectSkills(problems.map((p) => ({ ...p, name: p.location.slice(p.location.lastIndexOf("/") + 1) })), c.capabilities).map(({ location, reason }) => ({ location, reason })) : problems;
+  return result({ count: items.length, skills: items, problems: own }, items.length === 0 ? "No skills found." : items.map((s) => `- ${s.name} (${s.scope}, ${s.location}): ${s.description}`).join("\n"));
 }
 
 async function skillRead(a: Args, c: ToolCtx): Promise<ToolResult> {
   const { skills } = await discoverSkills(rootsForSkills(c), c.home, c.capabilitiesEnabled);
-  const r = await readSkill(selectByName(skills, c.capabilities?.skills), str(a, "name") ?? "", str(a, "resource"), str(a, "expectedRevision"));
+  const r = await readSkill(selectSkills(skills, c.capabilities), str(a, "name") ?? "", str(a, "resource"), str(a, "expectedRevision"));
   return { content: text(r.body ?? r.text ?? ""), structuredContent: { ...r, body: undefined, text: undefined } as unknown as Record<string, unknown> };
 }
 

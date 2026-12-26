@@ -203,7 +203,10 @@ Phần thân chỉ được dùng `{{name}}` của đối số đã khai báo. P
 ```
 
 `scopes` (`read`, `write`, `execute`, `network`, `control`) là giới hạn trên, không phải quyền được
-cấp. `backend` là tùy chọn.
+cấp. `backend` là tùy chọn. `rules` nêu tên các rule của workspace; nội dung của chúng được thêm vào prompt của agent
+và không rule định nghĩa nào khác tới được agent. `skills` nêu tên các skill (chính xác hoặc `prefix*`); agent chỉ thấy
+và chỉ đọc được những skill đó. Bỏ một thành phần thì không lọc gì, danh sách rỗng loại bỏ tất cả. Rule hoặc skill (tên
+chính xác) không tồn tại thì việc spawn bị từ chối. Cả hai áp dụng cho agent unattended, giống như profile.
 
 ### Công cụ tùy chỉnh và workflow
 
@@ -246,6 +249,11 @@ step của workflow không được gọi `agent_*` hay `eval`.
 
 Bộ chọn là tên chính xác hoặc `prefix*`. `include` và `exclude` lọc công cụ. `skills`, `prompts` và
 `rules` chỉ lọc các loại đó khi có mặt; danh sách rỗng loại bỏ tất cả.
+
+Profile không bao giờ lấy đi `search`, `execute`, `approval_wait`, `workspace_info` hay các công cụ vòng đời của
+managed agent. Loại `execute` ra thì công cụ vẫn được liệt kê để còn gọi được công cụ khác, nhưng không chạy mã nữa.
+Sau khi gateway khởi động lại, caller có thể bị thu hẹp bởi lựa chọn đã lưu hoặc profile mặc định sẽ nhận
+"capabilities not synced yet" cho tới khi cửa sổ gửi lại các file.
 
 ### Bundle
 

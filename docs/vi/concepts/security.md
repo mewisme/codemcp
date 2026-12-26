@@ -181,7 +181,7 @@ Phần còn lại: stdio server đã tin cậy chạy với quyền của bạn 
 không áp dụng cho code nó tải về hay dịch vụ sau URL, vì vậy hãy ghim version (`integrity` trong lockfile không được xác
 minh); các caller của cùng một window dùng chung kết nối upstream; model vẫn có thể bị văn bản chèn vào thuyết phục. Đặt
 `codemcp.capabilities.enabled` thành `false` để đóng mọi kết nối upstream. Quyết định thiết kế, phần chưa hỗ trợ và
-bảng rủi ro nằm ở [Capability infrastructure](../../development/capability-infrastructure.md).
+bảng rủi ro nằm ở [Hạ tầng capability](../development/capability-infrastructure.md).
 
 ## Rủi ro còn lại
 

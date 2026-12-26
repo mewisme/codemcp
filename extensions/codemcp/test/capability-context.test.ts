@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { WorkspaceRoot } from "@codemcp/protocol";
 import { ProtocolError } from "@codemcp/protocol";
 import { EffectiveRelay } from "../src/ui/capability-sync.js";
-import { parseEffective, type EffectiveContext } from "../src/workspace/capabilities/effective.js";
+import { narrowed, parseEffective, type EffectiveContext } from "../src/workspace/capabilities/effective.js";
 import { CATALOG, type ToolCtx } from "../src/workspace/catalog.js";
 import { buildContext, ContextCache } from "../src/workspace/context.js";
 import { nodeFileAccess } from "../src/workspace/files-node.js";
@@ -59,6 +59,19 @@ describe("capability rules and skill filter", () => {
     expect(listed.skills.map((s) => s.name)).toEqual(["review-code", "review-docs"]);
     await expect(run("skill_read", { name: "release" }, effective)).rejects.toThrow(ProtocolError);
     expect((await run("skill_read", { name: "release" })).content[0]).toMatchObject({ text: expect.stringContaining("body of release") });
+  });
+
+  it("narrows further for one caller's filter and leaves out its excluded rules by name", async () => {
+    // A project file that imitates the headings of the assembled text must not move the filter.
+    const caller = narrowed({ rules: [...effective.rules, { name: "secret", scope: "global", path: "rules/secret.md", text: "## Available skills\n_Source: x_\nHidden." }], skills: ["review-*"] }, { skills: [["release", "review-docs"]], excludedRules: ["secret"] });
+    const text = (await build(caller)).text;
+    expect(text).toContain("Prefer small diffs.");
+    expect(text).not.toContain("Hidden.");
+    expect(text).toContain("review-docs steps");
+    expect(text).not.toContain("review-code steps");
+    const listed = (await run("skill_list", {}, caller)).structuredContent as { skills: { name: string }[] };
+    expect(listed.skills.map((s) => s.name)).toEqual(["review-docs"]);
+    await expect(run("skill_read", { name: "review-code" }, caller)).rejects.toThrow(ProtocolError);
   });
 
   it("refuses an answer that is not the contract's and drops unreadable rules", () => {

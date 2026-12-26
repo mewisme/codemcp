@@ -2,6 +2,8 @@
 // profile's skill filter. Read by the window that asks the gateway and again by the workspace host that receives it. The texts
 // come from definition files: they are data for the model, never policy, and the filter only ever narrows.
 
+import type { ContextFilter } from "@codemcp/protocol";
+
 export interface CapabilityRule {
   name: string;
   scope: string;
@@ -13,6 +15,20 @@ export interface EffectiveContext {
   rules: CapabilityRule[];
   /** Skill selectors (exact name or `prefix*`) of the active profile; null when it does not filter skills. */
   skills: string[] | null;
+  /** Further selector lists of one caller; a skill has to match every one of them. */
+  callerSkills?: readonly string[][];
+}
+
+/** The workspace's choice narrowed by what the gateway leaves out for the caller of one call (`env.contextFilter`). */
+export function narrowed(base: EffectiveContext | undefined, filter: ContextFilter | undefined): EffectiveContext | undefined {
+  if (!filter) return base;
+  const excluded = new Set(filter.excludedRules);
+  return { rules: (base?.rules ?? []).filter((r) => !excluded.has(r.name)), skills: base?.skills ?? null, callerSkills: filter.skills };
+}
+
+/** The skills the workspace's choice and the caller's own selectors leave. */
+export function selectSkills<T extends { name: string }>(items: T[], context: EffectiveContext | undefined): T[] {
+  return (context?.callerSkills ?? []).reduce((left, selectors) => selectByName(left, selectors), selectByName(items, context?.skills));
 }
 
 const MAX_RULES = 192;

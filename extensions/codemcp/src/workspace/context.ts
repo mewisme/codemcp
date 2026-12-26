@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { ProtocolError, type WorkspaceRoot } from "@codemcp/protocol";
-import { selectByName, type EffectiveContext } from "./capabilities/effective.js";
+import { selectSkills, type EffectiveContext } from "./capabilities/effective.js";
 import type { EditorApi } from "./editor-api.js";
 import { isReadable, readBoundary, type FileAccess } from "./files.js";
 import { fileURLToPath } from "node:url";
@@ -216,7 +216,7 @@ export function scanMemoryRules(memory: MemoryReader, principal: string): { veri
 
 async function skills(d: ContextDeps): Promise<{ text: string; origin: string }> {
   const { skills: found } = await discoverSkills(d.roots.map((r) => ({ index: r.index, path: r.scheme === "file" ? fileURLToPath(r.uri) : undefined })), d.home, d.capabilitiesEnabled);
-  const list = selectByName(found, d.capabilities?.skills);
+  const list = selectSkills(found, d.capabilities);
   const line = (s: SkillInfo): string => `- ${s.name}${s.disableModelInvocation ? " (manual only)" : ""}: ${s.description.replace(/\s+/g, " ").slice(0, 200)}`;
   return { text: list.map(line).join("\n"), origin: "SKILL.md frontmatter (names and descriptions only; bodies load on demand via skill_read)" };
 }

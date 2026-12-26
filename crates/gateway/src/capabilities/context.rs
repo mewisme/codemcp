@@ -2,11 +2,12 @@
 //! (`capabilities.effective`) and the owner's prompts, offered as MCP prompts named `user__<name>`. All of it is inert
 //! text; project definitions of a workspace the editor does not trust are left out. A profile only narrows.
 
-use super::filter::{ContextFilter, matches};
+use super::filter::matches;
 use super::{Capabilities, Inner, MAX_PRINCIPALS, WindowSnapshot, printable};
 use codemcp_capability_config::{
     Agent, Prompt, Resolution, Resolved, Scope, Selectable, ServerState, render_prompt,
 };
+use codemcp_protocol::{ContextFilter, ErrorCode, ProtocolError};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -90,6 +91,14 @@ impl Inner {
 
 fn readable(scope: Scope, trusted: bool) -> bool {
     trusted || !matches!(scope, Scope::Project | Scope::ProjectLocal)
+}
+
+/// Why a caller cannot be judged.
+enum Unjudged {
+    /// The window has not sent its sources since the gateway started.
+    NotSynced,
+    /// The saved profile choices cannot be read.
+    Unreadable,
 }
 
 /// What two selector lists both keep. A selector is a name or a `prefix*`.
@@ -209,30 +218,35 @@ fn context_lists<'a>(
 }
 
 impl Capabilities {
-    /// What the active window's sources say about a caller. Before they arrived, a caller something narrowed earlier is
-    /// kept to the fixed tools.
+    /// What the active window's sources say about a caller. Before they arrived, a caller that a default profile, a
+    /// saved choice or a binding may narrow cannot be judged.
     fn judge(
         &self,
         principal: &str,
         also: &[String],
         decide: impl FnOnce(&WindowSnapshot, Option<&str>) -> bool,
-    ) -> bool {
+    ) -> Result<bool, Unjudged> {
         let mut inner = self.lock();
         inner.seen(principal);
         let Some(active) = &inner.active else {
-            return true;
+            return Ok(true);
         };
-        match inner.windows.get(&active.window) {
-            Some(snap) => decide(snap, inner.selected(&active.workspace, Some(principal))),
-            None => {
-                also.is_empty()
-                    && inner.profiles.get(&active.workspace).is_none_or(|s| {
-                        !s.defaulted
-                            && s.workspace.is_none()
-                            && !s.principals.contains_key(principal)
-                    })
-            }
+        let snap = inner.windows.get(&active.window);
+        if inner.profiles.unreadable() && snap.is_none_or(|s| s.enabled) {
+            return Err(Unjudged::Unreadable);
         }
+        if let Some(snap) = snap {
+            return Ok(decide(
+                snap,
+                inner.selected(&active.workspace, Some(principal)),
+            ));
+        }
+        let open = also.is_empty()
+            && !inner.profiles.global_default()
+            && inner.profiles.get(&active.workspace).is_none_or(|s| {
+                !s.defaulted && s.workspace.is_none() && !s.principals.contains_key(principal)
+            });
+        open.then_some(true).ok_or(Unjudged::NotSynced)
     }
 
     /// Whether the profiles in force keep the tool `name` for the caller `principal`, further narrowed by the profiles
@@ -240,14 +254,45 @@ impl Capabilities {
     pub(crate) fn permits(&self, principal: &str, name: &str, also: &[String]) -> bool {
         self.judge(principal, also, |snap, chosen| {
             shown(snap, chosen, also, name)
-        }) || fixed(name)
+        })
+        .unwrap_or(false)
+            || fixed(name)
     }
 
-    /// Whether this caller may run code with `execute`.
-    pub(crate) fn permits_code(&self, principal: &str, also: &[String]) -> bool {
-        self.judge(principal, also, |snap, chosen| {
-            !snap.enabled || (!snap.settings_broken && kept(snap, chosen, also, EXECUTE))
-        })
+    /// Refuses a call of `name` that the profiles in force take away from this caller. `execute` stays listed as the
+    /// way to call other tools, but what arrives under its name runs code.
+    pub(crate) fn admit(
+        &self,
+        principal: &str,
+        name: &str,
+        also: &[String],
+    ) -> Result<(), ProtocolError> {
+        if name != EXECUTE && fixed(name) {
+            return Ok(());
+        }
+        let judged = self.judge(principal, also, |snap, chosen| {
+            if name == EXECUTE {
+                !snap.enabled || (!snap.settings_broken && kept(snap, chosen, also, name))
+            } else {
+                shown(snap, chosen, also, name)
+            }
+        });
+        let (code, message) = match judged {
+            Ok(true) => return Ok(()),
+            Ok(false) => (
+                ErrorCode::UnsupportedCapability,
+                "this tool is not part of the active capability profile",
+            ),
+            Err(Unjudged::NotSynced) => (
+                ErrorCode::TransportUnavailable,
+                "capabilities not synced yet; try again in a moment",
+            ),
+            Err(Unjudged::Unreadable) => (
+                ErrorCode::Internal,
+                "capability-profiles.json in the gateway state cannot be read; remove it and restart the gateway",
+            ),
+        };
+        Err(ProtocolError::new(code, message))
     }
 
     /// The skills and rules to take out of what the window answers this caller, when there is anything to add to the
@@ -269,11 +314,13 @@ impl Capabilities {
             if let Some(rules) = rules {
                 let dropped = snap.resolution.rules.iter().map(|r| &r.name);
                 filter
-                    .rules
+                    .excluded_rules
                     .extend(dropped.filter(|n| !matches(rules, n)).cloned());
             }
         }
-        (!filter.skills.is_empty() || !filter.rules.is_empty()).then_some(filter)
+        filter.excluded_rules.sort();
+        filter.excluded_rules.dedup();
+        (!filter.skills.is_empty() || !filter.excluded_rules.is_empty()).then_some(filter)
     }
 
     /// The profile in force for `principal` in the active workspace: what an agent it starts is bound to.
@@ -387,6 +434,9 @@ impl Capabilities {
         let (Some(active), Some(snap)) = (&inner.active, inner.active_snapshot()) else {
             return Vec::new();
         };
+        if inner.profiles.unreadable() {
+            return Vec::new();
+        }
         let profile = inner.selected(&active.workspace, Some(principal));
         prompts(snap, profile, also)
             .filter(|_| snap.trusted)
@@ -416,7 +466,9 @@ impl Capabilities {
         let name = name.strip_prefix(PREFIX)?;
         let inner = self.lock();
         let active = inner.active.as_ref()?;
-        let snap = inner.active_snapshot().filter(|s| s.trusted)?;
+        let snap = inner
+            .active_snapshot()
+            .filter(|s| s.trusted && !inner.profiles.unreadable())?;
         let profile = inner.selected(&active.workspace, Some(principal));
         let (_, p) = prompts(snap, profile, also).find(|(r, _)| r.name == name)?;
         Some(

@@ -44,6 +44,7 @@ fn exec_env(
         idempotency_key: None,
         parent_operation_id: None,
         path_policy: None,
+        context_filter: None,
     }
 }
 
