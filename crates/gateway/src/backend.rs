@@ -11,8 +11,8 @@ use crate::pending::{Key, Kind, NewTicket, Owner, Ticket, WAIT_TOOL};
 use crate::tools::WORKSPACE_RESOURCE;
 use codemcp_coordinator::State;
 use codemcp_mcp::{
-    Backend, BoxFuture, CallCtx, PromptOutput, Registry, Surface, TaskOp, ToolDef, ToolFailure,
-    ToolOutput,
+    Backend, BoxFuture, CallCtx, PromptOutput, RegisteredTool, RegistryHandle, Surface, TaskOp,
+    ToolDef, ToolFailure, ToolOutput, is_dynamic_name,
 };
 use codemcp_protocol::{ErrorCode, ExecutionEnvelope, ProtocolError};
 use serde_json::{Value, json};
@@ -28,19 +28,19 @@ pub struct HubBackend {
     hub: Arc<Hub>,
     seq: AtomicU64,
     limiter: RateLimiter,
-    /// The advertised tools: what a call of an eval cell is validated against (the same schemas as a direct call).
-    registry: Registry,
+    /// The server's catalogue: what a call of an eval cell is looked up in and validated against.
+    registry: RegistryHandle,
 }
 
 impl HubBackend {
     /// Creates the backend.
-    pub fn new(hub: Arc<Hub>) -> Result<Self, String> {
-        Ok(Self {
+    pub fn new(hub: Arc<Hub>, registry: RegistryHandle) -> Self {
+        Self {
             hub,
             seq: AtomicU64::new(0),
             limiter: RateLimiter::default(),
-            registry: Registry::new(crate::tools::tools(), Vec::new())?,
-        })
+            registry,
+        }
     }
 
     fn next(&self, prefix: &str) -> String {
@@ -64,14 +64,14 @@ impl HubBackend {
         };
         match kind {
             crate::managed::tools::Caller::Child(a) => {
-                crate::managed_authority::permits(tool.name, tool.category, &a).is_ok()
+                crate::managed_authority::permits(&tool.name, tool.category, &a).is_ok()
             }
             crate::managed::tools::Caller::Draining(_) => tool.name == "agent_complete",
             // A client keeps the list it fetched before its agent claimed, so the list shows the lifecycle tools;
             // a lookup shows them only while there is someone who can claim.
             crate::managed::tools::Caller::Normal => {
                 surface == Surface::List
-                    || !crate::managed_authority::is_child_tool(tool.name)
+                    || !crate::managed_authority::is_child_tool(&tool.name)
                     || rt.is_some_and(|rt| rt.claim_window_open())
             }
         }
@@ -84,13 +84,13 @@ impl HubBackend {
         tool: &ToolDef,
         args: Value,
     ) -> Result<ExecutionEnvelope, ProtocolError> {
-        self.bind_named(ctx, tool.name, tool.category, args)
+        self.bind_named(ctx, &tool.name, tool.category, args)
     }
 
     fn bind_named(
         &self,
         ctx: &CallCtx,
-        tool_name: &'static str,
+        tool_name: &str,
         category: codemcp_protocol::Category,
         args: Value,
     ) -> Result<ExecutionEnvelope, ProtocolError> {
@@ -120,8 +120,15 @@ impl HubBackend {
         }
         let now = now_ms();
         let mut args = args;
-        let idempotency_key = take_meta(&mut args, "idempotencyKey")?;
-        let intent = take_meta(&mut args, "intent")?;
+        // Call metadata of native tools; a dynamic tool's parameters of the same name are its own.
+        let (idempotency_key, intent) = if is_dynamic_name(tool_name) {
+            (None, None)
+        } else {
+            (
+                take_meta(&mut args, "idempotencyKey")?,
+                take_meta(&mut args, "intent")?,
+            )
+        };
         let args_for_deadline = args.clone();
         Ok(ExecutionEnvelope {
             request_id: sanitize_id(&ctx.request_id, &self.next("req")),
@@ -420,14 +427,17 @@ impl HubBackend {
     ) -> Result<Value, ProtocolError> {
         self.hub.switches.seen(&ctx.caller);
         let polls = self.can_poll(ctx);
-        let me = self.hub.backend().filter(|_| {
-            polls
-                && needs_approval(tool.category, tool.name)
-                // An unknown name would mean a registry other than ours.
-                && self.registry.tool(tool.name).is_some()
-        });
-        let result = match (me, self.ticket_owner(ctx)) {
-            (Some(me), Ok(owner)) => self.run_ticketed(me, owner, ctx, tool.name, args).await,
+        let me = self
+            .hub
+            .backend()
+            .filter(|_| polls && needs_approval(tool.category, &tool.name));
+        // The task outlives this request, so it needs its own handle of the definition that was validated; one the
+        // catalogue no longer holds runs inline.
+        let held = me.as_ref().and_then(|_| self.registry.load().share(tool));
+        let result = match (me, held, self.ticket_owner(ctx)) {
+            (Some(me), Some(held), Ok(owner)) => {
+                self.run_ticketed(me, owner, ctx, held, args).await
+            }
             _ => self.run(ctx, tool, args).await,
         };
         match result {
@@ -448,7 +458,7 @@ impl HubBackend {
         me: Arc<Self>,
         owner: Owner,
         ctx: &CallCtx,
-        tool: &'static str,
+        tool: Arc<RegisteredTool>,
         args: Value,
     ) -> Result<Value, ProtocolError> {
         let tickets = &self.hub.tickets;
@@ -461,13 +471,13 @@ impl HubBackend {
             workspace: lease.as_ref().and_then(|l| l.workspace_identity.clone()),
             generation: lease.map_or(0, |l| l.generation),
         };
-        if let Some(t) = tickets.same_call(&owner, tool, &key) {
+        if let Some(t) = tickets.same_call(&owner, &tool.name, &key) {
             return Ok(t.pending_answer());
         }
         let ticket = tickets.create(NewTicket {
             owner,
             kind: Kind::Tool,
-            tool,
+            tool: &tool.name,
             key: Some(key),
             session: ctx.session.clone(),
             request_id: ctx.request_id.clone(),
@@ -476,11 +486,7 @@ impl HubBackend {
         let mut task = {
             let (ctx, ticket) = (ctx.clone(), Arc::clone(&ticket));
             tokio::spawn(async move {
-                let r = match me.registry.tool(tool) {
-                    Some(def) => me.run_with(&ctx, def, args, None, Some(&ticket)).await,
-                    None => Err(ProtocolError::new(ErrorCode::Internal, "unknown tool")),
-                };
-                ticket.finish(r);
+                ticket.finish(me.run_with(&ctx, &tool, args, None, Some(&ticket)).await);
             })
         };
         let mut request = Request {
@@ -527,17 +533,19 @@ impl HubBackend {
         // What `approval_wait` returns is the result of another call, whose own record already has (or withholds) it.
         let sensitive = tool.name == WAIT_TOOL
             || codemcp_trace::redact::touches_sensitive_path(&args)
-            || crate::browser_tools::carries_secrets(tool.name);
+            || crate::browser_tools::carries_secrets(&tool.name);
+        // Dynamic names carry the user's server and tool names, which stay on this machine.
+        let telemetry_name: &str = if tool.is_dynamic() { "mcp" } else { &tool.name };
         // The trace sees the call as it arrives, before any gate: a call refused later still has its record.
         let span: Span = self.hub.trace.store.as_ref().map(|t| {
             let id = t.begin(
                 codemcp_trace::BeginInfo {
-                    tool: tool.name.to_owned(),
+                    tool: tool.name.to_string(),
                     category: tool.category.as_str().to_owned(),
                     principal: ctx.caller.clone(),
                     ingress: ctx.transport.clone(),
                     parent_operation_id: parent_id.clone(),
-                    summary: crate::operations::safe_summary(tool.name, &args),
+                    summary: crate::operations::safe_summary(&tool.name, &args),
                     trace_id: parent_id.as_ref().map(|p| format!("tr-{p}")),
                     sensitive,
                     ..codemcp_trace::BeginInfo::default()
@@ -559,11 +567,19 @@ impl HubBackend {
             self.limiter.check(&ctx.caller, tool.category)?;
             if tool.category.is_effectful()
                 && self.hub.ops.quiescing()
-                && !crate::governance::is_own_stop(tool.name)
+                && !crate::governance::is_own_stop(&tool.name)
             {
                 return Err(ProtocolError::new(
                     ErrorCode::NotActive,
                     "the workspace is being released; no new work is accepted",
+                ));
+            }
+            // Everything below is the pipeline of native tools, chosen by name. A dynamic tool is dispatched only by a
+            // route of its own, and there is none: it is refused before anything is asked or run.
+            if tool.is_dynamic() {
+                return Err(ProtocolError::new(
+                    ErrorCode::UnsupportedCapability,
+                    "no route is available for this tool",
                 ));
             }
             if let Some(m) = crate::tools::alias_conflict(&args) {
@@ -576,7 +592,7 @@ impl HubBackend {
             {
                 rt.route_spawn(&mut args)?;
             }
-            if crate::managed_authority::is_child_tool(tool.name)
+            if crate::managed_authority::is_child_tool(&tool.name)
                 && let Some(rt) = &managed_rt
             {
                 rt.rebind_child(ctx, &mut args);
@@ -590,10 +606,10 @@ impl HubBackend {
             {
                 agent = Some((a.agent_id.clone(), a.attempt));
             }
-            let route = crate::managed::tools::route(tool.name, &args)?;
+            let route = crate::managed::tools::route(&tool.name, &args)?;
             match &caller_kind {
                 crate::managed::tools::Caller::Child(a) => {
-                    crate::managed_authority::authorize(tool.name, tool.category, &args, a)?;
+                    crate::managed_authority::authorize(&tool.name, tool.category, &args, a)?;
                 }
                 crate::managed::tools::Caller::Draining(_) => {
                     if tool.name != "agent_complete" {
@@ -604,7 +620,7 @@ impl HubBackend {
                     }
                 }
                 crate::managed::tools::Caller::Normal => {
-                    if crate::managed_authority::is_child_tool(tool.name) {
+                    if crate::managed_authority::is_child_tool(&tool.name) {
                         return Err(ProtocolError::new(
                             ErrorCode::InvalidRequest,
                             "this tool is only available to a managed agent after agent_claim",
@@ -628,9 +644,12 @@ impl HubBackend {
             }
             // The tool catalogue is the gateway's own data: it needs no workspace and goes through no host.
             if tool.name == "resource_read"
-                && let Some(local) = crate::resources::read_local(ctx, &args, &|t| {
-                    self.visible(ctx, t, Surface::Search)
-                })
+                && let Some(local) = crate::resources::read_local(
+                    ctx,
+                    &args,
+                    &self.registry.load(),
+                    &|t| self.visible(ctx, t, Surface::Search),
+                )
             {
                 return local;
             }
@@ -659,7 +678,7 @@ impl HubBackend {
             }
             if parent.is_none()
                 && tool.category.is_effectful()
-                && !crate::governance::is_own_stop(tool.name)
+                && !crate::governance::is_own_stop(&tool.name)
                 && let Some(w) =
                     self.hub
                         .switches
@@ -693,7 +712,7 @@ impl HubBackend {
                 plan_gate = Some(self.hub.plan_sessions.admit(
                     ctx,
                     &env.workspace_identity,
-                    tool.name,
+                    &tool.name,
                     tool.category,
                     &env.args,
                     managed_rt.as_ref().is_some_and(|rt| rt.claim_window_open()),
@@ -730,10 +749,10 @@ impl HubBackend {
             self.hub.ops.annotate(
                 &env.operation_id,
                 &ctx.transport,
-                &crate::operations::safe_summary(tool.name, &env.args),
+                &crate::operations::safe_summary(&tool.name, &env.args),
             );
-            if needs_approval(tool.category, tool.name) {
-                review(tool.name, &env.args, self.reviewers())
+            if needs_approval(tool.category, &tool.name) {
+                review(&tool.name, &env.args, self.reviewers())
                     .map_err(|m| ProtocolError::new(ErrorCode::InvalidRequest, m))?;
                 let mode = self.hub.policy.mode(&env.workspace_identity);
                 policy_mode = mode.id();
@@ -776,7 +795,7 @@ impl HubBackend {
                     }
                 };
                 // The wait for the user must not eat the call's own time budget.
-                env.deadline_unix_ms = now_ms() + deadline_ms(tool.name, &env.args);
+                env.deadline_unix_ms = now_ms() + deadline_ms(&tool.name, &env.args);
                 if let Some(p) = parent {
                     // ...but a call of an eval cell never outlives the eval call, and a decision made after the eval ended
                     // is not carried out.
@@ -790,7 +809,7 @@ impl HubBackend {
             // it must not slip in after its fence went up.
             if tool.category.is_effectful()
                 && self.hub.ops.quiescing()
-                && !crate::governance::is_own_stop(tool.name)
+                && !crate::governance::is_own_stop(&tool.name)
             {
                 return Err(ProtocolError::new(
                     ErrorCode::NotActive,
@@ -842,7 +861,7 @@ impl HubBackend {
                 .then(|| self.hub.nested.begin(&env, ctx, ticket.cloned()));
             let parent_audit = parent_id.clone();
             let (name, category, principal, op, generation, approval, fp) = (
-                tool.name,
+                tool.name.clone(),
                 tool.category.as_str(),
                 ctx.caller.clone(),
                 operation.clone(),
@@ -898,12 +917,12 @@ impl HubBackend {
                 if let (Some(g), Some(rt)) = (&_live, &managed) {
                     rt.cancel_agents(&ctx_task, &g.agents());
                 }
-                trace_finish(&span_task, name, started, sensitive, &r);
-                hub.telemetry.operation(name, category, r.as_ref().map(|_| ()).map_err(|e| e.code), started.elapsed());
+                trace_finish(&span_task, &name, started, sensitive, &r);
+                hub.telemetry.operation(&name, category, r.as_ref().map(|_| ()).map_err(|e| e.code), started.elapsed());
                 hub.audit.record(AuditEvent {
                     seq: 0,
                     at_unix_ms: now_ms(),
-                    tool: name.to_owned(),
+                    tool: name.into_owned(),
                     category,
                     principal,
                     operation_id: op,
@@ -951,9 +970,9 @@ impl HubBackend {
             );
         }
         if !recorded {
-            trace_finish(&span, tool.name, started, sensitive, &result);
+            trace_finish(&span, &tool.name, started, sensitive, &result);
             self.hub.telemetry.operation(
-                tool.name,
+                telemetry_name,
                 tool.category.as_str(),
                 result.as_ref().map(|_| ()).map_err(|e| e.code),
                 started.elapsed(),
@@ -965,7 +984,7 @@ impl HubBackend {
             self.hub.audit.record(AuditEvent {
                 seq: 0,
                 at_unix_ms: now_ms(),
-                tool: tool.name.to_owned(),
+                tool: tool.name.to_string(),
                 category: tool.category.as_str(),
                 principal: ctx.caller.clone(),
                 operation_id: operation,
@@ -1173,10 +1192,8 @@ impl HubBackend {
                 "execute and the execute session tools cannot be called from code running in execute",
             ));
         }
-        let tool = self
-            .registry
-            .tool(name)
-            .ok_or_else(|| bad("unknown tool"))?;
+        let registry = self.registry.load();
+        let tool = registry.tool(name).ok_or_else(|| bad("unknown tool"))?;
         if !parent.ctx.allows(tool.category) {
             return Err(ProtocolError::new(
                 ErrorCode::ApprovalDenied,
@@ -1186,7 +1203,7 @@ impl HubBackend {
                 ),
             ));
         }
-        self.registry
+        registry
             .validate(name, &args)
             .map_err(|m| bad(&format!("invalid arguments: {m}")))?;
         let child = parent.child(request_id)?;
@@ -1270,12 +1287,12 @@ impl HubBackend {
     /// the credential's scopes forbid and the tools a bridge refuses). Calling one still decides it on its own.
     pub fn nested_list(&self, window: &str, p: &Value) -> Result<Value, ProtocolError> {
         let parent = self.nested_parent(window, p)?;
-        let tools: Vec<Value> = self
-            .registry
+        let registry = self.registry.load();
+        let tools: Vec<Value> = registry
             .tools()
             .filter(|t| {
                 parent.ctx.allows(t.category)
-                    && !is_bridge_refused(t.name)
+                    && !is_bridge_refused(&t.name)
                     && self.visible(&parent.ctx, t, Surface::Search)
             })
             .map(|t| {
@@ -1465,15 +1482,20 @@ impl Backend for HubBackend {
             }
             let mut structured = payload.get("structuredContent").cloned();
             // A host that started background work hands back its task handle under `_task`; it is routed to the dispatcher,
-            // which returns it only to clients that declared the Tasks extension.
+            // which returns it only to clients that declared the Tasks extension. In the result of a dynamic tool both
+            // that key and the failure flag are the upstream's: only the flag means something there.
+            let dynamic = tool.is_dynamic();
             let task = structured
                 .as_mut()
+                .filter(|_| !dynamic)
                 .and_then(|s| s.as_object_mut())
                 .and_then(|o| o.remove("_task"));
+            let is_error = dynamic && payload.get("isError") == Some(&Value::Bool(true));
             Ok(ToolOutput {
                 content,
                 structured,
                 task,
+                is_error,
             })
         })
     }
@@ -1547,16 +1569,14 @@ impl Backend for HubBackend {
             if uri != WORKSPACE_RESOURCE {
                 return self.read_through_tool(ctx, uri).await;
             }
-            let tool = crate::tools::tools()
-                .into_iter()
-                .find(|t| t.name == "workspace_info");
-            let Some(tool) = tool else {
+            let registry = self.registry.load();
+            let Some(tool) = registry.tool("workspace_info") else {
                 return Err(ToolFailure {
                     code: ErrorCode::Internal.to_string(),
                     message: "workspace_info is not registered".into(),
                 });
             };
-            let payload = self.run(ctx, &tool, json!({})).await.map_err(failure)?;
+            let payload = self.run(ctx, tool, json!({})).await.map_err(failure)?;
             let text = payload
                 .get("structuredContent")
                 .map_or_else(|| "{}".to_owned(), Value::to_string);
@@ -1609,17 +1629,15 @@ impl HubBackend {
     /// and the host's own owner checks apply, and the answer is the same bytes with the same revision. The URI was
     /// matched against the registry by the dispatcher; the host re-validates it.
     async fn read_through_tool(&self, ctx: &CallCtx, uri: &str) -> Result<Vec<Value>, ToolFailure> {
-        let tool = crate::tools::tools()
-            .into_iter()
-            .find(|t| t.name == "resource_read")
-            .ok_or_else(|| ToolFailure {
-                code: ErrorCode::Internal.to_string(),
-                message: "resource_read is not registered".into(),
-            })?;
+        let registry = self.registry.load();
+        let tool = registry.tool("resource_read").ok_or_else(|| ToolFailure {
+            code: ErrorCode::Internal.to_string(),
+            message: "resource_read is not registered".into(),
+        })?;
         let payload = self
             .run(
                 ctx,
-                &tool,
+                tool,
                 json!({"uri": uri, "maxBytes": NATIVE_READ_BYTES}),
             )
             .await
@@ -1664,15 +1682,13 @@ impl HubBackend {
             });
         };
         let text = if g.template {
-            let tool = crate::tools::tools()
-                .into_iter()
-                .find(|t| t.name == "resource_read")
-                .ok_or_else(|| ToolFailure {
-                    code: ErrorCode::Internal.to_string(),
-                    message: "resource_read is not registered".into(),
-                })?;
+            let registry = self.registry.load();
+            let tool = registry.tool("resource_read").ok_or_else(|| ToolFailure {
+                code: ErrorCode::Internal.to_string(),
+                message: "resource_read is not registered".into(),
+            })?;
             let payload = self
-                .run(ctx, &tool, json!({"uri": g.uri}))
+                .run(ctx, tool, json!({"uri": g.uri}))
                 .await
                 .map_err(failure)?;
             payload

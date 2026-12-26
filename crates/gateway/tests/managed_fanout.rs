@@ -444,7 +444,7 @@ async fn fanout_modes_are_configured_in_place_and_overridden_only_transiently() 
         .mcp
         .registry()
         .tools()
-        .map(|t| t.name)
+        .map(|t| t.name.clone())
         .collect::<Vec<_>>();
     assert!(
         [
@@ -456,7 +456,7 @@ async fn fanout_modes_are_configured_in_place_and_overridden_only_transiently() 
             "agent_cancel"
         ]
         .iter()
-        .all(|t| tools.contains(t))
+        .all(|t| tools.iter().any(|n| n == t))
     );
 
     // Another principal is not affected; the override is not persisted.

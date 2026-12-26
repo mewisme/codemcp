@@ -157,10 +157,11 @@ fn def(
     input_schema: Value,
 ) -> ToolDef {
     ToolDef {
-        name,
-        title,
+        name: name.into(),
+        title: title.into(),
         description: codemcp_prompts::tool_description(name)
-            .unwrap_or_else(|| panic!("prompts/tools/{name}.md is missing")),
+            .unwrap_or_else(|| panic!("prompts/tools/{name}.md is missing"))
+            .into(),
         input_schema,
         category,
     }

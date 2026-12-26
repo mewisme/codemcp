@@ -7,7 +7,7 @@ use crate::endpoint::{EndpointFile, random_token, write_endpoint};
 use crate::hub::Hub;
 use crate::tools;
 use codemcp_coordinator::{CoordError, Coordinator, LockOutcome, OwnerLock, State, try_owner_lock};
-use codemcp_mcp::{CodeMode, McpServer, Registry};
+use codemcp_mcp::{CodeMode, McpServer, Registry, RegistryHandle};
 use std::sync::Arc;
 use tokio::task::JoinHandle;
 
@@ -180,9 +180,11 @@ pub async fn start_with(cfg: Config, options: StartOptions) -> Result<Running, S
         .and_then(|r| r.with_resource_templates(crate::resources::templates().collect()))
         .and_then(|r| r.with_prompts(tools::prompts()))
         .map_err(StartError::Storage)?;
+    // One catalogue for the server, the pipeline and the in-process backends.
+    let registry = RegistryHandle::from(registry);
     // The instructions mention the advisory fan-out tool unless the owner configured fan-out `off`.
     let fanout = managed.config().fanout_mode != codemcp_agents::managed::FanoutMode::Off;
-    let backend = Arc::new(HubBackend::new(Arc::clone(&hub)).map_err(StartError::Storage)?);
+    let backend = Arc::new(HubBackend::new(Arc::clone(&hub), registry.clone()));
     hub.set_backend(Arc::downgrade(&backend));
     // Backends that run tools themselves use this very instance, so every call they make passes the same limiter,
     // review, approvals, audit and fencing as a call from any ingress.
@@ -191,7 +193,7 @@ pub async fn start_with(cfg: Config, options: StartOptions) -> Result<Running, S
         managed.attach(crate::managed::backends::BackendHost {
             runtime: Arc::downgrade(&managed),
             tools: Arc::downgrade(&pipeline),
-            tool_defs: tools::tools().into(),
+            registry: registry.clone(),
         });
     }
     let mcp = Arc::new(

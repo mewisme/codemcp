@@ -4,7 +4,9 @@
 //! lists drift. Every family is read-only: a reference never changes anything, and reading one is the same call, with
 //! the same checks, as the `resource_read` tool.
 
-use codemcp_mcp::{CallCtx, ResourceDef, ResourceTemplateDef, ToolDef, parse_resource_uri};
+use codemcp_mcp::{
+    CallCtx, Registry, ResourceDef, ResourceTemplateDef, ToolDef, parse_resource_uri,
+};
 use codemcp_protocol::{ErrorCode, ProtocolError};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -406,16 +408,16 @@ fn bad(message: &str) -> ProtocolError {
 fn tools_document(
     ctx: &CallCtx,
     uri: &str,
+    registry: &Registry,
     discoverable: &dyn Fn(&ToolDef) -> bool,
 ) -> Option<Result<String, ProtocolError>> {
     let (kind, segments) = parse_resource_uri(uri)?;
     if kind != "tools" || segments.len() > 1 {
         return None;
     }
-    let tools = crate::tools::tools();
     let visible = || {
-        tools
-            .iter()
+        registry
+            .tools()
             .filter(|t| ctx.allows(t.category) && discoverable(t))
     };
     let doc = match segments.first() {
@@ -441,10 +443,11 @@ fn tools_document(
 pub fn read_local(
     ctx: &CallCtx,
     args: &Value,
+    registry: &Registry,
     discoverable: &dyn Fn(&ToolDef) -> bool,
 ) -> Option<Result<Value, ProtocolError>> {
     let uri = args.get("uri").and_then(Value::as_str)?;
-    let doc = tools_document(ctx, uri, discoverable)?;
+    let doc = tools_document(ctx, uri, registry, discoverable)?;
     Some(doc.and_then(|text| page(uri, &text, args)))
 }
 

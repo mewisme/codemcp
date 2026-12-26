@@ -14,10 +14,11 @@ fn def(
     input_schema: Value,
 ) -> ToolDef {
     ToolDef {
-        name,
-        title,
+        name: name.into(),
+        title: title.into(),
         description: codemcp_prompts::tool_description(name)
-            .unwrap_or_else(|| panic!("prompts/tools/{name}.md is missing")),
+            .unwrap_or_else(|| panic!("prompts/tools/{name}.md is missing"))
+            .into(),
         input_schema,
         category,
     }
@@ -230,13 +231,13 @@ mod tests {
     #[test]
     fn every_plan_tool_is_defined_once_and_only_delete_asks() {
         let defs = defs();
-        let mut names: Vec<_> = defs.iter().map(|d| d.name).collect();
+        let mut names: Vec<_> = defs.iter().map(|d| &*d.name).collect();
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), defs.len());
         for d in &defs {
             assert!(d.name.starts_with("plan_"));
-            let asks = crate::governance::needs_approval(d.category, d.name);
+            let asks = crate::governance::needs_approval(d.category, &d.name);
             assert_eq!(asks, d.name == "plan_delete", "{}", d.name);
         }
     }

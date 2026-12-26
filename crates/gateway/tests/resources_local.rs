@@ -2,7 +2,7 @@
 #![allow(missing_docs)]
 
 use codemcp_gateway::resources::read_local;
-use codemcp_mcp::{CallCtx, Era};
+use codemcp_mcp::{CallCtx, Era, Registry};
 use codemcp_protocol::Category;
 use serde_json::{Value, json};
 
@@ -18,8 +18,12 @@ fn ctx(scopes: Option<Vec<Category>>) -> CallCtx {
     }
 }
 
+fn registry() -> Registry {
+    Registry::new(codemcp_gateway::tools::tools(), Vec::new()).unwrap()
+}
+
 fn read(c: &CallCtx, args: Value) -> Result<Value, codemcp_protocol::ProtocolError> {
-    read_local(c, &args, &|_| true).expect("a gateway-local reference")
+    read_local(c, &args, &registry(), &|_| true).expect("a gateway-local reference")
 }
 
 fn names(v: &Value) -> Vec<String> {
@@ -45,7 +49,7 @@ fn only_the_gateways_own_references_are_answered_here() {
         "codemcp://tools/%2e",
     ] {
         assert!(
-            read_local(&c, &json!({"uri": uri}), &|_| true).is_none(),
+            read_local(&c, &json!({"uri": uri}), &registry(), &|_| true).is_none(),
             "{uri}"
         );
     }

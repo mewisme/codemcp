@@ -20,7 +20,7 @@ use codemcp_agents::managed::{
     AttemptUsage, ChildAuthority, ExitInfo, Manager, Route as AttemptRoute, SessionKey,
 };
 use codemcp_llm_api::{CancellationToken, ContentBlock, Message, Role, ToolSpec, Usage};
-use codemcp_mcp::{Backend, CallCtx, Era, ToolDef, ToolFailure, ToolOutput};
+use codemcp_mcp::{Backend, CallCtx, Era, RegistryHandle, ToolDef, ToolFailure, ToolOutput};
 use codemcp_protocol::{Category, ErrorCode};
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -64,7 +64,7 @@ fn fail(reason: &str, detail: impl Into<String>, retryable: bool) -> TurnFailure
 pub(super) struct Shared {
     runtime: Weak<ManagedRuntime>,
     tools: Weak<dyn Backend>,
-    defs: Arc<[ToolDef]>,
+    registry: RegistryHandle,
     agent_id: String,
     attempt: i64,
     principal: String,
@@ -93,39 +93,41 @@ impl Shared {
 }
 
 /// The tools a claimed child is offered: the delegated ones within its scopes and policy, and the child tools.
-fn offered_tools(auth: &ChildAuthority, defs: &[ToolDef]) -> Vec<ToolInfo> {
-    defs.iter()
-        .filter(|d| {
-            if is_child_tool(d.name) {
-                return true;
+fn offered_tools<'a>(
+    auth: &ChildAuthority,
+    defs: impl Iterator<Item = &'a ToolDef>,
+) -> Vec<ToolInfo> {
+    defs.filter(|d| {
+        if is_child_tool(&d.name) {
+            return true;
+        }
+        if classify(&d.name) != Some(Delegation::Allowed)
+            || d.category == Category::Control
+            || !auth.scopes.contains(&d.category)
+        {
+            return false;
+        }
+        match &auth.policy {
+            None => true,
+            Some(p) => {
+                p.permits_tool(&d.name)
+                    && (!p.has_paths()
+                        || matches!(
+                            path_class(&d.name),
+                            Some(PathClass::Aware | PathClass::Pure)
+                        ))
             }
-            if classify(d.name) != Some(Delegation::Allowed)
-                || d.category == Category::Control
-                || !auth.scopes.contains(&d.category)
-            {
-                return false;
-            }
-            match &auth.policy {
-                None => true,
-                Some(p) => {
-                    p.permits_tool(d.name)
-                        && (!p.has_paths()
-                            || matches!(
-                                path_class(d.name),
-                                Some(PathClass::Aware | PathClass::Pure)
-                            ))
-                }
-            }
-        })
-        .map(|d| ToolInfo {
-            spec: ToolSpec {
-                name: d.name.to_owned(),
-                description: d.description.to_owned(),
-                input_schema: d.input_schema.clone(),
-            },
-            effectful: d.category.is_effectful(),
-        })
-        .collect()
+        }
+    })
+    .map(|d| ToolInfo {
+        spec: ToolSpec {
+            name: d.name.to_string(),
+            description: d.description.to_string(),
+            input_schema: d.input_schema.clone(),
+        },
+        effectful: d.category.is_effectful(),
+    })
+    .collect()
 }
 
 /// A tool result as text: the text blocks, then the structured content compactly, capped.
@@ -195,7 +197,9 @@ impl ToolPort for Port {
 
     async fn call(&self, call: ToolCall, cancel: &CancellationToken) -> ToolResult {
         let s = &self.0;
-        let Some(def) = s.defs.iter().find(|d| d.name == call.name) else {
+        // One snapshot: the definition looked up is the one called.
+        let snapshot = s.registry.load();
+        let Some(def) = snapshot.tool(&call.name) else {
             return ToolResult::Error {
                 message: format!("unknown tool {}", call.name),
             };
@@ -206,7 +210,7 @@ impl ToolPort for Port {
             };
         };
         let mut args = call.input;
-        backend.normalize_args(def.name, &mut args);
+        backend.normalize_args(&def.name, &mut args);
         let ctx = s.ctx(&format!(
             "mapi-{}",
             s.calls.fetch_add(1, Ordering::Relaxed) + 1
@@ -220,6 +224,9 @@ impl ToolPort for Port {
             }
         };
         match result {
+            Ok(out) if out.is_error => ToolResult::Error {
+                message: render(&out),
+            },
             Ok(out) => ToolResult::Ok {
                 content: render(&out),
                 ends_run: call.name == "agent_complete",
@@ -410,7 +417,7 @@ pub(super) fn open(spec: &AttemptSpec, setup: Setup, progress: Progress) -> Resu
         shared: Arc::new(Shared {
             runtime: setup.host.runtime,
             tools: setup.host.tools,
-            defs: setup.host.tool_defs,
+            registry: setup.host.registry,
             agent_id: spec.agent_id.clone(),
             attempt: spec.attempt,
             principal,
@@ -463,13 +470,14 @@ impl Live {
             .shared
             .offered
             .write()
-            .unwrap_or_else(PoisonError::into_inner) = offered_tools(&auth, &self.shared.defs);
+            .unwrap_or_else(PoisonError::into_inner) =
+            offered_tools(&auth, self.shared.registry.load().tools());
         if let (Some(tap), Some(tools)) = (&self.tap, self.shared.tools.upgrade()) {
             tap(super::ChildHandle {
                 agent_id: spec.agent_id.clone(),
                 ctx: self.shared.ctx("tap"),
                 backend: tools,
-                defs: self.shared.defs.clone(),
+                registry: self.shared.registry.clone(),
             });
         }
         Ok(())
@@ -627,6 +635,7 @@ mod tests {
             ],
             structured: Some(json!({"a": 1})),
             task: None,
+            is_error: false,
         };
         assert_eq!(render(&out), "hello\n[image content omitted]\n{\"a\":1}");
         let big = ToolOutput {

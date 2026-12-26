@@ -6,8 +6,8 @@ use codemcp_gateway::tools::{prompts, resources, tools};
 use codemcp_prompts as p;
 use std::collections::{BTreeMap, BTreeSet};
 
-fn tool_names() -> BTreeSet<&'static str> {
-    tools().iter().map(|t| t.name).collect()
+fn tool_names() -> BTreeSet<String> {
+    tools().iter().map(|t| t.name.to_string()).collect()
 }
 
 /// Backticked words and `codemcp://help/<id>` targets of a text.
@@ -50,15 +50,18 @@ fn all_texts() -> Vec<(String, &'static str)> {
 fn every_tool_has_exactly_one_description_and_advertises_it() {
     let registry = tool_names();
     // `search` is the public discovery facade: described like a tool, but not a native one.
-    let files: BTreeSet<&str> = p::tool_names().filter(|n| *n != "search").collect();
+    let files: BTreeSet<String> = p::tool_names()
+        .filter(|n| *n != "search")
+        .map(str::to_owned)
+        .collect();
     assert_eq!(
         registry, files,
         "tools and prompts/tools/*.md must match one to one"
     );
     for t in tools() {
         assert_eq!(
-            Some(t.description),
-            p::tool_description(t.name),
+            Some(&*t.description),
+            p::tool_description(&t.name),
             "{}",
             t.name
         );
@@ -93,7 +96,7 @@ fn every_reference_resolves() {
     for g in p::guides() {
         for t in g.tools {
             assert!(
-                registry.contains(t),
+                registry.contains(*t),
                 "guide {} lists unknown tool {t}",
                 g.id
             );
@@ -109,7 +112,7 @@ fn every_reference_resolves() {
     for w in p::workflows() {
         for t in w.tools {
             assert!(
-                registry.contains(t),
+                registry.contains(*t),
                 "workflow {} lists unknown tool {t}",
                 w.name
             );

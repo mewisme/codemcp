@@ -514,7 +514,8 @@ mod tests {
 
     #[test]
     fn every_registered_tool_is_classified_and_the_table_has_no_strangers() {
-        let registered: Vec<&str> = crate::tools::tools().iter().map(|t| t.name).collect();
+        let tools = crate::tools::tools();
+        let registered: Vec<&str> = tools.iter().map(|t| &*t.name).collect();
         for name in &registered {
             assert!(
                 classify(name).is_some(),
@@ -534,7 +535,7 @@ mod tests {
     #[test]
     fn nothing_dangerous_is_delegable() {
         for t in crate::tools::tools() {
-            let d = classify(t.name).unwrap();
+            let d = classify(&t.name).unwrap();
             if t.category == Category::Control {
                 assert_ne!(
                     d,
@@ -634,7 +635,8 @@ mod tests {
 
     #[test]
     fn every_registered_tool_has_a_path_class_and_the_table_has_no_strangers() {
-        let registered: Vec<&str> = crate::tools::tools().iter().map(|t| t.name).collect();
+        let tools = crate::tools::tools();
+        let registered: Vec<&str> = tools.iter().map(|t| &*t.name).collect();
         for name in &registered {
             assert!(path_class(name).is_some(), "{name} has no path class");
         }

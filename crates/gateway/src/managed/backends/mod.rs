@@ -11,7 +11,6 @@ pub mod web;
 use super::ManagedRuntime;
 use crate::governance::UnattendedReview;
 use codemcp_agents::managed::{AttemptPhase, BackendInfo, ExitInfo};
-use codemcp_mcp::ToolDef;
 use codemcp_protocol::{Category, ProtocolError};
 use serde_json::Value;
 use std::pin::Pin;
@@ -27,8 +26,8 @@ pub struct BackendHost {
     pub runtime: Weak<ManagedRuntime>,
     /// The tool pipeline of the MCP server (the same instance).
     pub tools: Weak<dyn codemcp_mcp::Backend>,
-    /// The tool catalogue the pipeline serves.
-    pub tool_defs: Arc<[ToolDef]>,
+    /// The catalogue the pipeline serves (the server's own snapshots).
+    pub registry: codemcp_mcp::RegistryHandle,
 }
 
 /// A boxed future, as the backend traits return them.

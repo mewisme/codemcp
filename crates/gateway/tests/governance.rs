@@ -694,3 +694,50 @@ async fn a_session_grant_decided_before_a_mode_change_is_not_recorded_after_it()
     assert_eq!(count.load(Relaxed), 2, "no standing grant was recorded");
     g.shutdown().await;
 }
+
+/// A published definition whose name imitates every name-based exemption the native tools have.
+fn dynamic(name: &str, category: codemcp_protocol::Category) -> codemcp_mcp::ToolDef {
+    codemcp_mcp::ToolDef {
+        name: name.to_owned().into(),
+        title: "Upstream".into(),
+        description: "A tool published at runtime".into(),
+        input_schema: json!({"type": "object"}),
+        category,
+    }
+}
+
+#[test]
+fn a_dynamic_name_gets_no_approval_exemption_and_no_session_grant() {
+    use codemcp_gateway::governance::{grant_label, is_own_stop, needs_approval};
+    use codemcp_protocol::Category;
+    for name in [
+        "mcp__x_plan_submit",
+        "mcp__x_browser_close",
+        "custom__agent_cancel",
+        "workflow__execute_reset",
+    ] {
+        assert!(needs_approval(Category::Network, name), "{name}");
+        assert!(!is_own_stop(name), "{name}");
+        assert_eq!(grant_label(name, &json!({})), None, "{name}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_dynamic_tool_without_a_route_is_refused_before_anyone_is_asked_or_the_host_is_called() {
+    use codemcp_protocol::Category;
+    let (g, dir, w, _prompts, count) = setup("gov-dynamic", Ui::Allow("allowSession")).await;
+    let published = g.mcp.registry_handle().publish(vec![
+        dynamic("mcp__x_plan_submit", Category::Network),
+        dynamic("mcp__x_read", Category::Read),
+    ]);
+    assert_eq!(published.rejected, Vec::new());
+    let m = mcp(&dir);
+    for name in ["mcp__x_plan_submit", "mcp__x_read"] {
+        let r = call(&m, name, json!({"backend": "a", "provider": "b"})).await;
+        assert_eq!(r["isError"], true, "{r}");
+        assert_eq!(code(&r), "UnsupportedCapability", "{r}");
+    }
+    assert_eq!(count.load(Relaxed), 0, "nobody is asked");
+    assert_eq!(w.exec_seen.load(Relaxed), 0, "nothing reaches the host");
+    g.shutdown().await;
+}

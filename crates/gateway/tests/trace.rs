@@ -434,10 +434,8 @@ async fn policy_retention_and_clear_are_window_actions_with_honest_results() {
 #[test]
 fn every_advertised_tool_is_classified_for_capture() {
     use codemcp_gateway::trace::{COVERAGE, family};
-    let advertised: Vec<&str> = codemcp_gateway::tools::tools()
-        .iter()
-        .map(|t| t.name)
-        .collect();
+    let tools = codemcp_gateway::tools::tools();
+    let advertised: Vec<&str> = tools.iter().map(|t| &*t.name).collect();
     for n in &advertised {
         assert!(
             family(n).is_some(),

@@ -96,9 +96,9 @@ fn prompt_defs() -> Vec<PromptDef> {
 
 fn tool() -> ToolDef {
     ToolDef {
-        name: "echo",
-        title: "Echo",
-        description: "echo",
+        name: "echo".into(),
+        title: "Echo".into(),
+        description: "echo".into(),
         input_schema: json!({"type": "object"}),
         category: Category::Read,
     }

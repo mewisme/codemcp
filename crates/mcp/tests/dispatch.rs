@@ -23,13 +23,14 @@ impl Backend for TestBackend {
     ) -> BoxFuture<'a, Result<ToolOutput, ToolFailure>> {
         self.calls.fetch_add(1, Ordering::Relaxed);
         Box::pin(async move {
-            match tool.name {
+            match &*tool.name {
                 "echo" => Ok(ToolOutput {
                     content: vec![json!({"type": "text", "text": args["text"]})],
                     structured: Some(
                         json!({"caller": ctx.caller, "transport": ctx.transport, "era": format!("{:?}", ctx.era), "session": ctx.session}),
                     ),
                     task: None,
+                    is_error: false,
                 }),
                 "spawn" => Ok(ToolOutput {
                     content: vec![json!({"type": "text", "text": "started agent-1"})],
@@ -37,6 +38,7 @@ impl Backend for TestBackend {
                     task: Some(
                         json!({"taskId": "agent-1", "status": "working", "createdAt": "2026-01-01T00:00:00Z", "lastUpdatedAt": "2026-01-01T00:00:00Z", "ttlMs": 1000, "pollIntervalMs": 100}),
                     ),
+                    is_error: false,
                 }),
                 _ => Err(ToolFailure {
                     code: "NotActive".into(),
@@ -108,14 +110,14 @@ fn server_with(tasks: bool) -> (McpServer, Arc<TestBackend>) {
     let reg = Registry::new(
         vec![
             ToolDef {
-                name: "echo",
-                title: "Echo",
-                description: "echo",
+                name: "echo".into(),
+                title: "Echo".into(),
+                description: "echo".into(),
                 input_schema: json!({"type":"object","properties":{"text":{"type":"string","maxLength":10}},"required":["text"],"additionalProperties":false}),
                 category: Category::Read,
             },
-            ToolDef { name: "spawn", title: "Spawn", description: "starts background work", input_schema: json!({"type":"object"}), category: Category::Control },
-            ToolDef { name: "fail", title: "Fail", description: "fails", input_schema: json!({"type":"object"}), category: Category::Write },
+            ToolDef { name: "spawn".into(), title: "Spawn".into(), description: "starts background work".into(), input_schema: json!({"type":"object"}), category: Category::Control },
+            ToolDef { name: "fail".into(), title: "Fail".into(), description: "fails".into(), input_schema: json!({"type":"object"}), category: Category::Write },
         ],
         vec![ResourceDef { uri: "codemcp://x", name: "x", description: "x", mime_type: "application/json" }],
     )
@@ -565,10 +567,10 @@ async fn notifications_and_client_responses_are_accepted_without_a_body() {
 
 #[test]
 fn registry_rejects_duplicates_and_non_object_schemas() {
-    let t = |name| ToolDef {
-        name,
-        title: "t",
-        description: "d",
+    let t = |name: &'static str| ToolDef {
+        name: name.into(),
+        title: "t".into(),
+        description: "d".into(),
         input_schema: json!({"type":"object"}),
         category: Category::Read,
     };
@@ -892,9 +894,9 @@ fn templated(complete: bool) -> (McpServer, Arc<TestBackend>) {
     });
     let reg = Registry::new(
         vec![ToolDef {
-            name: "echo",
-            title: "Echo",
-            description: "echo",
+            name: "echo".into(),
+            title: "Echo".into(),
+            description: "echo".into(),
             input_schema: json!({"type":"object"}),
             category: Category::Read,
         }],
@@ -1315,9 +1317,9 @@ async fn subscriptions_and_list_changes_are_not_advertised_or_accepted() {
 fn the_registry_rejects_malformed_duplicate_and_ambiguous_resource_definitions() {
     let tools = || {
         vec![ToolDef {
-            name: "echo",
-            title: "Echo",
-            description: "echo",
+            name: "echo".into(),
+            title: "Echo".into(),
+            description: "echo".into(),
             input_schema: json!({"type":"object"}),
             category: Category::Read,
         }]

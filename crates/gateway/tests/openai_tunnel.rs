@@ -227,7 +227,7 @@ async fn tunnel_calls_run_in_the_active_workspace_and_follow_handoffs() {
         .collect();
     let catalogue: Vec<String> = codemcp_gateway::tools::tools()
         .iter()
-        .map(|t| t.name.to_owned())
+        .map(|t| t.name.to_string())
         .collect();
     assert_eq!(names, catalogue);
     g.shutdown().await;

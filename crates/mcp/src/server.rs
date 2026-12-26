@@ -1,3 +1,4 @@
+use crate::dynamic::RegistryHandle;
 use crate::facade::{self, EXECUTE_TOOL, Execute, SEARCH_TOOL, SearchQuery};
 use crate::mode::{McpMode, ModeCell};
 use crate::registry::{PromptDef, Registry, ToolDef};
@@ -68,6 +69,8 @@ pub struct ToolOutput {
     pub content: Vec<Value>,
     /// Optional structured result.
     pub structured: Option<Value>,
+    /// The tool ran and reported failure: still a result (its content reaches the caller), not a protocol failure.
+    pub is_error: bool,
     /// A task handle (`taskId`, `status`, ...) for work that continues in the background. It is returned as a
     /// `CreateTaskResult` only to clients that declared the Tasks extension; everyone else gets the normal result.
     pub task: Option<Value>,
@@ -272,14 +275,15 @@ fn supported_versions() -> Vec<&'static str> {
 
 /// The server.
 pub struct McpServer {
-    registry: Registry,
+    registry: RegistryHandle,
     backend: Arc<dyn Backend>,
     sessions: SessionStore,
     name: String,
     version: String,
     instructions: String,
     code: Option<CodeFacade>,
-    /// Catalog fingerprints of direct and code mode, computed on first use.
+    /// Catalog fingerprints of direct and code mode, computed on first use. They cover native tools only, which never
+    /// change while the server runs.
     fingerprints: [OnceLock<String>; 2],
 }
 
@@ -310,14 +314,14 @@ const MAX_RESULT_BYTES: usize = 900 * 1024;
 impl McpServer {
     /// Creates a server around a registry and a backend.
     pub fn new(
-        registry: Registry,
+        registry: impl Into<RegistryHandle>,
         backend: Arc<dyn Backend>,
         name: &str,
         version: &str,
         instructions: &str,
     ) -> Self {
         Self {
-            registry,
+            registry: registry.into(),
             backend,
             sessions: SessionStore::default(),
             name: name.to_owned(),
@@ -331,28 +335,28 @@ impl McpServer {
     /// Adds the public `search` and `execute` tools and the mode switch. The registry must hold the runtime tool
     /// [`EXECUTE_TOOL`]; it stays the canonical definition that `action: "run"` runs.
     pub fn with_code_mode(mut self, code: CodeMode) -> Result<Self, String> {
-        let run = self
-            .registry
+        let registry = self.registry.load();
+        let run = registry
             .tool(EXECUTE_TOOL)
             .ok_or_else(|| format!("the registry has no {EXECUTE_TOOL} tool"))?;
         let mut tools = vec![
             ToolDef {
-                name: SEARCH_TOOL,
-                title: "Search tools",
-                description: code.search_description,
+                name: SEARCH_TOOL.into(),
+                title: "Search tools".into(),
+                description: code.search_description.into(),
                 input_schema: facade::search_schema(),
                 category: Category::Read,
             },
             ToolDef {
-                name: EXECUTE_TOOL,
-                title: run.title,
-                description: run.description,
+                name: EXECUTE_TOOL.into(),
+                title: run.title.clone(),
+                description: run.description.clone(),
                 input_schema: facade::execute_schema(&run.input_schema),
                 category: run.category,
             },
         ];
         for name in code.also_public {
-            let t = self.registry.tool(name);
+            let t = registry.tool(name);
             tools.push(
                 t.ok_or_else(|| format!("the registry has no {name} tool"))?
                     .clone(),
@@ -384,7 +388,7 @@ impl McpServer {
     pub fn public_tool_count(&self) -> usize {
         match (&self.code, self.mode()) {
             (Some(c), McpMode::Code) => c.tools.tools().count(),
-            _ => self.registry.tools().count(),
+            _ => self.registry.load().tools().count(),
         }
     }
 
@@ -401,17 +405,20 @@ impl McpServer {
     }
 
     /// The `tools/list` entries of `mode`; `shown` filters the native tools (the two facade tools are always listed).
-    fn advertised_tools(&self, mode: McpMode, shown: impl Fn(&ToolDef) -> bool) -> Vec<Value> {
+    fn advertised_tools<'a>(
+        &self,
+        mode: McpMode,
+        native: impl Iterator<Item = &'a ToolDef>,
+        shown: impl Fn(&ToolDef) -> bool,
+    ) -> Vec<Value> {
         match (&self.code, mode) {
             (Some(c), McpMode::Code) => c
                 .tools
                 .tools()
-                .filter(|t| matches!(t.name, SEARCH_TOOL | EXECUTE_TOOL) || shown(t))
+                .filter(|t| matches!(&*t.name, SEARCH_TOOL | EXECUTE_TOOL) || shown(t))
                 .map(advertised)
                 .collect(),
-            (code, _) => self
-                .registry
-                .tools()
+            (code, _) => native
                 .filter(|t| shown(t))
                 .map(|t| {
                     let public = code
@@ -424,12 +431,14 @@ impl McpServer {
         }
     }
 
-    /// Identifies what a client that caches the catalog of `mode` holds: every public tool definition, whatever the
-    /// caller's scopes, and the server instructions. The server version is not part of it.
+    /// Identifies what a client that caches the catalog of `mode` holds: every public native tool definition, whatever
+    /// the caller's scopes, and the server instructions. The server version and dynamic tools are not part of it, so a
+    /// dynamic publication never makes a client's knowledge of the native tools look out of date.
     pub fn catalog_fingerprint(&self, mode: McpMode) -> &str {
         self.fingerprints[usize::from(mode == McpMode::Code)].get_or_init(|| {
+            let registry = self.registry.load();
             let catalog = json!([
-                self.advertised_tools(mode, |_| true),
+                self.advertised_tools(mode, registry.native_tools(), |_| true),
                 self.instructions_for(mode)
             ]);
             Sha256::digest(catalog.to_string().as_bytes()).iter().fold(
@@ -447,9 +456,14 @@ impl McpServer {
         supported_versions()
     }
 
-    /// The registry (for diagnostics, e.g. effective tool count).
-    pub fn registry(&self) -> &Registry {
-        &self.registry
+    /// The registry snapshot in effect.
+    pub fn registry(&self) -> Arc<Registry> {
+        self.registry.load()
+    }
+
+    /// The shared registry, to publish dynamic tools into.
+    pub fn registry_handle(&self) -> RegistryHandle {
+        self.registry.clone()
     }
 
     /// Terminates a legacy session (HTTP DELETE). Returns whether it existed for this principal.
@@ -468,20 +482,21 @@ impl McpServer {
     }
 
     fn capabilities(&self) -> Value {
+        let registry = self.registry.load();
         let mut c = Map::new();
-        if self.registry.has_tools() {
+        if registry.has_tools() {
             c.insert("tools".into(), json!({"listChanged": false}));
         }
-        if self.registry.has_resources() {
+        if registry.has_resources() {
             c.insert(
                 "resources".into(),
                 json!({"subscribe": false, "listChanged": false}),
             );
         }
-        if self.registry.has_prompts() {
+        if registry.has_prompts() {
             c.insert("prompts".into(), json!({"listChanged": false}));
         }
-        if self.registry.has_completions() {
+        if registry.has_completions() {
             c.insert("completions".into(), json!({}));
         }
         Value::Object(c)
@@ -630,33 +645,37 @@ impl McpServer {
                 None,
             )
         };
+        // Loaded once: listing, lookup, validation and execution of this request see the same definitions.
+        let registry = self.registry.load();
         match method {
             "ping" => ok(id, with_type(json!({}), era)),
             "server/discover" => self.discover(id, mode),
-            "tools/list" if self.registry.has_tools() => {
-                self.tools_list(&ctx, id, params, era, mode)
+            "tools/list" if registry.has_tools() => {
+                self.tools_list(&ctx, id, params, era, mode, &registry)
             }
-            "prompts/list" if self.registry.has_prompts() => {
-                self.prompts_list(&ctx, id, params, era)
+            "prompts/list" if registry.has_prompts() => {
+                self.prompts_list(&ctx, id, params, era, &registry)
             }
-            "prompts/get" if self.registry.has_prompts() => {
-                self.prompts_get(&ctx, id, params, era, mode).await
+            "prompts/get" if registry.has_prompts() => {
+                self.prompts_get(&ctx, id, params, era, mode, &registry)
+                    .await
             }
             "tasks/get" | "tasks/update" | "tasks/cancel"
                 if era == Era::Modern && self.backend.supports_tasks() =>
             {
                 self.tasks_method(&ctx, id, method, params).await
             }
-            "tools/call" if self.registry.has_tools() => {
-                self.tools_call(&ctx, id, params, era, mode).await
+            "tools/call" if registry.has_tools() => {
+                self.tools_call(&ctx, id, params, era, mode, &registry)
+                    .await
             }
-            "resources/list" if self.registry.has_resources() => {
+            "resources/list" if registry.has_resources() => {
                 if let Some(r) = bad_cursor(&id, params) {
                     return r;
                 }
                 // Resources need the `read` scope; a credential without it sees none, like it sees no tools it may not call.
                 let list: Vec<Value> = if ctx.allows(Category::Read) {
-                    self.registry
+                    registry
                         .resources()
                         .iter()
                         .map(|r| json!({"uri": r.uri, "name": r.name, "description": r.description, "mimeType": r.mime_type}))
@@ -666,12 +685,12 @@ impl McpServer {
                 };
                 ok(id, cacheable(json!({"resources": list}), era))
             }
-            "resources/templates/list" if self.registry.has_resources() => {
+            "resources/templates/list" if registry.has_resources() => {
                 if let Some(r) = bad_cursor(&id, params) {
                     return r;
                 }
                 let list: Vec<Value> = if ctx.allows(Category::Read) {
-                    self.registry
+                    registry
                         .resource_templates()
                         .map(|t| json!({"uriTemplate": t.uri_template, "name": t.name, "description": t.description, "mimeType": t.mime_type}))
                         .collect()
@@ -680,11 +699,11 @@ impl McpServer {
                 };
                 ok(id, cacheable(json!({"resourceTemplates": list}), era))
             }
-            "resources/read" if self.registry.has_resources() => {
-                self.resources_read(&ctx, id, params, era).await
+            "resources/read" if registry.has_resources() => {
+                self.resources_read(&ctx, id, params, era, &registry).await
             }
-            "completion/complete" if self.registry.has_completions() => {
-                self.completion_complete(&ctx, id, params, era)
+            "completion/complete" if registry.has_completions() => {
+                self.completion_complete(&ctx, id, params, era, &registry)
             }
             _ => not_found(id),
         }
@@ -825,6 +844,7 @@ impl McpServer {
         params: &Value,
         era: Era,
         mode: McpMode,
+        registry: &Registry,
     ) -> Reply {
         if let Some(r) = bad_cursor(&id, params) {
             return r;
@@ -840,21 +860,28 @@ impl McpServer {
         {
             Vec::new()
         } else {
-            self.advertised_tools(mode, shown)
+            self.advertised_tools(mode, registry.tools(), shown)
         };
         self.backend
             .tools_listed(ctx, self.catalog_fingerprint(mode), mode);
         ok(id, cacheable(json!({"tools": tools}), era))
     }
 
-    fn prompts_list(&self, ctx: &CallCtx, id: Value, params: &Value, era: Era) -> Reply {
+    fn prompts_list(
+        &self,
+        ctx: &CallCtx,
+        id: Value,
+        params: &Value,
+        era: Era,
+        registry: &Registry,
+    ) -> Reply {
         if let Some(r) = bad_cursor(&id, params) {
             return r;
         }
         // Prompts are text for the person's model; a credential that may not read gets an empty list rather than an
         // error, like a tool list filtered to nothing.
         let prompts: Vec<Value> = if ctx.allows(Category::Read) {
-            self.registry
+            registry
                 .prompts()
                 .map(|p| {
                     let mut v = json!({"name": p.name, "title": p.title, "description": p.description});
@@ -881,6 +908,7 @@ impl McpServer {
         params: &Value,
         era: Era,
         mode: McpMode,
+        registry: &Registry,
     ) -> Reply {
         let Some(name) = params.get("name").and_then(Value::as_str) else {
             return err(200, id, -32602, "name is required", None);
@@ -894,7 +922,7 @@ impl McpServer {
                 None,
             );
         }
-        let Some(def) = self.registry.prompt(name) else {
+        let Some(def) = registry.prompt(name) else {
             return err(200, id, -32602, "unknown prompt", None);
         };
         let args = match params.get("arguments") {
@@ -933,7 +961,15 @@ impl McpServer {
     }
 
     /// The `search` tool: reads definitions of the canonical registry the caller may discover; runs nothing.
-    fn search(&self, ctx: &CallCtx, id: Value, args: &Value, era: Era, tools: &Registry) -> Reply {
+    fn search(
+        &self,
+        ctx: &CallCtx,
+        id: Value,
+        args: &Value,
+        era: Era,
+        tools: &Registry,
+        registry: &Registry,
+    ) -> Reply {
         if let Err(m) = tools.validate(SEARCH_TOOL, args) {
             return err(200, id, -32602, &format!("invalid arguments: {m}"), None);
         }
@@ -942,7 +978,7 @@ impl McpServer {
         }
         let empty = Map::new();
         let query = SearchQuery::new(args.as_object().unwrap_or(&empty));
-        let visible = self.registry.tools().filter(|t| {
+        let visible = registry.tools().filter(|t| {
             ctx.allows(t.category) && self.backend.discoverable(ctx, t, Surface::Search)
         });
         let (text, structured) = facade::search(&query, visible);
@@ -962,6 +998,7 @@ impl McpServer {
         params: &Value,
         era: Era,
         mode: McpMode,
+        registry: &Registry,
     ) -> Reply {
         let Some(mut name) = params.get("name").and_then(Value::as_str) else {
             return err(200, id, -32602, "name is required", None);
@@ -989,7 +1026,7 @@ impl McpServer {
                     }
                 },
                 SEARCH_TOOL if mode == McpMode::Code => {
-                    return self.search(ctx, id, &args, era, &c.tools);
+                    return self.search(ctx, id, &args, era, &c.tools, registry);
                 }
                 _ if mode == McpMode::Code && c.tools.tool(name).is_none() => {
                     return err(
@@ -1003,7 +1040,7 @@ impl McpServer {
                 _ => {}
             }
         }
-        let Some(tool) = self.registry.tool(name) else {
+        let Some(tool) = registry.tool(name) else {
             return err(200, id, -32602, "unknown tool", None);
         };
         if !ctx.allows(tool.category) {
@@ -1022,7 +1059,7 @@ impl McpServer {
             );
         }
         self.backend.normalize_args(name, &mut args);
-        if let Err(m) = self.registry.validate(name, &args) {
+        if let Err(m) = registry.validate(name, &args) {
             return err(200, id, -32602, &format!("invalid arguments: {m}"), None);
         }
         let mut task_handle = None;
@@ -1031,7 +1068,7 @@ impl McpServer {
                 if ctx.tasks {
                     task_handle = out.task.clone();
                 }
-                let mut r = json!({"content": out.content, "isError": false});
+                let mut r = json!({"content": out.content, "isError": out.is_error});
                 if let Some(s) = out.structured {
                     r["structuredContent"] = s;
                 }
@@ -1092,7 +1129,14 @@ impl McpServer {
         }
     }
 
-    async fn resources_read(&self, ctx: &CallCtx, id: Value, params: &Value, era: Era) -> Reply {
+    async fn resources_read(
+        &self,
+        ctx: &CallCtx,
+        id: Value,
+        params: &Value,
+        era: Era,
+        registry: &Registry,
+    ) -> Reply {
         let Some(uri) = params.get("uri").and_then(Value::as_str) else {
             return err(200, id, -32602, "uri is required", None);
         };
@@ -1116,7 +1160,7 @@ impl McpServer {
                 Some(json!({"uri": uri})),
             )
         };
-        if self.registry.match_resource(uri).is_none() {
+        if registry.match_resource(uri).is_none() {
             return not_found(id);
         }
         match self.backend.read_resource(ctx, uri).await {
@@ -1129,7 +1173,14 @@ impl McpServer {
     }
 
     /// `completion/complete` for a resource template argument: bounded, read-only candidates the template itself offers.
-    fn completion_complete(&self, ctx: &CallCtx, id: Value, params: &Value, era: Era) -> Reply {
+    fn completion_complete(
+        &self,
+        ctx: &CallCtx,
+        id: Value,
+        params: &Value,
+        era: Era,
+        registry: &Registry,
+    ) -> Reply {
         if !ctx.allows(Category::Read) {
             return err(
                 200,
@@ -1162,8 +1213,7 @@ impl McpServer {
         if typed.len() > MAX_COMPLETION_INPUT_BYTES {
             return err(200, id, -32602, "argument value is too long", None);
         }
-        let mut values = self
-            .registry
+        let mut values = registry
             .resource_template(template)
             .and_then(|t| t.completer)
             .map(|f| f(name, typed))

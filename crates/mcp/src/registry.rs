@@ -3,20 +3,39 @@
 
 use codemcp_protocol::Category;
 use serde_json::{Value, json};
+use std::borrow::Cow;
+use std::ops::Deref;
+use std::sync::Arc;
+
+/// Name prefixes of tools defined at runtime. Native tools may not use them, dynamic tools must.
+const DYNAMIC_PREFIXES: [&str; 3] = ["mcp__", "custom__", "workflow__"];
+
+/// Whether `name` belongs to a dynamic (runtime-defined) tool. Because the two namespaces are disjoint, behaviour keyed
+/// on a native tool's name can never apply to a dynamic one.
+pub fn is_dynamic_name(name: &str) -> bool {
+    DYNAMIC_PREFIXES.iter().any(|p| name.starts_with(p))
+}
 
 /// A tool definition.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ToolDef {
     /// Unique tool name.
-    pub name: &'static str,
+    pub name: Cow<'static, str>,
     /// Short display title.
-    pub title: &'static str,
+    pub title: Cow<'static, str>,
     /// What the tool does and its limits.
-    pub description: &'static str,
+    pub description: Cow<'static, str>,
     /// JSON Schema (draft 2020-12) of the arguments; must be an object schema.
     pub input_schema: Value,
     /// Privilege category (drives policy, approvals and handoff behaviour).
     pub category: Category,
+}
+
+impl ToolDef {
+    /// Whether this tool was defined at runtime; see [`is_dynamic_name`].
+    pub fn is_dynamic(&self) -> bool {
+        is_dynamic_name(&self.name)
+    }
 }
 
 /// A readable resource.
@@ -270,17 +289,37 @@ impl PromptDef {
     }
 }
 
-struct Compiled {
+/// A definition together with its compiled schema, as one snapshot holds it.
+pub struct RegisteredTool {
     def: ToolDef,
     validator: jsonschema::Validator,
 }
 
-/// The registry. Built once; immutable afterwards.
+impl RegisteredTool {
+    pub(crate) fn new(def: ToolDef, validator: jsonschema::Validator) -> Self {
+        Self { def, validator }
+    }
+}
+
+impl Deref for RegisteredTool {
+    type Target = ToolDef;
+
+    fn deref(&self) -> &ToolDef {
+        &self.def
+    }
+}
+
+/// One immutable snapshot of the catalogue: the native tools, resources and prompts, plus the dynamic tools published
+/// through a [`RegistryHandle`](crate::RegistryHandle).
+#[derive(Clone)]
 pub struct Registry {
-    tools: Vec<Compiled>,
-    resources: Vec<ResourceDef>,
-    templates: Vec<(ResourceTemplateDef, String, Vec<Part>)>,
-    prompts: Vec<PromptDef>,
+    /// Native tools in registration order, then dynamic tools sorted by name.
+    tools: Vec<Arc<RegisteredTool>>,
+    native: usize,
+    revision: u64,
+    resources: Arc<Vec<ResourceDef>>,
+    templates: Arc<Vec<(ResourceTemplateDef, String, Vec<Part>)>>,
+    prompts: Arc<Vec<PromptDef>>,
 }
 
 impl Registry {
@@ -289,7 +328,10 @@ impl Registry {
         let mut seen = std::collections::BTreeSet::new();
         let mut out = Vec::with_capacity(tools.len());
         for def in tools {
-            if !seen.insert(def.name) {
+            if def.is_dynamic() {
+                return Err(format!("native tool {} uses a dynamic prefix", def.name));
+            }
+            if !seen.insert(def.name.clone()) {
                 return Err(format!("duplicate tool {}", def.name));
             }
             if def.input_schema.get("type") != Some(&json!("object")) {
@@ -297,13 +339,15 @@ impl Registry {
             }
             let validator = jsonschema::validator_for(&def.input_schema)
                 .map_err(|e| format!("tool {}: {e}", def.name))?;
-            out.push(Compiled { def, validator });
+            out.push(Arc::new(RegisteredTool { def, validator }));
         }
         Ok(Self {
+            native: out.len(),
             tools: out,
-            resources,
-            templates: Vec::new(),
-            prompts: Vec::new(),
+            revision: 0,
+            resources: Arc::new(resources),
+            templates: Arc::default(),
+            prompts: Arc::default(),
         })
     }
 
@@ -315,7 +359,7 @@ impl Registry {
         templates: Vec<ResourceTemplateDef>,
     ) -> Result<Self, String> {
         let mut fixed = std::collections::BTreeSet::new();
-        for r in &self.resources {
+        for r in self.resources.iter() {
             if parse_resource_uri(r.uri).is_none() || !fixed.insert(r.uri) {
                 return Err(format!("resource {} is malformed or duplicated", r.uri));
             }
@@ -330,7 +374,7 @@ impl Registry {
             }
             out.push((t, kind, parts));
         }
-        self.templates = out;
+        self.templates = Arc::new(out);
         Ok(self)
     }
 
@@ -374,7 +418,7 @@ impl Registry {
                 return Err(format!("duplicate prompt {}", p.name));
             }
         }
-        self.prompts = prompts;
+        self.prompts = Arc::new(prompts);
         Ok(self)
     }
 
@@ -393,26 +437,73 @@ impl Registry {
         !self.prompts.is_empty()
     }
 
-    /// Tool definitions in registration order.
+    /// Tool definitions: native ones in registration order, then dynamic ones by name.
     pub fn tools(&self) -> impl Iterator<Item = &ToolDef> {
         self.tools.iter().map(|c| &c.def)
     }
 
+    /// The tools built into the program.
+    pub fn native_tools(&self) -> impl Iterator<Item = &ToolDef> {
+        self.tools[..self.native].iter().map(|c| &c.def)
+    }
+
     /// Looks a tool up.
     pub fn tool(&self, name: &str) -> Option<&ToolDef> {
-        self.tools
-            .iter()
-            .find(|c| c.def.name == name)
-            .map(|c| &c.def)
+        self.entry(name).map(|c| &c.def)
+    }
+
+    pub(crate) fn entry(&self, name: &str) -> Option<&Arc<RegisteredTool>> {
+        if is_dynamic_name(name) {
+            let dynamic = self.dynamic_entries();
+            dynamic
+                .binary_search_by(|e| (*e.def.name).cmp(name))
+                .ok()
+                .map(|i| &dynamic[i])
+        } else {
+            self.tools[..self.native]
+                .iter()
+                .find(|c| c.def.name == name)
+        }
+    }
+
+    pub(crate) fn dynamic_entries(&self) -> &[Arc<RegisteredTool>] {
+        &self.tools[self.native..]
+    }
+
+    /// An owned handle of `tool`, only when this snapshot holds exactly that definition (the same object, not an equal
+    /// name). `None` after it was removed or changed: the fence for work that outlives the snapshot it started from.
+    pub fn share(&self, tool: &ToolDef) -> Option<Arc<RegisteredTool>> {
+        self.entry(&tool.name)
+            .filter(|e| std::ptr::eq(&e.def, tool))
+            .cloned()
+    }
+
+    /// Counts the publications that led to this snapshot.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// This snapshot with another set of dynamic tools, which must be sorted by name.
+    pub(crate) fn with_dynamic(
+        &self,
+        dynamic: impl Iterator<Item = Arc<RegisteredTool>>,
+        revision: u64,
+    ) -> Self {
+        let mut tools = self.tools[..self.native].to_vec();
+        tools.extend(dynamic);
+        Self {
+            tools,
+            native: self.native,
+            revision,
+            resources: Arc::clone(&self.resources),
+            templates: Arc::clone(&self.templates),
+            prompts: Arc::clone(&self.prompts),
+        }
     }
 
     /// Validates arguments; returns a short message listing the first problems.
     pub fn validate(&self, name: &str, args: &Value) -> Result<(), String> {
-        let c = self
-            .tools
-            .iter()
-            .find(|c| c.def.name == name)
-            .ok_or_else(|| "unknown tool".to_owned())?;
+        let c = self.entry(name).ok_or_else(|| "unknown tool".to_owned())?;
         let errors: Vec<String> = c
             .validator
             .iter_errors(args)

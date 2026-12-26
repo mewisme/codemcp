@@ -43,7 +43,7 @@ pub struct ChildHandle {
     /// The gateway's tool pipeline.
     pub backend: Arc<dyn codemcp_mcp::Backend>,
     /// The tool catalogue.
-    pub defs: Arc<[codemcp_mcp::ToolDef]>,
+    pub registry: codemcp_mcp::RegistryHandle,
 }
 
 /// Receiver of a [`ChildHandle`].

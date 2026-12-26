@@ -210,10 +210,10 @@ impl Index {
             .map(|p| p.keys().flat_map(|k| stems(k)).collect())
             .unwrap_or_default();
         Self {
-            name: stems(t.name),
-            title: stems(t.title),
+            name: stems(&t.name),
+            title: stems(&t.title),
             params,
-            description: stems(t.description),
+            description: stems(&t.description),
         }
     }
 
@@ -293,10 +293,15 @@ fn signature(t: &ToolDef) -> String {
         .map(|r| r.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default();
     let mut names: Vec<String> = required.iter().map(|n| (*n).to_owned()).collect();
+    // Call metadata of native tools; a dynamic tool's parameters of the same name are its own.
+    let dynamic = t.is_dynamic();
     names.extend(
         props
             .keys()
-            .filter(|k| !required.contains(&k.as_str()) && *k != "intent" && *k != "idempotencyKey")
+            .filter(|k| {
+                !required.contains(&k.as_str())
+                    && (dynamic || (*k != "intent" && *k != "idempotencyKey"))
+            })
             .map(|k| format!("{k}?")),
     );
     let more = names.len() > SIGNATURE_PARAMS.max(required.len());
@@ -339,7 +344,7 @@ pub fn search<'a>(
                 .map(|t| (Index::new(t).score(&terms), *t))
                 .filter(|(s, _)| *s > 0)
                 .collect();
-            scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name.cmp(b.1.name)));
+            scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name.cmp(&b.1.name)));
             let total = scored.len();
             (
                 scored.into_iter().take(q.limit).map(|(_, t)| t).collect(),
@@ -352,7 +357,7 @@ pub fn search<'a>(
         .iter()
         .map(|t| {
             let signature = signature(t);
-            let summary = summary(t.description);
+            let summary = summary(&t.description);
             let _ = writeln!(text, "{signature} [{}] {summary}", t.category.as_str());
             let mut r = json!({
                 "name": t.name,

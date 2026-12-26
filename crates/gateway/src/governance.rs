@@ -503,6 +503,8 @@ pub fn approval_preview(tool: &str, args: &Value) -> Option<Value> {
 pub fn grant_label(tool: &str, args: &Value) -> Option<&'static str> {
     let path = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("");
     match tool {
+        // A grant is bound to a name; a dynamic tool's definition can change under it, so each call is asked about.
+        t if codemcp_mcp::is_dynamic_name(t) => None,
         "run_command" | "process_start" | "test_run" => {
             Some("Allow this exact command for the session")
         }
@@ -2024,7 +2026,7 @@ mod tests {
             "git_resolve_preview",
         ];
         for t in crate::tools::tools() {
-            let asks = needs_approval(t.category, t.name);
+            let asks = needs_approval(t.category, &t.name);
             match t.category {
                 Category::Read => {
                     assert!(!asks, "{} is a read tool and must not ask", t.name);
@@ -2032,13 +2034,13 @@ mod tests {
                         .iter()
                         .any(|w| t.name.split('_').any(|p| p == *w) || t.name.ends_with(w));
                     assert!(
-                        !effectful || VETTED_READ.contains(&t.name),
+                        !effectful || VETTED_READ.contains(&&*t.name),
                         "{} looks effectful but is a read tool",
                         t.name
                     );
                 }
                 _ => {
-                    let no_prompt = is_own_stop(t.name) || is_plan_tool_without_prompt(t.name);
+                    let no_prompt = is_own_stop(&t.name) || is_plan_tool_without_prompt(&t.name);
                     assert_eq!(asks, !no_prompt, "{} approval policy", t.name);
                 }
             }

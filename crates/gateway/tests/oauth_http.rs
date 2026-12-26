@@ -464,7 +464,7 @@ fn read_tools() -> Vec<String> {
     let mut v: Vec<String> = codemcp_gateway::tools::tools()
         .iter()
         .filter(|t| t.category == Category::Read)
-        .map(|t| t.name.to_owned())
+        .map(|t| t.name.to_string())
         .collect();
     v.sort();
     v

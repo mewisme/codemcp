@@ -87,7 +87,7 @@ async fn rmcp_modern_discover_lifecycle_lists_and_calls_the_real_tools() {
     let names: Vec<_> = tools.iter().map(|t| t.name.to_string()).collect();
     let catalogue: Vec<String> = codemcp_gateway::tools::tools()
         .iter()
-        .map(|t| t.name.to_owned())
+        .map(|t| t.name.to_string())
         .collect();
     assert_eq!(
         names, catalogue,

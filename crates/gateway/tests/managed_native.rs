@@ -918,12 +918,12 @@ fn tapped() -> (Seams, Slot) {
 
 /// Calls a tool through the gateway's pipeline as the child does, bypassing what the model is offered.
 async fn as_child(slot: &Slot, tool: &str, args: Value) -> Result<(), String> {
-    let (ctx, backend, defs) = {
+    let (ctx, backend, registry) = {
         let g = slot.lock().unwrap();
         let c = g.as_ref().expect("the attempt claimed its agent");
-        (c.ctx.clone(), c.backend.clone(), c.defs.clone())
+        (c.ctx.clone(), c.backend.clone(), c.registry.load())
     };
-    let def = defs.iter().find(|d| d.name == tool).expect("a known tool");
+    let def = registry.tool(tool).expect("a known tool");
     backend
         .call_tool(&ctx, def, args)
         .await
