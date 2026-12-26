@@ -4,7 +4,7 @@ import type { UiState } from "../models.js";
 import { scopeInfo } from "../oauth.js";
 import { TOKEN_CONNECTIONS, TOKEN_SCOPES, type TokenConnection, type TokenScope } from "../tokens-rules.js";
 import { TOKEN_STATUSES, type ManagedToken, type TokenList, type TokenStatus } from "../tokens.js";
-import { t } from "../../i18n.js";
+import { currentLanguage, t } from "../../i18n.js";
 import type { Badge, Block, Item } from "./blocks.js";
 import type { Button } from "./actions.js";
 import { plain } from "./copy.js";
@@ -32,7 +32,7 @@ export interface TokenEditorModel {
   denied: TokenScope[];
 }
 
-export const localTime = (ms: number): string => new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+export const localTime = (ms: number): string => new Date(ms).toLocaleString(currentLanguage(), { dateStyle: "medium", timeStyle: "short" });
 
 export function statusBadge(status: TokenStatus): Badge {
   switch (status) {
