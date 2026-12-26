@@ -1776,6 +1776,18 @@ async fn a_revealed_definition_is_reviewed_again_after_the_switch_and_after_a_re
     r.sync(vec![global.clone()]).await;
     assert_eq!(r.server("shadcn").await["trust"], "trusted");
 
+    // Removed by the same change that adds a mistake elsewhere in a file.
+    r.sync(vec![global.clone(), project.clone()]).await;
+    r.trust("shadcn").await;
+    let mistaken = file(
+        "project",
+        ".agents/mcp.json",
+        &json!({"schemaVersion": 1, "servers": {"bad": {"transport": "none"}}}),
+    );
+    r.sync(vec![global.clone(), mistaken]).await;
+    assert_eq!(r.server("shadcn").await["trust"], "untrusted");
+    r.trust("shadcn").await;
+
     // Removed while the capabilities are switched off.
     r.sync(vec![global.clone(), project.clone()]).await;
     r.trust("shadcn").await;

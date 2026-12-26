@@ -304,7 +304,11 @@ fn seen(workspace: &str, snap: &WindowSnapshot) -> BTreeMap<String, Seen> {
         seen.in_force.insert(at(source), key);
         seen.shadowed.extend(shadowed.iter().map(at));
     };
+    // A rejected definition puts nothing in force, so a broken file never looks like a removal.
     for server in &snap.resolution.servers {
+        if server.state == ServerState::Invalid {
+            continue;
+        }
         note(
             format!("server\n{}", server.id),
             &server.source,
@@ -314,6 +318,9 @@ fn seen(workspace: &str, snap: &WindowSnapshot) -> BTreeMap<String, Seen> {
     }
     for e in definitions(snap) {
         let Some(exposed) = &e.exposed else { continue };
+        if e.state == ServerState::Invalid {
+            continue;
+        }
         note(
             format!("{}\n{}", e.kind, e.name),
             e.source,
@@ -324,7 +331,7 @@ fn seen(workspace: &str, snap: &WindowSnapshot) -> BTreeMap<String, Seen> {
     out
 }
 
-/// Whether the server files of a snapshot resolved: a passing mistake in one must not count as a removal.
+/// Whether every file of a snapshot resolved: only then is what it no longer mentions forgotten.
 fn settled(snap: &WindowSnapshot) -> bool {
     !snap.broken
         && !snap
@@ -533,9 +540,9 @@ impl Capabilities {
             )
         };
         // Off, or not trusted, nothing of it can run: it is compared with what was last in force once it can.
-        if next.enabled && next.trusted && !workspace.is_empty() && settled(&next) {
+        if next.enabled && next.trusted && !workspace.is_empty() {
             self.trust
-                .observe(&workspace, seen(&workspace, &next))
+                .observe(&workspace, seen(&workspace, &next), settled(&next))
                 .map_err(unsaved)?;
         }
         if next.enabled && !next.settings_broken && !workspace.is_empty() {

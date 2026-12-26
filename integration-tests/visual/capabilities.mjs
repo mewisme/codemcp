@@ -7,7 +7,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { answerModal, click, close, evaluate, key, launch, navTo, openActivity, root, runCommand, screenshot, setFixture, setTheme, setWebviewSize, sleep, vscodeExePath, webviewRect, mainText, withCC } from "./harness.mjs";
+import { click, close, evaluate, key, launch, navTo, openActivity, root, runCommand, screenshot, setFixture, setTheme, setWebviewSize, sleep, vscodeExePath, webviewRect, mainText, withCC } from "./harness.mjs";
 
 const args = process.argv.slice(2);
 const opt = (name, fallback) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : fallback; };

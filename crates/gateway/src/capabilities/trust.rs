@@ -123,6 +123,7 @@ impl TrustStore {
         &self,
         workspace: &str,
         seen: BTreeMap<String, Seen>,
+        complete: bool,
     ) -> std::io::Result<()> {
         let prefix = format!("{workspace}\n");
         self.update(|file| {
@@ -145,8 +146,17 @@ impl TrustStore {
                     records.insert(slot, hidden);
                 }
             }
-            file.shadowed.retain(|slot, _| !slot.starts_with(&prefix));
-            file.shadowed.append(&mut records);
+            // With a file unread or in error, what it hid is kept for the next complete look.
+            if complete {
+                file.shadowed.retain(|slot, _| !slot.starts_with(&prefix));
+            }
+            for (slot, hidden) in records {
+                if complete {
+                    file.shadowed.insert(slot, hidden);
+                } else {
+                    file.shadowed.entry(slot).or_default().extend(hidden);
+                }
+            }
         })
     }
 
