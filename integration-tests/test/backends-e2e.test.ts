@@ -13,7 +13,7 @@ import { PROTOCOL_VERSION, ProtocolError, encodeEnvelope, makeRequest, parseEnve
 import { parseDiscovered, parseEndpointTest, parseEndpoints } from "../../extensions/codemcp/src/ui/backends.js";
 import { addAccount, discoverModels, setAccountKey, testEndpoint, type BackendsFlowDeps, type BackendsFlowUi } from "../../extensions/codemcp/src/ui/backends-flow.js";
 import { Coordination } from "../../extensions/codemcp/src/ui/coordination.js";
-import { addProfile, removeProfile } from "../../extensions/codemcp/src/ui/profile-flow.js";
+import { createProfile, removeProfile, saveTemplate } from "../../extensions/codemcp/src/ui/profile-flow.js";
 import { EndpointCredentials, keyOfAccount, keyOfHeader } from "../../extensions/codemcp/src/ui/endpoint-credentials.js";
 import { resolveStateDir } from "../../extensions/codemcp/src/ui/endpoint.js";
 import { parseManagedAgentPage, parseManagedStatus } from "../../extensions/codemcp/src/ui/managed.js";
@@ -293,6 +293,7 @@ describe("the flows drive the real gateway", () => {
   const d: BackendsFlowDeps = {
     gateway: async (m, p) => { const r = await co.request(m, p); replies.push(r); return r; }, ui, credentials,
     state: () => { throw new Error("replaced below"); }, refresh: async () => undefined,
+    openEditor: async () => undefined,
   };
   let latest: Json = {};
   let latestStatus: Json = {};
@@ -302,10 +303,9 @@ describe("the flows drive the real gateway", () => {
 
   it("adds an endpoint with its first key, finds its models, adds an account and a model, sets the defaults, tests it and removes it", async () => {
     seen.length = 0;
-    script.choices.push(pick("Other provider"), pick("Chat Completions"));
-    script.inputs.push("flow", base, "flow", SECRET);
     await d.refresh();
-    await addProfile(d);
+    const gateway = await saveTemplate(d, { id: "", label: "flow", family: "openai-chat", baseUrl: base });
+    await createProfile(d, { templateId: gateway!.id, name: "", key: SECRET, family: gateway!.family, baseUrl: gateway!.baseUrl });
     expect(said.filter((m) => m.startsWith("warn")), said.join("\n")).toEqual([]);
     expect(stored.get(keyOfAccount("flow", "main"))).toBe(SECRET);
     let list = parseEndpoints(latest)!;
@@ -318,7 +318,7 @@ describe("the flows drive the real gateway", () => {
     list = parseEndpoints(latest)!;
     expect(list.endpoints.find((x) => x.id === "flow")!.accounts.map((a) => [a.label, a.hasKey])).toEqual([["main", true], ["backup", true]]);
 
-    const saved = await saveRouting(d.gateway, { type: "routing.save", workload: "light", revision: parseEndpoints(latest)!.routing.revision, refs: [{ endpoint: "flow", model: "contract-model-a", effort: null }] });
+    const saved = await saveRouting(d.gateway, { workload: "light", revision: parseEndpoints(latest)!.routing.revision, refs: [{ endpoint: "flow", model: "contract-model-a", effort: null }] });
     expect(saved.outcome, saved.text).toBe("saved");
     await d.refresh();
     expect(parseEndpoints(latest)!.workloads.light).toEqual([{ endpoint: "flow", model: "contract-model-a", effort: null }]);

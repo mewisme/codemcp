@@ -8,7 +8,8 @@ import { goto, inPage, press, section, sectionTabs } from "./nav.mjs";
 import { capture, HEIGHT, MASK } from "./dr3-evidence.mjs";
 import { filesHolding } from "./dr3-files.mjs";
 import { FOCUS, POPUPS } from "./checks.mjs";
-import { arrow, assert, byText, enter, escape, exists, focus, focused, mainClass, pageDialog, pressText, q, tab, textOf, typeInto, waitPage, workbench } from "./dr3-kit.mjs";
+import { typeInto as typeForm } from "./dr5-kit.mjs";
+import { arrow, assert, byText, enter, escape, exists, focus, focused, inForm, mainClass, pageDialog, pressForm, pressText, q, tab, textOf, typeInto, waitForm, waitPage, workbench } from "./dr3-kit.mjs";
 
 /** Tabs through the shown page from its title: every stop visible, ringed once and not clipped, until the order repeats. */
 export async function tabWalk(ed, evidence, meta, steps = 70) {
@@ -189,14 +190,14 @@ export async function authMethods(ed, evidence, meta) {
 
 const SECRET = /cmcp_[0-9a-f]{16}_[0-9a-f]{64}/;
 
-/** The secret of the page's one-time reveal dialog, read into memory, then masked on screen before anything is shot. */
+/** The secret of the editor tab's one-time reveal dialog, read into memory, then masked on screen before anything is shot. */
 async function takeSecret(ed) {
   const code = `document.querySelector('[role="dialog"] ul li code')`;
   const end = Date.now() + 10_000;
   while (Date.now() < end) {
-    const found = SECRET.exec(await inPage(ed, `${code}?.textContent ?? ''`))?.[0];
+    const found = SECRET.exec(await inForm(ed, `${code}?.textContent ?? ''`).catch(() => ""))?.[0];
     if (found) {
-      await inPage(ed, MASK);
+      await inForm(ed, MASK);
       return found;
     }
     await sleep(250);
@@ -216,14 +217,14 @@ const tokenRowKey = (ed, action, name) => inPage(ed, `(() => { for (const b of d
 
 async function createToken(ed, name, extraScope) {
   assert(await press(ed, '[data-key^="ui.tokens.new"]'), "no Create token button");
-  assert(await press(ed, '[data-key="tokenEditor:name"]', { wait: 200 }), "no name field");
-  await typeInto(ed, name);
-  if (extraScope) await press(ed, `[data-key="tokenEditor:scope:${extraScope}"]`, { wait: 200 });
-  assert(await press(ed, '[data-key="tokenEditor:submit"]'), "no submit button");
-  // A new token with a high-risk right asks first; the reveal dialog comes after.
-  if (await exists(ed, '[role="alertdialog"]')) assert(await pressText(ed, '[role="alertdialog"] button', /confirm|create|xác nhận|tạo/i), "no confirm button");
-  const secret = await takeSecret(ed);
-  return secret;
+  await waitForm(ed, "#bearer-name");
+  await typeForm(ed, "#bearer-name", name);
+  if (extraScope) await pressForm(ed, `#bearer-scope-${extraScope}`, { wait: 200 });
+  assert(await pressForm(ed, '[data-key="editor:submit"]'), "no submit button");
+  // A new token is always reviewed first; the reveal dialog comes after.
+  await waitForm(ed, '[data-key="editor:confirm"]');
+  assert(await pressForm(ed, '[data-key="editor:confirm"]'), "no confirm button");
+  return takeSecret(ed);
 }
 
 export async function tokens(ed, evidence, meta) {
@@ -234,13 +235,13 @@ export async function tokens(ed, evidence, meta) {
     const secret = await createToken(ed, "CI review");
     await evidence.shot(ed, { ...meta, surface: "tokens", state: "one-time-secret-masked", width: 1440 });
     await escape(ed);
-    await sleep(500);
+    await sleep(1500);
     evidence.check("secret gone after the reveal closes", SECRET.test(await inPage(ed, "document.body.innerHTML")) ? ["a token secret is still in the webview DOM"] : [], meta);
     evidence.check("token listed, masked", /CI review/.test(await textOf(ed, "main")) && /…[0-9a-f]{4}/.test(await textOf(ed, "main")) ? [] : ["the new token is not listed masked"], meta);
     evidence.check("secret not stored by the gateway", filesHolding(join(ed.work, "state"), secret).map((f) => `secret in ${f.slice(ed.work.length)}`), meta);
     const other = await createToken(ed, "Test runner", "write");
     await escape(ed);
-    await sleep(500);
+    await sleep(1500);
     await capture(ed, evidence, { ...meta, surface: "tokens", state: "list" }, 640);
     await capture(ed, evidence, { ...meta, surface: "tokens", state: "list" }, 1440);
     evidence.check("a managed token is accepted locally", (await callStatus(ed, secret)) === 200 ? [] : ["refused"], meta);
@@ -306,44 +307,42 @@ export async function codeMode(ed, evidence, meta) {
   });
 }
 
-/** The routing editor: add by search, reorder by keyboard, effort, Cancel restores, Save persists. */
+/** The routing editor tab of one workload: add, reorder by keyboard, Discard restores, Save persists. */
 export async function routing(ed, evidence, meta) {
   await step(ed, evidence, "routing editor", async () => {
     await setWebviewSize(ed, 1440, HEIGHT);
     await goto(ed, "backends");
     assert(await section(ed, "routing"), "no routing tab");
-    const rows = () => inPage(ed, `[...document.querySelectorAll('li[data-route-row]')].map((e) => e.getAttribute('data-route-row'))`);
-    evidence.check("routing search and workload controls", (await exists(ed, '[data-key="routing:search"]')) && (await exists(ed, '[data-key="routing:workload"]')) ? [] : ["missing"], meta);
-    evidence.check("save disabled until edited", (await inPage(ed, `(() => { const b = document.querySelector('[data-key="routing:save"]'); return !!b && (b.disabled || b.getAttribute('aria-disabled') === 'true'); })()`)) ? [] : ["Save is enabled on an untouched route"], meta);
-    const adds = `[...document.querySelectorAll('[data-key^="routing:add:"]')].filter((e) => e.getAttribute('aria-disabled') !== 'true')`;
+    const openEditor = async () => {
+      assert(await press(ed, '[data-key="ui.editor.routing:coding"]'), "no Edit models button");
+      await waitForm(ed, ".cm-route");
+    };
+    const rows = () => inForm(ed, `[...document.querySelectorAll('li[data-route-row]')].map((e) => e.getAttribute('data-route-row'))`);
+    await openEditor();
+    evidence.check("routing search control", (await inForm(ed, `!!document.querySelector('.cm-route input[type="search"]')`)) ? [] : ["missing"], meta);
+    evidence.check("save disabled until edited", (await inForm(ed, `document.querySelector('[data-key="editor:submit"]')?.disabled ?? true`)) ? [] : ["Save is enabled on an untouched route"], meta);
+    const adds = `[...document.querySelectorAll('[data-key^="routing:add:"]')].filter((e) => !e.disabled && e.getAttribute('aria-disabled') !== 'true')`;
     const before = await rows();
     for (let i = 0; i < 2; i++) {
-      const next = await inPage(ed, `${adds}[0]?.getAttribute('data-key') ?? ''`);
+      const next = await inForm(ed, `${adds}[0]?.getAttribute('data-key') ?? ''`);
       assert(next, "no model can be added (are the fixture profiles discovered?)");
-      await focus(ed, `[data-key="${next}"]`);
-      await enter(ed);
-      await sleep(500);
+      assert(await pressForm(ed, `[data-key="${next}"]`, { wait: 500 }), "the model button is gone");
     }
     const added = await rows();
-    evidence.check("keyboard adds models in order", added.length === before.length + 2 ? [] : [`rows ${added.join()}`], meta);
-    await focus(ed, `[data-key="routing:up:${added.at(-1)}"]`);
+    evidence.check("adds models in order", added.length === before.length + 2 ? [] : [`rows ${added.join()}`], meta);
+    await inForm(ed, `document.querySelector(${q(`[data-key="routing:up:${added.at(-1)}"]`)}).focus()`);
     await enter(ed);
     await sleep(500);
     evidence.check("keyboard reorder", (await rows()).at(-2) === added.at(-1) ? [] : [`rows ${(await rows()).join()}`], meta);
-    await capture(ed, evidence, { ...meta, surface: "routing", state: "edited" }, 1440);
-    await capture(ed, evidence, { ...meta, surface: "routing", state: "edited" }, 640);
-    await setWebviewSize(ed, 1440, HEIGHT);
-    await popups(ed, evidence, { ...meta, surface: "routing", state: "edited", width: 1440 });
-    await press(ed, '[data-key="routing:cancel"]');
-    evidence.check("cancel restores the saved route", (await rows()).join() === before.join() ? [] : [`rows ${(await rows()).join()}`], meta);
-    const one = await inPage(ed, `${adds}[0]?.getAttribute('data-key') ?? ''`);
-    await press(ed, `[data-key="${one}"]`);
+    await evidence.shot(ed, { ...meta, surface: "routing", state: "edited", width: 1440 });
+    assert(await pressForm(ed, '[data-key="editor:discard"]'), "no Discard");
+    evidence.check("discard restores the saved route", (await rows()).join() === before.join() ? [] : [`rows ${(await rows()).join()}`], meta);
+    const one = await inForm(ed, `${adds}[0]?.getAttribute('data-key') ?? ''`);
+    await pressForm(ed, `[data-key="${one}"]`);
     const chosen = await rows();
-    await press(ed, '[data-key="routing:save"]');
-    await sleep(900);
-    await goto(ed, "overview");
-    await goto(ed, "backends");
-    await section(ed, "routing");
+    assert(await pressForm(ed, '[data-key="editor:submit"]', { wait: 1500 }), "no Save");
+    await openEditor();
     evidence.check("saved route persists", (await rows()).join() === chosen.join() ? [] : [`rows ${(await rows()).join()}`], meta);
+    await pressForm(ed, '[data-key="editor:close"]');
   });
 }

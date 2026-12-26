@@ -1,10 +1,11 @@
 // Model endpoint profiles created through the page against the local fixture provider (never a real provider: built-in presets are
 // only opened and cancelled). Leaves two discovered profiles for the routing editor and the screenshots.
 import { join } from "node:path";
-import { setWebviewSize, sleep } from "./harness.mjs";
+import { openTrigger, setWebviewSize, sleep } from "./harness.mjs";
 import { goto, inPage, press, section } from "./nav.mjs";
 import { capture, HEIGHT } from "./dr3-evidence.mjs";
-import { assert, enter, escape, exists, focus, mainClass, pageDialog, pressText, q, textOf, typeInto, waitPage } from "./dr3-kit.mjs";
+import { dialogText, typeInto as typeForm, withForm } from "./dr5-kit.mjs";
+import { assert, enter, escape, exists, focus, inForm, mainClass, pageDialog, pressForm, pressText, q, textOf, typeInto, waitForm, waitPage } from "./dr3-kit.mjs";
 import { filesHolding } from "./dr3-files.mjs";
 import { KEYS } from "./dr3-provider.mjs";
 
@@ -24,36 +25,40 @@ async function fill(ed, selector, text) {
   await sleep(200);
 }
 
-/** Chooses the protocol: a radio group or a select, whichever `provider-family` is. */
-async function chooseFamily(ed, words) {
-  const radios = await exists(ed, '[data-key="provider-family"] [role="radio"]');
-  if (radios) assert(await pressText(ed, '[data-key="provider-family"] [role="radio"], [data-key="provider-family"] label', words), "no such protocol");
-  else {
-    assert(await press(ed, '[data-key="provider-family"]'), "no protocol control");
-    assert(await pressText(ed, '[role="option"]', words), "no such protocol option");
-  }
+/** Picks the option matching `words` in a select of the editor tab. */
+async function choose(ed, selector, words) {
+  assert(await withForm(ed, (p) => openTrigger(p, selector)), `no control ${selector}`);
+  await sleep(400);
+  assert(await inForm(ed, `(() => { const o = [...document.querySelectorAll('[role="option"]')].find((e) => new RegExp(${q(words.source)}, ${q(words.flags)}).test(e.textContent)); o?.click(); return !!o; })()`), `no option ${words}`);
+  await sleep(300);
 }
 
-/** Custom gateway (name, URL, protocol, no key) and then a profile of it with `key`. */
+/** Custom gateway (name, URL, protocol, no key) in its tab, then a profile of it in another, the key asked in a masked dialog. */
 async function addProfile(ed, evidence, meta, { gateway, url, family, profile, key }) {
   await endpointsTab(ed);
   assert(await press(ed, NAV("templates")), "no Manage providers action");
-  assert(await press(ed, NAV("templates:new")), "no Add gateway action");
-  await fill(ed, '[data-key="provider-name"], #provider-name', gateway);
-  await fill(ed, '[data-key="provider-url"], #provider-url', url);
-  await chooseFamily(ed, family);
-  assert(await press(ed, '[data-key="provider-save"]', { wait: 1500 }), "no Save gateway");
-  assert(await press(ed, '[data-key="provider-create-profile"]'), "no Create profile from the gateway");
-  await fill(ed, '[data-key="endpoint-name"], #endpoint-name', profile);
-  await fill(ed, '[data-key="endpoint-key"], #endpoint-key', key);
-  await capture(ed, evidence, { ...meta, surface: "endpoint-create", state: `form-${profile}` }, 1440);
-  assert(await press(ed, '[data-key="endpoint-create"]', { wait: 3000 }), "no Create button");
+  assert(await press(ed, '[data-key^="backends.template.add:"]'), "no Add gateway action");
+  await waitForm(ed, '[data-key="gateway:label"]');
+  await typeForm(ed, '[data-key="gateway:label"]', gateway);
+  await typeForm(ed, '[data-key="gateway:baseUrl"]', url);
+  await choose(ed, '[data-key="gateway:family"]', family);
+  assert(await pressForm(ed, '[data-key="editor:submit"]', { wait: 1500 }), "no Save gateway");
+  assert(await press(ed, '[data-key^="backends.endpoint.addFrom:"]'), "no Create profile from the gateway");
+  await waitForm(ed, '[data-key="profile:name"]');
+  await typeForm(ed, '[data-key="profile:name"]', profile);
+  await evidence.shot(ed, { ...meta, surface: "endpoint-create", state: `form-${profile}`, width: 1440 });
+  assert(await pressForm(ed, '[data-key="editor:submit"]'), "no Create button");
+  await waitForm(ed, '[role="dialog"] input[type="password"]');
+  await typeForm(ed, '[role="dialog"] input', key);
+  await enter(ed);
+  await sleep(3000);
 }
 
 /** The offer after a key the provider refused: the words are kept as evidence, then it is dismissed (the key is edited from the profile). */
 async function refusedKeyDialog(ed, evidence, meta) {
-  await waitPage(ed, `/invalid fixture key/.test(document.querySelector('[role="dialog"], [role="alertdialog"]')?.innerText ?? '')`, 20_000, "the refused-key dialog");
-  const words = await pageDialog(ed);
+  let words = "";
+  for (let i = 0; i < 80 && !/invalid fixture key/.test(words); i++) { await sleep(250); words = (await dialogText(ed).catch(() => "")) ?? ""; }
+  assert(/invalid fixture key/.test(words), "no refused-key dialog");
   evidence.check("a refused key offers edit and retry", /edit key|sửa khóa/i.test(words) && /retry|thử lại/i.test(words) ? [] : [words.slice(0, 200)], meta);
   await evidence.shot(ed, { ...meta, surface: "endpoint", state: "key-rejected-dialog", width: 1440 });
   await escape(ed);
@@ -77,18 +82,25 @@ export async function populateEndpoints(ed, evidence, meta, provider) {
   await step("empty backends row offers a first profile", async () => {
     await goto(ed, "backends");
     await section(ed, "backends");
-    evidence.check("add profile from the Model API row", (await exists(ed, NAV("from:model-api:create"))) ? [] : ["no create link on the unconfigured row"], meta);
+    evidence.check("add profile from the Model API row", (await exists(ed, '[data-key^="backends.endpoint.addForBackend:"]')) ? [] : ["no create button on the unconfigured row"], meta);
   });
 
   await step("built-in preset needs a key and cancel leaves nothing", async () => {
     await endpointsTab(ed);
     const before = await inPage(ed, profileRows);
-    assert(await press(ed, NAV("create")), "no Add profile");
-    assert(await press(ed, '[data-key="provider:anthropic"]'), "no Anthropic preset");
-    await fill(ed, '[data-key="endpoint-name"], #endpoint-name', "Never saved");
-    const blocked = await inPage(ed, `(() => { const b = document.querySelector('[data-key="endpoint-create"]'); return !b || b.disabled || b.getAttribute('aria-disabled') === 'true'; })()`);
-    evidence.check("no profile without a key", blocked ? [] : ["Create is enabled with an empty key"], meta);
-    await press(ed, '[data-key="endpoint-cancel"]', { wait: 1200 });
+    assert(await press(ed, '[data-key^="backends.endpoint.add:"]'), "no Add profile");
+    await waitForm(ed, '[data-key="profile:name"]');
+    await choose(ed, '[data-key="profile:provider"]', /anthropic/i);
+    await typeForm(ed, '[data-key="profile:name"]', "Never saved");
+    assert(await pressForm(ed, '[data-key="editor:submit"]'), "no Create button");
+    await waitForm(ed, '[role="dialog"] input[type="password"]');
+    assert(await pressForm(ed, '[role="dialog"] input'), "no key box");
+    await enter(ed);
+    await sleep(500);
+    evidence.check("no profile without a key", (await inForm(ed, `!!document.querySelector('[role="dialog"] input')`)) ? [] : ["an empty key was accepted"], meta);
+    await escape(ed);
+    assert(await pressForm(ed, '[data-key="editor:discard"]'), "no Discard");
+    assert(await pressForm(ed, '[data-key="editor:close"]', { wait: 1200 }), "no Close");
     await endpointsTab(ed);
     evidence.check("cancel leaves no profile", (await inPage(ed, profileRows)).join() === before.join() ? [] : ["a profile appeared"], meta);
   });
@@ -104,6 +116,7 @@ export async function populateEndpoints(ed, evidence, meta, provider) {
   await step("rejected key can be replaced in place", async () => {
     await addProfile(ed, evidence, meta, { gateway: "Fixture OpenAI gateway", url: provider.openaiBase, family: /chat completions/i, profile: "Fixture OpenAI", key: KEYS.bad });
     await refusedKeyDialog(ed, evidence, meta);
+    await sleep(1500);
     const id = await openProfile(ed, "Fixture OpenAI");
     assert(id, "no profile id");
     await capture(ed, evidence, { ...meta, surface: "endpoint", state: "key-rejected" }, 1440);

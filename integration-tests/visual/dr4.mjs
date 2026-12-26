@@ -8,7 +8,7 @@
 //
 // usage: node integration-tests/visual/dr4.mjs --out <dir> [--version 1.151.1] [--locales en,vi] [--themes dark,light,hc,hcLight]
 //        [--passes shots,checks,sidebar,overlays,statusbar,flows] [--widths 640,1440] [--at 639,640,859,860,1439,1440,1441]
-//        [--only <regex on "surface/state", e.g. "connections/(local|quick)|settings|authentication/token-editor">]
+//        [--only <regex on "surface/state", e.g. "connections/(local|quick)|settings|authentication/tokens">]
 import { join } from "node:path";
 import { close, launch, openActivity, pageSession, rectOf, root, runCommand, screenshot, setFixture, setSidebarWidth, setTheme, setWebviewSize, sleep, vscodeExePath, waitFor } from "./harness.mjs";
 import { rich, richKernels, richPending, rtBase } from "./fixtures.mjs";
@@ -45,8 +45,6 @@ const SURFACES = [
   { surface: "telegram", route: "telegram", tabs: true, states: ["overview", "pairing", "accounts", "features", "notifications", "activity"] },
   { surface: "permissions", route: "permissions", select: true },
   { surface: "plans", route: "plans", select: true, tabs: true, states: ["draft", "ledger", "history", "implement"] },
-  // The Bearer create form is a state of the tokens tab.
-  { surface: "authentication", route: "authentication", states: ["token-editor"], editor: true },
 ].filter((s) => (s.states ?? s.filters ?? ["populated"]).some((state) => wanted(s.surface, state)));
 const SIDEBAR_WIDTHS = [310, 480, 520, 700];
 const RUN = {
@@ -68,18 +66,9 @@ const provider = needsEndpoints ? await startProvider() : undefined;
 
 const connTab = (id) => `main [data-key="ui.connections.tab:${id}"], main [data-key^="ui.connections.tab::${id}:"]`;
 
-/** visitSurface, plus filter-button sections and the token editor; only the wanted states call `on`. */
+/** visitSurface, plus filter-button sections; only the wanted states call `on`. */
 async function visit(ed, s, on) {
   const only = async (state) => { if (wanted(s.surface, state)) await on(state); };
-  if (s.editor) {
-    await goto(ed, s.route);
-    await press(ed, '[data-key="ui.auth.tab:tokens"]');
-    if (!(await press(ed, 'main [data-key^="ui.tokens.new:"]'))) throw new Error("no Create token button");
-    await only("token-editor");
-    await setWebviewSize(ed, 1440, HEIGHT);
-    await press(ed, '[data-key="tokenEditor:cancel"]');
-    return;
-  }
   if (!s.filters) return visitSurface(ed, s, only);
   await goto(ed, s.route);
   // The page remembers its section: visit the wanted ones and end on the first.

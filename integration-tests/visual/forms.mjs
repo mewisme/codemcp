@@ -5,7 +5,8 @@
 // usage: node integration-tests/visual/forms.mjs --out <dir> [--version 1.149.1|insiders] [--vsix <file>]
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { close, launch, openActivity, pageSession, resize, root, runCommand, screenshot, setTheme, sleep, vscodeExePath, waitFor } from "./harness.mjs";
+import { ccPage, close, launch, openActivity, resize, root, runCommand, screenshot, setTheme, sleep, vscodeExePath, waitFor } from "./harness.mjs";
+import { closeAll, submit, typeInto, withForm } from "./dr5-kit.mjs";
 
 const arg = (n, d) => (process.argv.includes(n) ? process.argv[process.argv.indexOf(n) + 1] : d);
 const out = arg("--out");
@@ -22,21 +23,20 @@ const check = async (name, fn) => {
   catch (e) { report.push({ name, pass: false, evidence: String(e.message ?? e).slice(0, 700) }); process.stdout.write(`FAIL ${name}: ${String(e.message ?? e).slice(0, 400)}\n`); await screenshot(ed, join(out, `failed-${report.length}.png`)).catch(() => undefined); }
 };
 
-const page = async () => {
-  for (let i = 0; i < 40; i++) {
-    const p = await pageSession(ed).catch(() => undefined);
-    if (p) { const ok = await p.eval("!!document.querySelector('#page-title')").catch(() => false); if (ok) return p; p.close(); }
-    await sleep(500);
-  }
-  throw new Error("no Control Center page");
-};
-const withPage = async (fn) => { const p = await page(); try { return await fn(p); } finally { p.close(); } };
+const withPage = async (fn) => { const p = await ccPage(ed); try { return await fn(p); } finally { p.close(); } };
 const go = (label) => withPage(async (p) => { await p.eval(`[...document.querySelectorAll('nav [data-key^="nav:"]')].find((e) => e.textContent.includes(${JSON.stringify(label)})).click()`); await sleep(1600); });
 const CONNECTION_ID = { "Cloudflare Named": "named", OpenAI: "openai", "Cloudflare Quick": "quick", "Local MCP": "local" };
 /** Opens a Connections or Authentication section: its toggle when the section strip is showing, else the transport's own button on the overview. */
 const tab = (label) => withPage(async (p) => { await p.eval(`(() => { const want = ${JSON.stringify(label)}; const t = [...document.querySelectorAll('[data-key^="tab:"], main [role=radio]')].find((e) => e.textContent.startsWith(want)); if (t) { t.click(); return true; } const id = ${JSON.stringify(CONNECTION_ID)}[want]; const b = id && document.querySelector('[data-key^="ui.connections.tab::' + id + '"]'); if (!b && want === 'Overview') return true; if (!b) throw new Error('no section ' + want); b.click(); return true; })()`); await sleep(1600); });
 const category = (name) => withPage((p) => p.eval(`document.querySelector('[data-key="settings:settings.${name}"]').click()`));
 const sel = (formId, field) => `[data-key="field:${formId}:${field}"]`;
+/** The Named Tunnel is edited in its own tab, opened by the Edit button of its row. */
+const editNamed = async () => {
+  await withPage((p) => p.eval(`document.querySelector('[data-key="ui.named.edit:"]').click()`));
+  await withForm(ed, (p) => waitUntil(p, `!!document.querySelector('.cm-editor form')`, 10000, "the Named Tunnel tab"));
+};
+/** Back from the editor tabs to the Control Center. */
+const backToControlCenter = async () => { await closeAll(ed); await runCommand(ed, "CodeMCP: Open Control Center"); await sleep(1600); };
 const userSettings = () => JSON.parse(readFileSync(ed.settingsPath, "utf8").replace(/^\s*\/\/.*$/gm, ""));
 const patchSettings = (patch) => { const s = userSettings(); for (const [k, v] of Object.entries(patch)) { if (v === null) delete s[k]; else s[k] = v; } writeFileSync(ed.settingsPath, JSON.stringify(s, null, 2)); };
 const focusAndType = async (p, selector, text) => {
@@ -61,7 +61,7 @@ try {
 
   await check("Settings categories expose every active field and legacy settings stay read-only", async () => {
     const r = { ids: [], legacy: [], forms: [], h1: 0 };
-    for (const name of ["general", "runtimes", "terminal", "logs", "connections", "browser", "legacy"]) {
+    for (const name of ["general", "mcp", "runtimes", "terminal", "logs", "connections", "camoufox", "legacy"]) {
       const got = await withPage(async (p) => {
         if (!(await p.eval(`(() => { const b = document.querySelector('[data-key="settings:settings.${name}"]'); if (!b) return false; b.click(); return true; })()`))) return undefined;
         await sleep(1500);
@@ -74,9 +74,11 @@ try {
     return (async () => {
       const active = r.ids.filter((i) => !r.legacy.some((l) => l.id === i));
       const distinct = new Set(active);
-      // Cloudflare and OpenAI settings appear once on the Settings page (the secrets live on Connections).
+      // The Named Tunnel is only a row with an Edit button here; its fields are edited in their own tab.
       assert(distinct.size >= 30, `expected active fields across categories, got ${distinct.size}: ${[...distinct].join(", ")}`);
       assert(r.legacy.length === 3 && r.legacy.every((l) => l.controls === 0 && /No longer used/.test(l.text)), JSON.stringify(r.legacy));
+      await withPage((p) => p.eval(`document.querySelector('[data-key="settings:settings.connections"]').click()`));
+      assert(await withPage((p) => p.eval(`!!document.querySelector('[data-key="ui.named.edit:"]')`)), "the Named Tunnel row has an Edit button");
       return { forms: r.forms, active: distinct.size, legacy: r.legacy.map((l) => l.id) };
     })();
   });
@@ -181,30 +183,35 @@ try {
   };
   const tokenButton = `document.querySelector('[data-key^="cloudflare.setNamedToken:"]')?.textContent ?? ''`;
 
-  await check("Connections: the Named tab takes the token in a dialog and the hostname in the form, never shows a stored token, and the Dashboard hint is labelled as a hint", async () => {
+  await check("Connections: the Named tab takes the token in a dialog and the hostname in its editor tab, never shows a stored token, and the Dashboard hint is labelled as a hint", async () => {
     await go("Connections");
     await tab("Cloudflare Named");
     const FAKE = "FAKE-TUNNEL-TOKEN-0123456789abcdefghijklmnopqrstuvwxyz";
-    return withPage(async (p) => {
+    await withPage(async (p) => {
       await openTokenDialog(p);
       await focusAndType(p, '[role="dialog"] input', FAKE);
       await press(p, "Enter", "Enter", 13, "\r");
       await waitUntil(p, `!document.querySelector('[role="dialog"]') && /Update/.test(${tokenButton})`, 15000, "the token stored");
-      await focusAndType(p, sel("connection.named", "cloudflare.named.hostname"), "mcp.example.com");
-      await waitUntil(p, `document.querySelector('[data-key="save:connection.named"]').getAttribute('aria-disabled') === null`, 5000, "Save available");
-      await p.eval(`document.querySelector('[data-key="save:connection.named"]').click()`);
-      await waitUntil(p, `!!document.querySelector('[data-form="connection.named"] [role=status].text-success')`, 15000, "Saved");
+    });
+    await editNamed();
+    await typeInto(ed, '[data-field="cloudflare.named.hostname"]', "mcp.example.com");
+    assert(!await withForm(ed, (p) => p.eval(`document.documentElement.outerHTML.includes(${JSON.stringify(FAKE)})`)), "the token is not in the editor tab");
+    const applied = await submit(ed);
+    assert(applied.applied, "saved from the tab: " + JSON.stringify(applied));
+    await backToControlCenter();
+    await go("Connections");
+    await tab("Cloudflare Named");
+    return withPage(async (p) => {
       const r = await p.eval(`(() => ({
         html: document.documentElement.outerHTML.includes(${JSON.stringify(FAKE)}),
-        hostname: document.querySelector('${sel("connection.named", "cloudflare.named.hostname")}').value,
         hint: document.body.textContent.includes('Service URL for the Cloudflare Dashboard route') && document.body.textContent.includes('Cloudflare Dashboard route'),
       }))()`);
       assert(!r.html, "the token is not in the page");
-      assert(r.hostname === "mcp.example.com", `hostname saved: ${r.hostname}`);
-      assert(userSettings()["codemcp.cloudflare.named.hostname"] === "mcp.example.com", "hostname is in the real settings");
+      const hostname = userSettings()["codemcp.cloudflare.named.hostname"];
+      assert(hostname === "mcp.example.com", `hostname is in the real settings: ${hostname}`);
       assert(!JSON.stringify(userSettings()).includes(FAKE), "the token is not in settings.json");
       assert(r.hint, "the Dashboard route hint is shown and labelled");
-      return { hostname: r.hostname };
+      return { hostname };
     });
   });
 
@@ -219,19 +226,16 @@ try {
     });
   });
 
-  await check("enabling the Named Tunnel without the Access fields is refused on the fields and changes no auth mode", async () => {
-    return withPage(async (p) => {
-      await p.eval(`document.querySelector('${sel("connection.named", "cloudflare.named.enabled")}').click()`);
-      await sleep(600);
-      await p.eval(`document.querySelector('[data-key="save:connection.named"]').click()`);
-      await waitUntil(p, `document.querySelectorAll('[data-form="connection.named"] [data-field] [role=alert]').length >= 2`, 8000, "field errors");
-      const errs = await p.eval(`[...document.querySelectorAll('[data-form="connection.named"] [data-field]:has([aria-invalid="true"])')].map((e) => e.getAttribute('data-field'))`);
-      assert(errs.includes("cloudflare.named.teamDomain") && errs.includes("cloudflare.named.audience") && errs.includes("cloudflare.named.allowedCallers"), JSON.stringify(errs));
-      assert(userSettings()["codemcp.cloudflare.named.enabled"] === undefined, "the tunnel was not enabled");
-      assert(userSettings()["codemcp.cloudflare.named.authMode"] === undefined, "the auth mode was not touched");
-      await p.eval(`document.querySelector('[data-key="cancel:connection.named"]').click()`);
-      return { errs };
-    });
+  await check("turning the Named Tunnel on without the Access fields opens its tab at what is missing and changes no auth mode", async () => {
+    await withPage((p) => p.eval(`document.querySelector('[data-key="cloudflare.named.enable:"]').click()`));
+    const r = await withForm(ed, async (p) => {
+      await waitUntil(p, `!!document.querySelector('[data-field="cloudflare.named.teamDomain"]')`, 10000, "the Access fields");
+      return p.eval(`({ focused: document.activeElement.closest('[data-field]')?.dataset.field ?? null })`);
+    }, 20000);
+    assert(userSettings()["codemcp.cloudflare.named.enabled"] === undefined, "the tunnel was not enabled");
+    assert(userSettings()["codemcp.cloudflare.named.authMode"] === undefined, "the auth mode was not touched");
+    await backToControlCenter();
+    return r;
   });
 
   await check("Authentication is its own page: discovery and client authorization are separate lines, with the sections as chips", async () => {
@@ -266,8 +270,10 @@ try {
     assert(r.pwned === null && r.imgs === 0 && r.scripts === 0, JSON.stringify(r));
     assert(r.value === evil, "the stored text is the value of the input, as text");
     await tab("Cloudflare Named");
-    const r2 = await withPage((p) => p.eval(`({ pwned: window.__pwned ?? null, imgs: document.querySelectorAll('main img').length, area: document.querySelector('${sel("connection.named", "cloudflare.named.allowedOrigins")}').value })`));
-    assert(r2.pwned === null && r2.imgs === 0, JSON.stringify(r2));
+    await editNamed();
+    const r2 = await withForm(ed, (p) => p.eval(`({ pwned: window.__pwned ?? null, imgs: document.querySelectorAll('.cm-editor img').length, area: document.querySelector('[data-field="cloudflare.named.allowedOrigins"]').value })`));
+    assert(r2.pwned === null && r2.imgs === 0 && r2.area === evil, JSON.stringify(r2));
+    await backToControlCenter();
     patchSettings({ "codemcp.openai.tunnelId": null, "codemcp.cloudflare.named.allowedOrigins": null });
     await sleep(1500);
     return { openai: "text", named: "text" };
@@ -341,10 +347,10 @@ try {
       for (const width of [1440, 520]) {
         await resize(ed, width, 900);
         await sleep(800);
-        await check(`${theme} ${route} at ${width}px: no horizontal overflow, Save and Cancel reachable`, async () => {
+        await check(`${theme} ${route} at ${width}px: no horizontal overflow, the main action reachable`, async () => {
           const r = await withPage((p) => p.eval(`(() => {
             const de = document.documentElement;
-            const btn = document.querySelector('[data-key^="save:"]');
+            const btn = document.querySelector(${JSON.stringify(route === "named" ? '[data-key="ui.named.edit:"]' : '[data-key^="save:"]')});
             const br = btn ? btn.getBoundingClientRect() : null;
             return { overflow: de.scrollWidth - de.clientWidth, save: !!btn, saveInside: br ? br.right <= de.clientWidth + 1 && br.left >= 0 : false, w: de.clientWidth };
           })()`));

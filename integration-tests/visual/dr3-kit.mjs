@@ -1,6 +1,7 @@
 // Small page actions for the dr3 flows: keyboard activation, focus, finding a control by its words, Escape, assertions.
-import { evaluate, key, sleep } from "./harness.mjs";
+import { click, evaluate, key, sleep, webviewRect } from "./harness.mjs";
 import { inPage, press } from "./nav.mjs";
+import { tryForm, withForm } from "./dr5-kit.mjs";
 
 export const assert = (ok, message) => { if (!ok) throw new Error(message); };
 export const q = JSON.stringify;
@@ -35,6 +36,29 @@ export async function pressText(ed, css, re, options) {
 export const exists = (ed, selector) => inPage(ed, `!!document.querySelector(${q(selector)})`);
 export const textOf = (ed, selector) => inPage(ed, `document.querySelector(${q(selector)})?.innerText ?? ''`);
 export const mainClass = (ed) => inPage(ed, `document.querySelector('main')?.className ?? ''`);
+
+// ---- the form editor tab -------------------------------------------------------------------------------------------------------
+
+/** Waits until `selector` is on screen in the form editor tab. */
+export async function waitForm(ed, selector = ".cm-editor form", ms = 15000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (await tryForm(ed, (p) => p.eval(`!!document.querySelector(${q(selector)})`))) return true;
+    await sleep(250);
+  }
+  throw new Error(`no ${selector} in a form editor`);
+}
+export const inForm = (ed, expr) => withForm(ed, (p) => p.eval(expr));
+
+/** A real pointer click in the form editor tab, which also gives its frame the keyboard. False when the element is absent. */
+export async function pressForm(ed, selector, { wait = 900 } = {}) {
+  const r = await inForm(ed, `(() => { const e = document.querySelector(${q(selector)}); if (!e) return null; e.scrollIntoView({ block: 'center' }); const b = e.getBoundingClientRect(); return { x: b.x + Math.min(b.width / 2, 40), y: b.y + b.height / 2 }; })()`);
+  if (!r) return false;
+  const frame = await webviewRect(ed);
+  await click(ed, frame.x + r.x, frame.y + r.y);
+  await sleep(wait);
+  return true;
+}
 
 /** The open page dialog's words, or '' when none. */
 export const pageDialog = (ed) => inPage(ed, `[...document.querySelectorAll('[role="alertdialog"], [role="dialog"]')].find((e) => e.getBoundingClientRect().width > 0 && !e.classList.contains('cc-activity'))?.innerText ?? ''`);
