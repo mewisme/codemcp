@@ -109,6 +109,8 @@ pub struct Hub {
     pub plan_sessions: crate::plan_mode::PlanSessions,
     /// Operation registry state: quiescing, stop signals, pending approvals.
     pub ops: crate::operations::Operations,
+    /// File-defined capabilities: sources per window, trust, upstream servers and their published tools.
+    pub(crate) capabilities: crate::capabilities::Capabilities,
     /// Calls that wait for a person outside their request.
     pub(crate) tickets: crate::pending::Tickets,
     /// Workspace switches made outside the editor.
@@ -184,6 +186,7 @@ impl Hub {
         let policy_store = cfg.state_dir.join("permissions.json");
         let tokens = Arc::new(crate::tokens::TokenStore::open(cfg.tokens_path()));
         let plan_sessions_store = cfg.state_dir.join("plan-sessions.json");
+        let trust_store = cfg.state_dir.join("capability-trust.json");
         let account_ttl = u64::try_from(cfg.account_ttl.as_millis()).unwrap_or(u64::MAX);
         let account_origins = cfg.account_origins.clone();
         let hub = Arc::new_cyclic(|weak: &std::sync::Weak<Hub>| Self {
@@ -228,6 +231,7 @@ impl Hub {
             grants: crate::governance::Grants::default(),
             plan_sessions: crate::plan_mode::PlanSessions::open(plan_sessions_store),
             ops: crate::operations::Operations::default(),
+            capabilities: crate::capabilities::Capabilities::open(trust_store),
             tickets: crate::pending::Tickets::default(),
             switches,
             nested: Arc::new(crate::nested::LiveEvals::default()),
@@ -302,6 +306,7 @@ impl Hub {
             }
             let _ = g.coord.window_gone(window);
         }
+        self.capabilities.forget_window(self, window);
         self.trace_forget(window);
         self.viewer_forget(window);
         self.attention.forget(window);
@@ -338,6 +343,9 @@ impl Hub {
         for w in dead {
             g.conns.remove(&w);
         }
+        drop(g);
+        // Every lease change is broadcast: upstream connections and tools of the previous activation end here.
+        self.capabilities.lease_moved(self);
     }
 
     fn snapshot_json(&self) -> Value {
@@ -433,6 +441,9 @@ impl Hub {
             m if m.starts_with("auth.") => self.auth_call(window, m, &req.payload).await,
             m if m.starts_with("tokens.") => self.tokens_call(window, m, &req.payload).await,
             m if m.starts_with("telegram.") => self.telegram_call(window, m, &req.payload).await,
+            m if m.starts_with("capabilities.") => {
+                self.capabilities_call(window, m, &req.payload).await
+            }
             "ingress.setLocalAuth" => self.set_local_auth(&req.payload).await,
             m if m.starts_with("managed.") || m.starts_with("agents.managed.") => {
                 self.managed_call(window, m, &req.payload).await
@@ -1284,6 +1295,49 @@ impl Hub {
         self.ops.unregister_cancel(&keep.operation_id);
         self.settle(&keep, &result, true);
         result
+    }
+
+    /// Runs a call of an upstream server under the same admission and journal as any operation. At the deadline or on
+    /// the person's stop the token is cancelled and the call reports what is known. An effect of unknown fate is
+    /// recorded as such without blocking the workspace (it happened, if at all, at the server).
+    pub(crate) async fn execute_upstream<F, Fut>(
+        self: &Arc<Self>,
+        env: ExecutionEnvelope,
+        run: F,
+    ) -> Result<Value, ProtocolError>
+    where
+        F: FnOnce(ExecutionEnvelope, codemcp_upstream::CancellationToken) -> Fut,
+        Fut: Future<Output = Result<Value, crate::capabilities::Failure>>,
+    {
+        let remaining = self.admit(&env)?;
+        let (operation, effectful) = (env.operation_id.clone(), env.category.is_effectful());
+        let stop = self.ops.register_cancel(&operation);
+        let cancel = codemcp_upstream::CancellationToken::new();
+        let call = run(env, cancel.clone());
+        tokio::pin!(call);
+        let finished = tokio::select! {
+            r = &mut call => Some(r),
+            () = tokio::time::sleep(Duration::from_millis(remaining)) => None,
+            () = stop.notified() => None,
+        };
+        let result = match finished {
+            Some(r) => r,
+            None => {
+                cancel.cancel();
+                call.await
+            }
+        };
+        self.ops.unregister_cancel(&operation);
+        let outcome = match &result {
+            Ok(_) => Outcome::Completed,
+            Err(f) if f.unknown && effectful => Outcome::Uncertain,
+            Err(f) if f.error.code == ErrorCode::Cancelled => Outcome::Cancelled,
+            Err(_) => Outcome::Failed,
+        };
+        let _ = self.lock().coord.finish_operation(&operation, outcome);
+        self.maybe_settle();
+        self.broadcast();
+        result.map_err(|f| f.error)
     }
 
     /// Journals the start of an operation against the current lease (refused when the lease moved).

@@ -42,6 +42,8 @@ pub(crate) struct Owner {
 /// What makes two calls the same call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Key {
+    /// What a dynamic tool was bound to; a call of another binding is another call.
+    pub route: Option<String>,
     pub args: String,
     pub workspace: Option<String>,
     pub generation: i64,
@@ -504,6 +506,7 @@ mod tests {
 
     fn key() -> Key {
         Key {
+            route: None,
             args: "h".into(),
             workspace: Some("ws".into()),
             generation: 1,

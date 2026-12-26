@@ -24,6 +24,8 @@ codemcp-telemetry = { path = "../telemetry" }
 codemcp-browser = { path = "../browser" }
 codemcp-web-agent = { path = "../web-agent" }
 codemcp-mcp = { path = "../mcp" }
+codemcp-capability-config = { path = "../capability-config" }
+codemcp-upstream = { path = "../upstream" }
 codemcp-prompts = { path = "../prompts" }
 codemcp-openai-tunnel = { path = "../openai-tunnel" }
 codemcp-cloudflare = { path = "../cloudflare" }
@@ -56,6 +58,7 @@ widestring = "1"
 windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Threading", "Win32_Storage_FileSystem", "Win32_System_IO"] }
 
 [dev-dependencies]
+codemcp-upstream = { path = "../upstream", features = ["test-support"] }
 codemcp-telegram = { path = "../telegram", features = ["fake"] }
 codemcp-cf-tunnel = { path = "../cf-tunnel", features = ["mock-edge"] }
 rsa = { version = "0.9", features = ["pem", "sha2"] }

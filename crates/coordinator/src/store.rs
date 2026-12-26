@@ -157,6 +157,8 @@ pub enum Outcome {
     Cancelled,
     /// Effects cannot be determined.
     Unknown,
+    /// Effects cannot be determined, but they are outside the workspace (a remote server's): recorded without blocking it.
+    Uncertain,
 }
 
 impl Outcome {
@@ -166,6 +168,7 @@ impl Outcome {
             Outcome::Failed => "failed",
             Outcome::Cancelled => "cancelled",
             Outcome::Unknown => "unknown",
+            Outcome::Uncertain => "uncertain",
         }
     }
 }

@@ -71,6 +71,15 @@ pub fn fingerprint(env: &ExecutionEnvelope) -> String {
         .collect()
 }
 
+/// [`fingerprint`] of a call that is also bound to something outside the envelope: the route of a dynamic tool (server,
+/// definition and schema digests, destination, connection and credential identity).
+pub fn bound_fingerprint(env: &ExecutionEnvelope, route: &str) -> String {
+    Sha256::digest(format!("{}\n{route}", fingerprint(env)).as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 fn args_hash(args: &Value) -> String {
     let bytes = serde_json::to_vec(args).unwrap_or_default();
     Sha256::digest(bytes)

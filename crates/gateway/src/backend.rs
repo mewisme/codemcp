@@ -1,9 +1,10 @@
 //! Connects the MCP dispatcher to the hub: binds every call to the lease that is current when the request is admitted
 //! and sends it to exactly that window. Handoffs after this point fail the call; they never redirect it.
 
+use crate::capabilities::Route;
 use crate::governance::{
     AuditEvent, Decision, RateLimiter, approval_preview, approval_subject, audit_args_fingerprint,
-    fingerprint, grant_label, needs_approval, parse_answer, review, summary,
+    bound_fingerprint, fingerprint, grant_label, needs_approval, parse_answer, review, summary,
 };
 use crate::hub::Hub;
 use crate::nested::{LiveEval, is_bridge_refused, parent_gone};
@@ -170,8 +171,9 @@ impl HubBackend {
         env: &ExecutionEnvelope,
         parent: Option<&LiveEval>,
         ticket: Option<&Ticket>,
+        route: Option<&Route>,
     ) -> Result<&'static str, ProtocolError> {
-        let answer = self.ask_owner(ctx, env, parent, ticket).await;
+        let answer = self.ask_owner(ctx, env, parent, ticket, route).await;
         // A call a standing grant covers shows no prompt, so there is nothing to count.
         if !matches!(answer, Ok("grant")) {
             self.hub
@@ -187,12 +189,17 @@ impl HubBackend {
         env: &ExecutionEnvelope,
         parent: Option<&LiveEval>,
         ticket: Option<&Ticket>,
+        route: Option<&Route>,
     ) -> Result<&'static str, ProtocolError> {
-        if self.hub.grants.covers(env) {
+        // No session grant is ever offered for a dynamic tool, so none can cover one.
+        if route.is_none() && self.hub.grants.covers(env) {
             return Ok("grant");
         }
         let grant_epoch = self.hub.grants.epoch();
-        let fp = fingerprint(env);
+        let fp = match route {
+            Some(r) => bound_fingerprint(env, &r.identity()),
+            None => fingerprint(env),
+        };
         let approval_id = self.next("apr");
         // A caller that can wait outside its request gives the person more time; a call made by code never outlives
         // the call that runs the code.
@@ -207,7 +214,10 @@ impl HubBackend {
         }
         let asked_ms = now_ms();
         let expires_ms = asked_ms + u64::try_from(ttl.as_millis()).unwrap_or(0);
-        let mut lines = summary(&env.tool, &env.args, self.reviewers());
+        let mut lines = match route {
+            Some(r) => r.summary(&env.args)?,
+            None => summary(&env.tool, &env.args, self.reviewers()),
+        };
         if let Some(parent) = &env.parent_operation_id {
             // The page shows what the person is deciding: this is a separate decision from the one that let the code
             // run, and the code can never have it made for it.
@@ -467,6 +477,11 @@ impl HubBackend {
         let mut same = args.clone();
         let _ = take_meta(&mut same, "intent");
         let key = Key {
+            route: tool
+                .is_dynamic()
+                .then(|| self.hub.capabilities.route(&tool).ok())
+                .flatten()
+                .map(|r| r.identity()),
             args: audit_args_fingerprint(&same),
             workspace: lease.as_ref().and_then(|l| l.workspace_identity.clone()),
             generation: lease.map_or(0, |l| l.generation),
@@ -574,15 +589,16 @@ impl HubBackend {
                     "the workspace is being released; no new work is accepted",
                 ));
             }
-            // Everything below is the pipeline of native tools, chosen by name. A dynamic tool is dispatched only by a
-            // route of its own, and there is none: it is refused before anything is asked or run.
-            if tool.is_dynamic() {
-                return Err(ProtocolError::new(
-                    ErrorCode::UnsupportedCapability,
-                    "no route is available for this tool",
-                ));
-            }
-            if let Some(m) = crate::tools::alias_conflict(&args) {
+            // What is chosen by name below applies to native tools only. A dynamic tool is bound to the route it was
+            // published with and goes through every gate here like any other call; without one it is refused.
+            let upstream = if tool.is_dynamic() {
+                Some(self.hub.capabilities.route(tool)?)
+            } else {
+                None
+            };
+            if upstream.is_none()
+                && let Some(m) = crate::tools::alias_conflict(&args)
+            {
                 return Err(ProtocolError::new(ErrorCode::InvalidRequest, m));
             }
             let managed_rt = self.hub.managed();
@@ -606,7 +622,11 @@ impl HubBackend {
             {
                 agent = Some((a.agent_id.clone(), a.attempt));
             }
-            let route = crate::managed::tools::route(&tool.name, &args)?;
+            let route = if upstream.is_some() {
+                crate::managed::tools::Route::Host
+            } else {
+                crate::managed::tools::route(&tool.name, &args)?
+            };
             match &caller_kind {
                 crate::managed::tools::Caller::Child(a) => {
                     crate::managed_authority::authorize(&tool.name, tool.category, &args, a)?;
@@ -654,6 +674,15 @@ impl HubBackend {
                 return local;
             }
             let mut env = self.bind(ctx, tool, args)?;
+            if let Some(r) = &upstream {
+                if !r.bound_to(&env.workspace_identity, env.activation_generation) {
+                    return Err(ProtocolError::new(
+                        ErrorCode::WorkspaceChanged,
+                        "the workspace changed after this tool was listed",
+                    ));
+                }
+                env.deadline_unix_ms = now_ms() + r.timeout_ms();
+            }
             if let crate::managed::tools::Caller::Child(a) | crate::managed::tools::Caller::Draining(a) =
                 &caller_kind
             {
@@ -752,8 +781,12 @@ impl HubBackend {
                 &crate::operations::safe_summary(&tool.name, &env.args),
             );
             if needs_approval(tool.category, &tool.name) {
-                review(&tool.name, &env.args, self.reviewers())
-                    .map_err(|m| ProtocolError::new(ErrorCode::InvalidRequest, m))?;
+                match &upstream {
+                    // Refused here, before anything is asked, when it cannot be shown completely.
+                    Some(r) => drop(r.summary(&env.args)?),
+                    None => review(&tool.name, &env.args, self.reviewers())
+                        .map_err(|m| ProtocolError::new(ErrorCode::InvalidRequest, m))?,
+                }
                 let mode = self.hub.policy.mode(&env.workspace_identity);
                 policy_mode = mode.id();
                 approval = "denied";
@@ -773,8 +806,14 @@ impl HubBackend {
                             && matches!(caller_kind, crate::managed::tools::Caller::Normal)
                             && managed_rt.as_ref().is_some_and(|rt| rt.claim_window_open()) =>
                     {
-                        self.approve(ctx, &env, parent.map(Arc::as_ref), ticket.map(Arc::as_ref))
-                            .await?
+                        self.approve(
+                            ctx,
+                            &env,
+                            parent.map(Arc::as_ref),
+                            ticket.map(Arc::as_ref),
+                            upstream.as_deref(),
+                        )
+                        .await?
                     }
                     crate::policy::Verdict::Auto => "auto",
                     crate::policy::Verdict::Ask | crate::policy::Verdict::Allow => {
@@ -790,12 +829,21 @@ impl HubBackend {
                                 },
                             );
                         }
-                        self.approve(ctx, &env, parent.map(Arc::as_ref), ticket.map(Arc::as_ref))
-                            .await?
+                        self.approve(
+                            ctx,
+                            &env,
+                            parent.map(Arc::as_ref),
+                            ticket.map(Arc::as_ref),
+                            upstream.as_deref(),
+                        )
+                        .await?
                     }
                 };
                 // The wait for the user must not eat the call's own time budget.
-                env.deadline_unix_ms = now_ms() + deadline_ms(&tool.name, &env.args);
+                env.deadline_unix_ms = now_ms()
+                    + upstream
+                        .as_ref()
+                        .map_or_else(|| deadline_ms(&tool.name, &env.args), |r| r.timeout_ms());
                 if let Some(p) = parent {
                     // ...but a call of an eval cell never outlives the eval call, and a decision made after the eval ended
                     // is not carried out.
@@ -818,6 +866,10 @@ impl HubBackend {
             }
             // The same for the token the caller authenticated with: an approval never outlives it.
             self.hub.authorize(ctx, tool.category)?;
+            // Nor the binding it was given for: trust, definition, connection and credential are still the ones shown.
+            if let Some(r) = &upstream {
+                self.hub.capabilities.ensure_current(&tool.name, r)?;
+            }
             // From here the call is dispatched. It is finished and audited by a task of its own, so a caller that
             // disconnects (or a tunnel deadline that drops this future) can neither leave the operation open in the
             // coordinator nor skip the audit record.
@@ -860,6 +912,11 @@ impl HubBackend {
             let live = (tool.name == "execute" && parent.is_none())
                 .then(|| self.hub.nested.begin(&env, ctx, ticket.cloned()));
             let parent_audit = parent_id.clone();
+            let reported = if upstream.is_some() {
+                "mcp".into()
+            } else {
+                tool.name.clone()
+            };
             let (name, category, principal, op, generation, approval, fp) = (
                 tool.name.clone(),
                 tool.category.as_str(),
@@ -871,7 +928,14 @@ impl HubBackend {
             );
             let task = tokio::spawn(async move {
                 let _live = live;
-                let r = if plan_enter {
+                let r = if let Some(route) = upstream {
+                    hub.execute_upstream(env, move |env, cancel| async move {
+                        match &*route {
+                            Route::Upstream(u) => u.call(env.args, env.category, cancel).await,
+                        }
+                    })
+                    .await
+                } else if plan_enter {
                     let (hub2, ctx2) = (Arc::clone(&hub), ctx_task.clone());
                     hub.execute_local(env, move |env| async move {
                         let value = hub2.plan_sessions.enter(&ctx2, &env.workspace_identity, &enter_admit)?;
@@ -918,7 +982,7 @@ impl HubBackend {
                     rt.cancel_agents(&ctx_task, &g.agents());
                 }
                 trace_finish(&span_task, &name, started, sensitive, &r);
-                hub.telemetry.operation(&name, category, r.as_ref().map(|_| ()).map_err(|e| e.code), started.elapsed());
+                hub.telemetry.operation(&reported, category, r.as_ref().map(|_| ()).map_err(|e| e.code), started.elapsed());
                 hub.audit.record(AuditEvent {
                     seq: 0,
                     at_unix_ms: now_ms(),
@@ -950,14 +1014,17 @@ impl HubBackend {
         }
         .await;
         let mut result = result;
+        // The result of a dynamic tool is the upstream's: nothing of the gateway is written into it.
         if parent.is_none()
             && generation != 0
+            && !tool.is_dynamic()
             && let Ok(v) = &mut result
             && let Some(w) = self.hub.switches.owed(&ctx.caller, generation, false)
         {
             crate::switch::annotate(v, &w);
         }
-        if let (Ok(v), Some(g)) = (&mut result, &plan_gate)
+        if !tool.is_dynamic()
+            && let (Ok(v), Some(g)) = (&mut result, &plan_gate)
             && self.hub.plan_sessions.take_notice(g)
             && let Some(sc) = v
                 .get_mut("structuredContent")
@@ -1250,8 +1317,11 @@ impl HubBackend {
                 "workspace host returned malformed content",
             ));
         }
+        let dynamic = tool.is_dynamic();
         let mut structured = payload.get("structuredContent").cloned();
-        if let Some(o) = structured.as_mut().and_then(Value::as_object_mut) {
+        if let Some(o) = structured.as_mut().and_then(Value::as_object_mut)
+            && !dynamic
+        {
             o.remove("_task");
         }
         if starts_agent
@@ -1263,7 +1333,10 @@ impl HubBackend {
         {
             parent.note_agent(id);
         }
-        let out = json!({"content": content, "structuredContent": structured});
+        let mut out = json!({"content": content, "structuredContent": structured});
+        if dynamic {
+            out["isError"] = json!(payload.get("isError") == Some(&Value::Bool(true)));
+        }
         // A frame over the limit would be dropped by the connection and leave the host waiting for nothing.
         if out.to_string().len() > codemcp_protocol::MAX_FRAME_BYTES - 8192 {
             return Err(ProtocolError::new(

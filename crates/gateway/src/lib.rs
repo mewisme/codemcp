@@ -9,6 +9,7 @@ pub mod attention;
 pub(crate) mod auth;
 pub mod backend;
 pub mod browser_tools;
+mod capabilities;
 pub(crate) mod client_catalogs;
 pub mod cloudflare;
 pub mod config;

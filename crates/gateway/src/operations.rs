@@ -230,6 +230,8 @@ fn call_view(r: &OpRow, s: &Scope) -> Value {
     let state = match (r.state.as_str(), r.cancel_requested) {
         ("dispatched", true) => "cancel_requested",
         ("dispatched", false) => "running",
+        // Shown like any unknown outcome; only an open one blocks the workspace.
+        ("uncertain", _) => "unknown",
         (other, _) => other,
     };
     let (cancellable, why) = if r.state == "dispatched" && current && !r.cancel_requested {
@@ -240,6 +242,11 @@ fn call_view(r: &OpRow, s: &Scope) -> Value {
             Some(
                 "Its outcome is unknown. Check the result yourself, then reconcile the workspace.",
             ),
+        )
+    } else if r.state == "uncertain" {
+        (
+            false,
+            Some("Its outcome is unknown. Check the result yourself before repeating it."),
         )
     } else if r.cancel_requested && r.state == "dispatched" {
         (
@@ -274,7 +281,11 @@ fn call_view(r: &OpRow, s: &Scope) -> Value {
         "stopDisabledReason": why,
         "parentId": r.parent_op,
         "owner": "mcp",
-        "outcome": match r.state.as_str() { "completed" | "failed" | "cancelled" | "unknown" | "reconciled" => Some(r.state.clone()), _ => None },
+        "outcome": match r.state.as_str() {
+            "completed" | "failed" | "cancelled" | "unknown" | "reconciled" => Some(r.state.as_str()),
+            "uncertain" => Some("unknown"),
+            _ => None,
+        },
         "confirmed": if matches!(r.state.as_str(), "completed" | "failed" | "cancelled") { Some(true) } else { None },
     })
 }

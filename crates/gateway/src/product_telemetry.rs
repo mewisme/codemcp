@@ -140,6 +140,15 @@ fn post() -> Post {
     })
 }
 
+/// The tool name a report may carry: names of dynamic tools hold the user's server and tool names.
+fn reported_tool(tool: Option<&Value>) -> Value {
+    match tool.and_then(Value::as_str) {
+        Some(t) if codemcp_mcp::is_dynamic_name(t) => json!("mcp"),
+        Some(t) => json!(t),
+        None => Value::Null,
+    }
+}
+
 fn text(p: &Value, key: &str, max: usize) -> Result<Option<String>, ProtocolError> {
     match p.get(key) {
         None | Some(Value::Null) => Ok(None),
@@ -301,7 +310,7 @@ impl ProductTelemetry {
                     .iter()
                     .map(|e| {
                         json!({
-                            "atUnixMs": e.get("atUnixMs"), "tool": e.get("tool"), "category": e.get("category"),
+                            "atUnixMs": e.get("atUnixMs"), "tool": reported_tool(e.get("tool")), "category": e.get("category"),
                             "approval": e.get("approval"), "mode": e.get("mode"), "outcome": e.get("outcome"),
                             "durationMs": e.get("durationMs"),
                         })
