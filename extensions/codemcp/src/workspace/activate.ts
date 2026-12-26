@@ -157,6 +157,7 @@ export function createWorkspaceRuntime(context: vscode.ExtensionContext): Worksp
     files: vscodeFileAccess(),
     editor: vscodeEditor(context.subscriptions),
     home: os.homedir(),
+    capabilitiesEnabled: () => vscode.workspace.getConfiguration("codemcp").get<boolean>("capabilities.enabled", true),
     scratch: path.join(context.globalStorageUri.fsPath, "scratch"),
     agents,
     memory: (identity) => openMemory(identity),

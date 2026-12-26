@@ -17,7 +17,7 @@ export type CapHealth = (typeof HEALTH_STATES)[number];
 export const AUTH_TYPES = ["none", "bearer", "header", "env", "oauth"] as const;
 export type CapAuthType = (typeof AUTH_TYPES)[number];
 export const CREDENTIAL_STATES = ["none", "missing", "configured", "expired"] as const;
-export const DEFINITION_KINDS = ["rule", "prompt", "agent", "tool", "workflow", "profile", "bundle"] as const;
+export const DEFINITION_KINDS = ["rule", "prompt", "agent", "tool", "workflow", "profile", "bundle", "plugin"] as const;
 export type CapKind = (typeof DEFINITION_KINDS)[number];
 
 export interface CapSource { scope: CapScope; root?: number; path: string; pointer: string }
@@ -58,6 +58,8 @@ export interface CapServer {
   counts: { tools: number; resources: number; prompts: number };
   checkedAtUnixMs?: number;
   review?: CapReview;
+  /** Disabled by this window for its session; nothing on disk changed. */
+  sessionDisabled: boolean;
 }
 
 export interface CapDefinition {
@@ -72,6 +74,8 @@ export interface CapDefinition {
   shadowed: CapSource[];
   description: string;
   trust?: CapTrust;
+  /** The exact definition a trust decision of a tool or workflow covers; only for the question, never for a page. */
+  review?: string;
 }
 
 export interface CapDiagnostic { severity: "error" | "warning" | "info"; code: string; message: string; path: string; pointer?: string }
@@ -81,12 +85,28 @@ export interface CapSnapshot {
   servers: CapServer[];
   definitions: CapDefinition[];
   diagnostics: CapDiagnostic[];
-  profile: { active?: string; available: string[] };
+  /** The workspace default, what was chosen for single callers (`byPrincipal`), and the callers seen lately. */
+  profile: { active?: string; byPrincipal: Record<string, string>; principals: string[]; available: string[] };
   /** Entries the gateway sent that could not be read. */
   dropped: number;
 }
 
-export interface CapTool { exposed: string; original: string; alias: string; description: string; category: string; schema: string; annotations: string }
+export const TOOL_ORIGINS = ["native", "upstream", "custom", "workflow"] as const;
+export type CapOrigin = (typeof TOOL_ORIGINS)[number];
+export interface CapTool {
+  exposed: string;
+  /** The server's own name of an upstream tool, and its alias; empty for the others. */
+  original: string;
+  alias: string;
+  origin: CapOrigin;
+  description: string;
+  category: string;
+  /** Whether callers of this window see it now, and what keeps them from it. */
+  visible: boolean;
+  hiddenBy?: "profile" | "sessionDisabled";
+  schema: string;
+  annotations: string;
+}
 export interface CapToolList { tools: CapTool[]; /** More exist than were read. */ partial: boolean }
 
 export const MAX_SERVERS = 256;
@@ -204,7 +224,31 @@ function server(v: unknown): CapServer | undefined {
     shadowed: sources(v["shadowed"]),
     auth: { type: oneOf(AUTH_TYPES, a["type"]) ?? "none", credential: oneOf(CREDENTIAL_STATES, a["credential"]) ?? "none" },
     counts: { tools: count(c["tools"]), resources: count(c["resources"]), prompts: count(c["prompts"]) },
+    sessionDisabled: v["sessionDisabled"] === true,
     ...(typeof checked === "number" && Number.isSafeInteger(checked) && checked > 0 ? { checkedAtUnixMs: checked } : {}),
+  };
+}
+
+/** Kept whole or not at all: a trust question never shows a part of what is digested. */
+function definitionReview(v: unknown): string | undefined {
+  if (!isObject(v)) return undefined;
+  const all = JSON.stringify(v, null, 2);
+  return all.length <= MAX_REVIEW ? all : undefined;
+}
+
+/** An inbound caller id: opaque and sent back as it is, so it is never cleaned, only refused when it cannot be shown. */
+// eslint-disable-next-line no-control-regex
+const principal = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= 200 && !/[\u0000-\u001f\u007f]/.test(v);
+
+function profileState(v: unknown): CapSnapshot["profile"] {
+  const p = isObject(v) ? v : {};
+  const name = (x: unknown): x is string => typeof x === "string" && DEFINITION_NAME.test(x);
+  const byPrincipal = Object.fromEntries(Object.entries(isObject(p["byPrincipal"]) ? p["byPrincipal"] : {}).slice(0, 256).filter((e): e is [string, string] => principal(e[0]) && name(e[1])));
+  return {
+    ...(name(p["active"]) ? { active: p["active"] } : {}),
+    byPrincipal,
+    principals: list(p["principals"], 256).filter(principal),
+    available: list(p["available"], 64).filter(name),
   };
 }
 
@@ -217,7 +261,9 @@ function definition(v: unknown): CapDefinition | undefined {
   const from = source(v["source"]);
   if (!kind || !scope || !state || !from || typeof name !== "string" || !DEFINITION_NAME.test(name)) return undefined;
   const trust = oneOf(TRUST_STATES, v["trust"]);
+  const shown = kind === "tool" || kind === "workflow" ? definitionReview(v["review"]) : undefined;
   return {
+    ...(shown !== undefined ? { review: shown } : {}),
     kind, name,
     ...(typeof exposed === "string" && EXPOSED.test(exposed) ? { exposed } : {}),
     ...rootOf(v["root"]), scope, state,
@@ -250,10 +296,7 @@ export function parseSnapshot(raw: unknown): CapSnapshot | undefined {
   const servers = all(raw["servers"], MAX_SERVERS, server);
   const definitions = all(raw["definitions"], MAX_DEFINITIONS, definition);
   const diagnostics = all(raw["diagnostics"], MAX_DIAGNOSTICS, diagnostic);
-  const p = isObject(raw["profile"]) ? raw["profile"] : {};
-  const names = list(p["available"], 64).filter((n): n is string => typeof n === "string" && DEFINITION_NAME.test(n));
-  const active = typeof p["active"] === "string" && DEFINITION_NAME.test(p["active"]) ? p["active"] : undefined;
-  return { revision: text(raw["revision"], 100), servers, definitions, diagnostics, profile: { ...(active !== undefined ? { active } : {}), available: names }, dropped };
+return { revision: text(raw["revision"], 100), servers, definitions, diagnostics, profile: profileState(raw["profile"]), dropped };
 }
 
 const pretty = (v: unknown): string => {
@@ -265,9 +308,12 @@ const pretty = (v: unknown): string => {
 function tool(v: unknown): CapTool | undefined {
   if (!isObject(v)) return undefined;
   const { exposed, alias } = v;
+  const origin = oneOf(TOOL_ORIGINS, v["origin"]);
   const original = text(v["original"], 128);
-  if (typeof exposed !== "string" || !EXPOSED.test(exposed) || typeof alias !== "string" || !SERVER_ALIAS.test(alias) || !original) return undefined;
-  return { exposed, original, alias, description: text(v["description"], 600), category: text(v["category"], 40), schema: pretty(v["inputSchema"]), annotations: pretty(v["annotations"]) };
+  const named = typeof alias === "string" && SERVER_ALIAS.test(alias) ? alias : "";
+  if (typeof exposed !== "string" || !EXPOSED.test(exposed) || !origin || (origin === "upstream" && (!named || !original))) return undefined;
+  const why = oneOf(["profile", "sessionDisabled"] as const, v["hiddenBy"]);
+  return { exposed, original, alias: named, origin, description: text(v["description"], 600), category: text(v["category"], 40), visible: v["visible"] === true, ...(why ? { hiddenBy: why } : {}), schema: pretty(v["inputSchema"]), annotations: pretty(v["annotations"]) };
 }
 
 /** One page of `capabilities.tools`. */
@@ -277,12 +323,12 @@ export function parseToolPage(raw: unknown): { tools: CapTool[]; nextCursor?: st
   return { tools: list(raw["tools"], MAX_TOOLS).flatMap((t) => tool(t) ?? []), ...(typeof cursor === "string" && cursor.length > 0 && cursor.length <= 512 ? { nextCursor: cursor } : {}) };
 }
 
-/** Reads the tool pages the gateway offers, up to a bound; a page it cannot read is an error, not an empty list. */
+/** Reads the tool pages of every origin the gateway offers, up to a bound; a page it cannot read is an error, not an empty list. */
 export async function readTools(request: (method: string, payload: Record<string, unknown>) => Promise<unknown>, alias?: string): Promise<CapToolList | undefined> {
   const tools: CapTool[] = [];
   let cursor: string | undefined;
   for (let page = 0; page < 16; page++) {
-    const next = parseToolPage(await request("capabilities.tools", { ...(alias !== undefined ? { alias } : {}), ...(cursor !== undefined ? { cursor } : {}) }));
+    const next = parseToolPage(await request("capabilities.tools", { origin: "all", ...(alias !== undefined ? { alias } : {}), ...(cursor !== undefined ? { cursor } : {}) }));
     if (!next) return undefined;
     tools.push(...next.tools);
     cursor = next.nextCursor;
@@ -294,11 +340,15 @@ export async function readTools(request: (method: string, payload: Record<string
 /** One server entry of a `capabilities.lock.json`. */
 export interface CapLock { scope: CapScope; root?: number; id: string; definitionDigest: string; package?: string }
 
-const LOCK_PATHS: Record<string, CapScope> = { "capabilities.lock.json": "global", ".agents/capabilities.lock.json": "project", ".cm/capabilities.lock.json": "projectLocal" };
+export const LOCK_PATHS: Record<string, CapScope> = { "capabilities.lock.json": "global", ".agents/capabilities.lock.json": "project", ".cm/capabilities.lock.json": "projectLocal" };
+export const BUNDLE_KEY = "bundle:";
 
-/** The server entries of the lockfiles among the discovered sources. A lockfile that cannot be read has no entries. */
-export function parseLocks(files: readonly { path: string; root?: number; content: string }[]): CapLock[] {
-  const out: CapLock[] = [];
+/** An installed bundle as its lockfile records it: the files it wrote and their digests. */
+export interface CapBundle { scope: CapScope; root?: number; name: string; files: Record<string, string> }
+
+type LockFile = { path: string; root?: number; content: string };
+
+function* lockEntries(files: readonly LockFile[]): Generator<{ scope: CapScope; root?: number; key: string; entry: Json }> {
   for (const file of files) {
     const scope = LOCK_PATHS[file.path];
     if (!scope) continue;
@@ -308,20 +358,39 @@ export function parseLocks(files: readonly { path: string; root?: number; conten
     } catch {
       continue;
     }
-    const entries = isObject(doc) && isObject(doc["entries"]) ? Object.entries(doc["entries"]).slice(0, MAX_SERVERS) : [];
-    for (const [key, entry] of entries) {
-      const id = key.startsWith("mcpServer:") ? key.slice("mcpServer:".length) : "";
-      if (!SERVER_ID.test(id) || !isObject(entry)) continue;
-      const definitionDigest = digestIn(entry["definitionDigest"]);
-      if (!definitionDigest) continue;
-      const pack = isObject(entry["package"]) ? entry["package"] : {};
-      const name = text(pack["name"], 214);
-      const version = text(pack["version"], 64);
-      out.push({ scope, ...rootOf(file.root), id, definitionDigest, ...(name && version ? { package: `${name}@${version}` } : {}) });
-    }
+    const entries = isObject(doc) && isObject(doc["entries"]) ? Object.entries(doc["entries"]).slice(0, MAX_SERVERS * 2) : [];
+    for (const [key, entry] of entries) if (isObject(entry)) yield { scope, ...rootOf(file.root), key, entry };
+  }
+}
+
+/** The server entries of the lockfiles among the discovered sources. A lockfile that cannot be read has no entries. */
+export function parseLocks(files: readonly LockFile[]): CapLock[] {
+  const out: CapLock[] = [];
+  for (const { key, entry, ...at } of lockEntries(files)) {
+    const id = key.startsWith("mcpServer:") ? key.slice("mcpServer:".length) : "";
+    const definitionDigest = digestIn(entry["definitionDigest"]);
+    if (!SERVER_ID.test(id) || !definitionDigest) continue;
+    const pack = isObject(entry["package"]) ? entry["package"] : {};
+    const name = text(pack["name"], 214);
+    const version = text(pack["version"], 64);
+    out.push({ ...at, id, definitionDigest, ...(name && version ? { package: `${name}@${version}` } : {}) });
   }
   return out;
 }
+
+export function parseInstalledBundles(files: readonly LockFile[]): CapBundle[] {
+  const out: CapBundle[] = [];
+  for (const { key, entry, ...at } of lockEntries(files)) {
+    const name = key.startsWith(BUNDLE_KEY) ? key.slice(BUNDLE_KEY.length) : "";
+    const listed = isObject(entry["files"]) ? Object.entries(entry["files"]) : [];
+    if (!DEFINITION_NAME.test(name) || !listed.every(([path, digest]) => relativePath(path) !== undefined && digestIn(digest) !== "")) continue;
+    out.push({ ...at, name, files: Object.fromEntries(listed) as Record<string, string> });
+  }
+  return out;
+}
+
+/** The id the page uses for an installed bundle. */
+export const bundleKey = (b: Pick<CapBundle, "scope" | "name" | "root">): string => `${b.scope}:${b.name}${b.root === undefined ? "" : `:${b.root}`}`;
 
 export interface CapPrompt { alias: string; name: string; description: string; arguments: string[] }
 export interface CapResource { alias: string; uri: string; name: string; description: string; mimeType: string; template: boolean }

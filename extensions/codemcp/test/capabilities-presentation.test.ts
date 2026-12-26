@@ -6,13 +6,14 @@ import type { UiState } from "../src/ui/models.js";
 import { decodeWebviewMessage } from "../src/ui/presentation/protocol.js";
 import { applyUi, knownTarget } from "../src/ui/presentation/targets.js";
 import { CAP_TABS } from "../src/ui/presentation/capabilities-page.js";
+import { visible } from "../src/ui/escape.js";
 import { rawDefinition, rawServer, rawSnapshot } from "./support/capabilities.js";
 import { state } from "./support/ui-state.js";
 
 const snapshot = (over: Record<string, unknown> = {}) => parseSnapshot(rawSnapshot(over))!;
 const st = (over: Record<string, unknown> = {}) => state({ capSnapshot: snapshot(over) });
 const flat = (bs: Block[]): Block[] => bs.flatMap((b) => (b.t === "split" ? [b, ...flat(b.primary), ...flat(b.detail)] : [b]));
-const page = (s: UiState, over: Partial<ViewState> = {}) => pageOf("capabilities", s, { ...freshView(), ...over });
+const page = (s: UiState, over: Partial<ViewState> = {}) => pageOf("capabilities", s, { ...freshView(), capTab: "servers", ...over });
 const actions = (bs: Block[]): string[] => flat(bs).flatMap((b) => (b.t === "buttons" ? [...b.items, ...(b.menu ?? [])].map((x) => x.action ?? "") : []));
 
 describe("a hostile snapshot", () => {
@@ -38,7 +39,7 @@ describe("a hostile snapshot", () => {
   });
 
   it("bounds tool schemas and refuses unusable tool names", () => {
-    const tool = { exposed: "mcp__docs_a", original: "a", alias: "docs", description: "d", category: "read", inputSchema: { big: "y".repeat(50_000) } };
+    const tool = { origin: "upstream", visible: true, exposed: "mcp__docs_a", original: "a", alias: "docs", description: "d", category: "read", inputSchema: { big: "y".repeat(50_000) } };
     const out = parseToolPage({ tools: [tool, { ...tool, exposed: "has space" }] })!;
     expect(out.tools).toHaveLength(1);
     expect(out.tools[0]!.schema.length).toBeLessThan(8100);
@@ -109,7 +110,7 @@ describe("targets from the page", () => {
 
 describe("the tool search", () => {
   it("filters by name and description", () => {
-    const tools = [{ exposed: "mcp__docs_search", original: "search", alias: "docs", description: "Find pages", category: "read", schema: "", annotations: "" }, { exposed: "mcp__docs_write", original: "write", alias: "docs", description: "Change a page", category: "network", schema: "", annotations: "" }];
+    const tools = [{ exposed: "mcp__docs_search", original: "search", alias: "docs", origin: "upstream" as const, visible: true, description: "Find pages", category: "read", schema: "", annotations: "" }, { exposed: "mcp__docs_write", original: "write", alias: "docs", origin: "upstream" as const, visible: false, hiddenBy: "profile" as const, description: "Change a page", category: "network", schema: "", annotations: "" }];
     const s = state({ capSnapshot: snapshot(), capTools: { tools, partial: false } });
     const rows = (capQuery: string) => page(s, { capTab: "tools", capQuery }).blocks.flatMap((b) => (b.t === "rows" ? b.items.map((r) => r.title) : []));
     expect(rows("")).toHaveLength(2);
@@ -133,5 +134,32 @@ describe("what the server offers and what the lockfile says", () => {
     expect(text).not.toMatch(/hunter2|not-mine/);
     expect(text).toContain("docs-mcp@4.0.0");
     expect(text).toContain("differs from the definition");
+  });
+});
+
+describe("the overview", () => {
+  it("lists what needs the person and goes to it", () => {
+    const s = st({ servers: [rawServer({ trust: "changed" }), rawServer({ id: "ok", alias: "ok" })], definitions: [rawDefinition({ kind: "plugin", name: "lint", exposed: undefined, state: "disabled", trust: undefined })] });
+    const rows = flat(page(s, { capTab: "overview" }).blocks).flatMap((b) => (b.t === "rows" ? b.items : []));
+    expect(rows.map((r) => r.title)).toEqual(["docs"]);
+    expect(applyUi("capabilities-select", rows[0]!.go!.target!, s, { ...freshView(), capSelected: "docs" })).toMatchObject({ capTab: "servers", capSelected: "docs" });
+  });
+
+  it("says that the infrastructure is off", () => {
+    const s = state({ capSnapshot: snapshot(), capSecrets: { saved: [], issues: [], enabled: false } });
+    for (const capTab of CAP_TABS) expect(flat(page(s, { capTab }).blocks).some((b) => b.t === "banner" && b.title === "Capabilities are off"), capTab).toBe(true);
+  });
+
+  it("keeps a session disabled server from being connected", () => {
+    const got = actions(page(st({ servers: [rawServer({ health: "stopped", sessionDisabled: true })] })).blocks);
+    expect(got).toContain("capabilities.server.sessionEnable");
+    expect(got).not.toContain("capabilities.server.connect");
+  });
+});
+
+describe("text that could hide or reorder", () => {
+  it("shows every character the gateway refuses, and keeps tabs and line ends", () => {
+    for (const c of ["\u00ad", "\u061c", "\u180e", "\u200b", "\u2028", "\u2029", "\u202e", "\u2060", "\u2064", "\u2066", "\ufeff", "\u0085", "\r"]) expect(visible(`a${c}b`)).toMatch(/^a⟦U\+[0-9A-F]{4}⟧b$/);
+    expect(visible("a\tb\r\nc\n")).toBe("a\tb\r\nc\n");
   });
 });

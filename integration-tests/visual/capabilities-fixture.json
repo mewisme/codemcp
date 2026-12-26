@@ -4,6 +4,13 @@
     "dropped": 0,
     "profile": {
       "active": "review",
+      "byPrincipal": {
+        "chatgpt": "review"
+      },
+      "principals": [
+        "chatgpt",
+        "claude"
+      ],
       "available": [
         "review"
       ]
@@ -42,7 +49,8 @@
           "resources": 3,
           "prompts": 1
         },
-        "checkedAtUnixMs": 1766800000000
+        "checkedAtUnixMs": 1766800000000,
+        "sessionDisabled": false
       },
       {
         "id": "invalid",
@@ -70,7 +78,8 @@
           "resources": 0,
           "prompts": 0
         },
-        "reason": "transport: expected stdio or streamableHttp"
+        "reason": "transport: expected stdio or streamableHttp",
+        "sessionDisabled": false
       },
       {
         "id": "disabled",
@@ -97,7 +106,8 @@
           "tools": 0,
           "resources": 0,
           "prompts": 0
-        }
+        },
+        "sessionDisabled": false
       },
       {
         "id": "untrusted",
@@ -124,7 +134,8 @@
           "tools": 0,
           "resources": 0,
           "prompts": 0
-        }
+        },
+        "sessionDisabled": false
       },
       {
         "id": "needs-auth",
@@ -151,7 +162,8 @@
           "tools": 0,
           "resources": 0,
           "prompts": 0
-        }
+        },
+        "sessionDisabled": false
       },
       {
         "id": "incompatible",
@@ -179,7 +191,8 @@
           "resources": 0,
           "prompts": 0
         },
-        "reason": "server supports only 2025-06-18"
+        "reason": "server supports only 2025-06-18",
+        "sessionDisabled": false
       },
       {
         "id": "very-long-server-name-for-wrapping",
@@ -206,7 +219,8 @@
           "tools": 0,
           "resources": 0,
           "prompts": 0
-        }
+        },
+        "sessionDisabled": false
       }
     ],
     "definitions": [
@@ -286,6 +300,21 @@
         },
         "shadowed": [],
         "description": "Docs rules and server."
+      },
+      {
+        "kind": "plugin",
+        "name": "release-helper",
+        "scope": "project",
+        "state": "disabled",
+        "digest": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "source": {
+          "scope": "project",
+          "root": 0,
+          "path": ".agents/plugins/release-helper.json",
+          "pointer": ""
+        },
+        "shadowed": [],
+        "description": "Release checklists. Listed only."
       }
     ],
     "diagnostics": [
@@ -314,7 +343,9 @@
         "description": "Search the documentation and return the matching pages.",
         "category": "network",
         "schema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"query\": {\n      \"type\": \"string\"\n    }\n  },\n  \"required\": [\n    \"query\"\n  ]\n}",
-        "annotations": "{\n  \"readOnlyHint\": true\n}"
+        "annotations": "{\n  \"readOnlyHint\": true\n}",
+        "origin": "upstream",
+        "visible": true
       },
       {
         "exposed": "mcp__healthy_read_page",
@@ -323,6 +354,20 @@
         "description": "Read one page.",
         "category": "read",
         "schema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"id\": {\n      \"type\": \"string\"\n    }\n  }\n}",
+        "annotations": "",
+        "origin": "upstream",
+        "visible": true
+      },
+      {
+        "exposed": "run_command",
+        "original": "",
+        "alias": "",
+        "origin": "native",
+        "description": "Run a command in the workspace.",
+        "category": "execute",
+        "visible": false,
+        "hiddenBy": "profile",
+        "schema": "",
         "annotations": ""
       }
     ]

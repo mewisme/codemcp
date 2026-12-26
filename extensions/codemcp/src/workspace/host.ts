@@ -96,6 +96,8 @@ export interface HostDeps {
   scratch?: string | undefined;
   /** Home directory of this host (personal skills). */
   home: string | undefined;
+  /** `codemcp.capabilities.enabled`, read at every use; on when absent. */
+  capabilitiesEnabled?: (() => boolean) | undefined;
   /** Absolute path of the gateway binary that serves the isolated shell worker; undefined when it is not shipped here. */
   shellWorker?: string | undefined;
   /** Retained code kernels (eval). Stopped whenever the workspace activation ends and when the host is disposed. */
@@ -502,7 +504,7 @@ export class WorkspaceHost {
   private async skillsList(): Promise<Record<string, unknown>> {
     this.requireTrusted();
     const roots = this.deps.facts.workspaceRoots().map((r) => ({ index: r.index, path: r.scheme === "file" ? fileURLToPath(r.uri) : undefined }));
-    const { skills, problems } = await discoverSkills(roots, this.deps.home);
+    const { skills, problems } = await discoverSkills(roots, this.deps.home, this.deps.capabilitiesEnabled?.());
     return { skills: skills.map((s) => ({ name: s.name, description: s.description, scope: s.scope, root: s.root, location: s.location, userInvocable: s.userInvocable, disableModelInvocation: s.disableModelInvocation, shadows: s.shadows })), problems };
   }
 
@@ -523,7 +525,7 @@ export class WorkspaceHost {
     const timer = setTimeout(() => ac.abort(), 20_000);
     try {
       const r = await buildContext(
-        { files: this.deps.files, editor: this.deps.editor, roots: this.deps.facts.workspaceRoots(), cache: this.cache, home: this.deps.home, signal: ac.signal, capabilities: this.capabilities },
+        { files: this.deps.files, editor: this.deps.editor, roots: this.deps.facts.workspaceRoots(), cache: this.cache, home: this.deps.home, signal: ac.signal, capabilities: this.capabilities, capabilitiesEnabled: this.deps.capabilitiesEnabled?.() },
         { include: Array.isArray(p["include"]) ? (p["include"] as SourceId[]) : undefined, maxBytes: typeof p["maxBytes"] === "number" ? Math.min(200_000, p["maxBytes"]) : 32_768 },
       );
       return { text: r.text, sources: r.sources, totalBytes: r.totalBytes, maxBytes: r.maxBytes, droppedSources: r.droppedSources };
@@ -606,7 +608,7 @@ export class WorkspaceHost {
   private toolCtx(signal: AbortSignal, env?: ExecutionEnvelope): ToolCtx {
     const roots = this.deps.facts.workspaceRoots();
     const editor = env === undefined ? this.deps.editor : journalled(this.deps.editor, this.deps.files, roots, this.changes, env, () => this.leaseIs(env));
-    const ctx: ToolCtx = { artifacts: this.artifacts, execLog: this.execLog, problems: this.problems, changes: this.changes, drafts: this.drafts, files: this.deps.files, editor, roots, signal, memory: (id) => this.deps.memory(id), plans: (id) => this.deps.plans?.(id), agents: (id) => this.deps.agents.open(id), context: this.cache, home: this.deps.home, capabilities: this.capabilities, regex: this.deps.native.api ? (p, ci) => new this.deps.native.api!.RegexSearch(p, ci) : undefined, ast: astOf(this.deps.native.api, this.parseCache()), edit: editOf(this.deps.native.api), minimize: minimizeOf(this.deps.native.api), proposals: this.proposals, processes: this.processes, shellWorker: this.deps.shellWorker, shellSessions: this.shellSessions, commitPlans: this.commitPlans, reviews: this.reviews, experiments: this.experiments, isolation: isolationOf(this.deps.native.api), scratch: this.deps.scratch, vcs: vcsOf(this.deps.native.api), grammarFetch: this.deps.grammarFetch, debug: this.debug, eval: this.deps.eval, assets: this.deps.assets, leaseIs: (e) => this.leaseIs(e), workspaceInfo: (e) => this.workspaceInfo(e), hostStatus: () => ({ trusted: this.deps.facts.isTrusted(), remoteName: this.deps.facts.remoteName, rows: hostCapabilities({ native: this.deps.native, trusted: this.deps.facts.isTrusted(), remoteName: this.deps.facts.remoteName, artifactsEnabled: this.deps.scratch !== undefined }) }) };
+    const ctx: ToolCtx = { artifacts: this.artifacts, execLog: this.execLog, problems: this.problems, changes: this.changes, drafts: this.drafts, files: this.deps.files, editor, roots, signal, memory: (id) => this.deps.memory(id), plans: (id) => this.deps.plans?.(id), agents: (id) => this.deps.agents.open(id), context: this.cache, home: this.deps.home, capabilities: this.capabilities, capabilitiesEnabled: this.deps.capabilitiesEnabled?.(), regex: this.deps.native.api ? (p, ci) => new this.deps.native.api!.RegexSearch(p, ci) : undefined, ast: astOf(this.deps.native.api, this.parseCache()), edit: editOf(this.deps.native.api), minimize: minimizeOf(this.deps.native.api), proposals: this.proposals, processes: this.processes, shellWorker: this.deps.shellWorker, shellSessions: this.shellSessions, commitPlans: this.commitPlans, reviews: this.reviews, experiments: this.experiments, isolation: isolationOf(this.deps.native.api), scratch: this.deps.scratch, vcs: vcsOf(this.deps.native.api), grammarFetch: this.deps.grammarFetch, debug: this.debug, eval: this.deps.eval, assets: this.deps.assets, leaseIs: (e) => this.leaseIs(e), workspaceInfo: (e) => this.workspaceInfo(e), hostStatus: () => ({ trusted: this.deps.facts.isTrusted(), remoteName: this.deps.facts.remoteName, rows: hostCapabilities({ native: this.deps.native, trusted: this.deps.facts.isTrusted(), remoteName: this.deps.facts.remoteName, artifactsEnabled: this.deps.scratch !== undefined }) }) };
     return env === undefined ? ctx : confineToolCtx(ctx, env, this.deps.native.api?.PathPolicy, this.deps.facts.platform);
   }
 

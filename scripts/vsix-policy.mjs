@@ -1,5 +1,7 @@
 // Files that must never ship inside the VSIX: runtime programs the extension downloads on the user's machine
-// (Bun, the Camoufox browser) and the asset manager's private cache. Shared by verify-vsix.mjs and its test.
+// (Bun, Python, the Camoufox browser) and the asset manager's private cache. There is no size ceiling, so what keeps
+// an unknown runtime or cache out is the allow list: a file the package is not known to need is refused.
+// Shared by verify-vsix.mjs and its test.
 
 const RULES = [
   [/(^|\/)bunx?(\.exe)?$/i, "a Bun executable (Bun is provisioned at run time, never bundled)"],
@@ -15,6 +17,23 @@ const RULES = [
   [/\.partial$/i, "a partial download"],
   [/(^|\/)dev-control(\/|$)/i, "the dev-control helper (a development tool, never shipped)"],
 ];
+
+const ALLOWED = [
+  /^(extension\.vsixmanifest|\[Content_Types\]\.xml)$/,
+  /^extension\/(package(\.nls(\.[a-z-]+)?)?\.json|readme\.md|changelog\.md|LICENSE\.txt|THIRD_PARTY_NOTICES\.md)$/,
+  /^extension\/bin\/codemcp-gateway(\.exe)?$/,
+  /^extension\/native\/(win32|linux|darwin)-(x64|arm64)\.node(\.sha256)?$/,
+  /^extension\/dist\/extension\.js$/,
+  /^extension\/dist\/app\/[a-z-]+\.js$/,
+  /^extension\/dist\/app\/assets\/[a-z-]+\.css$/,
+  /^extension\/dist\/eval\/(bun-worker\.js|python\/runner\.py)$/,
+  /^extension\/media\/branding\/codemcp-[a-z0-9-]+\.(svg|png|woff)$/,
+];
+
+/** Whether a path is one the VSIX is meant to carry. A new packaged file needs a rule here. */
+export function isExpectedFile(name) {
+  return ALLOWED.some((re) => re.test(name));
+}
 
 /** The reason a path inside the VSIX is forbidden, or undefined. */
 export function forbiddenRuntimeAsset(name) {

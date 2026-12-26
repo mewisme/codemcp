@@ -106,7 +106,7 @@ describe("trust", () => {
     const h = harness({ confirms: [true] }, server());
     h.deps.credentials = stored(["docs"]);
     await h.flows.trust("docs", true);
-    for (const part of ['npx docs-mcp@1.0.0 --root "a b"', "MODE=full", "DOCS_TOKEN", "wipe: read", "tools", "without asking again", `sha256:${"a".repeat(64)}`]) expect(h.asked[0]!.detail).toContain(part);
+    for (const part of ['\n  npx\n  docs-mcp@1.0.0\n  --root\n  "a b"', "MODE=full", "DOCS_TOKEN", "wipe: read", "tools", "without asking again", `sha256:${"a".repeat(64)}`]) expect(h.asked[0]!.detail).toContain(part);
     expect(h.requests).toEqual([{ method: "capabilities.trust", payload: { alias: "docs", digest: `sha256:${"a".repeat(64)}`, trust: true } }]);
   });
 
@@ -115,7 +115,7 @@ describe("trust", () => {
     const h = harness({ confirms: [true] }, server({ review: { ...review, argv: ["run", long, "--last"] } }));
     h.deps.credentials = stored([]);
     await h.flows.trust("docs", true);
-    expect(h.documents[0]).toContain(`run ${long} --last`);
+    expect(h.documents[0]).toContain(`\n  run\n  ${long}\n  --last`);
     expect(h.requests).toHaveLength(1);
   });
 
@@ -148,9 +148,9 @@ describe("OAuth", () => {
 
   it("completes with what the pasted address carries and keeps the tokens", async () => {
     const stored: unknown[] = [];
-    const h = harness({ confirms: [true], inputs: ["http://127.0.0.1:1/cb?code=c1&state=s1&iss=https%3A%2F%2Fissuer.example"] }, oauth);
+    const h = harness({ confirms: [true, true], inputs: ["http://127.0.0.1:1/cb?code=c1&state=s1&iss=https%3A%2F%2Fissuer.example"] }, oauth);
     h.deps.credentials = { setTokens: async (_server: unknown, ref: string, tokens: unknown) => { stored.push([ref, tokens]); return "delivered"; } } as never;
-    h.deps.request = async (method, payload) => { h.requests.push({ method, payload }); return method === "capabilities.oauth.begin" ? { url: "https://issuer.example/authorize", state: "s1" } : { credentialRef: "work", tokens: { accessToken: "at" } }; };
+    h.deps.request = async (method, payload) => { h.requests.push({ method, payload }); return method === "capabilities.oauth.begin" ? { url: "https://issuer.example/authorize", state: "s1", issuer: "https://issuer.example" } : { credentialRef: "work", tokens: { accessToken: "at" } }; };
     await h.flows.authorize("docs");
     expect(h.requests).toEqual([
       { method: "capabilities.oauth.begin", payload: { alias: "docs", redirectUri: OAUTH_REDIRECT_URI } },
@@ -160,10 +160,21 @@ describe("OAuth", () => {
   });
 
   it("completes nothing for an address of another authorization", async () => {
-    const h = harness({ confirms: [true], inputs: ["http://127.0.0.1:1/cb?code=c1&state=other"] }, oauth);
-    h.deps.request = async (method, payload) => { h.requests.push({ method, payload }); return { url: "https://issuer.example/authorize", state: "s1" }; };
+    const h = harness({ confirms: [true, true], inputs: ["http://127.0.0.1:1/cb?code=c1&state=other"] }, oauth);
+    h.deps.request = async (method, payload) => { h.requests.push({ method, payload }); return { url: "https://issuer.example/authorize", state: "s1", issuer: "https://issuer.example" }; };
     await h.flows.authorize("docs");
     expect(h.requests.map((r) => r.method)).toEqual(["capabilities.oauth.begin"]);
+  });
+
+  it("names the issuer before the browser opens, and opens nothing on a no", async () => {
+    const h = harness({ confirms: [true, false] }, oauth);
+    let opened = 0;
+    h.deps.openExternal = async () => { opened++; return true; };
+    h.deps.request = async () => ({ url: "https://login.example/authorize?x=1", state: "s1", issuer: "https://issuer.example" });
+    await h.flows.authorize("docs");
+    expect(h.asked[1]!.detail).toContain("https://issuer.example");
+    expect(h.asked[1]!.detail).toContain("https://login.example");
+    expect(opened).toBe(0);
   });
 
   it("opens no address that is not https or this machine", async () => {
@@ -253,7 +264,18 @@ describe("credentials", () => {
     await s.credentials.clear("docs", "work");
     expect(s.secrets.size).toBe(0);
     expect(s.credentials.saved()).toEqual([]);
-    expect(s.sent.at(-1)).toEqual({ method: "capabilities.credential.clear", credentialRef: "work" });
+    expect(s.sent.at(-1)).toEqual({ method: "capabilities.credential.clear", credentialRef: "work", alias: "docs" });
+  });
+
+  it("takes refreshed tokens for the named server only, though two share a reference", async () => {
+    const s = store();
+    s.move({ auth: { type: "oauth", credential: "missing" } });
+    const tokens = { serverUrl: "https://mcp.example.com/mcp", accessToken: "a1" };
+    await s.credentials.setTokens(s.server(), "work", tokens);
+    await s.credentials.setTokens({ ...s.server(), alias: "other" }, "work", tokens);
+    await s.credentials.updateTokens("other", "work", null);
+    expect(s.credentials.saved()).toEqual(["docs"]);
+    expect([...s.secrets.values()].join()).toContain("a1");
   });
 
   it("keeps OAuth tokens, takes the gateway's refreshed ones for the same server only, and drops them when revoked", async () => {
@@ -263,37 +285,74 @@ describe("credentials", () => {
     await s.credentials.setTokens(s.server(), "work", tokens);
     expect(s.sent).toEqual([{ method: "capabilities.credential.set", credentialRef: "work", alias: "docs", origin: "https://mcp.example.com", kind: "oauth", secret: JSON.stringify(tokens) }]);
     const kept = () => [...s.secrets.values()].join();
-    await s.credentials.updateTokens("work", { ...tokens, serverUrl: "https://other.example/mcp", accessToken: "stolen" });
+    await s.credentials.updateTokens("docs", "work", { ...tokens, serverUrl: "https://other.example/mcp", accessToken: "stolen" });
     expect(kept()).not.toContain("stolen");
-    await s.credentials.updateTokens("work", { ...tokens, accessToken: "a2" });
+    await s.credentials.updateTokens("docs", "work", { ...tokens, accessToken: "a2" });
     expect(kept()).toContain("a2");
-    await s.credentials.updateTokens("work", null);
+    await s.credentials.updateTokens("docs", "work", null);
     expect(s.secrets.size).toBe(0);
     expect(s.credentials.saved()).toEqual([]);
   });
 });
 
 describe("trusting a custom tool", () => {
-  const tool = async (body: string): Promise<void> => {
-    await mkdir(join(dir, ".agents", "tools"), { recursive: true });
-    await writeFile(join(dir, ".agents", "tools", "greet.json"), body);
-  };
+  const review = { description: "d".repeat(6000), tool: "run_command", arguments: { command: "the-last-argument\u2028hidden" } };
 
-  it("shows the whole definition, however long", async () => {
-    const body = JSON.stringify({ description: "d".repeat(6000), tool: "run_command", arguments: { command: "the-last-argument" } });
-    await tool(body);
-    const h = harness({ confirms: [true] }, () => rawSnapshot({ definitions: [rawDefinition({ root: 0 })] }));
+  it("shows the whole definition the gateway digested, with hidden characters made visible", async () => {
+    const h = harness({ confirms: [true] }, () => rawSnapshot({ definitions: [rawDefinition({ root: 0, review })] }));
     await h.flows.trustDefinition("tool:greet:0", true);
-    expect(h.documents[0]).toContain(body);
+    expect(h.documents[0]).toContain("d".repeat(6000));
+    expect(h.documents[0]).toContain("the-last-argument⟦U+2028⟧hidden");
     expect(h.requests.map((r) => r.method)).toEqual(["capabilities.trust"]);
   });
 
-  it("sends nothing when the definition changed while the question was open", async () => {
-    await tool("{}");
-    let digest = "a";
-    const h = harness({ confirms: [async () => { digest = "b"; return true; }] }, () => rawSnapshot({ definitions: [rawDefinition({ root: 0, digest: `sha256:${digest.repeat(64)}` })] }));
+  it("refuses trust when the gateway sends no definition to show", async () => {
+    const h = harness({}, () => rawSnapshot({ definitions: [rawDefinition({ root: 0 })] }));
     await h.flows.trustDefinition("tool:greet:0", true);
     expect(h.requests).toEqual([]);
+    expect(h.warnings).toHaveLength(1);
+  });
+
+  it("sends nothing when the definition changed while the question was open", async () => {
+    let digest = "a";
+    const h = harness({ confirms: [async () => { digest = "b"; return true; }] }, () => rawSnapshot({ definitions: [rawDefinition({ root: 0, review, digest: `sha256:${digest.repeat(64)}` })] }));
+    await h.flows.trustDefinition("tool:greet:0", true);
+    expect(h.requests).toEqual([]);
+  });
+});
+
+describe("choosing a profile", () => {
+  it("sets the choice of one caller without touching the workspace default", async () => {
+    const h = harness({ picks: [(items) => items.find((i) => i.label === "chatgpt")?.value, (items) => items.find((i) => i.label === "narrow")?.value], confirms: [true] },
+      () => rawSnapshot({ profile: { active: "wide", byPrincipal: {}, principals: ["chatgpt"], available: ["wide", "narrow"] } }));
+    h.deps.request = async (method, payload) => { h.requests.push({ method, payload }); return { tools: [] }; };
+    await h.flows.selectProfile();
+    expect(h.requests.filter((r) => r.method === "capabilities.profile.set")).toEqual([{ method: "capabilities.profile.set", payload: { name: "narrow", principal: "chatgpt" } }]);
+  });
+});
+
+describe("locking a definition", () => {
+  const digest = `sha256:${"a".repeat(64)}`;
+  const lockPath = (): string => join(dir, ".agents", "capabilities.lock.json");
+  const answer = (over: Record<string, unknown> = {}) => ({ scope: "project", root: 0, path: ".agents/capabilities.lock.json", key: "mcpServer:docs", entry: { definitionDigest: digest, source: "project" }, ...over });
+
+  it("adds the server's entry and keeps the others", async () => {
+    await mkdir(join(dir, ".agents"), { recursive: true });
+    await writeFile(lockPath(), JSON.stringify({ schemaVersion: 1, protocol: "2026-07-28", entries: { "mcpServer:other": { definitionDigest: digest, source: "project" } } }));
+    const h = harness({ confirms: [true] });
+    h.deps.request = async () => answer();
+    await h.flows.lock("docs");
+    expect(Object.keys((JSON.parse(await readFile(lockPath(), "utf8")) as { entries: object }).entries)).toEqual(["mcpServer:docs", "mcpServer:other"]);
+  });
+
+  it("writes nothing for an answer about another server, digest or file", async () => {
+    for (const over of [{ key: "mcpServer:other" }, { entry: { definitionDigest: `sha256:${"b".repeat(64)}`, source: "project" } }, { path: "../capabilities.lock.json" }]) {
+      const h = harness({});
+      h.deps.request = async () => answer(over);
+      await h.flows.lock("docs");
+      expect(h.warnings).toHaveLength(1);
+      await expect(readFile(lockPath(), "utf8")).rejects.toThrow();
+    }
   });
 });
 
@@ -307,5 +366,19 @@ describe("applying a bundle", () => {
     await h.flows.bundle(null);
     expect(h.documents[0]).toContain(content);
     await expect(readFile(join(dir, ".agents", "rules", "long.md"), "utf8")).rejects.toThrow();
+  });
+
+  it("records what it wrote, and removing it deletes only the files nobody changed", async () => {
+    const path = join(dir, "b.json");
+    await writeFile(path, JSON.stringify({ schemaVersion: 1, name: "kit", description: "b", version: "1", license: "MIT", files: [{ path: "rules/a.md", content: "a\n" }, { path: "plugins/b.json", content: "{}\n" }] }));
+    const project = (items: { label: string; value?: unknown }[]) => items.find((i) => i.label === "Project")?.value;
+    const h = harness({ picks: [project], confirms: [true, true] });
+    h.deps.pickBundleFile = async () => path;
+    await h.flows.bundle(null);
+    await writeFile(join(dir, ".agents", "rules", "a.md"), "mine\n");
+    await h.flows.removeBundle("project:kit:0");
+    expect(await readFile(join(dir, ".agents", "rules", "a.md"), "utf8")).toBe("mine\n");
+    await expect(readFile(join(dir, ".agents", "plugins", "b.json"), "utf8")).rejects.toThrow();
+    expect(await readFile(join(dir, ".agents", "capabilities.lock.json"), "utf8")).not.toContain("bundle:kit");
   });
 });

@@ -10,16 +10,18 @@ import { editMcpText, type EditTarget } from "../workspace/capabilities/edit.js"
 import { MAX_FILE_BYTES, PROJECT_LAYOUT } from "../workspace/capabilities/layout.js";
 import { caseInsensitiveFs, digestOf, readContained } from "../workspace/capabilities/read.js";
 import { plaintextSecrets } from "../workspace/capabilities/secrets.js";
-import { isObject, SERVER_ID } from "./capabilities-model.js";
+import { BUNDLE_KEY, DEFINITION_NAME, isObject, SERVER_ID, type CapBundle } from "./capabilities-model.js";
 import { plain } from "./presentation/copy.js";
 
 export const MAX_BUNDLE_BYTES = 64 * 1024;
 const MAX_FILES = 64;
 /** The definition files a bundle may carry: never a server list, settings, a lockfile or another bundle. */
-const ALLOWED = /^(?:(?:rules|prompts)\/[a-z0-9][a-z0-9-]{0,47}\.md|(?:agents|tools|workflows|profiles)\/[a-z0-9][a-z0-9-]{0,47}\.json)$/;
+const ALLOWED = /^(?:(?:rules|prompts)\/[a-z0-9][a-z0-9-]{0,47}\.md|(?:agents|tools|workflows|profiles|plugins)\/[a-z0-9][a-z0-9-]{0,47}\.json)$/;
 const bad = (message: string): ProtocolError => new ProtocolError("InvalidRequest", message);
 
 export interface Bundle {
+  /** What its lockfile entry is called. */
+  name: string;
   description: string;
   version: string;
   license: string;
@@ -30,7 +32,8 @@ export interface Bundle {
   digest: string;
 }
 
-export function parseBundle(text: string): Bundle {
+/** `fallbackName` names a bundle that does not name itself (its file). */
+export function parseBundle(text: string, fallbackName = "bundle"): Bundle {
   if (Buffer.byteLength(text) > MAX_BUNDLE_BYTES) throw bad("the bundle is too large");
   let doc: unknown;
   try {
@@ -42,7 +45,8 @@ export function parseBundle(text: string): Bundle {
   const known = ["schemaVersion", "name", "enabled", "description", "version", "license", "files", "servers", "requires", "digest"];
   const extra = Object.keys(doc).find((k) => !known.includes(k));
   if (extra !== undefined) throw bad(`the bundle has an unknown field ${plain(extra, 40)}`);
-  const { description, version, license, files, servers = {}, requires = [] } = doc;
+  const { name = fallbackName, description, version, license, files, servers = {}, requires = [] } = doc;
+  if (typeof name !== "string" || !DEFINITION_NAME.test(name)) throw bad("the bundle name is not usable");
   if (typeof description !== "string" || typeof version !== "string" || typeof license !== "string") throw bad("the bundle needs a description, a version and a license");
   if (!Array.isArray(files) || files.length > MAX_FILES || !isObject(servers) || !Array.isArray(requires)) throw bad("the bundle has a malformed files, servers or requires field");
   const seen = new Set<string>();
@@ -57,6 +61,7 @@ export function parseBundle(text: string): Bundle {
     if (plaintextSecrets(spec).length > 0) throw bad(`the server ${id} of the bundle holds a plaintext secret`);
   }
   return {
+    name,
     description: plain(description, 300),
     version: plain(version, 40),
     license: plain(license, 100),
@@ -139,7 +144,10 @@ async function restore(write: PlannedWrite): Promise<void> {
   else await atomicWrite(write.path, write.before, { mode: 0o666 });
 }
 
-const lockText = (before: string | null, scope: EditTarget["scope"], digests: Map<string, string>): string => {
+const LOCKFILE = "capabilities.lock.json";
+
+/** The lockfile text after `edit` changed its entries; keys stay sorted. */
+function lockText(before: string | null, edit: (entries: Record<string, unknown>) => void): string {
   let doc: unknown = { schemaVersion: 1, protocol: "2026-07-28", entries: {} };
   if (before !== null) {
     try {
@@ -150,32 +158,51 @@ const lockText = (before: string | null, scope: EditTarget["scope"], digests: Ma
   }
   if (!isObject(doc) || !isObject(doc["entries"])) throw bad("capabilities.lock.json is not a lockfile");
   const entries = { ...doc["entries"] };
-  for (const [id, definitionDigest] of digests) entries[`mcpServer:${id}`] = { definitionDigest, source: scope };
+  edit(entries);
   const sorted = Object.fromEntries(Object.entries(entries).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
   return `${JSON.stringify({ entries: sorted, protocol: doc["protocol"], schemaVersion: doc["schemaVersion"] }, null, 2)}\n`;
-};
+}
 
-/** Writes the plan. Every revision is checked before the first write; any later failure restores what was written. */
+export const planLock = (target: EditTarget, edit: (entries: Record<string, unknown>) => void): Promise<PlannedWrite> => planned(target, LOCKFILE, (before) => lockText(before, edit));
+
+const modeOf = (target: EditTarget): number => (target.scope === "global" ? 0o600 : 0o666);
+
+/** Refuses a write whose file is not what was previewed, or is open with unsaved changes. */
+async function ready(target: EditTarget, write: Pick<PlannedWrite, "path" | "relative"> & { before: string | null }, isDirty: ApplyOptions["isDirty"]): Promise<void> {
+  if ((await current(target, write.relative)) !== write.before) throw conflict(write.relative);
+  if (isDirty?.(write.path) === true) throw new ProtocolError("Conflict", `${write.relative} has unsaved changes in the editor; save or revert them first`);
+}
+
+/** Writes one previewed lockfile change, unless the file changed since. */
+export async function writeLock(target: EditTarget, write: PlannedWrite, o: Pick<ApplyOptions, "isDirty"> = {}): Promise<void> {
+  await ready(target, write, o.isDirty);
+  await put(write, modeOf(target));
+}
+
+/** Writes the plan and records the bundle in the lockfile. Every revision is checked before the first write; any later failure restores what was written. */
 export async function applyBundle(plan: BundlePlan, o: ApplyOptions = {}): Promise<number> {
   const writes = plan.writes.filter((w) => w.change !== "same");
-  for (const w of writes) {
-    if ((await current(plan.target, w.relative)) !== w.before) throw conflict(w.relative);
-    if (o.isDirty?.(w.path) === true) throw new ProtocolError("Conflict", `${w.relative} has unsaved changes in the editor; save or revert them first`);
-  }
+  for (const w of writes) await ready(plan.target, w, o.isDirty);
   const done: PlannedWrite[] = [];
   try {
     for (const w of writes) {
-      await put(w, plan.target.scope === "global" ? 0o600 : 0o666);
+      await put(w, modeOf(plan.target));
       done.push(w);
     }
-    if (o.lockDigests && Object.keys(plan.bundle.servers).length > 0) {
-      const digests = await o.lockDigests();
-      if (digests.size > 0) {
-        const lock = await planned(plan.target, "capabilities.lock.json", (before) => lockText(before, plan.target.scope, digests));
-        if (lock.change !== "same") {
-          await put(lock, plan.target.scope === "global" ? 0o600 : 0o666);
-          done.push(lock);
-        }
+    const { bundle, target } = plan;
+    const digests = o.lockDigests && Object.keys(bundle.servers).length > 0 ? await o.lockDigests() : new Map<string, string>();
+    if (digests.size > 0 || bundle.files.length > 0) {
+      const lock = await planLock(target, (entries) => {
+        for (const [id, definitionDigest] of digests) entries[`mcpServer:${id}`] = { definitionDigest, source: target.scope };
+        if (bundle.files.length === 0) return;
+        // Files an earlier version of the bundle wrote stay recorded, so removing it can still remove them.
+        const key = `${BUNDLE_KEY}${bundle.name}`;
+        const old = isObject(entries[key]) && isObject(entries[key]["files"]) ? entries[key]["files"] : {};
+        entries[key] = { source: target.scope, files: { ...old, ...Object.fromEntries(bundle.files.map((file) => [file.path, digestOf(file.content)])) } };
+      });
+      if (lock.change !== "same") {
+        await put(lock, modeOf(target));
+        done.push(lock);
       }
     }
   } catch (e) {
@@ -185,4 +212,40 @@ export async function applyBundle(plan: BundlePlan, o: ApplyOptions = {}): Promi
     throw e;
   }
   return done.length;
+}
+
+/** What removing an installed bundle would do: only files that still are what the bundle wrote are deleted. */
+export interface RemovalPlan { name: string; target: EditTarget; lock: PlannedWrite; remove: { path: string; relative: string; before: string }[]; keep: string[] }
+
+export async function planRemoval(installed: CapBundle, target: EditTarget): Promise<RemovalPlan> {
+  const remove: RemovalPlan["remove"] = [];
+  const keep: string[] = [];
+  for (const [relative, digest] of Object.entries(installed.files)) {
+    if (!ALLOWED.test(relative)) throw bad("the lockfile names a file a bundle cannot have written");
+    const before = await current(target, relative);
+    if (before === null) continue;
+    const path = join(dirOf(target), ...relative.split("/"));
+    // The digest is of the bytes on disk, so a byte order mark added since counts as a change.
+    if (digestOf(await fsp.readFile(path, "utf8")) === digest) remove.push({ path, relative, before });
+    else keep.push(relative);
+  }
+  const lock = await planLock(target, (entries) => { delete entries[`${BUNDLE_KEY}${installed.name}`]; });
+  return { name: installed.name, target, lock, remove, keep };
+}
+
+/** Deletes the unchanged files, then forgets the bundle. A file that changed since the preview stops it before anything is deleted. */
+export async function removeBundle(plan: RemovalPlan, o: Pick<ApplyOptions, "isDirty"> = {}): Promise<void> {
+  const checked = [...plan.remove, plan.lock];
+  for (const w of checked) await ready(plan.target, w, o.isDirty);
+  const done: RemovalPlan["remove"] = [];
+  try {
+    for (const file of plan.remove) {
+      await fsp.rm(file.path);
+      done.push(file);
+    }
+    await put(plan.lock, modeOf(plan.target));
+  } catch (e) {
+    for (const file of done) await atomicWrite(file.path, file.before, { mode: modeOf(plan.target) }).catch(() => undefined);
+    throw e;
+  }
 }

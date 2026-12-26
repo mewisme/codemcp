@@ -4,13 +4,13 @@
 // environment value is ever in a block: of a credential the page says only its type and whether one is there.
 import { t } from "../../i18n.js";
 import { redactReport, type UiState } from "../models.js";
-import { definitionKey, PROTOCOL_VERSION, type CapDefinition, type CapHealth, type CapKind, type CapServer, type CapSnapshot, type CapState, type CapTool } from "../capabilities-model.js";
+import { bundleKey, DEFINITION_KINDS, definitionKey, PROTOCOL_VERSION, type CapDefinition, type CapHealth, type CapKind, type CapServer, type CapSnapshot, type CapState, type CapTool } from "../capabilities-model.js";
 import type { ActionId, Button } from "./actions.js";
 import type { Badge, Block, PageHead, Row, Tone } from "./blocks.js";
 import { plain } from "./copy.js";
 import type { Topic } from "./store.js";
 
-export const CAP_TABS = ["servers", "tools", "definitions", "profiles", "bundles", "diagnostics"] as const;
+export const CAP_TABS = ["overview", "servers", "tools", "definitions", "profiles", "bundles", "diagnostics"] as const;
 export type CapTab = (typeof CAP_TABS)[number];
 export const isCapTab = (v: unknown): v is CapTab => typeof v === "string" && (CAP_TABS as readonly string[]).includes(v);
 
@@ -20,6 +20,7 @@ const MAX_TOOL_ROWS = 100;
 
 export function tabLabel(tab: CapTab): string {
   switch (tab) {
+    case "overview": return t("capabilities.tab.overview");
     case "servers": return t("capabilities.tab.servers");
     case "tools": return t("capabilities.tab.tools");
     case "definitions": return t("capabilities.tab.definitions");
@@ -29,7 +30,7 @@ export function tabLabel(tab: CapTab): string {
   }
 }
 
-export const capabilitiesTopics = (tab: CapTab): Topic[] => (tab === "servers" ? ["capSnapshot", "capItems"] : tab === "tools" ? ["capSnapshot", "capTools"] : tab === "definitions" ? ["capSnapshot", "skills"] : ["capSnapshot"]);
+export const capabilitiesTopics = (tab: CapTab): Topic[] => (tab === "servers" ? ["capSnapshot", "capItems", "capTools"] : tab === "tools" ? ["capSnapshot", "capTools"] : tab === "definitions" ? ["capSnapshot", "skills"] : ["capSnapshot"]);
 
 const badge = (label: string, tone: Tone, icon: string): Badge => ({ label, tone, icon });
 const clean = (text: string, max: number): string => plain(redactReport(text), max);
@@ -57,6 +58,7 @@ function stateBadge(state: CapState): Badge {
 /** The one word of a server: what keeps it from working comes before how it is doing. */
 export function serverBadge(s: CapServer): Badge {
   if (s.state !== "effective") return stateBadge(s.state);
+  if (s.sessionDisabled) return badge(t("capabilities.session.badge"), "neutral", "circle-slash");
   if (s.trust === "changed") return badge(t("capabilities.trust_state.changed"), "warn", "shield");
   if (s.trust === "untrusted") return badge(t("capabilities.trust_state.untrusted"), "warn", "shield");
   return healthBadge(s.health);
@@ -82,13 +84,16 @@ function serverButtons(s: CapServer, saved: boolean): Block[] {
   const primary: Button[] = [];
   const menu: Button[] = [];
   const usable = s.state === "effective";
+  if (usable && s.sessionDisabled) primary.push(button(t("capabilities.button.session_enable"), "check", "capabilities.server.sessionEnable", at, { primary: true }));
   if (usable && s.trust !== "trusted") primary.push(button(t("capabilities.button.trust"), "shield", "capabilities.server.trust", at, { primary: true }));
-  if (usable && s.trust === "trusted") {
+  if (usable && s.trust === "trusted" && !s.sessionDisabled) {
     if (s.auth.type === "oauth" && s.auth.credential !== "configured") primary.push(button(t("capabilities.button.authorize"), "key", "capabilities.server.authorize", at, { primary: true }));
     if (s.health === "stopped" || s.health === "failed") primary.push(button(t("capabilities.button.connect"), "plug", "capabilities.server.connect", at, { primary: primary.length === 0 }));
     else primary.push(button(t("capabilities.button.disconnect"), "debug-disconnect", "capabilities.server.disconnect", at), button(t("capabilities.button.refresh"), "refresh", "capabilities.server.refresh", at));
-    menu.push(button(t("capabilities.button.revoke"), "circle-slash", "capabilities.server.revoke", at, { danger: true }));
+    menu.push(button(t("capabilities.button.session_disable"), "debug-pause", "capabilities.server.sessionDisable", at));
   }
+  if (usable && s.trust === "trusted") menu.push(button(t("capabilities.button.revoke"), "circle-slash", "capabilities.server.revoke", at, { danger: true }));
+  if (usable && s.digest) menu.push(button(t("capabilities.button.lock"), "lock", "capabilities.server.lock", at));
   if (s.auth.type === "oauth" && (saved || s.auth.credential === "configured")) menu.push(button(t("capabilities.button.sign_out"), "sign-out", "capabilities.server.signOut", at, { danger: true }));
   if (s.auth.type !== "none" && s.auth.type !== "oauth") {
     const set = button(saved ? t("capabilities.button.replace_credential") : t("capabilities.button.set_credential"), "key", "capabilities.server.setCredential", at, { primary: usable && s.trust === "trusted" && !saved && s.auth.credential !== "configured" });
@@ -126,6 +131,23 @@ function lockWord(st: UiState, s: CapServer): string {
 
 const MAX_ITEM_ROWS = 50;
 
+/** What the definition asks for (declared) and what is offered now (effective), by permission category. */
+function permissionFacts(st: UiState, s: CapServer): { k: string; v: string }[] {
+  const r = s.review;
+  const declared = [
+    ...(r?.toolCategories ?? []).map(([name, category]) => `${name}: ${category}`),
+    ...(r && r.include.length > 0 ? [t("capabilities.detail.include", { names: r.include.join(", ") })] : []),
+    ...(r && r.exclude.length > 0 ? [t("capabilities.detail.exclude", { names: r.exclude.join(", ") })] : []),
+  ];
+  const counts = new Map<string, number>();
+  for (const tool of st.capTools?.tools ?? []) if (tool.alias === s.alias && tool.visible) counts.set(tool.category, (counts.get(tool.category) ?? 0) + 1);
+  const none = t("capabilities.fact.none");
+  return [
+    { k: t("capabilities.fact.declared"), v: declared.length > 0 ? clean(declared.join("; "), 400) : none },
+    { k: t("capabilities.fact.effective"), v: counts.size > 0 ? clean([...counts].map(([category, n]) => `${category} ${n}`).join(" · "), 200) : none },
+  ];
+}
+
 /** Prompts and resources of one server. Their names and descriptions are the server's own, untrusted text. */
 function serverItems(st: UiState, s: CapServer): Block[] {
   if (s.counts.prompts === 0 && s.counts.resources === 0) return [];
@@ -150,6 +172,7 @@ function serverDetail(st: UiState, s: CapServer): Block[] {
     { k: t("capabilities.fact.transport"), v: transportWord(s.transport) },
     { k: t("capabilities.fact.target"), v: s.target },
     { k: t("capabilities.fact.runs_on"), v: t("capabilities.fact.workspace_host") },
+    ...(s.transport === "stdio" ? [{ k: t("capabilities.fact.cwd"), v: s.review?.cwd ? clean(s.review.cwd, 240) : t("capabilities.fact.cwd_root") }] : []),
     { k: t("capabilities.fact.scope"), v: scopeWord(s.scope) },
     { k: t("capabilities.fact.source"), v: sourceWords(s.source) },
     { k: t("capabilities.fact.shadowed"), v: s.shadowed.length > 0 ? s.shadowed.map(sourceWords).join("; ") : t("capabilities.fact.none") },
@@ -157,6 +180,8 @@ function serverDetail(st: UiState, s: CapServer): Block[] {
     { k: t("capabilities.fact.trust"), v: trustWord(s.trust) },
     { k: t("capabilities.fact.health"), v: s.reason ? `${healthBadge(s.health).label} · ${clean(s.reason, 240)}` : healthBadge(s.health).label },
     { k: t("capabilities.fact.auth"), v: authWord(s, saved) },
+    ...permissionFacts(st, s),
+    ...(s.sessionDisabled ? [{ k: t("capabilities.fact.session"), v: t("capabilities.session.badge") }] : []),
     { k: t("capabilities.fact.protocol"), v: PROTOCOL_VERSION },
     { k: t("capabilities.fact.tools"), v: String(s.counts.tools) },
     { k: t("capabilities.fact.resources"), v: String(s.counts.resources) },
@@ -200,18 +225,26 @@ function serversTab(st: UiState, snapshot: CapSnapshot, v: CapView): Block[] {
 
 const matches = (query: string, ...fields: string[]): boolean => query === "" || fields.some((f) => f.toLowerCase().includes(query));
 
+const originWord = (origin: CapTool["origin"]): string =>
+  origin === "native" ? t("capabilities.origin.native") : origin === "upstream" ? t("capabilities.origin.upstream") : origin === "custom" ? t("capabilities.origin.custom") : t("capabilities.origin.workflow");
+
+const visibilityWord = (tool: CapTool): string =>
+  tool.visible ? t("capabilities.visibility.visible") : tool.hiddenBy === "profile" ? t("capabilities.visibility.profile") : tool.hiddenBy === "sessionDisabled" ? t("capabilities.visibility.session") : t("capabilities.visibility.hidden");
+
 function toolRow(tool: CapTool): Row {
   return {
     id: `tool.${tool.exposed}`,
     icon: "tools",
     title: tool.exposed,
     text: clean(tool.description, 220),
-    aside: tool.category,
+    aside: `${originWord(tool.origin)} · ${tool.category}`,
+    ...(tool.visible ? {} : { status: badge(visibilityWord(tool), "neutral", "eye-closed") }),
     body: [
       { t: "facts", items: [
-        { k: t("capabilities.tools.server"), v: tool.alias },
-        { k: t("capabilities.tools.original"), v: tool.original },
+        { k: t("capabilities.tools.origin"), v: originWord(tool.origin) },
+        ...(tool.alias ? [{ k: t("capabilities.tools.server"), v: tool.alias }, { k: t("capabilities.tools.original"), v: tool.original }] : []),
         { k: t("capabilities.tools.category"), v: tool.category },
+        { k: t("capabilities.tools.visibility"), v: visibilityWord(tool) },
       ] },
       ...(tool.schema ? [{ t: "pre", label: t("capabilities.tools.schema"), text: tool.schema, collapsible: true } satisfies Block] : []),
       ...(tool.annotations ? [{ t: "pre", label: t("capabilities.tools.annotations"), text: tool.annotations, collapsible: true } satisfies Block] : []),
@@ -223,7 +256,7 @@ function toolsTab(st: UiState, snapshot: CapSnapshot, v: CapView): Block[] {
   const blocks: Block[] = [{ t: "search", label: t("capabilities.tools.search"), value: v.capQuery }];
   if (!st.capTools) return [...blocks, unavailable(t("capabilities.tab.tools"), st.capToolsError)];
   const query = v.capQuery.trim().toLowerCase();
-  const found = st.capTools.tools.filter((x) => matches(query, x.exposed, x.original, x.alias, x.description, x.category));
+  const found = st.capTools.tools.filter((x) => matches(query, x.exposed, x.original, x.alias, x.description, x.category, originWord(x.origin), visibilityWord(x)));
   blocks.push({ t: "heading", text: t("capabilities.tools.heading", { count: found.length }), level: 2 },
     { t: "rows", label: t("capabilities.tab.tools"), items: found.slice(0, MAX_TOOL_ROWS).map(toolRow), empty: { title: t("capabilities.tools.empty"), text: t("capabilities.tools.empty_text") } });
   if (found.length > MAX_TOOL_ROWS || st.capTools.partial) blocks.push({ t: "text", small: true, text: t("capabilities.tools.partial", { shown: Math.min(found.length, MAX_TOOL_ROWS) }) });
@@ -241,7 +274,7 @@ function toolsTab(st: UiState, snapshot: CapSnapshot, v: CapView): Block[] {
 function definitionRow(d: CapDefinition, buttons: Button[] = []): Row {
   return {
     id: `def.${definitionKey(d)}`,
-    icon: d.kind === "rule" ? "law" : d.kind === "prompt" ? "comment" : d.kind === "agent" ? "comment-discussion" : d.kind === "workflow" ? "git-merge" : d.kind === "profile" ? "filter" : d.kind === "bundle" ? "package" : "tools",
+    icon: d.kind === "rule" ? "law" : d.kind === "prompt" ? "comment" : d.kind === "agent" ? "comment-discussion" : d.kind === "workflow" ? "git-merge" : d.kind === "profile" ? "filter" : d.kind === "bundle" ? "package" : d.kind === "plugin" ? "extensions" : "tools",
     title: d.exposed ?? d.name,
     text: [scopeWord(d.scope), d.source.path, clean(d.description, 180), d.shadowed.length > 0 ? t("capabilities.definitions.shadows", { count: d.shadowed.length }) : ""].filter(Boolean).join(" · "),
     status: d.state === "effective" && d.trust !== undefined && d.trust !== "trusted" ? badge(trustWord(d.trust), "warn", "shield") : stateBadge(d.state),
@@ -266,6 +299,8 @@ function definitionsTab(st: UiState, snapshot: CapSnapshot): Block[] {
     ...definitionGroup(snapshot, "rule", t("capabilities.definitions.rules")),
     ...definitionGroup(snapshot, "prompt", t("capabilities.definitions.prompts")),
     ...definitionGroup(snapshot, "agent", t("capabilities.definitions.agents")),
+    ...definitionGroup(snapshot, "plugin", t("capabilities.definitions.plugins")),
+    { t: "text", small: true, text: t("capabilities.definitions.plugins_note") },
   ];
 }
 
@@ -276,19 +311,96 @@ const trustButtons = (d: CapDefinition): Button[] =>
       : [button(t("capabilities.button.trust"), "shield", "capabilities.definition.trust", definitionKey(d), { primary: true })];
 
 function profilesTab(snapshot: CapSnapshot): Block[] {
-  const active = snapshot.profile.active;
+  const { active, byPrincipal, principals } = snapshot.profile;
+  const callers = [...new Set([...principals, ...Object.keys(byPrincipal)])];
   return [
     { t: "status", status: badge(active === undefined ? t("capabilities.profile.none") : t("capabilities.profile.active", { name: active }), "neutral", "filter"), aside: t("capabilities.profile.never_grants") },
+    ...(callers.length > 0 ? [{ t: "table", label: t("capabilities.profile.callers"), head: [t("capabilities.profile.caller"), t("capabilities.profile.column")], rows: callers.map((id) => [plain(id, 100), byPrincipal[id] ?? t("capabilities.profile.follows_default")]) } satisfies Block] : []),
     ...definitionGroup(snapshot, "profile", t("capabilities.definitions.profiles")),
     ...definitionGroup(snapshot, "tool", t("capabilities.definitions.tools"), trustButtons),
     ...definitionGroup(snapshot, "workflow", t("capabilities.definitions.workflows"), trustButtons),
   ];
 }
 
-function bundlesTab(snapshot: CapSnapshot): Block[] {
+function bundlesTab(st: UiState, snapshot: CapSnapshot): Block[] {
+  const installed: Row[] = (st.capSecrets?.bundles ?? []).map((b) => ({
+    id: `installed.${bundleKey(b)}`,
+    icon: "package",
+    title: b.name,
+    text: [scopeWord(b.scope), t("capabilities.bundle.files", { count: Object.keys(b.files).length })].join(" · "),
+    buttons: [button(t("capabilities.button.remove_bundle"), "trash", "capabilities.bundle.remove", bundleKey(b), { danger: true })],
+  }));
   return [
+    ...(installed.length > 0 ? [{ t: "heading", text: `${t("capabilities.bundle.installed")} · ${installed.length}`, level: 2 } satisfies Block, { t: "rows", label: t("capabilities.bundle.installed"), items: installed } satisfies Block] : []),
     ...definitionGroup(snapshot, "bundle", t("capabilities.definitions.bundles"), (d) => [button(t("capabilities.button.apply"), "package", "capabilities.bundle.apply", definitionKey(d), d.state === "invalid" ? { disabledReason: t("capabilities.state.invalid") } : {})]),
     { t: "card", tone: "neutral", icon: "search", title: t("capabilities.catalog.card"), text: t("capabilities.catalog.card_text"), button: button(t("capabilities.button.search_catalog"), "search", "capabilities.catalog.search") },
+  ];
+}
+
+const OVERVIEW_SCOPES = ["global", "project", "projectLocal"] as const;
+const MAX_ATTENTION = 50;
+
+function kindWord(kind: CapKind): string {
+  switch (kind) {
+    case "rule": return t("capabilities.definitions.rules");
+    case "prompt": return t("capabilities.definitions.prompts");
+    case "agent": return t("capabilities.definitions.agents");
+    case "tool": return t("capabilities.definitions.tools");
+    case "workflow": return t("capabilities.definitions.workflows");
+    case "profile": return t("capabilities.definitions.profiles");
+    case "bundle": return t("capabilities.definitions.bundles");
+    case "plugin": return t("capabilities.definitions.plugins");
+  }
+}
+
+/** What keeps a server from working, or undefined when nothing needs the person. */
+function serverProblem(s: CapServer): string | undefined {
+  if (s.state === "invalid") return t("capabilities.banner.invalid_text");
+  if (s.state !== "effective" || s.sessionDisabled) return undefined;
+  if (s.trust === "changed") return t("capabilities.banner.changed_text");
+  if (s.trust === "untrusted") return t("capabilities.banner.untrusted_text");
+  if (s.health === "authRequired") return s.auth.type === "oauth" ? t("capabilities.banner.auth_oauth_text") : t("capabilities.banner.auth_text");
+  if (s.health === "incompatible") return t("capabilities.banner.incompatible_text", { version: PROTOCOL_VERSION });
+  if (s.health === "failed" || s.health === "degraded") return s.reason ? clean(s.reason, 240) : healthBadge(s.health).label;
+  return undefined;
+}
+
+function attention(st: UiState, snapshot: CapSnapshot): Row[] {
+  const review = t("capabilities.overview.review");
+  const rows: Row[] = [];
+  for (const s of snapshot.servers) {
+    const why = serverProblem(s);
+    if (why !== undefined) rows.push({ id: `attention.server.${s.alias}`, icon: "server-environment", title: s.alias, text: why, status: serverBadge(s), go: { label: t("capabilities.servers.details", { name: s.alias }), action: "ui.capabilities.select", target: s.alias } });
+  }
+  for (const d of snapshot.definitions) {
+    const untrusted = d.state === "effective" && d.trust !== undefined && d.trust !== "trusted";
+    if (d.state !== "invalid" && !untrusted) continue;
+    const tab = d.kind === "tool" || d.kind === "workflow" || d.kind === "profile" ? "profiles" : d.kind === "bundle" ? "bundles" : "definitions";
+    rows.push({ id: `attention.${definitionKey(d)}`, icon: "warning", title: d.exposed ?? d.name, text: `${kindWord(d.kind)} · ${d.source.path}`, status: untrusted ? badge(trustWord(d.trust!), "warn", "shield") : stateBadge(d.state), go: { label: review, action: "ui.capabilities.tab", target: tab } });
+  }
+  for (const issue of st.capSecrets?.issues ?? []) rows.push({ id: `attention.credential.${issue.alias}`, icon: "key", title: issue.alias, text: clean(issue.why, 240), status: badge(t("capabilities.credential.problem"), "warn", "warning"), go: { label: review, action: "ui.capabilities.select", target: issue.alias } });
+  const errors = snapshot.diagnostics.filter((d) => d.severity === "error").length;
+  if (errors > 0) rows.push({ id: "attention.diagnostics", icon: "error", title: t("common.diagnostics"), text: t("capabilities.overview.errors", { count: errors }), status: badge(t("capabilities.severity.error"), "error", "error"), go: { label: review, action: "ui.capabilities.tab", target: "diagnostics" } });
+  return rows;
+}
+
+function overviewTab(st: UiState, snapshot: CapSnapshot): Block[] {
+  const rows = [
+    [t("capabilities.tab.servers"), snapshot.servers] as const,
+    ...DEFINITION_KINDS.map((kind) => [kindWord(kind), snapshot.definitions.filter((d) => d.kind === kind)] as const),
+  ].filter(([, all]) => all.length > 0).map(([label, all]) => [
+    label,
+    ...OVERVIEW_SCOPES.map((scope) => String(all.filter((x) => x.scope === scope && x.state === "effective").length)),
+    String(all.filter((x) => x.state === "disabled").length),
+    String(all.filter((x) => x.state === "invalid").length),
+  ]);
+  const needs = attention(st, snapshot);
+  return [
+    { t: "heading", text: t("capabilities.overview.attention"), level: 2 },
+    { t: "rows", label: t("capabilities.overview.attention"), items: needs.slice(0, MAX_ATTENTION), empty: { title: t("capabilities.overview.healthy"), text: t("capabilities.overview.healthy_text") } },
+    ...(needs.length > MAX_ATTENTION ? [{ t: "text", small: true, text: t("capabilities.tools.partial", { shown: MAX_ATTENTION }) } satisfies Block] : []),
+    { t: "heading", text: t("capabilities.overview.counts"), level: 2 },
+    rows.length === 0 ? { t: "text", text: t("capabilities.definitions.empty") } : { t: "table", label: t("capabilities.overview.counts"), head: [t("capabilities.overview.type"), ...OVERVIEW_SCOPES.map(scopeWord), t("capabilities.state.disabled"), t("capabilities.state.invalid")], rows },
   ];
 }
 
@@ -314,6 +426,7 @@ const unavailable = (what: string, why: string | undefined): Block => ({ t: "ban
 
 export function capabilitiesHead(st: UiState, tab: CapTab): PageHead | undefined {
   switch (tab) {
+    case "overview": return undefined;
     case "servers": return { buttons: [button(t("capabilities.button.add"), "add", "capabilities.server.add", undefined, { primary: true }), button(t("capabilities.button.import"), "cloud-download", "capabilities.server.import")] };
     case "profiles": return { buttons: [button(t("capabilities.button.select_profile"), "filter", "capabilities.profile.select", undefined, st.capSnapshot ? {} : { disabledReason: t("presentation.pages.the_host_has_not_answered_yet") })] };
     case "bundles": return { buttons: [button(t("capabilities.button.apply_file"), "package", "capabilities.bundle.applyFile")] };
@@ -327,16 +440,18 @@ export function capabilitiesBlocks(st: UiState, v: CapView): Block[] {
   const snapshot = st.capSnapshot;
   const counts: Partial<Record<CapTab, number>> = snapshot ? { servers: snapshot.servers.length, diagnostics: snapshot.diagnostics.length } : {};
   const tabs: Block = { t: "filters", tabs: true, label: t("capabilities.sections"), items: CAP_TABS.map((id) => ({ label: tabLabel(id), action: "ui.capabilities.tab" as const, target: id, active: id === v.capTab, ...(counts[id] !== undefined ? { count: counts[id] } : {}) })) };
-  if (!snapshot) return [tabs, unavailable(t("presentation.pages.capabilities"), st.capSnapshotError)];
+  const off: Block[] = st.capSecrets?.enabled === false ? [{ t: "banner", tone: "warn", icon: "circle-slash", title: t("capabilities.off.title"), text: t("capabilities.off.text") }] : [];
+  if (!snapshot) return [tabs, ...off, unavailable(t("presentation.pages.capabilities"), st.capSnapshotError)];
   const body = ((): Block[] => {
     switch (v.capTab) {
+      case "overview": return overviewTab(st, snapshot);
       case "servers": return serversTab(st, snapshot, v);
       case "tools": return toolsTab(st, snapshot, v);
       case "definitions": return definitionsTab(st, snapshot);
       case "profiles": return profilesTab(snapshot);
-      case "bundles": return bundlesTab(snapshot);
+      case "bundles": return bundlesTab(st, snapshot);
       case "diagnostics": return diagnosticsTab(st, snapshot);
     }
   })();
-  return [tabs, ...body];
+  return [tabs, ...off, ...body];
 }

@@ -394,6 +394,26 @@
         "category": "%command.category%"
       },
       {
+        "command": "codemcp.capabilities.removeBundle",
+        "title": "%command.capabilities.removeBundle.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "codemcp.capabilities.lockServer",
+        "title": "%command.capabilities.lockServer.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "codemcp.capabilities.disableForSession",
+        "title": "%command.capabilities.disableForSession.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "codemcp.capabilities.enableForSession",
+        "title": "%command.capabilities.enableForSession.title%",
+        "category": "%command.category%"
+      },
+      {
         "command": "codemcp.cloudflare.startQuick",
         "title": "%command.cloudflare.startQuick.title%",
         "category": "%command.category%"
@@ -1581,6 +1601,12 @@
             "default": true,
             "scope": "machine",
             "description": "%config.ast.downloadGrammars.description%"
+          },
+          "codemcp.capabilities.enabled": {
+            "type": "boolean",
+            "default": true,
+            "scope": "window",
+            "description": "%config.capabilities.enabled.description%"
           }
         },
         "order": 5

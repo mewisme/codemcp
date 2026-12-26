@@ -115,16 +115,17 @@ const caseInsensitive = process.platform === "win32" || process.platform === "da
 /**
  * Discovers skills in precedence order: project roots (by index, `.cm` > `.github` > `.claude` > `.agents`), then
  * personal, then the global CodeMCP directory (only when personal skills are readable at all, i.e. `home` is given).
+ * `codemcp` false (the capability infrastructure is off) leaves CodeMCP's own `.cm` and `~/.cm` directories out.
  */
-export async function discoverSkills(roots: { index: number; path: string | undefined }[], home: string | undefined): Promise<DiscoverResult> {
+export async function discoverSkills(roots: { index: number; path: string | undefined }[], home: string | undefined, codemcp = true): Promise<DiscoverResult> {
   const found = new Map<string, SkillInfo>();
   const problems: SkillProblem[] = [];
   const places: { scope: "project" | "personal"; root?: number; base: string; rel: string; label: string }[] = [];
-  for (const r of roots) if (r.path) for (const rel of PROJECT_DIRS) places.push({ scope: "project", root: r.index, base: r.path, rel, label: rel });
+  for (const r of roots) if (r.path) for (const rel of PROJECT_DIRS) if (codemcp || rel !== ".cm/skills") places.push({ scope: "project", root: r.index, base: r.path, rel, label: rel });
   if (home) {
     for (const rel of PERSONAL_DIRS) places.push({ scope: "personal", base: home, rel, label: `~/${rel}` });
     const global = globalConfigDir(process.env, home);
-    if (global.dir !== undefined) places.push({ scope: "personal", base: global.dir, rel: "skills", label: `${global.label}/skills` });
+    if (codemcp && global.dir !== undefined) places.push({ scope: "personal", base: global.dir, rel: "skills", label: `${global.label}/skills` });
   }
   for (const p of places) {
     const skillsDir = join(p.base, ...p.rel.split("/"));

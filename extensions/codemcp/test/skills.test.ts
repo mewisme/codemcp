@@ -83,6 +83,16 @@ afterAll(() => rmSync(base, { recursive: true, force: true }));
 const discover = () => discoverSkills([{ index: 0, path: proj }, { index: 1, path: proj2 }], home);
 
 describe("discovery and precedence", () => {
+  it("skips CodeMCP's own directories when the capability infrastructure is off", async () => {
+    const root = join(base, "switch");
+    skill(join(root, ".cm", "skills"), "owner", "name: owner\ndescription: cm");
+    skill(join(root, ".agents", "skills"), "shared", "name: shared\ndescription: shared");
+    const off = await discoverSkills([{ index: 0, path: root }], undefined, false);
+    expect(off.skills.map((s) => s.name)).toEqual(["shared"]);
+    const on = await discoverSkills([{ index: 0, path: root }], undefined);
+    expect(on.skills.map((s) => s.name)).toEqual(["owner", "shared"]);
+  });
+
   it("resolves name clashes: project over personal, root order, then .github > .claude > .agents", async () => {
     const { skills } = await discover();
     const byName = Object.fromEntries(skills.map((s) => [s.name, s]));

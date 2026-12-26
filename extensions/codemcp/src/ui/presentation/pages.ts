@@ -77,7 +77,7 @@ export interface ViewState {
   capSelected?: string | undefined;
   capQuery: string;
 }
-export const freshView = (): ViewState => ({ planTab: "draft", agentFilter: "all", activityFilter: "", opKind: "all", opState: "all", opTab: "running", opCaller: "all", runtimeTab: "runtimes", oauthOffset: 0, authTab: "methods", tokens: freshTokensView(), connTab: "overview", backendsTab: "backends", browserTab: "overview", settingsQuery: "", telegramTab: "overview", telegramActivityType: "all", capTab: "servers", capQuery: "" });
+export const freshView = (): ViewState => ({ planTab: "draft", agentFilter: "all", activityFilter: "", opKind: "all", opState: "all", opTab: "running", opCaller: "all", runtimeTab: "runtimes", oauthOffset: 0, authTab: "methods", tokens: freshTokensView(), connTab: "overview", backendsTab: "backends", browserTab: "overview", settingsQuery: "", telegramTab: "overview", telegramActivityType: "all", capTab: "overview", capQuery: "" });
 
 /** `eph` is what a page may show that never lives in the shared state (the Telegram pairing code): given only while that page is on screen. */
 export function pageOf(route: Route, st: UiState, v: ViewState, forms: Forms = new Map(), eph: TelegramEphemeral = {}): Page {
@@ -138,7 +138,7 @@ export function topicsFor(route: Route, v?: Pick<ViewState, "telegramTab" | "sel
     case "diagnostics": return ["info", "accounts"];
     case "about": return ["info"];
     case "whatsNew": return [];
-    case "capabilities": return capabilitiesTopics(v?.capTab ?? "servers");
+    case "capabilities": return capabilitiesTopics(v?.capTab ?? "overview");
     case "tools.activity": return ["trace", "changes", "logs"];
     case "tools.reviews": return ["work"];
     case "tools.changes": return ["changes"];

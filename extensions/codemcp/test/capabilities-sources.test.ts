@@ -32,7 +32,7 @@ describe("a bundle", () => {
     await applyBundle(plan, { lockDigests: async () => new Map([["docs", `sha256:${"c".repeat(64)}`]]) });
     expect(await read("rules/style.md")).toBe("Be brief.\n");
     expect(await read("mcp.json")).toContain("mcp.example.com");
-    expect(JSON.parse(await read("capabilities.lock.json"))).toEqual({ entries: { "mcpServer:docs": { definitionDigest: `sha256:${"c".repeat(64)}`, source: "project" } }, protocol: "2026-07-28", schemaVersion: 1 });
+    expect(JSON.parse(await read("capabilities.lock.json"))).toEqual({ entries: { "bundle:bundle": { source: "project", files: { "prompts/ask.md": expect.stringMatching(/^sha256:/), "rules/style.md": expect.stringMatching(/^sha256:[0-9a-f]{64}$/) } }, "mcpServer:docs": { definitionDigest: `sha256:${"c".repeat(64)}`, source: "project" } }, protocol: "2026-07-28", schemaVersion: 1 });
   });
 
   it("applies nothing when a target changed after the preview", async () => {

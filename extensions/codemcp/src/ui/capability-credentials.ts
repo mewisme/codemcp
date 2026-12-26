@@ -126,26 +126,21 @@ export class CapabilityCredentials {
 
   /**
    * What the gateway reports about tokens it holds (`capabilities.tokens`): refreshed ones replace the stored ones, null
-   * means they were revoked. Only an OAuth record of that reference, for that server, is touched.
+   * means they were revoked. Only the OAuth record of that server and reference is touched.
    */
-  updateTokens(ref: string, tokens: unknown): Promise<void> {
+  updateTokens(alias: string, ref: string, tokens: unknown): Promise<void> {
     return this.serial(async () => {
       const secret = tokens === null ? null : tokenText(tokens);
       if (secret === undefined) return;
       const url = (tokens as { serverUrl?: unknown } | null)?.serverUrl;
-      for (const name of this.d.names.load()) {
-        if (name.ref !== ref) continue;
-        const record = await this.stored(name);
-        if (record?.kind !== "oauth") continue;
-        if (secret === null) {
-          await this.forget(name);
-          continue;
-        }
-        if (typeof url === "string" && originOf({ transport: "streamableHttp", target: url, digest: "" }) !== record.origin) continue;
-        if (record.secret === secret) continue;
-        this.delivered.add(keyOf(name)); // the gateway has these already
-        await this.d.secrets.store(keyOf(name), JSON.stringify({ ...record, secret }));
-      }
+      const name = this.d.names.load().find((n) => n.alias === alias && n.ref === ref);
+      const record = name && (await this.stored(name));
+      if (!name || record?.kind !== "oauth") return;
+      if (secret === null) return this.forget(name);
+      if (typeof url === "string" && originOf({ transport: "streamableHttp", target: url, digest: "" }) !== record.origin) return;
+      if (record.secret === secret) return;
+      this.delivered.add(keyOf(name)); // the gateway has these already
+      await this.d.secrets.store(keyOf(name), JSON.stringify({ ...record, secret }));
     });
   }
 
@@ -161,7 +156,7 @@ export class CapabilityCredentials {
   clear(alias: string, ref: string): Promise<void> {
     return this.serial(async () => {
       await this.forget({ alias, ref });
-      if (this.d.attached()) await this.d.request("capabilities.credential.clear", { credentialRef: ref });
+      if (this.d.attached()) await this.d.request("capabilities.credential.clear", { credentialRef: ref, alias });
     });
   }
 

@@ -108,6 +108,8 @@ export interface ContextDeps {
   principal?: string | undefined;
   /** Rules and skill filter of the gateway's capability definitions; absent when there are none. */
   capabilities?: EffectiveContext | undefined;
+  /** `codemcp.capabilities.enabled`; absent means on. */
+  capabilitiesEnabled?: boolean | undefined;
 }
 
 const enc = new TextEncoder();
@@ -213,7 +215,7 @@ export function scanMemoryRules(memory: MemoryReader, principal: string): { veri
 }
 
 async function skills(d: ContextDeps): Promise<{ text: string; origin: string }> {
-  const { skills: found } = await discoverSkills(d.roots.map((r) => ({ index: r.index, path: r.scheme === "file" ? fileURLToPath(r.uri) : undefined })), d.home);
+  const { skills: found } = await discoverSkills(d.roots.map((r) => ({ index: r.index, path: r.scheme === "file" ? fileURLToPath(r.uri) : undefined })), d.home, d.capabilitiesEnabled);
   const list = selectByName(found, d.capabilities?.skills);
   const line = (s: SkillInfo): string => `- ${s.name}${s.disableModelInvocation ? " (manual only)" : ""}: ${s.description.replace(/\s+/g, " ").slice(0, 200)}`;
   return { text: list.map(line).join("\n"), origin: "SKILL.md frontmatter (names and descriptions only; bodies load on demand via skill_read)" };

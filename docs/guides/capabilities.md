@@ -49,7 +49,7 @@ to copy.
 | --- | --- | --- |
 | Rule | `rules/<name>.md` | added to the project instructions that `project_context` returns, labelled with where it came from |
 | Prompt | `prompts/<name>.md` | an MCP prompt with `{{argument}}` substitution |
-| Agent | `agents/<name>.json` | instructions and scopes for a managed agent |
+| Agent | `agents/<name>.json` | `agent_spawn` with `agent: "<name>"`: its prompt goes before the task and it picks the default backend; its scopes and profile only narrow an unattended agent, and a chat agent gets the prompt and backend alone |
 | Tool | `tools/<name>.json` | `custom__<name>`: one governed call of an existing tool |
 | Workflow | `workflows/<name>.json` | `workflow__<name>`: a few governed calls in order |
 | Profile | `profiles/<name>.json` | narrows the tools, skills, prompts and rules in use; it never adds or permits anything |

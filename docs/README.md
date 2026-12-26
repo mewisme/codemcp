@@ -83,5 +83,6 @@ The [project README](../README.md) explains what CodeMCP is and how to install i
 | [Writing prompts](development/prompts.md) | Authoring tool descriptions, guides and workflow prompts; the validator, token statistics and the tests that guard them |
 | [Native prompts](development/native-ux.md) | Which editor notifications, Quick Picks and Input Boxes exist and why (a test keeps this list complete) |
 | [Upstream sources](development/upstream-sources.md) | Third-party code incorporated into first-party crates |
+| [Capability infrastructure](development/capability-infrastructure.md) | Upstream MCP and definition files: decisions, unsupported features, rollback, risk register |
 
 Licenses and notices: [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md). Release history: [CHANGELOG.md](../CHANGELOG.md).

@@ -47,7 +47,7 @@ bạn (giữ trong bộ nhớ). Chi tiết máy chủ hiện prompt, tài nguyê
 | --- | --- | --- |
 | Rule | `rules/<tên>.md` | thêm vào chỉ dẫn dự án mà `project_context` trả về, ghi rõ nguồn |
 | Prompt | `prompts/<tên>.md` | prompt MCP, thay `{{tham_số}}` |
-| Agent | `agents/<tên>.json` | chỉ dẫn và scope cho managed agent |
+| Agent | `agents/<tên>.json` | `agent_spawn` với `agent: "<tên>"`: prompt của định nghĩa đứng trước task và chọn backend mặc định; scope và profile của nó chỉ thu hẹp agent unattended, còn chat agent chỉ nhận prompt và backend |
 | Công cụ | `tools/<tên>.json` | `custom__<tên>`: một lệnh gọi công cụ có sẵn, vẫn qua kiểm soát |
 | Quy trình | `workflows/<tên>.json` | `workflow__<tên>`: vài lệnh gọi theo thứ tự, vẫn qua kiểm soát |
 | Hồ sơ | `profiles/<tên>.json` | thu hẹp công cụ, skill, prompt, rule đang dùng; không bao giờ thêm hay cho phép gì |

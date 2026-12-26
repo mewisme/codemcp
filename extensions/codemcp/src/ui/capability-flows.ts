@@ -1,6 +1,7 @@
 // What the capability commands do. Every effect (a gateway method, a file write, opening a browser, a secret) starts here,
 // behind its own question: the Control Center page only names a server or definition. Free of `vscode`.
 import { promises as fsp } from "node:fs";
+import { basename } from "node:path";
 import { ProtocolError, sanitizeDiagnostic } from "@codemcp/protocol";
 import { t } from "../i18n.js";
 import type { DiscoveryRoot } from "../workspace/capabilities/discovery.js";
@@ -10,8 +11,8 @@ import { previewImport } from "../workspace/capabilities/import.js";
 import { isConfigPath, PROJECT_LAYOUT, type ConfigScope, type GlobalDir } from "../workspace/capabilities/layout.js";
 import { readContained } from "../workspace/capabilities/read.js";
 import { isSecretEnv, urlHasSecret } from "../workspace/capabilities/secrets.js";
-import { applyBundle, parseBundle, planBundle, type BundlePlan } from "./capability-bundles.js";
-import { definitionKey, findDefinition, findServer, isObject, readTools, SERVER_ID, type CapReview, type CapDefinition, type CapServer, type CapSnapshot, type CapSource } from "./capabilities-model.js";
+import { applyBundle, parseBundle, planBundle, planLock, planRemoval, removeBundle, writeLock, type BundlePlan } from "./capability-bundles.js";
+import { bundleKey, definitionKey, findDefinition, findServer, isObject, LOCK_PATHS, parseInstalledBundles, readTools, SERVER_ID, type CapBundle, type CapReview, type CapDefinition, type CapServer, type CapSnapshot, type CapSource } from "./capabilities-model.js";
 import { CREDENTIAL_REF, type CapabilityCredentials } from "./capability-credentials.js";
 import { searchRegistry, type RegistryEntry, type RegistryPage } from "./capability-registry.js";
 import type { FlowUi } from "./operations-flow.js";
@@ -55,6 +56,7 @@ export interface Destination { target: EditTarget; label: string }
 
 /** Where the browser is sent back after an authorization. Nothing listens there: the person copies the address. */
 export const OAUTH_REDIRECT_URI = "http://127.0.0.1:33419/codemcp/oauth";
+const SECURE_URL = /^https:\/\/|^http:\/\/(localhost|127\.0\.0\.1|\[::1\])([:/]|$)/i;
 
 /** Where a definition may be written: global, and both project layers of every local folder of a trusted window. */
 export function destinations(d: Pick<CapabilityFlowDeps, "trusted" | "roots" | "globalDir">): Destination[] {
@@ -173,7 +175,7 @@ const exact = (value: string): string => visible(value === "" || /[\s"\u0000-\u0
 /** Every part of a server definition that trusting it allows, for the trust question. Nothing is shortened. */
 export function describeReview(review: CapReview): string[] {
   const out: string[] = [];
-  if (review.argv) out.push(t("capabilities.detail.command", { command: review.argv.map(exact).join(" ") }));
+  if (review.argv) out.push(t("capabilities.detail.command", { command: review.argv.map((a) => `\n  ${exact(a)}`).join("") }));
   if (review.url !== undefined) out.push(t("capabilities.detail.url", { url: exact(review.url) }));
   if (review.env.length > 0) out.push(t("capabilities.detail.environment", { names: `\n${review.env.map(([n, v]) => `  ${exact(n)}=${exact(v)}`).join("\n")}` }));
   if (review.cwd !== null) out.push(t("capabilities.detail.folder", { folder: exact(review.cwd) }));
@@ -322,13 +324,12 @@ export class CapabilityFlows {
       if (!def) return;
       if (def.exposed === undefined || def.digest === "") return this.d.ui.warn(t("capabilities.trust.invalid"));
       if (trust && def.scope !== "global" && !this.d.trusted()) return this.d.ui.warn(t("capabilities.trust.untrusted_workspace"));
-      const at = sourceLocation(this.d, def.source);
-      const read = at ? await readContained(await fsp.realpath(at.base), at.segs) : undefined;
-      if (trust && read?.kind !== "ok") return this.d.ui.warn(t("capabilities.source_unavailable"));
+      // What the gateway digested, not the file as it reads now.
+      if (trust && def.review === undefined) return this.d.ui.warn(t("capabilities.trust.cannot_show"));
       const detail = [
         t("capabilities.detail.source", { scope: def.source.scope, path: def.source.path, pointer: def.source.pointer }),
         t("capabilities.detail.digest", { digest: def.digest }),
-        trust && read?.kind === "ok" ? visible(read.text) : "",
+        trust ? visible(def.review!) : "",
         trust ? t("capabilities.trust.consequence_definition") : t("capabilities.revoke.consequence"),
       ].filter(Boolean).join("\n");
       if (!(await this.askWhole(trust ? t("capabilities.trust.title", { name: def.exposed }) : t("capabilities.revoke.title", { name: def.exposed }), `${def.exposed}.txt`, detail, trust ? t("capabilities.trust.confirm") : t("capabilities.revoke.confirm")))) return;
@@ -529,7 +530,11 @@ export class CapabilityFlows {
       const begun = await this.d.request("capabilities.oauth.begin", { alias: server.alias, redirectUri: OAUTH_REDIRECT_URI });
       const url = isObject(begun) && typeof begun["url"] === "string" ? begun["url"] : "";
       const state = isObject(begun) && typeof begun["state"] === "string" ? begun["state"] : "";
-      if (!/^https:\/\/|^http:\/\/(localhost|127\.0\.0\.1|\[::1\])([:/]|$)/i.test(url)) throw new ProtocolError("InvalidRequest", t("capabilities.oauth.bad_url"));
+      const issuer = isObject(begun) && typeof begun["issuer"] === "string" ? begun["issuer"] : "";
+      if (!SECURE_URL.test(url) || !URL.canParse(url)) throw new ProtocolError("InvalidRequest", t("capabilities.oauth.bad_url"));
+      if (!SECURE_URL.test(issuer)) throw new ProtocolError("InvalidRequest", t("capabilities.oauth.no_issuer"));
+      // Who will be asked for the sign-in is said before anything opens.
+      if (!(await this.d.ui.confirm(t("capabilities.oauth.issuer_title", { name: server.alias }), t("capabilities.oauth.issuer_detail", { issuer: exact(issuer), address: exact(new URL(url).origin) }), t("capabilities.oauth.open")))) return;
       if (!(await this.d.openExternal(url))) return;
       const redirected = await this.d.ui.input({ title: t("capabilities.oauth.paste_title"), prompt: t("capabilities.oauth.paste_prompt"), password: true, validate: (v) => (redirectParams(v)?.state === state ? undefined : t("capabilities.oauth.paste_invalid")) });
       const params = redirected === undefined ? undefined : redirectParams(redirected);
@@ -567,7 +572,7 @@ export class CapabilityFlows {
 
   openDefinition(key: unknown): Promise<void> {
     return this.attempt(t("capabilities.action.open"), async () => {
-      const def = await this.pickDefinition(key, await this.d.snapshot(), ["rule", "prompt", "agent", "tool", "workflow", "profile", "bundle"]);
+      const def = await this.pickDefinition(key, await this.d.snapshot(), ["rule", "prompt", "agent", "tool", "workflow", "profile", "bundle", "plugin"]);
       if (def) await this.open(def.source);
     });
   }
@@ -596,24 +601,77 @@ export class CapabilityFlows {
     const include = selectors(doc["include"]);
     const exclude = selectors(doc["exclude"]);
     const matches = (all: string[], name: string): boolean => all.some((s) => (s.endsWith("*") ? name.startsWith(s.slice(0, -1)) : s === name));
-    const known = [...((await readTools((m, p) => this.d.request(m, p)))?.tools.map((x) => x.exposed) ?? []), ...snapshot.definitions.flatMap((x) => (x.exposed !== undefined && x.state === "effective" ? [x.exposed] : []))];
+    const known = (await readTools((m, p) => this.d.request(m, p)))?.tools.map((x) => x.exposed) ?? [];
     const kept = known.filter((n) => matches(include, n) && !matches(exclude, n));
     return t("capabilities.profile.effect", { kept: String(kept.length), total: String(known.length), names: plain(kept.slice(0, 40).join(", "), 600) });
   }
 
+  /** The workspace default, or the choice of one caller; a choice only narrows and lasts while the gateway runs. */
   selectProfile(): Promise<void> {
     return this.attempt(t("capabilities.action.profile"), async () => {
       const snapshot = await this.d.snapshot();
-      const { active, available } = snapshot.profile;
+      const { active, available, byPrincipal, principals } = snapshot.profile;
+      const callers = [...new Set([...principals, ...Object.keys(byPrincipal)])];
+      let principal: string | undefined;
+      if (callers.length > 0) {
+        const who = await this.d.ui.choose<{ principal?: string }>(t("capabilities.profile.title"), t("capabilities.profile.pick_caller"), [
+          { label: t("capabilities.profile.workspace_default"), description: active ?? t("capabilities.profile.none"), value: {} },
+          ...callers.map((id) => ({ label: plain(id, 100), description: byPrincipal[id] ?? t("capabilities.profile.follows_default"), value: { principal: id } })),
+        ]);
+        if (!who) return;
+        principal = who.principal;
+      }
+      const current = principal === undefined ? active : byPrincipal[principal];
       const chosen = await this.d.ui.choose<{ name: string | null }>(t("capabilities.profile.title"), "", [
-        { label: t("capabilities.profile.none"), value: { name: null }, selected: active === undefined },
-        ...available.map((name) => ({ label: name, value: { name }, selected: name === active })),
+        { label: principal === undefined ? t("capabilities.profile.none") : t("capabilities.profile.follows_default"), value: { name: null }, selected: current === undefined },
+        ...available.map((name) => ({ label: name, value: { name }, selected: name === current })),
       ]);
       if (!chosen) return;
-      const effect = chosen.name === null ? t("capabilities.profile.none_effect") : await this.profileEffect(snapshot, chosen.name);
-      if (!(await this.d.ui.confirm(chosen.name === null ? t("capabilities.profile.clear_title") : t("capabilities.profile.use_title", { name: chosen.name }), [effect, t("capabilities.profile.never_grants")].filter(Boolean).join("\n\n"), t("capabilities.profile.confirm")))) return;
-      await this.d.request("capabilities.profile.set", { name: chosen.name });
+      const effect = chosen.name !== null ? await this.profileEffect(snapshot, chosen.name) : principal === undefined ? t("capabilities.profile.none_effect") : t("capabilities.profile.follows_default_effect");
+      const who = principal === undefined ? "" : t("capabilities.profile.for_caller", { caller: plain(principal, 100) });
+      if (!(await this.d.ui.confirm(chosen.name === null ? t("capabilities.profile.clear_title") : t("capabilities.profile.use_title", { name: chosen.name }), [who, effect, t("capabilities.profile.never_grants")].filter(Boolean).join("\n\n"), t("capabilities.profile.confirm")))) return;
+      await this.d.request("capabilities.profile.set", { name: chosen.name, ...(principal !== undefined ? { principal } : {}) });
       await this.d.sync(); // the context of this window follows the profile
+    });
+  }
+
+  /** Disables a server for this window only, or takes that back; no file and no trust changes. */
+  session(alias: unknown, disabled: boolean): Promise<void> {
+    return this.attempt(t("capabilities.action.session"), async () => {
+      const server = await this.pickServer(alias, await this.d.snapshot());
+      if (!server) return;
+      const yes = disabled
+        ? await this.d.ui.confirm(t("capabilities.session.disable_title", { name: server.alias }), t("capabilities.session.disable_detail"), t("capabilities.session.disable_confirm"))
+        : await this.d.ui.confirm(t("capabilities.session.enable_title", { name: server.alias }), t("capabilities.session.enable_detail"), t("capabilities.session.enable_confirm"));
+      if (yes) await this.d.request("capabilities.session.set", { alias: server.alias, disabled });
+    });
+  }
+
+  private lockTarget(scope: ConfigScope, root: number | undefined): EditTarget | undefined {
+    const base = scope === "global" ? this.d.globalDir().dir : this.d.roots().find((r) => r.index === (root ?? 0))?.path;
+    return base === null || base === undefined ? undefined : { scope, base };
+  }
+
+  /** Pins the server's definition in its lockfile, as the gateway says it, after showing the change. */
+  lock(alias: unknown): Promise<void> {
+    return this.attempt(t("capabilities.action.lock"), async () => {
+      await this.d.sync();
+      const server = await this.pickServer(alias, await this.d.snapshot());
+      if (!server) return;
+      const answer = await this.d.request("capabilities.lock", { alias: server.alias });
+      if (!isObject(answer)) throw new ProtocolError("Internal", t("common.request_failed"));
+      const { scope, root, path, key, entry } = answer;
+      // The answer names the file and the entry; neither may be anything but this server's lockfile and entry.
+      if (typeof scope !== "string" || !isConfigScope(scope) || typeof path !== "string" || LOCK_PATHS[path] !== scope || key !== `mcpServer:${server.id}` || !isObject(entry) || entry["definitionDigest"] !== server.digest) throw new ProtocolError("Conflict", t("capabilities.source_changed"));
+      if (scope !== "global" && !this.d.trusted()) return this.d.ui.warn(t("capabilities.trust.untrusted_workspace"));
+      const target = this.lockTarget(scope, typeof root === "number" ? root : undefined);
+      if (!target) return this.d.ui.warn(t("capabilities.no_destination"));
+      const plan = await planLock(target, (entries) => { entries[key] = entry; });
+      if (plan.change === "same") return this.d.ui.info(t("capabilities.lock.already", { name: server.alias }));
+      const detail = [t("capabilities.lock.impact", { path }), lineDiff(plan.before, plan.after)].join("\n\n");
+      if (!(await this.askWhole(t("capabilities.lock.title", { name: server.alias }), "capabilities.lock.json", detail, t("capabilities.write")))) return;
+      await writeLock(target, plan, { isDirty: (p) => this.d.isDirty(p) });
+      await this.d.sync();
     });
   }
 
@@ -649,7 +707,7 @@ export class CapabilityFlows {
     });
   }
 
-  private async bundleText(key: unknown): Promise<string | undefined> {
+  private async bundleText(key: unknown): Promise<{ text: string; name: string } | undefined> {
     if (key !== null) {
       const def = await this.pickDefinition(key, await this.d.snapshot(), ["bundle"]);
       if (!def) return undefined;
@@ -659,12 +717,13 @@ export class CapabilityFlows {
         this.d.ui.warn(t("capabilities.source_unavailable"));
         return undefined;
       }
-      return read.text;
+      return { text: read.text, name: def.name };
     }
     const path = await this.d.pickBundleFile();
     if (path === undefined) return undefined;
     if ((await fsp.stat(path)).size > 64 * 1024) throw new ProtocolError("InvalidRequest", t("capabilities.bundle.too_large"));
-    return fsp.readFile(path, "utf8");
+    const name = basename(path, ".json").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "").slice(0, 48);
+    return { text: await fsp.readFile(path, "utf8"), name: name || "bundle" };
   }
 
   /** Everything a bundle would write, whole: each file's content and each server's definition. */
@@ -685,9 +744,9 @@ export class CapabilityFlows {
   /** `key` names a discovered bundle; null opens a file the person chooses. */
   bundle(key: unknown): Promise<void> {
     return this.attempt(t("capabilities.action.bundle"), async () => {
-      const text = await this.bundleText(key);
-      if (text === undefined) return;
-      const bundle = parseBundle(text);
+      const source = await this.bundleText(key);
+      if (source === undefined) return;
+      const bundle = parseBundle(source.text, source.name);
       const where = await this.destination(t("capabilities.bundle.title"));
       if (!where) return;
       const plan = await planBundle(bundle, where.target);
@@ -706,6 +765,43 @@ export class CapabilityFlows {
       });
       await this.d.sync();
       this.d.ui.info(t("capabilities.bundle.done"));
+    });
+  }
+
+  /** The bundles recorded in the lockfiles that can be written now. */
+  private async installedBundles(): Promise<{ bundle: CapBundle; target: EditTarget }[]> {
+    const out: { bundle: CapBundle; target: EditTarget }[] = [];
+    for (const { target } of destinations(this.d)) {
+      const root = this.d.roots().find((r) => r.path === target.base)?.index;
+      const path = Object.keys(LOCK_PATHS).find((p) => LOCK_PATHS[p] === target.scope)!;
+      const base = await fsp.realpath(target.base).catch(() => undefined);
+      const read = base === undefined ? undefined : await readContained(base, path.split("/"));
+      if (read?.kind !== "ok") continue;
+      for (const bundle of parseInstalledBundles([{ path, content: read.text, ...(target.scope !== "global" && root !== undefined ? { root } : {}) }])) out.push({ bundle, target });
+    }
+    return out;
+  }
+
+  /** `key` names an installed bundle (see `bundleKey`). */
+  removeBundle(key: unknown): Promise<void> {
+    return this.attempt(t("capabilities.action.bundle"), async () => {
+      const all = await this.installedBundles();
+      let found = typeof key === "string" ? all.find((x) => bundleKey(x.bundle) === key) : undefined;
+      if (typeof key !== "string") {
+        if (all.length === 0) return this.d.ui.info(t("capabilities.bundle.none_installed"));
+        found = await this.d.ui.choose(t("capabilities.bundle.remove_pick"), "", all.map((x) => ({ label: x.bundle.name, description: scopeName(x.target.scope), value: x })));
+        if (!found) return;
+      }
+      if (!found) return this.d.ui.warn(t("capabilities.gone"));
+      const plan = await planRemoval(found.bundle, found.target);
+      const detail = [
+        t("capabilities.bundle.remove_impact"),
+        ...plan.remove.map((x) => t("capabilities.bundle.deletes", { path: x.relative })),
+        ...plan.keep.map((path) => t("capabilities.bundle.keeps", { path })),
+      ].join("\n");
+      if (!(await this.askWhole(t("capabilities.bundle.remove_title", { name: plan.name }), `${plan.name}.txt`, detail, t("capabilities.bundle.remove_confirm")))) return;
+      await removeBundle(plan, { isDirty: (path) => this.d.isDirty(path) });
+      await this.d.sync();
     });
   }
 }

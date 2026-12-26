@@ -21,11 +21,17 @@ function project(): string {
   return root;
 }
 
-function sync(root: string, request: (method: string, payload: Record<string, unknown>) => Promise<unknown>, log: string[] = []): CapabilitySync {
-  return new CapabilitySync({ request, roots: () => [{ index: 0, name: "p", path: root }], trusted: () => false, globalDir: () => ({ dir: undefined, label: "~/.cm" }), log: (l) => log.push(l) });
+function sync(root: string, request: (method: string, payload: Record<string, unknown>) => Promise<unknown>, log: string[] = [], enabled = true): CapabilitySync {
+  return new CapabilitySync({ request, roots: () => [{ index: 0, name: "p", path: root }], trusted: () => false, enabled: () => enabled, globalDir: () => ({ dir: undefined, label: "~/.cm" }), log: (l) => log.push(l) });
 }
 
 describe("CapabilitySync", () => {
+  it("sends no definition when the capability infrastructure is off", async () => {
+    const sent: SyncPayload[] = [];
+    await sync(project(), async (_, payload) => { sent.push(payload as unknown as SyncPayload); }, [], false).flush();
+    expect(sent.map((p) => [p.enabled, p.files])).toEqual([[false, []]]);
+  });
+
   it("sends once after a burst of changes, then with a higher seq", async () => {
     const sent: SyncPayload[] = [];
     const s = sync(project(), async (method, payload) => {

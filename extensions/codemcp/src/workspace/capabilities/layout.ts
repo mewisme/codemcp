@@ -4,7 +4,7 @@ import { isAbsolute, join, resolve } from "node:path";
 /** The only file names CodeMCP reads or writes in a configuration directory; other files there belong to someone else. */
 export const CONFIG_FILES = ["mcp.json", "capabilities.json", "capabilities.lock.json"] as const;
 /** Definition directories next to the files above (skills are loaded by the skill loader). */
-export const DEFINITION_DIRS = ["rules", "prompts", "agents", "tools", "workflows", "profiles", "bundles"] as const;
+export const DEFINITION_DIRS = ["rules", "prompts", "agents", "tools", "workflows", "profiles", "bundles", "plugins"] as const;
 /** Per-root configuration directories, lowest precedence first. */
 export const PROJECT_LAYOUT = [{ scope: "project", dir: ".agents" }, { scope: "projectLocal", dir: ".cm" }] as const;
 

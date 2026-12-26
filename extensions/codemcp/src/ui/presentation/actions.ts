@@ -10,7 +10,7 @@ export const DETAIL_ROUTES = ["managed.detail", "tools.call"] as const;
 export type DetailRoute = (typeof DETAIL_ROUTES)[number];
 export const isDetailRoute = (v: unknown): v is DetailRoute => typeof v === "string" && (DETAIL_ROUTES as readonly string[]).includes(v);
 
-export type TargetKind = "agent" | "account" | "operation" | "mode" | "grant" | "oauthClient" | "managedAgent" | "backend" | "endpoint" | "endpointTemplate" | "endpointAccount" | "change" | "asset" | "kernel" | "log" | "tracePayload" | "tgRequest" | "tgAccount" | "tgAccountRole" | "tgAccountCap" | "tgFeature" | "tgLanguage" | "tgNotifyEvent" | "tgNotifyLevel" | "tgNotifyMode" | "browserProfile" | "browserGrant" | "browserSession" | "browserTab" | "plan" | "planDecision" | "planComment" | "planSession" | "releaseAction" | "mcpClient" | "capServer" | "capDefinition";
+export type TargetKind = "agent" | "account" | "operation" | "mode" | "grant" | "oauthClient" | "managedAgent" | "backend" | "endpoint" | "endpointTemplate" | "endpointAccount" | "change" | "asset" | "kernel" | "log" | "tracePayload" | "tgRequest" | "tgAccount" | "tgAccountRole" | "tgAccountCap" | "tgFeature" | "tgLanguage" | "tgNotifyEvent" | "tgNotifyLevel" | "tgNotifyMode" | "browserProfile" | "browserGrant" | "browserSession" | "browserTab" | "plan" | "planDecision" | "planComment" | "planSession" | "releaseAction" | "mcpClient" | "capServer" | "capDefinition" | "capBundle";
 /** The permission presets the gateway knows (`policy.get` lists the same ids); a button may name only one of these. */
 export const MODE_IDS = ["read_only", "ask", "auto_execute", "trusted_workspace", "full_control"] as const;
 export type ModeId = (typeof MODE_IDS)[number];
@@ -205,6 +205,10 @@ export const ACTIONS = {
   "capabilities.bundle.apply": cmd("codemcp.capabilities.applyBundle", "capDefinition"),
   "capabilities.bundle.applyFile": cmd("codemcp.capabilities.applyBundleFile"),
   "capabilities.excludeLocal": cmd("codemcp.capabilities.excludeLocalConfig"),
+  "capabilities.server.lock": cmd("codemcp.capabilities.lockServer", "capServer"),
+  "capabilities.server.sessionDisable": cmd("codemcp.capabilities.disableForSession", "capServer"),
+  "capabilities.server.sessionEnable": cmd("codemcp.capabilities.enableForSession", "capServer"),
+  "capabilities.bundle.remove": cmd("codemcp.capabilities.removeBundle", "capBundle"),
   "ui.capabilities.tab": { kind: "ui", ui: "capabilities-tab" },
   "ui.capabilities.select": { kind: "ui", ui: "capabilities-select" },
   "ui.agent.select": { kind: "ui", ui: "select-agent" },

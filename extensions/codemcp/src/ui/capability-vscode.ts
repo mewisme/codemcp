@@ -10,11 +10,10 @@ import { applyGitExclude, previewGitExclude } from "../workspace/capabilities/gi
 import { globalConfigDir } from "../workspace/capabilities/layout.js";
 import { caseInsensitiveFs } from "../workspace/capabilities/read.js";
 import { watchSources, type Disposable, type WatchHost } from "../workspace/capabilities/watcher.js";
-import { parseSnapshot, type CapSnapshot } from "./capabilities-model.js";
+import { parseInstalledBundles, parseLocks, parseSnapshot, type CapBundle, type CapLock, type CapSnapshot } from "./capabilities-model.js";
 import { CapabilityCredentials, type CredentialName } from "./capability-credentials.js";
 import { CapabilityFlows } from "./capability-flows.js";
 import { CapabilitySync, EffectiveRelay } from "./capability-sync.js";
-import { parseLocks, type CapLock } from "./capabilities-model.js";
 import type { Coordination } from "./coordination.js";
 import { askInput, confirmPick, pickItem, vscodeFlowUi } from "./flow-vscode.js";
 
@@ -68,7 +67,9 @@ async function excludeLocalConfig(log: (line: string) => void): Promise<void> {
 }
 
 /** What only this window knows about the servers: stored credentials (names and problems, never a value) and lockfile entries. */
-export interface CapabilitySecretFacts { saved: string[]; issues: { alias: string; why: string }[]; locks?: CapLock[] }
+export interface CapabilitySecretFacts { saved: string[]; issues: { alias: string; why: string }[]; locks?: CapLock[]; bundles?: CapBundle[]; enabled?: boolean }
+
+const enabled = (): boolean => vscode.workspace.getConfiguration("codemcp").get<boolean>("capabilities.enabled", true);
 
 export function registerCapabilities(context: vscode.ExtensionContext, coordination: Coordination, host: (method: string, payload: Record<string, unknown>) => Promise<unknown>, log: (line: string) => void, changed: () => void): { secretFacts(): CapabilitySecretFacts } {
   const globalDir = () => globalConfigDir(process.env, homedir());
@@ -76,12 +77,15 @@ export function registerCapabilities(context: vscode.ExtensionContext, coordinat
   const attached = (): boolean => coordination.view().state !== "unknown";
   const effective = new EffectiveRelay({ request, host, log });
   let locks: CapLock[] = [];
+  let bundles: CapBundle[] = [];
   const sync = new CapabilitySync({
-    request, roots, trusted: () => vscode.workspace.isTrusted, globalDir, log,
+    request, roots, trusted: () => vscode.workspace.isTrusted, enabled, globalDir, log,
     synced: (sources) => {
       const next = parseLocks(sources.files);
-      if (JSON.stringify(next) !== JSON.stringify(locks)) {
+      const installed = parseInstalledBundles(sources.files);
+      if (JSON.stringify([next, installed]) !== JSON.stringify([locks, bundles])) {
         locks = next;
+        bundles = installed;
         changed();
       }
       void effective.refresh();
@@ -151,8 +155,9 @@ export function registerCapabilities(context: vscode.ExtensionContext, coordinat
       else credentials.linkLost();
     }),
     coordination.onGatewayEvent((method, payload) => {
-      if (method === "capabilities.tokens" && typeof payload["credentialRef"] === "string") {
-        void credentials.updateTokens(payload["credentialRef"], payload["tokens"]).catch((e: unknown) => log(`capability tokens not saved: ${sanitizeDiagnostic(e instanceof Error ? e.message : "error")}`));
+      if (method === "capabilities.tokens") {
+        if (typeof payload["alias"] !== "string" || typeof payload["credentialRef"] !== "string") return;
+        void credentials.updateTokens(payload["alias"], payload["credentialRef"], payload["tokens"]).catch((e: unknown) => log(`capability tokens not saved: ${sanitizeDiagnostic(e instanceof Error ? e.message : "error")}`));
         return;
       }
       if (method !== "capabilities.changed") return;
@@ -171,6 +176,11 @@ export function registerCapabilities(context: vscode.ExtensionContext, coordinat
       generation = next;
     }),
     vscode.workspace.onDidGrantWorkspaceTrust(() => sync.schedule()),
+    vscode.workspace.onDidChangeConfiguration((e) => {
+      if (!e.affectsConfiguration("codemcp.capabilities.enabled")) return;
+      changed();
+      void sync.flush();
+    }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
       watching.dispose();
       watching = watch();
@@ -201,6 +211,10 @@ export function registerCapabilities(context: vscode.ExtensionContext, coordinat
     command("searchCatalog", () => flows.catalog()),
     command("applyBundle", (key) => flows.bundle(key)),
     command("applyBundleFile", () => flows.bundle(null)),
+    command("removeBundle", (key) => flows.removeBundle(key)),
+    command("lockServer", (alias) => flows.lock(alias)),
+    command("disableForSession", (alias) => flows.session(alias, true)),
+    command("enableForSession", (alias) => flows.session(alias, false)),
   );
-  return { secretFacts: () => ({ saved: credentials.saved(), issues: credentials.issues(), locks }) };
+  return { secretFacts: () => ({ saved: credentials.saved(), issues: credentials.issues(), locks, bundles, enabled: enabled() }) };
 }

@@ -8,6 +8,8 @@ import { parseEffective } from "../workspace/capabilities/effective.js";
 export interface SyncPayload {
   seq: number;
   trusted: boolean;
+  /** False: the capability infrastructure is off; no definition is sent and the gateway offers none. */
+  enabled: boolean;
   roots: DiscoveryRoot[];
   files: SourceFile[];
   problems: SourceProblem[];
@@ -22,9 +24,9 @@ export const SYNC_DEBOUNCE_MS = 300;
  * Fits the sources into the payload budget. Server, settings and lock files go in before other definitions; whatever does
  * not fit is named in `problems`, never cut.
  */
-export function buildPayload(seq: number, trusted: boolean, roots: DiscoveryRoot[], sources: Sources): SyncPayload {
+export function buildPayload(seq: number, trusted: boolean, roots: DiscoveryRoot[], sources: Sources, enabled = true): SyncPayload {
   const problems = sources.problems.slice(0, MAX_PROBLEMS);
-  const payload: SyncPayload = { seq, trusted, roots, files: [], problems };
+  const payload: SyncPayload = { seq, trusted, enabled, roots, files: [], problems };
   const size = (value: unknown): number => Buffer.byteLength(JSON.stringify(value)) + 1;
   let used = size(payload);
   const omitted: SourceFile[] = [];
@@ -55,6 +57,8 @@ export interface CapabilitySyncDeps {
   request(method: string, payload: Record<string, unknown>): Promise<unknown>;
   roots(): DiscoveryRoot[];
   trusted(): boolean;
+  /** `codemcp.capabilities.enabled`. */
+  enabled(): boolean;
   globalDir(): GlobalDir;
   log(line: string): void;
   /** The gateway accepted these sources. */
@@ -93,9 +97,11 @@ export class CapabilitySync {
       this.dirty = false;
       try {
         const roots = this.d.roots();
-        const sources = await discoverSources(roots, this.d.globalDir());
+        const enabled = this.d.enabled();
+        // Off: nothing is read; the files stay as they are.
+        const sources = enabled ? await discoverSources(roots, this.d.globalDir()) : { files: [], problems: [] };
         if (this.dirty) continue; // already stale
-        await this.d.request("capabilities.sync", buildPayload(++this.seq, this.d.trusted(), roots, sources) as unknown as Record<string, unknown>);
+        await this.d.request("capabilities.sync", buildPayload(++this.seq, this.d.trusted(), roots, sources, enabled) as unknown as Record<string, unknown>);
         this.d.synced?.(sources);
       } catch (e) {
         // Not attached yet, or a gateway without this method: both are expected here.

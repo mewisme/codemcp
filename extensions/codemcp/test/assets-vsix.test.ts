@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 
 // the VSIX carries only worker code; Bun and the asset cache are provisioned at run time.
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
-const { forbiddenRuntimeAsset, isRuntimeBinary } = (await import(pathToFileURL(join(root, "scripts", "vsix-policy.mjs")).href)) as { forbiddenRuntimeAsset: (n: string) => string | undefined; isRuntimeBinary: (n: string) => boolean };
+const { forbiddenRuntimeAsset, isExpectedFile, isRuntimeBinary } = (await import(pathToFileURL(join(root, "scripts", "vsix-policy.mjs")).href)) as { forbiddenRuntimeAsset: (n: string) => string | undefined; isExpectedFile: (n: string) => boolean; isRuntimeBinary: (n: string) => boolean };
 const JSZip = createRequire(join(root, "package.json"))("jszip") as { new (): { file(n: string, d: Buffer | string): void; generateAsync(o: { type: "nodebuffer" }): Promise<Buffer> } };
 
 describe("VSIX contents policy", () => {
@@ -37,6 +37,15 @@ describe("VSIX contents policy", () => {
   it("treats the shipped worker scripts as plain text and Bun, Node and native libraries under eval as binaries", () => {
     for (const n of ["extension/dist/eval/bun-worker.js", "extension/dist/eval/python/runner.py", "extension/dist/extension.js", "extension/native/win32-x64.node"]) expect(isRuntimeBinary(n), n).toBe(false);
     for (const n of ["extension/bin/bun", "extension/bin/bun.exe", "extension/runtime/node.exe", "extension/dist/eval/helper.exe", "extension/dist/eval/lib.so"]) expect(isRuntimeBinary(n), n).toBe(true);
+  });
+
+  it("expects only the files the package needs, so an unlisted runtime or cache is refused", () => {
+    for (const n of ["[Content_Types].xml", "extension/package.nls.vi.json", "extension/bin/codemcp-gateway", "extension/native/darwin-arm64.node.sha256", "extension/dist/app/assets/sidebar.css", "extension/dist/eval/python/runner.py", "extension/media/branding/codemcp-icons.woff"]) {
+      expect(isExpectedFile(n), n).toBe(true);
+    }
+    for (const n of ["extension/bin/python.exe", "extension/python/lib/os.py", "extension/dist/eval/python/python312.dll", "extension/bin/chrome.exe", "extension/media/cache/3f9a1c", "extension/dist/app/runtime.zip", "extension/grammars/rust.wasm"]) {
+      expect(isExpectedFile(n), n).toBe(false);
+    }
   });
 
   it("verify-vsix fails a package that contains a Camoufox browser, naming the file", async () => {

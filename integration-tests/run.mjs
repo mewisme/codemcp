@@ -21,6 +21,7 @@ for (const version of versions) {
   const vscodeExecutablePath = await downloadAndUnzipVSCode(version);
   for (const scenario of [
     { name: "both", dev: ["extensions/codemcp", "integration-tests/debug-fixture"], suite: "suite-both.cjs" },
+    { name: "capabilities", dev: ["extensions/codemcp"], suite: "suite-capabilities.cjs" },
   ]) {
     const work = mkdtempSync(join(tmpdir(), "codemcp-it-"));
     const userData = join(work, "user");
@@ -43,7 +44,7 @@ for (const version of versions) {
       let gone = false;
       for (let i = 0; i < 40 && !gone; i++) { gone = !alive(rec.gatewayPid); if (!gone) await sleep(250); }
       if (!gone) throw new Error(`gateway pid ${rec.gatewayPid} outlived the extension host`);
-      console.log(`PASS (no bridge commands: ${rec.noBridgeCommands}; views checked: ${rec.viewsChecked}; permission modes and operations: ${rec.operationsRan}; browser block ran: ${rec.browserRan} via ${rec.browserBackend})`);
+      console.log(scenario.name === "both" ? `PASS (no bridge commands: ${rec.noBridgeCommands}; views checked: ${rec.viewsChecked}; permission modes and operations: ${rec.operationsRan}; browser block ran: ${rec.browserRan} via ${rec.browserBackend})` : "PASS");
     } catch (e) {
       failed++;
       console.log(`FAIL\n${String(e?.message ?? e).split("\n").slice(0, 6).join("\n")}`);

@@ -1,7 +1,7 @@
 // Verifies every VSIX in dist-vsix/ before it can be called a release candidate:
 //  - manifest sanity (publisher, version match, engines, license, no pnpm workspace specifiers, no scripts)
 //  - no source maps, env files, keys, or plan/local documents inside
-//  - no downloaded runtime programs (Bun) or asset caches (scripts/vsix-policy.mjs)
+//  - only expected files, so no downloaded runtime programs or asset caches (scripts/vsix-policy.mjs)
 //  - no developer paths (this checkout, home directory, user name) and no credential-looking strings in ANY file,
 //    including the native binaries.
 // usage: node scripts/verify-vsix.mjs [dir]
@@ -10,7 +10,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
-import { forbiddenRuntimeAsset, isRuntimeBinary } from "./vsix-policy.mjs";
+import { forbiddenRuntimeAsset, isExpectedFile, isRuntimeBinary } from "./vsix-policy.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const dir = process.argv[2] ? resolve(process.argv[2]) : join(root, "dist-vsix");
@@ -45,13 +45,10 @@ const perTarget = new Map();
 for (const f of files) { const t = /-(\d+\.\d+\.\d+[^-]*)-(.+)\.vsix$/.exec(f)?.[2] ?? f; perTarget.set(t, (perTarget.get(t) ?? 0) + 1); }
 for (const [t, n] of perTarget) if (n !== 1) { problems++; console.error(`FAIL ${t}: ${n} VSIX files for one target`); }
 for (const f of files) if (!f.startsWith("codemcp-") || /codemcp-(ui|workspace)-/.test(f)) { problems++; console.error(`FAIL ${f}: not the single CodeMCP extension file name`); }
-const MAX_VSIX_BYTES = 30 * 1024 * 1024;
 const fail = (f, m) => { problems++; console.error(`FAIL ${f}: ${m}`); };
 
 for (const f of files) {
   const bytes = readFileSync(join(dir, f));
-  // Baseline: about 15 MB per platform. A Bun archive alone is 30-40 MB and the binary over 100 MB, so growth past this ceiling means a runtime or cache slipped in.
-  if (bytes.length > MAX_VSIX_BYTES) fail(f, `${(bytes.length / 1048576).toFixed(1)} MB exceeds the ${MAX_VSIX_BYTES / 1048576} MB ceiling (baseline about 15 MB)`);
   const zip = await JSZip.loadAsync(bytes);
   const names = Object.keys(zip.files).filter((n) => !zip.files[n].dir);
   const mfEntry = zip.file("extension/package.json");
@@ -113,6 +110,7 @@ for (const f of files) {
     if (forbidden.test(n)) fail(f, `forbidden file ${n}`);
     const runtimeAsset = forbiddenRuntimeAsset(n);
     if (runtimeAsset) fail(f, `${n} is ${runtimeAsset}`);
+    else if (!isExpectedFile(n)) fail(f, `${n} is not an expected file (runtime or cache?); add it to scripts/vsix-policy.mjs if it must ship`);
     const buf = await zip.files[n].async("nodebuffer");
     const text = buf.toString("latin1");
     for (const lit of literal) if (text.includes(lit)) fail(f, `${n} contains a developer path (${lit.slice(0, 3)}…)`);

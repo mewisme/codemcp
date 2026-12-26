@@ -97,7 +97,7 @@ async function run(lang) {
         await press(ed, "main [data-key], main li, main button", server.alias).catch(() => undefined);
         await shots(ed, `server-${server.alias}`, lang, theme);
       }
-      for (const tab of ["tools", "definitions", "profiles", "bundles"]) {
+      for (const tab of ["overview", "tools", "definitions", "profiles", "bundles"]) {
         await press(ed, "main [role=tab]", t[`capabilities.tab.${tab}`]);
         await shots(ed, tab, lang, theme);
       }
