@@ -81,6 +81,16 @@ impl SessionStore {
         before - g.len()
     }
 
+    /// The owner of every live session, once per session.
+    pub fn owners(&self) -> Vec<String> {
+        let now = Instant::now();
+        self.lock()
+            .values()
+            .filter(|e| now.duration_since(e.last_seen) < TTL)
+            .map(|e| e.owner.clone())
+            .collect()
+    }
+
     /// Marks the session initialized (`notifications/initialized`).
     pub fn mark_initialized(&self, id: &str, owner: &str) -> Result<(), SessionError> {
         let mut g = self.lock();

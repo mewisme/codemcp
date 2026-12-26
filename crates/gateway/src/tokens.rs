@@ -51,6 +51,8 @@ pub enum Connection {
     Local,
     /// A bearer-authenticated remote origin (Quick Tunnel).
     Remote,
+    /// The Named Tunnel. Never implied by `remote`: a token reaches it only when the owner named it.
+    Named,
 }
 
 impl Connection {
@@ -58,6 +60,7 @@ impl Connection {
         match transport {
             "local-http" => Some(Self::Local),
             "cloudflare-quick" => Some(Self::Remote),
+            "cloudflare-named" => Some(Self::Named),
             _ => None,
         }
     }
@@ -65,7 +68,7 @@ impl Connection {
     /// The most a caller arriving this way may use.
     pub fn limit(self) -> &'static [Category] {
         match self {
-            Self::Local => &ALL_SCOPES,
+            Self::Local | Self::Named => &ALL_SCOPES,
             Self::Remote => &REMOTE_SCOPES,
         }
     }
@@ -120,15 +123,23 @@ struct Deleted {
 struct Data {
     version: u32,
     legacy_accepted: bool,
+    /// Whether bearer credentials are accepted at all. Absent means yes, as before the switch existed.
+    #[serde(default = "yes", skip_serializing_if = "Clone::clone")]
+    bearer_accepted: bool,
     tokens: Vec<Record>,
     /// Names of deleted records, so history can still say who made a call.
     deleted: Vec<Deleted>,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Default for Data {
     fn default() -> Self {
         Self {
             version: 1,
+            bearer_accepted: true,
             legacy_accepted: true,
             tokens: Vec::new(),
             deleted: Vec::new(),
@@ -304,6 +315,7 @@ fn view(r: &Record, now: u64, denied: &[Category]) -> Value {
         "effective": {
             "local": usable(Connection::Local),
             "remote": usable(Connection::Remote),
+            "named": usable(Connection::Named),
         },
     })
 }
@@ -380,9 +392,36 @@ impl TokenStore {
         self.st().damaged.clone()
     }
 
-    /// Whether the rotating system token is still accepted.
+    /// Whether the rotating system token is accepted now (its own switch, and Bearer as a whole).
     pub fn legacy_accepted(&self) -> bool {
-        self.st().data.legacy_accepted
+        let st = self.st();
+        st.data.legacy_accepted && st.data.bearer_accepted
+    }
+
+    /// Whether bearer credentials are accepted at all.
+    pub fn bearer_enabled(&self) -> bool {
+        self.st().data.bearer_accepted
+    }
+
+    /// Switches bearer credentials as a whole; tokens and their grants are kept.
+    pub fn set_bearer(&self, accepted: bool) -> Result<(), ProtocolError> {
+        self.commit(|d| {
+            d.bearer_accepted = accepted;
+            Ok(())
+        })
+    }
+
+    /// Whether some credential is allowed on `connection`, leaving the Bearer switch aside.
+    pub fn has_grant(&self, connection: Connection) -> bool {
+        let st = self.st();
+        let now = now_ms();
+        st.damaged.is_none()
+            && ((connection != Connection::Named && st.data.legacy_accepted)
+                || st
+                    .data
+                    .tokens
+                    .iter()
+                    .any(|r| r.active(now) && r.connections.contains(&connection)))
     }
 
     /// Records a request made with the system token.
@@ -405,7 +444,7 @@ impl TokenStore {
         let presented = verifier(secret);
         let now = now_ms();
         let mut st = self.st();
-        if st.damaged.is_some() {
+        if st.damaged.is_some() || !st.data.bearer_accepted {
             return None;
         }
         let r = st.data.tokens.iter_mut().find(|r| r.id == id)?;
@@ -462,6 +501,7 @@ impl TokenStore {
             .find(|r| r.id == id)
             .filter(|r| {
                 st.damaged.is_none()
+                    && st.data.bearer_accepted
                     && r.active(now_ms())
                     && r.connections.contains(&connection)
                     && r.scopes.contains(&category)

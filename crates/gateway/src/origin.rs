@@ -7,18 +7,22 @@
 //! (misrouted or rebinding traffic is refused) and a browser `Origin` must be allow-listed.
 
 use crate::endpoint::tokens_equal;
-use crate::http::{Principal, bearer, dispatch, hdr, json_error};
+use crate::http::{
+    Credential, Principal, credential, dispatch, hdr, insufficient_scope, invalid_request,
+    json_error, unauthenticated,
+};
+use crate::hub::Hub;
 use crate::tokens::{Connection, QUICK_PRINCIPAL, SECRET_PREFIX, TokenStore};
 use axum::body::Bytes;
 use axum::extract::State;
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::Response;
 use axum::routing::post;
 use axum::{Router, extract::DefaultBodyLimit};
 use codemcp_cloudflare::{AccessError, AccessVerifier};
 use codemcp_mcp::{MAX_REQUEST_BYTES, McpServer};
 use codemcp_protocol::Category;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 /// How callers prove who they are.
 pub enum OriginAuth {
@@ -38,6 +42,15 @@ pub enum OriginAuth {
         tokens: Arc<TokenStore>,
         /// The assigned public name, filled in after provisioning.
         hostname: Arc<std::sync::OnceLock<String>>,
+    },
+    /// Named Tunnel: managed tokens that name the `named` connection; never the system token.
+    NamedToken {
+        /// The token store.
+        tokens: Arc<TokenStore>,
+        /// Public hostname routed to this origin.
+        hostname: String,
+        /// Where OAuth metadata comes from while OAuth is on for this hostname.
+        hub: Weak<Hub>,
     },
 }
 
@@ -76,7 +89,9 @@ fn host_only(h: &str) -> &str {
 fn host_ok(auth: &OriginAuth, host: &str) -> bool {
     let h = host_only(host).to_ascii_lowercase();
     match auth {
-        OriginAuth::Access { hostname, .. } => h == hostname.to_ascii_lowercase(),
+        OriginAuth::Access { hostname, .. } | OriginAuth::NamedToken { hostname, .. } => {
+            h == hostname.to_ascii_lowercase()
+        }
         OriginAuth::QuickToken { hostname, .. } => hostname
             .get()
             .is_some_and(|assigned| h == assigned.to_ascii_lowercase()),
@@ -89,13 +104,6 @@ fn origin_ok(cfg: &OriginConfig, headers: &HeaderMap, host: &str) -> bool {
     };
     let Ok(o) = o.to_str() else { return false };
     o == format!("https://{}", host_only(host)) || cfg.allowed_origins.iter().any(|a| a == o)
-}
-
-fn unauthorized(msg: &str) -> Response {
-    let mut r = json_error(StatusCode::UNAUTHORIZED, -32600, msg);
-    r.headers_mut()
-        .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
-    r
 }
 
 async fn handle(State(st): State<Arc<State_>>, headers: HeaderMap, body: Bytes) -> Response {
@@ -125,28 +133,58 @@ async fn handle(State(st): State<Arc<State_>>, headers: HeaderMap, body: Bytes) 
                         "authentication is temporarily unavailable",
                     );
                 }
-                Err(_) => return unauthorized("authentication required"),
+                Err(_) => return unauthenticated(None, None),
             }
         }
         OriginAuth::QuickToken {
             token: expected,
             tokens,
             ..
-        } => match bearer(&headers) {
-            Some(p) if p.starts_with(SECRET_PREFIX) => {
+        } => match credential(&headers) {
+            Credential::Bearer(p) if p.starts_with(SECRET_PREFIX) => {
                 let Some(mut grant) = tokens.authenticate(p, Connection::Remote) else {
-                    return unauthorized("authentication required");
+                    return unauthenticated(Some("invalid_token"), None);
                 };
                 grant.scopes.retain(|c| st.cfg.scopes.contains(c));
+                if grant.scopes.is_empty() {
+                    return insufficient_scope();
+                }
                 managed_scopes = Some(grant.scopes);
                 grant.principal
             }
-            Some(p) if tokens_equal(p, expected) && tokens.legacy_accepted() => {
+            Credential::Bearer(p) if tokens_equal(p, expected) && tokens.legacy_accepted() => {
                 tokens.legacy_used();
                 QUICK_PRINCIPAL.to_owned()
             }
-            _ => return unauthorized("authentication required"),
+            Credential::Bearer(_) => return unauthenticated(Some("invalid_token"), None),
+            Credential::Missing => return unauthenticated(None, None),
+            Credential::Invalid => return invalid_request(None),
         },
+        OriginAuth::NamedToken {
+            tokens,
+            hostname,
+            hub,
+        } => {
+            let metadata = hub
+                .upgrade()
+                .and_then(|h| h.oauth_manager()?.resource_metadata_url(hostname));
+            let metadata = metadata.as_deref();
+            match credential(&headers) {
+                Credential::Bearer(p) => {
+                    let Some(mut grant) = tokens.authenticate(p, Connection::Named) else {
+                        return unauthenticated(Some("invalid_token"), metadata);
+                    };
+                    grant.scopes.retain(|c| st.cfg.scopes.contains(c));
+                    if grant.scopes.is_empty() {
+                        return insufficient_scope();
+                    }
+                    managed_scopes = Some(grant.scopes);
+                    grant.principal
+                }
+                Credential::Missing => return unauthenticated(None, metadata),
+                Credential::Invalid => return invalid_request(metadata),
+            }
+        }
     };
     dispatch(
         &st.server,

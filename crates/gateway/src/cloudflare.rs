@@ -1,4 +1,4 @@
-//! Gateway-owned Cloudflare tunnels: a Named Tunnel (production) and an optional Quick Tunnel (development only).
+//! Gateway-owned Cloudflare tunnels: a Named Tunnel (production) and an optional Quick Tunnel (temporary address).
 //!
 //! Both run as embedded connectors (`codemcp-cf-tunnel`): there is no `cloudflared` process, no origin listener and
 //! no port. Requests arrive from the Cloudflare Edge as in-memory HTTP and are served by routers that authenticate
@@ -313,8 +313,26 @@ impl CloudflareManager {
                         "hostname must equal the OAuth public host: OAuth is published on exactly one name",
                     ));
                 }
+                let tokens = Arc::clone(&hub.tokens);
+                let bearer = router(
+                    Arc::clone(&self.mcp),
+                    OriginConfig {
+                        auth: OriginAuth::NamedToken {
+                            tokens: Arc::clone(&tokens),
+                            hostname: hostname.clone(),
+                            hub: self.hub.clone(),
+                        },
+                        scopes: crate::tokens::ALL_SCOPES.to_vec(),
+                        allowed_origins: Vec::new(),
+                        transport: "cloudflare-named",
+                    },
+                );
                 (
-                    RouteSource::OAuth(self.hub.clone()),
+                    RouteSource::Named {
+                        hub: self.hub.clone(),
+                        tokens,
+                        bearer,
+                    },
                     json!({"hostname": hostname, "authMode": "oauth"}),
                 )
             }

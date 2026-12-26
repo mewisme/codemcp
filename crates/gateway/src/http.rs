@@ -52,23 +52,25 @@ impl AppState {
         if self.no_auth.load(Ordering::SeqCst) && !headers.contains_key(header::AUTHORIZATION) {
             return Ok(Caller::full(LOCAL_NONE_PRINCIPAL));
         }
-        bearer(headers)
-            .and_then(|presented| {
-                if presented.starts_with(SECRET_PREFIX) {
-                    return self
-                        .tokens
-                        .authenticate(presented, Connection::Local)
-                        .map(|g| Caller {
-                            id: g.principal.into(),
-                            scopes: Some(g.scopes),
-                        });
-                }
-                (tokens_equal(presented, &self.token) && self.tokens.legacy_accepted()).then(|| {
-                    self.tokens.legacy_used();
-                    Caller::full(LOCAL_PRINCIPAL)
+        let presented = match credential(headers) {
+            Credential::Bearer(p) => p,
+            Credential::Missing => return Err(unauthenticated(None, None)),
+            Credential::Invalid => return Err(invalid_request(None)),
+        };
+        let caller = if presented.starts_with(SECRET_PREFIX) {
+            self.tokens
+                .authenticate(presented, Connection::Local)
+                .map(|g| Caller {
+                    id: g.principal.into(),
+                    scopes: Some(g.scopes),
                 })
+        } else {
+            (tokens_equal(presented, &self.token) && self.tokens.legacy_accepted()).then(|| {
+                self.tokens.legacy_used();
+                Caller::full(LOCAL_PRINCIPAL)
             })
-            .ok_or_else(unauthenticated)
+        };
+        caller.ok_or_else(|| unauthenticated(Some("invalid_token"), None))
     }
 }
 
@@ -195,15 +197,83 @@ fn guard_origin(headers: &HeaderMap, port: u16) -> Result<(), Response> {
     Ok(())
 }
 
-pub(crate) fn bearer(headers: &HeaderMap) -> Option<&str> {
-    hdr(headers, "authorization").and_then(|v| v.strip_prefix("Bearer "))
+/// What a request presents in `Authorization`.
+pub(crate) enum Credential<'a> {
+    /// No bearer credential (no header, or another scheme).
+    Missing,
+    /// One well-formed bearer credential; its type is decided by verifying it.
+    Bearer(&'a str),
+    /// More than one credential, or a malformed one: refused before anything is verified.
+    Invalid,
 }
 
-fn unauthenticated() -> Response {
-    let mut r = json_error(StatusCode::UNAUTHORIZED, -32600, "authentication required");
-    r.headers_mut()
-        .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+pub(crate) fn credential(headers: &HeaderMap) -> Credential<'_> {
+    let mut all = headers.get_all(header::AUTHORIZATION).iter();
+    let Some(first) = all.next() else {
+        return Credential::Missing;
+    };
+    if all.next().is_some() {
+        return Credential::Invalid;
+    }
+    let Ok(value) = first.to_str() else {
+        return Credential::Invalid;
+    };
+    let (scheme, token) = value.split_once(' ').unwrap_or((value, ""));
+    if scheme != "Bearer" {
+        return Credential::Missing;
+    }
+    let token = token.trim();
+    if token.is_empty() || token.contains(char::is_whitespace) {
+        return Credential::Invalid;
+    }
+    Credential::Bearer(token)
+}
+
+fn challenge(mut r: Response, value: &str) -> Response {
+    if let Ok(v) = HeaderValue::from_str(value) {
+        r.headers_mut().insert(header::WWW_AUTHENTICATE, v);
+    }
     r
+}
+
+/// The `WWW-Authenticate` value: `error` when a credential was judged, `metadata` when OAuth can be discovered.
+fn bearer_challenge(error: Option<&str>, metadata: Option<&str>) -> String {
+    let mut params = Vec::new();
+    if let Some(e) = error {
+        params.push(format!("error=\"{e}\""));
+    }
+    if let Some(m) = metadata {
+        params.push(format!("resource_metadata=\"{m}\""));
+    }
+    if params.is_empty() {
+        "Bearer".to_owned()
+    } else {
+        format!("Bearer {}", params.join(", "))
+    }
+}
+
+/// 401: no credential (`error` is `None`) or one that was rejected.
+pub(crate) fn unauthenticated(error: Option<&str>, metadata: Option<&str>) -> Response {
+    challenge(
+        json_error(StatusCode::UNAUTHORIZED, -32600, "authentication required"),
+        &bearer_challenge(error, metadata),
+    )
+}
+
+/// 400: the request itself is wrong, whatever its credential would have been.
+pub(crate) fn invalid_request(metadata: Option<&str>) -> Response {
+    challenge(
+        json_error(StatusCode::BAD_REQUEST, -32600, "invalid authorization"),
+        &bearer_challenge(Some("invalid_request"), metadata),
+    )
+}
+
+/// 403: a valid credential that may use nothing here.
+pub(crate) fn insufficient_scope() -> Response {
+    challenge(
+        json_error(StatusCode::FORBIDDEN, -32600, "insufficient scope"),
+        &bearer_challenge(Some("insufficient_scope"), None),
+    )
 }
 
 pub(crate) fn hdr<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {

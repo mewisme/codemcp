@@ -5,7 +5,7 @@
 //! Every request is Host-checked against the configured public name (never `X-Forwarded-*`), `/mcp` needs a verified
 //! access token minted by this issuer for this resource, and browser-facing pages carry a strict CSP.
 
-use crate::http::{Principal, dispatch, hdr, json_error};
+use crate::http::{Principal, dispatch, hdr, invalid_request, json_error};
 use crate::hub::Hub;
 use axum::Router;
 use axum::body::Body;
@@ -293,6 +293,9 @@ fn unauthorized(st: &State_, e: &VerifyError) -> Response {
 
 /// Verifies the bearer token of a request before anything else is looked at.
 fn verify(st: &State_, headers: &HeaderMap) -> Result<codemcp_oauth::VerifiedToken, Response> {
+    if headers.get_all(header::AUTHORIZATION).iter().count() > 1 {
+        return Err(invalid_request(Some(&st.p.server.prm_url())));
+    }
     let token = match headers.get(header::AUTHORIZATION) {
         None => "",
         Some(v) => v

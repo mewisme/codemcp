@@ -6,7 +6,9 @@
 //! request (headers, path) can switch a request from one scheme to another, and a host that is not in the table is
 //! refused before any router sees the request.
 
+use crate::http::{Credential, credential};
 use crate::hub::Hub;
+use crate::tokens::{Connection, SECRET_PREFIX, TokenStore};
 use axum::Router;
 use axum::body::Body;
 use axum::extract::ConnectInfo;
@@ -14,7 +16,7 @@ use axum::http::StatusCode;
 use bytes::Bytes;
 use codemcp_cf_tunnel::{HandlerFuture, RequestContext, TunnelHttpHandler};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::sync::Weak;
+use std::sync::{Arc, Weak};
 use tower::ServiceExt;
 
 /// Largest response the adapter buffers for the tunnel.
@@ -24,9 +26,18 @@ pub const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 pub enum RouteSource {
     /// A fixed router (Access-protected MCP, Quick Tunnel).
     Fixed(Router),
-    /// The OAuth origin, looked up on every request so a reconfigured or stopped OAuth is picked up immediately.
-    /// Requests are refused while OAuth is off or its public host no longer equals the route's host.
-    OAuth(Weak<Hub>),
+    /// A Named Tunnel with CodeMCP's own credentials: the OAuth origin and managed tokens granted `named`, on one
+    /// host. Which one judges a request follows from the credential's namespace; a rejected credential is never
+    /// retried with the other. The OAuth origin is looked up on every request, so a reconfigured or stopped OAuth
+    /// is picked up immediately. With neither usable the request is refused.
+    Named {
+        /// Where the OAuth origin comes from.
+        hub: Weak<Hub>,
+        /// The token store (whether any token may reach this route).
+        tokens: Arc<TokenStore>,
+        /// The managed-token router of this host.
+        bearer: Router,
+    },
 }
 
 /// Host-keyed route table.
@@ -69,7 +80,7 @@ impl HostRoutes {
         }
     }
 
-    fn resolve(&self, host: &str) -> Option<Router> {
+    fn resolve(&self, host: &str, req: &http::Request<Bytes>) -> Option<Router> {
         if let Some(r) = &self.any {
             return Some(r.clone());
         }
@@ -80,9 +91,27 @@ impl HostRoutes {
         let (_, source) = self.routes.iter().find(|(h, _)| h == host)?;
         match source {
             RouteSource::Fixed(r) => Some(r.clone()),
-            RouteSource::OAuth(hub) => {
-                let (oauth_host, router) = hub.upgrade()?.oauth_manager()?.tunnel_route()?;
-                (oauth_host == host).then_some(router)
+            RouteSource::Named {
+                hub,
+                tokens,
+                bearer,
+            } => {
+                let managed = matches!(
+                    credential(req.headers()),
+                    Credential::Bearer(p) if p.starts_with(SECRET_PREFIX)
+                );
+                if managed {
+                    return Some(bearer.clone());
+                }
+                hub.upgrade()?
+                    .oauth_manager()
+                    .and_then(|o| o.tunnel_route())
+                    .filter(|(oauth_host, _)| oauth_host == host)
+                    .map(|(_, router)| router)
+                    .or_else(|| {
+                        (tokens.bearer_enabled() && tokens.has_grant(Connection::Named))
+                            .then(|| bearer.clone())
+                    })
             }
         }
     }
@@ -137,7 +166,7 @@ pub async fn call(router: Router, req: http::Request<Bytes>) -> http::Response<B
 
 impl TunnelHttpHandler for HostRoutes {
     fn handle(&self, req: http::Request<Bytes>, _ctx: RequestContext) -> HandlerFuture {
-        let router = host_name(&req).and_then(|h| self.resolve(&h));
+        let router = host_name(&req).and_then(|h| self.resolve(&h, &req));
         Box::pin(async move {
             match router {
                 Some(r) => call(r, req).await,

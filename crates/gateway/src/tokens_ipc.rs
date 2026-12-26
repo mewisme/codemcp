@@ -99,6 +99,14 @@ impl Hub {
                 "the local endpoint no longer accepts calls without a token",
             ));
         }
+        if ctx.caller.starts_with(crate::auth::OAUTH_PREFIX)
+            && !self.oauth_manager().is_some_and(|o| o.enabled())
+        {
+            return Err(ProtocolError::new(
+                ErrorCode::ApprovalDenied,
+                "OAuth was turned off",
+            ));
+        }
         self.tokens.authorize(&ctx.caller, &ctx.transport, category)
     }
 
@@ -160,6 +168,7 @@ impl Hub {
                     "limits": {
                         "local": Connection::Local.limit(),
                         "remote": Connection::Remote.limit(),
+                        "named": Connection::Named.limit(),
                     },
                     "workspace": {"active": mode.is_some(), "mode": mode, "denied": denied, "ask": ask},
                     "localHttp": {

@@ -331,6 +331,26 @@ impl OAuthManager {
             .then(|| (live.urls.host.clone(), live.origin.router()))
     }
 
+    /// The public host the origin serves to tunnels, while it runs.
+    pub fn tunnel_host(&self) -> Option<String> {
+        let st = self.st();
+        let live = st.live.as_ref()?;
+        live.urls.secure.then(|| live.urls.host.clone())
+    }
+
+    /// Where a client discovers OAuth for `host`, while the origin serves exactly that host.
+    pub fn resource_metadata_url(&self, host: &str) -> Option<String> {
+        let st = self.st();
+        let live = st.live.as_ref()?;
+        (live.urls.secure && live.urls.host.eq_ignore_ascii_case(host))
+            .then(|| live.server.prm_url())
+    }
+
+    /// Whether CodeMCP chooses the public address itself (Named Tunnel or Quick Tunnel).
+    pub fn automatic_address(&self) -> bool {
+        Self::automatic(&self.st().cfg)
+    }
+
     /// Workspace identity the grant behind `principal` was approved for.
     pub fn grant_workspace(&self, principal: &str) -> Option<String> {
         self.bindings.get(principal)

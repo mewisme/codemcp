@@ -50,9 +50,11 @@ impl Hub {
 
     /// `ingress.setLocalAuth {mode, acknowledge?}`.
     pub(crate) async fn set_local_auth(&self, p: &Value) -> Result<Value, ProtocolError> {
+        let _gate = self.auth_gate.lock().await;
         match p.get("mode").and_then(Value::as_str) {
             Some("bearer") => {
                 if self.local_none.swap(false, Ordering::SeqCst) {
+                    self.auth_revision.fetch_add(1, Ordering::SeqCst);
                     self.end_token_access(crate::http::LOCAL_NONE_PRINCIPAL);
                 }
             }
@@ -86,6 +88,7 @@ impl Hub {
                     ));
                 }
                 self.local_none.store(true, Ordering::SeqCst);
+                self.auth_revision.fetch_add(1, Ordering::SeqCst);
             }
             _ => return Err(bad("mode must be bearer or none")),
         }
@@ -127,10 +130,24 @@ impl Hub {
         match method {
             "oauth.status" => Ok(self.oauth_status(o).await),
             "oauth.configure" => {
-                if p.get("enabled").and_then(Value::as_bool) == Some(true) {
+                let _gate = self.auth_gate.lock().await;
+                let enabled = p.get("enabled").and_then(Value::as_bool);
+                if enabled == Some(true) {
                     self.refuse_while_local_none("the OAuth origin")?;
                 }
-                o.configure(p).await
+                if enabled == Some(false)
+                    && o.enabled()
+                    && !self.tokens.bearer_enabled()
+                    && self.local_auth_mode() != "none"
+                {
+                    return Err(crate::auth::method_required());
+                }
+                let r = o.configure(p).await;
+                self.auth_revision.fetch_add(1, Ordering::SeqCst);
+                if r.is_ok() && enabled == Some(false) {
+                    self.end_oauth_access();
+                }
+                r
             }
             "oauth.test" => o.test().await,
             "oauth.ensure" => {

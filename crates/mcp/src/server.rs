@@ -462,6 +462,11 @@ impl McpServer {
         self.sessions.end_all_for(caller)
     }
 
+    /// The principal of every live session, once per session.
+    pub fn session_owners(&self) -> Vec<String> {
+        self.sessions.owners()
+    }
+
     fn capabilities(&self) -> Value {
         let mut c = Map::new();
         if self.registry.has_tools() {

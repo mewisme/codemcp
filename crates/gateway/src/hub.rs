@@ -134,6 +134,10 @@ pub struct Hub {
     pub(crate) catalogs: crate::client_catalogs::ClientCatalogs,
     /// Runtime-only: the loopback endpoint accepts requests without a bearer token (never persisted).
     pub(crate) local_none: Arc<std::sync::atomic::AtomicBool>,
+    /// Serializes every change that decides who may get in: the authentication policy and the ways in it constrains.
+    pub(crate) auth_gate: tokio::sync::Mutex<()>,
+    /// Version of the authentication policy; `auth.apply` must name the one its caller reviewed.
+    pub(crate) auth_revision: std::sync::atomic::AtomicU64,
 }
 
 pub(crate) fn perr(e: CoordError) -> ProtocolError {
@@ -242,6 +246,8 @@ impl Hub {
             managed: std::sync::OnceLock::new(),
             catalogs,
             local_none: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            auth_gate: tokio::sync::Mutex::new(()),
+            auth_revision: std::sync::atomic::AtomicU64::new(1),
         });
         hub.install_trace_listener();
         hub
@@ -412,7 +418,10 @@ impl Hub {
             "browser.session.close" => self.browser_session_close(window, &req.payload).await,
             m if m.starts_with("profiles.") => self.profiles_call(window, m, &req.payload).await,
             m if m.starts_with("viewer.") => self.viewer_call(window, m, &req.payload).await,
-            "tunnel.openai.configure" => self.tunnel_configure(&req.payload),
+            "tunnel.openai.configure" => {
+                let _gate = self.auth_gate.lock().await;
+                self.tunnel_configure(&req.payload)
+            }
             "tunnel.openai.clear" => self.tunnels().map(|t| t.clear()),
             "tunnel.openai.status" => self.tunnels().map(|t| t.status()),
             "mcp.configure" => self.mcp_configure(&req.payload),
@@ -421,6 +430,7 @@ impl Hub {
             "localhttp.status" => self.local_http().map(|l| l.status()),
             m if m.starts_with("tunnel.cloudflare.") => self.cloudflare_call(m, &req.payload).await,
             m if m.starts_with("oauth.") => self.oauth_call(m, &req.payload).await,
+            m if m.starts_with("auth.") => self.auth_call(window, m, &req.payload).await,
             m if m.starts_with("tokens.") => self.tokens_call(window, m, &req.payload).await,
             m if m.starts_with("telegram.") => self.telegram_call(window, m, &req.payload).await,
             "ingress.setLocalAuth" => self.set_local_auth(&req.payload).await,
@@ -839,12 +849,16 @@ impl Hub {
     }
 
     async fn cloudflare_call(&self, method: &str, p: &Value) -> Result<Value, ProtocolError> {
-        if matches!(
+        let _gate = if matches!(
             method,
             "tunnel.cloudflare.configure" | "tunnel.cloudflare.quick.start"
         ) {
+            let gate = self.auth_gate.lock().await;
             self.refuse_while_local_none("Cloudflare tunnels")?;
-        }
+            Some(gate)
+        } else {
+            None
+        };
         let cf = self.cloudflare()?;
         match method {
             "tunnel.cloudflare.configure" => {
