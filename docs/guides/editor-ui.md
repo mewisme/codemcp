@@ -10,6 +10,10 @@ Quick Pick confirmations, the status bar and Settings. There is no CLI, TUI or a
 provider's chat, send the prompt yourself and paste the reply back; every surface that mentions chat tasks says so, and
 nothing is labelled automatic.
 
+The status bar item shows the CodeMCP glyph, followed by a spinner, warning or error sign while something needs
+attention; pressing it opens the Control Center. In the sidebar, the Authentication row names the methods that are on
+(such as "OAuth + Bearer") and any approvals waiting.
+
 ## Sidebar (Activity Bar → CodeMCP)
 
 One view, drawn by CodeMCP, that follows the editor's theme. The header opens the Control Center; its menu has Refresh,
@@ -43,17 +47,17 @@ backend (ChatGPT Web, Gemini Web), a *chat task* is the workflow you carry out b
 | Managed Agents | the tree of managed agents with a state word and meaning each, and for the chosen agent its backend and current route, failover history, usage, attempts, progress, journal, the canonical result and, separately and folded, the last visible reply of a chat page; a per-backend readiness table that links to the Agent backends page | Cancel agent, Copy result, Open in Operations, Open Agent backends |
 | Agent backends | where managed agents may run, and nothing else: one card per backend (ChatGPT Web, Gemini Web, Model API) with its state, capacity and scope limit and, on a web backend, its **account** (sign-in state, when it was last verified, and for ChatGPT the privacy mode its chats use), the readiness checks, the failover order, how agents are placed (agents at once, helper agents, fallback for named backends, the guard for unclaimed sessions), paths agents may never touch, the model endpoints with their accounts and models, the default models by kind of work and the budget per agent ([guide](agent-backends.md)) | Enable, Disable, Check readiness, Sign in, Done signing in, Check sign-in, Disconnect, Forget sign-in data…, Set scope limit, Set budget, Move up / down, Set agents at once, Set helper agents, Deny a path, Add / Edit / Test / Remove an endpoint, Find models, Add a model, Add an account, Set key, Set models, Set default effort |
 | Browser | the Camoufox hub in four tabs: **Overview** (the program's real state, counts), **Profiles** (tool profiles, who may use them, their mode; agent-backend profiles read-only), **Sessions** (owner, mode, tabs, live views) and **Settings** (engine, mode of private sessions, limits); see [Browser tools](browser.md) | Create / delete a profile, Give access / Take access away, Change the mode, Open the viewer, Close a session or tab, Restart in the other mode, Use Camoufox, Test |
-| Connections | how a client or a hosted service reaches CodeMCP: one row per transport (OpenAI Secure Tunnel, Cloudflare Named, Cloudflare Quick, Local MCP) with its real state and one **Configure** action; each opens its own screen with the form that edits it (see Forms) | Test connection, Reconnect, Start/Stop Quick, Copy connection (asks first) |
-| Authentication | who may reach CodeMCP, separate from the transports, in tabs: **Sign-in**, **Bearer tokens**, **Requests**, **Authorized clients**, **Client IDs**, **Connection settings** and **Diagnostics** (see below; [bearer tokens](../connections/local-http.md#bearer-tokens)) | Choose the method, Copy MCP URL, Run discovery check, Review pending connection…, Revoke…, Set HTTPS URL…, Create / edit / revoke / delete tokens |
+| Connections | how a client or a hosted service reaches CodeMCP: one row per transport (Local MCP, OpenAI, Cloudflare Named, Cloudflare Quick) with its real state, the same as on Overview, the sidebar, Diagnostics and the activity panel; each opens its own screen (see Forms) | Copy URL, Test connection, Reconnect, Start/Stop tunnel, Set token / Update / Delete (Named), Copy connection (asks first) |
+| Authentication | who may reach CodeMCP, separate from the transports, in tabs: **Sign-in**, **Bearer tokens**, **Requests**, **Authorized clients**, **Client IDs**, **Connection settings** and **Diagnostics** (see below; [bearer tokens](../connections/local-http.md#bearer-tokens)) | Switch authentication and its methods, Copy MCP URL, Run discovery check, Review pending connection…, Revoke…, Set HTTPS URL…, Create / edit / revoke / delete tokens |
 | Runtimes & Assets | what `execute` runs on: Bun (channel, installed release, size, verification as recorded, download progress, offline and rate-limit warnings), Python (version and source, no path), grammar summary, active kernels without code or owners, running downloads, what is unavailable and why, the runtime settings and the trust notes ([guide](runtimes-and-assets.md)) | Retry, Reinstall…, Roll back…, Clean up…, Cancel download, Stop… and Reset… per kernel |
 | Settings | every editable `codemcp.*` setting in one searchable page, grouped; each shows its default, where its value comes from and what saving does; the three deprecated keys are listed read-only | Save, Cancel, Reset to default per field |
-| Diagnostics | every check with its state, expected fallbacks, versions, protocol, bind address (loopback), tool count, recent requests | Copy diagnostics, Refresh, Settings, Restart gateway… |
+| Diagnostics | every check with its state (tunnels counted by state, such as "2 active · 1 off"; optional services listed apart from the core ones), expected fallbacks, versions, protocol, bind address (loopback), tool count, recent requests | Copy diagnostics, Refresh, Settings, Restart gateway… |
 | Tools & Data | Activity & Approvals (the live call history: search, filters, per-call input, output, changes and timeline, capture settings, export and clear; plus the approval queue and decisions, see [Activity and call history](activity-and-call-history.md)), Reviews & Experiments, **Changes** (recorded edits by caller with evidence, unsaved and untracked marks, and commit drafts with how many hunks are own, another caller's, to review or unattributed), **Capabilities** (a read-only inventory grouped as Connections, Authentication, Tools, Capabilities, Agents and Operations, each with its source and, when it is not fully available, why), Skills, Memory | Manage memory…, Open the live log, Diff (opens the editor's own HEAD ↔ working tree comparison of a listed file) |
 
 **Activity.** The status chip in the header opens a small live panel over the current page: gateway, workspace, permission mode,
-connection, sign-in method, running operations and what is waiting for you (approvals, connection requests, plans to review,
-Telegram pairings), with links to Permissions, Sign-in and Diagnostics and a button to activate the workspace when none is
-active. Failures come first, the chip names the worst one and keeps a warning while the permission mode is elevated, and a
+one row per connection (with **Manage**), sign-in methods, running operations and what is waiting for you (approvals,
+connection requests, plans to review, Telegram pairings). Each row opens the matching page or tab; there are also links to
+Permissions and Diagnostics and a button to activate the workspace when none is active. Failures come first, the chip names the worst one and keeps a warning while the permission mode is elevated, and a
 source that did not answer is said to be unknown or incomplete, never "nothing". Escape or a click outside closes it.
 
 Opening the Control Center never starts a browser, a sign-in or a network request. A page fetches only the facts it shows.
@@ -89,7 +93,7 @@ Routine configuration is edited on the page, not through a chain of Input Boxes.
   value back; **Cancel** drops the edits; **Reset to default** is per field. Enter saves from a text field.
 - **A change made elsewhere** while a form is open (for example in `settings.json`, another window, or after a secret changed) is flagged on the field with
   *Use the new value* / *Keep mine*, and Save refuses rather than overwriting; *Save only the fields that did not change elsewhere* saves the rest.
-- **Secrets** (OpenAI API key, Named Tunnel token) show only *Stored* / *Not stored*. Typing a new value replaces the stored one on Save;
+- **Secrets** (OpenAI API key) show only *Stored* / *Not stored* (the Named Tunnel token has its own dialog on the Named tab). Typing a new value replaces the stored one on Save;
   an empty box keeps it; **Remove…** asks first. The typed value exists only in the page's memory until Save, Cancel, leaving the section or closing the page; it is not part of the saved page state and is never drawn back.
 - **Asked first**: turning the Named Tunnel on, allowing private-network browsing, removing a secret. These use the same native confirmation (Cancel is the default) as before.
 - **Not atomic**: settings and secrets are separate stores, so a save applies secrets first and `enabled` switches last, stops at the first failure and says which fields were applied and which were not.
@@ -102,16 +106,15 @@ OAuth is one more way an MCP client reaches CodeMCP, on its own HTTPS origin. Th
 approve each client once; the server side is described in `docs/connections/oauth.md`. Nothing here starts a tunnel: choosing OAuth only
 configures CodeMCP, and the page shows the local address your own tunnel or proxy must route to.
 
-**Control Center → Authentication.** *Sign-in* holds the method and what goes with it; *Requests* and *Authorized clients* the connections; *Connection settings* the HTTPS URL and tunnel; *Diagnostics* the discovery checks, advanced facts and troubleshooting. OAuth details and actions show only while OAuth is selected and on. It keeps two facts apart: **discovery** (CodeMCP's own self-test of its metadata and endpoints) and **client authorization** (a real client that signed in and was approved). It reads *Discovery checks passed · Client authorization not verified* until a client has been approved, and a failure the gateway reports (for example `invalid_client`) stays visible as that failure.
+**Control Center → Authentication.** *Sign-in* holds **Require authentication**, the **OAuth** and **Bearer token** switches and, per connection, what is accepted; *Requests* and *Authorized clients* the connections; *Connection settings* the HTTPS URL and tunnel; *Diagnostics* the discovery checks, advanced facts and troubleshooting. OAuth details and actions show only while OAuth is on. It keeps two facts apart: **discovery** (CodeMCP's own self-test of its metadata and endpoints) and **client authorization** (a real client that signed in and was approved). It reads *Discovery checks passed · Client authorization not verified* until a client has been approved, and a failure the gateway reports (for example `invalid_client`) stays visible as that failure.
 
 - *Status badge*: Ready, Not configured, Needs an HTTPS URL, Off, Starting…, Unreachable, awaiting approval, Error, or Unknown
   when the gateway has not said. **Ready** appears only when the gateway reports `ready` and the last self-test, if there was
   one, passed; otherwise the badge says the test failed.
-- *How MCP clients authenticate* (radio group): **OAuth**, **Bearer token** and **No authentication**. Choosing one is the only
-  switch: there are no separate Enable/Disable buttons. A change that matters asks first (turning OAuth on or off, no
-  authentication, which states the risk); the previous method stays selected until the gateway confirms, and a failure keeps
-  it and offers **Retry**. No authentication is refused while a tunnel or OAuth origin is configured, lasts only until the
-  gateway restarts, and shows a warning banner on the page and an **Authentication** row in the sidebar.
+- *Authentication switches*: **OAuth** and **Bearer token** are independent; **Save changes** shows what will change,
+  including the sessions that will end, and asks first ([details](../connections/oauth.md#authentication-methods)). Turning
+  **Require authentication** off is refused while OAuth or a tunnel is configured, lasts only until the gateway restarts,
+  and shows a warning banner on the page and an **Authentication** row in the sidebar.
 - *Buttons* (when OAuth is on): **Copy MCP URL** (shown once the state is Ready or awaiting approval, otherwise the reason is
   given; it copies the public MCP URL and nothing secret), **Run discovery check** (each check as Passed or Failed, never raw
   JSON; it does not prove a client can sign in), **Review pending connection…** when a request waits. **Use my own HTTPS URL…**

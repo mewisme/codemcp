@@ -88,7 +88,7 @@ Cách B phù hợp khi muốn **hostname cố định** để dùng lâu dài.
 5. Ở trang cài đặt connector, sao chép **run token** trong lệnh `cloudflared service install ...`. **Chỉ copy token**, không copy toàn bộ câu lệnh.
 6. **Không cần chạy hoặc cài `cloudflared`**: CodeMCP có connector Rust nhúng sẵn.
 
-Phân biệt: **tên Tunnel**, **UUID**, **run token**, **public hostname** và **MCP URL** là các giá trị khác nhau. Trường **Tunnel token** của CodeMCP cần **run token**, không phải UUID.
+Phân biệt: **tên Tunnel**, **UUID**, **run token**, **public hostname** và **MCP URL** là các giá trị khác nhau. Token Named Tunnel của CodeMCP cần **run token**, không phải UUID.
 
 ### 2.2 Cấu hình từng trường trong CodeMCP — Cloudflare Named
 
@@ -96,7 +96,7 @@ Mở **Control Center → Connections → Cloudflare Named**:
 
 | Trường CodeMCP | Giá trị cần nhập | Ghi chú |
 | --- | --- | --- |
-| **Tunnel token** | Dán run token vừa lấy | Được lưu an toàn; để trống về sau để giữ token đã lưu. |
+| **Set token** (hộp thoại riêng) | Dán run token vừa lấy | Được lưu an toàn; dùng **Update** để thay, **Delete** để xóa. |
 | **Public hostname** | `mcp.example.com` | **Chỉ nhập hostname**. Không có `https://`, port hoặc `/mcp`. |
 | **Who may call** | **OAuth** | ChatGPT sẽ đăng nhập qua OAuth của CodeMCP, không phải Cloudflare Access. |
 | **Access team domain** | Không cần | Chỉ áp dụng khi chọn **Cloudflare Access**. |
@@ -131,9 +131,9 @@ Public hostname phải là **`mcp.example.com`**, khớp với hostname trong Co
 
 Mở **Control Center → Authentication**:
 
-1. Tại **How MCP clients authenticate**, chọn **OAuth (recommended for remote clients)**.
+1. Ở tab **Sign-in**, bật **OAuth** rồi lưu.
 2. Nếu dùng Named Tunnel thì **để trống custom HTTPS URL** để CodeMCP tự chọn hostname Named. Nếu tự nhập, dùng chính xác `https://mcp.example.com`, **không thêm `/mcp`**.
-3. Chọn **Enable**. Nếu hiện **Switch to the Named Tunnel**, chọn Named (không chọn Quick Tunnel).
+3. Xác nhận thay đổi. Nếu hiện **Switch to the Named Tunnel**, chọn Named (không chọn Quick Tunnel).
 4. Kiểm tra trạng thái **Ready**, **Public HTTPS address** = `https://mcp.example.com`, và **MCP URL** = `https://mcp.example.com/mcp`.
 5. Chọn **Run discovery check** → xem từng mục **Passed / Failed**. Đây là tự kiểm tra metadata, chưa chứng minh ChatGPT đã xác thực thành công.
 6. Chọn **Copy MCP URL**; dán URL này vào ChatGPT ở bước 3.

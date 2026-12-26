@@ -24,7 +24,7 @@ Gateway chọn cơ chế theo bảng ánh xạ hostname được xây từ setti
    - `Cf-Access-Jwt-Assertion` phải có chữ ký RS256 hợp lệ từ public keys của team (theo dõi key rotation, refetch có giới hạn; key stale thì fail closed); issuer khớp tuyệt đối `https://<team>.cloudflareaccess.com`; AUD và `exp`/`nbf` hợp lệ với sai số 60 giây.
    - Email/service-token ID đã xác minh phải có trong `allowedCallers`. **Danh sách trống chặn tất cả**: chỉ có Access không đồng nghĩa đã được cho phép. `scopes` quyết định nhóm tool được liệt kê/gọi.
    - Lỗi trả `401` (thiếu/sai assertion), `403` (caller hợp lệ nhưng không được phép, sai Host/Origin), hoặc `503` (không tải được key), trước khi tới workspace. Route này chỉ có **POST /mcp**.
-4. Với `authMode: oauth`, gateway công khai [OAuth origin](oauth.md) tại `hostname`. Nếu OAuth đã bật và bạn không đặt URL thủ công, OAuth tự lấy hostname Named; nếu đã đặt public URL riêng, hostname phải khớp host của URL đó. Toàn bộ discovery, client registration, authorization, consent trong editor, token, revocation và `/mcp` do OAuth handlers hiện có phục vụ trong RAM. **Không đặt Cloudflare Access application trước hostname này:** OAuth client không thể cung cấp Access JWT. Nếu OAuth tắt hoặc đổi host, route lập tức trả `403` dù tunnel vẫn chạy. Loopback listener của OAuth (nếu tồn tại) tách biệt và **không phải origin cho Named Tunnel**.
+4. Với `authMode: oauth`, route cũng nhận [Bearer token được quản lý](local-http.md#bearer-token) đã được cấp **Cloudflare Named Tunnel** khi công tắc Bearer đang bật. Gateway công khai [OAuth origin](oauth.md) tại `hostname`. Nếu OAuth đã bật và bạn không đặt URL thủ công, OAuth tự lấy hostname Named; nếu đã đặt public URL riêng, hostname phải khớp host của URL đó. Toàn bộ discovery, client registration, authorization, consent trong editor, token, revocation và `/mcp` do OAuth handlers hiện có phục vụ trong RAM. **Không đặt Cloudflare Access application trước hostname này:** OAuth client không thể cung cấp Access JWT. Nếu OAuth tắt hoặc đổi host, phần OAuth của route ngừng ngay dù tunnel vẫn chạy (Bearer token đã được cấp vẫn dùng được). Loopback listener của OAuth (nếu tồn tại) tách biệt và **không phải origin cho Named Tunnel**.
 5. Trạng thái từ `tunnel.cloudflare.status` / **Control Center → Connections → Cloudflare Named** gồm:
    - `connecting`: đang kết nối;
    - `waiting_for_remote_config`: đã đăng ký Edge, nhưng chưa nhận route hợp lệ từ Dashboard; request trả `503`;
@@ -38,7 +38,7 @@ Chỉ coi hostname sẵn sàng khi `ready`. Khi đổi config, gateway chạy co
 
 ### Cấu hình bằng giao diện editor
 
-Vào **Control Center → Connections → Cloudflare Named**. Token, hostname, auth mode và các trường Access được gộp vào **một form**; không cần chuỗi native prompt. Token chỉ hiện **Stored** / **Not stored**, ô token để trống khi Save **không đổi hoặc xóa token**.
+Vào **Control Center → Connections → Cloudflare Named**. Hostname, auth mode và các trường Access được gộp vào **một form**; không cần chuỗi native prompt. Token connector có thao tác riêng **Set token** / **Update** / **Delete** trong hộp thoại che nội dung, được lưu trong SecretStorage và không hiện lại. Token thay thế bị Cloudflare từ chối hoặc không kết nối được sẽ không được giữ (token cũ được khôi phục), và **Delete** hỏi trước.
 
 Mode mặc định là **Access**; form không tự chuyển hostname sang OAuth. Bật tunnel bị chặn nếu thiếu token hoặc hostname; Access mode còn yêu cầu team domain, AUD, ít nhất một allowed caller và một nhóm tool. Trước khi bật sẽ có xác nhận.
 
@@ -48,11 +48,13 @@ Trang luôn có **Service URL for the Cloudflare Dashboard route** kèm Copy: d�
 
 Hướng dẫn thực hành từng trường: [Kết nối ChatGPT — Cloudflare Named + OAuth](chatgpt-setup.md#2-cách-b--cloudflare-named-tunnel--oauth).
 
-## Quick Tunnel — chỉ dành cho phát triển
+## Quick Tunnel — địa chỉ tạm thời
 
 **CodeMCP: Cloudflare: Start Quick Tunnel…** hiển thị Quick Pick giải thích rủi ro công khai, rồi yêu cầu URL `*.trycloudflare.com` từ Quick Tunnel API (một POST, giới hạn kích thước kết quả, không follow redirect, hostname phải có đúng một nhãn trước `trycloudflare.com`).
 
 Quick Tunnel này **không tự chạy** và khác với Quick Tunnel dành riêng cho OAuth khi chưa có Named Tunnel ([OAuth](oauth.md)). Người có URL có thể kết nối tới Cloudflare route, nên gateway còn yêu cầu bearer token: [token được quản lý](local-http.md#bearer-token) cho phép kết nối từ xa, hoặc **token ngẫu nhiên mỗi lần chạy**, chỉ hiển thị một lần kèm nút Copy, và chỉ cung cấp **read-only tools**. Nó chỉ phục vụ đúng hostname API cấp, không dùng chung danh tính Named và không phục vụ OAuth.
+
+Địa chỉ Quick Tunnel đổi mỗi lần khởi động và không cam kết uptime: cần địa chỉ cố định hoặc dịch vụ chạy lâu thì dùng Named Tunnel. Phiên OAuth Quick là phiên riêng, có dòng riêng và được quản lý ở Authentication.
 
 Giới hạn: không cam kết uptime, không hỗ trợ SSE, hostname thay đổi mỗi lần Start. Stop hoặc gateway exit sẽ đóng connector và hủy đăng ký.
 

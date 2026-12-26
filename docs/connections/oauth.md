@@ -88,6 +88,9 @@ local endpoint, and a connection's principal (`oauth:<id>`) is distinct per gran
 | `oauth.clientCreate` | `{name, redirectUris}` | `{client, clientSecret}`; the secret is in this response only |
 | `oauth.clientDelete` | `{clientId}` | `{deleted, revoked}` |
 | `ingress.setLocalAuth` | `{mode: "bearer" \| "none", acknowledge?}` | `{mode}` |
+| `auth.status` | `{}` | `{revision, requireAuth, methods: {oauth, bearer}, routes, offBlockers, storageError}` |
+| `auth.preview` | `{requireAuth, oauth, bearer}` | `{revision, after, reduces, sessions, blockers, warnings}` (changes nothing) |
+| `auth.apply` | `{requireAuth, oauth, bearer, revision, acknowledge?}` | the new status; atomic, `acknowledge` needed to turn authentication off |
 
 The window answers `ui.oauth.consent` (sent by the gateway) with `{consentId, decisionToken, approve, scopes}`. Status never
 contains a secret; the decision token goes only to the active window.
@@ -97,8 +100,27 @@ contains a secret; the decision token goes only to the active window.
 `ingress.setLocalAuth {mode: "none", acknowledge: true}` lets the *loopback* `/mcp` endpoint accept requests without a
 token (principal `local-none`; the Host and Origin guards, Workspace Trust, permission mode, approvals and audit still
 apply). Any program on the machine can then use your workspace tools, so it is refused while OAuth, a Cloudflare tunnel or
-the OpenAI tunnel is configured, those cannot be started while it is on, and it is never persisted: a restart returns to
-the bearer token. It is never reachable through the OAuth origin, which always requires an OAuth token.
+the OpenAI tunnel is configured, those cannot be started while it is on, and it is never persisted: a restart requires
+authentication again. It is never reachable through the OAuth origin, which always requires an OAuth token.
+
+## Authentication methods
+
+**Require authentication** and the two methods under it are independent:
+
+* **OAuth**: the client signs in and you approve it in VS Code.
+* **Bearer token**: the system token and [your own tokens](local-http.md#bearer-tokens), each only on the connections it
+  names.
+
+Both can be on at once; a route uses what it supports. The local endpoint and the Quick Tunnel accept Bearer tokens only,
+the OAuth origin OAuth only, and a Named Tunnel in OAuth mode accepts both (a token needs the **Cloudflare Named Tunnel**
+connection). A Named Tunnel in Access mode is checked by Cloudflare Access alone, and the OpenAI tunnel is unaffected.
+A request's credential decides which method judges it: a rejected one is never retried as the other kind.
+
+On the **Sign-in** tab you change the switches and choose **Save changes**. CodeMCP shows what will change, including
+which connected sessions will end, and asks before applying it; nothing changes if any part fails. At least one method
+must stay on while authentication is required. **Require authentication** can be turned off only for the local
+(loopback) endpoint, with OAuth off and no tunnel configured, and it comes back on when the gateway restarts. Turning
+OAuth on may start a Quick Tunnel to publish it.
 
 ## Where OAuth is published
 
@@ -107,7 +129,7 @@ When you do not enter your own URL, the gateway chooses the public address:
 1. **A Named Tunnel set up in `oauth` authMode** (`docs/connections/cloudflare.md`): OAuth uses its hostname. It follows the Named Tunnel
    when it is set up, changed or stopped; a stable hostname keeps its grants.
 2. **Otherwise a Quick Tunnel**, started on demand when OAuth is enabled and stopped when OAuth is turned off. It serves only the
-   OAuth origin, on the one name Cloudflare assigned; any other host is refused. It is for development: the address is new on every
+   OAuth origin, on the one name Cloudflare assigned; any other host is refused. The address is new on every
    start, so grants made for the old address are replaced (clients must be added again). It is separate from the read-only
    bearer Quick Tunnel of *Start Quick Tunnel…*.
 
@@ -152,8 +174,9 @@ and torn down at every launch.
 OAuth is operated from the CodeMCP Control Center (**Authentication**) and a few commands; there is no
 separate tool. The steps:
 
-1. **Enable OAuth.** Choose *OAuth (recommended for remote clients)*, or run *CodeMCP: Enable OAuth…*. No address is asked for:
-   CodeMCP publishes OAuth itself (next section). *Use my own HTTPS URL…* is only for a tunnel or proxy you run yourself.
+1. **Enable OAuth.** Switch **OAuth** on under *Sign-in* and save, or run *CodeMCP: Enable OAuth…*. No address is asked
+   for: CodeMCP publishes OAuth itself (next section). *Use my own HTTPS URL…* is only for a tunnel or proxy you run
+   yourself.
 2. **Nothing to route** unless you chose your own URL: then route it to the local address the page shows under *Route your tunnel
    or proxy to*.
 3. **Copy the MCP URL** (*Copy MCP URL*, or *CodeMCP: Copy OAuth MCP URL*). The button is disabled, with the reason beside it,
@@ -171,12 +194,10 @@ separate tool. The steps:
    workspace shows `Denied: approved for another workspace`. To reconnect a revoked or expired client, run its own connect
    flow again and approve it again.
 
-The **Sign-in** tab of the same page chooses how clients reach CodeMCP: **OAuth**, **Bearer token** (the system token or
-[your own tokens](local-http.md#bearer-tokens), managed on the **Bearer tokens** tab), or **No authentication**. Choosing a
-method is the switch; a change that matters asks first and the previous method stays until the gateway confirms. No authentication needs a confirmation that states the risk, is refused
-while a tunnel or OAuth origin is configured, ends when the gateway restarts, and shows a warning on the page and in the sidebar
-while it is on. Changing the HTTPS URL changes the address every client was approved for: you are told first that every
-authorized client stops working.
+The **Sign-in** tab of the same page holds the [authentication methods](#authentication-methods); Bearer tokens are
+managed on the **Bearer tokens** tab. Turning authentication off needs a confirmation that states the risk and shows a
+warning on the page and in the sidebar while it is off. Changing the HTTPS URL changes the address every client was
+approved for: you are told first that every authorized client stops working.
 
 The editor never shows, stores or logs an access token, a refresh token, an authorization code, a decision token or a claim
 secret, and the page that asks for your approval holds none of them. More about the editor surfaces: `docs/guides/editor-ui.md`.

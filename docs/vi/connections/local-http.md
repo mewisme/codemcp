@@ -12,14 +12,17 @@ Tắt/bật Local HTTP không ảnh hưởng IPC của gateway, OpenAI tunnel, C
 
 Ngoài **system token** (do gateway sinh, đổi ở mỗi lần khởi động lại, ghi vào `mcp-endpoint.json`), bạn có thể tạo
 **token được quản lý** ở **Control Center → Authentication → Bearer tokens**, mỗi ứng dụng một token, để giới hạn và thu
-hồi riêng từng cái. Mỗi token có danh tính audit riêng (`token:<id>`). Chúng chỉ dùng cho endpoint cục bộ và Cloudflare
-Quick Tunnel ở chế độ bearer; OAuth, OpenAI tunnel và Cloudflare Access không bị ảnh hưởng. Tạo token không bao giờ đổi
-phương thức xác thực.
+hồi riêng từng cái. Mỗi token có danh tính audit riêng (`token:<id>`). Chúng dùng cho endpoint cục bộ, Cloudflare Quick
+Tunnel và Cloudflare Named Tunnel ở chế độ OAuth; OpenAI tunnel và Cloudflare Access không bị ảnh hưởng. Token chỉ hoạt
+động khi công tắc **Bearer token** ở tab Sign-in đang bật (xem [phương thức xác thực](oauth.md#phương-thức-xác-thực)).
+Tạo token không bao giờ đổi công tắc này.
 
-* **Tạo.** Đặt tên ứng dụng và chọn **kết nối** (**Local**, **Remote (Quick Tunnel)** hoặc cả hai), **quyền** (`read`,
+* **Tạo.** Đặt tên ứng dụng và chọn **kết nối** (**Local**, **Quick Tunnel**, **Cloudflare Named Tunnel**), **quyền** (`read`,
   `write`, `execute`, `network`, `control`) và **thời hạn**: 24 giờ (mặc định, với `read` trên kết nối cục bộ), 7 ngày,
   30 ngày hoặc ngày giờ tùy chọn, xa nhất 366 ngày. Giá trị đầy đủ (`cmcp_…`) chỉ hiện một lần trong hộp thoại có nút sao
   chép. Chỉ lưu mã băm nên không đọc lại được. Tối đa 64 bản ghi.
+* **Quyền qua Named Tunnel cấp riêng.** Token chỉ vào được Named Tunnel khi được chọn **Cloudflare Named Tunnel**: quyền
+  Quick Tunnel không kéo theo, token tạo trước đó không tự có, và system token không bao giờ dùng được ở đó.
 * **Token làm được gì.** Quyền còn bị giới hạn bởi kết nối (Quick Tunnel từ xa chỉ cho `read`) và bởi chế độ quyền của
   workspace; vẫn phải qua phê duyệt. Danh sách cho biết quyền đang có hiệu lực, và token không có quyền nào thì không tạo
   được.
@@ -28,9 +31,11 @@ phương thức xác thực.
 * **Thu hồi và xóa.** Thu hồi có hiệu lực ngay: phiên đang mở bị đóng và mọi lời gọi sau đó, kể cả lời gọi đã duyệt nhưng
   chưa chạy, bị từ chối. Không hoàn tác và không sửa được nữa. Chỉ xóa được bản ghi đã hết hạn hoặc đã thu hồi; lịch sử
   audit và lời gọi vẫn còn.
-* Mỗi request được đối chiếu với bản ghi (bí mật đúng, chưa thu hồi hay hết hạn, kết nối được phép), nếu không trả 401
-  `authentication required`. Ở chế độ không xác thực, request có gửi token vẫn bị kiểm tra; request không có header được
-  coi là caller cục bộ ẩn danh.
+* Mỗi request được đối chiếu với bản ghi (bí mật đúng, chưa thu hồi hay hết hạn, kết nối được phép, Bearer đang bật).
+  Không có credential trả `401` kèm `WWW-Authenticate: Bearer`; token sai, hết hạn, bị thu hồi hoặc không được phép trả
+  `401 invalid_token` và không bao giờ thử lại bằng loại khác; header `Authorization` sai dạng hoặc lặp trả `400`; token
+  đúng nhưng không còn quyền dùng được trả `403 insufficient_scope`. Khi tắt **Require authentication**, request có gửi
+  token vẫn bị kiểm tra; request không có header được coi là caller cục bộ ẩn danh.
 * Nếu file token bị hỏng, mọi token được quản lý và system token đều bị từ chối cho đến khi bạn bấm **Reset token store**:
   file cũ được để riêng, danh sách bắt đầu trống, và system token vẫn bị từ chối cho đến khi bạn chấp nhận lại.
 
@@ -44,8 +49,15 @@ Nâng cấp vẫn chấp nhận system token nên không client nào bị khóa 
 4. Ở tab Bearer tokens, chọn **Disable system token** và xác nhận. Nếu không có token nào đang hoạt động cho phép kết nối
    cục bộ, bạn được cảnh báo là client cục bộ sẽ bị khóa ngoài.
 
+### Quay lại phiên bản cũ
+
+CodeMCP bản cũ coi file token là bị hỏng, và từ chối mọi token được quản lý lẫn system token, nếu công tắc **Bearer
+token** đang tắt hoặc có token mang quyền **Cloudflare Named Tunnel** (kể cả bản ghi đã hết hạn hay thu hồi). Trước khi
+hạ phiên bản, hãy bật Bearer, bỏ kết nối đó khỏi mọi token còn sửa được và xóa các bản ghi đã thu hồi còn giữ nó (chỉ
+thu hồi là chưa đủ). Nếu đã hạ phiên bản, **Reset token store** bắt đầu danh sách trống và phải tạo lại token.
+
 Khi đã tắt, request dùng system token nhận 401 và phiên của nó bị đóng, `mcp-endpoint.json` chỉ còn URL (không có
-`token`), và Quick Tunnel khởi động ở chế độ bearer không có token riêng: dùng token được quản lý cho phép kết nối từ xa.
+`token`), và Quick Tunnel khởi động ở chế độ bearer không có token riêng: dùng token được quản lý cho phép kết nối Quick Tunnel.
 **Accept the system token again** khôi phục lại bất cứ lúc nào.
 
 ## Phiên bản giao thức
@@ -60,7 +72,7 @@ Version không hỗ trợ trả `-32022`, header/body lệch trả `-32020`. Res
 ## Bảo mật listener local
 
 - Chỉ bind loopback; `Host` và `Origin` phải là tên loopback khớp port, tránh DNS rebinding (`403`).
-- Bắt buộc `Authorization: Bearer <token>` (`401` với `WWW-Authenticate`), token thay đổi theo lần chạy gateway.
+- Bắt buộc `Authorization: Bearer <token>` trừ khi tắt **Require authentication** (`401` với `WWW-Authenticate`): [token được quản lý](#bearer-token) hoặc system token của lần chạy gateway này khi bạn còn chấp nhận nó.
 - `Content-Type: application/json`; request body tối đa **1 MiB**; HTTP `GET` trả `405`.
 - Có một ingress tùy chọn **riêng biệt** cho OAuth 2.1 trên loopback origin khác: principal theo grant, category scopes, `401`/`403` challenge kèm `resource_metadata`, không CORS. Nó **không dùng chung** token Local HTTP. Cloudflare tunnel xử lý request trực tiếp trong RAM và có cơ chế xác thực riêng ([Cloudflare](cloudflare.md), [OAuth](oauth.md)).
 

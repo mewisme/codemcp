@@ -53,6 +53,9 @@ Scope OAuth **không nâng permission mode**. Workspace Trust, permission mode, 
 | `oauth.clientCreate` | `{name, redirectUris}` | `{client, clientSecret}`; secret chỉ có trong phản hồi này |
 | `oauth.clientDelete` | `{clientId}` | `{deleted, revoked}` |
 | `ingress.setLocalAuth` | `{mode:"bearer"\|"none",acknowledge?}` | `{mode}` |
+| `auth.status` | `{}` | `{revision, requireAuth, methods:{oauth,bearer}, routes, offBlockers, storageError}` |
+| `auth.preview` | `{requireAuth,oauth,bearer}` | `{revision, after, reduces, sessions, blockers, warnings}` (không đổi gì) |
+| `auth.apply` | `{requireAuth,oauth,bearer,revision,acknowledge?}` | trạng thái mới; nguyên tử, tắt xác thực cần `acknowledge` |
 
 `oauth.status.state` gồm `not_configured` (cả khi disabled), `starting`, `ready`, `unreachable` (self-test thất bại), `awaiting_approval`, `error`. `grants` có `active`/`total`. `oauth.grants` trả `id`, `clientId`, `clientDisplay`, `identity`, `scopes`, thời điểm tạo/lần sử dụng/hết hạn, `status`, `workspace`.
 
@@ -60,7 +63,25 @@ Cửa sổ trả lời `ui.oauth.consent` bằng `{consentId, decisionToken, app
 
 ## Chế độ không xác thực (chỉ local)
 
-`ingress.setLocalAuth {mode:"none", acknowledge:true}` cho phép **loopback `/mcp`** nhận request không có bearer, principal `local-none`. Host/Origin guards, Workspace Trust, permission mode, approval và audit vẫn hoạt động nhưng **mọi chương trình trên máy có thể gọi tools**, vì vậy chỉ dùng để thử nghiệm. Gateway từ chối mode này nếu đã cấu hình OAuth, Cloudflare hay OpenAI Tunnel và không cho khởi động các tunnel khi mode này bật. Không lưu qua restart (sẽ trở lại bearer). OAuth origin **luôn yêu cầu access token** và không bao giờ cho phép local no-auth.
+`ingress.setLocalAuth {mode:"none", acknowledge:true}` cho phép **loopback `/mcp`** nhận request không có bearer, principal `local-none`. Host/Origin guards, Workspace Trust, permission mode, approval và audit vẫn hoạt động nhưng **mọi chương trình trên máy có thể gọi tools**, vì vậy chỉ dùng để thử nghiệm. Gateway từ chối mode này nếu đã cấu hình OAuth, Cloudflare hay OpenAI Tunnel và không cho khởi động các tunnel khi mode này bật. Không lưu qua restart (sẽ yêu cầu xác thực trở lại). OAuth origin **luôn yêu cầu access token** và không bao giờ cho phép local no-auth.
+
+## Phương thức xác thực
+
+**Require authentication** và hai phương thức bên dưới độc lập với nhau:
+
+- **OAuth**: client đăng nhập và bạn duyệt trong VS Code.
+- **Bearer token**: system token và [token của bạn](local-http.md#bearer-token), mỗi token chỉ trên các kết nối đã chọn.
+
+Có thể bật cả hai; mỗi tuyến dùng những gì nó hỗ trợ. Endpoint cục bộ và Quick Tunnel chỉ nhận Bearer, OAuth origin chỉ
+nhận OAuth, Named Tunnel ở chế độ OAuth nhận cả hai (token cần kết nối **Cloudflare Named Tunnel**). Named Tunnel ở chế
+độ Access chỉ do Cloudflare Access kiểm tra; OpenAI tunnel không bị ảnh hưởng. Credential của request quyết định phương
+thức nào xét nó: credential bị từ chối không bao giờ được thử lại theo loại kia.
+
+Ở tab **Sign-in**, đổi các công tắc rồi chọn **Save changes**. CodeMCP cho biết sẽ thay đổi gì, gồm cả các phiên đang
+kết nối sẽ bị ngắt, và hỏi trước khi áp dụng; nếu có phần nào thất bại thì không gì thay đổi. Khi còn yêu cầu xác thực
+phải bật ít nhất một phương thức. Chỉ tắt được **Require authentication** cho endpoint cục bộ (loopback), khi OAuth tắt
+và không cấu hình tunnel nào, và nó bật lại khi gateway khởi động lại. Bật OAuth có thể khởi động Quick Tunnel để công
+khai nó.
 
 ## OAuth được công khai ở đâu?
 
@@ -92,13 +113,13 @@ Named Tunnel ở `access` **không thể** vận chuyển OAuth. Khi đó OAuth 
 
 OAuth được quản lý trong **Control Center → Authentication**, không cần một tool riêng:
 
-1. **Enable OAuth:** chọn **OAuth (recommended for remote clients)** hoặc **CodeMCP: Enable OAuth…**. Không bắt nhập địa chỉ vì CodeMCP tự chọn Named OAuth hoặc Quick. **Use my own HTTPS URL…** chỉ dành cho hostname/proxy do bạn vận hành.
+1. **Enable OAuth:** bật **OAuth** ở tab **Sign-in** rồi lưu, hoặc chạy **CodeMCP: Enable OAuth…**. Không bắt nhập địa chỉ vì CodeMCP tự chọn Named OAuth hoặc Quick. **Use my own HTTPS URL…** chỉ dành cho hostname/proxy do bạn vận hành.
 2. Không cần tạo route riêng nếu CodeMCP chọn Named/Quick. Nếu tự nhập URL, cấu hình proxy theo dòng **Route your tunnel or proxy to**.
 3. **Copy MCP URL** hoặc **CodeMCP: Copy OAuth MCP URL** chỉ mở khi trạng thái **Ready** hoặc **awaiting approval**. **Test connection** cho biết Passed/Failed theo từng kiểm tra.
 4. Thêm URL vào MCP client, để client tự đăng ký và chuyển đến OAuth.
 5. **Approve lần đầu trong VS Code:** trang webview tự mở với tiêu đề `<client> wants to connect to this workspace`, mức xác minh client (**Verified document**, **Unverified/dynamic registration**, **Known client**), redirect URL/host, checkbox từng scope, workspace và đồng hồ đếm ngược. `Control` mặc định **không được chọn**; `Execute` và `Control` có cảnh báo rủi ro cao. Deny là mặc định; đóng trang, Escape, timeout, đổi workspace hoặc không mở được webview đều deny. Các yêu cầu xếp hàng lần lượt; dùng **CodeMCP: Review Pending OAuth Connection…** để trở lại trang.
 6. **Quản lý quyền:** **CodeMCP: Show Authorized MCP Clients…** liệt kê client/scope/thời gian; Control Center dùng DataTable, 20 grant/trang, với **Revoke all** ở trên bảng, **Revoke** cho client đang hoạt động và **Delete** cho grant đã thu hồi. Grant từ workspace khác hiển thị `Denied: approved for another workspace`. Client bị thu hồi/hết hạn phải kết nối lại rồi được Approve lại.
 
-Tab **Sign-in** của cùng trang chọn cách client truy cập CodeMCP: **OAuth**, **Bearer token** (system token hoặc [token của bạn](local-http.md#bearer-token), quản lý ở tab **Bearer tokens**) hoặc **No authentication**. Chọn phương thức là chuyển; thay đổi quan trọng sẽ hỏi trước và phương thức cũ giữ nguyên cho đến khi gateway xác nhận. Chế độ không xác thực có cảnh báo rõ ràng, gateway từ chối khi đang cấu hình tunnel/OAuth, chỉ tồn tại tới restart và có banner trên sidebar. Thay HTTPS issuer cũng yêu cầu xác nhận rằng mọi client cũ ngừng hoạt động.
+Tab **Sign-in** của cùng trang chứa [phương thức xác thực](#phương-thức-xác-thực); token được quản lý ở tab **Bearer tokens**. Tắt xác thực cần xác nhận rủi ro và hiện banner trên trang/sidebar trong lúc tắt. Thay HTTPS issuer cũng yêu cầu xác nhận rằng mọi client cũ ngừng hoạt động.
 
 Editor **không hiển thị, lưu hoặc log** access token, refresh token, authorization code, decision token và claim secret; trang consent cũng không giữ chúng. Xem [Giao diện editor](../guides/editor-ui.md) và [Hướng dẫn kết nối ChatGPT](chatgpt-setup.md).

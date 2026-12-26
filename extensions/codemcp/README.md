@@ -143,7 +143,7 @@ Open the Command Palette and type **CodeMCP**.
 | Open Control Center | Overview, connections, permissions, runtimes, About |
 | Activate Here / Deactivate | Make this window's workspace the active one, or release it |
 | Local MCP HTTP: Enable | Start the loopback endpoint and copy the connection |
-| Cloudflare: Start Quick Tunnel | Temporary public address (development only) |
+| Cloudflare: Start Quick Tunnel | Temporary public address |
 
 | Setting | Purpose |
 | --- | --- |

@@ -2,7 +2,7 @@
 
 **Language:** English · [Tiếng Việt](../vi/connections/cloudflare.md).
 
-CodeMCP can publish the gateway through a **Named Tunnel** (production) or a **Quick Tunnel** (development only). Both
+CodeMCP can publish the gateway through a **Named Tunnel** (production) or a **Quick Tunnel** (temporary address). Both
 run inside the gateway as an embedded connector (`crates/cf-tunnel`): there is **no `cloudflared` to install, no process,
 no origin port and no listening socket**. Requests arrive from the Cloudflare Edge over an outbound QUIC connection and
 are served in memory by the same authentication → MCP dispatcher → active-workspace path as local calls. The
@@ -16,6 +16,7 @@ ingress name is metadata only; no ingress has a privileged bypass.
 | Cloudflare Access assertion (`Cf-Access-Jwt-Assertion`) | a caller on an `access` Named route | OAuth routes, Quick, the connector |
 | OAuth access token | a caller on an `oauth` Named route (the existing OAuth server, unchanged) | Access routes, Quick |
 | Quick bearer (random per run) | a caller on the Quick route, read-only tools | anything else |
+| Managed Bearer token granted to the connection | a caller on the Quick route, or on an `oauth` Named route | `access` routes |
 
 The gateway chooses the scheme from a host-keyed table it built from your settings; nothing in a request can select a
 different scheme, and an unknown `Host` is refused (403) before any router sees the request.
@@ -39,13 +40,15 @@ different scheme, and an unknown `Host` is refused (403) before any router sees 
      authorization), and `scopes` limit which tool categories are listed and callable.
    Failures answer 401 (no or invalid assertion), 403 (valid but not allowed, wrong host/origin) or 503 (keys
    unavailable) without reaching the workspace. Only `POST /mcp` exists on this route.
-4. `authMode: oauth` publishes the gateway's OAuth origin ([OAuth](oauth.md)) on `hostname`. OAuth follows it: when OAuth is
+4. `authMode: oauth` also accepts [managed Bearer tokens](local-http.md#bearer-tokens) that were granted **Cloudflare
+   Named Tunnel**, while the Bearer switch is on. It publishes the gateway's OAuth origin ([OAuth](oauth.md)) on `hostname`. OAuth follows it: when OAuth is
    on and the owner entered no URL of their own, OAuth's public address is this hostname (otherwise `hostname` must equal the
    owner's URL host). Discovery, registration, authorization with
    in-editor consent, token, revocation and `/mcp` run through the existing OAuth handlers in memory, with their own
    guards, scopes and challenges; do **not** put an Access application in front of this hostname (OAuth clients cannot
    present an Access JWT). If OAuth is switched off or its host changes, the route answers 403 immediately while the
-   tunnel stays up. The OAuth origin's own loopback listener is OAuth's, not the tunnel's, and is not required by it.
+   tunnel stays up (a granted Bearer token keeps working there). The OAuth origin's own loopback listener is OAuth's, not
+   the tunnel's, and is not required by it.
 5. Status (`tunnel.cloudflare.status`, Control Center → Connections → Cloudflare Named) distinguishes `connecting`, `waiting_for_remote_config`
    (registered with the Edge but the Dashboard has not sent a usable route: requests get 503), `ready`, `retrying`,
    `auth_failed` (the Edge refused the connector permanently: wrong or revoked token), `failed` (gave up) and
@@ -56,8 +59,10 @@ connectors of one tunnel). If the Edge refuses the replacement the old tunnel ke
 
 ### In the editor (Control Center → Connections → Cloudflare Named)
 
-Token, hostname, mode and the Access fields are edited in one form (no sequence of native prompts). The token is kept in SecretStorage
-under the same key as before; the page shows only *Stored* / *Not stored*, and a blank token box never changes or deletes it. Access is
+Hostname, mode and the Access fields are edited in one form (no sequence of native prompts). The connector token has its
+own **Set token** / **Update** / **Delete** actions, each in a masked dialog; it is kept in SecretStorage and never shown.
+A replacement that Cloudflare refuses, or that never connects, is not kept (the previous token is restored), and
+**Delete** asks first. Access is
 the default; the form never switches a hostname to OAuth by itself, and turning the tunnel on is refused on the fields until the token,
 hostname and (in Access mode) team domain, audience, at least one allowed caller and one tool category are set. Turning it on asks first.
 The page names what is true: *Configured*, *Connecting*, *Waiting for remote configuration*, *Ready*, *Auth failed*, *Unavailable*. **Ready**
@@ -68,7 +73,10 @@ The page always shows the **Service URL** the Dashboard route asks for, with Cop
 otherwise `http://127.0.0.1:53138`), and once a hostname is saved the hostname to create; the Service URL is a **Dashboard compatibility hint only**. The connector answers requests inside the gateway and never contacts that address; nothing listens on it,
 and the deprecated `named.originPort` stays ignored and is not shown as a control.
 
-## Quick Tunnel (development only)
+## Quick Tunnel (temporary address)
+
+A Quick Tunnel gets a new address on every start and promises no uptime: use a Named Tunnel for a fixed address or a
+long-running service. The OAuth Quick session is separate, listed on its own row and managed under Authentication.
 
 **CodeMCP: Cloudflare: Start Quick Tunnel…** asks in a Quick Pick that states the public exposure, then provisions a
 `*.trycloudflare.com` tunnel (one POST to Cloudflare's Quick Tunnel API; the response is size-capped, redirects are not

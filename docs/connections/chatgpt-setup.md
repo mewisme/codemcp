@@ -72,13 +72,13 @@ End-to-end example:
 5. On the connector installation page, copy the **tunnel run token** (the long token in the `cloudflared service install ...` command). Paste **only the token** into CodeMCP, not the command.
 6. You do **not** need to install or run `cloudflared`: CodeMCP includes its own Rust QUIC connector. Keep the token private.
 
-The Cloudflare tunnel **UUID**, **tunnel name**, **run token**, **public hostname**, and **MCP URL** are five different values. CodeMCP's **Tunnel token** requires the run token, not the UUID.
+The Cloudflare tunnel **UUID**, **tunnel name**, **run token**, **public hostname**, and **MCP URL** are five different values. CodeMCP's Named Tunnel token requires the run token, not the UUID.
 
 ### 2.2 Configure CodeMCP → Control Center → Connections → Cloudflare Named
 
 | Field | Value for this example | Explanation |
 | --- | --- | --- |
-| **Tunnel token** | Paste Cloudflare run token | Stored as a secret; leave empty when editing later to retain it. |
+| **Set token** (its own dialog) | Paste Cloudflare run token | Stored as a secret; use **Update** to replace it or **Delete** to remove it. |
 | **Public hostname** | `mcp.example.com` | Hostname **only**: no `https://`, slash, port, or `/mcp`. |
 | **Who may call** | **OAuth** | Required for ChatGPT's OAuth flow. Do **not** choose Cloudflare Access for this route. |
 | **Access team domain** | Not applicable | Only used when **Who may call = Cloudflare Access**. |
@@ -113,9 +113,9 @@ Do **not** put a Cloudflare Access application, Access login wall, or Access JWT
 
 Open **Control Center → Authentication**.
 
-1. Under **How MCP clients authenticate**, choose **OAuth (recommended for remote clients)**.
+1. On the **Sign-in** tab, switch **OAuth** on and save.
 2. Leave the **custom HTTPS URL** unset when you want CodeMCP to automatically use the Named Tunnel configured in OAuth mode. If you explicitly set one, use exactly `https://mcp.example.com` (not `/mcp`), and ensure it matches the Named hostname.
-3. Select **Enable**. If offered **Switch to the Named Tunnel**, choose it. Confirm the selected ingress is **Your Named Tunnel**, not a development Quick Tunnel.
+3. Confirm the change. If offered **Switch to the Named Tunnel**, choose it. Confirm the selected ingress is **Your Named Tunnel**, not a development Quick Tunnel.
 4. In **Overview**, check **Public HTTPS address** = `https://mcp.example.com`, **MCP URL** = `https://mcp.example.com/mcp`, and state **Ready**.
 5. Select **Run discovery check**. Review the individual **Passed / Failed** checks. This validates discovery metadata, but is not proof of a successful ChatGPT sign-in.
 6. Select **Copy MCP URL**. Use the copied value when configuring ChatGPT.
@@ -200,7 +200,7 @@ Select **Connect / Add / Save**. If prompted to authorize, complete the OAuth br
 - The Cloudflare connector token authenticates **CodeMCP to Cloudflare**, not ChatGPT to CodeMCP.
 - Cloudflare **Access** and CodeMCP **OAuth** are different modes; ChatGPT's OAuth flow uses the latter.
 - Keep `read` as the initial scope and approve effectful tool calls deliberately.
-- Use a **Named** Tunnel for a stable issuer. Quick Tunnel hostnames change and are suitable only for development.
+- Use a **Named** Tunnel for a stable issuer. Quick Tunnel hostnames change on every start, so a client set up with one stops working.
 - You can revoke ChatGPT's OAuth grant under **Authentication → Authorized clients**.
 
 ## Further reading

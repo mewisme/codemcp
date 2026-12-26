@@ -7,10 +7,13 @@ dispatcher, so the same binding, permission mode, approval and audit rules apply
 
 | Transport | Direction | Authentication | Intended use | Details |
 | --- | --- | --- | --- | --- |
-| Local HTTP | loopback only | per-run system token or a [managed token](local-http.md#bearer-tokens) | MCP clients on the same machine | [Local HTTP](local-http.md) |
+| Local HTTP | loopback only | per-run system token or a [managed token](local-http.md#bearer-tokens) (can be [turned off](oauth.md#authentication-methods)) | MCP clients on the same machine | [Local HTTP](local-http.md) |
 | OpenAI Secure MCP Tunnel | outbound only | your OpenAI API key (secret storage) and tunnel ID | OpenAI clients | [OpenAI tunnel](openai-tunnel.md) |
-| Cloudflare Named Tunnel | public hostname | Cloudflare Access JWT checked by the gateway plus a caller allow-list, or the OAuth server (`authMode: oauth`) | your own hosted clients | [Cloudflare](cloudflare.md) |
-| Cloudflare Quick Tunnel | random public URL | per-run bearer token, read-only tools | development only; a separate Quick Tunnel also carries OAuth when no Named Tunnel does | [Cloudflare](cloudflare.md), [OAuth](oauth.md) |
+| Cloudflare Named Tunnel | public hostname | Cloudflare Access JWT checked by the gateway plus a caller allow-list, or (`authMode: oauth`) OAuth and Bearer tokens granted to it | your own hosted clients | [Cloudflare](cloudflare.md) |
+| Cloudflare Quick Tunnel | random public URL | Bearer token, read-only tools | temporary address (use a Named Tunnel for a fixed one); a separate Quick Tunnel also carries OAuth when no Named Tunnel does | [Cloudflare](cloudflare.md), [OAuth](oauth.md) |
+
+**Copy URL** on the Connections page and Overview copies the `/mcp` URL of Local MCP, Named, Quick or the OAuth Quick
+session (the OpenAI tunnel has no URL to copy). When nothing usable can be copied, the button says why.
 
 OAuth 2.1 for hosted clients such as ChatGPT or Claude is described in [OAuth](oauth.md): consent happens in the editor, grants are
 scoped by tool category and can be revoked at any time.
