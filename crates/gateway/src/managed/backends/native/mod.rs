@@ -4,12 +4,16 @@
 //! ready until an endpoint has a credential and a model is routable. Credentials live in memory only.
 
 mod attempt;
+mod cache;
 mod config;
 mod endpoints;
 mod ipc;
 mod route;
 mod secrets;
 mod state;
+#[cfg(test)]
+mod tests;
+mod views;
 
 use super::{
     AttemptSpec, BackendHost, BoxFut, Descriptor, Kind, LiveAttempt, ManagedBackend, Progress,

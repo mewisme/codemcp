@@ -4,6 +4,7 @@
 //! is the job of the tunnel ingresses, which authenticate their own principal and use the same dispatcher.
 
 use crate::endpoint::tokens_equal;
+use crate::tokens::{Connection, SECRET_PREFIX, TokenStore};
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
@@ -11,6 +12,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Router, extract::DefaultBodyLimit};
 use codemcp_mcp::{HeaderView, Ingress, MAX_REQUEST_BYTES, McpServer};
+use codemcp_protocol::Category;
+use std::borrow::Cow;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,7 +29,9 @@ pub const LOCAL_NONE_PRINCIPAL: &str = "local-none";
 #[derive(Clone)]
 struct AppState {
     server: Arc<McpServer>,
+    /// The rotating system token of this listener.
     token: Arc<String>,
+    tokens: Arc<TokenStore>,
     port: u16,
     no_auth: Arc<AtomicBool>,
     /// Cleared when the listener is stopped: connections that outlive it (keep-alive) are refused from then on.
@@ -34,9 +39,9 @@ struct AppState {
 }
 
 impl AppState {
-    /// Who the request is: the token holder, or (only in no-auth mode and only without any credential) the
-    /// anonymous local caller.
-    fn principal(&self, headers: &HeaderMap) -> Result<&'static str, Response> {
+    /// Who the request is and what it may use: a managed token, the system token while it is accepted, or (only in
+    /// no-auth mode and only without any credential) the anonymous local caller.
+    fn caller(&self, headers: &HeaderMap) -> Result<Caller, Response> {
         if !self.alive.load(Ordering::SeqCst) {
             return Err(json_error(
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -45,9 +50,40 @@ impl AppState {
             ));
         }
         if self.no_auth.load(Ordering::SeqCst) && !headers.contains_key(header::AUTHORIZATION) {
-            return Ok(LOCAL_NONE_PRINCIPAL);
+            return Ok(Caller::full(LOCAL_NONE_PRINCIPAL));
         }
-        authenticate(headers, &self.token).map(|()| LOCAL_PRINCIPAL)
+        bearer(headers)
+            .and_then(|presented| {
+                if presented.starts_with(SECRET_PREFIX) {
+                    return self
+                        .tokens
+                        .authenticate(presented, Connection::Local)
+                        .map(|g| Caller {
+                            id: g.principal.into(),
+                            scopes: Some(g.scopes),
+                        });
+                }
+                (tokens_equal(presented, &self.token) && self.tokens.legacy_accepted()).then(|| {
+                    self.tokens.legacy_used();
+                    Caller::full(LOCAL_PRINCIPAL)
+                })
+            })
+            .ok_or_else(unauthenticated)
+    }
+}
+
+/// An authenticated request of the loopback listener.
+struct Caller {
+    id: Cow<'static, str>,
+    scopes: Option<Vec<Category>>,
+}
+
+impl Caller {
+    fn full(id: &'static str) -> Self {
+        Self {
+            id: id.into(),
+            scopes: None,
+        }
     }
 }
 
@@ -84,6 +120,7 @@ impl HttpIngress {
 pub async fn serve(
     server: Arc<McpServer>,
     token: String,
+    tokens: Arc<TokenStore>,
     port: u16,
     no_auth: Arc<AtomicBool>,
 ) -> std::io::Result<HttpIngress> {
@@ -93,6 +130,7 @@ pub async fn serve(
     let state = AppState {
         server,
         token: Arc::new(token),
+        tokens,
         port: addr.port(),
         no_auth,
         alive: Arc::clone(&alive),
@@ -157,18 +195,15 @@ fn guard_origin(headers: &HeaderMap, port: u16) -> Result<(), Response> {
     Ok(())
 }
 
-fn authenticate(headers: &HeaderMap, token: &str) -> Result<(), Response> {
-    let presented = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "));
-    if presented.is_some_and(|p| tokens_equal(p, token)) {
-        return Ok(());
-    }
+pub(crate) fn bearer(headers: &HeaderMap) -> Option<&str> {
+    hdr(headers, "authorization").and_then(|v| v.strip_prefix("Bearer "))
+}
+
+fn unauthenticated() -> Response {
     let mut r = json_error(StatusCode::UNAUTHORIZED, -32600, "authentication required");
     r.headers_mut()
         .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
-    Err(r)
+    r
 }
 
 pub(crate) fn hdr<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
@@ -183,28 +218,28 @@ async fn method_not_allowed() -> Response {
 }
 
 async fn delete_session(State(st): State<AppState>, headers: HeaderMap) -> Response {
-    let principal = match guard_origin(&headers, st.port).and_then(|()| st.principal(&headers)) {
+    let caller = match guard_origin(&headers, st.port).and_then(|()| st.caller(&headers)) {
         Ok(p) => p,
         Err(r) => return r,
     };
     match hdr(&headers, "mcp-session-id") {
-        Some(id) if st.server.end_session(id, principal) => StatusCode::NO_CONTENT.into_response(),
+        Some(id) if st.server.end_session(id, &caller.id) => StatusCode::NO_CONTENT.into_response(),
         _ => json_error(StatusCode::NOT_FOUND, -32001, "unknown session"),
     }
 }
 
 async fn post_mcp(State(st): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
     // Origin first (cheap, unauthenticated), then the bearer token, then anything that parses the body.
-    let principal = match guard_origin(&headers, st.port).and_then(|()| st.principal(&headers)) {
+    let caller = match guard_origin(&headers, st.port).and_then(|()| st.caller(&headers)) {
         Ok(p) => p,
         Err(r) => return r,
     };
     dispatch(
         &st.server,
         &Principal {
-            id: principal,
+            id: &caller.id,
             transport: "local-http",
-            scopes: None,
+            scopes: caller.scopes.as_deref(),
         },
         &headers,
         &body,

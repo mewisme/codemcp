@@ -1,28 +1,34 @@
 //! The live side of the model endpoints: clients built lazily from configuration and in-memory credentials, one key
-//! pool per endpoint (its cooldown state survives edits that do not change what a request would send), the cache of
-//! discovered models and the router built from the owner's policy.
+//! pool per endpoint (its cooldown state survives edits that do not change what a request would send), the model
+//! lists of the accounts and the router built from the owner's policy.
 
+use super::cache::{CacheKey, Flight, MetaCache, Outcome, Snapshot};
 use super::endpoints::{
-    AccountDef, EndpointDef, EndpointsDoc, FamilyId, MAX_ENDPOINTS, ManualModel, PolicyDef,
+    AccountDef, EndpointDef, EndpointsDoc, FamilyId, MAX_ENDPOINTS, MAX_REFS, MAX_TEMPLATES,
+    ManualModel, PolicyDef, RefDef, TemplateDef,
 };
-use super::secrets::SecretStore;
+use super::secrets::{Destination, SecretStore};
 use codemcp_agent_runtime::{
-    AccountSpec, Clock, Endpoint, Health, KeyPool, PoolConfig, RouteRequest, Router, SystemClock,
-    Workload,
+    Access, AccountSpec, Clock, Endpoint, Health, KeyPool, PoolConfig, RouteRequest, Router,
+    SystemClock, Workload,
 };
 use codemcp_llm_api::{
     AnthropicMessages, ApiError, CancellationToken, Config, ErrorClass, ModelClient, ModelInfo,
     OpenAiChat, OpenAiResponses, Secret,
 };
-use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::Duration;
 
-/// Most models kept from one discovery.
-const MAX_DISCOVERED: usize = 500;
+/// The kinds of work, under their names in the policy.
+pub(super) const WORKLOADS: [(&str, Workload); 4] = [
+    ("light", Workload::Light),
+    ("coding", Workload::Coding),
+    ("reasoning", Workload::Reasoning),
+    ("multimodal", Workload::Multimodal),
+];
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -35,6 +41,10 @@ pub enum EndpointError {
     Invalid(String),
     /// The change was valid but could not be stored.
     Storage,
+    /// The routing was changed since the editor read it.
+    Conflict,
+    /// A secret was typed for an address or protocol the profile no longer has.
+    Moved,
 }
 
 fn invalid<T>(m: &str) -> Result<T, EndpointError> {
@@ -105,8 +115,10 @@ pub struct ModelEndpoints {
     /// In-memory credentials.
     pub secrets: SecretStore,
     pools: Mutex<HashMap<String, PoolEntry>>,
-    discovered: Mutex<HashMap<String, Vec<ModelInfo>>>,
-    clock: Arc<dyn Clock>,
+    cache: MetaCache,
+    /// Held while the document is read, changed and stored.
+    edit: Mutex<()>,
+    pub(super) clock: Arc<dyn Clock>,
 }
 
 fn has_overrides(m: &ManualModel) -> bool {
@@ -115,6 +127,7 @@ fn has_overrides(m: &ManualModel) -> bool {
         || m.capabilities.tools.is_some()
         || m.capabilities.images.is_some()
         || m.capabilities.thinking.is_some()
+        || m.capabilities.effort_levels.is_some()
 }
 
 fn apply_manual(info: &mut ModelInfo, m: &ManualModel) {
@@ -132,6 +145,10 @@ fn apply_manual(info: &mut ModelInfo, m: &ManualModel) {
     }
     if m.capabilities.thinking.is_some() {
         info.capabilities.thinking = m.capabilities.thinking;
+    }
+    if let Some(levels) = &m.capabilities.effort_levels {
+        info.capabilities.effort = Some(!levels.is_empty());
+        info.capabilities.effort_levels = Some(levels.clone());
     }
 }
 
@@ -165,14 +182,15 @@ impl ModelEndpoints {
         Self::with_clock(dir, Arc::new(SystemClock))
     }
 
-    fn with_clock(dir: &Path, clock: Arc<dyn Clock>) -> Self {
+    pub(super) fn with_clock(dir: &Path, clock: Arc<dyn Clock>) -> Self {
         let path = dir.join("endpoints.json");
         Self {
             doc: RwLock::new(EndpointsDoc::load(&path)),
             path,
             secrets: SecretStore::default(),
             pools: Mutex::default(),
-            discovered: Mutex::default(),
+            cache: MetaCache::new(clock.clone()),
+            edit: Mutex::default(),
             clock,
         }
     }
@@ -185,17 +203,46 @@ impl ModelEndpoints {
             .clone()
     }
 
-    fn commit(&self, next: EndpointsDoc) -> Result<(), EndpointError> {
+    /// Stores and adopts the document; the caller holds `edit`.
+    fn commit(&self, mut next: EndpointsDoc) -> Result<(), EndpointError> {
+        {
+            let now = self.doc.read().unwrap_or_else(PoisonError::into_inner);
+            next.revision = now.revision + u64::from(now.policy != next.policy);
+        }
         next.save(&self.path).map_err(|_| EndpointError::Storage)?;
         *self.doc.write().unwrap_or_else(PoisonError::into_inner) = next;
         Ok(())
     }
 
-    /// Adds or replaces an endpoint. Credentials of accounts and headers that no longer exist are forgotten.
-    pub fn upsert(&self, def: EndpointDef) -> Result<(), EndpointError> {
-        let def = def.validated().map_err(EndpointError::Invalid)?;
+    /// Adds or replaces an endpoint. Credentials of accounts and headers that no longer exist are forgotten, and all
+    /// of them when the destination or the protocol changes: a key is never sent somewhere it was not given for.
+    /// `create` refuses an existing id; `template` is recorded on a new profile as it is now.
+    pub fn upsert(
+        &self,
+        def: EndpointDef,
+        create: bool,
+        template: Option<&str>,
+    ) -> Result<(), EndpointError> {
+        let mut def = def.validated().map_err(EndpointError::Invalid)?;
+        let _edit = lock(&self.edit);
         let mut doc = self.doc();
         let old = doc.endpoint(&def.id).cloned();
+        def.template = match (&old, template) {
+            (Some(_), _) if create => return invalid("a profile with this id already exists"),
+            (Some(o), _) => o.template.clone(),
+            (None, None) => None,
+            (None, Some(id)) => {
+                let Some(t) = TemplateDef::builtin(id)
+                    .or_else(|| doc.templates.iter().find(|t| t.id == id).cloned())
+                else {
+                    return invalid("no such gateway template");
+                };
+                if t.base_url != def.base_url || t.family != def.family {
+                    return invalid("the profile does not match its gateway template");
+                }
+                Some(t)
+            }
+        };
         match doc.endpoints.iter_mut().find(|e| e.id == def.id) {
             Some(slot) => *slot = def.clone(),
             None => {
@@ -206,18 +253,23 @@ impl ModelEndpoints {
             }
         }
         self.commit(doc)?;
-        let labels: Vec<&str> = def.accounts.iter().map(|a| a.label.as_str()).collect();
-        self.secrets.retain_accounts(&def.id, &labels);
-        let names: Vec<String> = def.headers.iter().map(|h| h.name.clone()).collect();
-        self.secrets.retain_headers(&def.id, &names);
         if old.is_some_and(|o| o.base_url != def.base_url || o.family != def.family) {
-            lock(&self.discovered).remove(&def.id);
+            self.secrets.remove_endpoint(&def.id);
+            self.cache.forget(&def.id);
+            lock(&self.pools).remove(&def.id);
+        } else {
+            let labels: Vec<&str> = def.accounts.iter().map(|a| a.label.as_str()).collect();
+            self.secrets.retain_accounts(&def.id, &labels);
+            self.cache.retain(&def.id, |a| labels.contains(&a));
+            let names: Vec<String> = def.headers.iter().map(|h| h.name.clone()).collect();
+            self.secrets.retain_headers(&def.id, &names);
         }
         Ok(())
     }
 
     /// Removes an endpoint, its credentials and the routing entries that named it.
     pub fn remove(&self, id: &str) -> Result<(), EndpointError> {
+        let _edit = lock(&self.edit);
         let mut doc = self.doc();
         let before = doc.endpoints.len();
         doc.endpoints.retain(|e| e.id != id);
@@ -231,13 +283,21 @@ impl ModelEndpoints {
         self.commit(doc)?;
         self.secrets.remove_endpoint(id);
         lock(&self.pools).remove(id);
-        lock(&self.discovered).remove(id);
+        self.cache.forget(id);
         Ok(())
     }
 
-    /// Replaces the routing policy.
-    pub fn set_policy(&self, policy: PolicyDef) -> Result<(), EndpointError> {
+    /// Replaces the routing policy; `revision` is what the editor read, when it says.
+    pub fn set_policy(
+        &self,
+        policy: PolicyDef,
+        revision: Option<u64>,
+    ) -> Result<(), EndpointError> {
+        let _edit = lock(&self.edit);
         let mut doc = self.doc();
+        if revision.is_some_and(|r| r != doc.revision) {
+            return Err(EndpointError::Conflict);
+        }
         let ids: Vec<String> = doc.endpoints.iter().map(|e| e.id.clone()).collect();
         doc.policy = policy
             .validated(|id| ids.iter().any(|i| i == id))
@@ -245,46 +305,99 @@ impl ModelEndpoints {
         self.commit(doc)
     }
 
-    fn find(&self, id: &str) -> Result<EndpointDef, EndpointError> {
+    /// Adds or replaces a gateway template. Profiles made from it keep what they copied.
+    pub fn upsert_template(&self, t: TemplateDef, create: bool) -> Result<(), EndpointError> {
+        let t = t.validated().map_err(EndpointError::Invalid)?;
+        if TemplateDef::builtin(&t.id).is_some() {
+            return invalid("that id belongs to a built-in provider");
+        }
+        let _edit = lock(&self.edit);
+        let mut doc = self.doc();
+        match doc.templates.iter().position(|o| o.id == t.id) {
+            Some(_) if create => return invalid("a gateway with this id already exists"),
+            Some(at) => doc.templates[at] = t,
+            None if doc.templates.len() >= MAX_TEMPLATES => return invalid("too many gateways"),
+            None => doc.templates.push(t),
+        }
+        self.commit(doc)
+    }
+
+    /// Removes a saved gateway template.
+    pub fn remove_template(&self, id: &str) -> Result<(), EndpointError> {
+        if TemplateDef::builtin(id).is_some() {
+            return invalid("a built-in provider cannot be removed");
+        }
+        let _edit = lock(&self.edit);
+        let mut doc = self.doc();
+        let before = doc.templates.len();
+        doc.templates.retain(|t| t.id != id);
+        if doc.templates.len() == before {
+            return invalid("no such gateway template");
+        }
+        self.commit(doc)
+    }
+
+    pub(super) fn find(&self, id: &str) -> Result<EndpointDef, EndpointError> {
         match self.doc().endpoint(id) {
             Some(e) => Ok(e.clone()),
             None => invalid("no such endpoint"),
         }
     }
 
-    /// Stores the key of an account.
+    /// The endpoint a secret typed for `typed_for` may be stored on; the caller holds `edit`.
+    fn destined(
+        &self,
+        endpoint: &str,
+        typed_for: &Destination,
+    ) -> Result<EndpointDef, EndpointError> {
+        let def = self.find(endpoint)?;
+        if def.base_url != typed_for.url || def.family != typed_for.family {
+            return Err(EndpointError::Moved);
+        }
+        Ok(def)
+    }
+
+    /// Stores the key of an account, typed for `typed_for`.
     pub fn set_credential(
         &self,
         endpoint: &str,
         account: &str,
+        typed_for: Destination,
         key: Secret,
     ) -> Result<(), EndpointError> {
-        let def = self.find(endpoint)?;
+        let _edit = lock(&self.edit);
+        let def = self.destined(endpoint, &typed_for)?;
         if !def.accounts.iter().any(|a| a.label == account) {
             return invalid("no such account");
         }
-        self.secrets.set_key(endpoint, account, key);
+        if self.secrets.set_key(endpoint, account, typed_for, key) {
+            self.refresh(&def, account);
+        }
         Ok(())
     }
 
     /// Forgets the key of an account.
     pub fn clear_credential(&self, endpoint: &str, account: &str) -> Result<(), EndpointError> {
+        let _edit = lock(&self.edit);
         let def = self.find(endpoint)?;
         if !def.accounts.iter().any(|a| a.label == account) {
             return invalid("no such account");
         }
         self.secrets.clear_key(endpoint, account);
+        self.cache.invalidate(endpoint, account);
         Ok(())
     }
 
-    /// Stores the value of a configured header.
+    /// Stores the value of a configured header, typed for `typed_for`.
     pub fn set_header(
         &self,
         endpoint: &str,
         name: &str,
+        typed_for: Destination,
         value: Secret,
     ) -> Result<(), EndpointError> {
-        let def = self.find(endpoint)?;
+        let _edit = lock(&self.edit);
+        let def = self.destined(endpoint, &typed_for)?;
         if !def
             .headers
             .iter()
@@ -292,12 +405,15 @@ impl ModelEndpoints {
         {
             return invalid("no such header");
         }
-        self.secrets.set_header(endpoint, name, value);
+        if self.secrets.set_header(endpoint, name, typed_for, value) {
+            self.refresh_stale();
+        }
         Ok(())
     }
 
     /// Forgets the value of a header.
     pub fn clear_header(&self, endpoint: &str, name: &str) -> Result<(), EndpointError> {
+        let _edit = lock(&self.edit);
         let def = self.find(endpoint)?;
         if !def
             .headers
@@ -307,13 +423,14 @@ impl ModelEndpoints {
             return invalid("no such header");
         }
         self.secrets.clear_header(endpoint, name);
+        self.refresh_stale();
         Ok(())
     }
 
-    fn keyed<'a>(&self, def: &'a EndpointDef) -> Vec<&'a AccountDef> {
+    pub(super) fn keyed<'a>(&self, def: &'a EndpointDef) -> Vec<&'a AccountDef> {
         def.accounts
             .iter()
-            .filter(|a| self.secrets.has_key(&def.id, &a.label))
+            .filter(|a| self.secrets.has_key(def, &a.label))
             .collect()
     }
 
@@ -329,9 +446,7 @@ impl ModelEndpoints {
             "{:?}|{}|{:?}",
             def.family, def.timeout_ms, def.anthropic_version
         ));
-        let headers = self
-            .secrets
-            .header_values(&def.id, def.headers.iter().map(|x| x.name.as_str()));
+        let headers = self.secrets.header_values(def);
         for (name, (_, rev)) in &headers {
             part(name);
             part(&rev.to_string());
@@ -342,7 +457,7 @@ impl ModelEndpoints {
             part(
                 &self
                     .secrets
-                    .key_revision(&def.id, &a.label)
+                    .key_revision(def, &a.label)
                     .unwrap_or(0)
                     .to_string(),
             );
@@ -351,7 +466,7 @@ impl ModelEndpoints {
     }
 
     /// The pool and clients of an endpoint, `None` while no account has a key.
-    fn entry(&self, def: &EndpointDef) -> Option<(KeyPool, Clients)> {
+    pub(super) fn entry(&self, def: &EndpointDef) -> Option<(KeyPool, Clients)> {
         let fp = self.fingerprint(def);
         let mut pools = lock(&self.pools);
         if let Some(e) = pools.get(&def.id)
@@ -361,14 +476,14 @@ impl ModelEndpoints {
         }
         let headers: BTreeMap<String, Secret> = self
             .secrets
-            .header_values(&def.id, def.headers.iter().map(|x| x.name.as_str()))
+            .header_values(def)
             .into_iter()
             .map(|(n, (v, _))| (n, v))
             .collect();
         let mut specs = Vec::new();
         let mut clients: Clients = Vec::new();
         for a in self.keyed(def) {
-            let Some(key) = self.secrets.key(&def.id, &a.label) else {
+            let Some(key) = self.secrets.key(def, &a.label) else {
                 continue;
             };
             let Ok(client) = build_client(def, key, headers.clone()) else {
@@ -397,23 +512,187 @@ impl ModelEndpoints {
         Some((pool, clients))
     }
 
-    /// The models of an endpoint as routing sees them.
+    /// The context a list of this account would be fetched in now, `None` while it has no key.
+    fn cache_key(&self, def: &EndpointDef, account: &str) -> Option<CacheKey> {
+        let mut generation = vec![self.secrets.key_revision(def, account)?];
+        generation.extend(
+            self.secrets
+                .header_values(def)
+                .into_values()
+                .map(|(_, rev)| rev),
+        );
+        Some(CacheKey {
+            url: def.base_url.clone(),
+            family: def.family,
+            generation,
+        })
+    }
+
+    /// What is known about one account's models.
+    pub(super) fn snapshot(&self, def: &EndpointDef, account: &str) -> Snapshot {
+        self.cache_key(def, account)
+            .map_or_else(Snapshot::default, |key| {
+                self.cache.snapshot(&def.id, account, &key)
+            })
+    }
+
+    /// Fetches the model list of one account (or joins the fetch under way).
+    fn refresh(&self, def: &EndpointDef, account: &str) -> Option<Flight> {
+        let key = self.cache_key(def, account)?;
+        let (_, clients) = self.entry(def)?;
+        let (_, client) = clients.into_iter().find(|(l, _)| l == account)?;
+        self.cache.fetch(&def.id, account, key, client)
+    }
+
+    /// Starts, without waiting, a fetch for every account whose list is missing or a day old.
+    pub fn refresh_stale(&self) {
+        for def in &self.doc().endpoints {
+            for a in self.keyed(def) {
+                if self
+                    .cache_key(def, &a.label)
+                    .is_some_and(|k| self.cache.wants_refresh(&def.id, &a.label, &k))
+                {
+                    self.refresh(def, &a.label);
+                }
+            }
+        }
+    }
+
+    /// The models of an endpoint: what its accounts listed, plus the owner's entries and overrides.
     pub fn models(&self, def: &EndpointDef) -> Vec<(ModelInfo, &'static str)> {
-        let found = lock(&self.discovered)
-            .get(&def.id)
-            .cloned()
-            .unwrap_or_default();
+        let mut found: Vec<ModelInfo> = Vec::new();
+        let mut ids = HashSet::new();
+        for a in self.keyed(def) {
+            for m in self
+                .snapshot(def, &a.label)
+                .models
+                .iter()
+                .flat_map(|l| l.iter())
+            {
+                if ids.insert(m.id.clone()) {
+                    found.push(m.clone());
+                }
+            }
+        }
         merge_models(def, &found)
     }
 
-    /// A router over the endpoints that have a credential and the owner's policy.
+    /// Which keyed accounts of an endpoint may serve each model. An account is left out when the provider refused it,
+    /// or when its list lacks a model that another account lists, or that was listed before and no longer is (unless
+    /// the owner entered it by hand), also by an account whose key is gone since. An id no account ever listed stays
+    /// with every account: providers accept aliases they do not list.
+    pub(super) fn access(&self, def: &EndpointDef) -> Access {
+        let accounts: Vec<(String, Snapshot)> = self
+            .keyed(def)
+            .into_iter()
+            .map(|a| (a.label.clone(), self.snapshot(def, &a.label)))
+            .collect();
+        let manual: HashSet<String> = def.models.iter().map(|m| m.id.clone()).collect();
+        let seen = self.cache.seen(&def.id, &def.base_url, def.family);
+        Arc::new(move |model: &str| {
+            let listed = accounts.iter().any(|(_, s)| s.lists(model));
+            let open = !listed && (manual.contains(model) || !seen.contains(model));
+            let allowed: Vec<String> = accounts
+                .iter()
+                .filter(|(_, s)| !s.denied && (open || s.lists(model) || !s.complete))
+                .map(|(l, _)| l.clone())
+                .collect();
+            (allowed.len() != accounts.len()).then_some(allowed)
+        })
+    }
+
+    /// The policy the router runs: the owner's, with every empty workload filled by the gateway. Its choice is the
+    /// models the owner routed for other work, then those entered by hand, then listed ones known to accept tools.
+    fn routing_policy(&self, doc: &EndpointsDoc) -> PolicyDef {
+        let mut policy = doc.policy.clone();
+        if WORKLOADS
+            .iter()
+            .all(|(w, _)| policy.workloads.get(*w).is_some_and(|l| !l.is_empty()))
+        {
+            return policy;
+        }
+        let mut pool: Vec<(RefDef, Option<bool>)> = Vec::new();
+        let mut add = |endpoint: &str, model: &str, vision: Option<bool>| {
+            if !pool
+                .iter()
+                .any(|(r, _)| r.endpoint == endpoint && r.model == model)
+            {
+                pool.push((
+                    RefDef {
+                        endpoint: endpoint.to_owned(),
+                        model: model.to_owned(),
+                        effort: None,
+                    },
+                    vision,
+                ));
+            }
+        };
+        let known: Vec<_> = doc
+            .endpoints
+            .iter()
+            .filter(|d| !self.keyed(d).is_empty())
+            .map(|d| (d, self.models(d), self.access(d)))
+            .collect();
+        let usable = |endpoint: &str, model: &str| {
+            known.iter().any(|(d, models, access)| {
+                d.id == endpoint
+                    && access(model).is_none_or(|a| !a.is_empty())
+                    && models
+                        .iter()
+                        .all(|(m, _)| m.id != model || m.capabilities.tools != Some(false))
+            })
+        };
+        let vision = |endpoint: &str, model: &str| {
+            known
+                .iter()
+                .filter(|(d, ..)| d.id == endpoint)
+                .flat_map(|(_, models, _)| models)
+                .find(|(m, _)| m.id == model)
+                .and_then(|(m, _)| m.capabilities.vision)
+        };
+        for r in doc.policy.workloads.values().flatten() {
+            if usable(&r.endpoint, &r.model) {
+                add(&r.endpoint, &r.model, vision(&r.endpoint, &r.model));
+            }
+        }
+        for manual_pass in [true, false] {
+            for (def, models, _) in &known {
+                for (m, source) in models {
+                    let manual = *source == "manual" || def.models.iter().any(|x| x.id == m.id);
+                    if manual == manual_pass
+                        && (manual || m.capabilities.tools == Some(true))
+                        && usable(&def.id, &m.id)
+                    {
+                        add(&def.id, &m.id, m.capabilities.vision);
+                    }
+                }
+            }
+        }
+        for (name, workload) in WORKLOADS {
+            if policy.workloads.get(name).is_none_or(Vec::is_empty) {
+                let chosen: Vec<RefDef> = pool
+                    .iter()
+                    .filter(|(_, v)| workload != Workload::Multimodal || *v != Some(false))
+                    .map(|(r, _)| r.clone())
+                    .take(MAX_REFS)
+                    .collect();
+                policy.workloads.insert(name.to_owned(), chosen);
+            }
+        }
+        policy
+    }
+
+    /// A router over the endpoints that have a credential.
     pub fn router(&self) -> Router {
+        self.refresh_stale();
         let doc = self.doc();
-        let mut router = Router::new(doc.policy.to_policy());
+        let mut router = Router::new(self.routing_policy(&doc).to_policy());
         for def in &doc.endpoints {
             if let Some((pool, _)) = self.entry(def) {
                 let models = self.models(def).into_iter().map(|(m, _)| m).collect();
-                router = router.with_endpoint(def.id.clone(), Endpoint { pool, models });
+                router = router
+                    .with_endpoint(def.id.clone(), Endpoint { pool, models })
+                    .with_access(def.id.clone(), self.access(def));
             }
         }
         router
@@ -447,20 +726,14 @@ impl ModelEndpoints {
     /// Whether some workload resolves to at least one candidate (no network).
     pub fn routable(&self) -> bool {
         let router = self.router();
-        [
-            Workload::Light,
-            Workload::Coding,
-            Workload::Reasoning,
-            Workload::Multimodal,
-        ]
-        .into_iter()
-        .any(|workload| {
+        WORKLOADS.into_iter().any(|(_, workload)| {
             router
                 .plan(&RouteRequest {
                     explicit: None,
                     workload,
                     needs_tools: true,
                     needs_images: false,
+                    effort: None,
                 })
                 .is_ok()
         })
@@ -505,105 +778,51 @@ impl ModelEndpoints {
             .map(|m| m.len()))
     }
 
-    /// Refreshes the model cache of an endpoint.
-    pub async fn discover(&self, id: &str) -> Result<Result<(), ApiError>, EndpointError> {
+    /// Lists the models of every keyed account (or of one) again and waits for the answers.
+    pub async fn discover(
+        &self,
+        id: &str,
+        account: Option<&str>,
+    ) -> Result<Vec<(String, Outcome)>, EndpointError> {
         let def = self.find(id)?;
-        let client = self.client(&def, None)?;
-        Ok(client
-            .list_models(&CancellationToken::new())
-            .await
-            .map(|mut m| {
-                m.truncate(MAX_DISCOVERED);
-                lock(&self.discovered).insert(def.id.clone(), m);
-            }))
-    }
-
-    fn health_view(&self, def: &EndpointDef) -> HashMap<String, Value> {
-        let mut out = HashMap::new();
-        let Some((pool, _)) = self.entry(def) else {
-            return out;
-        };
-        let now = self.clock.now();
-        let epoch = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0));
-        for st in pool.statuses() {
-            let v = match &st.health {
-                Health::Healthy => json!({"state": "healthy", "inFlight": st.in_flight}),
-                Health::Cooling { until } => {
-                    let left = until.saturating_duration_since(now);
-                    let ms = u64::try_from(left.as_millis()).unwrap_or(0);
-                    json!({"state": "cooling", "until": epoch.saturating_add(ms), "inFlight": st.in_flight})
-                }
-                Health::Disabled(why) => {
-                    json!({"state": "disabled", "reason": why, "inFlight": st.in_flight})
-                }
-            };
-            out.insert(st.label, v);
-        }
-        out
-    }
-
-    /// `managed.endpoint.list`'s endpoints: never a credential, only whether there is one.
-    pub fn endpoints_view(&self) -> Vec<Value> {
-        let doc = self.doc();
-        doc.endpoints
-            .iter()
-            .map(|def| {
-                let health = self.health_view(def);
-                json!({
-                    "id": def.id,
-                    "label": def.label,
-                    "family": def.family,
-                    "baseUrl": def.base_url,
-                    "headers": def.headers.iter().map(|h| json!({
-                        "name": h.name,
-                        "hasSecret": self.secrets.has_header(&def.id, &h.name),
-                    })).collect::<Vec<_>>(),
-                    "accounts": def.accounts.iter().map(|a| {
-                        let has_key = self.secrets.has_key(&def.id, &a.label);
-                        let h = health.get(&a.label).cloned().unwrap_or_else(|| {
-                            json!({"state": if has_key { "healthy" } else { "nokey" }, "inFlight": 0})
-                        });
-                        json!({"label": a.label, "maxConcurrent": a.max_concurrent, "hasKey": has_key, "health": h})
-                    }).collect::<Vec<_>>(),
-                    "models": self.models(def).iter().map(|(m, source)| json!({
-                        "id": m.id,
-                        "source": source,
-                        "contextWindow": m.context_window,
-                        "maxOutput": m.max_output,
-                        "capabilities": {
-                            "tools": m.capabilities.tools,
-                            "images": m.capabilities.vision,
-                            "thinking": m.capabilities.thinking,
-                        },
-                    })).collect::<Vec<_>>(),
-                    "timeoutMs": def.timeout_ms,
-                })
-            })
-            .collect()
-    }
-
-    /// A summary for `managed.status`: per endpoint how many accounts are usable, cooling, disabled or without a key.
-    pub fn health_summary(&self) -> Vec<Value> {
-        self.endpoints_view()
+        // Refuses an account without a key, and an endpoint without any.
+        self.client(&def, account)?;
+        let flights: Vec<(String, Option<Flight>)> = self
+            .keyed(&def)
             .into_iter()
-            .map(|e| {
-                let count = |state: &str| {
-                    e["accounts"].as_array().map_or(0, |l| {
-                        l.iter().filter(|a| a["health"]["state"] == state).count()
-                    })
-                };
-                json!({
-                    "id": e["id"],
-                    "label": e["label"],
-                    "healthy": count("healthy"),
-                    "cooling": count("cooling"),
-                    "disabled": count("disabled"),
-                    "noKey": count("nokey"),
-                })
-            })
-            .collect()
+            .filter(|a| account.is_none_or(|x| x == a.label))
+            .map(|a| (a.label.clone(), self.refresh(&def, &a.label)))
+            .collect();
+        let mut out = Vec::new();
+        for (label, flight) in flights {
+            let lost = || ApiError::new(ErrorClass::Cancelled, "the models could not be listed");
+            let outcome = match flight {
+                Some(mut rx) => rx
+                    .wait_for(Option::is_some)
+                    .await
+                    .ok()
+                    .and_then(|v| v.clone())
+                    .unwrap_or_else(|| Err(lost())),
+                None => Err(lost()),
+            };
+            if outcome.is_ok() {
+                self.revive(id, &label);
+            }
+            out.push((label, outcome));
+        }
+        Ok(out)
+    }
+
+    /// The provider just accepted the account's key: a run that was refused earlier no longer keeps it out.
+    fn revive(&self, endpoint: &str, account: &str) {
+        if let Some(e) = lock(&self.pools).get(endpoint)
+            && e.pool
+                .statuses()
+                .iter()
+                .any(|s| s.label == account && matches!(s.health, Health::Disabled(_)))
+        {
+            e.pool.reset(account);
+        }
     }
 
     /// The pool of an endpoint (tests look at its health).
@@ -631,6 +850,10 @@ mod tests {
         .unwrap()
     }
 
+    fn upsert(s: &ModelEndpoints, d: EndpointDef) -> Result<(), EndpointError> {
+        s.upsert(d, false, None)
+    }
+
     fn state(name: &str) -> (ModelEndpoints, PathBuf) {
         let dir = std::env::temp_dir().join(format!("codemcp-state-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -641,11 +864,26 @@ mod tests {
         )
     }
 
+    fn set_key(
+        s: &ModelEndpoints,
+        id: &str,
+        account: &str,
+        key: &str,
+    ) -> Result<(), EndpointError> {
+        let at = Destination::of(&def("Main"));
+        s.set_credential(id, account, at, Secret::new(key))
+    }
+
+    fn set_header(s: &ModelEndpoints, name: &str, value: &str) -> Result<(), EndpointError> {
+        let at = Destination::of(&def("Main"));
+        s.set_header("main", name, at, Secret::new(value))
+    }
+
     #[tokio::test]
     async fn cooldown_survives_edits_that_do_not_change_what_a_request_sends() {
         let (s, dir) = state("cooldown");
-        s.upsert(def("Main")).unwrap();
-        s.set_credential("main", "a", Secret::new("k1")).unwrap();
+        upsert(&s, def("Main")).unwrap();
+        set_key(&s, "main", "a", "k1").unwrap();
         let lease = s.pool("main").unwrap().acquire().await.unwrap();
         lease.failure(&ApiError::new(
             ErrorClass::RateLimited {
@@ -664,10 +902,13 @@ mod tests {
         // A label edit and a model edit keep the pool, and with it the cooldown.
         let mut edited = def("Renamed");
         edited.models.clear();
-        s.upsert(edited).unwrap();
+        upsert(&s, edited).unwrap();
+        assert!(cooling(&s));
+        // Sending the key already held again (the editor does when it reconnects) changes nothing either.
+        set_key(&s, "main", "a", "k1").unwrap();
         assert!(cooling(&s));
         // A new key for the account changes what a request sends: the pool starts fresh.
-        s.set_credential("main", "a", Secret::new("k2")).unwrap();
+        set_key(&s, "main", "a", "k2").unwrap();
         assert!(!cooling(&s));
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -675,11 +916,9 @@ mod tests {
     #[test]
     fn views_show_whether_a_secret_exists_and_never_the_secret() {
         let (s, dir) = state("view");
-        s.upsert(def("Main")).unwrap();
-        s.set_credential("main", "a", Secret::new("sk-top-secret"))
-            .unwrap();
-        s.set_header("main", "X-Org", Secret::new("org-secret"))
-            .unwrap();
+        upsert(&s, def("Main")).unwrap();
+        set_key(&s, "main", "a", "sk-top-secret").unwrap();
+        set_header(&s, "X-Org", "org-secret").unwrap();
         let text = serde_json::to_string(&s.endpoints_view()).unwrap();
         assert!(!text.contains("secret"));
         let v = &s.endpoints_view()[0];
@@ -693,12 +932,12 @@ mod tests {
     #[test]
     fn capacity_counts_the_accounts_that_have_a_key() {
         let (s, dir) = state("capacity");
-        s.upsert(def("Main")).unwrap();
+        upsert(&s, def("Main")).unwrap();
         assert_eq!(s.capacity(), 0);
         assert!(!s.has_credential());
-        s.set_credential("main", "a", Secret::new("k")).unwrap();
+        set_key(&s, "main", "a", "k").unwrap();
         assert_eq!(s.capacity(), 2);
-        s.set_credential("main", "b", Secret::new("k")).unwrap();
+        set_key(&s, "main", "b", "k").unwrap();
         assert_eq!(s.capacity(), 5);
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -719,19 +958,20 @@ mod tests {
     #[test]
     fn removing_an_endpoint_drops_its_routing_credentials_and_models() {
         let (s, dir) = state("remove");
-        s.upsert(def("Main")).unwrap();
-        s.set_credential("main", "a", Secret::new("k")).unwrap();
+        upsert(&s, def("Main")).unwrap();
+        set_key(&s, "main", "a", "k").unwrap();
         s.set_policy(
             serde_json::from_value(
                 json!({"workloads": {"coding": [{"endpoint": "main", "model": "manual-only"}]}}),
             )
             .unwrap(),
+            None,
         )
         .unwrap();
         assert!(s.routable());
         s.remove("main").unwrap();
         assert!(s.doc().policy.workloads.is_empty());
-        assert!(!s.secrets.has_key("main", "a"));
+        assert!(!s.secrets.has_key(&def("Main"), "a"));
         assert!(!s.routable());
         assert_eq!(
             s.remove("main"),
@@ -749,13 +989,10 @@ mod tests {
     #[test]
     fn a_credential_of_an_unknown_account_is_refused() {
         let (s, dir) = state("unknown");
-        s.upsert(def("Main")).unwrap();
-        assert!(s.set_credential("main", "zzz", Secret::new("k")).is_err());
-        assert!(s.set_credential("none", "a", Secret::new("k")).is_err());
-        assert!(
-            s.set_header("main", "authorization", Secret::new("k"))
-                .is_err()
-        );
+        upsert(&s, def("Main")).unwrap();
+        assert!(set_key(&s, "main", "zzz", "k").is_err());
+        assert!(set_key(&s, "none", "a", "k").is_err());
+        assert!(set_header(&s, "authorization", "k").is_err());
         let _ = std::fs::remove_dir_all(dir);
     }
 }

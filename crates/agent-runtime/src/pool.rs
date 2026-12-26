@@ -171,6 +171,14 @@ impl KeyPool {
     /// every healthy account is at its concurrency limit this waits for the first free permit;
     /// cancel by dropping the future.
     pub async fn acquire(&self) -> Result<Lease, PoolError> {
+        self.acquire_where(|_| true).await
+    }
+
+    /// [`KeyPool::acquire`] restricted to the accounts whose label `allowed` accepts.
+    pub async fn acquire_where(
+        &self,
+        allowed: impl Fn(&str) -> bool + Send,
+    ) -> Result<Lease, PoolError> {
         let inner = &self.inner;
         if inner.accounts.is_empty() {
             return Err(PoolError::NoAccounts);
@@ -180,6 +188,9 @@ impl KeyPool {
             let mut usable: Vec<(usize, usize)> = Vec::new();
             let mut earliest: Option<Instant> = None;
             for (i, a) in inner.accounts.iter().enumerate() {
+                if !allowed(&a.label) {
+                    continue;
+                }
                 match a.effective(now) {
                     Health::Healthy => usable.push((a.in_flight(), i)),
                     Health::Cooling { until } => {

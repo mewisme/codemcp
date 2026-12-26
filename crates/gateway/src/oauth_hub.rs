@@ -52,7 +52,9 @@ impl Hub {
     pub(crate) async fn set_local_auth(&self, p: &Value) -> Result<Value, ProtocolError> {
         match p.get("mode").and_then(Value::as_str) {
             Some("bearer") => {
-                self.local_none.store(false, Ordering::SeqCst);
+                if self.local_none.swap(false, Ordering::SeqCst) {
+                    self.end_token_access(crate::http::LOCAL_NONE_PRINCIPAL);
+                }
             }
             Some("none") => {
                 if p.get("acknowledge").and_then(Value::as_bool) != Some(true) {

@@ -503,7 +503,8 @@ impl Live {
             checkpoint: recovery,
             route: Arc::new(source),
             budget: self.options.loop_budget(),
-            effort: self.options.effort.clone(),
+            // Each route carries the effort its model accepts; the spawn's own is part of the request above.
+            effort: None,
             thinking: None,
             max_output_tokens: max_output,
             history: std::mem::take(&mut *history),

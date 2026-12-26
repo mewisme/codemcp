@@ -45,7 +45,14 @@ fn req(workload: Workload) -> RouteRequest {
         workload,
         needs_tools: true,
         needs_images: false,
+        effort: None,
     }
+}
+
+fn with_levels(id: &str, levels: &[&str]) -> ModelInfo {
+    let mut m = model(id, None, None);
+    m.capabilities.effort_levels = Some(levels.iter().map(|l| (*l).to_owned()).collect());
+    m
 }
 
 fn policy(list: Vec<ModelRef>) -> ModelPolicy {
@@ -66,7 +73,7 @@ fn explicit_beats_the_workload_mapping() {
     let clock = Arc::new(ManualClock::new());
     let r = Router::new(policy(vec![mref("a", "m1")]))
         .with_endpoint("a", endpoint(&clock, vec![]))
-        .with_endpoint("b", endpoint(&clock, vec![]));
+        .with_endpoint("b", endpoint(&clock, vec![with_levels("other", &["high"])]));
     let mut q = req(Workload::Coding);
     q.explicit = Some(ModelRef {
         effort: Some("high".into()),
@@ -75,6 +82,74 @@ fn explicit_beats_the_workload_mapping() {
     let c = r.plan(&q).unwrap();
     assert_eq!(ids(&c), ["b/other"]);
     assert_eq!(c[0].effort.as_deref(), Some("high"));
+}
+
+#[test]
+fn effort_is_sent_only_where_the_model_lists_it() {
+    let clock = Arc::new(ManualClock::new());
+    let mut no_effort = with_levels("off", &["medium"]);
+    no_effort.capabilities.effort = Some(false);
+    let r = Router::new(policy(vec![
+        mref("a", "lists"),
+        mref("a", "other-levels"),
+        mref("a", "off"),
+        mref("a", "unknown"),
+    ]))
+    .with_endpoint(
+        "a",
+        endpoint(
+            &clock,
+            vec![
+                with_levels("lists", &["low", "medium"]),
+                with_levels("other-levels", &["low"]),
+                no_effort,
+            ],
+        ),
+    );
+    let effort = |q: &RouteRequest| -> Vec<Option<String>> {
+        r.plan(q).unwrap().into_iter().map(|c| c.effort).collect()
+    };
+    let mut q = req(Workload::Coding);
+    // The policy default ("medium") is not inherited by a model that does not list it.
+    assert_eq!(effort(&q), [Some("medium".to_owned()), None, None, None]);
+    q.effort = Some("low".into());
+    assert_eq!(
+        effort(&q),
+        [Some("low".to_owned()), Some("low".to_owned()), None, None]
+    );
+}
+
+#[tokio::test]
+async fn an_account_without_access_to_a_model_is_never_leased_for_it() {
+    let clock = Arc::new(ManualClock::new());
+    let ep = Endpoint {
+        pool: KeyPool::new(
+            vec![
+                AccountSpec::new("basic", ScriptedClient::new(vec![]), 4),
+                AccountSpec::new("pro", ScriptedClient::new(vec![]), 4),
+            ],
+            PoolConfig::default(),
+            clock.clone(),
+        ),
+        models: vec![],
+    };
+    let r = Router::new(policy(vec![mref("a", "nobody"), mref("a", "big")]))
+        .with_endpoint("a", ep)
+        .with_access(
+            "a",
+            Arc::new(|m: &str| match m {
+                "big" => Some(vec!["pro".to_owned()]),
+                "nobody" => Some(Vec::new()),
+                _ => None,
+            }),
+        );
+    let q = req(Workload::Coding);
+    assert_eq!(ids(&r.plan(&q).unwrap()), ["a/big"]);
+    let source = r.source(&q).unwrap();
+    let first = source.first().await.unwrap();
+    assert_eq!(first.label.account, "pro");
+    let again = source.next(&api_err(ErrorClass::Server)).await.unwrap();
+    assert_eq!(again.label.account, "pro");
 }
 
 #[test]
@@ -99,7 +174,7 @@ fn known_false_excludes_unknown_keeps() {
         ids(&c),
         ["a/unknown", "a/novision", "a/vision", "a/undiscovered"]
     );
-    assert_eq!(c[0].effort.as_deref(), Some("medium"));
+    assert_eq!(c[0].effort, None, "unknown levels: the provider decides");
     let mut q = req(Workload::Coding);
     q.needs_images = true;
     assert_eq!(

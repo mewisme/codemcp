@@ -101,6 +101,8 @@ pub struct Hub {
     pub accounts: crate::accounts::Accounts,
     /// Permission mode of each workspace.
     pub policy: crate::policy::PolicyStore,
+    /// Managed bearer tokens and whether the system token is still accepted.
+    pub tokens: Arc<crate::tokens::TokenStore>,
     /// "Allow for this session" grants (ended by a change of permission mode).
     pub grants: crate::governance::Grants,
     /// Sessions in plan mode (one main MCP session each; never a workspace-wide state).
@@ -176,6 +178,7 @@ impl Hub {
         let switches = crate::switch::Switches::open(&cfg.state_dir);
         let account_store = cfg.state_dir.join("accounts.json");
         let policy_store = cfg.state_dir.join("permissions.json");
+        let tokens = Arc::new(crate::tokens::TokenStore::open(cfg.tokens_path()));
         let plan_sessions_store = cfg.state_dir.join("plan-sessions.json");
         let account_ttl = u64::try_from(cfg.account_ttl.as_millis()).unwrap_or(u64::MAX);
         let account_origins = cfg.account_origins.clone();
@@ -188,6 +191,7 @@ impl Hub {
             cfg,
             token,
             recovered,
+            tokens,
             audit: crate::governance::Audit::default(),
             trace,
             viewers: crate::viewer::Viewers::default(),
@@ -417,6 +421,7 @@ impl Hub {
             "localhttp.status" => self.local_http().map(|l| l.status()),
             m if m.starts_with("tunnel.cloudflare.") => self.cloudflare_call(m, &req.payload).await,
             m if m.starts_with("oauth.") => self.oauth_call(m, &req.payload).await,
+            m if m.starts_with("tokens.") => self.tokens_call(window, m, &req.payload).await,
             m if m.starts_with("telegram.") => self.telegram_call(window, m, &req.payload).await,
             "ingress.setLocalAuth" => self.set_local_auth(&req.payload).await,
             m if m.starts_with("managed.") || m.starts_with("agents.managed.") => {

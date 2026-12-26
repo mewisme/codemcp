@@ -7,7 +7,8 @@
 //! (misrouted or rebinding traffic is refused) and a browser `Origin` must be allow-listed.
 
 use crate::endpoint::tokens_equal;
-use crate::http::{Principal, dispatch, hdr, json_error};
+use crate::http::{Principal, bearer, dispatch, hdr, json_error};
+use crate::tokens::{Connection, QUICK_PRINCIPAL, SECRET_PREFIX, TokenStore};
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
@@ -31,8 +32,10 @@ pub enum OriginAuth {
     /// Quick Tunnel: a per-run bearer token; `hostname` is the `*.trycloudflare.com` name the tunnel was assigned
     /// (set once provisioning returns; requests arriving before that are refused).
     QuickToken {
-        /// Per-run bearer token.
+        /// Per-run bearer token (the system token, refused once the owner switches it off).
         token: String,
+        /// Managed tokens allowed on remote connections.
+        tokens: Arc<TokenStore>,
         /// The assigned public name, filled in after provisioning.
         hostname: Arc<std::sync::OnceLock<String>>,
     },
@@ -105,6 +108,8 @@ async fn handle(State(st): State<Arc<State_>>, headers: HeaderMap, body: Bytes) 
     if !origin_ok(&st.cfg, &headers, host) {
         return json_error(StatusCode::FORBIDDEN, -32600, "forbidden origin");
     }
+    // A managed token is narrowed to what both it and this origin allow.
+    let mut managed_scopes = None;
     let principal = match &st.cfg.auth {
         OriginAuth::Access { verifier, .. } => {
             let token = hdr(&headers, "cf-access-jwt-assertion").unwrap_or("");
@@ -124,21 +129,31 @@ async fn handle(State(st): State<Arc<State_>>, headers: HeaderMap, body: Bytes) 
             }
         }
         OriginAuth::QuickToken {
-            token: expected, ..
-        } => {
-            let presented = hdr(&headers, "authorization").and_then(|v| v.strip_prefix("Bearer "));
-            if !presented.is_some_and(|p| tokens_equal(p, expected)) {
-                return unauthorized("authentication required");
+            token: expected,
+            tokens,
+            ..
+        } => match bearer(&headers) {
+            Some(p) if p.starts_with(SECRET_PREFIX) => {
+                let Some(mut grant) = tokens.authenticate(p, Connection::Remote) else {
+                    return unauthorized("authentication required");
+                };
+                grant.scopes.retain(|c| st.cfg.scopes.contains(c));
+                managed_scopes = Some(grant.scopes);
+                grant.principal
             }
-            "quick-tunnel".to_owned()
-        }
+            Some(p) if tokens_equal(p, expected) && tokens.legacy_accepted() => {
+                tokens.legacy_used();
+                QUICK_PRINCIPAL.to_owned()
+            }
+            _ => return unauthorized("authentication required"),
+        },
     };
     dispatch(
         &st.server,
         &Principal {
             id: &principal,
             transport: st.cfg.transport,
-            scopes: Some(&st.cfg.scopes),
+            scopes: Some(managed_scopes.as_deref().unwrap_or(&st.cfg.scopes)),
         },
         &headers,
         &body,

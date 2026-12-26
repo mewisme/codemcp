@@ -6,11 +6,15 @@
 //! Re-enabling always rotates the token. Gateway IPC, the OpenAI tunnel, the Cloudflare tunnels and the OAuth origin
 //! are separate services and are never touched by a toggle.
 //!
+//! The listener also accepts managed bearer tokens ([`crate::tokens`]). Once the owner switches the rotating system
+//! token off, the descriptor carries only the URL.
+//!
 //! The owner's preference is the machine-scoped editor setting `codemcp.localHttp.enabled`, which the extension
 //! applies through `localhttp.configure` whenever it connects. The gateway itself starts disabled.
 
 use crate::endpoint::{random_token, write_json_private};
 use crate::http::{HttpIngress, LOCAL_NONE_PRINCIPAL, LOCAL_PRINCIPAL, serve};
+use crate::tokens::TokenStore;
 use codemcp_mcp::McpServer;
 use codemcp_protocol::{ErrorCode, ProtocolError};
 use serde_json::{Value, json};
@@ -21,6 +25,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 struct Live {
     ingress: HttpIngress,
     url: String,
+    token: String,
 }
 
 #[derive(Default)]
@@ -33,6 +38,7 @@ struct State {
 /// Owns the optional loopback listener and its descriptor file.
 pub struct LocalHttpService {
     mcp: Arc<McpServer>,
+    tokens: Arc<TokenStore>,
     descriptor: PathBuf,
     port: u16,
     no_auth: Arc<AtomicBool>,
@@ -46,12 +52,14 @@ impl LocalHttpService {
     /// for (0 = any free port).
     pub fn new(
         mcp: Arc<McpServer>,
+        tokens: Arc<TokenStore>,
         descriptor: PathBuf,
         port: u16,
         no_auth: Arc<AtomicBool>,
     ) -> Self {
         Self {
             mcp,
+            tokens,
             descriptor,
             port,
             no_auth,
@@ -115,17 +123,14 @@ impl LocalHttpService {
         let ingress = serve(
             Arc::clone(&self.mcp),
             token.clone(),
+            Arc::clone(&self.tokens),
             self.port,
             Arc::clone(&self.no_auth),
         )
         .await
         .map_err(|_| fail(self, "the local MCP port could not be opened"))?;
         let url = ingress.url();
-        let written = write_json_private(
-            &self.descriptor,
-            &json!({"url": url, "token": token, "pid": std::process::id()}),
-        );
-        if written.is_err() {
+        if self.write_descriptor(&url, &token).is_err() {
             // No listener without its descriptor, and no descriptor without its listener.
             ingress.stop_and_wait().await;
             let _ = std::fs::remove_file(&self.descriptor);
@@ -136,8 +141,48 @@ impl LocalHttpService {
         }
         let mut st = self.st();
         st.error = None;
-        st.live = Some(Live { ingress, url });
+        st.live = Some(Live {
+            ingress,
+            url,
+            token,
+        });
         Ok(())
+    }
+
+    /// The system token is only ever published while it is accepted.
+    fn write_descriptor(&self, url: &str, token: &str) -> std::io::Result<()> {
+        let pid = std::process::id();
+        let body = if self.tokens.legacy_accepted() {
+            json!({"url": url, "token": token, "pid": pid})
+        } else {
+            json!({"url": url, "pid": pid})
+        };
+        write_json_private(&self.descriptor, &body)
+    }
+
+    /// Applies a change of whether the system token is accepted: rewrites the descriptor and, when it no longer is,
+    /// ends the sessions it opened.
+    pub async fn legacy_changed(&self) -> Result<(), ProtocolError> {
+        let _gate = self.gate.lock().await;
+        if !self.tokens.legacy_accepted() {
+            self.mcp.end_sessions_for(LOCAL_PRINCIPAL);
+        }
+        let live = self
+            .st()
+            .live
+            .as_ref()
+            .map(|l| (l.url.clone(), l.token.clone()));
+        let Some((url, token)) = live else {
+            return Ok(());
+        };
+        self.write_descriptor(&url, &token).map_err(|_| {
+            // A stale descriptor must not keep publishing a refused token.
+            let _ = std::fs::remove_file(&self.descriptor);
+            ProtocolError::new(
+                ErrorCode::Internal,
+                "the local MCP endpoint file could not be written",
+            )
+        })
     }
 
     async fn stop(&self) {

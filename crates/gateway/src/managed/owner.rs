@@ -178,7 +178,10 @@ impl Hub {
                 rt.check(p.get("backend").and_then(Value::as_str), Some(window))
                     .await
             }
-            m if m.starts_with("managed.endpoint.") || m == "managed.routing.set" => {
+            m if m.starts_with("managed.endpoint.")
+                || m.starts_with("managed.template.")
+                || m == "managed.routing.set" =>
+            {
                 rt.backend_call(m, p).await
             }
             "agents.managed.list" => rt.owner_list(p),

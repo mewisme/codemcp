@@ -1,7 +1,7 @@
 //! Owner policy to ordered candidates, and the [`RouteSource`] that walks them.
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use codemcp_llm_api::{ApiError, ModelInfo};
@@ -43,7 +43,7 @@ pub struct ModelRef {
     pub endpoint: String,
     /// Model id (whatever the endpoint accepts).
     pub model: String,
-    /// Reasoning effort for this model; `default_effort` applies when unset.
+    /// Reasoning effort for this model; `default_effort` applies when unset. It is sent only when the model lists it.
     #[serde(default)]
     pub effort: Option<String>,
 }
@@ -71,6 +71,24 @@ pub struct RouteRequest {
     pub needs_tools: bool,
     /// The run sends images.
     pub needs_images: bool,
+    /// Effort the caller asked for; wins over the effort of the route and the policy default.
+    pub effort: Option<String>,
+}
+
+/// Which accounts of an endpoint may be used for a model: `None` means any, an empty list means none.
+pub type Access = Arc<dyn Fn(&str) -> Option<Vec<String>> + Send + Sync>;
+
+/// The effort to send for `model` when `requested` is asked for: only a level the model is known to list.
+/// Unknown models and unknown levels get none, so the provider decides.
+pub fn effective_effort(model: Option<&ModelInfo>, requested: Option<&str>) -> Option<String> {
+    let caps = &model?.capabilities;
+    let wanted = requested?;
+    (caps.effort != Some(false)
+        && caps
+            .effort_levels
+            .as_ref()
+            .is_some_and(|l| l.iter().any(|x| x == wanted)))
+    .then(|| wanted.to_owned())
 }
 
 /// A configured endpoint: its account pool and the models it is known to offer.
@@ -94,6 +112,8 @@ pub struct Candidate {
     pub effort: Option<String>,
     /// The endpoint's pool.
     pub pool: KeyPool,
+    /// The accounts that may serve this model; `None` for any.
+    pub accounts: Option<Vec<String>>,
     /// Context window when known.
     pub context_window: Option<u64>,
 }
@@ -113,6 +133,7 @@ pub enum RouteError {
 pub struct Router {
     policy: ModelPolicy,
     endpoints: HashMap<String, Endpoint>,
+    access: HashMap<String, Access>,
 }
 
 impl Router {
@@ -121,7 +142,14 @@ impl Router {
         Self {
             policy,
             endpoints: HashMap::new(),
+            access: HashMap::new(),
         }
+    }
+
+    /// Restrict which accounts of `name` may serve each model.
+    pub fn with_access(mut self, name: impl Into<String>, access: Access) -> Self {
+        self.access.insert(name.into(), access);
+        self
     }
 
     /// Register (or replace) an endpoint.
@@ -160,6 +188,11 @@ impl Router {
                 skipped.push(format!("{who}: every account is disabled"));
                 continue;
             }
+            let accounts = self.access.get(&r.endpoint).and_then(|a| a(&r.model));
+            if accounts.as_ref().is_some_and(Vec::is_empty) {
+                skipped.push(format!("{who}: no account has access to this model"));
+                continue;
+            }
             let info = ep.models.iter().find(|m| m.id == r.model);
             if let Some(info) = info {
                 if req.needs_tools && info.capabilities.tools == Some(false) {
@@ -174,11 +207,15 @@ impl Router {
             out.push(Candidate {
                 endpoint: r.endpoint.clone(),
                 model: r.model.clone(),
-                effort: r
-                    .effort
-                    .clone()
-                    .or_else(|| self.policy.default_effort.clone()),
+                effort: effective_effort(
+                    info,
+                    req.effort
+                        .as_deref()
+                        .or(r.effort.as_deref())
+                        .or(self.policy.default_effort.as_deref()),
+                ),
                 pool: ep.pool.clone(),
+                accounts,
                 context_window: info.and_then(|i| i.context_window),
             });
         }
@@ -218,7 +255,12 @@ impl CandidateSource {
         for step in 0..n {
             let i = (start + step) % n;
             let c = &self.candidates[i];
-            let Ok(lease) = c.pool.acquire().await else {
+            let allowed = |label: &str| {
+                c.accounts
+                    .as_ref()
+                    .is_none_or(|a| a.iter().any(|x| x == label))
+            };
+            let Ok(lease) = c.pool.acquire_where(allowed).await else {
                 continue;
             };
             *self.cursor.lock().unwrap_or_else(|e| e.into_inner()) = i;

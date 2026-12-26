@@ -127,6 +127,10 @@ impl Config {
             })
             .unwrap_or_default()
     }
+    /// Path of the managed bearer tokens (verifiers and metadata only; owner-readable).
+    pub fn tokens_path(&self) -> PathBuf {
+        self.state_dir.join("tokens.json")
+    }
     /// Path of the local MCP endpoint description (URL and bearer token; owner-readable).
     pub fn mcp_endpoint_path(&self) -> PathBuf {
         self.state_dir.join("mcp-endpoint.json")

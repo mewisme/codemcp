@@ -133,7 +133,7 @@ pub fn route_request(state: &ModelEndpoints, opts: &Options) -> Result<RouteRequ
             Some(ModelRef {
                 endpoint,
                 model,
-                effort: opts.effort.clone(),
+                effort: None,
             })
         }
     };
@@ -142,6 +142,7 @@ pub fn route_request(state: &ModelEndpoints, opts: &Options) -> Result<RouteRequ
         workload: opts.workload,
         needs_tools: true,
         needs_images: false,
+        effort: opts.effort.clone(),
     })
 }
 
@@ -165,7 +166,7 @@ pub fn plan(state: &ModelEndpoints, opts: &Options) -> Result<Vec<Candidate>, St
                 host: def.map_or_else(String::new, |d| host_of(&d.base_url)),
                 endpoint: c.endpoint,
                 model: c.model,
-                effort: opts.effort.clone().or(c.effort),
+                effort: c.effort,
                 max_output,
             }
         })
@@ -212,7 +213,7 @@ pub fn review_lines(
                 "{} / {} (effort: {}, host: {})",
                 c.endpoint,
                 c.model,
-                c.effort.as_deref().unwrap_or("the endpoint's default"),
+                c.effort.as_deref().unwrap_or("the provider's default"),
                 c.host
             )
         })

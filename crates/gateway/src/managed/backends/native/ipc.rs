@@ -2,8 +2,9 @@
 //! is an MCP tool, and none of them ever returns a credential.
 
 use super::NativeBackend;
-use super::endpoints::{EndpointDef, PolicyDef};
-use super::secrets::check_secret;
+use super::cache::CACHE_TTL;
+use super::endpoints::{EndpointDef, FamilyId, PolicyDef, TemplateDef};
+use super::secrets::{Destination, check_secret};
 use super::state::{EndpointError, class_name};
 use codemcp_llm_api::ApiError;
 use codemcp_protocol::{ErrorCode, ProtocolError};
@@ -13,7 +14,10 @@ use serde_json::{Value, json};
 pub(super) const METHODS: &[&str] = &[
     "managed.endpoint.list",
     "managed.endpoint.upsert",
+    "managed.endpoint.removePreview",
     "managed.endpoint.remove",
+    "managed.template.upsert",
+    "managed.template.remove",
     "managed.endpoint.setCredential",
     "managed.endpoint.clearCredential",
     "managed.endpoint.setHeader",
@@ -50,7 +54,25 @@ fn changed(e: EndpointError) -> ProtocolError {
             ErrorCode::Internal,
             "the endpoint settings could not be saved",
         ),
+        EndpointError::Conflict => ProtocolError::new(
+            ErrorCode::Conflict,
+            "the routing changed since it was loaded",
+        ),
+        EndpointError::Moved => ProtocolError::new(
+            ErrorCode::Conflict,
+            "the address or protocol of the profile changed since the secret was entered",
+        ),
     }
+}
+
+/// Where the owner saw the profile send when they typed the secret.
+fn typed_for(p: &Value) -> Result<Destination, ProtocolError> {
+    let family: FamilyId = serde_json::from_value(Value::from(arg(p, "family")?))
+        .map_err(|_| invalid("family is not a known protocol"))?;
+    Ok(Destination {
+        url: arg(p, "baseUrl")?.to_owned(),
+        family,
+    })
 }
 
 fn failure_json(e: &ApiError) -> Value {
@@ -61,10 +83,14 @@ impl NativeBackend {
     /// `managed.endpoint.list`'s answer, also the answer of every change.
     pub(super) fn list_view(&self) -> Value {
         let cfg = self.settings();
+        self.endpoints.refresh_stale();
         let doc = self.endpoints.doc();
         json!({
             "endpoints": self.endpoints.endpoints_view(),
+            "templates": self.endpoints.templates_view(),
             "policy": serde_json::to_value(&doc.policy).unwrap_or(Value::Null),
+            "routing": self.endpoints.routing_view(),
+            "cacheTtlMs": u64::try_from(CACHE_TTL.as_millis()).unwrap_or(u64::MAX),
             "scopeCeiling": cfg.scope_ceiling.iter().map(|c| c.as_str()).collect::<Vec<_>>(),
             "enabled": cfg.enabled,
             "budget": cfg.budget.to_json(),
@@ -80,14 +106,37 @@ impl NativeBackend {
                 Ok(self.list_view())
             }
             "managed.endpoint.upsert" => {
-                only(p, &["endpoint"])?;
+                only(p, &["endpoint", "create", "templateId"])?;
+                let create = p.get("create").and_then(Value::as_bool).unwrap_or(false);
+                let template = p.get("templateId").and_then(Value::as_str);
                 let def: EndpointDef = serde_json::from_value(
                     p.get("endpoint")
                         .cloned()
                         .ok_or_else(|| invalid("endpoint is required"))?,
                 )
                 .map_err(|err| invalid(format!("the endpoint is not valid: {err}")))?;
-                e.upsert(def).map_err(changed)?;
+                e.upsert(def, create, template).map_err(changed)?;
+                Ok(self.list_view())
+            }
+            "managed.endpoint.removePreview" => {
+                only(p, &["id"])?;
+                e.removal_preview(arg(p, "id")?).map_err(changed)
+            }
+            "managed.template.upsert" => {
+                only(p, &["template", "create"])?;
+                let create = p.get("create").and_then(Value::as_bool).unwrap_or(false);
+                let template: TemplateDef = serde_json::from_value(
+                    p.get("template")
+                        .cloned()
+                        .ok_or_else(|| invalid("template is required"))?,
+                )
+                .map_err(|err| invalid(format!("the gateway is not valid: {err}")))?;
+                e.upsert_template(template, create).map_err(changed)?;
+                Ok(self.list_view())
+            }
+            "managed.template.remove" => {
+                only(p, &["id"])?;
+                e.remove_template(arg(p, "id")?).map_err(changed)?;
                 Ok(self.list_view())
             }
             "managed.endpoint.remove" => {
@@ -96,9 +145,9 @@ impl NativeBackend {
                 Ok(self.list_view())
             }
             "managed.endpoint.setCredential" => {
-                only(p, &["endpoint", "account", "secret"])?;
+                only(p, &["endpoint", "account", "secret", "family", "baseUrl"])?;
                 let key = check_secret(arg(p, "secret")?).map_err(invalid)?;
-                e.set_credential(arg(p, "endpoint")?, arg(p, "account")?, key)
+                e.set_credential(arg(p, "endpoint")?, arg(p, "account")?, typed_for(p)?, key)
                     .map_err(changed)?;
                 Ok(self.list_view())
             }
@@ -109,9 +158,9 @@ impl NativeBackend {
                 Ok(self.list_view())
             }
             "managed.endpoint.setHeader" => {
-                only(p, &["endpoint", "name", "value"])?;
+                only(p, &["endpoint", "name", "value", "family", "baseUrl"])?;
                 let value = check_secret(arg(p, "value")?).map_err(invalid)?;
-                e.set_header(arg(p, "endpoint")?, arg(p, "name")?, value)
+                e.set_header(arg(p, "endpoint")?, arg(p, "name")?, typed_for(p)?, value)
                     .map_err(changed)?;
                 Ok(self.list_view())
             }
@@ -136,26 +185,48 @@ impl NativeBackend {
                 )
             }
             "managed.endpoint.discover" => {
-                only(p, &["endpoint"])?;
+                only(p, &["endpoint", "account"])?;
                 let id = arg(p, "endpoint")?;
-                match e.discover(id).await.map_err(changed)? {
-                    Ok(()) => {
-                        let models = self
-                            .endpoints
-                            .endpoints_view()
-                            .into_iter()
-                            .find(|v| v["id"] == id)
-                            .map_or(Value::Null, |v| v["models"].clone());
-                        Ok(json!({"ok": true, "models": models}))
-                    }
-                    Err(err) => Ok(failure_json(&err)),
-                }
+                let account = p.get("account").and_then(Value::as_str);
+                let outcomes = e.discover(id, account).await.map_err(changed)?;
+                let ok = outcomes.iter().any(|(_, o)| o.is_ok());
+                let failed = outcomes.iter().find_map(|(_, o)| o.as_ref().err());
+                let accounts: Vec<Value> = outcomes
+                    .iter()
+                    .map(|(label, outcome)| {
+                        let mut v = match outcome {
+                            Ok(n) => json!({"ok": true, "modelCount": n}),
+                            Err(err) => failure_json(err),
+                        };
+                        v["label"] = json!(label);
+                        v
+                    })
+                    .collect();
+                let mut out = match failed {
+                    Some(err) if !ok => failure_json(err),
+                    _ => json!({"ok": ok}),
+                };
+                out["models"] = e
+                    .endpoints_view()
+                    .into_iter()
+                    .find(|v| v["id"] == id)
+                    .map_or(Value::Null, |v| v["models"].clone());
+                out["accounts"] = accounts.into();
+                Ok(out)
             }
             "managed.routing.set" => {
-                only(p, &["workloads", "defaultEffort"])?;
-                let policy: PolicyDef = serde_json::from_value(p.clone())
+                only(p, &["workloads", "defaultEffort", "revision"])?;
+                let mut body = p.clone();
+                let revision = match body.as_object_mut().and_then(|o| o.remove("revision")) {
+                    None | Some(Value::Null) => None,
+                    Some(v) => Some(
+                        v.as_u64()
+                            .ok_or_else(|| invalid("revision must be a number"))?,
+                    ),
+                };
+                let policy: PolicyDef = serde_json::from_value(body)
                     .map_err(|err| invalid(format!("the routing is not valid: {err}")))?;
-                e.set_policy(policy).map_err(changed)?;
+                e.set_policy(policy, revision).map_err(changed)?;
                 Ok(self.list_view())
             }
             _ => Err(ProtocolError::new(

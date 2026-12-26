@@ -19,11 +19,27 @@ use common::{Client, cfg, temp_state_dir};
 use managed_support::*;
 use serde_json::{Value, json};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
+use tokio::sync::Notify;
 
 /// TEST DOUBLE: a second unattended web backend that fails every attempt at once, so a test can look at what the
 /// owner was asked and at how the agent ended.
-struct Refusing;
+#[derive(Default)]
+struct Refusing {
+    /// The readiness check reports that it started, then waits to be let go.
+    probe: Option<Arc<Gate>>,
+    /// Attempts never finish opening instead of failing.
+    hang: bool,
+    /// Attempts opened so far.
+    opened: Arc<AtomicUsize>,
+}
+
+#[derive(Default)]
+struct Gate {
+    entered: Notify,
+    go: Notify,
+}
 
 impl ManagedBackend for Refusing {
     fn id(&self) -> &str {
@@ -67,7 +83,13 @@ impl ManagedBackend for Refusing {
         Vec::new()
     }
     fn probe<'a>(&'a self, _: Option<&'a str>) -> BoxFut<'a, Readiness> {
-        Box::pin(async { Readiness::default() })
+        Box::pin(async {
+            if let Some(g) = &self.probe {
+                g.entered.notify_one();
+                g.go.notified().await;
+            }
+            Readiness::default()
+        })
     }
     fn capacity(&self) -> usize {
         1
@@ -103,6 +125,10 @@ impl ManagedBackend for Refusing {
         _: Progress,
     ) -> BoxFut<'a, Result<Arc<dyn LiveAttempt>, ExitInfo>> {
         Box::pin(async {
+            self.opened.fetch_add(1, Ordering::SeqCst);
+            if self.hang {
+                std::future::pending::<()>().await;
+            }
             Err(ExitInfo {
                 retryable: false,
                 detail: Some("the test double runs nothing".to_owned()),
@@ -271,7 +297,7 @@ async fn configure_routes_legacy_keys_to_the_first_backend_and_addresses_others_
 async fn an_unattended_spawn_on_a_second_backend_asks_the_owner_with_the_autonomous_prompt() {
     let seam = ScriptedSeam::new();
     let mut seams: Seams = seam.seams(fast_policy());
-    seams.extra.push(Arc::new(Refusing));
+    seams.extra.push(Arc::new(Refusing::default()));
     let h = harness(Opts::new("mb-second", seams)).await;
     let parent = h.local_mcp().init().await;
 
@@ -354,5 +380,78 @@ async fn an_unattended_spawn_on_a_second_backend_asks_the_owner_with_the_autonom
     assert!(is_error(&r));
     assert!(text(&r).contains("4000"), "{}", text(&r));
     assert_eq!(h.log.prompts.lock().unwrap().len(), asked);
+    h.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_token_revoked_during_the_readiness_check_starts_no_agent() {
+    let gate = Arc::new(Gate::default());
+    let opened = Arc::new(AtomicUsize::new(0));
+    let mut seams: Seams = ScriptedSeam::new().seams(fast_policy());
+    seams.extra.push(Arc::new(Refusing {
+        probe: Some(gate.clone()),
+        opened: opened.clone(),
+        ..Refusing::default()
+    }));
+    let h = harness(Opts::new("mb-revoked", seams)).await;
+    let t = h
+        .ipc(
+            "tokens.create",
+            json!({"name": "a", "scopes": ["read", "control"]}),
+        )
+        .await;
+    let url: Value = read_json(&h.dir.join("mcp-endpoint.json"));
+    let client = Mcp::new(
+        url["url"].as_str().unwrap(),
+        Some(t["secret"].as_str().unwrap().to_owned()),
+    )
+    .init()
+    .await;
+    let call = tokio::spawn(async move {
+        client
+            .call(
+                "agent_spawn",
+                json!({"provider": "fake-web", "automation": "unattended", "prompt": "x", "scopes": ["read"]}),
+            )
+            .await
+    });
+    gate.entered.notified().await;
+    h.ipc("tokens.revoke", json!({"id": t["token"]["id"]}))
+        .await;
+    gate.go.notify_one();
+    let r = call.await.unwrap();
+    assert!(is_error(&r), "{}", text(&r));
+    assert_eq!(opened.load(Ordering::SeqCst), 0, "nothing was started");
+    h.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn switching_the_system_token_off_ends_the_agents_it_controls() {
+    let mut seams: Seams = ScriptedSeam::new().seams(fast_policy());
+    seams.extra.push(Arc::new(Refusing {
+        hang: true,
+        ..Refusing::default()
+    }));
+    let h = harness(Opts::new("mb-legacy", seams)).await;
+    let parent = h.local_mcp().init().await;
+    let r = parent
+        .call(
+            "agent_spawn",
+            json!({"provider": "fake-web", "automation": "unattended", "prompt": "x", "scopes": ["read"]}),
+        )
+        .await;
+    assert!(!is_error(&r), "{}", text(&r));
+    let id = structured(&r)["agentId"].as_str().unwrap().to_owned();
+    h.wait_state(&id, &["starting"]).await;
+    h.ipc(
+        "tokens.legacy.configure",
+        json!({"accepted": false, "confirm": true, "allowNoReplacement": true}),
+    )
+    .await;
+    let v = h.managed_get(&id).await;
+    assert!(
+        ["fencing", "cancelled"].contains(&v["state"].as_str().unwrap()),
+        "{v}"
+    );
     h.shutdown().await;
 }

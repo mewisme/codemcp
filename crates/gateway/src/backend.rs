@@ -554,6 +554,8 @@ impl HubBackend {
         let mut agent: Option<(String, i64)> = None;
         let mut plan_gate: Option<crate::plan_mode::Admit> = None;
         let result = async {
+            // A token revoked, expired or cut back since the request was admitted stops it here.
+            self.hub.authorize(ctx, tool.category)?;
             self.limiter.check(&ctx.caller, tool.category)?;
             if tool.category.is_effectful()
                 && self.hub.ops.quiescing()
@@ -795,6 +797,8 @@ impl HubBackend {
                     "the workspace is being released; no new work is accepted",
                 ));
             }
+            // The same for the token the caller authenticated with: an approval never outlives it.
+            self.hub.authorize(ctx, tool.category)?;
             // From here the call is dispatched. It is finished and audited by a task of its own, so a caller that
             // disconnects (or a tunnel deadline that drops this future) can neither leave the operation open in the
             // coordinator nor skip the audit record.
@@ -1500,6 +1504,7 @@ impl Backend for HubBackend {
                         "unknown task",
                     ));
                 }
+                self.hub.authorize(ctx, cat)?;
                 // The managed child gate comes first: a session that is or was a managed child owns no task.
                 if let Some(rt) = self.hub.managed() {
                     rt.deny_task_to_child(ctx)?;
@@ -1533,6 +1538,9 @@ impl Backend for HubBackend {
         uri: &'a str,
     ) -> BoxFuture<'a, Result<Vec<Value>, ToolFailure>> {
         Box::pin(async move {
+            self.hub
+                .authorize(ctx, codemcp_protocol::Category::Read)
+                .map_err(failure)?;
             if let Some(id) = codemcp_prompts::help_id(uri) {
                 return self.read_help(ctx, uri, id).await;
             }
@@ -1566,7 +1574,10 @@ impl Backend for HubBackend {
     ) -> BoxFuture<'a, Result<PromptOutput, ToolFailure>> {
         Box::pin(async move {
             // Text only: nothing is read from the workspace and no tool runs. The rate limit is the only gate besides
-            // the Read scope the dispatcher already checked.
+            // the Read scope (checked by the dispatcher, and again here against the token as it is now).
+            self.hub
+                .authorize(ctx, codemcp_protocol::Category::Read)
+                .map_err(failure)?;
             self.limiter
                 .check(&ctx.caller, codemcp_protocol::Category::Read)
                 .map_err(failure)?;

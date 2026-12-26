@@ -363,14 +363,20 @@ impl CloudflareManager {
         let token = crate::endpoint::random_token()
             .map_err(|_| ProtocolError::new(ErrorCode::Internal, "entropy unavailable"))?;
         let hostname = Arc::new(OnceLock::new());
+        let tokens = self
+            .hub
+            .upgrade()
+            .map(|h| Arc::clone(&h.tokens))
+            .ok_or_else(|| bad("the gateway is shutting down"))?;
         let r = router(
             Arc::clone(&self.mcp),
             OriginConfig {
                 auth: OriginAuth::QuickToken {
                     token: token.clone(),
+                    tokens: Arc::clone(&tokens),
                     hostname: Arc::clone(&hostname),
                 },
-                scopes: vec![Category::Read],
+                scopes: crate::tokens::REMOTE_SCOPES.to_vec(),
                 allowed_origins: Vec::new(),
                 transport: "cloudflare-quick",
             },
@@ -406,7 +412,9 @@ impl CloudflareManager {
         });
         drop(slot);
         let mut s = self.status().await;
-        s["quick"]["token"] = Value::String(token);
+        if tokens.legacy_accepted() {
+            s["quick"]["token"] = Value::String(token);
+        }
         Ok(s)
     }
 

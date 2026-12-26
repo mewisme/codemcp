@@ -224,6 +224,37 @@ fn rate_limited() -> Reply {
 
 // ---- setup -------------------------------------------------------------------------------------------------------------
 
+#[tokio::test]
+async fn a_secret_typed_for_another_destination_is_a_conflict() {
+    let api = Double::start(vec![]).await;
+    let h = harness(Opts::new("n-moved", Seams::default())).await;
+    h.ipc(
+        "managed.endpoint.upsert",
+        json!({"endpoint": endpoint("alpha", &api.base)}),
+    )
+    .await;
+    for (method, mut params) in [
+        (
+            "managed.endpoint.setCredential",
+            json!({"account": "k1", "secret": KEY_A}),
+        ),
+        (
+            "managed.endpoint.setHeader",
+            json!({"name": "openai-organization", "value": HEADER_VALUE}),
+        ),
+    ] {
+        params["endpoint"] = json!("alpha");
+        params["family"] = json!("openai-chat");
+        params["baseUrl"] = json!("https://elsewhere.example/v1");
+        let r = h.win.request(method, params).await;
+        assert_eq!(
+            r.error.map(|e| e.code),
+            Some(codemcp_protocol::ErrorCode::Conflict),
+            "{method}"
+        );
+    }
+}
+
 fn endpoint(id: &str, base: &str) -> Value {
     json!({
         "id": id, "label": id.to_uppercase(), "family": "openai-chat", "baseUrl": base,
@@ -241,12 +272,15 @@ async fn add_endpoint(h: &Harness, id: &str, double: &Double, key: &str) {
     .await;
     h.ipc(
         "managed.endpoint.setCredential",
-        json!({"endpoint": id, "account": "k1", "secret": key}),
+        json!({"endpoint": id, "account": "k1", "secret": key, "family": "openai-chat", "baseUrl": double.base}),
     )
     .await;
     h.ipc(
         "managed.endpoint.setHeader",
-        json!({"endpoint": id, "name": "openai-organization", "value": HEADER_VALUE}),
+        json!({
+            "endpoint": id, "name": "openai-organization", "value": HEADER_VALUE,
+            "family": "openai-chat", "baseUrl": double.base,
+        }),
     )
     .await;
 }
@@ -698,8 +732,13 @@ async fn the_backend_is_optional_not_ready_without_a_credential_and_refused_when
         text(&r)
     );
 
-    // With an endpoint and a key but no routing, the spawn cannot be described to the owner and is refused.
+    // With an endpoint and a key but no routing, and no model the gateway can vouch for itself (nothing entered by
+    // hand, and the list does not say the model takes tools), the spawn cannot be described to the owner.
     add_endpoint(&h, "alpha", &api, KEY_A).await;
+    let mut bare = endpoint("alpha", &api.base);
+    bare["models"] = json!([]);
+    h.ipc("managed.endpoint.upsert", json!({"endpoint": bare}))
+        .await;
     let r = mcp
         .call(
             "agent_spawn",
@@ -716,6 +755,12 @@ async fn the_backend_is_optional_not_ready_without_a_credential_and_refused_when
         h.log.prompts.lock().unwrap().is_empty(),
         "nobody was asked about a spawn that cannot run"
     );
+
+    h.ipc(
+        "managed.endpoint.upsert",
+        json!({"endpoint": endpoint("alpha", &api.base)}),
+    )
+    .await;
 
     // The endpoint's own test lists models with the key and never echoes it; discovery fills the model cache.
     let t = h
@@ -758,6 +803,44 @@ async fn the_backend_is_optional_not_ready_without_a_credential_and_refused_when
     assert!(r.error.is_some());
     let list = h.ipc("managed.endpoint.list", json!({})).await;
     assert_eq!(list["endpoints"].as_array().unwrap().len(), 1);
+
+    // Templates and the removal preview are owner requests of their own; a save that did not see the current
+    // routing is a conflict.
+    let lab = json!({"id": "lab", "label": "Lab", "family": "openai-chat", "baseUrl": "https://lab.example/v1"});
+    let v = h
+        .ipc(
+            "managed.template.upsert",
+            json!({"template": lab, "create": true}),
+        )
+        .await;
+    assert!(
+        v["templates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["id"] == "lab" && t["builtIn"] == false),
+        "{v}"
+    );
+    h.ipc("managed.template.remove", json!({"id": "lab"})).await;
+    let p = h
+        .ipc("managed.endpoint.removePreview", json!({"id": "alpha"}))
+        .await;
+    assert_eq!(
+        p["accounts"],
+        json!([{"label": "k1", "hasKey": true}]),
+        "{p}"
+    );
+    let r = h
+        .win
+        .request(
+            "managed.routing.set",
+            json!({"workloads": {}, "revision": v["routing"]["revision"].as_u64().unwrap() + 1}),
+        )
+        .await;
+    assert_eq!(
+        r.error.map(|e| e.code.to_string()).as_deref(),
+        Some("Conflict")
+    );
     assert_eq!(api.remaining(), 0);
     h.shutdown().await;
 }

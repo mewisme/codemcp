@@ -197,14 +197,14 @@ impl Hub {
         }
     }
 
-    /// Adds `clientName` (the OAuth client's display name) to every call object whose principal is an OAuth grant.
+    /// Adds `clientName` (the OAuth client's or bearer token's display name) to every call object made by one.
     /// The stored call keeps only the opaque principal; the name is looked up now, so a renamed or deleted grant
     /// shows what the grant list shows today.
     fn name_clients(&self, v: &mut Value) {
-        let Some(oauth) = self.oauth_manager() else {
-            return;
-        };
-        let names = oauth.client_names();
+        let mut names = self.tokens.names();
+        if let Some(oauth) = self.oauth_manager() {
+            names.extend(oauth.client_names());
+        }
         if !names.is_empty() {
             annotate_client_names(v, &names);
         }

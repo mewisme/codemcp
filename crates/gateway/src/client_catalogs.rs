@@ -104,6 +104,7 @@ fn label(principal: &str) -> &str {
         crate::http::LOCAL_PRINCIPAL => "Local client",
         crate::http::LOCAL_NONE_PRINCIPAL => "Local client without a token",
         p if p.starts_with("oauth:") => "OAuth client",
+        p if p.starts_with(crate::tokens::PRINCIPAL_PREFIX) => "Bearer token client",
         p if p.starts_with("cloudflare") => "Cloudflare client",
         p => p,
     }

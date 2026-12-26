@@ -9,7 +9,7 @@ use crate::hub::Hub;
 use crate::managed_authority::is_child_tool;
 use codemcp_agents::managed::model::parse_category;
 use codemcp_agents::managed::{
-    AuthError, ChildAuthority, CompleteInput, Fact, FactKind, ManagedError, SessionKey,
+    AuthError, ChildAuthority, CompleteInput, Fact, FactKind, ListFilter, ManagedError, SessionKey,
     SpawnRequest,
 };
 use codemcp_mcp::CallCtx;
@@ -123,6 +123,22 @@ impl ManagedRuntime {
             .and_then(|m| m.get(&ctx.caller, id))
             .and_then(|v| v["state"].as_str().map(|s| !is_final_for_wait(s)))
             .unwrap_or(false)
+    }
+
+    /// Cancels every working agent a principal controls (its credential was revoked, expired or cut back).
+    pub(crate) fn cancel_controlled(self: &Arc<Self>, controller: &str) {
+        let Some(m) = self.manager() else { return };
+        let filter = ListFilter {
+            active_only: true,
+            ..ListFilter::default()
+        };
+        for agent in m.list(controller, &filter) {
+            if let Some(id) = agent.get("id").and_then(Value::as_str)
+                && let Ok(out) = m.cancel(controller, id)
+            {
+                self.execute(out.effects);
+            }
+        }
     }
 
     /// Cancels the managed agents an `execute` call started that are still working: an agent a cell started never outlives
@@ -375,7 +391,7 @@ impl ManagedRuntime {
         let a = &env.args;
         let s = |k: &str| a.get(k).and_then(Value::as_str).unwrap_or("");
         match route {
-            Route::Spawn => self.spawn(ctx, env).await,
+            Route::Spawn => self.spawn(hub, ctx, env).await,
             Route::Claim => self.claim(hub, ctx, env),
             Route::ChildTool => self.child_tool(ctx, env),
             Route::Get => {
@@ -444,6 +460,7 @@ impl ManagedRuntime {
 
     async fn spawn(
         self: &Arc<Self>,
+        hub: &Arc<Hub>,
         ctx: &CallCtx,
         env: &ExecutionEnvelope,
     ) -> Result<Value, ProtocolError> {
@@ -556,6 +573,14 @@ impl ManagedRuntime {
                 "the parent of a managed agent must be a managed agent",
             ));
         }
+        // The readiness check can take seconds, and a credential that ended meanwhile found no agent to cancel. Asked
+        // again once the agent exists: from then on whoever ends the credential finds it.
+        let delegated = scopes.clone();
+        let still_allowed = || {
+            hub.authorize(ctx, env.category)?;
+            delegated.iter().try_for_each(|c| hub.authorize(ctx, *c))
+        };
+        still_allowed()?;
         let out = m
             .spawn(SpawnRequest {
                 controller: ctx.caller.clone(),
@@ -578,6 +603,12 @@ impl ManagedRuntime {
             self.set_deadline(&out.agent_id, ms);
         }
         self.execute(out.effects);
+        if let Err(e) = still_allowed() {
+            if let Ok(c) = m.cancel(&ctx.caller, &out.agent_id) {
+                self.execute(c.effects);
+            }
+            return Err(e);
+        }
         let v = m
             .get(&ctx.caller, &out.agent_id)
             .ok_or_else(|| invalid("no such agent"))?;

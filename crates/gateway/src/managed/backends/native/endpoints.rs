@@ -23,6 +23,113 @@ pub const MAX_MODEL_ID: usize = 128;
 pub const MAX_CONCURRENT: usize = 8;
 /// Version of the file shape.
 pub const FILE_VERSION: u32 = 1;
+/// Most gateway templates the owner saves.
+pub const MAX_TEMPLATES: usize = 32;
+/// Most effort levels an owner states for a model.
+pub const MAX_EFFORT_LEVELS: usize = 8;
+
+/// The provider presets: id, label, wire protocol, base URL. Profiles keep a copy of the one they came from.
+pub const BUILTIN_TEMPLATES: &[(&str, &str, FamilyId, &str)] = &[
+    (
+        "anthropic",
+        "Anthropic",
+        FamilyId::Anthropic,
+        "https://api.anthropic.com/v1",
+    ),
+    (
+        "openai",
+        "OpenAI",
+        FamilyId::OpenAiResponses,
+        "https://api.openai.com/v1",
+    ),
+    (
+        "openrouter",
+        "OpenRouter",
+        FamilyId::OpenAiChat,
+        "https://openrouter.ai/api/v1",
+    ),
+    // Its Chat Completions refuses a tool turn whose reasoning is not sent back; its Messages API replays it.
+    (
+        "deepseek",
+        "DeepSeek",
+        FamilyId::Anthropic,
+        "https://api.deepseek.com/anthropic",
+    ),
+    (
+        "gemini",
+        "Google Gemini",
+        FamilyId::OpenAiChat,
+        "https://generativelanguage.googleapis.com/v1beta/openai",
+    ),
+    (
+        "mistral",
+        "Mistral",
+        FamilyId::OpenAiChat,
+        "https://api.mistral.ai/v1",
+    ),
+    (
+        "xai",
+        "xAI (Grok)",
+        FamilyId::OpenAiChat,
+        "https://api.x.ai/v1",
+    ),
+    (
+        "groq",
+        "Groq",
+        FamilyId::OpenAiChat,
+        "https://api.groq.com/openai/v1",
+    ),
+];
+
+/// A reusable provider address and protocol. It never holds a credential.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TemplateDef {
+    /// Slug.
+    pub id: String,
+    /// Display label.
+    pub label: String,
+    /// Wire protocol.
+    pub family: FamilyId,
+    /// Normalized base URL.
+    pub base_url: String,
+}
+
+impl TemplateDef {
+    /// The preset with this id.
+    pub fn builtin(id: &str) -> Option<Self> {
+        BUILTIN_TEMPLATES
+            .iter()
+            .find(|(i, ..)| *i == id)
+            .map(|&(id, label, family, base_url)| Self {
+                id: id.to_owned(),
+                label: label.to_owned(),
+                family,
+                base_url: base_url.to_owned(),
+            })
+    }
+
+    /// Normalizes the URL and validates.
+    pub fn validated(mut self) -> Result<Self, String> {
+        if !slug_ok(&self.id) {
+            return Err(
+                "a gateway id is 1-32 characters: lowercase letters, digits and dashes".to_owned(),
+            );
+        }
+        if !text_ok(&self.label, 64) {
+            return Err("the gateway name must be text of at most 64 characters".to_owned());
+        }
+        self.base_url = normalized_url(&self.base_url)?;
+        Ok(self)
+    }
+}
+
+fn normalized_url(raw: &str) -> Result<String, String> {
+    if raw.len() > 512 || raw.chars().any(char::is_control) {
+        return Err("the base URL is not valid".to_owned());
+    }
+    codemcp_llm_api::normalize_base_url(raw).map_err(|e| e.message)
+}
 
 /// The wire protocol of an endpoint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,6 +181,9 @@ pub struct CapOverrides {
     /// Supports thinking.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking: Option<bool>,
+    /// Effort levels the owner verified the model accepts; empty means it takes no effort.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort_levels: Option<Vec<String>>,
 }
 
 /// A model the owner entered by hand.
@@ -123,6 +233,9 @@ pub struct EndpointDef {
     /// Anthropic only: the `anthropic-version` header.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anthropic_version: Option<String>,
+    /// The template the profile was created from, as it was then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<TemplateDef>,
 }
 
 fn slug_ok(s: &str) -> bool {
@@ -156,9 +269,7 @@ impl EndpointDef {
         if !text_ok(&self.label, 64) {
             return Err("the endpoint label must be text of at most 64 characters".to_owned());
         }
-        if self.base_url.len() > 512 || self.base_url.chars().any(char::is_control) {
-            return Err("the base URL is not valid".to_owned());
-        }
+        self.base_url = normalized_url(&self.base_url)?;
         if self.headers.len() > MAX_HEADERS {
             return Err(format!(
                 "an endpoint has at most {MAX_HEADERS} extra headers"
@@ -199,6 +310,13 @@ impl EndpointDef {
         for m in &self.models {
             if !text_ok(&m.id, MAX_MODEL_ID) {
                 return Err("a model id must be text of at most 128 characters".to_owned());
+            }
+            if m.capabilities
+                .effort_levels
+                .as_ref()
+                .is_some_and(|l| l.len() > MAX_EFFORT_LEVELS || l.iter().any(|e| !text_ok(e, 32)))
+            {
+                return Err("effort levels are at most 8 short names".to_owned());
             }
             if m.context_window == Some(0) || m.max_output == Some(0) {
                 return Err(
@@ -282,7 +400,13 @@ impl PolicyDef {
             if refs.len() > MAX_REFS {
                 return Err(format!("a workload lists at most {MAX_REFS} models"));
             }
-            for r in refs {
+            for (i, r) in refs.iter().enumerate() {
+                if refs[..i]
+                    .iter()
+                    .any(|o| o.endpoint == r.endpoint && o.model == r.model)
+                {
+                    return Err("a workload lists a model twice".to_owned());
+                }
                 if !known(&r.endpoint) {
                     return Err("a routed model names an endpoint that does not exist".to_owned());
                 }
@@ -341,6 +465,12 @@ pub struct EndpointsDoc {
     /// The routing policy.
     #[serde(default)]
     pub policy: PolicyDef,
+    /// Changes with every change of the policy, so that an editor cannot overwrite what it has not seen.
+    #[serde(default)]
+    pub revision: u64,
+    /// Gateway templates the owner saved.
+    #[serde(default)]
+    pub templates: Vec<TemplateDef>,
 }
 
 impl EndpointsDoc {
@@ -363,8 +493,30 @@ impl EndpointsDoc {
                 out.endpoints.push(e);
             }
         }
+        out.revision = doc.revision;
+        for t in doc.templates.into_iter().take(MAX_TEMPLATES) {
+            if let Ok(t) = t.validated()
+                && TemplateDef::builtin(&t.id).is_none()
+                && !out.templates.iter().any(|o| o.id == t.id)
+            {
+                out.templates.push(t);
+            }
+        }
         let ids: Vec<String> = out.endpoints.iter().map(|e| e.id.clone()).collect();
-        if let Ok(p) = doc.policy.validated(|id| ids.iter().any(|i| i == id)) {
+        let mut policy = doc.policy;
+        // Files written before a pair had to be unique keep their order, without the repeats.
+        for refs in policy.workloads.values_mut() {
+            let mut seen: Vec<(String, String)> = Vec::new();
+            refs.retain(|r| {
+                let pair = (r.endpoint.clone(), r.model.clone());
+                let new = !seen.contains(&pair);
+                if new {
+                    seen.push(pair);
+                }
+                new
+            });
+        }
+        if let Ok(p) = policy.validated(|id| ids.iter().any(|i| i == id)) {
             out.policy = p;
         }
         out

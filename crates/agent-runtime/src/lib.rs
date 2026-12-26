@@ -27,6 +27,6 @@ pub use port::{RunSink, ToolCall, ToolInfo, ToolPort, ToolResult};
 pub use progress::MAX_LINE_BYTES;
 pub use route::{Route, RouteLabel, RouteSource, StaticRoute};
 pub use router::{
-    Candidate, CandidateSource, Endpoint, ModelPolicy, ModelRef, RouteError, RouteRequest, Router,
-    Workload,
+    Access, Candidate, CandidateSource, Endpoint, ModelPolicy, ModelRef, RouteError, RouteRequest,
+    Router, Workload, effective_effort,
 };

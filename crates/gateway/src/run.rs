@@ -161,6 +161,9 @@ pub async fn start_with(cfg: Config, options: StartOptions) -> Result<Running, S
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                for principal in hub.tokens.newly_expired() {
+                    hub.end_token_access(&principal);
+                }
                 let current = hub
                     .lease()
                     .ok()
@@ -246,6 +249,7 @@ pub async fn start_with(cfg: Config, options: StartOptions) -> Result<Running, S
     let _ = std::fs::remove_file(cfg.mcp_endpoint_path());
     let local_http = Arc::new(crate::local_http::LocalHttpService::new(
         Arc::clone(&mcp),
+        Arc::clone(&hub.tokens),
         cfg.mcp_endpoint_path(),
         cfg.mcp_port,
         Arc::clone(&hub.local_none),
