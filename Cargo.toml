@@ -7,7 +7,7 @@ version = "0.5.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/mewisme/codemcp"
-rust-version = "1.100"
+rust-version = "1.101"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }

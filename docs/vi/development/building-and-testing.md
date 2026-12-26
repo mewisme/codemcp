@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | Node.js | 22+ | |
 | pnpm | Theo `packageManager` | |
-| Rust | 1.100.1 (`rust-toolchain.toml`) | Edition 2024, MSRV 1.100 |
+| Rust | 1.101.0 (`rust-toolchain.toml`) | Edition 2024, MSRV 1.101 |
 | CMake | Bản hiện đại trên `PATH` | Structural search dùng grammar WebAssembly qua wasmtime C API, cần CMake. Thiếu thì `cargo build` báo `failed to spawn cmake`. Có thể tắt feature `wasm` của `codemcp-ast`, nhưng grammar chưa link sẽ không khả dụng |
 | VS Code | 1.82.0+ | Cho host tests; test runner tự tải editor cần dùng |
 

@@ -107,10 +107,10 @@ pub fn parse(front: &str, allowed: &[&str]) -> Result<Front, String> {
                 continue; // a block list follows
             }
             match k {
-                "title" => out.title = Some(unquote(v).map_err(&at)?),
-                "summary" => out.summary = Some(unquote(v).map_err(&at)?),
-                "description" => out.description = Some(unquote(v).map_err(&at)?),
-                "template" => out.template = boolean(v).map_err(&at)?,
+                "title" => out.title = Some(unquote(v).map_err(at)?),
+                "summary" => out.summary = Some(unquote(v).map_err(at)?),
+                "description" => out.description = Some(unquote(v).map_err(at)?),
+                "template" => out.template = boolean(v).map_err(at)?,
                 "tools" | "guides" | "arguments" => {
                     return Err(at(format!("{k} must be a block list")));
                 }
@@ -127,7 +127,7 @@ pub fn parse(front: &str, allowed: &[&str]) -> Result<Front, String> {
                 let item = line
                     .strip_prefix("  - ")
                     .ok_or_else(|| at("list items are written '  - name'".into()))?;
-                let item = unquote(item).map_err(&at)?;
+                let item = unquote(item).map_err(at)?;
                 if k == "tools" {
                     out.tools.push(item);
                 } else {
@@ -143,7 +143,7 @@ pub fn parse(front: &str, allowed: &[&str]) -> Result<Front, String> {
                         return Err(at("an argument starts with its name".into()));
                     }
                     out.arguments.push(ArgMeta {
-                        name: unquote(v).map_err(&at)?,
+                        name: unquote(v).map_err(at)?,
                         description: String::new(),
                         required: false,
                     });
@@ -155,8 +155,8 @@ pub fn parse(front: &str, allowed: &[&str]) -> Result<Front, String> {
                         return Err(at("argument fields follow '  - name:'".into()));
                     };
                     match kk {
-                        "description" => a.description = unquote(v).map_err(&at)?,
-                        "required" => a.required = boolean(v).map_err(&at)?,
+                        "description" => a.description = unquote(v).map_err(at)?,
+                        "required" => a.required = boolean(v).map_err(at)?,
                         _ => return Err(at(format!("unknown argument field {kk:?}"))),
                     }
                 } else {

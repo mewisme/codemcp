@@ -22,11 +22,11 @@ pcre2-sys = { version = "0.2.10" }
 codemcp-shell-vfs = { path = "../shell-vfs" }
 regex = { version = "1" }
 serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
 tokio = { version = "1", features = ["full"] }
 xutf = "2.4.1"
 
 [target.'cfg(unix)'.dependencies]
+serde_json = "1.0"
 libc = { version = "0.2.191" }
 
 [target.'cfg(windows)'.dependencies]
