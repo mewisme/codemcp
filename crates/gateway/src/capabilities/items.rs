@@ -6,7 +6,7 @@ use super::route::{self, Route, Target, Upstream};
 use super::{
     Capabilities, Health, Inner, MAX_DESCRIPTION, category, clip, find, printable, scope_label,
 };
-use codemcp_capability_config::{Selectable, exposed_tool_name, sha256_digest};
+use codemcp_capability_config::{exposed_tool_name, sha256_digest};
 use codemcp_mcp::ToolDef;
 use codemcp_protocol::Category;
 use serde_json::{Value, json};
@@ -116,7 +116,6 @@ pub(super) fn publish(
     if snap.broken {
         return items;
     }
-    let profile = inner.profiles.get(&active.window).map(String::as_str);
     let schema = json!({"type": "object"});
     let mut prompt_names = HashSet::new();
     for (alias, s) in &inner.servers {
@@ -134,11 +133,7 @@ pub(super) fn publish(
             .filter(|p| printable(&p.name) && p.arguments.iter().all(|a| printable(&a.name)))
         {
             let exposed = exposed_tool_name(alias, &p.name, &|n| prompt_names.contains(n));
-            if !prompt_names.insert(exposed.clone())
-                || !snap
-                    .resolution
-                    .allows(profile, Selectable::Prompt, &exposed)
-            {
+            if !prompt_names.insert(exposed.clone()) {
                 continue;
             }
             found.push(Item {
@@ -169,62 +164,58 @@ pub(super) fn publish(
                 variables: Vec::new(),
             });
         }
-        // Profiles keep or drop a server's resources as a whole, under `mcp__<alias>_resources`.
-        let group = exposed_tool_name(alias, "resources", &|_| false);
-        if snap.resolution.allows(profile, Selectable::Tool, &group) {
-            for r in s.listing.resources.iter().filter(|r| printable(&r.uri)) {
-                let exposed = format!("codemcp://mcp/{alias}/r{}", short(&r.uri));
-                found.push(Item {
-                    kind: Kind::Resource,
-                    alias: alias.clone(),
-                    def: definition(
-                        format!("mcp__resource/{exposed}"),
-                        server,
-                        "resources/read",
-                        &schema,
-                    ),
-                    exposed,
-                    original: r.uri.clone(),
-                    name: clip(r.title.as_deref().unwrap_or(&r.name), 128),
-                    description: clip(r.description.as_deref().unwrap_or(""), MAX_DESCRIPTION),
-                    mime_type: r.mime_type.clone(),
-                    arguments: Vec::new(),
-                    variables: Vec::new(),
-                });
+        for r in s.listing.resources.iter().filter(|r| printable(&r.uri)) {
+            let exposed = format!("codemcp://mcp/{alias}/r{}", short(&r.uri));
+            found.push(Item {
+                kind: Kind::Resource,
+                alias: alias.clone(),
+                def: definition(
+                    format!("mcp__resource/{exposed}"),
+                    server,
+                    "resources/read",
+                    &schema,
+                ),
+                exposed,
+                original: r.uri.clone(),
+                name: clip(r.title.as_deref().unwrap_or(&r.name), 128),
+                description: clip(r.description.as_deref().unwrap_or(""), MAX_DESCRIPTION),
+                mime_type: r.mime_type.clone(),
+                arguments: Vec::new(),
+                variables: Vec::new(),
+            });
+        }
+        for t in s
+            .listing
+            .templates
+            .iter()
+            .filter(|t| printable(&t.uri_template))
+        {
+            let Some(variables) = variables(&t.uri_template) else {
+                continue;
+            };
+            let mut exposed = format!("codemcp://mcp/{alias}/t{}", short(&t.uri_template));
+            for v in &variables {
+                exposed.push_str("/{");
+                exposed.push_str(v);
+                exposed.push('}');
             }
-            for t in s
-                .listing
-                .templates
-                .iter()
-                .filter(|t| printable(&t.uri_template))
-            {
-                let Some(variables) = variables(&t.uri_template) else {
-                    continue;
-                };
-                let mut exposed = format!("codemcp://mcp/{alias}/t{}", short(&t.uri_template));
-                for v in &variables {
-                    exposed.push_str("/{");
-                    exposed.push_str(v);
-                    exposed.push('}');
-                }
-                found.push(Item {
-                    kind: Kind::Template,
-                    alias: alias.clone(),
-                    def: definition(
-                        format!("mcp__resource/{exposed}"),
-                        server,
-                        "resources/read",
-                        &schema,
-                    ),
-                    exposed,
-                    original: t.uri_template.clone(),
-                    name: clip(t.title.as_deref().unwrap_or(&t.name), 128),
-                    description: clip(t.description.as_deref().unwrap_or(""), MAX_DESCRIPTION),
-                    mime_type: t.mime_type.clone(),
-                    arguments: Vec::new(),
-                    variables,
-                });
-            }
+            found.push(Item {
+                kind: Kind::Template,
+                alias: alias.clone(),
+                def: definition(
+                    format!("mcp__resource/{exposed}"),
+                    server,
+                    "resources/read",
+                    &schema,
+                ),
+                exposed,
+                original: t.uri_template.clone(),
+                name: clip(t.title.as_deref().unwrap_or(&t.name), 128),
+                description: clip(t.description.as_deref().unwrap_or(""), MAX_DESCRIPTION),
+                mime_type: t.mime_type.clone(),
+                arguments: Vec::new(),
+                variables,
+            });
         }
         for item in found {
             routes.insert(
@@ -240,6 +231,7 @@ pub(super) fn publish(
                     definition_digest: server.digest.clone(),
                     schema_digest: route::schema_digest(&item.def.input_schema),
                     destination: s.destination.clone(),
+                    transport: super::destination(server).0,
                     scope: scope_label(server.source.scope),
                     generation: s.generation,
                     credential: s.identity.credential,

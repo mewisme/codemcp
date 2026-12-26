@@ -14,14 +14,13 @@ mod route;
 mod trust;
 mod workflow;
 
-pub(crate) use custom::run;
+pub(crate) use custom::{Link, run};
 pub(crate) use route::{Failure, Route};
 
 use crate::hub::Hub;
 use codemcp_capability_config::{
-    Auth, LockStatus, Lockfile, Resolution, ResolvedServer, Scope, Selectable, ServerState,
-    Severity, SourceFile, ToolCategory, Transport, canonical_json, exposed_tool_name,
-    sha256_digest,
+    Auth, LockStatus, Lockfile, Resolution, ResolvedServer, Scope, ServerState, Severity,
+    SourceFile, ToolCategory, Transport, canonical_json, exposed_tool_name, sha256_digest,
 };
 use codemcp_coordinator::State as LeaseState;
 use codemcp_mcp::{RegistryHandle, ToolDef};
@@ -60,6 +59,9 @@ struct Problem {
 struct SyncPayload {
     seq: u64,
     trusted: bool,
+    /// The editor's `codemcp.capabilities.enabled`.
+    #[serde(default = "yes")]
+    enabled: bool,
     #[serde(default)]
     roots: Vec<Root>,
     #[serde(default)]
@@ -68,10 +70,32 @@ struct SyncPayload {
     problems: Vec<Problem>,
 }
 
+fn yes() -> bool {
+    true
+}
+
+/// The profiles a window chose: the workspace's and those of single inbound callers.
+#[derive(Default)]
+struct Selection {
+    workspace: Option<String>,
+    principals: BTreeMap<String, String>,
+}
+
+/// What a window's session switched off, by server id: the tool entries the server offered when it was, by name.
+type Overlay = BTreeMap<String, Vec<(String, Value)>>;
+
+/// Most inbound callers remembered for the profile picker.
+const MAX_PRINCIPALS: usize = 32;
+
 /// What one window last sent.
 struct WindowSnapshot {
     seq: u64,
     trusted: bool,
+    /// Off: nothing of the capability files is offered and no profile narrows anything.
+    enabled: bool,
+    /// The sources as sent, to resolve again when the session overlay changes.
+    files: Vec<SourceFile>,
+    root_count: u32,
     roots: Vec<Root>,
     resolution: Resolution,
     /// Lockfiles by root (`None` for global); `None` as a value is a file that could not be read.
@@ -90,7 +114,6 @@ struct Active {
 }
 
 struct Credential {
-    alias: String,
     origin: String,
     kind: String,
     secret: String,
@@ -146,10 +169,14 @@ impl Health {
 #[derive(Default)]
 struct Inner {
     windows: HashMap<String, WindowSnapshot>,
-    /// (window, credential reference).
-    credentials: HashMap<(String, String), Credential>,
-    /// Profile chosen for a window's session.
-    profiles: HashMap<String, String>,
+    /// (window, server alias, credential reference).
+    credentials: HashMap<(String, String, String), Credential>,
+    /// Profiles chosen for a window's session.
+    profiles: HashMap<String, Selection>,
+    /// The session overlay of each window.
+    session: HashMap<String, Overlay>,
+    /// Inbound callers seen recently, oldest first.
+    principals: Vec<String>,
     active: Option<Active>,
     /// By server alias.
     servers: BTreeMap<String, Server>,
@@ -159,8 +186,8 @@ struct Inner {
     items: BTreeMap<String, items::Item>,
     /// (workspace, alias) the owner disconnected: not connected again by itself.
     held_back: HashSet<(String, String)>,
-    /// Last `WWW-Authenticate` challenge of a server, by alias.
-    challenges: HashMap<String, String>,
+    /// Last `WWW-Authenticate` challenge of a server, by (alias, definition digest).
+    challenges: HashMap<(String, String), String>,
     /// Authorizations waiting for the browser, by `state`.
     authorizations: HashMap<String, oauth::Authorization>,
     /// Tool names the registry refused, by server alias.
@@ -345,13 +372,12 @@ fn credential<'a>(
     server: &ResolvedServer,
 ) -> Option<&'a Credential> {
     let (kind, reference) = auth_ref(&server.spec.as_ref()?.auth)?;
-    let held = inner
-        .credentials
-        .get(&(window.to_owned(), reference.to_owned()))?;
-    (held.alias == server.alias
-        && held.kind == kind
-        && Some(&held.origin) == origin_of(server).as_ref())
-    .then_some(held)
+    let held = inner.credentials.get(&(
+        window.to_owned(),
+        server.alias.clone(),
+        reference.to_owned(),
+    ))?;
+    (held.kind == kind && Some(&held.origin) == origin_of(server).as_ref()).then_some(held)
 }
 
 /// Whether `server` may be launched now, and how.
@@ -691,7 +717,6 @@ impl Capabilities {
         if let (Some(active), Some(snap)) = (&inner.active, inner.active_snapshot())
             && !snap.broken
         {
-            let profile = inner.profiles.get(&active.window).map(String::as_str);
             let mut taken = HashSet::new();
             for (alias, s) in &inner.servers {
                 let (Some(conn), Some(server)) = (&s.conn, find(&snap.resolution, alias)) else {
@@ -715,11 +740,9 @@ impl Capabilities {
                     {
                         continue;
                     }
-                    // The name is claimed before the profile filters, so that a profile never renames a tool.
+                    // Profiles filter what a caller is shown and may call, not what is published.
                     let name = exposed_tool_name(alias, &tool.name, &|n| taken.contains(n));
-                    if !taken.insert(name.clone())
-                        || !snap.resolution.allows(profile, Selectable::Tool, &name)
-                    {
+                    if !taken.insert(name.clone()) {
                         continue;
                     }
                     let about = tool.description.as_deref().unwrap_or("");
@@ -744,6 +767,7 @@ impl Capabilities {
                             definition_digest: server.digest.clone(),
                             schema_digest: route::schema_digest(&tool.input_schema),
                             destination: s.destination.clone(),
+                            transport: destination(server).0,
                             scope: scope_label(server.source.scope),
                             generation: s.generation,
                             credential: s.identity.credential,
@@ -762,7 +786,6 @@ impl Capabilities {
                 registry,
                 snap,
                 active,
-                profile,
                 &mut defs,
                 &mut routes,
                 &mut unoffered,
@@ -818,8 +841,9 @@ impl Capabilities {
     pub(crate) fn forget_window(&self, hub: &Hub, window: &str) {
         let mut inner = self.lock();
         let known = inner.windows.remove(window).is_some();
-        inner.credentials.retain(|(w, _), _| w != window);
+        inner.credentials.retain(|(w, _, _), _| w != window);
         inner.profiles.remove(window);
+        inner.session.remove(window);
         if Self::refresh_active(hub, &mut inner) || known {
             self.reconcile(&mut inner);
             self.announce(hub, inner);
@@ -849,7 +873,30 @@ fn decides_upstream(path: &str) -> bool {
     matches!(name, Some("mcp.json" | "capabilities.json"))
 }
 
-fn window_snapshot(p: SyncPayload) -> WindowSnapshot {
+/// The resolution of a window's sources with its session overlay on top (a `Session` scope file that only disables).
+fn resolve(files: &mut Vec<SourceFile>, roots: u32, off: Option<&Overlay>) -> Resolution {
+    let Some(off) = off.filter(|o| !o.is_empty()) else {
+        return codemcp_capability_config::resolve(files, roots);
+    };
+    let disabled: Vec<&String> = off.keys().collect();
+    files.push(SourceFile {
+        scope: Scope::Session,
+        root: None,
+        path: "mcp.json".into(),
+        content: json!({"schemaVersion": 1, "servers": {}, "disabledServers": disabled})
+            .to_string(),
+        digest: String::new(),
+    });
+    let resolution = codemcp_capability_config::resolve(files, roots);
+    files.pop();
+    resolution
+}
+
+fn window_snapshot(mut p: SyncPayload) -> WindowSnapshot {
+    if !p.enabled {
+        p.files.clear();
+        p.problems.clear();
+    }
     let roots = p
         .roots
         .iter()
@@ -857,7 +904,7 @@ fn window_snapshot(p: SyncPayload) -> WindowSnapshot {
         .max()
         .unwrap_or(0)
         .min(64);
-    let resolution = codemcp_capability_config::resolve(&p.files, roots);
+    let resolution = resolve(&mut p.files, roots, None);
     let locks = p
         .files
         .iter()
@@ -881,6 +928,9 @@ fn window_snapshot(p: SyncPayload) -> WindowSnapshot {
     WindowSnapshot {
         seq: p.seq,
         trusted: p.trusted,
+        enabled: p.enabled,
+        files: p.files,
+        root_count: roots,
         roots: p.roots,
         resolution,
         locks,

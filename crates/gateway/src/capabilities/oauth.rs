@@ -65,11 +65,11 @@ fn failed(e: &codemcp_upstream::UpstreamError) -> ProtocolError {
 }
 
 /// Hands new (or, as `null`, removed) tokens to the window that stores them. Only the lease window gets them.
-pub(super) fn tokens_event(hub: &Hub, window: &str, reference: &str, tokens: &Value) {
+pub(super) fn tokens_event(hub: &Hub, window: &str, alias: &str, reference: &str, tokens: &Value) {
     let event = Envelope::event(
         "e0",
         "capabilities.tokens",
-        json!({"credentialRef": reference, "tokens": tokens}),
+        json!({"alias": alias, "credentialRef": reference, "tokens": tokens}),
     );
     if let Ok(line) = event.encode() {
         hub.send_to_window(window, line);
@@ -134,12 +134,17 @@ impl Capabilities {
         redirect: Option<&str>,
     ) -> Result<Value, ProtocolError> {
         let target = self.oauth_target(window, alias)?;
-        let challenge = self.lock().challenges.get(alias).cloned();
+        // Only a challenge this very definition was answered with names where to authorize it.
+        let challenge = self
+            .lock()
+            .challenges
+            .get(&(alias.to_owned(), target.definition.clone()))
+            .cloned();
         let config = config(&target.url, target.client_id, target.scopes, challenge);
         let pending = oauth::begin(&target.url, &config, redirect.unwrap_or(DEFAULT_REDIRECT))
             .await
             .map_err(|e| failed(&e))?;
-        let reply = json!({"url": pending.authorize_url(), "state": pending.state()});
+        let reply = json!({"url": pending.authorize_url(), "state": pending.state(), "issuer": pending.issuer()});
         let mut inner = self.lock();
         inner
             .authorizations
@@ -205,9 +210,12 @@ impl Capabilities {
             let mut inner = self.lock();
             let id = inner.next();
             inner.credentials.insert(
-                (window.to_owned(), waiting.reference.clone()),
+                (
+                    window.to_owned(),
+                    waiting.alias.clone(),
+                    waiting.reference.clone(),
+                ),
                 Credential {
-                    alias: waiting.alias,
                     origin: waiting.origin,
                     kind: "oauth".to_owned(),
                     secret,
@@ -217,7 +225,7 @@ impl Capabilities {
             self.reconcile(&mut inner);
             self.announce(hub, inner);
         }
-        tokens_event(hub, window, &waiting.reference, &value);
+        tokens_event(hub, window, &waiting.alias, &waiting.reference, &value);
         Ok(json!({"credentialRef": waiting.reference, "tokens": value}))
     }
 
@@ -231,16 +239,18 @@ impl Capabilities {
         let target = self.oauth_target(window, alias)?;
         let held = {
             let mut inner = self.lock();
-            let held = inner
-                .credentials
-                .remove(&(window.to_owned(), target.reference.clone()));
+            let held = inner.credentials.remove(&(
+                window.to_owned(),
+                alias.to_owned(),
+                target.reference.clone(),
+            ));
             if held.is_some() {
                 self.reconcile(&mut inner);
                 self.announce(hub, inner);
             }
             held
         };
-        tokens_event(hub, window, &target.reference, &Value::Null);
+        tokens_event(hub, window, alias, &target.reference, &Value::Null);
         let Some(tokens) = held.and_then(|c| parse_tokens(&c.secret, &target.url)) else {
             return Ok(json!({"revoked": false}));
         };
@@ -272,15 +282,15 @@ impl Capabilities {
         let Some((key, held)) = inner_ref
             .credentials
             .iter_mut()
-            .find(|((w, _), c)| *w == window && c.alias == alias && c.kind == "oauth")
+            .find(|((w, a, _), c)| *w == window && a == alias && c.kind == "oauth")
         else {
             return;
         };
-        let reference = key.1.clone();
+        let reference = key.2.clone();
         server.secrets = secrets_of(&secret).into();
         held.secret = secret;
         self.republish(&mut inner);
         drop(inner);
-        tokens_event(hub, &window, &reference, &value);
+        tokens_event(hub, &window, alias, &reference, &value);
     }
 }

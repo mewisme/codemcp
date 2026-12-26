@@ -725,6 +725,7 @@ mod tests {
                 tools_deny: vec!["list_files".into()],
                 path_layers: Vec::new(),
                 capabilities: Vec::new(),
+                profiles: Vec::new(),
             },
         );
         let no = serde_json::json!({});

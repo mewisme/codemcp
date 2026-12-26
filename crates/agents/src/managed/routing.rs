@@ -124,6 +124,9 @@ pub struct AgentPolicy {
     /// Upstream MCP servers (aliases) whose tools the agent was delegated; none by default.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub capabilities: Vec<String>,
+    /// Capability profiles of the workspace that all narrow what the agent sees and may call.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub profiles: Vec<String>,
 }
 
 fn tool_name_ok(name: &str) -> bool {
@@ -158,6 +161,7 @@ impl AgentPolicy {
             && self.tools_deny.is_empty()
             && self.path_layers.is_empty()
             && self.capabilities.is_empty()
+            && self.profiles.is_empty()
     }
 
     /// There is at least one path constraint (every tool must then be path-aware).
@@ -239,11 +243,18 @@ impl AgentPolicy {
             .filter(|c| parent.capabilities.contains(c))
             .cloned()
             .collect();
+        let mut profiles = parent.profiles.clone();
+        for p in &self.profiles {
+            if !profiles.contains(p) {
+                profiles.push(p.clone());
+            }
+        }
         AgentPolicy {
             tools_allow,
             tools_deny,
             path_layers,
             capabilities,
+            profiles,
         }
     }
 

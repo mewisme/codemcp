@@ -4,6 +4,7 @@
 
 use super::runtime::ManagedRuntime;
 use super::view::{agent_structured, agent_text, is_final_for_wait, reply, task_view};
+use crate::capabilities::Capabilities;
 use crate::governance::AuditEvent;
 use crate::hub::Hub;
 use crate::managed_authority::is_child_tool;
@@ -105,6 +106,64 @@ pub(super) fn invalid(m: &str) -> ProtocolError {
     ProtocolError::new(ErrorCode::InvalidRequest, m)
 }
 
+/// Rewrites an `agent_spawn` before it is routed and approved. A named agent definition supplies the instructions, the
+/// upper bound of the scopes and the default backend. The profiles that narrow an unattended agent (the caller's own
+/// and the definition's) are recorded in `profiles`, which a caller cannot set. Nothing here grants anything.
+pub(crate) fn apply_definition(
+    capabilities: &Capabilities,
+    principal: &str,
+    args: &mut Value,
+) -> Result<(), ProtocolError> {
+    let Some(obj) = args.as_object_mut() else {
+        return Ok(());
+    };
+    obj.remove("profiles");
+    let unattended = obj.get("automation").and_then(Value::as_str) == Some("unattended");
+    let definition = match obj.get("agent").and_then(Value::as_str) {
+        None => None,
+        Some(name) => Some(capabilities.agent_definition(name).ok_or_else(|| {
+            invalid("there is no agent definition of that name in this workspace")
+        })?),
+    };
+    let mut profiles: Vec<String> = Vec::new();
+    if unattended {
+        profiles.extend(capabilities.profile_of(principal));
+    }
+    if let Some(definition) = definition {
+        let task = obj.get("prompt").and_then(Value::as_str).unwrap_or("");
+        let prompt = format!("{}\n\n{task}", definition.prompt.trim_end());
+        obj.insert("prompt".into(), json!(prompt));
+        if let Some(backend) = definition.backend
+            && !obj.contains_key("backend")
+        {
+            obj.insert("backend".into(), json!(backend));
+        }
+        if unattended {
+            let allowed = json!(definition.scopes);
+            let mut scopes = match obj.get("scopes") {
+                Some(Value::Array(list)) => list.clone(),
+                _ => vec![json!("read")],
+            };
+            scopes.retain(|s| allowed.as_array().is_some_and(|a| a.contains(s)));
+            if scopes.is_empty() {
+                return Err(invalid(
+                    "the agent definition allows none of the requested scopes",
+                ));
+            }
+            obj.insert("scopes".into(), Value::Array(scopes));
+            if let Some(profile) = definition.profile
+                && !profiles.contains(&profile)
+            {
+                profiles.push(profile);
+            }
+        }
+    }
+    if !profiles.is_empty() {
+        obj.insert("profiles".into(), json!(profiles));
+    }
+    Ok(())
+}
+
 /// Who is calling, as far as managed agents are concerned.
 #[derive(Debug, Clone)]
 pub enum Caller {
@@ -114,6 +173,18 @@ pub enum Caller {
     Child(ChildAuthority),
     /// A session bound to a child whose turn was completed and is draining: only a repeat of `agent_complete`.
     Draining(ChildAuthority),
+}
+
+impl Caller {
+    /// The capability profiles a managed agent is bound to.
+    pub(crate) fn profiles(&self) -> &[String] {
+        match self {
+            Caller::Normal => &[],
+            Caller::Child(a) | Caller::Draining(a) => {
+                a.policy.as_ref().map_or(&[], |p| &p.profiles)
+            }
+        }
+    }
 }
 
 impl ManagedRuntime {
@@ -548,6 +619,12 @@ impl ManagedRuntime {
             return Err(invalid(&format!(
                 "there is no MCP server {unknown:?} in this workspace to delegate"
             )));
+        }
+        if let Some(profiles) = a.get("profiles").and_then(Value::as_array) {
+            policy.get_or_insert_with(Default::default).profiles = profiles
+                .iter()
+                .filter_map(|p| p.as_str().map(str::to_owned))
+                .collect();
         }
         // The owner's workspace-wide deny list binds every managed agent: a path layer that only denies.
         let owner_deny = self.config().path_deny;

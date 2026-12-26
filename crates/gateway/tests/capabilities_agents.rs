@@ -125,3 +125,70 @@ async fn a_managed_agent_has_only_the_upstream_servers_it_was_delegated() {
     assert_eq!(calls(&r.fake), 1);
     r.h.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_agent_definition_instructs_and_only_narrows_the_agent() {
+    let r = rig("cap-definition").await;
+    let owner = r.h.local_mcp().init().await;
+    let servers = json!({"schemaVersion": 1, "servers": {
+        "fake": {"transport": "streamableHttp", "url": r.fake.url},
+        "other": {"transport": "streamableHttp", "url": r.fake.url}}});
+    let file = |path: &str, content: Value| json!({"scope": "global", "path": path, "content": content.to_string(), "digest": "sha256:0"});
+    r.h.ipc(
+        "capabilities.sync",
+        json!({"seq": 2, "trusted": true, "roots": [], "problems": [], "files": [
+            file("mcp.json", servers),
+            file("agents/reviewer.json", json!({"schemaVersion": 1, "description": "d",
+                "prompt": "Review as a skeptic.", "scopes": ["read", "network"], "profile": "narrow"})),
+            file("profiles/narrow.json", json!({"schemaVersion": 1, "description": "d",
+                "include": ["read_file", "write_file", "mcp__fake_echo"]}))]}),
+    )
+    .await;
+    let (unknown, _) = spawn_agent(&owner, "task", json!({"agent": "nosuch"})).await;
+    assert!(refused(&unknown), "{unknown}");
+    let (none, _) = spawn_agent(
+        &owner,
+        "task",
+        json!({"agent": "reviewer", "scopes": ["write"]}),
+    )
+    .await;
+    assert!(refused(&none), "{none}");
+
+    let child = spawn_and_claim(
+        &r.h,
+        &r.seam,
+        &owner,
+        0,
+        json!({"agent": "reviewer", "scopes": ["read", "write", "network"],
+            "capabilities": ["fake", "other"]}),
+    )
+    .await;
+    let asked =
+        r.h.log
+            .prompts
+            .lock()
+            .unwrap()
+            .iter()
+            .rfind(|p| p["tool"] == "agent_spawn")
+            .map(ToString::to_string)
+            .unwrap();
+    assert!(asked.contains("Review as a skeptic."), "{asked}");
+
+    let listed = child.mcp.request("tools/list", json!({})).await.to_string();
+    assert!(listed.contains("\"mcp__fake_echo\""), "{listed}");
+    for dropped in ["\"mcp__other_echo\"", "\"list_files\"", "\"write_file\""] {
+        assert!(!listed.contains(dropped), "{dropped}: {listed}");
+    }
+    let allowed = child.mcp.call("mcp__fake_echo", json!({})).await;
+    assert!(!refused(&allowed), "{allowed}");
+    for (tool, args) in [
+        ("mcp__other_echo", json!({})),
+        ("list_files", json!({})),
+        ("write_file", json!({"path": "a.txt", "content": "x"})),
+    ] {
+        let denied = child.mcp.call(tool, args).await;
+        assert!(refused(&denied), "{tool}: {denied}");
+    }
+    assert_eq!(calls(&r.fake), 1);
+    r.h.shutdown().await;
+}

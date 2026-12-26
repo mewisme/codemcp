@@ -18,7 +18,7 @@ use codemcp_mcp::{
 use codemcp_protocol::{ErrorCode, ExecutionEnvelope, ProtocolError};
 use serde_json::{Value, json};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
 
 /// Default time a tool call may take end to end.
@@ -63,6 +63,13 @@ impl HubBackend {
             },
             None => crate::managed::tools::Caller::Normal,
         };
+        if !self
+            .hub
+            .capabilities
+            .permits(&ctx.caller, &tool.name, kind.profiles())
+        {
+            return false;
+        }
         match kind {
             crate::managed::tools::Caller::Child(a) => {
                 if tool.is_dynamic() {
@@ -91,6 +98,26 @@ impl HubBackend {
                     || rt.is_some_and(|rt| rt.claim_window_open())
             }
         }
+    }
+
+    /// Refuses a tool the capability profiles in force take away from this caller.
+    fn in_profile(
+        &self,
+        ctx: &CallCtx,
+        tool: &str,
+        kind: &crate::managed::tools::Caller,
+    ) -> Result<(), ProtocolError> {
+        if self
+            .hub
+            .capabilities
+            .permits(&ctx.caller, tool, kind.profiles())
+        {
+            return Ok(());
+        }
+        Err(ProtocolError::new(
+            ErrorCode::UnsupportedCapability,
+            "this tool is not part of the active capability profile",
+        ))
     }
 
     /// Builds the envelope from the CURRENT lease. This is the single place where "which workspace" is decided.
@@ -568,10 +595,10 @@ impl HubBackend {
         let parent_id = parent.map(|p| p.operation_id.clone());
         let fp = audit_args_fingerprint(&args);
         // What `approval_wait` returns is the result of another call, whose own record already has (or withholds) it.
-        let sensitive = tool.name == WAIT_TOOL
-            || codemcp_trace::redact::touches_sensitive_path(&args)
-            || crate::browser_tools::carries_secrets(&tool.name)
+        let sensitive = withholds(&tool.name, &args)
             || (tool.is_dynamic() && self.hub.capabilities.sensitive(&tool.name));
+        // Looked up before any gate, so that a call refused by one is still traced as what it was bound to.
+        let bound = tool.is_dynamic().then(|| self.hub.capabilities.route(tool));
         // Dynamic names carry the user's server and tool names, which stay on this machine.
         let telemetry_name: &str = if tool.is_dynamic() { "mcp" } else { &tool.name };
         // The trace sees the call as it arrives, before any gate: a call refused later still has its record.
@@ -592,6 +619,16 @@ impl HubBackend {
             );
             (Arc::clone(t), id)
         });
+        if let (Some((t, id)), Some(Ok(route))) = (&span, &bound) {
+            t.mark(
+                id,
+                codemcp_trace::Mark {
+                    event: "call.capability",
+                    detail: json!({"capability": route.capability()}),
+                    ..codemcp_trace::Mark::default()
+                },
+            );
+        }
         let mut approval = "none";
         let mut operation = String::new();
         let mut generation = 0;
@@ -614,11 +651,7 @@ impl HubBackend {
             }
             // What is chosen by name below applies to native tools only. A dynamic tool is bound to the route it was
             // published with and goes through every gate here like any other call; without one it is refused.
-            let upstream = if tool.is_dynamic() {
-                Some(self.hub.capabilities.route(tool)?)
-            } else {
-                None
-            };
+            let upstream = bound.transpose()?;
             if upstream.is_none()
                 && let Some(m) = crate::tools::alias_conflict(&args)
             {
@@ -626,10 +659,15 @@ impl HubBackend {
             }
             let managed_rt = self.hub.managed();
             let mut args = args;
-            if tool.name == "agent_spawn"
-                && let Some(rt) = &managed_rt
-            {
-                rt.route_spawn(&mut args)?;
+            if tool.name == "agent_spawn" {
+                crate::managed::tools::apply_definition(
+                    &self.hub.capabilities,
+                    &ctx.caller,
+                    &mut args,
+                )?;
+                if let Some(rt) = &managed_rt {
+                    rt.route_spawn(&mut args)?;
+                }
             }
             if crate::managed_authority::is_child_tool(&tool.name)
                 && let Some(rt) = &managed_rt
@@ -645,6 +683,7 @@ impl HubBackend {
             {
                 agent = Some((a.agent_id.clone(), a.attempt));
             }
+            self.in_profile(ctx, &tool.name, &caller_kind)?;
             let route = if upstream.is_some() {
                 crate::managed::tools::Route::Host
             } else {
@@ -915,6 +954,8 @@ impl HubBackend {
             }
             // The same for the token the caller authenticated with: an approval never outlives it.
             self.hub.authorize(ctx, tool.category)?;
+            // Nor a profile chosen while it waited.
+            self.in_profile(ctx, &tool.name, &caller_kind)?;
             // Nor the binding it was given for: trust, definition, connection and credential are still the ones shown.
             if let Some(r) = &upstream {
                 self.hub.capabilities.ensure_current(&tool.name, r)?;
@@ -964,15 +1005,27 @@ impl HubBackend {
             let live = (tool.name == "execute" && parent.is_none())
                 .then(|| self.hub.nested.begin(&env, ctx, ticket.cloned()));
             let parent_audit = parent_id.clone();
+            // Dropping this future (the client went away) stops a composite run that nothing else is waiting for.
+            let mut abandon = None;
+            let withheld = Arc::new(AtomicBool::new(false));
             let composite = match &upstream {
-                Some(r) if matches!(**r, Route::Composite(_)) => Some((
-                    self.hub.backend().ok_or_else(|| {
-                        ProtocolError::new(ErrorCode::Internal, "the gateway is shutting down")
-                    })?,
-                    ctx.clone(),
-                    ticket.cloned(),
-                    parent.cloned(),
-                )),
+                Some(r) if matches!(**r, Route::Composite(_)) => {
+                    let gone = codemcp_upstream::CancellationToken::new();
+                    abandon = Some(gone.clone().drop_guard());
+                    let link = crate::capabilities::Link {
+                        ticket: ticket.cloned(),
+                        outer: parent.cloned(),
+                        gone,
+                        withheld: Arc::clone(&withheld),
+                    };
+                    Some((
+                        self.hub.backend().ok_or_else(|| {
+                            ProtocolError::new(ErrorCode::Internal, "the gateway is shutting down")
+                        })?,
+                        ctx.clone(),
+                        link,
+                    ))
+                }
                 _ => None,
             };
             if let Some(p) = parent {
@@ -1009,11 +1062,9 @@ impl HubBackend {
                                 }
                                 r
                             }
-                            (Route::Composite(_), Some((backend, ctx, ticket, outer))) => {
-                                crate::capabilities::run(
-                                    backend, ctx, env, route, ticket, outer, cancel,
-                                )
-                                .await
+                            (Route::Composite(_), Some((backend, ctx, link))) => {
+                                crate::capabilities::run(backend, ctx, env, route, link, cancel)
+                                    .await
                             }
                             (Route::Composite(_), None) => unreachable!("set for every composite"),
                         }
@@ -1065,6 +1116,7 @@ impl HubBackend {
                 if let (Some(g), Some(rt)) = (&_live, &managed) {
                     rt.cancel_agents(&ctx_task, &g.agents());
                 }
+                let sensitive = sensitive || withheld.load(Ordering::Relaxed);
                 trace_finish(&span_task, &name, started, sensitive, &r);
                 hub.telemetry.operation(&reported, category, r.as_ref().map(|_| ()).map_err(|e| e.code), started.elapsed());
                 hub.audit.record(AuditEvent {
@@ -1089,12 +1141,14 @@ impl HubBackend {
                 });
                 r
             });
-            task.await.unwrap_or_else(|_| {
+            let answer = task.await.unwrap_or_else(|_| {
                 Err(ProtocolError::new(
                     ErrorCode::Internal,
                     "the call ended unexpectedly",
                 ))
-            })
+            });
+            drop(abandon);
+            answer
         }
         .await;
         let mut result = result;
@@ -1152,6 +1206,13 @@ impl HubBackend {
         }
         result
     }
+}
+
+/// Whether nothing of a call's content may be stored.
+pub(crate) fn withholds(tool: &str, args: &Value) -> bool {
+    tool == WAIT_TOOL
+        || codemcp_trace::redact::touches_sensitive_path(args)
+        || crate::browser_tools::carries_secrets(tool)
 }
 
 type Span = Option<(Arc<codemcp_trace::TraceStore>, String)>;
@@ -1748,7 +1809,7 @@ impl Backend for HubBackend {
 
     fn dynamic_prompts(&self, ctx: &CallCtx) -> Vec<Value> {
         let capabilities = &self.hub.capabilities;
-        let mut out = capabilities.user_prompts();
+        let mut out = capabilities.user_prompts(&ctx.caller);
         out.extend(capabilities.listed_prompts(|_, def| self.may_list(ctx, def)));
         out
     }
@@ -1847,7 +1908,11 @@ impl HubBackend {
         if total > codemcp_mcp::MAX_PROMPT_ARGS_TOTAL_BYTES {
             return Some(Err(invalid("the arguments are too long".to_owned())));
         }
-        if let Some(rendered) = self.hub.capabilities.user_prompt(name, &values) {
+        if let Some(rendered) = self
+            .hub
+            .capabilities
+            .user_prompt(&ctx.caller, name, &values)
+        {
             let admitted = self
                 .hub
                 .authorize(ctx, codemcp_protocol::Category::Read)

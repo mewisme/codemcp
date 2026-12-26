@@ -10,8 +10,7 @@ use crate::hub::{Hub, now_ms};
 use crate::nested::{LiveEval, is_bridge_refused};
 use crate::pending::Ticket;
 use codemcp_capability_config::{
-    CustomTool, MAX_TIMEOUT_MS, Resolved, Scope, Selectable, ServerState, Template, Workflow,
-    render_arguments,
+    CustomTool, MAX_TIMEOUT_MS, Resolved, Scope, ServerState, Template, Workflow, render_arguments,
 };
 use codemcp_mcp::{BoxFuture, CallCtx, Publication, RegistryHandle, ToolDef, is_dynamic_name};
 use codemcp_protocol::{Category, ErrorCode, ExecutionEnvelope, ProtocolError};
@@ -19,6 +18,7 @@ use codemcp_upstream::CancellationToken;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// What a composite does when called.
@@ -27,10 +27,20 @@ pub(crate) enum Body {
     Workflow(Workflow),
 }
 
+impl Body {
+    pub(crate) fn origin(&self) -> &'static str {
+        match self {
+            Body::Custom(_) => "custom",
+            Body::Workflow(_) => "workflow",
+        }
+    }
+}
+
 /// The binding of a `custom__` or `workflow__` tool.
 pub(crate) struct Composite {
     pub(crate) name: String,
     pub(crate) body: Body,
+    pub(crate) scope: &'static str,
     pub(crate) definition_digest: String,
     pub(crate) schema_digest: String,
     /// The tools it calls, as they were when it was published: name, binding and category.
@@ -154,7 +164,6 @@ pub(super) fn publish(
     registry: &RegistryHandle,
     snap: &WindowSnapshot,
     active: &Active,
-    profile: Option<&str>,
     defs: &mut Vec<ToolDef>,
     routes: &mut HashMap<String, Arc<Route>>,
     problems: &mut Vec<Value>,
@@ -202,12 +211,7 @@ pub(super) fn publish(
             .and_then(|r| super::root_path(&snap.roots, r))
             .unwrap_or("");
         let key = super::trust::key(c.source, &active.workspace, root, &c.exposed);
-        if !snap.trusted
-            || trust.status(&key, c.digest) != Trust::Trusted
-            || !snap
-                .resolution
-                .allows(profile, Selectable::Tool, &c.exposed)
-        {
+        if !snap.trusted || trust.status(&key, c.digest) != Trust::Trusted {
             continue;
         }
         let category = targets
@@ -236,6 +240,7 @@ pub(super) fn publish(
             Arc::new(Route::Composite(Composite {
                 name: c.exposed,
                 body: c.body,
+                scope: super::scope_label(c.source),
                 definition_digest: c.digest.to_owned(),
                 schema_digest: super::route::schema_digest(c.input_schema),
                 targets,
@@ -284,6 +289,17 @@ pub(super) fn register(
     )
 }
 
+/// What the request that makes a composite call is tied to.
+pub(crate) struct Link {
+    pub(crate) ticket: Option<Arc<Ticket>>,
+    /// The `execute` whose code makes the call.
+    pub(crate) outer: Option<Arc<LiveEval>>,
+    /// Cancelled when the request that waits for the answer is dropped.
+    pub(crate) gone: CancellationToken,
+    /// Set when a call of the run handled content that must not be traced.
+    pub(crate) withheld: Arc<AtomicBool>,
+}
+
 /// One running composite call: what every call it makes is bound to.
 pub(super) struct Run {
     backend: Arc<HubBackend>,
@@ -291,6 +307,7 @@ pub(super) struct Run {
     route: Arc<Route>,
     pub(super) env: ExecutionEnvelope,
     ticket: Option<Arc<Ticket>>,
+    withheld: Arc<AtomicBool>,
 }
 
 impl Run {
@@ -362,6 +379,10 @@ pub(super) async fn call_target(
         ));
     };
     crate::tools::normalize_provider_alias(name, &mut args);
+    // The run's report repeats what its calls answered.
+    if crate::backend::withholds(name, &args) {
+        run.withheld.store(true, Ordering::Relaxed);
+    }
     if let Err(m) = registry.validate(name, &args) {
         return Called::refused(ProtocolError::new(
             ErrorCode::InvalidRequest,
@@ -472,24 +493,30 @@ async fn custom(
     }
 }
 
-/// Runs a composite call that was admitted: under `cancel` (deadline and the person's stop), the caller's ticket and,
-/// for a call made by code, the life of its `execute` call.
+/// Runs a composite call that was admitted: under `cancel` (deadline and the person's stop) and what `link` ties it to:
+/// the life of the `execute` call for a call made by code, else the caller's ticket, else the request itself.
 pub(crate) fn run(
     backend: Arc<HubBackend>,
     ctx: CallCtx,
     env: ExecutionEnvelope,
     route: Arc<Route>,
-    ticket: Option<Arc<Ticket>>,
-    outer: Option<Arc<LiveEval>>,
+    link: Link,
     cancel: CancellationToken,
 ) -> BoxFuture<'static, Result<Value, Failure>> {
     Box::pin(async move {
+        let Link {
+            ticket,
+            outer,
+            gone,
+            withheld,
+        } = link;
         let run = Arc::new(Run {
             backend,
             ctx,
             route,
             env,
             ticket,
+            withheld,
         });
         let body = async {
             let empty = Map::new();
@@ -504,7 +531,7 @@ pub(crate) fn run(
             match (&outer, &run.ticket) {
                 (Some(p), _) => p.parent_ended().await,
                 (None, Some(t)) => t.cancelled().await,
-                (None, None) => std::future::pending().await,
+                (None, None) => gone.cancelled().await,
             }
         };
         let mut body = std::pin::pin!(body);

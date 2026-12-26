@@ -48,6 +48,8 @@ pub(crate) struct Upstream {
     pub(crate) schema_digest: String,
     /// Command line or URL.
     pub(crate) destination: String,
+    /// `stdio` or `streamableHttp`.
+    pub(crate) transport: &'static str,
     pub(crate) scope: &'static str,
     /// Connection generation of the server.
     pub(crate) generation: u64,
@@ -104,6 +106,32 @@ impl Route {
             ])
             .to_string(),
         }
+    }
+
+    /// What the trace records of the binding: identities and digests only, never arguments, destinations or secrets.
+    pub(crate) fn capability(&self) -> Value {
+        let (alias, scope, definition, schema, transport, generation, origin) = match self {
+            Route::Upstream(u) => (
+                &u.alias,
+                u.scope,
+                &u.definition_digest,
+                &u.schema_digest,
+                u.transport,
+                u.generation,
+                "upstream",
+            ),
+            Route::Composite(c) => (
+                &c.name,
+                c.scope,
+                &c.definition_digest,
+                &c.schema_digest,
+                "composite",
+                c.lease_generation,
+                c.body.origin(),
+            ),
+        };
+        json!({"alias": alias, "scope": scope, "definitionDigest": definition, "schemaDigest": schema,
+            "transport": transport, "runtimeGeneration": generation, "origin": origin})
     }
 
     pub(crate) fn timeout_ms(&self) -> u64 {

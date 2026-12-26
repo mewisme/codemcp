@@ -256,11 +256,16 @@ async fn shadcn() -> String {
 
 /// A server listing exactly `tools`.
 async fn listing(tools: Value) -> String {
+    serving(Arc::new(Mutex::new(tools))).await
+}
+
+/// A server listing whatever `tools` holds when asked.
+async fn serving(tools: Arc<Mutex<Value>>) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/mcp", listener.local_addr().unwrap());
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
-            let tools = tools.clone();
+            let tools = tools.lock().unwrap().clone();
             tokio::spawn(async move {
                 let mut stream = BufReader::new(stream);
                 let mut length = 0;
@@ -466,6 +471,10 @@ async fn oauth_tokens_are_obtained_held_and_revoked() {
     r.trust("cloud").await;
     assert_eq!(r.server("cloud").await["health"], "authRequired");
     let begun = ok(&r.w, "capabilities.oauth.begin", json!({"alias": "cloud"})).await;
+    assert!(
+        begun["issuer"].as_str().is_some_and(|i| !i.is_empty()),
+        "{begun}"
+    );
     let callback = server
         .auth()
         .unwrap()
@@ -483,6 +492,7 @@ async fn oauth_tokens_are_obtained_held_and_revoked() {
         || {
             r.w.events.lock().unwrap().iter().any(|e| {
                 e.method.as_deref() == Some("capabilities.tokens")
+                    && e.payload["alias"] == "cloud"
                     && e.payload["tokens"] == done["tokens"]
             })
         },
@@ -824,7 +834,7 @@ async fn a_credential_goes_only_to_the_server_it_was_typed_for() {
     ok(
         &r.w,
         "capabilities.credential.clear",
-        json!({"credentialRef": "work"}),
+        json!({"credentialRef": "work", "alias": "fake"}),
     )
     .await;
     assert!(!r.listed().await.iter().any(|t| t.starts_with("mcp__")));
@@ -950,4 +960,638 @@ async fn direct_code_and_eval_callers_meet_the_same_tool_and_the_same_gates() {
         )
         .await;
     assert_eq!(text_of(&run), "button, card", "{run}");
+}
+
+impl Rig {
+    /// How often the window was told that the capabilities changed.
+    fn changes(&self) -> usize {
+        let events = self.w.events.lock().unwrap();
+        events
+            .iter()
+            .filter(|e| e.method.as_deref() == Some("capabilities.changed"))
+            .count()
+    }
+
+    /// The finished trace record of the last call of `tool`, with its events.
+    async fn traced(&self, tool: &str) -> Value {
+        for _ in 0..100 {
+            let list = ok(&self.w, "trace.list", json!({"scope": "all", "tool": tool})).await;
+            let call = &list["calls"][0];
+            if call["finishedMs"].is_number() || call["outcome"].is_string() {
+                return ok(&self.w, "trace.get", json!({"spanId": call["spanId"]})).await;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("no finished trace of {tool}");
+    }
+}
+
+fn capability_of(trace: &Value) -> Value {
+    trace["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["type"] == "call.capability")
+        .unwrap_or_else(|| panic!("no capability event: {trace}"))["detail"]["capability"]
+        .clone()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_announced_change_is_published_and_an_unchanged_list_is_not() {
+    let r = rig("cap-changed").await;
+    let fake = FakeHttp::start(Scenario::Modern).await.unwrap();
+    r.ready("fake", http(&fake.url)).await;
+    let told = r.changes();
+    ok(&r.w, "capabilities.refresh", json!({"alias": "fake"})).await;
+    assert_eq!(r.changes(), told, "nothing changed, nothing is broadcast");
+
+    r.call("mcp__fake_mutate", json!({})).await;
+    for _ in 0..100 {
+        if r.listed().await.contains(&"mcp__fake_added0".to_owned()) {
+            assert!(r.changes() > told);
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the added tool was never published");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_server_runs_eight_calls_at_once_and_refuses_the_ninth() {
+    let r = rig("cap-backpressure").await;
+    let fake = FakeHttp::start(Scenario::Modern).await.unwrap();
+    let mut definition = http(&fake.url);
+    definition["toolCategories"] = json!({"slow": "read", "echo": "read"});
+    definition["timeoutMs"] = json!(4000);
+    r.ready("fake", definition).await;
+    let slow = || r.call("mcp__fake_slow", json!({}));
+    let ninth = async {
+        eventually(|| calls(&fake) == 8, "eight running calls").await;
+        let refused = r.call("mcp__fake_echo", json!({})).await;
+        assert!(
+            text_of(&refused).contains("most calls it may run at once"),
+            "{refused}"
+        );
+        assert_eq!(calls(&fake), 8, "the ninth is never sent");
+    };
+    tokio::join!(
+        slow(),
+        slow(),
+        slow(),
+        slow(),
+        slow(),
+        slow(),
+        slow(),
+        slow(),
+        ninth
+    );
+    // The slots are free again.
+    let after = r.call("mcp__fake_echo", json!({})).await;
+    assert_eq!(after["isError"], false, "{after}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_changes_while_an_approval_is_pending_stops_the_call() {
+    let r = rig("cap-pending").await;
+    let fake = FakeHttp::start(Scenario::Modern).await.unwrap();
+    let mut definition = http(&fake.url);
+    definition["auth"] = json!({"type": "bearer", "credentialRef": "work"});
+    r.sync(vec![servers(json!({"fake": definition}))]).await;
+    r.trust("fake").await;
+    let origin = fake.url.trim_end_matches("/mcp");
+    ok(
+        &r.w,
+        "capabilities.credential.set",
+        json!({"credentialRef": "work", "alias": "fake", "origin": origin, "kind": "bearer",
+            "secret": "s3cret-value"}),
+    )
+    .await;
+    assert_eq!(r.connect("fake").await["health"], "ready");
+    *r.host.delay_ms.lock().unwrap() = 1500;
+    let (refused, ()) = tokio::join!(r.call("mcp__fake_echo", json!({})), async {
+        eventually(|| r.upstream_prompts().len() == 1, "the prompt").await;
+        ok(
+            &r.w,
+            "capabilities.credential.clear",
+            json!({"credentialRef": "work", "alias": "fake"}),
+        )
+        .await;
+    });
+    assert!(text_of(&refused).contains("changed after"), "{refused}");
+    assert_eq!(calls(&fake), 0);
+
+    // The same for a schema the server changes meanwhile.
+    let tool = |properties: Value| json!([{"name": "apply", "inputSchema": {"type": "object", "properties": properties}}]);
+    let tools = Arc::new(Mutex::new(tool(json!({}))));
+    let url = serving(tools.clone()).await;
+    *r.host.delay_ms.lock().unwrap() = 0;
+    r.ready("mutable", http(&url)).await;
+    let told = r.changes();
+    *r.host.delay_ms.lock().unwrap() = 1500;
+    let (refused, ()) = tokio::join!(r.call("mcp__mutable_apply", json!({})), async {
+        eventually(|| r.upstream_prompts().len() == 2, "the prompt").await;
+        *tools.lock().unwrap() = tool(json!({"force": {"type": "boolean"}}));
+        ok(&r.w, "capabilities.refresh", json!({"alias": "mutable"})).await;
+    });
+    assert!(text_of(&refused).contains("changed after"), "{refused}");
+    assert!(r.changes() > told);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn refused_and_failed_upstream_calls_are_traced_with_their_binding() {
+    let r = rig("cap-trace").await;
+    let fake = FakeHttp::start(Scenario::Modern).await.unwrap();
+    let mut definition = http(&fake.url);
+    definition["auth"] = json!({"type": "bearer", "credentialRef": "work"});
+    r.sync(vec![servers(json!({"fake": definition}))]).await;
+    r.trust("fake").await;
+    let origin = fake.url.trim_end_matches("/mcp");
+    ok(
+        &r.w,
+        "capabilities.credential.set",
+        json!({"credentialRef": "work", "alias": "fake", "origin": origin, "kind": "bearer",
+            "secret": "s3cret-value"}),
+    )
+    .await;
+    assert_eq!(r.connect("fake").await["health"], "ready");
+    let digest = r.server("fake").await["digest"].clone();
+
+    *r.host.deny.lock().unwrap() = true;
+    r.call("mcp__fake_echo", json!({})).await;
+    let denied = r.traced("mcp__fake_echo").await;
+    assert_eq!(denied["call"]["status"], "denied", "{denied}");
+    let capability = capability_of(&denied);
+    assert_eq!(capability["alias"], "fake");
+    assert_eq!(capability["scope"], "global");
+    assert_eq!(capability["origin"], "upstream");
+    assert_eq!(capability["transport"], "streamableHttp");
+    assert_eq!(capability["definitionDigest"], digest);
+    assert!(capability["schemaDigest"].is_string() && capability["runtimeGeneration"].is_u64());
+    assert!(!capability.to_string().contains(origin), "{capability}");
+
+    *r.host.deny.lock().unwrap() = false;
+    let failed = r
+        .call("mcp__fake_error", json!({"message": "bad s3cret-value"}))
+        .await;
+    assert_eq!(failed["isError"], true);
+    assert!(!failed.to_string().contains("s3cret-value"), "{failed}");
+    let trace = r.traced("mcp__fake_error").await;
+    assert_eq!(trace["call"]["status"], "failed", "{trace}");
+    assert_eq!(capability_of(&trace)["alias"], "fake");
+    let error = ok(
+        &r.w,
+        "trace.payload",
+        json!({"spanId": trace["call"]["spanId"], "kind": "error"}),
+    )
+    .await;
+    assert!(!error.to_string().contains("s3cret-value"), "{error}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_shadcn_publishers_tools_are_offered_called_and_lockable() {
+    let r = rig("cap-shadcn").await;
+    let registries = json!({"type": "array", "items": {"type": "string"}});
+    let object = |properties: Value, required: Value| {
+        json!({"$schema": "http://json-schema.org/draft-07/schema#", "type": "object",
+            "properties": properties, "required": required, "additionalProperties": false})
+    };
+    let search = object(
+        json!({"registries": registries, "query": {"type": "string"},
+            "limit": {"type": "number"}, "offset": {"type": "number"}}),
+        json!(["registries"]),
+    );
+    let items = object(json!({"items": registries}), json!(["items"]));
+    let tools: Vec<Value> = [
+        ("get_project_registries", object(json!({}), json!([]))),
+        ("list_items_in_registries", search.clone()),
+        ("search_items_in_registries", search.clone()),
+        ("view_items_in_registries", items.clone()),
+        ("get_item_examples_from_registries", search),
+        ("get_add_command_for_items", items),
+        ("get_audit_checklist", object(json!({}), json!([]))),
+    ]
+    .into_iter()
+    .map(|(name, schema)| json!({"name": name, "description": "shadcn", "inputSchema": schema}))
+    .collect();
+    let names: Vec<String> = tools
+        .iter()
+        .map(|t| format!("mcp__shadcn_{}", t["name"].as_str().unwrap()))
+        .collect();
+    let url = listing(json!(tools)).await;
+    r.ready("shadcn", http(&url)).await;
+    let listed = r.listed().await;
+    for name in &names {
+        assert!(listed.contains(name), "{name}: {listed:?}");
+    }
+    let answer = r
+        .call("mcp__shadcn_get_project_registries", json!({}))
+        .await;
+    assert_eq!(text_of(&answer), "button, card", "{answer}");
+
+    let locked = ok(&r.w, "capabilities.lock", json!({"alias": "shadcn"})).await;
+    assert_eq!(locked["key"], "mcpServer:shadcn");
+    assert_eq!(locked["scope"], "global");
+    assert_eq!(locked["path"], "capabilities.lock.json");
+    assert_eq!(
+        locked["entry"]["definitionDigest"],
+        r.server("shadcn").await["digest"]
+    );
+    assert_eq!(locked["entry"]["tools"].as_object().unwrap().len(), 7);
+    // What was written down is accepted back and keeps the server running.
+    let lock = file(
+        "global",
+        "capabilities.lock.json",
+        &json!({"schemaVersion": 1, "protocol": "2026-07-28",
+            "entries": {"mcpServer:shadcn": locked["entry"]}}),
+    );
+    r.sync(vec![servers(json!({"shadcn": http(&url)})), lock])
+        .await;
+    assert!(r.listed().await.contains(&names[0]));
+}
+
+/// Many servers and tools, with the published snapshot replaced while calls run. The measured latencies are written to
+/// `.local/blueprint-evidence/stress.md` when that directory exists.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn calls_keep_working_while_a_large_snapshot_is_replaced() {
+    const SERVERS: usize = 8;
+    const TOOLS: usize = 100;
+    const ROUNDS: usize = 6;
+    let r = rig("cap-stress").await;
+    let tools: Vec<Value> = (0..TOOLS)
+        .map(|i| {
+            json!({"name": format!("t{i}"), "description": "stress tool",
+                "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}}}})
+        })
+        .collect();
+    let mut entries = serde_json::Map::new();
+    for s in 0..SERVERS {
+        let mut definition = http(&listing(json!(tools)).await);
+        definition["toolCategories"] = json!({"t0": "read"});
+        entries.insert(format!("s{s}"), definition);
+    }
+    let base = servers(Value::Object(entries));
+    let started = std::time::Instant::now();
+    r.sync(vec![base.clone()]).await;
+    for s in 0..SERVERS {
+        r.trust(&format!("s{s}")).await;
+    }
+    for s in 0..SERVERS {
+        assert_eq!(r.connect(&format!("s{s}")).await["health"], "ready");
+        assert_eq!(r.server(&format!("s{s}")).await["counts"]["tools"], TOOLS);
+    }
+    let connected = started.elapsed();
+
+    let profile = file(
+        "global",
+        "profiles/all.json",
+        &json!({"schemaVersion": 1, "description": "d", "include": ["mcp__*"]}),
+    );
+    let mut calls_ms = Vec::new();
+    let mut syncs_ms = Vec::new();
+    for round in 0..ROUNDS {
+        let call = |s: usize| {
+            let r = &r;
+            async move {
+                let at = std::time::Instant::now();
+                let answer = r.call(&format!("mcp__s{s}_t0"), json!({})).await;
+                assert_eq!(text_of(&answer), "button, card", "{answer}");
+                at.elapsed().as_secs_f64() * 1000.0
+            }
+        };
+        let replace = async {
+            let mut files = vec![base.clone()];
+            if round % 2 == 0 {
+                files.push(profile.clone());
+            }
+            let at = std::time::Instant::now();
+            r.sync(files).await;
+            at.elapsed().as_secs_f64() * 1000.0
+        };
+        let (a, b, c, d, sync, e, f, g, h) = tokio::join!(
+            call(0),
+            call(1),
+            call(2),
+            call(3),
+            replace,
+            call(4),
+            call(5),
+            call(6),
+            call(7)
+        );
+        calls_ms.extend([a, b, c, d, e, f, g, h]);
+        syncs_ms.push(sync);
+    }
+    let summary = |name: &str, values: &mut Vec<f64>| {
+        values.sort_by(f64::total_cmp);
+        format!(
+            "| {name} | {} | {:.1} | {:.1} | {:.1} |\n",
+            values.len(),
+            values[values.len() / 2],
+            values[(values.len() * 95 / 100).min(values.len() - 1)],
+            values[values.len() - 1],
+        )
+    };
+    let report = format!(
+        "# Capability stress measurement\n\n{SERVERS} servers x {TOOLS} tools (loopback HTTP fakes), {} build. \
+         All {SERVERS} trusted and connected in {:.0} ms.\n\n\
+         | what | n | p50 ms | p95 ms | max ms |\n|---|---|---|---|---|\n{}{}",
+        if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        },
+        connected.as_secs_f64() * 1000.0,
+        summary("tools/call during replacement", &mut calls_ms),
+        summary("capabilities.sync replacing the snapshot", &mut syncs_ms),
+    );
+    println!("{report}");
+    let evidence =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.local/blueprint-evidence");
+    if evidence.is_dir() {
+        std::fs::write(evidence.join("stress.md"), report).unwrap();
+    }
+}
+
+impl Rig {
+    async fn sync_switched(&self, enabled: bool, files: Vec<Value>) {
+        ok(
+            &self.w,
+            "capabilities.sync",
+            json!({"seq": self.next(), "trusted": true, "enabled": enabled,
+                "roots": [{"index": 0, "name": "a", "path": self.root}],
+                "files": files, "problems": []}),
+        )
+        .await;
+    }
+
+    async fn until_listed(&self, name: &str) -> Vec<String> {
+        for _ in 0..200 {
+            let listed = self.listed().await;
+            if listed.iter().any(|t| t == name) {
+                return listed;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("{name} was never listed");
+    }
+
+    async fn snapshot(&self) -> Value {
+        ok(&self.w, "capabilities.snapshot", json!({})).await
+    }
+
+    async fn catalogued(&self, name: &str) -> Value {
+        let page = ok(&self.w, "capabilities.tools", json!({"origin": "all"})).await;
+        page["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["exposed"] == name)
+            .cloned()
+            .unwrap_or_else(|| panic!("no {name}: {page}"))
+    }
+}
+
+fn profile(name: &str, include: Value) -> Value {
+    file(
+        "global",
+        &format!("profiles/{name}.json"),
+        &json!({"schemaVersion": 1, "description": "d", "include": include}),
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn switching_capabilities_off_leaves_the_native_catalogue_and_on_restores_it() {
+    let r = rig("cap-switch").await;
+    let native = r.listed().await;
+    let url = shadcn().await;
+    let name = "mcp__shadcn_get_components";
+    r.ready("shadcn", http(&url)).await;
+    let files = vec![
+        servers(json!({"shadcn": http(&url)})),
+        profile("narrow", json!(["read_file", "mcp__*"])),
+    ];
+    r.sync(files.clone()).await;
+    ok(&r.w, "capabilities.profile.set", json!({"name": "narrow"})).await;
+    let narrowed = r.until_listed(name).await;
+    assert!(!narrowed.iter().any(|t| t == "write_file"), "{narrowed:?}");
+
+    r.sync_switched(false, files.clone()).await;
+    assert_eq!(r.listed().await, native);
+    let snap = r.snapshot().await;
+    assert_eq!(snap["servers"], json!([]), "{snap}");
+    assert_eq!(snap["definitions"], json!([]), "{snap}");
+    let gone = r.call(name, json!({})).await;
+    assert_ne!(text_of(&gone), "button, card", "{gone}");
+
+    // Trust was kept: the server connects again without being looked at again.
+    r.sync_switched(true, files).await;
+    assert_eq!(r.until_listed(name).await, narrowed);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_profile_narrows_native_and_upstream_tools_for_the_caller_it_is_chosen_for() {
+    let r = rig("cap-profile").await;
+    let url = shadcn().await;
+    let name = "mcp__shadcn_get_components";
+    r.ready("shadcn", http(&url)).await;
+    r.sync(vec![
+        servers(json!({"shadcn": http(&url)})),
+        profile("narrow", json!(["read_file"])),
+        profile("wide", json!(["*"])),
+    ])
+    .await;
+    r.until_listed(name).await;
+    let principal = r.snapshot().await["profile"]["principals"][0]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Somebody else's choice changes nothing for this caller.
+    ok(
+        &r.w,
+        "capabilities.profile.set",
+        json!({"name": "narrow", "principal": "someone:else"}),
+    )
+    .await;
+    assert!(r.listed().await.iter().any(|t| t == "write_file"));
+
+    ok(&r.w, "capabilities.profile.set", json!({"name": "wide"})).await;
+    ok(
+        &r.w,
+        "capabilities.profile.set",
+        json!({"name": "narrow", "principal": principal}),
+    )
+    .await;
+    let listed = r.listed().await;
+    for kept in ["read_file", "execute", "workspace_info", "approval_wait"] {
+        assert!(listed.iter().any(|t| t == kept), "{kept}: {listed:?}");
+    }
+    for dropped in ["write_file", name] {
+        assert!(
+            !listed.iter().any(|t| t == dropped),
+            "{dropped}: {listed:?}"
+        );
+    }
+    let snap = r.snapshot().await;
+    assert_eq!(snap["profile"]["active"], "wide", "{snap}");
+    assert_eq!(
+        snap["profile"]["byPrincipal"][&principal], "narrow",
+        "{snap}"
+    );
+    for (tool, args) in [
+        ("write_file", json!({"path": "a.txt", "content": "x"})),
+        (name, json!({})),
+    ] {
+        let refused = r.call(tool, args).await;
+        assert_eq!(refused["isError"], true, "{refused}");
+        assert!(text_of(&refused).contains("profile"), "{refused}");
+    }
+
+    let (execute, ()) = tokio::join!(
+        r.call(
+            "execute",
+            json!({"language": "py", "code": "pass", "sessionId": "s1"})
+        ),
+        async {
+            eventually(
+                || {
+                    r.host
+                        .execs
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .any(|e| e["tool"] == "execute")
+                },
+                "the eval call",
+            )
+            .await;
+            let op = r.host.execs.lock().unwrap()[0]["operationId"].clone();
+            let list = ok(&r.w, "eval.toolList", json!({"parentOperationId": op})).await;
+            assert!(!list.to_string().contains("\"write_file\""), "{list}");
+            assert!(!list.to_string().contains(name), "{list}");
+            let nested =
+                r.w.request(
+                    "eval.toolCall",
+                    json!({"parentOperationId": op, "requestId": "c1", "tool": name, "args": {}}),
+                )
+                .await;
+            assert_eq!(code(&nested), "UnsupportedCapability", "{nested:?}");
+            *r.host.ended.lock().unwrap() = true;
+        }
+    );
+    assert_eq!(execute["isError"], false, "{execute}");
+
+    ok(&r.w, "mcp.configure", json!({"mode": "code"})).await;
+    let found = r
+        .call("search", json!({"query": "shadcn components"}))
+        .await;
+    assert!(!found.to_string().contains(name), "{found}");
+
+    // The workspace's own choice is what the editor's catalogue shows.
+    ok(&r.w, "capabilities.profile.set", json!({"name": "narrow"})).await;
+    let hidden = r.catalogued("write_file").await;
+    assert_eq!(hidden["origin"], "native", "{hidden}");
+    assert_eq!(hidden["visible"], false, "{hidden}");
+    assert_eq!(hidden["hiddenBy"], "profile", "{hidden}");
+    assert_eq!(r.catalogued("read_file").await["visible"], true);
+    assert_eq!(r.catalogued(name).await["origin"], "upstream");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_session_can_only_switch_a_server_off_and_a_revealed_definition_is_reviewed_again() {
+    let r = rig("cap-session").await;
+    let url = shadcn().await;
+    let name = "mcp__shadcn_get_components";
+    r.ready("shadcn", http(&url)).await;
+    r.until_listed(name).await;
+
+    let off = json!({"alias": "shadcn", "disabled": true});
+    ok(&r.w, "capabilities.session.set", off).await;
+    assert!(!r.listed().await.iter().any(|t| t == name));
+    assert_eq!(r.server("shadcn").await["sessionDisabled"], true);
+    let entry = r.catalogued(name).await;
+    assert_eq!(entry["hiddenBy"], "sessionDisabled", "{entry}");
+    // The overlay holds across a sync of the same files.
+    let global = servers(json!({"shadcn": http(&url)}));
+    r.sync(vec![global.clone()]).await;
+    assert_eq!(r.server("shadcn").await["sessionDisabled"], true);
+    ok(
+        &r.w,
+        "capabilities.session.set",
+        json!({"alias": "shadcn", "disabled": false}),
+    )
+    .await;
+    r.until_listed(name).await;
+
+    // A project definition takes the global one's place, then goes away again.
+    let mut own = http(&url);
+    own["timeoutMs"] = json!(1234);
+    let project = file(
+        "project",
+        ".agents/mcp.json",
+        &json!({"schemaVersion": 1, "servers": {"shadcn": own}}),
+    );
+    r.sync(vec![global.clone(), project]).await;
+    r.trust("shadcn").await;
+    r.sync(vec![global]).await;
+    let view = r.server("shadcn").await;
+    assert_eq!(view["trust"], "untrusted", "{view}");
+    assert_eq!(view["health"], "stopped", "{view}");
+    assert!(!r.listed().await.iter().any(|t| t == name));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn servers_naming_one_credential_each_hold_their_own() {
+    let r = rig("cap-crossover").await;
+    let first = FakeHttp::start(Scenario::Modern).await.unwrap();
+    let second = FakeHttp::start(Scenario::Modern).await.unwrap();
+    let bearer = |url: &str| {
+        let mut definition = http(url);
+        definition["auth"] = json!({"type": "bearer", "credentialRef": "work"});
+        definition
+    };
+    r.sync(vec![servers(
+        json!({"one": bearer(&first.url), "two": bearer(&second.url)}),
+    )])
+    .await;
+    r.trust("one").await;
+    r.trust("two").await;
+    let set = |alias: &str, url: &str, secret: &str| {
+        json!({"credentialRef": "work", "alias": alias, "origin": url.trim_end_matches("/mcp"),
+            "kind": "bearer", "secret": secret})
+    };
+    ok(
+        &r.w,
+        "capabilities.credential.set",
+        set("one", &first.url, "first-secret"),
+    )
+    .await;
+    assert_eq!(r.connect("one").await["health"], "ready");
+    assert_eq!(r.connect("two").await["health"], "authRequired");
+    assert!(second.methods().is_empty());
+
+    ok(
+        &r.w,
+        "capabilities.credential.set",
+        set("two", &second.url, "second-secret"),
+    )
+    .await;
+    assert_eq!(r.connect("two").await["health"], "ready");
+    // Storing and forgetting one leaves the other as it was.
+    ok(
+        &r.w,
+        "capabilities.credential.clear",
+        json!({"credentialRef": "work", "alias": "two"}),
+    )
+    .await;
+    assert_eq!(r.server("one").await["health"], "ready");
+    assert_eq!(r.server("two").await["auth"]["credential"], "missing");
+    for (fake, secret) in [(&first, "first-secret"), (&second, "second-secret")] {
+        let expected = format!("Bearer {secret}");
+        assert!(
+            fake.requests()
+                .iter()
+                .all(|q| q.header("authorization") == Some(expected.as_str()))
+        );
+    }
 }

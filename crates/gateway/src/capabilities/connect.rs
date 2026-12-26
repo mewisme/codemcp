@@ -8,13 +8,14 @@ use codemcp_capability_config::ServerState;
 use codemcp_protocol::{ErrorCode, ProtocolError};
 use codemcp_upstream::oauth::{OAuthConfig, OAuthSession, Tokens};
 use codemcp_upstream::{
-    Connection, Limits, PromptDesc, ResourceDesc, ResourceTemplateDesc, ToolDesc, TransportSpec,
-    UpstreamError,
+    Connection, Limits, ListKind, PromptDesc, ResourceDesc, ResourceTemplateDesc, ToolDesc,
+    TransportSpec, UpstreamError,
 };
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 use tokio::sync::{Semaphore, watch};
 use tokio::task::AbortHandle;
+use tokio::time::Instant;
 
 /// Most servers connected (or connecting) at once.
 const MAX_CONNECTED: usize = 32;
@@ -24,9 +25,13 @@ const MAX_CALLS_PER_SERVER: usize = 8;
 const AUTO_ATTEMPTS: u32 = 4;
 /// Delay before the first retry; it doubles each time and is jittered to between half and all of it.
 const RETRY_BASE_MS: u64 = 500;
+/// A server that keeps announcing changes is listed again at most this often; announcements in between are coalesced.
+const RELIST_INTERVAL: Duration = Duration::from_secs(1);
+/// Shortest wait before a tool list is listed again because its `ttlMs` ran out, whatever shorter one a server names.
+const MIN_TTL_RELIST: Duration = Duration::from_secs(60);
 
 /// Everything a server lists.
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 pub(super) struct Listing {
     pub(super) tools: Vec<ToolDesc>,
     pub(super) resources: Vec<ResourceDesc>,
@@ -156,6 +161,14 @@ async fn drive(
     }
 }
 
+/// When the tool list is stale by the server's own `ttlMs`. A zero or missing hint schedules nothing: such a list is
+/// refreshed by an announced change or by the owner. The cache scope needs no handling, as a list is never shared
+/// beyond the connection that made it.
+fn stale_after(conn: &Connection) -> Option<Duration> {
+    let ttl = conn.cache_hint(ListKind::Tools)?.ttl?;
+    (!ttl.is_zero()).then(|| ttl.max(MIN_TTL_RELIST))
+}
+
 async fn watch_changes(
     hub: Weak<Hub>,
     conn: Arc<Connection>,
@@ -163,7 +176,22 @@ async fn watch_changes(
     alias: String,
     generation: u64,
 ) {
-    while changes.changed().await.is_ok() {
+    let mut next = Instant::now();
+    loop {
+        let stale = stale_after(&conn);
+        let expired = async {
+            match stale {
+                Some(ttl) => tokio::time::sleep(ttl).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            r = changes.changed() => if r.is_err() { break },
+            () = expired => {}
+        }
+        tokio::time::sleep_until(next).await;
+        changes.borrow_and_update();
+        next = Instant::now() + RELIST_INTERVAL;
         let Some(hub) = hub.upgrade() else { break };
         if !hub
             .capabilities
@@ -406,7 +434,9 @@ impl Capabilities {
                     www_authenticate: Some(challenge),
                 } = e
                 {
-                    inner_ref.challenges.insert(alias.to_owned(), challenge);
+                    inner_ref
+                        .challenges
+                        .insert((alias.to_owned(), s.identity.definition.clone()), challenge);
                 }
                 if retry { Step::Retry } else { Step::Done }
             }
@@ -439,8 +469,11 @@ impl Capabilities {
             return false;
         };
         s.checked_ms = now_ms();
+        let before = (s.health, s.reason.clone());
+        let mut relisted = false;
         let alive = match listed {
             Some(Ok(listing)) => {
+                relisted = listing != s.listing;
                 (s.health, s.reason, s.listing) = (Health::Ready, None, listing);
                 true
             }
@@ -462,8 +495,11 @@ impl Capabilities {
                 false
             }
         };
-        self.republish(&mut inner);
-        self.announce(hub, inner);
+        // Nothing is published or broadcast for a list that says what it said before.
+        if relisted || before != (s.health, s.reason.clone()) {
+            self.republish(&mut inner);
+            self.announce(hub, inner);
+        }
         alive
     }
 

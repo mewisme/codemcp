@@ -1,14 +1,71 @@
-//! What the definitions give a session besides tools: the rules, skill filter and agents in force
+//! What the definitions give a session besides tools: the profiles in force, the rules, skill filter and agents
 //! (`capabilities.effective`) and the owner's prompts, offered as MCP prompts named `user__<name>`. All of it is inert
-//! text; project definitions of a workspace the editor does not trust are left out.
+//! text; project definitions of a workspace the editor does not trust are left out. A profile only narrows.
 
-use super::{Capabilities, WindowSnapshot, printable};
-use codemcp_capability_config::{Prompt, Resolved, Scope, Selectable, ServerState, render_prompt};
+use super::{Capabilities, Inner, MAX_PRINCIPALS, WindowSnapshot, printable};
+use codemcp_capability_config::{
+    Agent, Prompt, Resolution, Resolved, Scope, Selectable, ServerState, render_prompt,
+};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 /// The prefix of the owner's prompts.
 const PREFIX: &str = "user__";
+
+/// Tools no profile takes away: finding tools, running code, waiting for a decision and knowing the workspace.
+const ALWAYS: [&str; 4] = ["search", "execute", "approval_wait", "workspace_info"];
+
+/// Whether the default profiles and `active` keep the tool `name`, or the upstream prompt or resource behind the
+/// synthetic `name` of its definition.
+fn keeps(resolution: &Resolution, active: Option<&str>, name: &str) -> bool {
+    if let Some(prompt) = name.strip_prefix("mcp__prompt/") {
+        return resolution.allows(active, Selectable::Prompt, prompt);
+    }
+    if let Some(rest) = name.strip_prefix("mcp__resource/codemcp://mcp/") {
+        // Profiles keep or drop a server's resources as a whole, under `mcp__<alias>_resources`.
+        let alias = rest.split('/').next().unwrap_or_default();
+        let group = codemcp_capability_config::exposed_tool_name(alias, "resources", &|_| false);
+        return resolution.allows(active, Selectable::Tool, &group);
+    }
+    resolution.allows(active, Selectable::Tool, name)
+}
+
+/// Whether the profiles in force for `chosen` and every one of `also` keep `name`.
+pub(super) fn shown(
+    snap: &WindowSnapshot,
+    chosen: Option<&str>,
+    also: &[String],
+    name: &str,
+) -> bool {
+    !snap.enabled
+        || ALWAYS.contains(&name)
+        || crate::managed_authority::is_child_tool(name)
+        || (keeps(&snap.resolution, chosen, name)
+            && also
+                .iter()
+                .all(|p| keeps(&snap.resolution, Some(p.as_str()), name)))
+}
+
+impl Inner {
+    /// The profile the window chose for `principal`: its own, or else the workspace's.
+    pub(super) fn selected(&self, window: &str, principal: Option<&str>) -> Option<&str> {
+        let selection = self.profiles.get(window)?;
+        principal
+            .and_then(|p| selection.principals.get(p))
+            .or(selection.workspace.as_ref())
+            .map(String::as_str)
+    }
+
+    fn seen(&mut self, principal: &str) {
+        if principal.is_empty() || self.principals.iter().any(|p| p == principal) {
+            return;
+        }
+        if self.principals.len() >= MAX_PRINCIPALS {
+            self.principals.remove(0);
+        }
+        self.principals.push(principal.to_owned());
+    }
+}
 
 fn readable(scope: Scope, trusted: bool) -> bool {
     trusted || !matches!(scope, Scope::Project | Scope::ProjectLocal)
@@ -99,13 +156,47 @@ fn prompts<'a>(
 }
 
 impl Capabilities {
+    /// Whether the profiles in force keep the tool `name` for the caller `principal`, further narrowed by the profiles
+    /// `also` a managed agent is bound to.
+    pub(crate) fn permits(&self, principal: &str, name: &str, also: &[String]) -> bool {
+        let mut inner = self.lock();
+        inner.seen(principal);
+        let Some(window) = inner.active.as_ref().map(|a| a.window.as_str()) else {
+            return true;
+        };
+        inner
+            .windows
+            .get(window)
+            .is_none_or(|snap| shown(snap, inner.selected(window, Some(principal)), also, name))
+    }
+
+    /// The profile in force for `principal` in the active workspace: what an agent it starts is bound to.
+    pub(crate) fn profile_of(&self, principal: &str) -> Option<String> {
+        let inner = self.lock();
+        let window = &inner.active.as_ref()?.window;
+        inner.windows.get(window).filter(|s| s.enabled)?;
+        inner.selected(window, Some(principal)).map(str::to_owned)
+    }
+
+    /// The agent definition `name` of the active workspace.
+    pub(crate) fn agent_definition(&self, name: &str) -> Option<Agent> {
+        let inner = self.lock();
+        let snap = inner.active_snapshot().filter(|s| !s.broken)?;
+        let found = snap.resolution.agents.iter().find(|a| {
+            a.name == name
+                && a.state == ServerState::Effective
+                && readable(a.source.scope, snap.trusted)
+        })?;
+        found.value.clone()
+    }
+
     /// `capabilities.effective`: for the window's own sources, whether or not it holds the workspace.
     pub(super) fn effective(&self, window: &str) -> Value {
         let inner = self.lock();
         let Some(snap) = inner.windows.get(window) else {
             return json!({"revision": self.revision(&inner), "rules": [], "skills": null, "agents": []});
         };
-        let active = inner.profiles.get(window).map(String::as_str);
+        let active = inner.selected(window, None);
         let rules: Vec<Value> = snap
             .resolution
             .rules
@@ -148,12 +239,12 @@ impl Capabilities {
     }
 
     /// The owner's prompts of the active workspace, as `prompts/list` shows them.
-    pub(crate) fn user_prompts(&self) -> Vec<Value> {
+    pub(crate) fn user_prompts(&self, principal: &str) -> Vec<Value> {
         let inner = self.lock();
         let (Some(active), Some(snap)) = (&inner.active, inner.active_snapshot()) else {
             return Vec::new();
         };
-        let profile = inner.profiles.get(&active.window).map(String::as_str);
+        let profile = inner.selected(&active.window, Some(principal));
         prompts(snap, profile)
             .filter(|_| snap.trusted)
             .map(|(r, p)| {
@@ -174,6 +265,7 @@ impl Capabilities {
     /// Renders one of them: its description and text. `None` when there is no such prompt.
     pub(crate) fn user_prompt(
         &self,
+        principal: &str,
         name: &str,
         args: &BTreeMap<String, String>,
     ) -> Option<Result<(String, String), String>> {
@@ -181,7 +273,7 @@ impl Capabilities {
         let inner = self.lock();
         let active = inner.active.as_ref()?;
         let snap = inner.active_snapshot().filter(|s| s.trusted)?;
-        let profile = inner.profiles.get(&active.window).map(String::as_str);
+        let profile = inner.selected(&active.window, Some(principal));
         let (_, p) = prompts(snap, profile).find(|(r, _)| r.name == name)?;
         Some(
             render_prompt(p, args)

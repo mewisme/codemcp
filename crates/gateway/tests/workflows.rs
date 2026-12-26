@@ -20,6 +20,9 @@ struct Host {
     hold: Mutex<bool>,
     /// Paths whose execution fails.
     broken: Mutex<Vec<String>>,
+    /// How long an execution takes, and how many ran at once at most.
+    takes_ms: Mutex<u64>,
+    running: Mutex<(usize, usize)>,
 }
 
 fn responder(h: Arc<Host>) -> Responder {
@@ -46,6 +49,14 @@ fn responder(h: Arc<Host>) -> Responder {
                 return Some(Ok(json!({"structuredContent": {"resources": []}})));
             }
             h.execs.lock().unwrap().push(e.payload.clone());
+            let takes = *h.takes_ms.lock().unwrap();
+            {
+                let mut running = h.running.lock().unwrap();
+                running.0 += 1;
+                running.1 = running.1.max(running.0);
+            }
+            std::thread::sleep(Duration::from_millis(takes));
+            h.running.lock().unwrap().0 -= 1;
             let path = e.payload["args"]["path"].as_str().unwrap_or_default();
             if h.broken.lock().unwrap().iter().any(|p| p == path) {
                 return Some(Err((
@@ -55,7 +66,8 @@ fn responder(h: Arc<Host>) -> Responder {
             }
             Some(Ok(json!({
                 "content": [{"type": "text", "text": format!("{} {path}", e.payload["tool"].as_str().unwrap())}],
-                "structuredContent": {"path": path},
+                // `pointer.txt` answers with the name of a credential file.
+                "structuredContent": {"path": if path == "pointer.txt" { ".env" } else { path }},
             })))
         }
         _ => Some(Ok(json!({}))),
@@ -446,7 +458,8 @@ async fn a_profile_hides_composites_it_does_not_include() {
     assert!(listed.contains(&"custom__a".to_owned()), "{listed:?}");
     assert!(!listed.contains(&"custom__b".to_owned()), "{listed:?}");
     let hidden = r.call("custom__b").await;
-    assert!(hidden.get("content").is_none(), "{hidden}");
+    assert_eq!(hidden["isError"], true, "{hidden}");
+    assert!(hidden.to_string().contains("profile"), "{hidden}");
     assert!(r.executed().is_empty());
 }
 
@@ -482,4 +495,120 @@ async fn stopping_a_run_withdraws_its_step_and_runs_nothing_further() {
     *r.host.hold.lock().unwrap() = false;
     assert!(result.to_string().contains("cancelled"), "{result}");
     assert!(r.executed().is_empty(), "{:?}", r.executed());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dropped_request_cancels_its_run() {
+    let r = rig("wf-dropped").await;
+    r.sync(vec![workflow(
+        "write",
+        json!([step("write", "write_file", &[])]),
+    )])
+    .await;
+    r.trust(&["workflow__write"]).await;
+    r.mode("ask").await;
+    *r.host.hold.lock().unwrap() = true;
+    tokio::select! {
+        answer = r.call("workflow__write") => panic!("answered: {answer}"),
+        () = eventually(|| !r.host.prompts.lock().unwrap().is_empty(), "a prompt") => {}
+    }
+    let mut open = true;
+    for _ in 0..100 {
+        let ops = ok(&r.w, "operations.list", json!({})).await;
+        open = ops["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|o| o["tool"] == "workflow__write" && o["state"] == "running");
+        if !open {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(!open, "the run goes on without a caller");
+    *r.host.hold.lock().unwrap() = false;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(r.executed().is_empty(), "{:?}", r.executed());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn steps_run_at_most_max_concurrency_at_once_and_within_the_time_limit() {
+    let r = rig("wf-limits").await;
+    let steps: Vec<Value> = ["a", "b", "c", "d"]
+        .iter()
+        .map(|id| step(id, "read_file", &[]))
+        .collect();
+    let limited = |name: &str, extra: Value| {
+        let mut definition = json!({"schemaVersion": 1, "description": "d", "inputSchema": schema(),
+            "steps": steps});
+        definition
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        file(&format!("workflows/{name}.json"), &definition)
+    };
+    r.sync(vec![
+        limited("pair", json!({"maxConcurrency": 2})),
+        limited("short", json!({"timeoutMs": 500})),
+    ])
+    .await;
+    r.trust(&["workflow__pair", "workflow__short"]).await;
+    let snap = r.snapshot().await;
+    let reviewed = snap["definitions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["exposed"] == "workflow__pair")
+        .unwrap();
+    assert_eq!(reviewed["review"]["maxConcurrency"], 2, "{reviewed}");
+    assert_eq!(reviewed["review"]["steps"][0]["tool"], "read_file");
+
+    *r.host.takes_ms.lock().unwrap() = 200;
+    let done = r.call("workflow__pair").await;
+    assert_eq!(done["isError"], false, "{done}");
+    assert_eq!(r.host.running.lock().unwrap().1, 2);
+
+    *r.host.takes_ms.lock().unwrap() = 1500;
+    let late = r.call("workflow__short").await;
+    assert_eq!(late["isError"], true, "{late}");
+    assert!(late.to_string().contains("ran out of time"), "{late}");
+    assert_eq!(r.executed().len(), 5, "no step starts after the deadline");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_step_that_reaches_a_credential_file_keeps_the_report_out_of_the_trace() {
+    let r = rig("wf-withheld").await;
+    let mut second = step("b", "read_file", &["a"]);
+    second["arguments"] = json!({"path": {"$step": "a", "pointer": "/path"}});
+    r.sync(vec![workflow(
+        "follow",
+        json!([step("a", "read_file", &[]), second]),
+    )])
+    .await;
+    r.trust(&["workflow__follow"]).await;
+    let done = r
+        .rpc(
+            None,
+            "tools/call",
+            Some("workflow__follow"),
+            json!({"name": "workflow__follow", "arguments": {"path": "pointer.txt"}}),
+        )
+        .await
+        .1;
+    assert_eq!(done["result"]["isError"], false, "{done}");
+    for _ in 0..100 {
+        let list = ok(
+            &r.w,
+            "trace.list",
+            json!({"scope": "all", "tool": "workflow__follow"}),
+        )
+        .await;
+        let state = &list["calls"][0]["output"]["state"];
+        if state.is_string() && state != "pending" {
+            assert_eq!(state, "omitted_sensitive", "{list}");
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the run was never traced");
 }
