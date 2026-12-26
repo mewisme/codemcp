@@ -86,7 +86,7 @@ describe("the Control Center layout contract", () => {
   });
 
   it("draws no contrast border around a link button, which has no padding to hold one", () => {
-    expect(css("console.css")).toContain('.cc-shell [data-slot="button"]:not(.cc-link) { border: 1px solid var(--ds-line); }');
+    expect(css("console.css")).toContain(':is(.cc-shell, .cm-editor) [data-slot="button"]:not(.cc-link) { border: 1px solid var(--ds-line); }');
   });
 
   it("reserves no scrollbar strip in the sidebar and keeps the state glyph off its text", () => {

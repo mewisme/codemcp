@@ -202,12 +202,14 @@ export function createMcpServerAdapter(d: McpServerDeps): EditorAdapter<McpServe
       if (next === file.text) return refuse(t("capabilities.nothing_to_change"));
       const signature = JSON.stringify([key, id, file.revision, next]);
       if (!confirmed || reviewed.get(target) !== signature) {
+        // A confirmation of something that no longer holds: the new review says why it is being asked again.
+        const moved = confirmed && reviewed.has(target);
         reviewed.set(target, signature);
         return {
           type: "review",
           review: {
             title: editing ? t("capabilities.edit.title", { name: id }) : t("capabilities.add.confirm_title", { name: id, destination: found.label }),
-            note: editing ? t("capabilities.edit.impact") : t("capabilities.add.impact"),
+            note: [moved ? t("capabilities.source_changed") : "", editing ? t("capabilities.edit.impact") : t("capabilities.add.impact")].filter(Boolean).join(" "),
             rows: [{ label: t("editor.mcp.row_file"), current: file.text === null ? t("editor.mcp.new_file") : found.file, proposed: found.file, changed: file.text === null }],
             pre: lineDiff(file.text, next),
             confirmLabel: t("capabilities.write"),
