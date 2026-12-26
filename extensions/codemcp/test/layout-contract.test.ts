@@ -89,6 +89,11 @@ describe("the Control Center layout contract", () => {
     expect(css("console.css")).toContain('.cc-shell [data-slot="button"]:not(.cc-link) { border: 1px solid var(--ds-line); }');
   });
 
+  it("reserves no scrollbar strip in the sidebar and keeps the state glyph off its text", () => {
+    expect(css("sidebar.css")).toContain("html { scrollbar-gutter: auto; }");
+    expect(css("sidebar.css")).toContain(".sb-sub { display: flex; column-gap: 4px;");
+  });
+
   it("switches the endpoint form at the same width as the lists", () => {
     expect([...css("endpoints.css").matchAll(/@media \(max-width: (\d+)px\)/g)].map((m) => Number(m[1]))).toEqual([SPLIT_MIN - 1]);
   });

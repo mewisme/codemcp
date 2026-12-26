@@ -2,6 +2,9 @@
    Structure is type, alignment and one hairline between sections. Secondary controls appear on hover and keyboard focus,
    and are always shown where there is no hover. */
 
+/* A narrow view cannot spare a reserved scrollbar strip: rows and hairlines reach its edge until it really scrolls. */
+html { scrollbar-gutter: auto; }
+
 body {
   padding: 0;
   overflow-x: hidden;
@@ -52,11 +55,11 @@ body {
 .sb-title:focus-visible::after { outline: 1px solid var(--ds-focus); outline-offset: -1px; }
 /* The second line: state and provider cut off together (status first), with the next step at its end. */
 .sb-line { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; min-width: 0; font-size: var(--ds-text-s); line-height: 17px; }
-.sb-sub { display: flex; flex: 1 1 0; max-width: 100%; color: var(--ds-text-3); white-space: nowrap; }
+.sb-sub { display: flex; column-gap: 4px; flex: 1 1 0; max-width: 100%; color: var(--ds-text-3); white-space: nowrap; }
 /* The state is kept whole (the next step wraps below before it is cut); the provider gives way first. */
 .sb-status { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .sb-meta { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; contain: inline-size; }
-.sb-meta::before { content: "\00B7"; margin-inline: 5px; }
+.sb-meta::before { content: "\00B7"; margin-inline: 1px 5px; }
 /* With no next step beside it, a long state (Vietnamese runs longer) wraps instead of being cut. */
 .sb-line:not(:has(.sb-inline)) .sb-status { white-space: normal; }
 .sb-row[data-tone="warn"] .sb-status, .sb-row[data-tone="warn"] .sb-state { color: var(--ds-warning); }
