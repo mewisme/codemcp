@@ -17,3 +17,4 @@ function hash(value: string): string {
 export const changeKey = (f: { root: number | string; path: string }): string => `${f.root}:${f.path}`;
 export const changeWire = (f: { root: number | string; path: string }): string => `file.${hash(changeKey(f))}`;
 export const clientWire = (principal: string): string => `client.${hash(principal)}`;
+export const modelWire = (endpoint: string, model: string): string => `model.${hash(`${endpoint}:${model}`)}`;

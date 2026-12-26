@@ -10,7 +10,8 @@ export interface PlansFlowUi {
   /** A yes/no question: `true` only when the person chose `button`. */
   confirm(message: string, detail: string, button: string): Promise<boolean>;
   /** A question for text: the typed value, or `undefined` when cancelled. */
-  input(o: { title: string; prompt: string }): Promise<string | undefined>;
+  /** A comment of several lines; `submit` labels the sending button. */
+  input(o: { title: string; prompt: string; submit: string }): Promise<string | undefined>;
   /** Chooses one plan (a Command Palette run that named none). */
   pickPlan(plans: PlanSummary[], placeholder: string): Promise<string | undefined>;
   copy(text: string): Promise<void>;
@@ -71,7 +72,7 @@ export async function commentPlan(d: PlansFlowDeps, arg: string | undefined): Pr
   const planId = await choosePlan(d, arg, (p) => !p.archived, t("ui.plans_flow.comment_on_which_plan"));
   if (planId === undefined) return;
   const { call } = bound(d);
-  const text = await d.ui.input({ title: t("ui.plans_flow.comment_on_the_plan"), prompt: t("ui.plans_flow.the_agent_reads_your_comment_with_the_plan") });
+  const text = await d.ui.input({ title: t("ui.plans_flow.comment_on_the_plan"), prompt: t("ui.plans_flow.the_agent_reads_your_comment_with_the_plan"), submit: t("presentation.plans_page.add_comment") });
   if (text === undefined || text.trim() === "") return;
   await change(d, () => call("comment", { planId, text: text.trim().slice(0, 4000) }), t("ui.plans_flow.comment_added"));
 }
@@ -87,7 +88,7 @@ export async function rejectPlan(d: PlansFlowDeps, arg: string | undefined): Pro
   const planId = await choosePlan(d, arg, (p) => p.status === "in_review", t("ui.plans_flow.send_back_which_plan"));
   if (planId === undefined) return;
   const { call } = bound(d);
-  const comment = await d.ui.input({ title: t("ui.plans_flow.send_the_plan_back_to_draft"), prompt: t("ui.plans_flow.tell_the_agent_what_to_change_optional_press_escape_to_cancel") });
+  const comment = await d.ui.input({ title: t("ui.plans_flow.send_the_plan_back_to_draft"), prompt: t("ui.plans_flow.tell_the_agent_what_to_change_optional_press_escape_to_cancel"), submit: t("presentation.plans_page.reject") });
   if (comment === undefined) return;
   await change(d, () => call("reject", { planId, ...(comment.trim() !== "" ? { comment: comment.trim().slice(0, 4000) } : {}) }), t("ui.plans_flow.sent_back_to_draft"));
 }

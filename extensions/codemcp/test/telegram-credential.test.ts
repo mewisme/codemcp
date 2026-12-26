@@ -2,8 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ProtocolError } from "@codemcp/protocol";
 import { TELEGRAM_TOKEN_SECRET, TelegramCredential } from "../src/ui/telegram-credential.js";
 import { PairingFeed } from "../src/ui/telegram-pairing.js";
-import { FIELD_BY_ID, FORM_BY_ID, checkSecret } from "../src/ui/forms/registry.js";
-import { decodeFormSubmit } from "../src/ui/forms/decode.js";
+import { FIELD_BY_ID, checkSecret } from "../src/ui/forms/registry.js";
 import { parsePairingView, parseStatus, type PairingView, type TelegramStatus } from "../src/ui/telegram.js";
 import { BOT_TOKEN, PAIRING, STATUS } from "./support/telegram.js";
 
@@ -25,14 +24,9 @@ function rig(over: { attached?: boolean; failWith?: Error } = {}) {
 }
 
 describe("the bot token", () => {
-  it("lives under one fixed secret key and is a secret field a page cannot redirect", () => {
+  it("lives under one fixed secret key, is no form field, and only a bot token shape is accepted", () => {
     expect(TELEGRAM_TOKEN_SECRET).toBe("codemcp.telegram.botToken");
-    const f = FIELD_BY_ID.get("telegram.botToken");
-    expect(f?.kind).toBe("secret");
-    expect(f?.storage).toEqual({ kind: "secret", secret: "telegram.botToken" });
-    expect(FORM_BY_ID.get("telegram.config")?.fields).toEqual(["telegram.botToken"]);
-    // A page names only the field id; a secret key name, or a setting key for the token, is not a field.
-    expect(decodeFormSubmit({ type: "form.submit", formId: "telegram.config", schemaVersion: 1, revision: "r", mode: "all", changes: {}, secrets: { "codemcp.telegram.botToken": { op: "replace", value: "x", base: "b" } } })).toBeUndefined();
+    expect(FIELD_BY_ID.has("telegram.botToken")).toBe(false);
     expect(checkSecret("telegram.botToken", BOT_TOKEN)).toBeUndefined();
     for (const bad of ["", "no-colon-here", "123:short", "abc:DEFGHIJKLMN", `${BOT_TOKEN} x`, "123456:" + "a".repeat(200)]) expect(checkSecret("telegram.botToken", bad), bad).toBeDefined();
   });

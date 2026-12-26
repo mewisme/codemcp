@@ -90,7 +90,7 @@ export function pageOf(route: Route, st: UiState, v: ViewState, forms: Forms = n
       case "managed": return [agentTabs("managed", st.agents?.length), ...managedBlocks(st)];
       case "backends": return backendsBlocks(st, v.backendsTab, forms, v.endpointsView);
       case "browser": return browserBlocks(st, v.browserTab, forms);
-      case "telegram": return telegramBlocks(st, v.telegramTab, forms, eph, v.telegramActivityType);
+      case "telegram": return telegramBlocks(st, v.telegramTab, eph, v.telegramActivityType);
       case "connections": return connectionsBlocks(st, v.connTab, forms);
       case "authentication": return authenticationBlocks(st, v.authTab, v.tokens, v.authForm);
       case "settings": return settingsBlocks(v.settingsQuery, forms, st.snapshot, modeWords(policyView(st)));

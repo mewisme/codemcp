@@ -10,14 +10,14 @@ export const DETAIL_ROUTES = ["managed.detail", "tools.call"] as const;
 export type DetailRoute = (typeof DETAIL_ROUTES)[number];
 export const isDetailRoute = (v: unknown): v is DetailRoute => typeof v === "string" && (DETAIL_ROUTES as readonly string[]).includes(v);
 
-export type TargetKind = "agent" | "account" | "operation" | "mode" | "grant" | "oauthClient" | "managedAgent" | "backend" | "endpoint" | "endpointTemplate" | "endpointAccount" | "change" | "asset" | "kernel" | "log" | "tracePayload" | "tgRequest" | "tgAccount" | "tgAccountRole" | "tgAccountCap" | "tgFeature" | "tgLanguage" | "tgNotifyEvent" | "tgNotifyLevel" | "tgNotifyMode" | "browserProfile" | "browserGrant" | "browserSession" | "browserTab" | "plan" | "planDecision" | "planComment" | "planSession" | "releaseAction" | "mcpClient" | "capServer" | "capDefinition" | "capBundle";
+export type TargetKind = "agent" | "account" | "operation" | "mode" | "grant" | "oauthClient" | "managedAgent" | "backend" | "endpoint" | "endpointTemplate" | "endpointAccount" | "endpointModel" | "change" | "asset" | "kernel" | "log" | "tracePayload" | "tgRequest" | "tgAccount" | "tgAccountRole" | "tgAccountCap" | "tgFeature" | "tgLanguage" | "tgNotifyEvent" | "tgNotifyLevel" | "tgNotifyMode" | "browserProfile" | "browserGrant" | "browserSession" | "browserTab" | "plan" | "planDecision" | "planComment" | "planSession" | "releaseAction" | "mcpClient" | "capServer" | "capDefinition" | "capBundle" | "capCaller";
 /** The permission presets the gateway knows (`policy.get` lists the same ids); a button may name only one of these. */
 export const MODE_IDS = ["read_only", "ask", "auto_execute", "trusted_workspace", "full_control"] as const;
 export type ModeId = (typeof MODE_IDS)[number];
 export const isModeId = (v: unknown): v is ModeId => typeof v === "string" && (MODE_IDS as readonly string[]).includes(v);
 export type ActionSpec =
   | { kind: "command"; command: string; target?: TargetKind }
-  | { kind: "ui"; ui: "copy-mcp-url" | "select-agent" | "filter-agents" | "filter-activity" | "select-trace" | "trace-tab" | "trace-status" | "trace-scope" | "trace-live" | "trace-more" | "select-operation" | "filter-operation-kind" | "filter-operation-state" | "filter-operation-caller" | "operation-tab" | "runtimes-tab" | "oauth-page" | "select-managed" | "auth-tab" | "backends-tab" | "connections-tab" | "telegram-tab" | "browser-tab" | "telegram-activity-filter" | "telegram-activity-page" | "select-plan" | "plans-tab" | "permissions-preview" | "permissions-compare" | "tokens" | "endpoints-nav" | "capabilities-tab" | "capabilities-select" };
+  | { kind: "ui"; ui: "copy-mcp-url" | "select-agent" | "filter-agents" | "filter-activity" | "select-trace" | "trace-tab" | "trace-status" | "trace-scope" | "trace-live" | "trace-more" | "select-operation" | "filter-operation-kind" | "filter-operation-state" | "filter-operation-caller" | "operation-tab" | "runtimes-tab" | "oauth-page" | "select-managed" | "auth-tab" | "backends-tab" | "connections-tab" | "telegram-tab" | "browser-tab" | "telegram-activity-filter" | "telegram-activity-page" | "select-plan" | "plans-tab" | "permissions-preview" | "permissions-compare" | "tokens" | "endpoints-nav" | "capabilities-tab" | "capabilities-select" | "capabilities-definition" | "editor" };
 
 const cmd = (command: string, target?: TargetKind): ActionSpec => (target ? { kind: "command", command, target } : { kind: "command", command });
 
@@ -136,10 +136,18 @@ export const ACTIONS = {
   "backends.addPathDeny": cmd("codemcp.backends.addPathDeny"),
   "backends.removePathDeny": cmd("codemcp.backends.removePathDeny"),
   "backends.endpoint.add": cmd("codemcp.backends.endpoint.add"),
+  "backends.endpoint.addForBackend": cmd("codemcp.backends.endpoint.addForBackend", "backend"),
+  "backends.endpoint.addFrom": cmd("codemcp.backends.endpoint.addFrom", "endpointTemplate"),
+  "backends.endpoint.headers": cmd("codemcp.backends.endpoint.headers", "endpoint"),
+  "backends.account.setLimit": cmd("codemcp.backends.account.setLimit", "endpointAccount"),
+  "backends.template.add": cmd("codemcp.backends.template.add"),
+  "backends.template.edit": cmd("codemcp.backends.template.edit", "endpointTemplate"),
   "backends.endpoint.edit": cmd("codemcp.backends.endpoint.edit", "endpoint"),
   "backends.endpoint.test": cmd("codemcp.backends.endpoint.test", "endpoint"),
   "backends.endpoint.discover": cmd("codemcp.backends.endpoint.discover", "endpoint"),
   "backends.endpoint.addModel": cmd("codemcp.backends.endpoint.addModel", "endpoint"),
+  "backends.model.edit": cmd("codemcp.backends.model.edit", "endpointModel"),
+  "backends.model.remove": cmd("codemcp.backends.model.remove", "endpointModel"),
   "backends.endpoint.addAccount": cmd("codemcp.backends.endpoint.addAccount", "endpoint"),
   "backends.endpoint.remove": cmd("codemcp.backends.endpoint.remove", "endpoint"),
   "backends.account.setKey": cmd("codemcp.backends.account.setKey", "endpointAccount"),
@@ -201,6 +209,7 @@ export const ACTIONS = {
   "capabilities.definition.revoke": cmd("codemcp.capabilities.revokeDefinition", "capDefinition"),
   "capabilities.definition.open": cmd("codemcp.capabilities.openDefinition", "capDefinition"),
   "capabilities.profile.select": cmd("codemcp.capabilities.selectProfile"),
+  "capabilities.profile.forCaller": cmd("codemcp.capabilities.selectProfile", "capCaller"),
   "capabilities.catalog.search": cmd("codemcp.capabilities.searchCatalog"),
   "capabilities.bundle.apply": cmd("codemcp.capabilities.applyBundle", "capDefinition"),
   "capabilities.bundle.applyFile": cmd("codemcp.capabilities.applyBundleFile"),
@@ -211,6 +220,7 @@ export const ACTIONS = {
   "capabilities.bundle.remove": cmd("codemcp.capabilities.removeBundle", "capBundle"),
   "ui.capabilities.tab": { kind: "ui", ui: "capabilities-tab" },
   "ui.capabilities.select": { kind: "ui", ui: "capabilities-select" },
+  "ui.capabilities.definition": { kind: "ui", ui: "capabilities-definition" },
   "ui.agent.select": { kind: "ui", ui: "select-agent" },
   "ui.agent.filter": { kind: "ui", ui: "filter-agents" },
   "ui.activity.filter": { kind: "ui", ui: "filter-activity" },
@@ -231,12 +241,15 @@ export const ACTIONS = {
   "ui.auth.tab": { kind: "ui", ui: "auth-tab" },
   "ui.tokens.new": { kind: "ui", ui: "tokens" },
   "ui.tokens.edit": { kind: "ui", ui: "tokens" },
-  "ui.tokens.close": { kind: "ui", ui: "tokens" },
   "ui.tokens.filter": { kind: "ui", ui: "tokens" },
   "ui.tokens.revoke": { kind: "ui", ui: "tokens" },
   "ui.tokens.delete": { kind: "ui", ui: "tokens" },
   "ui.tokens.legacy": { kind: "ui", ui: "tokens" },
   "ui.tokens.reset": { kind: "ui", ui: "tokens" },
+  "ui.editor.resume": { kind: "ui", ui: "editor" },
+  "ui.editor.discard": { kind: "ui", ui: "editor" },
+  "ui.named.edit": { kind: "ui", ui: "editor" },
+  "ui.editor.routing": { kind: "ui", ui: "editor" },
   "ui.permissions.preview": { kind: "ui", ui: "permissions-preview" },
   "ui.connections.tab": { kind: "ui", ui: "connections-tab" },
   "connections.copyUrl": { kind: "ui", ui: "copy-mcp-url" },
@@ -274,6 +287,8 @@ export interface Button {
   disabledReason?: string;
   /** Parts of one split button name the same group and are drawn joined; buttons without one always stand apart. */
   group?: string;
+  /** Heading of the folded menu part this item belongs to; neighbours with the same one are drawn together. */
+  section?: string;
   /** The choice in force: announced as pressed and drawn selected, not faded. */
   pressed?: boolean;
 }

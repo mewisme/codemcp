@@ -46,6 +46,16 @@ describe("a hostile snapshot", () => {
   });
 });
 
+describe("a diagnostic's link", () => {
+  it("goes to the server whose pointer it is, never to one whose id is only a prefix", () => {
+    const server = (id: string): Record<string, unknown> => rawServer({ id, alias: id, source: { scope: "project", root: 0, path: ".agents/mcp.json", pointer: `/servers/${id}` } });
+    const at = (pointer: string): Record<string, unknown> => ({ severity: "error", code: "invalid", message: pointer, path: ".agents/mcp.json", pointer });
+    const s = st({ servers: [server("web"), server("web-2")], diagnostics: [at("/servers/web_2"), at("/servers/web-2"), at("/servers/web/url")] });
+    const rows = flat(page(s, { capTab: "diagnostics" }).blocks).flatMap((b) => (b.t === "rows" ? b.items : []));
+    expect(rows.map((r) => r.go?.target)).toEqual([undefined, "web-2", "web"]);
+  });
+});
+
 describe("no secret reaches the page", () => {
   it("masks credentials a target could carry", () => {
     expect(safeTarget("https://user:pa55@host.example/x?token=abc123&q=1")).not.toMatch(/pa55|abc123|user/);

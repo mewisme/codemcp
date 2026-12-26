@@ -73,7 +73,7 @@ describe("the Control Center layout contract", () => {
 
   it("leaves short copy, forms and cards unmeasured: only .cc-reading and the empty state take a reading measure", () => {
     const measured: string[] = [];
-    for (const file of ["layout.css", "console.css", "endpoints.css", "routing-editor.css"]) {
+    for (const file of ["layout.css", "console.css", "routing-editor.css"]) {
       for (const [, selector, body] of css(file).matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
         if (/max-width:\s*(var\(--ds-reading-width\)|\d+ch)/.test(body!)) measured.push(selector!.trim());
       }
@@ -92,9 +92,5 @@ describe("the Control Center layout contract", () => {
   it("reserves no scrollbar strip in the sidebar and keeps the state glyph off its text", () => {
     expect(css("sidebar.css")).toContain("html { scrollbar-gutter: auto; }");
     expect(css("sidebar.css")).toContain(".sb-sub { display: flex; column-gap: 4px;");
-  });
-
-  it("switches the endpoint form at the same width as the lists", () => {
-    expect([...css("endpoints.css").matchAll(/@media \(max-width: (\d+)px\)/g)].map((m) => Number(m[1]))).toEqual([SPLIT_MIN - 1]);
   });
 });

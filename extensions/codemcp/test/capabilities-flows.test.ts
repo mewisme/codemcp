@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parseSnapshot } from "../src/ui/capabilities-model.js";
 import { CapabilityCredentials, type CredentialName } from "../src/ui/capability-credentials.js";
-import { CapabilityFlows, lineDiff, OAUTH_REDIRECT_URI, pointerOffset, redirectParams, splitArgs, type CapabilityFlowDeps } from "../src/ui/capability-flows.js";
+import { CapabilityFlows, lineDiff, OAUTH_REDIRECT_URI, pointerOffset, redirectParams, type CapabilityFlowDeps } from "../src/ui/capability-flows.js";
 import { rawDefinition, rawServer, rawSnapshot } from "./support/capabilities.js";
 
 let dir: string;
@@ -40,6 +40,7 @@ function harness(script: Script, snapshot: () => Record<string, unknown> = () =>
     isDirty: () => false,
     openFile: async () => undefined,
     openExternal: async () => true,
+    editServer: () => true,
     review: async (title, _name, text) => {
       documents.push(text);
       return deps.ui.confirm(title, "", "");
@@ -87,14 +88,6 @@ describe("writing a definition", () => {
     expect(lineDiff(before, '{\n  "env": {}\n}')).not.toContain("s3cr3tvalue");
   });
 
-  it("adds an HTTP server with a credential reference and never asks for the secret", async () => {
-    const pick = (value: unknown) => (items: { value?: unknown }[]) => items.find((i) => i.value === value)?.value;
-    const project = (items: { label: string; value?: unknown }[]) => items.find((i) => i.label === "Project")?.value;
-    const h = harness({ picks: [project, pick("streamableHttp"), pick("bearer")], inputs: ["remote", "https://mcp.example.com/mcp", "work"], confirms: [true] });
-    await h.flows.add();
-    const file = JSON.parse(await readFile(mcpPath(), "utf8")) as { servers: Record<string, unknown> };
-    expect(file.servers["remote"]).toEqual({ transport: "streamableHttp", url: "https://mcp.example.com/mcp", auth: { type: "bearer", credentialRef: "work" } });
-  });
 });
 
 describe("trust", () => {
@@ -189,11 +182,6 @@ describe("OAuth", () => {
 });
 
 describe("parsing what was typed", () => {
-  it("splits arguments with quotes, or takes a JSON array", () => {
-    expect(splitArgs(`-y pkg --dir "My Files" ''`)).toEqual(["-y", "pkg", "--dir", "My Files", ""]);
-    expect(splitArgs('["a b", "c"]')).toEqual(["a b", "c"]);
-    expect(splitArgs('"open')).toBeUndefined();
-  });
 
   it("finds the member a pointer names", () => {
     const text = '{"servers":{"a":{},"b":{"args":["x"]}}}';
@@ -328,6 +316,41 @@ describe("choosing a profile", () => {
     h.deps.request = async (method, payload) => { h.requests.push({ method, payload }); return { tools: [] }; };
     await h.flows.selectProfile();
     expect(h.requests.filter((r) => r.method === "capabilities.profile.set")).toEqual([{ method: "capabilities.profile.set", payload: { name: "narrow", principal: "chatgpt" } }]);
+  });
+});
+
+describe("what choosing a profile shows and applies", () => {
+  const available = { available: ["narrow"], byPrincipal: {}, principals: [] };
+  const profile = (over: Record<string, unknown> = {}): Record<string, unknown> =>
+    rawDefinition({ kind: "profile", name: "narrow", exposed: undefined, root: 0, source: { scope: "project", root: 0, path: ".agents/profiles/narrow.json", pointer: "" }, ...over });
+  const pickNarrow = (items: { label: string; value?: unknown }[]): unknown => items.find((i) => i.label === "narrow")?.value;
+
+  const run = async (definitions: () => unknown[], confirm: () => Promise<boolean> = async () => true) => {
+    const details: string[] = [];
+    const h = harness({ picks: [pickNarrow], confirms: [confirm] }, () => rawSnapshot({ definitions: definitions(), profile: available }));
+    const ask = h.deps.ui.confirm;
+    h.deps.ui.confirm = (title, detail, label) => { details.push(String(detail)); return ask(title, detail, label); };
+    h.deps.request = async (method, payload) => { h.requests.push({ method, payload }); return { tools: [] }; };
+    await mkdir(join(dir, ".agents", "profiles"), { recursive: true });
+    await writeFile(join(dir, ".agents", "profiles", "narrow.json"), JSON.stringify({ include: ["a"] }));
+    await h.flows.selectProfile();
+    return { h, detail: details[0]!, set: h.requests.filter((r) => r.method === "capabilities.profile.set") };
+  };
+
+  it("sends nothing when the profile was edited while the question was open", async () => {
+    let digest = "a";
+    const { h, set } = await run(() => [profile({ digest: `sha256:${digest.repeat(64)}` })], async () => { digest = "b"; return true; });
+    expect(set).toEqual([]);
+    expect(h.warnings).toHaveLength(1);
+  });
+
+  it("gives no count when same-named profiles or a default profile also narrow the tools", async () => {
+    const unknown = "cannot be determined";
+    expect((await run(() => [profile()])).detail).not.toContain(unknown);
+    expect((await run(() => [profile(), profile({ root: 1 })])).detail).toContain(unknown);
+    await mkdir(join(dir, ".cm"), { recursive: true });
+    await writeFile(join(dir, ".cm", "capabilities.json"), JSON.stringify({ schemaVersion: 1, defaultProfile: "base" }));
+    expect((await run(() => [profile()])).detail).toContain(unknown);
   });
 });
 

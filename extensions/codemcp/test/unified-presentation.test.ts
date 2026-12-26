@@ -25,6 +25,17 @@ describe("Unified Webview layouts", () => {
     expect(layout).toMatchObject({ t: "settingsGroups", groups: [] });
     expect(page.some((b) => b.t === "banner")).toBe(true);
   });
+  it("offers the OpenAI key as dialog actions matching what is stored, never as a field", () => {
+    const actions = (openai: Record<string, unknown>): string[] => {
+      const st = state({ snapshot: snap({ openai: { enabled: false, tunnelId: "", hasCredential: false, ...openai } }) });
+      return pageOf("connections", st, { ...freshView(), connTab: "openai" }).blocks
+        .flatMap((b) => (b.t === "rows" ? b.items : [])).filter((r) => r.id === "openai-key")
+        .flatMap((r) => (r.buttons ?? []).map((x) => `${x.action}:${x.label}`));
+    };
+    expect(actions({})).toEqual(["openai.setCredential:Set up tunnel"]);
+    expect(actions({ tunnelId: "tun_1" })).toEqual(["openai.setCredential:Set key"]);
+    expect(actions({ tunnelId: "tun_1", hasCredential: true }).map((a) => a.split(":")[0])).toEqual(["openai.setCredential", "openai.removeCredential"]);
+  });
   it("lists every channel then access, each channel row opening its own settings", () => {
     const blocks = pageOf("connections", state(), freshView()).blocks;
     expect(blocks.some((b) => b.t === "grid" || b.t === "filters")).toBe(false);

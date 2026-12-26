@@ -2,8 +2,7 @@
 // the OAuth setup commands (rules in oauth-flow.ts). The page is created like the approval page: local assets, strict CSP, a
 // fresh nonce, scripts only, no command URIs, no forms, and it closes when the request settles.
 import * as vscode from "vscode";
-import { askInput, confirmPick, nativeDialogs, vscodeFlowUi } from "./flow-vscode.js";
-import { currentSurface } from "./page-dialogs.js";
+import { askInput, confirmPick, vscodeFlowUi } from "./flow-vscode.js";
 import { openThemedPage } from "./approval-vscode.js";
 import { consentHtml, type ConsentUi } from "./oauth-consent.js";
 import { rebindHtml, type RebindUi } from "./oauth-rebind.js";
@@ -45,6 +44,5 @@ export function vscodeOAuthFlowUi(): OAuthFlowUi {
     info: (m) => flow.info(m),
     warn: (m) => flow.warn(m),
     copy: async (text) => { await vscode.env.clipboard.writeText(text); },
-    reveal: (title, note, copies) => (currentSurface() ?? nativeDialogs).reveal(title, note, copies),
   };
 }

@@ -44,7 +44,7 @@ await build({
 // loads through webview.asWebviewUri. esbuild stays the bundler of the Node host and the Bun worker only.
 rmSync(join(dir, "dist", "app"), { recursive: true, force: true });
 // One Vite build per page (see vite.config.mts): a single script each, no shared chunks.
-["control-center", "approval-detail", "browser-viewer", "sidebar"].forEach((entry, i) => {
+["control-center", "approval-detail", "browser-viewer", "sidebar", "form-editor"].forEach((entry, i) => {
   execFileSync(process.execPath, [join(dir, "node_modules", "vite", "bin", "vite.js"), "build", "--config", "vite.config.mts"], { cwd: dir, stdio: "inherit", env: { ...process.env, CODEMCP_ENTRY: entry, ...(i > 0 ? { CODEMCP_KEEP_OUT: "1" } : {}), VITE_CONFIG_NATIVE_IGNORE_WARNING: "true" } });
 });
 // The Eval worker for the Bun backend: a single script the managed Bun runs (`<bun> dist/eval/bun-worker.js`). It is shipped as

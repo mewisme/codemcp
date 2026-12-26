@@ -7,7 +7,6 @@ import { decodeWebviewMessage } from "../src/ui/presentation/protocol.js";
 import { PresentationStore, TELEGRAM_TOPICS, TOPICS, type StoreDeps } from "../src/ui/presentation/store.js";
 import { activityTypeFor, telegramTopics, TELEGRAM_TABS } from "../src/ui/presentation/telegram-page.js";
 import { applyUi, knownTarget } from "../src/ui/presentation/targets.js";
-import type { ResolvedForm } from "../src/ui/forms/types.js";
 import type { UiState } from "../src/ui/models.js";
 import { parseAccounts, parseActivity, parseFeatures, parseNotifications, parsePairingView, parsePending, parseStatus, TelegramClient, type PairingView } from "../src/ui/telegram.js";
 import { localToUtcMin, utcToLocalMin } from "../src/ui/telegram.js";
@@ -19,7 +18,6 @@ const full = (over: Partial<UiState> = {}): UiState => state({
   telegram: parseStatus(STATUS)!, telegramPending: parsePending({ requests: [{ ...REQUEST, expiresAtMs: NOW + 120_000 }] })!, telegramAccounts: parseAccounts({ accounts: [ACCOUNT] })!, telegramFeatures: parseFeatures(FEATURES)!,
   telegramNotifications: parseNotifications(NOTIFICATIONS)!, telegramActivity: parseActivity(ACTIVITY)!, ...over,
 });
-const FORM: ResolvedForm = { formId: "telegram.config", schemaVersion: 1, title: "Telegram bot token", revision: "r", fields: [{ id: "telegram.botToken", kind: "secret", label: "Bot token", rev: "x", secret: { configured: true }, impact: "reconnect" }], canSave: true };
 const live = (): PairingView => parsePairingView({ ...PAIRING, expiresAtMs: NOW + 200_000 })!;
 
 function buttonsIn(blocks: Block[]): Button[] {
@@ -39,7 +37,7 @@ function buttonsIn(blocks: Block[]): Button[] {
     }
   });
 }
-const page = (st: UiState, tab: (typeof TELEGRAM_TABS)[number], eph: { pairing?: PairingView } = {}, activityType = "all") => pageOf("telegram", st, { ...freshView(), telegramTab: tab, telegramActivityType: activityType }, new Map([["telegram.config", FORM]]), eph);
+const page = (st: UiState, tab: (typeof TELEGRAM_TABS)[number], eph: { pairing?: PairingView } = {}, activityType = "all") => pageOf("telegram", st, { ...freshView(), telegramTab: tab, telegramActivityType: activityType }, new Map(), eph);
 
 describe("the Telegram route", () => {
   it("is one Integrations destination with six sections, each asking only for the topics it shows", () => {
@@ -98,9 +96,11 @@ describe("what the page says", () => {
     expect(buttonsIn(page(full(), "overview").blocks).map((b) => b.action)).not.toContain("telegram.removeWebhook");
   });
 
-  it("shows the bot token form but never a token", () => {
-    const json = JSON.stringify(page(full(), "overview"));
-    expect(json).toContain("telegram.botToken");
+  it("offers the bot token only as a button that opens the masked dialog: no form on the page, never a token", () => {
+    const shown = page(full(), "overview");
+    expect(buttonsIn(shown.blocks).map((b) => b.action)).toContain("telegram.configureToken");
+    const json = JSON.stringify(shown);
+    expect(json).not.toContain('"t":"form"');
     expect(json).not.toContain(BOT_TOKEN);
     expect(json).not.toContain("TEST_fake_token_value");
   });

@@ -13,13 +13,13 @@ import { devPageHtml, webviewDevOrigin } from "./webview-dev.js";
 import { isManagedAgentId } from "./managed.js";
 import { ACTIONS, isDetailRoute, isRoute, type ActionId, type DetailRoute, type Route } from "./presentation/actions.js";
 import type { HostMessage } from "./presentation/blocks.js";
+import { applyEndpointsNav } from "./presentation/endpoints-page.js";
 import { freshView, pageOf, topicsFor, type ViewState } from "./presentation/pages.js";
 import { ACTIVITY_TOPICS } from "./presentation/activity-status.js";
 import { detailShell, shellOf } from "./presentation/shell.js";
 import { decodeWebviewMessage } from "./presentation/protocol.js";
 import type { PresentationStore, Topic } from "./presentation/store.js";
 import { applyUi, targetArg } from "./presentation/targets.js";
-import type { EndpointMessage } from "./endpoint-messages.js";
 import { FORM_OF_TAB, isConnTab } from "./presentation/connections-page.js";
 import { isOpTab } from "./presentation/pages-core.js";
 import { channelName, isMcpChannel, type CopyResult, type McpChannel } from "./presentation/mcp-url.js";
@@ -29,6 +29,7 @@ import { tokenErrorText, type TokensActionId, type TokensFlow } from "./tokens-f
 import { saveAuthPolicy, type AuthPolicyDeps, type AuthSaveOutcome } from "./auth-policy-flow.js";
 import type { AuthSave } from "./auth-policy-messages.js";
 import { isBackendsTab } from "./presentation/backends-page.js";
+import { WORKLOADS, type Workload } from "./backends.js";
 import { isBrowserTab } from "./presentation/browser-page.js";
 import { isCapTab } from "./presentation/capabilities-page.js";
 import { isTelegramTab } from "./presentation/telegram-page.js";
@@ -38,11 +39,13 @@ import { SETTINGS_FORMS } from "./presentation/settings-page.js";
 import type { FormHost } from "./forms/host.js";
 import { isStatusFilter, isTraceTab, type TraceFeed } from "./trace-feed.js";
 import type { FormPick, FormSubmit, ResolvedForm } from "./forms/types.js";
-import { saveRouting, syncModels, type RoutingGateway } from "./routing/host.js";
-import type { RoutingResult } from "./routing/types.js";
+import { draftBlocks } from "./editors/drafts-block.js";
+import type { EditorService } from "./editors/service.js";
 import { pickKindOf } from "./forms/decode.js";
 import { nativeDialogs } from "./flow-vscode.js";
 import { PageDialogs, runWithSurface } from "./page-dialogs.js";
+
+const isWorkload = (v: string | undefined): v is Workload => (WORKLOADS as readonly (string | undefined)[]).includes(v);
 
 export const CONTROL_CENTER_TYPE = "codemcp.controlCenter";
 /** The tab that shows the details of one item (a managed agent, a tool call) opened from a table row. Never restored on reload. */
@@ -59,13 +62,13 @@ export interface ControlCenterDeps {
   openDetail?(route: DetailRoute, target: string): void;
   /** Resolves forms and applies saves; the page never reaches settings or secrets any other way. */
   forms: FormHost;
-  /** Used by the routing editor only, for the methods of `routing/host.ts`. */
-  gateway: RoutingGateway;
   /** The live call history the Activity page shows; the page only asks it to select, filter, pause or page. */
   trace: TraceFeed;
   /** The Telegram pairing code, which never enters the shared state: held only while the Pairing section is on screen. */
   telegram: TelegramPairingSource;
-  /** The Bearer tokens tab's buttons and form. */
+  /** The form editor tabs: pages list their drafts and resume or discard them. */
+  editors: EditorService;
+  /** The Bearer tokens tab's buttons. */
   tokens: TokensFlow;
   /** What saving the authentication switches calls; its confirmation is asked on this page. */
   authPolicy: AuthPolicyDeps;
@@ -120,8 +123,12 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     if (kind === "detail") this.route = "managed.detail";
   }
 
-  private savingEndpoint = false;
   private savingAuth = false;
+
+  /** The server the Capabilities page shows open the next time it is drawn. */
+  selectCapServer(alias: string): void {
+    this.view = { ...this.view, capSelected: alias };
+  }
 
   /** Opens or reveals the tab. `route` and `target` come from callers outside this class and are validated here. */
   open(route?: unknown, target?: unknown): void {
@@ -145,6 +152,8 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     if (this.route === "connections" && isConnTab(target)) this.view = { ...this.view, connTab: target };
     if (this.route === "operations" && isOpTab(target)) this.view = { ...this.view, opTab: target };
     if (this.route === "backends" && isBackendsTab(target)) this.view = { ...this.view, backendsTab: target };
+    // What a form editor just saved (a profile or a saved gateway), in the same words as the page's own links.
+    else if (this.route === "backends" && typeof target === "string") this.view = { ...this.view, ...applyEndpointsNav(target, this.d.store.state(), this.view.endpointsView ?? {}) };
     if (this.route === "browser" && isBrowserTab(target)) this.view = { ...this.view, browserTab: target };
     if (this.route === "authentication" && isAuthTab(target)) this.view = { ...this.view, authTab: target };
     if (this.route === "telegram" && isTelegramTab(target)) this.view = { ...this.view, telegramTab: target };
@@ -241,9 +250,11 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
 
   /** The forms the current page shows, resolved now (values, origins, whether a secret is stored; never a secret value). */
   private async formsFor(route: Route, view: ViewState): Promise<Map<string, ResolvedForm>> {
-    const ids: string[] = route === "connections" ? [FORM_OF_TAB[view.connTab]].flatMap((x) => (x ? [x] : [])) : route === "settings" ? [...SETTINGS_FORMS] : route === "runtimes" ? ["settings.runtimes"] : route === "browser" ? (view.browserTab === "settings" ? ["settings.camoufox"] : []) : route === "backends" ? (view.backendsTab === "settings" ? ["settings.providers"] : []) : route === "telegram" && view.telegramTab === "overview" ? ["telegram.config"] : [];
+    const ids: string[] = route === "connections" ? [FORM_OF_TAB[view.connTab]].flatMap((x) => (x ? [x] : [])) : route === "settings" ? [...SETTINGS_FORMS] : route === "runtimes" ? ["settings.runtimes"] : route === "browser" ? (view.browserTab === "settings" ? ["settings.camoufox"] : []) : route === "backends" ? (view.backendsTab === "settings" ? ["settings.providers"] : []) : [];
     const out = new Map<string, ResolvedForm>();
-    for (const id of ids) { const f = await this.d.forms.resolve(id, route === "settings" ? view.settingsQuery : ""); if (f) out.set(id, f); }
+    // Settings summarises the Named Tunnel from its saved values, whatever is searched for.
+    if (route === "settings") ids.push("connection.named");
+    for (const id of ids) { const f = await this.d.forms.resolve(id, route === "settings" && id !== "connection.named" ? view.settingsQuery : ""); if (f) out.set(id, f); }
     return out;
   }
 
@@ -257,6 +268,8 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     const st = this.d.store.state();
     const shell = this.kind === "detail" ? detailShell() : shellOf(st, route);
     const page = pageOf(route, st, view, forms, route === "telegram" && view.telegramTab === "pairing" ? { pairing: this.d.telegram.pairing() } : {});
+    const tab = route === "connections" ? view.connTab : route === "authentication" ? view.authTab : route === "backends" ? view.backendsTab : route === "capabilities" ? view.capTab : undefined;
+    if (this.kind === "main") page.blocks.unshift(...draftBlocks(this.d.editors.draftsFor(route, tab), Date.now()));
     const sig = JSON.stringify([shell, page]);
     if (!force && sig === this.lastSig) return;
     this.lastSig = sig;
@@ -320,42 +333,14 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
         return;
       case "form.submit": await this.submit(m); return;
       case "auth.save": await this.saveAuth(m); return;
-      case "token.save":
-        await this.runTokens(() => this.d.tokens.save(m, this.view.tokens));
-        return;
       case "form.cancel": this.post(true); return;
       case "form.pick": await this.pick(m); return;
-      case "routing.save": await this.routing(saveRouting(this.d.gateway, m)); return;
-      case "routing.sync": await this.routing(syncModels(this.d.gateway)); return;
-      case "endpoint.create":
-      case "endpoint.template": await this.endpointForm(m); return;
       case "action": await this.act(m.action, m.target); return;
       case "dialog.confirm":
       case "dialog.input":
       case "dialog.pick":
       case "dialog.copy": this.dialogs.answer(m); return;
     }
-  }
-
-  /** A confirmed draft of the Model endpoints page: the flow asks its questions on this page, then the page shows what it made. */
-  private async endpointForm(m: EndpointMessage): Promise<void> {
-    if (this.savingEndpoint) return;
-    this.savingEndpoint = true;
-    try {
-      const made = await runWithSurface(this.dialogs.surface, () => this.d.run("codemcp.backends.endpoint.submit", m));
-      await this.d.store.fetch(topicsFor(this.route, this.view)).catch(() => undefined);
-      const was = this.view.endpointsView;
-      if (typeof made === "string" && was !== undefined) {
-        const from = was.from === undefined ? {} : { from: was.from };
-        // A profile made for a backend leads back to that backend; otherwise the new one opens.
-        this.view = m.type === "endpoint.template" ? { ...this.view, endpointsView: { ...from, panel: "templates", template: made } }
-          : was.from !== undefined ? { ...this.view, backendsTab: "backends", endpointsView: from }
-          : { ...this.view, endpointsView: { id: made } };
-      }
-    } catch (e) {
-      this.notice("error", t("ui.control_center.could_not_complete_that", { detail: e instanceof Error ? e.message : t("common.request_failed") }));
-    } finally { this.savingEndpoint = false; }
-    this.post(true);
   }
 
   /** Opens the editor's own file or folder dialog for a path field; only a path the person chose goes back, and it is still checked at save. */
@@ -366,15 +351,6 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     const uri = chosen?.[0];
     if (uri === undefined) return;
     void this.panel?.webview.postMessage({ type: "form.picked", formId: m.formId, fieldId: m.fieldId, value: uri.scheme === "file" ? uri.fsPath : uri.path } satisfies HostMessage);
-  }
-
-  /** Redraws with the facts after the request before answering it, so the editor settles on what is really saved. */
-  private async routing(request: Promise<RoutingResult>): Promise<void> {
-    const result = await request;
-    await this.d.store.fetch(["endpoints"]).catch(() => undefined);
-    this.post(true);
-    await this.chain;
-    void this.panel?.webview.postMessage(result satisfies HostMessage);
   }
 
   private async submit(m: FormSubmit): Promise<void> {
@@ -454,6 +430,17 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
       }
       if (this.traceUi(spec.ui, target)) return;
       if (spec.ui === "copy-mcp-url") { if (isMcpChannel(target)) await this.copyUrl(target); return; }
+      if (spec.ui === "editor") {
+        if (action === "ui.named.edit") {
+          await runWithSurface(this.dialogs.surface, () => this.d.editors.open("named", { id: "named", ...(target !== undefined ? { field: target } : {}) }));
+          return;
+        }
+        if (target !== undefined && action === "ui.editor.resume") await runWithSurface(this.dialogs.surface, () => this.d.editors.resume(target));
+        else if (action === "ui.editor.routing") { if (isWorkload(target)) await runWithSurface(this.dialogs.surface, () => this.d.editors.open("routing", { id: target, scope: target })); }
+        else if (target !== undefined) this.d.editors.discard(target);
+        this.post(true);
+        return;
+      }
       if (spec.ui === "tokens") { await this.runTokens(() => this.d.tokens.act(action as TokensActionId, target, this.view.tokens)); return; }
       const next = applyUi(spec.ui, target, st, this.view);
       if (next) {

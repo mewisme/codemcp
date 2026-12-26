@@ -1,7 +1,7 @@
 // One field of a form: its label, control, help, origin, impact and the states the host reports (invalid, read-only, conflict).
 // Controls are controlled by the draft store, keyed by field id, so a host refresh never remounts an input or cuts an IME composition.
 import * as React from "react";
-import { CircleAlert, FolderOpen, Info, Minus, Plus, RotateCcw, Trash2, TriangleAlert, Undo2, X } from "lucide-react";
+import { CircleAlert, FolderOpen, Info, Minus, Plus, RotateCcw, TriangleAlert, X } from "lucide-react";
 import type { FieldValue, ResolvedField, ResolvedForm } from "@/ui/forms/types";
 import { t } from "@/lib/i18n";
 import { cn } from "cn";
@@ -192,12 +192,6 @@ function Control(p: ControlProps) {
         <Textarea id={id} data-key={key} rows={4} spellCheck={false} value={d.raw[f.id] ?? fieldText(current)} disabled={disabled} aria-describedby={desc} aria-invalid={invalid}
           {...(f.maxLength !== undefined ? { maxLength: f.maxLength } : {})} onChange={(e) => formsStore.setValue(formId, f, e.currentTarget.value, e.currentTarget.value)} />
       );
-    case "secret":
-      return (
-        <Input id={id} data-key={key} className="cc-field-input" style={{ width: `min(100%, max(16rem, ${Math.min(66, Math.max(26, (f.placeholder ?? "").length))}ch))` }} type="password" autoComplete="new-password" spellCheck={false} value={formsStore.secretOf(formId, f.id)} disabled={disabled} aria-describedby={desc} aria-invalid={invalid}
-          placeholder={f.secret?.configured === true ? t("web.legacy.forms.enter_a_new_value_to_replace") : t("web.legacy.forms.enter_the_value_to_store")}
-          {...(f.maxLength !== undefined ? { maxLength: f.maxLength } : {})} onChange={(e) => formsStore.setSecret(formId, f, e.currentTarget.value)} onKeyDown={onEnterSave(form)} />
-      );
     case "readonly":
       return <span id={id} className="[overflow-wrap:anywhere]">{fieldText(f.value) === "" ? t("web.legacy.forms.not_set") : fieldText(f.value)}</span>;
     case "text": case "url":
@@ -210,15 +204,14 @@ function Control(p: ControlProps) {
 }
 
 function Conflict({ form, f }: { form: ResolvedForm; f: ResolvedField }) {
-  const secret = f.kind === "secret";
   return (
     <div role="group" aria-label={t("web.legacy.forms.changed_elsewhere", { label: f.label })} className="grid gap-2 rounded-md border border-warning/50 p-2">
       <p className="m-0 flex items-start gap-1.5 text-xs text-warning [overflow-wrap:anywhere]">
         <TriangleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
-        <span>{secret ? t("web.legacy.forms.the_stored_value_changed_elsewhere_since") : t("web.legacy.forms.this_changed_elsewhere_now", { now: shownValue(f.value) })}</span>
+        <span>{t("web.legacy.forms.this_changed_elsewhere_now", { now: shownValue(f.value) })}</span>
       </p>
       <div className="flex flex-wrap gap-2">
-        <Button type="button" size="sm" variant="secondary" data-key={`conflict-new:${form.formId}:${f.id}`} onClick={() => formsStore.useNewValue(form.formId, f)}>{secret ? t("web.legacy.forms.discard_my_change") : t("web.legacy.forms.use_the_new_value")}</Button>
+        <Button type="button" size="sm" variant="secondary" data-key={`conflict-new:${form.formId}:${f.id}`} onClick={() => formsStore.useNewValue(form.formId, f)}>{t("web.legacy.forms.use_the_new_value")}</Button>
         <Button type="button" size="sm" variant="secondary" data-key={`conflict-keep:${form.formId}:${f.id}`} onClick={() => formsStore.keepMine(form.formId, f)}>{t("web.legacy.forms.keep_mine")}</Button>
       </div>
     </div>
@@ -239,10 +232,8 @@ export function FieldRow({ form, d, f, describe, path }: { form: ResolvedForm; d
   const isSwitch = f.kind === "boolean";
   const grouped = f.kind === "multiselect" || f.kind === "tags" || (f.kind === "select" && (f.options?.length ?? 0) >= 2 && (f.options?.length ?? 0) <= 3);
   const labelFor = f.kind === "readonly" || grouped ? undefined : id;
-  const canReset = f.kind !== "readonly" && f.kind !== "secret" && f.readonlyReason === undefined &&
+  const canReset = f.kind !== "readonly" && f.readonlyReason === undefined &&
     f.defaultValue !== undefined && !sameValue(formsStore.current(d, f), f.defaultValue) && !d.pending;
-  const configured = f.secret?.configured === true;
-  const pendingRemove = d.removeSecret.has(f.id);
   // The explanation lives in the info card beside the label (help, effect, default, source); nothing repeats it under the label.
   const metadata = f.defaultValue !== undefined || f.origin !== undefined || f.help !== undefined;
   const reset = canReset ? (
@@ -293,22 +284,6 @@ export function FieldRow({ form, d, f, describe, path }: { form: ResolvedForm; d
           <Control form={form} d={d} f={f} id={id} desc={desc} disabled={disabled} />
           {isSwitch ? null : reset}
         </div>
-        {f.kind === "secret" ? (
-          <div className="cc-setting-secret-tools">
-            <Badge variant={configured ? "secondary" : "outline"} className="gap-1.5 text-xs">
-              <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-current opacity-70" />
-              <span>{configured ? t("web.legacy.forms.stored") : t("web.legacy.forms.not_stored")}</span>
-            </Badge>
-            {pendingRemove ? <span className="text-xs text-muted-foreground">{t("web.legacy.forms.it_will_be_removed_when_you")}</span> : null}
-            {configured && !d.pending ? (
-              <Button type="button" size="sm" variant="destructive" data-key={`secret-remove:${formId}:${f.id}`}
-                onClick={() => formsStore.toggleRemoveSecret(formId, f)}>
-                {pendingRemove ? <Undo2 aria-hidden="true" /> : <Trash2 aria-hidden="true" />}
-                <span>{pendingRemove ? t("web.legacy.forms.keep_the_stored_value") : t("web.legacy.forms.remove")}</span>
-              </Button>
-            ) : null}
-          </div>
-        ) : null}
         {f.invalid ? <p role="alert" className="cc-setting-validation text-destructive">{f.invalid}</p> : null}
         {f.readonlyReason ? <p className="cc-setting-validation text-muted-foreground">{f.readonlyReason}</p> : null}
         {err ? <p id={errId} role="alert" className="cc-setting-validation text-destructive"><CircleAlert aria-hidden="true" className="size-4 shrink-0" />{err}</p> : null}

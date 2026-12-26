@@ -2,8 +2,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { decodeFormSubmit } from "../src/ui/forms/decode.js";
-import { FormHost, type ConfigReading, type FormPorts, type SecretPort } from "../src/ui/forms/host.js";
-import { FIELDS, FIELD_BY_ID, FORMS, configKeyOf, type SecretId } from "../src/ui/forms/registry.js";
+import { FormHost, type ConfigReading, type FormPorts } from "../src/ui/forms/host.js";
+import { FIELDS, FIELD_BY_ID, FORMS, configKeyOf } from "../src/ui/forms/registry.js";
 import type { FieldValue, FormResult, FormSubmit } from "../src/ui/forms/types.js";
 import { decodeWebviewMessage } from "../src/ui/presentation/protocol.js";
 import { manifestText } from "./support/manifest.js";
@@ -18,9 +18,8 @@ interface Rig {
   user: Map<string, unknown>;
   workspace: Map<string, unknown>;
   writes: string[];
-  secrets: Record<SecretId, { value: string | undefined; calls: string[] }>;
   confirms: string[];
-  state: { trusted: boolean; confirm: boolean; failOn?: string; ignoreWrites?: boolean; namedToken: boolean };
+  state: { trusted: boolean; confirm: boolean; failOn?: string; ignoreWrites?: boolean; namedToken: boolean; openaiKey: boolean };
 }
 
 function rig(): Rig {
@@ -28,13 +27,7 @@ function rig(): Rig {
   const workspace = new Map<string, unknown>();
   const writes: string[] = [];
   const confirms: string[] = [];
-  const state: Rig["state"] = { trusted: true, confirm: true, namedToken: false };
-  const secrets: Rig["secrets"] = { "openai.apiKey": { value: undefined, calls: [] }, "telegram.botToken": { value: undefined, calls: [] } };
-  const port = (id: SecretId): SecretPort => ({
-    configured: async () => (secrets[id].value ?? "") !== "",
-    replace: async (v) => { secrets[id].calls.push("replace"); secrets[id].value = v; writes.push(`secret:${id}`); },
-    remove: async () => { secrets[id].calls.push("remove"); secrets[id].value = undefined; writes.push(`secret-remove:${id}`); },
-  });
+  const state: Rig["state"] = { trusted: true, confirm: true, namedToken: false, openaiKey: false };
   const defaults = (key: string): unknown => FIELDS.find((f) => f.storage.kind === "config" && f.storage.key === key)?.storage;
   const ports: FormPorts = {
     config: {
@@ -50,22 +43,21 @@ function rig(): Rig {
         if (value === undefined) user.delete(key); else user.set(key, value);
       },
     },
-    secrets: { "openai.apiKey": port("openai.apiKey"), "telegram.botToken": port("telegram.botToken") },
+    openaiKeyStored: async () => state.openaiKey,
     namedTokenStored: async () => state.namedToken,
     trusted: () => state.trusted,
     confirm: async (title) => { confirms.push(title); return state.confirm; },
     log: () => undefined,
   };
-  return { host: new FormHost(ports), user, workspace, writes, secrets, confirms, state };
+  return { host: new FormHost(ports), user, workspace, writes, confirms, state };
 }
 
-async function submit(r: Rig, formId: string, changes: Record<string, FieldValue>, over: Partial<FormSubmit> = {}, secrets: FormSubmit["secrets"] = {}): Promise<FormResult> {
+async function submit(r: Rig, formId: string, changes: Record<string, FieldValue>, over: Partial<FormSubmit> = {}): Promise<FormResult> {
   const form = await r.host.resolve(formId);
   if (!form) throw new Error("no form");
   const withBase = Object.fromEntries(Object.entries(changes).map(([id, value]) => [id, { base: form.fields.find((f) => f.id === id)?.rev ?? "0".repeat(16), value }]));
-  return r.host.submit({ type: "form.submit", formId, schemaVersion: form.schemaVersion, revision: form.revision, mode: "all", changes: withBase, secrets, ...over });
+  return r.host.submit({ type: "form.submit", formId, schemaVersion: form.schemaVersion, revision: form.revision, mode: "all", changes: withBase, ...over });
 }
-const secretBase = async (r: Rig, formId: string, id: string): Promise<string> => (await r.host.resolve(formId))!.fields.find((f) => f.id === id)!.rev;
 
 describe("form registry covers the manifest", () => {
   it("places every active setting in a form, with the declared scope and default, and no deprecated one", () => {
@@ -93,22 +85,18 @@ describe("form registry covers the manifest", () => {
     const all = Object.values(props);
     expect([all.length, all.filter((p) => p.deprecationMessage === undefined).length, all.filter((p) => p.deprecationMessage !== undefined).length]).toEqual([43, 40, 3]);
   });
-  it("lists secrets as secrets only, under the existing storage ids", () => {
-    expect(FIELDS.filter((f) => f.kind === "secret").map((f) => [f.id, f.storage.kind === "secret" && f.storage.secret])).toEqual([["openai.apiKey", "openai.apiKey"], ["telegram.botToken", "telegram.botToken"]]);
+  it("holds no secret: keys and tokens are never a form field", () => {
+    expect(FIELDS.map((f) => f.id).filter((id) => /apiKey|botToken/.test(id))).toEqual([]);
   });
 });
 
 describe("what a form shows", () => {
-  it("never carries a secret value, only whether one is stored, and shows where each value comes from", async () => {
+  it("shows where each value comes from", async () => {
     const r = rig();
-    r.secrets["openai.apiKey"].value = "sk-SUPERSECRET-value";
     r.state.namedToken = true;
     r.user.set("openai.tunnelId", "tun_1");
     const forms = [await r.host.resolve("connection.openai"), await r.host.resolve("connection.named"), await r.host.resolve("settings.connections")];
-    expect(JSON.stringify(forms)).not.toContain("SUPERSECRET");
     const openai = forms[0]!;
-    expect(openai.fields.find((f) => f.id === "openai.apiKey")).toMatchObject({ kind: "secret", secret: { configured: true } });
-    expect(openai.fields.find((f) => f.id === "openai.apiKey")).not.toHaveProperty("value");
     expect(openai.fields.find((f) => f.id === "openai.tunnelId")).toMatchObject({ value: "tun_1", origin: "User settings", defaultValue: "" });
     expect(openai.fields.find((f) => f.id === "openai.enabled")).toMatchObject({ value: false, origin: "Default" });
   });
@@ -163,20 +151,28 @@ describe("saving", () => {
     expect(res.failed["ast.downloadGrammars"]).toMatch(/overrides/);
     expect(res.message).not.toBe("Saved.");
   });
-  it("applies secrets first and the enabled switch last, and stops at the first failure with a truthful count", async () => {
+  it("applies the enabled switch last, and stops at the first failure with a truthful count", async () => {
     const r = rig();
-    const ok = await submit(r, "connection.openai", { "openai.enabled": true, "openai.tunnelId": "tun_1" }, {}, { "openai.apiKey": { op: "replace", value: "sk-abcdefgh1234", base: await secretBase(r, "connection.openai", "openai.apiKey") } });
+    r.state.openaiKey = true;
+    const ok = await submit(r, "connection.openai", { "openai.enabled": true, "openai.tunnelId": "tun_1" });
     expect(ok.ok).toBe(true);
-    expect(r.writes).toEqual(["secret:openai.apiKey", "openai.tunnelId", "openai.enabled"]);
+    expect(r.writes).toEqual(["openai.tunnelId", "openai.enabled"]);
     const r2 = rig();
+    r2.state.openaiKey = true;
     r2.state.failOn = "openai.tunnelId";
-    const bad = await submit(r2, "connection.openai", { "openai.enabled": true, "openai.tunnelId": "tun_1" }, {}, { "openai.apiKey": { op: "replace", value: "sk-abcdefgh1234", base: await secretBase(r2, "connection.openai", "openai.apiKey") } });
+    const bad = await submit(r2, "connection.openai", { "openai.enabled": true, "openai.tunnelId": "tun_1" });
     expect(bad.ok).toBe(false);
-    expect(bad.applied).toEqual(["openai.apiKey"]);
     expect(bad.failed["openai.tunnelId"]).toMatch(/refused/);
     expect(bad.failed["openai.enabled"]).toMatch(/Not applied/);
     expect(r2.user.has("openai.enabled")).toBe(false);
-    expect(bad.message).toMatch(/Saved 1 of 3/);
+    expect(bad.message).toMatch(/Saved 0 of 2/);
+  });
+  it("refuses to turn the OpenAI tunnel on until its API key is stored", async () => {
+    const r = rig();
+    const res = await submit(r, "connection.openai", { "openai.enabled": true, "openai.tunnelId": "tun_1" });
+    expect(res.ok).toBe(false);
+    expect(res.fieldErrors["form"]).toMatch(/API key/);
+    expect(r.writes).toEqual([]);
   });
   it("refuses wrong values with a message per field and writes nothing", async () => {
     const r = rig();
@@ -226,54 +222,13 @@ describe("saving", () => {
   });
 });
 
-describe("secrets", () => {
-  it("replaces and removes only on an explicit operation, and asks before removing", async () => {
-    const r = rig();
-    r.secrets["openai.apiKey"].value = "old-key-123456";
-    const base = await secretBase(r, "connection.openai", "openai.apiKey");
-    r.state.confirm = false;
-    const declined = await submit(r, "connection.openai", {}, {}, { "openai.apiKey": { op: "delete", base } });
-    expect(declined.ok).toBe(false);
-    expect(r.secrets["openai.apiKey"].value).toBe("old-key-123456");
-    r.state.confirm = true;
-    const done = await submit(r, "connection.openai", {}, {}, { "openai.apiKey": { op: "delete", base } });
-    expect(done.ok).toBe(true);
-    expect(r.secrets["openai.apiKey"].value).toBeUndefined();
-  });
-  it("never touches a stored secret when the form carries no secret operation", async () => {
-    const r = rig();
-    r.secrets["openai.apiKey"].value = "old-key-123456";
-    const res = await submit(r, "connection.openai", { "openai.tunnelId": "tun_2" });
-    expect(res.ok).toBe(true);
-    expect(r.secrets["openai.apiKey"].calls).toEqual([]);
-    expect(r.secrets["openai.apiKey"].value).toBe("old-key-123456");
-  });
-  it("refuses a value that does not look like a key, without echoing it", async () => {
-    const r = rig();
-    const base = await secretBase(r, "connection.openai", "openai.apiKey");
-    const res = await submit(r, "connection.openai", {}, {}, { "openai.apiKey": { op: "replace", value: "short", base } });
-    expect(res.ok).toBe(false);
-    expect(JSON.stringify(res)).not.toContain("short\"");
-    expect(r.secrets["openai.apiKey"].calls).toEqual([]);
-  });
-  it("notices a stored secret that changed elsewhere and does not overwrite it", async () => {
-    const r = rig();
-    const base = await secretBase(r, "connection.openai", "openai.apiKey");
-    r.secrets["openai.apiKey"].value = "set-elsewhere-123456";
-    const res = await submit(r, "connection.openai", {}, {}, { "openai.apiKey": { op: "replace", value: "sk-new-value-1234", base } });
-    expect(res.ok).toBe(false);
-    expect(res.conflicts).toEqual(["openai.apiKey"]);
-    expect(r.secrets["openai.apiKey"].value).toBe("set-elsewhere-123456");
-  });
-});
-
 describe("changes made elsewhere while a form is open", () => {
   it("refuses the whole save and names the field, never overwriting it", async () => {
     const r = rig();
     const form = (await r.host.resolve("connection.openai"))!;
     const base = form.fields.find((f) => f.id === "openai.tunnelId")!.rev;
     r.user.set("openai.tunnelId", "edited_in_settings_json");
-    const res = await r.host.submit({ type: "form.submit", formId: "connection.openai", schemaVersion: 1, revision: form.revision, mode: "all", changes: { "openai.tunnelId": { base, value: "mine" } }, secrets: {} });
+    const res = await r.host.submit({ type: "form.submit", formId: "connection.openai", schemaVersion: 1, revision: form.revision, mode: "all", changes: { "openai.tunnelId": { base, value: "mine" } } });
     expect(res.ok).toBe(false);
     expect(res.conflicts).toEqual(["openai.tunnelId"]);
     expect(r.user.get("openai.tunnelId")).toBe("edited_in_settings_json");
@@ -283,7 +238,7 @@ describe("changes made elsewhere while a form is open", () => {
     const form = (await r.host.resolve("connection.openai"))!;
     const rev = (id: string): string => form.fields.find((f) => f.id === id)!.rev;
     r.user.set("openai.tunnelId", "elsewhere");
-    const res = await r.host.submit({ type: "form.submit", formId: "connection.openai", schemaVersion: 1, revision: form.revision, mode: "nonConflicting", changes: { "openai.tunnelId": { base: rev("openai.tunnelId"), value: "mine" } }, secrets: {} });
+    const res = await r.host.submit({ type: "form.submit", formId: "connection.openai", schemaVersion: 1, revision: form.revision, mode: "nonConflicting", changes: { "openai.tunnelId": { base: rev("openai.tunnelId"), value: "mine" } } });
     expect(res.applied).toEqual([]);
     expect(res.conflicts).toEqual(["openai.tunnelId"]);
     expect(r.user.get("openai.tunnelId")).toBe("elsewhere");
@@ -297,7 +252,7 @@ describe("changes made elsewhere while a form is open", () => {
 });
 
 describe("hostile page messages", () => {
-  const base = { type: "form.submit", formId: "settings.general", schemaVersion: 1, revision: "rev", mode: "all", changes: { "ast.downloadGrammars": { base: "0123456789abcdef", value: false } }, secrets: {} };
+  const base = { type: "form.submit", formId: "settings.general", schemaVersion: 1, revision: "rev", mode: "all", changes: { "ast.downloadGrammars": { base: "0123456789abcdef", value: false } } };
   it("decodes the exact shape", () => {
     expect(decodeWebviewMessage(base)).toMatchObject({ type: "form.submit", formId: "settings.general" });
     expect(decodeWebviewMessage({ type: "form.cancel", formId: "settings.general" })).toEqual({ type: "form.cancel", formId: "settings.general" });
@@ -308,7 +263,7 @@ describe("hostile page messages", () => {
     ["a field of another form", { ...base, changes: { "openai.enabled": { base: "0123456789abcdef", value: true } } }],
     ["a prototype key", { ...base, changes: JSON.parse('{"__proto__":{"base":"0123456789abcdef","value":false}}') }],
     ["a legacy field", { ...base, formId: "settings.legacy", changes: { "cloudflare.named.originPort": { base: "0123456789abcdef", value: "1" } } }],
-    ["a secret passed as a plain change", { ...base, formId: "connection.openai", changes: { "openai.apiKey": { base: "0123456789abcdef", value: "sk-123456789" } } }],
+    ["an API key passed as a change", { ...base, formId: "connection.openai", changes: { "openai.apiKey": { base: "0123456789abcdef", value: "sk-123456789" } } }],
     ["a wrong type", { ...base, changes: { "ast.downloadGrammars": { base: "0123456789abcdef", value: "false" } } }],
     ["an enum value that is not offered", { ...base, formId: "connection.named", changes: { "cloudflare.named.authMode": { base: "0123456789abcdef", value: "both" } } }],
     ["a scope that is not offered", { ...base, formId: "connection.named", changes: { "cloudflare.named.scopes": { base: "0123456789abcdef", value: ["read", "root"] } } }],
@@ -322,10 +277,7 @@ describe("hostile page messages", () => {
     ["no change at all", { ...base, changes: {} }],
     ["an oversized string", { ...base, formId: "connection.openai", changes: { "openai.tunnelId": { base: "0123456789abcdef", value: "x".repeat(500) } } }],
     ["an oversized list", { ...base, formId: "connection.named", changes: { "cloudflare.named.allowedCallers": { base: "0123456789abcdef", value: Array.from({ length: 500 }, () => "a@b.c") } } }],
-    ["a malformed secret operation", { ...base, formId: "connection.openai", changes: {}, secrets: { "openai.apiKey": { op: "wipe", base: "0123456789abcdef" } } }],
-    ["a delete that carries a value", { ...base, formId: "connection.openai", changes: {}, secrets: { "openai.apiKey": { op: "delete", value: "x", base: "0123456789abcdef" } } }],
-    ["an empty replacement", { ...base, formId: "connection.openai", changes: {}, secrets: { "openai.apiKey": { op: "replace", value: "", base: "0123456789abcdef" } } }],
-    ["a secret operation on a plain field", { ...base, secrets: { "ast.downloadGrammars": { op: "delete", base: "0123456789abcdef" } } }],
+    ["a secret operation", { ...base, secrets: { "openai.apiKey": { op: "replace", value: "sk-1234567890", base: "0123456789abcdef" } } }],
     ["a command id", { type: "form.submit", command: "workbench.action.openSettings" }],
   ])("drops %s", (_name, msg) => {
     expect(decodeWebviewMessage(msg)).toBeUndefined();
@@ -336,10 +288,6 @@ describe("hostile page messages", () => {
     expect(decodeWebviewMessage({ type: "navigate", route: "authentication" })).toEqual({ type: "navigate", route: "authentication" });
     expect(decodeWebviewMessage({ type: "navigate", route: "elsewhere" })).toBeUndefined();
     expect(decodeWebviewMessage({ type: "action", action: "workbench.action.reloadWindow" })).toBeUndefined();
-  });
-  it("accepts a replacement only for a declared secret field", () => {
-    const m = decodeWebviewMessage({ ...base, formId: "connection.openai", changes: {}, secrets: { "openai.apiKey": { op: "replace", value: "sk-1234567890", base: "0123456789abcdef" } } });
-    expect(m).toMatchObject({ type: "form.submit", secrets: { "openai.apiKey": { op: "replace" } } });
   });
   it("has a registry in which every select and multiselect value is a known option", () => {
     for (const f of FIELDS) if (f.kind === "select" || f.kind === "multiselect") expect((f.options ?? []).length).toBeGreaterThan(0);

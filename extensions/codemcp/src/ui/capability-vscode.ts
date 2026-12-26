@@ -13,6 +13,8 @@ import { watchSources, type Disposable, type WatchHost } from "../workspace/capa
 import { parseInstalledBundles, parseLocks, parseSnapshot, type CapBundle, type CapLock, type CapSnapshot } from "./capabilities-model.js";
 import { CapabilityCredentials, type CredentialName } from "./capability-credentials.js";
 import { CapabilityFlows } from "./capability-flows.js";
+import { createMcpServerAdapter, mcpServerTarget, type McpRoot } from "./editors/kinds/mcp-server.js";
+import type { EditorService } from "./editors/service.js";
 import { CapabilitySync, EffectiveRelay } from "./capability-sync.js";
 import type { Coordination } from "./coordination.js";
 import { askInput, confirmPick, pickItem, vscodeFlowUi } from "./flow-vscode.js";
@@ -67,11 +69,11 @@ async function excludeLocalConfig(log: (line: string) => void): Promise<void> {
 }
 
 /** What only this window knows about the servers: stored credentials (names and problems, never a value) and lockfile entries. */
-export interface CapabilitySecretFacts { saved: string[]; issues: { alias: string; why: string }[]; locks?: CapLock[]; bundles?: CapBundle[]; enabled?: boolean }
+export interface CapabilitySecretFacts { saved: string[]; issues: { alias: string; why: string }[]; locks?: CapLock[]; bundles?: CapBundle[]; enabled?: boolean; roots?: { index: number; name: string }[] }
 
 const enabled = (): boolean => vscode.workspace.getConfiguration("codemcp").get<boolean>("capabilities.enabled", true);
 
-export function registerCapabilities(context: vscode.ExtensionContext, coordination: Coordination, host: (method: string, payload: Record<string, unknown>) => Promise<unknown>, log: (line: string) => void, changed: () => void): { secretFacts(): CapabilitySecretFacts } {
+export function registerCapabilities(context: vscode.ExtensionContext, coordination: Coordination, host: (method: string, payload: Record<string, unknown>) => Promise<unknown>, log: (line: string) => void, changed: () => void): { secretFacts(): CapabilitySecretFacts; registerForms(editors: EditorService, select: (alias: string) => void): void } {
   const globalDir = () => globalConfigDir(process.env, homedir());
   const request = (method: string, payload: Record<string, unknown>): Promise<unknown> => coordination.request(method, payload);
   const attached = (): boolean => coordination.view().state !== "unknown";
@@ -122,7 +124,16 @@ export function registerCapabilities(context: vscode.ExtensionContext, coordinat
     await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(uri), { preview: false });
     return (await vscode.window.showInformationMessage(title, confirm)) === confirm;
   };
+  const isDirty = (path: string): boolean => vscode.workspace.textDocuments.some((d) => d.isDirty && d.uri.scheme === "file" && samePath(d.uri.fsPath, path));
+  // The form editor tabs are registered after this, by the panels.
+  let editors: EditorService | undefined;
+  const mcpRoots = (): McpRoot[] => (vscode.workspace.workspaceFolders ?? []).map((f) => ({ index: f.index, name: f.name, path: f.uri.scheme === "file" ? f.uri.fsPath : null, uri: f.uri.toString() }));
   const flows = new CapabilityFlows({
+    editServer: (server) => {
+      const target = mcpServerTarget(server, mcpRoots());
+      if (target) void editors?.open("mcp-server", target);
+      return target !== undefined;
+    },
     review,
     ui: { ...vscodeFlowUi(), input: askInput },
     trusted: () => vscode.workspace.isTrusted,
@@ -132,7 +143,7 @@ export function registerCapabilities(context: vscode.ExtensionContext, coordinat
     sync: () => sync.flush(),
     snapshot,
     credentials,
-    isDirty: (path) => vscode.workspace.textDocuments.some((d) => d.isDirty && d.uri.scheme === "file" && samePath(d.uri.fsPath, path)),
+    isDirty,
     openFile: async (path, offset) => {
       const document = await vscode.workspace.openTextDocument(vscode.Uri.file(path));
       const at = document.positionAt(offset);
@@ -187,9 +198,9 @@ export function registerCapabilities(context: vscode.ExtensionContext, coordinat
       sync.schedule();
     }),
     vscode.commands.registerCommand("codemcp.capabilities.excludeLocalConfig", () => excludeLocalConfig(log)),
-    command("addServer", () => flows.add()),
+    command("addServer", async () => { await editors?.open("mcp-server", {}); }),
     command("importServers", () => flows.import()),
-    command("editServer", (alias) => flows.change(alias, "edit")),
+    command("editServer", (alias) => flows.edit(alias)),
     command("overrideServer", (alias) => flows.change(alias, "override")),
     command("enableServer", (alias) => flows.change(alias, "enable")),
     command("disableServer", (alias) => flows.change(alias, "disable")),
@@ -207,7 +218,7 @@ export function registerCapabilities(context: vscode.ExtensionContext, coordinat
     command("trustDefinition", (key) => flows.trustDefinition(key, true)),
     command("revokeDefinition", (key) => flows.trustDefinition(key, false)),
     command("openDefinition", (key) => flows.openDefinition(key)),
-    command("selectProfile", () => flows.selectProfile()),
+    command("selectProfile", (target) => flows.selectProfile(target)),
     command("searchCatalog", () => flows.catalog()),
     command("applyBundle", (key) => flows.bundle(key)),
     command("applyBundleFile", () => flows.bundle(null)),
@@ -216,5 +227,23 @@ export function registerCapabilities(context: vscode.ExtensionContext, coordinat
     command("disableForSession", (alias) => flows.session(alias, true)),
     command("enableForSession", (alias) => flows.session(alias, false)),
   );
-  return { secretFacts: () => ({ saved: credentials.saved(), issues: credentials.issues(), locks, bundles, enabled: enabled() }) };
+  return {
+    secretFacts: () => ({ saved: credentials.saved(), issues: credentials.issues(), locks, bundles, enabled: enabled(), roots: roots().map(({ index, name }) => ({ index, name })) }),
+    registerForms(service, select) {
+      editors = service;
+      service.register(createMcpServerAdapter({
+        trusted: () => vscode.workspace.isTrusted,
+        roots: mcpRoots,
+        globalDir,
+        isDirty,
+        sync: () => sync.flush(),
+        select: async ({ id, scope, root }) => {
+          const server = (await snapshot()).servers.find((s) => s.id === id && s.source.scope === scope && (scope === "global" || (s.source.root ?? 0) === root));
+          if (server) select(server.alias);
+        },
+        changed,
+        log,
+      }));
+    },
+  };
 }

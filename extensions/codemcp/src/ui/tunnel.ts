@@ -38,6 +38,33 @@ export function validateKey(key: string): string | undefined {
   return undefined;
 }
 
+export interface OpenAiSetup {
+  tunnelId(): string;
+  /** A masked question for the key, a plain one for the tunnel id; `undefined` when cancelled. */
+  ask(field: "tunnelId" | "apiKey", validate: (v: string) => string | undefined): PromiseLike<string | undefined>;
+  saveTunnelId(id: string): PromiseLike<void>;
+  hasKey(): PromiseLike<boolean>;
+  /** Stores the key; `enable` also turns the tunnel on. */
+  saveKey(key: string, enable: boolean): Promise<void>;
+}
+
+/**
+ * Sets or replaces the API key. A missing (or unusable) tunnel id is asked first; nothing is written until every answer is
+ * in, so cancelling the second dialog leaves no half setup behind. Only a first setup (no key stored yet) turns the tunnel
+ * on: replacing a key leaves a switched-off tunnel off.
+ */
+export async function setupOpenAi(d: OpenAiSetup): Promise<void> {
+  let id: string | undefined;
+  if (validateTunnelId(d.tunnelId()) !== undefined) {
+    id = (await d.ask("tunnelId", (v) => validateTunnelId(v.trim())))?.trim();
+    if (!id) return;
+  }
+  const key = (await d.ask("apiKey", (v) => validateKey(v.trim())))?.trim();
+  if (!key) return;
+  if (id !== undefined) await d.saveTunnelId(id);
+  await d.saveKey(key, !(await d.hasKey()));
+}
+
 /**
  * Pushes the user's tunnel settings to the gateway, which owns the connection. The key is read from SecretStorage on
  * demand and sent over the authenticated local IPC only; it is never cached here, logged or put in a setting.

@@ -1,8 +1,8 @@
-// The "Bearer tokens" tab of Authentication: the managed tokens (masked ids, lifecycle status, local times), the create and
-// edit form, and the rotating system token older clients still use. Only metadata is here; a secret never enters a block.
+// The "Bearer tokens" tab of Authentication: the managed tokens (masked ids, lifecycle status, local times) and the rotating
+// system token older clients still use. Creating and editing happen in a form editor. A secret never enters a block.
 import type { UiState } from "../models.js";
 import { scopeInfo } from "../oauth.js";
-import { TOKEN_CONNECTIONS, TOKEN_SCOPES, type TokenConnection, type TokenScope } from "../tokens-rules.js";
+import { TOKEN_CONNECTIONS, TOKEN_SCOPES, type TokenConnection } from "../tokens-rules.js";
 import { TOKEN_STATUSES, type ManagedToken, type TokenList, type TokenStatus } from "../tokens.js";
 import { currentLanguage, t } from "../../i18n.js";
 import type { Badge, Block, Item } from "./blocks.js";
@@ -10,27 +10,9 @@ import type { Button } from "./actions.js";
 import { plain } from "./copy.js";
 
 export type TokenFilter = TokenStatus | "all";
-/** The open create (no `id`) or edit form. `key` is new each time it opens, so the page starts a fresh draft. */
-export interface TokenEditorView { key: string; id?: string; attempt: number; error?: string }
-export interface TokensView { filter: TokenFilter; editor?: TokenEditorView | undefined }
+export type TokensView = { filter: TokenFilter };
 export const freshTokensView = (): TokensView => ({ filter: "all" });
 export const isTokenFilter = (v: unknown): v is TokenFilter => v === "all" || (TOKEN_STATUSES as readonly unknown[]).includes(v);
-
-/** The data of the form block: what the page needs to draw it and preview the effective rights. */
-export interface TokenEditorModel {
-  key: string;
-  attempt: number;
-  error?: string;
-  id?: string;
-  name: string;
-  scopes: TokenScope[];
-  connections: TokenConnection[];
-  /** Local text of the current expiry (editing only): the form's default is to keep it. */
-  currentExpiry?: string;
-  scopeOptions: { id: TokenScope; label: string; high: boolean; ask: boolean }[];
-  limits: Record<TokenConnection, TokenScope[]>;
-  denied: TokenScope[];
-}
 
 export const localTime = (ms: number): string => new Date(ms).toLocaleString(currentLanguage(), { dateStyle: "medium", timeStyle: "short" });
 
@@ -84,24 +66,6 @@ function item(token: ManagedToken, now: number): Item {
   };
 }
 
-function editorBlocks(list: TokenList, editor: TokenEditorView): Block[] | undefined {
-  const token = editor.id === undefined ? undefined : list.tokens.find((x) => x.id === editor.id && x.status !== "revoked");
-  if (editor.id !== undefined && !token) return undefined;
-  const model: TokenEditorModel = {
-    key: editor.key,
-    attempt: editor.attempt,
-    ...(editor.error !== undefined ? { error: editor.error } : {}),
-    ...(token ? { id: token.id, currentExpiry: localTime(token.expiresAtUnixMs) } : {}),
-    name: token ? plain(token.name, 64) : "",
-    scopes: token ? token.scopes : ["read"],
-    connections: token ? token.connections : ["local"],
-    scopeOptions: TOKEN_SCOPES.map((id) => ({ id, label: scopeInfo(id).word, high: scopeInfo(id).high, ask: list.workspace.ask.includes(id) })),
-    limits: list.limits,
-    denied: list.workspace.denied,
-  };
-  return [{ t: "heading", text: token ? t("presentation.tokens.edit_token") : t("presentation.tokens.create_token"), level: 2 }, { t: "tokenEditor", editor: model }];
-}
-
 function legacyBlocks(list: TokenList): Block[] {
   const { accepted, lastUsedAtUnixMs } = list.legacy;
   const hasLocal = list.tokens.some((x) => x.connections.includes("local") && (x.status === "active" || x.status === "expiring"));
@@ -129,10 +93,6 @@ export function tokensBlocks(st: UiState, view: TokensView): Block[] {
   if (!list) return failed.length > 0 ? failed : [{ t: "text", small: true, text: t("common.loading") }];
   if (list.storageError !== null) {
     return [...failed, { t: "banner", tone: "error", icon: "error", title: t("presentation.tokens.token_store_is_damaged"), text: plain(`${t("presentation.tokens.every_token_is_refused")} ${list.storageError}`, 300), actions: [{ label: t("presentation.tokens.reset_token_store"), action: "ui.tokens.reset", danger: true }] }];
-  }
-  if (view.editor) {
-    const editing = editorBlocks(list, view.editor);
-    if (editing) return [...failed, ...editing];
   }
   const shown = view.filter === "all" ? list.tokens : list.tokens.filter((x) => x.status === view.filter);
   const options = [{ value: "all", label: t("presentation.tokens.all_statuses") }, ...TOKEN_STATUSES.map((s) => ({ value: s, label: statusBadge(s).label }))];

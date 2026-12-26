@@ -1,29 +1,19 @@
-/* The routing editor (webview/control-center/routing-editor.tsx). */
-.cc-route { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; container-type: inline-size; overflow-wrap: anywhere; }
-.cc-route-head, .cc-route-column-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
-.cc-route h2, .cc-route h3 { margin: 0; }
-.cc-route h2 { font-size: var(--ds-text-l, 1.15rem); }
-.cc-route h3 { font-size: var(--ds-text-s); font-weight: 600; }
-.cc-route-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; align-items: start; }
-/* Two columns only where each keeps room for a model row with its controls (about 350px). */
-@container (max-width: 719px) { .cc-route-columns { grid-template-columns: minmax(0, 1fr); } }
-.cc-route-column { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; }
-.cc-route [data-slot="select-trigger"] { max-width: 100%; min-width: 0; }
-.cc-route-list { list-style: none; margin: 0; padding: 0; }
-.cc-route-available { max-height: min(48vh, 420px); overflow: auto; }
-.cc-route-list > li { border-bottom: 1px solid var(--ds-line); }
-.cc-route-selected > li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 0; }
-.cc-route-add { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 4px; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
-.cc-route-add:hover { background: var(--ds-surface-2); }
-.cc-route-add:focus-visible { outline: 2px solid var(--vscode-focusBorder, currentColor); outline-offset: -2px; }
-.cc-route-add[aria-disabled="true"] { cursor: default; color: var(--ds-text-3); }
-.cc-route-add[aria-disabled="true"]:hover { background: none; }
-.cc-route-name { display: grid; flex: 1 1 140px; min-width: 0; overflow-wrap: anywhere; }
-.cc-route-name > span { color: var(--ds-text-3); font-size: var(--ds-text-s); }
-.cc-route-controls { display: flex; align-items: center; gap: 4px; margin-inline-start: auto; }
-.cc-route-note, .cc-route-footer p { margin: 0; color: var(--ds-text-3); font-size: var(--ds-text-s); }
-.cc-route-flag { flex-basis: 100%; margin: 0; color: var(--ds-warn, var(--vscode-editorWarning-foreground)); font-size: var(--ds-text-s); }
-.cc-route-stale { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border: 1px solid var(--ds-line); border-radius: var(--ds-radius-m); }
-.cc-route-stale p { margin: 0; }
-.cc-route-footer { position: sticky; bottom: 0; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding: 10px 0; border-top: 1px solid var(--ds-line); background: var(--ds-bg); }
-.cc-route-footer p { margin-inline-end: auto; }
+/* The routing editor's fields (webview/editor/kinds/routing.tsx), inside the shared editor groups. */
+.cm-route { overflow-wrap: anywhere; }
+.cm-route-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.cm-route-head h2 { margin: 0; font-size: inherit; font-weight: 600; }
+.cm-route [data-slot="select-trigger"] { max-width: 100%; min-width: 0; }
+.cm-route-list { list-style: none; margin: 0; padding: 0; }
+.cm-route-available { max-height: min(48vh, 420px); overflow: auto; }
+.cm-route-list > li { border-bottom: 1px solid var(--ds-line); }
+.cm-route-selected > li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 0; }
+.cm-route-selected > li[data-missing] { padding-inline-start: 8px; border-inline-start: 3px solid var(--ds-warning); }
+.cm-route-add { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 4px; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.cm-route-add:hover { background: var(--ds-surface-2); }
+.cm-route-add:focus-visible { outline: 2px solid var(--vscode-focusBorder, currentColor); outline-offset: -2px; }
+.cm-route-add[aria-disabled="true"] { cursor: default; color: var(--ds-text-3); }
+.cm-route-add[aria-disabled="true"]:hover { background: none; }
+.cm-route-name { display: grid; flex: 1 1 140px; min-width: 0; }
+.cm-route-name > span { color: var(--ds-text-3); font-size: var(--ds-text-s); }
+.cm-route-controls { display: flex; align-items: center; gap: 4px; margin-inline-start: auto; }
+.cm-route-flag { flex-basis: 100%; margin: 0; color: var(--ds-warning); font-size: var(--ds-text-s); }

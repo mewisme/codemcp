@@ -16,7 +16,6 @@ import { Blocks, StatusText } from "@/webview/control-center/blocks";
 import { FindPage } from "@/webview/control-center/find-page";
 import { Header } from "@/webview/control-center/header";
 import { loadState, saveState } from "@/lib/bridge";
-import { FormsLifecycle } from "@/webview/control-center/forms/lifecycle";
 import { SaveSlot } from "@/webview/control-center/forms/save-slot";
 import { OverflowMenu } from "@/webview/control-center/tab-bar";
 import { PageDialog } from "@/webview/control-center/page-dialog";
@@ -119,7 +118,6 @@ export function App() {
     return (
       <TooltipProvider delayDuration={400}>
         <div className="@container/app cc-shell" data-layout="page">
-          <FormsLifecycle />
           <PageDialog />
           <main id="main" aria-labelledby="page-title" className={cn("cc-content", `page-${page.route.replace(/\./g, "-")}`)}>
             <div className="cc-content-inner">
@@ -139,7 +137,6 @@ export function App() {
     <TooltipProvider delayDuration={400}>
       <div className="@container/app cc-shell" data-layout="page" data-compact={compact ? "true" : undefined}>
         <PageDialog />
-        <FormsLifecycle />
         <Header shell={shell} route={page.route} title={page.title} finding={finding} searchRef={searchRef} onCompact={setCompact} onFind={() => (finding ? closeFind() : setFinding(true))} />
         <main id="main" aria-labelledby="page-title"
           className={cn("cc-content", `page-${page.route.replace(/\./g, "-")}`)}>

@@ -136,7 +136,7 @@ export function registerTelemetry(deps: TelemetryDeps): TelemetryHandle & { comm
       void vscode.window.showErrorMessage(t("ui.telemetry.report_not_attached"));
       return;
     }
-    const description = await askInput({ title: t("ui.telemetry.report_title"), prompt: t("ui.telemetry.report_prompt") });
+    const description = await askInput({ title: t("ui.telemetry.report_title"), prompt: t("ui.telemetry.report_prompt"), multiline: true });
     if (description === undefined) return;
     let report: BuiltReport | undefined;
     try {

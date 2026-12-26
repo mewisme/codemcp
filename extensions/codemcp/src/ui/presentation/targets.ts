@@ -13,15 +13,15 @@ import { isConnTab } from "./connections-page.js";
 import { isAuthTab } from "./oauth-page.js";
 import { activityTypeFor, isTelegramTab } from "./telegram-page.js";
 import { isPlanTab } from "./plans-page.js";
-import { isCapTab } from "./capabilities-page.js";
-import { bundleKey, findDefinition, findServer } from "../capabilities-model.js";
+import { definitionTab, isCapTab } from "./capabilities-page.js";
+import { bundleKey, callerKey, findDefinition, findServer } from "../capabilities-model.js";
 import { actionWire } from "../whats-new.js";
 import { COMMENT_ID, ITEM_ID, SESSION_HANDLE, isPlanId } from "../plans.js";
 import { isBotLanguage, isLevel, isMode, isRole, USER_ID } from "../telegram.js";
 import { OP_KIND_FILTERS, OP_STATE_FILTERS, isOpTab } from "./pages-core.js";
 import { isRuntimeTab } from "./runtimes-page.js";
 import type { ViewState } from "./pages.js";
-import { changeKey, changeWire, clientWire } from "./wire-ids.js";
+import { changeKey, changeWire, clientWire, modelWire } from "./wire-ids.js";
 
 /** `userId:thing` targets of the Telegram page: split at the first colon. */
 const pair = (t: string): [string, string] | undefined => { const i = t.indexOf(":"); return i > 0 ? [t.slice(0, i), t.slice(i + 1)] : undefined; };
@@ -41,6 +41,13 @@ export function targetArg(kind: TargetKind, command: string, target: string, st:
       return undefined;
     }
     case "mcpClient": return st.snapshot.mcp?.actual?.clients.find((c) => clientWire(c.principal) === target)?.principal;
+    case "endpointModel": {
+      for (const e of st.endpoints?.endpoints ?? []) {
+        const model = e.models.find((m) => modelWire(e.id, m.id) === target);
+        if (model) return `${e.id}:${model.id}`;
+      }
+      return undefined;
+    }
     default: return knownTarget(kind, command, target, st) ? target : undefined;
   }
 }
@@ -52,7 +59,8 @@ export function knownTarget(kind: TargetKind, command: string, target: string, s
     case "account": return st.accounts?.some((p) => p.id === target) === true || (command === "codemcp.account.login" && st.agents?.some((a) => a.provider === target) === true);
     case "operation": return [...(st.operations?.items ?? []), ...(st.operations?.blockers ?? [])].some((o) => o.id === target);
     case "change":
-    case "mcpClient": return targetArg(kind, command, target, st) !== undefined;
+    case "mcpClient":
+    case "endpointModel": return targetArg(kind, command, target, st) !== undefined;
     case "mode": return isModeId(target);
     case "grant": return GRANT_ID.test(target) && st.oauthGrants?.grants.some((g) => g.id === target && (command !== "codemcp.oauth.deleteRevoked" || g.status === "revoked")) === true;
     case "oauthClient": return CLIENT_ID.test(target) && st.oauthClients?.clients.some((c) => c.clientId === target) === true;
@@ -90,6 +98,10 @@ export function knownTarget(kind: TargetKind, command: string, target: string, s
     case "capServer": return findServer(st.capSnapshot, target) !== undefined;
     case "capDefinition": return findDefinition(st.capSnapshot, target) !== undefined;
     case "capBundle": return st.capSecrets?.bundles?.some((b) => bundleKey(b) === target) === true;
+    case "capCaller": {
+      const profile = st.capSnapshot?.profile;
+      return profile !== undefined && (target === "default" || [...profile.principals, ...Object.keys(profile.byPrincipal)].some((id) => callerKey(id) === target));
+    }
   }
 }
 
@@ -117,6 +129,8 @@ export function applyUi(ui: Extract<ActionSpec, { kind: "ui" }>["ui"], target: s
     case "auth-tab": return isAuthTab(target) ? { ...view, authTab: target } : undefined;
     // The tokens tab's own buttons are run by the Control Center through tokens-flow.ts.
     case "tokens": return undefined;
+    // Drafts are resumed and discarded by the editor service.
+    case "editor": return undefined;
     case "connections-tab": return isConnTab(target) ? { ...view, connTab: target } : undefined;
     case "backends-tab": return isBackendsTab(target) ? { ...view, backendsTab: target } : undefined;
     case "endpoints-nav": { const next = applyEndpointsNav(target, st, view.endpointsView ?? {}); return next ? { ...view, ...next } : undefined; }
@@ -133,6 +147,10 @@ export function applyUi(ui: Extract<ActionSpec, { kind: "ui" }>["ui"], target: s
     case "capabilities-tab": return isCapTab(target) ? { ...view, capTab: target } : undefined;
     // Selecting from another tab (the overview) goes to the server; selecting the open one again closes it.
     case "capabilities-select": return findServer(st.capSnapshot, target) ? { ...view, capTab: "servers", capSelected: view.capTab === "servers" && view.capSelected === target ? undefined : target } : undefined;
+    case "capabilities-definition": {
+      const found = findDefinition(st.capSnapshot, target);
+      return found ? { ...view, capTab: definitionTab(found.kind), capSelected: target } : undefined;
+    }
     // The trace explorer acts on the live feed, not on page state: the Control Center handles these before it gets here.
     case "filter-activity":
     case "select-trace":

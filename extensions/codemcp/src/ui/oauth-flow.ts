@@ -7,7 +7,7 @@ import type { UiState } from "./models.js";
 import type { Choice } from "./operations-flow.js";
 import { shown, type PendingConsent } from "./oauth-consent.js";
 import {
-  CLIENT_ID, GRANT_ID, identityLabel, issuerChangeWarning, issuerWouldChange, parseClientList, parseCreatedClient, parseDeletedClient, parseGrantPage, parseOAuthTest, scopeInfo, validatePublicUrl, type OAuthClient, type OAuthGrant, type OAuthStatus, type OAuthTestResult,
+  CLIENT_ID, GRANT_ID, identityLabel, issuerChangeWarning, issuerWouldChange, parseClientList, parseDeletedClient, parseGrantPage, parseOAuthTest, scopeInfo, validatePublicUrl, type OAuthClient, type OAuthGrant, type OAuthStatus, type OAuthTestResult,
 } from "./oauth.js";
 import { activeWorkspaceIdentity, copyBlockedReason, localAuthOf } from "./presentation/oauth-page.js";
 import { blockerText } from "./presentation/auth-text.js";
@@ -22,11 +22,6 @@ export interface OAuthFlowUi {
   info(message: string): void;
   warn(message: string): void;
   copy(text: string): Promise<void>;
-  /**
-   * A native list that shows values the person must see exactly once (a client secret), one line per value; choosing a line copies it.
-   * Resolves when dismissed. Nothing shown here is logged or kept by the caller.
-   */
-  reveal(title: string, note: string, copies: { label: string; text: string }[]): Promise<void>;
 }
 
 export interface ReviewPort {
@@ -267,51 +262,41 @@ export async function showClients(d: OAuthFlowDeps): Promise<void> {
 
 // ------------------------------------------------------------------------------------------------ connector clients
 
-const MAX_REDIRECTS = 10;
+export const MAX_REDIRECTS = 10;
+export const MAX_REDIRECT_LENGTH = 2048;
 const LOOPBACK_HOSTS: readonly string[] = ["localhost", "127.0.0.1", "[::1]"];
+/** What the gateway never accepts in a redirect URI: whitespace, control characters, a backslash or a wildcard. */
+const FORBIDDEN = /[\s\p{Cc}\\*]/u;
 
-/** Splits what was typed (separated by spaces, commas or semicolons) into redirect URIs; a reason when one is not acceptable to the gateway. */
-export function parseRedirectUris(text: string): { ok: true; uris: string[] } | { ok: false; reason: string } {
-  const uris = [...new Set(text.split(/[\s,;]+/).filter((u) => u !== ""))];
-  if (uris.length === 0) return { ok: false, reason: t("ui.oauth_flow.enter_the_redirect_uri_the_connector") };
-  if (uris.length > MAX_REDIRECTS) return { ok: false, reason: t("ui.oauth_flow.at_most_redirect_uris", { MAX_REDIRECTS }) };
-  for (const raw of uris) {
-    let u: URL;
-    try { u = new URL(raw); } catch { return { ok: false, reason: t("ui.oauth_flow.is_not_a_url", { value: shown(raw, 60) }) }; }
-    const loopback = u.protocol === "http:" && LOOPBACK_HOSTS.includes(u.hostname);
-    if (u.protocol !== "https:" && !loopback) return { ok: false, reason: t("ui.oauth_flow.a_redirect_uri_must_use_https") };
-    if (u.username !== "" || u.password !== "" || u.hash !== "") return { ok: false, reason: t("ui.oauth_flow.a_redirect_uri_cannot_hold_credentials") };
-  }
-  return { ok: true, uris };
+/** Why the gateway would not accept this redirect URI. */
+function redirectUriProblem(raw: string): string | undefined {
+  let u: URL | undefined;
+  try { u = FORBIDDEN.test(raw) ? undefined : new URL(raw); } catch { /* not a URL */ }
+  if (!u) return t("ui.oauth_flow.is_not_a_url", { value: shown(raw, 60) });
+  if (u.protocol !== "https:" && !(u.protocol === "http:" && LOOPBACK_HOSTS.includes(u.hostname))) return t("ui.oauth_flow.a_redirect_uri_must_use_https");
+  if (u.username !== "" || u.password !== "" || raw.includes("#")) return t("ui.oauth_flow.a_redirect_uri_cannot_hold_credentials");
+  return undefined;
 }
 
 /**
- * Creates a client for a connector that cannot register itself (Gemini). The secret exists only in the gateway's answer: it is shown
- * once through the reveal port and is in no state, snapshot or log. Dismissing any question creates nothing.
+ * The redirect URIs of the rows as typed (empty rows ignored). `problems` has one entry per row, so an error sits beside the row
+ * that is wrong or repeats an earlier one; `problem` concerns the list as a whole.
  */
-export async function createClient(d: OAuthFlowDeps): Promise<void> {
-  const name = await d.ui.input({
-    title: t("ui.oauth_flow.codemcp_new_connector_client"),
-    prompt: t("ui.oauth_flow.a_name_for_the_connector_that"),
-    validate: (v) => (v.trim().length > 100 ? t("ui.oauth_flow.at_most_100_characters") : undefined),
+export function parseRedirectUris(rows: readonly string[]): { uris: string[]; problems: (string | undefined)[]; problem?: string } {
+  const uris: string[] = [];
+  const first = new Map<string, number>();
+  const problems = rows.map((row, i) => {
+    const uri = row.trim();
+    if (uri === "") return undefined;
+    const seen = first.get(uri);
+    if (seen !== undefined) return t("editor.oauth_client.duplicate", { row: seen + 1 });
+    first.set(uri, i);
+    uris.push(uri);
+    return redirectUriProblem(uri);
   });
-  if (name === undefined) return;
-  const typed = await d.ui.input({
-    title: t("ui.oauth_flow.codemcp_redirect_uri_of_the_connector"),
-    prompt: t("ui.oauth_flow.paste_the_redirect_uri_the_connector"),
-    validate: (v) => { const r = parseRedirectUris(v); return r.ok ? undefined : r.reason; },
-  });
-  if (typed === undefined) return;
-  const redirects = parseRedirectUris(typed);
-  if (!redirects.ok) return;
-  const created = parseCreatedClient(await d.gateway("oauth.clientCreate", { name: name.trim(), redirectUris: redirects.uris }));
-  if (!created) throw new ProtocolError("InvalidRequest", "the gateway created a client but sent an answer this editor could not read; delete it in the Control Center and create it again");
-  await d.ui.reveal(
-    t("ui.oauth_flow.client_created", { created: shown(created.client.name, 60) }),
-    t("ui.oauth_flow.the_secret_is_shown_only_now"),
-    [{ label: t("ui.oauth_flow.copy_client_id"), text: created.client.clientId }, { label: t("ui.oauth_flow.copy_secret"), text: created.clientSecret }],
-  );
-  await d.refresh();
+  if (uris.length === 0) return { uris, problems, problem: t("ui.oauth_flow.enter_the_redirect_uri_the_connector") };
+  if (uris.length > MAX_REDIRECTS) return { uris, problems, problem: t("ui.oauth_flow.at_most_redirect_uris", { MAX_REDIRECTS }) };
+  return { uris, problems };
 }
 
 async function clientList(d: OAuthFlowDeps): Promise<OAuthClient[]> {

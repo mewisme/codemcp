@@ -3,12 +3,7 @@
 import type { FormResult, FormCancel, FormPick, FormPicked, FormSubmit, ResolvedForm } from "../forms/types.js";
 import type { ActionId, Button, Route } from "./actions.js";
 import type { DialogAnswer, DialogHostMessage } from "../dialog-types.js";
-import type { TokenEditorModel } from "./tokens-page.js";
-import type { TokenSave } from "../tokens-messages.js";
 import type { AuthSave } from "../auth-policy-messages.js";
-import type { RoutingMessage, RoutingResult, RoutingView } from "../routing/types.js";
-import type { EndpointMessage } from "../endpoint-messages.js";
-import type { Family } from "../backends.js";
 
 /** The forms a page shows, by form id, as the host resolved them just before the page was built. */
 export type Forms = ReadonlyMap<string, ResolvedForm>;
@@ -143,17 +138,9 @@ export type Block =
   | { t: "grid"; label: string; head: string[]; rows: GridRow[]; /** Index of the column to emphasise (the current one). */ highlightCol?: number; /** Disable pagination for concise reference inventories; all rows are displayed. */ pagination?: boolean; empty?: { title: string; text: string }; /** Density hint for shorter grids; both compact and regular grids keep readable column minimums and horizontal scroll. */ compact?: boolean; /** Prefer roomier one-line columns for log-like data (all table cells remain on one line). */ nowrap?: boolean; /** The rows are only the newest part of a longer list the host keeps: `total` rows exist, and `more` is sent when the person pages past what is loaded. Filtering and sorting belong to the host then (the grid offers neither). */ remote?: { total: number; more: Button }; /** Rows whose cell in column `col` is one of `values` start hidden by that column's filter; the person can show them again. */ hideByDefault?: { col: number; values: string[] } }
   | { t: "authPolicy"; policy: AuthPolicyModel }
   | { t: "search"; label: string; value: string }
-  /** The create or edit form of a managed bearer token; never carries a secret. */
-  | { t: "tokenEditor"; editor: TokenEditorModel }
-  /** The editor of the models each kind of work tries; its Save and Sync answer with `routing.*` messages. */
-  | { t: "routing"; view: RoutingView }
   /** An editable form the host described (values, constraints, where each value comes from); never carries a secret value. */
   /** `bare`: no heading or description over it (the page already says them); the title stays its accessible name. */
   | { t: "form"; form: ResolvedForm; bare?: boolean }
-  /** The draft of a new model profile: provider, name, key. Nothing is written until it is sent. */
-  | { t: "endpointCreate"; providers: { id: string; label: string; family: Family; baseUrl: string; builtIn: boolean }[]; selected?: string; cancel: Button; custom: Button; manage: Button }
-  /** A saved provider (address and protocol, never a key); `id` is empty for a new one. */
-  | { t: "providerForm"; id: string; label: string; family: string; baseUrl: string; families: { value: string; label: string }[]; remove?: Button; createProfile?: Button }
   /** A live pairing code: its QR beside the code and link (each with its own Copy), the time left and the two ways on. */
   | { t: "pairing"; qr?: string; qrLabel: string; codeLabel: string; code: string; linkLabel: string; link: string; countdownLabel: string; expiresAtMs: number; open: Button; cancel: Button }
   /** A short non-secret value with a Copy button (a hostname, an example address). */
@@ -228,8 +215,7 @@ export type HostMessage =
   | { type: "notice"; level: "info" | "error"; text: string }
   | FormResult
   | FormPicked
-  | DialogHostMessage
-  | RoutingResult;
+  | DialogHostMessage;
 
 export type WebviewMessage =
   | { type: "ready" }
@@ -239,8 +225,5 @@ export type WebviewMessage =
   | FormSubmit
   | FormCancel
   | FormPick
-  | TokenSave
   | AuthSave
-  | DialogAnswer
-  | RoutingMessage
-  | EndpointMessage;
+  | DialogAnswer;

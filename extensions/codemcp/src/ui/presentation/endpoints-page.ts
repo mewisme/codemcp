@@ -1,13 +1,14 @@
 // The Model endpoints section and the Model API rows that lead to it: profiles (runnable), saved providers (addresses without a
 // key), accounts (keys) and models. Free of `vscode`; the page only shows these blocks and sends back an id the host checks.
 import { t } from "../../i18n.js";
-import { FAMILIES, FAMILY_LABEL, ENDPOINT_ID, modelsNote, secretNote, type BackendInfo, type Endpoint, type EndpointAccount, type EndpointModel, type EndpointsState } from "../backends.js";
+import { FAMILY_LABEL, ENDPOINT_ID, modelsNote, secretNote, type BackendInfo, type Endpoint, type EndpointAccount, type EndpointModel, type EndpointsState } from "../backends.js";
 import { keyOfAccount, keyOfHeader } from "../endpoint-credentials.js";
 import type { UiState } from "../models.js";
 import { providersOf } from "../profile-flow.js";
 import type { Button } from "./actions.js";
 import type { Badge, Block, GridRow, Row, Tone } from "./blocks.js";
 import { agoBare, plain, providerName } from "./copy.js";
+import { modelWire } from "./wire-ids.js";
 
 const badge = (label: string, tone: Tone, icon: string): Badge => ({ label, tone, icon });
 const count = (n: number): string => n.toLocaleString("en-US");
@@ -16,21 +17,19 @@ const count = (n: number): string => n.toLocaleString("en-US");
 
 /** Which part of the Model endpoints section is open. `from` is the backend the reader came from, so they can go back. */
 export interface EndpointsView {
-  panel?: "create" | "templates" | undefined;
+  panel?: "templates" | undefined;
   /** The open profile. */
   id?: string | undefined;
-  /** The provider a new profile starts from, or the saved provider being edited (`new` for a new one). */
+  /** The saved provider whose details are open. */
   template?: string | undefined;
   from?: string | undefined;
 }
-
-export const NEW_PROVIDER = "new";
 
 const nav = (label: string, icon: string, target: string): Button => ({ label, icon, action: "ui.endpoints.nav", target });
 
 /**
  * The page state after a press on a link of this section, or undefined when the target names something that is not there.
- * `list`, `create[:provider]`, `templates[:provider|new]`, `open:profile`, `routing`, `back`, each optionally after `from:backend:`.
+ * `list`, `templates[:provider]`, `open:profile`, `routing`, `back`, each optionally after `from:backend:`.
  */
 export function applyEndpointsNav(target: string, st: UiState, view: EndpointsView): { backendsTab: "endpoints" | "routing" | "backends"; endpointsView: EndpointsView } | undefined {
   let from = view.from;
@@ -49,8 +48,7 @@ export function applyEndpointsNav(target: string, st: UiState, view: EndpointsVi
   const keep = from === undefined ? {} : { from };
   switch (word) {
     case "list": return { backendsTab: "endpoints", endpointsView: { ...keep } };
-    case "create": return id === undefined || providers.some((p) => p.id === id) ? { backendsTab: "endpoints", endpointsView: { ...keep, panel: "create", template: id } } : undefined;
-    case "templates": return id === undefined || id === NEW_PROVIDER || providers.some((p) => p.id === id && !p.builtIn) ? { backendsTab: "endpoints", endpointsView: { ...keep, panel: "templates", template: id } } : undefined;
+    case "templates": return id === undefined || providers.some((p) => p.id === id && !p.builtIn) ? { backendsTab: "endpoints", endpointsView: { ...keep, panel: "templates", template: id } } : undefined;
     case "open": return id !== undefined && st.endpoints?.endpoints.some((e) => e.id === id) ? { backendsTab: "endpoints", endpointsView: { ...keep, id } } : undefined;
     case "routing": return { backendsTab: "routing", endpointsView: { ...keep } };
     case "back": return { backendsTab: "backends", endpointsView: { ...keep } };
@@ -130,12 +128,14 @@ function accountRow(st: UiState, e: Endpoint, a: EndpointAccount): GridRow {
     actions: [
       { label: a.hasKey ? t("presentation.backends_page.replace_key") : t("presentation.backends_page.set_key"), icon: "key", action: "backends.account.setKey", target },
       { label: t("presentation.backends_page.remove_key"), icon: "trash", action: "backends.account.removeKey", target, danger: true, ...(!a.hasKey && !isSaved(st, keyOfAccount(e.id, a.label)) ? { disabledReason: t("presentation.backends_page.there_is_no_key_to_remove") } : {}) },
+      { label: t("presentation.endpoints_page.change_limit"), icon: "dashboard", action: "backends.account.setLimit", target },
       { label: t("presentation.backends_page.remove_account"), icon: "close", action: "backends.account.remove", target, danger: true },
     ],
   };
 }
 
-function modelRow(m: EndpointModel): GridRow {
+function modelRow(e: Endpoint, m: EndpointModel): GridRow {
+  const target = modelWire(e.id, m.id);
   return {
     id: `model.${m.id}`,
     cells: [
@@ -144,6 +144,10 @@ function modelRow(m: EndpointModel): GridRow {
       { text: effortText(m) },
       { text: m.contextWindow === null && m.maxOutput === null ? "" : `${m.contextWindow === null ? "?" : count(m.contextWindow)} / ${m.maxOutput === null ? "?" : count(m.maxOutput)}` },
       { text: capabilityText(m) },
+    ],
+    actions: [
+      { label: t("presentation.endpoints_page.edit_model"), icon: "edit", action: "backends.model.edit", target },
+      { label: t("presentation.endpoints_page.remove_model"), icon: "trash", action: "backends.model.remove", target, danger: true },
     ],
   };
 }
@@ -173,6 +177,7 @@ function profileBlocks(st: UiState, e: Endpoint): Block[] {
     { t: "buttons", label: t("presentation.backends_page.endpoint_actions_of", { endpoint: plain(e.id, 48) }), items: [
       { label: t("presentation.endpoints_page.edit_profile"), icon: "edit", action: "backends.endpoint.edit", target: e.id },
       { label: t("presentation.backends_page.test_the_endpoint"), icon: "beaker", action: "backends.endpoint.test", target: e.id },
+      { label: t("presentation.endpoints_page.extra_headers_button"), icon: "settings", action: "backends.endpoint.headers", target: e.id },
       { label: t("presentation.endpoints_page.remove_profile"), icon: "trash", action: "backends.endpoint.remove", target: e.id, danger: true },
     ] },
     { t: "heading", text: t("presentation.endpoints_page.accounts_count", { count: e.accounts.length }), level: 2, link: { label: t("presentation.backends_page.add_an_account"), icon: "account", action: "backends.endpoint.addAccount", target: e.id } },
@@ -188,7 +193,7 @@ function profileBlocks(st: UiState, e: Endpoint): Block[] {
     ] },
     { t: "grid", label: t("presentation.backends_page.models_of", { endpoint: plain(e.id, 48) }),
       head: [t("presentation.backends_page.model"), t("presentation.backends_page.source"), t("presentation.endpoints_page.effort"), t("presentation.backends_page.context_and_answer"), t("presentation.backends_page.capabilities")],
-      rows: e.models.map(modelRow),
+      rows: e.models.map((m) => modelRow(e, m)),
       empty: { title: t("presentation.backends_page.no_model_yet"), text: modelsNote() } },
   ];
   // A profile made from a provider that was changed or removed since keeps its own copy of the address.
@@ -221,27 +226,29 @@ function notices(st: UiState): Block[] {
 function providerPanel(s: EndpointsState, view: EndpointsView): Block[] {
   const custom = providersOf(s).filter((p) => !p.builtIn);
   const picked = view.template === undefined ? undefined : custom.find((p) => p.id === view.template);
-  const editing = picked !== undefined || view.template === NEW_PROVIDER;
   const list: Block[] = [
     { t: "rows", label: t("presentation.endpoints_page.saved_providers"), items: custom.map((p): Row => ({
       id: `provider.${p.id}`, icon: "server-environment", title: plain(p.label, 80),
       text: p.profiles.length === 0 ? t("presentation.endpoints_page.no_profile_yet") : t("presentation.endpoints_page.profiles_using_it", { count: p.profiles.length }),
       go: nav(plain(p.label, 80), "chevron-right", `templates:${p.id}`), ...(p.id === picked?.id ? { selected: true } : {}),
     })), empty: { title: t("presentation.endpoints_page.no_saved_provider_yet"), text: t("presentation.endpoints_page.built_in_providers_are_always_offered") } },
-    { t: "buttons", label: t("presentation.endpoints_page.provider_actions"), items: [nav(t("presentation.endpoints_page.add_gateway"), "add", `templates:${NEW_PROVIDER}`)] },
+    { t: "buttons", label: t("presentation.endpoints_page.provider_actions"), items: [{ label: t("presentation.endpoints_page.add_gateway"), icon: "add", action: "backends.template.add" }] },
   ];
-  const detail: Block[] = !editing ? [] : [{
-    t: "providerForm",
-    id: picked?.id ?? "",
-    label: picked?.label ?? "",
-    family: picked?.family ?? "openai-chat",
-    baseUrl: picked?.baseUrl ?? "",
-    families: FAMILIES.map((f) => ({ value: f, label: FAMILY_LABEL(f) })),
-    ...(picked ? { remove: { label: t("presentation.endpoints_page.remove_provider"), icon: "trash", action: "backends.template.remove" as const, target: picked.id, danger: true }, createProfile: nav(t("presentation.endpoints_page.create_a_profile_from_it"), "add", `create:${picked.id}`) } : {}),
-  }];
+  const detail: Block[] = !picked ? [] : [
+    { t: "heading", text: plain(picked.label, 80), level: 3 },
+    { t: "facts", items: [
+      { k: t("presentation.backends_page.protocol"), v: FAMILY_LABEL(picked.family) },
+      { k: t("presentation.backends_page.address"), v: plain(picked.baseUrl, 300) },
+    ] },
+    { t: "buttons", label: t("presentation.endpoints_page.provider_actions"), items: [
+      { label: t("presentation.endpoints_page.edit_gateway"), icon: "edit", action: "backends.template.edit", target: picked.id },
+      { label: t("presentation.endpoints_page.create_a_profile_from_it"), icon: "add", action: "backends.endpoint.addFrom", target: picked.id },
+      { label: t("presentation.endpoints_page.remove_provider"), icon: "trash", action: "backends.template.remove", target: picked.id, danger: true },
+    ] },
+  ];
   return [
     { t: "heading", text: t("presentation.endpoints_page.custom_gateways"), level: 2, link: nav(t("presentation.endpoints_page.back_to_profiles"), "arrow-left", "list") },
-    { t: "split", label: t("presentation.endpoints_page.saved_providers"), primary: list, detail, ...(editing ? { detailKey: view.template! } : {}) },
+    { t: "split", label: t("presentation.endpoints_page.saved_providers"), primary: list, detail, ...(picked ? { detailKey: picked.id } : {}) },
   ];
 }
 
@@ -255,22 +262,11 @@ export function endpointsBlocks(st: UiState, view: EndpointsView): Block[] {
     return blocks;
   }
   if (st.endpointsError) blocks.push({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.endpoints_page.disconnected_showing_last_known"), text: plain(st.endpointsError, 240) });
-  if (view.panel === "create") {
-    blocks.push({
-      t: "endpointCreate",
-      providers: providersOf(s).map((p) => ({ id: p.id, label: plain(p.label, 80), family: p.family, baseUrl: plain(p.baseUrl, 2048), builtIn: p.builtIn })),
-      ...(view.template !== undefined ? { selected: view.template } : {}),
-      cancel: nav(t("presentation.endpoints_page.cancel"), "close", view.from !== undefined ? "back" : "list"),
-      custom: nav(t("presentation.endpoints_page.custom_gateway"), "add", `templates:${NEW_PROVIDER}`),
-      manage: nav(t("presentation.endpoints_page.manage_providers"), "gear", "templates"),
-    });
-    return blocks;
-  }
   if (view.panel === "templates") return [...blocks, ...providerPanel(s, view)];
   const selected = s.endpoints.find((e) => e.id === view.id);
   blocks.push({ t: "text", small: true, text: secretNote() });
   blocks.push({ t: "buttons", label: t("presentation.endpoints_page.profile_actions"), items: [
-    { ...nav(t("presentation.endpoints_page.add_profile"), "add", "create"), primary: true },
+    { label: t("presentation.endpoints_page.add_profile"), icon: "add", action: "backends.endpoint.add", primary: true },
     nav(t("presentation.endpoints_page.manage_providers"), "gear", "templates"),
     nav(t("presentation.endpoints_page.configure_routing"), "arrow-swap", "routing"),
   ] });
@@ -306,7 +302,7 @@ export function modelApiSummary(st: UiState): string {
 /** The link at the end of the Model API row: the endpoints, or the way to make the first profile. */
 export function modelApiLink(st: UiState, b: BackendInfo): Button {
   return st.endpoints && st.endpoints.endpoints.length === 0
-    ? nav(t("presentation.endpoints_page.add_profile"), "add", `from:${b.id}:create`)
+    ? { label: t("presentation.endpoints_page.add_profile"), icon: "add", action: "backends.endpoint.addForBackend", target: b.id }
     : nav(t("presentation.endpoints_page.model_endpoints"), "link-external", `from:${b.id}:list`);
 }
 
@@ -317,7 +313,7 @@ export function modelApiProfiles(st: UiState, b: BackendInfo): Block[] {
   return [
     { t: "rows", label: t("presentation.endpoints_page.profiles"), items: s.endpoints.map((e) => profileRow(st, e, `from:${b.id}:open:${e.id}`, false)), empty: { title: t("presentation.endpoints_page.no_profile_yet"), text: t("presentation.backends_page.an_endpoint_is_an_api_address_with_one_or_more_accounts_and_the_models_it_serves") } },
     { t: "buttons", label: t("presentation.endpoints_page.profile_actions"), items: [
-      nav(t("presentation.endpoints_page.add_profile"), "add", `from:${b.id}:create`),
+      { label: t("presentation.endpoints_page.add_profile"), icon: "add", action: "backends.endpoint.addForBackend", target: b.id },
       nav(t("presentation.endpoints_page.manage_providers"), "gear", `from:${b.id}:templates`),
       nav(t("presentation.endpoints_page.configure_routing"), "arrow-swap", `from:${b.id}:routing`),
     ] },

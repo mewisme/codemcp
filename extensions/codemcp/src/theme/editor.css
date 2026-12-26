@@ -1,0 +1,41 @@
+/* The form editor tab: a fixed header and footer around the one scrolling region. Same page widths as the Control Center
+   (webview/control-center/layout-widths.ts): never narrower than 640px, never wider than 1440px, centred. */
+body { padding: 0; overflow-x: auto; overflow-y: hidden; }
+#app { height: 100vh; }
+
+.cm-editor { display: flex; flex-direction: column; box-sizing: border-box; height: 100%; min-width: var(--ds-page-min); max-width: var(--ds-page-max); margin-inline: auto; }
+.cm-editor-head { display: flex; flex: none; align-items: flex-end; justify-content: space-between; gap: 16px; padding: 20px 34px 14px; border-bottom: 1px solid var(--ds-line); }
+.cm-editor-head h1 { margin: 0; font-size: var(--ds-text-l); font-weight: 600; overflow-wrap: anywhere; }
+.cm-editor-crumb { margin: 0 0 4px; color: var(--ds-text-3); font-size: var(--ds-text-s); overflow-wrap: anywhere; }
+.cm-editor-head-actions { display: flex; flex: none; align-items: center; gap: 12px; }
+.cm-editor-pending { color: var(--ds-warning); }
+
+.cm-editor-body { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; padding: 20px 34px; container: editor / inline-size; }
+.cm-editor-body > * + * { margin-top: 16px; }
+.cm-editor-note { margin: 0; max-width: var(--ds-reading-width); }
+.cm-editor-loading { margin: 0; padding: 20px 34px; color: var(--ds-text-3); }
+
+.cm-editor-foot { display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 12px 34px; border-top: 1px solid var(--ds-line); }
+.cm-editor-footnote { margin: 0; min-width: 0; color: var(--ds-text-3); font-size: var(--ds-text-s); }
+.cm-editor-actions { display: flex; gap: 8px; margin-inline-start: auto; }
+
+.cm-editor-banner { display: grid; gap: 4px; padding: 10px 14px; border: 1px solid var(--ds-line); border-inline-start: 3px solid var(--ds-line-strong); border-radius: var(--ds-radius-m); overflow-wrap: anywhere; }
+.cm-editor-banner[data-tone="warn"] { border-inline-start-color: var(--ds-warning); }
+.cm-editor-banner[data-tone="error"] { border-inline-start-color: var(--ds-danger); }
+.cm-editor-banner[data-tone="ok"] { border-inline-start-color: var(--ds-success); }
+
+.cm-editor-compare { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.cm-editor-compare th, .cm-editor-compare td { padding: 8px 10px; border-bottom: 1px solid var(--ds-line); text-align: start; vertical-align: top; overflow-wrap: anywhere; white-space: pre-wrap; }
+.cm-editor-compare tbody th { font-weight: 600; }
+.cm-editor-compare tr[data-changed="true"] td:last-child { color: var(--ds-warning); }
+.cm-editor-diff { margin: 0; padding: 12px; overflow: auto; border: 1px solid var(--ds-line); border-radius: var(--ds-radius-m); background: var(--ds-surface-1); }
+
+/* Field groups that sit side by side when the body has room and stack in reading order when it does not. */
+.cm-editor-groups { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.cm-editor-group { display: grid; min-width: 0; align-content: start; gap: 16px; padding: 16px; border: 1px solid var(--ds-line); border-radius: var(--ds-radius-m); }
+.cm-editor-group > h2 { margin: 0; font-size: inherit; font-weight: 600; }
+.cm-editor-field { display: grid; gap: 6px; min-width: 0; }
+.cm-editor-hint { margin: 0; color: var(--ds-text-3); font-size: var(--ds-text-s); }
+.cm-editor-error { margin: 0; color: var(--ds-danger); font-size: var(--ds-text-s); }
+@container editor (min-width: 760px) { .cm-editor-groups[data-columns="2"], .cm-editor-groups[data-columns="3"] { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container editor (min-width: 960px) { .cm-editor-groups[data-columns="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); } }

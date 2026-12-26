@@ -5,7 +5,7 @@
 
 export type FieldValue = string | number | boolean | string[];
 
-export type FieldKind = "text" | "url" | "number" | "boolean" | "select" | "multiselect" | "tags" | "secret" | "textarea" | "readonly";
+export type FieldKind = "text" | "url" | "number" | "boolean" | "select" | "multiselect" | "tags" | "textarea" | "readonly";
 
 /** What saving a change does to the running product: nothing more (live), a reconnect of one transport, or it applies when the gateway next starts. */
 export type Impact = "live" | "reconnect" | "restart";
@@ -17,7 +17,7 @@ export interface ResolvedField {
   kind: FieldKind;
   label: string;
   help?: string;
-  /** The current non-secret value; absent for a secret (a secret's value is never sent to the page). */
+  /** The current value. */
   value?: FieldValue;
   /** Opaque revision of the current value, sent back on save so a change made elsewhere meanwhile is noticed. */
   rev: string;
@@ -35,8 +35,6 @@ export interface ResolvedField {
   step?: number;
   maxLength?: number;
   maxItems?: number;
-  /** Secret field: only whether one is stored. */
-  secret?: { configured: boolean };
   /** Shown only while another field of the same form has this value. */
   showWhen?: { field: string; equals: string | boolean };
   /** A field that exists but cannot be changed (legacy, or blocked now); the reason is shown as text. */
@@ -58,8 +56,6 @@ export interface ResolvedForm {
   blockedReason?: string;
 }
 
-export type SecretChange = { op: "replace"; value: string } | { op: "delete" };
-
 export interface FormChange { base: string; value: FieldValue }
 
 export interface FormSubmit {
@@ -70,7 +66,6 @@ export interface FormSubmit {
   /** `all` refuses the whole save when any field changed elsewhere meanwhile; `nonConflicting` saves the others. */
   mode: "all" | "nonConflicting";
   changes: Record<string, FormChange>;
-  secrets: Record<string, SecretChange & { base: string }>;
 }
 
 export interface FormCancel { type: "form.cancel"; formId: string }

@@ -108,7 +108,43 @@
         }
       ]
     },
+    "customEditors": [
+      {
+        "viewType": "codemcp.formEditor",
+        "displayName": "%customEditor.form%",
+        "selector": [
+          {
+            "filenamePattern": "*.cmform"
+          }
+        ],
+        "priority": "option"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "codemcp.form.submit",
+        "key": "ctrl+s",
+        "mac": "cmd+s",
+        "when": "activeCustomEditorId == 'codemcp.formEditor' && resourceScheme == 'codemcp'"
+      },
+      {
+        "command": "codemcp.form.close",
+        "key": "ctrl+w",
+        "mac": "cmd+w",
+        "when": "activeCustomEditorId == 'codemcp.formEditor' && resourceScheme == 'codemcp'"
+      }
+    ],
     "commands": [
+      {
+        "command": "codemcp.form.submit",
+        "title": "%command.form.submit.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "codemcp.form.close",
+        "title": "%command.form.close.title%",
+        "category": "%command.category%"
+      },
       {
         "command": "codemcp.help.openGuide",
         "title": "%command.help.openGuide.title%",
@@ -1129,6 +1165,18 @@
         "icon": "$(add)"
       },
       {
+        "command": "codemcp.backends.model.edit",
+        "title": "%command.backends.model.edit.title%",
+        "category": "%command.category%",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "codemcp.backends.model.remove",
+        "title": "%command.backends.model.remove.title%",
+        "category": "%command.category%",
+        "icon": "$(trash)"
+      },
+      {
         "command": "codemcp.backends.endpoint.addAccount",
         "title": "%command.backends.endpoint.addAccount.title%",
         "category": "%command.category%",
@@ -1171,9 +1219,38 @@
         "icon": "$(settings)"
       },
       {
-        "command": "codemcp.backends.endpoint.submit",
-        "title": "%command.backends.endpoint.submit.title%",
+        "command": "codemcp.backends.endpoint.addFrom",
+        "title": "%command.backends.endpoint.addFrom.title%",
         "category": "%command.category%"
+      },
+      {
+        "command": "codemcp.backends.endpoint.addForBackend",
+        "title": "%command.backends.endpoint.addForBackend.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "codemcp.backends.endpoint.headers",
+        "title": "%command.backends.endpoint.headers.title%",
+        "category": "%command.category%",
+        "icon": "$(settings)"
+      },
+      {
+        "command": "codemcp.backends.account.setLimit",
+        "title": "%command.backends.account.setLimit.title%",
+        "category": "%command.category%",
+        "icon": "$(dashboard)"
+      },
+      {
+        "command": "codemcp.backends.template.add",
+        "title": "%command.backends.template.add.title%",
+        "category": "%command.category%",
+        "icon": "$(add)"
+      },
+      {
+        "command": "codemcp.backends.template.edit",
+        "title": "%command.backends.template.edit.title%",
+        "category": "%command.category%",
+        "icon": "$(edit)"
       },
       {
         "command": "codemcp.backends.template.remove",
@@ -1715,6 +1792,14 @@
       ],
       "commandPalette": [
         {
+          "command": "codemcp.form.submit",
+          "when": "false"
+        },
+        {
+          "command": "codemcp.form.close",
+          "when": "false"
+        },
+        {
           "command": "codemcp.release.run",
           "when": "false"
         },
@@ -1735,7 +1820,15 @@
           "when": "false"
         },
         {
-          "command": "codemcp.backends.endpoint.submit",
+          "command": "codemcp.backends.template.edit",
+          "when": "false"
+        },
+        {
+          "command": "codemcp.backends.endpoint.addFrom",
+          "when": "false"
+        },
+        {
+          "command": "codemcp.backends.endpoint.addForBackend",
           "when": "false"
         },
         {

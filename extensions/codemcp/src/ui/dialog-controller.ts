@@ -69,3 +69,21 @@ export class OpenerFocus {
     return true;
   }
 }
+
+/** A diff line as the host writes it: kept, removed, added, or cut. */
+const DIFF_LINE = /^(?:[-+ ] |…$)/;
+
+export interface DetailBlock { kind: "lines" | "diff"; lines: string[] }
+
+/**
+ * How a dialog's text is drawn. A paragraph that is a diff keeps every line as written (indentation means something there);
+ * other text reads as one line per sentence, a list item whole.
+ */
+export function detailBlocks(text: string): DetailBlock[] {
+  return text.split("\n\n").flatMap((block): DetailBlock[] => {
+    const raw = block.split("\n");
+    if (raw.every((l) => DIFF_LINE.test(l)) && raw.some((l) => l.startsWith("+ ") || l.startsWith("- "))) return [{ kind: "diff", lines: raw }];
+    const lines = raw.flatMap((l) => (l.startsWith("•") ? [l] : l.split(/(?<=[.!?])\s+/))).map((s) => s.trim()).filter((s) => s !== "");
+    return lines.length > 0 ? [{ kind: "lines", lines }] : [];
+  });
+}

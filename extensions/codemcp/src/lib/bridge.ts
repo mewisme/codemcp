@@ -11,5 +11,7 @@ const api: VsCodeApi = typeof acquireVsCodeApi === "function"
   : { postMessage: () => undefined, getState: () => undefined, setState: () => undefined };
 
 export const send = (m: WebviewMessage): void => api.postMessage(m);
+/** For the other pages (the form editor), which have their own message types and their own host decoder. */
+export const post = (m: unknown): void => api.postMessage(m);
 export const loadState = (): unknown => api.getState();
 export const saveState = (s: unknown): void => api.setState(s);

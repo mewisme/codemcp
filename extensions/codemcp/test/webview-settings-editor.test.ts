@@ -38,9 +38,8 @@ describe("grouped settings editor", () => {
       "settings.runtimes": ["Bun", "Python", "Downloads"],
       "settings.terminal": ["Cleanup", "Display"],
       "settings.logs": ["Logging", "Retention"],
-      "settings.connections": ["OpenAI", "Local MCP", "Cloudflare", "Access policy"],
+      "settings.connections": ["OpenAI", "Local MCP"],
       "settings.camoufox": ["Sessions", "Network"],
-      "connection.named": ["Tunnel", "Authentication", "Access policy"],
     };
     for (const [id, labels] of Object.entries(names)) {
       const form = FORMS.find((f) => f.id === id)!;
@@ -77,7 +76,6 @@ describe("grouped settings editor", () => {
     expect(fields).toContain('data-key={`reset:${formId}:${f.id}`}');
     expect(fields).toContain("formsStore.resetToDefault(formId, f)");
     expect(fields).toContain("d.conflicts.has(f.id)");
-    expect(fields).toContain("formsStore.secretOf(formId, f.id)");
 
     expect(css).toContain("@container form (min-width: 620px)");
     expect(css).toContain(".cc-settings-section");

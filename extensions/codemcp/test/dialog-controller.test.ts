@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applicable, dialogReply, initialChoice, OpenerFocus, type Focusable } from "../src/ui/dialog-controller.js";
+import { applicable, detailBlocks, dialogReply, initialChoice, OpenerFocus, type Focusable } from "../src/ui/dialog-controller.js";
 import { decodeDialogAnswer, type DialogAnswer, type DialogHostMessage, type DialogLine } from "../src/ui/dialog-types.js";
 import { PageDialogs, type DialogSurface } from "../src/ui/page-dialogs.js";
 
@@ -8,6 +8,16 @@ function rig(kind: "confirm" | "choose" | "input" | "reveal") {
   const dismissed: string[] = [];
   return { sent, dismissed, reply: dialogReply("d1", kind, (m) => { sent.push(m); }, (id) => { dismissed.push(id); }) };
 }
+
+describe("dialog detail text", () => {
+  it("keeps the indentation of a diff and still splits the sentences around it", () => {
+    const diff = '  {\n-   "url": "a. b"\n+   "url": "c"\n  }';
+    expect(detailBlocks(`Writes the file. It starts nothing.\n\n${diff}`)).toEqual([
+      { kind: "lines", lines: ["Writes the file.", "It starts nothing."] },
+      { kind: "diff", lines: diff.split("\n") },
+    ]);
+  });
+});
 
 describe("page dialog replies", () => {
   it("answers a confirmation once, whatever follows the first answer", () => {

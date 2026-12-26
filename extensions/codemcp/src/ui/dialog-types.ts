@@ -6,7 +6,7 @@ export interface DialogLine { label: string; description?: string; detail?: stri
 
 export type DialogOpen =
   | { type: "dialog.open"; id: string; kind: "confirm"; title: string; detail: string; button: string; danger: boolean }
-  | { type: "dialog.open"; id: string; kind: "input"; title: string; prompt: string; value: string; password: boolean }
+  | { type: "dialog.open"; id: string; kind: "input"; title: string; prompt: string; value: string; password: boolean; multiline: boolean; submit?: string }
   | { type: "dialog.open"; id: string; kind: "choose"; title: string; note: string; items: DialogLine[] }
   /** Values to copy once (a client secret): the page shows the label and the text and asks the host to copy by index. */
   | { type: "dialog.open"; id: string; kind: "reveal"; title: string; note: string; items: { label: string; text: string }[] };
@@ -26,8 +26,10 @@ export interface DialogCopy { type: "dialog.copy"; id: string; index: number }
 export type DialogHostMessage = DialogOpen | DialogInvalid | DialogClose;
 export type DialogAnswer = DialogConfirm | DialogInput | DialogPick | DialogCopy;
 
-/** The longest text a person can type into an input dialog. */
+/** The longest text of a one-line input dialog. */
 export const DIALOG_INPUT_LIMIT = 4096;
+/** The longest text of a multiline input dialog (a pasted reply): what the gateway stores for a task result. */
+export const DIALOG_TEXT_LIMIT = 64 * 1024;
 const ID = /^d[0-9]{1,9}$/;
 const only = (o: object, keys: string[]): boolean => Object.keys(o).every((k) => keys.includes(k));
 const index = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0 && v < 1000;
@@ -45,7 +47,7 @@ export function decodeDialogAnswer(raw: object): DialogAnswer | undefined {
     const value: unknown = Reflect.get(raw, "value");
     if (!only(raw, ["type", "id", "value"])) return undefined;
     if (value === null) return { type, id, value: null };
-    return typeof value === "string" && value.length <= DIALOG_INPUT_LIMIT ? { type, id, value } : undefined;
+    return typeof value === "string" && value.length <= DIALOG_TEXT_LIMIT ? { type, id, value } : undefined;
   }
   if (type === "dialog.pick") {
     const i: unknown = Reflect.get(raw, "index");

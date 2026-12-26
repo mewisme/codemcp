@@ -13,13 +13,21 @@ import type { BrowserHubDeps } from "./browser-hub-flow.js";
 import type { BackendsFlowDeps } from "./backends-flow.js";
 import type { EndpointCredentials } from "./endpoint-credentials.js";
 import type { CapabilitySecretFacts } from "./capability-vscode.js";
-import { copyUrl, createClient, deleteClient, deleteRevokedGrant, disableOAuth, enableOAuth, reviewPending, revokeAll, revokeGrant, setPublicUrl, showClients, switchIngress, testConnection, type OAuthFlowDeps } from "./oauth-flow.js";
+import { copyUrl, deleteClient, deleteRevokedGrant, disableOAuth, enableOAuth, reviewPending, revokeAll, revokeGrant, setPublicUrl, showClients, switchIngress, testConnection, type OAuthFlowDeps } from "./oauth-flow.js";
 import type { OAuthConsent } from "./oauth-consent.js";
 import { CLIENT_ID, GRANT_ID } from "./oauth.js";
 import { vscodeOAuthFlowUi } from "./oauth-vscode.js";
+import { createOAuthClientAdapter } from "./editors/kinds/oauth-client.js";
+import { registerFormEditors } from "./editors/vscode.js";
+import type { EditorService } from "./editors/service.js";
+import { createModelAdapter } from "./editors/kinds/model.js";
+import { createGatewayAdapter } from "./editors/kinds/gateway.js";
+import { createProfileAdapter } from "./editors/kinds/profile.js";
+import { createRoutingAdapter } from "./editors/kinds/routing.js";
+import { createNamedAdapter, enableNamedTunnel } from "./editors/kinds/named.js";
 import { ControlCenter, CONTROL_CENTER_TYPE, type ControlCenterDeps } from "./control-center.js";
 import { TokensFlow } from "./tokens-flow.js";
-import { revealToken } from "./tokens-vscode.js";
+import { createBearerAdapter } from "./editors/kinds/bearer.js";
 import type { TraceFeed } from "./trace-feed.js";
 import type { FormHost } from "./forms/host.js";
 import { aboutText, diagnosticsText, type AgentRow, type Features, type OperationView, type AccountRow } from "./models.js";
@@ -62,7 +70,7 @@ export interface PanelDeps {
   /** The API keys and header values of model endpoints (secret storage here, gateway memory there). */
   endpointCredentials: EndpointCredentials;
   /** Which upstream servers have a stored credential (names only). */
-  capabilities: { secretFacts(): CapabilitySecretFacts };
+  capabilities: { secretFacts(): CapabilitySecretFacts; registerForms(editors: EditorService, select: (alias: string) => void): void };
   log(line: string): void;
   extensionUri: vscode.Uri;
   /** The viewer tab of a browser session (created only by it, for a session the Browser hub listed). */
@@ -123,8 +131,18 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     log: d.log,
   });
 
-  const tokens = new TokensFlow({ gateway: d.gateway, confirm: confirmPick, reveal: revealToken, list: () => store.state().tokens, now: () => Date.now() });
-  const centerDeps: ControlCenterDeps = { store, extensionUri: d.extensionUri, log: d.log, forms: d.forms, gateway: d.gateway, trace: d.trace, tokens, authPolicy: { gateway: d.gateway, confirm: confirmPick, refresh: () => store.fetch(["authPolicy", "info", "oauth", "oauthGrants", "tokens"]) }, telegram: { pairing: () => d.telegram.pairing.current(), watchPairing: () => d.telegram.pairing.watch() }, run: (command, ...args) => vscode.commands.executeCommand(command, ...args) };
+  const editors = registerFormEditors({ extensionUri: d.extensionUri, log: d.log, reveal: (route, tab) => center.open(route, tab), changed: () => center.formsChanged() });
+  d.capabilities.registerForms(editors.service, (alias) => center?.selectCapServer(alias));
+  editors.service.register(createRoutingAdapter({ gateway: d.gateway, refresh: () => store.fetch(["endpoints"]) }));
+  const setNamedToken = async (): Promise<void> => { await vscode.commands.executeCommand("codemcp.cloudflare.setNamedToken"); };
+  editors.service.register(createNamedAdapter({
+    forms: d.forms,
+    setToken: setNamedToken,
+    watch: (listener) => vscode.workspace.onDidChangeConfiguration((e) => { if (e.affectsConfiguration("codemcp.cloudflare.named")) listener(); }),
+  }));
+  editors.service.register(createBearerAdapter({ gateway: d.gateway, refresh: () => store.fetch(["tokens"]), now: () => Date.now(), watch: (listener) => store.onDidChange((changed) => { if (changed.has("tokens")) listener(); }) }));
+  const tokens = new TokensFlow({ gateway: d.gateway, confirm: confirmPick, open: (id) => editors.service.open("bearer", id === undefined ? {} : { id }), list: () => store.state().tokens });
+  const centerDeps: ControlCenterDeps = { editors: editors.service, store, extensionUri: d.extensionUri, log: d.log, forms: d.forms, trace: d.trace, tokens, authPolicy: { gateway: d.gateway, confirm: confirmPick, refresh: () => store.fetch(["authPolicy", "info", "oauth", "oauthGrants", "tokens"]) }, telegram: { pairing: () => d.telegram.pairing.current(), watchPairing: () => d.telegram.pairing.watch() }, run: (command, ...args) => vscode.commands.executeCommand(command, ...args) };
   const detail = new ControlCenter(centerDeps, "detail");
   const center = new ControlCenter({ ...centerDeps, openDetail: (route, target) => detail.open(route, target) });
   const redraw = (changed: ReadonlySet<Topic | "snapshot">): void => {
@@ -151,7 +169,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     ui: {
       confirm: (message, detail, button) => confirmPick(message, detail, button),
       choose: (message, detail, buttons) => choosePick(message, detail, buttons),
-      paste: (title, prompt) => askInput({ title, prompt }),
+      paste: (title, prompt) => askInput({ title, prompt, multiline: true, submit: t("ui.panels.send_reply") }),
       copy: (text) => Promise.resolve(vscode.env.clipboard.writeText(text)),
       info: (m) => { void vscode.window.showInformationMessage(m); },
       warn: (m) => { void vscode.window.showWarningMessage(m); },
@@ -197,13 +215,18 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     consents: d.oauthConsent,
     now: () => Date.now(),
   };
+  editors.service.register(createOAuthClientAdapter(oauthFlow));
   const backendsFlow: BackendsFlowDeps = {
     gateway: d.gateway,
     ui: vscodeBackendsFlowUi(),
     state: () => store.state(),
     refresh: () => store.fetch(["managed", "endpoints"]),
     credentials: d.endpointCredentials,
+    openEditor: (kind, target) => editors.service.open(kind, target),
   };
+  editors.service.register(createModelAdapter(backendsFlow));
+  editors.service.register(createProfileAdapter({ ...backendsFlow, openGateway: (origin) => editors.service.open("gateway", {}, { origin }) }));
+  editors.service.register(createGatewayAdapter(backendsFlow));
   const browserHubFlow: BrowserHubDeps = {
     gateway: d.gateway,
     ui: vscodeBrowserHubUi(),
@@ -264,6 +287,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     detail,
     d.trace.onDidChange(() => store.noteTrace()),
     { dispose: () => { pageHold?.dispose(); pageHold = undefined; } },
+    editors.disposable,
     vscode.window.registerWebviewPanelSerializer(CONTROL_CENTER_TYPE, center),
     ...registerBackendsCommands(backendsFlow, guard),
     ...registerBrowserHubCommands(browserHubFlow, guard),
@@ -300,7 +324,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
       const identity = d.identity();
       const r = await pickTask(arg, (x) => x.resumable === true, t("ui.panels.start_a_chat_task_again"));
       if (!r || !identity) return;
-      const message = await askInput({ title: t("ui.panels.start_again_as_a_new_conversation", { value: taskTitle(r) }), prompt: t("ui.panels.a_new_attempt_opens_a_new") });
+      const message = await askInput({ title: t("ui.panels.start_again_as_a_new_conversation", { value: taskTitle(r) }), prompt: t("ui.panels.a_new_attempt_opens_a_new"), multiline: true, submit: t("ui.panels.start_attempt") });
       if (message === undefined || message.trim() === "") return;
       await d.host("agents.monitor", { identity, revive: r.agentId, message });
       await after(["agents"])();
@@ -399,7 +423,12 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     })()),
     vscode.commands.registerCommand("codemcp.oauth.revokeAll", guard(t("ui.panels.revoke_the_clients"), () => revokeAll(oauthFlow))),
     vscode.commands.registerCommand("codemcp.oauth.deleteRevoked", (arg?: unknown) => guard(t("ui.panels.delete_a_revoked_client"), () => deleteRevokedGrant(oauthFlow, typeof arg === "string" ? arg : ""))()),
-    vscode.commands.registerCommand("codemcp.oauth.client.create", guard(t("ui.panels.create_the_connector_client"), () => createClient(oauthFlow))),
+    vscode.commands.registerCommand("codemcp.oauth.client.create", guard(t("ui.panels.create_the_connector_client"), () => editors.service.open("oauth-client"))),
+    vscode.commands.registerCommand("codemcp.cloudflare.named.enable", guard(t("ui.activate.enable_named_tunnel"), () => enableNamedTunnel(d.forms, {
+      setToken: setNamedToken,
+      edit: (field) => editors.service.open("named", { id: "named", field }),
+      warn: (message) => { void vscode.window.showWarningMessage(message); },
+    }))),
     vscode.commands.registerCommand("codemcp.oauth.client.delete", (arg?: unknown) => guard(t("ui.panels.delete_the_connector_client"), () => deleteClient(oauthFlow, typeof arg === "string" && CLIENT_ID.test(arg) ? arg : undefined))()),
     // Managed agents: native Quick Picks and Input Boxes; the gateway is called only after an explicit answer (see managed-flow.ts).
     vscode.commands.registerCommand("codemcp.managed.showAgents", guard(t("ui.panels.list_the_managed_agents"), () => showAgents(managedFlow))),

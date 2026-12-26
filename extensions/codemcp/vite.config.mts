@@ -32,6 +32,7 @@ export const ENTRIES: Record<string, string> = {
   "approval-detail": "src/webview/approval-detail.tsx",
   "browser-viewer": "src/webview/browser-viewer.tsx",
   sidebar: "src/webview/sidebar.tsx",
+  "form-editor": "src/webview/form-editor.tsx",
 };
 const entry = process.env["CODEMCP_ENTRY"] ?? "control-center";
 const input = ENTRIES[entry];

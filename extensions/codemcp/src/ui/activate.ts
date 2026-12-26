@@ -47,7 +47,7 @@ import { registerPlans } from "./plans-vscode.js";
 import { registerProblems } from "./problems-vscode.js";
 import { registerTelemetry } from "./telemetry-vscode.js";
 import { assetEvent } from "./telemetry.js";
-import { OpenAiTunnel, validateKey, validateTunnelId } from "./tunnel.js";
+import { OpenAiTunnel, setupOpenAi } from "./tunnel.js";
 import { CAMOUFOX, createAssetManager } from "../workspace/assets/index.js";
 import { CamoufoxAssets } from "./camoufox-assets.js";
 import { BrowserViewers } from "./browser-viewer-vscode.js";
@@ -416,10 +416,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       inspect: (key) => { const i = cfg().inspect(key); return { default: i?.defaultValue, global: i?.globalValue, workspace: i?.workspaceValue, folder: i?.workspaceFolderValue, effective: cfg().get(key) }; },
       update: (key, value) => Promise.resolve(cfg().update(key, value, vscode.ConfigurationTarget.Global)),
     },
-    secrets: {
-      "openai.apiKey": { configured: async () => ((await context.secrets.get(OPENAI_KEY_SECRET)) ?? "").length > 0, replace: (v) => tunnel.setCredential(v), remove: () => tunnel.removeCredential() },
-      "telegram.botToken": { configured: () => telegramCredential.configured(), replace: async (v) => { await telegramCredential.set(v); }, remove: () => telegramCredential.remove() },
-    },
+    openaiKeyStored: async () => ((await context.secrets.get(OPENAI_KEY_SECRET)) ?? "").length > 0,
     namedTokenStored: async () => ((await context.secrets.get(CF_TOKEN_SECRET)) ?? "").length > 0,
     trusted: () => vscode.workspace.isTrusted,
     confirm: (title, detail, button) => confirmPick(title, detail, button),
@@ -557,10 +554,6 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     }
   };
   const flowDeps = panels.ops;
-  const openInCenter = async (route: string, tab: string): Promise<boolean> => {
-    try { await vscode.commands.executeCommand("codemcp.controlCenter.open", route, tab); return true; } catch { return false; }
-  };
-
   const activateHere = async (request?: unknown): Promise<void> => {
     const confirm = (holder: string | null): Promise<boolean> => confirmPick(t("ui.activate.switch_from_window", { window: holder ?? t("presentation.selectors.another_window") }), t("ui.activate.switch_from_window_detail"), t("ui.activate.activate_here"));
     if (!(await mayActivateHere(coordination.view(), request, confirm))) return;
@@ -623,8 +616,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     })(),
     context.secrets.onDidChange((ev) => {
       if (ev.key.startsWith("codemcp.endpoint.")) void endpointCredentials.sync(false, ev.key).catch((err: unknown) => log(`model endpoint secrets sync failed: ${problem(err)}`));
-      if (ev.key === OPENAI_KEY_SECRET) forms.secretChanged("openai.apiKey");
-      if (ev.key === TELEGRAM_TOKEN_SECRET) { forms.secretChanged("telegram.botToken"); void telegramCredential.sync().catch((err: unknown) => log(`telegram token sync failed: ${problem(err)}`)); panels.formsChanged(); }
+      if (ev.key === TELEGRAM_TOKEN_SECRET) { void telegramCredential.sync().catch((err: unknown) => log(`telegram token sync failed: ${problem(err)}`)); panels.formsChanged(); }
       if (ev.key === OPENAI_KEY_SECRET || ev.key === CF_TOKEN_SECRET) { syncTunnel(); panels.formsChanged(); }
     }),
     vscode.workspace.onDidChangeConfiguration((ev) => {
@@ -672,22 +664,26 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       });
     }),
     vscode.commands.registerCommand("codemcp.cloudflare.stopQuick", () => run(t("ui.activate.stop_the_quick_tunnel"), async () => { await cloudflare.stopQuick(); return {}; })),
-    vscode.commands.registerCommand("codemcp.openai.setCredential", async () => {
-      if (await openInCenter("connections", "openai")) return;
-      let id = cfg().get<string>("openai.tunnelId", "").trim();
-      if (validateTunnelId(id)) {
-        const entered = await askInput({ title: t("ui.activate.codemcp_openai_tunnel_id"), prompt: t("ui.activate.the_tunnel_id_from_your_openai"), validate: (v) => validateTunnelId(v.trim()) });
-        if (!entered) return;
-        id = entered.trim();
-        await cfg().update("openai.tunnelId", id, vscode.ConfigurationTarget.Global);
-      }
-      const key = await askInput({ title: t("ui.activate.codemcp_openai_tunnel_api_key"), prompt: t("ui.activate.stored_in_the_editor_s_secret"), password: true, validate: (v) => validateKey(v.trim()) });
-      if (!key) return;
-      await cfg().update("openai.enabled", true, vscode.ConfigurationTarget.Global);
-      await run(t("ui.activate.store_the_tunnel_key"), async () => { await tunnel.setCredential(key); return {}; });
-    }),
+    vscode.commands.registerCommand("codemcp.openai.setCredential", () => setupOpenAi({
+      tunnelId: () => cfg().get<string>("openai.tunnelId", "").trim(),
+      ask: (field, validate) => askInput(field === "tunnelId"
+        ? { title: t("ui.activate.codemcp_openai_tunnel_id"), prompt: t("ui.activate.the_tunnel_id_from_your_openai"), validate }
+        : { title: t("ui.activate.codemcp_openai_tunnel_api_key"), prompt: t("ui.activate.stored_in_the_editor_s_secret"), password: true, validate }),
+      saveTunnelId: (id) => cfg().update("openai.tunnelId", id, vscode.ConfigurationTarget.Global),
+      hasKey: async () => ((await context.secrets.get(OPENAI_KEY_SECRET)) ?? "").length > 0,
+      saveKey: async (key, enable) => {
+        await run(t("ui.activate.store_the_tunnel_key"), async () => {
+          await tunnel.setCredential(key);
+          if (enable) await cfg().update("openai.enabled", true, vscode.ConfigurationTarget.Global);
+          return {};
+        });
+      },
+    })),
     vscode.commands.registerCommand("codemcp.browser.test", () => run(t("ui.activate.test_the_browser"), async () => { await testBackend(browserSettings); return {}; })),
-    vscode.commands.registerCommand("codemcp.openai.removeCredential", () => run(t("ui.activate.remove_the_tunnel_key"), async () => { await tunnel.removeCredential(); return {}; })),
+    vscode.commands.registerCommand("codemcp.openai.removeCredential", async () => {
+      if (!(await confirmPick(t("ui.activate.delete_the_openai_tunnel_key"), t("ui.activate.the_openai_tunnel_stops_until"), t("ui.activate.delete_key")))) return;
+      await run(t("ui.activate.remove_the_tunnel_key"), async () => { await tunnel.removeCredential(); return {}; });
+    }),
     vscode.commands.registerCommand("codemcp.mcp.copyConnection", async () => {
       await run(t("ui.activate.copy_the_local_mcp_connection"), async () => {
         await localHttp.sync();
@@ -701,10 +697,6 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     vscode.commands.registerCommand("codemcp.localHttp.enable", () => run(t("ui.activate.turn_on_local_mcp_http"), async () => { await localHttp.setEnabled(true); return {}; })),
     vscode.commands.registerCommand("codemcp.localHttp.disable", () => run(t("ui.activate.turn_off_local_mcp_http"), async () => { await localHttp.setEnabled(false); return {}; })),
     vscode.commands.registerCommand("codemcp.openai.reconnect", () => run(t("ui.activate.reconnect_the_openai_tunnel"), async () => { await tunnel.sync(true); return {}; })),
-    vscode.commands.registerCommand("codemcp.cloudflare.named.enable", async () => {
-      const ok = await confirmPick(t("ui.activate.enable_the_cloudflare_named_tunnel"), t("ui.activate.a_cloudflare_named_tunnel_publishes_this"), t("ui.activate.enable_named_tunnel"));
-      if (ok) await cfg().update("cloudflare.named.enabled", true, vscode.ConfigurationTarget.Global);
-    }),
     vscode.commands.registerCommand("codemcp.cloudflare.named.disable", async () => { await cfg().update("cloudflare.named.enabled", false, vscode.ConfigurationTarget.Global); }),
     vscode.commands.registerCommand("codemcp.cloudflare.named.reconnect", () => run(t("ui.activate.reconnect_the_named_tunnel"), async () => { await cloudflare.sync(); return {}; })),
     vscode.commands.registerCommand("codemcp.openai.enable", async () => { await cfg().update("openai.enabled", true, vscode.ConfigurationTarget.Global); }),
@@ -725,6 +717,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       vscode.commands.registerCommand("_codemcp.restartGateway", () => rt.restartGateway()),
       vscode.commands.registerCommand("_codemcp.testApprovalDecision", (d?: "allowOnce" | "deny") => { testDecision = d; }),
       vscode.commands.registerCommand("_codemcp.openaiSetKey", (k: string) => tunnel.setCredential(k)),
+      vscode.commands.registerCommand("_codemcp.openaiRemoveKey", () => tunnel.removeCredential()),
       vscode.commands.registerCommand("_codemcp.openaiSync", () => tunnel.sync(true)),
       vscode.commands.registerCommand("_codemcp.cloudflareQuick", () => cloudflare.startQuick()),
       vscode.commands.registerCommand("_codemcp.bridgeCall", (method: string, payload?: Record<string, unknown>) => bridge.call(method, payload ?? {})),

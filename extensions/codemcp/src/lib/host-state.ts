@@ -4,7 +4,6 @@ import { useSyncExternalStore } from "react";
 import type { HostMessage, Page, Shell } from "@/ui/presentation/blocks";
 import type { FormPicked, FormResult } from "@/ui/forms/types";
 import type { DialogOpen } from "@/ui/dialog-types";
-import type { RoutingResult } from "@/ui/routing/types";
 
 export interface Snapshot { shell: Shell; page: Page }
 export interface Notice { id: number; level: "info" | "error"; text: string }
@@ -25,8 +24,6 @@ const subscribe = (l: () => void): (() => void) => { listeners.add(l); return ()
 const pickListeners = new Set<(p: FormPicked) => void>();
 export function onFormPicked(l: (p: FormPicked) => void): () => void { pickListeners.add(l); return () => { pickListeners.delete(l); }; }
 export function onFormResult(l: (r: FormResult) => void): () => void { formListeners.add(l); return () => { formListeners.delete(l); }; }
-const routingListeners = new Set<(r: RoutingResult) => void>();
-export function onRoutingResult(l: (r: RoutingResult) => void): () => void { routingListeners.add(l); return () => { routingListeners.delete(l); }; }
 export const useSnapshot = (): Snapshot | undefined => useSyncExternalStore(subscribe, () => snapshot);
 export const useNotice = (): Notice | undefined => useSyncExternalStore(subscribe, () => notice);
 export const useDialog = (): OpenDialog | undefined => useSyncExternalStore(subscribe, () => dialog);
@@ -61,6 +58,5 @@ export function receive(data: unknown): void {
     if (dialog?.id === m.id && dialog.kind === "input" && typeof m.text === "string") { dialog = { ...dialog, invalid: m.text }; emit(); }
   } else if (m.type === "dialog.close") dismissDialog(m.id);
   else if (m.type === "form.result") for (const l of [...formListeners]) l(m);
-  else if (m.type === "routing.result" && typeof m.text === "string") for (const l of [...routingListeners]) l(m);
   else if (m.type === "form.picked" && typeof m.value === "string" && m.value.length <= 4096) for (const l of [...pickListeners]) l(m);
 }

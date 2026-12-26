@@ -1,12 +1,12 @@
-// The host side of the forms: resolves what a form shows (values, where they come from, whether a secret is stored) and applies
-// a decoded submit through the right authority: the user-level VS Code setting or the editor's secret storage, through ports
-// the extension wires. Nothing here trusts the page: field ids are looked up in the registry, values are checked again,
-// changes made elsewhere since the page loaded are detected, risky changes ask first, and a write is only reported as saved
-// after it has been read back. VS Code settings and secret storage are separate stores, so a save is not atomic: it stops at
-// the first failure and says which fields were applied and which were not.
+// The host side of the forms: resolves what a form shows (values and where they come from) and applies a decoded submit to
+// the user-level VS Code settings, through ports the extension wires. Forms hold no secrets: keys and tokens are asked in
+// masked dialogs by their own commands. Nothing here trusts the page: field ids are looked up in the registry, values are
+// checked again, changes made elsewhere since the page loaded are detected, risky changes ask first, and a write is only
+// reported as saved after it has been read back. A save of several settings is not atomic: it stops at the first failure and
+// says which fields were applied and which were not.
 import { createHash } from "node:crypto";
 import { sanitizeDiagnostic } from "@codemcp/protocol";
-import { checkSecret, FIELD_BY_ID, FIELDS, FORM_BY_ID, FORM_SCHEMA_VERSION, fieldsOf, type FieldDef, type FormDef, type SecretId } from "./registry.js";
+import { FIELD_BY_ID, FIELDS, FORM_BY_ID, FORM_SCHEMA_VERSION, fieldsOf, type FieldDef, type FormDef } from "./registry.js";
 import type { FieldValue, FormResult, FormSubmit, ResolvedField, ResolvedForm } from "./types.js";
 import { t } from "../../i18n.js";
 
@@ -18,15 +18,10 @@ export interface ConfigPort {
   update(key: string, value: unknown): Promise<void>;
 }
 
-export interface SecretPort {
-  configured(): Promise<boolean>;
-  replace(value: string): Promise<void>;
-  remove(): Promise<void>;
-}
-
 export interface FormPorts {
   config: ConfigPort;
-  secrets: Record<SecretId, SecretPort>;
+  /** Whether the OpenAI tunnel API key is stored; it is set and deleted by its own commands, never by a form. */
+  openaiKeyStored(): Promise<boolean>;
   /** Whether the Named Tunnel token is stored; it is set and deleted by its own commands, never by a form. */
   namedTokenStored(): Promise<boolean>;
   trusted(): boolean;
@@ -66,15 +61,12 @@ function savedPartly(saved: number, left: number): string {
 interface Current { value: FieldValue; invalid?: string; origin: string; rev: string; unavailable?: string }
 
 export class FormHost {
-  private readonly versions = new Map<SecretId, number>();
-
   constructor(private readonly d: FormPorts) {}
 
-  /** A secret changed (here or elsewhere): its revision moves, so an open page notices before it overwrites. */
-  secretChanged(id: SecretId): void { this.versions.set(id, (this.versions.get(id) ?? 0) + 1); }
+  /** Whether the Named Tunnel token is stored (never its value). */
+  namedTokenStored(): Promise<boolean> { return this.d.namedTokenStored(); }
 
   private read(f: FieldDef): Current {
-    if (f.storage.kind !== "config") throw new Error("not a setting");
     const r = this.d.config.inspect(f.storage.key);
     if (f.legacy !== undefined) {
       const v = typeof r.global === "string" || typeof r.global === "number" ? String(r.global).slice(0, 200) : "";
@@ -84,17 +76,8 @@ export class FormHost {
     return { value: c.value, ...(c.invalid !== undefined ? { invalid: c.invalid } : {}), origin: origin(f, r, f.storage.machine), rev: digest(c.value) };
   }
 
-  private async secretRev(id: SecretId): Promise<{ configured: boolean; rev: string }> {
-    const configured = await this.d.secrets[id].configured();
-    return { configured, rev: digest([configured, this.versions.get(id) ?? 0]) };
-  }
-
   private async field(f: FieldDef, blocked: string | undefined): Promise<ResolvedField> {
     const base = { id: f.id, kind: f.kind, label: f.label, ...(f.help !== "" ? { help: f.help } : {}), impact: f.impact, ...(f.placeholder !== undefined ? { placeholder: f.placeholder } : {}), ...(f.options ? { options: f.options } : {}), ...(f.min !== undefined ? { min: f.min } : {}), ...(f.max !== undefined ? { max: f.max } : {}), ...(f.pick !== undefined ? { pick: f.pick } : {}), ...(f.integer ? { integer: true } : {}), ...(f.step !== undefined ? { step: f.step } : {}), ...(f.maxLength !== undefined ? { maxLength: f.maxLength } : {}), ...(f.maxItems !== undefined ? { maxItems: f.maxItems } : {}), ...(f.showWhen ? { showWhen: f.showWhen } : {}) };
-    if (f.storage.kind === "secret") {
-      const s = await this.secretRev(f.storage.secret);
-      return { ...base, rev: s.rev, secret: { configured: s.configured }, ...(blocked !== undefined ? { readonlyReason: blocked } : {}) };
-    }
     const cur = this.read(f);
     const reason = f.legacy ?? cur.unavailable ?? blocked;
     return { ...base, value: cur.value, rev: cur.rev, defaultValue: f.storage.default, origin: cur.origin, ...(cur.invalid !== undefined ? { invalid: cur.invalid } : {}), ...(reason !== undefined ? { readonlyReason: reason } : {}) };
@@ -120,13 +103,12 @@ export class FormHost {
   }
 
   /** The semantic checks that need several fields at once; keyed by field id (or `form`). Empty when fine. */
-  private async cross(form: FormDef, merged: Map<string, FieldValue>, secretsAfter: Map<SecretId, boolean>): Promise<Record<string, string>> {
+  private async cross(form: FormDef, merged: Map<string, FieldValue>): Promise<Record<string, string>> {
     const out: Record<string, string> = {};
     const has = (id: string): boolean => form.fields.includes(id);
     const put = (id: string, msg: string): void => { out[has(id) ? id : FORM_LEVEL] ??= msg; };
     const str = (id: string): string => { const v = merged.get(id); return typeof v === "string" ? v.trim() : ""; };
     const list = (id: string): string[] => { const v = merged.get(id); return Array.isArray(v) ? v : []; };
-    const configured = async (s: SecretId): Promise<boolean> => secretsAfter.get(s) ?? (await this.d.secrets[s].configured());
     if (merged.get("cloudflare.named.enabled") === true) {
       if (!(await this.d.namedTokenStored())) put("cloudflare.named.enabled", t("forms.host.store_the_tunnel_token_before_turning"));
       if (str("cloudflare.named.hostname") === "") put("cloudflare.named.hostname", t("forms.host.enter_the_public_hostname_before_turning"));
@@ -139,7 +121,7 @@ export class FormHost {
     }
     if (merged.get("openai.enabled") === true) {
       if (str("openai.tunnelId") === "") put("openai.tunnelId", t("forms.host.enter_the_tunnel_id_before_connecting"));
-      if (!(await configured("openai.apiKey"))) put("openai.apiKey", t("forms.host.store_the_api_key_before_connecting"));
+      if (!(await this.d.openaiKeyStored())) put(FORM_LEVEL, t("forms.host.store_the_api_key_before_connecting"));
     }
     return out;
   }
@@ -171,20 +153,11 @@ export class FormHost {
       current.set(id, cur);
       if (cur.rev !== c.base) conflicts.push(id);
     }
-    const secretRevs = new Map<SecretId, { configured: boolean; rev: string }>();
-    for (const [id, c] of Object.entries(s.secrets)) {
-      const f = defs.find((x) => x.id === id);
-      if (!f || f.storage.kind !== "secret") return this.refuse(form.id, t("forms.host.that_field_cannot_be_changed"));
-      const cur = await this.secretRev(f.storage.secret);
-      secretRevs.set(f.storage.secret, cur);
-      if (cur.rev !== c.base) conflicts.push(id);
-    }
     const skip = new Set(s.mode === "nonConflicting" ? conflicts : []);
     if (conflicts.length > 0 && s.mode === "all") {
       return this.refuse(form.id, t("forms.host.some_fields_changed_somewhere_else_since"), { conflicts });
     }
     const changes = Object.entries(s.changes).filter(([id, c]) => !skip.has(id) && !same(current.get(id)?.value, c.value));
-    const secretOps = Object.entries(s.secrets).filter(([id]) => !skip.has(id));
 
     // 2. Every value is checked before anything is written.
     const errors: Record<string, string> = {};
@@ -197,18 +170,11 @@ export class FormHost {
         if (typeof n !== "number" || (f.integer === true && !Number.isInteger(n)) || (f.min !== undefined && n < f.min) || (f.max !== undefined && n > f.max)) errors[id] = f.integer === true ? t("forms.host.enter_a_whole_number_from_to", { value: f.min ?? "-∞", value2: f.max ?? "∞" }) : t("forms.host.enter_a_number_from_to", { value: f.min ?? "-∞", value2: f.max ?? "∞" });
       }
     }
-    const secretsAfter = new Map<SecretId, boolean>();
-    for (const [id, c] of secretOps) {
-      const f = FIELD_BY_ID.get(id);
-      if (f?.storage.kind !== "secret") continue;
-      if (c.op === "replace") { const bad = checkSecret(f.storage.secret, c.value); if (bad !== undefined) errors[id] = bad; }
-      secretsAfter.set(f.storage.secret, c.op === "replace");
-    }
-    if (changes.length + secretOps.length === 0) return { ...this.refuse(form.id, t("forms.host.nothing_to_change"), { conflicts }), ok: conflicts.length === 0 };
+    if (changes.length === 0) return { ...this.refuse(form.id, t("forms.host.nothing_to_change"), { conflicts }), ok: conflicts.length === 0 };
     const merged = new Map<string, FieldValue>();
-    for (const f of FIELDS) if (f.storage.kind === "config" && f.legacy === undefined) merged.set(f.id, this.read(f).value);
+    for (const f of FIELDS) if (f.legacy === undefined) merged.set(f.id, this.read(f).value);
     for (const [id, c] of changes) merged.set(id, c.value);
-    if (Object.keys(errors).length === 0 && (changes.some(([id]) => id.startsWith("cloudflare.named.") || id.startsWith("openai.")) || secretOps.length > 0)) Object.assign(errors, await this.cross(form, merged, secretsAfter));
+    if (Object.keys(errors).length === 0 && changes.some(([id]) => id.startsWith("cloudflare.named.") || id.startsWith("openai."))) Object.assign(errors, await this.cross(form, merged));
     if (Object.keys(errors).length > 0) return this.refuse(form.id, t("forms.host.nothing_was_saved_fix_the_marked"), { fieldErrors: errors, conflicts });
 
     // 3. Risky changes ask first (Cancel is the safe default of the question).
@@ -216,26 +182,15 @@ export class FormHost {
       const c = changes.find(([id]) => id === rule.field);
       if (c && rule.when(current.get(rule.field)?.value, c[1].value) && !(await this.d.confirm(rule.title, rule.detail(c[1].value), rule.button))) return this.refuse(form.id, t("forms.host.nothing_was_changed_you_did_not"), { conflicts });
     }
-    for (const [id, c] of secretOps) {
-      const f = FIELD_BY_ID.get(id);
-      if (c.op === "delete" && !(await this.d.confirm(t("forms.host.remove_the_stored", { stored: f?.label.toLowerCase() ?? t("forms.host.secret") }), t("forms.host.the_connection_that_uses_it_stops"), t("forms.host.remove")))) return this.refuse(form.id, t("forms.host.nothing_was_changed_you_did_not"), { conflicts });
-    }
 
-    // 4. Apply: secrets first, `enabled` switches last, so a connection is only turned on after what it needs is in place.
+    // 4. Apply: `enabled` switches last, so a connection is only turned on after what it needs is in place.
     const applied: string[] = [];
     const failed: Record<string, string> = {};
     const plan: { ids: string[]; run: () => Promise<void>; verify?: () => string | undefined }[] = [];
-    for (const [id, c] of secretOps) {
-      const f = FIELD_BY_ID.get(id);
-      if (f?.storage.kind !== "secret") continue;
-      const secret = f.storage.secret;
-      const port = this.d.secrets[secret];
-      plan.push({ ids: [id], run: async () => { if (c.op === "replace") await port.replace(c.value); else await port.remove(); this.secretChanged(secret); } });
-    }
     const ordered = [...changes].sort(([a], [b]) => Number(a.endsWith(".enabled")) - Number(b.endsWith(".enabled")));
     for (const [id, c] of ordered) {
       const f = FIELD_BY_ID.get(id);
-      if (f?.storage.kind !== "config") continue;
+      if (!f) continue;
       const st = f.storage;
       plan.push({
         ids: [id],

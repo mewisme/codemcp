@@ -2,7 +2,7 @@
 // (a button, a form save) executes inside `runWithSurface`, so the confirmations, input boxes and choices it opens reach the page
 // that asked; the same command run from the Command Palette has no surface and uses the editor's own dialogs. No vscode import here.
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { DialogAnswer, DialogHostMessage, DialogLine } from "./dialog-types.js";
+import { DIALOG_INPUT_LIMIT, DIALOG_TEXT_LIMIT, type DialogAnswer, type DialogHostMessage, type DialogLine } from "./dialog-types.js";
 import type { Choice } from "./operations-flow.js";
 import { isDangerButton } from "./danger-buttons.js";
 
@@ -11,6 +11,10 @@ export interface InputRequest {
   prompt: string;
   value?: string;
   password?: boolean;
+  /** A text of several lines (a pasted reply, a comment): the page shows a text area. The editor's own input box has one line. */
+  multiline?: boolean;
+  /** The label of the page dialog's sending button, instead of OK. */
+  submit?: string;
   /** An error text keeps the question open; `undefined` accepts the value. */
   validate?(v: string): string | undefined;
 }
@@ -46,8 +50,10 @@ interface Pending {
   kind: Open["kind"];
   settle(v: Value): void;
   validate?: (v: string) => string | undefined;
-  /** How many values of a choice or reveal the person can pick or copy. */
+  /** How many values of a choice or reveal the person can pick or copy; the longest text of an input. */
   size: number;
+  /** A one-time value the person has not dismissed yet is asked again elsewhere when the page goes away. */
+  fallback?: () => Promise<Value>;
   copy?: (index: number) => void;
 }
 
@@ -72,7 +78,7 @@ export class PageDialogs {
 
   readonly surface: DialogSurface = {
     confirm: (title, detail, button) => this.ask({ kind: "confirm", size: 0 }, (id): Open => ({ type: "dialog.open", id, kind: "confirm", title, detail, button, danger: isDangerButton(button) }), () => this.d.native.confirm(title, detail, button)) as Promise<boolean>,
-    input: (o) => this.ask({ kind: "input", size: 0, ...(o.validate ? { validate: o.validate } : {}) }, (id): Open => ({ type: "dialog.open", id, kind: "input", title: o.title, prompt: o.prompt, value: o.value ?? "", password: o.password === true }), () => this.d.native.input(o)) as Promise<string | undefined>,
+    input: (o) => this.ask({ kind: "input", size: o.multiline === true ? DIALOG_TEXT_LIMIT : DIALOG_INPUT_LIMIT, ...(o.validate ? { validate: o.validate } : {}) }, (id): Open => ({ type: "dialog.open", id, kind: "input", title: o.title, prompt: o.prompt, value: o.value ?? "", password: o.password === true, multiline: o.multiline === true, ...(o.submit !== undefined ? { submit: o.submit } : {}) }), () => this.d.native.input(o)) as Promise<string | undefined>,
     choose: async <T>(title: string, note: string, items: Choice<T>[]): Promise<T | undefined> => {
       const lines = items.map((i): DialogLine => ({ label: i.label, ...(i.description !== undefined ? { description: i.description } : {}), ...(i.detail !== undefined ? { detail: i.detail } : {}), ...(i.separator === true || i.value === undefined ? { separator: true as const } : i.selected === true ? { selected: true as const } : {}) }));
       const at = await this.ask({ kind: "choose", size: items.length }, (id): Open => ({ type: "dialog.open", id, kind: "choose", title, note, items: lines }), () => this.d.native.choose(title, note, items).then((v) => items.findIndex((i) => i.value !== undefined && i.value === v)));
@@ -91,7 +97,7 @@ export class PageDialogs {
       if (!this.d.visible()) return native();
       const id = `d${++this.seq}`;
       return new Promise((resolve) => {
-        this.pending.set(id, { ...p, settle: resolve });
+        this.pending.set(id, { ...p, settle: resolve, ...(p.kind === "reveal" ? { fallback: native } : {}) });
         this.d.post(open(id));
       });
     };
@@ -111,6 +117,7 @@ export class PageDialogs {
       case "dialog.input": {
         if (p.kind !== "input") return;
         if (m.value === null) { this.finish(m.id, undefined); return; }
+        if (m.value.length > p.size) return;
         const problem = p.validate?.(m.value);
         if (problem !== undefined) { this.d.post({ type: "dialog.invalid", id: m.id, text: problem.slice(0, 300) }); return; }
         this.finish(m.id, m.value);
@@ -129,7 +136,12 @@ export class PageDialogs {
   /** The page is gone, hidden or reloaded: everything open or waiting is refused (a confirmation is a No, the rest is cancelled). */
   closeAll(): void {
     this.epoch++;
-    for (const id of [...this.pending.keys()]) this.finish(id, undefined);
+    for (const [id, p] of [...this.pending]) {
+      if (!p.fallback) { this.finish(id, undefined); continue; }
+      this.pending.delete(id);
+      this.d.post({ type: "dialog.close", id });
+      void p.fallback().then(p.settle, () => p.settle(undefined));
+    }
   }
 
   private finish(id: string, value: Value): void {

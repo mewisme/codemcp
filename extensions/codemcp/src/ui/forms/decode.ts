@@ -2,7 +2,7 @@
 // error text, the message is dropped); whether a value is acceptable (a hostname, a port) is decided by the host at save time
 // with a message the person can read. Field ids must be listed by the form in the registry, with the declared kind.
 import { FORM_BY_ID, fieldsOf, type FieldDef } from "./registry.js";
-import type { FieldValue, FormCancel, FormChange, FormPick, FormSubmit, SecretChange } from "./types.js";
+import type { FieldValue, FormCancel, FormChange, FormPick, FormSubmit } from "./types.js";
 
 /** The most the page may send for one form message, serialised. */
 export const MAX_FORM_BYTES = 64 * 1024;
@@ -20,13 +20,13 @@ export function shapedValue(f: FieldDef, v: unknown): FieldValue | undefined {
     case "boolean": return typeof v === "boolean" ? v : undefined;
     case "tags": return Array.isArray(v) && v.length <= (f.maxItems ?? 100) && v.every((x) => typeof x === "string" && x.length <= max) ? (v as string[]) : undefined;
     case "multiselect": return Array.isArray(v) && v.length <= (f.options?.length ?? 0) && new Set(v).size === v.length && v.every((x) => typeof x === "string" && (f.options ?? []).some((o) => o.value === x)) ? (v as string[]) : undefined;
-    case "secret": case "readonly": return undefined;
+    case "readonly": return undefined;
   }
 }
 
 export function decodeFormSubmit(raw: object): FormSubmit | undefined {
   try { if (JSON.stringify(raw).length > MAX_FORM_BYTES) return undefined; } catch { return undefined; }
-  if (!only(raw, ["type", "formId", "schemaVersion", "revision", "mode", "changes", "secrets"])) return undefined;
+  if (!only(raw, ["type", "formId", "schemaVersion", "revision", "mode", "changes"])) return undefined;
   const formId: unknown = Reflect.get(raw, "formId");
   const form = typeof formId === "string" ? FORM_BY_ID.get(formId) : undefined;
   if (!form) return undefined;
@@ -34,35 +34,21 @@ export function decodeFormSubmit(raw: object): FormSubmit | undefined {
   const revision: unknown = Reflect.get(raw, "revision");
   const mode: unknown = Reflect.get(raw, "mode");
   const changes: unknown = Reflect.get(raw, "changes");
-  const secrets: unknown = Reflect.get(raw, "secrets");
   if (typeof schemaVersion !== "number" || !Number.isInteger(schemaVersion) || typeof revision !== "string" || revision.length === 0 || revision.length > 64) return undefined;
   if (mode !== "all" && mode !== "nonConflicting") return undefined;
-  if (!isPlainObject(changes) || !isPlainObject(secrets)) return undefined;
+  if (!isPlainObject(changes)) return undefined;
   const fields = fieldsOf(form);
   const outChanges: Record<string, FormChange> = {};
   for (const [id, c] of Object.entries(changes)) {
     const f = fields.find((x) => x.id === id);
-    if (!f || f.legacy !== undefined || f.kind === "secret" || f.kind === "readonly" || !isPlainObject(c) || !only(c, ["base", "value"])) return undefined;
+    if (!f || f.legacy !== undefined || f.kind === "readonly" || !isPlainObject(c) || !only(c, ["base", "value"])) return undefined;
     const base: unknown = c["base"];
     const value = shapedValue(f, c["value"]);
     if (typeof base !== "string" || !REV.test(base) || value === undefined) return undefined;
     outChanges[id] = { base, value };
   }
-  const outSecrets: FormSubmit["secrets"] = {};
-  for (const [id, c] of Object.entries(secrets)) {
-    const f = fields.find((x) => x.id === id);
-    if (!f || f.kind !== "secret" || !isPlainObject(c) || !only(c, ["op", "value", "base"])) return undefined;
-    const base: unknown = c["base"];
-    if (typeof base !== "string" || !REV.test(base)) return undefined;
-    const op: unknown = c["op"];
-    let change: SecretChange | undefined;
-    if (op === "delete" && c["value"] === undefined) change = { op };
-    else if (op === "replace" && typeof c["value"] === "string" && c["value"].length > 0 && c["value"].length <= (f.maxLength ?? 4096)) change = { op, value: c["value"] };
-    if (!change) return undefined;
-    outSecrets[id] = { ...change, base };
-  }
-  if (Object.keys(outChanges).length + Object.keys(outSecrets).length === 0) return undefined;
-  return { type: "form.submit", formId: form.id, schemaVersion, revision, mode, changes: outChanges, secrets: outSecrets };
+  if (Object.keys(outChanges).length === 0) return undefined;
+  return { type: "form.submit", formId: form.id, schemaVersion, revision, mode, changes: outChanges };
 }
 
 export function decodeFormCancel(raw: object): FormCancel | undefined {

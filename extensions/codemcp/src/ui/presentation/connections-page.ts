@@ -6,6 +6,7 @@ import { t } from "../../i18n.js";
 import type { AuthRouteId } from "../auth-policy.js";
 import type { UiState } from "../models.js";
 import type { CfSlotView } from "../cloudflare.js";
+import type { ResolvedForm } from "../forms/types.js";
 import type { Button } from "./actions.js";
 import type { Block, Forms, PageHead, Row } from "./blocks.js";
 import { channelCounts, channelFacts, type ChannelFact, type ChannelId } from "./channels.js";
@@ -214,6 +215,13 @@ function openai(st: UiState, forms: Forms): Block[] {
   ] });
   const form = forms.get("connection.openai");
   if (form) blocks.push({ t: "form", form });
+  if (o) blocks.push({ t: "rows", label: t("forms.registry.api_key"), items: [{
+    id: "openai-key", icon: "key", title: t("forms.registry.api_key"), text: t("presentation.connections_page.asked_in_a_masked_dialog"),
+    // Nothing stored and no tunnel id yet: one button starts the setup, which asks for both.
+    buttons: o.hasCredential
+      ? [{ label: t("presentation.connections_page.update"), icon: "key", action: "openai.setCredential" }, { label: t("presentation.connections_page.delete"), icon: "trash", action: "openai.removeCredential", danger: true }]
+      : [{ label: o.tunnelId === "" ? t("presentation.connections_page.set_up_tunnel") : t("presentation.connections_page.set_key"), icon: "key", action: "openai.setCredential" }],
+  }] });
   blocks.push({ t: "buttons", label: t("presentation.connections_page.openai_tunnel_actions"), items: [
     { label: t("presentation.connections_page.test_connection"), icon: "beaker", action: "openai.test", ...(o?.enabled === true ? {} : { disabledReason: t("presentation.connections_page.turn_the_tunnel_on_and_save") }) },
     { label: t("common.reconnect"), icon: "debug-restart", action: "openai.reconnect", ...(o?.enabled === true ? {} : { disabledReason: t("presentation.connections_page.turn_the_tunnel_on_and_save") }) },
@@ -245,6 +253,14 @@ function acceptedText(st: UiState, id: Extract<AuthRouteId, "named" | "quick">):
   return accepted[0] === "oauth" ? t("presentation.connections_page.only_oauth_is_accepted") : t("presentation.connections_page.only_a_bearer_token_granted");
 }
 
+/** The saved hostname and who checks callers, in one line: what both pages show instead of the fields. */
+export function namedSummary(form: ResolvedForm): string {
+  const hostname = form.fields.find((f) => f.id === "cloudflare.named.hostname")?.value;
+  const mode = form.fields.find((f) => f.id === "cloudflare.named.authMode");
+  const who = mode?.options?.find((o) => o.value === mode.value)?.label;
+  return [typeof hostname === "string" && hostname !== "" ? plain(hostname, 253) : t("common.not_set"), ...(who !== undefined ? [who] : [])].join(" · ");
+}
+
 function named(st: UiState, forms: Forms): Block[] {
   const f = factOf(st, "named");
   const c = st.snapshot.cloudflare;
@@ -270,7 +286,16 @@ function named(st: UiState, forms: Forms): Block[] {
       { k: t("presentation.connections_page.reached_from_outside"), v: reachedWord(st, c.named.hostname) },
     ] });
   }
-  if (form) blocks.push({ t: "form", form });
+  if (form) {
+    const on = c?.namedEnabled ?? form.fields.find((x) => x.id === "cloudflare.named.enabled")?.value === true;
+    blocks.push({ t: "heading", text: t("presentation.connections_page.configuration"), level: 2 });
+    blocks.push({ t: "rows", label: t("presentation.connections_page.configuration"), items: [
+      { id: "named-enabled", icon: "plug", title: t("forms.registry.connect_the_cloudflare_named_tunnel"), text: on ? t("common.on") : t("common.off"),
+        toggle: { on, label: t("forms.registry.connect_the_cloudflare_named_tunnel"), action: on ? "cloudflare.named.disable" : "cloudflare.named.enable" } },
+      { id: "named-config", icon: "settings-gear", title: t("presentation.connections_page.hostname_and_access"), text: namedSummary(form),
+        button: { label: t("presentation.connections_page.edit"), icon: "edit", action: "ui.named.edit" } },
+    ] });
+  }
   const authMode = c?.named.authMode ?? form?.fields.find((f) => f.id === "cloudflare.named.authMode")?.value;
   blocks.push({ t: "heading", text: t("presentation.connections_page.access_policy"), level: 2 });
   blocks.push({ t: "rows", label: t("presentation.connections_page.access_policy"), items: [{

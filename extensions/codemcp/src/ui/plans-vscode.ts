@@ -45,7 +45,7 @@ function vscodeReviewUi(extensionUri: vscode.Uri): ReviewUi {
 
 const vscodeFlowUi = (): PlansFlowUi => ({
   confirm: (message, detail, button) => confirmPick(message, detail, button),
-  input: (o) => askInput(o),
+  input: (o) => askInput({ ...o, multiline: true }),
   pickPlan: async (plans: PlanSummary[], placeholder) => (await pickItem(plans.map((p) => ({ label: p.title, description: `${p.status} · ${p.planId}`, planId: p.planId })), { placeHolder: placeholder }))?.planId,
   copy: (text) => Promise.resolve(vscode.env.clipboard.writeText(text)),
   info: (m) => { say("info", m); },

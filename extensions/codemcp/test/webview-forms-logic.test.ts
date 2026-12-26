@@ -24,7 +24,7 @@ describe("form submit message", () => {
     const out = s.prepareSubmit(f.formId, "all");
     expect(out).toEqual({
       kind: "submit",
-      message: { type: "form.submit", formId: "settings.test", schemaVersion: 2, revision: "r1", mode: "all", changes: { a: { base: rev(1), value: "y" }, b: { base: rev(2), value: 4 } }, secrets: {} },
+      message: { type: "form.submit", formId: "settings.test", schemaVersion: 2, revision: "r1", mode: "all", changes: { a: { base: rev(1), value: "y" }, b: { base: rev(2), value: 4 } } },
     });
   });
 
@@ -62,48 +62,6 @@ describe("form submit message", () => {
     s.setValue(f.formId, f.fields[0]!, "y", "y");
     const out = s.prepareSubmit(f.formId, "nonConflicting");
     expect(out.kind === "submit" && out.message.mode).toBe("nonConflicting");
-  });
-});
-
-describe("secrets", () => {
-  const secret = field("tok", { kind: "secret", rev: rev(9), secret: { configured: true } });
-  it("replace and delete operations carry the base revision", () => {
-    const { s, f } = setup([secret, field("k", { kind: "secret", rev: rev(8), secret: { configured: true } })]);
-    s.setSecret(f.formId, f.fields[0]!, "hunter2");
-    s.toggleRemoveSecret(f.formId, f.fields[1]!);
-    const out = s.prepareSubmit(f.formId, "all");
-    expect(out.kind === "submit" && out.message.secrets).toEqual({ tok: { op: "replace", value: "hunter2", base: rev(9) }, k: { op: "delete", base: rev(8) } });
-    expect(out.kind === "submit" && out.message.changes).toEqual({});
-  });
-
-  it("typing a value cancels a pending removal and clearing it leaves nothing to send", () => {
-    const { s, f } = setup([secret]);
-    s.toggleRemoveSecret(f.formId, f.fields[0]!);
-    s.setSecret(f.formId, f.fields[0]!, "a");
-    expect(s.draftOf(f.formId).removeSecret.size).toBe(0);
-    s.setSecret(f.formId, f.fields[0]!, "");
-    expect(s.prepareSubmit(f.formId, "all")).toEqual({ kind: "idle" });
-  });
-
-  it("a typed secret never reaches the saved snapshot, and purge drops it", () => {
-    const { s, f } = setup([secret, field("a", { value: "x" })]);
-    s.setSecret(f.formId, f.fields[0]!, "hunter2");
-    s.setValue(f.formId, f.fields[1]!, "y", "y");
-    expect(JSON.stringify(s.snapshot())).not.toContain("hunter2");
-    expect(s.hasUnsavedEdits()).toBe(true);
-    s.purgeSecrets();
-    expect(s.secretOf(f.formId, "tok")).toBe("");
-    expect(s.dirtyField(f.formId, f.fields[0]!)).toBe(false);
-    expect(s.snapshot()[f.formId]?.values).toEqual({ a: "y" });
-  });
-
-  it("a secret is dropped once the host applied it", () => {
-    const { s, f } = setup([secret]);
-    s.setSecret(f.formId, f.fields[0]!, "hunter2");
-    s.prepareSubmit(f.formId, "all");
-    s.applyResult(result({ applied: ["tok"] }));
-    expect(s.secretOf(f.formId, "tok")).toBe("");
-    expect(s.draftOf(f.formId).pending).toBe(false);
   });
 });
 
@@ -172,6 +130,11 @@ describe("host refreshes and results", () => {
 });
 
 describe("saved drafts", () => {
+  it("drops a draft of the inline Named Tunnel form, which is now edited in its own tab", () => {
+    const s = new FormsStore();
+    s.restore({ "connection.named": { values: { "cloudflare.named.hostname": "old.example.com" }, base: { "cloudflare.named.hostname": "1234567890abcdef" } } });
+    expect(s.snapshot()).toEqual({});
+  });
   it("restores only well-shaped values", () => {
     const s = new FormsStore();
     s.restore({ "settings.test": { values: { a: "ok", b: { bad: 1 }, c: ["x"] }, base: { a: rev(1), b: rev(2), c: "nope" } } });

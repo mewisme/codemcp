@@ -2,6 +2,7 @@
 // are never part of the tablist's arrow keys. When the line is too narrow, secondary commands fold into a menu first, and
 // only then do the tabs become a picker that names the current one. Nothing is clipped or squeezed.
 import * as React from "react";
+import { Fragment } from "react";
 import type { Button as HostButton } from "@/ui/presentation/actions";
 import { t } from "@/lib/i18n";
 import { barMode, type BarMode } from "@/lib/bar-mode";
@@ -9,7 +10,7 @@ import { ActionGroup } from "@/components/app/action-button";
 import { keyOf, press } from "@/components/app/press";
 import { Icon } from "@/components/app/icon";
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 export interface TabEntry { value: string; key: string; label: string; count?: number; active: boolean; select: () => void }
@@ -22,14 +23,22 @@ export function OverflowMenu({ items, label }: { items: HostButton[]; label: str
         <Button type="button" size="icon-sm" variant="ghost" data-key={`menu:${label}`} aria-label={label} title={label}><Icon name="ellipsis" /></Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        {items.map((b) => (
-          <DropdownMenuItem key={keyOf(b)} data-key={keyOf(b)} variant={b.danger === true ? "destructive" : "default"} disabled={b.disabledReason !== undefined} onSelect={() => press(b)}>
-            {b.icon !== undefined ? <Icon name={b.icon} /> : null}
-            <span className="grid min-w-0">
-              <span>{b.label}</span>
-              {b.disabledReason !== undefined ? <span className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{b.disabledReason}</span> : null}
-            </span>
-          </DropdownMenuItem>
+        {items.map((b, i) => (
+          <Fragment key={keyOf(b)}>
+            {b.section !== undefined && b.section !== items[i - 1]?.section ? (
+              <>
+                {i > 0 ? <DropdownMenuSeparator /> : null}
+                <DropdownMenuLabel>{b.section}</DropdownMenuLabel>
+              </>
+            ) : null}
+            <DropdownMenuItem data-key={keyOf(b)} variant={b.danger === true ? "destructive" : "default"} disabled={b.disabledReason !== undefined} onSelect={() => press(b)}>
+              {b.icon !== undefined ? <Icon name={b.icon} /> : null}
+              <span className="grid min-w-0">
+                <span>{b.label}</span>
+                {b.disabledReason !== undefined ? <span className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{b.disabledReason}</span> : null}
+              </span>
+            </DropdownMenuItem>
+          </Fragment>
         ))}
       </DropdownMenuContent>
     </DropdownMenu>
@@ -83,7 +92,9 @@ export function TabBar({ label, tabs, actions = [], menu = [] }: { label: string
           </DropdownMenuContent>
         </DropdownMenu>
       ) : (
-        <Tabs value={active?.value ?? ""} onValueChange={(v) => tabs.find((x) => x.value === v)?.select()} className="cc-tabs">
+        // One Tab stop, then Left/Right/Home/End (Radix). Manual activation: selecting a tab opens a page and moves focus to
+        // its title, so arrows only move focus and Enter or Space selects.
+        <Tabs activationMode="manual" value={active?.value ?? ""} onValueChange={(v) => tabs.find((x) => x.value === v)?.select()} className="cc-tabs">
           {/* The panel of a tab is the page itself (the host navigates), so the triggers carry no aria-controls to a panel that is not here. */}
           <TabsList variant="line" aria-label={label} className="group-data-horizontal/tabs:h-auto justify-start p-0">
             {tabs.map((x) => (

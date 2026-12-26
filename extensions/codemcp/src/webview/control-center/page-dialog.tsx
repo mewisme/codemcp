@@ -13,7 +13,9 @@ import { t } from "@/lib/i18n";
 import { send } from "@/lib/bridge";
 import { dismissDialog, useDialog, type OpenDialog } from "@/lib/host-state";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { applicable, dialogReply, initialChoice, OpenerFocus, type DialogReply, type Focusable } from "@/ui/dialog-controller";
+import { applicable, detailBlocks, dialogReply, initialChoice, OpenerFocus, type DialogReply, type Focusable } from "@/ui/dialog-controller";
+import { DIALOG_INPUT_LIMIT, DIALOG_TEXT_LIMIT } from "@/ui/dialog-types";
+import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -45,10 +47,15 @@ function Mark({ tone }: { tone: keyof typeof TONES }) {
   return <span aria-hidden="true" className={cn("grid size-10 shrink-0 place-items-center rounded-full", tint)}><Icon className="size-5" /></span>;
 }
 
-/** A text of several sentences reads as one line per sentence, like the lines of the confirmation it replaces; a list item stays whole. */
+/** A text of several sentences reads as one line per sentence, like the lines of the confirmation it replaces; a diff stays as written. */
 function Lines({ text, className, ...rest }: { text: string } & React.ComponentProps<"div">) {
-  const parts = text.split("\n").flatMap((l) => (l.startsWith("•") ? [l] : l.split(/(?<=[.!?])\s+/))).map((s) => s.trim()).filter((s) => s !== "");
-  return <div {...rest} className={cn("grid gap-1.5 [overflow-wrap:anywhere]", className)}>{parts.map((p, i) => <p key={i} className="m-0">{p}</p>)}</div>;
+  return (
+    <div {...rest} className={cn("grid gap-1.5 [overflow-wrap:anywhere]", className)}>
+      {detailBlocks(text).map((b, i) => b.kind === "diff"
+        ? <pre key={i} className="m-0 font-mono whitespace-pre-wrap">{b.lines.join("\n")}</pre>
+        : b.lines.map((p, j) => <p key={`${i}.${j}`} className="m-0">{p}</p>))}
+    </div>
+  );
 }
 
 const composing = (e: React.KeyboardEvent): boolean => e.nativeEvent.isComposing || e.keyCode === 229;
@@ -112,19 +119,35 @@ function InputDialog({ d }: { d: Typed }) {
         </DialogHeader>
         <div className="grid gap-2">
           <div className="relative">
-            <Input
-              className={cn("h-11 text-base", d.password && "pr-11")}
-              autoFocus
-              autoComplete="off"
-              spellCheck={false}
-              type={d.password && !shown ? "password" : "text"}
-              value={value}
-              aria-label={d.title}
-              aria-invalid={d.invalid !== undefined}
-              aria-describedby={d.invalid !== undefined ? errorId : undefined}
-              onChange={(e) => setValue(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter" && !composing(e)) { e.preventDefault(); submit(); } }}
-            />
+            {d.multiline ? (
+              <Textarea
+                className="max-h-[40vh] min-h-32 text-base"
+                autoFocus
+                maxLength={DIALOG_TEXT_LIMIT}
+                value={value}
+                aria-label={d.title}
+                aria-invalid={d.invalid !== undefined}
+                aria-describedby={d.invalid !== undefined ? errorId : undefined}
+                onChange={(e) => setValue(e.target.value)}
+                // Enter is a new line; only the button or Ctrl/Cmd+Enter sends.
+                onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !composing(e)) { e.preventDefault(); submit(); } }}
+              />
+            ) : (
+              <Input
+                className={cn("h-11 text-base", d.password && "pr-11")}
+                autoFocus
+                autoComplete="off"
+                spellCheck={false}
+                maxLength={DIALOG_INPUT_LIMIT}
+                type={d.password && !shown ? "password" : "text"}
+                value={value}
+                aria-label={d.title}
+                aria-invalid={d.invalid !== undefined}
+                aria-describedby={d.invalid !== undefined ? errorId : undefined}
+                onChange={(e) => setValue(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter" && !composing(e)) { e.preventDefault(); submit(); } }}
+              />
+            )}
             {d.password ? (
               <Button type="button" variant="ghost" size="icon-sm" className="absolute top-1/2 right-1.5 -translate-y-1/2" aria-pressed={shown} aria-label={shown ? t("web.control_center.dialog.hide") : t("web.control_center.dialog.show")} onClick={() => setShown(!shown)}>
                 {shown ? <EyeOff /> : <Eye />}
@@ -135,7 +158,7 @@ function InputDialog({ d }: { d: Typed }) {
         </div>
         <DialogFooter className="gap-3">
           <Button type="button" size="lg" variant="outline" className="min-w-24" onClick={() => reply.close("cancel")}>{t("web.control_center.dialog.cancel")}</Button>
-          <Button type="button" size="lg" className={cn("min-w-24", EDGE)} disabled={busy} onClick={submit}>{t("web.control_center.dialog.ok")}</Button>
+          <Button type="button" size="lg" className={cn("min-w-24", EDGE)} disabled={busy} onClick={submit}>{d.submit ?? t("web.control_center.dialog.ok")}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

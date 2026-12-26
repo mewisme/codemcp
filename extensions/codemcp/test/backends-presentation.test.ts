@@ -9,7 +9,7 @@ import { freshView, pageOf, topicsFor } from "../src/ui/presentation/pages.js";
 import { titleOf } from "../src/ui/presentation/titles.js";
 import { decodeWebviewMessage } from "../src/ui/presentation/protocol.js";
 import { PresentationStore, type StoreDeps } from "../src/ui/presentation/store.js";
-import { knownTarget } from "../src/ui/presentation/targets.js";
+import { knownTarget, targetArg } from "../src/ui/presentation/targets.js";
 import { applyEndpointsNav, endpointsBlocks, profileBadge } from "../src/ui/presentation/endpoints-page.js";
 import { AGENT, STATUS } from "./support/managed.js";
 import { API_BACKEND, CHILD_AGENT, GEMINI_BACKEND, ENDPOINT, ENDPOINTS, FAILOVER_AGENT, HEALTHY, MULTI, NO_ENDPOINTS, WEB_BACKEND } from "./support/backends.js";
@@ -107,7 +107,7 @@ describe("the Agent backends page", () => {
     const text = JSON.stringify(bs);
     expect(text).toContain("No model endpoint yet");
     expect(text).toContain("Every backend is optional");
-    expect(buttons(bs).find((b) => b.action === "ui.endpoints.nav" && b.target === "create")).toMatchObject({ primary: true });
+    expect(buttons(bs).find((b) => b.action === "backends.endpoint.add")).toMatchObject({ primary: true });
     expect(flat(bs).some((b) => b.t === "rows" && b.items.length === 0 && b.empty !== undefined)).toBe(true);
   });
   it("says there is nothing to show while the gateway has not answered, and why when it failed", () => {
@@ -124,15 +124,24 @@ describe("the Agent backends page", () => {
     expect(api.card.text).toContain("no endpoint has a usable account");
     expect(api.card.button).toMatchObject({ action: "backends.check", target: "model-api" });
     expect(web.card.button).toBeUndefined();
-    expect(api.actions.map((a) => a.action).filter((a) => a !== "ui.endpoints.nav")).toEqual(["backends.check", "backends.disable", "backends.setScopeCeiling", "backends.setBudget"]);
+    expect(api.actions.map((a) => a.action).filter((a) => a !== "ui.endpoints.nav" && a !== "backends.endpoint.addForBackend")).toEqual(["backends.check", "backends.disable", "backends.setScopeCeiling", "backends.setBudget"]);
     // The Model API row says how much is configured and leads to the endpoints, the profile and the routing, naming where it came from.
     expect(api.row).toMatchObject({ text: "1 profile(s) · 2 model(s)", aside: { action: "ui.endpoints.nav", target: "from:model-api:list" } });
     expect(rowsNamed(bs, "Profiles").map((r) => r.go?.target)).toContain("from:model-api:open:openai");
-    expect(api.actions.filter((a) => a.action === "ui.endpoints.nav").map((a) => a.target)).toEqual(["from:model-api:create", "from:model-api:templates", "from:model-api:routing"]);
+    expect(api.actions.filter((a) => a.action === "ui.endpoints.nav").map((a) => a.target)).toEqual(["from:model-api:templates", "from:model-api:routing"]);
   });
   it("offers Add profile on the Model API row when none is configured, and says it cannot tell when the list failed", () => {
-    expect(entry(page({ endpoints: endpoints(NO_ENDPOINTS) }), "Model API").row).toMatchObject({ text: "No profile yet", aside: { target: "from:model-api:create" } });
+    expect(entry(page({ endpoints: endpoints(NO_ENDPOINTS) }), "Model API").row).toMatchObject({ text: "No profile yet", aside: { action: "backends.endpoint.addForBackend", target: "model-api" } });
     expect(entry(page({ endpoints: undefined, endpointsError: "list failed" }), "Model API").row).toMatchObject({ text: "Model endpoints unavailable" });
+  });
+  it.each(["anthropic/claude-sonnet-4.5", "vendor@v1+preview", `vendor/${"m".repeat(120)}`])("edits and removes the model %s", (id) => {
+    const st = state({ managed: status(), endpoints: endpoints({ ...ENDPOINTS, endpoints: [{ ...ENDPOINT, models: [{ ...ENDPOINT.models[0]!, id }] }] }) });
+    const actions = grid(backendsBlocks(st), "Models of openai")!.rows[0]!.actions!;
+    expect(actions.map((a) => a.action)).toEqual(["backends.model.edit", "backends.model.remove"]);
+    for (const { action, target } of actions) {
+      expect(decodeWebviewMessage({ type: "action", action, target })).toEqual({ type: "action", action, target });
+      expect(targetArg("endpointModel", "codemcp.backends.model.edit", target!, st)).toBe(`openai:${id}`);
+    }
   });
   it("leads back to the backend it came from with that row open, and refuses a link to something gone", () => {
     const st = state({ managed: status(), endpoints: endpoints() });
@@ -145,7 +154,6 @@ describe("the Agent backends page", () => {
     expect(applyEndpointsNav("from:ghost:list", st, {})).toBeUndefined();
     // A built-in provider is not an editable template.
     expect(applyEndpointsNav("templates:openai", st, {})).toBeUndefined();
-    expect(applyEndpointsNav("create:openai", st, {})?.endpointsView).toEqual({ panel: "create", template: "openai" });
   });
   it("says where a profile is between saved, delivered, discovered and ready, and offers the key when it has none", () => {
     const profile = (over: Record<string, unknown>) => ({ ...ENDPOINTS, endpoints: [{ ...ENDPOINT, ...over }] });
@@ -157,14 +165,11 @@ describe("the Agent backends page", () => {
     expect(label(profile({ state: "ready" }))).toBe("Ready");
     expect(label(profile({ state: "ready", accounts: [{ ...HEALTHY, discovery: { state: "stale", fetchedAt: 1, modelCount: 2 } }] }))).toBe("Ready, list out of date");
   });
-  it("draws the draft of a new profile and the saved providers, and shows leftover secrets with a retry", () => {
+  it("opens the editors from the profiles list, and shows leftover secrets with a retry", () => {
     const st = state({ endpoints: endpoints(), endpointSecrets: { saved: [], issues: [], orphans: ["codemcp.endpoint.gone.account.main"] } });
-    const create = endpointsBlocks(st, { panel: "create" }).find((b) => b.t === "endpointCreate");
-    expect(create?.t === "endpointCreate" && create.providers.map((p) => p.id)).toContain("anthropic");
-    expect(JSON.stringify(create)).not.toMatch(/"key"/);
-    const added = endpointsBlocks(st, { panel: "templates", template: "new" });
-    expect(flat(added).some((b) => b.t === "providerForm" && b.id === "" && b.remove === undefined)).toBe(true);
-    expect(flat(added).flatMap((b) => (b.t === "banner" ? (b.actions ?? []) : [])).map((a) => a.action)).toContain("backends.cleanup.retry");
+    const actions = (blocks: Block[]) => flat(blocks).flatMap((b) => (b.t === "buttons" ? b.items : b.t === "banner" ? (b.actions ?? []) : [])).map((x) => x.action);
+    expect(actions(endpointsBlocks(st, { id: "openai" }))).toEqual(expect.arrayContaining(["backends.endpoint.add", "backends.endpoint.edit", "backends.endpoint.headers", "backends.cleanup.retry"]));
+    expect(actions(endpointsBlocks(st, { panel: "templates" }))).toContain("backends.template.add");
   });
   it("never offers Enable as the next step before the connector is named, and never turns a backend on by itself", () => {
     const off = { ...WEB_BACKEND, enabled: false, ready: false };
@@ -257,11 +262,13 @@ describe("the Agent backends page", () => {
     const models = grid(bs, "Models of openai")!;
     expect(models.rows.map((r) => [r.cells[0]!.text, r.cells[1]!.text, r.cells[2]!.text, r.cells[3]!.text])).toEqual([["gpt-x", "Endpoint", "Provider default", "200,000 / 8,000"], ["local-7b", "Added", "Provider default", ""]]);
   });
-  it("hands the routing tab the saved order of each kind of work, and the default effort", () => {
+  it("summarises each kind of work on the routing tab, with its own editor, and the default effort", () => {
     const bs = tabBlocks(state({ managed: status(), endpoints: endpoints() }), "routing");
-    const editor = bs.find((b) => b.t === "routing");
-    expect(editor?.t === "routing" && editor.view.saved.coding).toEqual([{ endpoint: "openai", model: "gpt-x", effort: "high" }, { endpoint: "openai", model: "local-7b", effort: null }]);
-    expect(editor?.t === "routing" && editor.view.saved.light).toEqual([]);
+    const work = bs.find((b) => b.t === "rows");
+    const rows = work?.t === "rows" ? work.items : [];
+    expect(rows.map((r) => [r.button?.action, r.button?.target])).toEqual(["light", "coding", "reasoning", "multimodal"].map((w) => ["ui.editor.routing", w]));
+    expect(rows[1]!.text).toBe("1. gpt-x · high → 2. local-7b · Auto");
+    expect(rows[0]!.text).toBe("Automatic choice");
     expect(JSON.stringify(bs)).toContain("medium");
   });
   it("marks an account with no key, and one whose key is saved here but not sent", () => {

@@ -451,7 +451,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .cc-alert { border-c
 .cc-form-segmented [data-slot="toggle-group-item"] { min-width: max-content; min-height: 24px; padding-inline: 10px; border: 0; border-radius: var(--ds-radius-m); color: var(--ds-text-2); font-size: var(--ds-text-s); white-space: nowrap; }
 .cc-form-segmented [data-state="on"] { background: var(--ds-elevated); color: var(--ds-text); font-weight: 500; box-shadow: 0 1px 2px rgb(0 0 0 / 0.12); }
 
-.cc-setting-secret-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .cc-setting-validation, .cc-settings-feedback { display: flex; align-items: flex-start; gap: 6px; margin: 0; font-size: var(--ds-text-s); line-height: 1.5; overflow-wrap: anywhere; }
 .cc-settings-blocked { display: flex; align-items: flex-start; gap: 8px; margin: 0 0 12px; padding: 10px 12px; border-inline-start: 2px solid var(--ds-warning); background: color-mix(in srgb, var(--ds-warning) 8%, var(--ds-bg)); color: var(--ds-warning); }
 /* Save and Cancel stay in sight at the top while a form has changes: under the header, or in the page heading for Settings. */

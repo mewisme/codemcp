@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { OpenAiTunnel, validateKey, validateTunnelId, type TunnelDeps } from "../src/ui/tunnel.js";
+import { OpenAiTunnel, setupOpenAi, validateKey, validateTunnelId, type TunnelDeps } from "../src/ui/tunnel.js";
 
 // The gateway is replaced by a recording fake whose answers follow the real tunnel.openai.* contract.
 function harness(opts: { enabled?: boolean; tunnelId?: string; key?: string | undefined } = {}) {
@@ -103,5 +103,32 @@ describe("OpenAiTunnel", () => {
     expect(validateTunnelId("tun_ab-1")).toBeUndefined();
     for (const bad of ["short", "has space1234", "tab\t12345678", "x".repeat(5000)]) expect(validateKey(bad), bad).toBeDefined();
     expect(validateKey("sk-proj-abcdefgh")).toBeUndefined();
+  });
+});
+
+describe("OpenAI tunnel setup dialogs", () => {
+  const run = async (tunnelId: string, answers: (string | undefined)[], stored = false) => {
+    const asked: string[] = [];
+    const writes: string[] = [];
+    await setupOpenAi({
+      tunnelId: () => tunnelId,
+      ask: async (field) => { asked.push(field); return answers.shift(); },
+      saveTunnelId: async (id) => { writes.push(`id:${id}`); },
+      hasKey: async () => stored,
+      saveKey: async (key, enable) => { writes.push(`key:${key}${enable ? ":enable" : ""}`); },
+    });
+    return { asked, writes };
+  };
+
+  it("asks for both on a first setup and for the key alone once an ID exists", async () => {
+    expect(await run("", [" tun_1 ", "sk-abcdefgh1234"])).toEqual({ asked: ["tunnelId", "apiKey"], writes: ["id:tun_1", "key:sk-abcdefgh1234:enable"] });
+    expect(await run("tun_1", ["sk-abcdefgh1234"])).toEqual({ asked: ["apiKey"], writes: ["key:sk-abcdefgh1234:enable"] });
+  });
+  it("replaces a stored key without turning the tunnel on", async () => {
+    expect((await run("tun_1", ["sk-abcdefgh1234"], true)).writes).toEqual(["key:sk-abcdefgh1234"]);
+  });
+  it("writes nothing when either dialog is cancelled", async () => {
+    expect((await run("", [undefined])).writes).toEqual([]);
+    expect((await run("", ["tun_1", undefined])).writes).toEqual([]);
   });
 });

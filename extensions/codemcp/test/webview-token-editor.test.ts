@@ -3,47 +3,48 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { resetL10n, setLanguage } from "../src/i18n.js";
 import { localTime } from "../src/ui/presentation/tokens-page.js";
-import type { TokenEditorModel } from "../src/ui/presentation/tokens-page.js";
-import { TokenEditorBlock } from "../src/webview/control-center/token-editor.js";
+import type { BearerData, BearerDraft } from "../src/ui/editors/kinds/bearer.js";
+import { BearerForm, dateText, typedDate } from "../src/webview/editor/kinds/bearer.js";
 
 // The CSP nonce is read from the document as soon as the page modules load.
 vi.hoisted(() => { Object.assign(globalThis, { document: { querySelector: () => null, documentElement: { lang: "" } } }); });
 
-const model = (over: Partial<TokenEditorModel> = {}): TokenEditorModel => ({
-  key: `k${Math.random()}`, attempt: 0, name: "CI", scopes: ["read"], connections: ["local"],
-  scopeOptions: [{ id: "read", label: "Read", high: false, ask: false }, { id: "write", label: "Write", high: true, ask: false }],
-  limits: { local: ["read", "write"], remote: ["read"], named: ["read"] }, denied: [], ...over,
+const draft: BearerDraft = { name: "CI", scopes: ["read"], connections: ["local"], expiry: "24h", customAt: null };
+
+describe("custom expiry input", () => {
+  it("keeps a half-typed year on screen and follows a replaced draft", () => {
+    const typed = typedDate("0002-03-04T05:06");
+    expect(typed.ms).toBeNull();
+    expect(dateText(typed, typed.ms)).toBe("0002-03-04T05:06");
+    const host = new Date("2030-01-02T03:04").getTime();
+    expect(dateText(typed, host)).toBe("2030-01-02T03:04");
+    expect(dateText(typedDate("2031-05-06T07:08"), host)).toBe("2030-01-02T03:04");
+  });
 });
-const draw = (m: TokenEditorModel): string => renderToStaticMarkup(React.createElement(TokenEditorBlock, { editor: m }));
-/** The opening tag of the control with this data-key. */
-const tag = (html: string, key: string): string => html.match(new RegExp(`<[^>]*data-key="${key}"[^>]*>`))![0];
+const data: BearerData = {
+  existing: [], scopeOptions: [{ id: "read", label: "Read", high: false, ask: false }, { id: "write", label: "Write", high: true, ask: false }],
+  limits: { local: ["read", "write"], remote: ["read"], named: ["read"] }, denied: [],
+};
+const draw = (errors: Record<string, string> = {}): string =>
+  renderToStaticMarkup(React.createElement(BearerForm, { draft, data, errors, disabled: false, change: () => undefined, action: () => undefined }));
 
 afterEach(() => resetL10n());
 
 describe("the bearer token form", () => {
-  it("spans the content area and follows the keyboard order of its groups", () => {
-    const html = draw(model());
-    expect(html).not.toContain("cc-reading");
-    const order = ["name", "expiry", "connection:local", "scope:read", "cancel", "submit"].map((k) => html.indexOf(`data-key="tokenEditor:${k}"`));
-    expect(order).toEqual([...order].sort((a, b) => a - b));
+  it("offers every deep-link field in the reading order of its groups", () => {
+    const html = draw();
+    const order = ["name", "expiry", "connections", "scopes"].map((k) => html.indexOf(`data-field="${k}"`));
     expect(order).not.toContain(-1);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
   });
 
-  it("puts each problem beside its field and keeps Save disabled", () => {
-    const html = draw(model({ name: "", connections: [] }));
-    expect(html.indexOf('id="token-name-problem"')).toBeLessThan(html.indexOf('data-key="tokenEditor:expiry"'));
-    expect(html.indexOf('id="token-connection-problem"')).toBeLessThan(html.indexOf('data-key="tokenEditor:scope:read"'));
-    expect(tag(html, "tokenEditor:submit")).toContain('disabled=""');
-    expect(tag(draw(model()), "tokenEditor:submit")).not.toContain('disabled=""');
+  it("puts each of the host's problems beside its field", () => {
+    const html = draw({ name: "bad name", connections: "pick one" });
+    expect(html.indexOf("bad name")).toBeLessThan(html.indexOf('data-field="expiry"'));
+    expect(html.indexOf("pick one")).toBeLessThan(html.indexOf('data-field="scopes"'));
   });
 
-  it("blocks rights the connection and policy leave nothing of", () => {
-    const html = draw(model({ denied: ["read"] }));
-    expect(tag(html, "tokenEditor:submit")).toContain('disabled=""');
-    expect(html).toContain("text-destructive");
-  });
-
-  it("writes list and form dates in the display language", () => {
+  it("writes list dates in the display language", () => {
     const at = Date.UTC(2027, 0, 15, 12);
     setLanguage("vi");
     expect(localTime(at)).toBe(new Date(at).toLocaleString("vi", { dateStyle: "medium", timeStyle: "short" }));

@@ -1,13 +1,13 @@
 // The life of a model profile and of the saved providers it is made from. Free of `vscode`; the dialog helpers and the gateway
-// are injected. Nothing is written until the owner confirms a whole draft; a key that cannot be stored removes the profile that
+// are injected. The fields are filled in the profile and gateway form editors; nothing is written until they are submitted; a key that cannot be stored removes the profile that
 // was just made (and nothing else); a key that cannot be delivered or a provider that refuses it keeps the profile, with Retry
 // and Edit key. A key is bound to the address it was typed for (see endpoint-credentials.ts).
 import { t } from "../i18n.js";
 import {
-  MAX_ENDPOINTS, PROVIDER_PRESETS, FAMILIES, FAMILY_LABEL, WORKLOADS, WORKLOAD_LABEL, parseDiscovered, parseRemovePreview, validateBaseUrl, validateSecret,
+  MAX_ENDPOINTS, PROVIDER_PRESETS, WORKLOADS, WORKLOAD_LABEL, parseDiscovered, parseRemovePreview, validateBaseUrl, validateSecret,
   type Endpoint, type EndpointsState, type Family, type RemovePreview, type Template, type Workload,
 } from "./backends.js";
-import { call, endpointsOf, pickEndpoint, reasonOf, type BackendsFlowDeps } from "./backends-flow.js";
+import { call, endpointsOf, pickEndpoint, reasonOf, upsert, type BackendsFlowDeps } from "./backends-flow.js";
 import { destinationOf, keyOfAccount } from "./endpoint-credentials.js";
 import { unreadable } from "./managed.js";
 import { shown } from "./oauth-consent.js";
@@ -33,7 +33,7 @@ const freeId = (base: string, taken: ReadonlySet<string>): { id: string; n: numb
 const slug = (label: string): string => label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 28).replace(/-+$/, "") || "gateway";
 
 const secretPrompt = (title: string): { title: string; prompt: string; password: true; validate: typeof validateSecret } => ({ title, prompt: t("ui.backends_flow.it_is_kept_in_the_editor_s_secret_storage_and_never_shown_again"), password: true, validate: validateSecret });
-const keyTitle = (endpoint: string, account: string): string => t("ui.backends_flow.api_key_for_account_on_endpoint", { account: shown(account, 32), endpoint: shown(endpoint, 48) });
+export const keyTitle = (endpoint: string, account: string): string => t("ui.backends_flow.api_key_for_account_on_endpoint", { account: shown(account, 32), endpoint: shown(endpoint, 48) });
 
 // ------------------------------------------------------------------------------------------------ deliver and discover
 
@@ -112,7 +112,11 @@ export async function createProfile(d: BackendsFlowDeps, draft: ProfileDraft): P
   const { id, n } = freeId(template.id, taken);
   const label = draft.name.trim().slice(0, 120) || (n === 1 ? template.label : `${template.label} ${n}`);
   const endpoint = { id, label, family: template.family, baseUrl: template.baseUrl, timeoutMs: DEFAULT_TIMEOUT_MS, headers: [], accounts: [{ label: DEFAULT_ACCOUNT, maxConcurrent: DEFAULT_CONCURRENCY }], models: [] };
-  if ((await call(d, "managed.endpoint.upsert", { endpoint, create: true, templateId: template.id }, t("ui.backends_flow.the_endpoint_was_not_added"))) === undefined) return undefined;
+  if ((await call(d, "managed.endpoint.upsert", { endpoint, create: true, templateId: template.id }, t("ui.backends_flow.the_endpoint_was_not_added"))) === undefined) {
+    // An answer that never came does not mean nothing was made: adopt exactly the keyless profile just asked for, so a retry cannot make a second one.
+    const made = d.state().endpoints?.endpoints.find((e) => e.id === id);
+    if (!made || made.label !== label || made.family !== template.family || made.baseUrl !== template.baseUrl || made.accounts.some((a) => a.hasKey)) return undefined;
+  }
   if (key === "") { d.ui.info(t("ui.profile_flow.profile_saved_pending_key", { profile: shown(label, 60) })); return id; }
   try {
     await d.credentials.storeKey(id, DEFAULT_ACCOUNT, key, destinationOf(template));
@@ -132,35 +136,30 @@ async function rollbackCreate(d: BackendsFlowDeps, id: string, why: string): Pro
   d.ui.warn(removed ? t("ui.profile_flow.the_key_was_not_saved_so_no_profile_was_created", { detail: why }) : t("ui.profile_flow.the_key_was_not_saved_the_profile_remains_without_a_key", { detail: why }));
 }
 
-/** The command-palette way of making a draft: provider, name, key. Nothing is written until the last answer. */
-export async function addProfile(d: BackendsFlowDeps, templateId?: string): Promise<string | undefined> {
-  const s = await endpointsOf(d);
-  if (!s) return undefined;
-  if (s.endpoints.length >= MAX_ENDPOINTS) { d.ui.warn(t("ui.backends_flow.there_are_too_many_endpoints")); return undefined; }
-  const providers = providersOf(s);
-  let template = templateId === undefined ? undefined : providers.find((p) => p.id === templateId);
-  if (!template) {
-    const picked = await d.ui.choose<Template | "custom">(t("ui.backends_flow.add_a_model_endpoint"), t("ui.backends_flow.choose_a_provider_or_enter_an_address"), [
-      ...providers.map((p): Choice<Template | "custom"> => ({ label: shown(p.label, 60), description: shown(p.baseUrl, 200), value: p })),
-      { label: t("ui.backends_flow.other_provider"), description: t("ui.backends_flow.you_enter_the_protocol_and_the_address"), value: "custom" },
-    ]);
-    if (picked === undefined) return undefined;
-    if (picked === "custom") {
-      const saved = await askTemplate(d, s, undefined);
-      if (saved === undefined) return undefined;
-      template = saved;
-    } else template = picked;
-  }
-  const name = await d.ui.input({ title: t("ui.profile_flow.profile_name"), prompt: t("ui.profile_flow.a_name_to_tell_profiles_apart"), value: template.label, validate: (v) => (v.trim().length > 120 ? t("ui.profile_flow.use_at_most_120_characters") : undefined) });
-  if (name === undefined) return undefined;
-  const key = await d.ui.input({
-    title: t("ui.profile_flow.api_key_of_provider", { provider: shown(template.label, 60) }),
-    prompt: template.builtIn ? t("ui.backends_flow.it_is_kept_in_the_editor_s_secret_storage_and_never_shown_again") : t("ui.profile_flow.leave_empty_to_add_the_key_later"),
-    password: true,
-    validate: (v) => (v.trim() === "" && !template.builtIn ? undefined : validateSecret(v)),
-  });
-  if (key === undefined) return undefined;
-  return createProfile(d, { templateId: template.id, name: name === template.label ? "" : name, key, family: template.family, baseUrl: template.baseUrl });
+// ------------------------------------------------------------------------------------------------ edit
+
+export interface ProfileChange { label: string; baseUrl: string; timeoutMs: number }
+
+/** The accounts of a profile that hold a key, here or at the gateway. */
+export const keyedAccounts = (d: BackendsFlowDeps, e: Endpoint): string[] =>
+  e.accounts.filter((a) => a.hasKey || d.state().endpointSecrets?.saved.includes(keyOfAccount(e.id, a.label)) === true).map((a) => a.label);
+
+/**
+ * Changes a profile's own properties in one write. A key never follows a profile to another address: after a move every stored
+ * secret is deleted and the keys are asked for again. The caller has already had the move confirmed.
+ */
+export async function updateProfile(d: BackendsFlowDeps, id: string, change: ProfileChange): Promise<boolean> {
+  const e = d.state().endpoints?.endpoints.find((x) => x.id === id);
+  if (!e) { d.ui.warn(t("ui.backends_flow.that_endpoint_no_longer_exists")); return false; }
+  const moved = normalizedUrl(change.baseUrl) !== normalizedUrl(e.baseUrl);
+  const keyed = moved ? keyedAccounts(d, e) : [];
+  if (!(await upsert(d, { ...e, ...change }, t("ui.profile_flow.the_profile_was_not_changed")))) return false;
+  if (!moved) { d.ui.info(t("ui.profile_flow.profile_saved", { profile: shown(change.label, 60) })); return true; }
+  const left = await d.credentials.dropEndpoint(e);
+  if (left > 0) d.ui.warn(t("ui.profile_flow.removed_but_secrets_remain", { count: left }));
+  d.ui.info(t("ui.backends_flow.the_address_was_changed"));
+  for (const account of keyed) await askKey(d, id, account);
+  return true;
 }
 
 // ------------------------------------------------------------------------------------------------ saved providers
@@ -183,21 +182,14 @@ export async function saveTemplate(d: BackendsFlowDeps, draft: TemplateDraft): P
   if (draft.id !== "" && (!existing || existing.builtIn)) { d.ui.warn(t("ui.profile_flow.that_provider_no_longer_exists")); return undefined; }
   const id = existing?.id ?? freeId(slug(label), new Set([...providers.map((p) => p.id), ...PROVIDER_PRESETS.map((p) => p.id)])).id;
   const template = { id, label, family: draft.family, baseUrl: normalizedUrl(draft.baseUrl) };
-  if ((await call(d, "managed.template.upsert", { template, ...(existing ? {} : { create: true }) }, t("ui.profile_flow.the_provider_was_not_saved"))) === undefined) return undefined;
+  if ((await call(d, "managed.template.upsert", { template, ...(existing ? {} : { create: true }) }, t("ui.profile_flow.the_provider_was_not_saved"))) === undefined) {
+    // As for a profile: a lost answer must not lead to a second copy on retry.
+    const now = d.state().endpoints?.templates.find((p) => p.id === id);
+    if (!now || now.label !== template.label || now.family !== template.family || now.baseUrl !== template.baseUrl) return undefined;
+  }
   if (existing && existing.profiles.length > 0 && (existing.baseUrl !== template.baseUrl || existing.family !== template.family)) d.ui.info(t("ui.profile_flow.profiles_keep_their_old_address", { count: existing.profiles.length }));
   else d.ui.info(t("ui.profile_flow.provider_saved", { provider: shown(label, 60) }));
   return { ...template, builtIn: false, profiles: existing?.profiles ?? [] };
-}
-
-/** The command-palette way of adding a custom provider. */
-async function askTemplate(d: BackendsFlowDeps, s: EndpointsState, existing: Template | undefined): Promise<Template | undefined> {
-  const family = await d.ui.choose<Family>(t("ui.backends_flow.add_a_model_endpoint"), t("ui.backends_flow.which_protocol_does_the_api_speak"), FAMILIES.map((f) => ({ label: FAMILY_LABEL(f), value: f })));
-  if (family === undefined) return undefined;
-  const label = await d.ui.input({ title: t("ui.profile_flow.provider_name"), prompt: t("ui.profile_flow.a_name_to_tell_providers_apart"), ...(existing ? { value: existing.label } : {}), validate: (v) => (v.trim() === "" || v.trim().length > 120 ? t("ui.profile_flow.name_the_provider") : undefined) });
-  if (label === undefined) return undefined;
-  const baseUrl = await d.ui.input({ title: t("ui.backends_flow.address_of_the_api"), prompt: t("ui.backends_flow.the_base_address_for_example_https_api_example_com_v1"), ...(existing ? { value: existing.baseUrl } : {}), validate: validateBaseUrl });
-  if (baseUrl === undefined) return undefined;
-  return saveTemplate(d, { id: existing?.id ?? "", label, family, baseUrl });
 }
 
 export async function removeTemplate(d: BackendsFlowDeps, id: string | undefined): Promise<boolean> {

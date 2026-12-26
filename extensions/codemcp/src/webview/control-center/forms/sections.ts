@@ -21,12 +21,6 @@ export interface SettingsSection {
 const sections: Record<string, readonly SectionSpec[]> = {
   "connection.openai": [
     { id: "connection", label: () => t("web.forms.sections.connection"), fields: ["openai.enabled", "openai.tunnelId"] },
-    { id: "credential", label: () => t("web.forms.sections.credentials"), fields: ["openai.apiKey"] },
-  ],
-  "connection.named": [
-    { id: "connection", label: () => t("web.forms.sections.tunnel"), fields: ["cloudflare.named.hostname", "cloudflare.named.enabled"] },
-    { id: "authentication", label: () => t("web.forms.sections.authentication"), fields: ["cloudflare.named.authMode", "cloudflare.named.teamDomain", "cloudflare.named.audience"] },
-    { id: "access", label: () => t("web.forms.sections.access_policy"), fields: ["cloudflare.named.allowedCallers", "cloudflare.named.scopes", "cloudflare.named.allowedOrigins"] },
   ],
   "settings.runtimes": [
     { id: "bun", label: () => t("web.forms.sections.bun"), fields: ["eval.bun.enabled", "eval.bun.releaseChannel", "eval.bun.version"] },
@@ -48,8 +42,6 @@ const sections: Record<string, readonly SectionSpec[]> = {
   "settings.connections": [
     { id: "openai", label: () => t("web.forms.sections.openai"), fields: ["openai.enabled", "openai.tunnelId"] },
     { id: "local", label: () => t("web.forms.sections.local_mcp"), fields: ["localHttp.enabled"] },
-    { id: "cloudflare", label: () => t("web.forms.sections.cloudflare"), fields: ["cloudflare.named.hostname", "cloudflare.named.enabled"] },
-    { id: "access", label: () => t("web.forms.sections.access_policy"), fields: ["cloudflare.named.authMode", "cloudflare.named.teamDomain", "cloudflare.named.audience", "cloudflare.named.allowedCallers", "cloudflare.named.scopes", "cloudflare.named.allowedOrigins"] },
   ],
   "settings.camoufox": [
     { id: "sessions", label: () => t("web.forms.sections.browser_sessions"), fields: ["browser.privateMode", "browser.agentMode"] },

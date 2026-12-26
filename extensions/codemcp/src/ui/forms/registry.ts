@@ -9,11 +9,11 @@ import type { FieldKind, FieldOption, FieldValue, Impact } from "./types.js";
 
 export const FORM_SCHEMA_VERSION = 1;
 
+/** The secrets the extension asks for in a masked dialog and checks with `checkSecret`; no form ever holds one. */
 export type SecretId = "openai.apiKey" | "telegram.botToken";
 
 export type Storage =
   | { kind: "config"; /** Key under the `codemcp.` section. */ key: string; /** Declared `scope: machine`: only the user level counts, a workspace value is never written or read. */ machine: boolean; default: FieldValue }
-  | { kind: "secret"; secret: SecretId }
 
 
 
@@ -108,9 +108,6 @@ export const FIELDS: readonly FieldDef[] = [
 
   { id: "openai.enabled", kind: "boolean", get label() { return t("forms.registry.connect_the_openai_secure_mcp_tunnel"); }, get help() { return t("forms.registry.needs_the_tunnel_id_and_an"); }, storage: config("openai.enabled", false, false), impact: "reconnect" },
   { id: "openai.tunnelId", kind: "text", get label() { return t("forms.registry.tunnel_id_2"); }, get help() { return t("forms.registry.the_id_of_your_openai_secure"); }, storage: config("openai.tunnelId", ""), impact: "reconnect", maxLength: 128, get placeholder() { return t("forms.registry.tunnel_id"); }, check: (v) => (asString(v) === "" || TUNNEL_ID.test(asString(v)) ? undefined : t("forms.registry.use_1_128_letters_digits_or")) },
-  { id: "openai.apiKey", kind: "secret", get label() { return t("forms.registry.api_key"); }, get help() { return t("forms.registry.kept_in_the_editor_s_secret"); }, storage: { kind: "secret", secret: "openai.apiKey" }, impact: "reconnect", maxLength: 4096 },
-
-  { id: "telegram.botToken", kind: "secret", get label() { return t("forms.registry.bot_token"); }, get help() { return t("forms.registry.the_token_botfather_gave_you_for"); }, storage: { kind: "secret", secret: "telegram.botToken" }, impact: "reconnect", maxLength: 256 },
 
   { id: "mcp.mode", kind: "select", get label() { return t("forms.registry.mcp_mode"); }, get help() { return t("forms.registry.mcp_mode_help"); }, storage: config("mcp.mode", "code"), impact: "live", options: [{ value: "code", get label() { return t("forms.registry.mcp_mode_code"); } }, { value: "direct", get label() { return t("forms.registry.mcp_mode_direct"); } }] },
   { id: "localHttp.enabled", kind: "boolean", get label() { return t("forms.registry.local_mcp_over_http"); }, get help() { return t("forms.registry.a_loopback_only_endpoint_protected_by"); }, storage: config("localHttp.enabled", false), impact: "live" },
@@ -137,21 +134,20 @@ export const FIELDS: readonly FieldDef[] = [
 
 export const FIELD_BY_ID: ReadonlyMap<string, FieldDef> = new Map(FIELDS.map((f) => [f.id, f]));
 
+/** What the Cloudflare Named editor owns. The on/off switch is not one of them: the source pages turn the tunnel on and off. */
+export const NAMED_FIELDS = ["cloudflare.named.hostname", "cloudflare.named.authMode", "cloudflare.named.teamDomain", "cloudflare.named.audience", "cloudflare.named.allowedCallers", "cloudflare.named.scopes", "cloudflare.named.allowedOrigins"] as const;
+
 export const FORMS: readonly FormDef[] = [
   {
-    id: "connection.openai", get title() { return t("forms.registry.openai_secure_mcp_tunnel"); }, fields: ["openai.enabled", "openai.tunnelId", "openai.apiKey"], confirms: [],
+    id: "connection.openai", get title() { return t("forms.registry.openai_secure_mcp_tunnel"); }, fields: ["openai.enabled", "openai.tunnelId"], confirms: [],
     get description() { return t("forms.registry.an_outbound_connection_from_this_machine"); },
   },
   {
     id: "connection.named", get title() { return t("common.cloudflare_named_tunnel"); }, confirms: [
       { field: "cloudflare.named.enabled", when: (from, to) => to === true && from !== true, get title() { return t("ui.activate.enable_the_cloudflare_named_tunnel"); }, detail: () => t("ui.activate.a_cloudflare_named_tunnel_publishes_this"), get button() { return t("ui.activate.enable_named_tunnel"); } },
     ],
-    fields: ["cloudflare.named.hostname", "cloudflare.named.authMode", "cloudflare.named.teamDomain", "cloudflare.named.audience", "cloudflare.named.allowedCallers", "cloudflare.named.scopes", "cloudflare.named.allowedOrigins", "cloudflare.named.enabled"],
+    fields: [...NAMED_FIELDS, "cloudflare.named.enabled"],
     get description() { return t("forms.registry.hostname_and_who_may_call"); },
-  },
-  {
-    id: "telegram.config", get title() { return t("forms.registry.telegram_bot_token"); }, fields: ["telegram.botToken"], confirms: [],
-    get description() { return t("forms.registry.the_token_of_your_own_telegram"); },
   },
   { id: "connection.local", get title() { return t("forms.registry.local_mcp_over_http"); }, fields: ["localHttp.enabled"], confirms: [], get description() { return t("forms.registry.off_by_default_while_on_it"); } },
   { id: "settings.mcp", get title() { return t("forms.registry.mcp_mode"); }, fields: ["mcp.mode"], confirms: [] },
@@ -174,10 +170,8 @@ export const FORMS: readonly FormDef[] = [
     id: "settings.general", get title() { return t("forms.registry.security_and_tools"); }, fields: ["language", "approvals.timeoutSeconds", "approvals.notifyWhenUnfocused", "telemetry.enabled", "ast.downloadGrammars", "capabilities.enabled", "problems.hover"], confirms: [],
   },
   {
-    id: "settings.connections", get title() { return t("forms.registry.connection_settings"); }, confirms: [
-      { field: "cloudflare.named.enabled", when: (from, to) => to === true && from !== true, get title() { return t("ui.activate.enable_the_cloudflare_named_tunnel"); }, detail: () => t("ui.activate.a_cloudflare_named_tunnel_publishes_this"), get button() { return t("ui.activate.enable_named_tunnel"); } },
-    ],
-    fields: ["openai.enabled", "openai.tunnelId", "localHttp.enabled", "cloudflare.named.hostname", "cloudflare.named.authMode", "cloudflare.named.teamDomain", "cloudflare.named.audience", "cloudflare.named.allowedCallers", "cloudflare.named.scopes", "cloudflare.named.allowedOrigins", "cloudflare.named.enabled"],
+    id: "settings.connections", get title() { return t("forms.registry.connection_settings"); }, confirms: [],
+    fields: ["openai.enabled", "openai.tunnelId", "localHttp.enabled"],
     get description() { return t("forms.registry.the_tokens_and_keys_are_on"); },
   },
   {
@@ -201,11 +195,10 @@ export function fieldsOf(form: FormDef): FieldDef[] {
 /** Writable fields keep their manifest key; used by the coverage test and by the host. */
 export const configKeyOf = (f: FieldDef): string | undefined => (f.storage.kind === "config" ? `codemcp.${f.storage.key}` : undefined);
 
-/** What each secret's value must look like (checked in the host before anything is stored). */
+/** What each secret's value must look like (checked before anything is stored). */
 export function checkSecret(id: SecretId, value: string): string | undefined {
   // eslint-disable-next-line no-control-regex
   if (/[\s\u0000-\u001f\u007f]/.test(value)) return t("forms.registry.a_key_or_token_has_no");
   if (id === "openai.apiKey") return value.length >= 8 && value.length <= 4096 ? undefined : t("forms.registry.that_does_not_look_like_an");
-  if (id === "telegram.botToken") return TELEGRAM_TOKEN.test(value) ? undefined : t("forms.registry.that_does_not_look_like_a");
-  return value.length >= 20 && value.length <= 4096 ? undefined : t("ui.activate.that_does_not_look_like_a");
+  return TELEGRAM_TOKEN.test(value) ? undefined : t("forms.registry.that_does_not_look_like_a");
 }

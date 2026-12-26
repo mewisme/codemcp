@@ -1,7 +1,9 @@
 // What the gateway says about capabilities (`capabilities.snapshot`, `capabilities.tools`), decoded. Everything is bounded and
 // cleaned here: an entry that is not what the contract says is dropped and counted, and a text that could carry a credential
 // (a URL's user, password or query, a secret argument) is masked before it can reach a page. Free of `vscode`.
+import { createHash } from "node:crypto";
 import { secretArgs } from "../workspace/capabilities/secrets.js";
+import { visible } from "./escape.js";
 import { plain } from "./presentation/copy.js";
 
 export const PROTOCOL_VERSION = "2026-07-28";
@@ -166,6 +168,19 @@ export function safeTarget(raw: string): string {
   return words.join(" ");
 }
 
+/** A command line as the page lists it: one entry per argument, secrets masked, hidden characters shown, spaces quoted. */
+export function safeArgs(argv: readonly string[]): string[] {
+  const secret = new Set(secretArgs(argv));
+  return argv.map((a, i) => {
+    if (secret.has(i)) return MASK;
+    const shown = /^https?:\/\//i.test(a) ? safeTarget(visible(a)) : a;
+    return visible(shown === "" || /[\s"]/.test(shown) ? JSON.stringify(shown) : shown);
+  });
+}
+
+/** The id a button uses for a caller: the caller's own id is opaque and may hold characters a target cannot. */
+export const callerKey = (principal: string): string => `caller:${createHash("sha256").update(principal).digest("hex").slice(0, 32)}`;
+
 const MAX_REVIEW = 256 * 1024;
 const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string");
 const pairs = (v: unknown): v is [string, string][] => Array.isArray(v) && v.every((x) => strings(x) && x.length === 2);
@@ -317,24 +332,27 @@ function tool(v: unknown): CapTool | undefined {
 }
 
 /** One page of `capabilities.tools`. */
-export function parseToolPage(raw: unknown): { tools: CapTool[]; nextCursor?: string } | undefined {
+export function parseToolPage(raw: unknown): { tools: CapTool[]; nextCursor?: string; dropped?: true } | undefined {
   if (!isObject(raw) || !Array.isArray(raw["tools"])) return undefined;
   const cursor = raw["nextCursor"];
-  return { tools: list(raw["tools"], MAX_TOOLS).flatMap((t) => tool(t) ?? []), ...(typeof cursor === "string" && cursor.length > 0 && cursor.length <= 512 ? { nextCursor: cursor } : {}) };
+  const tools = list(raw["tools"], MAX_TOOLS).flatMap((t) => tool(t) ?? []);
+  return { tools, ...(tools.length < raw["tools"].length ? { dropped: true as const } : {}), ...(typeof cursor === "string" && cursor.length > 0 && cursor.length <= 512 ? { nextCursor: cursor } : {}) };
 }
 
 /** Reads the tool pages of every origin the gateway offers, up to a bound; a page it cannot read is an error, not an empty list. */
 export async function readTools(request: (method: string, payload: Record<string, unknown>) => Promise<unknown>, alias?: string): Promise<CapToolList | undefined> {
   const tools: CapTool[] = [];
   let cursor: string | undefined;
+  let dropped = false;
   for (let page = 0; page < 16; page++) {
     const next = parseToolPage(await request("capabilities.tools", { origin: "all", ...(alias !== undefined ? { alias } : {}), ...(cursor !== undefined ? { cursor } : {}) }));
     if (!next) return undefined;
     tools.push(...next.tools);
+    dropped ||= next.dropped === true;
     cursor = next.nextCursor;
     if (cursor === undefined || tools.length >= MAX_TOOLS) break;
   }
-  return { tools: tools.slice(0, MAX_TOOLS), partial: cursor !== undefined || tools.length > MAX_TOOLS };
+  return { tools: tools.slice(0, MAX_TOOLS), partial: dropped || cursor !== undefined || tools.length > MAX_TOOLS };
 }
 
 /** One server entry of a `capabilities.lock.json`. */

@@ -12,13 +12,20 @@ import { isConfigPath, PROJECT_LAYOUT, type ConfigScope, type GlobalDir } from "
 import { readContained } from "../workspace/capabilities/read.js";
 import { isSecretEnv, urlHasSecret } from "../workspace/capabilities/secrets.js";
 import { applyBundle, parseBundle, planBundle, planLock, planRemoval, removeBundle, writeLock, type BundlePlan } from "./capability-bundles.js";
-import { bundleKey, definitionKey, findDefinition, findServer, isObject, LOCK_PATHS, parseInstalledBundles, readTools, SERVER_ID, type CapBundle, type CapReview, type CapDefinition, type CapServer, type CapSnapshot, type CapSource } from "./capabilities-model.js";
+import { bundleKey, callerKey, definitionKey, findDefinition, findServer, isObject, LOCK_PATHS, parseInstalledBundles, readTools, SERVER_ID, type CapBundle, type CapReview, type CapDefinition, type CapServer, type CapSnapshot, type CapSource } from "./capabilities-model.js";
 import { CREDENTIAL_REF, type CapabilityCredentials } from "./capability-credentials.js";
 import { searchRegistry, type RegistryEntry, type RegistryPage } from "./capability-registry.js";
 import type { FlowUi } from "./operations-flow.js";
 import type { InputRequest } from "./page-dialogs.js";
 import { scopeWord } from "./presentation/capabilities-page.js";
 import { plain } from "./presentation/copy.js";
+
+/** Tools every profile keeps. */
+const FIXED_TOOLS: ReadonlySet<string> = new Set(["search", "execute", "approval_wait", "workspace_info", "agent_checkpoint", "agent_reasoning", "agent_complete"]);
+
+/** Every definition of that profile name, so a change to one of them shows. */
+const profileDigests = (snapshot: CapSnapshot, name: string): string =>
+  snapshot.definitions.filter((x) => x.kind === "profile" && x.name === name).map((x) => `${x.scope}:${x.root ?? ""}:${x.state}:${x.digest}`).sort().join("\n");
 
 export interface CapabilityFlowDeps {
   ui: FlowUi & { input(o: InputRequest): Promise<string | undefined> };
@@ -34,6 +41,8 @@ export interface CapabilityFlowDeps {
   isDirty(path: string): boolean;
   openFile(path: string, offset: number): Promise<void>;
   openExternal(url: string): Promise<boolean>;
+  /** Opens the form editor on a server's own definition; false when it does not come from an `mcp.json`. */
+  editServer(server: CapServer): boolean;
   /** Opens `text` whole in a read-only document and asks there, so the person can read all of it before answering. */
   review(title: string, name: string, text: string, confirm: string): Promise<boolean>;
   pickBundleFile(): Promise<string | undefined>;
@@ -45,7 +54,7 @@ export interface CapabilityFlowDeps {
 
 type Json = Record<string, unknown>;
 type ServerAction = "connect" | "disconnect" | "refresh";
-export type ServerWrite = "edit" | "override" | "enable" | "disable" | "remove";
+export type ServerWrite = "override" | "enable" | "disable" | "remove";
 
 const RANK: Record<ConfigScope, number> = { global: 0, project: 1, projectLocal: 2 };
 const MAX_DIFF_LINES = 60;
@@ -132,37 +141,6 @@ export function lineDiff(before: string | null, after: string): string {
     ...a.slice(a.length - tail, a.length - tail + 2).map((l) => `  ${l}`),
   ].map((l) => `${l.slice(0, 2)}${visible(maskLine(l.slice(2)).slice(0, 160))}`);
   return lines.length > MAX_DIFF_LINES ? [...lines.slice(0, MAX_DIFF_LINES), "…"].join("\n") : lines.join("\n");
-}
-
-/** Command line with quotes, or a JSON array of strings, as the person typed it. */
-export function splitArgs(input: string): string[] | undefined {
-  const text = input.trim();
-  if (text.startsWith("[")) {
-    try {
-      const v: unknown = JSON.parse(text);
-      return Array.isArray(v) && v.every((a) => typeof a === "string") ? v : undefined;
-    } catch {
-      return undefined;
-    }
-  }
-  const out: string[] = [];
-  let word: string | undefined;
-  let quote = "";
-  for (const c of text) {
-    if (quote) {
-      if (c === quote) quote = "";
-      else word += c;
-    } else if (c === '"' || c === "'") {
-      quote = c;
-      word ??= "";
-    } else if (/\s/.test(c)) {
-      if (word !== undefined) out.push(word);
-      word = undefined;
-    } else word = (word ?? "") + c;
-  }
-  if (quote) return undefined;
-  if (word !== undefined) out.push(word);
-  return out;
 }
 
 /** Longest question a dialog still shows whole; a longer one is read in a document. */
@@ -368,55 +346,10 @@ export class CapabilityFlows {
     return this.d.ui.input({ title: t("capabilities.add.id_title"), prompt: t("capabilities.add.id_prompt"), value: initial, validate: (v) => (!SERVER_ID.test(v) ? t("capabilities.add.id_invalid") : taken(v) ? t("capabilities.add.id_taken") : undefined) });
   }
 
-  private askUrl(value?: string): Promise<string | undefined> {
-    return this.d.ui.input({
-      title: t("capabilities.add.url_title"), prompt: t("capabilities.add.url_prompt"), ...(value !== undefined ? { value } : {}),
-      validate: (v) => (!/^https:\/\/|^http:\/\/(localhost|127\.0\.0\.1|\[::1\])([:/]|$)/i.test(v) ? t("capabilities.add.url_invalid") : urlHasSecret(v) ? t("capabilities.add.url_secret") : undefined),
-    });
-  }
-
-  /** Command and arguments, or the URL, prefilled with what there is. */
-  private async askTransport(transport: "stdio" | "streamableHttp", current: Json): Promise<Json | undefined> {
-    if (transport === "streamableHttp") {
-      const url = await this.askUrl(typeof current["url"] === "string" ? current["url"] : undefined);
-      return url === undefined ? undefined : { url };
-    }
-    const command = await this.d.ui.input({ title: t("capabilities.add.command_title"), prompt: t("capabilities.add.command_prompt"), ...(typeof current["command"] === "string" ? { value: current["command"] } : {}), validate: (v) => (v.trim() === "" ? t("capabilities.add.required") : undefined) });
-    if (command === undefined) return undefined;
-    const args = await this.d.ui.input({ title: t("capabilities.add.args_title"), prompt: t("capabilities.add.args_prompt"), ...(Array.isArray(current["args"]) ? { value: JSON.stringify(current["args"]) } : {}), validate: (v) => (splitArgs(v) === undefined ? t("capabilities.add.args_invalid") : undefined) });
-    return args === undefined ? undefined : { command: command.trim(), args: splitArgs(args) };
-  }
-
-  private async askAuth(transport: "stdio" | "streamableHttp", id: string): Promise<Json | undefined> {
-    const types = transport === "stdio" ? (["none", "env"] as const) : (["none", "bearer", "header", "oauth"] as const);
-    const label = { none: t("capabilities.auth.none"), env: t("capabilities.auth.env"), bearer: t("capabilities.auth.bearer"), header: t("capabilities.auth.header"), oauth: t("capabilities.auth.oauth") };
-    const type = await this.d.ui.choose<(typeof types)[number]>(t("capabilities.add.auth_title"), "", types.map((v) => ({ label: label[v], value: v })));
-    if (type === undefined) return undefined;
-    if (type === "none") return { type };
-    const extra: Json = {};
-    if (type === "header" || type === "env") {
-      const name = await this.d.ui.input({ title: type === "header" ? t("capabilities.add.header_title") : t("capabilities.add.variable_title"), prompt: t("capabilities.add.name_prompt"), validate: (v) => (/^[A-Za-z_][A-Za-z0-9_-]{0,127}$/.test(v) ? undefined : t("capabilities.add.name_invalid")) });
-      if (name === undefined) return undefined;
-      extra[type === "header" ? "name" : "variable"] = name;
-    }
-    const credentialRef = await this.d.ui.input({ title: t("capabilities.add.ref_title"), prompt: t("capabilities.add.ref_prompt"), value: id, validate: (v) => (CREDENTIAL_REF.test(v) ? undefined : t("capabilities.add.name_invalid")) });
-    return credentialRef === undefined ? undefined : { type, ...extra, credentialRef };
-  }
-
-  add(): Promise<void> {
-    return this.attempt(t("capabilities.action.add"), async () => {
-      const where = await this.destination(t("capabilities.add.title"));
-      if (!where) return;
-      const id = await this.askId(where.target, "");
-      if (id === undefined) return;
-      const transport = await this.d.ui.choose<"stdio" | "streamableHttp">(t("capabilities.add.transport_title"), "", [{ label: t("capabilities.transport.stdio"), value: "stdio" }, { label: t("capabilities.transport.http"), value: "streamableHttp" }]);
-      if (transport === undefined) return;
-      const reach = await this.askTransport(transport, {});
-      if (!reach) return;
-      const auth = await this.askAuth(transport, id);
-      if (!auth) return;
-      const server = { transport, ...reach, ...(auth["type"] === "none" ? {} : { auth }) };
-      await this.write(where.target, { kind: "upsert", id, server }, t("capabilities.add.confirm_title", { name: id, destination: where.label }), t("capabilities.add.impact"));
+  edit(alias: unknown): Promise<void> {
+    return this.attempt(t("capabilities.action.edit"), async () => {
+      const server = await this.pickServer(alias, await this.d.snapshot());
+      if (server && !this.d.editServer(server)) this.d.ui.warn(t("capabilities.source_unavailable"));
     });
   }
 
@@ -426,12 +359,6 @@ export class CapabilityFlows {
       if (!server) return;
       const { spec, target } = await this.definitionOf(server);
       const { id } = server;
-      if (kind === "edit") {
-        const reach = await this.askTransport(server.transport, spec);
-        if (!reach) return;
-        await this.write(target, { kind: "upsert", id, server: { ...spec, ...reach } }, t("capabilities.edit.title", { name: id }), t("capabilities.edit.impact"));
-        return;
-      }
       if (kind === "override") {
         const where = await this.destination(t("capabilities.override.pick", { name: id }), (x) => RANK[x.target.scope] > RANK[target.scope]);
         if (!where) return;
@@ -588,34 +515,74 @@ export class CapabilityFlows {
 
   /** What a profile would leave of the tools known now: a filter, never a grant. */
   private async profileEffect(snapshot: CapSnapshot, name: string): Promise<string> {
-    const def = snapshot.definitions.find((x) => x.kind === "profile" && x.name === name);
-    const at = def && sourceLocation(this.d, def.source);
+    const unknown = t("capabilities.profile.effect_unknown");
+    // The gateway keeps what every same-named profile and every default profile keeps; one file cannot tell that.
+    const defs = snapshot.definitions.filter((x) => x.kind === "profile" && x.name === name);
+    if (defs.length !== 1 || (await this.mayHaveDefaultProfile())) return unknown;
+    const at = sourceLocation(this.d, defs[0]!.source);
     const read = at ? await readContained(await fsp.realpath(at.base), at.segs) : undefined;
-    if (read?.kind !== "ok") return "";
+    if (read?.kind !== "ok") return unknown;
     let doc: unknown;
     try {
       doc = JSON.parse(read.text);
     } catch {
-      return "";
+      return unknown;
     }
     const selectors = (v: unknown): string[] => (Array.isArray(v) ? v.filter((s): s is string => typeof s === "string") : []);
-    if (!isObject(doc)) return "";
+    if (!isObject(doc)) return unknown;
     const include = selectors(doc["include"]);
     const exclude = selectors(doc["exclude"]);
     const matches = (all: string[], name: string): boolean => all.some((s) => (s.endsWith("*") ? name.startsWith(s.slice(0, -1)) : s === name));
-    const known = (await readTools((m, p) => this.d.request(m, p)))?.tools.map((x) => x.exposed) ?? [];
-    const kept = known.filter((n) => matches(include, n) && !matches(exclude, n));
+    const listed = await readTools((m, p) => this.d.request(m, p));
+    if (!listed || listed.partial) return unknown;
+    const known = listed.tools.map((x) => x.exposed);
+    const kept = known.filter((n) => FIXED_TOOLS.has(n) || (matches(include, n) && !matches(exclude, n)));
     return t("capabilities.profile.effect", { kept: String(kept.length), total: String(known.length), names: plain(kept.slice(0, 40).join(", "), 600) });
   }
 
+  /** Whether a `capabilities.json` names a default profile, or cannot be read to rule that out. */
+  private async mayHaveDefaultProfile(): Promise<boolean> {
+    const global = this.d.globalDir().dir;
+    const files: [string, string[]][] = global === undefined ? [] : [[global, ["capabilities.json"]]];
+    for (const root of this.d.roots()) {
+      if (root.path !== null) for (const { dir } of PROJECT_LAYOUT) files.push([root.path, [dir, "capabilities.json"]]);
+    }
+    for (const [base, segs] of files) {
+      let real: string;
+      try {
+        real = await fsp.realpath(base);
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === "ENOENT") continue;
+        return true;
+      }
+      const read = await readContained(real, segs);
+      if (read.kind === "missing") continue;
+      if (read.kind !== "ok") return true;
+      try {
+        const doc: unknown = JSON.parse(read.text);
+        if (!isObject(doc) || Object.hasOwn(doc, "defaultProfile")) return true;
+      } catch {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /** The workspace default, or the choice of one caller; a choice only narrows and lasts while the gateway runs. */
-  selectProfile(): Promise<void> {
+  selectProfile(target?: unknown): Promise<void> {
     return this.attempt(t("capabilities.action.profile"), async () => {
+      await this.d.sync();
       const snapshot = await this.d.snapshot();
       const { active, available, byPrincipal, principals } = snapshot.profile;
       const callers = [...new Set([...principals, ...Object.keys(byPrincipal)])];
       let principal: string | undefined;
-      if (callers.length > 0) {
+      // A row of the page names its own target; without one the person picks.
+      if (typeof target === "string") {
+        if (target !== "default") {
+          principal = callers.find((id) => callerKey(id) === target);
+          if (principal === undefined) return this.d.ui.warn(t("capabilities.gone"));
+        }
+      } else if (callers.length > 0) {
         const who = await this.d.ui.choose<{ principal?: string }>(t("capabilities.profile.title"), t("capabilities.profile.pick_caller"), [
           { label: t("capabilities.profile.workspace_default"), description: active ?? t("capabilities.profile.none"), value: {} },
           ...callers.map((id) => ({ label: plain(id, 100), description: byPrincipal[id] ?? t("capabilities.profile.follows_default"), value: { principal: id } })),
@@ -629,9 +596,21 @@ export class CapabilityFlows {
         ...available.map((name) => ({ label: name, value: { name }, selected: name === current })),
       ]);
       if (!chosen) return;
-      const effect = chosen.name !== null ? await this.profileEffect(snapshot, chosen.name) : principal === undefined ? t("capabilities.profile.none_effect") : t("capabilities.profile.follows_default_effect");
+      const effect = chosen.name !== null ? await this.profileEffect(snapshot, chosen.name)
+        : principal === undefined ? t("capabilities.profile.none_effect")
+          : [t("capabilities.profile.follows_default_effect"), ...(active === undefined ? [t("capabilities.profile.none_effect")] : [t("capabilities.profile.follows_named", { name: active }), await this.profileEffect(snapshot, active)])].join("\n");
       const who = principal === undefined ? "" : t("capabilities.profile.for_caller", { caller: plain(principal, 100) });
       if (!(await this.d.ui.confirm(chosen.name === null ? t("capabilities.profile.clear_title") : t("capabilities.profile.use_title", { name: chosen.name }), [who, effect, t("capabilities.profile.never_grants")].filter(Boolean).join("\n\n"), t("capabilities.profile.confirm")))) return;
+      // The gateway may have restarted or changed while the questions were open: what was shown must still hold.
+      await this.d.sync();
+      const fresh = await this.d.snapshot();
+      const now = fresh.profile;
+      const gone = principal !== undefined && !now.principals.includes(principal) && !Object.hasOwn(now.byPrincipal, principal);
+      const moved = (principal === undefined ? now.active : now.byPrincipal[principal]) !== current || (principal !== undefined && chosen.name === null && now.active !== active);
+      // The profile the question described: the chosen one, or the one a caller goes back to following.
+      const shown = chosen.name ?? (principal === undefined ? undefined : active);
+      const edited = shown !== undefined && profileDigests(fresh, shown) !== profileDigests(snapshot, shown);
+      if (gone || moved || edited || (chosen.name !== null && !now.available.includes(chosen.name))) return this.d.ui.warn(t("capabilities.profile.stale"));
       await this.d.request("capabilities.profile.set", { name: chosen.name, ...(principal !== undefined ? { principal } : {}) });
       await this.d.sync(); // the context of this window follows the profile
     });

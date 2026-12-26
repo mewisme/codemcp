@@ -157,6 +157,24 @@ describe("dialog surface scope", () => {
 });
 
 describe("dialog answers from the page", () => {
+  it("takes a long multiline reply but not a long one-line answer", async () => {
+    const { dialogs, opened } = rig();
+    const long = "line\n".repeat(2000);
+    const line = dialogs.surface.input({ title: "Name", prompt: "" });
+    await tick();
+    const first = opened()[0]!;
+    expect(first).toMatchObject({ kind: "input", multiline: false });
+    dialogs.answer({ type: "dialog.input", id: first.id, value: long });
+    dialogs.answer({ type: "dialog.input", id: first.id, value: "short" });
+    await expect(line).resolves.toBe("short");
+    const reply = dialogs.surface.input({ title: "Reply", prompt: "", multiline: true, submit: "Send reply" });
+    await tick();
+    const second = opened()[1]!;
+    expect(second).toMatchObject({ kind: "input", multiline: true, submit: "Send reply" });
+    dialogs.answer({ type: "dialog.input", id: second.id, value: long });
+    await expect(reply).resolves.toBe(long);
+  });
+
   it("decodes only the exact shapes", () => {
     expect(decodeWebviewMessage({ type: "dialog.confirm", id: "d1", accepted: true })).toEqual({ type: "dialog.confirm", id: "d1", accepted: true });
     expect(decodeWebviewMessage({ type: "dialog.input", id: "d12", value: "x" })).toEqual({ type: "dialog.input", id: "d12", value: "x" });
@@ -167,7 +185,7 @@ describe("dialog answers from the page", () => {
       { type: "dialog.confirm", id: "d1", accepted: "yes" },
       { type: "dialog.confirm", id: "d1", accepted: true, extra: 1 },
       { type: "dialog.input", id: "d1", value: 5 },
-      { type: "dialog.input", id: "d1", value: "x".repeat(4097) },
+      { type: "dialog.input", id: "d1", value: "x".repeat(64 * 1024 + 1) },
     ]) expect(decodeWebviewMessage(bad)).toBeUndefined();
     expect(decodeWebviewMessage({ type: "dialog.pick", id: "d1", index: null })).toEqual({ type: "dialog.pick", id: "d1", index: null });
     expect(decodeWebviewMessage({ type: "dialog.copy", id: "d1", index: 2 })).toEqual({ type: "dialog.copy", id: "d1", index: 2 });

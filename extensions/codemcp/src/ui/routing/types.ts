@@ -1,4 +1,4 @@
-// What the host sends the routing editor and what the page may answer. Types only, shared by the page bundle and the host.
+// The routing facts the summary page and the routing editor tab are drawn from. Types only, shared by the page bundles and the host.
 import type { RouteModel, RouteRef } from "./draft.js";
 
 export type RoutingWorkload = "light" | "coding" | "reasoning" | "multimodal";
@@ -15,14 +15,15 @@ export interface RoutingView {
   notes: Record<string, string>;
 }
 
-export type RoutingMessage =
-  | { type: "routing.save"; workload: RoutingWorkload; revision: number; refs: RouteRef[] }
-  | { type: "routing.sync" };
+/** What one editor tab edits: the ordered models of one kind of work. */
+export interface RoutingDraft { refs: RouteRef[] }
 
-export interface RoutingResult {
-  type: "routing.result";
-  /** `synced` answers `routing.sync`; the rest answer `routing.save`. */
-  outcome: "saved" | "conflict" | "failed" | "synced";
-  workload?: RoutingWorkload;
-  text: string;
+/** The facts beside the draft: the saved list of this kind of work and everything that can be chosen. */
+export interface RoutingData {
+  workload: RoutingWorkload;
+  label: string;
+  max: number;
+  saved: RouteRef[];
+  models: RouteModel[];
+  notes: Record<string, string>;
 }

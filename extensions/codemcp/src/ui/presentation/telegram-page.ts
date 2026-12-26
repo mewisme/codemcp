@@ -11,7 +11,7 @@ import {
   type AccountView, type ActivityEntry, type FeatureView, type NotifyLevel, type NotifyMode, type PairingRequest, type PairingView, type Role, type TelegramState, type TelegramStatus,
 } from "../telegram.js";
 import type { Button } from "./actions.js";
-import type { Badge, Block, Forms, Item, PageHead, Row, Tone } from "./blocks.js";
+import type { Badge, Block, Item, PageHead, Row, Tone } from "./blocks.js";
 import { ago, plain } from "./copy.js";
 import type { Topic } from "./store.js";
 
@@ -326,7 +326,7 @@ function preferences(s: TelegramStatus): Block[] {
   ];
 }
 
-function overviewTab(st: UiState, forms: Forms): Block[] {
+function overviewTab(st: UiState): Block[] {
   const s = st.telegram;
   const gap = unavailable(st, st.telegramError, t("presentation.telegram_page.telegram_state"));
   const blocks: Block[] = [];
@@ -340,16 +340,13 @@ function overviewTab(st: UiState, forms: Forms): Block[] {
   }
   const setup = !s.hasCredential || !s.enabled;
   blocks.push(...(setup ? setupSteps(s) : botHealth(s, st.now)), ...preferences(s));
-  const credential: Block[] = [];
-  const form = forms.get("telegram.config");
-  if (form) credential.push({ t: "form", form });
-  // Setup already offers these on its steps; removal is only here, away from the everyday actions.
+  // Setup already offers these on its steps; removal is only here, away from the everyday actions. The token is only ever asked
+  // in a masked dialog.
   const manage: Button[] = [
     ...(setup ? [] : [configureToken(s)]),
     ...(s.hasCredential ? [botFather(), { label: t("common.remove_token"), icon: "trash", action: "telegram.removeToken" as const, danger: true, link: true }] : []),
   ];
-  if (manage.length > 0) credential.push({ t: "buttons", label: t("presentation.telegram_page.telegram_actions"), items: manage });
-  if (credential.length > 0) blocks.push({ t: "disclosure", summary: t("presentation.telegram_page.bot_token_form"), blocks: credential });
+  if (manage.length > 0) blocks.push({ t: "disclosure", summary: t("presentation.telegram_page.bot_token_form"), blocks: [{ t: "buttons", label: t("presentation.telegram_page.telegram_actions"), items: manage }] });
   return blocks;
 }
 
@@ -603,10 +600,10 @@ function activityTab(st: UiState, type: string): Block[] {
 
 // ------------------------------------------------------------------------------------------------ the page
 
-export function telegramBlocks(st: UiState, tab: TelegramTab, forms: Forms, eph: TelegramEphemeral, activityType: string): Block[] {
+export function telegramBlocks(st: UiState, tab: TelegramTab, eph: TelegramEphemeral, activityType: string): Block[] {
   const blocks: Block[] = [tabs(tab, st, eph)];
   switch (tab) {
-    case "overview": blocks.push(...overviewTab(st, forms)); break;
+    case "overview": blocks.push(...overviewTab(st)); break;
     case "pairing": blocks.push(...pairingTab(st, eph)); break;
     case "accounts": blocks.push(...accountsTab(st)); break;
     case "features": blocks.push(...featuresTab(st)); break;

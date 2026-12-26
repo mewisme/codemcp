@@ -35,6 +35,7 @@
     "test/webview-activity.test.ts",
     "test/webview-token-editor.test.ts",
     "test/webview-row-groups.test.ts",
+    "test/webview-mcp-server-form.test.ts",
     "test/split-layout.test.ts",
     "test/layout-contract.test.ts",
     "test/action-clusters.test.ts"

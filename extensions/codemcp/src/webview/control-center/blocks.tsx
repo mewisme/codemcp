@@ -15,7 +15,6 @@ import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from "@/co
 import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
 import { AuthPolicyBlock } from "@/webview/control-center/auth-policy-editor";
-import { TokenEditorBlock } from "@/webview/control-center/token-editor";
 import { PayloadBlock, SourceBlock } from "@/webview/control-center/payload-blocks";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -29,8 +28,6 @@ import { SystemNoticeBanner } from "@/components/registry/localmode/system-notic
 import { ChartBlock, TimelineBlock } from "@/webview/control-center/chart-blocks";
 import { TONE_TEXT, toneOf } from "@/components/app/tone";
 import { FormBlock } from "@/webview/control-center/forms/form-block";
-import { RoutingEditor } from "@/webview/control-center/routing-editor";
-import { EndpointCreateForm, ProviderForm } from "@/webview/control-center/endpoint-forms";
 import { OverflowMenu, TabBar } from "@/webview/control-center/tab-bar";
 import { copyText } from "@/lib/copy-text";
 import { Switch } from "@/components/ui/switch";
@@ -468,15 +465,11 @@ export function BlockView({ b }: { b: Block }): React.ReactNode {
     case "chart": return <ChartBlock b={b} />;
     case "timeline": return <TimelineBlock b={b} />;
     case "form": return <FormBlock form={b.form} bare={b.bare} />;
-    case "routing": return <RoutingEditor view={b.view} />;
-    case "endpointCreate": return <EndpointCreateForm key={b.selected ?? ""} b={b} />;
-    case "providerForm": return <ProviderForm key={b.id} b={b} />;
     case "copy": return <CopyRow b={b} />;
     case "qr": return <figure className="my-3"><img className="max-w-full rounded-md bg-white p-2" src={`data:image/svg+xml;base64,${btoa(b.svg)}`} alt={b.label} width={224} height={224} /></figure>;
     case "pairing": return <PairingCard b={b} />;
     case "countdown": return <Countdown b={b} />;
     case "authPolicy": return <AuthPolicyBlock policy={b.policy} />;
-    case "tokenEditor": return <TokenEditorBlock key={b.editor.key} editor={b.editor} />;
     case "search": return <SearchBox b={b} />;
     case "tabs":
       return <TabBar label={b.label} actions={b.actions} menu={b.menu} tabs={b.items.map((x) => ({ value: x.route, key: `tab:${x.route}`, label: x.label, ...(x.count !== undefined ? { count: x.count } : {}), active: x.active, select: () => press({ label: x.label, route: x.route }) }))} />;

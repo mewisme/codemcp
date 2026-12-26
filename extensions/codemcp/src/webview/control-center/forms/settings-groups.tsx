@@ -32,7 +32,7 @@ export function SettingsGroupsBlock({ b }: { b: Groups }) {
           {b.groups.map((g) => (
             <AccordionItem key={g.id} value={g.id}>
               <AccordionTrigger className="font-semibold [overflow-wrap:anywhere]">{g.title}</AccordionTrigger>
-              <AccordionContent>{g.forms.map((f) => <FormBlock key={f.formId} form={f} settings={{ title: g.title, path: true }} />)}</AccordionContent>
+              <AccordionContent>{g.forms.map((f) => <FormBlock key={f.formId} form={f} settings={{ title: g.title, path: true }} />)}{g.blocks ? <Blocks blocks={g.blocks} /> : null}</AccordionContent>
             </AccordionItem>
           ))}
         </Accordion>

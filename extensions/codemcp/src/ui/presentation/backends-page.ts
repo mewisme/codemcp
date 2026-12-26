@@ -6,6 +6,7 @@ import { t } from "../../i18n.js";
 import { FANOUT_LABEL, BUDGET_KEYS, BUDGET_LABEL, claimGuardExplainer, routingExplainer, scopeWords, spilloverExplainer, type BackendInfo, type EndpointsState } from "../backends.js";
 import { endpointsBlocks, modelApiLink, modelApiProfiles, modelApiSummary, type EndpointsView } from "./endpoints-page.js";
 import { codedText } from "../wire-text.js";
+import { routeKey } from "../routing/draft.js";
 import { routingView } from "../routing/view.js";
 import type { AccountRow, UiState } from "../models.js";
 import type { Button } from "./actions.js";
@@ -248,11 +249,29 @@ const tabs = (tab: BackendsTab): Block => ({
   items: BACKENDS_TABS.map((id) => ({ label: tabLabel(id), action: "ui.backends.tab" as const, target: id, active: id === tab })),
 });
 
-/** The model editor of each kind of work, then what applies to all of them. */
+/** The saved models of each kind of work, each edited in its own tab. */
+function workModels(s: EndpointsState): Block {
+  const view = routingView(s);
+  const listed = new Set(view.models.map(routeKey));
+  const label = t("presentation.backends_page.models_by_work");
+  return { t: "rows", label, items: view.workloads.map((w): Row => {
+    const refs = view.saved[w.id];
+    const attention = refs.some((r) => !listed.has(routeKey(r)) || view.notes[routeKey(r)] !== undefined);
+    return {
+      id: `routing-${w.id}`,
+      title: w.label,
+      text: refs.length === 0 ? t("ui.routing.automatic_choice") : refs.map((r, i) => `${i + 1}. ${plain(r.model, 120)} · ${r.effort ?? t("ui.routing.auto")}`).join(" → "),
+      ...(attention ? { status: { label: t("presentation.backends_page.needs_attention"), tone: "warn" as const, icon: "warning" } } : {}),
+      button: { label: t("presentation.backends_page.edit_models"), icon: "edit", action: "ui.editor.routing", target: w.id },
+    };
+  }) };
+}
+
+/** What each kind of work tries, then what applies to all of them. */
 function modelRouting(st: UiState): Block[] {
   const e = st.endpoints;
   if (!e) return [{ t: "banner", tone: "neutral", icon: st.endpointsError ? "warning" : "sync", title: st.endpointsError ? t("presentation.backends_page.model_endpoints_unavailable") : t("common.checking"), ...(st.endpointsError ? { text: plain(st.endpointsError, 240) } : {}) }];
-  return [{ t: "routing", view: routingView(e) }, ...routingBlocks(e)];
+  return [workModels(e), ...routingBlocks(e)];
 }
 
 export function backendsBlocks(st: UiState, tab: BackendsTab = "backends", forms: Forms = new Map(), view: EndpointsView = {}): Block[] {

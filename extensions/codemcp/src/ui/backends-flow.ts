@@ -7,14 +7,15 @@
 import { t } from "../i18n.js";
 import {
   BUDGET_KEYS, BUDGET_LABEL, MAX_ACCOUNT_REQUESTS, FANOUT_LABEL, FANOUT_MODES, MAX_PATH_DENY, WORKLOADS, parseDiscovered, parseEndpointTest,
-  termsFor, validateConnectorName, validateAccountLabel, validateHeaderName, validateBaseUrl, validateModelId, validatePathPattern, validateSecret, validateWholeNumber,
+  termsFor, validateConnectorName, validateAccountLabel, validateHeaderName, validatePathPattern, validateSecret, validateWholeNumber,
   EFFORT_CEILINGS, MODEL_TIERS,
   type BackendInfo, type Budget, type BudgetKey, type Endpoint, type EndpointAccount, type EndpointModel, type EndpointsState,
 } from "./backends.js";
 import { destinationOf, keyOfAccount, type EndpointCredentials } from "./endpoint-credentials.js";
-import { askKey, normalizedUrl } from "./profile-flow.js";
+import { askKey, connectAccount, keyTitle } from "./profile-flow.js";
 import { MAX_AGENTS_LIMIT } from "./managed.js";
 import type { UiState } from "./models.js";
+import type { EditorKind, EditorTarget } from "./editors/protocol.js";
 import { shown } from "./oauth-consent.js";
 import type { Choice } from "./operations-flow.js";
 import { unreadable } from "./managed.js";
@@ -40,6 +41,8 @@ export interface BackendsFlowDeps {
   /** Fetches the managed status and the endpoint list so a decision is made on current facts. */
   refresh(): Promise<void>;
   credentials: Pick<EndpointCredentials, "storeKey" | "deliverKey" | "setHeaderValue" | "removeKey" | "removeHeaderValue" | "dropEndpoint" | "retryCleanup">;
+  /** Opens the form editor tab of a multi-field flow. */
+  openEditor(kind: EditorKind, target: EditorTarget): Promise<void>;
 }
 
 const backendLabel = (b: BackendInfo): string => providerName(b.id);
@@ -288,7 +291,6 @@ export async function removePathDeny(d: BackendsFlowDeps): Promise<void> {
 
 const wireModel = (m: EndpointModel): Record<string, unknown> => ({
   id: m.id,
-  source: m.source,
   ...(m.contextWindow !== null ? { contextWindow: m.contextWindow } : {}),
   ...(m.maxOutput !== null ? { maxOutput: m.maxOutput } : {}),
   capabilities: {
@@ -298,7 +300,7 @@ const wireModel = (m: EndpointModel): Record<string, unknown> => ({
   },
 });
 /** The non-secret fields of an endpoint, as `managed.endpoint.upsert` takes them. Header NAMES only; no value exists here. */
-const wireEndpoint = (e: Endpoint): Record<string, unknown> => ({
+export const wireEndpoint = (e: Endpoint) => ({
   id: e.id, label: e.label, family: e.family, baseUrl: e.baseUrl, timeoutMs: e.timeoutMs,
   ...(e.anthropicVersion !== "" ? { anthropicVersion: e.anthropicVersion } : {}),
   headers: e.headers.map((h) => ({ name: h.name })),
@@ -307,7 +309,7 @@ const wireEndpoint = (e: Endpoint): Record<string, unknown> => ({
   models: e.models.filter((m) => m.source !== "discovered").map(wireModel),
 });
 
-async function upsert(d: BackendsFlowDeps, e: Endpoint, failure: string): Promise<boolean> {
+export async function upsert(d: BackendsFlowDeps, e: Endpoint, failure: string): Promise<boolean> {
   return (await call(d, "managed.endpoint.upsert", { endpoint: wireEndpoint(e) }, failure)) !== undefined;
 }
 
@@ -373,48 +375,10 @@ export async function discoverModels(d: BackendsFlowDeps, id: string | undefined
   } catch (err) { d.ui.warn(t("common.failure_detail", { failure: t("ui.backends_flow.the_models_could_not_be_listed"), detail: reasonOf(err) })); }
 }
 
-const capabilityPresets = (): { label: string; caps: EndpointModel["capabilities"] }[] => [
-  { label: t("ui.backends_flow.tool_calls"), caps: { tools: true, images: false, thinking: false } },
-  { label: t("ui.backends_flow.tool_calls_and_images"), caps: { tools: true, images: true, thinking: false } },
-  { label: t("ui.backends_flow.tool_calls_and_thinking"), caps: { tools: true, images: false, thinking: true } },
-  { label: t("ui.backends_flow.tool_calls_images_and_thinking"), caps: { tools: true, images: true, thinking: true } },
-  { label: t("ui.backends_flow.text_only_no_tool_calls"), caps: { tools: false, images: false, thinking: false } },
-];
-
-const optionalNumber = (min: number, max: number) => (v: string): string | undefined => (v.trim() === "" ? undefined : validateWholeNumber(min, max)(v));
-const numberOrNull = (v: string): number | null => (v.trim() === "" ? null : Number(v.trim()));
-
-/** The effort levels typed by the owner: nothing typed means unknown, `none` means the model takes no effort. */
-function parseEffortInput(raw: string): EndpointModel["effort"] {
-  const v = raw.trim();
-  if (v === "") return { support: "unknown", levels: [], from: null };
-  if (v.toLowerCase() === "none") return { support: "unsupported", levels: [], from: "override" };
-  return { support: "levels", levels: [...new Set(v.split(",").map((x) => x.trim()).filter((x) => x !== ""))], from: "override" };
-}
-const validateEffortInput = (v: string): string | undefined => (v.length <= 256 && v.split(",").every((x) => x.trim().length <= 32) ? undefined : t("ui.backends_flow.use_a_short_word"));
-
-/** Asks for the levels of a model. A value the provider reported is shown but kept the provider's unless the owner changes it. */
-async function askEffort(d: BackendsFlowDeps, current: EndpointModel["effort"]): Promise<EndpointModel["effort"] | undefined> {
-  const shownValue = current.support === "unsupported" ? "none" : current.levels.join(", ");
-  const typed = await d.ui.input({ title: t("ui.profile_flow.effort_levels"), prompt: t("ui.profile_flow.comma_separated_levels_you_verified"), ...(shownValue !== "" ? { value: shownValue } : {}), validate: validateEffortInput });
-  if (typed === undefined) return undefined;
-  return typed.trim() === shownValue ? current : parseEffortInput(typed);
-}
-
-/** Registers a model the provider does not list (or lists wrongly): its id, its context window and what it can do. */
+/** Registers a model the provider does not list (or lists wrongly): its facts are typed in the model editor. */
 export async function addModel(d: BackendsFlowDeps, id: string | undefined): Promise<void> {
   const e = await pickEndpoint(d, id, t("ui.backends_flow.add_a_model_to_an_endpoint"));
-  if (!e) return;
-  const modelId = await d.ui.input({ title: t("ui.backends_flow.model_id"), prompt: t("ui.backends_flow.the_model_id_exactly_as_the_provider_names_it"), validate: (v) => validateModelId(v) ?? (e.models.some((m) => m.id === v.trim()) ? t("ui.backends_flow.that_model_is_already_listed") : undefined) });
-  if (modelId === undefined) return;
-  const window = await d.ui.input({ title: t("ui.backends_flow.context_window"), prompt: t("ui.backends_flow.the_context_window_in_tokens_leave_empty_if_unknown"), validate: optionalNumber(1000, 100_000_000) });
-  if (window === undefined) return;
-  const caps = await d.ui.choose<EndpointModel["capabilities"]>(t("ui.backends_flow.what_can_the_model_do"), t("ui.backends_flow.choose_what_this_model_supports"), capabilityPresets().map((p) => ({ label: p.label, value: p.caps })));
-  if (caps === undefined) return;
-  const effort = await askEffort(d, { support: "unknown", levels: [], from: null });
-  if (effort === undefined) return;
-  const model: EndpointModel = { id: modelId.trim(), source: "manual", contextWindow: numberOrNull(window), maxOutput: null, capabilities: caps, effort, accounts: [] };
-  if (await upsert(d, { ...e, models: [...e.models, model] }, t("ui.backends_flow.the_model_was_not_added"))) d.ui.info(t("ui.backends_flow.model_added", { model: shown(model.id, 80) }));
+  if (e) await d.openEditor("model", { scope: e.id });
 }
 
 async function pickModel(d: BackendsFlowDeps, e: Endpoint, title: string): Promise<EndpointModel | undefined> {
@@ -423,52 +387,31 @@ async function pickModel(d: BackendsFlowDeps, e: Endpoint, title: string): Promi
   return e.models.find((m) => m.id === picked);
 }
 
-async function editModel(d: BackendsFlowDeps, e: Endpoint): Promise<void> {
-  const m = await pickModel(d, e, t("ui.backends_flow.change_what_is_known_about_a_model"));
-  if (!m) return;
-  const window = await d.ui.input({ title: t("ui.backends_flow.context_window"), prompt: t("ui.backends_flow.the_context_window_in_tokens_leave_empty_if_unknown"), ...(m.contextWindow !== null ? { value: String(m.contextWindow) } : {}), validate: optionalNumber(1000, 100_000_000) });
-  if (window === undefined) return;
-  const out = await d.ui.input({ title: t("ui.backends_flow.largest_answer"), prompt: t("ui.backends_flow.the_largest_answer_in_tokens_leave_empty_if_unknown"), ...(m.maxOutput !== null ? { value: String(m.maxOutput) } : {}), validate: optionalNumber(1, 100_000_000) });
-  if (out === undefined) return;
-  const caps = await d.ui.choose<EndpointModel["capabilities"]>(t("ui.backends_flow.what_can_the_model_do"), t("ui.backends_flow.choose_what_this_model_supports"), capabilityPresets().map((p) => ({ label: p.label, value: p.caps })));
-  if (caps === undefined) return;
-  const effort = await askEffort(d, m.effort);
-  if (effort === undefined) return;
-  const next: EndpointModel = { ...m, source: m.source === "discovered" ? "override" : m.source, contextWindow: numberOrNull(window), maxOutput: numberOrNull(out), capabilities: caps, effort };
-  if (await upsert(d, { ...e, models: e.models.map((x) => (x.id === m.id ? next : x)) }, t("ui.backends_flow.the_model_was_not_changed"))) d.ui.info(t("ui.backends_flow.model_changed", { model: shown(m.id, 80) }));
+/** The model a button names (`endpoint:model`), else the one picked from the lists. */
+async function modelOf(d: BackendsFlowDeps, target: string | undefined, title: string): Promise<{ endpoint: Endpoint; model: EndpointModel } | undefined> {
+  const named = target === undefined ? undefined : splitTarget(target);
+  const endpoint = await pickEndpoint(d, named?.[0], title);
+  if (!endpoint) return undefined;
+  if (!named) {
+    const picked = await pickModel(d, endpoint, title);
+    return picked ? { endpoint, model: picked } : undefined;
+  }
+  const model = endpoint.models.find((m) => m.id === named[1]);
+  if (!model) { d.ui.warn(t("ui.model_editor.that_model_no_longer_exists")); return undefined; }
+  return { endpoint, model };
 }
 
-async function removeModel(d: BackendsFlowDeps, e: Endpoint): Promise<void> {
-  const m = await pickModel(d, e, t("ui.backends_flow.remove_a_model"));
-  if (!m) return;
+export async function editModel(d: BackendsFlowDeps, target: string | undefined): Promise<void> {
+  const hit = await modelOf(d, target, t("ui.backends_flow.change_what_is_known_about_a_model"));
+  if (hit) await d.openEditor("model", { scope: hit.endpoint.id, id: hit.model.id });
+}
+
+export async function removeModel(d: BackendsFlowDeps, target: string | undefined): Promise<void> {
+  const hit = await modelOf(d, target, t("ui.backends_flow.remove_a_model"));
+  if (!hit) return;
+  const { endpoint: e, model: m } = hit;
   if (!(await d.ui.confirm(t("ui.backends_flow.remove_the_model_question", { model: shown(m.id, 80) }), t("ui.backends_flow.a_model_the_provider_lists_comes_back_the_next_time_you_find_models"), t("ui.backends_flow.remove_model")))) return;
   if (await upsert(d, { ...e, models: e.models.filter((x) => x.id !== m.id) }, t("ui.backends_flow.the_model_was_not_removed"))) d.ui.info(t("ui.backends_flow.model_removed", { model: shown(m.id, 80) }));
-}
-
-/** A key never follows a profile to another address: they are removed and asked for again. */
-async function setAddress(d: BackendsFlowDeps, e: Endpoint): Promise<void> {
-  const url = await d.ui.input({ title: t("ui.backends_flow.address_of_the_api"), prompt: t("ui.backends_flow.the_base_address_for_example_https_api_example_com_v1"), value: e.baseUrl, validate: validateBaseUrl });
-  if (url === undefined || normalizedUrl(url) === normalizedUrl(e.baseUrl)) return;
-  const keyed = e.accounts.filter((a) => a.hasKey || d.state().endpointSecrets?.saved.includes(keyOfAccount(e.id, a.label)) === true);
-  const headers = e.headers.filter((h) => h.hasSecret);
-  if ((keyed.length > 0 || headers.length > 0) && !(await d.ui.confirm(t("ui.profile_flow.move_the_profile_to_a_new_address_question"), t("ui.profile_flow.its_keys_are_removed_and_you_enter_them_again", { address: shown(url.trim(), 200) }), t("ui.profile_flow.change_address_and_remove_keys")))) return;
-  if (!(await upsert(d, { ...e, baseUrl: url.trim() }, t("ui.backends_flow.the_address_was_not_changed")))) return;
-  const left = await d.credentials.dropEndpoint(e);
-  if (left > 0) d.ui.warn(t("ui.profile_flow.removed_but_secrets_remain", { count: left }));
-  d.ui.info(t("ui.backends_flow.the_address_was_changed"));
-  for (const a of keyed) await askKey(d, e.id, a.label);
-}
-
-async function rename(d: BackendsFlowDeps, e: Endpoint): Promise<void> {
-  const name = await d.ui.input({ title: t("ui.profile_flow.profile_name"), prompt: t("ui.profile_flow.a_name_to_tell_profiles_apart"), value: e.label, validate: (v) => (v.trim() === "" || v.trim().length > 120 ? t("ui.profile_flow.use_at_most_120_characters") : undefined) });
-  if (name === undefined || name.trim() === e.label) return;
-  if (await upsert(d, { ...e, label: name.trim() }, t("ui.profile_flow.the_profile_was_not_renamed"))) d.ui.info(t("ui.profile_flow.profile_renamed", { profile: shown(name.trim(), 60) }));
-}
-
-async function setTimeoutOf(d: BackendsFlowDeps, e: Endpoint): Promise<void> {
-  const raw = await d.ui.input({ title: t("presentation.backends_page.timeout"), prompt: t("ui.backends_flow.how_many_seconds_to_wait_for_the_provider"), value: String(Math.round(e.timeoutMs / 1000)), validate: validateWholeNumber(1, 600) });
-  if (raw === undefined) return;
-  if (await upsert(d, { ...e, timeoutMs: Number(raw.trim()) * 1000 }, t("ui.backends_flow.the_timeout_was_not_changed"))) d.ui.info(t("ui.backends_flow.the_timeout_was_changed"));
 }
 
 async function addHeader(d: BackendsFlowDeps, e: Endpoint): Promise<void> {
@@ -505,45 +448,26 @@ async function removeHeader(d: BackendsFlowDeps, e: Endpoint): Promise<void> {
   if (await upsert(d, { ...e, headers: e.headers.filter((h) => h.name !== name) }, t("ui.backends_flow.the_header_was_not_removed"))) d.ui.info(t("ui.backends_flow.the_header_was_removed"));
 }
 
-async function setConcurrency(d: BackendsFlowDeps, e: Endpoint): Promise<void> {
-  if (e.accounts.length === 0) { d.ui.info(t("presentation.backends_page.no_account_yet")); return; }
-  const label = e.accounts.length === 1 ? e.accounts[0]?.label : await d.ui.choose<string>(t("ui.backends_flow.change_an_account_s_limit"), t("ui.backends_flow.choose_an_account"), e.accounts.map((a) => ({ label: shown(a.label, 32), description: String(a.maxConcurrent), value: a.label })));
-  const account = e.accounts.find((a) => a.label === label);
-  if (!account) return;
-  const raw = await d.ui.input({ title: t("ui.backends_flow.requests_at_once"), prompt: t("ui.backends_flow.how_many_requests_this_account_may_have_in_flight"), value: String(account.maxConcurrent), validate: validateWholeNumber(1, MAX_ACCOUNT_REQUESTS) });
-  if (raw === undefined) return;
-  if (await upsert(d, { ...e, accounts: e.accounts.map((a) => (a.label === account.label ? { ...a, maxConcurrent: Number(raw.trim()) } : a)) }, t("ui.backends_flow.the_limit_was_not_changed"))) d.ui.info(t("ui.backends_flow.the_limit_was_changed"));
-}
-
-type EditAction = "name" | "address" | "timeout" | "addHeader" | "changeHeader" | "removeHeader" | "concurrency" | "modelDetails" | "removeModel";
-
-/** The Edit menu of an endpoint: one place for everything that is not a button of its own. */
-export async function editEndpoint(d: BackendsFlowDeps, id: string | undefined): Promise<void> {
+/** Adds, changes or removes an extra header of a profile; a value is typed in a hidden field. */
+export async function manageHeaders(d: BackendsFlowDeps, id: string | undefined): Promise<void> {
   const e = await pickEndpoint(d, id, t("ui.backends_flow.edit_an_endpoint"));
   if (!e) return;
-  const what = await d.ui.choose<EditAction>(t("ui.backends_flow.edit_endpoint", { endpoint: shown(e.id, 48) }), t("ui.backends_flow.what_do_you_want_to_change"), [
-    { label: t("ui.profile_flow.profile_name"), value: "name" },
-    { label: t("presentation.backends_page.address"), value: "address" },
-    { label: t("presentation.backends_page.timeout"), value: "timeout" },
-    { label: t("ui.backends_flow.add_a_header"), value: "addHeader" },
-    { label: t("ui.backends_flow.change_a_header_value"), value: "changeHeader" },
-    { label: t("ui.backends_flow.remove_a_header"), value: "removeHeader" },
-    { label: t("ui.backends_flow.requests_at_once"), value: "concurrency" },
-    { label: t("ui.backends_flow.change_what_is_known_about_a_model"), value: "modelDetails" },
-    { label: t("ui.backends_flow.remove_a_model"), value: "removeModel" },
+  const what = await d.ui.choose<"add" | "change" | "remove">(t("ui.backends_flow.headers_of_endpoint", { endpoint: shown(e.id, 48) }), t("ui.backends_flow.what_do_you_want_to_change"), [
+    { label: t("ui.backends_flow.add_a_header"), value: "add" },
+    ...(e.headers.length === 0 ? [] : [{ label: t("ui.backends_flow.change_a_header_value"), value: "change" as const }, { label: t("ui.backends_flow.remove_a_header"), value: "remove" as const }]),
   ]);
-  if (what === undefined) return;
-  switch (what) {
-    case "name": return rename(d, e);
-    case "address": return setAddress(d, e);
-    case "timeout": return setTimeoutOf(d, e);
-    case "addHeader": return addHeader(d, e);
-    case "changeHeader": return changeHeader(d, e);
-    case "removeHeader": return removeHeader(d, e);
-    case "concurrency": return setConcurrency(d, e);
-    case "modelDetails": return editModel(d, e);
-    case "removeModel": return removeModel(d, e);
-  }
+  if (what === "add") await addHeader(d, e);
+  else if (what === "change") await changeHeader(d, e);
+  else if (what === "remove") await removeHeader(d, e);
+}
+
+export async function setAccountLimit(d: BackendsFlowDeps, target: string | undefined): Promise<void> {
+  const a = await accountOf(d, target, t("ui.backends_flow.change_an_account_s_limit"));
+  if (!a) return;
+  const current = a.endpoint.accounts.find((x) => x.label === a.label)!.maxConcurrent;
+  const raw = await d.ui.input({ title: t("ui.backends_flow.requests_at_once"), prompt: t("ui.backends_flow.how_many_requests_this_account_may_have_in_flight"), value: String(current), validate: validateWholeNumber(1, MAX_ACCOUNT_REQUESTS) });
+  if (raw === undefined) return;
+  if (await upsert(d, { ...a.endpoint, accounts: a.endpoint.accounts.map((x) => (x.label === a.label ? { ...x, maxConcurrent: Number(raw.trim()) } : x)) }, t("ui.backends_flow.the_limit_was_not_changed"))) d.ui.info(t("ui.backends_flow.the_limit_was_changed"));
 }
 
 // ------------------------------------------------------------------------------------------------ accounts
@@ -556,8 +480,16 @@ export async function addAccount(d: BackendsFlowDeps, id: string | undefined): P
   const limit = await d.ui.input({ title: t("ui.backends_flow.requests_at_once"), prompt: t("ui.backends_flow.how_many_requests_this_account_may_have_in_flight"), value: String(DEFAULT_CONCURRENCY), validate: validateWholeNumber(1, MAX_ACCOUNT_REQUESTS) });
   if (limit === undefined) return;
   const account: EndpointAccount = { label: label.trim(), maxConcurrent: Number(limit.trim()), hasKey: false, health: { state: "healthy", untilMs: null, reason: "", inFlight: 0 }, discovery: { state: "never", fetchedAtMs: null, expiresAtMs: null, refreshing: false, errorClass: "", message: "", modelCount: null } };
+  // The key is asked before anything is written, so dismissing it leaves no empty account behind.
+  const key = await d.ui.input(secretPrompt(keyTitle(e.id, account.label)));
+  if (key === undefined) return;
   if (!(await upsert(d, { ...e, accounts: [...e.accounts, account] }, t("ui.backends_flow.the_account_was_not_added")))) return;
-  await askKey(d, e.id, account.label);
+  try { await d.credentials.storeKey(e.id, account.label, key, destinationOf(e)); } catch (err) {
+    d.ui.warn(reasonOf(err));
+    await upsert(d, e, t("ui.backends_flow.the_account_was_not_removed"));
+    return;
+  }
+  await connectAccount(d, e.id, account.label);
 }
 
 async function accountOf(d: BackendsFlowDeps, target: string | undefined, title: string): Promise<{ endpoint: Endpoint; label: string; hasKey: boolean } | undefined> {

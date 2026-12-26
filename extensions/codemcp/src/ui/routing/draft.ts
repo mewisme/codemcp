@@ -67,25 +67,6 @@ export function refsToSave(refs: readonly RouteRef[], models: readonly RouteMode
   return out;
 }
 
-/** An unsaved list and the saved one it started from: stale once the saved list is no longer that one. */
-export interface Draft { base: readonly RouteRef[]; refs: readonly RouteRef[] }
-export type Drafts = Readonly<Partial<Record<string, Draft>>>;
-
-/** The list on screen: the unsaved one, or else the saved one. */
-export const shownRefs = (drafts: Drafts, workload: string, saved: readonly RouteRef[]): readonly RouteRef[] => drafts[workload]?.refs ?? saved;
-
-/** Keeps `next` as the unsaved list of one kind of work; going back to the saved list leaves nothing unsaved. */
-export function editDraft(drafts: Drafts, workload: string, saved: readonly RouteRef[], next: readonly RouteRef[]): Drafts {
-  const { [workload]: current, ...rest } = drafts;
-  if (sameRefs(next, saved)) return rest;
-  return { ...rest, [workload]: { base: current !== undefined && !sameRefs(current.refs, saved) ? current.base : saved, refs: next } };
-}
-
-/** Cancel: the saved list is shown again. The other kinds of work keep their edits. */
-export function dropDraft(drafts: Drafts, workload: string): Drafts {
-  return Object.fromEntries(Object.entries(drafts).filter(([key]) => key !== workload));
-}
-
 export function searchModels(models: readonly RouteModel[], query: string): RouteModel[] {
   const words = query.toLowerCase().split(/\s+/).filter((w) => w !== "");
   return words.length === 0 ? [...models] : models.filter((m) => { const hay = `${m.model} ${m.profile} ${m.endpoint}`.toLowerCase(); return words.every((w) => hay.includes(w)); });
