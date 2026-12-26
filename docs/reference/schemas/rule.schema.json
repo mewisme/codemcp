@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CodeMCP rule front matter",
+  "description": "Front matter of rules/<name>.md; the body is the instructions. The parser is stricter: it also rejects duplicate keys, credentials written in clear text and files over the size limit.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024
+    },
+    "order": {
+      "type": "integer"
+    },
+    "globs": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 256
+    },
+    "enabled": {
+      "type": "boolean"
+    }
+  }
+}

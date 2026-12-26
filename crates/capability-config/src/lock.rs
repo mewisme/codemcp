@@ -5,13 +5,15 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::json;
-use crate::names::is_server_id;
+use crate::names::{is_definition_name, is_server_id};
 use crate::secret::secret_value;
 use crate::{
     DiagnosticCode, MAX_FILE_BYTES, MAX_SERVERS, PROTOCOL, ResolvedServer, SCHEMA_VERSION, Scope,
+    ServerSpec, Transport,
 };
 
 const MAX_TOOLS: usize = 512;
+const MAX_BUNDLE_FILES: usize = 512;
 
 /// A lockfile that cannot be read or written.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -31,7 +33,7 @@ pub struct LockError {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Lockfile {
-    /// Entries by `mcpServer:<id>`.
+    /// Entries by `mcpServer:<id>` or `bundle:<name>`.
     pub entries: BTreeMap<String, LockEntry>,
     /// Upstream protocol revision, [`PROTOCOL`].
     pub protocol: String,
@@ -39,16 +41,21 @@ pub struct Lockfile {
     pub schema_version: u32,
 }
 
-/// One pinned capability.
+/// One pinned server, or the files an installed bundle wrote.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LockEntry {
-    /// [`ResolvedServer::digest`] at lock time.
+    /// [`ResolvedServer::digest`] at lock time; empty, and left out, for a bundle.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub definition_digest: String,
+    /// Bundles only: `sha256:<hex>` of each installed file's bytes, by path relative to the
+    /// configuration directory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<BTreeMap<String, String>>,
     /// Resolved package, for servers launched from a registry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub package: Option<LockPackage>,
-    /// Scope of the locked definition: global, project or projectLocal.
+    /// Scope of what is locked: global, project or projectLocal.
     pub source: Scope,
     /// Descriptor digests by original tool name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -59,7 +66,8 @@ pub struct LockEntry {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LockPackage {
-    /// Subresource integrity, e.g. `sha512-<base64>`.
+    /// Subresource integrity, e.g. `sha512-<base64>`. Informational: nothing is downloaded to
+    /// check it against.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub integrity: Option<String>,
     /// Package name.
@@ -68,6 +76,21 @@ pub struct LockPackage {
     pub registry: String,
     /// Exact version.
     pub version: String,
+}
+
+impl LockPackage {
+    /// Whether `spec` launches exactly this package: a stdio server with the argument
+    /// `name@version`.
+    pub fn pinned_by(&self, spec: &ServerSpec) -> bool {
+        let Transport::Stdio { args, .. } = &spec.transport else {
+            return false;
+        };
+        args.iter().any(|arg| {
+            arg.strip_prefix(self.name.as_str())
+                .and_then(|rest| rest.strip_prefix('@'))
+                == Some(self.version.as_str())
+        })
+    }
 }
 
 /// How something compares with the lockfile.
@@ -135,12 +158,20 @@ impl Lockfile {
         Ok(text)
     }
 
-    /// Compares a resolved server's definition with its entry.
+    /// Compares a resolved server with its entry: the definition digest and, when a package is
+    /// locked, that the definition launches exactly it ([`LockPackage::pinned_by`]).
     pub fn verify(&self, server: &ResolvedServer) -> LockStatus {
-        match self.entries.get(&Self::server_key(&server.id)) {
-            None => LockStatus::Unlocked,
-            Some(e) if e.definition_digest == server.digest => LockStatus::Locked,
-            Some(_) => LockStatus::Mismatch,
+        let Some(entry) = self.entries.get(&Self::server_key(&server.id)) else {
+            return LockStatus::Unlocked;
+        };
+        let pinned = entry
+            .package
+            .as_ref()
+            .is_none_or(|p| server.spec.as_ref().is_some_and(|s| p.pinned_by(s)));
+        if pinned && entry.definition_digest == server.digest {
+            LockStatus::Locked
+        } else {
+            LockStatus::Mismatch
         }
     }
 
@@ -182,14 +213,46 @@ impl Lockfile {
         }
         for (key, entry) in &self.entries {
             let at = |field: &str| Some(format!("{}{field}", json::child("/entries", key)));
-            if !key.strip_prefix("mcpServer:").is_some_and(is_server_id) {
-                return Err(error(Code::InvalidId, at(""), "invalid entry key"));
-            }
+            let bundle = match key.split_once(':') {
+                Some(("mcpServer", id)) if is_server_id(id) => false,
+                Some(("bundle", name)) if is_definition_name(name) => true,
+                _ => return Err(error(Code::InvalidId, at(""), "invalid entry key")),
+            };
             if matches!(entry.source, Scope::Builtin | Scope::Session) {
                 return Err(error(
                     Code::InvalidValue,
                     at("/source"),
                     "scope cannot be locked",
+                ));
+            }
+            if bundle {
+                if !entry.definition_digest.is_empty()
+                    || entry.package.is_some()
+                    || entry.tools.is_some()
+                {
+                    return Err(error(
+                        Code::UnknownField,
+                        at(""),
+                        "a bundle entry holds only `source` and `files`",
+                    ));
+                }
+                let valid = |(path, digest): (&String, &String)| {
+                    relative(path) && !secret_value(path) && sha256(digest)
+                };
+                if !entry
+                    .files
+                    .as_ref()
+                    .is_some_and(|f| f.len() <= MAX_BUNDLE_FILES && f.iter().all(valid))
+                {
+                    return Err(error(Code::InvalidValue, at("/files"), "invalid file pins"));
+                }
+                continue;
+            }
+            if entry.files.is_some() {
+                return Err(error(
+                    Code::UnknownField,
+                    at("/files"),
+                    "only a bundle entry lists files",
                 ));
             }
             if !sha256(&entry.definition_digest) {
@@ -222,6 +285,13 @@ impl Lockfile {
         }
         Ok(())
     }
+}
+
+/// A `/`-separated path that stays inside the directory it is relative to.
+fn relative(path: &str) -> bool {
+    path.len() <= 256
+        && !path.contains(['\\', ':', '\0'])
+        && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
 }
 
 fn sha256(digest: &str) -> bool {

@@ -200,6 +200,7 @@ pub fn resolve(files: &[SourceFile], roots: u32) -> Resolution {
         workflows: definitions.workflows,
         profiles: definitions.profiles,
         bundles: definitions.bundles,
+        plugins: definitions.plugins,
         settings: definitions.settings,
         diagnostics,
     }

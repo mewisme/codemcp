@@ -4,10 +4,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use url::Url;
 
 use crate::json::{self, canonical_json, child, sha256_digest};
 use crate::names::{is_definition_name, is_server_id};
-use crate::secret::secret_value;
+use crate::secret::{secret_value, url_secret};
 use crate::spec::{Entry, Issue, ServerSpec, parse_server, shown};
 use crate::template::{Reference, Template, is_argument_name, placeholders, reference};
 use crate::{DiagnosticCode as Code, MAX_TIMEOUT_MS, SCHEMA_VERSION};
@@ -24,6 +25,7 @@ pub const MAX_STEP_CONCURRENCY: u64 = 4;
 const MAX_DESCRIPTION: usize = 1024;
 const MAX_LIST: usize = 256;
 const MAX_NAME: usize = 128;
+const MAX_HOMEPAGE: usize = 2048;
 
 /// Instructions added to a session's context.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -239,6 +241,20 @@ pub struct Bundle {
     pub digest: Option<String>,
 }
 
+/// Descriptive metadata about a plugin. Nothing runs it, so it is never effective.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Plugin {
+    /// What it is.
+    pub description: String,
+    /// Its version.
+    pub version: String,
+    /// Its license.
+    pub license: String,
+    /// Its web page, `http` or `https`.
+    pub homepage: Option<String>,
+}
+
 /// Directory and extension of a definition kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {
@@ -249,6 +265,7 @@ pub(crate) enum Kind {
     Workflow,
     Profile,
     Bundle,
+    Plugin,
 }
 
 impl Kind {
@@ -261,6 +278,7 @@ impl Kind {
             "workflows" => Self::Workflow,
             "profiles" => Self::Profile,
             "bundles" => Self::Bundle,
+            "plugins" => Self::Plugin,
             _ => return None,
         })
     }
@@ -733,6 +751,7 @@ fn check_bundled(path: &str, content: &str) -> Result<(), Vec<Issue>> {
         Some(Kind::Tool) => custom_tool(content).map(drop),
         Some(Kind::Workflow) => workflow(content).map(drop),
         Some(Kind::Profile) => profile(content).map(drop),
+        Some(Kind::Plugin) => plugin(content).map(drop),
         Some(Kind::Bundle) | None => Err(rejected(
             Code::InvalidValue,
             None,
@@ -834,6 +853,39 @@ pub(crate) fn bundle(text: &str) -> Parsed<Bundle> {
             digest,
         }
     })
+}
+
+/// A web address without credentials.
+fn web_url(value: &str) -> bool {
+    Url::parse(value).is_ok_and(|url| {
+        matches!(url.scheme(), "http" | "https")
+            && url.host().is_some()
+            && url.username().is_empty()
+            && url.password().is_none()
+    }) && url_secret(value).is_none()
+}
+
+/// The second value is `false` whatever the file says: there is no way to execute a plugin.
+pub(crate) fn plugin(text: &str) -> Parsed<Plugin> {
+    let fields = ["version", "license", "homepage"];
+    json_definition(text, &fields, |entry, map, description| {
+        let version = entry.required(map, &[], "version", 64);
+        let license = entry.required(map, &[], "license", MAX_NAME);
+        let homepage = map
+            .get("homepage")
+            .and_then(|v| entry.text(v, &["homepage"], MAX_HOMEPAGE));
+        if homepage.as_deref().is_some_and(|url| !web_url(url)) {
+            let message = "expected an http or https URL without credentials";
+            entry.issue(Code::InvalidUrl, &["homepage"], message);
+        }
+        Plugin {
+            description,
+            version,
+            license,
+            homepage,
+        }
+    })
+    .map(|(plugin, _)| (plugin, false))
 }
 
 /// A front matter value: the small subset of YAML these files need.

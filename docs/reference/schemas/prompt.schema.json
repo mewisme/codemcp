@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CodeMCP prompt front matter",
+  "description": "Front matter of prompts/<name>.md; the body is the template. The parser is stricter: it also rejects duplicate keys, credentials written in clear text and files over the size limit.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "description"
+  ],
+  "properties": {
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024
+    },
+    "arguments": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,47}\\??$"
+      },
+      "maxItems": 256
+    },
+    "enabled": {
+      "type": "boolean"
+    }
+  }
+}

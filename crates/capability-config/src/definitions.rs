@@ -9,8 +9,8 @@ use crate::kinds::{self, Kind, MAX_DIRECTORY_FILES, Parsed};
 use crate::names::is_definition_name;
 use crate::resolve::{LayerKey, Sink, layer_key, scope_directory, viewers};
 use crate::{
-    Agent, Bundle, CustomTool, DiagnosticCode as Code, Profile, Prompt, Provenance, Rule, Scope,
-    Selectable, ServerState, Severity, SourceFile, Workflow,
+    Agent, Bundle, CustomTool, DiagnosticCode as Code, Plugin, Profile, Prompt, Provenance, Rule,
+    Scope, Selectable, ServerState, Severity, SourceFile, Workflow,
 };
 
 /// A definition after scope precedence.
@@ -64,6 +64,7 @@ pub(crate) struct Definitions {
     pub workflows: Vec<Resolved<Workflow>>,
     pub profiles: Vec<Resolved<Profile>>,
     pub bundles: Vec<Resolved<Bundle>>,
+    pub plugins: Vec<Resolved<Plugin>>,
     pub settings: Settings,
 }
 
@@ -284,6 +285,7 @@ pub(crate) fn resolve(
         workflows: kind!(Workflow, kinds::workflow),
         profiles: merge(&profile_layers, roots),
         bundles: kind!(Bundle, kinds::bundle),
+        plugins: kind!(Plugin, kinds::plugin),
         settings,
     };
     cross_references(&out, sink);

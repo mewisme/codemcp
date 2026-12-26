@@ -19,8 +19,8 @@ pub use definitions::{DefaultProfile, Resolved, Settings};
 pub use json::{canonical_json, sha256_digest};
 pub use kinds::{
     Agent, AgentScope, Bundle, BundleFile, CustomTool, MAX_DEFINITION_BYTES, MAX_DIRECTORY_FILES,
-    MAX_STEP_CONCURRENCY, MAX_STEPS, OnError, Profile, Prompt, PromptArgument, Rule, Selectable,
-    Step, Workflow,
+    MAX_STEP_CONCURRENCY, MAX_STEPS, OnError, Plugin, Profile, Prompt, PromptArgument, Rule,
+    Selectable, Step, Workflow,
 };
 pub use lock::{LockEntry, LockError, LockPackage, LockStatus, Lockfile};
 pub use names::{exposed_tool_name, is_definition_name, is_server_id};
@@ -235,6 +235,8 @@ pub struct Resolution {
     pub profiles: Vec<Resolved<Profile>>,
     /// Bundles available for import.
     pub bundles: Vec<Resolved<Bundle>>,
+    /// Plugin metadata. Never [`ServerState::Effective`]: nothing executes a plugin.
+    pub plugins: Vec<Resolved<Plugin>>,
     /// Merged settings.
     pub settings: Settings,
     /// Sorted by path, pointer and code.

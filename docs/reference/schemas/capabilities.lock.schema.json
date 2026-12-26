@@ -1,0 +1,123 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CodeMCP capabilities.lock.json",
+  "description": "Pinned definition identities. It grants no trust. The parser is stricter: it also rejects duplicate keys, credentials written in clear text and files over the size limit.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "entries",
+    "protocol",
+    "schemaVersion"
+  ],
+  "properties": {
+    "entries": {
+      "type": "object",
+      "maxProperties": 256,
+      "additionalProperties": false,
+      "patternProperties": {
+        "^mcpServer:[a-z0-9][a-z0-9-]{0,31}$": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "definitionDigest",
+            "source"
+          ],
+          "properties": {
+            "definitionDigest": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            },
+            "source": {
+              "enum": [
+                "global",
+                "project",
+                "projectLocal"
+              ]
+            },
+            "package": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "registry",
+                "version"
+              ],
+              "properties": {
+                "integrity": {
+                  "type": "string",
+                  "pattern": "^sha(256|384|512)-[A-Za-z0-9+/=]{1,128}$",
+                  "description": "Informational; not verified."
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 214,
+                  "pattern": "^(?!\\.)(?!.*\\.\\.)(@(?=.)[A-Za-z0-9._+-]*(/[A-Za-z0-9._+-]*)?|[A-Za-z0-9._+-]+)$"
+                },
+                "registry": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 214,
+                  "pattern": "^(?!\\.)(?!.*\\.\\.)(@(?=.)[A-Za-z0-9._+-]*(/[A-Za-z0-9._+-]*)?|[A-Za-z0-9._+-]+)$"
+                },
+                "version": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 214,
+                  "pattern": "^(?!\\.)(?!.*\\.\\.)(@(?=.)[A-Za-z0-9._+-]*(/[A-Za-z0-9._+-]*)?|[A-Za-z0-9._+-]+)$"
+                }
+              }
+            },
+            "tools": {
+              "type": "object",
+              "maxProperties": 512,
+              "propertyNames": {
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "additionalProperties": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              }
+            }
+          }
+        },
+        "^bundle:[a-z0-9][a-z0-9-]{0,47}$": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "source",
+            "files"
+          ],
+          "properties": {
+            "source": {
+              "enum": [
+                "global",
+                "project",
+                "projectLocal"
+              ]
+            },
+            "files": {
+              "type": "object",
+              "maxProperties": 512,
+              "propertyNames": {
+                "maxLength": 256,
+                "pattern": "^(?!/)(?!.*[\\\\:])(?!(.*/)?\\.{0,2}(/|$))"
+              },
+              "additionalProperties": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              }
+            }
+          }
+        }
+      }
+    },
+    "protocol": {
+      "const": "2026-07-28"
+    },
+    "schemaVersion": {
+      "const": 1
+    }
+  }
+}

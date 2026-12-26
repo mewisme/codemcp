@@ -5,8 +5,12 @@ use codemcp_capability_config::{
 };
 
 fn server(command: &str) -> codemcp_capability_config::ResolvedServer {
+    launching(command, "@scope/pkg@4.0.0")
+}
+
+fn launching(command: &str, arg: &str) -> codemcp_capability_config::ResolvedServer {
     let content = format!(
-        r#"{{"schemaVersion":1,"servers":{{"a":{{"transport":"stdio","command":"{command}"}}}}}}"#
+        r#"{{"schemaVersion":1,"servers":{{"a":{{"transport":"stdio","command":"{command}","args":["{arg}"]}}}}}}"#
     );
     let file = SourceFile {
         scope: Scope::Global,
@@ -33,6 +37,7 @@ fn lock() -> Lockfile {
         Lockfile::server_key("a"),
         LockEntry {
             definition_digest: server("x").digest,
+            files: None,
             package: Some(package()),
             source: Scope::Global,
             tools: Some([("t".to_owned(), sha256_digest(b"t"))].into()),
@@ -80,6 +85,81 @@ fn drift_blocks_and_absence_does_not() {
     assert_eq!(
         lock.verify_tool("a", "new", "sha256:0"),
         LockStatus::Unlocked
+    );
+}
+
+#[test]
+fn a_locked_package_must_be_launched_at_exactly_that_version() {
+    for arg in [
+        "@scope/pkg",
+        "@scope/pkg@latest",
+        "@scope/pkg@4.0.01",
+        "@scope/pkg@^4.0.0",
+        "--package=@scope/pkg@4.0.0",
+        "scope/pkg@4.0.0",
+    ] {
+        let server = launching("x", arg);
+        let mut lock = lock();
+        // The digest matches, so only the package pin can block.
+        lock.entries.values_mut().next().unwrap().definition_digest = server.digest.clone();
+        assert_eq!(lock.verify(&server), LockStatus::Mismatch, "{arg}");
+    }
+}
+
+fn bundle_entry(path: &str) -> LockEntry {
+    LockEntry {
+        definition_digest: String::new(),
+        files: Some([(path.to_owned(), sha256_digest(b"f"))].into()),
+        package: None,
+        source: Scope::Project,
+        tools: None,
+    }
+}
+
+#[test]
+fn a_bundle_entry_round_trips_and_never_blocks_a_server() {
+    let mut lock = lock();
+    lock.entries
+        .insert("bundle:a".into(), bundle_entry("rules/x.md"));
+    let text = lock.serialize().unwrap();
+    assert_eq!(Lockfile::parse(&text).unwrap(), lock);
+    assert_eq!(lock.verify(&server("x")), LockStatus::Locked);
+    lock.entries.remove("mcpServer:a");
+    assert_eq!(lock.verify(&server("x")), LockStatus::Unlocked);
+}
+
+#[test]
+fn bundle_and_server_entries_keep_their_own_fields() {
+    let rejected = |key: &str, entry: LockEntry| {
+        let mut bad = Lockfile::default();
+        bad.entries.insert(key.into(), entry);
+        assert!(bad.serialize().is_err(), "{key}: {:?}", bad.entries);
+    };
+    for path in [
+        "../x.md",
+        "rules/../../x.md",
+        "/rules/x.md",
+        "C:/x.md",
+        "rules\\x.md",
+        "rules//x.md",
+    ] {
+        rejected("bundle:a", bundle_entry(path));
+    }
+    rejected("bundle:A", bundle_entry("rules/x.md"));
+    rejected("mcpServer:a", bundle_entry("rules/x.md"));
+    rejected(
+        "bundle:a",
+        LockEntry {
+            definition_digest: sha256_digest(b"d"),
+            ..bundle_entry("rules/x.md")
+        },
+    );
+    rejected(
+        "bundle:a",
+        LockEntry {
+            files: None,
+            ..bundle_entry("rules/x.md")
+        },
     );
 }
 
