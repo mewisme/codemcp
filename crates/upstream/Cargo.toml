@@ -1,0 +1,41 @@
+[package]
+name = "codemcp-upstream"
+description = "Hardened MCP 2026-07-28 client runtime for CodeMCP upstream servers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[features]
+# Fake upstream server used by tests of this crate and by gateway integration tests. Never enabled in shipped builds.
+test-support = ["tokio/io-std", "tokio/rt-multi-thread"]
+
+[[bin]]
+name = "codemcp-fake-mcp"
+path = "src/bin/codemcp-fake-mcp.rs"
+required-features = ["test-support"]
+
+[dependencies]
+codemcp-oauth = { path = "../oauth" }
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+rmcp = { version = "=3.17.0", default-features = false, features = ["client", "transport-async-rw", "transport-streamable-http-client-reqwest", "reqwest"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { version = "1", features = ["rt", "macros", "time", "sync", "net", "process", "io-util"] }
+tokio-util = "0.7"
+url = "2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Threading"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+codemcp-upstream = { path = ".", features = ["test-support"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "process", "io-util", "io-std"] }
+
+[lints]
+workspace = true

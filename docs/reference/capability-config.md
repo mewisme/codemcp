@@ -1,0 +1,188 @@
+# Capability definition files
+
+CodeMCP reads capability definitions from plain JSON files. Reading them starts nothing: every
+upstream server stays inert until you trust its exact definition.
+
+## Where the files are
+
+| Scope | Directory | Precedence |
+| --- | --- | --- |
+| Global | `~/.cm` (or `CODEMCP_CONFIG_DIR`) | lowest |
+| Project, shared | `<root>/.agents` | |
+| Project, private | `<root>/.cm` | |
+| Session overlay | in memory | highest |
+
+Each directory may hold `mcp.json`, `capabilities.json`, `capabilities.lock.json` and the
+[definition directories](#definition-directories). CodeMCP does not read other files of those
+directories as configuration, such as another product's `config.json`.
+
+`mcp.json`, `capabilities.json` and `capabilities.lock.json` are at most 256 KiB, nests at most 32 levels and needs `"schemaVersion": 1`. Unknown
+fields and duplicate keys are errors.
+
+## `mcp.json`
+
+```json
+{
+  "schemaVersion": 1,
+  "disabledServers": ["unused"],
+  "servers": {
+    "shadcn": {
+      "transport": "stdio",
+      "command": "npx",
+      "args": ["shadcn@4.0.0", "mcp"],
+      "env": { "LOG_LEVEL": "warn" },
+      "cwd": ".",
+      "toolCategories": { "list_items": "read" }
+    },
+    "remote": {
+      "transport": "streamableHttp",
+      "url": "https://example.com/mcp",
+      "auth": { "type": "oauth", "credentialRef": "work", "scopes": ["read"] }
+    }
+  }
+}
+```
+
+A server id is 1 to 32 characters of `a-z`, `0-9` and `-`, not starting with `-`. A file holds at
+most 256 servers.
+
+| Field | Applies to | Meaning |
+| --- | --- | --- |
+| `transport` | required | `stdio` or `streamableHttp` |
+| `command`, `args`, `env`, `cwd` | stdio | at most 64 arguments of 4 KiB and 64 variables; `cwd` is relative and may not contain `..` |
+| `url` | HTTP | `https`, or `http` to `localhost` or a loopback address |
+| `runOn` | both | `workspace` (default). `ui` is recognized and reported as unsupported |
+| `enabled` | both | `false` switches the server off |
+| `auth` | both | `none`, `bearer` (HTTP), `header` (HTTP, `name`), `env` (stdio, `variable`), `oauth` (HTTP, optional `clientId`, `scopes`). All but `none` need a `credentialRef` |
+| `timeoutMs` | both | 1 to 600000 |
+| `tools` | both | `include` and `exclude` lists of original tool names |
+| `toolCategories` | both | `read`, `write`, `execute` or `network` per tool |
+
+### Secrets
+
+Files hold references, never secrets. A server is rejected when a variable whose name contains
+`KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `CREDENTIAL` or `AUTH` has a value, when a URL has user
+information or a secret query parameter, when it has inline `token` or `headers` fields, or when a
+value has the format of a well-known token.
+
+## `capabilities.json`
+
+```json
+{ "schemaVersion": 1, "disabledServers": ["unused"], "settings": { "defaultProfile": "review" } }
+```
+
+`defaultProfile` is the only setting. Every file that names one applies, and each can only narrow:
+a name is looked up in the scope of the file that says it, so a project cannot widen your global
+default by redefining the profile. A name with no usable profile allows nothing.
+
+## Precedence
+
+- A definition replaces the whole definition of the same id from a lower scope. Fields are never
+  merged.
+- `disabledServers` switches off the definitions at its scope and below. A higher scope brings the
+  server back only with a full definition that says `"enabled": true`.
+- A rejected definition still replaces the ones below it. When a whole file cannot be read, the
+  servers it could override are blocked until it is fixed.
+- With several workspace roots, a project definition belongs to its root. The same id in a second
+  place is exposed as `<id>-r<root index>`. A global server switched off by one root is off for the
+  window.
+
+## Tool names
+
+An upstream tool is exposed as `mcp__<server>_<tool>`, at most 64 characters of `[A-Za-z0-9_-]`.
+When the name must be changed, shortened or would collide, it ends in six hex digits of a hash of
+the original name.
+
+## `capabilities.lock.json`
+
+```json
+{
+  "entries": {
+    "mcpServer:shadcn": {
+      "definitionDigest": "sha256:<64 hex digits>",
+      "package": { "name": "shadcn", "registry": "npm", "version": "4.0.0" },
+      "source": "project"
+    }
+  },
+  "protocol": "2026-07-28",
+  "schemaVersion": 1
+}
+```
+
+`package.integrity` and `tools` (descriptor digest per tool) are optional. A server whose definition
+digest differs from its entry must not be activated until the entry is resolved again. A lockfile
+holds no paths or secrets, and it does not grant trust.
+
+## Definition directories
+
+| Path | Defines |
+| --- | --- |
+| `rules/<name>.md` | instructions added to the context |
+| `prompts/<name>.md` | a prompt template |
+| `agents/<name>.json` | a managed agent |
+| `tools/<name>.json` | the custom tool `custom__<name>` |
+| `workflows/<name>.json` | the workflow `workflow__<name>` |
+| `profiles/<name>.json` | a filter over what a session sees |
+| `bundles/<name>.json` | definitions to import on request |
+
+`<name>` is 1 to 48 characters of `a-z`, `0-9` and `-`, not starting with `-`. A file is at most
+64 KiB, and a directory holds at most 64 files of its kind. A higher scope replaces the same name as
+a whole, including with a file that is rejected. Every kind accepts `enabled` (default `true`).
+
+JSON definitions need `"schemaVersion": 1` and a `description` of 1 to 1024 characters. Markdown
+definitions start with optional front matter between `---` lines, limited to `key: value`, inline
+`[a, b]` lists and `- item` lists.
+
+### Rules and prompts
+
+A rule accepts `description`, `order` (default 100) and `globs` (informational). Rules are joined by
+scope, then `order`, then name.
+
+A prompt needs `description` and may declare `arguments`; a trailing `?` makes one optional. The body
+may only use `{{name}}` of a declared argument. Substitution happens once: a value that contains
+`{{...}}` stays as written.
+
+### Agents
+
+```json
+{ "schemaVersion": 1, "description": "Reviews changes", "prompt": "Review the diff.",
+  "scopes": ["read"], "profile": "review", "rules": ["style"], "skills": [] }
+```
+
+`scopes` (`read`, `write`, `execute`, `network`, `control`) is an upper bound, never a grant.
+`backend` is optional.
+
+### Custom tools and workflows
+
+```json
+{ "schemaVersion": 1, "description": "Search the docs",
+  "inputSchema": { "type": "object", "properties": { "q": { "type": "string" } } },
+  "tool": "grep", "arguments": { "pattern": { "$arg": "q" }, "path": "docs" } }
+```
+
+A custom tool only calls an existing native or upstream tool, under that tool's own permissions.
+`{"$arg": "x"}` is replaced by the typed value of the input property `x`; a member whose argument
+was not given is left out. Strings are never interpolated. `inputSchema` may only reference itself.
+
+A workflow has 1 to 32 `steps` of `{id, tool, arguments, dependsOn, onError}` (`onError` is `stop`,
+the default, or `continue`), `maxConcurrency` 1 to 4 (default 1) and `timeoutMs` up to 600000.
+`{"$step": "id", "pointer": "/json/pointer"}` reads the result of a step it depends on, directly or
+indirectly. Cycles are rejected. Neither kind may call `custom__*` or `workflow__*`, and a workflow
+step may not call `agent_*` or `eval`.
+
+### Profiles
+
+```json
+{ "schemaVersion": 1, "description": "Read only", "include": ["read", "mcp__gh_*"],
+  "exclude": ["mcp__gh_delete*"], "skills": [], "rules": ["style"] }
+```
+
+A selector is an exact name or `prefix*`. `include` and `exclude` filter tools. `skills`, `prompts`
+and `rules` filter those only when present; an empty list removes all.
+
+### Bundles
+
+A bundle needs `version`, `license` and `files` (`{path, content}`, paths as in the table above,
+except `bundles/`), and may hold `servers`, `requires` (names) and `digest`. Every file must be
+valid on its own. `digest` is `sha256:` of the bundle without that field, as compact JSON with
+sorted keys. A bundle carries no hooks or executables, and reading it activates nothing.
