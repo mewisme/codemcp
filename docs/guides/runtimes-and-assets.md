@@ -2,7 +2,7 @@
 
 **Language:** English · [Tiếng Việt](../vi/guides/runtimes-and-assets.md).
 
-The **Runtimes & Assets** page of the [Control Center](editor-ui.md) (Advanced → Runtimes & Assets, or the *Runtimes & Assets* card
+The **Runtimes & Assets** page of the [Control Center](editor-ui.md) (System → Runtimes & assets, or the *Runtimes* row
 on Overview) shows what the [`execute`](../reference/eval.md) tool runs on and what CodeMCP downloaded for it. It reports only what the
 workspace host's Asset Manager and Eval manager say; a fact the host did not send is shown as unknown, and while the workspace
 host is not connected the page says so instead of showing the last thing it knew. The page updates while it is open.

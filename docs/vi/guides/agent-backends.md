@@ -2,7 +2,7 @@
 
 **Ngôn ngữ:** [English](../../guides/agent-backends.md) · **Tiếng Việt**.
 
-![Trang Agent backends: các backend, trạng thái sẵn sàng, thứ tự failover và cách agent được xếp chỗ](../../images/agent-backends-dark.png)
+![Tab Backends của trang Agent backends: các backend chat trên trình duyệt và model API, tài khoản và trạng thái sẵn sàng](../../images/agent-backends-dark.png)
 
 Trang **Agent backends** của [Control Center](editor-ui.md) (Integrations → Agent backends) là nơi chủ sở hữu quyết định **managed agent chạy ở đâu**. Managed agent là agent tự động mà MCP client khởi động bằng `agent_spawn {automation:"unattended"}` (xem [Chat tasks và managed agents](chat-tasks-and-managed-agents.md)); trang này không khởi động agent, nó chuẩn bị những nơi agent được phép chạy.
 
@@ -22,9 +22,13 @@ Ba backend web tự động hóa một trang chat consumer. Điều khoản củ
 
 ## Trang hiển thị gì
 
+Trang có bốn tab. **Backends** liệt kê mỗi backend một dòng; mở dòng để thấy thẻ, tài khoản và danh sách readiness của nó.
+**Routing** chứa model cho từng loại công việc, failover order, cách xếp agent và các đường dẫn bị cấm.
+**Model endpoints** chứa endpoint của `model-api`, còn **Account settings** chứa thiết lập đăng nhập và quyền riêng tư.
+
 | Mục | Hiển thị | Hành động |
 | --- | --- | --- |
-| Backends | mỗi backend một thẻ: trạng thái (**Not enabled**, **Not ready**, **Ready**), số đang chạy trên capacity, agent đang xếp hàng, **scope limit** (nhiều nhất agent trên đó được cấp, không bao giờ `control`), mức điều khoản và lần kiểm tra gần nhất | Enable / Disable, Check readiness, Set scope limit, Set budget (`model-api`) |
+| Backends | mỗi backend một dòng và thẻ: trạng thái (**Not enabled**, **Not ready**, **Ready**), số đang chạy trên capacity, agent đang xếp hàng, **scope limit** (nhiều nhất agent trên đó được cấp, không bao giờ `control`), mức điều khoản và lần kiểm tra gần nhất | Enable / Disable, Check readiness, Set scope limit, Set budget (`model-api`) |
 | Account (trên thẻ của backend web) | phần đăng nhập của backend đó: **Connected**, **Not connected**..., lần verify gần nhất và, với ChatGPT Web, privacy mode mà chat của nó dùng | Sign in, Done signing in, Check sign-in, Disconnect, Forget sign-in data… |
 | Bảng readiness | kết quả gần nhất của từng check: `enabled`, `storage`, `browser`, `signedIn`, `connector` của backend web; tài khoản của `model-api` | không |
 | Failover order | thứ tự các backend được thử và trạng thái của từng cái | Move up, Move down (backend chưa có trong thứ tự sẽ được thêm vào cuối trước) |

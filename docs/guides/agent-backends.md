@@ -2,7 +2,7 @@
 
 **Language:** English · [Tiếng Việt](../vi/guides/agent-backends.md).
 
-![The Agent backends page: the backends, their readiness, the failover order and how agents are placed](../images/agent-backends-dark.png)
+![The Backends tab of the Agent backends page: the browser chat and model API backends, their accounts and readiness](../images/agent-backends-dark.png)
 
 The **Agent backends** page of the [Control Center](editor-ui.md) (Integrations → Agent backends) is where the owner decides **where
 managed agents run**. A managed agent is an autonomous agent that an MCP client starts with `agent_spawn {automation: "unattended"}`
@@ -30,9 +30,13 @@ and needs no acknowledgement; its price is that the task and everything the agen
 
 ## What the page shows
 
+The page has four tabs. **Backends** lists one row per backend; opening a row shows its card, account and readiness checklist.
+**Routing** holds the models for each kind of work, the failover order, how agents are placed and the denied paths.
+**Model endpoints** holds the endpoints of `model-api`, and **Account settings** the sign-in and privacy settings.
+
 | Section | Shows | Actions |
 | --- | --- | --- |
-| Backends | one card per backend: its state (**Not enabled**, **Not ready**, **Ready**), running of capacity, queued agents, the **scope limit** (the most an agent on it may be given, never `control`), its terms grade and when it was last checked | Enable / Disable, Check readiness, Set scope limit, Set budget (`model-api`) |
+| Backends | one row and card per backend: its state (**Not enabled**, **Not ready**, **Ready**), running of capacity, queued agents, the **scope limit** (the most an agent on it may be given, never `control`), its terms grade and when it was last checked | Enable / Disable, Check readiness, Set scope limit, Set budget (`model-api`) |
 | Account (on a web backend's card) | the sign-in of that backend: **Connected**, **Not connected** and so on, when it was last verified and, for ChatGPT Web, the privacy mode its chats use | Sign in, Done signing in, Check sign-in, Disconnect, Forget sign-in data… |
 | Readiness table | the last result of every check: a web backend's `enabled`, `storage`, `browser`, `signedIn`, `connector`; `model-api`'s accounts | none |
 | Failover order | the order in which backends are tried and each one's state | Move up, Move down (a backend that is not in the order is added at the end first) |

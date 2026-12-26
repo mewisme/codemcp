@@ -2,7 +2,7 @@
 
 **Ngôn ngữ:** [English](../../guides/runtimes-and-assets.md) · **Tiếng Việt**.
 
-Trang **Control Center → Advanced → Runtimes & Assets** hoặc card trên Overview cho biết tool [`execute`](../reference/eval.md) dùng runtime gì và CodeMCP đã tải gì. Chỉ báo dữ liệu do Asset Manager/Eval manager của workspace host cung cấp, không tự đoán từ cache; host disconnect thì báo unavailable thay vì hiển thị trạng thái cũ. Trang cập nhật khi đang mở.
+Trang **Control Center → System → Runtimes & assets** hoặc dòng *Runtimes* trên Overview cho biết tool [`execute`](../reference/eval.md) dùng runtime gì và CodeMCP đã tải gì. Chỉ báo dữ liệu do Asset Manager/Eval manager của workspace host cung cấp, không tự đoán từ cache; host disconnect thì báo unavailable thay vì hiển thị trạng thái cũ. Trang cập nhật khi đang mở.
 
 ## Những gì trang hiển thị
 

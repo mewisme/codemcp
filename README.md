@@ -67,7 +67,7 @@ Persistent Python and Bun kernels behind `execute` are described in [Execute](do
 2. Open a folder and **trust the workspace**. In an untrusted workspace the extension only reports status.
 3. Open **CodeMCP** in the Activity Bar and run **Activate Here**.
 4. Open the **Control Center** and check **Overview**: the gateway should be `Ready` and the mode `Ask for Approval`.
-5. Turn on **Control Center → Connections → Local MCP → Local MCP HTTP**, choose **Copy connection…** and paste it into
+5. Turn on **Control Center → Connections → Local MCP → Local MCP HTTP**, choose **Copy connection** and paste it into
    your MCP client. It is Streamable HTTP at `http://127.0.0.1:<port>/mcp` with a per-run bearer token.
 
 Nothing listens and nothing is exposed until you turn a transport on. Step-by-step: [Quick start](docs/getting-started/quick-start.md).

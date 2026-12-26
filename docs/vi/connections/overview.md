@@ -11,8 +11,9 @@ CodeMCP không có listener luôn bật. Mỗi transport đều mặc định t�
 | Cloudflare Named Tunnel | Public hostname | Gateway kiểm tra Cloudflare Access JWT và danh sách caller, **hoặc** (`authMode: oauth`) OAuth và Bearer token được cấp cho Named | Client từ xa trên hostname cố định | [Cloudflare](cloudflare.md) |
 | Cloudflare Quick Tunnel | URL công khai ngẫu nhiên | Bearer token; tool chỉ đọc | Địa chỉ tạm thời (cần cố định thì dùng Named); OAuth có thể dùng Quick Tunnel riêng khi chưa có Named | [Cloudflare](cloudflare.md), [OAuth](oauth.md) |
 
-**Copy URL** ở trang Connections và Overview sao chép URL `/mcp` của Local MCP, Named, Quick hoặc phiên OAuth Quick
-(OpenAI tunnel không có URL để sao chép). Khi không có gì dùng được, nút nêu lý do.
+**Copy URL** ở trang Connections (danh sách Overview của trang và tab của từng transport) sao chép URL `/mcp` của Local MCP, Named, Quick hoặc phiên OAuth Quick
+(OpenAI tunnel không có URL để sao chép). Khi không có gì dùng được, nút nêu lý do. Tab Local MCP còn có
+**Copy connection**, sao chép cấu hình client kèm bearer token và hỏi trước.
 
 [OAuth 2.1](oauth.md) dành cho ChatGPT/Claude và các hosted client sử dụng trang consent trong editor. Quyền được giới hạn theo nhóm tool và có thể thu hồi ngay.
 

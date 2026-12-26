@@ -64,7 +64,7 @@ Kernel Python/Bun duy trì trạng thái phía sau `execute` được mô tả t
 2. Mở một folder và chọn **Trust workspace**. Với workspace chưa tin cậy, extension chỉ báo trạng thái.
 3. Mở **CodeMCP** trên Activity Bar → **Activate Here**.
 4. Mở **Control Center → Overview**: gateway phải báo `Ready`; permission mode thường là `Ask for Approval`.
-5. Với client cùng máy, bật **Connections → Local MCP → Local MCP HTTP**, chọn **Copy connection…**, rồi dán vào MCP client. Đây là Streamable HTTP tại `http://127.0.0.1:<port>/mcp` với bearer token ngẫu nhiên theo mỗi lần bật.
+5. Với client cùng máy, bật **Connections → Local MCP → Local MCP HTTP**, chọn **Copy connection**, rồi dán vào MCP client. Đây là Streamable HTTP tại `http://127.0.0.1:<port>/mcp` với bearer token ngẫu nhiên theo mỗi lần bật.
 
 Theo mặc định, **không có listener hay endpoint công khai** cho đến khi bạn chủ động bật transport. Xem [bắt đầu nhanh](getting-started/quick-start.md) và [hướng dẫn kết nối ChatGPT](connections/chatgpt-setup.md).
 

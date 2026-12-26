@@ -28,7 +28,7 @@ Hướng dẫn từ cài đặt mới đến lúc MCP client kết nối thành 
 Mặc định không có listener nào cho đến khi bật transport. Với client chạy cùng máy:
 
 1. Vào **Control Center → Connections → Local MCP**, bật **Local MCP HTTP** (setting machine `codemcp.localHttp.enabled`, mặc định `false`). Khi bật tạo bearer token mới; tắt sẽ thu hồi token và session.
-2. Chọn **Copy connection…** rồi dán cấu hình vào MCP client. Endpoint là Streamable HTTP tại `http://127.0.0.1:<port>/mcp` với header `Authorization: Bearer <token>`.
+2. Chọn **Copy connection** rồi dán cấu hình vào MCP client. Endpoint là Streamable HTTP tại `http://127.0.0.1:<port>/mcp` với header `Authorization: Bearer <token>`.
 3. Yêu cầu client đọc một file để kiểm tra. Read không hỏi xác nhận; write, command, network và control sẽ mở trang approval trong editor, hiển thị chính xác nội dung thực thi.
 
 Với hosted client, xem [Các kết nối](../connections/overview.md) hoặc [ChatGPT — hướng dẫn từng bước](../connections/chatgpt-setup.md).

@@ -150,7 +150,7 @@ Khi mode yêu cầu `ask`:
 
 - **Scopes:** mỗi credential chỉ dùng những category được cấp; Named Tunnel có `scopes`, Quick chỉ `read`. Tool ngoài scope không liệt kê/gọi được.
 - **Rate limits** theo principal: read burst 60 / 30 mỗi giây; write/execute burst 10 / 2 mỗi giây.
-- **Call history:** **Control Center → Tools & Data → Activity** hoặc **CodeMCP: Show Live Activity Log** ghi input/result thực trả, masking/withholding secrets, outcome approval kể cả `auto`, mode, error, timing. Riêng tư với user, MCP client không đọc được. Xem [Activity](../guides/activity-and-call-history.md). `audit.list` metadata-only cũ giữ để tương thích.
+- **Call history:** **Control Center → Work → Tools & data → Activity & Approvals** hoặc **CodeMCP: Show Live Activity Log** ghi input/result thực trả, masking/withholding secrets, outcome approval kể cả `auto`, mode, error, timing. Riêng tư với user, MCP client không đọc được. Xem [Activity](../guides/activity-and-call-history.md). `audit.list` metadata-only cũ giữ để tương thích.
 - **Workspace Trust:** chỉ `workspace_info` được phép khi workspace chưa trusted.
 - **Path containment:** chỉ relative path; từ chối absolute, URI, `..`, backslash, encoded separator, control character và Windows device name. Canonical containment ngăn symlink/junction thoát root, kể cả target chưa tồn tại.
 

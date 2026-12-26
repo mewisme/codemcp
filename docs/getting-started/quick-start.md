@@ -33,7 +33,7 @@ Nothing listens until you turn a transport on. For a client on the same machine:
 
 1. Control Center → **Connections → Local MCP**: turn on **Local MCP HTTP** (setting `codemcp.localHttp.enabled`, machine scope,
    default `false`). Turning it on creates a fresh bearer token; turning it off revokes the token and its sessions.
-2. Choose **Copy connection…** and paste the result into the client. It is Streamable HTTP at `http://127.0.0.1:<port>/mcp` with
+2. Choose **Copy connection** and paste the result into the client. It is Streamable HTTP at `http://127.0.0.1:<port>/mcp` with
    an `Authorization: Bearer <token>` header.
 3. Ask the client to read a file. Reads run without a prompt. A write, command, network or control call opens an approval in the
    editor that shows exactly what will run.
