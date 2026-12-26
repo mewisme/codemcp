@@ -31,6 +31,7 @@ Tài liệu này kiểm kê các lời gọi `showWarningMessage`, `showInformat
 | Copy Local MCP Connection | QP | Bearer token nhạy cảm và thay đổi sau restart |
 | Bật Named Tunnel | QP | Giải thích việc công khai endpoint và Access policy |
 | Thông báo kết quả chung | Kept | Không yêu cầu quyết định |
+| Đóng tab form còn lại sau khi extension khởi động lại (`src/ui/editors/vscode.ts`) | Kept | Chỉ báo rằng bản nháp đã mất, không có gì được áp dụng |
 
 ## `src/ui/panels.ts`
 

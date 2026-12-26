@@ -46,6 +46,7 @@ Legend: **Kept** = non-modal notification; **QP** = confirmation dialog (`confir
 | Copy local MCP connection | was modal | exposes a bearer token | who can use it, it changes on restart | QP |
 | Enable Named Tunnel | was modal | exposes the endpoint publicly | Access policy requirement | QP |
 | Generic outcome notification (`showInformationMessage`) | notification | no | outcome | Kept |
+| A form editor tab restored after an extension restart cannot resume (`src/ui/editors/vscode.ts`) | notification | no (the dead tab is closed, nothing was applied) | that the form was lost and to open it again | Kept |
 
 ## `src/ui/panels.ts`
 
