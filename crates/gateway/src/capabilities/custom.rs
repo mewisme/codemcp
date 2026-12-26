@@ -448,11 +448,17 @@ pub(super) async fn call_target(
     Called { result, unknown }
 }
 
+/// Whether the run's time is up, within a timer's granularity: a step's own wait ends at the same moment and can report
+/// it before the run's stop fires.
+pub(super) fn expired(env: &ExecutionEnvelope) -> bool {
+    now_ms().saturating_add(10) >= env.deadline_unix_ms
+}
+
 /// The error of a run that was stopped or ran out of time.
 pub(super) fn interrupted(env: &ExecutionEnvelope, unknown: bool, detail: &str) -> Failure {
     let (code, what) = if unknown {
         (ErrorCode::RemoteDisconnected, "was interrupted")
-    } else if now_ms() >= env.deadline_unix_ms {
+    } else if expired(env) {
         (ErrorCode::DeadlineExceeded, "ran out of time")
     } else {
         (ErrorCode::Cancelled, "was cancelled")

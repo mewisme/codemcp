@@ -231,7 +231,7 @@ pub(super) async fn execute(
         })
         .collect::<Vec<_>>()
         .join("\n");
-    if cancel.is_cancelled() {
+    if cancel.is_cancelled() || (status != "completed" && super::custom::expired(&run.env)) {
         return Err(interrupted(&run.env, unknown, &format!("\n{summary}")));
     }
     let mut room = MAX_RESULT_BYTES;

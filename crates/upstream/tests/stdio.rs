@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use codemcp_upstream::{
-    CancellationToken, Connection, Limits, ListKind, Secretish, TransportSpec, UpstreamError,
+    CancellationToken, Connection, Limits, ListKind, TransportSpec, UpstreamError,
 };
 use common::*;
 use serde_json::{Value, json};
@@ -421,7 +421,7 @@ async fn a_cmd_launcher_is_found_on_path_and_cannot_be_injected_through() {
         args: list,
         env: vec![(
             "Path".into(),
-            Secretish::new(scratch.0.to_string_lossy().into_owned()),
+            codemcp_upstream::Secretish::new(scratch.0.to_string_lossy().into_owned()),
         )],
         cwd: scratch.0.clone(),
     };
