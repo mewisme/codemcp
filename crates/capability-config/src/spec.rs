@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 use url::{Host, Url};
 
 use crate::json::{canonical_json, child, sha256_digest};
-use crate::secret::{secret_name, secret_value};
+use crate::secret::{secret_args, secret_name, secret_value, url_secret};
 use crate::{DiagnosticCode as Code, MAX_ARG_BYTES, MAX_ARGS, MAX_ENV, MAX_TIMEOUT_MS};
 
 const MAX_TOOL_ENTRIES: usize = 512;
@@ -292,12 +292,14 @@ impl<'a> Entry<'a> {
                 Some(s) if s.len() > MAX_ARG_BYTES || s.contains('\0') => {
                     self.issue(Code::InvalidValue, &at, "argument is too long or holds NUL");
                 }
-                Some(s) if secret_value(s) => {
-                    self.issue(Code::PlaintextSecret, &at, "looks like a credential");
-                }
                 Some(s) => out.push(s.to_owned()),
                 None => self.issue(Code::InvalidType, &at, "expected a string"),
             }
+        }
+        let text: Vec<&str> = items.iter().map(|v| v.as_str().unwrap_or("")).collect();
+        for i in secret_args(&text) {
+            let message = "argument carries a secret; use `auth`";
+            self.issue(Code::PlaintextSecret, &["args", &i.to_string()], message);
         }
         out
     }
@@ -328,8 +330,8 @@ impl<'a> Entry<'a> {
                     Some(s) if s.len() > MAX_ARG_BYTES || s.contains('\0') => {
                         self.issue(Code::InvalidValue, &at, "value is too long or holds NUL");
                     }
-                    Some(s) if secret_value(s) => {
-                        self.issue(Code::PlaintextSecret, &at, "looks like a credential");
+                    Some(s) if secret_value(s) || url_secret(s).is_some() => {
+                        self.issue(Code::PlaintextSecret, &at, "value carries a secret");
                     }
                     Some(s) => {
                         out.insert(name.clone(), s.to_owned());
@@ -362,24 +364,17 @@ impl<'a> Entry<'a> {
             _ if raw.chars().any(char::is_whitespace) => Some("URL holds whitespace"),
             Err(_) => Some("not an absolute URL"),
             Ok(url) => {
+                if let Some(message) = url_secret(&raw) {
+                    self.issue(Code::PlaintextSecret, &["url"], message);
+                    return String::new();
+                }
+                // Forms the parser normalizes, such as `https:user@host`.
                 if !url.username().is_empty() || url.password().is_some() {
                     self.issue(
                         Code::PlaintextSecret,
                         &["url"],
                         "URL holds user information",
                     );
-                    return String::new();
-                }
-                if url.query_pairs().any(|(name, value)| {
-                    secret_name(&name)
-                        || matches!(
-                            name.to_ascii_lowercase().as_str(),
-                            "sig" | "signature" | "pwd"
-                        )
-                        || secret_value(&value)
-                }) {
-                    let message = "URL query holds a secret";
-                    self.issue(Code::PlaintextSecret, &["url"], message);
                     return String::new();
                 }
                 let loopback = match url.host() {

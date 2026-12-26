@@ -334,6 +334,58 @@ fn clear_text_secrets_invalidate_the_entry_without_being_echoed() {
 }
 
 #[test]
+fn secrets_in_arguments_and_values_are_found_by_shape_and_flag() {
+    let state = |field: &str, value: serde_json::Value| {
+        let mut server = serde_json::json!({"transport":"stdio","command":"x"});
+        server[field] = value;
+        let r = resolve(&[global(&mcp(&format!(r#""a":{server}"#)))], 0);
+        (one(&r).state, serde_json::to_string(&r).unwrap(), r)
+    };
+    let jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.hunter2sig";
+    for args in [
+        vec!["--api-key=hunter2"],
+        vec!["--apiKey", "hunter2"],
+        vec!["--token", "hunter2"],
+        vec!["-password=hunter2"],
+        vec![jwt],
+        vec!["--x", jwt],
+        vec!["postgres://u:hunter2@db/x"],
+        vec!["--db=mongodb://u:hunter2@h1,h2/x"],
+        vec!["https://h.example/?access%5Ftoken=hunter2"],
+        vec!["-H", "Authorization: hunter2"],
+        vec!["-H", "X: Bearer hunter2"],
+        vec!["(AKIAABCDEFGHIJKLMNOP)"],
+    ] {
+        let (got, out, r) = state("args", serde_json::json!(args));
+        assert_eq!(got, State::Invalid, "{args:?}");
+        assert!(has(&r, Code::PlaintextSecret), "{args:?}");
+        assert!(
+            !out.contains("hunter2") && !out.contains("AKIAABCD"),
+            "{out}"
+        );
+    }
+    for value in ["postgres://u:hunter2@db/x", "postgres://u@db", jwt] {
+        let (got, out, _) = state("env", serde_json::json!({"DATABASE_URL": value}));
+        assert_eq!(got, State::Invalid, "{value}");
+        assert!(!out.contains("hunter2"), "{out}");
+    }
+    for args in [
+        vec!["--verbose", "value"],
+        vec!["--auth", "--next"],
+        vec!["--token"],
+        vec!["task-runner-with-a-long-name", "--sort=key"],
+        vec!["user@example.com", "https://h.example/a@b?page=2"],
+        vec!["postgres://db:5432/x", "eyJ.not.jwt"],
+    ] {
+        assert_eq!(
+            state("args", serde_json::json!(args)).0,
+            State::Effective,
+            "{args:?}"
+        );
+    }
+}
+
+#[test]
 fn urls_are_https_or_loopback_http() {
     let server = |url: &str| {
         mcp(&format!(

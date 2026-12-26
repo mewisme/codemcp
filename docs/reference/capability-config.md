@@ -60,10 +60,15 @@ most 256 servers.
 
 ### Secrets
 
-Files hold references, never secrets. A server is rejected when a variable whose name contains
-`KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `CREDENTIAL` or `AUTH` has a value, when a URL has user
-information or a secret query parameter, when it has inline `token` or `headers` fields, or when a
-value has the format of a well-known token.
+Files hold references, never secrets. A server is rejected when:
+
+- a variable whose name contains `KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `CREDENTIAL` or `AUTH` is set;
+- an argument gives a value to a flag with such a name (`--api-key=...`, `--token ...`) or spells out
+  an `Authorization` or `Bearer` header;
+- a URL, argument or variable holds a URL with user information (`postgres://user:password@host`) or
+  a secret query parameter;
+- a value has the format of a well-known token, including a JSON Web Token;
+- it has inline `token` or `headers` fields.
 
 ## `capabilities.json`
 
