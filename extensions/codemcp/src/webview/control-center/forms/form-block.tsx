@@ -18,7 +18,7 @@ import { cancelForm, formsStore, submitForm, useFormsVersion } from "@/webview/c
 /** How a form is drawn inside Settings: headed by its category, help under each label, and (in search results) the path to each field. */
 export interface SettingsView { title: string; path?: boolean }
 
-export function FormBlock({ form, settings }: { form: ResolvedForm; settings?: SettingsView }) {
+export function FormBlock({ form, settings, bare }: { form: ResolvedForm; settings?: SettingsView; bare?: boolean | undefined }) {
   useFormsVersion();
   const slot = React.useContext(SaveSlot);
   // Host snapshot ingestion is idempotent and preserves in-progress edits.
@@ -62,14 +62,16 @@ export function FormBlock({ form, settings }: { form: ResolvedForm; settings?: S
   ) : null;
 
   return (
-    <section role="group" aria-labelledby={`${fid}-title`} data-form={form.formId} className="@container/form cc-settings-editor">
-      <header className="cc-settings-editor-heading">
-        <div className="cc-settings-editor-heading-line">
-          <h3 id={`${fid}-title`}>{settings?.title ?? form.title}</h3>
-          {sharedImpact ? <span className="cc-settings-impact">{sharedImpact}</span> : null}
-        </div>
-        {form.description ? <p>{form.description}</p> : null}
-      </header>
+    <section role="group" {...(bare === true ? { "aria-label": form.title } : { "aria-labelledby": `${fid}-title` })} data-form={form.formId} className="@container/form cc-settings-editor">
+      {bare === true ? null : (
+        <header className="cc-settings-editor-heading">
+          <div className="cc-settings-editor-heading-line">
+            <h3 id={`${fid}-title`}>{settings?.title ?? form.title}</h3>
+            {sharedImpact ? <span className="cc-settings-impact">{sharedImpact}</span> : null}
+          </div>
+          {form.description ? <p>{form.description}</p> : null}
+        </header>
+      )}
 
       {form.blockedReason ? (
         <p role="alert" className="cc-settings-blocked">

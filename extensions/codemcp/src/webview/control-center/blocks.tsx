@@ -348,7 +348,8 @@ export function BlockView({ b }: { b: Block }): React.ReactNode {
         </div>
       );
     }
-    case "text": return <p className={cn("cc-copy", b.small === true && "text-xs text-muted-foreground", toneClass(b.tone))}>{b.text}</p>;
+    // Only a long paragraph is prose that needs a reading measure.
+    case "text": return <p className={cn("cc-copy", b.wide !== true && b.text.length > 240 && "cc-reading", b.small === true && "text-xs text-muted-foreground", toneClass(b.tone))}>{b.text}</p>;
     case "banner":
       // A notice with no action is a state report (SystemNoticeBanner); a failure or something to act on keeps the full Alert.
       if (b.tone !== "error" && !b.actions?.length) {
@@ -466,7 +467,7 @@ export function BlockView({ b }: { b: Block }): React.ReactNode {
     case "grid": return <GridBlock b={b} />;
     case "chart": return <ChartBlock b={b} />;
     case "timeline": return <TimelineBlock b={b} />;
-    case "form": return <FormBlock form={b.form} />;
+    case "form": return <FormBlock form={b.form} bare={b.bare} />;
     case "routing": return <RoutingEditor view={b.view} />;
     case "endpointCreate": return <EndpointCreateForm key={b.selected ?? ""} b={b} />;
     case "providerForm": return <ProviderForm key={b.id} b={b} />;
@@ -483,5 +484,19 @@ export function BlockView({ b }: { b: Block }): React.ReactNode {
 }
 
 export function Blocks({ blocks }: { blocks: Block[] }) {
-  return <>{blocks.map((b, i) => <BlockView key={i} b={b} />)}</>;
+  const out: React.ReactNode[] = [];
+  for (let i = 0; i < blocks.length; ) {
+    // Sibling sections of rows (headings and lists) are wrapped together so their columns line up.
+    let end = i;
+    let lists = 0;
+    while (end < blocks.length && (blocks[end]!.t === "heading" || blocks[end]!.t === "rows")) if (blocks[end++]!.t === "rows") lists++;
+    if (lists < 2) {
+      for (end = Math.max(end, i + 1); i < end; i++) out.push(<BlockView key={i} b={blocks[i]!} />);
+      continue;
+    }
+    const start = i;
+    out.push(<div key={`g${start}`} className="cc-row-groups">{blocks.slice(start, end).map((b, k) => <BlockView key={start + k} b={b} />)}</div>);
+    i = end;
+  }
+  return <>{out}</>;
 }

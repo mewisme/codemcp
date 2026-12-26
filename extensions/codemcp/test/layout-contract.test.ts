@@ -65,11 +65,24 @@ describe("the Control Center layout contract", () => {
     expect(consoleCss).toContain("[copy] minmax(0, 1fr) [status] auto [end] auto; container: list / inline-size;");
   });
 
-  it("keeps a long setting explanation from widening the switch column", () => {
-    const rule = /\.cc-field-row\[data-kind="boolean"\] \{ grid-template-columns: ([^;]+); grid-template-areas: ([^;]+); \}/.exec(css("layout.css"));
-    // A spanning item sizes intrinsic tracks unless it also crosses a flexible one.
-    expect(rule?.[1]).toBe("minmax(0, var(--ds-reading-width)) max-content minmax(0, 1fr)");
-    expect(rule?.[2]).toBe('"path path path" "title control ." "help help help"');
+  it("puts a switch at the trailing edge, with no empty track after it and the help below", () => {
+    const consoleCss = css("console.css");
+    expect(consoleCss).toContain('.cc-field-row[data-kind="boolean"] { grid-template-columns: minmax(0, 1fr) max-content; grid-template-areas: "path path" "title control" "help help";');
+    expect(css("layout.css")).not.toContain("cc-field-row");
+  });
+
+  it("leaves short copy, forms and cards unmeasured: only .cc-reading and the empty state take a reading measure", () => {
+    const measured: string[] = [];
+    for (const file of ["layout.css", "console.css", "endpoints.css", "routing-editor.css"]) {
+      for (const [, selector, body] of css(file).matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+        if (/max-width:\s*(var\(--ds-reading-width\)|\d+ch)/.test(body!)) measured.push(selector!.trim());
+      }
+    }
+    expect(measured).toEqual([".cc-reading", ".cc-empty-text"]);
+  });
+
+  it("lines sibling row sections up on the parent's tracks", () => {
+    expect(css("console.css")).toContain(".cc-row-groups > .cc-rows { grid-template-columns: subgrid; margin-bottom: 0; container: none; }");
   });
 
   it("switches the endpoint form at the same width as the lists", () => {

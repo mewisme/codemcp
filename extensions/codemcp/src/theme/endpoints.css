@@ -1,7 +1,6 @@
 /* The Model endpoints forms: provider choices at the left, the fields at the right; stacked when the page is narrow. */
 .cc-endpoint-create,
 .cc-endpoint-provider-form {
-  max-width: var(--ds-reading-width);
   overflow-wrap: anywhere;
 }
 

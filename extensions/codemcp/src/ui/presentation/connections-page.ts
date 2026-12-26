@@ -127,12 +127,13 @@ function oauthQuickStatus(st: UiState, state: string): NonNullable<Row["status"]
 }
 
 /** The top of a channel's own tab: what it is, its current address or why there is none, and Copy. */
-function addressCard(st: UiState, f: ChannelFact, channel: McpChannel): Block {
+function addressCard(st: UiState, f: ChannelFact, channel: McpChannel, extra: Button[] = []): Block {
   const url = urlOf(st, channel);
-  const text = url ?? detailOf(f);
+  // An off channel says so once, in its status.
+  const text = url ?? (f.state === "off" ? undefined : detailOf(f));
   return {
     t: "card", tone: f.tone, icon: f.icon, title: f.name, ...(text ? { text } : {}), status: { label: f.status, tone: f.tone, icon: f.icon },
-    buttons: [channelButton(st, f, channel)],
+    buttons: [channelButton(st, f, channel), ...extra],
   };
 }
 
@@ -305,12 +306,14 @@ function quick(st: UiState): Block[] {
   const running = st.snapshot.cloudflare?.quick.configured === true;
   const url = urlOf(st, "quick");
   const blocks: Block[] = [addressCard(st, f, "quick")];
-  blocks.push({ t: "text", text: t("presentation.connections_page.share_mcp_through_a_temporary_public") });
+  blocks.push({ t: "text", text: t("presentation.connections_page.share_mcp_through_a_temporary_public"), wide: true });
   blocks.push({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.connections_page.anyone_can_reach_the_address"), text: t("presentation.connections_page.anyone_who_has_the_temporary_address") });
-  blocks.push({ t: "heading", text: t("presentation.connections_page.current_session"), level: 2 });
-  blocks.push({ t: "rows", label: t("presentation.connections_page.current_session"), items: [
-    { id: "quick-address", icon: "globe", title: t("presentation.connections_page.temporary_address"), text: url ?? (f.state === "off" ? t("common.not_running") : f.status),
-      ...(running ? { button: { label: t("presentation.connections_page.stop_tunnel"), icon: "debug-stop", action: "cloudflare.stopQuick", danger: true } } : {}) },
+  // With no session there is no address to list: the card above already says it is off and offers to start it.
+  const section = running ? t("presentation.connections_page.current_session") : t("presentation.connections_page.access");
+  blocks.push({ t: "heading", text: section, level: 2 });
+  blocks.push({ t: "rows", label: section, items: [
+    ...(running ? [{ id: "quick-address", icon: "globe", title: t("presentation.connections_page.temporary_address"), text: url ?? f.status,
+      button: { label: t("presentation.connections_page.stop_tunnel"), icon: "debug-stop", action: "cloudflare.stopQuick" as const, danger: true } }] : []),
     { id: "quick-auth", icon: "shield", title: t("presentation.connections_page.authentication"), text: acceptedText(st, "quick"), button: { label: t("presentation.connections_page.manage_tokens"), route: "authentication", link: true } },
     { id: "quick-limit", icon: "lock", title: t("presentation.connections_page.access_limit"), text: t("presentation.connections_page.the_quick_bearer_route_is_limited"), aside: t("presentation.connections_page.read_only") },
   ] });
@@ -330,12 +333,13 @@ function quick(st: UiState): Block[] {
 
 function local(st: UiState, forms: Forms): Block[] {
   const f = factOf(st, "local");
-  const blocks: Block[] = [addressCard(st, f, "local")];
+  // Both ways of handing the endpoint to a client sit with the address: the bare URL, and the whole configuration with its token.
+  const config = f.actions.filter((a) => a.action === "gateway.copyConnection").map((a) => ({ ...a, primary: false }));
+  const blocks: Block[] = [addressCard(st, f, "local", config)];
   const ban = noAuthBanner(st);
   if (ban) blocks.push(ban);
   const form = forms.get("connection.local");
-  if (form) blocks.push({ t: "form", form });
-  blocks.push({ t: "buttons", label: t("presentation.connections_page.local_mcp_actions"), items: f.actions.filter((a) => a.action === "gateway.copyConnection") });
+  if (form) blocks.push({ t: "form", form, bare: true });
   return blocks;
 }
 

@@ -232,9 +232,10 @@ export function FieldRow({ form, d, f, describe, path }: { form: ResolvedForm; d
   const errId = err ? `${id}-err` : undefined;
   const help = describe === true ? f.help : undefined;
   const helpId = help ? `${id}-help` : undefined;
-  const desc = [errId, helpId].filter(Boolean).join(" ");
   const disabled = f.readonlyReason !== undefined || d.pending;
   const dirty = formsStore.dirtyField(formId, f);
+  const editedId = dirty ? `${id}-edited` : undefined;
+  const desc = [errId, helpId, editedId].filter(Boolean).join(" ");
   const isSwitch = f.kind === "boolean";
   const grouped = f.kind === "multiselect" || f.kind === "tags" || (f.kind === "select" && (f.options?.length ?? 0) >= 2 && (f.options?.length ?? 0) <= 3);
   const labelFor = f.kind === "readonly" || grouped ? undefined : id;
@@ -260,10 +261,9 @@ export function FieldRow({ form, d, f, describe, path }: { form: ResolvedForm; d
       className={cn("cc-field-row", f.showWhen && "cc-field-conditional")}>
       <div className="cc-setting-copy">
         {path ? <span className="cc-setting-path">{path}</span> : null}
+        {/* Inline flow: the label ends in padding the info button is pulled back over, so it stays with the last word. */}
         <div className="cc-setting-label-line">
-          <FieldLabel id={`${id}-label`} {...(labelFor ? { htmlFor: labelFor } : {})}>
-            {f.label}{dirty ? <span className="cc-setting-edited">{t("web.legacy.forms.edited")}</span> : null}
-          </FieldLabel>
+          <FieldLabel id={`${id}-label`} {...(labelFor ? { htmlFor: labelFor } : {})}>{f.label}</FieldLabel>
           {metadata ? (
             <Popover>
               <PopoverTrigger asChild>
@@ -281,6 +281,7 @@ export function FieldRow({ form, d, f, describe, path }: { form: ResolvedForm; d
               </PopoverContent>
             </Popover>
           ) : null}
+          {dirty ? <span id={editedId} className="cc-setting-edited">{t("web.legacy.forms.edited")}</span> : null}
         </div>
         {help ? <p id={helpId} className="cc-setting-help">{help}</p> : null}
       </div>

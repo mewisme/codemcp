@@ -27,4 +27,3 @@
 .cc-route-stale p { margin: 0; }
 .cc-route-footer { position: sticky; bottom: 0; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding: 10px 0; border-top: 1px solid var(--ds-line); background: var(--ds-bg); }
 .cc-route-footer p { margin-inline-end: auto; }
-.cc-route-note, .cc-route-flag, .cc-route-stale p, .cc-route-footer p { max-width: var(--ds-reading-width); }

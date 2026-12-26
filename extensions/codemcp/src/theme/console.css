@@ -129,6 +129,13 @@ button.cc-row-hit { padding: 0; border: 0; background: transparent; color: inher
   .cc-row > .cc-row-end { grid-column: end; justify-self: end; margin-inline-start: 16px; }
   .cc-row > .cc-row-chevron { grid-column: chevron; justify-self: end; margin-inline-start: 12px; }
   .cc-row > .cc-row-body { grid-column: 1 / -1; }
+  /* Sibling sections of rows share these tracks through their parent, so states line up down the page. Size containment
+     would stop the lists being subgrids, so the parent is the container instead. */
+  .cc-row-groups { display: grid; grid-template-columns: [lead] auto [tile] auto [copy] minmax(0, 1fr) [status] auto [end] auto [chevron] auto; margin-bottom: 8px; container: rows / inline-size; }
+  .cc-row-groups > * { grid-column: 1 / -1; }
+  .cc-row-groups > .cc-rows { grid-template-columns: subgrid; margin-bottom: 0; container: none; }
+  .cc-row-groups:has(> :first-child:is(.cc-section-title, .cc-section-line)) { margin-top: 24px; }
+  .cc-row-groups > :first-child { margin-top: 0; }
   /* A narrow group keeps the state under its object. */
   @container rows (max-width: 520px) {
     .cc-row > .cc-row-status { grid-column: copy; grid-row: 2; margin-inline-start: 0; }
@@ -211,7 +218,7 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .cc-card { border-co
 }
 .cc-empty { display: grid; justify-items: center; gap: 4px; margin: 12px 0; padding: 24px 16px; text-align: center; }
 .cc-empty-title { font-weight: 600; }
-.cc-empty-text { max-width: 52ch; margin: 0; color: var(--ds-text-3); font-size: var(--ds-text-s); line-height: 1.55; overflow-wrap: anywhere; }
+.cc-empty-text { max-width: var(--ds-reading-width); margin: 0; color: var(--ds-text-3); font-size: var(--ds-text-s); line-height: 1.55; overflow-wrap: anywhere; }
 
 /* ---------- Notices ---------- */
 .cc-alert { margin: 4px 0 14px; border: 1px solid transparent; border-radius: var(--ds-radius-l); background: var(--ds-surface-1); padding: 12px 16px; }
@@ -364,7 +371,7 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .cc-alert { border-c
 .cc-settings-editor-heading { display: grid; gap: 4px; min-width: 0; margin: 0 0 10px; }
 .cc-settings-editor-heading-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
 .cc-settings-editor-heading h3 { margin: 0; font-size: var(--ds-text-l); font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
-.cc-settings-editor-heading p { max-width: 88ch; margin: 0; color: var(--ds-text-3); font-size: var(--ds-text-s); line-height: 1.55; overflow-wrap: anywhere; }
+.cc-settings-editor-heading p { margin: 0; color: var(--ds-text-3); font-size: var(--ds-text-s); line-height: 1.55; overflow-wrap: anywhere; }
 .cc-settings-impact { border-radius: var(--ds-radius-s); background: var(--ds-surface-2); color: var(--ds-text-2); padding: 1px 6px; font-size: var(--ds-text-xs); white-space: nowrap; }
 .cc-settings-sections { display: grid; gap: 16px; min-width: 0; }
 .cc-settings-section { gap: 0; min-width: 0; overflow: visible; padding: 0; border: 1px solid var(--ds-line); border-radius: var(--ds-radius-l); background: var(--ds-surface-1); }
@@ -389,10 +396,12 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .cc-alert { border-c
 .cc-field-row:not([data-kind="tags"]):not([data-kind="multiselect"]):not([data-kind="textarea"]) { align-items: center; }
 .cc-field-conditional { padding-inline-start: 12px; border-inline-start: 2px solid var(--ds-line-strong); }
 .cc-setting-copy { display: grid; align-content: center; gap: 2px; min-width: 0; }
-.cc-setting-label-line { display: flex; align-items: center; gap: 4px; min-width: 0; }
-.cc-setting-label-line [data-slot="field-label"] { font-size: var(--ds-text-m); font-weight: 500; line-height: 1.5; overflow-wrap: anywhere; }
+/* Inline flow, so the info button follows the label's last word even after it wraps. The label reserves the button's width
+   and the button is pulled back over it: zero net width, so it can never wrap on its own. */
+.cc-setting-label-line { display: block; min-width: 0; font-size: var(--ds-text-m); line-height: 1.5; }
+.cc-setting-label-line [data-slot="field-label"] { display: inline; padding-inline-end: 24px; font-size: var(--ds-text-m); font-weight: 500; line-height: 1.5; overflow-wrap: anywhere; }
 .cc-setting-edited { margin-inline-start: 6px; color: var(--ds-accent-text); font-size: var(--ds-text-xs); font-weight: 400; white-space: nowrap; }
-.cc-setting-info { flex: none; color: var(--ds-text-3); }
+.cc-setting-info { flex: none; margin-inline-start: -24px; margin-block: -2px; color: var(--ds-text-3); vertical-align: middle; }
 .cc-setting-info:is(:hover, :focus-visible) { color: var(--ds-text); }
 .cc-setting-info svg { width: 13px; height: 13px; }
 .cc-setting-info-popover { width: min(28rem, calc(100vw - 28px)); max-height: min(420px, calc(100dvh - 32px)); overflow-y: auto; gap: 8px; padding: 12px 14px; font-size: var(--ds-text-s); line-height: 1.55; }
@@ -452,6 +461,8 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .cc-alert { border-c
 
 @container form (min-width: 620px) {
   .cc-field-row { grid-template-columns: minmax(16rem, 1fr) minmax(0, 1fr); gap: 24px; }
+  /* A short control takes only what it needs; the label and its help get the rest. */
+  .cc-field-row:is([data-kind="number"], [data-kind="select"], [data-kind="readonly"]) { grid-template-columns: minmax(0, 1fr) fit-content(50%); }
   .cc-field-row[data-kind="boolean"] { grid-template-columns: minmax(0, 1fr) max-content; }
   .cc-field-row .cc-field-controls { justify-items: end; }
   .cc-field-row .cc-field-control-line { justify-content: flex-end; }

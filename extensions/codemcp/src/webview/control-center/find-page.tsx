@@ -43,7 +43,7 @@ export function FindPage({ nav, find, onClose, compact }: { nav: NavGroup[]; fin
   const inGroup = group === undefined ? [] : find.filter((e) => e.group === group && e.action === undefined && !e.id.includes("#"));
 
   return (
-    <div className="cc-find cc-reading mx-auto" onKeyDown={(e) => {
+    <div className="cc-find" onKeyDown={(e) => {
       if (e.key !== "Escape") return;
       e.preventDefault();
       onClose();

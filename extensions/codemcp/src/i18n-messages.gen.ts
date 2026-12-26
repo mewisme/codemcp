@@ -751,7 +751,6 @@ export interface Messages {
   "presentation.connections_page.local_access_is_on": undefined;
   "presentation.connections_page.local_access_needs_attention": undefined;
   "presentation.connections_page.local_access_status": { status: Arg };
-  "presentation.connections_page.local_mcp_actions": undefined;
   "presentation.connections_page.manage": undefined;
   "presentation.connections_page.manage_authentication": undefined;
   "presentation.connections_page.manage_tokens": undefined;

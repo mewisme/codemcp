@@ -116,7 +116,8 @@ export type Block =
   | { t: "status"; status: Badge; aside?: string; text?: string; /** Rarer actions of what the line describes, folded at its end. */ menu?: Button[] }
   /** Which workspace this is: drawn only in a narrow view, where the header has no room for it. */
   | { t: "progress"; value: number; text: string; aside?: string; label: string }
-  | { t: "text"; text: string; tone?: Tone; small?: boolean }
+  /** `wide`: a long paragraph that still uses the whole content width. */
+  | { t: "text"; text: string; tone?: Tone; small?: boolean; wide?: boolean }
   | { t: "banner"; tone: Tone; icon: string; title: string; text?: string; actions?: Button[] }
   | { t: "cards"; label: string; items: Card[] }
   | { t: "metrics"; label: string; items: { label: string; value: string; icon?: string; tone?: Tone }[] }
@@ -147,7 +148,8 @@ export type Block =
   /** The editor of the models each kind of work tries; its Save and Sync answer with `routing.*` messages. */
   | { t: "routing"; view: RoutingView }
   /** An editable form the host described (values, constraints, where each value comes from); never carries a secret value. */
-  | { t: "form"; form: ResolvedForm }
+  /** `bare`: no heading or description over it (the page already says them); the title stays its accessible name. */
+  | { t: "form"; form: ResolvedForm; bare?: boolean }
   /** The draft of a new model profile: provider, name, key. Nothing is written until it is sent. */
   | { t: "endpointCreate"; providers: { id: string; label: string; family: Family; baseUrl: string; builtIn: boolean }[]; selected?: string; cancel: Button; custom: Button; manage: Button }
   /** A saved provider (address and protocol, never a key); `id` is empty for a new one. */

@@ -115,3 +115,18 @@ describe("Named Tunnel token rows", () => {
     expect(tokenButtons(true)).toEqual(["cloudflare.setNamedToken", "cloudflare.removeNamedToken"]);
   });
 });
+
+describe("Local MCP and Quick tabs", () => {
+  it("keeps both copies beside the local endpoint, each with its own action", () => {
+    const blocks = connectionsBlocks(state({ snapshot: live() }), "local", new Map());
+    const card = blocks.find((b) => b.t === "card")!;
+    expect(card.buttons!.map((b) => b.action)).toEqual(["connections.copyUrl", "gateway.copyConnection"]);
+    expect(blocks.filter((b) => b.t === "buttons")).toEqual([]);
+  });
+
+  it("lists no address row while Quick is off", () => {
+    const rows = (s: Snapshot) => connectionsBlocks(state({ snapshot: s }), "quick", new Map()).flatMap((b) => (b.t === "rows" ? b.items.map((r) => r.id) : []));
+    expect(rows(live(view({ quick: { configured: false }, oauthQuick: { configured: false } })))).toEqual(["quick-auth", "quick-limit"]);
+    expect(rows(live())).toContain("quick-address");
+  });
+});

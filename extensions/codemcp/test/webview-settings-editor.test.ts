@@ -1,11 +1,19 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
 import { FORMS } from "../src/ui/forms/registry";
-import type { ResolvedField } from "../src/ui/forms/types";
+import type { ResolvedField, ResolvedForm } from "../src/ui/forms/types";
+import { FieldRow } from "../src/webview/control-center/forms/fields";
+import { formsStore } from "../src/webview/control-center/forms/session";
 import { sectionsForForm } from "../src/webview/control-center/forms/sections";
 import { noticePoints } from "../src/webview/control-center/notice-format";
+
+// The renderer's modules read the page's script tag and listen for its unload at import; there is no page here.
+vi.mock("../src/lib/nonce", () => ({ cspNonce: undefined }));
+vi.hoisted(() => { globalThis.window ??= { addEventListener: () => undefined, setTimeout: () => 0 } as unknown as Window & typeof globalThis; });
 
 const sourceRoot = fileURLToPath(new URL("../src/", import.meta.url));
 const source = (name: string): string => readFileSync(join(sourceRoot, name), "utf8");
@@ -79,6 +87,20 @@ describe("grouped settings editor", () => {
 });
 
 const formId = (id: string): { formId: string } => ({ formId: id });
+
+describe("the info trigger of a field", () => {
+  it("follows the label as its own named button, with the edited marker after it", () => {
+    const field: ResolvedField = { id: "a.flag", kind: "boolean", label: "A long label that wraps", help: "More.", value: false, rev: "1", impact: "live" };
+    const form: ResolvedForm = { formId: "info.test", schemaVersion: 1, title: "T", revision: "1", fields: [field], canSave: true };
+    const d = formsStore.ingest(form);
+    formsStore.setValue(form.formId, field, true);
+    const html = renderToStaticMarkup(createElement(FieldRow, { form, d, f: field }));
+    // The button is a sibling right after the label's end, never inside it, so a click on the label cannot open it.
+    expect(html).toMatch(/A long label that wraps<\/label><button[^>]*aria-label="Details for A long label that wraps"/);
+    expect(html).toMatch(/<\/button><span id="ff-info-test-a-flag-edited" class="cc-setting-edited">/);
+    expect(html).toContain('aria-describedby="ff-info-test-a-flag-edited"');
+  });
+});
 
 describe("status notices and semantic reference tables", () => {
   it("renders separate bullet points for multiple ideas, without breaking version numbers or domains", () => {
