@@ -6,7 +6,8 @@ Every call of `showWarningMessage`, `showInformationMessage`, `showErrorMessage`
 `extensions/codemcp/src`, and what was decided for it. Rule: a question that changes something or exposes something is a
 confirmation dialog (`confirmPick` in `src/ui/flow-vscode.ts`): the title is the question, the detail says what happens and
 what does not, the buttons are Cancel and the one confirming button, Escape or dismissal does nothing. A question with
-several answers is a Quick Pick (`choosePick`, lines in `src/ui/confirm-pick.ts`, Cancel last, `ignoreFocusOut` on). A message
+several answers is a choice (`choosePick`, lines in `src/ui/confirm-pick.ts`, no Cancel line, `ignoreFocusOut` on). On the page
+a choice is a list of radio rows with Apply and Cancel: selecting a row applies nothing. A message
 that only reports an outcome stays a non-modal notification. `{ modal: true }` appears only in `src/ui/flow-vscode.ts`
 (`nativeDialogs`); `test/native-ux.test.ts` fails when it appears elsewhere.
 
@@ -119,7 +120,8 @@ calls of its own, it uses the same `confirmPick` and notification helpers.
 
 | Purpose | Kind | Destructive | User is told | Decision |
 | --- | --- | --- | --- | --- |
-| Operations flows (`choose`, with Cancel as the default) | Quick Pick | stop/deactivate | per flow | Native |
+| Operations flows (stop, stop eligible and deactivate, reconcile, Full Control: `confirm`) | dialog | stop/deactivate | what is stopped or changed; Cancel and one confirming button | QP |
+| Operations flows (deactivate blockers, permission mode: `choose`) | Quick Pick | no (a choice; Escape does nothing) | per flow | Native |
 | Flow `info` / `warn` | notification | no | outcome | Kept |
 | Approval question (`createWebviewPanel`, only for `ui.approve`, i.e. policy `ask`) | themed page | allows an effect | the exact command, content or code, who asks, where, what runs it, a countdown; no notification or Quick Pick comes first | Page; Escape and closing deny; auto decisions never open it |
 | Read-only previews (`TextDocumentContentProvider` `codemcp-approval:`, `showTextDocument` / `vscode.diff` beside the page) | editor | no | the same text, read-only; closing one never decides | Opened only by the page's Open in Editor / Open Diff buttons |
@@ -233,8 +235,4 @@ Every button of the Browser page (Profiles, Sessions, Settings) is a command tha
 
 ## `src/ui/browser-viewer-vscode.ts`
 
-The viewer is a dedicated editor tab (`codemcp.browserViewer`), created only for a session the Browser page listed. It shows no prompt of its own; the only notification is that the viewer is not part of a `--legacy` build.
-
-| Purpose | Kind | Destructive | User is told | Decision |
-| --- | --- | --- | --- | --- |
-| The viewer is not part of the legacy build (`showWarningMessage`) | notification | no | why nothing opened | Kept |
+The viewer is a dedicated editor tab (`codemcp.browserViewer`), created only for a session the Browser page listed. It shows no prompt or notification of its own.

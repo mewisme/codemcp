@@ -9,6 +9,17 @@ restrictively, or could not be reviewed: never installed). All licences are MIT.
 changes are in `extensions/codemcp/src/components/registry/PROVENANCE.md`; `test/webview-registry-usage.test.ts` keeps the adoption honest.
 Vendored items are listed individually; other items are grouped by reason.
 
+## CodeMCP Design System
+
+- `src/theme/tokens.css`: every colour, radius, control height, type size, motion time and the float shadow, as `--ds-*`
+  on `body`, one set per theme kind. High contrast maps them all to the editor theme. No other stylesheet names a colour.
+- `src/theme/globals.css`: maps the shadcn variables onto those tokens. `console.css`: Control Center, decision pages and
+  viewer. `sidebar.css`: the sidebar view.
+- Structure comes from type, spacing and hairlines. Cards are only for settings groups; only floating layers cast a shadow.
+- The solid accent is for what commits something (form save, dialog, decision, activate). A next step inside a page is a
+  soft tint (`console.css`, "Button weight"); in the sidebar it is a text action on the row's second line.
+- Screens are checked in a real window with `integration-tests/visual/*.mjs`, in light, dark and high contrast.
+
 ### Brand mark
 
 The Control Center, sidebar and approval/consent page headers show the CodeMCP Monogram 06 Regular variant (High Contrast under high-contrast themes), selected by CSS on the body theme class. The variant rules for every surface are in [`assets/branding/README.md`](../../assets/branding/README.md).
@@ -67,7 +78,7 @@ Morphicons (not a registry): npm package `morphicons` 2.0.2, MIT, https://github
 | used | item, progress | webview/control-center/blocks.tsx: `list` rows are `Item`s (ItemRow); a pending download with a measured size shows `Progress` (host `Item.progress`, runtimes-page.ts pendingItems; never drawn without a real total) |
 | used | tabs | webview/control-center/blocks.tsx: the host `tabs` block (tools and data pages, route navigation) |
 | used | toggle-group, toggle | webview/control-center/blocks.tsx: the host `filters` block is a single-choice group (`ToggleGroup type=single`; items are `role=radio`) |
-| used | resizable | webview/control-center/split-block.tsx: the master/detail splitter from 48rem of container width (keyboard: arrows, Home, End); narrower the panes stack |
+| used | resizable | webview/control-center/split-block.tsx: the master/detail splitter on pages from 860 px (keyboard: arrows, Home, End); narrower, the details expand under the selected row |
 | used | tooltip | webview/control-center/App.tsx (full text of a truncated navigation label, only when it is cut) and forms/fields.tsx (icon-only tag remove button) |
 | used | skeleton, spinner | webview/control-center/App.tsx (before the first host snapshot) and forms/form-block.tsx (Save pending: Spinner); no fake progress |
 | used | command, dialog | through other ui components: installed (Radix) |

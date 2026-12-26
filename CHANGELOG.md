@@ -4,7 +4,6 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 
 ## Unreleased
 
-- CodeMCP has a new logo, the Monogram, on the Marketplace listing, the Activity Bar, editor tabs, the Control Center header and the documentation, with matching light, dark and high-contrast versions.
 ## 0.5.0 - 2026-12-24
 
 ### Added
@@ -18,6 +17,10 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 - **Opt-in telemetry and support reports**: setting `codemcp.telemetry.enabled` (off by default; one modal question in a release build, and VS Code's own telemetry switch must allow it too) lets the gateway send anonymous counts to the maintainer: runtime start/stop, one `operation.completed` per tool (name, category, outcome code, duration), approvals, install, bootstrap and lost-link events, with a random install id and never content, paths, arguments, URLs or names. **CodeMCP: Send Support Report...** builds a metadata-only zip, opens it in the editor for you to read, then sends or saves it. Builds without `CODEMCP_TELEMETRY_URL` / `CODEMCP_DIAGNOSTICS_URL` never send. See `docs/guides/telemetry-and-support-reports.md`.
 - **Known providers for model endpoints**: adding an endpoint now offers OpenRouter, OpenAI, Anthropic, DeepSeek, Google Gemini, Mistral, xAI and Groq with the address and protocol filled in, so only the API key is asked. Any other API is added by address as before.
 - **Python when the machine has none**: if no usable Python 3.9 to 3.14 is found (configured, active environment, project `.venv`, system), CodeMCP downloads CPython from the `astral-sh/python-build-standalone` releases, verifies it like its other downloads and keeps it up to date. It follows `codemcp.assets.autoDownload` and `codemcp.eval.python.enabled`, and has its own section on Runtimes & Assets.
+- **Bearer tokens you manage**: a new **Bearer tokens** tab on Authentication creates a token per application with its own permissions (`read` by default), connections (local, Quick Tunnel) and expiry (24 hours by default, 7 or 30 days or a date). The value is shown once and only its hash is stored. Lower rights, revocation and expiry apply to open sessions at once; widening access asks first; each token has its own audit identity. The older system token keeps working until you disable it on the same tab. See `docs/connections/local-http.md`.
+- **Saved providers and model routing editor**: model endpoints are now profiles made from built-in or your own saved providers (a custom gateway can be saved without a key); models are found automatically when a key is added or replaced, with the reasoning-effort levels the provider reports, and the sync state and time are shown. One editor sets up to 8 models per kind of work with their order and effort, and removing a profile first lists what it affects.
+- **Activity panel**: the status chip in the Control Center header opens a live panel with the gateway, workspace, permission mode, connection, sign-in, running work and what is waiting for you.
+- **Code Mode source view**: an `execute` call in Activity shows its code with long string literals folded, and opens the code, input or output in an editor.
 
 ### Changed
 
@@ -26,6 +29,19 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 - Because code mode is the default, connected MCP clients must reconnect after updating; set `codemcp.mcp.mode` to `direct` if a client needs every tool listed.
 - The docs no longer say "no telemetry": it exists, is off by default and is described in the new guide.
 - Downloaded programs on the latest channel (Camoufox, Bun, Python) are now updated on their own, also in a window that stays open, and only the version in use is kept: an older one is deleted once nothing runs it (on macOS and Linux an older browser stays for a day).
+- CodeMCP has a new logo, the Monogram, on the Marketplace listing, the Activity Bar, editor tabs, the Control Center header and the documentation, with matching light, dark and high-contrast versions.
+- The three sidebar trees are one compact view: the workspace and its state first, chat tasks grouped by what needs you, and accounts as short rows with one next step. Secondary actions are in row menus.
+- **Control Center layout**: pages are between 640 and 1440 pixels wide and centred; a narrower editor scrolls them sideways. In lists with details (Permissions, Plans, Chat tasks, operations) the details open right under the chosen row on pages narrower than 860 pixels, and beside the list from there.
+- **Authentication method**: choosing OAuth, bearer token or no authentication is now the only switch (no separate Enable and Disable); the previous method stays until the gateway confirms the change.
+- **Dialogs**: questions with several answers, such as choosing a workspace, are radio lists applied with **Apply**; confirmations focus Cancel first and a click outside never approves.
+- **Model routing and effort**: an empty list for a kind of work now lets the gateway choose the models, and a saved effort level that cannot be verified for its model is no longer sent. Existing `endpoints.json` files, profiles, keys and routing load unchanged.
+- **Permissions**: *Compare modes* is gone. Each mode shows what it allows in its own details, the mode in use is marked apart from the one you are looking at, and only **Switch to** changes it.
+- A new look for the Control Center, approval pages and browser viewer: warm neutral colours with one restrained accent in light and dark, tighter spacing, fewer boxes and quieter buttons.
+- The Control Center's side navigation is replaced by one header with Overview and the Work, Access, Integrations and System menus, plus a "Find a page" search over every page and section. Pages are reorganized around what needs you: rows instead of wide tables, list-and-detail for tasks and plans, and one primary action per screen.
+- Commands sit where they apply: page actions beside the title, a section's actions beside its tabs (folding into a menu, then a tab picker, when space runs out), and Save and Cancel in a header that stays in sight while settings have changes. Telegram pairing shows the QR code beside the code and link; accounts and notification settings unfold one person at a time; direct on/off choices are switches.
+- Code, output, logs and diffs use one viewer with syntax colours, line numbers, a wrap toggle and Copy of the original text. An approval shows identical code once.
+- Icons are Lucide drawings built into the pages instead of the editor's icon font.
+- **One sidebar view**: the Workspace, Chat Tasks and Accounts trees are now a single CodeMCP view with the next step of each item as a button and every other action in its menu.
 
 ### Fixed
 
@@ -37,6 +53,7 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 ### Removed
 
 - **Roll Back** for downloaded programs (button and command), and the setting `codemcp.assets.maxCacheSizeMB`: older versions are no longer kept.
+- The previous hand-written Webviews and the rollback build and package option that shipped them; only the React interface is built.
 
 ## 0.4.0 - 2026-12-17
 

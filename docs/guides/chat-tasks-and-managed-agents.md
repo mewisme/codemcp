@@ -63,7 +63,7 @@ private storage (never inside the project).
 first three, `input_required` for the two waiting states, `completed` for `idle` and `completed`, `cancelled`, and
 `failed` for the rest.
 
-### The person's flow (Chat Tasks view)
+### The person's flow (Chat Tasks)
 
 1. **Open private chat** (a waiting task): a new tab opens in the browser backend you chose; the page is checked for the
    privacy mode; you re-check after switching it, or explicitly choose an ordinary chat.

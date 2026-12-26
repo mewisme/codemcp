@@ -31,7 +31,7 @@ Ba backend web tự động hóa một trang chat consumer. Điều khoản củ
 | How agents are placed | **Agents running at once** (1–4), **Helper agents** (chế độ gợi ý của `agent_fanout`: Automatic, Conservative, Aggressive, Off), **Agents that name a backend may fall back**, **Guard unclaimed sessions** | Set agents at once, Set helper agents, bật/tắt từng mục |
 | Paths agents may never touch | danh sách mẫu kiểu gitignore của chủ sở hữu (ví dụ `secrets/**`, `**/*.pem`) mà không agent nào được đọc hay ghi, bất kể policy | Deny a path, Stop denying a path |
 | Model endpoints | mỗi endpoint: nhà cung cấp, giao thức, địa chỉ, timeout, **tài khoản** (sức khỏe: Healthy, Cooling down, no key), **model** (tìm thấy ở nhà cung cấp hoặc do bạn thêm, kèm context size, câu trả lời lớn nhất và khả năng: tools, images, thinking) | Test, Find models, Add a model, Add an account, Edit, Remove; theo tài khoản: Set key, Remove key, Remove account |
-| Default models by kind of work | với công việc `light`, `coding`, `reasoning`, `multimodal`: các model được thử theo thứ tự, và effort mặc định | Set models, Set default effort |
+| Default models by kind of work | với công việc `light`, `coding`, `reasoning`, `multimodal`: các model được thử theo thứ tự, và effort mặc định | Tab Routing: trình sửa model (tìm, thứ tự, effort, Lưu định tuyến), Set default effort |
 | Budget per agent | mặc định của agent `model-api`: số request tới model, tool call, token, số giây chạy | Set budget |
 
 Xác nhận, ô nhập và lựa chọn được hỏi dưới dạng dialog ngay trên trang khi bạn bắt đầu ở đó, và dưới dạng Quick Pick hoặc Input Box của editor khi bắt đầu từ Command Palette (**CodeMCP: Enable Agent Backend**, **Add Model Endpoint**, ...). Mọi thao tác xóa đều hỏi trước.
@@ -52,14 +52,48 @@ Khi một agent web còn đang kết nối (nó phải gọi `agent_claim` trư�
 
 ## Thiết lập một model endpoint
 
-1. **Add an endpoint**: chọn một nhà cung cấp (**OpenRouter**, **OpenAI**, **Anthropic**, **DeepSeek**, **Google Gemini**, **Mistral**, **xAI**, **Groq**) thì chỉ cần nhập key; id, giao thức, địa chỉ và tài khoản `main` được điền sẵn, địa chỉ vẫn đổi được sau. Với API khác, chọn **Nhà cung cấp khác…** rồi nhập một id ngắn (chữ thường, chữ số, dấu gạch ngang), giao thức (**OpenAI-compatible Chat Completions**, **OpenAI-compatible Responses** hoặc **Anthropic-compatible Messages**) và địa chỉ gốc, ví dụ `https://api.example.com/v1`. Bắt buộc `https` (`http` thường chỉ cho địa chỉ của chính máy này); không user name, mật khẩu, query hay fragment trong địa chỉ; redirect không bao giờ được theo. Bạn thêm **tài khoản đầu tiên** ngay trong bước này, kèm nhãn.
-2. **Set key** cho từng tài khoản. Key được gõ trong ô ẩn, lưu trong secret storage của editor và chỉ gửi vào bộ nhớ gateway; không bao giờ hiện lại, không bao giờ ghi vào settings, project, log hay view. Gateway restart thì quên và editor gửi lại khi liên kết. Header phụ (tên ở endpoint, giá trị là bí mật) hoạt động tương tự. Đổi địa chỉ sẽ hỏi trước khi key được gửi tới địa chỉ mới.
-3. **Find models** hỏi endpoint nó phục vụ model nào (OpenAI và Anthropic có liệt kê; phần họ không báo thì để unknown), hoặc **Add a model** bằng tay với context window, câu trả lời lớn nhất và khả năng (tools, images, thinking). Không có gì được giả định về model bạn chưa đăng ký. Model nhà cung cấp liệt kê sẽ quay lại ở lần Find models sau.
-4. **Test the endpoint** kiểm tra địa chỉ và key bằng một request không gửi prompt.
-5. **Set models** cho từng loại công việc (`light`, `coding`, `reasoning`, `multimodal`): các model theo thứ tự ưu tiên, và effort mặc định. `workload` của spawn chọn danh sách; `model` và `effort` của nó ghi đè.
-6. **Bật backend `model-api`**, check readiness, rồi quyết định **scope limit** (mặc định `read`; nâng lên sẽ hỏi trước) và **budget** (số request tới model, tool call, token và thời gian chạy mỗi agent; mặc định 30, 100, 1 000 000 và 20 phút).
+Một **profile** là một địa chỉ API cùng các tài khoản và model của nó (gateway và file cấu hình gọi là *endpoint*).
+**Provider** là tên, giao thức và địa chỉ dùng lại được để tạo profile; provider không bao giờ giữ key. **Tài khoản** là một
+key. Mở **Model endpoints** từ backend Model API (có liên kết quay lại).
 
-Với nhiều tài khoản trên một endpoint, request đi vào tài khoản khỏe đầu tiên còn chỗ (mỗi tài khoản có giới hạn request đồng thời riêng). Rate limit đưa tài khoản đó vào cooldown, trang có hiển thị.
+1. **Add profile**: chọn provider có sẵn (**OpenRouter**, **OpenAI**, **Anthropic**, **DeepSeek**, **Google Gemini**,
+   **Mistral**, **xAI**, **Groq**), một provider bạn đã lưu, hoặc **Custom gateway**. Provider có sẵn cần API key trước khi
+   tạo bất cứ thứ gì; hủy thì không để lại gì. Custom gateway hỏi tên, giao thức (**OpenAI-compatible Chat Completions**,
+   **OpenAI-compatible Responses** hoặc **Anthropic-compatible Messages**) và địa chỉ gốc như `https://api.example.com/v1`,
+   và lưu được khi chưa có key: profile khi đó **cần key** và chưa tham gia định tuyến. Bắt buộc `https` (`http` thường chỉ
+   cho địa chỉ của chính máy này); không user name, mật khẩu, query hay fragment; redirect không bao giờ được theo.
+2. **Provider đã lưu** (**Manage providers**): custom gateway vẫn còn trong danh sách chọn kể cả khi profile cuối cùng đã bị
+   xóa, và sửa hoặc xóa được ở đó. Profile giữ bản sao riêng của provider đã tạo ra nó, nên đổi hay xóa provider không bao
+   giờ đổi profile hay chuyển key.
+3. **Key** được gõ trong ô ẩn, lưu trong secret storage của editor và chỉ gửi vào bộ nhớ gateway; không bao giờ hiện lại,
+   không ghi vào settings, project, log hay view. Gateway restart thì quên và editor gửi lại. Header phụ (tên ở profile, giá
+   trị là bí mật) cũng vậy. **Đổi địa chỉ hoặc giao thức của profile** sẽ hỏi trước, xóa key và giá trị header của nó, rồi
+   yêu cầu nhập lại cho địa chỉ mới.
+4. **Model được tìm tự động** sau khi thêm hoặc thay key, mỗi tài khoản dùng key của chính nó. Trang cho biết key đã lưu
+   nhưng chưa gửi, đã gửi, đang tìm model, sẵn sàng hay lỗi, và lần đồng bộ cuối. Danh sách được cache 24 giờ;
+   **Refresh models** hỏi lại. Sau lỗi mạng hoặc rate limit danh sách cũ vẫn giữ (đánh dấu đã cũ); sau lỗi key hoặc quyền
+   thì bị bỏ. Model không được gửi qua tài khoản không dùng được nó. **Add a model** bằng tay với context window, câu trả
+   lời lớn nhất, khả năng (tools, images, thinking) và các mức effort bạn đã kiểm chứng với provider (để trống: chưa rõ;
+   `none`: model không nhận effort).
+5. **Test the endpoint** kiểm tra địa chỉ và key bằng một request không gửi prompt.
+6. **Set models** (**Configure routing**): với mỗi loại công việc (`light`, `coding`, `reasoning`, `multimodal`) tìm trong
+   các model khả dụng, thêm tối đa 8 cặp profile/model, sắp thứ tự bằng nút di chuyển, chọn effort từng cái rồi **Save
+   routing**; **Cancel** bỏ thay đổi. Lưu bị từ chối nếu định tuyến đã bị đổi ở nơi khác trong lúc đó. Danh sách trống nghĩa
+   là gateway chọn: model bạn đã định tuyến cho loại việc khác, model thêm bằng tay, rồi model trong danh sách được biết là
+   nhận tools. `workload` của spawn chọn danh sách; `model` và `effort` của nó ghi đè.
+   **Effort** mặc định là **Auto** và chỉ đưa ra các mức model được biết là có. Effort mặc định chỉ áp dụng cho model nhận
+   nó; còn lại provider tự quyết. Mức đã lưu mà model không có, hoặc chưa rõ model có hỗ trợ không, bị gắn cờ để xem lại và
+   không được gửi.
+7. **Bật backend `model-api`**, check readiness, rồi quyết định **scope limit** (mặc định `read`; nâng lên sẽ hỏi trước) và
+   **budget** (số request tới model, tool call, token và thời gian chạy mỗi agent; mặc định 30, 100, 1 000 000 và 20 phút).
+
+Với nhiều tài khoản trên một profile, request đi vào tài khoản khỏe đầu tiên còn chỗ (mỗi tài khoản có giới hạn request đồng
+thời riêng). Rate limit đưa tài khoản đó vào cooldown, trang có hiển thị. **Remove profile** liệt kê trước các tài khoản, key,
+model nhập tay và mục định tuyến bị ảnh hưởng; provider đã lưu được giữ, và secret không xóa được khỏi editor sẽ được liệt
+kê kèm nút thử lại.
+
+**Khi nâng cấp.** `endpoints.json`, profile, key và định tuyến sẵn có vẫn được đọc nguyên vẹn. Hai điểm khác: danh sách trống
+của một loại công việc giờ để gateway chọn, và mức effort đã lưu nhưng không kiểm chứng được cho model sẽ không còn được gửi.
 
 ## Account của một backend web
 

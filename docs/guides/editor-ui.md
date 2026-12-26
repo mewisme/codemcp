@@ -2,7 +2,7 @@
 
 **Language:** English · [Tiếng Việt](../vi/guides/editor-ui.md).
 
-CodeMCP is operated from the editor: three native sidebar views, the **Control Center** (one editor tab), Quick Picks,
+CodeMCP is operated from the editor: one sidebar view, the **Control Center** (one editor tab), Quick Picks,
 Quick Pick confirmations, the status bar and Settings. There is no CLI, TUI or admin website. The threat model of the Control Center page is in
 [security](../concepts/security.md#control-center-forms).
 
@@ -10,44 +10,51 @@ Quick Pick confirmations, the status bar and Settings. There is no CLI, TUI or a
 provider's chat, send the prompt yourself and paste the reply back; every surface that mentions chat tasks says so, and
 nothing is labelled automatic.
 
-## Sidebar (Activity Bar → CodeMCP): three views
+## Sidebar (Activity Bar → CodeMCP)
 
-| View | Rows | What you can do |
+One view, drawn by CodeMCP, that follows the editor's theme. The header opens the Control Center; its menu has Refresh,
+Show operations, Choose workspace, Set permission mode, Stop eligible & deactivate (when this window holds the workspace),
+Copy diagnostics, Settings and About.
+
+| Section | Shows | What you can do |
 | --- | --- | --- |
-| Workspace | the workspace and whether it is active here, in another window or not at all; the gateway (`Ready`, `Ready, limited`, `Starting…`, `Reconnecting…`, `Unavailable`, `Stopped`); **Managed agents** (once the gateway has reported: its state and how many run); **Permissions** (the current mode); **Operations** (what is running and how many approvals wait); **Open Control Center** | title bar: Activate Here / Deactivate, Reconcile (only when blocked), Control Center; menu: Choose Workspace, Copy Diagnostics, Settings; gateway row menu: Copy Local MCP Connection, Restart Gateway… |
-| Chat Tasks | one row per chat task: its purpose (sanitized, truncated), what it waits for, provider; tasks that need you come first and show the next step as a verb row under them | Open chat, Paste reply, Sign in (when sign-in is needed), Copy prompt, Cancel…, Start again…, Show reply |
-| Accounts | the sign-in of ChatGPT Web and Gemini Web with one short state; the browser row; a verb row (`Sign in`, `Done signing in`, `Check sign-in`, `Sign in again`) while a step is open | Sign in, Done signing in, Check sign-in, Disconnect, Forget sign-in data…; browser row menu: Test, Close all sessions |
+| Workspace | the workspace and whether it is active here; the gateway, authentication and managed agents (once reported), the permission mode, and what is running or waiting for approval | **Activate here** or **Reconcile** as a button when that is the next step; Deactivate as an icon; the row menus: Choose workspace, Local MCP HTTP on/off, Copy connection, Restart gateway, OAuth review/clients/URL, Show managed agents, Change mode |
+| Chat Tasks | tasks grouped into *Needs attention*, *Active* and *Recent*: purpose, state, provider and attempt. With no task, one short line and a help button | the next step beside the state (Open chat, Paste reply, Sign in, Start again, Show reply); the row menu adds Copy prompt and Cancel… |
+| Accounts | the sign-in of ChatGPT Web and Gemini Web and the browser | Sign in, Done signing in or Check sign-in beside the state; the row menu: Sign in again, Disconnect, Forget sign-in data…, Test browser, Close all sessions |
 
-Clicking a status row **only opens the matching Control Center page**. No row restarts, cancels, disconnects, forgets,
-signs in or deletes; those are verbs with their own confirmation.
-
-Empty and failed states say why and what to do (`No chat tasks yet` with a link to how they work; `Chat tasks unavailable`
-with the reason; `Gateway unavailable` instead of any account state when the gateway is not attached).
+Row menus appear on hover and keyboard focus (always where there is no hover) and also open on right-click. Clicking a
+row **only opens the matching Control Center page**. No row restarts, cancels, disconnects, forgets, signs in or deletes;
+those are separate actions with their own confirmation. Failed states say why (`Chat tasks unavailable` with the reason;
+`Gateway unavailable` instead of any account state when the gateway is not attached).
 
 ## Control Center (`CodeMCP: Open Control Center`, or the status bar item)
 
 One tab per window; opening it again reveals it. Reloading the window, or switching away from the tab, restores the section and any
-**non-secret** edits that were not saved yet (a typed secret is never kept). The navigation has three groups: **Core** (Overview,
-Operations, Permissions, Plans, Connections, Authentication), **Integrations** (Agents, Backends, Browser, Telegram) and **Advanced** (Settings,
-Runtimes & Assets, Tools & Data, Diagnostics). The status chips above the page truncate instead of widening it, and the page has no horizontal scroll down to a very narrow editor group. Vocabulary: *CodeMCP* is the extension and its runtime, an *MCP client* is a caller, a *backend* is where a managed agent runs, an *account* is the sign-in of a web
+**non-secret** edits that were not saved yet (a typed secret is never kept). One header holds the workspace (press it to pick a window), **Overview**, the menus **Work** (Operations, Agents, Plans, Tools & data), **Access** (Connections, Authentication, Permissions), **Integrations** (Agent backends, Browser, Telegram) and **System** (Runtimes & assets, Diagnostics, Settings, What's new, About), a search button and the gateway state. **Find a page** searches every page and section; arrow keys move, Enter opens, Escape closes. Pages are 640 to 1440 px wide and centred; a narrower editor scrolls the page sideways (dialogs, the sidebar, approval pages and the live viewer use their real width). When translated labels would not fit, the menus become a **Pages** button. Lists with details keep a resizable split while there is room; on pages narrower than 860 px the details open directly under the chosen row (one at a time, and it can be collapsed). Vocabulary: *CodeMCP* is the extension and its runtime, an *MCP client* is a caller, a *backend* is where a managed agent runs, an *account* is the sign-in of a web
 backend (ChatGPT Web, Gemini Web), a *chat task* is the workflow you carry out by hand, a *browser* is a runtime adapter.
 
 | Destination | Shows | Actions |
 | --- | --- | --- |
 | Overview | the workspace, the gateway, the permission mode, running and blocking operations, approvals waiting, connection health, one next step, and links to every other page | Activate here / Deactivate, Choose workspace, Open chat tasks |
 | Operations | a table of everything CodeMCP runs for this workspace (tool calls, processes, test runs, debug sessions, browser sessions, chat tasks, code kernels and cells, program downloads): caller, how it arrived, state, duration, whether a stop was requested or confirmed; filters by kind and state; what blocks Deactivate; approvals waiting (metadata only); the newest execution logs with kind, state, size and age ([guide](permissions-and-operations.md#execution-logs)) | Stop… (per row; a disabled Stop says why), Open log (per row that has a log), Stop eligible & Deactivate…, Clean up completed terminals, Clear logs of this workspace / of all workspaces, Reconcile workspace… (unknown outcomes only) |
-| Permissions | the five modes as a radio group, a matrix of what each mode does per category (words, not colour), what no mode changes, the current mode's meaning | choose a mode (Full Control asks you to confirm), Reset to Ask for Approval |
+| Permissions | the five modes as a radio group; the details of each say what it allows per category (words, not colour), and the mode in use is marked apart from the one you are only looking at; what no mode changes | **Switch to** a mode (Full Control asks you to confirm), Reset to Ask for Approval |
 | Plans | the work plans of this workspace (status, revision, approval, progress, a badge for plans waiting for your review); for the chosen plan the Markdown source, the ledger (locked decisions, open items with the blocking ones marked, risks, sources, the step graph), lint errors and warnings, the history and the implement prompt; and the **Plan Mode sessions** table (which MCP sessions are in plan mode, when each expires) ([tools](../reference/tools.md#plan-mode)) | Review… (opens the review page: the full plan, ledger, lint, diff against the previous approval and both hashes; Approve, Approve and end that session's plan mode, Send back with a comment, Close), Edit in editor (`codemcp-plan:` document, saves are compare-and-swap), Lock decision, Comment, Archive, Delete…, Copy Implement Prompt, End a plan mode session, Enroll a session as a main agent. Approving is possible only here: no tool, Telegram answer or session grant can approve a plan |
 | Chat Tasks | the manual-workflow note first, filters (All, Needs you, In progress, Blocked or failed, Finished), the task list, and for the chosen task its status, provider, chat mode, attempt, parent, whether a reply is stored (never its text), and the four steps of a chat task | Open chat, Copy prompt, Paste reply, Sign in, Cancel…, Start again…, Show reply (opens it as untrusted text in an editor) |
 | Managed Agents | the tree of managed agents with a state word and meaning each, and for the chosen agent its backend and current route, failover history, usage, attempts, progress, journal, the canonical result and, separately and folded, the last visible reply of a chat page; a per-backend readiness table that links to the Agent backends page | Cancel agent, Copy result, Open in Operations, Open Agent backends |
 | Agent backends | where managed agents may run, and nothing else: one card per backend (ChatGPT Web, Gemini Web, Model API) with its state, capacity and scope limit and, on a web backend, its **account** (sign-in state, when it was last verified, and for ChatGPT the privacy mode its chats use), the readiness checks, the failover order, how agents are placed (agents at once, helper agents, fallback for named backends, the guard for unclaimed sessions), paths agents may never touch, the model endpoints with their accounts and models, the default models by kind of work and the budget per agent ([guide](agent-backends.md)) | Enable, Disable, Check readiness, Sign in, Done signing in, Check sign-in, Disconnect, Forget sign-in data…, Set scope limit, Set budget, Move up / down, Set agents at once, Set helper agents, Deny a path, Add / Edit / Test / Remove an endpoint, Find models, Add a model, Add an account, Set key, Set models, Set default effort |
 | Browser | the Camoufox hub in four tabs: **Overview** (the program's real state, counts), **Profiles** (tool profiles, who may use them, their mode; agent-backend profiles read-only), **Sessions** (owner, mode, tabs, live views) and **Settings** (engine, mode of private sessions, limits); see [Browser tools](browser.md) | Create / delete a profile, Give access / Take access away, Change the mode, Open the viewer, Close a session or tab, Restart in the other mode, Use Camoufox, Test |
 | Connections | how a client or a hosted service reaches CodeMCP: one row per transport (OpenAI Secure Tunnel, Cloudflare Named, Cloudflare Quick, Local MCP) with its real state and one **Configure** action; each opens its own screen with the form that edits it (see Forms) | Test connection, Reconnect, Start/Stop Quick, Copy connection (asks first) |
-| Authentication | OAuth for MCP clients, separate from the transports: **Overview**, **Authorized clients**, **Configuration** and **Diagnostics** as sections of one page (see below) | Enable/Disable, Copy MCP URL, Run discovery check, Review pending connection…, Revoke…, Set HTTPS URL… |
+| Authentication | who may reach CodeMCP, separate from the transports, in tabs: **Sign-in**, **Bearer tokens**, **Requests**, **Authorized clients**, **Client IDs**, **Connection settings** and **Diagnostics** (see below; [bearer tokens](../connections/local-http.md#bearer-tokens)) | Choose the method, Copy MCP URL, Run discovery check, Review pending connection…, Revoke…, Set HTTPS URL…, Create / edit / revoke / delete tokens |
 | Runtimes & Assets | what `execute` runs on: Bun (channel, installed release, size, verification as recorded, download progress, offline and rate-limit warnings), Python (version and source, no path), grammar summary, active kernels without code or owners, running downloads, what is unavailable and why, the runtime settings and the trust notes ([guide](runtimes-and-assets.md)) | Retry, Reinstall…, Roll back…, Clean up…, Cancel download, Stop… and Reset… per kernel |
 | Settings | every editable `codemcp.*` setting in one searchable page, grouped; each shows its default, where its value comes from and what saving does; the three deprecated keys are listed read-only | Save, Cancel, Reset to default per field |
 | Diagnostics | every check with its state, expected fallbacks, versions, protocol, bind address (loopback), tool count, recent requests | Copy diagnostics, Refresh, Settings, Restart gateway… |
 | Tools & Data | Activity & Approvals (the live call history: search, filters, per-call input, output, changes and timeline, capture settings, export and clear; plus the approval queue and decisions, see [Activity and call history](activity-and-call-history.md)), Reviews & Experiments, **Changes** (recorded edits by caller with evidence, unsaved and untracked marks, and commit drafts with how many hunks are own, another caller's, to review or unattributed), **Capabilities** (a read-only inventory grouped as Connections, Authentication, Tools, Capabilities, Agents and Operations, each with its source and, when it is not fully available, why), Skills, Memory | Manage memory…, Open the live log, Diff (opens the editor's own HEAD ↔ working tree comparison of a listed file) |
+
+**Activity.** The status chip in the header opens a small live panel over the current page: gateway, workspace, permission mode,
+connection, sign-in method, running operations and what is waiting for you (approvals, connection requests, plans to review,
+Telegram pairings), with links to Permissions, Sign-in and Diagnostics and a button to activate the workspace when none is
+active. Failures come first, the chip names the worst one and keeps a warning while the permission mode is elevated, and a
+source that did not answer is said to be unknown or incomplete, never "nothing". Escape or a click outside closes it.
 
 Opening the Control Center never starts a browser, a sign-in or a network request. A page fetches only the facts it shows.
 
@@ -95,19 +102,22 @@ OAuth is one more way an MCP client reaches CodeMCP, on its own HTTPS origin. Th
 approve each client once; the server side is described in `docs/connections/oauth.md`. Nothing here starts a tunnel: choosing OAuth only
 configures CodeMCP, and the page shows the local address your own tunnel or proxy must route to.
 
-**Control Center → Authentication.** Sections: *Overview*, *Authorized clients*, *Configuration* (mode, HTTPS URL), *Diagnostics* (discovery checks, advanced facts, troubleshooting). The overview keeps two facts apart: **discovery** (CodeMCP's own self-test of its metadata and endpoints) and **client authorization** (a real client that signed in and was approved). It reads *Discovery checks passed · Client authorization not verified* until a client has been approved, and a failure the gateway reports (for example `invalid_client`) stays visible as that failure.
+**Control Center → Authentication.** *Sign-in* holds the method and what goes with it; *Requests* and *Authorized clients* the connections; *Connection settings* the HTTPS URL and tunnel; *Diagnostics* the discovery checks, advanced facts and troubleshooting. OAuth details and actions show only while OAuth is selected and on. It keeps two facts apart: **discovery** (CodeMCP's own self-test of its metadata and endpoints) and **client authorization** (a real client that signed in and was approved). It reads *Discovery checks passed · Client authorization not verified* until a client has been approved, and a failure the gateway reports (for example `invalid_client`) stays visible as that failure.
 
 - *Status badge*: Ready, Not configured, Needs an HTTPS URL, Off, Starting…, Unreachable, awaiting approval, Error, or Unknown
   when the gateway has not said. **Ready** appears only when the gateway reports `ready` and the last self-test, if there was
   one, passed; otherwise the badge says the test failed.
-- *Authentication mode* (radio group): **OAuth (recommended for remote clients)**, **Bearer token (all connections)**, **No authentication
-  (local dev only — loopback only)**. No authentication asks for an explicit confirmation that states the risk, is refused by
-  the gateway while a tunnel or OAuth origin is configured, lasts only until the gateway restarts, and shows a warning banner on
-  the page and an **Authentication** row in the sidebar while it is active. Switching back to a bearer token needs no confirmation.
-- *Buttons*: **Enable** / **Disable**, **Use my own HTTPS URL…** / **Change my own HTTPS URL…** (an Input Box; an https origin only, checked
-  like the gateway; empty hands the address back to CodeMCP, which uses the Named Tunnel in OAuth mode or a Quick Tunnel), **Copy MCP URL** (disabled, with the reason as text, until the state is Ready or awaiting approval; it
-  copies the public MCP URL and nothing secret), **Run discovery check** (each check as Passed or Failed, never raw JSON; it does not prove a client can sign in), **Review
-  pending connection…** when a request waits. Changing the HTTPS URL says first that every authorized client stops working.
+- *How MCP clients authenticate* (radio group): **OAuth**, **Bearer token** and **No authentication**. Choosing one is the only
+  switch: there are no separate Enable/Disable buttons. A change that matters asks first (turning OAuth on or off, no
+  authentication, which states the risk); the previous method stays selected until the gateway confirms, and a failure keeps
+  it and offers **Retry**. No authentication is refused while a tunnel or OAuth origin is configured, lasts only until the
+  gateway restarts, and shows a warning banner on the page and an **Authentication** row in the sidebar.
+- *Buttons* (when OAuth is on): **Copy MCP URL** (shown once the state is Ready or awaiting approval, otherwise the reason is
+  given; it copies the public MCP URL and nothing secret), **Run discovery check** (each check as Passed or Failed, never raw
+  JSON; it does not prove a client can sign in), **Review pending connection…** when a request waits. **Use my own HTTPS URL…**
+  / **Change my own HTTPS URL…** is in *Connection settings* (an Input Box; an https origin only, checked like the gateway;
+  empty hands the address back to CodeMCP, which uses the Named Tunnel in OAuth mode or a Quick Tunnel). Changing the HTTPS URL
+  says first that every authorized client stops working.
 - *Advanced*: local port, permissions offered, the development origin and a diagnostics line; *Troubleshooting*: the common
   causes in plain words (URL mismatch, metadata not reachable, unsupported registration, a failed PKCE step, refused
   authorization, an expired refresh token).
@@ -230,8 +240,10 @@ in order, re-checked against the files and repository as they are now, and puts 
   states its public exposure, Restart states that tasks are marked interrupted and the token changes, Forget states what is
   deleted), and the buttons are Cancel and the one confirming button. Escape and Cancel do nothing. When the Control Center
   page started the action, the dialog opens on the page (a Radix alert dialog over it, and a dialog with a field for typed
-  values); from the Command Palette or a status bar item it is the editor's own modal dialog. A question with several
-  answers is still a Quick Pick (`choosePick`) with Cancel last.
+  values); from the Command Palette or a status bar item it is the editor's own modal dialog. Cancel has focus at first and a click outside
+  never approves. A question with several answers, such as choosing the workspace, is a separate choice dialog on the page:
+  full-width radio rows with a title and description, where selecting does nothing until **Apply**; from the Command Palette it
+  is a Quick Pick (`choosePick`) with Cancel last.
 - **Approvals** are a themed page with the exact subject, diffs, plan groups and a `STALE` line when things moved; the decision
   is made on that page, never in a Quick Pick or a notification.
 - **Notifications report outcomes** (a copy happened, a count, a failure with its reason) and never ask anything.
@@ -240,10 +252,10 @@ in order, re-checked against the files and repository as they are now, and puts 
 
 ## Accessibility and theming
 
-Sidebar rows carry accessibility labels, codicons and theme colour tokens only. The page uses the editor's theme variables
-and codicons, real buttons and links, one `h1` per page, landmarks (`header`, `nav`, `main`), `aria-current` on the current
+The sidebar and the pages share the CodeMCP colour tokens (light and dark; high contrast takes the editor theme's colours)
+and Lucide icons, real buttons and links, one `h1` per page, landmarks (`header`, `nav`, `main`), `aria-current` on the current
 page, `aria-pressed` on filters, a live region for notices, focus moved to the page heading after navigation, a visible focus
-ring and a narrow layout (navigation above the page below 720 px). State is always a word and an icon, never colour alone.
+ring. State is always a word and an icon, never colour alone.
 These are checked with real-window screenshots in dark, light and both high-contrast themes and a scripted keyboard and
 landmark audit (`integration-tests/visual`). A screen reader itself was not run.
 

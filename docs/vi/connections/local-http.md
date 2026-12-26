@@ -8,6 +8,46 @@ Port ngẫu nhiên trừ khi đặt `CODEMCP_MCP_PORT`. Khi bật, gateway bind 
 
 Tắt/bật Local HTTP không ảnh hưởng IPC của gateway, OpenAI tunnel, Cloudflare tunnel hoặc OAuth origin. File `mcp-endpoint.json` còn sót sau crash được dọn ở lần khởi động. Dành cho test/CI, `CODEMCP_LOCAL_HTTP=1` có thể thiết lập trạng thái ban đầu; IPC gồm `localhttp.configure {enabled}` và `localhttp.status`; `gateway.info` chứa `localHttp`, `bindAddress` (null nếu tắt) và `transports`.
 
+## Bearer token
+
+Ngoài **system token** (do gateway sinh, đổi ở mỗi lần khởi động lại, ghi vào `mcp-endpoint.json`), bạn có thể tạo
+**token được quản lý** ở **Control Center → Authentication → Bearer tokens**, mỗi ứng dụng một token, để giới hạn và thu
+hồi riêng từng cái. Mỗi token có danh tính audit riêng (`token:<id>`). Chúng chỉ dùng cho endpoint cục bộ và Cloudflare
+Quick Tunnel ở chế độ bearer; OAuth, OpenAI tunnel và Cloudflare Access không bị ảnh hưởng. Tạo token không bao giờ đổi
+phương thức xác thực.
+
+* **Tạo.** Đặt tên ứng dụng và chọn **kết nối** (**Local**, **Remote (Quick Tunnel)** hoặc cả hai), **quyền** (`read`,
+  `write`, `execute`, `network`, `control`) và **thời hạn**: 24 giờ (mặc định, với `read` trên kết nối cục bộ), 7 ngày,
+  30 ngày hoặc ngày giờ tùy chọn, xa nhất 366 ngày. Giá trị đầy đủ (`cmcp_…`) chỉ hiện một lần trong hộp thoại có nút sao
+  chép. Chỉ lưu mã băm nên không đọc lại được. Tối đa 64 bản ghi.
+* **Token làm được gì.** Quyền còn bị giới hạn bởi kết nối (Quick Tunnel từ xa chỉ cho `read`) và bởi chế độ quyền của
+  workspace; vẫn phải qua phê duyệt. Danh sách cho biết quyền đang có hiệu lực, và token không có quyền nào thì không tạo
+  được.
+* **Sửa.** Đổi tên, hoặc đổi quyền, kết nối và thời hạn. Việc thu hẹp áp dụng ngay cho phiên đang mở. Thêm quyền hoặc kết
+  nối, hay lùi hạn ra xa hơn (kể cả hồi sinh token đã hết hạn), sẽ hỏi xác nhận.
+* **Thu hồi và xóa.** Thu hồi có hiệu lực ngay: phiên đang mở bị đóng và mọi lời gọi sau đó, kể cả lời gọi đã duyệt nhưng
+  chưa chạy, bị từ chối. Không hoàn tác và không sửa được nữa. Chỉ xóa được bản ghi đã hết hạn hoặc đã thu hồi; lịch sử
+  audit và lời gọi vẫn còn.
+* Mỗi request được đối chiếu với bản ghi (bí mật đúng, chưa thu hồi hay hết hạn, kết nối được phép), nếu không trả 401
+  `authentication required`. Ở chế độ không xác thực, request có gửi token vẫn bị kiểm tra; request không có header được
+  coi là caller cục bộ ẩn danh.
+* Nếu file token bị hỏng, mọi token được quản lý và system token đều bị từ chối cho đến khi bạn bấm **Reset token store**:
+  file cũ được để riêng, danh sách bắt đầu trống, và system token vẫn bị từ chối cho đến khi bạn chấp nhận lại.
+
+### Chuyển khỏi system token
+
+Nâng cấp vẫn chấp nhận system token nên không client nào bị khóa ngoài. Để bỏ hẳn:
+
+1. Tạo một token cho mỗi client đang kết nối bằng system token.
+2. Đặt token mới vào header `Authorization` của client đó.
+3. Kiểm tra token mới đã có thời điểm dùng gần nhất và system token không còn được dùng.
+4. Ở tab Bearer tokens, chọn **Disable system token** và xác nhận. Nếu không có token nào đang hoạt động cho phép kết nối
+   cục bộ, bạn được cảnh báo là client cục bộ sẽ bị khóa ngoài.
+
+Khi đã tắt, request dùng system token nhận 401 và phiên của nó bị đóng, `mcp-endpoint.json` chỉ còn URL (không có
+`token`), và Quick Tunnel khởi động ở chế độ bearer không có token riêng: dùng token được quản lý cho phép kết nối từ xa.
+**Accept the system token again** khôi phục lại bất cứ lúc nào.
+
 ## Phiên bản giao thức
 
 | Thế hệ | Version | Vòng đời |

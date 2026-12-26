@@ -106,13 +106,16 @@ whole and applied or refused as a whole):
 | `chatgpt-web`, `gemini-web` | `enabled` (needs `acknowledgeTerms: true` in the same patch; the time is stored as `termsAcknowledgedMs`), `connectorName` (default `CodeMCP` for `gemini-web`, none for `chatgpt-web`), `maxAgents` (1-4, default 2), `responseGraceMs`, `noCompletionGraceMs` |
 | `model-api` | `enabled` (no acknowledgement), `scopeCeiling` (a list of `read`, `write`, `execute`, `network`; default `["read"]`; `control` is refused), `budget` (`maxTurns` 30, `maxToolCalls` 100, `maxTokens` 1 000 000, `maxWallSeconds` 1200 by default; hard limits 500, 2000, 50 000 000 and 21600) |
 
-`managed/endpoints.json` (non-secret, changed with `managed.endpoint.upsert`, `.remove`, `.setHeader`, `.clearHeader` and
-`managed.routing.set`; strict, unknown keys are refused): `endpoints[]` (at most 16) each with `id` (lowercase letters, digits and
+`managed/endpoints.json` (non-secret, changed with `managed.endpoint.upsert`, `.remove`, `.setHeader`, `.clearHeader`,
+`managed.template.upsert`, `.template.remove` and `managed.routing.set`; strict, unknown keys are refused). Files written by
+earlier releases load unchanged. It holds your saved providers (name, protocol and address, no key), `endpoints[]` (shown as
+*profiles*, at most 16; each keeps its own copy of the provider it was made from) each with `id` (lowercase letters, digits and
 dashes), `label`, `family` (`openai-chat`, `openai-responses` or `anthropic`), `baseUrl` (`https`, or `http` for a loopback host),
 `headers[]` (names only, at most 8), `accounts[]` (`label`, `maxConcurrent` 1-8; at most 8), `models[]` (models entered by hand: `id`,
-`contextWindow`, `maxOutput`, `capabilities` `{tools, images, thinking}`; at most 64), `timeoutMs` (1000-600000, default 60000) and
+`contextWindow`, `maxOutput`, `capabilities` `{tools, images, thinking, effortLevels}`; at most 64), `timeoutMs` (1000-600000, default 60000) and
 `anthropicVersion` (Anthropic only); and `policy.workloads`, a map from `light`, `coding`, `reasoning` or `multimodal` to the models
-tried in order (`{endpoint, model, effort?}`, at most 8).
+tried in order (`{endpoint, model, effort?}`, at most 8; no `effort` means Auto, an empty list lets the gateway choose).
+The models and capabilities a provider reports are cached in memory only (24 hours) and found again after a restart.
 
 **Secrets are not in these files.** API keys and secret header values are kept in the editor's secret storage and sent to the
 gateway's memory only (`managed.endpoint.setCredential`, `.clearCredential`, `.setHeader`); a gateway restart forgets them and the
@@ -137,7 +140,7 @@ Every command is prefixed `CodeMCP:` in the Command Palette. The identifiers are
 | Browser and accounts | `codemcp.browser.test`, `.closeAll`, `.setPrivateMode`, `.profile.create` / `.delete` / `.setMode` / `.grant` / `.revoke`, `.session.close` / `.closeTab` / `.restart`, `.viewer.open`; `codemcp.account.login`, `.done`, `.verify`, `.disconnect`, `.forget` |
 | Chat tasks | `codemcp.agents.monitor`, `codemcp.agent.openChat`, `.copyPrompt`, `.pasteReply`, `.viewResult`, `.cancel`, `.revive` |
 | Managed agents | `codemcp.managed.showAgents`, `.cancel`, `.delete`, `.copyResult` (turning a backend on and its connector name, browser, profile and limit are actions on the backend cards of the Agent backends page) |
-| Agent backends | `codemcp.backends.enable`, `.disable`, `.check`, `.moveUp`, `.moveDown`, `.setScopeCeiling`, `.setBudget`, `.setMaxAgents`, `.setFanout`, `.toggleSpillover`, `.toggleClaimGuard`, `.addPathDeny`, `.removePathDeny`; `codemcp.backends.endpoint.add`, `.edit`, `.test`, `.discover`, `.addModel`, `.addAccount`, `.remove`; `codemcp.backends.account.setKey`, `.removeKey`, `.remove`; `codemcp.backends.routing.setWorkload`, `.setEffort` |
+| Agent backends | `codemcp.backends.enable`, `.disable`, `.check`, `.moveUp`, `.moveDown`, `.setScopeCeiling`, `.setBudget`, `.setMaxAgents`, `.setFanout`, `.toggleSpillover`, `.toggleClaimGuard`, `.addPathDeny`, `.removePathDeny`; `codemcp.backends.endpoint.add`, `.edit`, `.test`, `.discover`, `.addModel`, `.addAccount`, `.remove`; `codemcp.backends.account.setKey`, `.removeKey`, `.remove`; `codemcp.backends.routing.setEffort` |
 | Work plans | `codemcp.plans.show`, `.edit`, `.review`, `.resolveConflict`, `.lockDecision`, `.comment`, `.resolveComment`, `.reject`, `.archive`, `.restore`, `.delete`, `.copyImplementPrompt` (approving a plan is possible only on the review page) |
 | Data | `codemcp.memory.manage`, `codemcp.skills.list`, `codemcp.context.debug`, `codemcp.showAuditLog` |
 

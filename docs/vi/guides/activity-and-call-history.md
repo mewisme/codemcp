@@ -52,6 +52,8 @@ Danh sách hiển thị ngay khi có call, **không cần Refresh hoặc polling
 
 Chọn call để xem **Overview, Input, Output, Changes, Timeline, Artifacts**. Text dài hiển thị excerpt; **Open full text** mở tài liệu editor chỉ đọc, paging, tối đa **4 MiB**. Captured text hiển thị dạng plain text, không render HTML/markup.
 
+Một lần chạy `execute` của Code Mode mở ở phần **Source**: code đã được đưa vào (JavaScript, TypeScript hoặc Python) kèm runtime và session, sau đó là kết quả; input, output và lỗi vẫn xem được dạng JSON. Trong bản xem trước, phần giữa của chuỗi literal dài hơn 100 ký tự được gập lại (**Show strings** / **Fold strings**), giữ cả hai đầu và toàn bộ code xung quanh; output dài được thu gọn cho đến khi bạn chọn **Show all**. **Open code**, **Open input JSON**, **Open output JSON** mở tài liệu editor chỉ đọc, đúng kiểu, và Copy lấy toàn bộ text đã lưu chứ không lấy bản đã gập. Đây là bản đã lưu: secret vẫn bị che, và khi input đã lưu không đầy đủ hoặc không được ghi thì không hiện source chứ không dựng lại. Lời gọi `execute` với `action: "call"` hiện như tool được gọi. Trang approval luôn hiện code nguyên văn, không gập.
+
 - **Export…:** ghi JSON vào file do bạn chọn qua Save Dialog; chọn chỉ metadata hoặc kèm payload đã lưu (che secret lần nữa lúc xuất). Manifest gồm số call, truncation và các thao tác xử lý. **Không upload**.
 - **Clear history…:** xóa các call hoàn tất của workspace này hoặc tất cả workspace sau confirmation. Giữ call đang chạy, **không stop work**. Xóa hết tạo store `epoch` mới; cursor cũ nhận gap, không thấy dữ liệu của epoch khác. Kết quả trả về muộn của call đã xóa bị bỏ, không khôi phục. Dòng đã xóa được overwrite tại chỗ; file JSON export và backup ngoài store **không bị xóa**.
 

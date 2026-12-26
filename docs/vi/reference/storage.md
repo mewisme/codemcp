@@ -6,11 +6,12 @@ CodeMCP **không ghi trạng thái riêng của nó vào repository**. Mọi sta
 
 | Dữ liệu | Nơi lưu | Lưu ý |
 | --- | --- | --- |
-| Coordinator DB, gateway endpoint files | Windows `%LOCALAPPDATA%\CodeMCP\coordination`; macOS `~/Library/Application Support/CodeMCP/coordination`; Linux `$XDG_STATE_HOME/codemcp` hoặc `~/.local/state/codemcp` | Chỉ disk local; quyền owner-only; `endpoint.json` (IPC token) và `mcp-endpoint.json` (MCP local/bearer) ghi lại khi gateway start |
+| Coordinator DB, gateway endpoint files | Windows `%LOCALAPPDATA%\CodeMCP\coordination`; macOS `~/Library/Application Support/CodeMCP/coordination`; Linux `$XDG_STATE_HOME/codemcp` hoặc `~/.local/state/codemcp` | Chỉ disk local; quyền owner-only; `endpoint.json` (IPC token) và `mcp-endpoint.json` (URL MCP cục bộ và system bearer token; chỉ còn URL khi bạn đã [tắt system token](../connections/local-http.md#chuyển-khỏi-system-token)) ghi lại khi gateway start |
 | Memory | Workspace host `globalStorage/.../memory/<workspace identity>.sqlite` | Mỗi workspace identity một DB |
 | Chat tasks | Workspace host `.../agents/<workspace identity>.sqlite` | Preview prompt, state, reply untrusted, privacy mode, attempts |
 | Managed agents | `managed-agents.db` trong state dir (agent, attempt, event, usage, checkpoint, session tombstone) và, trong `managed/`, `config.json`, `backends/<id>.json` và `endpoints.json` ([cấu hình](configuration.md#thiết-lập-managed-agent)) | Không lưu transcript model (hội thoại của agent model API chỉ nằm trong bộ nhớ); API key không bao giờ lưu ở đây (chỉ secret storage của editor và bộ nhớ gateway) |
 | Permission mode/account status | `permissions.json`, `accounts.json` trong state dir | Theo workspace identity, mặc định Ask for Approval; status account (đăng nhập của backend web) không lưu credential |
+| Bearer tokens | `tokens.json` trong state dir: tên, quyền, kết nối, hạn, thời điểm thu hồi và dùng gần nhất của từng [token được quản lý](../connections/local-http.md#bearer-token), mã băm của bí mật (không bao giờ lưu bí mật) và việc system token còn được chấp nhận hay không | File hỏng thì mọi token bị từ chối cho đến khi bạn reset |
 | OAuth | `oauth/config.json` và `oauth/oauth.db` | Cấu hình không secret; hash token, client, grant; chỉ có khi bật OAuth |
 | Browser profiles | `browser-profiles/` trong state dir | Profile tạm theo session được xóa khi đóng; profile đăng nhập provider có thể **Forget** |
 | Change journal | RAM của workspace host | Salted digest/author theo dòng edit; mất khi activation kết thúc |
@@ -41,4 +42,4 @@ CodeMCP **không ghi trạng thái riêng của nó vào repository**. Mọi sta
 1. Cài extension và Trust workspace; local tools không cần cài phần mềm riêng.
 2. Với tunnel: chạy **OpenAI Tunnel: Set ID and API Key…** hoặc **Cloudflare: Set Named Tunnel Token…**. Connector Cloudflare có sẵn; Local MCP HTTP tắt cho đến khi bật `codemcp.localHttp.enabled`. Khi đổi máy, phải nhập lại secrets, chúng không được tự sync.
 3. Khi state bị mất/stale: đóng editor rồi xóa state dir. Mất lịch sử activation; xóa memory/agent DB làm mất riêng dữ liệu đó.
-4. Thu hồi quyền truy cập: dùng lệnh **Remove…** của credential, tắt tunnel hoặc đóng browser session. Local MCP token được tạo mới sau mỗi gateway restart (lệnh **Restart Gateway**).
+4. Thu hồi quyền truy cập: dùng lệnh **Remove…** của credential, tắt tunnel hoặc đóng browser session; thu hồi bearer token được quản lý ở tab Bearer tokens. System token được tạo mới sau mỗi gateway restart (lệnh **Restart Gateway**); token được quản lý vẫn còn sau restart.

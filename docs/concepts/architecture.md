@@ -25,7 +25,7 @@ flowchart TB
 | --- | --- | --- |
 | Gateway | Authenticates callers, speaks MCP, binds each call to the current workspace lease, applies review, permission mode, approval, rate limits and audit, dispatches to the extension, owns tunnels, browser sessions and provider profiles | `crates/gateway`, `crates/mcp`, `crates/coordinator` |
 | Tunnels and OAuth | OpenAI Secure MCP Tunnel client, embedded Cloudflare connector, Access JWT verification, embedded OAuth 2.1 authorization server and resource server | `crates/openai-tunnel`, `crates/cf-tunnel`, `crates/cloudflare`, `crates/oauth` |
-| UI side | IPC client of the gateway, approval modal, supervisor of the gateway process, sidebar views and Control Center | `extensions/codemcp/src/ui` |
+| UI side | IPC client of the gateway, approval modal, supervisor of the gateway process, sidebar view and Control Center | `extensions/codemcp/src/ui` |
 | Workspace side | Executes approved tool calls through public VS Code APIs and the native module; fences each call to the activation | `extensions/codemcp/src/workspace` |
 | Native module | Verified edits and anchors, structural search, Git planning and commits, SQLite memory, chat-task engine | `crates/native-workspace` and the crates it links (`edit`, `ast`, `diff`, `vcs`, `memory`, `agents`) |
 

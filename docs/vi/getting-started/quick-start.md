@@ -21,7 +21,7 @@ Hướng dẫn từ cài đặt mới đến lúc MCP client kết nối thành 
    Nếu tải VSIX riêng, xác minh SHA256 bằng `SHA256SUMS.txt` khi có. CodeMCP là một extension, không cần cài gateway hay native module riêng.
 2. Mở folder và **Trust workspace**. Nếu chưa trust, extension chỉ hiển thị trạng thái.
 3. Mở **CodeMCP** trong Activity Bar → **Activate Here**. Mỗi máy chỉ có một workspace active, kích hoạt ở window khác sẽ thực hiện handoff ([Điều phối](../concepts/coordination.md)).
-4. Mở **Control Center** từ Workspace view hoặc status bar. Trong **Overview**, gateway cần `Ready` và permission mode `Ask for Approval`.
+4. Mở **Control Center** từ sidebar hoặc status bar. Trong **Overview**, gateway cần `Ready` và permission mode `Ask for Approval`.
 
 ## Kết nối client
 

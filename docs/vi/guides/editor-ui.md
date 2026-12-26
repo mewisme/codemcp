@@ -2,46 +2,55 @@
 
 **Ngôn ngữ:** [English](../../guides/editor-ui.md) · **Tiếng Việt**.
 
-CodeMCP được thao tác từ chính editor: **ba Sidebar view** gốc, **Control Center** (tab trong editor), Quick Picks/confirmation, status bar và Settings. Không có CLI/TUI/admin website riêng. Threat model của form Control Center ở [Security](../concepts/security.md).
+CodeMCP được thao tác từ chính editor: **một Sidebar view**, **Control Center** (tab trong editor), Quick Picks/confirmation, status bar và Settings. Không có CLI/TUI/admin website riêng. Threat model của form Control Center ở [Security](../concepts/security.md).
 
 **Chat task luôn do người dùng thao tác:** CodeMCP không tự gửi message vào ChatGPT Web theo đường chat task thông thường. Bạn mở chat, tự gửi prompt và dán reply, mọi màn hình ghi rõ điều này; chỉ **managed agent** riêng có opt-in mới tự động.
 
-## Sidebar (Activity Bar → CodeMCP): ba view
+## Sidebar (Activity Bar → CodeMCP)
 
-| View | Hiển thị | Hành động |
+Một view do CodeMCP tự vẽ, theo theme của editor. Header có nút mở Control Center; menu gồm Refresh, Show operations,
+Choose workspace, Set permission mode, Stop eligible & deactivate (khi cửa sổ này giữ workspace), Copy diagnostics,
+Settings và About.
+
+| Phần | Hiển thị | Hành động |
 | --- | --- | --- |
-| **Workspace** | Workspace active tại đây/nơi khác/chưa active; gateway `Ready`/`Ready, limited`/`Starting…`/`Reconnecting…`/`Unavailable`/`Stopped`; trạng thái và số managed agents, permission mode, Operations và số approval chờ, Open Control Center | Header: Activate Here, Deactivate, Reconcile (khi blocked), Control Center; menu: Choose Workspace, Copy Diagnostics, Settings; Gateway: Copy Local MCP Connection, Restart Gateway… |
-| **Plans** | Work plan của workspace (trạng thái, revision, đã duyệt, tiến độ, badge cho plan đang chờ bạn review); với plan đã chọn: Markdown nguồn, ledger (decision đã khóa, open item với mục chặn được đánh dấu, risk, source, step graph), lỗi/cảnh báo lint, lịch sử và implement prompt; cùng bảng **Plan Mode sessions** (session MCP nào đang ở plan mode, khi nào hết hạn) | Review… (trang review: toàn bộ plan, ledger, lint, diff với bản đã duyệt trước, hai hash; Approve, Approve và kết thúc plan mode của session đó, Gửi lại kèm comment, Close), Edit in editor (document `codemcp-plan:`, lưu theo compare-and-swap), Lock decision, Comment, Archive, Delete…, Copy Implement Prompt, End session, Enroll session. Chỉ duyệt được ở đây: không tool, câu trả lời Telegram hay session grant nào duyệt được plan |
-| **Chat Tasks** | Mỗi chat task một dòng: mục đích được sanitize/cắt ngắn, yêu cầu người dùng tiếp theo, provider. Task cần bạn xuất hiện trước, kèm dòng hành động | Open chat, Paste reply, Sign in, Copy prompt, Cancel…, Start again…, Show reply |
-| **Accounts** | Trạng thái tóm tắt tài khoản đăng nhập của ChatGPT Web/Gemini Web, dòng trình duyệt, bước đăng nhập đang mở (Sign in, Done signing in, Check sign-in, Sign in again) | Sign in, Done signing in, Check sign-in, Disconnect, Forget sign-in data; menu dòng trình duyệt: Test, Close sessions |
+| **Workspace** | workspace và có đang active tại đây không; gateway, authentication, managed agents (khi đã có báo cáo), permission mode, operation đang chạy hoặc approval đang chờ | **Activate here** / **Reconcile** là nút khi đó là bước tiếp theo; Deactivate là icon; menu từng dòng: Choose workspace, bật/tắt Local MCP HTTP, Copy connection, Restart gateway, OAuth review/clients/URL, Show managed agents, đổi mode |
+| **Chat Tasks** | task chia nhóm *Cần bạn*, *Đang chạy*, *Gần đây*: mục đích, trạng thái, provider, attempt. Chưa có task: một dòng ngắn và nút trợ giúp | bước tiếp theo cạnh trạng thái (Open chat, Paste reply, Sign in, Start again, Show reply); menu thêm Copy prompt, Cancel… |
+| **Accounts** | trạng thái đăng nhập ChatGPT Web, Gemini Web và trình duyệt | Sign in, Done signing in, Check sign-in cạnh trạng thái; menu: Sign in again, Disconnect, Forget sign-in data…, Test browser, Close all sessions |
 
-Click **dòng trạng thái chỉ mở trang Control Center**, không tự restart/cancel/disconnect/forget/sign-in/delete. Những hành động này có nút riêng và confirmation. Empty/failure state giải thích tại sao và bước tiếp theo: `No chat tasks yet` + help, `Chat tasks unavailable` + reason, `Gateway unavailable` thay vì provider state giả khi chưa kết nối gateway.
+Menu của dòng hiện khi hover hoặc focus bằng bàn phím (luôn hiện khi không có hover) và mở được bằng chuột phải. Bấm vào
+dòng **chỉ mở trang Control Center tương ứng**; không dòng nào tự restart, cancel, disconnect, forget, sign in hay delete.
 
 ## Control Center (`CodeMCP: Open Control Center` hoặc status bar)
 
 Mỗi window có một tab Control Center; mở lại thì hiển thị tab cũ. Reload window/chuyển tab rồi quay lại sẽ giữ section và **draft chưa lưu không phải secret**; secret đã nhập không được giữ. Navigation có ba nhóm:
 
-- **Core:** Overview, Operations, Permissions, Plans, Connections, Authentication.
-- **Integrations:** Agents, Backends, Browser, Telegram.
-- **Advanced:** Settings, Runtimes & Assets, Tools & Data, Diagnostics.
+- Một header gồm workspace (bấm để chọn cửa sổ), **Overview**, các menu **Work** (Operations, Agents, Plans, Tools & data), **Access** (Connections, Authentication, Permissions), **Integrations** (Agent backends, Browser, Telegram), **System** (Runtimes & assets, Diagnostics, Settings, What's new, About), nút tìm kiếm và trạng thái gateway.
+- **Find a page** tìm mọi trang và mục; phím mũi tên di chuyển, Enter mở, Escape đóng.
 
-Status chip cắt text thay vì làm trang rộng vô hạn; layout không scroll ngang kể cả editor group rất hẹp. Quy ước: *CodeMCP* là extension và runtime; *MCP client* là caller; *backend* là nơi một managed agent chạy; *account* là phần đăng nhập của một backend web (ChatGPT Web, Gemini Web); *chat task* là luồng người dùng thao tác; *browser* là runtime adapter.
+Trang rộng từ 640 đến 1440 px và căn giữa; editor hẹp hơn thì trang cuộn ngang (hộp thoại, sidebar, trang approval và trình xem trực tiếp dùng đúng bề rộng thật). Khi nhãn dịch không đủ chỗ, menu thành nút **Pages**. Danh sách có chi tiết giữ hai cột chỉnh được khi đủ chỗ; với trang hẹp hơn 860 px, chi tiết mở ngay dưới dòng đã chọn (mỗi lần một dòng, thu gọn được). Quy ước: *CodeMCP* là extension và runtime; *MCP client* là caller; *backend* là nơi một managed agent chạy; *account* là phần đăng nhập của một backend web (ChatGPT Web, Gemini Web); *chat task* là luồng người dùng thao tác; *browser* là runtime adapter.
 
 | Trang | Hiển thị | Hành động |
 | --- | --- | --- |
 | **Overview** | Workspace, gateway, permission mode, operation đang chạy/block, approval chờ, sức khỏe kết nối, bước tiếp theo và link đến các trang khác | Activate/Deactivate, Choose workspace, Open chat tasks |
 | **Operations** | Bảng mọi tài nguyên: tool call/process/test/debug/browser/chat task/eval kernel/cell/download; caller, ingress, state, duration, Stop requested/confirmed; filter type/state; Deactivate blockers; approval metadata; execution log mới kèm size/age | Stop… từng row (disabled có lý do), Open log, Stop eligible & Deactivate…, Clean completed terminals, Clear logs theo workspace/toàn bộ, Reconcile unknown |
-| **Permissions** | Năm permission mode dạng radio và ma trận category, ý nghĩa của mode, những thứ mode không thay đổi | Choose mode (Full Control hỏi confirm), Reset to Ask for Approval |
+| **Permissions** | Năm permission mode dạng radio; chi tiết từng mode nói nó cho phép gì theo category, mode đang dùng được đánh dấu tách khỏi mode bạn chỉ đang xem; những thứ mode không thay đổi | **Switch to** một mode (Full Control hỏi confirm), Reset to Ask for Approval |
 | **Chat Tasks** | Hướng dẫn thao tác thủ công, filter All/Needs you/In progress/Blocked or failed/Finished, chi tiết provider/mode/attempt/parent/reply đã lưu chưa (không hiện text), bốn bước thực hiện | Open chat, Copy prompt, Paste reply, Sign in, Cancel…, Start again…, Show reply mở text untrusted |
 | **Managed Agents** | Cây agent và, với agent được chọn, backend và route hiện tại, lịch sử failover, usage, attempt, progress/journal/canonical result; last visible reply của trang chat ở khu vực riêng mặc định collapsed; bảng readiness theo từng backend, có liên kết tới trang Agent backends | Cancel agent, Copy result, Open in Operations, Open Agent backends |
 | **Agent backends** | Nơi managed agent được phép chạy, và chỉ vậy: mỗi backend một thẻ (ChatGPT Web, Gemini Web, Model API) với state, capacity và scope limit, cùng **account** của backend web (trạng thái đăng nhập, lần verify gần nhất, và với ChatGPT là privacy mode của chat); các readiness check; failover order; cách agent được xếp chỗ (agents at once, helper agents, fallback cho backend được chỉ định, guard cho session chưa claim); paths agents may never touch; model endpoint cùng tài khoản và model; model mặc định theo loại công việc; budget mỗi agent ([hướng dẫn](agent-backends.md)) | Enable, Disable, Check readiness, Sign in, Done signing in, Check sign-in, Disconnect, Forget sign-in data, Set scope limit, Set budget, Move up/down, Set agents at once, Set helper agents, Deny a path, Add/Edit/Test/Remove endpoint, Find models, Add a model, Add an account, Set key, Set models, Set default effort |
 | **Browser** | trung tâm Camoufox với bốn tab: **Overview** (trạng thái thật của chương trình, số liệu), **Profiles** (hồ sơ của công cụ, ai được dùng, chế độ; hồ sơ của backend tác nhân chỉ để xem), **Sessions** (chủ sở hữu, chế độ, thẻ, chế độ xem trực tiếp) và **Settings** (trình duyệt, chế độ phiên riêng tư, giới hạn); xem [Browser tools](browser.md) | Tạo / xóa hồ sơ, Cấp / thu hồi quyền, Đổi chế độ, Mở chế độ xem, Đóng phiên hoặc thẻ, Khởi động lại ở chế độ còn lại, Dùng Camoufox, Test |
 | **Connections** | OpenAI Secure, Cloudflare Named, Cloudflare Quick, Local MCP và trạng thái thực, nút Configure mở form riêng | Test connection, Reconnect, Start/Stop Quick, Copy connection (hỏi trước) |
-| **Authentication** | OAuth riêng với transport, các section Overview/Authorized clients/Configuration/Diagnostics | Enable/Disable, Copy MCP URL, Run discovery check, Review pending, Revoke, Set HTTPS URL |
+| **Authentication** | Ai được truy cập CodeMCP, tách khỏi transport, theo tab: **Sign-in**, **Bearer tokens**, **Requests**, **Authorized clients**, **Client IDs**, **Connection settings**, **Diagnostics** ([bearer token](../connections/local-http.md#bearer-token)) | Chọn phương thức, Copy MCP URL, Run discovery check, Review pending, Revoke, Set HTTPS URL, tạo / sửa / thu hồi / xóa token |
 | **Runtimes & Assets** | Bun channel/release/size/digest/progress/offline/rate limit, Python version/source (không path), grammar, kernels (không code/owner), downloads, reasons unavailable và Settings | Retry, Reinstall…, Clean up…, Cancel download, Stop/Reset kernel |
 | **Settings** | Tất cả `codemcp.*` active trong trang search được, grouped; hiển thị default, nguồn giá trị, tác động khi Save; ba deprecated settings read-only | Save, Cancel, Reset to default |
 | **Diagnostics** | Mỗi check và state, fallback dự kiến, version/protocol, địa chỉ bind loopback, tool count và recent requests | Copy diagnostics, Refresh, Settings, Restart gateway |
 | **Tools & Data** | Activity & Approvals (live call input/output/changes/timeline, filter, capture/export/clear), Reviews & Experiments, Changes (author/evidence/unsaved/untracked/commit draft own/other/review/unattributed), Capabilities (Connections, Authentication, Tools, Capabilities, Agents, Operations với nguồn và lý do unavailable), Skills, Memory | Manage memory, Open live log, Diff HEAD ↔ working tree |
+
+**Activity.** Chip trạng thái ở header mở một bảng nhỏ cập nhật trực tiếp ngay trên trang hiện tại: gateway, workspace,
+permission mode, kết nối, phương thức đăng nhập, operation đang chạy và những gì đang chờ bạn (approval, yêu cầu kết nối, plan
+cần review, ghép đôi Telegram), kèm liên kết tới Permissions, Sign-in, Diagnostics và nút activate workspace khi chưa có
+workspace active. Lỗi hiện trước, chip nêu lỗi nặng nhất và giữ cảnh báo khi permission mode đang nâng quyền; nguồn không trả
+lời được ghi là không rõ hoặc chưa đầy đủ, không bao giờ ghi "không có gì". Escape hoặc bấm ra ngoài để đóng.
 
 Mở Control Center **không tự start browser, sign-in hoặc network request**. Mỗi trang chỉ fetch dữ liệu nó đang hiển thị.
 
@@ -75,11 +84,11 @@ Cấu hình thường chỉnh trực tiếp trên Control Center, không nối c
 
 OAuth là ingress riêng với HTTPS origin, không đồng nhất với tunnel. Dùng **Control Center → Authentication** để bật và duyệt client. Server flow trong [OAuth](../connections/oauth.md). Nếu CodeMCP có Named Tunnel authMode OAuth nó sẽ chọn hostname Named; nếu không có, dùng Quick Tunnel phục vụ OAuth. Khi tự đặt URL, bạn phải tự route proxy/tunnel phù hợp.
 
-Các section: **Overview**, **Authorized clients**, **Configuration**, **Diagnostics**. Overview tách **discovery** (CodeMCP tự test metadata/endpoints) và **client authorization** (client thật sign-in + được duyệt). Trước khi có client đã duyệt, hiển thị **Discovery checks passed · Client authorization not verified** khi self-test pass. Error gateway như `invalid_client` giữ đúng tên.
+Tab **Sign-in** chứa phương thức và những gì đi kèm; **Requests** và **Authorized clients** chứa các kết nối; **Connection settings** chứa HTTPS URL và tunnel; **Diagnostics** chứa các kiểm tra discovery. Chi tiết và hành động OAuth chỉ hiện khi OAuth được chọn và đang bật. Trang tách **discovery** (CodeMCP tự test metadata/endpoints) và **client authorization** (client thật sign-in + được duyệt). Trước khi có client đã duyệt, hiển thị **Discovery checks passed · Client authorization not verified** khi self-test pass. Error gateway như `invalid_client` giữ đúng tên.
 
 - **Status:** Ready, Not configured, Needs an HTTPS URL, Off, Starting, Unreachable, Awaiting approval, Error, Unknown. Ready chỉ khi gateway `ready` và self-test gần nhất (nếu có) pass.
-- **Authentication mode:** OAuth (remote recommended), Bearer token (all connections), No authentication (local dev only, loopback only). No-auth phải xác nhận cảnh báo, bị từ chối khi OAuth/tunnel configured, chỉ tồn tại tới gateway restart và có banner trên trang/sidebar; quay về bearer không hỏi.
-- **Buttons:** Enable/Disable; Use my own HTTPS URL/Change URL (Input Box, chỉ HTTPS origin, để trống trả quyền tự chọn Named/Quick cho CodeMCP); Copy MCP URL (disabled và nêu lý do cho đến Ready/awaiting approval, chỉ copy URL công khai); Run discovery check (Passed/Failed, không JSON thô, không chứng minh client sign-in); Review pending connection. Đổi issuer cảnh báo **tất cả grant cũ ngừng hoạt động**.
+- **Phương thức xác thực** (radio): **OAuth**, **Bearer token**, **No authentication**. Chọn là chuyển, không còn nút Enable/Disable riêng. Thay đổi quan trọng (bật/tắt OAuth, no-auth kèm cảnh báo rủi ro) sẽ hỏi trước; phương thức cũ vẫn được chọn cho đến khi gateway xác nhận, lỗi thì giữ nguyên và có **Retry**. No-auth bị từ chối khi OAuth/tunnel đang cấu hình, chỉ tồn tại tới khi gateway restart và có banner trên trang/sidebar.
+- **Buttons** (khi OAuth bật): Copy MCP URL (chỉ hiện khi Ready/awaiting approval, nếu không thì nêu lý do; chỉ copy URL công khai); Run discovery check (Passed/Failed, không JSON thô, không chứng minh client sign-in); Review pending connection. **Use my own HTTPS URL/Change URL** nằm ở Connection settings (Input Box, chỉ HTTPS origin, để trống trả quyền tự chọn Named/Quick cho CodeMCP). Đổi issuer cảnh báo **tất cả grant cũ ngừng hoạt động**.
 - **Advanced:** local port, scopes offered, dev origin, diagnostics; **Troubleshooting:** URL mismatch, metadata unreachable, DCR/PKCE không hỗ trợ, auth bị từ chối, refresh token expired.
 - **Authorized clients:** tên + mức xác minh, scopes (**Execute** và **Control** high risk), connected/last used/expires/workspace/status. Client của workspace khác báo `Denied: approved for another workspace`. **DataTable 20 client/trang**, Previous/Next; **Revoke all** nằm trên bảng, **Revoke** chỉ cho client active, **Delete** chỉ cho grant đã thu hồi và đều cần xác nhận. Client revoked/expired phải kết nối lại và được duyệt lại.
 
@@ -136,7 +145,7 @@ Với `edit_apply`/`git_commit_apply`, proposal/plan nằm ở workspace host ch
 
 ## Quy ước tương tác
 
-- **Confirmation dùng hộp thoại modal.** Restart, Disconnect, Forget sign-in, Open sign-in tab, Cancel chat task, Close browser, Import/Adopt memory, Copy connection, Quick/Named Tunnel warning… dùng `confirmPick`. Title đặt câu hỏi, detail nói rõ điều làm và không làm, hai nút là Cancel và nút xác nhận duy nhất; Escape/Cancel không làm gì. Khi hành động bắt đầu từ trang Control Center, hộp thoại mở ngay trên trang (Radix alert dialog phủ lên trang, và dialog có ô nhập cho giá trị gõ vào); từ Command Palette hoặc status bar thì là modal của editor. Câu hỏi nhiều đáp án vẫn là Quick Pick (`choosePick`), Cancel đứng cuối.
+- **Confirmation dùng hộp thoại modal.** Restart, Disconnect, Forget sign-in, Open sign-in tab, Cancel chat task, Close browser, Import/Adopt memory, Copy connection, Quick/Named Tunnel warning… dùng `confirmPick`. Title đặt câu hỏi, detail nói rõ điều làm và không làm, hai nút là Cancel và nút xác nhận duy nhất; Escape/Cancel không làm gì. Khi hành động bắt đầu từ trang Control Center, hộp thoại mở ngay trên trang (Radix alert dialog phủ lên trang, và dialog có ô nhập cho giá trị gõ vào); từ Command Palette hoặc status bar thì là modal của editor. Cancel được focus trước và bấm ra ngoài không bao giờ đồng ý. Câu hỏi nhiều đáp án, ví dụ chọn workspace, là hộp thoại lựa chọn riêng trên trang: mỗi dòng radio chiếm cả chiều ngang, có tiêu đề và mô tả, chọn chưa có tác dụng cho đến khi bấm **Apply**; từ Command Palette thì là Quick Pick (`choosePick`), Cancel đứng cuối.
 - **Approval quyết định ở themed page** có full subject, diffs, plan groups, đánh dấu STALE; không quyết định trong Quick Pick hoặc notification.
 - **Notification chỉ báo kết quả**, không dùng đặt câu hỏi.
 - **Input Box chỉ thu text** (memory, pasted reply, token), giải thích đích dữ liệu.
@@ -144,7 +153,7 @@ Với `edit_apply`/`git_commit_apply`, proposal/plan nằm ở workspace host ch
 
 ## Accessibility và theme
 
-Sidebar có accessible labels, codicon và theme color token. Control Center dùng variables/codicon của VS Code, button/link thật, mỗi page một `h1`, landmarks `header/nav/main`, `aria-current` trên nav, `aria-pressed` trên filter, live region cho notice, focus đến heading sau navigation, focus ring rõ, layout hẹp chuyển navigation lên trên khi <720px. State luôn có **chữ và icon**, không chỉ dựa màu.
+Sidebar và các trang dùng chung bộ màu CodeMCP (light/dark; high contrast lấy màu theme của editor). Control Center dùng variables của VS Code và icon Lucide, button/link thật, mỗi page một `h1`, landmarks `header/nav/main`, `aria-current` trên nav, `aria-pressed` trên filter, live region cho notice, focus đến heading sau navigation, focus ring rõ. State luôn có **chữ và icon**, không chỉ dựa màu.
 
 Được kiểm tra bằng screenshot cửa sổ thật trên dark/light và hai theme high-contrast, scripted keyboard/landmark audit tại `integration-tests/visual`; **chưa chạy screen reader thật**.
 

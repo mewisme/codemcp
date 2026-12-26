@@ -231,7 +231,7 @@ The gateway keeps a private, durable record of every tool call (input before any
 ## Secrets and private data
 
 - Credentials: OpenAI key in SecretStorage and an HTTP header only; Cloudflare tunnel token in SecretStorage and gateway memory
-  only (never argv, a child environment, settings or logs); MCP bearer tokens in a user-only state file. None is written to settings,
+  only (never argv, a child environment, settings or logs); the system bearer token in a user-only state file; managed bearer tokens only as hashes in `tokens.json`. None is written to settings,
   logs, audit records, diagnostics or error messages. Telemetry is off by default; when the owner turns it on it carries codes
   only, never content, paths, arguments, URLs or names, and a support report is read by the owner before it is sent
   ([telemetry and support reports](../guides/telemetry-and-support-reports.md)).

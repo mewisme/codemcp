@@ -24,7 +24,7 @@ This page takes a fresh install to a connected MCP client.
 2. Open a folder and **trust the workspace**. In an untrusted workspace the extension only reports status.
 3. In the Activity Bar open **CodeMCP** and run **Activate Here**. Only one workspace per machine is active at a time; activating
    another window hands the workspace over ([coordination](../concepts/coordination.md)).
-4. Open the **Control Center** (the button in the Workspace view, or the status bar item). On **Overview** the gateway should
+4. Open the **Control Center** (the button in the sidebar, or the status bar item). On **Overview** the gateway should
    be `Ready` and the permission mode `Ask for Approval`.
 
 ## Connect a client

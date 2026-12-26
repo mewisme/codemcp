@@ -171,8 +171,9 @@ separate tool. The steps:
    workspace shows `Denied: approved for another workspace`. To reconnect a revoked or expired client, run its own connect
    flow again and approve it again.
 
-The authentication mode on the same page chooses how clients reach CodeMCP: **OAuth**, **Bearer token (all connections)**, or **No
-authentication (local dev only — loopback only)**. No authentication needs a confirmation that states the risk, is refused
+The **Sign-in** tab of the same page chooses how clients reach CodeMCP: **OAuth**, **Bearer token** (the system token or
+[your own tokens](local-http.md#bearer-tokens), managed on the **Bearer tokens** tab), or **No authentication**. Choosing a
+method is the switch; a change that matters asks first and the previous method stays until the gateway confirms. No authentication needs a confirmation that states the risk, is refused
 while a tunnel or OAuth origin is configured, ends when the gateway restarts, and shows a warning on the page and in the sidebar
 while it is on. Changing the HTTPS URL changes the address every client was approved for: you are told first that every
 authorized client stops working.

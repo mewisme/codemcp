@@ -6,7 +6,7 @@ CodeMCP không có listener luôn bật. Mỗi transport đều mặc định t�
 
 | Transport | Hướng kết nối | Cách xác thực | Mục đích | Tài liệu |
 | --- | --- | --- | --- | --- |
-| Local HTTP | Chỉ loopback | Bearer token riêng cho mỗi lần bật | MCP client trên cùng máy | [Local HTTP](local-http.md) |
+| Local HTTP | Chỉ loopback | System token mỗi lần chạy hoặc [token được quản lý](local-http.md#bearer-token) | MCP client trên cùng máy | [Local HTTP](local-http.md) |
 | OpenAI Secure MCP Tunnel | Chỉ kết nối đi ra | OpenAI API key trong SecretStorage + Tunnel ID | ChatGPT/OpenAI client | [OpenAI Tunnel](openai-tunnel.md) |
 | Cloudflare Named Tunnel | Public hostname | Gateway kiểm tra Cloudflare Access JWT và danh sách caller, **hoặc** OAuth (`authMode: oauth`) | Client từ xa trên hostname cố định | [Cloudflare](cloudflare.md) |
 | Cloudflare Quick Tunnel | URL công khai ngẫu nhiên | Bearer token theo lần chạy; tool chỉ đọc | Thử nghiệm; OAuth có thể dùng Quick Tunnel riêng khi chưa có Named | [Cloudflare](cloudflare.md), [OAuth](oauth.md) |

@@ -39,7 +39,7 @@ and needs no acknowledgement; its price is that the task and everything the agen
 | How agents are placed | **Agents running at once** (1-4), **Helper agents** (the advice mode of `agent_fanout`: Automatic, Conservative, Aggressive, Off), **Agents that name a backend may fall back**, **Guard unclaimed sessions** | Set agents at once, Set helper agents, toggle each |
 | Paths agents may never touch | the owner's list of gitignore-style patterns (for example `secrets/**`, `**/*.pem`) that no agent may read or write whatever its policy says | Deny a path, Stop denying a path |
 | Model endpoints | per endpoint: provider, protocol, address, timeout, **accounts** (health: Healthy, Cooling down, no key), **models** (found at the provider or added by you, with context size, largest answer and what they support: tools, images, thinking) | Test, Find models, Add a model, Add an account, Edit, Remove; per account Set key, Remove key, Remove account |
-| Default models by kind of work | for `light`, `coding`, `reasoning` and `multimodal` work, the models tried in order, and the default effort | Set models, Set default effort |
+| Default models by kind of work | for `light`, `coding`, `reasoning` and `multimodal` work, the models tried in order, and the default effort | Routing tab: the model editor (search, order, effort, Save routing), Set default effort |
 | Budget per agent | the defaults of a `model-api` agent: model requests, tool calls, tokens, seconds of run time | Set budget |
 
 Confirmations, text inputs and choices are asked as dialogs on the page when you start them there, and as the editor's own Quick Pick or
@@ -71,27 +71,50 @@ window. Turning it off asks first.
 
 ## Setting up a model endpoint
 
-1. **Add an endpoint**: choose a provider (**OpenRouter**, **OpenAI**, **Anthropic**, **DeepSeek**, **Google Gemini**, **Mistral**, **xAI**, **Groq**) and only its
-   key is asked; the id, protocol, address and an account named `main` are filled in, and you can change the address later. For any
-   other API choose **Other provider…** and enter a short id (lowercase letters, digits, dashes), a protocol (**OpenAI-compatible Chat Completions**,
-   **OpenAI-compatible Responses** or **Anthropic-compatible Messages**) and the base address, for example
-   `https://api.example.com/v1`. `https` is required (plain `http` only for this computer's own addresses); no user name, password,
-   query or fragment in the address; redirects are never followed. You add the **first account** in the same step, with a label.
-2. **Set the key** of each account. The key is typed in a hidden field, kept in the editor's secret storage and sent to the gateway's
-   memory only; it is never shown again, never written to settings, the project, logs or views. A gateway restart forgets it and the
-   editor sends it again when it links. Extra headers (name on the endpoint, value as a secret) work the same way. Changing the address
-   asks before the keys are sent to the new one.
-3. **Find models** asks the endpoint which models it serves (OpenAI and Anthropic list them; what they do not report is left
-   unknown), or **Add a model** by hand with its context window, largest answer and what it supports (tools, images, thinking). Nothing
-   is assumed about a model you did not register. A model the provider lists comes back the next time you find models.
-4. **Test the endpoint** checks the address and the key with a request that sends no prompt.
-5. **Set models** for each kind of work (`light`, `coding`, `reasoning`, `multimodal`): the models in order of preference, and the
-   default effort. A spawn's `workload` picks the list; its `model` and `effort` override it.
-6. **Turn the `model-api` backend on**, check readiness, and decide its **scope limit** (default `read`; raising it asks first) and
+A **profile** is one API address with its accounts and models (the gateway and the settings files call it an *endpoint*). A
+**provider** is a reusable name, protocol and address a profile is made from; it never holds a key. An **account** is one key.
+Open **Model endpoints** from the Model API backend (there is a link back).
+
+1. **Add profile**: choose a built-in provider (**OpenRouter**, **OpenAI**, **Anthropic**, **DeepSeek**, **Google Gemini**,
+   **Mistral**, **xAI**, **Groq**), one of your saved providers, or a **Custom gateway**. A built-in provider needs an API key
+   before anything is created; cancelling leaves nothing behind. A custom gateway asks for a name, protocol (**OpenAI-compatible
+   Chat Completions**, **OpenAI-compatible Responses** or **Anthropic-compatible Messages**) and base address such as
+   `https://api.example.com/v1`, and can be saved without a key: the profile then **needs a key** and takes no part in routing
+   until it has one. `https` is required (plain `http` only for this computer's own addresses); no user name, password, query or
+   fragment; redirects are never followed.
+2. **Saved providers** (**Manage providers**): custom gateways stay in the picker even after their last profile is removed, and can
+   be edited or removed there. A profile keeps its own copy of the provider it was made from, so changing or removing a provider
+   never changes a profile or moves a key.
+3. **Keys** are typed in a hidden field, kept in the editor's secret storage and sent to the gateway's memory only; they are never
+   shown again, written to settings, the project, logs or views. A gateway restart forgets them and the editor sends them again.
+   Extra headers (name on the profile, value as a secret) work the same way. **Changing the address or protocol of a profile**
+   asks first, removes its keys and header values, and asks you to enter them again for the new address.
+4. **Models are found automatically** after a key is added or replaced, for each account with its own key. The page shows whether
+   the key is saved but not sent, delivered, finding models, ready, or failed, and when the list was last synced. The list is
+   cached for 24 hours; **Refresh models** asks again. After a network or rate-limit failure the old list stays (marked out of
+   date); after a key or permission failure it is dropped. A model is not sent through an account that cannot use it. **Add a
+   model** by hand with its context window, largest answer, what it supports (tools, images, thinking) and the effort levels you
+   verified with the provider (empty: unknown; `none`: the model takes no effort).
+5. **Test the endpoint** checks the address and the key with a request that sends no prompt.
+6. **Set models** (**Configure routing**): for each kind of work (`light`, `coding`, `reasoning`, `multimodal`) search the
+   available models, add up to 8 profile/model pairs, order them with the move buttons, choose each one's effort and **Save
+   routing**; **Cancel** drops the edit. A save is refused if the routing changed elsewhere in the meantime. An empty list means
+   the gateway chooses: models you routed for other work, models you added by hand, then listed models known to accept tools. A
+   spawn's `workload` picks the list; its `model` and `effort` override it.
+   **Effort** defaults to **Auto** and offers only the levels the model is known to have. The default effort is applied only to
+   models that take it; otherwise the provider decides. A saved level the model does not offer, or whose support is unknown, is
+   flagged for review and is not sent.
+7. **Turn the `model-api` backend on**, check readiness, and decide its **scope limit** (default `read`; raising it asks first) and
    its **budget** (model requests, tool calls, tokens and run time per agent; defaults 30, 100, 1 000 000 and 20 minutes).
 
-With several accounts on one endpoint, requests go to the first healthy account with room (each has its own limit of requests at once).
-A rate limit puts that account on a cooldown, which the page shows.
+With several accounts on one profile, requests go to the first healthy account with room (each has its own limit of requests at
+once). A rate limit puts that account on a cooldown, which the page shows. **Remove profile** first lists the accounts, keys,
+manual models and routing entries it affects; saved providers are kept, and secrets that could not be deleted from the editor are
+listed with a retry.
+
+**Upgrading.** Existing `endpoints.json` files, profiles, keys and routing load unchanged. Two things behave differently: an empty
+list of a kind of work now lets the gateway choose, and a saved effort level that cannot be verified for its model is no longer
+sent.
 
 ## The account of a web backend
 

@@ -74,8 +74,8 @@ and the deprecated `named.originPort` stays ignored and is not shown as a contro
 `*.trycloudflare.com` tunnel (one POST to Cloudflare's Quick Tunnel API; the response is size-capped, redirects are not
 followed and the returned hostname must be a single `trycloudflare.com` label). This bearer Quick Tunnel is never started
 implicitly (OAuth starts a separate Quick Tunnel of its own when no Named Tunnel carries it, see `docs/connections/oauth.md`). Anyone
-who has the URL can reach the tunnel, so the route additionally requires a per-run bearer token (shown once, with a copy
-button) and exposes **read-only** tools, only on the hostname the API assigned. It never reuses a Named identity and does
+who has the URL can reach the tunnel, so the route additionally requires a bearer token: a per-run one (shown once, with a copy
+button) or a [managed token](local-http.md#bearer-tokens) that allows the remote connection and exposes **read-only** tools, only on the hostname the API assigned. It never reuses a Named identity and does
 not serve OAuth. Known limits: no uptime guarantee, no Server-Sent Events, the hostname changes on every start. Stopping
 it (or the gateway exiting) unregisters and closes the connection.
 

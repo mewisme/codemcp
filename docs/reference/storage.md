@@ -6,11 +6,12 @@ CodeMCP never writes its own state into your project. Everything lives in per-us
 
 | What | Where | Notes |
 | --- | --- | --- |
-| Coordination database, gateway endpoint files | per-user state directory: Windows `%LOCALAPPDATA%\CodeMCP\coordination`, macOS `~/Library/Application Support/CodeMCP/coordination`, Linux `$XDG_STATE_HOME/codemcp` (or `~/.local/state/codemcp`) | local disk only; owner-only permissions; `endpoint.json` (IPC token) and `mcp-endpoint.json` (local MCP URL and bearer token) are rewritten on every gateway start |
+| Coordination database, gateway endpoint files | per-user state directory: Windows `%LOCALAPPDATA%\CodeMCP\coordination`, macOS `~/Library/Application Support/CodeMCP/coordination`, Linux `$XDG_STATE_HOME/codemcp` (or `~/.local/state/codemcp`) | local disk only; owner-only permissions; `endpoint.json` (IPC token) and `mcp-endpoint.json` (local MCP URL and system bearer token; URL only once you [disable the system token](../connections/local-http.md#moving-off-the-system-token)) are rewritten on every gateway start |
 | Memory | workspace extension storage (`globalStorage/.../memory/<workspace identity>.sqlite`) on the host where the project lives | one database per workspace identity |
 | Chat tasks | extension storage on the workspace host (`.../agents/<workspace identity>.sqlite`) | history of chat tasks (prompt preview, state, untrusted reply text, privacy mode, attempts) |
 | Managed agents | `managed-agents.db` in the state directory (agents, attempts, events, usage, checkpoints, session tombstones) and, under `managed/`, `config.json`, `backends/<id>.json` and `endpoints.json` ([configuration](configuration.md#managed-agent-settings)) | no model transcript is stored (a model API agent's conversation lives in memory only); API keys are never stored here (editor secret storage and gateway memory only) |
 | Permission mode, account status | `permissions.json`, `accounts.json` in the state directory | the mode per workspace identity (default Ask for Approval); the sign-in status of each web backend's account, without any credential |
+| Bearer tokens | `tokens.json` in the state directory: name, permissions, connections, expiry, revocation and last use of each [managed token](../connections/local-http.md#bearer-tokens), a hash of its secret (never the secret) and whether the system token is still accepted | a damaged file refuses every token until you reset it |
 | OAuth | `oauth/` under the state directory: `config.json` (settings, no secret) and `oauth.db` (clients, hashed tokens, grants) | present only when OAuth was enabled |
 | Browser profiles | `browser-profiles/` under the state directory | Camoufox profiles: throw-away ones per private session (deleted when it closes), durable `tool-persisted` ones and the one shared `managed-agent` profile every provider signs in to (**Forget** removes only that account's sign-in cookies) |
 | Change journal | memory of the workspace host, never on disk | per-line salted digests and authors of edits made through CodeMCP; dropped with the activation (see Security) |
@@ -53,5 +54,6 @@ CodeMCP never writes its own state into your project. Everything lives in per-us
    new machine these secrets must be entered again; they are not synced.
 3. Lost or stale state: delete the state directory while the editor is closed. You lose nothing but the activation
    history. Deleting memory or agents files loses those entries only.
-4. Revoking access: remove a credential with its `Remove…` command, disable the tunnel, or close all browser sessions; the
-   local MCP token is regenerated every time the gateway restarts (`Restart Gateway`).
+4. Revoking access: remove a credential with its `Remove…` command, disable the tunnel, or close all browser sessions;
+   revoke a managed bearer token on the Bearer tokens tab. The system token is regenerated every time the gateway restarts
+   (`Restart Gateway`); managed tokens survive restarts.
