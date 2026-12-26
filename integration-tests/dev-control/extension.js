@@ -10,7 +10,7 @@ exports.activate = (context) => {
     dir: core.controlDir(),
     now: () => Date.now(),
     pid: process.pid,
-    execute: (command) => vscode.commands.executeCommand(command),
+    execute: (command, ...args) => vscode.commands.executeCommand(command, ...args),
     folders: () => (vscode.workspace.workspaceFolders || []).filter((f) => f.uri.scheme === "file").map((f) => f.uri.fsPath),
     codemcp: () => {
       const e = vscode.extensions.getExtension("mewisme.codemcp");

@@ -222,7 +222,8 @@ function createController(deps) {
       return;
     }
     try {
-      await deps.execute(command);
+      // A queued `activate` is the person's own request to take the workspace: no dialog is left waiting in the window.
+      await deps.execute(command, ...(cmd.verb === "activate" ? [{ confirmed: true }] : []));
       finish(cmdId, true, "requested");
     } catch (e) {
       finish(cmdId, false, e instanceof Error ? e.message : "failed");
