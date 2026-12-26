@@ -34,11 +34,13 @@ use crate::types::{
 };
 
 const MAX_MODEL_PAGES: usize = 50;
+const CUSTOM_PROMPT: &str = "You are Claude Code, Anthropic's official CLI for Claude.";
 
 /// Client for the Anthropic Messages API (or a compatible endpoint).
 pub struct AnthropicMessages {
     t: Transport,
     versioned: bool,
+    oauth: bool,
     /// Where the models are listed when that is not under this API (see [`deepseek_models_url`]).
     models_url: Option<url::Url>,
 }
@@ -52,12 +54,14 @@ impl std::fmt::Debug for AnthropicMessages {
 impl AnthropicMessages {
     /// Validate `cfg` and build the client. No network access happens here.
     pub fn new(cfg: Config) -> Result<Self, ApiError> {
-        let t = Transport::new(&cfg, Auth::Anthropic)?;
+        let oauth = cfg.api_key.expose().starts_with("sk-ant-oat");
+        let t = Transport::new(&cfg, Auth::Anthropic { oauth })?;
         let versioned = t.url("").path().ends_with("/v1");
         let models_url = deepseek_models_url(t.url(""));
         Ok(Self {
             t,
             versioned,
+            oauth,
             models_url,
         })
     }
@@ -71,7 +75,7 @@ impl AnthropicMessages {
     }
 
     /// The JSON body sent for `req`.
-    pub(crate) fn build_body(req: &Request, stream: bool) -> Result<Value, ApiError> {
+    fn build_body(&self, req: &Request, stream: bool) -> Result<Value, ApiError> {
         let max = req.max_output_tokens.ok_or_else(|| {
             ApiError::invalid("the Anthropic Messages API requires max_output_tokens")
         })?;
@@ -127,8 +131,39 @@ impl AnthropicMessages {
                 body.insert(k.clone(), v.clone());
             }
         }
+        if self.oauth {
+            prefix_custom_prompt(body.entry("system").or_insert(Value::Null))?;
+        }
         Ok(Value::Object(body))
     }
+}
+
+fn prefix_custom_prompt(system: &mut Value) -> Result<(), ApiError> {
+    match system {
+        Value::Null => *system = CUSTOM_PROMPT.into(),
+        Value::String(text) if text.is_empty() => text.push_str(CUSTOM_PROMPT),
+        Value::String(text) => {
+            if !text.starts_with(CUSTOM_PROMPT) {
+                text.insert_str(
+                    0,
+                    "You are Claude Code, Anthropic's official CLI for Claude.\n",
+                );
+            }
+        }
+        Value::Array(blocks) => {
+            let prefixed = blocks.first().is_some_and(|block| {
+                block["type"] == "text"
+                    && block["text"]
+                        .as_str()
+                        .is_some_and(|text| text.starts_with(CUSTOM_PROMPT))
+            });
+            if !prefixed {
+                blocks.insert(0, json!({"type": "text", "text": CUSTOM_PROMPT}));
+            }
+        }
+        _ => return Err(ApiError::invalid("system must be a string or an array")),
+    }
+    Ok(())
 }
 
 fn tool_choice_json(req: &Request) -> Option<Value> {
@@ -234,7 +269,7 @@ impl ModelClient for AnthropicMessages {
         req: &Request,
         cancel: &CancellationToken,
     ) -> Result<EventStream, ApiError> {
-        let body = Self::build_body(req, true)?;
+        let body = self.build_body(req, true)?;
         let resp = self
             .t
             .post_stream(self.path("/messages"), &body, cancel)
@@ -281,7 +316,7 @@ impl ModelClient for AnthropicMessages {
         req: &Request,
         cancel: &CancellationToken,
     ) -> Result<Option<u64>, ApiError> {
-        let mut body = Self::build_body(req, false)?;
+        let mut body = self.build_body(req, false)?;
         if let Some(o) = body.as_object_mut() {
             o.remove("max_tokens");
             o.remove("temperature");

@@ -23,7 +23,8 @@ pub struct Config {
     /// no user info. OpenAI families: the API root including its version segment (for example
     /// `https://host/v1`). Anthropic: the host root or a root ending in `/v1`.
     pub base_url: String,
-    /// API key. Sent as `Authorization: Bearer` (OpenAI families) or `x-api-key` (Anthropic).
+    /// Credential. OpenAI families and Anthropic OAuth tokens use `Authorization: Bearer`;
+    /// ordinary Anthropic API keys use `x-api-key`.
     /// Empty means "no auth header" (local servers).
     pub api_key: Secret,
     /// Extra request headers (for example an organization header). Values are secret-wrapped

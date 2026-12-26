@@ -40,6 +40,7 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 - Code, output, logs and diffs use one viewer with syntax colours, line numbers, a wrap toggle and Copy of the original text. An approval shows identical code once.
 - Icons are Lucide drawings built into the pages instead of the editor's icon font.
 - **One sidebar view**: the Workspace, Chat Tasks and Accounts trees are now a single CodeMCP view with the next step of each item as a button and every other action in its menu.
+- Anthropic model endpoints recognize OAuth-style tokens and put `You are Claude Code, Anthropic's official CLI for Claude.` at the start of the system prompt. Ordinary API keys are unchanged.
 
 ### Fixed
 

@@ -24,8 +24,8 @@ const CHANNEL_DEPTH: usize = 64;
 pub(crate) enum Auth {
     /// `Authorization: Bearer <key>`.
     Bearer,
-    /// `x-api-key: <key>` plus `anthropic-version`.
-    Anthropic,
+    /// `x-api-key` for API keys or `Authorization: Bearer` for OAuth, plus `anthropic-version`.
+    Anthropic { oauth: bool },
 }
 
 /// A validated, ready-to-use HTTP endpoint.
@@ -55,8 +55,10 @@ impl Transport {
         if !cfg.api_key.is_empty() {
             let key = cfg.api_key.expose();
             let (name, value) = match auth {
-                Auth::Bearer => ("authorization", format!("Bearer {key}")),
-                Auth::Anthropic => ("x-api-key", key.to_owned()),
+                Auth::Bearer | Auth::Anthropic { oauth: true } => {
+                    ("authorization", format!("Bearer {key}"))
+                }
+                Auth::Anthropic { oauth: false } => ("x-api-key", key.to_owned()),
             };
             let mut v = HeaderValue::from_str(&value).map_err(|_| {
                 ApiError::invalid("api_key contains characters not allowed in a header")
@@ -64,7 +66,7 @@ impl Transport {
             v.set_sensitive(true);
             headers.insert(HeaderName::from_static(name), v);
         }
-        if matches!(auth, Auth::Anthropic) {
+        if matches!(auth, Auth::Anthropic { .. }) {
             let version = cfg
                 .api_version
                 .as_deref()

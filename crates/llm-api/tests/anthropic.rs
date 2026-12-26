@@ -587,6 +587,70 @@ async fn count_tokens_posts_without_generation_fields() {
 }
 
 #[tokio::test]
+async fn oauth_sends_bearer_and_prefixes_the_outgoing_system_prompt() {
+    let server = Server::start(vec![
+        Reply::sse(&tool_stream()),
+        Reply::json(200, r#"{"input_tokens":42}"#),
+        Reply::json(200, r#"{"input_tokens":42}"#),
+        Reply::json(200, r#"{"input_tokens":42}"#),
+    ])
+    .await;
+    let mut c = cfg(&server);
+    c.api_key = "sk-ant-oat01-local-test-only".into();
+    let client = AnthropicMessages::new(c).unwrap();
+    let cancel = CancellationToken::new();
+    let mut request = req();
+
+    client.complete(&request, &cancel).await.unwrap();
+    request.system = None;
+    client.count_tokens(&request, &cancel).await.unwrap();
+    request.system =
+        Some("You are Claude Code, Anthropic's official CLI for Claude.\nalready marked".into());
+    client.count_tokens(&request, &cancel).await.unwrap();
+    let override_block =
+        json!({"type": "text", "text": "override", "cache_control": {"type": "ephemeral"}});
+    request
+        .extra
+        .insert("system".into(), json!([override_block]));
+    client.count_tokens(&request, &cancel).await.unwrap();
+
+    let sent = server.requests();
+    for wire in &sent {
+        assert_eq!(
+            wire.header("authorization"),
+            Some("Bearer sk-ant-oat01-local-test-only")
+        );
+        assert_eq!(wire.header("anthropic-version"), Some("2023-06-01"));
+        assert!(wire.header("x-api-key").is_none());
+    }
+    assert_eq!(
+        sent[0].json()["system"],
+        "You are Claude Code, Anthropic's official CLI for Claude.\nbe brief"
+    );
+    assert_eq!(
+        sent[0].json()["messages"][0]["content"][0]["text"],
+        "weather in Paris and the time?"
+    );
+    assert_eq!(
+        sent[1].json()["system"],
+        "You are Claude Code, Anthropic's official CLI for Claude."
+    );
+    assert_eq!(
+        sent[2].json()["system"],
+        "You are Claude Code, Anthropic's official CLI for Claude.\nalready marked"
+    );
+    assert_eq!(
+        sent[3].json()["system"],
+        json!([{"type": "text", "text": "You are Claude Code, Anthropic's official CLI for Claude."}, override_block])
+    );
+
+    request.extra.insert("system".into(), json!(42));
+    let error = client.count_tokens(&request, &cancel).await.unwrap_err();
+    assert_eq!(error.class, ErrorClass::InvalidRequest);
+    assert_eq!(server.requests().len(), 4);
+}
+
+#[tokio::test]
 async fn version_header_is_configurable_and_base_may_end_in_v1() {
     let server = Server::start(vec![Reply::json(200, r#"{"data":[]}"#)]).await;
     let mut c = cfg(&server);
