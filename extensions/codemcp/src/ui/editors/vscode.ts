@@ -15,6 +15,9 @@ import { EditorService } from "./service.js";
 import type { EditorSession } from "./session.js";
 import { decodeEditorMessage, EDITOR_VIEW_TYPE, type EditorHostMessage, type EditorKind, type EditorState } from "./protocol.js";
 
+/** How long the editor has to hand a tab left from before this activation back to us. */
+export const REVIVE_MS = 3000;
+
 const PATH = /^\/([a-z-]{1,24})\/([0-9a-f]{24})\.cmform$/;
 
 export const editorUri = (kind: EditorKind, id: string): vscode.Uri => vscode.Uri.from({ scheme: "codemcp", authority: "forms", path: `/${kind}/${id}.cmform` });
@@ -59,6 +62,7 @@ export function registerFormEditors(d: FormEditorsDeps): { service: EditorServic
   });
   /** The focused form tab; one without a session (expired) can still be closed by the shortcut. */
   let active: { session: EditorSession | undefined; close(): void } | undefined;
+  const resolved = new Set<string>();
 
   const changes = new vscode.EventEmitter<vscode.CustomDocumentContentChangeEvent>();
   const provider: vscode.CustomEditorProvider = {
@@ -69,6 +73,7 @@ export function registerFormEditors(d: FormEditorsDeps): { service: EditorServic
     revertCustomDocument: () => Promise.resolve(),
     backupCustomDocument: (_document, context) => Promise.resolve({ id: context.destination.toString(), delete: () => undefined }),
     resolveCustomEditor(document, panel) {
+      resolved.add(document.uri.toString());
       const address = parseEditorUri(document.uri);
       const webview = panel.webview;
       webview.options = { enableScripts: true, enableCommandUris: false, enableForms: false, localResourceRoots: [vscode.Uri.joinPath(d.extensionUri, "media"), vscode.Uri.joinPath(d.extensionUri, "dist", "app")] };
@@ -120,7 +125,17 @@ export function registerFormEditors(d: FormEditorsDeps): { service: EditorServic
     },
   };
 
+  // After an extension host restart the editor keeps the old tab and never asks for it again: its page talks to nothing. Drafts
+  // did not survive either, so such a tab is closed and the loss is said.
+  const revive = setTimeout(() => {
+    const dead = vscode.window.tabGroups.all.flatMap((g) => g.tabs).filter((tab) => tab.input instanceof vscode.TabInputCustom && tab.input.viewType === EDITOR_VIEW_TYPE && !resolved.has(tab.input.uri.toString()));
+    if (dead.length === 0) return;
+    void vscode.window.tabGroups.close(dead);
+    void vscode.window.showInformationMessage(t("editor.shell.lost"));
+  }, REVIVE_MS);
+
   const disposable = vscode.Disposable.from(
+    { dispose: () => clearTimeout(revive) },
     changes,
     vscode.window.registerCustomEditorProvider(EDITOR_VIEW_TYPE, provider, { supportsMultipleEditorsPerDocument: false, webviewOptions: { retainContextWhenHidden: false } }),
     vscode.commands.registerCommand("codemcp.form.submit", () => active?.session?.submit(false)),

@@ -92,7 +92,7 @@ body {
 /* The name keeps a readable width and wraps inside it; the button drops below only when less than that is left. */
 .sb-identity .sb-text { flex: 1 1 12ch; }
 .sb-identity .sb-title { font-size: var(--ds-text-l); font-weight: 600; line-height: 20px; white-space: normal; overflow-wrap: anywhere; }
-.sb-identity .sb-status { white-space: normal; }
+.sb-identity .sb-status { flex: 0 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 
 /* The next step of an entry, on its second line: text, not a button-shaped block. */
 .sb-inline { position: relative; flex: none; margin-inline-start: auto; padding: 0; border: 0; background: transparent; color: var(--ds-accent-text); font-size: var(--ds-text-s); line-height: 17px; }

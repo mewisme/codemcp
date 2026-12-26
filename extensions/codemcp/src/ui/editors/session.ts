@@ -319,7 +319,7 @@ export class EditorSession<D = unknown> {
     const choice = await this.d.dialogs.choose<"keep" | "discard">(t("editor.shell.close_title"), t("editor.shell.close_note"), [
       { label: t("editor.shell.close_keep"), description: t("editor.shell.close_keep_detail"), value: "keep" },
       { label: t("editor.shell.close_discard"), value: "discard" },
-    ]);
+    ], t("editor.shell.close_confirm"));
     if (choice === "keep") this.d.close();
     else if (choice === "discard") this.discard();
   }

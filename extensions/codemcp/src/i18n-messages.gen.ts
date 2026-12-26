@@ -555,6 +555,7 @@ export interface Messages {
   "editor.profile.nothing_created_yet": undefined;
   "editor.profile.save": undefined;
   "editor.shell.already_saving": undefined;
+  "editor.shell.close_confirm": undefined;
   "editor.shell.close_discard": undefined;
   "editor.shell.close_keep": undefined;
   "editor.shell.close_keep_detail": undefined;
@@ -562,6 +563,7 @@ export interface Messages {
   "editor.shell.close_title": undefined;
   "editor.shell.expired": undefined;
   "editor.shell.failed": undefined;
+  "editor.shell.lost": undefined;
   "editor.shell.no_export": undefined;
   "editor.shell.resume": { title: Arg };
   "editor.shell.resume_title": undefined;

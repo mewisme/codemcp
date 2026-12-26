@@ -21,7 +21,9 @@ vi.mock("vscode", () => {
       getConfiguration: () => ({ get: (_: string, d: unknown) => d }),
       onDidChangeWorkspaceFolders: (f: typeof host.folders) => { host.folders = f; return disposable; },
     },
+    TabInputCustom: class {},
     window: {
+      tabGroups: { all: [], close: () => Promise.resolve(true) },
       activeColorTheme: { kind: 2 },
       onDidChangeActiveColorTheme: () => disposable,
       registerCustomEditorProvider: (_: string, p: never) => { host.provider = p; return disposable; },

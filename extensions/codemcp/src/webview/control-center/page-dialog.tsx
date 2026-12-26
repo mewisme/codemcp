@@ -229,7 +229,7 @@ function ChooseDialog({ d }: { d: Choose }) {
         </RadioGroup>
         <DialogFooter className="gap-3">
           <Button type="button" size="lg" variant="outline" className="min-w-24" onClick={() => reply.close("cancel")}>{t("web.control_center.dialog.cancel")}</Button>
-          <Button type="button" size="lg" className={cn("min-w-24", EDGE)} disabled={ready === undefined} onClick={() => { if (ready !== undefined) reply.apply(ready); }}><Check />{t("web.control_center.dialog.apply")}</Button>
+          <Button type="button" size="lg" className={cn("min-w-24", EDGE)} disabled={ready === undefined} onClick={() => { if (ready !== undefined) reply.apply(ready); }}><Check />{d.button ?? t("web.control_center.dialog.apply")}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

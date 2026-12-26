@@ -24,7 +24,8 @@ export interface DialogSurface {
   confirm(title: string, detail: string, button: string): Promise<boolean>;
   input(o: InputRequest): Promise<string | undefined>;
   /** The value of the chosen line; an information line (no value) or Cancel is `undefined`. */
-  choose<T>(title: string, note: string, items: Choice<T>[]): Promise<T | undefined>;
+  /** `button` names the confirming button when "Apply" would say something untrue. */
+  choose<T>(title: string, note: string, items: Choice<T>[], button?: string): Promise<T | undefined>;
   /** Shows values the person can copy one by one until they close it. */
   reveal(title: string, note: string, copies: { label: string; text: string }[]): Promise<void>;
 }
@@ -79,9 +80,9 @@ export class PageDialogs {
   readonly surface: DialogSurface = {
     confirm: (title, detail, button) => this.ask({ kind: "confirm", size: 0 }, (id): Open => ({ type: "dialog.open", id, kind: "confirm", title, detail, button, danger: isDangerButton(button) }), () => this.d.native.confirm(title, detail, button)) as Promise<boolean>,
     input: (o) => this.ask({ kind: "input", size: o.multiline === true ? DIALOG_TEXT_LIMIT : DIALOG_INPUT_LIMIT, ...(o.validate ? { validate: o.validate } : {}) }, (id): Open => ({ type: "dialog.open", id, kind: "input", title: o.title, prompt: o.prompt, value: o.value ?? "", password: o.password === true, multiline: o.multiline === true, ...(o.submit !== undefined ? { submit: o.submit } : {}) }), () => this.d.native.input(o)) as Promise<string | undefined>,
-    choose: async <T>(title: string, note: string, items: Choice<T>[]): Promise<T | undefined> => {
+    choose: async <T>(title: string, note: string, items: Choice<T>[], button?: string): Promise<T | undefined> => {
       const lines = items.map((i): DialogLine => ({ label: i.label, ...(i.description !== undefined ? { description: i.description } : {}), ...(i.detail !== undefined ? { detail: i.detail } : {}), ...(i.separator === true || i.value === undefined ? { separator: true as const } : i.selected === true ? { selected: true as const } : {}) }));
-      const at = await this.ask({ kind: "choose", size: items.length }, (id): Open => ({ type: "dialog.open", id, kind: "choose", title, note, items: lines }), () => this.d.native.choose(title, note, items).then((v) => items.findIndex((i) => i.value !== undefined && i.value === v)));
+      const at = await this.ask({ kind: "choose", size: items.length }, (id): Open => ({ type: "dialog.open", id, kind: "choose", title, note, items: lines, ...(button !== undefined ? { button } : {}) }), () => this.d.native.choose(title, note, items).then((v) => items.findIndex((i) => i.value !== undefined && i.value === v)));
       return typeof at === "number" ? items[at]?.value : undefined;
     },
     reveal: async (title, note, copies) => {

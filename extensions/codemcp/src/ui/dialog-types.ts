@@ -7,7 +7,7 @@ export interface DialogLine { label: string; description?: string; detail?: stri
 export type DialogOpen =
   | { type: "dialog.open"; id: string; kind: "confirm"; title: string; detail: string; button: string; danger: boolean }
   | { type: "dialog.open"; id: string; kind: "input"; title: string; prompt: string; value: string; password: boolean; multiline: boolean; submit?: string }
-  | { type: "dialog.open"; id: string; kind: "choose"; title: string; note: string; items: DialogLine[] }
+  | { type: "dialog.open"; id: string; kind: "choose"; title: string; note: string; items: DialogLine[]; button?: string }
   /** Values to copy once (a client secret): the page shows the label and the text and asks the host to copy by index. */
   | { type: "dialog.open"; id: string; kind: "reveal"; title: string; note: string; items: { label: string; text: string }[] };
 /** The host rejected a typed value; the dialog stays open and shows `text`. */
