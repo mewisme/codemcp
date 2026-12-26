@@ -6,12 +6,13 @@ import { t } from "../../i18n.js";
 import type { UiState } from "../models.js";
 import { shown } from "../oauth-consent.js";
 import {
-  identityLabel, MODE_LABELS, noAuthRisk, oauthTroubleshooting, PAGE_SIZE, scopeInfo, type AuthMode, type LocalAuth, type OAuthGrant, type OAuthStatus,
+  AUTH_MODES, identityLabel, MODE_LABELS, noAuthRisk, oauthTroubleshooting, PAGE_SIZE, scopeInfo, type AuthMode, type LocalAuth, type OAuthGrant, type OAuthStatus,
 } from "../oauth.js";
 import type { Button } from "./actions.js";
-import type { Badge, Block, GridRow, Item, Tone } from "./blocks.js";
+import type { Badge, Block, Item, Row, Tone } from "./blocks.js";
 import { ago, integrationStateWord, plain } from "./copy.js";
 import { codedText } from "../wire-text.js";
+import { freshTokensView, tokensBlocks, type TokensView } from "./tokens-page.js";
 
 const attached = (st: UiState): boolean => st.snapshot.companion.state === "connected" && st.snapshot.link.state === "attached";
 export const localAuthOf = (st: UiState): LocalAuth | undefined => st.info?.localAuth;
@@ -112,34 +113,31 @@ export function activeWorkspaceIdentity(st: UiState): string | undefined {
   return c.role === "holder" && me?.workspaceIdentity ? me.workspaceIdentity : undefined;
 }
 
-function grantRow(g: OAuthGrant, st: UiState): GridRow {
+function grantRow(g: OAuthGrant, st: UiState): Row {
   const here = activeWorkspaceIdentity(st);
   const other = g.workspace !== undefined && here !== undefined && g.workspace.identity !== here;
-  const state = other
-    ? { text: t("presentation.oauth_page.denied_approved_for_another_workspace"), tone: "error" as const }
-    : g.status === "active" ? { text: t("common.active"), tone: "ok" as const }
-    : g.status === "revoked" ? { text: t("presentation.oauth_page.revoked"), tone: "neutral" as const }
-    : { text: t("presentation.oauth_page.expired_2"), tone: "neutral" as const };
+  const status: Badge = other ? fixed(t("presentation.oauth_page.denied_approved_for_another_workspace"), "error", "error")
+    : g.status === "active" ? fixed(t("common.active"), "ok", "pass-filled")
+    : g.status === "revoked" ? fixed(t("presentation.oauth_page.revoked"), "neutral", "circle-slash")
+    : fixed(t("presentation.oauth_page.expired_2"), "neutral", "clock");
   const scopes = g.scopes.length === 0 ? t("presentation.managed_page.no_permissions")
     : g.scopes.map((s) => `${scopeInfo(s).word}${scopeInfo(s).high ? ` ${t("presentation.managed_page.high_risk")}` : ""}`).join(", ");
-  const actions: Button[] = g.status === "active"
-    ? [{ label: t("presentation.oauth_page.revoke"), icon: "trash", action: "oauth.revoke", target: g.id, danger: true }]
+  const button: Button | undefined = g.status === "active"
+    ? { label: t("presentation.oauth_page.revoke"), icon: "trash", action: "oauth.revoke", target: g.id, danger: true }
     : g.status === "revoked"
-      ? [{ label: t("ui.manage.delete"), icon: "trash", action: "oauth.deleteRevoked", target: g.id, danger: true }]
-      : [];
+      ? { label: t("ui.manage.delete"), icon: "trash", action: "oauth.deleteRevoked", target: g.id, danger: true }
+      : undefined;
+  const pair = (k: string, v: string): string => `${k}: ${v}`;
   return {
-    id: `grant.${g.id}`,
-    cells: [
-      { text: shown(g.clientDisplay, 80), strong: true },
-      { text: shown(identityLabel(g.identity, hostOf(g)), 120) },
-      { text: scopes },
-      state,
-      { text: ago(st.now - g.createdMs) },
-      { text: g.lastUsedMs === null ? t("ui.oauth_flow.never") : ago(st.now - g.lastUsedMs) },
-      { text: g.expiresMs === null ? t("ui.oauth_flow.never") : until(g.expiresMs, st.now) },
-      { text: g.workspace === undefined ? t("presentation.oauth_page.not_bound") : other ? t("presentation.oauth_page.different_workspace") : t("common.active_workspace") },
-    ],
-    ...(actions.length ? { actions } : {}),
+    id: `grant.${g.id}`, icon: "account", title: shown(g.clientDisplay, 80), status,
+    text: [
+      shown(identityLabel(g.identity, hostOf(g)), 120), scopes,
+      pair(t("common.connected"), ago(st.now - g.createdMs)),
+      pair(t("presentation.oauth_page.last_used"), g.lastUsedMs === null ? t("ui.oauth_flow.never") : ago(st.now - g.lastUsedMs)),
+      pair(t("presentation.oauth_page.expires"), g.expiresMs === null ? t("ui.oauth_flow.never") : until(g.expiresMs, st.now)),
+      pair(t("common.workspace"), g.workspace === undefined ? t("presentation.oauth_page.not_bound") : other ? t("presentation.oauth_page.different_workspace") : t("common.active_workspace")),
+    ].join(" · "),
+    ...(button ? { button } : {}),
   };
 }
 
@@ -151,18 +149,8 @@ export function authorizedClients(st: UiState): Block[] {
     return blocks;
   }
   const active = st.oauth?.grants.active ?? page.grants.filter((g) => g.status === "active").length;
-  // Put destructive bulk actions before the table rather than below its long list.
-  if (page.total > 0) blocks.push({
-    t: "buttons", label: t("presentation.oauth_page.authorized_clients_actions"),
-    items: [{ label: t("ui.oauth_flow.revoke_all"), icon: "trash", action: "oauth.revokeAll", danger: true,
-      ...(active === 0 ? { disabledReason: t("presentation.oauth_page.no_client_is_active") } : {}) }],
-  });
-  blocks.push({
-    t: "grid", label: t("presentation.oauth_page.authorized_clients"), pagination: false, compact: true, nowrap: true,
-    head: [t("common.client"), t("presentation.oauth_page.identity"), t("common.permissions"), t("common.status"), t("common.connected"), t("presentation.oauth_page.last_used"), t("presentation.oauth_page.expires"), t("common.workspace")],
-    rows: page.grants.map((g) => grantRow(g, st)),
-    empty: { title: t("presentation.oauth_page.no_client_is_authorized"), text: t("presentation.oauth_page.when_an_mcp_client_connects_through") },
-  });
+  blocks.push({ t: "rows", label: t("presentation.oauth_page.authorized_clients"), items: page.grants.map((g) => grantRow(g, st)),
+    empty: { title: t("presentation.oauth_page.no_client_is_authorized"), text: t("presentation.oauth_page.when_an_mcp_client_connects_through") } });
   const from = page.total === 0 ? 0 : page.offset + 1;
   const to = page.offset + page.grants.length;
   // Said only when the list is cut: another page exists or some rows could not be read.
@@ -173,6 +161,12 @@ export function authorizedClients(st: UiState): Block[] {
       { label: t("presentation.oauth_page.next"), icon: "chevron-right", action: "ui.oauth.page", target: "next", ...(to >= page.total ? { disabledReason: t("presentation.oauth_page.this_is_the_last_page") } : {}) },
     ] });
   }
+  // Revoking everything stands apart from the per-client buttons, as red text below the list.
+  if (page.total > 0) blocks.push({
+    t: "buttons", label: t("presentation.oauth_page.authorized_clients_actions"),
+    items: [{ label: t("ui.oauth_flow.revoke_all"), icon: "trash", action: "oauth.revokeAll", danger: true, link: true,
+      ...(active === 0 ? { disabledReason: t("presentation.oauth_page.no_client_is_active") } : {}) }],
+  });
   return blocks;
 }
 
@@ -187,23 +181,20 @@ export function connectorClients(st: UiState): Block[] {
     blocks.push({ t: "banner", tone: "neutral", icon: st.oauthClientsError ? "warning" : "sync", title: st.oauthClientsError ? t("presentation.oauth_page.connector_clients_unavailable") : t("common.checking"), ...(st.oauthClientsError ? { text: plain(st.oauthClientsError, 200) } : {}) });
   } else {
     blocks.push({
-      t: "grid", label: t("presentation.oauth_page.connector_clients"), pagination: false, compact: true,
-      head: [t("common.client"), t("common.client_id"), t("presentation.oauth_page.redirect_uris"), t("presentation.oauth_page.created")],
-      rows: list.clients.map((c): GridRow => ({
-        id: `client.${c.clientId}`,
-        cells: [
-          { text: shown(c.name, 80), strong: true },
-          { text: shown(c.clientId, 140) },
-          { text: c.redirectUris.map((u) => shown(u, 200)).join(", ") || t("common.none") },
-          { text: ago(st.now - c.createdMs) },
-        ],
-        actions: [{ label: t("ui.manage.delete"), icon: "trash", action: "oauth.client.delete", target: c.clientId, danger: true }],
+      t: "rows", label: t("presentation.oauth_page.connector_clients"),
+      items: list.clients.map((c): Row => ({
+        id: `client.${c.clientId}`, icon: "lock", title: shown(c.name, 80),
+        text: [
+          `${t("common.client_id")}: ${shown(c.clientId, 140)}`,
+          `${t("presentation.oauth_page.redirect_uris")}: ${c.redirectUris.map((u) => shown(u, 200)).join(", ") || t("common.none")}`,
+          `${t("presentation.oauth_page.created")}: ${ago(st.now - c.createdMs)}`,
+        ].join(" · "),
+        button: { label: t("ui.manage.delete"), icon: "trash", action: "oauth.client.delete", target: c.clientId, danger: true },
       })),
       empty: { title: t("presentation.oauth_page.no_connector_client"), text: t("presentation.oauth_page.create_one_when_a_connector_asks") },
     });
     if (list.dropped > 0) blocks.push({ t: "text", small: true, text: t("presentation.managed_page.could_not_be_read_and_are", { dropped: list.dropped }) });
   }
-  blocks.push({ t: "buttons", label: t("presentation.oauth_page.connector_client_actions"), items: [{ label: t("presentation.oauth_page.create_client"), icon: "add", action: "oauth.client.create", primary: true }] });
   return blocks;
 }
 
@@ -214,10 +205,20 @@ export function noAuthBanner(st: UiState): Block | undefined {
     : undefined;
 }
 
-export const AUTH_TABS = ["overview", "clients", "configuration", "diagnostics"] as const;
+export const AUTH_TABS = ["methods", "tokens", "requests", "clients", "ids", "configuration", "diagnostics"] as const;
 export type AuthTab = (typeof AUTH_TABS)[number];
 export const isAuthTab = (v: unknown): v is AuthTab => typeof v === "string" && (AUTH_TABS as readonly string[]).includes(v);
-const authTabLabel = (auth: AuthTab): string => (auth === "overview" ? t("common.overview") : auth === "clients" ? t("presentation.oauth_page.authorized_clients") : auth === "configuration" ? t("presentation.oauth_page.configuration") : t("common.diagnostics"));
+export function authTabLabel(auth: AuthTab): string {
+  switch (auth) {
+    case "methods": return t("presentation.oauth_page.sign_in");
+    case "tokens": return t("presentation.oauth_page.bearer_tokens");
+    case "requests": return t("presentation.oauth_page.requests");
+    case "clients": return t("presentation.oauth_page.authorized_clients");
+    case "ids": return t("presentation.oauth_page.client_ids");
+    case "configuration": return t("presentation.oauth_page.connection_settings");
+    case "diagnostics": return t("common.diagnostics");
+  }
+}
 
 /**
  * What is known about the two different things people mix up. Discovery: the gateway's own self-test of its metadata and
@@ -233,45 +234,117 @@ export function authenticationVerdict(st: UiState): { discovery: string; clients
   return { discovery, clients };
 }
 
+/** Connection settings and diagnostics are reached from the sign-in tab, so they are not tabs; the tabs stay as the way back. */
 function tabs(tab: AuthTab, v: OAuthView): Block {
-  return { t: "filters", tabs: true, label: t("presentation.oauth_page.authentication_sections"), items: AUTH_TABS.map((id) => ({ label: authTabLabel(id), ...(id === "clients" && v.status ? { count: v.status.grants.active } : {}), action: "ui.auth.tab" as const, target: id, active: id === tab })) };
+  const count = (id: AuthTab): number | undefined => (id === "requests" ? v.pending || undefined : id === "clients" ? v.status?.grants.active : undefined);
+  return {
+    t: "filters", tabs: true, label: t("presentation.oauth_page.authentication_sections"),
+    items: (["methods", "tokens", "requests", "clients", "ids"] as const).map((id) => { const n = count(id); return { label: authTabLabel(id), ...(n !== undefined ? { count: n } : {}), action: "ui.auth.tab" as const, target: id, active: id === tab }; }),
+    ...(tab === "ids" ? { actions: [{ label: t("presentation.oauth_page.create_client"), icon: "add", action: "oauth.client.create" as const, primary: true }] } : {}),
+  };
 }
 
-function overviewTab(st: UiState, v: OAuthView): Block[] {
-  const s = v.status;
-  const verdict = authenticationVerdict(st);
-  const blocks: Block[] = [];
-  const errorText = s?.error ? plain(`${s.error.code}: ${s.error.message}`, 240) : undefined;
-  blocks.push({ t: "banner", tone: v.badge.tone, icon: v.badge.icon, title: t("presentation.oauth_page.oauth_oauth", { oauth: v.badge.label }), text: errorText ?? (s ? `${verdict.discovery} · ${verdict.clients}` : plain(st.oauthError ?? t("presentation.oauth_page.the_gateway_has_not_reported_the"), 240)) });
-  if (v.pending > 0) blocks.push({ t: "banner", tone: "warn", icon: "bell", title: t("presentation.oauth_page.connections_awaiting_your_approval", { count: v.pending }), text: t("presentation.oauth_page.a_client_asked_to_connect_you"), actions: [{ label: t("presentation.oauth_page.review_pending_connection"), icon: "bell", action: "oauth.reviewPending", primary: true }] });
-  if (s) {
-    blocks.push({ t: "facts", items: [
-      { k: t("presentation.oauth_page.public_https_address"), v: s.issuer !== "" ? plain(s.issuer, 200) : t("presentation.oauth_page.chosen_when_oauth_is_turned_on") },
-      { k: t("presentation.oauth_page.published_through"), v: ingressText(s) },
-      { k: t("presentation.oauth_page.mcp_url_give_this_to_the"), v: s.mcpUrl !== "" ? plain(s.mcpUrl, 240) : t("presentation.oauth_page.not_available_yet") },
-      { k: t("presentation.oauth_page.permissions_offered"), v: s.scopesOffered.length > 0 ? s.scopesOffered.map((x) => `${scopeInfo(x).word}${scopeInfo(x).high ? ` ${t("presentation.managed_page.high_risk")}` : ""}`).join(", ") : t("common.not_reported") },
-    ] });
-    if (s.issuerChanged) blocks.push({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.oauth_page.the_public_url_changed"), text: t("presentation.oauth_page.clients_approved_for_the_earlier_url") });
+const goTab = (label: string, target: AuthTab): Button => ({ label, action: "ui.auth.tab", target });
+
+const scopeList = (s: OAuthStatus): string =>
+  s.scopesOffered.length > 0 ? s.scopesOffered.map((x) => `${scopeInfo(x).word}${scopeInfo(x).high ? ` ${t("presentation.managed_page.high_risk")}` : ""}`).join(", ") : t("common.not_reported");
+
+const discoveryCheck = (): Button => ({ label: t("presentation.oauth_page.run_discovery_check"), icon: "beaker", action: "oauth.test" });
+
+const issuerChanged = (s: OAuthStatus | undefined): Block[] =>
+  s?.issuerChanged ? [{ t: "banner", tone: "warn", icon: "warning", title: t("presentation.oauth_page.the_public_url_changed"), text: t("presentation.oauth_page.clients_approved_for_the_earlier_url") }] : [];
+
+const gatewayProblem = (s: OAuthStatus | undefined): Block[] =>
+  s?.error ? [{ t: "banner", tone: "error", icon: "error", title: t("presentation.oauth_page.the_gateway_reported_a_problem"), text: plain(`${s.error.code}: ${s.error.message}`, 240) }] : [];
+
+function pendingBlocks(st: UiState, v: OAuthView): Block[] {
+  const review: Button = { label: t("presentation.oauth_page.review_request"), action: "oauth.reviewPending" };
+  const waiting = st.oauthPending ?? [];
+  const [first, ...more] = waiting;
+  const blocks: Block[] = [{ t: "heading", text: t("presentation.oauth_page.waiting_for_a_decision"), level: 2 }];
+  if (first) {
+    blocks.push({ t: "card", tone: "neutral", icon: "shield", title: first.client, text: t("presentation.oauth_page.requests_access_to_the_active_workspace"), button: review,
+      body: [{ t: "facts", items: [
+        { k: t("common.client_id"), v: first.clientId ?? t("common.not_reported") },
+        { k: t("presentation.oauth_page.redirect_uri"), v: first.redirectUri ?? t("common.not_reported") },
+      ] }] });
+    if (more.length > 0) blocks.push({ t: "rows", label: t("presentation.oauth_page.waiting_for_a_decision"), items: more.map((w): Row => ({ id: `consent.${w.consentId}`, icon: "shield", title: w.client, ...(w.redirectUri !== undefined ? { text: w.redirectUri } : {}) })) });
+  } else if (v.pending > 0) {
+    blocks.push({ t: "card", tone: "warn", icon: "bell", title: t("presentation.oauth_page.connections_awaiting_your_approval", { count: v.pending }), text: t("presentation.oauth_page.a_client_asked_to_connect_you"), button: review });
+  } else {
+    blocks.push({ t: "text", small: true, text: t("presentation.oauth_page.no_request_is_waiting") });
   }
-  const toggle: Button = s?.enabled === true ? { label: t("common.disable"), icon: "debug-stop", action: "oauth.disable" } : { label: t("common.enable"), icon: "play", action: "oauth.enable", primary: true };
-  blocks.push({ t: "buttons", label: t("presentation.oauth_page.oauth_actions"), items: [
-    toggle,
-    { label: t("presentation.oauth_page.copy_mcp_url"), icon: "copy", action: "oauth.copyUrl", ...(v.copyBlocked !== undefined ? { disabledReason: v.copyBlocked } : { primary: true }) },
-    { label: t("presentation.oauth_page.run_discovery_check"), icon: "beaker", action: "oauth.test", ...(s?.enabled === true ? {} : { disabledReason: t("presentation.oauth_page.turn_oauth_on_first") }) },
-  ] });
+  return blocks;
+}
+
+/**
+ * The method rows. The mark is the gateway's answer, never the click: while a choice is being applied the previous method
+ * stays marked, and a failed one leaves it there with a retry.
+ */
+function methodChoice(st: UiState): Block[] {
+  const change = st.authChange;
+  const pending = change?.phase === "pending" ? change : undefined;
+  const mode = pending ? pending.from : currentMode(st);
+  const blocks: Block[] = [];
+  if (change?.phase === "failed" && change.mode !== mode) {
+    blocks.push({ t: "banner", tone: "error", icon: "error", title: t("presentation.oauth_page.could_not_switch_to_method", { method: MODE_LABELS[change.mode].label }), ...(change.error !== undefined ? { text: change.error } : {}),
+      actions: [{ label: t("presentation.oauth_page.retry"), icon: "refresh", action: "oauth.setMode", target: change.mode }] });
+  }
+  blocks.push({
+    t: "radios", label: t("presentation.oauth_page.how_mcp_clients_authenticate"), action: "oauth.setMode", ...(pending ? { busy: true as const } : {}),
+    items: AUTH_MODES.map((m) => ({
+      id: m, label: MODE_LABELS[m].label, text: MODE_LABELS[m].text, checked: mode === m,
+      ...(pending?.mode === m ? { status: fixed(t("presentation.oauth_page.switching"), "warn", "sync") } : mode === m ? { status: fixed(t("presentation.oauth_page.in_use"), "ok", "pass") } : {}),
+    })),
+  });
+  return blocks;
+}
+
+/** Sign-in: the method, and below it only what can be used with it now. OAuth details need OAuth chosen and on at the gateway. */
+function methodsTab(st: UiState, v: OAuthView): Block[] {
+  const s = v.status;
+  const blocks = methodChoice(st);
+  const mode = st.authChange?.phase === "pending" ? st.authChange.from : currentMode(st);
+  const settings = goTab(t("presentation.oauth_page.connection_settings"), "configuration");
+  if (!s) blocks.push({ t: "banner", tone: v.badge.tone, icon: v.badge.icon, title: t("presentation.oauth_page.oauth_oauth", { oauth: v.badge.label }), text: plain(st.oauthError ?? v.copyBlocked ?? "", 240) });
+  if (s && mode === "oauth") {
+    const verdict = authenticationVerdict(st);
+    blocks.push(
+      { t: "heading", text: t("presentation.oauth_page.oauth_oauth", { oauth: v.badge.label }), level: 2, link: settings },
+      ...gatewayProblem(s), ...issuerChanged(s),
+      { t: "facts", items: [
+        { k: t("presentation.oauth_page.public_https_address"), v: s.issuer !== "" ? plain(s.issuer, 200) : t("presentation.oauth_page.not_available_yet") },
+        { k: t("presentation.oauth_page.mcp_url_give_this_to_the"), v: s.mcpUrl !== "" ? plain(s.mcpUrl, 240) : t("presentation.oauth_page.not_available_yet") },
+        { k: t("presentation.oauth_page.permissions_offered"), v: scopeList(s) },
+      ] },
+      { t: "text", small: true, text: `${verdict.discovery} · ${verdict.clients}` },
+      { t: "buttons", label: t("presentation.oauth_page.oauth_actions"), items: [
+        ...(v.copyBlocked === undefined ? [{ label: t("presentation.oauth_page.copy_mcp_url"), icon: "copy", action: "oauth.copyUrl" as const, primary: true }] : []),
+        discoveryCheck(),
+      ] },
+    );
+    if (v.copyBlocked !== undefined) blocks.push({ t: "text", small: true, text: v.copyBlocked });
+  } else {
+    // The tunnel and the own-URL choice can be prepared before OAuth is chosen.
+    blocks.push({ t: "buttons", label: t("presentation.oauth_page.oauth_configuration"), items: [{ ...settings, icon: "gear" }] });
+  }
+  blocks.push({ t: "text", small: true, text: t("presentation.oauth_page.provider_sign_in_is_managed_separately") });
   return blocks;
 }
 
 function configurationTab(st: UiState, v: OAuthView): Block[] {
   const s = v.status;
-  const mode = currentMode(st);
-  const blocks: Block[] = [{ t: "text", text: t("presentation.oauth_page.oauth_lets_a_remote_mcp_client") }];
-  blocks.push({ t: "radios", label: t("presentation.oauth_page.how_mcp_clients_authenticate"), hint: t("presentation.oauth_page.choosing_a_mode_asks_for_confirmation"), action: "oauth.setMode", items: (["oauth", "bearer", "none"] as const).map((m) => ({ id: m, label: MODE_LABELS[m].label, text: MODE_LABELS[m].text, checked: mode === m })) });
-  if (s) blocks.push({ t: "facts", items: [
+  const blocks: Block[] = [
+    { t: "heading", text: t("presentation.oauth_page.connection_settings"), level: 3, link: goTab(t("common.diagnostics"), "diagnostics") },
+    { t: "text", text: t("presentation.oauth_page.oauth_lets_a_remote_mcp_client") },
+    ...gatewayProblem(s),
+  ];
+  if (!s) blocks.push({ t: "text", small: true, text: plain(st.oauthError ?? t("presentation.oauth_page.the_gateway_has_not_reported_the"), 240) });
+  else blocks.push({ t: "facts", items: [
     { k: t("presentation.oauth_page.public_https_address"), v: s.issuer !== "" ? plain(s.issuer, 200) : t("presentation.oauth_page.chosen_when_oauth_is_turned_on") },
     { k: t("presentation.oauth_page.published_through"), v: ingressText(s) },
     ...(s.ingress === "manual" ? [{ k: t("presentation.oauth_page.route_your_tunnel_or_proxy_to"), v: s.localOriginUrl !== "" ? plain(s.localOriginUrl, 200) : t("presentation.oauth_page.not_available_yet") }] : []),
-  ] });
+  ] }, ...issuerChanged(s));
   const switchable = s !== undefined && s.enabled && (s.ingress === "named" || s.ingress === "quick") && s.available.includes("named");
   blocks.push({ t: "buttons", label: t("presentation.oauth_page.oauth_configuration"), items: [
     ...(switchable ? [{ label: s.ingress === "named" ? t("presentation.oauth_page.switch_to_the_quick_tunnel") : t("presentation.oauth_page.switch_to_the_named_tunnel"), icon: "arrow-swap", action: "oauth.switchIngress" as const }] : []),
@@ -283,14 +356,18 @@ function configurationTab(st: UiState, v: OAuthView): Block[] {
 
 function diagnosticsTab(st: UiState, v: OAuthView): Block[] {
   const s = v.status;
-  const blocks: Block[] = [{ t: "text", small: true, text: t("presentation.oauth_page.discovery_health_whether_codemcp_s_own") }];
-  if (s?.error) blocks.push({ t: "banner", tone: "error", icon: "error", title: t("presentation.oauth_page.the_gateway_reported_a_problem"), text: plain(`${s.error.code}: ${s.error.message}`, 240) });
+  const blocks: Block[] = [
+    { t: "heading", text: t("common.diagnostics"), level: 3, link: goTab(t("presentation.oauth_page.connection_settings"), "configuration") },
+    { t: "text", small: true, text: t("presentation.oauth_page.discovery_health_whether_codemcp_s_own") },
+  ];
+  blocks.push(...gatewayProblem(s));
   blocks.push({ t: "facts", items: [
     { k: t("presentation.oauth_page.last_discovery_check"), v: s?.lastSelfTest ? t("presentation.oauth_page.value_value2", { value: s.lastSelfTest.ok ? t("presentation.managed_page.passed") : t("common.failed"), value2: ago(st.now - s.lastSelfTest.at) }) : t("presentation.oauth_page.not_run_yet") },
     { k: t("common.state"), v: s ? `${s.state}${s.error ? `, ${plain(s.error.code, 60)}` : ""}` : t("presentation.oauth_page.no_oauth_state_from_the_gateway") },
     { k: t("presentation.oauth_page.local_port"), v: s !== undefined && s.port !== null ? String(s.port) : t("presentation.oauth_page.chosen_by_the_gateway") },
     { k: t("presentation.oauth_page.local_development_origin_http_127_0"), v: s ? (s.devLoopback ? t("presentation.oauth_page.on_for_local_clients_and_tests") : t("common.off")) : t("common.not_reported") },
   ] });
+  if (currentMode(st) === "oauth") blocks.push({ t: "buttons", label: t("presentation.oauth_page.oauth_actions"), items: [discoveryCheck()] });
   if (st.oauthTest) {
     blocks.push({ t: "list", label: t("presentation.oauth_page.discovery_checks"), items: st.oauthTest.checks.map((c): Item => ({ id: `check.${c.id}`, title: plain(c.id.replace(/[._:-]+/g, " "), 60), ...(codedText(c) !== "" ? { subtitle: plain(codedText(c), 200) } : {}), status: c.ok ? fixed(t("presentation.managed_page.passed"), "ok", "pass") : fixed(t("common.failed"), "error", "error") })), empty: { title: t("presentation.oauth_page.no_checks"), text: t("presentation.oauth_page.the_gateway_reported_no_checks") } });
   }
@@ -299,15 +376,18 @@ function diagnosticsTab(st: UiState, v: OAuthView): Block[] {
 }
 
 /** The Authentication page: one short screen per section, so status, clients, configuration and diagnostics are not stacked. */
-export function authenticationBlocks(st: UiState, tab: AuthTab): Block[] {
+export function authenticationBlocks(st: UiState, tab: AuthTab, tokens: TokensView = freshTokensView()): Block[] {
   const v = oauthView(st);
   const blocks: Block[] = [];
   const ban = noAuthBanner(st);
   if (ban) blocks.push(ban);
   blocks.push(tabs(tab, v));
   switch (tab) {
-    case "overview": blocks.push(...overviewTab(st, v)); break;
-    case "clients": blocks.push(...authorizedClients(st), ...connectorClients(st)); break;
+    case "methods": blocks.push(...methodsTab(st, v)); break;
+    case "tokens": blocks.push(...tokensBlocks(st, tokens)); break;
+    case "requests": blocks.push(...issuerChanged(v.status), ...pendingBlocks(st, v)); break;
+    case "clients": blocks.push(...authorizedClients(st)); break;
+    case "ids": blocks.push(...connectorClients(st)); break;
     case "configuration": blocks.push(...configurationTab(st, v)); break;
     case "diagnostics": blocks.push(...diagnosticsTab(st, v)); break;
   }

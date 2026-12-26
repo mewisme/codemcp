@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { ACTIONS, ACTION_IDS, ROUTES, type Button } from "../src/ui/presentation/actions.js";
-import type { Block, GridRow } from "../src/ui/presentation/blocks.js";
-import { freshView, pageOf, shellOf, topicsFor } from "../src/ui/presentation/pages.js";
+import type { Block, Row } from "../src/ui/presentation/blocks.js";
+import { freshView, pageOf, topicsFor } from "../src/ui/presentation/pages.js";
+import { shellOf } from "../src/ui/presentation/shell.js";
 import { isPlanTab } from "../src/ui/presentation/plans-page.js";
 import { CADENCE, PresentationStore, TOPICS, type StoreDeps } from "../src/ui/presentation/store.js";
 import { applyUi, knownTarget } from "../src/ui/presentation/targets.js";
@@ -16,11 +17,17 @@ const buttonsIn = (blocks: Block[]): Button[] => blocks.flatMap((b): Button[] =>
     case "buttons": return b.items;
     case "list": return [...b.items.flatMap((i) => [...(i.actions ?? []), ...(i.select ? [i.select] : [])]), ...(b.empty?.actions ?? [])];
     case "disclosure": return buttonsIn(b.blocks);
+    case "split": return [...buttonsIn(b.head ?? []), ...buttonsIn(b.primary), ...buttonsIn(b.detail)];
+    case "rows": return b.items.flatMap((r) => [...(r.button ? [r.button] : []), ...(r.go ? [r.go] : [])]);
+    case "heading": return b.link ? [b.link] : [];
     case "grid": return b.rows.flatMap((r) => [...(r.actions ?? []), ...(r.select ? [r.select] : [])]);
     default: return [];
   }
 });
-const gridRows = (blocks: Block[], label: string): GridRow[] => { const g = blocks.find((b) => b.t === "grid" && b.label === label); return g && g.t === "grid" ? g.rows : []; };
+const flat = (blocks: Block[]): Block[] => blocks.flatMap((b) => (b.t === "disclosure" ? [b, ...flat(b.blocks)] : b.t === "split" ? [b, ...flat(b.head ?? []), ...flat(b.primary), ...flat(b.detail)] : [b]));
+const rowsOf = (blocks: Block[], label: string): Row[] => flat(blocks).flatMap((b) => (b.t === "rows" && b.label === label ? b.items : []));
+const sessions = (blocks: Block[]) => flat(blocks).flatMap((b) => (b.t === "list" && b.label === "Plan Mode sessions" ? b.items : []));
+const listed = (blocks: Block[]): Row[] => flat(blocks).flatMap((b) => (b.t === "rows" ? b.items.filter((r) => r.id.startsWith("plan.")) : []));
 
 const plans = [
   summary({ planId: PLAN_A, title: "Add plan mode", status: "in_review", revision: 3 }),
@@ -28,28 +35,27 @@ const plans = [
 ];
 
 describe("the Plans route", () => {
-  it("is a route of the Control Center in the Core group, asks for the plans (and the sessions) and badges plans waiting for review", () => {
+  it("is a route of the Control Center under Work, asks for the plans (and the sessions) and badges plans waiting for review", () => {
     expect(ROUTES).toContain("plans");
     expect(topicsFor("plans")).toEqual(["plans", "planSessions"]);
     expect(topicsFor("plans", { telegramTab: "overview", selectedPlan: PLAN_A })).toEqual(["plans", "planDetail", "planSessions"]);
     expect(topicsFor("overview")).toContain("plans");
-    const nav = shellOf(state({ plans }), "plans").nav[0]!.items;
+    const nav = shellOf(state({ plans }), "plans").nav.flatMap((g) => g.items);
     expect(nav.map((n) => n.route)).toContain("plans");
     expect(nav.find((n) => n.route === "plans")).toMatchObject({ label: "Plans", active: true, badge: 1 });
-    expect(shellOf(state({ plans: [] }), "overview").nav[0]!.items.find((n) => n.route === "plans")!.badge).toBeUndefined();
+    expect(shellOf(state({ plans: [] }), "overview").nav.flatMap((g) => g.items).find((n) => n.route === "plans")!.badge).toBeUndefined();
   });
 
-  it("the list shows title, status, revision, approval, progress and age, and marks plans waiting for review", () => {
+  it("groups the plans by state, keeps revision, approval, progress and age, and puts the waiting one forward", () => {
     const p = pageOf("plans", state({ plans }), freshView());
-    const rows = gridRows(p.blocks, "Plans");
+    expect(flat(p.blocks).flatMap((b) => (b.t === "heading" && b.level === 2 ? [b.text] : [])).slice(0, 2)).toEqual(["Awaiting review · 1", "Active · 1"]);
+    const rows = listed(p.blocks);
     expect(rows.map((r) => r.id)).toEqual([`plan.${PLAN_A}`, `plan.${PLAN_B}`]);
-    expect(rows[0]!.cells.map((c) => c.text)).toEqual(["Add plan mode", "Waiting for your review", "3", "", "1m ago"]);
-    expect(rows[0]!.cells[1]).toMatchObject({ tone: "warn" });
-    expect(rows[1]!.cells.map((c) => c.text).slice(1, 4)).toEqual(["Approved (newer draft exists)", "2 · Approved 2", "1 of 4 done"]);
-    expect(rows[0]!.actions).toEqual([expect.objectContaining({ action: "plans.review", target: PLAN_A })]);
-    expect(rows[1]!.actions).toBeUndefined();
-    expect(rows[0]!.select).toMatchObject({ action: "ui.plans.select", target: PLAN_A });
-    expect(JSON.stringify(p)).toContain("Plans waiting for your review: 1");
+    expect(rows[0]!.text).toBe("Revision 3 · Updated 1m ago");
+    expect(rows[1]!.text).toContain("Approved (newer draft exists) · Revision 2 · Approved 2 · 1 of 4 done");
+    expect(rows[0]!.go).toMatchObject({ action: "ui.plans.select", target: PLAN_A });
+    expect(buttonsIn(p.blocks).filter((x) => x.action === "plans.review")).toEqual([expect.objectContaining({ target: PLAN_A, primary: true })]);
+    expect(p.head?.buttons).toEqual([expect.objectContaining({ action: "plans.edit", target: PLAN_A })]);
   });
 
   it("without the plan store it says so honestly and offers diagnostics", () => {
@@ -59,18 +65,19 @@ describe("the Plans route", () => {
     expect(buttonsIn(p.blocks)).toEqual([expect.objectContaining({ route: "diagnostics" })]);
   });
 
-  it("the sessions table masks the handle and offers End, and Enroll only for a session waiting to be enrolled", () => {
+  it("the sessions list masks the handle and offers End, and Enroll only for a session waiting to be enrolled", () => {
     const planning = session();
     const waiting = session({ handle: "w-fedcba9876543210", state: "awaiting-enrollment", main: false, transport: "oauth", idleExpiresAtUnixMs: NOW - 1 });
-    const rows = gridRows(pageOf("plans", state({ plans, planSessions: [planning, waiting] }), freshView()).blocks, "Plan Mode sessions");
-    expect(rows).toHaveLength(2);
-    expect(rows[0]!.cells[0]!.text).toBe(maskHandle(planning.handle));
-    expect(rows[0]!.cells[0]!.text).not.toContain(planning.handle.slice(4, -4));
-    expect(rows[0]!.cells.map((c) => c.text).slice(1, 4)).toEqual(["chatgpt (openai-tunnel)", "ws1:0123456789abcdef0123456789abcdef".slice(-12), "Planning"]);
-    expect(rows[0]!.actions!.map((a) => a.action)).toEqual(["plans.session.end"]);
-    expect(rows[1]!.cells[3]).toMatchObject({ text: "Needs enrolling", tone: "warn" });
-    expect(rows[1]!.cells[4]!.text).toBe("Expired");
-    expect(rows[1]!.actions!.map((a) => [a.action, a.target])).toEqual([["plans.session.enroll", waiting.handle], ["plans.session.end", waiting.handle]]);
+    const items = sessions(pageOf("plans", state({ plans, planSessions: [planning, waiting] }), freshView()).blocks);
+    expect(items).toHaveLength(2);
+    expect(items[0]!.title).toBe(maskHandle(planning.handle));
+    expect(items[0]!.title).not.toContain(planning.handle.slice(4, -4));
+    expect(items[0]!.subtitle).toBe(`chatgpt (openai-tunnel) · ${"ws1:0123456789abcdef0123456789abcdef".slice(-12)}`);
+    expect(items[0]!.status?.label).toBe("Planning");
+    expect(items[0]!.actions!.map((a) => a.action)).toEqual(["plans.session.end"]);
+    expect(items[1]!.status).toMatchObject({ label: "Needs enrolling", tone: "warn" });
+    expect(items[1]!.meta?.[0]).toContain("Expired");
+    expect(items[1]!.actions!.map((a) => [a.action, a.target])).toEqual([["plans.session.enroll", waiting.handle], ["plans.session.end", waiting.handle]]);
     const none = pageOf("plans", state({ plans, planSessions: [] }), freshView());
     expect(JSON.stringify(none)).toContain("No session is in Plan Mode");
     expect(JSON.stringify(pageOf("plans", state({ plans, planSessionsError: "old gateway" }), freshView()))).toContain("old gateway");
@@ -80,17 +87,20 @@ describe("the Plans route", () => {
 describe("one plan", () => {
   const open = (tab: "draft" | "ledger" | "history" | "implement", st = state({ plans, planDetail: detail({ summary: { status: "in_review" } }) })) => pageOf("plans", st, { ...freshView(), selectedPlan: PLAN_A, planTab: tab });
 
-  it("the header offers Review for a plan in review, plus Edit, Reject, Archive and a danger Delete, and Back", () => {
-    const b = buttonsIn(open("draft").blocks);
-    expect(b.map((x) => x.action)).toEqual(["ui.plans.select", "plans.review", "plans.edit", "plans.reject", "plans.archive", "plans.delete"]);
-    expect(b.find((x) => x.action === "plans.delete")).toMatchObject({ danger: true, target: PLAN_A });
-    expect(b.find((x) => x.action === "plans.review")).toMatchObject({ primary: true });
+  it("an open plan offers Review, the implement prompt, Edit, Reject, Archive and a danger Delete, with its tabs in the details", () => {
+    const p = open("draft");
+    const all = [...buttonsIn(p.blocks).filter((x) => x.action !== "ui.plans.select"), ...p.head!.buttons!];
+    expect(all.map((x) => x.action).sort()).toEqual(["plans.archive", "plans.copyImplementPrompt", "plans.delete", "plans.edit", "plans.reject", "plans.review"]);
+    const split = p.blocks.find((b) => b.t === "split");
+    expect(split).toMatchObject({ detailKey: PLAN_A, head: [expect.objectContaining({ t: "filters", tabs: true })] });
+    expect(all.find((x) => x.action === "plans.delete")).toMatchObject({ danger: true, target: PLAN_A });
+    expect(all.filter((x) => x.primary).map((x) => x.action)).toEqual(["plans.review"]);
     const approved = pageOf("plans", state({ plans, planDetail: detail({ summary: { planId: PLAN_B, status: "approved" } }) }), { ...freshView(), selectedPlan: PLAN_B });
     expect(buttonsIn(approved.blocks).map((x) => x.action)).not.toContain("plans.review");
   });
 
   it("an unknown or vanished selection falls back to the list, and a detail that is not loaded yet says so", () => {
-    expect(gridRows(pageOf("plans", state({ plans }), { ...freshView(), selectedPlan: "plan-ffffffffffff" }).blocks, "Plans")).toHaveLength(2);
+    expect(listed(pageOf("plans", state({ plans }), { ...freshView(), selectedPlan: "plan-ffffffffffff" }).blocks)).toHaveLength(2);
     expect(JSON.stringify(open("ledger", state({ plans })).blocks)).toContain("Loading");
     expect(JSON.stringify(open("ledger", state({ plans, planDetailError: "host gone" })).blocks)).toContain("host gone");
   });
@@ -98,7 +108,7 @@ describe("one plan", () => {
   it("Draft shows the Markdown source read-only, never as markup, and says when the page shows only part of it", () => {
     const evil = "<img src=x onerror=alert(1)>\u202e\n# T";
     const blocks = open("draft", state({ plans, planDetail: detail({ body: evil }) })).blocks;
-    const pre = blocks.find((b) => b.t === "pre");
+    const pre = flat(blocks).find((b) => b.t === "pre");
     expect(pre && pre.t === "pre" ? pre.text : "").toContain("U+202E");
     const long = open("draft", state({ plans, planDetail: detail({ body: "x".repeat(70_000) }) })).blocks;
     expect(JSON.stringify(long)).toContain("Only the first 60000 characters");
@@ -116,25 +126,25 @@ describe("one plan", () => {
     expect(b.filter((x) => x.action === "plans.lockDecision").map((x) => x.target)).toEqual([`${PLAN_A}:d1`]);
     expect(b.filter((x) => x.action === "plans.resolveComment").map((x) => x.target)).toEqual([`${PLAN_A}:c1`]);
     expect(b.some((x) => x.action === "plans.comment" && x.target === PLAN_A)).toBe(true);
-    const steps = gridRows(p.blocks, "Steps");
-    expect(steps.map((r) => r.cells.slice(0, 3).map((c) => c.text))).toEqual([["s1", "Store", "Nothing"], ["s2", "UI", "s1"]]);
-    expect(steps[1]!.cells[3]).toMatchObject({ text: "None listed", tone: "warn" });
+    const steps = rowsOf(p.blocks, "Steps");
+    expect(steps.map((r) => [r.lead, r.title, r.text?.split(" · ")[0]])).toEqual([["s1", "Store", "Waits for: Nothing"], ["s2", "UI", "Waits for: s1"]]);
+    expect(steps[1]!.status).toMatchObject({ label: "None listed", tone: "warn" });
   });
 
   it("a step waiting for an unfinished step is shown as blocked once the plan is approved, and done steps unblock it", () => {
     const d = detail({ summary: { status: "approved", approved: { revision: 1, ledgerVersion: 1, bodyHash: SHA("a"), ledgerHash: SHA("b"), approvedAtUnixMs: 1, approvedBy: "user" } } }, { progress: { progressVersion: 1, steps: [{ id: "s1", state: "started" }], completion: null } });
     expect(blockedBy(d.read.ledger.steps[1]!, d.progress)).toEqual(["s1"]);
     expect(blockedBy(d.read.ledger.steps[1]!, { progressVersion: 2, steps: [{ id: "s1", state: "done" }], completion: null })).toEqual([]);
-    const rows = gridRows(open("ledger", state({ plans, planDetail: d })).blocks, "Steps");
-    expect(rows[1]!.cells[4]!.text).toBe("Blocked by s1");
-    expect(rows[0]!.cells[4]!.text).toBe("started");
+    const rows = rowsOf(open("ledger", state({ plans, planDetail: d })).blocks, "Steps");
+    expect(rows[1]!.status?.label).toBe("Blocked by s1");
+    expect(rows[0]!.status?.label).toBe("started");
   });
 
   it("History lists revisions, ledger versions and events", () => {
     const p = open("history");
-    expect(gridRows(p.blocks, "Revisions")).toHaveLength(1);
-    expect(gridRows(p.blocks, "Ledger versions")).toHaveLength(1);
-    expect(p.blocks.some((b) => b.t === "timeline" && b.items.length === 1)).toBe(true);
+    expect(rowsOf(p.blocks, "Revisions")).toHaveLength(1);
+    expect(rowsOf(p.blocks, "Ledger versions")).toHaveLength(1);
+    expect(flat(p.blocks).some((b) => b.t === "timeline" && b.items.length === 1)).toBe(true);
   });
 
   it("Implement is disabled with its reason until a revision is approved, then pins the approved revision", () => {

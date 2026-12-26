@@ -91,7 +91,23 @@ export interface EndpointAccount {
   maxConcurrent: number;
   hasKey: boolean;
   health: { state: "healthy" | "cooling" | "disabled" | "nokey"; untilMs: number | null; reason: string; inFlight: number };
+  discovery: Discovery;
 }
+
+export const DISCOVERY_STATES = ["never", "loading", "fresh", "stale", "failed"] as const;
+/** The model list the gateway holds for one account: when it was fetched, and why the last attempt failed. */
+export interface Discovery {
+  state: (typeof DISCOVERY_STATES)[number];
+  fetchedAtMs: number | null;
+  expiresAtMs: number | null;
+  refreshing: boolean;
+  errorClass: string;
+  message: string;
+  modelCount: number | null;
+}
+
+/** What is known to be accepted as reasoning effort by a model. Levels are offered only for `levels`. */
+export interface ModelEffort { support: "unknown" | "unsupported" | "levels"; levels: string[]; from: "provider" | "override" | null }
 export interface EndpointModel {
   id: string;
   /** `override`: a model the provider lists whose facts you changed. */
@@ -99,20 +115,48 @@ export interface EndpointModel {
   contextWindow: number | null;
   maxOutput: number | null;
   capabilities: { tools: boolean | null; images: boolean | null; thinking: boolean | null };
+  effort: ModelEffort;
+  /** The keyed account labels that may be used for this model. */
+  accounts: string[];
 }
+/** `noKey`: no key at the gateway; `delivered`: keyed, nothing discovered; `discovered`: listed but nothing can be routed; `ready`: usable. */
+export type ProfileState = "noKey" | "delivered" | "discovered" | "ready";
+/** A reusable provider address; holds no key. A profile made from one keeps its own copy of it. */
+export interface Template { id: string; label: string; family: Family; baseUrl: string; builtIn: boolean; profiles: string[] }
 export interface Endpoint {
   id: string;
   label: string;
   family: Family;
   baseUrl: string;
+  anthropicVersion: string;
+  template: { id: string; label: string; family: Family; baseUrl: string } | null;
+  state: ProfileState;
   headers: { name: string; hasSecret: boolean }[];
   accounts: EndpointAccount[];
   models: EndpointModel[];
   timeoutMs: number;
 }
 export interface ModelRef { endpoint: string; model: string; effort: string | null }
+export interface RefStatus {
+  endpoint: string;
+  model: string;
+  /** The saved level; `null` is Auto. */
+  effort: string | null;
+  /** What is actually sent; `null` lets the provider decide. */
+  effectiveEffort: string | null;
+  effortStatus: "auto" | "ok" | "unsupported" | "unverified";
+  routeStatus: "ok" | "noKey" | "noAccess" | "disabled" | "noTools";
+}
+export interface RoutingInfo {
+  revision: number;
+  maxRefs: number;
+  workloads: Record<Workload, RefStatus[]>;
+  defaultEffortIncompatible: { endpoint: string; model: string }[];
+}
 export interface EndpointsState {
   endpoints: Endpoint[];
+  templates: Template[];
+  routing: RoutingInfo;
   workloads: Record<Workload, ModelRef[]>;
   defaultEffort: string | null;
   scopeCeiling: string[];
@@ -198,6 +242,33 @@ function parseModel(raw: unknown): EndpointModel {
     contextWindow: optCount(field(o, "contextWindow"), "model.contextWindow"),
     maxOutput: optCount(field(o, "maxOutput"), "model.maxOutput"),
     capabilities: { tools: optBool(field(caps, "tools"), "caps.tools"), images: optBool(field(caps, "images"), "caps.images"), thinking: optBool(field(caps, "thinking"), "caps.thinking") },
+    effort: parseEffort(field(o, "effort")),
+    accounts: field(o, "accounts") === undefined ? [] : list(field(o, "accounts"), 32, "model.accounts", (a) => str(a, 32, "model.account")),
+  };
+}
+
+function parseEffort(raw: unknown): ModelEffort {
+  if (raw === undefined || raw === null) return { support: "unknown", levels: [], from: null };
+  const o = record(raw, "model.effort");
+  const support = oneOf(field(o, "support"), ["unknown", "unsupported", "levels"] as const, "effort.support");
+  return {
+    support,
+    levels: support === "levels" ? list(field(o, "levels"), 32, "effort.levels", (l) => str(l, 32, "effort.level")) : [],
+    from: opt(field(o, "from"), (f) => oneOf(f, ["provider", "override"] as const, "effort.from")),
+  };
+}
+
+function parseDiscovery(raw: unknown): Discovery {
+  if (raw === undefined || raw === null) return { state: "never", fetchedAtMs: null, expiresAtMs: null, refreshing: false, errorClass: "", message: "", modelCount: null };
+  const o = record(raw, "discovery");
+  return {
+    state: oneOf(field(o, "state"), DISCOVERY_STATES, "discovery.state"),
+    fetchedAtMs: optTime(field(o, "fetchedAt"), "discovery.fetchedAt"),
+    expiresAtMs: optTime(field(o, "expiresAt"), "discovery.expiresAt"),
+    refreshing: field(o, "refreshing") === true,
+    errorClass: optStr(field(o, "errorClass"), 64, "discovery.errorClass"),
+    message: optStr(field(o, "message"), 500, "discovery.message"),
+    modelCount: optCount(field(o, "modelCount"), "discovery.modelCount"),
   };
 }
 
@@ -209,6 +280,19 @@ function parseAccount(raw: unknown): EndpointAccount {
     maxConcurrent: count(field(o, "maxConcurrent"), "account.maxConcurrent"),
     hasKey: bool(field(o, "hasKey"), "account.hasKey"),
     health: { state: oneOf(field(h, "state"), ["healthy", "cooling", "disabled", "nokey"] as const, "health.state"), untilMs: optTime(field(h, "until"), "health.until"), reason: optStr(field(h, "reason"), 300, "health.reason"), inFlight: count(field(h, "inFlight"), "health.inFlight") },
+    discovery: parseDiscovery(field(o, "discovery")),
+  };
+}
+
+function parseTemplate(raw: unknown): Template {
+  const o = record(raw, "template");
+  return {
+    id: name(field(o, "id"), ENDPOINT_ID, "template.id"),
+    label: optStr(field(o, "label"), 120, "template.label"),
+    family: oneOf(field(o, "family"), FAMILIES, "template.family"),
+    baseUrl: str(field(o, "baseUrl"), 2048, "template.baseUrl"),
+    builtIn: field(o, "builtIn") === true,
+    profiles: field(o, "profiles") === undefined ? [] : list(field(o, "profiles"), 64, "template.profiles", (p) => name(p, ENDPOINT_ID, "template.profile")),
   };
 }
 
@@ -219,6 +303,9 @@ function parseEndpoint(raw: unknown): Endpoint {
     label: optStr(field(o, "label"), 120, "endpoint.label"),
     family: oneOf(field(o, "family"), FAMILIES, "endpoint.family"),
     baseUrl: str(field(o, "baseUrl"), 2048, "endpoint.baseUrl"),
+    anthropicVersion: optStr(field(o, "anthropicVersion"), 32, "endpoint.anthropicVersion"),
+    template: opt(field(o, "template"), (raw) => { const x = record(raw, "endpoint.template"); return { id: name(field(x, "id"), ENDPOINT_ID, "template.id"), label: optStr(field(x, "label"), 120, "template.label"), family: oneOf(field(x, "family"), FAMILIES, "template.family"), baseUrl: str(field(x, "baseUrl"), 2048, "template.baseUrl") }; }),
+    state: field(o, "state") === undefined ? "noKey" : oneOf(field(o, "state"), ["noKey", "delivered", "discovered", "ready"] as const, "endpoint.state"),
     headers: list(field(o, "headers"), 32, "headers", (h) => { const x = record(h, "header"); return { name: name(field(x, "name"), HEADER_NAME, "header.name"), hasSecret: bool(field(x, "hasSecret"), "header.hasSecret") }; }),
     accounts: list(field(o, "accounts"), 32, "accounts", parseAccount),
     models: list(field(o, "models"), 2000, "models", parseModel),
@@ -238,6 +325,30 @@ export function parseBudget(v: unknown): Budget {
   return out;
 }
 
+function parseRefStatus(raw: unknown): RefStatus {
+  const x = record(raw, "ref status");
+  return {
+    endpoint: name(field(x, "endpoint"), ENDPOINT_ID, "ref.endpoint"),
+    model: str(field(x, "model"), 256, "ref.model"),
+    effort: opt(field(x, "effort"), (e) => str(e, 32, "ref.effort")),
+    effectiveEffort: opt(field(x, "effectiveEffort"), (e) => str(e, 32, "ref.effectiveEffort")),
+    effortStatus: oneOf(field(x, "effortStatus"), ["auto", "ok", "unsupported", "unverified"] as const, "ref.effortStatus"),
+    routeStatus: oneOf(field(x, "routeStatus"), ["ok", "noKey", "noAccess", "disabled", "noTools"] as const, "ref.routeStatus"),
+  };
+}
+
+function parseRouting(raw: unknown): RoutingInfo {
+  const o = raw === undefined || raw === null ? {} : record(raw, "routing");
+  const w = field(o, "workloads") === undefined || field(o, "workloads") === null ? {} : record(field(o, "workloads"), "routing.workloads");
+  const statuses = (v: unknown): RefStatus[] => (v === undefined ? [] : list(v, 16, "routing.workload", parseRefStatus));
+  return {
+    revision: field(o, "revision") === undefined ? 0 : count(field(o, "revision"), "routing.revision"),
+    maxRefs: field(o, "maxRefs") === undefined ? MAX_WORKLOAD_MODELS : count(field(o, "maxRefs"), "routing.maxRefs"),
+    workloads: { light: statuses(field(w, "light")), coding: statuses(field(w, "coding")), reasoning: statuses(field(w, "reasoning")), multimodal: statuses(field(w, "multimodal")) },
+    defaultEffortIncompatible: field(o, "defaultEffortIncompatible") === undefined ? [] : list(field(o, "defaultEffortIncompatible"), 64, "routing.defaultEffortIncompatible", (p) => { const x = record(p, "pair"); return { endpoint: name(field(x, "endpoint"), ENDPOINT_ID, "pair.endpoint"), model: str(field(x, "model"), 256, "pair.model") }; }),
+  };
+}
+
 export function parseEndpoints(raw: unknown): EndpointsState | undefined {
   return parseOr(raw, (r) => {
     const o = record(r, "endpoints");
@@ -247,11 +358,45 @@ export function parseEndpoints(raw: unknown): EndpointsState | undefined {
     const seen = new Set<string>();
     return {
       endpoints: list(field(o, "endpoints"), 64, "endpoints", parseEndpoint).filter((e) => (seen.has(e.id) ? false : (seen.add(e.id), true))),
+      templates: field(o, "templates") === undefined ? [] : list(field(o, "templates"), 64, "templates", parseTemplate),
+      routing: parseRouting(field(o, "routing")),
       workloads: { light: parseRefs(field(w, "light")), coding: parseRefs(field(w, "coding")), reasoning: parseRefs(field(w, "reasoning")), multimodal: parseRefs(field(w, "multimodal")) },
       defaultEffort: opt(field(policy, "defaultEffort"), (e) => str(e, 32, "defaultEffort")),
       scopeCeiling: typeof ceiling === "string" ? [str(ceiling, 32, "scopeCeiling")] : scopes(ceiling),
       enabled: bool(field(o, "enabled"), "enabled"),
       budget: parseBudget(field(o, "budget")),
+    };
+  });
+}
+
+/** What removing a profile affects (`managed.endpoint.removePreview`). */
+export interface RemovePreview {
+  accounts: { label: string; hasKey: boolean }[];
+  headers: { name: string; hasSecret: boolean }[];
+  manualModels: string[];
+  cachedModels: number;
+  routing: { workload: string; position: number; model: string; remaining: { endpoint: string; model: string }[]; usesGatewaySelection: boolean }[];
+  template: { id: string; label: string } | null;
+}
+export function parseRemovePreview(raw: unknown): RemovePreview | undefined {
+  return parseOr(raw, (r) => {
+    const o = record(r, "preview");
+    return {
+      accounts: list(field(o, "accounts"), 32, "preview.accounts", (a) => { const x = record(a, "account"); return { label: oneLine(field(x, "label"), 32, "account.label"), hasKey: bool(field(x, "hasKey"), "account.hasKey") }; }),
+      headers: list(field(o, "headers"), 32, "preview.headers", (h) => { const x = record(h, "header"); return { name: name(field(x, "name"), HEADER_NAME, "header.name"), hasSecret: bool(field(x, "hasSecret"), "header.hasSecret") }; }),
+      manualModels: list(field(o, "manualModels"), 2000, "preview.manualModels", (m) => str(m, 256, "model")),
+      cachedModels: count(field(o, "cachedModels"), "preview.cachedModels"),
+      routing: list(field(o, "routing"), 64, "preview.routing", (v) => {
+        const x = record(v, "route");
+        return {
+          workload: str(field(x, "workload"), 32, "route.workload"),
+          position: count(field(x, "position"), "route.position"),
+          model: str(field(x, "model"), 256, "route.model"),
+          remaining: list(field(x, "remaining"), 16, "route.remaining", (n) => { const y = record(n, "pair"); return { endpoint: str(field(y, "endpoint"), 48, "pair.endpoint"), model: str(field(y, "model"), 256, "pair.model") }; }),
+          usesGatewaySelection: bool(field(x, "usesGatewaySelection"), "route.usesGatewaySelection"),
+        };
+      }),
+      template: opt(field(o, "template"), (v) => { const x = record(v, "template"); return { id: str(field(x, "id"), 48, "template.id"), label: optStr(field(x, "label"), 120, "template.label") }; }),
     };
   });
 }

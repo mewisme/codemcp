@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ProtocolError } from "@codemcp/protocol";
 import type { UiState } from "../src/ui/models.js";
 import { copyUrl, createClient, deleteClient, deleteRevokedGrant, disableOAuth, enableOAuth, reviewPending, revokeAll, revokeGrant, setMode, setPublicUrl, showClients, switchIngress, testConnection, type OAuthFlowDeps, type OAuthFlowUi } from "../src/ui/oauth-flow.js";
-import { parseGrantPage, parseOAuthStatus, type LocalAuth, type OAuthStatus } from "../src/ui/oauth.js";
+import { parseGrantPage, parseOAuthStatus, type AuthChange, type LocalAuth, type OAuthStatus } from "../src/ui/oauth.js";
 import { GRANT, STATUS } from "./support/oauth.js";
 import { parseRedirectUris } from "../src/ui/oauth-flow.js";
 import { info, snap, state } from "./support/ui-state.js";
@@ -20,6 +20,8 @@ function rig(over: { status?: Record<string, unknown> | undefined; localAuth?: L
   };
   const copied: string[] = [];
   const tests: unknown[] = [];
+  let authChange: AuthChange | undefined;
+  const changes: (AuthChange | undefined)[] = [];
   const reviewed: string[] = [];
   const revealed: { title: string; detail: string; copies: { label: string; text: string }[] }[] = [];
   const clients = over.clients ?? [{ clientId: "cm_app_abc123", name: "Gemini", redirectUris: ["https://gemini.example/cb"], createdMs: 1 }];
@@ -51,13 +53,14 @@ function rig(over: { status?: Record<string, unknown> | undefined; localAuth?: L
       return {};
     },
     ui,
-    state: (): UiState => state({ snapshot: snap(), info: info({ localAuth: facts.localAuth }), oauth: facts.oauth, oauthGrants: parseGrantPage({ grants: facts.grants, total: facts.grants.length }, 0) }),
+    state: (): UiState => state({ snapshot: snap(), info: info({ localAuth: facts.localAuth }), oauth: facts.oauth, authChange, oauthGrants: parseGrantPage({ grants: facts.grants, total: facts.grants.length }, 0) }),
     refresh: async () => undefined,
     setTest: (r) => { tests.push(r); },
+    setAuthChange: (c) => { authChange = c; changes.push(c); },
     consents: { pending: () => over.pending ?? [], review: (id) => { reviewed.push(id); return true; } },
     now: () => 10_000_000,
   };
-  return { d, calls, said, asked, script, copied, tests, reviewed, revealed, facts, methods: () => calls.map((c) => c[0]) };
+  return { d, changes, calls, said, asked, script, copied, tests, reviewed, revealed, facts, methods: () => calls.map((c) => c[0]) };
 }
 
 describe("enable and URL", () => {
@@ -359,5 +362,54 @@ describe("review pending", () => {
     two.script.choice = undefined;
     await reviewPending(two.d);
     expect(two.reviewed).toEqual(["c2"]);
+  });
+});
+
+describe("choosing a sign-in method", () => {
+  const off = { ...STATUS, enabled: false, state: "not_configured" };
+
+  it("asks before publishing OAuth, keeps the old mark while applying, and changes nothing when declined", async () => {
+    const no = rig({ status: off });
+    no.script.confirm = false;
+    await setMode(no.d, "oauth");
+    expect(no.calls).toEqual([]);
+    expect(no.changes).toEqual([{ mode: "oauth", from: "bearer", phase: "pending" }, undefined]);
+
+    const yes = rig({ status: off });
+    await setMode(yes.d, "oauth");
+    expect(yes.asked.filter((a) => a.kind === "confirm")).toHaveLength(1);
+    expect(yes.calls).toEqual([["oauth.configure", { enabled: true }]]);
+    expect(yes.changes.at(-1)).toBeUndefined();
+  });
+
+  it("keeps the failure beside the previous method, and a retry clears it", async () => {
+    const r = rig({ status: off });
+    r.script.gatewayError = (m) => (m === "oauth.configure" ? new Error("tunnel did not start") : undefined);
+    await expect(setMode(r.d, "oauth")).rejects.toThrow("tunnel did not start");
+    expect(r.changes.at(-1)).toEqual({ mode: "oauth", phase: "failed", error: "tunnel did not start" });
+    r.script.gatewayError = undefined;
+    await setMode(r.d, "oauth");
+    expect(r.changes.at(-1)).toBeUndefined();
+    expect(r.facts.oauth?.enabled).toBe(true);
+  });
+
+  it("restores no-authentication when OAuth could not be turned on from it", async () => {
+    const r = rig({ status: off, localAuth: "none" });
+    r.script.gatewayError = (m) => (m === "oauth.configure" ? new Error("nope") : undefined);
+    await expect(setMode(r.d, "oauth")).rejects.toThrow("nope");
+    expect(r.calls.map(([m, p]) => [m, p["mode"] ?? p["enabled"]])).toEqual([["ingress.setLocalAuth", "bearer"], ["oauth.configure", true], ["ingress.setLocalAuth", "none"]]);
+    expect(r.facts.localAuth).toBe("none");
+  });
+
+  it("ignores a second choice while the first is still being applied", async () => {
+    const r = rig({ status: off });
+    let answer!: (ok: boolean) => void;
+    r.d.ui.confirm = () => new Promise<boolean>((resolve) => { answer = resolve; });
+    const first = setMode(r.d, "oauth");
+    await setMode(r.d, "none");
+    answer(false);
+    await first;
+    expect(r.calls).toEqual([]);
+    expect(r.changes).toHaveLength(2);
   });
 });

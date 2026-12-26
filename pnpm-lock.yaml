@@ -197,9 +197,6 @@ importers:
       '@types/vscode':
         specifier: 1.82.0
         version: 1.82.0
-      '@vscode/codicons':
-        specifier: 0.0.46-24
-        version: 0.0.46-24
       '@vscode/test-electron':
         specifier: ^3.1.0
         version: 3.1.0
@@ -297,6 +294,9 @@ importers:
       '@vitejs/plugin-react':
         specifier: ^6.3.1
         version: 6.3.1(vite@8.4.3(@types/node@22.20.7)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
+      lucide-static:
+        specifier: ^1.96.0
+        version: 1.96.0
       tailwindcss:
         specifier: ^4.3.5
         version: 4.3.5
@@ -2019,9 +2019,6 @@ packages:
   '@vitest/spy@5.1.2':
     resolution: {integrity: sha512-PQl0/3+p9GaY71+MHywN6oyHfLhVDD5kcbm7oNRldA2F0ExMU3S8RQdnpteJ9gFAdK5P6KCgE6LqCpUgy57KzA==}
 
-  '@vscode/codicons@0.0.46-24':
-    resolution: {integrity: sha512-KIDWUYxG6eh+DHRg+3G4bS487T+g1ZkLfB4HylOBbCcHsvLdfLMRM/m92DS1Ljhi8nglLr9ucwwWhHTEAC+DpA==}
-
   '@vscode/test-electron@3.1.0':
     resolution: {integrity: sha512-CRqv5u+YYoseuNVJ6Tyo4k0sF0mx4qnKMihRB0PjsUF8Dc0WKtCXo6CNL6nWWm5esfFQsQA/pejMj4ZbpJVLTw==}
     engines: {node: '>=22'}
@@ -3077,6 +3074,9 @@ packages:
     peerDependenciesMeta:
       '@types/react':
         optional: true
+
+  lucide-static@1.96.0:
+    resolution: {integrity: sha512-xjj8LLed8VFbH0iG45D7SCUkA/kZbGWP0vCwsufIeZE2TaGMJ4b8yKMY6dguauvTaNpliK1ofjAfiIuHY0USzQ==}
 
   magic-string@1.4.5:
     resolution: {integrity: sha512-oLLC2+YvQUfAa+vxoufE/yc1icb87M9iXIRqAoR/2EhE/8cb3SF/+Gi0c2By1B+5Vz2e2vQtUvHiu1+63Znh+w==}
@@ -5735,8 +5735,6 @@ snapshots:
 
   '@vitest/spy@5.1.2': {}
 
-  '@vscode/codicons@0.0.46-24': {}
-
   '@vscode/test-electron@3.1.0':
     dependencies:
       http-proxy-agent: 7.0.2
@@ -6755,6 +6753,8 @@ snapshots:
       react: 19.3.1
     optionalDependencies:
       '@types/react': 19.3.4
+
+  lucide-static@1.96.0: {}
 
   magic-string@1.4.5:
     dependencies:

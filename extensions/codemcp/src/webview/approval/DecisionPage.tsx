@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/button";
-import { Separator } from "@/components/ui/separator";
-import { Card } from "@/components/ui/card";
+import { cn } from "cn";
+import { Icon } from "@/components/app/icon";
 import { t } from "@/lib/i18n";
 import { Textarea } from "@/components/ui/textarea";
 import { Code, Facts, Managed, Markdown, Notice, PermissionList, Pick, Previews } from "./blocks";
@@ -11,10 +11,10 @@ import type { DecisionView, SectionView } from "@/ui/decision-model";
 function Section({ s, c, labels }: { s: SectionView; c: DecisionController; labels: DecisionView["labels"] }) {
   switch (s.kind) {
     case "alert": return <Notice role={s.role}>{s.text}</Notice>;
-    case "facts": return <Card className="px-4 text-[length:1em]"><Facts facts={s.facts} /></Card>;
+    case "facts": return <Facts facts={s.facts} />;
     case "text": return <p className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{s.text}</p>;
     case "managed": return <Managed s={s} />;
-    case "code": return <Code s={s} />;
+    case "code": return <Code s={s} c={c} />;
     case "markdown": return <Markdown s={s} />;
     case "previews": return <Previews s={s} c={c} />;
     case "pick": return <Pick s={s} c={c} labels={labels} />;
@@ -39,8 +39,9 @@ function Countdown({ countdown, c }: { countdown: NonNullable<DecisionView["coun
     return () => { clearInterval(timer); };
   }, [until, c]);
   return (
-    <p className="m-0 text-muted-foreground">
-      {countdown.before}<span role="timer" aria-live="off" className="font-semibold tabular-nums">{left === undefined ? countdown.initial : format(left)}</span>{countdown.after}
+    <p className="m-0 flex items-center gap-1.5 text-xs text-muted-foreground">
+      <Icon name="clock" />
+      <span>{countdown.before}<span role="timer" aria-live="off" className="font-semibold tabular-nums">{left === undefined ? countdown.initial : format(left)}</span>{countdown.after}</span>
     </p>
   );
 }
@@ -62,49 +63,68 @@ export function DecisionPage({ view, controller: c }: { view: DecisionView; cont
     return () => { document.removeEventListener("keydown", key); };
   }, [c]);
   const a = view.actions;
-  const btn = "h-auto min-h-8 max-w-full whitespace-normal px-3 py-1 text-center [overflow-wrap:anywhere]";
+  const plan = view.page === "work-plan";
+  const btn = "h-auto min-h-8 max-w-full whitespace-normal px-3.5 py-1 text-center [overflow-wrap:anywhere]";
   return (
     <div className="@container/decision cc-decision-page flex h-dvh min-h-0 w-full min-w-0 flex-col">
+      <header className="cc-decision-header">
+        <span className="cm-brand-mark" aria-hidden="true" />
+        <span className="font-semibold">CodeMCP</span>
+        {view.workspace !== undefined && <span className="ms-auto min-w-0 truncate text-muted-foreground" title={view.workspace}>{view.workspace}</span>}
+      </header>
       <main aria-labelledby="decision-title" tabIndex={0} className="cc-decision-content min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
-        <div className="cc-decision-body mx-auto flex w-full max-w-4xl min-w-0 flex-col">
-          <h1 id="decision-title" className="m-0 text-2xl font-semibold leading-tight tracking-[-0.03em] [overflow-wrap:anywhere]">{view.title}</h1>
-          {view.lead !== undefined && <p className="m-0 font-semibold">{view.lead}</p>}
+        <div className="cc-decision-body mx-auto flex w-full min-w-0 flex-col">
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1">
+            <h1 id="decision-title" className="cc-page-title">{view.title}</h1>
+            <span role="status" className="cc-decision-state">
+              <Icon name={st.sent ? "check" : st.expired ? "circle-slash" : "clock"} />
+              {st.sent ? t("web.approval.decision_sent") : st.expired ? t("web.approval.expired") : t("web.approval.awaiting_decision")}
+            </span>
+          </div>
+          {view.lead !== undefined && <p className="m-0">{view.lead}</p>}
           {view.sections.map((s, i) => <Section key={i} s={s} c={c} labels={view.labels} />)}
-          <p className="m-0 text-muted-foreground">{view.footer}</p>
+          <section className="flex min-w-0 flex-col gap-1" aria-label={t("web.approval.decision_scope")}>
+            <h2 className="cc-decision-label">{t("web.approval.decision_scope")}</h2>
+            {view.scope !== undefined && <p className="m-0">{view.scope}</p>}
+            <p className="m-0 text-muted-foreground">{view.footer}</p>
+          </section>
         </div>
       </main>
-      <Separator />
       <footer className="cc-decision-footer max-h-[55%] shrink-0 overflow-y-auto">
-        <div className="mx-auto flex w-full max-w-4xl min-w-0 flex-col gap-2">
-          {/* The buttons come first: when the page is short the footer scrolls, and what scrolls away is the text, never a decision. */}
-          <div className="flex flex-wrap items-center gap-2">
-            {a.positive !== undefined && (
-              <Button type="button" size="lg" className={btn} data-choice={view.page === "approval" ? "allowOnce" : "approve"} disabled={!c.can(view.page === "approval" ? "allowOnce" : "approve")} onClick={() => { c.decide(view.page === "approval" ? "allowOnce" : "approve"); }}>{a.positive.label}</Button>
-            )}
-            {view.page === "work-plan" && a.approveEnd !== undefined && (
-              <Button type="button" size="lg" className={btn} data-choice="approveEnd" disabled={!c.can("approveEnd")} onClick={() => { c.decide("approveEnd"); }}>{a.approveEnd.label}</Button>
-            )}
-            {view.page === "work-plan" && (
-              <Button type="button" size="lg" variant="secondary" className={btn} data-choice="reject" disabled={!c.can("reject")} onClick={() => { c.decide("reject"); }}>{a.deny.label}</Button>
-            )}
-            {view.page === "work-plan" && a.close !== undefined && (
-              <Button ref={deny} type="button" size="lg" variant="secondary" className={btn} data-choice="close" disabled={st.sent} autoFocus onClick={() => { c.decide("close"); }}>{a.close.label}</Button>
-            )}
-            {a.session !== undefined && (
-              <Button type="button" size="lg" variant="secondary" className={btn} data-choice="allowSession" aria-describedby={scopeId} disabled={!c.can("allowSession")} onClick={() => { c.decide("allowSession"); }}>{a.session.label}</Button>
-            )}
-            {view.page !== "work-plan" && (
-              <Button ref={deny} type="button" size="lg" variant="secondary" className={btn} data-choice="deny" disabled={st.sent} autoFocus onClick={() => { c.decide("deny"); }}>{a.deny.label}</Button>
-            )}
-          </div>
-          {view.page === "work-plan" && a.comment !== undefined && (
+        <div className="cc-decision-column mx-auto flex w-full min-w-0 flex-col gap-2">
+          {plan && a.comment !== undefined && (
             <div className="flex min-w-0 flex-col gap-1">
               <label htmlFor={commentId} className="font-semibold">{a.comment.label}</label>
               <Textarea id={commentId} rows={2} maxLength={4000} value={st.comment} disabled={st.sent} placeholder={a.comment.placeholder} onChange={(e) => { c.setComment(e.target.value); }} />
             </div>
           )}
-          {a.session !== undefined && <p id={scopeId} className="m-0 text-muted-foreground [overflow-wrap:anywhere]">{a.session.scope}</p>}
-          {view.countdown !== undefined && <Countdown countdown={view.countdown} c={c} />}
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            <div className="flex min-w-0 flex-col gap-0.5">
+              {view.note !== undefined && <p className="m-0 flex items-center gap-1.5 text-muted-foreground"><Icon name="lock" />{view.note}</p>}
+              {view.countdown !== undefined && <Countdown countdown={view.countdown} c={c} />}
+            </div>
+            {/* The safe answer comes first and has the focus; Allow once and Approve are never the focused default. */}
+            <div className="ms-auto flex flex-wrap items-center justify-end gap-2">
+              {plan && a.close !== undefined && (
+                <Button ref={deny} type="button" size="lg" variant="secondary" className={btn} data-choice="close" disabled={st.sent} autoFocus onClick={() => { c.decide("close"); }}>{a.close.label}</Button>
+              )}
+              {plan ? (
+                <Button type="button" size="lg" variant="secondary" className={btn} data-choice="reject" disabled={!c.can("reject")} onClick={() => { c.decide("reject"); }}>{a.deny.label}</Button>
+              ) : (
+                <Button ref={deny} type="button" size="lg" variant="outline" className={cn(btn, "text-destructive")} data-choice="deny" disabled={st.sent} autoFocus onClick={() => { c.decide("deny"); }}>{a.deny.label}</Button>
+              )}
+              {a.session !== undefined && (
+                <Button type="button" size="lg" variant="secondary" className={btn} data-choice="allowSession" aria-describedby={scopeId} disabled={!c.can("allowSession")} onClick={() => { c.decide("allowSession"); }}>{a.session.label}</Button>
+              )}
+              {plan && a.approveEnd !== undefined && (
+                <Button type="button" size="lg" variant="secondary" className={btn} data-choice="approveEnd" disabled={!c.can("approveEnd")} onClick={() => { c.decide("approveEnd"); }}>{a.approveEnd.label}</Button>
+              )}
+              {a.positive !== undefined && (
+                <Button type="button" size="lg" variant="default" className={btn} data-choice={view.page === "approval" ? "allowOnce" : "approve"} disabled={!c.can(view.page === "approval" ? "allowOnce" : "approve")} onClick={() => { c.decide(view.page === "approval" ? "allowOnce" : "approve"); }}>{a.positive.label}</Button>
+              )}
+            </div>
+          </div>
+          {a.session !== undefined && <p id={scopeId} className="m-0 text-right text-xs text-muted-foreground [overflow-wrap:anywhere]">{a.session.scope}</p>}
         </div>
       </footer>
     </div>

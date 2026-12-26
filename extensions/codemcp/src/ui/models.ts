@@ -1,11 +1,13 @@
 // Facts about CodeMCP's components as the sidebar, the Control Center and the diagnostics report need them. No VS Code imports: everything here is
 // derived from real state (nothing is assumed healthy), and unit-tested.
 import type { Snapshot } from "./status.js";
+import type { PendingConsent } from "./oauth-consent.js";
 import { computeOverall } from "./status.js";
 import type { ManagedAgent, ManagedAgentPage, ManagedStatus } from "./managed.js";
 import type { EndpointsState } from "./backends.js";
 import type { CredentialIssue } from "./endpoint-credentials.js";
-import type { ClientList, GrantPage, LocalAuth, OAuthStatus, OAuthTestResult } from "./oauth.js";
+import type { AuthChange, ClientList, GrantPage, LocalAuth, OAuthStatus, OAuthTestResult } from "./oauth.js";
+import type { TokenList } from "./tokens.js";
 import type { AccountView, ActivityPage, FeaturesView, NotificationsView, PairingRequest, TelegramStatus } from "./telegram.js";
 import { t } from "../i18n.js";
 import type { RuntimesFacts } from "../workspace/runtimes-facts.js";
@@ -277,8 +279,13 @@ export interface UiState {
   /** The owner-created OAuth clients (`oauth.clients`); never holds a secret. */
   oauthClients?: ClientList | undefined;
   oauthClientsError?: string | undefined;
+  /** Managed bearer tokens (`tokens.list`): metadata only, never a secret. */
+  tokens?: TokenList | undefined;
+  tokensError?: string | undefined;
   /** The last Test connection result of this editor session; dropped when the gateway detaches. */
   oauthTest?: OAuthTestResult | undefined;
+  /** The sign-in method being applied, or the one that could not be. */
+  authChange?: AuthChange | undefined;
   /** `managed.status`; the error is why it could not be read. */
   managed?: ManagedStatus | undefined;
   managedError?: string | undefined;
@@ -292,7 +299,7 @@ export interface UiState {
   endpoints?: EndpointsState | undefined;
   endpointsError?: string | undefined;
   /** What this editor knows of the secrets of the endpoints (secret storage keys it holds a value for, and what the last pushes could not do); never a value. */
-  endpointSecrets?: { saved: readonly string[]; issues: readonly CredentialIssue[] } | undefined;
+  endpointSecrets?: { saved: readonly string[]; issues: readonly CredentialIssue[]; orphans?: readonly string[] } | undefined;
   /** `inspect.runtimes` of the workspace host; the error is why it could not be read. */
   runtimes?: RuntimesFacts | undefined;
   runtimesError?: string | undefined;
@@ -323,6 +330,8 @@ export interface UiState {
   planSessions?: PlanSession[] | undefined;
   planSessionsError?: string | undefined;
   approvals: { pending: Pending[]; history: ApprovalRecord[] };
+  /** OAuth connections this window can review now (display-safe text only). */
+  oauthPending?: PendingConsent[] | undefined;
   features: Features;
   now: number;
 }
@@ -464,7 +473,10 @@ export interface MemoryRow { id: string; scope: string; kind: string; text: stri
 
 // ---------------------------------------------------------------- diagnostics
 
+export type CheckId = "editor" | "workspaceHost" | "native" | "gateway" | "overall" | "mcp" | "workspace" | "trust" | "openai" | "cloudflareNamed" | "cloudflareQuick" | "browser";
+
 export interface Check {
+  id: CheckId;
   name: string;
   health: Health;
   detail: string;
@@ -476,28 +488,28 @@ export function diagnosticsChecks(st: UiState): Check[] {
   const f = st.features;
   const c: Check[] = [];
   const where = f.remoteName ? t("ui.models.remote_remotename", { remoteName: f.remoteName }) : t("common.local");
-  c.push({ name: t("ui.models.editor"), health: "connected", detail: t("ui.models.ui_host_window", { appName: f.appName, uiKind: f.uiKind, where }) });
+  c.push({ id: "editor", name: t("ui.models.editor"), health: "connected", detail: t("ui.models.ui_host_window", { appName: f.appName, uiKind: f.uiKind, where }) });
   if (s.companion.state === "connected") {
     const h = s.companion.hello;
-    c.push({ name: t("ui.models.workspace_host"), health: "connected", detail: t("ui.models.component_protocol_v", { value: h.remoteName ?? t("common.local"), platform: h.platform, arch: h.arch, componentVersion: h.componentVersion, protocolVersion: h.protocolVersion }) });
-  } else c.push({ name: t("ui.models.workspace_host"), health: s.companion.state === "connecting" ? "degraded" : "blocked", detail: s.companion.state === "connecting" ? t("ui.models.connecting") : `${s.companion.state}: ${s.companion.reason}` });
+    c.push({ id: "workspaceHost", name: t("ui.models.workspace_host"), health: "connected", detail: t("ui.models.component_protocol_v", { value: h.remoteName ?? t("common.local"), platform: h.platform, arch: h.arch, componentVersion: h.componentVersion, protocolVersion: h.protocolVersion }) });
+  } else c.push({ id: "workspaceHost", name: t("ui.models.workspace_host"), health: s.companion.state === "connecting" ? "degraded" : "blocked", detail: s.companion.state === "connecting" ? t("ui.models.connecting") : `${s.companion.state}: ${s.companion.reason}` });
   const n = nativeHealth(s);
-  c.push({ name: t("ui.models.native_module"), ...n });
+  c.push({ id: "native", name: t("ui.models.native_module"), ...n });
   const g = gatewayHealth(s);
-  c.push({ name: t("ui.models.gateway_ipc"), ...g });
-  c.push({ name: t("ui.models.overall"), health: computeOverall(s).severity === "ok" ? "connected" : computeOverall(s).severity === "error" ? "blocked" : "degraded", detail: computeOverall(s).label });
+  c.push({ id: "gateway", name: t("ui.models.gateway_ipc"), ...g });
+  c.push({ id: "overall", name: t("ui.models.overall"), health: computeOverall(s).severity === "ok" ? "connected" : computeOverall(s).severity === "error" ? "blocked" : "degraded", detail: computeOverall(s).label });
   c.push(st.info || s.localHttp
-    ? { name: t("ui.models.mcp_endpoint"), ...localHttpHealth(s, st.info) }
-    : { name: t("ui.models.mcp_endpoint"), health: g.health === "connected" ? "degraded" : "inactive", detail: st.infoError ?? t("ui.models.no_facts_from_the_gateway") });
+    ? { id: "mcp", name: t("ui.models.mcp_endpoint"), ...localHttpHealth(s, st.info) }
+    : { id: "mcp", name: t("ui.models.mcp_endpoint"), health: g.health === "connected" ? "degraded" : "inactive", detail: st.infoError ?? t("ui.models.no_facts_from_the_gateway") });
   const w = workspaceHealth(s);
-  c.push({ name: t("common.active_workspace"), ...w });
-  c.push({ name: t("ui.models.workspace_trust"), health: f.trusted ? "connected" : "blocked", detail: f.trusted ? t("ui.models.trusted") : t("ui.models.untrusted_commands_and_edits_are_disabled") });
-  if (s.openai) c.push({ name: t("common.openai_tunnel"), ...openaiHealth(s.openai) });
+  c.push({ id: "workspace", name: t("common.active_workspace"), ...w });
+  c.push({ id: "trust", name: t("ui.models.workspace_trust"), health: f.trusted ? "connected" : "blocked", detail: f.trusted ? t("ui.models.trusted") : t("ui.models.untrusted_commands_and_edits_are_disabled") });
+  if (s.openai) c.push({ id: "openai", name: t("common.openai_tunnel"), ...openaiHealth(s.openai) });
   if (s.cloudflare) {
-    c.push({ name: t("common.cloudflare_named_tunnel"), ...cloudflareNamedHealth(s.cloudflare) });
-    c.push({ name: t("ui.models.cloudflare_quick_tunnel"), ...cloudflareQuickHealth(s.cloudflare) });
+    c.push({ id: "cloudflareNamed", name: t("common.cloudflare_named_tunnel"), ...cloudflareNamedHealth(s.cloudflare) });
+    c.push({ id: "cloudflareQuick", name: t("ui.models.cloudflare_quick_tunnel"), ...cloudflareQuickHealth(s.cloudflare) });
   }
-  c.push({ name: t("ui.models.browser_tools"), ...browserHealth(st.info) });
+  c.push({ id: "browser", name: t("ui.models.browser_tools"), ...browserHealth(st.info) });
   return c;
 }
 
@@ -505,7 +517,7 @@ export function diagnosticsChecks(st: UiState): Check[] {
 export function fallbacks(checks: Check[]): string[] {
   const out: string[] = [];
   for (const k of checks) {
-    if (k.name === t("ui.models.native_module") && k.health !== "connected") out.push(t("ui.models.without_the_native_module_memory_and"));
+    if (k.id === "native" && k.health !== "connected") out.push(t("ui.models.without_the_native_module_memory_and"));
   }
   return [...new Set(out)];
 }

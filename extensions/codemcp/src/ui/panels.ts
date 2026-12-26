@@ -17,13 +17,16 @@ import type { OAuthConsent } from "./oauth-consent.js";
 import { AUTH_MODES, CLIENT_ID, GRANT_ID, isAuthMode, MODE_LABELS, type AuthMode } from "./oauth.js";
 import { vscodeOAuthFlowUi } from "./oauth-vscode.js";
 import { ControlCenter, CONTROL_CENTER_TYPE, type ControlCenterDeps } from "./control-center.js";
+import { TokensFlow } from "./tokens-flow.js";
+import { revealToken } from "./tokens-vscode.js";
 import type { TraceFeed } from "./trace-feed.js";
 import type { FormHost } from "./forms/host.js";
 import { aboutText, diagnosticsText, type AgentRow, type Features, type OperationView, type AccountRow } from "./models.js";
 import { pageOf, freshView, topicsFor } from "./presentation/pages.js";
 import { isModeId, ROUTES, type ModeId } from "./presentation/actions.js";
 import { agentSummary, approvalsWaiting, modeWords, operationRow, operationsView, policyView, taskTitle } from "./presentation/selectors.js";
-import { agentRows, accountRows, workspaceRows, type Node } from "./presentation/sidebar.js";
+import { inspectSection, sidebarModel, type SidebarSection } from "./presentation/sidebar.js";
+import { SidebarView, SIDEBAR_VIEW_ID } from "./sidebar-view.js";
 import { providerName } from "./presentation/copy.js";
 import { PresentationStore, TELEGRAM_TOPICS, TOPICS, type Topic } from "./presentation/store.js";
 import type { TelegramClient } from "./telegram.js";
@@ -69,50 +72,6 @@ export interface PanelDeps {
   onFacts?(): void;
 }
 
-/** Tree over view-model nodes. Items carry accessibility labels and theme-token colors only. */
-export class NodeTree implements vscode.TreeDataProvider<Node>, vscode.Disposable {
-  private readonly emitter = new vscode.EventEmitter<Node | undefined>();
-  readonly onDidChangeTreeData = this.emitter.event;
-  private shown = "";
-  /** Redraws counted for the idle-refresh measurement. */
-  redraws = 0;
-  constructor(private readonly build: () => Node[]) {}
-
-  /** Redraws only when what would be drawn differs from what is: expansion, selection and focus survive refreshes. */
-  refresh(): void {
-    const next = JSON.stringify(this.build());
-    if (next === this.shown) return;
-    this.shown = next;
-    this.redraws++;
-    this.emitter.fire(undefined);
-  }
-
-  current(): Node[] {
-    return this.build();
-  }
-
-  getChildren(el?: Node): Node[] {
-    return el ? (el.children ?? []) : this.build();
-  }
-
-  getTreeItem(n: Node): vscode.TreeItem {
-    const state = n.children?.length ? (n.expanded === true ? vscode.TreeItemCollapsibleState.Expanded : vscode.TreeItemCollapsibleState.Collapsed) : vscode.TreeItemCollapsibleState.None;
-    const item = new vscode.TreeItem(n.label, state);
-    item.id = n.id;
-    if (n.description) item.description = n.description;
-    item.tooltip = n.tooltip ?? (n.description ? `${n.label}: ${n.description}` : n.label);
-    item.iconPath = new vscode.ThemeIcon(n.icon, n.color ? new vscode.ThemeColor(n.color) : undefined);
-    if (n.context) item.contextValue = n.context;
-    if (n.command) item.command = { title: n.label, command: n.command.command, arguments: n.command.args ?? [] };
-    item.accessibilityInformation = { label: `${n.label}${n.description ? `, ${n.description}` : ""}`, role: "treeitem" };
-    return item;
-  }
-
-  dispose(): void {
-    this.emitter.dispose();
-  }
-}
-
 const modeChoices = (): Choice<AuthMode>[] => AUTH_MODES.map((m) => ({ label: MODE_LABELS[m].label, detail: MODE_LABELS[m].text, value: m }));
 
 /** Tasks whose chat tab was already closed after they ended. */
@@ -120,7 +79,7 @@ const closedChats = new Set<string>();
 
 const err = (e: unknown): string => sanitizeDiagnostic(e instanceof Error ? e.message : t("common.request_failed"));
 
-/** An id passed by a sidebar row (a node), a button (a string) or nobody (a Command Palette run). */
+/** An id passed by a sidebar action or a button (a string), by a row with a `ref`, or by nobody (a Command Palette run). */
 function idOf(arg: unknown): string | undefined {
   if (typeof arg === "string") return arg;
   if (typeof arg === "object" && arg !== null) {
@@ -130,7 +89,7 @@ function idOf(arg: unknown): string | undefined {
   return undefined;
 }
 
-/** Registers the three sidebar views, the Control Center and the commands behind both. */
+/** Registers the sidebar view, the Control Center and the commands behind both. */
 export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): { refresh(): void; model(name: string): Promise<unknown>; stats(): Record<string, number>; message(raw: unknown): Promise<unknown>; force: PresentationStore["force"]; ops: OpsFlowDeps; statusLines(): string[]; formsChanged(): void; telegramChanged(): void; pairingChanged(): void; endpointSecretsChanged(): void; refreshPlans(): Promise<void> } {
   let pageHold: { dispose(): void } | undefined;
   const store = new PresentationStore({
@@ -141,7 +100,8 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     identity: d.identity,
     approvals: () => ({ pending: d.approvals()?.pendingList() ?? [], history: d.approvals()?.history ?? [] }),
     features: d.features,
-    endpointSecrets: () => ({ saved: [...d.endpointCredentials.saved()], issues: d.endpointCredentials.issues() }),
+    oauthPending: () => d.oauthConsent.pending(),
+    endpointSecrets: () => ({ saved: [...d.endpointCredentials.saved()], issues: d.endpointCredentials.issues(), orphans: d.endpointCredentials.orphans() }),
     trace: () => d.trace.view(),
     traceVisible: (visible) => { if (visible) pageHold ??= d.trace.acquire(); else { pageHold?.dispose(); pageHold = undefined; } },
     now: () => Date.now(),
@@ -149,22 +109,23 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
     log: d.log,
   });
-  const trees = {
-    workspace: new NodeTree(() => workspaceRows(store.state())),
-    agents: new NodeTree(() => agentRows(store.state())),
-    accounts: new NodeTree(() => accountRows(store.state())),
-  } as const;
-  type Name = keyof typeof trees;
-  const views = Object.fromEntries(Object.entries(trees).map(([k, item]) => [k, vscode.window.createTreeView(`codemcp.${k}`, { treeDataProvider: item })])) as Record<Name, vscode.TreeView<Node>>;
-  const SHOWS: Record<Name, Topic[]> = { workspace: ["operations", "policy", "approvals", "info", "oauth", "managed"], agents: ["agents"], accounts: ["accounts"] };
+  const SHOWS: Record<SidebarSection, Topic[]> = { workspace: ["operations", "policy", "approvals", "info", "oauth", "managed"], agents: ["agents"], accounts: ["accounts"] };
+  const sidebarTopics = Object.values(SHOWS).flat();
   const watch = store.watch([]);
-  const syncWatch = (): void => { watch.set((Object.keys(trees) as Name[]).filter((n) => views[n].visible).flatMap((n) => SHOWS[n])); };
+  const sidebar = new SidebarView({
+    extensionUri: d.extensionUri,
+    model: () => sidebarModel(store.state()),
+    run: (c) => vscode.commands.executeCommand(c.command, ...c.args),
+    visible: (visible) => { watch.set(visible ? sidebarTopics : []); },
+    log: d.log,
+  });
 
-  const centerDeps: ControlCenterDeps = { store, extensionUri: d.extensionUri, log: d.log, forms: d.forms, trace: d.trace, telegram: { pairing: () => d.telegram.pairing.current(), watchPairing: () => d.telegram.pairing.watch() }, run: (command, ...args) => vscode.commands.executeCommand(command, ...args) };
+  const tokens = new TokensFlow({ gateway: d.gateway, confirm: confirmPick, reveal: revealToken, list: () => store.state().tokens, now: () => Date.now() });
+  const centerDeps: ControlCenterDeps = { store, extensionUri: d.extensionUri, log: d.log, forms: d.forms, gateway: d.gateway, trace: d.trace, tokens, telegram: { pairing: () => d.telegram.pairing.current(), watchPairing: () => d.telegram.pairing.watch() }, run: (command, ...args) => vscode.commands.executeCommand(command, ...args) };
   const detail = new ControlCenter(centerDeps, "detail");
   const center = new ControlCenter({ ...centerDeps, openDetail: (route, target) => detail.open(route, target) });
   const redraw = (changed: ReadonlySet<Topic | "snapshot">): void => {
-    for (const n of Object.keys(trees) as Name[]) if (changed.has("snapshot") || SHOWS[n].some((item) => changed.has(item))) trees[n].refresh();
+    if (changed.has("snapshot") || sidebarTopics.some((item) => changed.has(item))) sidebar.refresh();
     if (changed.has("agents")) { const rows = store.state().agents; if (rows) void closeFinishedChats({ gateway: d.gateway }, rows, closedChats); }
     if (changed.has("snapshot") || changed.has("policy") || changed.has("operations") || changed.has("approvals")) d.onFacts?.();
   };
@@ -198,7 +159,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
   const pickTask = async (arg: unknown, fits: (r: AgentRow) => boolean, title: string): Promise<AgentRow | undefined> => {
     await store.fetch(["agents"]);
     const rows = store.state().agents ?? [];
-    const id = idOf(arg) ?? (arg === undefined ? views.agents.selection[0]?.ref : undefined);
+    const id = idOf(arg);
     if (id !== undefined) {
       const row = rows.find((r) => r.agentId === id);
       if (!row) throw new Error(t("ui.panels.that_chat_task_no_longer_exists"));
@@ -230,6 +191,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     state: () => store.state(),
     refresh: () => store.fetch(["oauth", "oauthGrants", "oauthClients", "info"]),
     setTest: (r) => store.setOAuthTest(r),
+    setAuthChange: (c) => store.setAuthChange(c),
     consents: d.oauthConsent,
     now: () => Date.now(),
   };
@@ -314,11 +276,10 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
       showPairing: () => center.open("telegram", "pairing"),
       now: () => Date.now(),
     }),
-    ...Object.values(trees),
-    ...Object.values(views),
-    ...Object.values(views).map((v) => v.onDidChangeVisibility(() => { syncWatch(); for (const item of Object.values(trees)) item.refresh(); })),
+    sidebar,
+    vscode.window.registerWebviewViewProvider(SIDEBAR_VIEW_ID, sidebar),
     vscode.commands.registerCommand("codemcp.controlCenter.open", (route?: unknown, target?: unknown) => center.open(route, target)),
-    vscode.commands.registerCommand("codemcp.views.refresh", guard(t("ui.panels.refresh"), async () => { await store.fetch([...store.watchedTopics()]); for (const item of Object.values(trees)) item.refresh(); })),
+    vscode.commands.registerCommand("codemcp.views.refresh", guard(t("ui.panels.refresh"), async () => { await store.fetch([...store.watchedTopics()]); sidebar.refresh(); })),
     vscode.commands.registerCommand("codemcp.diagnostics.copy", guard(t("ui.panels.copy_diagnostics"), async () => {
       await store.fetch(["info", "accounts"]);
       await vscode.env.clipboard.writeText(diagnosticsText(store.state()));
@@ -447,7 +408,6 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     vscode.commands.registerCommand("codemcp.managed.delete", (arg?: unknown) => guard(t("ui.panels.delete_the_managed_agent"), () => deleteAgent(managedFlow, managedId(arg)))()),
     vscode.commands.registerCommand("codemcp.managed.copyResult", (arg?: unknown) => guard(t("ui.panels.copy_the_managed_agent_s_result"), () => copyResult(managedFlow, managedId(arg)))()),
   );
-  syncWatch();
   return {
     refresh: () => {
       store.noteSnapshot();
@@ -458,7 +418,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     },
     // Test hooks (non-production only): what a view or page would show, after asking for exactly the facts it needs.
     model: async (name: string): Promise<unknown> => {
-      if (name in trees) { await store.fetch(SHOWS[name as Name]); return trees[name as Name].current(); }
+      if (name in SHOWS) { await store.fetch(SHOWS[name as SidebarSection]); return inspectSection(sidebarModel(store.state()), name as SidebarSection); }
       const route = (ROUTES as readonly string[]).includes(name) ? (name as (typeof ROUTES)[number]) : undefined;
       if (!route) return [];
       await store.fetch(topicsFor(route));
@@ -469,7 +429,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
         return pageOf(route, store.state(), freshView());
       } finally { hold?.dispose(); }
     },
-    stats: () => ({ watched: store.watchedTopics().size, ...Object.fromEntries(Object.entries(store.stats.byTopic).map(([k, v]) => [`fetched_${k}`, v])), fetches: store.stats.fetches, changes: store.stats.changes, redraws: Object.values(trees).reduce((n, item) => n + item.redraws, 0), topics: TOPICS.length, ...center.counters() }),
+    stats: () => ({ watched: store.watchedTopics().size, ...Object.fromEntries(Object.entries(store.stats.byTopic).map(([k, v]) => [`fetched_${k}`, v])), fetches: store.stats.fetches, changes: store.stats.changes, redraws: sidebar.redraws, topics: TOPICS.length, ...center.counters() }),
     message: (raw: unknown) => center.receive(raw),
     formsChanged: () => center.formsChanged(),
     /** The gateway said Telegram facts changed, or the live code did: refetch what is on screen and redraw. */

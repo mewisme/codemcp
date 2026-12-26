@@ -69,6 +69,7 @@ export function reviewView(m: ReviewModel): DecisionView {
   return {
     page: "telegram-review",
     title: m.title,
+    note: t("ui.telegram_review.nothing_granted_yet"),
     lead: t("ui.telegram_review.someone_sent_your_bot_a_pairing"),
     sections: [
       { kind: "alert", role: "note", text: t("ui.telegram_review.check_the_telegram_user_id_against") },

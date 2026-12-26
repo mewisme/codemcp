@@ -1,4 +1,4 @@
-// The stacked form of a grid, for containers too narrow for columns (below 28rem): one card per row, each cell under its column
+// The stacked form of a grid, for containers too narrow for its columns (GridPlan.floor): one card per row, each cell under its column
 // name. It reads the same table (same filters, sort, page, visible columns) as the wide form, so nothing is lost by resizing.
 import { FlexRender, type ReactTable } from "@tanstack/react-table";
 import { cn } from "cn";

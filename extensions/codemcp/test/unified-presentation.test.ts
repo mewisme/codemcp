@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { settingsBlocks } from "../src/ui/presentation/settings-page.js";
 import { freshView, pageOf } from "../src/ui/presentation/pages.js";
 import type { ResolvedForm } from "../src/ui/forms/types.js";
-import { state, task } from "./support/ui-state.js";
+import { snap, state, task } from "./support/ui-state.js";
 
 const form = (formId: string, title: string): ResolvedForm => ({
   formId, title, schemaVersion: 1, revision: "0".repeat(16), canSave: true,
@@ -25,27 +25,23 @@ describe("Unified Webview layouts", () => {
     expect(layout).toMatchObject({ t: "settingsGroups", groups: [] });
     expect(page.some((b) => b.t === "banner")).toBe(true);
   });
-  it("presents connections as a uniform compact non-paginated data tables", () => {
-    for (const route of ["connections"] as const) {
-      const page = pageOf(route, state(), freshView());
-      const table = page.blocks.find((b) => b.t === "grid" && b.label === "Connections");
-      expect(table?.t).toBe("grid");
-      if (table?.t === "grid") {
-        expect(table.pagination).toBe(false);
-        expect(table.rows.every((r) => r.actions?.length)).toBe(true);
-      }
-    }
-  });
-  it("does not duplicate transport navigation", () => {
+  it("splits connections into this machine and remote access, each row opening its own settings", () => {
     const blocks = pageOf("connections", state(), freshView()).blocks;
-    expect(blocks.some((b) => b.t === "filters")).toBe(false);
-    expect(blocks.some((b) => b.t === "buttons" && b.layout === "related")).toBe(true);
-    const table = blocks.find((b) => b.t === "grid" && b.label === "Connections");
-    expect(table?.t).toBe("grid");
-    if (table?.t === "grid") {
-      expect(table.rows).toHaveLength(4);
-      expect(table.rows.every((r) => r.select === undefined && r.actions?.[0]?.action === "ui.connections.tab")).toBe(true);
-    }
+    expect(blocks.some((b) => b.t === "grid" || b.t === "filters")).toBe(false);
+    expect(blocks.flatMap((b) => (b.t === "heading" ? [b.text] : [])).slice(0, 2)).toEqual(["On this machine", "Remote access"]);
+    const rows = blocks.flatMap((b) => (b.t === "rows" ? b.items : [])).filter((r) => r.go?.action === "ui.connections.tab");
+    const cards = blocks.filter((b) => b.t === "card");
+    expect(rows.length + cards.length).toBe(4);
+    expect(blocks.some((b) => b.t === "buttons" && b.items.some((x) => x.route === "backends"))).toBe(true);
+  });
+  it("opens a refused credential in place, with updating it as the one primary action and the tunnels kept apart", () => {
+    const st = state({ snapshot: snap({ openai: { enabled: true, hasCredential: true, tunnelId: "tunnel_demo", state: "authFailed" } }) });
+    const blocks = pageOf("connections", st, freshView()).blocks;
+    const card = blocks.find((b) => b.t === "card");
+    expect(card).toMatchObject({ tone: "error", title: "OpenAI Secure Tunnel", button: { action: "openai.setCredential" } });
+    expect(JSON.stringify(card)).toContain("openai.disable");
+    expect(JSON.stringify(blocks)).toContain("1 remote connection needs attention.");
+    expect(blocks.filter((b) => b.t === "card")).toHaveLength(1);
   });
   it("preserves long task titles in list and selected detail", () => {
     const title = "Task: " + "review the complete workspace context ".repeat(16);
@@ -53,23 +49,27 @@ describe("Unified Webview layouts", () => {
     const split = blocks.find((b) => b.t === "split");
     expect(split?.t).toBe("split");
     if (split?.t !== "split") return;
-    const list = split.primary.find((b) => b.t === "list");
-    expect(list?.t === "list" ? list.items[0]?.title : "").toBe(title.trim());
-    expect(split.detail[0]).toMatchObject({ t: "heading", text: title.trim() });
+    const list = split.primary.find((b) => b.t === "rows");
+    // The list row may shorten a very long title; the selected detail carries it in full.
+    expect(title.startsWith((list?.t === "rows" ? list.items[0]?.title ?? "" : "").replace(/…$/, ""))).toBe(true);
+    expect(split.detail.find((b) => b.t === "heading")).toMatchObject({ text: expect.stringContaining("review the complete workspace context") });
   });
-  it("adds semantic health icons and tones to Diagnostics rows", () => {
-    const b = pageOf("diagnostics", state(), freshView()).blocks.find((b) => b.t === "table");
-    expect(b?.t).toBe("table");
-    if (b?.t !== "table") return;
-    expect(b.rows[0]?.[1]).toMatchObject({ text: "connected", tone: "ok", icon: "pass" });
-    expect(b.rows.some((r) => typeof r[1] === "object" && r[1]?.icon === "gear")).toBe(true);
+  it("lists Diagnostics checks as status rows that unfold, and never counts an unconfigured service as a failure", () => {
+    const blocks = pageOf("diagnostics", state(), freshView()).blocks;
+    const rows = blocks.flatMap((b) => (b.t === "rows" ? b.items : []));
+    expect(rows.find((r) => r.id === "host")?.status).toMatchObject({ label: "Connected", tone: "ok", icon: "pass" });
+    const inner = rows.flatMap((r) => r.body?.flatMap((b) => (b.t === "rows" ? b.items : [])) ?? []);
+    const unconfigured = inner.filter((r) => r.status?.icon === "gear");
+    expect(unconfigured.length).toBeGreaterThan(0);
+    expect(unconfigured.every((r) => r.status?.tone === "neutral")).toBe(true);
+    expect(rows.some((r) => r.id.startsWith("failure."))).toBe(false);
   });
   it("keeps chat tasks and selected details together in a responsive split model", () => {
     const page = pageOf("agents", state({ agents: [task({ agentId: "a" })] }), freshView());
     const split = page.blocks.find((b) => b.t === "split");
     expect(split?.t).toBe("split");
     if (split?.t !== "split") return;
-    expect(split.primary.some((b) => b.t === "list")).toBe(true);
-    expect(split.detail.some((b) => b.t === "steps")).toBe(true);
+    expect(split.primary.some((b) => b.t === "rows")).toBe(true);
+    expect(split.detail.some((b) => b.t === "card")).toBe(true);
   });
 });

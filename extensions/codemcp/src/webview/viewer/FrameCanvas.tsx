@@ -46,7 +46,7 @@ export function FrameCanvas({ controlling }: { controlling: boolean }) {
       role="img"
       aria-label={t("web.viewer.live_picture_of_the_browser_page")}
       tabIndex={controlling ? 0 : -1}
-      className={cn("block max-h-full max-w-full rounded-md border bg-muted object-contain outline-none", controlling ? "cursor-crosshair ring-2 ring-ring" : "cursor-default")}
+      className={cn("block max-h-full max-w-full rounded-md border bg-muted object-contain", controlling ? "cursor-crosshair border-ring" : "cursor-default")}
       onPointerMove={(e) => { if (!controlling) return; const p = point(e); if (p) emit({ type: "move", ...p }); }}
       onPointerDown={(e) => { if (!controlling) return; const p = point(e); if (p) { e.currentTarget.focus(); emit({ type: "down", ...p, button: Math.min(2, e.button) }); } }}
       onPointerUp={(e) => { if (!controlling) return; const p = point(e); if (p) emit({ type: "up", ...p, button: Math.min(2, e.button) }); }}

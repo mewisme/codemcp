@@ -16,6 +16,8 @@ const buttons = (b: Block[]): Button[] => {
   const out: Button[] = [];
   const walk = (x: Block): void => {
     if (x.t === "buttons") out.push(...x.items);
+    if (x.t === "toolbar") out.push(...(x.leadButtons ?? []), ...(x.buttons ?? []));
+    if (x.t === "rows") for (const r of x.items) out.push(...(r.button ? [r.button] : []), ...(r.go ? [r.go] : []));
     if (x.t === "split") [...x.primary, ...x.detail].forEach(walk);
     if (x.t === "list") for (const i of x.items) out.push(...(i.actions ?? []), ...(i.select ? [i.select] : []));
     if (x.t === "grid") for (const r of x.rows) out.push(...(r.actions ?? []), ...(r.select ? [r.select] : []));
@@ -30,8 +32,9 @@ describe("Activity & Data explorer", () => {
     const call = traceCall({ spanId: SPAN, tool: "read_file", input: { state: "omitted_sensitive", bytes: null }, output: { state: "omitted_sensitive", bytes: null } });
     const t = traceView({ rows: [call], total: 1, selected: SPAN, tab: "output", detail: { call, events: [], payloads: [], children: [] } });
     expect(text(callTab(t))).toContain("Withheld: credential content");
-    const grid = explorer(t).find((b) => b.t === "grid");
-    expect(grid && grid.t === "grid" && grid.rows.length).toBe(1);
+    const rows = explorer(t).flatMap((b) => (b.t === "rows" ? b.items : []));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ title: "read_file", go: { action: "ui.trace.select", target: SPAN } });
     expect(explorer(t).some((b) => b.t === "split")).toBe(false);
   });
 

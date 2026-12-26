@@ -10,14 +10,14 @@ export const DETAIL_ROUTES = ["managed.detail", "tools.call"] as const;
 export type DetailRoute = (typeof DETAIL_ROUTES)[number];
 export const isDetailRoute = (v: unknown): v is DetailRoute => typeof v === "string" && (DETAIL_ROUTES as readonly string[]).includes(v);
 
-export type TargetKind = "agent" | "account" | "operation" | "mode" | "authMode" | "grant" | "oauthClient" | "managedAgent" | "backend" | "endpoint" | "endpointAccount" | "workload" | "change" | "asset" | "kernel" | "log" | "tracePayload" | "tgRequest" | "tgAccount" | "tgAccountRole" | "tgAccountCap" | "tgFeature" | "tgLanguage" | "tgNotifyEvent" | "tgNotifyLevel" | "tgNotifyMode" | "browserProfile" | "browserGrant" | "browserSession" | "browserTab" | "plan" | "planDecision" | "planComment" | "planSession" | "releaseAction" | "mcpClient";
+export type TargetKind = "agent" | "account" | "operation" | "mode" | "authMode" | "grant" | "oauthClient" | "managedAgent" | "backend" | "endpoint" | "endpointTemplate" | "endpointAccount" | "change" | "asset" | "kernel" | "log" | "tracePayload" | "tgRequest" | "tgAccount" | "tgAccountRole" | "tgAccountCap" | "tgFeature" | "tgLanguage" | "tgNotifyEvent" | "tgNotifyLevel" | "tgNotifyMode" | "browserProfile" | "browserGrant" | "browserSession" | "browserTab" | "plan" | "planDecision" | "planComment" | "planSession" | "releaseAction" | "mcpClient";
 /** The permission presets the gateway knows (`policy.get` lists the same ids); a button may name only one of these. */
 export const MODE_IDS = ["read_only", "ask", "auto_execute", "trusted_workspace", "full_control"] as const;
 export type ModeId = (typeof MODE_IDS)[number];
 export const isModeId = (v: unknown): v is ModeId => typeof v === "string" && (MODE_IDS as readonly string[]).includes(v);
 export type ActionSpec =
   | { kind: "command"; command: string; target?: TargetKind }
-  | { kind: "ui"; ui: "select-agent" | "filter-agents" | "filter-activity" | "select-trace" | "trace-tab" | "trace-status" | "trace-scope" | "trace-live" | "trace-more" | "select-operation" | "filter-operation-kind" | "filter-operation-state" | "oauth-page" | "select-managed" | "auth-tab" | "backends-tab" | "connections-tab" | "telegram-tab" | "browser-tab" | "telegram-activity-filter" | "telegram-activity-page" | "select-plan" | "plans-tab" };
+  | { kind: "ui"; ui: "select-agent" | "filter-agents" | "filter-activity" | "select-trace" | "trace-tab" | "trace-status" | "trace-scope" | "trace-live" | "trace-more" | "select-operation" | "filter-operation-kind" | "filter-operation-state" | "filter-operation-caller" | "operation-tab" | "runtimes-tab" | "oauth-page" | "select-managed" | "auth-tab" | "backends-tab" | "connections-tab" | "telegram-tab" | "browser-tab" | "telegram-activity-filter" | "telegram-activity-page" | "select-plan" | "plans-tab" | "permissions-preview" | "permissions-compare" | "tokens" | "endpoints-nav" };
 
 const cmd = (command: string, target?: TargetKind): ActionSpec => (target ? { kind: "command", command, target } : { kind: "command", command });
 
@@ -80,8 +80,6 @@ export const ACTIONS = {
   "cloudflare.startQuick": cmd("codemcp.cloudflare.startQuick"),
   "cloudflare.stopQuick": cmd("codemcp.cloudflare.stopQuick"),
   "oauth.setMode": cmd("codemcp.oauth.setMode", "authMode"),
-  "oauth.enable": cmd("codemcp.oauth.enable"),
-  "oauth.disable": cmd("codemcp.oauth.disable"),
   "oauth.setPublicUrl": cmd("codemcp.oauth.setPublicUrl"),
   "oauth.switchIngress": cmd("codemcp.oauth.switchIngress"),
   "oauth.copyUrl": cmd("codemcp.oauth.copyUrl"),
@@ -148,8 +146,9 @@ export const ACTIONS = {
   "backends.account.setKey": cmd("codemcp.backends.account.setKey", "endpointAccount"),
   "backends.account.removeKey": cmd("codemcp.backends.account.removeKey", "endpointAccount"),
   "backends.account.remove": cmd("codemcp.backends.account.remove", "endpointAccount"),
-  "backends.routing.setWorkload": cmd("codemcp.backends.routing.setWorkload", "workload"),
   "backends.routing.setEffort": cmd("codemcp.backends.routing.setEffort"),
+  "backends.template.remove": cmd("codemcp.backends.template.remove", "endpointTemplate"),
+  "backends.cleanup.retry": cmd("codemcp.backends.cleanup.retry"),
   "runtimes.retry": cmd("codemcp.runtimes.retry", "asset"),
   "runtimes.reinstall": cmd("codemcp.runtimes.reinstall", "asset"),
   "runtimes.cleanup": cmd("codemcp.runtimes.cleanup", "asset"),
@@ -163,6 +162,7 @@ export const ACTIONS = {
   "context.debug": cmd("codemcp.context.debug"),
   "audit.open": cmd("codemcp.showAuditLog"),
   "trace.openPayload": cmd("codemcp.trace.openPayload", "tracePayload"),
+  "trace.copyPayload": cmd("codemcp.trace.copyPayload", "tracePayload"),
   "trace.export": cmd("codemcp.trace.export"),
   "trace.clear": cmd("codemcp.trace.clear"),
   "trace.configure": cmd("codemcp.trace.configure"),
@@ -192,11 +192,24 @@ export const ACTIONS = {
   "ui.operation.select": { kind: "ui", ui: "select-operation" },
   "ui.operation.filterKind": { kind: "ui", ui: "filter-operation-kind" },
   "ui.operation.filterState": { kind: "ui", ui: "filter-operation-state" },
+  "ui.operation.filterCaller": { kind: "ui", ui: "filter-operation-caller" },
+  "ui.operation.tab": { kind: "ui", ui: "operation-tab" },
+  "ui.runtimes.tab": { kind: "ui", ui: "runtimes-tab" },
   "ui.oauth.page": { kind: "ui", ui: "oauth-page" },
   "ui.managed.select": { kind: "ui", ui: "select-managed" },
   "ui.auth.tab": { kind: "ui", ui: "auth-tab" },
+  "ui.tokens.new": { kind: "ui", ui: "tokens" },
+  "ui.tokens.edit": { kind: "ui", ui: "tokens" },
+  "ui.tokens.close": { kind: "ui", ui: "tokens" },
+  "ui.tokens.filter": { kind: "ui", ui: "tokens" },
+  "ui.tokens.revoke": { kind: "ui", ui: "tokens" },
+  "ui.tokens.delete": { kind: "ui", ui: "tokens" },
+  "ui.tokens.legacy": { kind: "ui", ui: "tokens" },
+  "ui.tokens.reset": { kind: "ui", ui: "tokens" },
+  "ui.permissions.preview": { kind: "ui", ui: "permissions-preview" },
   "ui.connections.tab": { kind: "ui", ui: "connections-tab" },
   "ui.backends.tab": { kind: "ui", ui: "backends-tab" },
+  "ui.endpoints.nav": { kind: "ui", ui: "endpoints-nav" },
   "ui.telegram.tab": { kind: "ui", ui: "telegram-tab" },
   "ui.browser.tab": { kind: "ui", ui: "browser-tab" },
   "ui.telegram.activityFilter": { kind: "ui", ui: "telegram-activity-filter" },
@@ -212,7 +225,7 @@ export const isActionId = (v: unknown): v is ActionId => typeof v === "string" &
 /** A control the page may show: a link to another page, or an allowlisted action. */
 export interface Button {
   label: string;
-  /** Codicon id (no `$(…)` wrapper). */
+  /** Icon name (no `$(…)` wrapper). */
   icon?: string;
   /** Drawn as the icon alone (the label stays as its title and accessible name). Needs an `icon`. */
   iconOnly?: boolean;
@@ -223,8 +236,12 @@ export interface Button {
   primary?: boolean;
   /** An effect that is hard to undo; styled apart and always behind the command's own confirmation. */
   danger?: boolean;
+  /** Drawn as a text link with an arrow (a secondary way somewhere, not a step to take). */
+  link?: boolean;
   /** Why the button cannot be used right now. The button stays visible, does nothing, and the reason is shown as text next to it. */
   disabledReason?: string;
-  /** Adjacent buttons with the same group join into one segmented group; a different group starts a new one. */
+  /** Parts of one split button name the same group and are drawn joined; buttons without one always stand apart. */
   group?: string;
+  /** The choice in force: announced as pressed and drawn selected, not faded. */
+  pressed?: boolean;
 }

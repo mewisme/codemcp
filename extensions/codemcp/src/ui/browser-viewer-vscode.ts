@@ -4,13 +4,11 @@
 // it is hidden, when the gateway goes away and when the workspace folders change. A frame is never logged or kept.
 import { randomBytes } from "node:crypto";
 import * as vscode from "vscode";
-import { t } from "../i18n.js";
 import { brandTabIcon } from "./branding.js";
 import { SESSION_ID } from "./browser-hub.js";
 import { decodeViewerMessage, ViewerController, type ViewerHostMessage } from "./browser-viewer.js";
 import { viewerHtml, viewerTitle } from "./browser-viewer-page.js";
 import { displayLanguage } from "./language.js";
-import { legacyWebview } from "../webview-legacy/host/page.js";
 
 export const VIEWER_TYPE = "codemcp.browserViewer";
 
@@ -34,7 +32,6 @@ export class BrowserViewers implements vscode.Disposable {
   /** Opens (or reveals) the viewer of one session. The caller has checked that the hub listed it. */
   show(sessionId: string): void {
     if (!SESSION_ID.test(sessionId)) return;
-    if (legacyWebview()) { void vscode.window.showWarningMessage(t("ui.browser_viewer.the_viewer_is_not_part_of_the_legacy_build")); return; }
     const existing = this.open.get(sessionId);
     if (existing) {
       try { existing.panel.reveal(undefined, false); return; } catch { this.forget(sessionId, existing); }
@@ -58,7 +55,7 @@ export class BrowserViewers implements vscode.Disposable {
     // Registered first: a tab that dies while it is set up must still leave the map.
     subs.push(panel.onDidDispose(() => { this.forget(sessionId, entry); }));
     try {
-      panel.webview.html = viewerHtml({ cspSource: panel.webview.cspSource, css: asset("dist", "app", "assets", "browser-viewer.css"), icons: asset("media", "codicons", "codicon.css"), js: asset("dist", "app", "browser-viewer.js"), nonce: randomBytes(16).toString("base64"), lang: displayLanguage() }, sessionId);
+      panel.webview.html = viewerHtml({ cspSource: panel.webview.cspSource, css: asset("dist", "app", "assets", "browser-viewer.css"), js: asset("dist", "app", "browser-viewer.js"), nonce: randomBytes(16).toString("base64"), lang: displayLanguage() }, sessionId);
     } catch (e) {
       panel.dispose();
       throw e;

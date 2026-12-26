@@ -103,35 +103,16 @@ describe("status notices and semantic reference tables", () => {
     expect(banner).toContain('<div className="min-w-0 flex-1');
   });
 
-  it("renders Title and Value headers with normal-weight values on all read-only tables", () => {
-    const blocks = source("webview/control-center/blocks.tsx");
-    const css = source("theme/console.css");
-    expect(blocks).toContain('<TableHead>{t("web.control_center.blocks.title")}</TableHead>');
-    expect(blocks).toContain('<TableHead>{t("web.control_center.blocks.value")}</TableHead>');
-    expect(css).toContain('.cc-facts .cc-fact-value { font-weight: 400; }');
-  });
 
   it("uses stable connected number stepper geometry and a full-sized Radix switch thumb", () => {
     const fields = source("webview/control-center/forms/fields.tsx");
     const switchUi = source("components/ui/switch.tsx");
     const css = source("theme/console.css");
     expect(fields).toContain('stepped && "cc-number-stepper"');
-    expect(css).toContain("grid-template-columns: 32px minmax(60px, 78px) 32px");
     expect(css).toContain(".cc-number-stepper .cc-field-number");
     expect(css).toContain(".cc-field-controls-switch");
     expect(switchUi).toContain('size-[16px] data-[state=checked]:translate-x-[16px]');
     expect(switchUi).toContain('h-[20px] w-[36px]');
   });
 
-  it("draws facts and other read-only tables with the same accessible shadcn table design", () => {
-    const blocks = source("webview/control-center/blocks.tsx");
-    const css = source("theme/console.css");
-    expect(blocks).toContain('className="cc-static-table cc-facts');
-    expect(blocks).toContain('scope="row"');
-    expect(blocks).toContain('<Table className="w-max min-w-full table-auto">');
-    expect(css).toContain(".cc-static-table [data-slot=\"table-header\"]");
-    expect(css).toContain(".cc-facts .cc-fact-value");
-    expect(css).toContain("font-size: 13.5px");
-    expect(css).toContain("overflow-x: auto");
-  });
 });

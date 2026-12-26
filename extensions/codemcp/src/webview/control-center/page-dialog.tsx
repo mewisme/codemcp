@@ -12,6 +12,8 @@ import { cn } from "cn";
 import { t } from "@/lib/i18n";
 import { send } from "@/lib/bridge";
 import { dismissDialog, useDialog, type OpenDialog } from "@/lib/host-state";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { applicable, dialogReply, initialChoice, OpenerFocus, type DialogReply, type Focusable } from "@/ui/dialog-controller";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -43,25 +45,33 @@ function Mark({ tone }: { tone: keyof typeof TONES }) {
   return <span aria-hidden="true" className={cn("grid size-10 shrink-0 place-items-center rounded-full", tint)}><Icon className="size-5" /></span>;
 }
 
-/** A text of several sentences reads as one line per sentence, like the lines of the confirmation it replaces. */
+/** A text of several sentences reads as one line per sentence, like the lines of the confirmation it replaces; a list item stays whole. */
 function Lines({ text, className, ...rest }: { text: string } & React.ComponentProps<"div">) {
-  const parts = text.split(/\n+|(?<=[.!?])\s+/).map((s) => s.trim()).filter((s) => s !== "");
+  const parts = text.split("\n").flatMap((l) => (l.startsWith("•") ? [l] : l.split(/(?<=[.!?])\s+/))).map((s) => s.trim()).filter((s) => s !== "");
   return <div {...rest} className={cn("grid gap-1.5 [overflow-wrap:anywhere]", className)}>{parts.map((p, i) => <p key={i} className="m-0">{p}</p>)}</div>;
 }
 
 const composing = (e: React.KeyboardEvent): boolean => e.nativeEvent.isComposing || e.keyCode === 229;
 
+const opener = new OpenerFocus();
+
+/** The answer channel of one dialog, and its focus hand-back. Radix only returns focus to its own trigger; these have none. */
+function useDialogReply(id: string, kind: OpenDialog["kind"]): { reply: DialogReply; onCloseAutoFocus: (e: Event) => void } {
+  const [reply] = React.useState(() => {
+    opener.remember(document.activeElement as Focusable | null);
+    return dialogReply(id, kind, send, dismissDialog);
+  });
+  return { reply, onCloseAutoFocus: (e) => { if (opener.restore()) e.preventDefault(); } };
+}
+
+/** A click outside decides nothing: it is refused before Radix can close the dialog. */
+const outside = (reply: DialogReply) => (e: Event): void => { e.preventDefault(); reply.close("outside"); };
+
 function ConfirmDialog({ d }: { d: Confirm }) {
-  const answered = React.useRef(false);
-  const answer = (accepted: boolean): void => {
-    if (answered.current) return;
-    answered.current = true;
-    send({ type: "dialog.confirm", id: d.id, accepted });
-    dismissDialog(d.id);
-  };
+  const { reply, onCloseAutoFocus } = useDialogReply(d.id, d.kind);
   return (
-    <AlertDialog open onOpenChange={(open) => { if (!open) answer(false); }}>
-      <AlertDialogContent className={BOX}>
+    <AlertDialog open onOpenChange={(open) => { if (!open) reply.close("escape"); }}>
+      <AlertDialogContent className={BOX} onCloseAutoFocus={onCloseAutoFocus}>
         <AlertDialogHeader className="flex-row items-start gap-4 text-left">
           <Mark tone={d.danger ? "danger" : "info"} />
           <div className="grid min-w-0 gap-2">
@@ -71,8 +81,8 @@ function ConfirmDialog({ d }: { d: Confirm }) {
         </AlertDialogHeader>
         <AlertDialogFooter className="gap-3">
           {/* Cancel takes the focus first: Enter on a stray open never confirms. */}
-          <AlertDialogCancel size="lg" className="min-w-24" onClick={() => answer(false)}>{t("web.control_center.dialog.cancel")}</AlertDialogCancel>
-          <AlertDialogAction size="lg" variant={d.danger ? "destructive" : "default"} className={cn("min-w-24", d.danger ? DANGER : EDGE)} onClick={() => answer(true)}>{d.button}</AlertDialogAction>
+          <AlertDialogCancel size="lg" className="min-w-24" onClick={() => reply.close("cancel")}>{t("web.control_center.dialog.cancel")}</AlertDialogCancel>
+          <AlertDialogAction size="lg" variant={d.danger ? "destructive" : "default"} className={cn("min-w-24", d.danger ? DANGER : EDGE)} onClick={() => reply.accept()}>{d.button}</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
@@ -83,25 +93,19 @@ function InputDialog({ d }: { d: Typed }) {
   const [value, setValue] = React.useState(d.value);
   const [busy, setBusy] = React.useState(false);
   const [shown, setShown] = React.useState(false);
-  const answered = React.useRef(false);
+  const { reply, onCloseAutoFocus } = useDialogReply(d.id, d.kind);
   const errorId = `${d.id}-error`;
   // The host refused the value: the dialog is usable again.
   React.useEffect(() => { if (d.invalid !== undefined) setBusy(false); }, [d]);
-  const cancel = (): void => {
-    if (answered.current) return;
-    answered.current = true;
-    send({ type: "dialog.input", id: d.id, value: null });
-    dismissDialog(d.id);
-  };
   const submit = (): void => {
     if (busy) return;
     setBusy(true);
     send({ type: "dialog.input", id: d.id, value });
   };
   return (
-    <Dialog open onOpenChange={(open) => { if (!open) cancel(); }}>
+    <Dialog open onOpenChange={(open) => { if (!open) reply.close("escape"); }}>
       {/* A click outside must not decide anything; only the buttons and Escape end it. Not a <form>: the page is created with forms disabled. */}
-      <DialogContent className={BOX} showCloseButton={false} onInteractOutside={(e) => e.preventDefault()}>
+      <DialogContent className={BOX} showCloseButton={false} onInteractOutside={outside(reply)} onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader className="gap-2">
           <DialogTitle className={TITLE}>{d.title}</DialogTitle>
           {d.prompt !== "" ? <DialogDescription asChild><Lines text={d.prompt} className={BODY} /></DialogDescription> : null}
@@ -130,7 +134,7 @@ function InputDialog({ d }: { d: Typed }) {
           {d.invalid !== undefined ? <p id={errorId} role="alert" className="m-0 flex items-start gap-2 text-sm text-destructive [overflow-wrap:anywhere]"><CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />{d.invalid}</p> : null}
         </div>
         <DialogFooter className="gap-3">
-          <Button type="button" size="lg" variant="outline" className="min-w-24" onClick={cancel}>{t("web.control_center.dialog.cancel")}</Button>
+          <Button type="button" size="lg" variant="outline" className="min-w-24" onClick={() => reply.close("cancel")}>{t("web.control_center.dialog.cancel")}</Button>
           <Button type="button" size="lg" className={cn("min-w-24", EDGE)} disabled={busy} onClick={submit}>{t("web.control_center.dialog.ok")}</Button>
         </DialogFooter>
       </DialogContent>
@@ -140,29 +144,25 @@ function InputDialog({ d }: { d: Typed }) {
 
 const FILTER_FROM = 7;
 
-/** One of N: a list that the arrow keys walk through, with a filter when it is long. A line without a value is only information. */
+/**
+ * One of N, as full-width radio rows with a filter when the list is long. Selecting a row only marks it; Apply sends it.
+ * A line without a value is only information.
+ */
 function ChooseDialog({ d }: { d: Choose }) {
-  const answered = React.useRef(false);
+  const { reply, onCloseAutoFocus } = useDialogReply(d.id, d.kind);
   const list = React.useRef<HTMLDivElement>(null);
   const [query, setQuery] = React.useState("");
-  const answer = (index: number | null): void => {
-    if (answered.current) return;
-    answered.current = true;
-    send({ type: "dialog.pick", id: d.id, index });
-    dismissDialog(d.id);
-  };
+  const [selected, setSelected] = React.useState(() => initialChoice(d.items));
   const pickable = d.items.filter((i) => i.separator !== true).length;
   const filtering = pickable >= FILTER_FROM;
   const q = query.trim().toLowerCase();
   const rows = d.items.map((item, index) => ({ item, index })).filter(({ item }) => (item.separator === true ? q === "" : q === "" || `${item.label} ${item.description ?? ""} ${item.detail ?? ""}`.toLowerCase().includes(q)));
-  const options = (): HTMLElement[] => Array.from(list.current?.querySelectorAll<HTMLElement>("[data-option]") ?? []);
-  const move = (from: number, by: number): void => {
-    const all = options();
-    all[Math.max(0, Math.min(all.length - 1, from + by))]?.focus();
-  };
+  const choosable = rows.filter(({ item }) => item.separator !== true);
+  const ready = applicable(selected, choosable);
+  const focused = ready ?? choosable[0]?.index;
   return (
-    <Dialog open onOpenChange={(open) => { if (!open) answer(null); }}>
-      <DialogContent className={BOX} showCloseButton={false} onInteractOutside={(e) => e.preventDefault()}>
+    <Dialog open onOpenChange={(open) => { if (!open) reply.close("escape"); }}>
+      <DialogContent className={BOX} showCloseButton={false} onInteractOutside={outside(reply)} onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader className="gap-2">
           <DialogTitle className={TITLE}>{d.title}</DialogTitle>
           {d.note !== "" ? <DialogDescription asChild><Lines text={d.note} className={BODY} /></DialogDescription> : null}
@@ -180,40 +180,33 @@ function ChooseDialog({ d }: { d: Choose }) {
               aria-label={t("web.control_center.dialog.filter")}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "ArrowDown") { e.preventDefault(); options()[0]?.focus(); }
-                else if (e.key === "Enter" && !composing(e)) { e.preventDefault(); const first = rows.find(({ item }) => item.separator !== true); if (first) answer(first.index); }
+                // Neither key applies anything: they only move into the list.
+                if (e.key === "ArrowDown" || (e.key === "Enter" && !composing(e))) { e.preventDefault(); list.current?.querySelector<HTMLElement>(`[data-index="${focused ?? ""}"]`)?.focus(); }
               }}
             />
           </div>
         ) : null}
-        <div ref={list} role="listbox" aria-label={d.title} className="-mx-1 grid max-h-[50vh] gap-1 overflow-y-auto px-1 py-1">
-          {rows.map(({ item, index }) => item.separator === true ? (
-            <p key={index} className="m-0 px-3 py-1 text-sm text-muted-foreground [overflow-wrap:anywhere]">{item.label}</p>
-          ) : (
-            <button
-              key={index}
-              type="button"
-              role="option"
-              aria-selected={false}
-              data-option=""
-              autoFocus={!filtering && rows.find(({ item: i }) => i.separator !== true)?.index === index}
-              className="grid gap-0.5 rounded-md border border-transparent px-3 py-2.5 text-left outline-none transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:border-ring focus-visible:bg-accent focus-visible:ring-2 focus-visible:ring-ring/30"
-              onClick={() => answer(index)}
-              onKeyDown={(e) => {
-                const at = options().indexOf(e.currentTarget);
-                if (e.key === "ArrowDown") { e.preventDefault(); move(at, 1); }
-                else if (e.key === "ArrowUp") { e.preventDefault(); if (at === 0 && filtering) (list.current?.previousElementSibling?.querySelector("input"))?.focus(); else move(at, -1); }
-                else if (e.key === "Home") { e.preventDefault(); move(0, 0); }
-                else if (e.key === "End") { e.preventDefault(); move(options().length - 1, 0); }
-              }}
-            >
-              <span className="flex flex-wrap items-baseline gap-x-2 text-base font-medium [overflow-wrap:anywhere]">{item.label}{item.description !== undefined ? <span className="text-sm font-normal text-muted-foreground">{item.description}</span> : null}</span>
-              {item.detail !== undefined ? <span className="text-sm font-normal text-muted-foreground [overflow-wrap:anywhere]">{item.detail}</span> : null}
-            </button>
-          ))}
-        </div>
+        <RadioGroup ref={list} aria-label={d.title} value={selected === undefined ? "" : String(selected)} onValueChange={(v) => setSelected(Number(v))} className="-mx-1 max-h-[50vh] gap-0 overflow-y-auto px-1 py-1">
+          {rows.map(({ item, index }) => {
+            const text = (
+              <span className="grid min-w-0 gap-0.5">
+                <span className="flex flex-wrap items-baseline gap-x-2 text-base font-medium [overflow-wrap:anywhere]">{item.label}{item.description !== undefined && item.description !== "" ? <span className="text-sm font-normal text-muted-foreground">{item.description}</span> : null}</span>
+                {item.detail !== undefined && item.detail !== "" ? <span className="text-sm font-normal text-muted-foreground [overflow-wrap:anywhere]">{item.detail}</span> : null}
+              </span>
+            );
+            return item.separator === true ? (
+              <div key={index} className="border-b border-border px-3 py-2 text-muted-foreground last:border-b-0">{text}</div>
+            ) : (
+              <label key={index} htmlFor={`${d.id}-${index}`} className="flex cursor-pointer items-center gap-3 border-b border-l-2 border-b-border border-l-transparent px-3 py-2.5 transition-colors last:border-b-0 hover:bg-accent/60 has-[:focus-visible]:bg-accent/60 has-[[data-state=checked]]:border-l-ring has-[[data-state=checked]]:bg-accent has-[[data-state=checked]]:text-accent-foreground">
+                <RadioGroupItem id={`${d.id}-${index}`} value={String(index)} data-index={index} autoFocus={!filtering && focused === index} />
+                {text}
+              </label>
+            );
+          })}
+        </RadioGroup>
         <DialogFooter className="gap-3">
-          <Button type="button" size="lg" variant="outline" className="min-w-24" onClick={() => answer(null)}>{t("web.control_center.dialog.cancel")}</Button>
+          <Button type="button" size="lg" variant="outline" className="min-w-24" onClick={() => reply.close("cancel")}>{t("web.control_center.dialog.cancel")}</Button>
+          <Button type="button" size="lg" className={cn("min-w-24", EDGE)} disabled={ready === undefined} onClick={() => { if (ready !== undefined) reply.apply(ready); }}><Check />{t("web.control_center.dialog.apply")}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -222,17 +215,11 @@ function ChooseDialog({ d }: { d: Choose }) {
 
 /** Values shown once (a client secret): each has a Copy button that asks the host to copy it; the page never touches the clipboard. */
 function RevealDialog({ d }: { d: Reveal }) {
-  const answered = React.useRef(false);
   const [copied, setCopied] = React.useState<number | undefined>();
-  const close = (): void => {
-    if (answered.current) return;
-    answered.current = true;
-    send({ type: "dialog.pick", id: d.id, index: null });
-    dismissDialog(d.id);
-  };
+  const { reply, onCloseAutoFocus } = useDialogReply(d.id, d.kind);
   return (
-    <Dialog open onOpenChange={(open) => { if (!open) close(); }}>
-      <DialogContent className={BOX} showCloseButton={false} onInteractOutside={(e) => e.preventDefault()}>
+    <Dialog open onOpenChange={(open) => { if (!open) reply.close("escape"); }}>
+      <DialogContent className={BOX} showCloseButton={false} onInteractOutside={outside(reply)} onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader className="flex-row items-start gap-4 text-left">
           <Mark tone="secret" />
           <div className="grid min-w-0 gap-2">
@@ -255,7 +242,7 @@ function RevealDialog({ d }: { d: Reveal }) {
           ))}
         </ul>
         <DialogFooter className="gap-3">
-          <Button type="button" size="lg" className={cn("min-w-24", EDGE)} onClick={close}>{t("web.control_center.dialog.close")}</Button>
+          <Button type="button" size="lg" className={cn("min-w-24", EDGE)} onClick={() => reply.close("cancel")}>{t("web.control_center.dialog.close")}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

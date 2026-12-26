@@ -173,13 +173,11 @@ exports.run = async function run() {
     const cmds = await vscode.commands.getCommands(true);
     for (const c of ["codemcp.views.refresh", "codemcp.controlCenter.open", "codemcp.agent.viewResult", "codemcp.agent.cancel", "codemcp.diagnostics.copy", "codemcp.settings.open", "codemcp.browser.closeAll", "codemcp.openai.reconnect", "codemcp.cloudflare.named.enable", "codemcp.agents.monitor", "codemcp.memory.manage", "codemcp.skills.list", "codemcp.mcp.copyConnection"]) assert.ok(cmds.includes(c), "command " + c);
     await vscode.commands.executeCommand("codemcp.views.refresh");
-    const flat = (n) => n.flatMap((x) => [x, ...flat(x.children ?? [])]);
-    const model = async (name) => flat(await vscode.commands.executeCommand("_codemcp.viewModel", name));
-    const ws = await model("workspace");
+    const ws = await vscode.commands.executeCommand("_codemcp.viewModel", "workspace");
     assert.equal(ws[0].description, "Active in this window", JSON.stringify(ws[0]));
     assert.equal(ws.find((x) => x.id === "ws.gateway").description, "Ready", "the real gateway is ready: " + JSON.stringify(ws));
-    for (const n of ws) if (n.command) assert.equal(n.command.command, "codemcp.controlCenter.open", "a status row only navigates: " + n.id);
-    assert.deepEqual((await vscode.commands.executeCommand("_codemcp.viewModel", "accounts")).slice(-1).map((x) => x.id), ["browser"], "the Accounts view ends with the browser row");
+    for (const n of ws) assert.equal(n.command.command, "codemcp.controlCenter.open", "a status row only navigates: " + n.id);
+    assert.deepEqual((await vscode.commands.executeCommand("_codemcp.viewModel", "accounts")).slice(-1).map((x) => x.id), ["browser"], "the Accounts section ends with the browser row");
     const diag = JSON.stringify(await vscode.commands.executeCommand("_codemcp.viewModel", "diagnostics"));
     assert.ok(diag.includes("127.0.0.1:"), "real bind address in diagnostics: " + diag.slice(0, 300));
     assert.ok(!/bearer|token=/i.test(diag), "diagnostics carry no token");
@@ -288,13 +286,13 @@ exports.run = async function run() {
         await vscode.commands.executeCommand("codemcp.views.refresh");
         const page = await vscode.commands.executeCommand("_codemcp.viewModel", "tools.activity");
         // Until a call is chosen the list has the whole page (no split); once one is chosen it sits in the split's primary pane.
-        const grid = (page.blocks.find((b) => b.t === "split")?.primary ?? page.blocks).find((b) => b.t === "grid");
-        const calls = grid.rows.map((r) => r.cells.map((c) => c.text));
-        assert.ok(calls.some((r) => r[1].startsWith("read_file") && r[3] === "Completed"), "completed calls appear in the activity page: " + JSON.stringify(calls.slice(0, 6)));
-        const refused = calls.find((r) => r[1].startsWith("browser_open") && r[3] === "Refused");
+        const rows = (page.blocks.find((b) => b.t === "split")?.primary ?? page.blocks).flatMap((b) => (b.t === "rows" ? b.items : []));
+        const calls = rows.map((r) => [r.title, r.status?.label]);
+        assert.ok(calls.some(([title, status]) => title.startsWith("read_file") && status === "Completed"), "completed calls appear in the activity page: " + JSON.stringify(calls.slice(0, 6)));
+        const refused = calls.find(([title, status]) => title.startsWith("browser_open") && status === "Refused");
         assert.ok(refused, "the denied open is shown with its cause: " + JSON.stringify(calls.slice(0, 6)));
-        const act = calls;
-        assert.ok(!JSON.stringify(act).includes(base), "activity never carries URLs or arguments");
+        // The whole page: a URL leaking into any field of any block fails.
+        assert.ok(!JSON.stringify(page).includes(base), "activity never carries URLs or arguments");
       } finally {
         await vscode.commands.executeCommand("_codemcp.testApprovalDecision", undefined);
         server.close();
@@ -721,16 +719,15 @@ exports.run = async function run() {
       assert.ok((await vscode.commands.getCommands(true)).includes("codemcp.agents.monitor"), "the monitor command is contributed");
       await vscode.commands.executeCommand("codemcp.views.refresh");
       const agentNodes = await vscode.commands.executeCommand("_codemcp.viewModel", "agents");
-      const flatNodes = (n) => n.flatMap((x) => [x, ...flatNodes(x.children ?? [])]);
-      assert.ok(agentNodes.some((x) => x.ref === sp.agentId), "tasks appear in the Chat Tasks view");
+      assert.ok(agentNodes.some((x) => x.ref === sp.agentId), "tasks appear in the Chat Tasks section");
       const longRow = agentNodes.find((x) => x.ref === long.agentId);
       assert.ok(longRow.label.length > 0 && /Cancelled|Waiting|Queued|In progress|Starting/.test(longRow.description), "a task row says its state in words: " + JSON.stringify(longRow));
-      assert.ok(flatNodes(agentNodes).every((x) => !x.command || /^codemcp\.(controlCenter\.open|agent\.|account\.)/.test(x.command.command)));
+      assert.ok(agentNodes.flatMap((x) => [x.command, ...x.buttons, ...x.menu]).every((c) => /^codemcp\.(controlCenter\.open|agent\.|account\.)/.test(c.command)));
       let bp;
       for (let i = 0; i < 40; i++) { bp = await vscode.commands.executeCommand("_codemcp.viewModel", "accounts"); if (bp.some((x) => x.ref === "chatgpt-web" && x.description === "Not connected")) break; await new Promise((r) => setTimeout(r, 100)); }
       assert.ok(bp.some((x) => x.id === "browser") && bp.some((x) => x.ref === "gemini-web"), "Accounts lists the sign-ins and the browser: " + JSON.stringify(bp.map((x) => x.id)));
       assert.equal(bp.find((x) => x.ref === "chatgpt-web").description, "Not connected", "never verified is not shown as connected");
-      assert.equal(bp.find((x) => x.ref === "chatgpt-web").children[0].label, "Sign in", "the next step is a visible row");
+      assert.equal(bp.find((x) => x.ref === "chatgpt-web").buttons[0].label, "Sign in", "the next step is a visible button");
       const entries2 = await vscode.workspace.fs.readDirectory(folder);
       assert.ok(!entries2.some(([n]) => /agent|sqlite/i.test(n)), "task state lives outside the project");
     }

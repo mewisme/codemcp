@@ -4,6 +4,9 @@
 import { ACTIONS, isActionId, isRoute } from "./actions.js";
 import { decodeFormCancel, decodeFormPick, decodeFormSubmit } from "../forms/decode.js";
 import { decodeDialogAnswer } from "../dialog-types.js";
+import { decodeTokenSave } from "../tokens-messages.js";
+import { decodeRoutingMessage } from "../routing/message.js";
+import { decodeEndpointMessage } from "../endpoint-messages.js";
 import type { WebviewMessage } from "./blocks.js";
 
 const TARGET = /^[A-Za-z0-9._:-]{1,80}$/;
@@ -32,9 +35,14 @@ export function decodeWebviewMessage(raw: unknown): WebviewMessage | undefined {
       const value: unknown = Reflect.get(raw, "value");
       return only(raw, ["type", "value"]) && typeof value === "string" && value.length <= 64 ? { type, value } : undefined;
     }
+    case "token.save": return decodeTokenSave(raw);
     case "form.submit": return decodeFormSubmit(raw);
     case "form.cancel": return decodeFormCancel(raw);
     case "form.pick": return decodeFormPick(raw);
+    case "routing.save":
+    case "routing.sync": return decodeRoutingMessage(raw);
+    case "endpoint.create":
+    case "endpoint.template": return decodeEndpointMessage(raw);
     case "dialog.confirm":
     case "dialog.input":
     case "dialog.pick":

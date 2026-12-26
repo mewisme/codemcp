@@ -9,7 +9,6 @@ import { showPreview } from "./approval-preview-vscode.js";
 import { brandTabIcon } from "./branding.js";
 import { t } from "../i18n.js";
 import { displayLanguage } from "./language.js";
-import { legacyWebview } from "../webview-legacy/host/page.js";
 
 export const APPROVAL_DETAIL_TYPE = "codemcp.approvalDetail";
 
@@ -42,7 +41,7 @@ export function openThemedPage(extensionUri: vscode.Uri, viewType: string, title
     enableCommandUris: false,
     enableForms: false,
     retainContextWhenHidden: true, // the answer must not be lost to a tab switch
-    localResourceRoots: [vscode.Uri.joinPath(extensionUri, "media"), vscode.Uri.joinPath(extensionUri, "dist", legacyWebview() ? "webview" : "app")],
+    localResourceRoots: [vscode.Uri.joinPath(extensionUri, "media"), vscode.Uri.joinPath(extensionUri, "dist", "app")],
   });
   const token = {};
   const closed = new Promise<void>((resolve) => {
@@ -59,12 +58,10 @@ export function openThemedPage(extensionUri: vscode.Uri, viewType: string, title
   try {
     brandTabIcon(panel, extensionUri);
     const asset = (...p: string[]): string => panel.webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, ...p)).toString();
-    // The default build ships the React page; a `--legacy` build the previous hand-written one (same model, same gates).
     panel.webview.html = html({
       cspSource: panel.webview.cspSource,
-      css: legacyWebview() ? asset("dist", "webview", "approval-detail.css") : asset("dist", "app", "assets", "approval-detail.css"),
-      icons: asset("media", "codicons", "codicon.css"),
-      js: legacyWebview() ? asset("dist", "webview", "approval-detail.js") : asset("dist", "app", "approval-detail.js"),
+      css: asset("dist", "app", "assets", "approval-detail.css"),
+      js: asset("dist", "app", "approval-detail.js"),
       nonce: randomBytes(16).toString("base64"),
       lang: displayLanguage(),
     });

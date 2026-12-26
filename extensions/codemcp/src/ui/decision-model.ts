@@ -17,7 +17,8 @@ export type SectionView =
   | { kind: "text"; text: string }
   | { kind: "managed"; heading: string; warning: string; facts: FactView[] }
   /** Text the user must read in full: an exact command, arguments, or a diff (`+`/`-` lines are marked). */
-  | { kind: "code"; heading: string; text: string; diff: boolean; alert?: string }
+  /** `label` names the block (heading then names the subject inside its card); `open` are previews linked beside the heading. */
+  | { kind: "code"; heading: string; text: string; diff: boolean; /** Words that name the code's language, for highlighting only. */ language?: string; alert?: string; label?: string; open?: { previewId: string; label: string; title: string }[] }
   /** Markdown the page draws as a safe preview (headings, lists, code, emphasis; never markup, never links that open). */
   | { kind: "markdown"; heading: string; text: string }
   | { kind: "previews"; heading: string; links: { previewId: string; label: string }[]; notes: string[] }
@@ -41,6 +42,12 @@ export interface DecisionActions {
 export interface DecisionView {
   page: DecisionPage;
   title: string;
+  /** Shown at the right of the page header. */
+  workspace?: string;
+  /** One sentence on what deciding does and does not do, shown under "Decision scope" before {@link footer}. */
+  scope?: string;
+  /** What has happened so far ("No changes applied"), beside the decision buttons. */
+  note?: string;
   lead?: string;
   sections: SectionView[];
   actions: DecisionActions;

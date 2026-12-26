@@ -6,9 +6,10 @@ import { ACTIONS } from "../src/ui/presentation/actions.js";
 import type { Button } from "../src/ui/presentation/actions.js";
 import type { Block } from "../src/ui/presentation/blocks.js";
 import { authenticationVerdict, oauthBadge, oauthRow, oauthView, type AuthTab } from "../src/ui/presentation/oauth-page.js";
-import { freshView, pageOf, shellOf, topicsFor } from "../src/ui/presentation/pages.js";
+import { freshView, pageOf, topicsFor } from "../src/ui/presentation/pages.js";
+import { shellOf } from "../src/ui/presentation/shell.js";
 import { decodeWebviewMessage } from "../src/ui/presentation/protocol.js";
-import { workspaceRows } from "../src/ui/presentation/sidebar.js";
+import { inspectSection, sidebarModel } from "../src/ui/presentation/sidebar.js";
 import { applyUi, knownTarget } from "../src/ui/presentation/targets.js";
 import { GRANT, STATUS } from "./support/oauth.js";
 import { coord, info, snap, state } from "./support/ui-state.js";
@@ -16,10 +17,10 @@ import { manifestText } from "./support/manifest.js";
 
 const status = (over: Record<string, unknown> = {}): OAuthStatus => parseOAuthStatus({ ...STATUS, ...over })!;
 const grants = (rows: unknown[], total = rows.length, offset = 0): GrantPage => parseGrantPage({ grants: rows, total }, offset)!;
-const flatBlocks = (bs: Block[]): Block[] => bs.flatMap((b) => (b.t === "disclosure" ? [b, ...flatBlocks(b.blocks)] : [b]));
-const buttons = (bs: Block[]): Button[] => flatBlocks(bs).flatMap((b) => (b.t === "buttons" ? b.items : b.t === "banner" ? (b.actions ?? []) : b.t === "list" ? b.items.flatMap((i) => i.actions ?? []) : b.t === "grid" ? b.rows.flatMap((r) => r.actions ?? []) : []));
-const page = (st = state(), tab: AuthTab = "overview") => pageOf("authentication", st, { ...freshView(), authTab: tab });
-const button = (st: ReturnType<typeof state>, label: string, tab: AuthTab = "overview"): Button | undefined => buttons(page(st, tab).blocks).find((b) => b.label === label);
+const flatBlocks = (bs: Block[]): Block[] => bs.flatMap((b) => (b.t === "disclosure" ? [b, ...flatBlocks(b.blocks)] : b.t === "card" ? [b, ...flatBlocks(b.body ?? [])] : [b]));
+const buttons = (bs: Block[]): Button[] => flatBlocks(bs).flatMap((b) => (b.t === "buttons" ? b.items : b.t === "filters" ? (b.actions ?? []) : b.t === "banner" ? (b.actions ?? []) : b.t === "card" ? [b.button, ...(b.buttons ?? []), b.link].filter((x): x is Button => x !== undefined) : b.t === "rows" ? b.items.flatMap((r) => [r.button, r.go].filter((x): x is Button => x !== undefined)) : []));
+const page = (st = state(), tab: AuthTab = "methods") => pageOf("authentication", st, { ...freshView(), authTab: tab });
+const button = (st: ReturnType<typeof state>, label: string, tab: AuthTab = "methods"): Button | undefined => buttons(page(st, tab).blocks).find((b) => b.label === label);
 
 describe("the OAuth badge never claims more than the gateway said", () => {
   it.each([
@@ -46,11 +47,11 @@ describe("the OAuth badge never claims more than the gateway said", () => {
 describe("Connections page", () => {
   it("lists the four transports and leaves OAuth to the Authentication page", () => {
     const p = pageOf("connections", state({ oauth: status() }), freshView());
-    const grid = p.blocks.find((b) => b.t === "grid" && b.label === "Connections");
-    expect(grid?.t === "grid" ? grid.rows.map((r) => r.cells[0]!.text) : []).toEqual(["Local MCP", "OpenAI Secure Tunnel", "Cloudflare Named Tunnel", "Cloudflare Quick Tunnel"]);
-    expect(grid?.t === "grid" ? grid.rows.every((r) => r.actions?.[0]?.action === "ui.connections.tab") : false).toBe(true);
+    const rows = p.blocks.flatMap((b) => (b.t === "rows" ? b.items : []));
+    const titles = [...rows.map((r) => r.title), ...p.blocks.flatMap((b) => (b.t === "card" ? [b.title] : []))];
+    for (const title of ["Local MCP", "OpenAI Secure Tunnel", "Cloudflare Named Tunnel", "Cloudflare Quick Tunnel"]) expect(titles).toContain(title);
     expect(JSON.stringify(p)).not.toMatch(/Authorized clients|Copy MCP URL|discovery/i);
-    expect(buttons(p.blocks).some((b) => b.route === "authentication")).toBe(true);
+    expect(p.head?.buttons?.[0]).toMatchObject({ route: "authentication" });
   });
   it("does not fetch OAuth facts, which the Authentication page owns", () => {
     expect(topicsFor("connections")).not.toContain("oauth");
@@ -62,52 +63,89 @@ describe("Authentication page", () => {
   it("says discovery passed but client authorization is not verified, until a client has been approved", () => {
     const none = status({ lastSelfTest: { at: 1, ok: true }, grants: { active: 0, total: 0 } });
     expect(authenticationVerdict(state({ oauth: none }))).toEqual({ discovery: "Discovery checks passed", clients: "Client authorization not verified (no client has signed in and been approved)" });
-    const banner = page(state({ oauth: none })).blocks.find((b) => b.t === "banner" && b.title.startsWith("OAuth:"));
-    expect(banner && banner.t === "banner" ? banner.text : "").toContain("Discovery checks passed · Client authorization not verified");
+    expect(JSON.stringify(page(state({ oauth: none })))).toContain("Discovery checks passed · Client authorization not verified");
     expect(JSON.stringify(page(state({ oauth: none })))).not.toMatch(/fully working|authenticated successfully/i);
     expect(authenticationVerdict(state({ oauth: status() })).clients).toBe("1 client authorized");
   });
   it("keeps a failure the gateway reported visible, with its code, instead of a green summary", () => {
     const failing = status({ state: "error", error: { code: "invalid_client", message: "unknown or unusable client" }, lastSelfTest: { at: 1, ok: true } });
-    const banner = page(state({ oauth: failing })).blocks.find((b) => b.t === "banner" && b.title.startsWith("OAuth:"));
-    expect(banner).toMatchObject({ tone: "error", title: "OAuth: Error" });
-    expect(banner && banner.t === "banner" ? banner.text : "").toContain("invalid_client");
+    const blocks = page(state({ oauth: failing })).blocks;
+    expect(blocks.find((b) => b.t === "heading")).toMatchObject({ text: "OAuth: Error" });
+    expect(blocks.find((b) => b.t === "banner" && b.tone === "error")).toMatchObject({ text: expect.stringContaining("invalid_client") });
     expect(JSON.stringify(page(state({ oauth: failing }), "diagnostics"))).toContain("invalid_client");
   });
   it("labels the self-test as discovery and never as a client sign-in", () => {
     expect(button(state({ oauth: status() }), "Run discovery check")).toBeDefined();
   });
-  it("shows one section at a time, always with the section chips first after any warning", () => {
-    for (const tab of ["overview", "clients", "configuration", "diagnostics"] as const) {
-      const chips = page(state({ oauth: status() }), tab).blocks.find((b) => b.t === "filters");
-      expect(chips && chips.t === "filters" ? chips.items.filter((i) => i.active).map((i) => i.target) : []).toEqual([tab]);
+  it("keeps every section, including Bearer tokens, reachable whatever the method, and reaches the settings and diagnostics from each other", () => {
+    for (const oauth of [status(), status({ enabled: false, state: "not_configured" })]) {
+      for (const tab of ["methods", "tokens", "requests", "clients", "ids", "configuration", "diagnostics"] as const) {
+        const chips = page(state({ oauth }), tab).blocks.find((b) => b.t === "filters");
+        expect(chips && chips.t === "filters" ? chips.items.map((i) => i.target) : []).toEqual(["methods", "tokens", "requests", "clients", "ids"]);
+        expect(chips && chips.t === "filters" ? chips.items.filter((i) => i.active).map((i) => i.target) : []).toEqual(tab === "configuration" || tab === "diagnostics" ? [] : [tab]);
+      }
+    }
+    expect(button(state({ oauth: status() }), "Connection settings", "diagnostics")).toBeUndefined();
+    expect(page(state({ oauth: status() })).blocks.find((b) => b.t === "heading")).toMatchObject({ link: { action: "ui.auth.tab", target: "configuration" } });
+    expect(page(state({ oauth: status() }), "configuration").blocks.find((b) => b.t === "heading")).toMatchObject({ link: { action: "ui.auth.tab", target: "diagnostics" } });
+  });
+  it("shows the waiting client's identity and redirect address, and reviewing is the one primary action without approving", () => {
+    const st = state({ oauth: status({ state: "awaiting_approval", pendingConsents: 1 }), oauthPending: [{ consentId: "c-1", client: "Desktop client", clientId: "desktop-demo", redirectUri: "http://127.0.0.1:8123/callback", remainingText: "1 min", open: false }] });
+    const card = page(st, "requests").blocks.find((b) => b.t === "card");
+    expect(card).toMatchObject({ title: "Desktop client", button: { action: "oauth.reviewPending" } });
+    expect(JSON.stringify(card)).toContain("desktop-demo");
+    expect(JSON.stringify(card)).toContain("http://127.0.0.1:8123/callback");
+    expect(buttons(page(st, "requests").blocks).filter((b) => b.primary)).toEqual([]); // the card's own button is the primary one
+  });
+  it("offers Copy MCP URL only while the URL is usable, and says why otherwise", () => {
+    expect(button(state({ oauth: status() }), "Copy MCP URL")).toBeDefined();
+    expect(button(state({ oauth: status({ state: "awaiting_approval" }) }), "Copy MCP URL")).toBeDefined();
+    for (const over of [{ state: "starting" }, { state: "unreachable" }, { state: "error" }, { mcpUrl: null }]) {
+      const st = state({ oauth: status(over) });
+      expect(button(st, "Copy MCP URL"), JSON.stringify(over)).toBeUndefined();
+      expect(JSON.stringify(page(st)), JSON.stringify(over)).toContain(oauthView(st).copyBlocked);
+    }
+    expect(button(state(), "Copy MCP URL")).toBeUndefined();
+  });
+  it("shows OAuth details and tools only when OAuth is chosen and on, keeping connection settings reachable", () => {
+    const off = state({ oauth: status({ enabled: false, state: "not_configured" }), info: info({ localAuth: "bearer" }) });
+    const open = state({ oauth: status(), info: info({ localAuth: "none" }) });
+    for (const st of [off, open]) {
+      expect(page(st).blocks.some((b) => b.t === "facts")).toBe(false);
+      expect(button(st, "Copy MCP URL")).toBeUndefined();
+      expect(button(st, "Run discovery check")).toBeUndefined();
+      expect(button(st, "Run discovery check", "diagnostics")).toBeUndefined();
+      expect(button(st, "Connection settings")).toMatchObject({ target: "configuration" });
+    }
+    expect(button(off, "Use my own HTTPS URL", "configuration") ?? button(off, "Change my own HTTPS URL", "configuration")).toBeDefined();
+  });
+  it("has no separate Enable or Disable control on any section", () => {
+    for (const oauth of [status(), status({ enabled: false, state: "not_configured" })]) {
+      for (const tab of ["methods", "requests", "configuration", "diagnostics"] as const) {
+        const actions: (string | undefined)[] = buttons(page(state({ oauth }), tab).blocks).map((b) => b.action);
+        expect(actions.filter((a) => a === "oauth.enable" || a === "oauth.disable")).toEqual([]);
+      }
     }
   });
-  it("disables Copy MCP URL with a reason until the gateway says ready or awaiting approval", () => {
-    expect(button(state({ oauth: status() }), "Copy MCP URL")?.disabledReason).toBeUndefined();
-    expect(button(state({ oauth: status({ state: "awaiting_approval" }) }), "Copy MCP URL")?.disabledReason).toBeUndefined();
-    for (const over of [{ state: "starting" }, { state: "unreachable" }, { state: "error" }, { enabled: false, state: "not_configured" }]) expect(button(state({ oauth: status(over) }), "Copy MCP URL")?.disabledReason, JSON.stringify(over)).toBeTruthy();
-    expect(button(state(), "Copy MCP URL")?.disabledReason).toBeTruthy();
+  const radiosOf = (st: ReturnType<typeof state>) => page(st).blocks.find((b) => b.t === "radios");
+  const marks = (st: ReturnType<typeof state>): string[] => { const r = radiosOf(st); return r?.t === "radios" ? r.items.filter((i) => i.checked).map((i) => i.id) : []; };
+  it("marks the method the gateway reports, and none while it has not said", () => {
+    expect(marks(state({ oauth: status(), info: info({ localAuth: "bearer" }) }))).toEqual(["oauth"]);
+    expect(marks(state({ oauth: status({ enabled: false, state: "not_configured" }), info: info({ localAuth: "bearer" }) }))).toEqual(["bearer"]);
+    expect(marks(state({ oauth: status({ enabled: false, state: "not_configured" }), info: info({ localAuth: "none" }) }))).toEqual(["none"]);
+    expect(marks(state())).toEqual([]);
   });
-  it("offers Enable when off and Disable when on, own-URL button, a discovery check that needs OAuth on, and the three modes", () => {
-    const off = state({ oauth: status({ enabled: false, state: "not_configured", ingress: "auto", issuer: null, mcpUrl: null }), info: info({ localAuth: "bearer" }) });
-    expect(button(off, "Enable")?.primary).toBe(true);
-    expect(button(off, "Use my own HTTPS URL", "configuration")).toBeDefined();
-    expect(button(off, "Run discovery check")?.disabledReason).toBeTruthy();
-    const on = state({ oauth: status(), info: info({ localAuth: "bearer" }) });
-    expect(button(on, "Disable")).toBeDefined();
-    expect(button(on, "Change my own HTTPS URL", "configuration")).toBeDefined();
-    expect(button(on, "Run discovery check")?.disabledReason).toBeUndefined();
-    const radios = page(on, "configuration").blocks.find((b) => b.t === "radios");
-    expect(radios && radios.t === "radios" ? radios.items.map((i) => [i.id, i.label, i.checked]) : []).toEqual([
-      ["oauth", "OAuth (recommended for remote clients)", true], ["bearer", "Bearer token (all connections)", false], ["none", "No authentication (local dev only — loopback only)", false],
-    ]);
-  });
-  it("selects Bearer token when OAuth is off and the gateway says so, and none while the gateway has not said", () => {
-    const sel = (st: ReturnType<typeof state>): string[] => { const r = page(st, "configuration").blocks.find((b) => b.t === "radios"); return r && r.t === "radios" ? r.items.filter((i) => i.checked).map((i) => i.id) : []; };
-    expect(sel(state({ oauth: status({ enabled: false, state: "not_configured" }), info: info({ localAuth: "bearer" }) }))).toEqual(["bearer"]);
-    expect(sel(state({ oauth: status({ enabled: false, state: "not_configured" }), info: info({ localAuth: "none" }) }))).toEqual(["none"]);
-    expect(sel(state())).toEqual([]);
+  it("keeps the previous method marked while a choice is applied, and offers a retry after a failure", () => {
+    const off = status({ enabled: false, state: "not_configured" });
+    const pending = state({ oauth: status(), info: info({ localAuth: "bearer" }), authChange: { mode: "oauth", from: "bearer", phase: "pending" } });
+    expect(marks(pending)).toEqual(["bearer"]);
+    expect(radiosOf(pending)).toMatchObject({ busy: true });
+    expect(page(pending).blocks.some((b) => b.t === "facts")).toBe(false);
+    const failed = state({ oauth: off, info: info({ localAuth: "bearer" }), authChange: { mode: "oauth", phase: "failed", error: "tunnel did not start" } });
+    expect(marks(failed)).toEqual(["bearer"]);
+    expect(page(failed).blocks.find((b) => b.t === "banner")).toMatchObject({ tone: "error", text: "tunnel did not start", actions: [{ action: "oauth.setMode", target: "oauth" }] });
+    // Reached another way since: the old failure is no longer news.
+    expect(page(state({ oauth: status(), info: info({ localAuth: "bearer" }), authChange: { mode: "oauth", phase: "failed" } })).blocks.some((b) => b.t === "banner")).toBe(false);
   });
   it("shows a persistent warning, with a way back, only while the local endpoint needs no authentication", () => {
     const none = page(state({ oauth: status({ enabled: false, state: "not_configured" }), info: info({ localAuth: "none" }) }));
@@ -131,10 +169,10 @@ describe("Authentication page", () => {
     const texts = list && list.t === "list" ? list.items.flatMap((i) => [i.title, i.subtitle ?? "", i.status?.label ?? ""]) : [];
     expect(texts.join(" ")).not.toMatch(/[{}[\]]/);
   });
-  it("offers Review pending only when a consent waits and puts the count on the navigation", () => {
-    expect(button(state({ oauth: status({ state: "awaiting_approval", pendingConsents: 2 }) }), "Review pending connection")?.action).toBe("oauth.reviewPending");
-    expect(button(state({ oauth: status() }), "Review pending connection")).toBeUndefined();
-    const nav = shellOf(state({ oauth: status({ state: "awaiting_approval", pendingConsents: 2 }) }), "overview").nav[0]!.items.find((i) => i.route === "authentication");
+  it("offers Review request only when a consent waits and puts the count on the navigation", () => {
+    expect(button(state({ oauth: status({ state: "awaiting_approval", pendingConsents: 2 }) }), "Review request", "requests")?.action).toBe("oauth.reviewPending");
+    expect(button(state({ oauth: status() }), "Review request", "requests")).toBeUndefined();
+    const nav = shellOf(state({ oauth: status({ state: "awaiting_approval", pendingConsents: 2 }) }), "overview").nav.flatMap((g) => g.items).find((i) => i.route === "authentication");
     expect(nav).toMatchObject({ badge: 2, badgeLabel: "2 OAuth connections awaiting approval" });
   });
   it("fetches the OAuth facts only for the Authentication page", () => {
@@ -143,22 +181,21 @@ describe("Authentication page", () => {
 });
 
 describe("authorized clients", () => {
-  const rowsOf = (st: ReturnType<typeof state>) => { const g = page(st, "clients").blocks.find((b) => b.t === "grid" && b.label === "Authorized clients"); return g?.t === "grid" ? g.rows : []; };
+  const rowsOf = (st: ReturnType<typeof state>) => { const g = page(st, "clients").blocks.find((b) => b.t === "rows" && b.label === "Authorized clients"); return g?.t === "rows" ? g.items : []; };
   it("lists identity, scopes with risk words, times, workspace and status, with Revoke only on active rows", () => {
     const st = state({ oauthGrants: grants([GRANT, { ...GRANT, id: "g-2", status: "revoked", scopes: ["execute"], clientDisplay: "Gone" }]) });
     const [a, b] = rowsOf(st);
-    expect(a?.cells.map((c) => c.text).slice(0, 4)).toEqual(["Acme", "Verified document at acme.example", "Read", "Active"]);
-    expect(a!.cells[2]!.text).toContain("Read");
-    expect(a!.cells[5]!.text).toBe("never");
-    expect(a!.actions).toEqual([{ label: "Revoke", icon: "trash", action: "oauth.revoke", target: "g-1", danger: true }]);
-    expect(b!.cells[3]!.text).toBe("Revoked");
-    expect(b!.cells[2]!.text).toContain("Execute (high risk)");
-    expect(b!.actions).toEqual([{ label: "Delete", icon: "trash", action: "oauth.deleteRevoked", target: "g-2", danger: true }]);
+    expect(a).toMatchObject({ title: "Acme", status: { label: "Active" } });
+    for (const part of ["Verified document at acme.example", "Read", "Last used: never", "Connected: ", "Expires: ", "Workspace: "]) expect(a!.text, part).toContain(part);
+    expect(a!.button).toEqual({ label: "Revoke", icon: "trash", action: "oauth.revoke", target: "g-1", danger: true });
+    expect(b!.status?.label).toBe("Revoked");
+    expect(b!.text).toContain("Execute (high risk)");
+    expect(b!.button).toEqual({ label: "Delete", icon: "trash", action: "oauth.deleteRevoked", target: "g-2", danger: true });
   });
   it("marks a client approved for another workspace as denied, in words", () => {
     const st = state({ oauthGrants: grants([{ ...GRANT, workspace: { identity: "other-ws", generation: 1 } }]) });
-    expect(rowsOf(st)[0]!.cells[3]).toMatchObject({ text: "Denied: approved for another workspace", tone: "error" });
-    expect(rowsOf(state({ oauthGrants: grants([GRANT]), snapshot: snap({ coordination: coord({ role: "other" }) }) }))[0]!.cells[3]!.text).toBe("Active"); // not holder: cannot tell, says nothing false
+    expect(rowsOf(st)[0]!.status).toMatchObject({ label: "Denied: approved for another workspace", tone: "error" });
+    expect(rowsOf(state({ oauthGrants: grants([GRANT]), snapshot: snap({ coordination: coord({ role: "other" }) }) }))[0]!.status?.label).toBe("Active"); // not holder: cannot tell, says nothing false
   });
   it("neutralises a hostile client name (markup and bidi) and never carries a secret field", () => {
     const hostile = "<script>alert(1)</script>\u202eevil";
@@ -193,13 +230,11 @@ describe("authorized clients", () => {
     const st = state({ oauth: status(), oauthGrants: grants([GRANT]) });
     expect(button(st, "Revoke all", "clients")?.disabledReason).toBeUndefined();
     const blocks = page(st, "clients").blocks;
-    const bulkIndex = blocks.findIndex((b) => b.t === "buttons" && b.label === "Authorized clients actions");
-    const gridIndex = blocks.findIndex((b) => b.t === "grid" && b.label === "Authorized clients");
-    expect(bulkIndex).toBeGreaterThan(-1);
-    expect(gridIndex).toBeGreaterThan(bulkIndex);
-    const grid = blocks[gridIndex];
-    expect(grid?.t === "grid" ? grid.head : []).toEqual(["Client", "Identity", "Permissions", "Status", "Connected", "Last used", "Expires", "Workspace"]);
-    expect(grid?.t === "grid" ? grid.pagination : undefined).toBe(false);
+    const bulkIndex = blocks.findIndex((x) => x.t === "buttons" && x.label === "Authorized clients actions");
+    const rowsIndex = blocks.findIndex((x) => x.t === "rows" && x.label === "Authorized clients");
+    expect(rowsIndex).toBeGreaterThan(-1);
+    expect(bulkIndex).toBeGreaterThan(rowsIndex); // revoking all stands apart, after the single revokes
+    expect(button(st, "Revoke all", "clients")).toMatchObject({ danger: true, link: true });
 
     expect(button(state({ oauth: status({ grants: { active: 0, total: 1 } }), oauthGrants: grants([{ ...GRANT, status: "expired" }]) }), "Revoke all", "clients")?.disabledReason).toBeTruthy();
   });
@@ -209,18 +244,18 @@ describe("connector clients section", () => {
   const clients = parseClientList({ clients: [{ clientId: "cm_app_abc123", name: "Gemini", redirectUris: ["https://gemini.example/cb"], createdMs: 1 }] })!;
   it("lists each client with a danger Delete button and offers Create client", () => {
     const st = state({ oauth: status(), oauthGrants: grants([GRANT]), oauthClients: clients });
-    const p = page(st, "clients");
+    const p = page(st, "ids");
     const json = JSON.stringify(p);
     expect(json).toContain("Connectors that need a client ID");
     expect(json).toContain("cm_app_abc123");
     expect(json).toContain("https://gemini.example/cb");
-    expect(button(st, "Delete", "clients")).toEqual({ label: "Delete", icon: "trash", action: "oauth.client.delete", target: "cm_app_abc123", danger: true });
-    expect(button(st, "Create client", "clients")).toMatchObject({ action: "oauth.client.create" });
+    expect(button(st, "Delete", "ids")).toEqual({ label: "Delete", icon: "trash", action: "oauth.client.delete", target: "cm_app_abc123", danger: true });
+    expect(button(st, "Create client", "ids")).toMatchObject({ action: "oauth.client.create" });
   });
   it("shows the empty state and the Create button without any client, and a banner when the list failed", () => {
-    expect(JSON.stringify(page(state({ oauth: status(), oauthGrants: grants([]), oauthClients: parseClientList({ clients: [] })! }), "clients"))).toContain("No connector client");
-    expect(button(state({ oauthClientsError: "boom" }), "Create client", "clients")).toBeDefined();
-    expect(JSON.stringify(page(state({ oauthClientsError: "boom" }), "clients"))).toContain("Connector clients unavailable");
+    expect(JSON.stringify(page(state({ oauth: status(), oauthGrants: grants([]), oauthClients: parseClientList({ clients: [] })! }), "ids"))).toContain("No connector client");
+    expect(button(state({ oauthClientsError: "boom" }), "Create client", "ids")).toBeDefined();
+    expect(JSON.stringify(page(state({ oauthClientsError: "boom" }), "ids"))).toContain("Connector clients unavailable");
   });
   it("is fetched with the authentication page and accepts only listed ids as a delete target", () => {
     expect(topicsFor("authentication")).toContain("oauthClients");
@@ -244,7 +279,7 @@ describe("what a page button can reach", () => {
   });
   it("maps every OAuth action onto a contributed command and nothing else", () => {
     const ids = Object.keys(ACTIONS).filter((k) => k.startsWith("oauth."));
-    expect(ids.sort()).toEqual(["oauth.client.create", "oauth.client.delete", "oauth.copyUrl", "oauth.deleteRevoked", "oauth.disable", "oauth.enable", "oauth.reviewPending", "oauth.revoke", "oauth.revokeAll", "oauth.setMode", "oauth.setPublicUrl", "oauth.switchIngress", "oauth.test"]);
+    expect(ids.sort()).toEqual(["oauth.client.create", "oauth.client.delete", "oauth.copyUrl", "oauth.deleteRevoked", "oauth.reviewPending", "oauth.revoke", "oauth.revokeAll", "oauth.setMode", "oauth.setPublicUrl", "oauth.switchIngress", "oauth.test"]);
     for (const id of ids) { const spec = ACTIONS[id as keyof typeof ACTIONS]; expect(spec.kind === "command" && titles.has(spec.command), id).toBe(true); }
   });
   it("accepts only known modes and listed grants as targets, and the page can name no other thing", () => {
@@ -268,6 +303,7 @@ describe("what a page button can reach", () => {
 });
 
 describe("sidebar", () => {
+  const workspaceRows = (st: ReturnType<typeof state>) => inspectSection(sidebarModel(st), "workspace");
   const row = (st: ReturnType<typeof state>) => workspaceRows(st).find((r) => r.id === "ws.connections");
   it("adds an Authentication row only when OAuth is on, a consent waits, or authentication is off, and it only navigates", () => {
     expect(row(state())).toBeUndefined();
@@ -278,6 +314,6 @@ describe("sidebar", () => {
     expect(oauthRow(state({ oauth: status({ enabled: false, state: "not_configured" }), info: info({ localAuth: "none" }) }))).toMatchObject({ description: "No authentication (loopback only)", tone: "warn", icon: "warning" });
   });
   it("leaves the default sidebar as it was", () => {
-    expect(workspaceRows(state()).map((n) => n.label)).toEqual(["demo", "MCP Gateway", "Permissions", "Operations", "Open Control Center"]);
+    expect(workspaceRows(state()).map((n) => n.label)).toEqual(["demo", "MCP Gateway", "Permissions", "Operations"]);
   });
 });

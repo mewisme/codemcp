@@ -59,7 +59,7 @@ function TagsControl({ form, d, f, id, desc, disabled }: ControlProps) {
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <button type="button" disabled={disabled} data-key={`tag-remove:${form.formId}:${f.id}:${item}`} aria-label={t("web.forms.fields.remove_item", { item })}
-                      className="rounded-full p-0.5 hover:bg-foreground/10 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50" onClick={() => remove(item)}>
+                      className="rounded-full p-0.5 hover:bg-foreground/10 disabled:opacity-50" onClick={() => remove(item)}>
                       <X aria-hidden="true" />
                     </button>
                   </TooltipTrigger>
@@ -225,12 +225,14 @@ function Conflict({ form, f }: { form: ResolvedForm; f: ResolvedField }) {
   );
 }
 
-export function FieldRow({ form, d, f }: { form: ResolvedForm; d: Draft; f: ResolvedField }) {
+export function FieldRow({ form, d, f, describe, path }: { form: ResolvedForm; d: Draft; f: ResolvedField; /** Help is written under the label. */ describe?: boolean; path?: string }) {
   const formId = form.formId;
   const id = safeId(`ff-${formId}-${f.id}`);
   const err = d.errors[f.id];
   const errId = err ? `${id}-err` : undefined;
-  const desc = errId ?? "";
+  const help = describe === true ? f.help : undefined;
+  const helpId = help ? `${id}-help` : undefined;
+  const desc = [errId, helpId].filter(Boolean).join(" ");
   const disabled = f.readonlyReason !== undefined || d.pending;
   const dirty = formsStore.dirtyField(formId, f);
   const isSwitch = f.kind === "boolean";
@@ -242,11 +244,22 @@ export function FieldRow({ form, d, f }: { form: ResolvedForm; d: Draft; f: Reso
   const pendingRemove = d.removeSecret.has(f.id);
   // The explanation lives in the info card beside the label (help, effect, default, source); nothing repeats it under the label.
   const metadata = f.defaultValue !== undefined || f.origin !== undefined || f.help !== undefined;
+  const reset = canReset ? (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button type="button" size="icon-sm" variant="ghost" data-key={`reset:${formId}:${f.id}`}
+          aria-label={t("web.legacy.forms.reset_to_default")} className="cc-field-reset"
+          onClick={() => formsStore.resetToDefault(formId, f)}><RotateCcw aria-hidden="true" /></Button>
+      </TooltipTrigger>
+      <TooltipContent>{t("web.legacy.forms.reset_to_default")}</TooltipContent>
+    </Tooltip>
+  ) : null;
 
   return (
     <div data-field={f.id} data-kind={f.kind} data-dirty={dirty ? "true" : undefined}
       className={cn("cc-field-row", f.showWhen && "cc-field-conditional")}>
       <div className="cc-setting-copy">
+        {path ? <span className="cc-setting-path">{path}</span> : null}
         <div className="cc-setting-label-line">
           <FieldLabel id={`${id}-label`} {...(labelFor ? { htmlFor: labelFor } : {})}>
             {f.label}{dirty ? <span className="cc-setting-edited">{t("web.legacy.forms.edited")}</span> : null}
@@ -259,7 +272,7 @@ export function FieldRow({ form, d, f }: { form: ResolvedForm; d: Draft; f: Reso
               </PopoverTrigger>
               <PopoverContent align="start" className="cc-setting-info-popover">
                 <p className="m-0 font-semibold">{f.label}</p>
-                {f.help ? <p className="m-0 [overflow-wrap:anywhere]">{f.help}</p> : null}
+                {f.help && !help ? <p className="m-0 [overflow-wrap:anywhere]">{f.help}</p> : null}
                 <dl className="cc-setting-metadata">
                   {f.kind !== "readonly" ? <div><dt>{t("web.forms.fields.effect")}</dt><dd>{impactText(f.impact)}</dd></div> : null}
                   {f.defaultValue !== undefined ? <div><dt>{t("web.forms.fields.default")}</dt><dd>{shownValue(f.defaultValue)}</dd></div> : null}
@@ -269,21 +282,15 @@ export function FieldRow({ form, d, f }: { form: ResolvedForm; d: Draft; f: Reso
             </Popover>
           ) : null}
         </div>
+        {help ? <p id={helpId} className="cc-setting-help">{help}</p> : null}
       </div>
 
       <div className={cn("cc-field-controls", isSwitch && "cc-field-controls-switch")}>
         <div className="cc-field-control-line">
+          {/* Reset sits immediately before a switch, and after any other control. */}
+          {isSwitch ? reset : null}
           <Control form={form} d={d} f={f} id={id} desc={desc} disabled={disabled} />
-          {canReset ? (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button type="button" size="icon-sm" variant="ghost" data-key={`reset:${formId}:${f.id}`}
-                  aria-label={t("web.legacy.forms.reset_to_default")} className="cc-field-reset h-[2.375rem] w-[2.375rem]"
-                  onClick={() => formsStore.resetToDefault(formId, f)}><RotateCcw aria-hidden="true" /></Button>
-              </TooltipTrigger>
-              <TooltipContent>{t("web.legacy.forms.reset_to_default")}</TooltipContent>
-            </Tooltip>
-          ) : null}
+          {isSwitch ? null : reset}
         </div>
         {f.kind === "secret" ? (
           <div className="cc-setting-secret-tools">

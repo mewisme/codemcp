@@ -19,7 +19,7 @@ describe("webview sources", () => {
   it("never import Base UI (a comment may name it) or the Next.js nuqs adapter", () => {
     const pkg = read(join(root, "package.json"));
     expect(pkg).not.toMatch(/@base-ui/);
-    for (const f of walk(src).filter(code).filter((x) => !rel(x).startsWith("webview-legacy/"))) {
+    for (const f of walk(src).filter(code)) {
       const text = read(f);
       expect({ file: rel(f), base: /(?:from\s+|import\s*\(\s*|require\(\s*|import\s+)["']@base-ui\//.test(text) }).toEqual({ file: rel(f), base: false });
       expect({ file: rel(f), next: /nuqs\/adapters\/next|from ["']next\//.test(text) }).toEqual({ file: rel(f), next: false });

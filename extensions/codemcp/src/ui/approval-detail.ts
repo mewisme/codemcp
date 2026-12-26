@@ -65,6 +65,9 @@ export interface ManagedDetail { agentId: string; attempt: number | null; known:
 
 export interface DetailModel {
   title: string;
+  /** What the client wants to do, in one sentence. */
+  sentence: string;
+  workspaceName: string;
   facts: { label: string; value: string }[];
   managed?: ManagedDetail;
   summary: string[];
@@ -88,8 +91,14 @@ export function remaining(ms: number): string {
   return s >= 60 ? t("ui.approval_detail.value_min_min_s", { value: Math.floor(s / 60), min: String(s % 60).padStart(2, "0") }) : t("common.value_s", { value: s });
 }
 
-export const titleOf = (req: ApprovalRequest): string =>
-  req.category === "execute" ? t("ui.approval_detail.codemcp_wants_to_run_a_command") : req.category === "network" ? t("ui.approval_detail.codemcp_wants_to_use_the_network") : req.category === "control" ? (req.tool === "agent_spawn" ? t("ui.approval_detail.codemcp_wants_to_start_an_agent") : t("ui.approval_detail.codemcp_wants_to_change_codemcp_state")) : t("ui.approval_detail.codemcp_wants_to_change_files");
+/** The page (and tab) title and the sentence under it, by what the call would do. */
+export function wording(req: ApprovalRequest): { title: string; sentence: string } {
+  if (req.category === "execute") return { title: t("ui.approval_detail.review_command"), sentence: t("ui.approval_detail.a_client_wants_to_run_a_command") };
+  if (req.category === "network") return { title: t("ui.approval_detail.review_network_access"), sentence: t("ui.approval_detail.a_client_wants_to_use_the_network") };
+  if (req.category !== "control") return { title: t("ui.approval_detail.review_file_change"), sentence: t("ui.approval_detail.a_client_wants_to_change_files") };
+  if (req.tool === "agent_spawn") return { title: t("ui.approval_detail.review_agent_start"), sentence: t("ui.approval_detail.a_client_wants_to_start_an_agent") };
+  return { title: t("ui.approval_detail.review_codemcp_change"), sentence: t("ui.approval_detail.a_client_wants_to_change_codemcp_state") };
+}
 
 export interface PreviewView { plan: PreviewPlan; links: PreviewLink[]; now: number }
 
@@ -102,11 +111,12 @@ export function detailModel(req: ApprovalRequest, where: Where, subject: Subject
     expiresAtUnixMs: req.expiresAtUnixMs,
     remainingText: remaining(req.expiresAtUnixMs - (view?.now ?? Date.now())),
     ...(req.managed !== undefined ? { managed: { agentId: req.managed.agentId, attempt: req.managed.attempt, known: managed !== undefined, summary: managed?.summary ?? "", claimedVia: managed?.claimedVia ?? "", scopes: managed?.scopes ?? [] } } : {}),
-    title: titleOf(req),
+    ...wording(req),
+    workspaceName: where.workspace,
     facts: [
-      { label: t("ui.approval_detail.action"), value: `${req.tool} (${req.category})` },
       { label: t("ui.approval_detail.requested_by"), value: t("ui.approval_detail.principal_via_transport", { principal: req.principal, transport: req.transport }) },
       { label: t("common.workspace"), value: `${where.workspace} — ${where.remote}` },
+      { label: t("ui.approval_detail.tool"), value: `${req.tool} (${req.category})` },
       ...(view?.plan.facts ?? []),
       { label: t("ui.approval_detail.request_id"), value: req.fingerprint.slice(0, 12) },
     ],
@@ -165,14 +175,31 @@ export function detailView(m: DetailModel): DecisionView {
   ];
   const sections: DecisionView["sections"] = [{ kind: "facts", facts: m.facts }];
   if (mg !== undefined) sections.push({ kind: "managed", heading: t("common.managed_agent"), warning: t("ui.approval_detail.this_was_requested_by_an_autonomous"), facts: managedFacts });
-  if (m.exact !== undefined) sections.push({ kind: "code", heading: m.exact.heading, text: m.exact.text, diff: false });
-  sections.push(...summarySections(m.summary));
-  if (m.subject) sections.push({ kind: "code", heading: m.subject.kind === "proposal" ? t("ui.approval_detail.edit_proposal", { proposal: m.subject.id }) : t("ui.approval_detail.commit_plan", { plan: m.subject.id }), text: m.subject.text, diff: true, ...(m.subject.stale ? { alert: t("ui.approval_detail.this_is_out_of_date_applying") } : {}) });
-  if (m.previews.length > 0 || m.notes.length > 0) sections.push({ kind: "previews", heading: t("ui.approval_detail.review_in_the_editor"), links: m.previews.map((p) => ({ previewId: p.previewId, label: p.label })), notes: m.notes });
+  // The language is only named in "Label: value" rows and the title, never guessed from the code itself.
+  const named = [m.title, ...m.facts.map((f) => f.value), ...m.summary.filter((l) => !l.includes("\n"))].join(" ");
+  if (m.exact !== undefined) sections.push({ kind: "code", heading: m.exact.heading, text: m.exact.text, diff: false, language: named });
+  // The same code once: a summary block is left out only when it is the exact text, character for character.
+  sections.push(...summarySections(m.summary).filter((s) => !(s.kind === "code" && m.exact !== undefined && s.text === m.exact.text)));
+  // A native diff is opened from the change it shows; every other preview stays in its own list.
+  const diffs = m.subject === undefined ? [] : m.previews.filter((p) => p.action === "diff");
+  const links = m.previews.filter((p) => !diffs.includes(p));
+  if (m.subject) {
+    sections.push({
+      kind: "code", heading: m.subject.kind === "proposal" ? t("ui.approval_detail.edit_proposal", { proposal: m.subject.id }) : t("ui.approval_detail.commit_plan", { plan: m.subject.id }), text: m.subject.text, diff: true,
+      label: t("ui.approval_detail.proposed_change"),
+      ...(diffs.length > 0 ? { open: diffs.map((p) => ({ previewId: p.previewId, label: diffs.length === 1 ? t("ui.approval_detail.open_native_diff") : p.label, title: p.label })) } : {}),
+      ...(m.subject.stale ? { alert: t("ui.approval_detail.this_is_out_of_date_applying") } : {}),
+    });
+  }
+  if (links.length > 0 || m.notes.length > 0) sections.push({ kind: "previews", heading: t("ui.approval_detail.review_in_the_editor"), links: links.map((p) => ({ previewId: p.previewId, label: p.label })), notes: m.notes });
   if (m.blocked !== undefined) sections.push({ kind: "alert", role: "alert", text: m.blocked });
   return {
     page: "approval",
     title: m.title,
+    workspace: m.workspaceName,
+    lead: m.sentence,
+    scope: m.blocked === undefined ? t("ui.approval_detail.allow_once_applies_only_to_this_request") : t("ui.approval_detail.this_request_can_only_be_denied"),
+    note: t("ui.approval_detail.no_changes_applied"),
     sections,
     actions: {
       ...(m.blocked === undefined ? { positive: { label: t("ui.approval_detail.allow_once") } } : {}),

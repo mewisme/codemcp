@@ -1,11 +1,12 @@
 // Checks of what a page asked for, against live state, before anything runs. A button carries an id; the host acts on it only
 // if that thing still exists right now, so a stale page can never reach something that is gone or something it never listed.
 import type { UiState } from "../models.js";
-import { isBackendId, isEndpointId, WORKLOADS } from "../backends.js";
+import { isBackendId, isEndpointId } from "../backends.js";
 import { isManagedAgentId } from "../managed.js";
 import { CLIENT_ID, GRANT_ID, isAuthMode, PAGE_SIZE } from "../oauth.js";
 import { isModeId, type ActionSpec, type TargetKind } from "./actions.js";
 import { isBackendsTab } from "./backends-page.js";
+import { applyEndpointsNav } from "./endpoints-page.js";
 import { isBrowserTab } from "./browser-page.js";
 import { grantRef, PROFILE_ID, SESSION_ID, TAB_ID } from "../browser-hub.js";
 import { isConnTab } from "./connections-page.js";
@@ -14,7 +15,8 @@ import { activityTypeFor, isTelegramTab } from "./telegram-page.js";
 import { isPlanTab } from "./plans-page.js";
 import { COMMENT_ID, ITEM_ID, SESSION_HANDLE, isPlanId } from "../plans.js";
 import { isBotLanguage, isLevel, isMode, isRole, USER_ID } from "../telegram.js";
-import { OP_KIND_FILTERS, OP_STATE_FILTERS } from "./pages-core.js";
+import { OP_KIND_FILTERS, OP_STATE_FILTERS, isOpTab } from "./pages-core.js";
+import { isRuntimeTab } from "./runtimes-page.js";
 import type { ViewState } from "./pages.js";
 
 /** `userId:thing` targets of the Telegram page: split at the first colon. */
@@ -41,7 +43,7 @@ export function knownTarget(kind: TargetKind, command: string, target: string, s
     case "tracePayload": {
       const [span, kind] = target.split(":");
       const t = st.trace;
-      return t !== undefined && (kind === "input" || kind === "output" || kind === "error") && (t.detail?.call.spanId === span || t.rows.some((r) => r.spanId === span));
+      return t !== undefined && (kind === "input" || kind === "output" || kind === "error" || kind === "code") && (t.detail?.call.spanId === span || t.rows.some((r) => r.spanId === span));
     }
     case "tgRequest": return st.telegramPending?.some((r) => r.requestId === target && r.state === "pending") === true;
     case "tgAccount": return hasAccount(st, target) || notifies(st, target);
@@ -58,8 +60,8 @@ export function knownTarget(kind: TargetKind, command: string, target: string, s
     case "browserTab": { const p = pair(target); return p !== undefined && SESSION_ID.test(p[0]) && TAB_ID.test(p[1]) && st.browserHub?.sessions.some((s) => s.sessionId === p[0] && s.tabIds.includes(p[1])) === true; }
     case "backend": return isBackendId(target) && st.managed?.backends.some((b) => b.id === target) === true;
     case "endpoint": return isEndpointId(target) && st.endpoints?.endpoints.some((e) => e.id === target) === true;
+    case "endpointTemplate": return isEndpointId(target) && st.endpoints?.templates.some((p) => p.id === target && !p.builtIn) === true;
     case "endpointAccount": { const p = pair(target); return p !== undefined && st.endpoints?.endpoints.some((e) => e.id === p[0] && e.accounts.some((a) => a.label === p[1])) === true; }
-    case "workload": return (WORKLOADS as readonly string[]).includes(target);
     case "plan": return isPlanId(target) && st.plans?.some((p) => p.planId === target) === true;
     case "planDecision": { const p = pair(target); return p !== undefined && isPlanId(p[0]) && ITEM_ID.test(p[1]) && st.planDetail?.read.plan.planId === p[0] && st.planDetail.read.ledger.lockedDecisions.some((d) => d.id === p[1]); }
     case "planComment": { const p = pair(target); return p !== undefined && isPlanId(p[0]) && COMMENT_ID.test(p[1]) && st.planDetail?.read.plan.planId === p[0] && st.planDetail.comments.some((c) => c.commentId === p[1] && !c.resolved); }
@@ -79,6 +81,10 @@ export function applyUi(ui: Extract<ActionSpec, { kind: "ui" }>["ui"], target: s
     case "select-operation": return st.operations?.items.some((o) => o.id === target) ? { ...view, selectedOperation: view.selectedOperation === target ? undefined : target } : undefined;
     case "filter-operation-kind": return (OP_KIND_FILTERS as readonly string[]).includes(target) ? { ...view, opKind: target } : undefined;
     case "filter-operation-state": return (OP_STATE_FILTERS as readonly string[]).includes(target) ? { ...view, opState: target as ViewState["opState"] } : undefined;
+    // The value is a key made from a caller's name; a key no row has simply matches nothing.
+    case "filter-operation-caller": return { ...view, opCaller: target };
+    case "operation-tab": return isOpTab(target) ? { ...view, opTab: target } : undefined;
+    case "runtimes-tab": return isRuntimeTab(target) ? { ...view, runtimeTab: target } : undefined;
     case "oauth-page": {
       const page = st.oauthGrants;
       if (!page || (target !== "next" && target !== "prev")) return undefined;
@@ -86,9 +92,13 @@ export function applyUi(ui: Extract<ActionSpec, { kind: "ui" }>["ui"], target: s
       return (target === "next" ? offset < page.total : page.offset > 0) ? { ...view, oauthOffset: offset } : undefined;
     }
     case "select-managed": return isManagedAgentId(target) && st.managedAgents?.agents.some((a) => a.id === target) === true ? { ...view, selectedManaged: view.selectedManaged === target ? undefined : target } : undefined;
+    case "permissions-preview": return st.policy?.modes.some((m) => m.id === target) === true ? { ...view, permissionPreview: target } : undefined;
     case "auth-tab": return isAuthTab(target) ? { ...view, authTab: target } : undefined;
+    // The tokens tab's own buttons are run by the Control Center through tokens-flow.ts.
+    case "tokens": return undefined;
     case "connections-tab": return isConnTab(target) ? { ...view, connTab: target } : undefined;
     case "backends-tab": return isBackendsTab(target) ? { ...view, backendsTab: target } : undefined;
+    case "endpoints-nav": { const next = applyEndpointsNav(target, st, view.endpointsView ?? {}); return next ? { ...view, ...next } : undefined; }
     case "telegram-tab": return isTelegramTab(target) ? { ...view, telegramTab: target } : undefined;
     case "browser-tab": return isBrowserTab(target) ? { ...view, browserTab: target } : undefined;
     // Selecting the plan that is already open closes it (the Back button of the details).

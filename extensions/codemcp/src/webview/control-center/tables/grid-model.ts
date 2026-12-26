@@ -41,6 +41,8 @@ export interface ColumnPlan {
   sortable: boolean;
   /** Width in px the column asks for. */
   size: number;
+  /** Width in px below which the column is unreadable: short values on one line, long ones wrapped. */
+  floor: number;
   highlighted: boolean;
 }
 
@@ -50,6 +52,8 @@ export interface GridPlan {
   ids: string[];
   hasActions: boolean;
   actionsSize: number;
+  /** Narrowest container in px that holds all columns side by side; a narrower one gets one card per row. */
+  floor: number;
   sort: boolean;
   search: boolean;
   pagination: boolean;
@@ -105,12 +109,19 @@ export function compareText(a: string, b: string): number {
 
 const clamp = (n: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, n));
 
-function columnSize(label: string, values: Iterable<string>, first: boolean, compact: boolean, nowrap: boolean): number {
-  let longest = 0;
-  for (const v of values) longest = Math.max(longest, v.length);
-  // Stable readable column minima: shrinking the Webview scrolls the grid rather than
-  // squeezing headings or host payload values into multiple lines.
-  // Long text wraps inside a column of at most about 40 characters; only a nowrap grid keeps a long value on one line.
+/** Values longer than this may break inside a word; shorter ones stay on one line. */
+const WRAP_OVER = 12;
+/** How a table cell's text flows, shared by every table so none cuts text off or scrolls sideways. */
+export const textFlow = (text: string): string => (text.length > WRAP_OVER ? "min-w-0 whitespace-normal [overflow-wrap:anywhere]" : "whitespace-nowrap");
+
+function columnFloor(label: string, longest: number, first: boolean): number {
+  // The header keeps its words and the sort control; the first column names the row.
+  const chars = Math.max(label.length + 2, Math.min(longest, WRAP_OVER));
+  return clamp(chars * 7 + 20, first ? 120 : 64, 160);
+}
+
+function columnSize(label: string, longest: number, first: boolean, compact: boolean, nowrap: boolean): number {
+  // The share a column asks of the width: the table spreads what there is by these, and long text wraps.
   const body = Math.min(longest, nowrap ? 88 : 40);
   const chars = Math.max(label.length + 3, body);
   return clamp(chars * 7 + 32, first ? 140 : 100, nowrap ? 760 : compact ? 300 : 330);
@@ -137,6 +148,8 @@ export function planGrid(input: GridInput): GridPlan {
     const forced = !remote && input.hideByDefault?.col === index && counts.size >= 2 && counts.size <= SELECT_MAX_VALUES;
     const lowCardinality = forced || (many && counts.size >= 2 && counts.size <= SELECT_MAX_VALUES && counts.size <= rows.length / 2);
     const filter: FilterKind = remote ? "none" : lowCardinality ? "select" : rows.length >= TEXT_FILTER_MIN_ROWS && counts.size >= 2 ? "text" : "none";
+    let longest = 0;
+    for (const v of values) longest = Math.max(longest, v.length);
     return {
       id: columnIdOf(index),
       index,
@@ -144,7 +157,8 @@ export function planGrid(input: GridInput): GridPlan {
       filter,
       options: filter === "select" ? values.map((v) => ({ label: v, value: v, count: counts.get(v) ?? 0 })) : [],
       sortable: !remote && rows.length >= 2 && counts.size >= 2 && !mixesUnits(values),
-      size: columnSize(label, values, index === 0, compact, nowrap),
+      size: columnSize(label, longest, index === 0, compact, nowrap),
+      floor: columnFloor(label, longest, index === 0),
       highlighted: input.highlightCol === index,
     };
   });
@@ -166,6 +180,7 @@ export function planGrid(input: GridInput): GridPlan {
     ids: rowIds(rows),
     hasActions: withActions.length > 0,
     actionsSize,
+    floor: columns.reduce((n, c) => n + c.floor, actionsSize),
     sort: !remote && rows.length >= 2,
     search,
     pagination: remote || rows.length > PAGINATION_MIN_ROWS,

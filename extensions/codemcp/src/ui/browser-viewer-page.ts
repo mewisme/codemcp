@@ -11,8 +11,6 @@ export interface ViewerPageContext {
   cspSource: string;
   /** The stylesheet of the page (`dist/app/assets/browser-viewer.css`). */
   css: string;
-  /** The editor's codicon stylesheet. */
-  icons: string;
   /** The page script (`dist/app/browser-viewer.js`), loaded as a module. */
   js: string;
   nonce: string;
@@ -29,7 +27,7 @@ export function viewerHtml(ctx: ViewerPageContext, sessionId: string): string {
   const csp = [`default-src 'none'`, `style-src ${ctx.cspSource} 'nonce-${ctx.nonce}'`, `font-src ${ctx.cspSource}`, `script-src 'nonce-${ctx.nonce}'`, `img-src data:`, `form-action 'none'`, `base-uri 'none'`].join("; ");
   return `<!doctype html>
 <html lang="${escapeHtml(ctx.lang ?? "en")}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escapeHtml(title)}</title><link rel="stylesheet" href="${ctx.icons}"><link rel="stylesheet" href="${ctx.css}"></head>
+<title>${escapeHtml(title)}</title><link rel="stylesheet" href="${ctx.css}"></head>
 <body>${body}
 <script nonce="${ctx.nonce}" type="module" src="${ctx.js}"></script></body></html>`;
 }

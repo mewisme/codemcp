@@ -5,11 +5,13 @@ import * as vscode from "vscode";
 import { sanitizeDiagnostic } from "@codemcp/protocol";
 import { t } from "../i18n.js";
 import { confirmPick, pickItem } from "./flow-vscode.js";
+import { codeCell } from "./presentation/code-mode.js";
 import type { TraceFeed, TraceCall } from "./trace-feed.js";
 
 export const TRACE_SCHEME = "codemcp-trace";
-const PAYLOAD_URI = /^\/(sp-[0-9a-f]{32})\/(input|output|error)\.json$/;
-const TARGET = /^(sp-[0-9a-f]{32}):(input|output|error)$/;
+/** `source` is the code of a Code Mode run, taken from its stored input; the suffix labels a masked or cut copy. */
+const PAYLOAD_URI = /^\/(sp-[0-9a-f]{32})\/(?:(input|output|error)(?:\.redacted|\.partial)?\.json|source(?:\.redacted)?\.(?:js|ts|py))$/;
+const TARGET = /^(sp-[0-9a-f]{32}):(input|output|error|code)$/;
 const PAGE_BYTES = 192 * 1024;
 const MAX_DOC_BYTES = 4 * 1024 * 1024;
 
@@ -22,7 +24,7 @@ export interface TraceCommandDeps {
 const problem = (e: unknown): string => sanitizeDiagnostic(e instanceof Error ? e.message : t("common.request_failed"));
 
 /** The text of one stored payload, read in bounded pages (never the whole store, never more than the cap). */
-async function readPayload(d: TraceCommandDeps, span: string, kind: string): Promise<string> {
+async function readPayload(d: TraceCommandDeps, span: string, kind: string): Promise<{ text: string; cut: boolean; state: string }> {
   let out = "";
   let offset = 0;
   let epoch: number | undefined;
@@ -31,10 +33,22 @@ async function readPayload(d: TraceCommandDeps, span: string, kind: string): Pro
     epoch = typeof r["epoch"] === "number" ? r["epoch"] : epoch;
     out += typeof r["text"] === "string" ? r["text"] : "";
     const next = typeof r["nextOffset"] === "number" ? r["nextOffset"] : offset;
-    if (r["eof"] === true || next <= offset) return out;
-    if (next >= MAX_DOC_BYTES) return `${out}\n${t("ui.trace_vscode.cut_here_the_rest_of_this")}`;
+    const state = typeof r["state"] === "string" ? r["state"] : "";
+    if (r["eof"] === true || next <= offset) return { text: out, cut: false, state };
+    if (next >= MAX_DOC_BYTES) return { text: out, cut: true, state };
     offset = next;
   }
+}
+
+const isPartial = (state: string): boolean => state === "capped" || state === "partially_captured";
+
+/** The exact code of a run from its stored input; an input that is not whole gives none. */
+async function readSource(d: TraceCommandDeps, span: string): Promise<{ code: string; language: string; state: string }> {
+  const input = await readPayload(d, span, "input");
+  const record = (await d.request("trace.get", { spanId: span }))["call"] as { tool?: unknown } | undefined;
+  const cell = input.cut ? undefined : codeCell(String(record?.tool), input.text);
+  if (!cell) throw new Error(t("ui.trace_vscode.no_source_can_be_taken_from"));
+  return { code: cell.code, language: cell.language, state: input.state };
 }
 
 function line(c: TraceCall, type: string, at: number): string {
@@ -63,9 +77,37 @@ export function registerTrace(context: vscode.ExtensionContext, d: TraceCommandD
   const openPayload = (arg: unknown): Promise<void> => guard(t("ui.trace_vscode.open_the_stored_content"), async () => {
     const m = typeof arg === "string" ? TARGET.exec(arg) : null;
     if (!m) throw new Error(t("ui.trace_vscode.choose_a_call_in_the_control"));
-    const uri = vscode.Uri.from({ scheme: TRACE_SCHEME, path: `/${m[1]}/${m[2]}.json` });
+    const span = m[1]!;
+    const kind = m[2]!;
+    let name: string;
+    if (kind === "code") {
+      const source = await readSource(d, span);
+      name = `source${source.state === "redacted" ? ".redacted" : ""}.${source.language}`;
+    } else {
+      const detail = d.feed.view().detail;
+      const state = detail?.call.spanId === span ? detail.payloads.find((p) => p.kind === kind)?.state ?? "" : "";
+      name = `${kind}${state === "redacted" ? ".redacted" : isPartial(state) ? ".partial" : ""}.json`;
+    }
+    const uri = vscode.Uri.from({ scheme: TRACE_SCHEME, path: `/${span}/${name}` });
     const doc = await vscode.workspace.openTextDocument(uri);
     await vscode.window.showTextDocument(doc, { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true, preview: true });
+  });
+
+  /** Copies what is stored, whole and unaltered; says when that is masked or less than the call had. */
+  const copyPayload = (arg: unknown): Promise<void> => guard(t("ui.trace_vscode.copy_the_stored_content"), async () => {
+    const m = typeof arg === "string" ? TARGET.exec(arg) : null;
+    if (!m) throw new Error(t("ui.trace_vscode.choose_a_call_in_the_control"));
+    let text: string;
+    let state: string;
+    let cut = false;
+    if (m[2] === "code") {
+      const source = await readSource(d, m[1]!);
+      text = source.code;
+      state = source.state;
+    } else ({ text, state, cut } = await readPayload(d, m[1]!, m[2]!));
+    await vscode.env.clipboard.writeText(text);
+    if (cut || isPartial(state)) void vscode.window.showWarningMessage(t("ui.trace_vscode.codemcp_copied_incomplete"));
+    else void vscode.window.showInformationMessage(state === "redacted" ? t("ui.trace_vscode.codemcp_copied_secrets_masked") : t("ui.trace_vscode.codemcp_copied_the_stored_content"));
   });
 
   const showLive = (): Promise<void> => guard(t("ui.trace_vscode.open_the_live_log"), async () => {
@@ -92,18 +134,18 @@ export function registerTrace(context: vscode.ExtensionContext, d: TraceCommandD
     let patch: Record<string, unknown> | undefined;
     if (what.key === "mode") {
       const m = await pickItem([
-        { label: t("presentation.activity_page.safe_full_trace"), detail: t("ui.trace_vscode.stores_the_input_and_the_result"), key: "safe_full" },
-        { label: t("presentation.activity_page.metadata_only"), detail: t("ui.trace_vscode.lists_calls_who_what_tool_outcome"), key: "metadata_only" },
-        { label: t("ui.trace_vscode.debug_capture_for_30_minutes"), detail: t("ui.trace_vscode.allows_much_larger_payloads_for_a"), key: "debug" },
+        { label: t("presentation.activity_page.safe_full_trace"), detail: t("ui.trace_vscode.stores_the_input_and_the_result"), key: "safe_full", picked: cur.mode !== "metadata_only" && cur.mode !== "debug" },
+        { label: t("presentation.activity_page.metadata_only"), detail: t("ui.trace_vscode.lists_calls_who_what_tool_outcome"), key: "metadata_only", picked: cur.mode === "metadata_only" },
+        { label: t("ui.trace_vscode.debug_capture_for_30_minutes"), detail: t("ui.trace_vscode.allows_much_larger_payloads_for_a"), key: "debug", picked: cur.mode === "debug" },
       ], { title: t("ui.trace_vscode.codemcp_capture_mode"), placeHolder: t("ui.trace_vscode.applies_to_new_calls_only_nothing") });
       if (!m) return;
       patch = m.key === "debug" ? { mode: "debug", debugMinutes: 30 } : { mode: m.key };
     } else if (what.key === "ttl") {
-      const when = await pickItem([7, 30, 90, 365].map((n) => ({ label: t("ui.trace_vscode.value_days", { value: n }), n })), { title: t("ui.trace_vscode.codemcp_keep_history_for"), placeHolder: t("ui.trace_vscode.older_finished_calls_are_removed_automatically") });
+      const when = await pickItem([7, 30, 90, 365].map((n) => ({ label: t("ui.trace_vscode.value_days", { value: n }), n, picked: n === (cur.ttlDays ?? 30) })), { title: t("ui.trace_vscode.codemcp_keep_history_for"), placeHolder: t("ui.trace_vscode.older_finished_calls_are_removed_automatically") });
       if (!when) return;
       patch = { ttlDays: when.n };
     } else {
-      const s = await pickItem([64, 256, 1024, 4096].map((n) => ({ label: t("common.value_mib", { value: n }), n })), { title: t("ui.trace_vscode.codemcp_storage_limit"), placeHolder: t("ui.trace_vscode.when_the_history_is_larger_the") });
+      const s = await pickItem([64, 256, 1024, 4096].map((n) => ({ label: t("common.value_mib", { value: n }), n, picked: n * 1048576 === cur.maxBytes })), { title: t("ui.trace_vscode.codemcp_storage_limit"), placeHolder: t("ui.trace_vscode.when_the_history_is_larger_the") });
       if (!s) return;
       patch = { maxBytes: s.n * 1048576 };
     }
@@ -149,10 +191,15 @@ export function registerTrace(context: vscode.ExtensionContext, d: TraceCommandD
       provideTextDocumentContent: async (uri) => {
         const m = PAYLOAD_URI.exec(uri.path);
         if (!m || uri.scheme !== TRACE_SCHEME) return "";
-        try { return await readPayload(d, m[1]!, m[2]!); } catch (e) { return `# ${t("ui.trace_vscode.this_content_is_no_longer_available", { available: problem(e) })}\n`; }
+        try {
+          if (m[2] === undefined) return (await readSource(d, m[1]!)).code;
+          const p = await readPayload(d, m[1]!, m[2]);
+          return p.cut ? `${p.text}\n${t("ui.trace_vscode.cut_here_the_rest_of_this")}` : p.text;
+        } catch (e) { return `# ${t("ui.trace_vscode.this_content_is_no_longer_available", { available: problem(e) })}\n`; }
       },
     }),
     vscode.commands.registerCommand("codemcp.trace.openPayload", openPayload),
+    vscode.commands.registerCommand("codemcp.trace.copyPayload", copyPayload),
     vscode.commands.registerCommand("codemcp.trace.configure", configure),
     vscode.commands.registerCommand("codemcp.trace.export", exportHistory),
     vscode.commands.registerCommand("codemcp.trace.clear", clearHistory),

@@ -22,8 +22,6 @@ describe("shared Webview layout across every host route", () => {
     }
     expect(app).toContain('className="cc-page-heading"');
     expect(app).toContain("<Blocks blocks={page.blocks} />");
-    expect(css).toContain(".cc-page-heading { border: 0; }");
-    expect(css).toContain(".cc-section-title::before, .cc-section-title::after { display: none; }");
   });
 
   it("keeps the selected managed-agent row in view instead of focusing the page heading", () => {
@@ -34,36 +32,10 @@ describe("shared Webview layout across every host route", () => {
     expect(app).toContain('el.focus({ preventScroll: req === "detail" })');
   });
 
-  it("keeps both Attention and Workspace card actions fully labeled and responsive", () => {
-    const blocks = source("webview/control-center/blocks.tsx");
-    const pages = source("ui/presentation/pages.ts");
-    const protocol = source("ui/presentation/blocks.ts");
-    expect(pages.match(/actionLayout: "card"/g)).toHaveLength(2);
-    expect(protocol).toContain('actionLayout?: "card"');
-    expect(blocks).toContain('actionLayout={b.actionLayout}');
-    const actions = source("components/app/action-button.tsx");
-    expect(blocks).toContain('cardActions && "cc-action-card"');
-    expect(blocks).toContain('cardActions && "cc-action-card-actions"');
-    expect(blocks).not.toContain('i.id === "workspace" && "cc-workspace-item"');
-    expect(actions).toContain("<span className=\"min-w-0 truncate\">{b.label}</span>");
-    expect(css).toContain(".cc-action-card-actions .cc-action-group {");
-    expect(css).toContain("container-type: normal;");
-    expect(css).toContain(".cc-action-card {\n  display: flex;\n  flex-wrap: wrap;");
-    expect(css).toContain("margin-inline-start: auto;");
-    expect(css).toContain('@container row (max-width: 700px)');
-    expect(css).toContain(".cc-action-card > [data-slot=\"item-content\"] {");
-    expect(css).toContain("flex: 1 1 100%;");
-    expect(css).toContain(".cc-action-card-actions .cc-action-group > * {");
-    expect(css).toContain("flex-direction: column;");
-    expect(css).toContain('[data-slot="button-group"] > [data-slot="button"]');
-    expect(css).toContain("justify-content: center;");
-    expect(css).toContain("white-space: normal;");
-  });
 
-  it("aligns the active tab underline with the shared separator", () => {
+  it("leaves the active tab underline on the shared separator", () => {
     const blocks = source("webview/control-center/blocks.tsx");
     expect(blocks).not.toContain("after:bottom-0");
-    expect(css).toContain('.cc-tabs [data-slot="tabs-trigger"]::after { bottom: -1px; }');
   });
 
   it("centers every title-adjacent status badge vertically, without an extra icon", () => {
@@ -87,29 +59,26 @@ describe("shared Webview layout across every host route", () => {
     expect(css).toContain(".cc-system-notice");
   });
 
-  it("uses scrollable minimum-width tables even in very narrow Webviews", () => {
+  it("fits tables to their container instead of scrolling them sideways", () => {
     const grid = source("webview/control-center/tables/grid-block.tsx");
     const model = source("webview/control-center/tables/grid-model.ts");
     const columns = source("webview/control-center/tables/grid-columns.tsx");
     const table = source("components/data-table/data-table.tsx");
     const blocks = source("webview/control-center/blocks.tsx");
     expect(grid).toContain("<DataTable table={table}");
-    expect(grid).not.toContain("<GridCards");
-    expect(grid).toContain("const BANDS = [640, 768]");
+    expect(grid).toContain("<GridCards");
     expect(model).toContain("const body = Math.min(longest, nowrap ? 88 : 40)");
-    expect(columns).toContain("whitespace-nowrap");
-    expect(columns).not.toContain("whitespace-normal [overflow-wrap:anywhere]");
+    expect(columns).not.toContain("text-ellipsis");
     expect(table).toContain("regionLabel");
-    expect(css).toContain("overflow-x: auto");
-    expect(css).toContain(".cc-static-table");
+    expect(css).toContain("table-layout: auto");
+    expect(css).not.toMatch(/\.cc-static-table[^{}]*\{[^}]*max-content/);
     expect(blocks).toContain("cc-static-table");
-    expect(blocks).toContain('className="whitespace-nowrap"');
   });
 
   it("does not show sticky Save/Cancel when no settings field has changed", () => {
     const forms = source("webview/control-center/forms/form-block.tsx");
     expect(forms).toContain("editable && (dirty || d.pending)");
-    expect(forms).toContain("<ButtonGroup>");
+    expect(forms).toContain("createPortal(actions, slot)");
     expect(forms).toContain("cc-form-actions");
     expect(forms).not.toContain("      {editable ? (");
   });
@@ -121,23 +90,16 @@ describe("shared Webview layout across every host route", () => {
     expect(fields).toContain("cc-field-number");
     expect(fields).toContain("cc-field-input");
     expect(css).toContain('.cc-field-row[data-kind="boolean"]');
-    expect(css).toContain("grid-template-columns: minmax(0,1fr) max-content");
     expect(css).toContain("@container form (min-width: 620px)");
   });
 
-  it("joins related actions into a proper group and does not join danger or disabled actions", () => {
+  it("draws a split button through the shared group", () => {
     const action = source("components/app/action-button.tsx");
     const group = source("components/ui/button-group.tsx");
     expect(action).toContain("<ButtonGroup");
     expect(group).toContain('data-slot="button-group"');
-    expect(action).toContain("b.danger === true || b.disabledReason !== undefined");
+    expect(action).toContain("actionClusters(items)");
     expect(css).toContain(".cc-button-group");
-  });
-
-  it("shows the active navigation item without an extra selection stripe and increases small reading text", () => {
-    expect(css).toContain('.cc-nav-link[aria-current="page"] { box-shadow: none');
-    expect(css).toContain(".cc-shell { font-size: max(14px");
-    expect(css).toContain(".cc-settings-section-fields");
   });
 
   it("does not move secret, permission, or approval decisions into presentation", () => {

@@ -107,7 +107,7 @@ export async function createProfile(d: BrowserHubDeps): Promise<void> {
   const label = await d.ui.input({ title: t("ui.browser_hub_flow.create_a_browser_profile"), prompt: t("ui.browser_hub_flow.a_name_for_the_profile"), validate: validateLabel });
   if (label === undefined) return;
   const headless = await d.ui.choose<boolean>(t("ui.browser_hub_flow.how_should_the_profile_start"), t("ui.browser_hub_flow.you_can_change_this_later"), [
-    { label: t("presentation.browser_page.headless"), description: t("ui.browser_hub_flow.no_window_and_the_default_for_tools"), value: true },
+    { label: t("presentation.browser_page.headless"), description: t("ui.browser_hub_flow.no_window_and_the_default_for_tools"), value: true, selected: true },
     { label: t("presentation.browser_page.headed"), description: t("ui.browser_hub_flow.a_window_you_can_see_and_use"), value: false },
   ]);
   if (headless === undefined) return;
@@ -131,14 +131,14 @@ export async function setProfileMode(d: BrowserHubDeps, id: string | undefined):
   const p = await profileOf(d, id, t("ui.browser_hub_flow.change_the_mode_of_a_browser_profile"));
   if (!p) return;
   const headless = await d.ui.choose<boolean>(t("ui.browser_hub_flow.how_should_the_profile_start_2", { label: labelOf(p) }), t("ui.browser_hub_flow.it_is_headless_now", { mode: modeWord(p.headless) }), [
-    { label: t("presentation.browser_page.headless"), description: p.headless ? t("ui.browser_hub_flow.current") : t("ui.browser_hub_flow.no_window"), value: true },
-    { label: t("presentation.browser_page.headed"), description: p.headless ? t("ui.browser_hub_flow.a_window") : t("ui.browser_hub_flow.current"), value: false },
+    { label: t("presentation.browser_page.headless"), description: p.headless ? t("ui.browser_hub_flow.current") : t("ui.browser_hub_flow.no_window"), value: true, selected: p.headless },
+    { label: t("presentation.browser_page.headed"), description: p.headless ? t("ui.browser_hub_flow.a_window") : t("ui.browser_hub_flow.current"), value: false, selected: !p.headless },
   ]);
   if (headless === undefined || headless === p.headless) return;
   let restart = false;
   if (p.liveSessions.length > 0) {
     const now = await d.ui.choose<boolean>(t("ui.browser_hub_flow.the_profile_is_open", { label: labelOf(p) }), t("ui.browser_hub_flow.a_running_browser_keeps_its_mode"), [
-      { label: t("ui.browser_hub_flow.apply_on_the_next_launch"), description: t("ui.browser_hub_flow.open_sessions_are_not_touched"), value: false },
+      { label: t("ui.browser_hub_flow.apply_on_the_next_launch"), description: t("ui.browser_hub_flow.open_sessions_are_not_touched"), value: false, selected: true },
       { label: t("ui.browser_hub_flow.restart_the_sessions_now"), description: t("ui.browser_hub_flow.pages_and_unsaved_state_in_them_are_lost"), value: true },
     ]);
     if (now === undefined) return;

@@ -5,7 +5,9 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
-import { Codicon } from "@/components/app/codicon";
+import { Icon } from "@/components/app/icon";
+import { CodeViewer } from "@/components/app/code-viewer";
+import { languageOf } from "@/lib/highlight";
 import { cn } from "cn";
 import { t } from "@/lib/i18n";
 import { MAX_PREVIEW_LINES, parseMarkdown, type Inline, type MdBlock } from "@/ui/markdown-lite";
@@ -17,7 +19,7 @@ type Of<K extends SectionView["kind"]> = Extract<SectionView, { kind: K }>;
 /** Label and value pairs; long values (paths, ids, addresses) wrap anywhere instead of widening the page. */
 export function Facts({ facts, label }: { facts: FactView[]; label?: string }) {
   return (
-    <dl aria-label={label} className="m-0 grid grid-cols-1 gap-x-4 gap-y-0.5 @md/decision:grid-cols-[minmax(7rem,14rem)_minmax(0,1fr)]">
+    <dl aria-label={label} className="cc-decision-facts m-0 grid grid-cols-1 gap-x-4 gap-y-1.5 @md/decision:grid-cols-[minmax(7rem,11rem)_minmax(0,1fr)]">
       {facts.map((f, i) => (
         <Fragment key={i}>
           <dt className="mt-1.5 text-muted-foreground @md/decision:mt-0">{f.label}</dt>
@@ -31,30 +33,36 @@ export function Facts({ facts, label }: { facts: FactView[]; label?: string }) {
 export function Notice({ role, children }: { role: "alert" | "note"; children: string }) {
   return (
     <Alert role={role} className={cn("cc-decision-notice flex items-start gap-2 font-medium", role === "alert" && "border-l-4 border-l-warning")}>
-      <Codicon name={role === "alert" ? "warning" : "info"} className={cn("cc-decision-notice-icon", role === "alert" && "text-warning")} />
+      <Icon name={role === "alert" ? "warning" : "info"} className={cn("cc-decision-notice-icon", role === "alert" && "text-warning")} />
       <span className="min-w-0 leading-5 [overflow-wrap:anywhere]">{children}</span>
     </Alert>
   );
 }
 
-const lineClass = (l: string): string =>
-  l.startsWith("+") && !l.startsWith("+++") ? "bg-[var(--vscode-diffEditor-insertedLineBackground,rgba(0,160,0,.15))]" : l.startsWith("-") && !l.startsWith("---") ? "bg-[var(--vscode-diffEditor-removedLineBackground,rgba(200,0,0,.15))]" : "";
-
-/** Text the user must read in full. It scrolls inside a bounded, labelled, focusable region and wraps long lines. */
-export function Code({ s }: { s: Of<"code"> }) {
+/** Text the user must read in full. It scrolls inside a bounded, labelled, focusable region and wraps long lines, so nothing to approve hides off to the side. */
+export function Code({ s, c }: { s: Of<"code">; c: DecisionController }) {
+  const sent = c.snapshot().sent;
   return (
-    <section className="flex min-w-0 flex-col gap-2" aria-label={s.heading}>
-      <h2 className="m-0 text-[length:1.1em] font-semibold">{s.heading}</h2>
+    <section className="flex min-w-0 flex-col gap-2" aria-label={s.label ?? s.heading}>
+      <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h2 className="cc-decision-label">{s.label ?? s.heading}</h2>
+        {s.open?.map((p) => (
+          <Button key={p.previewId} type="button" variant="link" data-preview={p.previewId} title={p.title} disabled={sent} className="cc-decision-link h-auto max-w-full whitespace-normal p-0 text-left" onClick={() => { c.openPreview(p.previewId); }}>
+            <Icon name="chevron-right" />
+            <span className="[overflow-wrap:anywhere]">{p.label}</span>
+          </Button>
+        ))}
+      </div>
       {s.alert !== undefined && <Notice role="alert">{s.alert}</Notice>}
-      <pre
-        tabIndex={0}
-        aria-label={s.heading}
-        className="m-0 max-h-[min(58vh,680px)] min-w-0 overflow-auto whitespace-pre-wrap rounded-md border bg-[var(--vscode-textCodeBlock-background,var(--card))] p-3 leading-normal [font-family:var(--vscode-editor-font-family,monospace)] text-[length:var(--vscode-editor-font-size,13px)] [overflow-wrap:anywhere]"
-      >
-        {s.diff ? s.text.split("\n").map((l, i, all) => (
-          <Fragment key={i}><span className={cn("inline-block w-full", lineClass(l))}>{l}</span>{i < all.length - 1 ? "\n" : ""}</Fragment>
-        )) : s.text}
-      </pre>
+      <CodeViewer
+        text={s.text}
+        title={s.heading}
+        label={s.heading}
+        diff={s.diff}
+        language={s.diff ? "text" : languageOf(`${s.heading} ${s.language ?? ""}`)}
+        numbered={!s.diff}
+        wrap
+      />
     </section>
   );
 }
@@ -64,7 +72,7 @@ export function Markdown({ s }: { s: Of<"markdown"> }) {
   const { blocks, cut } = useMemo(() => parseMarkdown(s.text), [s.text]);
   return (
     <section className="flex min-w-0 flex-col gap-2" aria-label={s.heading}>
-      <h2 className="m-0 text-[length:1.1em] font-semibold">{s.heading}</h2>
+      <h2 className="cc-decision-label">{s.heading}</h2>
       {cut && <Notice role="note">{t("web.plan_review.the_preview_stops_after_the_first_lines_the_source_below_is_complete", { value: MAX_PREVIEW_LINES })}</Notice>}
       <div tabIndex={0} aria-label={s.heading} className="max-h-[min(58vh,680px)] min-w-0 overflow-auto rounded-md border p-3 leading-normal [overflow-wrap:anywhere]">
         {blocks.map((b, i) => <MdNode key={i} b={b} />)}
@@ -106,8 +114,8 @@ function MdNode({ b }: { b: MdBlock }) {
 
 export function Managed({ s }: { s: Of<"managed"> }) {
   return (
-    <Card className="gap-3 px-4 text-[length:1em]" aria-label={s.heading}>
-      <h2 className="m-0 text-[length:1.1em] font-semibold">{s.heading}</h2>
+    <Card className="gap-3 px-4 text-[length:1em]" role="group" aria-label={s.heading}>
+      <h2 className="cc-decision-label">{s.heading}</h2>
       <Notice role="alert">{s.warning}</Notice>
       <Facts facts={s.facts} />
     </Card>
@@ -117,7 +125,7 @@ export function Managed({ s }: { s: Of<"managed"> }) {
 export function Previews({ s, c }: { s: Of<"previews">; c: DecisionController }) {
   return (
     <section className="flex min-w-0 flex-col gap-2" aria-label={s.heading}>
-      <h2 className="m-0 text-[length:1.1em] font-semibold">{s.heading}</h2>
+      <h2 className="cc-decision-label">{s.heading}</h2>
       <div className="flex flex-wrap gap-2">
         {s.links.map((p) => (
           <PreviewButton key={p.previewId} id={p.previewId} label={p.label} c={c} />
@@ -132,7 +140,7 @@ function PreviewButton({ id, label, c }: { id: string; label: string; c: Decisio
   const sent = c.snapshot().sent;
   return (
     <Button type="button" variant="secondary" size="lg" data-preview={id} disabled={sent} className="h-auto min-h-8 max-w-full whitespace-normal py-1 text-left" onClick={() => { c.openPreview(id); }}>
-      <Codicon name="link-external" />
+      <Icon name="link-external" />
       <span className="[overflow-wrap:anywhere]">{label}</span>
     </Button>
   );

@@ -13,7 +13,7 @@ export function useWidthBand(ref: React.RefObject<HTMLElement | null>, limits: r
     if (el === null) return;
     setBand(bandOf(el.getBoundingClientRect().width));
     const ro = new ResizeObserver((entries) => {
-      const w = entries[0]?.contentBoxSize[0]?.inlineSize ?? el.getBoundingClientRect().width;
+      const w = entries[0]?.borderBoxSize[0]?.inlineSize ?? el.getBoundingClientRect().width;
       setBand(bandOf(w));
     });
     ro.observe(el);

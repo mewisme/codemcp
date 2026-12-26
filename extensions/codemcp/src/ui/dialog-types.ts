@@ -1,8 +1,8 @@
 // The messages of the dialogs the Control Center page shows on the host's behalf (type-only; the page imports it too). The host
 // asks, the page shows a modal dialog and answers with the id it was given. A dialog never carries a command, a path or a URL.
 
-/** One line of a choice: information (`separator`) or something to pick. The page answers with the line's index only. */
-export interface DialogLine { label: string; description?: string; detail?: string; separator?: true }
+/** One line of a choice: information (`separator`) or something to pick (`selected` marks the current one). The page answers with the line's index only. */
+export interface DialogLine { label: string; description?: string; detail?: string; separator?: true; selected?: true }
 
 export type DialogOpen =
   | { type: "dialog.open"; id: string; kind: "confirm"; title: string; detail: string; button: string; danger: boolean }

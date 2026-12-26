@@ -5,6 +5,30 @@ import { actionLayout, clampPageIndex, compareText, distinctValues, mixesUnits, 
 const row = (id: string, ...texts: string[]): GridRow => ({ id, cells: texts.map((text) => ({ text })) });
 const many = (n: number, make: (i: number) => string[]): GridRow[] => Array.from({ length: n }, (_, i) => row(`r${i}`, ...make(i)));
 
+describe("grid model: table or cards by container width", () => {
+  // Container widths of pages 639/640/859/860/1440 (the page pads 34px a side).
+  const widths = [571, 572, 791, 792, 1372];
+  const table = (columns: number, value: string): number =>
+    planGrid({ label: "T", head: Array.from({ length: columns }, (_, i) => `H${i}`), rows: [row("a", ...Array<string>(columns).fill(value))] }).floor;
+  const forms = (floor: number) => widths.map((w) => (w >= floor ? "table" : "cards"));
+
+  it("keeps a short table in columns at every page width", () => {
+    expect(forms(table(5, "Done"))).toEqual(["table", "table", "table", "table", "table"]);
+  });
+
+  it("turns a many-column table of long values into cards only where its columns do not fit", () => {
+    const floor = table(7, "x".repeat(60));
+    expect(forms(floor)).toEqual(["cards", "cards", "table", "table", "table"]);
+  });
+
+  it("counts the actions column and never lets one long value widen the floor", () => {
+    const rows: GridRow[] = [{ id: "a", cells: [{ text: "x".repeat(500) }], actions: [{ label: "Open", action: "data.refresh" }] }];
+    const plan = planGrid({ label: "T", head: ["A"], rows });
+    expect(plan.floor).toBe(plan.columns[0]!.floor + plan.actionsSize);
+    expect(plan.floor).toBeLessThanOrEqual(571);
+  });
+});
+
 describe("grid model: columns from head and rows", () => {
   it("gives every head a stable positional id even when labels repeat or are empty", () => {
     const plan = planGrid({ label: "T", head: ["Name", "Name", ""], rows: [row("a", "x", "y", "z")] });

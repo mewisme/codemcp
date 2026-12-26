@@ -237,7 +237,7 @@ describe("what the page may send", () => {
 });
 
 describe("the viewer shell", () => {
-  const ctx = { cspSource: "vscode-webview://x", css: "a.css", icons: "i.css", js: "v.js", nonce: "N0NCE" };
+  const ctx = { cspSource: "vscode-webview://x", css: "a.css", js: "v.js", nonce: "N0NCE" };
   it("allows only the nonce script, local styles and data pictures, and no network or forms", () => {
     const html = viewerHtml(ctx, "br-1");
     expect(html).toContain("script-src 'nonce-N0NCE'");

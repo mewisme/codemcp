@@ -3,7 +3,7 @@ import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { Approvals, type ApprovalDeps, type ApprovalRequest } from "../src/ui/approvals.js";
-import { answerOf, CANCEL_LABEL, choiceLines, detailSentences } from "../src/ui/confirm-pick.js";
+import { choiceLines, detailSentences } from "../src/ui/confirm-pick.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const src = join(here, "..", "src");
@@ -34,16 +34,10 @@ describe("native UX conventions", () => {
     expect(callers).toEqual(["src/ui/flow-vscode.ts"]);
   });
 
-  it("treats Cancel and dismissal as no answer", () => {
-    expect(answerOf(CANCEL_LABEL)).toBeUndefined();
-    expect(answerOf(undefined)).toBeUndefined();
-    expect(answerOf("Cancel task")).toBe("Cancel task");
-  });
-
-  it("keeps every sentence of the detail visible and ends a choice with Cancel", () => {
+  it("keeps every sentence of the detail visible and offers only the named answers, with no Cancel line", () => {
     expect(detailSentences("One thing. Another thing!\nThird")).toEqual(["One thing.", "Another thing!", "Third"]);
     const l = choiceLines("Switch the chat.", ["Re-check", "Use an ordinary chat"]).filter((x) => x.separator !== true);
-    expect(l.map((x) => x.label)).toEqual(["Re-check", "Use an ordinary chat", CANCEL_LABEL]);
+    expect(l.map((x) => x.value)).toEqual(["Re-check", "Use an ordinary chat"]);
   });
 });
 

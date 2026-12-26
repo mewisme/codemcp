@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { modelOf, offered, pageCtx, said, shellOf } from "./support/decision.js";
-import { legacyDecisionHtml } from "../src/webview-legacy/host/decision-page.js";
 import { ProtocolError } from "@codemcp/protocol";
 import { ConsentGate, OAuthConsent, consentHtml, consentModel, type ConsentModel, type ConsentUi } from "../src/ui/oauth-consent.js";
 import { parseConsentRequest } from "../src/ui/oauth.js";
@@ -359,20 +358,5 @@ describe("consent page", () => {
     expect(modelOf(html).countdown?.expiresAtUnixMs).toBe(NOW + 60_000);
     const pick = modelOf(html).sections.find((x) => x.kind === "pick");
     expect(pick?.kind === "pick" ? pick.rows.map((r) => r.scope) : []).toContain("read");
-  });
-
-  it("keeps the previous page buildable as a rollback: same facts, strict CSP, one script", () => {
-    const html = legacyDecisionHtml(pageCtx({ css: "a.css", js: "a.js" }), modelOf(consentHtml(PAGE, model())));
-    expect(html).toContain("default-src 'none'");
-    expect(html).toContain("script-src 'nonce-NONCE123'");
-    expect(html).not.toMatch(/unsafe-inline|unsafe-eval/);
-    expect(html).not.toMatch(/\son[a-z]+\s*=|\sstyle\s*=/i);
-    expect(html.match(/<script(?![^>]*application\/json)/g)).toHaveLength(1);
-    expect(html).toContain('<script nonce="NONCE123" src="a.js"></script>');
-    expect(html).toContain('data-page="oauth-consent"');
-    expect(html).toContain('data-choice="approve"');
-    expect(html).toMatch(/<button type="button" class="secondary" data-choice="deny" autofocus>Deny<\/button>/);
-    expect(html).toMatch(/data-scope="read" checked>/);
-    expect(html).toContain("Verified document at acme.example");
   });
 });

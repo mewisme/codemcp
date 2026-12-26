@@ -7,8 +7,9 @@ import { NOW, operation } from "./support/ui-state.js";
 
 type Script = (title: string, items: Choice<unknown>[]) => unknown;
 
-/** A UI whose Quick Pick answers come from a script; it records every pick it was asked. */
-function harness(over: { gateway?: (m: string, p: Record<string, unknown>) => Promise<Record<string, unknown>>; pick?: Script } = {}) {
+/** A UI whose answers come from a script; it records every choice and every confirmation it was asked. A confirmation is refused unless `yes`. */
+function harness(over: { gateway?: (m: string, p: Record<string, unknown>) => Promise<Record<string, unknown>>; pick?: Script; yes?: boolean } = {}) {
+  const asked: { title: string; detail: string; button: string }[] = [];
   const picks: { title: string; items: Choice<unknown>[] }[] = [];
   const infos: string[] = [];
   const warns: string[] = [];
@@ -22,50 +23,52 @@ function harness(over: { gateway?: (m: string, p: Record<string, unknown>) => Pr
     refresh: vi.fn(async () => undefined),
     ui: {
       choose: <T>(title: string, _placeholder: string, items: Choice<T>[]): Promise<T | undefined> => { picks.push({ title, items }); return Promise.resolve(over.pick?.(title, items) as T | undefined); },
+      confirm: (title, detail, button) => { asked.push({ title, detail, button }); return Promise.resolve(over.yes === true); },
       info: (m) => { infos.push(m); },
       warn: (m) => { warns.push(m); },
     },
   };
-  return { d, gateway, coord, picks, infos, warns, openOperations };
+  return { d, gateway, coord, picks, asked, infos, warns, openOperations };
 }
 const byLabel = (label: string): Script => (_t, items) => items.find((i) => i.label === label)?.value;
 const sentTo = (g: ReturnType<typeof harness>["gateway"], method: string): unknown[][] => g.mock.calls.filter(([m]) => m === method);
 const busy = (): ProtocolError => new ProtocolError("InvalidRequest", "2 operation(s) still in flight");
 
 describe("Stop one operation", () => {
-  it("asks first (Cancel is the default line) and calls the gateway only after the person chose Stop", async () => {
-    const h = harness({ pick: byLabel("Stop process"), gateway: async () => ({ operation: operation(), state: "terminating", confirmed: false }) });
+  it("asks a confirmation naming the consequences and calls the gateway only after the person confirmed", async () => {
+    const h = harness({ yes: true, gateway: async () => ({ operation: operation(), state: "terminating", confirmed: false }) });
     expect(await stopOperation(h.d, operation({ id: "p1" }))).toBe("requested");
-    expect(h.picks[0]!.items[0]).toMatchObject({ label: "Cancel", value: false });
+    expect(h.picks).toEqual([]);
+    expect(h.asked).toHaveLength(1);
+    expect(h.asked[0]).toMatchObject({ title: "Stop process?", button: "Stop operation" });
+    expect(h.asked[0]!.detail).toContain("alice");
     expect(sentTo(h.gateway, "operations.stop")).toEqual([["operations.stop", { id: "p1" }]]);
   });
-  it("Cancel and dismissing both leave the gateway untouched", async () => {
-    for (const pick of [byLabel("Cancel"), () => undefined]) {
-      const h = harness({ pick });
-      expect(await stopOperation(h.d, operation())).toBe("cancelled");
-      expect(h.gateway).not.toHaveBeenCalled();
-      expect(h.infos).toEqual([]);
-    }
+  it("a refused confirmation leaves the gateway untouched", async () => {
+    const h = harness();
+    expect(await stopOperation(h.d, operation())).toBe("cancelled");
+    expect(h.gateway).not.toHaveBeenCalled();
+    expect(h.infos).toEqual([]);
   });
   it("tells 'requested' from 'confirmed': success is claimed only when the gateway confirmed the end", async () => {
-    const requested = harness({ pick: byLabel("Stop process"), gateway: async () => ({ state: "cancel_requested", confirmed: false }) });
+    const requested = harness({ yes: true, gateway: async () => ({ state: "cancel_requested", confirmed: false }) });
     expect(await stopOperation(requested.d, operation())).toBe("requested");
     expect(requested.infos[0]).toMatch(/not confirmed yet/);
     expect(requested.infos[0]).not.toMatch(/^Stopped/);
-    const confirmed = harness({ pick: byLabel("Stop process"), gateway: async () => ({ state: "cancelled", confirmed: true }) });
+    const confirmed = harness({ yes: true, gateway: async () => ({ state: "cancelled", confirmed: true }) });
     expect(await stopOperation(confirmed.d, operation())).toBe("stopped");
     expect(confirmed.infos[0]).toMatch(/^Stopped:/);
   });
   it("refuses an operation that cannot be stopped without asking the gateway, and says why", async () => {
-    const h = harness({ pick: byLabel("Stop debug session") });
+    const h = harness({ yes: true });
     const mine: OperationView = operation({ kind: "debug", owner: "user" });
     expect(await stopOperation(h.d, mine)).toBe("refused");
-    expect(h.picks).toEqual([]);
+    expect(h.asked).toEqual([]);
     expect(h.gateway).not.toHaveBeenCalled();
     expect(h.warns[0]).toContain("your own session");
   });
   it("a gateway failure is thrown to the caller's error report, not reported as success", async () => {
-    const h = harness({ pick: byLabel("Stop process"), gateway: async () => { throw new ProtocolError("InvalidRequest", "it is no longer running"); } });
+    const h = harness({ yes: true, gateway: async () => { throw new ProtocolError("InvalidRequest", "it is no longer running"); } });
     await expect(stopOperation(h.d, operation())).rejects.toThrow("no longer running");
     expect(h.infos).toEqual([]);
   });
@@ -79,14 +82,15 @@ describe("Deactivate", () => {
     expect(h.picks).toEqual([]);
     expect(h.gateway).not.toHaveBeenCalled();
   });
-  it("on a Busy refusal fetches the blockers and offers Stop eligible & Deactivate, Open Operations and Cancel, listing each blocker", async () => {
+  it("on a Busy refusal fetches the blockers and offers Stop eligible & Deactivate, Open Operations without a Cancel line, listing each blocker", async () => {
     const blockers = [operation({ id: "p1" }), operation({ id: "d1", kind: "debug", owner: "user", tool: "debug_start", summary: "my session" })];
-    const h = harness({ gateway: async (m) => (m === "operations.blockers" ? { blockers, canDeactivate: false } : {}), pick: byLabel("Cancel") });
+    const h = harness({ gateway: async (m) => (m === "operations.blockers" ? { blockers, canDeactivate: false } : {}), pick: () => undefined });
     h.coord.deactivate.mockRejectedValueOnce(busy());
     expect(await deactivateFlow(h.d, h.coord)).toBe("cancelled");
     const { title, items } = h.picks[0]!;
     expect(title).toBe("Deactivate is blocked by 2 running operations");
-    expect(items.slice(0, 3).map((i) => i.label)).toEqual(["Stop eligible & Deactivate", "Open Operations", "Cancel"]);
+    expect(items.slice(0, 2).map((i) => i.label)).toEqual(["Stop eligible & Deactivate", "Open Operations"]);
+    expect(items.map((i) => i.label)).not.toContain("Cancel");
     const listed = items.filter((i) => i.value === undefined && !i.separator);
     expect(listed).toHaveLength(2);
     expect(listed[0]).toMatchObject({ label: "Process: run_command: npm test", description: expect.stringMatching(/caller alice · running 2 min · Running/), detail: "CodeMCP can stop this." });
@@ -109,7 +113,7 @@ describe("Deactivate", () => {
     expect(h.infos).toEqual(["Stopped what CodeMCP could stop and deactivated this workspace."]);
   });
   it("if blockers remain after Stop eligible, no success is claimed and the list is offered again", async () => {
-    const picks = ["Stop eligible & Deactivate", "Cancel"];
+    const picks = ["Stop eligible & Deactivate"];
     const h = harness({ gateway: async () => ({ blockers: [operation()] }), pick: (t, items) => items.find((i) => i.label === picks.shift())?.value });
     h.coord.deactivate.mockRejectedValue(busy());
     expect(await deactivateFlow(h.d, h.coord)).toBe("cancelled");
@@ -136,56 +140,53 @@ describe("Deactivate", () => {
 });
 
 describe("Stop eligible & Deactivate (the explicit command)", () => {
-  it("lists what will be stopped and what cannot be, with counts, and deactivates only after the confirmation", async () => {
+  it("confirms what will be stopped and what cannot be, with counts, and deactivates only after the confirmation", async () => {
     const blockers = [operation({ id: "p1" }), operation({ id: "t1", kind: "test" }), operation({ id: "d1", kind: "debug", owner: "user" })];
-    const h = harness({ gateway: async () => ({ blockers }), pick: byLabel("Stop eligible & Deactivate") });
+    const h = harness({ yes: true, gateway: async () => ({ blockers }) });
     expect(await stopEligibleAndDeactivate(h.d, h.coord)).toBe("deactivated");
-    const { items } = h.picks[0]!;
-    expect(items[0]).toMatchObject({ label: "Cancel", value: false });
-    expect(items[1]).toMatchObject({ label: "Stop eligible & Deactivate", description: "Stop 2 (1 process, 1 test run), then deactivate", detail: expect.stringContaining("1 cannot be stopped by CodeMCP") });
-    expect(items.filter((i) => i.separator).map((i) => i.label)).toEqual(["Will be stopped", "Cannot be stopped by CodeMCP"]);
+    expect(h.picks).toEqual([]);
+    const { detail, button } = h.asked[0]!;
+    expect(button).toBe("Stop eligible & Deactivate");
+    expect(detail).toContain("Stop 2 (1 process, 1 test run), then deactivate");
+    expect(detail).toContain("1 cannot be stopped by CodeMCP");
+    expect(detail.split("\n")).toEqual(expect.arrayContaining(["Will be stopped", "Cannot be stopped by CodeMCP"]));
     expect(h.coord.deactivate).toHaveBeenCalledWith({ stopEligible: true });
   });
-  it("Cancel and dismiss never reach the coordinator", async () => {
-    for (const pick of [byLabel("Cancel"), () => undefined]) {
-      const h = harness({ gateway: async () => ({ blockers: [operation()] }), pick });
-      expect(await stopEligibleAndDeactivate(h.d, h.coord)).toBe("cancelled");
-      expect(h.coord.deactivate).not.toHaveBeenCalled();
-    }
+  it("a refused confirmation never reaches the coordinator", async () => {
+    const h = harness({ gateway: async () => ({ blockers: [operation()] }) });
+    expect(await stopEligibleAndDeactivate(h.d, h.coord)).toBe("cancelled");
+    expect(h.coord.deactivate).not.toHaveBeenCalled();
   });
   it("still works (and says nothing to stop) when the blockers cannot be read", async () => {
-    const h = harness({ gateway: async () => { throw new Error("no"); }, pick: byLabel("Stop eligible & Deactivate") });
+    const h = harness({ yes: true, gateway: async () => { throw new Error("no"); } });
     await stopEligibleAndDeactivate(h.d, h.coord);
-    expect(h.picks[0]!.items[1]!.description).toBe("Nothing to stop; deactivate this workspace");
+    expect(h.asked[0]!.detail).toContain("Nothing to stop; deactivate this workspace");
   });
 });
 
 describe("Reconcile", () => {
   const unknownOps = [operation({ id: "u1", state: "unknown", blocking: false, outcome: "unknown", tool: "run_command", summary: "make release" })];
   it("lists the unknown operations in the confirmation and reconciles only after the person says they checked", async () => {
-    const h = harness({ gateway: async (m, p) => (m === "operations.list" ? (p["state"] === "unknown" ? { items: unknownOps } : { items: [] }) : {}), pick: byLabel("I checked: Reconcile workspace") });
+    const h = harness({ yes: true, gateway: async (m, p) => (m === "operations.list" ? (p["state"] === "unknown" ? { items: unknownOps } : { items: [] }) : {}) });
     expect(await reconcileFlow(h.d, h.coord)).toBe("reconciled");
     expect(sentTo(h.gateway, "operations.list")[0]![1]).toEqual({ state: "unknown", limit: 100 });
-    const { items } = h.picks[0]!;
-    expect(items[0]).toMatchObject({ label: "Cancel", value: false });
-    expect(items[1]!.description).toContain("1 unknown outcome will be marked reconciled by you, not stopped");
-    expect(items.some((i) => i.label.includes("make release"))).toBe(true);
+    expect(h.asked[0]!.button).toBe("I checked: Reconcile workspace");
+    expect(h.asked[0]!.detail).toContain("1 unknown outcome will be marked reconciled by you, not stopped");
+    expect(h.asked[0]!.detail).toContain("make release");
     expect(h.coord.reconcile).toHaveBeenCalledTimes(1);
     expect(h.coord.reconcile).toHaveBeenCalledWith(true);
     expect(h.infos[0]).toContain("did not stop or verify anything");
   });
-  it("Cancel or dismissing never calls reconcile", async () => {
-    for (const pick of [byLabel("Cancel"), () => undefined]) {
-      const h = harness({ gateway: async () => ({ items: unknownOps }), pick });
-      expect(await reconcileFlow(h.d, h.coord)).toBe("cancelled");
-      expect(h.coord.reconcile).not.toHaveBeenCalled();
-      expect(h.infos).toEqual([]);
-    }
+  it("a refused confirmation never calls reconcile", async () => {
+    const h = harness({ gateway: async () => ({ items: unknownOps }) });
+    expect(await reconcileFlow(h.d, h.coord)).toBe("cancelled");
+    expect(h.coord.reconcile).not.toHaveBeenCalled();
+    expect(h.infos).toEqual([]);
   });
   it("still asks (with an honest note) when there is nothing listed or the list could not be read", async () => {
-    const h = harness({ gateway: async () => { throw new Error("down"); }, pick: byLabel("Cancel") });
+    const h = harness({ gateway: async () => { throw new Error("down"); } });
     await reconcileFlow(h.d, h.coord);
-    expect(h.picks[0]!.items[1]!.description).toContain("No unknown operation is listed");
+    expect(h.asked[0]!.detail).toContain("No unknown operation is listed");
   });
   it("Coordination.reconcile refuses without the acknowledgement and sends acknowledged:true with it", async () => {
     const sent: [string, Record<string, unknown>][] = [];
@@ -200,29 +201,25 @@ describe("Reconcile", () => {
 });
 
 describe("Permission mode", () => {
-  it("Full Control needs the explicit confirmation: the warning is shown, Cancel is the default, and policy.set carries confirmed:true only after it", async () => {
-    const h = harness({ pick: byLabel("Enable Full Control") });
+  it("Full Control needs the explicit confirmation with its consequences, and policy.set carries confirmed:true only after it", async () => {
+    const h = harness({ yes: true });
     expect(await setMode(h.d, "full_control")).toBe("set");
-    const { title, items } = h.picks[0]!;
-    expect(title).toBe("Turn on Full Control?");
-    expect(items[0]).toMatchObject({ label: "Cancel", value: false });
-    expect(items[1]!.detail).toContain("removes the approval prompts");
+    expect(h.picks).toEqual([]);
+    expect(h.asked[0]).toMatchObject({ title: "Turn on Full Control?", button: "Enable Full Control", detail: expect.stringContaining("removes the approval prompts") });
     expect(h.gateway.mock.calls).toEqual([["policy.set", { mode: "full_control", confirmed: true }]]);
     expect(h.infos).toEqual(["Permission mode: Full Control."]);
   });
-  it("Cancel and dismissing leave the mode alone", async () => {
-    for (const pick of [byLabel("Cancel"), () => undefined]) {
-      const h = harness({ pick });
-      expect(await setMode(h.d, "full_control")).toBe("cancelled");
-      expect(h.gateway).not.toHaveBeenCalled();
-      expect(h.infos).toEqual([]);
-    }
+  it("a refused confirmation leaves the mode alone", async () => {
+    const h = harness();
+    expect(await setMode(h.d, "full_control")).toBe("cancelled");
+    expect(h.gateway).not.toHaveBeenCalled();
+    expect(h.infos).toEqual([]);
   });
   it("every other mode applies without a confirmation and never sends confirmed", async () => {
     for (const mode of ["read_only", "ask", "auto_execute", "trusted_workspace"] as const) {
       const h = harness();
       expect(await setMode(h.d, mode)).toBe("set");
-      expect(h.picks).toEqual([]);
+      expect(h.asked).toEqual([]);
       expect(h.gateway.mock.calls).toEqual([["policy.set", { mode }]]);
     }
   });
@@ -235,6 +232,7 @@ describe("Permission mode", () => {
     const h = harness({ pick: (_t, items) => items.find((i) => i.label.startsWith("Read Only"))?.value });
     expect(await chooseMode(h.d, "ask")).toBe("read_only");
     expect(h.picks[0]!.items.map((i) => i.label)).toEqual(["Read Only", "Ask for Approval (current)", "Auto Execute", "Trusted Workspace", "Full Control"]);
+    expect(h.picks[0]!.items.filter((i) => i.selected).map((i) => i.value)).toEqual(["ask"]);
     expect(await chooseMode(harness({ pick: () => "root" }).d, undefined)).toBeUndefined();
     expect(await chooseMode(harness().d, undefined)).toBeUndefined();
   });

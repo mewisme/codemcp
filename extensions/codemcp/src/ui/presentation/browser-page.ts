@@ -7,7 +7,7 @@ import { t } from "../../i18n.js";
 import { toolProfiles, grantRef, type BrowserHub, type ProfileRow, type SessionRow } from "../browser-hub.js";
 import type { UiState } from "../models.js";
 import type { Button } from "./actions.js";
-import type { Badge, Block, Forms, GridRow, Item, Tone } from "./blocks.js";
+import type { Badge, Block, Forms, Item, PageHead, Row, Tone } from "./blocks.js";
 import { agoBare, plain } from "./copy.js";
 import { attached } from "./selectors.js";
 import type { AssetFact } from "../../workspace/runtimes-facts.js";
@@ -19,10 +19,12 @@ export const isBrowserTab = (v: unknown): v is BrowserTab => typeof v === "strin
 const badge = (label: string, tone: Tone, icon: string): Badge => ({ label, tone, icon });
 const modeWord = (headless: boolean | null): string => (headless === null ? t("common.unknown_2") : headless ? t("presentation.browser_page.headless") : t("presentation.browser_page.headed"));
 
-const tabLabel = (tab: BrowserTab): string => (tab === "overview" ? t("common.overview") : tab === "profiles" ? t("presentation.browser_page.profiles") : tab === "sessions" ? t("presentation.browser_page.sessions") : t("presentation.pages.settings"));
+export const tabLabel = (tab: BrowserTab): string => (tab === "overview" ? t("common.overview") : tab === "profiles" ? t("presentation.browser_page.profiles") : tab === "sessions" ? t("presentation.browser_page.sessions") : t("presentation.pages.settings"));
 const tabs = (tab: BrowserTab, hub: BrowserHub | undefined): Block => ({
   t: "filters", tabs: true, label: t("presentation.browser_page.browser_sections"),
   items: BROWSER_TABS.map((id) => ({ label: tabLabel(id), action: "ui.browser.tab" as const, target: id, active: id === tab, ...(id === "profiles" && hub ? { count: hub.profiles.length } : id === "sessions" && hub ? { count: hub.sessions.length } : {}) })),
+  // Create stays in the same place whether the list is empty or not.
+  ...(tab === "profiles" && hub ? { actions: [{ label: t("presentation.browser_page.create_a_profile"), icon: "add", action: "browser.profile.create" as const, primary: true }] } : {}),
 });
 
 /** The state of the browser program in words, from the Asset Manager's own state names. */
@@ -46,48 +48,81 @@ export function runtimeBadge(a: AssetFact | undefined): Badge {
 
 const usable = (a: AssetFact | undefined): boolean => a?.state === "ready" || a?.state === "installed";
 
-/** The banner that opens the Overview: whether the engine can run now, and where to fix it when it cannot. */
-function runtimeBanner(st: UiState, hub: BrowserHub | undefined): Block {
-  const toRuntimes: Button = { label: t("presentation.browser_page.open_runtimes_assets"), icon: "cloud-download", route: "runtimes" };
-  if (!attached(st.snapshot)) return { t: "banner", tone: "neutral", icon: "debug-disconnect", title: t("presentation.copy.not_tested_in_this_window"), text: t("presentation.selectors.the_gateway_is_not_attached_so") };
-  if (!hub) return { t: "banner", tone: "neutral", icon: st.browserHubError ? "warning" : "sync", title: st.browserHubError ? t("presentation.browser_page.the_browser_hub_is_unavailable") : t("common.checking"), ...(st.browserHubError ? { text: plain(st.browserHubError, 240) } : {}) };
+/** The right side of the title: Test, or why this platform has nothing to test. */
+export function browserHead(st: UiState): PageHead | undefined {
+  const hub = st.browserHub;
+  if (!hub) return undefined;
+  const a = hub.camoufox;
+  if (a?.state === "unsupported") return { note: a.unsupportedReason ? plain(a.unsupportedReason, 200) : runtimeBadge(a).label };
+  return { buttons: [{ label: t("presentation.browser_page.test_browser"), icon: "beaker", action: "browser.test", ...(usable(a) ? {} : { disabledReason: t("presentation.browser_page.install_camoufox_and_use_it_for_the_browser_tools_first") }) }] };
+}
+
+/** The one line that opens the Overview: whether the engine can run now, and where to fix it when it cannot. */
+function engine(hub: BrowserHub): Block {
   const a = hub.camoufox;
   const b = runtimeBadge(a);
-  const version = a?.active?.version;
-  if (usable(a)) return { t: "banner", tone: "ok", icon: "pass-filled", title: version ? t("presentation.browser_page.camoufox_version_is_ready", { version: plain(version, 40) }) : t("presentation.browser_page.camoufox_is_ready"), text: t("presentation.browser_page.every_browser_tool_runs_on_it_nothing_else_is_started_in_its_place") };
+  const details: Button = { label: t("presentation.browser_page.runtime_details"), route: "runtimes", link: true };
+  if (usable(a)) {
+    const headless = hub.status?.privateHeadless;
+    const text = [a?.active?.version ? plain(a.active.version, 40) : "", headless === undefined ? "" : headless ? t("presentation.browser_page.headless_by_default") : t("presentation.browser_page.headed_by_default")].filter(Boolean).join(" · ");
+    return { t: "rows", label: t("presentation.browser_page.browser_engine"), items: [{ id: "engine", icon: a?.offline === true ? "warning" : "pass", title: t("presentation.browser_page.camoufox_is_ready"), ...(text ? { text } : {}), ...(a?.offline === true ? { status: b } : {}), button: details }] };
+  }
   const why = a?.error ? plain(a.error.message, 200) : a?.unsupportedReason ? plain(a.unsupportedReason, 200) : undefined;
-  const tone: Tone = a?.state === "failed" ? "error" : b.tone;
-  return { t: "banner", tone: tone === "ok" ? "neutral" : tone, icon: b.icon, title: t("presentation.browser_page.camoufox_state", { state: b.label }), text: why ?? (a?.state === "downloading" || a?.state === "resolving" || a?.state === "verifying" || a?.state === "extracting" || a?.state === "smokeTesting" ? t("presentation.browser_page.the_browser_is_being_installed_progress_is_on_the_runtimes_page") : t("presentation.browser_page.install_it_in_runtimes_assets_browser_tools_cannot_open_a_page_without_it")), actions: a?.state === "unsupported" ? [] : [{ ...toRuntimes, primary: true }] };
+  const tone: Tone = a?.state === "failed" ? "error" : b.tone === "ok" ? "neutral" : b.tone;
+  const installing = a?.state === "downloading" || a?.state === "resolving" || a?.state === "verifying" || a?.state === "extracting" || a?.state === "smokeTesting";
+  return {
+    t: "card", tone, icon: b.icon, title: t("presentation.browser_page.camoufox_state", { state: b.label }),
+    text: why ?? (installing ? t("presentation.browser_page.the_browser_is_being_installed_progress_is_on_the_runtimes_page") : t("presentation.browser_page.install_it_in_runtimes_assets_browser_tools_cannot_open_a_page_without_it")),
+    ...(a?.state === "unsupported" ? { link: details } : { button: { label: t("presentation.browser_page.open_runtimes_assets"), icon: "cloud-download", route: "runtimes", primary: true } }),
+  };
+}
+
+const noSessions = (): Block => ({
+  t: "card", tone: "neutral", icon: "window", title: t("presentation.browser_page.no_active_sessions"), text: t("presentation.browser_page.sessions_appear_here_when_a_client_opens_a_browser"),
+  buttons: [{ label: t("presentation.browser_page.view_profiles"), action: "ui.browser.tab", target: "profiles", link: true }],
+});
+
+function sessionRow(s: SessionRow, hub: BrowserHub): Row {
+  const label = hub.profiles.find((p) => p.profileId === s.profileId)?.label;
+  return {
+    id: `open.${s.sessionId}`,
+    icon: "window",
+    title: label === undefined ? sessionKind(s) : plain(label, 80),
+    text: [s.sessionId, plain(s.owner, 60), t("presentation.browser_page.tabs_open", { count: s.tabIds.length }), ...(s.viewers > 0 ? [t("presentation.browser_page.being_watched", { count: s.viewers })] : [])].join(" · "),
+    ...(s.controlled || s.status === "closing" ? { status: sessionStatus(s) } : {}),
+    button: viewerButton(s),
+  };
 }
 
 function overview(st: UiState, hub: BrowserHub | undefined): Block[] {
-  const blocks: Block[] = [runtimeBanner(st, hub)];
-  if (!hub) return blocks;
-  const tabsOpen = hub.sessions.reduce((n, s) => n + s.tabIds.length, 0);
-  const watched = hub.sessions.reduce((n, s) => n + s.viewers, 0);
-  blocks.push({ t: "metrics", label: t("presentation.browser_page.browser_in_numbers"), items: [
-    { label: t("presentation.browser_page.profiles"), value: String(toolProfiles(hub).length), icon: "account" },
-    { label: t("presentation.browser_page.sessions"), value: String(hub.sessions.length), icon: "window" },
-    { label: t("presentation.browser_page.tabs"), value: String(tabsOpen), icon: "browser" },
-    { label: t("presentation.browser_page.live_views"), value: String(watched), icon: "eye" },
+  if (!hub) return unavailable(st);
+  const mine = toolProfiles(hub).length;
+  const managed = hub.profiles.length - mine;
+  const privateMode = hub.status?.privateHeadless;
+  const agentMode = hub.status?.agentHeadless;
+  const blocks: Block[] = [engine(hub)];
+  blocks.push({ t: "heading", level: 2, text: t("presentation.browser_page.sessions"), ...(hub.sessions.length > 0 ? { link: { label: t("presentation.pages.close_all_sessions"), icon: "close-all", action: "browser.closeAll", danger: true, link: true } } : {}) });
+  blocks.push(hub.sessions.length === 0 ? noSessions() : { t: "rows", label: t("presentation.browser_page.sessions"), items: hub.sessions.map((s) => sessionRow(s, hub)) });
+  blocks.push({ t: "heading", level: 2, text: t("presentation.browser_page.browser_behavior") });
+  blocks.push({ t: "rows", label: t("presentation.browser_page.browser_behavior"), items: [
+    {
+      id: "behavior.private", icon: "lock", title: t("presentation.browser_page.private_sessions"),
+      ...(privateMode === undefined ? {} : { text: privateMode ? t("presentation.browser_page.start_without_a_visible_window") : t("presentation.browser_page.start_with_a_visible_window") }),
+      aside: privateMode === undefined ? t("common.not_reported") : modeWord(privateMode),
+      go: { label: t("presentation.browser_page.private_sessions"), action: "ui.browser.tab", target: "settings" },
+    },
+    {
+      id: "behavior.backends", icon: "account", title: t("presentation.browser_page.agent_backends"), text: t("presentation.browser_page.manage_browser_sign_in_and_account_access"),
+      aside: agentMode === undefined ? t("common.not_reported") : modeWord(agentMode),
+      go: { label: t("presentation.browser_page.open_agent_backends"), route: "backends" },
+    },
   ] });
-  const managed = hub.profiles.filter((p) => p.kind === "managed-agent").length;
-  blocks.push({ t: "facts", items: [
-    { k: t("presentation.browser_page.browser_engine"), v: t("presentation.browser_page.camoufox") },
-    { k: t("presentation.browser_page.program"), v: runtimeBadge(hub.camoufox).label },
-    ...(hub.camoufox?.active?.version ? [{ k: t("presentation.browser_page.version"), v: plain(hub.camoufox.active.version, 40) }] : []),
-    { k: t("presentation.browser_page.private_sessions_start"), v: hub.status?.privateHeadless === undefined ? t("common.not_reported") : modeWord(hub.status.privateHeadless) },
-    { k: t("presentation.browser_page.agent_backends_work"), v: hub.status?.agentHeadless === undefined ? t("common.not_reported") : modeWord(hub.status.agentHeadless) },
-    { k: t("presentation.browser_page.profiles_of_agent_backends"), v: String(managed) },
-  ] });
-  blocks.push({ t: "text", small: true, text: t("presentation.browser_page.signing_in_to_a_provider_is_done_under_agent_backends_not_here") });
-  const acts: Button[] = [
-    { label: t("presentation.browser_page.open_runtimes_assets"), icon: "cloud-download", route: "runtimes", group: "go" },
-    { label: t("presentation.browser_page.open_agent_backends"), icon: "server-environment", route: "backends", group: "go" },
-    { label: t("presentation.pages.test"), icon: "beaker", action: "browser.test", group: "test", ...(usable(hub.camoufox) ? {} : { disabledReason: t("presentation.browser_page.install_camoufox_and_use_it_for_the_browser_tools_first") }) },
-    ...(hub.sessions.length > 0 ? [{ label: t("presentation.pages.close_all_sessions"), icon: "close-all", action: "browser.closeAll" as const, danger: true, group: "danger" }] : []),
-  ];
-  blocks.push({ t: "buttons", label: t("presentation.pages.browser_actions"), items: acts });
+  blocks.push({ t: "heading", level: 2, text: t("presentation.browser_page.resources") });
+  blocks.push({ t: "rows", label: t("presentation.browser_page.resources"), items: [{
+    id: "resource.profiles", icon: "package", title: t("presentation.browser_page.profiles"),
+    text: [mine === 0 ? t("presentation.browser_page.no_saved_profiles") : t("presentation.browser_page.saved_profiles", { count: mine }), ...(managed > 0 ? [t("presentation.browser_page.for_agent_backends", { count: managed })] : [])].join(" · "),
+    go: { label: t("presentation.browser_page.view_profiles"), action: "ui.browser.tab", target: "profiles" },
+  }] });
   return blocks;
 }
 
@@ -116,23 +151,23 @@ function profileItem(p: ProfileRow, st: UiState): Item {
 }
 
 /** One row per caller that may use a tool profile, with the button that takes the access away. */
-function accessGrid(profiles: readonly ProfileRow[]): Block {
-  const rows: GridRow[] = profiles.flatMap((p) => p.grants.map((g): GridRow => ({
+function accessRows(profiles: readonly ProfileRow[]): Block {
+  const rows = profiles.flatMap((p) => p.grants.map((g): Row => ({
     id: `grant.${p.profileId}.${grantRef(g)}`,
-    cells: [{ text: plain(p.label, 60), strong: true }, { text: plain(g, 80) }],
-    actions: [{ label: t("presentation.browser_page.take_access_away"), icon: "close", action: "browser.profile.revoke", target: `${p.profileId}:${grantRef(g)}`, danger: true }],
+    title: plain(p.label, 60),
+    text: plain(g, 80),
+    button: { label: t("presentation.browser_page.take_access_away"), icon: "close", action: "browser.profile.revoke", target: `${p.profileId}:${grantRef(g)}`, danger: true },
   })));
-  return { t: "grid", label: t("presentation.browser_page.who_may_use_which_profile"), head: [t("presentation.browser_page.profile"), t("presentation.browser_page.caller")], rows, pagination: false, compact: true, empty: { title: t("presentation.browser_page.no_caller_has_access_to_a_profile"), text: t("presentation.browser_page.give_a_caller_access_so_the_browser_tools_can_open_a_profile") } };
+  return { t: "rows", label: t("presentation.browser_page.who_may_use_which_profile"), items: rows, empty: { title: t("presentation.browser_page.no_caller_has_access_to_a_profile"), text: t("presentation.browser_page.give_a_caller_access_so_the_browser_tools_can_open_a_profile") } };
 }
 
-function managedProfileItem(p: ProfileRow): Item {
+function managedProfileRow(p: ProfileRow): Row {
   return {
     id: `managed.${p.profileId}`,
+    icon: "server-environment",
     title: plain(p.label, 80),
-    subtitle: t("presentation.browser_page.managed_agent_profile"),
+    text: [t("presentation.browser_page.starts_mode", { mode: noWindow(p) }), t("presentation.browser_page.it_belongs_to_an_agent_backend_and_the_browser_tools_cannot_use_it")].join(" · "),
     status: p.liveSessions.length > 0 ? badge(t("presentation.browser_page.in_use_by_sessions", { count: p.liveSessions.length }), "ok", "sync") : badge(t("presentation.browser_page.not_in_use"), "neutral", "circle-outline"),
-    meta: [t("presentation.browser_page.starts_mode", { mode: noWindow(p) })],
-    text: t("presentation.browser_page.it_belongs_to_an_agent_backend_and_the_browser_tools_cannot_use_it"),
   };
 }
 
@@ -142,13 +177,12 @@ function profiles(st: UiState, hub: BrowserHub | undefined): Block[] {
   const managed = hub.profiles.filter((p) => p.kind === "managed-agent");
   const blocks: Block[] = [
     { t: "text", small: true, text: t("presentation.browser_page.a_profile_keeps_cookies_and_sign_ins_between_sessions_a_tool_may_open_it_only_after_you_give_it_access") },
-    { t: "buttons", label: t("presentation.browser_page.profile_actions"), items: [{ label: t("presentation.browser_page.create_a_profile"), icon: "add", action: "browser.profile.create", primary: true }] },
     { t: "list", label: t("presentation.browser_page.profiles"), items: mine.map((p) => profileItem(p, st)), layout: "rows", actionLayout: "card", empty: { title: t("presentation.browser_page.no_profile_yet"), text: t("presentation.browser_page.without_one_every_browser_session_starts_private_and_leaves_nothing_behind") } },
   ];
-  if (mine.some((p) => p.grants.length > 0) || mine.length > 0) blocks.push(accessGrid(mine));
+  if (mine.length > 0) blocks.push({ t: "heading", text: t("presentation.browser_page.who_may_use_which_profile"), level: 2 }, accessRows(mine));
   if (managed.length > 0) {
     blocks.push({ t: "heading", text: t("presentation.browser_page.profiles_of_agent_backends"), level: 2 });
-    blocks.push({ t: "list", label: t("presentation.browser_page.profiles_of_agent_backends"), items: managed.map(managedProfileItem), layout: "rows" });
+    blocks.push({ t: "rows", label: t("presentation.browser_page.profiles_of_agent_backends"), items: managed.map(managedProfileRow) });
   }
   return blocks;
 }
@@ -163,11 +197,15 @@ function sessionStatus(s: SessionRow): Badge {
   return badge(modeWord(s.headless), "ok", s.headless === false ? "window" : "terminal");
 }
 
+const viewerButton = (s: SessionRow): Button => ({
+  label: s.headless === false ? t("presentation.browser_page.show_the_window") : t("presentation.browser_page.open_the_viewer"), icon: "eye", action: "browser.viewer.open", target: s.sessionId,
+  ...(s.status === "closing" ? { disabledReason: t("presentation.browser_page.the_session_is_closing") } : {}),
+});
+
 function sessionItem(s: SessionRow, hub: BrowserHub, st: UiState): Item {
   const owner = plain(s.owner, 60);
   /** The mode a restart would start in: the other one. */
   const toHeadless = s.headless === null ? undefined : !s.headless;
-  const viewerOff = s.status === "closing" ? t("presentation.browser_page.the_session_is_closing") : undefined;
   const restartOff = s.profileId === null || s.headless === null ? t("presentation.browser_page.a_private_session_has_no_profile_to_restart_on") : s.profileKind === "managed-agent" ? t("presentation.browser_page.an_agent_backend_owns_this_profile_s_mode") : undefined;
   return {
     id: `session.${s.sessionId}`,
@@ -181,27 +219,29 @@ function sessionItem(s: SessionRow, hub: BrowserHub, st: UiState): Item {
       ...(s.viewers > 0 ? [t("presentation.browser_page.being_watched", { count: s.viewers })] : []),
     ],
     actions: [
-      { label: s.headless === false ? t("presentation.browser_page.show_the_window") : t("presentation.browser_page.open_the_viewer"), icon: "eye", action: "browser.viewer.open", target: s.sessionId, primary: true, group: "view", ...(viewerOff !== undefined ? { disabledReason: viewerOff } : {}) },
+      { ...viewerButton(s), group: "view" },
       { label: toHeadless === undefined ? t("presentation.browser_page.restart_in_the_other_mode") : toHeadless ? t("presentation.browser_page.restart_headless") : t("presentation.browser_page.restart_headed"), icon: "debug-restart", action: "browser.session.restart", target: s.sessionId, group: "restart", ...(restartOff !== undefined ? { disabledReason: restartOff } : {}) },
       { label: t("presentation.browser_page.close_the_session"), icon: "close", action: "browser.session.close", target: s.sessionId, danger: true, group: "danger" },
     ],
   };
 }
 
-function tabsGrid(hub: BrowserHub): Block {
-  const rows: GridRow[] = hub.sessions.flatMap((s) => s.tabIds.map((tab): GridRow => ({
+function tabRows(hub: BrowserHub): Block {
+  const rows = hub.sessions.flatMap((s) => s.tabIds.map((tab): Row => ({
     id: `tab.${s.sessionId}.${tab}`,
-    cells: [{ text: s.sessionId, strong: true }, { text: tab }, { text: tab === s.activeTabId ? t("presentation.browser_page.the_agent_s_current_tab") : "" }],
-    actions: [{ label: t("presentation.browser_page.close_the_tab"), icon: "close", action: "browser.session.closeTab", target: `${s.sessionId}:${tab}`, danger: true, ...(s.tabIds.length < 2 ? { disabledReason: t("presentation.browser_page.a_session_keeps_at_least_one_tab") } : {}) }],
+    title: tab,
+    text: [s.sessionId, ...(tab === s.activeTabId ? [t("presentation.browser_page.the_agent_s_current_tab")] : [])].join(" · "),
+    button: { label: t("presentation.browser_page.close_the_tab"), icon: "close", action: "browser.session.closeTab", target: `${s.sessionId}:${tab}`, danger: true, ...(s.tabIds.length < 2 ? { disabledReason: t("presentation.browser_page.a_session_keeps_at_least_one_tab") } : {}) },
   })));
-  return { t: "grid", label: t("presentation.browser_page.tabs"), head: [t("presentation.browser_page.session"), t("presentation.browser_page.tab"), t("common.state")], rows, pagination: false, compact: true };
+  return { t: "rows", label: t("presentation.browser_page.tabs"), items: rows };
 }
 
 function sessions(st: UiState, hub: BrowserHub | undefined): Block[] {
   if (!hub) return unavailable(st);
+  if (hub.sessions.length === 0) return [noSessions()];
   const blocks: Block[] = [{ t: "text", small: true, text: t("presentation.browser_page.a_session_is_one_browser_an_agent_or_a_provider_has_open_watching_it_never_changes_whether_it_has_a_window") }];
-  blocks.push({ t: "list", label: t("presentation.browser_page.sessions"), items: hub.sessions.map((s) => sessionItem(s, hub, st)), layout: "rows", actionLayout: "card", empty: { title: t("presentation.browser_page.no_session_is_open"), text: t("presentation.browser_page.a_session_appears_here_while_an_agent_has_a_browser_open") } });
-  if (hub.sessions.some((s) => s.tabIds.length > 0)) blocks.push(tabsGrid(hub));
+  blocks.push({ t: "list", label: t("presentation.browser_page.sessions"), items: hub.sessions.map((s) => sessionItem(s, hub, st)), layout: "rows", actionLayout: "card" });
+  if (hub.sessions.some((s) => s.tabIds.length > 0)) blocks.push({ t: "heading", text: t("presentation.browser_page.tabs"), level: 2 }, tabRows(hub));
   return blocks;
 }
 

@@ -39,6 +39,10 @@
     "vite.dev.config.mts",
     "test/webview-forms-logic.test.ts",
     "test/webview-grid-logic.test.ts",
-    "test/webview-settings-editor.test.ts"
+    "test/webview-settings-editor.test.ts",
+    "test/webview-shared-parts.test.ts",
+    "test/webview-activity.test.ts",
+    "test/split-layout.test.ts",
+    "test/action-clusters.test.ts"
   ]
 }

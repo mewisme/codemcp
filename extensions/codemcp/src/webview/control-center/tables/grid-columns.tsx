@@ -4,7 +4,7 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { cn } from "cn";
 import { EllipsisVertical } from "lucide-react";
 import { ActionButton } from "@/components/app/action-button";
-import { Codicon } from "@/components/app/codicon";
+import { Icon } from "@/components/app/icon";
 import { keyOf, press } from "@/components/app/press";
 import { TONE_TEXT, toneOf } from "@/components/app/tone";
 import { DataTableColumnHeader } from "@/components/data-table/data-table-column-header";
@@ -13,27 +13,23 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import type { DataTableFeatures } from "@/lib/data-table-features";
 import { t } from "@/lib/i18n";
 import type { Cell, GridRow } from "@/ui/presentation/blocks";
-import { ACTIONS_COLUMN, actionLayout, cellText, compareText, type GridPlan } from "./grid-model";
+import { ACTIONS_COLUMN, actionLayout, cellText, compareText, textFlow, type GridPlan } from "./grid-model";
 
 export type GridColumnDef = ColumnDef<DataTableFeatures, GridRow>;
 
-/** Very long host values stay one line; the title reveals the original value if space is bounded. */
-const NOWRAP_MAX = 88;
-
-export function GridCell({ c, nowrap }: { c: Cell | undefined; nowrap: boolean }) {
+export function GridCell({ c }: { c: Cell | undefined }) {
   if (c === undefined || (c.text === "" && c.icon === undefined)) return null;
   const tone = toneOf(c.tone);
-  const title = c.text.length > NOWRAP_MAX || !nowrap ? c.text : undefined;
   return (
-    <span title={title} className={cn("inline-flex max-w-full min-w-0 items-center gap-1 align-middle whitespace-nowrap", tone !== "neutral" && TONE_TEXT[tone], c.strong === true && "font-semibold")}>
-      {c.icon !== undefined ? <Codicon name={c.icon} /> : null}
-      {c.text !== "" ? <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">{c.text}</span> : null}
+    <span className={cn("inline-flex max-w-full min-w-0 items-center gap-1 align-middle", tone !== "neutral" && TONE_TEXT[tone], c.strong === true && "font-semibold")}>
+      {c.icon !== undefined ? <Icon name={c.icon} /> : null}
+      {c.text !== "" ? <span className={textFlow(c.text)}>{c.text}</span> : null}
     </span>
   );
 }
 
 /** The first cell of a row names the row: a link-button when the host made the row selectable. */
-export function RowHeaderCell({ row, nowrap }: { row: GridRow; nowrap: boolean }) {
+export function RowHeaderCell({ row }: { row: GridRow }) {
   const first = row.cells[0];
   const sel = row.select;
   const marked = row.selected === true;
@@ -42,15 +38,14 @@ export function RowHeaderCell({ row, nowrap }: { row: GridRow; nowrap: boolean }
       <button
         type="button"
         data-key={keyOf(sel)}
-        title={first?.text ?? sel.label}
         aria-current={marked ? "true" : undefined}
-        className="block max-w-full min-w-0 overflow-hidden text-ellipsis whitespace-nowrap rounded-sm text-left font-semibold text-[var(--vscode-textLink-foreground)] hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none aria-[current=true]:underline"
+        className={cn("block max-w-full rounded-sm text-left font-medium hover:text-(--ds-accent-text) hover:underline aria-[current=true]:underline", textFlow(first?.text ?? sel.label))}
         onClick={() => press(sel)}
       >
         {first?.text ?? sel.label}
       </button>
     )
-    : <GridCell c={first} nowrap={nowrap} />;
+    : <GridCell c={first} />;
   return <span className={cn("flex w-full min-w-0 items-center", marked && "-ms-2 border-s-2 border-ring ps-1.5")}>{content}</span>;
 }
 
@@ -59,7 +54,7 @@ export function RowActions({ row }: { row: GridRow }) {
   const actions = row.actions ?? [];
   const layout = actionLayout(actions);
   if (layout === "none") return null;
-  if (layout === "inline") return <span className="inline-flex max-w-full items-center gap-1.5">{actions.map((b) => <ActionButton key={keyOf(b)} b={b} />)}</span>;
+  if (layout === "inline") return <span className="inline-flex max-w-full flex-wrap items-center gap-1.5">{actions.map((b) => <ActionButton key={keyOf(b)} b={b} />)}</span>;
   const name = row.cells[0]?.text ?? row.id;
   return (
     <DropdownMenu>
@@ -69,7 +64,7 @@ export function RowActions({ row }: { row: GridRow }) {
           <span className="whitespace-nowrap">{t("web.legacy.control_center.actions")}</span>
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-auto max-w-72 min-w-48">
+      <DropdownMenuContent align="end">
         {actions.map((b) => (
           <DropdownMenuItem
             key={keyOf(b)}
@@ -78,7 +73,7 @@ export function RowActions({ row }: { row: GridRow }) {
             onSelect={() => press(b)}
             className="items-start"
           >
-            {b.icon !== undefined ? <Codicon name={b.icon} className="mt-0.5" /> : null}
+            {b.icon !== undefined ? <Icon name={b.icon} className="mt-0.5" /> : null}
             <span className="flex min-w-0 flex-col">
               <span className="[overflow-wrap:anywhere]">{b.label}</span>
               {b.disabledReason !== undefined ? <span className="text-xs whitespace-normal text-muted-foreground [overflow-wrap:anywhere]">{b.disabledReason}</span> : null}
@@ -90,7 +85,7 @@ export function RowActions({ row }: { row: GridRow }) {
   );
 }
 
-export function buildColumns(plan: GridPlan, nowrap: boolean): GridColumnDef[] {
+export function buildColumns(plan: GridPlan): GridColumnDef[] {
   const columns = plan.columns.map((c): GridColumnDef => ({
     id: c.id,
     accessorFn: (r) => cellText(r, c.index),
@@ -103,13 +98,13 @@ export function buildColumns(plan: GridPlan, nowrap: boolean): GridColumnDef[] {
     cell: ({ row }) => {
       const cell = (
         c.index === 0
-          ? <RowHeaderCell row={row.original} nowrap={nowrap} />
-          : <GridCell c={row.original.cells[c.index]} nowrap={nowrap} />
+          ? <RowHeaderCell row={row.original} />
+          : <GridCell c={row.original.cells[c.index]} />
       );
       return c.highlighted ? <span className="-m-2 block bg-accent/50 p-2">{cell}</span> : cell;
     },
     size: c.size,
-    minSize: 120,
+    minSize: c.floor,
     enableSorting: c.sortable,
     enableHiding: false,
     enableColumnFilter: c.filter !== "none",

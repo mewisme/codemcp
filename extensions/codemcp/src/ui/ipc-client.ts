@@ -15,6 +15,10 @@ interface Pending {
 
 const MAX_PENDING = 64;
 
+/** Requests the gateway answers only after the model provider did: they outlast the longest profile timeout (600 s). */
+const WAITS_FOR_PROVIDER: ReadonlySet<string> = new Set(["managed.endpoint.discover", "managed.endpoint.test"]);
+const PROVIDER_TIMEOUT_MS = 610_000;
+
 /**
  * Window → gateway connection over the local pipe/socket. Newline-delimited bounded envelopes; the first frame is
  * `auth` with the per-run token; afterwards the gateway may send events and requests (`host.exec`).
@@ -73,7 +77,7 @@ export class IpcClient {
     this.handlers.set(method, fn);
   }
 
-  request(method: string, payload: Record<string, unknown> = {}, timeoutMs = 10_000): Promise<Record<string, unknown>> {
+  request(method: string, payload: Record<string, unknown> = {}, timeoutMs = WAITS_FOR_PROVIDER.has(method) ? PROVIDER_TIMEOUT_MS : 10_000): Promise<Record<string, unknown>> {
     return this.requestRaw(method, payload, timeoutMs);
   }
 

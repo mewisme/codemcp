@@ -184,6 +184,14 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     attached: linkAttached,
     changed: () => hooksEndpoints.changed?.(),
     log: (line) => log(line),
+    orphans: {
+      load: () => context.globalState.get<string[]>("codemcp.endpoint.orphanSecrets", []),
+      save: (keys) => context.globalState.update("codemcp.endpoint.orphanSecrets", [...keys]),
+    },
+    undelivered: {
+      load: () => context.globalState.get<string[]>("codemcp.endpoint.undeliveredSecrets", []),
+      save: (keys) => context.globalState.update("codemcp.endpoint.undeliveredSecrets", [...keys]),
+    },
   });
   const telegramCredential = new TelegramCredential({
     secrets: {
@@ -283,7 +291,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
   const readDescriptor = async (): Promise<LocalDescriptor | undefined> => {
     try {
       const ep = JSON.parse(await readFile(join(await resolveStateDir(binary), "mcp-endpoint.json"), "utf8")) as { url?: unknown; token?: unknown };
-      return typeof ep.url === "string" && typeof ep.token === "string" ? { url: ep.url, token: ep.token } : undefined;
+      return typeof ep.url === "string" ? { url: ep.url, ...(typeof ep.token === "string" ? { token: ep.token } : {}) } : undefined;
     } catch {
       return undefined;
     }
@@ -548,14 +556,14 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
   const pick = async (): Promise<void> => {
     const v = coordination.view();
     const items: (vscode.QuickPickItem & { action?: "here" | "none" | "reconcile" | "info" })[] = [
-      { label: `${v.role === "holder" ? "$(record)" : "$(circle-large-outline)"} ${t("ui.activate.this_window")}`, description: vscode.workspace.name ?? t("ui.activate.no_folder"), detail: v.role === "holder" ? t("ui.activate.active_mcp_tools_run_in_this") : t("ui.activate.activate_here"), action: "here" },
-      { label: `${v.state === "none" ? "$(record)" : "$(circle-large-outline)"} ${t("common.none_2")}`, detail: t("ui.activate.no_workspace_is_active_mcp_tools"), action: "none" },
+      { label: `${v.role === "holder" ? "$(record)" : "$(circle-large-outline)"} ${t("ui.activate.this_window")}`, description: vscode.workspace.name ?? t("ui.activate.no_folder"), detail: v.role === "holder" ? t("ui.activate.active_mcp_tools_run_in_this") : t("ui.activate.activate_here"), action: "here", picked: v.role === "holder" },
+      { label: `${v.state === "none" ? "$(record)" : "$(circle-large-outline)"} ${t("common.none_2")}`, detail: t("ui.activate.no_workspace_is_active_mcp_tools"), action: "none", picked: v.state === "none" },
     ];
     for (const w of v.windows.filter((x) => x.windowId !== v.youId)) {
       items.push({ label: `${w.isHolder ? "$(record)" : "$(circle-large-outline)"} ${w.label}`, description: `${w.environment} · ${w.editor}`, detail: t("ui.activate.another_window_switch_to_it_to"), action: "info" });
     }
     if (v.state === "blocked") items.unshift({ label: t("ui.activate.debug_restart_reconcile_blocked_workspace"), detail: t("ui.activate.confirm_that_the_interrupted_operation_is"), action: "reconcile" });
-    const chosen = await pickItem(items, { title: t("ui.activate.codemcp_active_workspace"), placeHolder: t("ui.activate.choose_where_mcp_tools_may_run") });
+    const chosen = await pickItem(items, { title: t("ui.activate.codemcp_active_workspace"), placeHolder: t("ui.activate.choose_where_mcp_tools_may_run"), info: (i) => i.action === "info" });
     if (!chosen) return;
     if (chosen.action === "here") await run(t("ui.activate.activate_this_window"), () => coordination.activate());
     else if (chosen.action === "none") {
@@ -600,7 +608,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       return { dispose: () => clearInterval(h) };
     })(),
     context.secrets.onDidChange((ev) => {
-      if (ev.key.startsWith("codemcp.endpoint.")) void endpointCredentials.sync().catch((err: unknown) => log(`model endpoint secrets sync failed: ${problem(err)}`));
+      if (ev.key.startsWith("codemcp.endpoint.")) void endpointCredentials.sync(false, ev.key).catch((err: unknown) => log(`model endpoint secrets sync failed: ${problem(err)}`));
       if (ev.key === OPENAI_KEY_SECRET) forms.secretChanged("openai.apiKey");
       if (ev.key === CF_TOKEN_SECRET) forms.secretChanged("cloudflare.named.token");
       if (ev.key === TELEGRAM_TOKEN_SECRET) { forms.secretChanged("telegram.botToken"); void telegramCredential.sync().catch((err: unknown) => log(`telegram token sync failed: ${problem(err)}`)); panels.formsChanged(); }
@@ -636,9 +644,11 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       if (!ok) return;
       await run(t("ui.activate.start_the_quick_tunnel"), async () => {
         const r = await cloudflare.startQuick();
-        const copyToken = t("ui.activate.copy_token");
-        const pick = await vscode.window.showInformationMessage(r.url ? t("ui.activate.codemcp_quick_tunnel_is_starting_at", { url: r.url }) : t("ui.activate.codemcp_quick_tunnel_is_starting_send"), copyToken);
-        if (pick === copyToken) await vscode.env.clipboard.writeText(r.token);
+        // Without the system token the gateway returns none: the client signs in with its own remote token.
+        const copyToken = r.token === "" ? [] : [t("ui.activate.copy_token")];
+        const started = r.url ? t("ui.activate.codemcp_quick_tunnel_is_starting_at", { url: r.url }) : t("ui.activate.codemcp_quick_tunnel_is_starting_send");
+        const pick = await vscode.window.showInformationMessage(r.token === "" ? `${started} ${t("ui.activate.use_a_remote_bearer_token")}` : started, ...copyToken);
+        if (pick !== undefined) await vscode.env.clipboard.writeText(r.token);
         return {};
       });
     }),

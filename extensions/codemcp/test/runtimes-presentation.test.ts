@@ -2,8 +2,9 @@
 // strict decoding of what the page sends back, and the flow that confirms and validates before the host is asked.
 import { describe, expect, it, vi } from "vitest";
 import { ACTIONS, ROUTES, type Button } from "../src/ui/presentation/actions.js";
-import type { Block, Item } from "../src/ui/presentation/blocks.js";
-import { freshView, pageOf, shellOf, topicsFor } from "../src/ui/presentation/pages.js";
+import type { Block, Item, Row } from "../src/ui/presentation/blocks.js";
+import { freshView, pageOf, topicsFor, type ViewState } from "../src/ui/presentation/pages.js";
+import { shellOf } from "../src/ui/presentation/shell.js";
 import { decodeWebviewMessage } from "../src/ui/presentation/protocol.js";
 import { applyUi, knownTarget } from "../src/ui/presentation/targets.js";
 import { PresentationStore, type StoreDeps } from "../src/ui/presentation/store.js";
@@ -27,19 +28,22 @@ const facts = (over: Partial<RuntimesFacts> = {}): RuntimesFacts => ({
   runtimes: [{ runtime: "python", state: "ready", version: "3.12.4", source: "project", venv: true }, { runtime: "bun", state: "ready", version: "1.4.5" }],
   kernels: [], pending: [], ...over,
 });
-const page = (runtimes?: RuntimesFacts, extra: Parameters<typeof state>[0] = {}): Block[] => pageOf("runtimes", state({ ...(runtimes ? { runtimes } : {}), ...extra }), freshView()).blocks;
+const page = (runtimes?: RuntimesFacts, extra: Parameters<typeof state>[0] = {}, runtimeTab: ViewState["runtimeTab"] = "assets"): Block[] => pageOf("runtimes", state({ ...(runtimes ? { runtimes } : {}), ...extra }), { ...freshView(), runtimeTab }).blocks;
+/** The first tab: what can run now, and every page-wide notice. */
+const main = (runtimes: RuntimesFacts): Block[] => page(runtimes, {}, "runtimes");
+const rows = (bs: Block[]): Row[] => flat(bs).flatMap((b) => (b.t === "rows" ? b.items : []));
 
 const flat = (bs: Block[]): Block[] => bs.flatMap((b) => (b.t === "disclosure" ? [b, ...flat(b.blocks)] : [b]));
 const text = (bs: Block[]): string => JSON.stringify(bs);
 const banners = (bs: Block[]) => flat(bs).flatMap((b) => (b.t === "banner" ? [b] : []));
-const buttons = (bs: Block[]): Button[] => flat(bs).flatMap((b) => (b.t === "buttons" ? b.items : b.t === "banner" ? (b.actions ?? []) : b.t === "list" ? b.items.flatMap((i) => i.actions ?? []) : []));
+const buttons = (bs: Block[]): Button[] => flat(bs).flatMap((b) => (b.t === "buttons" ? [...b.items, ...(b.menu ?? [])] : b.t === "banner" ? (b.actions ?? []) : b.t === "list" ? b.items.flatMap((i) => [...(i.actions ?? []), ...(i.menu ?? [])]) : []));
 const list = (bs: Block[], label: string): Item[] => { const l = flat(bs).find((b) => b.t === "list" && b.label === label); return l && l.t === "list" ? l.items : []; };
 /** The facts of one section (the blocks after the level-2 heading `of`, up to the next level-2 heading); Bun's by default. */
 const facts_ = (bs: Block[], of = "JavaScript and TypeScript (Bun)"): Record<string, string> => {
   const from = bs.findIndex((b) => b.t === "heading" && b.level === 2 && b.text === of);
   const rest = from < 0 ? bs : bs.slice(from + 1);
   const end = rest.findIndex((b) => b.t === "heading" && b.level === 2);
-  return Object.fromEntries((end < 0 ? rest : rest.slice(0, end)).flatMap((b) => (b.t === "facts" ? b.items.map((i) => [i.k, i.v]) : [])));
+  return Object.fromEntries(flat(end < 0 ? rest : rest.slice(0, end)).flatMap((b) => (b.t === "facts" ? b.items.map((i) => [i.k, i.v]) : [])));
 };
 const button = (bs: Block[], label: string): Button => buttons(bs).find((b) => b.label === label)!;
 
@@ -48,7 +52,7 @@ describe("the page is a route of the existing Center", () => {
     expect(ROUTES).toContain("runtimes");
     expect(pageOf("runtimes", state(), freshView()).title).toBe("Runtimes & Assets");
     expect(topicsFor("runtimes")).toEqual(["runtimes"]);
-    for (const route of ROUTES) if (route !== "runtimes") expect(topicsFor(route)).not.toContain("runtimes");
+    for (const route of ROUTES) if (route !== "runtimes" && route !== "overview") expect(topicsFor(route)).not.toContain("runtimes");
     expect(shellOf(state(), "runtimes").nav.flatMap((g) => g.items).filter((n) => n.active).map((n) => n.route)).toEqual(["runtimes"]);
   });
 });
@@ -80,7 +84,7 @@ describe("every state the host can report", () => {
     expect(button(bs, "Clean up").danger).toBe(true);
     const group = bs.find((b) => b.t === "buttons");
     expect(group).toMatchObject({ t: "buttons", layout: "equal" });
-    if (group?.t === "buttons") expect(group.items).toHaveLength(3);
+    if (group?.t === "buttons") { expect(group.items).toHaveLength(2); expect(group.menu?.map((b) => b.label)).toEqual(["Clean up"]); }
   });
 
   it("a pinned channel shows the pinned tag; the stand-in earlier install is labelled when the network could not be used", () => {
@@ -91,10 +95,11 @@ describe("every state the host can report", () => {
   });
 
   it("not installed", () => {
-    const bs = page(facts({ assets: [asset({ state: "missing", active: undefined, provenance: undefined, installedCount: 0, can: { retry: null, reinstall: null, cleanup: null } })], runtimes: [{ runtime: "python", state: "ready", version: "3.12.4", source: "system" }, { runtime: "bun", state: "unavailable", reason: "the JavaScript runtime is not installed and could not be downloaded (offline?)", retryable: true }] }));
+    const f = facts({ assets: [asset({ state: "missing", active: undefined, provenance: undefined, installedCount: 0, can: { retry: null, reinstall: null, cleanup: null } })], runtimes: [{ runtime: "python", state: "ready", version: "3.12.4", source: "system" }, { runtime: "bun", state: "unavailable", reason: "the JavaScript runtime is not installed and could not be downloaded (offline?)", retryable: true }] });
+    const bs = page(f);
     expect(facts_(bs)).toMatchObject({ Status: "Not installed", "Installed version": "None" });
-    expect(banners(bs)[0]!.title).toBe("Python is ready; JavaScript and TypeScript are not");
-    expect(text(bs)).toContain("JavaScript and TypeScript (Bun) cannot run: the JavaScript runtime is not installed");
+    expect(banners(main(f))[0]!.title).toBe("Python is ready; JavaScript and TypeScript are not");
+    expect(text(main(f))).toContain("JavaScript and TypeScript (Bun) cannot run: the JavaScript runtime is not installed");
     expect(button(bs, "Retry")).toMatchObject({ primary: true });
   });
 
@@ -106,7 +111,6 @@ describe("every state the host can report", () => {
     expect(pending).toHaveLength(1);
     expect(pending[0]!.progress).toEqual({ value: 25, text: "22 MB of 88 MB (25%)" });
     expect(pending[0]!.actions).toEqual([{ label: "Cancel download", icon: "close", action: "runtimes.cancelInstall", target: "bun" }]);
-    expect(text(bs)).toContain("it is still being installed");
   });
 
   it("failed: the error is shown with its code and Retry is the main action", () => {
@@ -128,10 +132,11 @@ describe("every state the host can report", () => {
   });
 
   it("unsupported platform: nothing is offered and the reason is the manager's", () => {
-    const bs = page(facts({ platform: "freebsd-x64", assets: [asset({ state: "unsupported", active: undefined, provenance: undefined, installedCount: 0, unsupportedReason: "Bun has no build for freebsd-x64", can: { retry: "unsupported", reinstall: "unsupported", cleanup: "unsupported" } })], runtimes: [{ runtime: "python", state: "ready", version: "3.12.4" }, { runtime: "bun", state: "unsupported", reason: "this platform has no Bun build" }] }));
+    const f = facts({ platform: "freebsd-x64", assets: [asset({ state: "unsupported", active: undefined, provenance: undefined, installedCount: 0, unsupportedReason: "Bun has no build for freebsd-x64", can: { retry: "unsupported", reinstall: "unsupported", cleanup: "unsupported" } })], runtimes: [{ runtime: "python", state: "ready", version: "3.12.4" }, { runtime: "bun", state: "unsupported", reason: "this platform has no Bun build" }] });
+    const bs = page(f);
     expect(banners(bs).find((b) => b.title === "Bun is not available on this platform")!.text).toBe("Bun has no build for freebsd-x64");
     expect(["Retry", "Reinstall", "Clean up"].every((l) => button(bs, l).disabledReason === "There is no build of it for this platform.")).toBe(true);
-    expect(text(bs)).toContain("this platform is not supported");
+    expect(text(main(f))).toContain("this platform is not supported");
     expect(text(bs)).toContain("freebsd-x64");
   });
 
@@ -145,21 +150,22 @@ describe("every state the host can report", () => {
   it("Python: version and where it came from, never a path; unavailable says what can be done", () => {
     const ok = page(facts());
     expect(facts_(ok, "Python")).toMatchObject({ Version: "3.12.4", "Found in": "the project's virtual environment", "Interpreter setting": "Empty: found automatically" });
-    const gone = page(facts({ runtimes: [{ runtime: "python", state: "unavailable", reason: "no Python 3.9 or newer was found", retryable: true }, { runtime: "bun", state: "ready", version: "1.4.5" }], settings: { ...facts().settings, python: { enabled: true, customInterpreter: true } } }));
+    const goneFacts = facts({ runtimes: [{ runtime: "python", state: "unavailable", reason: "no Python 3.9 or newer was found", retryable: true }, { runtime: "bun", state: "ready", version: "1.4.5" }], settings: { ...facts().settings, python: { enabled: true, customInterpreter: true } } });
+    const gone = page(goneFacts);
     expect(banners(gone).find((b) => b.title === "Python is not available")!.text).toBe("no Python 3.9 or newer was found. Install Python 3 or choose an interpreter in settings. With neither, CodeMCP downloads its own when automatic downloads are on.");
     expect(facts_(gone, "Python")["Interpreter setting"]).toContain("only candidate");
-    expect(text(gone)).toContain("Python cannot run: no Python 3.9 or newer was found.");
+    expect(text(main(goneFacts))).toContain("Python cannot run: no Python 3.9 or newer was found.");
   });
 
   it("an untrusted workspace is stated as a reason; a host with no active workspace is not a problem and says nothing", () => {
-    const bs = page(facts({ trusted: false, activation: false }));
+    const bs = main(facts({ trusted: false, activation: false }));
     expect(text(bs)).toContain("This workspace is not trusted");
     expect(text(bs)).not.toContain("No workspace is active on this host");
-    expect(list(bs, "Active execute kernels")).toEqual([]);
+    expect(list(page(facts({ trusted: false, activation: false }), {}, "kernels"), "Active execute kernels")).toEqual([]);
   });
 
   it("settings that were ignored are listed in words", () => {
-    const bs = page(facts({ settings: { ...facts().settings, problems: ["codemcp.assets.updateCheckIntervalHours must be a whole number from 1 to 720; 24 is used"] } }));
+    const bs = main(facts({ settings: { ...facts().settings, problems: ["codemcp.assets.updateCheckIntervalHours must be a whole number from 1 to 720; 24 is used"] } }));
     expect(banners(bs).find((b) => b.title === "Some settings were ignored")!.text).toContain("updateCheckIntervalHours");
   });
 
@@ -169,15 +175,54 @@ describe("every state the host can report", () => {
   });
 });
 
+describe("the Runtimes tab", () => {
+  const tab = (f: RuntimesFacts) => page(f, {}, "runtimes");
+
+  it("shows Bun and Python first as one row each, then the other assets, with provenance folded away", () => {
+    const bs = tab(facts({ assets: [asset(), asset({ id: "camoufox", active: { ...ACTIVE, version: "159.0" } })], grammars: { release: "r1", total: 42, linked: 42, installed: 0, notInstalled: 0, invalid: 0, downloadsAllowed: true } }));
+    expect(rows(bs).map((r) => [r.title, r.status?.label])).toEqual([["Bun 1.4.5", "Ready"], ["Python 3.12.4", "Ready"], ["Syntax grammars", "Installed"], ["Camoufox", "Ready"]]);
+    expect(rows(bs)[0]!.go).toMatchObject({ action: "ui.runtimes.tab", target: "assets" });
+    const source = bs.find((b) => b.t === "disclosure" && b.summary === "Source and verification");
+    expect(text(source ? [source] : [])).toContain("Not signed");
+    expect(text(source ? [source] : [])).toContain("github-digest");
+  });
+
+  it("a download is a card with the measured bar, speed and Cancel", () => {
+    const bs = tab(facts({ assets: [asset({ state: "downloading", active: undefined, provenance: undefined, progress: { phase: "downloading", receivedBytes: 22 * 1024 * 1024, totalBytes: 88 * 1024 * 1024, bytesPerSecond: 3 * 1024 * 1024 } })], pending: [{ id: "bun", summary: "Installing bun", state: "running", startedAt: NOW - 30_000 }] }));
+    const card = bs.find((b): b is Extract<Block, { t: "card" }> => b.t === "card")!;
+    expect(card).toMatchObject({ title: "Bun", status: { label: "Downloading" }, buttons: [{ action: "runtimes.cancelInstall", target: "bun" }] });
+    expect(card.body).toEqual([expect.objectContaining({ t: "progress", value: 25, aside: "25%", text: "22 MB of 88 MB (25%) · 3.0 MB/s" })]);
+  });
+
+  it("a failed install offers Retry as the one primary action", () => {
+    const bs = tab(facts({ assets: [asset({ state: "failed", active: undefined, provenance: undefined, error: { code: "digest_mismatch", message: "bad checksum" } })], runtimes: [{ runtime: "python", state: "ready", version: "3.12.4" }, { runtime: "bun", state: "unavailable", reason: "not installed" }] }));
+    const card = bs.find((b): b is Extract<Block, { t: "card" }> => b.t === "card")!;
+    expect(card).toMatchObject({ tone: "error", buttons: [{ action: "runtimes.retry", target: "bun", primary: true }] });
+    expect(card.text).toContain("digest_mismatch");
+  });
+
+  it("without a host the two runtimes are Unknown and the download settings stay reachable", () => {
+    const p = pageOf("runtimes", state(), freshView());
+    expect(rows(p.blocks).map((r) => r.status?.label)).toEqual(["Unknown", "Unknown"]);
+    expect(p.head?.buttons).toEqual([expect.objectContaining({ action: "ui.runtimes.tab", target: "settings" })]);
+  });
+});
+
 describe("kernels: owner-safe metadata with Stop and Reset", () => {
   const k = { kernelId: "ek-0123456789abcdef", runtime: "python" as const, state: "running", persistent: true, ageMs: 5 * 60_000, idleMs: 0, cellRunning: true, queued: 1 };
   it("shows runtime, age and whether a cell runs; Stop and Reset name only the kernel id", () => {
-    const bs = page(facts({ kernels: [k, { ...k, kernelId: "ek-aaaaaaaaaaaaaaaa", runtime: "bun", state: "ready", cellRunning: false, idleMs: 3 * 60_000, persistent: false, queued: 0 }] }));
+    const bs = page(facts({ kernels: [k, { ...k, kernelId: "ek-aaaaaaaaaaaaaaaa", runtime: "bun", state: "ready", cellRunning: false, idleMs: 3 * 60_000, persistent: false, queued: 0 }] }), {}, "kernels");
     const rows = list(bs, "Active execute kernels");
     expect(rows.map((r) => [r.title, r.status?.label])).toEqual([["Python kernel", "A cell is running"], ["JavaScript and TypeScript (Bun) kernel", "Idle"]]);
     expect(rows[0]!.subtitle).toBe("age 5m · 1 cell(s) waiting");
     expect(rows[1]!.subtitle).toContain("single use");
-    expect(rows[0]!.actions).toEqual([{ label: "Reset", icon: "discard", action: "runtimes.resetKernel", target: "ek-0123456789abcdef" }, { label: "Stop", icon: "stop-circle", action: "runtimes.stopKernel", target: "ek-0123456789abcdef", danger: true }]);
+    const stop = { label: "Stop", icon: "stop-circle", action: "runtimes.stopKernel", danger: true };
+    const reset = { label: "Reset", icon: "discard", action: "runtimes.resetKernel" };
+    // A running cell keeps Stop in reach; an idle kernel keeps Reset and folds Stop away.
+    expect(rows[0]!.actions).toEqual([{ ...stop, target: "ek-0123456789abcdef" }]);
+    expect(rows[0]!.menu).toEqual([{ ...reset, target: "ek-0123456789abcdef" }]);
+    expect(rows[1]!.actions).toEqual([{ ...reset, iconOnly: true, target: "ek-aaaaaaaaaaaaaaaa" }]);
+    expect(rows[1]!.menu).toEqual([{ ...stop, target: "ek-aaaaaaaaaaaaaaaa" }]);
     expect(text(bs)).not.toMatch(/"sessionId"|"cwd"|"principal"/);
   });
 });
@@ -185,7 +230,7 @@ describe("kernels: owner-safe metadata with Stop and Reset", () => {
 describe("what the page never shows", () => {
   it("no path, URL with a query, token or absolute location in any state", () => {
     const states = [facts(), facts({ assets: [asset({ state: "failed", error: { code: "storage", message: "could not write <path>" } })] }), facts({ kernels: [{ kernelId: "ek-0123456789abcdef", runtime: "python", state: "ready", persistent: true, ageMs: 1, idleMs: 1, cellRunning: false, queued: 0 }] })];
-    for (const f of states) expect(text(page(f))).not.toMatch(/[A-Za-z]:\\|\/Users\/|\/home\/|https?:\/\/|\?token|Bearer/);
+    for (const f of states) for (const tab of ["runtimes", "kernels", "assets"] as const) expect(text(page(f, {}, tab))).not.toMatch(/[A-Za-z]:\\|\/Users\/|\/home\/|https?:\/\/|\?token|Bearer/);
   });
 
   it("does not describe capabilities that do not exist yet", () => {
@@ -197,7 +242,8 @@ describe("what the page never shows", () => {
 
 describe("the actions the page offers are allowlisted, validated, and never carry a path", () => {
   it("each button is a registered action with a valid target kind", () => {
-    const bs = page(facts({ kernels: [{ kernelId: "ek-0123456789abcdef", runtime: "bun", state: "ready", persistent: true, ageMs: 1, idleMs: 1, cellRunning: false, queued: 0 }], pending: [{ id: "bun", summary: "s", state: "running", startedAt: NOW }] }));
+    const f = facts({ kernels: [{ kernelId: "ek-0123456789abcdef", runtime: "bun", state: "ready", persistent: true, ageMs: 1, idleMs: 1, cellRunning: false, queued: 0 }], pending: [{ id: "bun", summary: "s", state: "running", startedAt: NOW }] });
+    const bs = [...page(f), ...page(f, {}, "kernels")];
     const runtimeButtons = buttons(bs).filter((b) => b.action?.startsWith("runtimes."));
     expect(runtimeButtons.map((b) => b.action).sort()).toEqual(["runtimes.cancelInstall", "runtimes.cleanup", "runtimes.reinstall", "runtimes.resetKernel", "runtimes.retry", "runtimes.stopKernel"].sort());
     for (const b of runtimeButtons) expect(ACTIONS[b.action!]).toMatchObject({ kind: "command", target: expect.stringMatching(/^(asset|kernel)$/) });
@@ -357,7 +403,8 @@ describe("the Camoufox row", () => {
     const bs = withCam(cam());
     const mine = flat(bs).filter((b) => b.t === "buttons" && b.label === "Camoufox actions");
     expect(mine).toHaveLength(1);
-    const items = (mine[0] as Extract<Block, { t: "buttons" }>).items;
+    const group = mine[0] as Extract<Block, { t: "buttons" }>;
+    const items = [...group.items, ...(group.menu ?? [])];
     expect(items.map((i) => [i.label, i.action, i.target])).toEqual([["Retry", "runtimes.retry", "camoufox"], ["Reinstall", "runtimes.reinstall", "camoufox"], ["Clean up", "runtimes.cleanup", "camoufox"]]);
     expect(items.find((i) => i.label === "Retry")?.disabledReason).toMatch(/installed and ready/);
   });

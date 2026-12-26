@@ -74,7 +74,7 @@ export class PageDialogs {
     confirm: (title, detail, button) => this.ask({ kind: "confirm", size: 0 }, (id): Open => ({ type: "dialog.open", id, kind: "confirm", title, detail, button, danger: isDangerButton(button) }), () => this.d.native.confirm(title, detail, button)) as Promise<boolean>,
     input: (o) => this.ask({ kind: "input", size: 0, ...(o.validate ? { validate: o.validate } : {}) }, (id): Open => ({ type: "dialog.open", id, kind: "input", title: o.title, prompt: o.prompt, value: o.value ?? "", password: o.password === true }), () => this.d.native.input(o)) as Promise<string | undefined>,
     choose: async <T>(title: string, note: string, items: Choice<T>[]): Promise<T | undefined> => {
-      const lines = items.map((i): DialogLine => ({ label: i.label, ...(i.description !== undefined ? { description: i.description } : {}), ...(i.detail !== undefined ? { detail: i.detail } : {}), ...(i.separator === true || i.value === undefined ? { separator: true as const } : {}) }));
+      const lines = items.map((i): DialogLine => ({ label: i.label, ...(i.description !== undefined ? { description: i.description } : {}), ...(i.detail !== undefined ? { detail: i.detail } : {}), ...(i.separator === true || i.value === undefined ? { separator: true as const } : i.selected === true ? { selected: true as const } : {}) }));
       const at = await this.ask({ kind: "choose", size: items.length }, (id): Open => ({ type: "dialog.open", id, kind: "choose", title, note, items: lines }), () => this.d.native.choose(title, note, items).then((v) => items.findIndex((i) => i.value !== undefined && i.value === v)));
       return typeof at === "number" ? items[at]?.value : undefined;
     },

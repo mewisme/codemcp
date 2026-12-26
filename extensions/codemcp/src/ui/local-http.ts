@@ -21,7 +21,8 @@ export interface LocalHttpView {
 
 export interface LocalDescriptor {
   url: string;
-  token: string;
+  /** The rotating system token; absent once it is disabled on the Bearer tokens tab. */
+  token?: string;
 }
 
 export interface LocalHttpDeps {
@@ -136,6 +137,7 @@ export class LocalHttp {
     if (!(await confirm())) return false;
     const ep = await this.d.descriptor();
     if (!ep) throw new Error(t("ui.local_http.the_gateway_has_not_published_its"));
+    if (ep.token === undefined) throw new Error(t("ui.local_http.the_system_token_is_disabled", { url: ep.url }));
     await write(JSON.stringify({ type: "http", url: ep.url, headers: { Authorization: `Bearer ${ep.token}` } }, null, 2));
     return true;
   }

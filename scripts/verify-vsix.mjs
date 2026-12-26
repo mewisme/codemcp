@@ -77,7 +77,7 @@ for (const f of files) {
     }
   }
   // The Control Center page: local assets only, and its script must not be able to inject markup, evaluate strings or reach the network.
-  for (const need of ["extension/package.nls.json", "extension/package.nls.vi.json", ...(names.includes("extension/dist/webview/control-center.js") ? ["extension/dist/webview/control-center.js", "extension/dist/webview/control-center.css"] : ["extension/dist/app/control-center.js", "extension/dist/app/assets/control-center.css"]), ...(names.includes("extension/dist/webview/control-center.js") ? ["extension/dist/webview/approval-detail.js", "extension/dist/webview/approval-detail.css"] : ["extension/dist/app/approval-detail.js", "extension/dist/app/browser-viewer.js", "extension/dist/app/assets/browser-viewer.css"]), "extension/media/codicons/codicon.css", "extension/media/codicons/codicon.ttf", "extension/media/codicons/LICENSE", "extension/dist/eval/bun-worker.js", "extension/dist/eval/python/runner.py"]) if (!names.includes(need)) fail(f, `missing ${need}`);
+  for (const need of ["extension/package.nls.json", "extension/package.nls.vi.json", "extension/dist/app/control-center.js", "extension/dist/app/assets/control-center.css", "extension/dist/app/approval-detail.js", "extension/dist/app/browser-viewer.js", "extension/dist/app/assets/browser-viewer.css", "extension/dist/app/sidebar.js", "extension/dist/app/assets/sidebar.css", "extension/dist/eval/bun-worker.js", "extension/dist/eval/python/runner.py", "extension/media/branding/codemcp-solid-light-512.png", "extension/media/branding/codemcp-activitybar.svg", "extension/media/branding/codemcp-outline-light.svg", "extension/media/branding/codemcp-outline-dark.svg", "extension/media/branding/codemcp-high-contrast-light.svg", "extension/media/branding/codemcp-high-contrast-dark.svg"]) if (!names.includes(need)) fail(f, `missing ${need}`);
   // The Bun runtime is provisioned on demand and never shipped: no Bun or Node binary, and the worker is plain script text.
   for (const n of names) if (isRuntimeBinary(n)) fail(f, `a runtime binary is packaged: ${n}`);
   const worker = zip.file("extension/dist/eval/bun-worker.js");
@@ -94,11 +94,6 @@ for (const f of files) {
     const js = await zip.files[n].async("string");
     for (const [re, why] of [[/\bouterHTML\b|\binsertAdjacentHTML\b|\bdocument\.write\b/, "markup injection"], [/\beval\s*\(|new Function\s*\(/, "string evaluation"], [/\bfetch\s*\(|XMLHttpRequest|new WebSocket|importScripts|navigator\.sendBeacon/, "network access"], [/@base-ui\//, "a Base UI package"], [/nuqs\/adapters\/next/, "the Next.js nuqs adapter"]]) if (re.test(js)) fail(f, `${n} contains ${why}`);
     for (const m of js.matchAll(/https?:\/\/[^\s"'`)\\]+/g)) if (!allowedUrl.test(m[0])) fail(f, `${n} contains a remote URL (${m[0].slice(0, 40)})`);
-  }
-  const legacyPage = zip.file("extension/dist/webview/control-center.js");
-  if (legacyPage) {
-    const js = await legacyPage.async("string");
-    for (const [re, why] of [[/\binnerHTML\b|\bouterHTML\b|\binsertAdjacentHTML\b|\bdocument\.write\b/, "markup injection"], [/\beval\s*\(|new Function\s*\(/, "string evaluation"], [/\bfetch\s*\(|XMLHttpRequest|new WebSocket|importScripts|navigator\.sendBeacon/, "network access"], [/https?:\/\//, "a remote URL"]]) if (re.test(js)) fail(f, `the legacy Control Center script contains ${why}`);
   }
   for (const n of names.filter((x) => /^extension\/dist\/app\/.+\.css$/.test(x))) {
     const css = await zip.files[n].async("string");

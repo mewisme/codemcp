@@ -20,7 +20,7 @@ export interface Summary {
   detail?: string;
   tone: Tone;
   health: Health;
-  /** Codicon id. */
+  /** Icon name. */
   icon: string;
   /** The first button is the primary next step. */
   actions: Button[];

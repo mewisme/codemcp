@@ -1,12 +1,17 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
+@import "./tokens.css";
 
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
     --font-heading: var(--font-sans);
     --font-sans: var(--vscode-font-family, system-ui, sans-serif);
+    --font-mono: var(--ds-mono);
+    --text-xs: var(--ds-text-s);
+    --text-sm: var(--ds-text-m);
+    --text-base: var(--ds-text-l);
     --color-sidebar-ring: var(--sidebar-ring);
     --color-sidebar-border: var(--sidebar-border);
     --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -41,57 +46,56 @@
     --radius-sm: calc(var(--radius) * 0.6);
     --radius-md: calc(var(--radius) * 0.8);
     --radius-lg: var(--radius);
-    --radius-xl: calc(var(--radius) * 1.4);
+    --radius-xl: var(--radius);
+    --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.08);
+    --shadow-md: var(--ds-shadow-float);
+    --shadow-lg: var(--ds-shadow-float);
+    --shadow-xl: var(--ds-shadow-float);
     --radius-2xl: calc(var(--radius) * 1.8);
     --radius-3xl: calc(var(--radius) * 2.2);
     --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-/* Tokens come from the editor theme (light, dark and high contrast change them live), never from a palette of our own.
+/* The shadcn variables are views of the CodeMCP tokens (tokens.css): components never name a colour of their own.
    State is never shown by colour alone: every status carries an explicit label (and optionally a dot). */
-:root {
-    color-scheme: light;
-    --radius: 0.625rem;
-    --background: var(--vscode-editor-background);
-    --foreground: var(--vscode-foreground);
-    --card: color-mix(in srgb, var(--vscode-editor-background) 94%, var(--vscode-foreground));
-    --card-foreground: var(--vscode-foreground);
-    --popover: var(--vscode-editorWidget-background, var(--vscode-editor-background));
-    --popover-foreground: var(--vscode-editorWidget-foreground, var(--vscode-foreground));
-    --primary: var(--vscode-button-background);
-    --primary-foreground: var(--vscode-button-foreground);
-    --secondary: var(--vscode-button-secondaryBackground, var(--vscode-editorWidget-background));
-    --secondary-foreground: var(--vscode-button-secondaryForeground, var(--vscode-foreground));
-    --muted: color-mix(in srgb, var(--vscode-editor-background) 90%, var(--vscode-foreground));
-    --muted-foreground: var(--vscode-descriptionForeground);
-    --accent: var(--vscode-list-hoverBackground, var(--vscode-toolbar-hoverBackground));
-    --accent-foreground: var(--vscode-foreground);
-    --destructive: var(--vscode-errorForeground, var(--vscode-editorError-foreground));
-    --border: var(--vscode-panel-border, var(--vscode-widget-border, color-mix(in srgb, var(--vscode-foreground) 20%, transparent)));
-    --input: var(--vscode-input-border, color-mix(in srgb, var(--vscode-descriptionForeground) 60%, transparent));
-    --ring: var(--vscode-focusBorder);
-    --chart-1: var(--vscode-charts-blue, #3794ff);
-    --chart-2: var(--vscode-charts-green, #89d185);
-    --chart-3: var(--vscode-charts-yellow, #cca700);
-    --chart-4: var(--vscode-charts-orange, #d18616);
-    --chart-5: var(--vscode-charts-red, #f14c4c);
-    --success: var(--vscode-testing-iconPassed, var(--vscode-charts-green, #89d185));
-    --warning: var(--vscode-editorWarning-foreground, var(--vscode-charts-yellow, #cca700));
-    --sidebar: var(--vscode-sideBar-background, var(--vscode-editor-background));
-    --sidebar-foreground: var(--vscode-sideBar-foreground, var(--vscode-foreground));
-    --sidebar-primary: var(--vscode-button-background);
-    --sidebar-primary-foreground: var(--vscode-button-foreground);
-    --sidebar-accent: var(--vscode-list-activeSelectionBackground);
-    --sidebar-accent-foreground: var(--vscode-list-activeSelectionForeground);
-    --sidebar-border: var(--vscode-sideBar-border, var(--vscode-panel-border, transparent));
-    --sidebar-ring: var(--vscode-focusBorder);
+body {
+    --radius: 0.5rem;
+    --background: var(--ds-bg);
+    --foreground: var(--ds-text);
+    --card: var(--ds-surface-1);
+    --card-foreground: var(--ds-text);
+    --popover: var(--ds-elevated);
+    --popover-foreground: var(--ds-text);
+    --primary: var(--ds-accent-fill);
+    --primary-foreground: var(--ds-accent-contrast);
+    --secondary: var(--ds-surface-2);
+    --secondary-foreground: var(--ds-text);
+    --muted: var(--ds-surface-2);
+    --muted-foreground: var(--ds-text-3);
+    --accent: var(--ds-hover);
+    --accent-foreground: var(--ds-text);
+    --destructive: var(--ds-danger);
+    --border: var(--ds-line);
+    --input: var(--ds-line-strong);
+    --ring: var(--ds-focus);
+    --chart-1: var(--ds-accent);
+    --chart-2: var(--ds-info);
+    --chart-3: var(--ds-success);
+    --chart-4: var(--ds-warning);
+    --chart-5: var(--ds-danger);
+    --success: var(--ds-success);
+    --warning: var(--ds-warning);
+    --sidebar: var(--ds-surface-1);
+    --sidebar-foreground: var(--ds-text);
+    --sidebar-primary: var(--ds-accent-fill);
+    --sidebar-primary-foreground: var(--ds-accent-contrast);
+    --sidebar-accent: var(--ds-selected);
+    --sidebar-accent-foreground: var(--ds-text);
+    --sidebar-border: var(--ds-line);
+    --sidebar-ring: var(--ds-focus);
 }
 
-:is(.vscode-high-contrast, .vscode-high-contrast-light) {
-    --border: var(--vscode-contrastBorder, var(--vscode-foreground));
-    --input: var(--vscode-contrastBorder, var(--vscode-foreground));
-    --accent: transparent;
-}
+body:is(.vscode-high-contrast, .vscode-high-contrast-light) { --accent: transparent; }
 
 @theme inline {
     --color-success: var(--success);
@@ -101,13 +105,50 @@
 @layer base {
   * { @apply border-border outline-ring/50; box-sizing: border-box; }
   /* The scrollbar space is reserved: a modal layer (Select, Dropdown, Dialog) locks the page scroll, and without a stable gutter the content would widen by the scrollbar and flip width-driven layouts under the open popup. */
-  html { scrollbar-gutter: stable; font-family: var(--vscode-font-family, system-ui, sans-serif); font-size: var(--vscode-font-size, 13px); }
+  html { scrollbar-gutter: stable; font-family: var(--vscode-font-family, system-ui, sans-serif); font-size: var(--vscode-font-size, 13px); -webkit-font-smoothing: antialiased; }
   html body[data-scroll-locked] { padding-right: 0 !important; margin-right: 0 !important; }
-  body { @apply bg-background text-foreground; margin: 0; padding: 0; line-height: 1.5; overflow-x: hidden; }
-  :focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
-  .codicon { font-size: 16px; line-height: 1; flex: none; }
+  body { @apply bg-background text-foreground; margin: 0; padding: 0; font-size: var(--ds-text-m); line-height: 1.5; overflow-x: hidden; }
+  :focus-visible { outline: 2px solid var(--ds-focus); outline-offset: 1px; }
+  ::selection { background: var(--ds-accent-soft); }
+  * { scrollbar-color: var(--vscode-scrollbarSlider-background, var(--ds-line-strong)) transparent; }
+  .cm-icon { width: 1em; height: 1em; font-size: 16px; line-height: 1; flex: none; }
+  .cm-spin { animation: spin 1.2s linear infinite; }
+  @media (prefers-reduced-motion: reduce) { .cm-spin { animation: none; } }
+
+  /* One viewer for code, output, logs and diffs. */
+  .cm-code { min-width: 0; margin: 8px 0; overflow: hidden; border: 1px solid var(--vscode-widget-border, var(--border)); border-radius: 6px; background: var(--vscode-textCodeBlock-background, var(--muted)); }
+  .cm-code-bar { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--vscode-widget-border, var(--border)); color: var(--vscode-descriptionForeground, inherit); font-size: 12px; }
+  .cm-code-title { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cm-code-tools { display: flex; align-items: center; gap: 8px; }
+  .cm-code-copied:empty { display: none; }
+  .cm-code-tools [aria-pressed="true"] { background: var(--vscode-toolbar-activeBackground, var(--accent)); }
+  .cm-code-body { margin: 0; max-height: min(58vh, 680px); overflow: auto; padding: 8px 12px; font-family: var(--vscode-editor-font-family, monospace); font-size: var(--vscode-editor-font-size, 13px); line-height: 1.55; color: var(--vscode-editor-foreground, inherit); white-space: pre; tab-size: 4; overscroll-behavior-inline: contain; }
+  .cm-code-body:focus-visible { outline: 2px solid var(--vscode-focusBorder, var(--ring)); outline-offset: -2px; }
+  .cm-code-body::selection, .cm-code-body *::selection { background: var(--vscode-editor-selectionBackground, Highlight); }
+  .cm-code[data-wrap="true"] .cm-code-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .cm-code-lines { display: block; font: inherit; counter-reset: cm-line; }
+  .cm-code-line { display: inline-block; min-width: 100%; vertical-align: top; }
+  .cm-code-numbered .cm-code-line { position: relative; padding-inline-start: 4ch; counter-increment: cm-line; }
+  .cm-code-numbered .cm-code-line::before { content: counter(cm-line); position: absolute; inset-inline-start: 0; width: 3ch; text-align: end; user-select: none; color: var(--vscode-editorLineNumber-foreground, var(--vscode-descriptionForeground)); }
+  .cm-code-added { background: var(--vscode-diffEditor-insertedLineBackground, rgb(0 160 0 / 0.15)); }
+  .cm-code-removed { background: var(--vscode-diffEditor-removedLineBackground, rgb(200 0 0 / 0.15)); }
+  .cm-tok-comment { color: var(--vscode-descriptionForeground); }
+  .cm-tok-string { color: var(--vscode-debugTokenExpression-string, var(--vscode-terminal-ansiGreen)); }
+  .cm-tok-number { color: var(--vscode-debugTokenExpression-number, var(--vscode-terminal-ansiYellow)); }
+  .cm-tok-keyword { color: var(--vscode-debugTokenExpression-type, var(--vscode-terminal-ansiMagenta)); }
+  .cm-tok-name { color: var(--vscode-debugTokenExpression-name, var(--vscode-terminal-ansiBlue)); }
+  .cm-tok-call { color: var(--vscode-debugTokenExpression-name, var(--vscode-terminal-ansiBlue)); }
+  body:is(.vscode-high-contrast, .vscode-high-contrast-light) .cm-code { border-color: var(--vscode-contrastBorder, var(--border)); }
   @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; } }
 }
+/* One outline per control. A composed field (icon, input, shortcut) is outlined as a whole, not its input. */
+[data-slot="input-group"]:has(> :is([data-slot="input-group-control"], [data-slot="command-input"]):focus-visible) { outline: 2px solid var(--ds-focus); outline-offset: 1px; }
+.cc-shell [data-slot="input-group"] > :is([data-slot="input-group-control"], [data-slot="command-input"]):focus-visible,
+[data-slot="input-group"] > :is([data-slot="input-group-control"], [data-slot="command-input"]):focus-visible { outline: none; }
+/* Menu and list options: the fill follows the pointer too, so the keyboard gets an outline, inset because the list scrolls.
+   High contrast has no fill: the highlighted option is outlined however it was reached. */
+:is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"]):focus-visible { outline: 2px solid var(--ds-focus); outline-offset: -2px; }
+body:is(.vscode-high-contrast, .vscode-high-contrast-light) :is([role^="menuitem"], [role="option"])[data-highlighted] { outline: 1px solid var(--vscode-contrastActiveBorder, var(--ds-focus)); outline-offset: -1px; }
 :is(.vscode-dark, .vscode-high-contrast) { color-scheme: dark; }
 :is(.vscode-light, .vscode-high-contrast-light) { color-scheme: light; }
 

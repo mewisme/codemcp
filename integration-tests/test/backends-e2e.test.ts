@@ -11,17 +11,20 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PROTOCOL_VERSION, ProtocolError, encodeEnvelope, makeRequest, parseEnvelope, type BuildIdentity, type ErrorCode } from "@codemcp/protocol";
 import { parseDiscovered, parseEndpointTest, parseEndpoints } from "../../extensions/codemcp/src/ui/backends.js";
-import { addAccount, addEndpoint, discoverModels, removeEndpoint, setAccountKey, setWorkloadModels, testEndpoint, type BackendsFlowDeps, type BackendsFlowUi } from "../../extensions/codemcp/src/ui/backends-flow.js";
+import { addAccount, discoverModels, setAccountKey, testEndpoint, type BackendsFlowDeps, type BackendsFlowUi } from "../../extensions/codemcp/src/ui/backends-flow.js";
 import { Coordination } from "../../extensions/codemcp/src/ui/coordination.js";
+import { addProfile, removeProfile } from "../../extensions/codemcp/src/ui/profile-flow.js";
 import { EndpointCredentials, keyOfAccount, keyOfHeader } from "../../extensions/codemcp/src/ui/endpoint-credentials.js";
 import { resolveStateDir } from "../../extensions/codemcp/src/ui/endpoint.js";
 import { parseManagedAgentPage, parseManagedStatus } from "../../extensions/codemcp/src/ui/managed.js";
+import { saveRouting } from "../../extensions/codemcp/src/ui/routing/host.js";
 import { backendsBlocks } from "../../extensions/codemcp/src/ui/presentation/backends-page.js";
+import { routingView } from "../../extensions/codemcp/src/ui/routing/view.js";
 
 /** The page text of every tab: the page shows one tab at a time, these assertions look across all of them. */
 const TABS = ["backends", "routing", "endpoints", "settings"] as const;
-function allTabsText(st: Parameters<typeof backendsBlocks>[0]): string {
-  return TABS.map((tab) => JSON.stringify(backendsBlocks(st, tab))).join("\n");
+function allTabsText(st: Parameters<typeof backendsBlocks>[0], openProfile?: string): string {
+  return TABS.map((tab) => JSON.stringify(backendsBlocks(st, tab, new Map(), openProfile === undefined ? {} : { id: openProfile }))).join("\n");
 }
 import { GatewaySupervisor } from "../../extensions/codemcp/src/ui/supervisor.js";
 import { nodeFileAccess } from "../../extensions/codemcp/src/workspace/files-node.js";
@@ -186,12 +189,12 @@ describe("model endpoints, accounts, headers, models and routing", () => {
   });
 
   it("sets and clears a key and a header value, never echoing them, and the gateway uses them on the wire", async () => {
-    const afterKey = parseEndpoints(await call("managed.endpoint.setCredential", { endpoint: "contract", account: "main", secret: SECRET }))!;
+    const afterKey = parseEndpoints(await call("managed.endpoint.setCredential", { endpoint: "contract", account: "main", family: "openai-chat", baseUrl: base, secret: SECRET }))!;
     expect(afterKey.endpoints[0]!.accounts.find((a) => a.label === "main")!.hasKey).toBe(true);
-    const afterHeader = parseEndpoints(await call("managed.endpoint.setHeader", { endpoint: "contract", name: "x-org", value: HEADER_SECRET }))!;
+    const afterHeader = parseEndpoints(await call("managed.endpoint.setHeader", { endpoint: "contract", name: "x-org", family: "openai-chat", baseUrl: base, value: HEADER_SECRET }))!;
     expect(afterHeader.endpoints[0]!.headers).toEqual([{ name: "x-org", hasSecret: true }]);
     // the page shows "saved and sent" and nothing else
-    const text = allTabsText((state({ managed: parseManagedStatus(await call("managed.status"))!, endpoints: afterHeader, endpointSecrets: { saved: [keyOfAccount("contract", "main"), keyOfHeader("contract", "x-org")], issues: [] } })));
+    const text = allTabsText((state({ managed: parseManagedStatus(await call("managed.status"))!, endpoints: afterHeader, endpointSecrets: { saved: [keyOfAccount("contract", "main"), keyOfHeader("contract", "x-org")], issues: [] } })), "contract");
     expect(text).toContain("Saved and sent");
     expect(text).not.toContain(SECRET);
     expect(text).not.toContain(HEADER_SECRET);
@@ -229,11 +232,12 @@ describe("model endpoints, accounts, headers, models and routing", () => {
     expect(a.contextWindow).toBe(64_000);
     // a failed discovery is an `ok: false` answer with a class, not a list
     await call("managed.endpoint.upsert", { endpoint: endpoint({ id: "dead", baseUrl: "http://127.0.0.1:1/v1", accounts: [{ label: "main", maxConcurrent: 1 }], headers: [], models: [] }) });
-    await call("managed.endpoint.setCredential", { endpoint: "dead", account: "main", secret: SECRET });
+    await call("managed.endpoint.setCredential", { endpoint: "dead", account: "main", family: "openai-chat", baseUrl: "http://127.0.0.1:1/v1", secret: SECRET });
     const dead = await call("managed.endpoint.discover", { endpoint: "dead" });
     expect(dead["ok"]).toBe(false);
     expect(dead).toMatchObject({ errorClass: expect.any(String), message: expect.any(String) });
-    expect(parseDiscovered(dead)).toBeUndefined();
+    // The answer still lists what the profile holds (manual and stale entries); this one holds nothing.
+    expect(dead["models"]).toEqual([]);
     const deadTest = parseEndpointTest(await call("managed.endpoint.test", { endpoint: "dead" }));
     expect(deadTest).toMatchObject({ ok: false });
     expect(deadTest!.errorClass).not.toBe("");
@@ -248,9 +252,8 @@ describe("model endpoints, accounts, headers, models and routing", () => {
     expect(cleared.defaultEffort).toBeNull();
     expect((await refused("managed.routing.set", { workloads: { coding: [{ endpoint: "ghost", model: "m" }] } })).code).toBe("InvalidRequest");
     expect((await refused("managed.routing.set", { workloads: { heavy: [] } })).code).toBe("InvalidRequest");
-    // the page lists the models in order
-    const text = allTabsText((state({ managed: parseManagedStatus(await call("managed.status"))!, endpoints: list })));
-    expect(text).toContain("contract / contract-model-a (high) → contract / manual-model");
+    // the routing editor gets the models in order
+    expect(routingView(list).saved.coding).toEqual([{ endpoint: "contract", model: "contract-model-a", effort: "high" }, { endpoint: "contract", model: "manual-model", effort: null }]);
   });
 
   it("the model API backend reports its endpoints and turns ready only with a usable account", async () => {
@@ -264,8 +267,8 @@ describe("model endpoints, accounts, headers, models and routing", () => {
   it("clears a header value and a key, and the gateway no longer holds them", async () => {
     expect(parseEndpoints(await call("managed.endpoint.clearHeader", { endpoint: "contract", name: "x-org" }))!.endpoints.find((e) => e.id === "contract")!.headers).toEqual([{ name: "x-org", hasSecret: false }]);
     expect(parseEndpoints(await call("managed.endpoint.clearCredential", { endpoint: "contract", account: "main" }))!.endpoints.find((e) => e.id === "contract")!.accounts.find((a) => a.label === "main")!.hasKey).toBe(false);
-    expect((await refused("managed.endpoint.setCredential", { endpoint: "ghost", account: "main", secret: SECRET })).code).toBe("InvalidRequest");
-    expect((await refused("managed.endpoint.setCredential", { endpoint: "contract", account: "main", secret: "two\nlines" })).code).toBe("InvalidRequest");
+    expect((await refused("managed.endpoint.setCredential", { endpoint: "ghost", account: "main", family: "openai-chat", baseUrl: base, secret: SECRET })).code).toBe("InvalidRequest");
+    expect((await refused("managed.endpoint.setCredential", { endpoint: "contract", account: "main", family: "openai-chat", baseUrl: base, secret: "two\nlines" })).code).toBe("InvalidRequest");
   });
 
   it("removes an endpoint and its routing", async () => {
@@ -300,8 +303,9 @@ describe("the flows drive the real gateway", () => {
   it("adds an endpoint with its first key, finds its models, adds an account and a model, sets the defaults, tests it and removes it", async () => {
     seen.length = 0;
     script.choices.push(pick("Other provider"), pick("Chat Completions"));
-    script.inputs.push("flow", base, "main", SECRET);
-    await addEndpoint(d);
+    script.inputs.push("flow", base, "flow", SECRET);
+    await d.refresh();
+    await addProfile(d);
     expect(said.filter((m) => m.startsWith("warn")), said.join("\n")).toEqual([]);
     expect(stored.get(keyOfAccount("flow", "main"))).toBe(SECRET);
     let list = parseEndpoints(latest)!;
@@ -314,8 +318,9 @@ describe("the flows drive the real gateway", () => {
     list = parseEndpoints(latest)!;
     expect(list.endpoints.find((x) => x.id === "flow")!.accounts.map((a) => [a.label, a.hasKey])).toEqual([["main", true], ["backup", true]]);
 
-    script.choices.push(pick("contract-model-a"), pick("Done"));
-    await setWorkloadModels(d, "light");
+    const saved = await saveRouting(d.gateway, { type: "routing.save", workload: "light", revision: parseEndpoints(latest)!.routing.revision, refs: [{ endpoint: "flow", model: "contract-model-a", effort: null }] });
+    expect(saved.outcome, saved.text).toBe("saved");
+    await d.refresh();
     expect(parseEndpoints(latest)!.workloads.light).toEqual([{ endpoint: "flow", model: "contract-model-a", effort: null }]);
 
     script.choices.push(pick("main"));
@@ -333,11 +338,11 @@ describe("the flows drive the real gateway", () => {
     expect(JSON.stringify(seen.map((s) => s.headers))).toContain("sk-replaced-key-1111111111");
 
     // the page built from what the gateway said
-    const text = allTabsText((d.state()));
+    const text = allTabsText((d.state()), "flow");
     expect(text).toContain("Saved and sent");
     expect(text).not.toContain("sk-replaced-key-1111111111");
 
-    await removeEndpoint(d, "flow");
+    await removeProfile(d, "flow");
     expect(parseEndpoints(latest)!.endpoints.find((x) => x.id === "flow")).toBeUndefined();
     expect(parseEndpoints(latest)!.workloads.light).toEqual([]);
     expect(stored.size).toBe(0);
@@ -373,8 +378,8 @@ describe("accounts: the sign-in of every web backend", () => {
     expect(Object.fromEntries(now.backends.filter((b) => b.kind === "web").map((b) => [b.id, b.config!.connectorName]))).toEqual({ "chatgpt-web": "", "gemini-web": "Contract gemini-web" });
     // The page shows each backend's own value, and a patch for one backend never reaches another.
     const text = allTabsText((state({ managed: now })));
-    expect(text).toContain("Connector name: Contract gemini-web");
-    expect(text).toContain("No connector name is set yet");
+    expect(text).toContain("Contract gemini-web");
+    expect(text).toContain("Connector name missing");
     expect((await refused("managed.configure", { backend: "gemini-web", patch: { connectorName: "x".repeat(65) } })).code).toBe("InvalidRequest");
   });
 

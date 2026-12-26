@@ -4,7 +4,7 @@ import * as React from "react";
 import type { Block } from "@/ui/presentation/blocks";
 import { t } from "@/lib/i18n";
 import { cn } from "cn";
-import { Codicon } from "@/components/app/codicon";
+import { Icon } from "@/components/app/icon";
 import { TONE_TEXT, toneOf } from "@/components/app/tone";
 import { DistributionBar } from "@/components/registry/dashboardcn/distribution-bar";
 import { EvilPieChart } from "@/components/registry/evilcharts/recharts-pie-chart";
@@ -34,7 +34,7 @@ export function ChartBlock({ b }: { b: Extract<Block, { t: "chart" }> }) {
       <figcaption className="mb-2 text-xs font-semibold text-muted-foreground">{`${b.label} (${total})`}</figcaption>
       {b.kind === "donut"
         ? (
-          <div className="grid items-center gap-3 @md/chart:grid-cols-[minmax(0,12rem)_minmax(0,1fr)]">
+          <div className="grid items-center gap-3 @md/chart:grid-cols-[minmax(0,12rem)_minmax(0,24rem)]">
             <div aria-hidden="true"><Donut b={b} /></div>
             <ul className="m-0 grid list-none gap-1 p-0 text-sm">
               {b.items.map((it) => (
@@ -73,7 +73,7 @@ export function TimelineBlock({ b }: { b: Extract<Block, { t: "timeline" }> }) {
             <TimelineTitle className="flex flex-wrap items-center gap-1.5 [overflow-wrap:anywhere]">
               <span>{it.title}</span>
             </TimelineTitle>
-            <TimelineIndicator className={cn("flex items-center justify-center border-0 bg-background", TONE_TEXT[toneOf(it.tone)])}><Codicon name={it.icon} /></TimelineIndicator>
+            <TimelineIndicator className={cn("flex items-center justify-center border-0 bg-background", TONE_TEXT[toneOf(it.tone)])}><Icon name={it.icon} /></TimelineIndicator>
           </TimelineHeader>
           {it.status ? <TimelineContent className={cn("text-xs", TONE_TEXT[toneOf(it.tone)])}>{it.status}</TimelineContent> : null}
         </TimelineItem>

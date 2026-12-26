@@ -1,12 +1,12 @@
-// The execution logs on the Operations page: a list of the newest logs, an Open log button next to every run that has one, and the
-// one Clear logs button. A log is a copy of what a run printed (masked); it is independent of the terminal that shows the run, so
+// The execution logs on the Operations page: the newest logs as rows and an Open log button next to every run that has one
+// (clearing them is in the page's Maintenance menu). A log is a copy of what a run printed (masked); it is independent of the terminal that shows the run, so
 // nothing here ever stops, cancels or changes a run. Everything shown is sanitized text.
 import { t } from "../../i18n.js";
 import type { LogsFacts, UiState } from "../models.js";
 import { redactReport } from "../models.js";
 import type { LogInfo, LogSource } from "../../workspace/exec-log.js";
 import type { Button } from "./actions.js";
-import type { Block, Cell, GridRow } from "./blocks.js";
+import type { Block, Row } from "./blocks.js";
 import { agoBare, plain } from "./copy.js";
 import type { OperationRow } from "./selectors.js";
 
@@ -68,7 +68,7 @@ export function clearLogsButtons(facts: LogsFacts | undefined): Button[] {
 }
 
 export function logsBlocks(st: UiState): Block[] {
-  const blocks: Block[] = [{ t: "heading", text: t("forms.registry.execution_logs"), level: 2 }];
+  const blocks: Block[] = [];
   const facts = st.logs;
   if (!facts) {
     blocks.push({ t: "text", small: true, text: st.logsError ? t("presentation.logs_blocks.the_logs_could_not_be_listed", { listed: plain(st.logsError, 160) }) : t("presentation.logs_blocks.checking_the_execution_logs") });
@@ -83,25 +83,31 @@ export function logsBlocks(st: UiState): Block[] {
   // This workspace first, then the others (newest first inside each group, as the host lists them).
   const ordered = [...facts.logs.filter((l) => isHere(facts, l)), ...facts.logs.filter((l) => !isHere(facts, l))];
   const shown = ordered.slice(0, MAX_LOGS);
-  const cell = (text: string, extra: Partial<Cell> = {}): Cell => ({ text, ...extra });
-  const rows: GridRow[] = shown.map((l): GridRow => ({
-    id: `log.${plain(l.id, 60)}`,
-    cells: [
-      cell(plain(redactReport(l.title), 100), { strong: true }), cell(sourceWord(l.source)), cell(isHere(facts, l) ? t("common.this_workspace") : t("presentation.logs_blocks.another_workspace")),
-      l.state === "running" ? cell(t("common.running"), { icon: "sync" }) : cell(t("presentation.logs_blocks.ended"), { icon: "pass" }),
-      cell(l.status === undefined ? "-" : plain(redactReport(l.status), 60)),
-      cell(l.capped ? t("presentation.logs_blocks.cut_at_the_limit", { value: sizeWord(l.bytes) }) : sizeWord(l.bytes)),
-      cell(agoBare(st.now - l.startedAt)), cell(removal(facts, l, st.now)),
-    ],
-    actions: [openLogButton(l)],
-  }));
+  const rows: Row[] = shown.map((l): Row => {
+    const kept = !facts.autoCleanup || l.expiresAt === undefined;
+    const parts = [
+      sourceWord(l.source),
+      isHere(facts, l) ? t("common.this_workspace") : t("presentation.logs_blocks.another_workspace"),
+      ...(l.status === undefined ? [] : [plain(redactReport(l.status), 60)]),
+      l.capped ? t("presentation.logs_blocks.cut_at_the_limit", { value: sizeWord(l.bytes) }) : sizeWord(l.bytes),
+      `${t("common.started")} ${agoBare(st.now - l.startedAt)}`,
+      ...(l.state === "running" ? [] : [kept ? removal(facts, l, st.now) : `${t("presentation.logs_blocks.removed_in")} ${removal(facts, l, st.now)}`]),
+    ];
+    return {
+      id: `log.${plain(l.id, 60)}`,
+      icon: "output",
+      title: plain(redactReport(l.title), 100),
+      text: parts.join(" · "),
+      status: l.state === "running" ? { label: t("common.running"), tone: "neutral", icon: "sync" } : { label: t("presentation.logs_blocks.ended"), tone: "neutral", icon: "pass" },
+      button: openLogButton(l),
+    };
+  });
   blocks.push({
-    t: "grid", label: t("forms.registry.execution_logs"), head: [t("presentation.logs_blocks.run"), t("common.kind"), t("common.workspace"), t("common.state"), t("presentation.logs_blocks.how_it_ended"), t("presentation.logs_blocks.size"), t("common.started"), t("presentation.logs_blocks.removed_in")], rows,
+    t: "rows", label: t("forms.registry.execution_logs"), items: rows,
     empty: { title: t("presentation.logs_blocks.no_logs"), text: facts.enabled ? t("presentation.logs_blocks.a_log_appears_here_when_a") : t("presentation.logs_blocks.logging_is_off_so_nothing_was") },
   });
   if (facts.logs.some((l) => l.failed)) blocks.push({ t: "text", small: true, tone: "warn", text: t("presentation.logs_blocks.some_output_of_a_log_could") });
   if (ordered.length > shown.length) blocks.push({ t: "text", small: true, text: t("presentation.logs_blocks.showing_the_newest_of", { count: shown.length, count2: facts.logs.length }) });
-  blocks.push({ t: "buttons", label: t("presentation.logs_blocks.log_actions"), items: clearLogsButtons(facts) });
   const hours = Math.max(1, Math.round(facts.retentionMs / 3_600_000));
   blocks.push({ t: "text", small: true, text: facts.autoCleanup ? (t("presentation.logs_blocks.finished_logs_are_removed_automatically_hours", { count: hours })) : t("presentation.logs_blocks.automatic_removal_is_off_logs_are") });
   return blocks;

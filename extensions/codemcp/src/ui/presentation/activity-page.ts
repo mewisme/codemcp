@@ -3,13 +3,15 @@
 // sanitized text; every control is an allowlisted action; clicking a row only selects it. Live state, pause and the stream
 // belong to the feed (trace-feed.ts); this file only turns its view into blocks.
 import { t } from "../../i18n.js";
+import { visible } from "../escape.js";
 import type { UiState } from "../models.js";
 import { isOpen, STATUS_FILTERS, TRACE_TABS, type Excerpt, type StatusFilter, type TraceCall, type TraceTab, type TraceView } from "../trace-feed.js";
 import type { Button } from "./actions.js";
-import type { Block, Cell, GridRow, Tone } from "./blocks.js";
-import { agoBare, plain } from "./copy.js";
+import type { Block, PageHead, Row, Tone } from "./blocks.js";
+import { plain } from "./copy.js";
 import { logOf, openLogButton } from "./logs-blocks.js";
 import { clip } from "./managed-page.js";
+import { codeCell, foldLiterals } from "./code-mode.js";
 
 const SHOWN_EXCERPT = 4096;
 
@@ -89,42 +91,31 @@ function header(trace: TraceView): Block[] {
   return blocks;
 }
 
+const statusLabel = (f: StatusFilter): string => (f === "all" ? t("presentation.activity_page.all_events") : f === "running" ? t("common.running") : f === "failed" ? t("presentation.activity_page.failed_or_unknown") : f === "denied" ? t("presentation.activity_page.refused") : t("common.completed"));
+
+/** Scope, status, the live state and the two things done with the list on screen; then the search. */
 function controls(trace: TraceView): Block[] {
   const s = streamLine(trace);
-  const h = trace.health;
-  const facts: { k: string; v: string }[] = [
-    { k: t("presentation.activity_page.live_feed"), v: s.text },
-    { k: t("presentation.activity_page.capture_mode"), v: modeWord(h?.policy?.mode) },
+  const count = (f: StatusFilter): number | undefined => (f === "all" ? trace.counts.all : f === "running" ? trace.counts.running : f === "failed" ? trace.counts.failed : f === "denied" ? trace.counts.denied : undefined);
+  const pause: Button = trace.paused ? { label: trace.newCount > 0 ? t("presentation.activity_page.resume_new", { newCount: trace.newCount }) : t("presentation.activity_page.resume"), icon: "debug-continue", action: "ui.trace.live", target: "resume", primary: true } : { label: t("presentation.activity_page.pause_display"), icon: "debug-pause", action: "ui.trace.live", target: "pause" };
+  return [
+    { t: "toolbar", label: t("presentation.activity_page.activity_actions"), pickers: [
+      { id: "trace-scope", label: t("presentation.activity_page.scope"), value: trace.scope, action: "ui.trace.scope", options: [{ value: "workspace", label: t("common.this_workspace") }, { value: "all", label: t("presentation.activity_page.all_workspaces") }] },
+      { id: "trace-status", label: t("common.status"), value: trace.status, action: "ui.trace.status", options: STATUS_FILTERS.map((f) => { const n = count(f); return { value: f, label: n === undefined ? statusLabel(f) : `${statusLabel(f)} (${n})` }; }) },
+    ], status: { label: s.text, tone: s.tone, icon: "pulse" }, buttons: [pause, { label: t("common.export"), icon: "export", action: "trace.export" }] },
+    { t: "search", label: t("presentation.activity_page.search_calls_tool_caller_operation_agent"), value: trace.text },
   ];
+}
+
+/** The ways out of the list, and clearing apart from them; how the recording works is folded away. */
+function footer(trace: TraceView): Block[] {
+  const h = trace.health;
+  const facts: { k: string; v: string }[] = [{ k: t("presentation.activity_page.capture_mode"), v: modeWord(h?.policy?.mode) }];
   if (h?.available !== false && h?.calls !== undefined) facts.push({ k: t("presentation.activity_page.stored"), v: t("presentation.activity_page.calls_calls_value", { calls: h.calls, value: bytesWord((h.indexBytes ?? 0) + (h.payloadBytes ?? 0)) }) });
   if (h?.policy) facts.push({ k: t("presentation.activity_page.kept_for"), v: t("presentation.activity_page.days_at_most_calls", { ttlDays: h.policy.ttlDays, most: h.policy.maxCalls.toLocaleString("en-US") }) });
-  const items: Button[] = [
-    trace.paused ? { label: trace.newCount > 0 ? t("presentation.activity_page.resume_new", { newCount: trace.newCount }) : t("presentation.activity_page.resume"), icon: "debug-continue", action: "ui.trace.live", target: "resume", primary: true } : { label: t("presentation.activity_page.pause_display"), icon: "debug-pause", action: "ui.trace.live", target: "pause" },
-    { label: t("presentation.activity_page.capture_settings"), icon: "settings-gear", action: "trace.configure" },
-    { label: t("common.export"), icon: "export", action: "trace.export" },
-    { label: t("presentation.activity_page.clear_history"), icon: "trash", action: "trace.clear", danger: true },
-    { label: t("presentation.activity_page.open_live_log"), icon: "output", action: "audit.open" },
-  ];
   return [
-    { t: "facts", items: facts },
-    { t: "buttons", label: t("presentation.activity_page.activity_actions"), items },
-    { t: "text", small: true, text: t("presentation.activity_page.pausing_only_freezes_what_is_drawn") },
-  ];
-}
-
-function statusLabel(f: StatusFilter): string {
-  return f === "all" ? t("common.all") : f === "running" ? t("common.running") : f === "failed" ? t("presentation.activity_page.failed_or_unknown") : f === "denied" ? t("presentation.activity_page.refused") : t("common.completed");
-}
-
-function filters(trace: TraceView): Block[] {
-  const count = (f: StatusFilter): number | undefined => (f === "all" ? trace.counts.all : f === "running" ? trace.counts.running : f === "failed" ? trace.counts.failed : f === "denied" ? trace.counts.denied : undefined);
-  return [
-    { t: "filters", label: t("presentation.activity_page.scope"), items: [
-      { label: t("common.this_workspace"), action: "ui.trace.scope", target: "workspace", active: trace.scope === "workspace" },
-      { label: t("presentation.activity_page.all_workspaces"), action: "ui.trace.scope", target: "all", active: trace.scope === "all" },
-    ] },
-    { t: "filters", label: t("common.status"), items: STATUS_FILTERS.map((f) => { const c = count(f); return { label: statusLabel(f), ...(c === undefined ? {} : { count: c }), action: "ui.trace.status" as const, target: f, active: trace.status === f }; }) },
-    { t: "search", label: t("presentation.activity_page.search_calls_tool_caller_operation_agent"), value: trace.text },
+    { t: "toolbar", label: t("presentation.activity_page.call_history"), leadButtons: [{ label: t("presentation.activity_page.open_live_log"), icon: "output", action: "audit.open", link: true }], buttons: [{ label: t("presentation.activity_page.clear_history"), icon: "trash", action: "trace.clear", danger: true, link: true }] },
+    { t: "disclosure", summary: t("presentation.activity_page.recording_details"), blocks: [{ t: "facts", items: facts }, { t: "text", small: true, text: t("presentation.activity_page.pausing_only_freezes_what_is_drawn") }] },
   ];
 }
 
@@ -141,37 +132,111 @@ export function callerName(c: Pick<TraceCall, "principal" | "clientName">): stri
   return p;
 }
 
-function rowOf(c: TraceCall, now: number): GridRow {
+const two = (n: number): string => String(n).padStart(2, "0");
+const clock = (d: Date): string => `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
+
+/** One call as a row: metadata only, never its input or output. */
+function rowOf(c: TraceCall, today: boolean, selected: boolean): Row {
   const s = statusWord(c.status);
-  const cell = (text: string, extra: Partial<Cell> = {}): Cell => ({ text, ...extra });
+  const started = new Date(c.startedMs);
   const data = c.input.state === "captured" && c.output.state === "captured" ? t("presentation.activity_page.captured") : c.input.state === "disabled_by_policy" ? t("presentation.activity_page.metadata_only") : c.input.state === "omitted_sensitive" || c.output.state === "omitted_sensitive" ? t("presentation.activity_page.withheld") : c.input.state === "redacted" || c.output.state === "redacted" ? t("presentation.activity_page.masked") : captureWord(isOpen(c) ? c.input.state : c.output.state === "unavailable" ? c.input.state : c.output.state);
+  const title = plain(c.tool, 40) + (c.parentOperationId ? t("presentation.activity_page.from_eval") : "");
   return {
     id: c.spanId,
-    cells: [
-      cell(now - c.startedMs < 45_000 ? agoBare(0) : t("ui.oauth_flow.when_ago", { when: agoBare(now - c.startedMs) }), { strong: true }),
-      cell(plain(c.tool, 40) + (c.parentOperationId ? t("presentation.activity_page.from_eval") : "")),
-      cell(plain(c.agentId ? `${callerName(c)} / ${c.agentId}` : callerName(c), 50)),
-      cell(s.text, { icon: s.icon, tone: s.tone }),
-      cell(durationWord(c)),
-      cell(data),
-    ],
-    select: { label: t("common.details"), icon: "chevron-right", action: "ui.trace.select", target: c.spanId },
+    lead: today ? clock(started) : `${two(started.getMonth() + 1)}-${two(started.getDate())} ${clock(started)}`,
+    title,
+    text: `${plain(c.agentId ? `${callerName(c)} / ${c.agentId}` : callerName(c), 50)} · ${durationWord(c)} · ${data}`,
+    status: { label: s.text, tone: s.tone, icon: s.icon },
+    go: { label: title, action: "ui.trace.select", target: c.spanId },
+    selected,
   };
 }
 
-function excerptBlocks(label: string, kind: "input" | "output" | "error", c: TraceCall, ex: Excerpt | undefined, field: { state: string; bytes: number | null }): Block[] {
+/** Today's calls under their own label, the rest after them; the order is the feed's. */
+function callList(trace: TraceView, now: number): Block[] {
+  const label = t("presentation.activity_page.tool_calls");
+  if (trace.rows.length === 0) {
+    const empty = trace.loaded
+      ? (trace.text !== "" || trace.status !== "all" ? { title: t("presentation.activity_page.no_call_matches"), text: t("presentation.activity_page.nothing_in_the_history_matches_this") } : { title: t("presentation.activity_page.no_tool_calls_yet"), text: trace.health?.policy?.mode === "metadata_only" ? t("presentation.activity_page.calls_will_be_listed_here_as") : t("presentation.activity_page.calls_will_appear_here_as_they") })
+      : { title: t("common.loading"), text: t("presentation.activity_page.reading_the_history") };
+    return [{ t: "rows", label, items: [], empty }];
+  }
+  const day = new Date(now).toDateString();
+  const today: Row[] = [];
+  const earlier: Row[] = [];
+  for (const c of trace.rows) {
+    const isToday = new Date(c.startedMs).toDateString() === day;
+    (isToday ? today : earlier).push(rowOf(c, isToday, c.spanId === trace.selected));
+  }
+  const blocks: Block[] = [];
+  if (today.length > 0) blocks.push({ t: "heading", text: t("presentation.activity_page.today"), level: 2 }, { t: "rows", label, items: today });
+  if (earlier.length > 0) blocks.push({ t: "heading", text: t("presentation.activity_page.earlier"), level: 2 }, { t: "rows", label, items: earlier });
+  if (trace.total > trace.rows.length) blocks.push({ t: "text", small: true, text: t("common.showing_of", { count: trace.rows.length, total: trace.total }) });
+  if (trace.hasMore) blocks.push({ t: "buttons", label: t("presentation.activity_page.activity_actions"), items: [{ label: t("presentation.activity_page.load_older_calls"), icon: "arrow-down", action: "ui.trace.more", target: "older" }] });
+  return blocks;
+}
+
+/** A run's result is read further than an ordinary payload, and starts collapsed on screen. */
+const SHOWN_RUN = 64 * 1024;
+
+function excerptBlocks(label: string, kind: "input" | "output" | "error", c: TraceCall, ex: Excerpt | undefined, field: { state: string; bytes: number | null }, actions = true): Block[] {
   const blocks: Block[] = [];
   blocks.push({ t: "text", small: true, text: t("common.failure_detail", { failure: label, detail: captureWord(field.state) }) + (ex && ex.redactions > 0 ? t("presentation.activity_page.redactions_masked", { redactions: ex.redactions }) : "") });
   if (ex === undefined) {
     if (field.state === "captured" || field.state === "redacted" || field.state === "capped" || field.state === "partially_captured") blocks.push({ t: "text", small: true, text: t("common.loading") });
     return blocks;
   }
-  const shown = clip(ex.text, SHOWN_EXCERPT);
-  blocks.push({ t: "pre", label, text: shown.text });
+  const shown = clip(ex.text, c.tool === "execute" && kind !== "input" ? SHOWN_RUN : SHOWN_EXCERPT);
   const more = ex.truncated || shown.cut;
+  // Copy takes what is stored, not what is drawn.
+  blocks.push({ t: "pre", label, text: shown.text, ...(more || shown.text !== ex.text ? { copy: `${c.spanId}:${kind}` } : {}), ...(kind !== "input" ? { collapsible: true } : {}) });
   if (ex.originalBytes > ex.totalBytes) blocks.push({ t: "text", small: true, text: t("presentation.activity_page.stored_of_the_rest_was_cut", { stored: bytesWord(ex.totalBytes), value: bytesWord(ex.originalBytes) }) });
-  blocks.push({ t: "buttons", label: t("presentation.activity_page.payload_actions"), items: [{ label: more ? t("presentation.activity_page.open_full_text", { value: bytesWord(ex.totalBytes) }) : t("presentation.activity_page.open_in_editor"), icon: "go-to-file", action: "trace.openPayload", target: `${c.spanId}:${kind}` }] });
+  if (actions) blocks.push({ t: "buttons", label: t("presentation.activity_page.payload_actions"), items: [{ label: more ? t("presentation.activity_page.open_full_text", { value: bytesWord(ex.totalBytes) }) : t("presentation.activity_page.open_in_editor"), icon: "go-to-file", action: "trace.openPayload", target: `${c.spanId}:${kind}` }] });
   return blocks;
+}
+
+const LANGUAGES = { js: { id: "javascript", name: "JavaScript" }, ts: { id: "typescript", name: "TypeScript" }, py: { id: "python", name: "Python" } } as const;
+
+/** The code a Code Mode run was given, then what it returned. Nothing is shown as source unless the whole input was stored. */
+function sourceBlocks(trace: TraceView, d: NonNullable<TraceView["detail"]>): Block[] {
+  const c = d.call;
+  const stored = (kind: "input" | "output" | "error") => d.payloads.find((p) => p.kind === kind);
+  const ex = trace.excerpts.input;
+  const cell = ex === undefined || ex.truncated ? undefined : codeCell(c.tool, ex.text);
+  const blocks: Block[] = [{ t: "facts", items: [
+    ...(cell ? [{ k: t("presentation.activity_page.runtime"), v: cell.runtime }, { k: t("presentation.activity_page.session"), v: cell.persistent ? plain(cell.session, 64) : t("presentation.activity_page.throw_away_kernel") }] : []),
+    { k: t("common.status"), v: t("presentation.activity_page.text_value", { text: statusWord(c.status).text, value: durationWord(c) }) },
+    { k: t("presentation.activity_page.reached_codemcp_through"), v: ingressWord(c.ingress) },
+    { k: t("presentation.activity_page.input"), v: captureWord(c.input.state) },
+    { k: t("presentation.activity_page.output"), v: captureWord(c.output.state) },
+  ] }];
+  if (cell && ex && (ex.state === "redacted" || ex.redactions > 0)) blocks.push({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.activity_page.secrets_are_masked_in_this_source"), text: t("presentation.activity_page.it_is_the_stored_copy_not") });
+  const open: Button[] = [];
+  if (cell) open.push({ label: t("presentation.activity_page.open_code"), icon: "go-to-file", action: "trace.openPayload", target: `${c.spanId}:code` });
+  if (stored("input")) open.push({ label: t("presentation.activity_page.open_input_json"), icon: "code", action: "trace.openPayload", target: `${c.spanId}:input` });
+  if (stored("output")) open.push({ label: t("presentation.activity_page.open_output_json"), icon: "code", action: "trace.openPayload", target: `${c.spanId}:output` });
+  if (open.length > 0) blocks.push({ t: "buttons", label: t("presentation.activity_page.payload_actions"), items: open });
+  if (cell) {
+    const language = LANGUAGES[cell.language];
+    const text = visible(cell.code);
+    // Masking can remove a delimiter, so a masked copy cannot be scanned with certainty.
+    const masked = ex !== undefined && (ex.state === "redacted" || ex.redactions > 0);
+    const preview = masked ? { text: cell.code, folded: 0 } : foldLiterals(cell.code, cell.language, (count) => t("presentation.activity_page.characters_folded", { count }));
+    blocks.push({ t: "source", label: t("presentation.activity_page.source"), title: language.name, language: language.id, text, folded: preview.folded, ...(preview.folded > 0 ? { preview: visible(preview.text) } : {}), ...(text !== cell.code ? { copy: `${c.spanId}:code` } : {}) });
+  } else if (ex === undefined && stored("input")) blocks.push({ t: "text", small: true, text: t("common.loading") });
+  else blocks.push({ t: "text", text: t("presentation.activity_page.no_source_is_shown_because_the", { state: captureWord(c.input.state) }) });
+  blocks.push({ t: "heading", text: t("presentation.activity_page.result"), level: 2 });
+  blocks.push(...excerptBlocks(t("presentation.activity_page.output"), "output", c, trace.excerpts.output, c.output, false));
+  if (trace.excerpts.output?.truncated) blocks.push({ t: "text", small: true, text: t("presentation.activity_page.only_the_beginning_is_shown_here") });
+  const error = stored("error");
+  if (error) blocks.push(...excerptBlocks(t("common.error"), "error", c, trace.excerpts.error, { state: error.state, bytes: null }));
+  blocks.push(...childCalls(d));
+  return blocks;
+}
+
+function childCalls(d: NonNullable<TraceView["detail"]>): Block[] {
+  if (d.children.length === 0) return [];
+  return [{ t: "list", label: t("presentation.activity_page.calls_made_by_this_call"), items: d.children.slice(0, 50).map((k) => { const ks = statusWord(k.status); return { id: k.spanId, title: plain(k.tool, 50), subtitle: t("presentation.activity_page.text_value", { text: ks.text, value: durationWord(k) }), status: { label: ks.text, tone: ks.tone, icon: ks.icon }, select: { label: t("common.details"), icon: "chevron-right", action: "ui.trace.select" as const, target: k.spanId } }; }) }];
 }
 
 function overview(st: UiState, trace: TraceView, d: NonNullable<TraceView["detail"]>): Block[] {
@@ -206,7 +271,7 @@ function overview(st: UiState, trace: TraceView, d: NonNullable<TraceView["detai
   if (resourceLog && resourceLog.id !== log?.id) actions.push(openLogButton(resourceLog));
   if (c.operationId && (isOpen(c) || c.resourceId)) actions.push({ label: t("ui.operations_flow.open_operations"), icon: "list-flat", route: "operations" });
   if (actions.length > 0) blocks.push({ t: "buttons", label: t("presentation.activity_page.call_actions"), items: actions });
-  if (d.children.length > 0) blocks.push({ t: "list", label: t("presentation.activity_page.calls_made_by_this_call"), items: d.children.slice(0, 50).map((k) => { const ks = statusWord(k.status); return { id: k.spanId, title: plain(k.tool, 50), subtitle: t("presentation.activity_page.text_value", { text: ks.text, value: durationWord(k) }), status: { label: ks.text, tone: ks.tone, icon: ks.icon }, select: { label: t("common.details"), icon: "chevron-right", action: "ui.trace.select" as const, target: k.spanId } }; }) });
+  blocks.push(...childCalls(d));
   void trace;
   return blocks;
 }
@@ -255,11 +320,12 @@ function detail(st: UiState, trace: TraceView): Block[] {
   if (trace.detailError !== undefined) return [{ t: "banner", tone: "warn", icon: "warning", title: t("presentation.activity_page.could_not_load_this_call"), text: plain(trace.detailError, 160) }];
   const d = trace.detail;
   if (d === undefined) return [{ t: "text", text: t("common.loading") }];
-  const tabLabel = (x: TraceTab): string => x === "overview" ? t("common.overview") : x === "input" ? t("presentation.activity_page.input") : x === "output" ? t("presentation.activity_page.output") : x === "changes" ? t("presentation.activity_page.changes") : x === "timeline" ? t("presentation.activity_page.timeline") : t("presentation.activity_page.artifacts");
+  const tabLabel = (x: TraceTab): string => x === "source" ? t("presentation.activity_page.source") : x === "overview" ? t("common.overview") : x === "input" ? t("presentation.activity_page.input") : x === "output" ? t("presentation.activity_page.output") : x === "changes" ? t("presentation.activity_page.changes") : x === "timeline" ? t("presentation.activity_page.timeline") : t("presentation.activity_page.artifacts");
   const blocks: Block[] = [
-    { t: "filters", tabs: true, label: t("presentation.activity_page.call_details"), items: TRACE_TABS.map((x) => ({ label: tabLabel(x), action: "ui.trace.tab" as const, target: x, active: trace.tab === x })) },
+    { t: "filters", tabs: true, label: t("presentation.activity_page.call_details"), items: TRACE_TABS.filter((x) => x !== "source" || d.call.tool === "execute").map((x) => ({ label: tabLabel(x), action: "ui.trace.tab" as const, target: x, active: trace.tab === x })) },
   ];
   switch (trace.tab) {
+    case "source": blocks.push(...sourceBlocks(trace, d)); break;
     case "overview": blocks.push(...overview(st, trace, d)); break;
     case "input": blocks.push(...excerptBlocks(t("presentation.activity_page.input"), "input", d.call, trace.excerpts.input, d.call.input), { t: "text", small: true, text: t("presentation.activity_page.this_is_what_the_ai_client") }); break;
     case "output": {
@@ -276,20 +342,16 @@ function detail(st: UiState, trace: TraceView): Block[] {
   return blocks;
 }
 
-/** The explorer: summary, live controls, filters, the paged list and the details of the selected call. */
+/** Capture settings belong beside the page title. */
+export function activityHead(): PageHead {
+  return { buttons: [{ label: t("presentation.activity_page.capture_settings"), icon: "settings-gear", action: "trace.configure" }] };
+}
+
+/** The explorer: filters and live controls, the calls as rows, then the live log and clearing. */
 export function traceExplorer(st: UiState): Block[] {
   const tunnel = st.trace;
   if (tunnel === undefined) return [{ t: "banner", tone: "neutral", icon: "sync", title: t("presentation.activity_page.call_history"), text: t("presentation.activity_page.the_gateway_has_not_answered_yet") }];
-  const blocks: Block[] = [...header(tunnel), ...controls(tunnel), ...filters(tunnel)];
-  if (tunnel.stream === "unavailable") return blocks;
-  const rows = tunnel.rows.map((c) => rowOf(c, st.now));
-  const list: Block[] = [
-    { t: "grid", label: t("presentation.activity_page.tool_calls"), nowrap: true, head: [t("presentation.activity_page.when"), t("presentation.activity_page.tool"), t("common.caller"), t("common.status"), t("presentation.activity_page.duration"), t("presentation.activity_page.data")], rows, remote: { total: tunnel.total, more: { label: t("presentation.activity_page.load_older_calls"), icon: "arrow-down", action: "ui.trace.more", target: "older" } }, empty: tunnel.loaded
-      ? (tunnel.text !== "" || tunnel.status !== "all" ? { title: t("presentation.activity_page.no_call_matches"), text: t("presentation.activity_page.nothing_in_the_history_matches_this") } : { title: t("presentation.activity_page.no_tool_calls_yet"), text: tunnel.health?.policy?.mode === "metadata_only" ? t("presentation.activity_page.calls_will_be_listed_here_as") : t("presentation.activity_page.calls_will_appear_here_as_they") })
-      : { title: t("common.loading"), text: t("presentation.activity_page.reading_the_history") } },
-  ];
-  blocks.push(...list);
-  return blocks;
+  return [...header(tunnel), ...controls(tunnel), ...(tunnel.stream === "unavailable" ? [] : callList(tunnel, st.now)), ...footer(tunnel)];
 }
 
 /** The details tab of one call: its own page; the feed holds the call chosen for it. */

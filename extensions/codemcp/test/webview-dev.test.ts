@@ -7,7 +7,7 @@ const view: DecisionView = {
   page: "approval", title: "Run <b>?", sections: [{ kind: "code", heading: "h", text: "</script><script>alert(1)</script>", diff: false }],
   actions: { deny: { label: "Deny" } }, countdown: { before: "", after: "", initial: "1s", expiresAtUnixMs: 1 }, footer: "", labels: { highRisk: "", askedFor: "" },
 };
-const ctx = { cspSource: "vscode-resource:", css: "c.css", icons: "i.css", js: "p.js", nonce: "NONCE" };
+const ctx = { cspSource: "vscode-resource:", css: "c.css", js: "p.js", nonce: "NONCE" };
 
 describe("webview dev origin", () => {
   it("accepts only a plain http loopback origin with a port", () => {

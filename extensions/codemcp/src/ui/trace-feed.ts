@@ -7,7 +7,8 @@
 // Free of `vscode` so the rules are testable.
 
 export type StreamState = "idle" | "connecting" | "live" | "reconnecting" | "disconnected" | "unavailable";
-export const TRACE_TABS = ["overview", "input", "output", "changes", "timeline", "artifacts"] as const;
+/** `source` exists only for a Code Mode run (`execute`), where it is the tab a call opens on. */
+export const TRACE_TABS = ["source", "overview", "input", "output", "changes", "timeline", "artifacts"] as const;
 export type TraceTab = (typeof TRACE_TABS)[number];
 export const isTraceTab = (v: unknown): v is TraceTab => typeof v === "string" && (TRACE_TABS as readonly string[]).includes(v);
 export const STATUS_FILTERS = ["all", "running", "failed", "denied", "completed"] as const;
@@ -78,6 +79,10 @@ const MAX_ROWS = 5000;
 /** Calls read per request: the newest 100 up front, and 100 more each time the person pages past what is loaded. */
 const PAGE = 100;
 const EXCERPT = 4096;
+/** A Code Mode run shows more of its result, and its input whole (the code is at most 64 KiB; the cap is for debug capture). */
+const RUN_EXCERPT = 64 * 1024;
+const SOURCE_PAGE = 256 * 1024;
+const SOURCE_MAX = 1024 * 1024;
 const OPEN = new Set(["received", "awaiting_approval", "dispatched", "running"]);
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
@@ -138,7 +143,8 @@ export class TraceFeed {
   private next: number | undefined;
   private loaded = false;
   private selected: string | undefined;
-  private tab: TraceTab = "overview";
+  /** The tab the user picked for the selected call; unset: the call's own default. */
+  private tab: TraceTab | undefined;
   private detail: TraceDetail | undefined;
   private detailError: string | undefined;
   private excerpts: TraceView["excerpts"] = {};
@@ -179,7 +185,7 @@ export class TraceFeed {
     return {
       stream: this.stream, paused: this.paused, newCount: this.newCount, gap: this.gap, scope: this.scope, text: this.text, status: this.status,
       rows: f ? f.rows : this.rows, total: f ? f.total : this.total, counts: f ? f.counts : this.counts, hasMore: this.next !== undefined, loaded: this.loaded,
-      selected: this.selected, tab: this.tab, detail: this.detail, detailError: this.detailError, excerpts: this.excerpts, live: this.live, health: this.health, error: this.error,
+      selected: this.selected, tab: this.tab ?? (this.detail?.call.tool === "execute" ? "source" : "overview"), detail: this.detail, detailError: this.detailError, excerpts: this.excerpts, live: this.live, health: this.health, error: this.error,
     };
   }
 
@@ -430,6 +436,7 @@ export class TraceFeed {
     this.detail = undefined;
     this.detailError = undefined;
     this.excerpts = {};
+    this.tab = undefined;
     this.stopTail();
     this.emit();
     if (this.selected !== undefined) void this.loadDetail();
@@ -489,11 +496,26 @@ export class TraceFeed {
       this.detailError = undefined;
       this.emit();
       const excerpts: TraceView["excerpts"] = {};
+      const run = call.tool === "execute";
       for (const p of payloads) {
         if (p.kind !== "input" && p.kind !== "output" && p.kind !== "error") continue;
-        const x = await this.d.request("trace.payload", { spanId: span, kind: p.kind, offset: 0, maxBytes: EXCERPT }).catch(() => undefined);
+        // The code of a run is only extracted from its whole input, so that one is read to the end.
+        const whole = run && p.kind === "input";
+        const maxBytes = whole ? SOURCE_PAGE : run ? RUN_EXCERPT : EXCERPT;
+        let x = await this.d.request("trace.payload", { spanId: span, kind: p.kind, offset: 0, maxBytes }).catch(() => undefined);
         if (this.selected !== span) return;
-        if (x) excerpts[p.kind] = { text: str(x["text"]) ?? "", truncated: x["eof"] !== true, state: str(x["state"]) ?? "", totalBytes: num(x["totalBytes"]) ?? 0, originalBytes: num(x["originalBytes"]) ?? 0, redactions: num(x["redactions"]) ?? 0 };
+        if (!x) continue;
+        let text = str(x["text"]) ?? "";
+        let at = 0;
+        while (whole && x["eof"] !== true && (num(x["nextOffset"]) ?? 0) > at && (num(x["nextOffset"]) ?? 0) < SOURCE_MAX) {
+          at = num(x["nextOffset"])!;
+          const more: Record<string, unknown> | undefined = await this.d.request("trace.payload", { spanId: span, kind: p.kind, offset: at, maxBytes }).catch(() => undefined);
+          if (this.selected !== span) return;
+          if (!more) break;
+          x = more;
+          text += str(x["text"]) ?? "";
+        }
+        excerpts[p.kind] = { text, truncated: x["eof"] !== true, state: str(x["state"]) ?? "", totalBytes: num(x["totalBytes"]) ?? 0, originalBytes: num(x["originalBytes"]) ?? 0, redactions: num(x["redactions"]) ?? 0 };
       }
       this.excerpts = excerpts;
       if (this.tab === "output" && this.live === undefined) void this.startTail();

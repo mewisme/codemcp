@@ -24,6 +24,7 @@ export interface RebindModel {
   identity: string;
   clientId: string;
   workspace: string;
+  workspaceName: string;
   /** The grant had a workspace of its own (otherwise it was approved before workspaces were recorded). */
   hadWorkspace: boolean;
   scopes: { word: string; help: string; high: boolean }[];
@@ -39,6 +40,7 @@ export function rebindModel(req: RebindRequest, where: Where, now: number): Rebi
     identity: shown(identityLabel(req.client.identity, shown(req.client.host, 100)), 160),
     clientId: shown(req.client.id, 300),
     workspace: `${shown(where.workspace, 120)} — ${shown(where.remote, 80)}`,
+    workspaceName: shown(where.workspace, 120),
     hadWorkspace: req.fromWorkspace !== "",
     scopes: req.scopes.map((s) => { const i = scopeInfo(s); return { word: i.word, help: i.help, high: i.high }; }),
     expiresAtUnixMs: req.expiresAtUnixMs,
@@ -61,6 +63,8 @@ export function rebindView(m: RebindModel): DecisionView {
   return {
     page: "oauth-rebind",
     title: m.title,
+    workspace: m.workspaceName,
+    note: t("ui.oauth_rebind.nothing_granted_yet"),
     lead: m.hadWorkspace
       ? t("ui.oauth_rebind.this_connection_was_approved_for_another")
       : t("ui.oauth_rebind.this_connection_has_no_workspace_of"),

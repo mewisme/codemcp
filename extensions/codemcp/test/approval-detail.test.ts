@@ -3,7 +3,7 @@ import { modelOf, offered, pageCtx, said, shellOf } from "./support/decision.js"
 import { createHash } from "node:crypto";
 import { ProtocolError } from "@codemcp/protocol";
 import {
-  DecisionGate, MAX_SUBJECT_BYTES, createApprovalPrompt, detailHtml, detailModel, validateSubject,
+  DecisionGate, MAX_SUBJECT_BYTES, createApprovalPrompt, detailHtml, detailModel, detailView, validateSubject,
   type ApprovalUi, type DetailModel, type PromptDeps,
 } from "../src/ui/approval-detail.js";
 import { SnapshotRegistry, type PreviewTarget } from "../src/ui/approval-preview.js";
@@ -606,5 +606,17 @@ describe("a request from a managed child agent", () => {
     a.st.current = false;
     expect(await a.prompt(MANAGED(), signal())).toBe("deny");
     expect(asked).toBe(0);
+  });
+});
+
+describe("the approval page shows identical code once", () => {
+  const code = "console.log(1)\n  // two";
+  const blocks = (summaryCode: string) => detailView({
+    title: "Review command", sentence: "s", workspaceName: "demo", facts: [], summary: ["Runtime: bun", `Code:\n${summaryCode}`], subject: undefined, sessionScope: null,
+    exact: { heading: "Exact code", text: code }, previews: [], notes: [], expiresAtUnixMs: 0, remainingText: "1 s",
+  }).sections.flatMap((s) => (s.kind === "code" ? [s.text] : []));
+  it("drops a summary copy only when it is the same character for character", () => {
+    expect(blocks(code)).toEqual([code]);
+    expect(blocks(`${code} `)).toEqual([code, `${code} `]);
   });
 });

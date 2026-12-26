@@ -6,12 +6,13 @@
 // gateway is neutralised before it is put in a message.
 import { t } from "../i18n.js";
 import {
-  BUDGET_KEYS, BUDGET_LABEL, FAMILIES, MAX_ACCOUNT_REQUESTS, MAX_ENDPOINTS, MAX_WORKLOAD_MODELS, FAMILY_LABEL, FANOUT_LABEL, FANOUT_MODES, MAX_PATH_DENY, PROVIDER_PRESETS, WORKLOADS, WORKLOAD_LABEL, parseDiscovered, parseEndpointTest,
-  termsFor, validateConnectorName, validateAccountLabel, validateHeaderName, validateBaseUrl, validateEndpointId, validateModelId, validatePathPattern, validateSecret, validateWholeNumber,
+  BUDGET_KEYS, BUDGET_LABEL, MAX_ACCOUNT_REQUESTS, FANOUT_LABEL, FANOUT_MODES, MAX_PATH_DENY, WORKLOADS, parseDiscovered, parseEndpointTest,
+  termsFor, validateConnectorName, validateAccountLabel, validateHeaderName, validateBaseUrl, validateModelId, validatePathPattern, validateSecret, validateWholeNumber,
   EFFORT_CEILINGS, MODEL_TIERS,
-  type BackendInfo, type Budget, type BudgetKey, type Endpoint, type EndpointModel, type EndpointsState, type Family, type ModelRef, type ProviderPreset, type Workload,
+  type BackendInfo, type Budget, type BudgetKey, type Endpoint, type EndpointAccount, type EndpointModel, type EndpointsState,
 } from "./backends.js";
-import { keyOfAccount, type EndpointCredentials } from "./endpoint-credentials.js";
+import { destinationOf, keyOfAccount, type EndpointCredentials } from "./endpoint-credentials.js";
+import { askKey, normalizedUrl } from "./profile-flow.js";
 import { MAX_AGENTS_LIMIT } from "./managed.js";
 import type { UiState } from "./models.js";
 import { shown } from "./oauth-consent.js";
@@ -38,16 +39,15 @@ export interface BackendsFlowDeps {
   state(): UiState;
   /** Fetches the managed status and the endpoint list so a decision is made on current facts. */
   refresh(): Promise<void>;
-  credentials: Pick<EndpointCredentials, "setKey" | "setHeaderValue" | "removeKey" | "removeHeaderValue" | "dropEndpoint">;
+  credentials: Pick<EndpointCredentials, "storeKey" | "deliverKey" | "setHeaderValue" | "removeKey" | "removeHeaderValue" | "dropEndpoint" | "retryCleanup">;
 }
 
 const backendLabel = (b: BackendInfo): string => providerName(b.id);
-const reasonOf = (e: unknown): string => shown(e instanceof Error ? e.message : t("ui.managed_flow.the_request_failed"), 240);
-const DEFAULT_TIMEOUT_MS = 120_000;
+export const reasonOf = (e: unknown): string => shown(e instanceof Error ? e.message : t("ui.managed_flow.the_request_failed"), 240);
 const DEFAULT_CONCURRENCY = 4;
 
 /** Sends one gateway request; a refusal is shown as what the gateway said and nothing changes. Returns the answer, or `undefined` after a refusal. */
-async function call(d: BackendsFlowDeps, method: string, payload: Record<string, unknown>, failure: string): Promise<Record<string, unknown> | undefined> {
+export async function call(d: BackendsFlowDeps, method: string, payload: Record<string, unknown>, failure: string): Promise<Record<string, unknown> | undefined> {
   try {
     const out = await d.gateway(method, payload);
     await d.refresh();
@@ -65,7 +65,7 @@ async function facts(d: BackendsFlowDeps): Promise<{ backends: BackendInfo[]; co
   return { backends: m?.backends ?? [], core: m?.config };
 }
 
-async function endpointsOf(d: BackendsFlowDeps): Promise<EndpointsState | undefined> {
+export async function endpointsOf(d: BackendsFlowDeps): Promise<EndpointsState | undefined> {
   await d.refresh();
   const e = d.state().endpoints;
   if (e === undefined) d.ui.warn(t("ui.backends_flow.the_gateway_has_not_reported_the_model_endpoints"));
@@ -148,7 +148,7 @@ export async function setBackendConcurrency(d: BackendsFlowDeps, id: string | un
   const b = await webBackend(d, id, t("ui.backends_flow.set_how_many_agents_a_backend_runs_at_once"));
   if (!b) return;
   const picked = await d.ui.choose<number>(t("ui.backends_flow.backend_agents_at_once", { backend: backendLabel(b) }), t("ui.managed_flow.choose_how_many_may_run_at"), Array.from({ length: MAX_AGENTS_LIMIT }, (_, i): Choice<number> => ({
-    label: String(i + 1), description: i + 1 === b.config.maxAgents ? t("ui.browser_settings.current") : "", detail: i === 0 ? t("ui.managed_flow.one_at_a_time") : t("ui.managed_flow.up_to_chat_tabs_at_once", { value: i + 1 }), value: i + 1,
+    label: String(i + 1), selected: i + 1 === b.config.maxAgents, description: i + 1 === b.config.maxAgents ? t("ui.browser_settings.current") : "", detail: i === 0 ? t("ui.managed_flow.one_at_a_time") : t("ui.managed_flow.up_to_chat_tabs_at_once", { value: i + 1 }), value: i + 1,
   })));
   if (picked === undefined) return;
   if (picked === b.config.maxAgents) { d.ui.info(t("ui.managed_flow.that_is_already_the_limit")); return; }
@@ -161,7 +161,7 @@ export async function setModelCeiling(d: BackendsFlowDeps, id: string | undefine
   if (!b) return;
   const current = b.config.maxModelTier ?? 3;
   const detail = { 1: t("ui.backends_flow.tier_small"), 2: t("ui.backends_flow.tier_everyday"), 3: t("ui.backends_flow.tier_balanced"), 4: t("ui.backends_flow.tier_flagship") } as const;
-  const picked = await d.ui.choose<number>(t("ui.backends_flow.backend_model_ceiling", { backend: backendLabel(b) }), t("ui.backends_flow.choose_the_most_capable_model_a_spawn_may_pick"), MODEL_TIERS.map((n): Choice<number> => ({ label: String(n), description: n === current ? t("ui.browser_settings.current") : "", detail: detail[n], value: n })));
+  const picked = await d.ui.choose<number>(t("ui.backends_flow.backend_model_ceiling", { backend: backendLabel(b) }), t("ui.backends_flow.choose_the_most_capable_model_a_spawn_may_pick"), MODEL_TIERS.map((n): Choice<number> => ({ label: String(n), selected: n === current, description: n === current ? t("ui.browser_settings.current") : "", detail: detail[n], value: n })));
   if (picked === undefined) return;
   if (picked === current) { d.ui.info(t("ui.managed_flow.that_is_already_the_limit")); return; }
   if ((await call(d, "managed.configure", { backend: b.id, patch: { maxModelTier: picked } }, t("ui.managed_flow.the_limit_was_not_changed"))) !== undefined) d.ui.info(t("ui.backends_flow.backend_model_ceiling_is", { backend: shown(b.id, 64), value: picked }));
@@ -172,7 +172,7 @@ export async function setEffortCeiling(d: BackendsFlowDeps, id: string | undefin
   const b = await webBackend(d, id, t("ui.backends_flow.set_the_effort_ceiling_of_a_backend"));
   if (!b) return;
   const current = b.config.maxEffort === "" ? "high" : b.config.maxEffort;
-  const picked = await d.ui.choose<string>(t("ui.backends_flow.backend_effort_ceiling", { backend: backendLabel(b) }), t("ui.backends_flow.choose_the_highest_effort_a_spawn_may_pick"), EFFORT_CEILINGS.map((e): Choice<string> => ({ label: e, description: e === current ? t("ui.browser_settings.current") : "", detail: e === "high" ? t("ui.backends_flow.effort_default") : "", value: e })));
+  const picked = await d.ui.choose<string>(t("ui.backends_flow.backend_effort_ceiling", { backend: backendLabel(b) }), t("ui.backends_flow.choose_the_highest_effort_a_spawn_may_pick"), EFFORT_CEILINGS.map((e): Choice<string> => ({ label: e, selected: e === current, description: e === current ? t("ui.browser_settings.current") : "", detail: e === "high" ? t("ui.backends_flow.effort_default") : "", value: e })));
   if (picked === undefined) return;
   if (picked === current) { d.ui.info(t("ui.managed_flow.that_is_already_the_limit")); return; }
   if ((await call(d, "managed.configure", { backend: b.id, patch: { maxEffort: picked } }, t("ui.managed_flow.the_limit_was_not_changed"))) !== undefined) d.ui.info(t("ui.backends_flow.backend_effort_ceiling_is", { backend: shown(b.id, 64), value: picked }));
@@ -215,7 +215,7 @@ const ceilingText = (c: readonly string[]): string => (c.length === 5 ? t("ui.ba
 export async function setScopeCeiling(d: BackendsFlowDeps, id: string | undefined): Promise<void> {
   const b = await pickBackend(d, id, t("ui.backends_flow.set_the_scope_limit_of_a_backend"), (x) => x.kind === "native");
   if (!b) return;
-  const picked = await d.ui.choose<string[]>(t("ui.backends_flow.scope_limit_of_backend", { backend: shown(b.id, 64) }), t("ui.backends_flow.the_most_an_agent_on_this_backend_may_be_given"), CEILINGS.map((c) => ({ label: ceilingText(c), description: c.join(" · ") === b.scopeCeiling.join(" · ") ? t("ui.backends_flow.current") : "", value: c })));
+  const picked = await d.ui.choose<string[]>(t("ui.backends_flow.scope_limit_of_backend", { backend: shown(b.id, 64) }), t("ui.backends_flow.the_most_an_agent_on_this_backend_may_be_given"), CEILINGS.map((c) => ({ label: ceilingText(c), selected: c.join(" · ") === b.scopeCeiling.join(" · "), description: c.join(" · ") === b.scopeCeiling.join(" · ") ? t("ui.backends_flow.current") : "", value: c })));
   if (picked === undefined) return;
   const widening = picked.some((s) => (s === "execute" || s === "network" || s === "control") && !b.scopeCeiling.includes(s));
   if (widening && !(await d.ui.confirm(t("ui.backends_flow.let_agents_on_backend_do_more", { backend: shown(b.id, 64) }), t("ui.backends_flow.agents_on_this_backend_may_now_be_given", { scopes: ceilingText(picked) }), t("ui.backends_flow.allow_this")))) return;
@@ -246,7 +246,7 @@ export async function setMaxAgents(d: BackendsFlowDeps): Promise<void> {
 
 export async function setFanout(d: BackendsFlowDeps): Promise<void> {
   const { core } = await facts(d);
-  const mode = await d.ui.choose<string>(t("ui.backends_flow.helper_agents"), t("ui.backends_flow.whether_an_agent_may_start_helper_agents"), FANOUT_MODES.map((m) => ({ label: FANOUT_LABEL(m), description: m === core?.fanoutMode ? t("ui.backends_flow.current") : "", value: m })));
+  const mode = await d.ui.choose<string>(t("ui.backends_flow.helper_agents"), t("ui.backends_flow.whether_an_agent_may_start_helper_agents"), FANOUT_MODES.map((m) => ({ label: FANOUT_LABEL(m), selected: m === core?.fanoutMode, description: m === core?.fanoutMode ? t("ui.backends_flow.current") : "", value: m })));
   if (mode === undefined) return;
   await call(d, "managed.configure", { patch: { fanoutMode: mode } }, t("ui.backends_flow.the_setting_was_not_changed"));
 }
@@ -291,11 +291,16 @@ const wireModel = (m: EndpointModel): Record<string, unknown> => ({
   source: m.source,
   ...(m.contextWindow !== null ? { contextWindow: m.contextWindow } : {}),
   ...(m.maxOutput !== null ? { maxOutput: m.maxOutput } : {}),
-  capabilities: { ...(m.capabilities.tools !== null ? { tools: m.capabilities.tools } : {}), ...(m.capabilities.images !== null ? { images: m.capabilities.images } : {}), ...(m.capabilities.thinking !== null ? { thinking: m.capabilities.thinking } : {}) },
+  capabilities: {
+    ...(m.capabilities.tools !== null ? { tools: m.capabilities.tools } : {}), ...(m.capabilities.images !== null ? { images: m.capabilities.images } : {}), ...(m.capabilities.thinking !== null ? { thinking: m.capabilities.thinking } : {}),
+    // Only levels the owner entered: what the provider said is the gateway's to keep.
+    ...(m.effort.from === "override" ? { effortLevels: m.effort.levels } : {}),
+  },
 });
 /** The non-secret fields of an endpoint, as `managed.endpoint.upsert` takes them. Header NAMES only; no value exists here. */
 const wireEndpoint = (e: Endpoint): Record<string, unknown> => ({
   id: e.id, label: e.label, family: e.family, baseUrl: e.baseUrl, timeoutMs: e.timeoutMs,
+  ...(e.anthropicVersion !== "" ? { anthropicVersion: e.anthropicVersion } : {}),
   headers: e.headers.map((h) => ({ name: h.name })),
   accounts: e.accounts.map((a) => ({ label: a.label, maxConcurrent: a.maxConcurrent })),
   // Only what you entered or changed: the models the provider lists are the gateway's own to keep.
@@ -306,7 +311,7 @@ async function upsert(d: BackendsFlowDeps, e: Endpoint, failure: string): Promis
   return (await call(d, "managed.endpoint.upsert", { endpoint: wireEndpoint(e) }, failure)) !== undefined;
 }
 
-async function pickEndpoint(d: BackendsFlowDeps, id: string | undefined, title: string): Promise<Endpoint | undefined> {
+export async function pickEndpoint(d: BackendsFlowDeps, id: string | undefined, title: string): Promise<Endpoint | undefined> {
   const s = await endpointsOf(d);
   if (!s) return undefined;
   if (id !== undefined) {
@@ -324,66 +329,6 @@ const splitTarget = (target: string): [string, string] | undefined => { const i 
 
 const secretPrompt = (what: string): { title: string; prompt: string; password: true; validate: typeof validateSecret } => ({ title: what, prompt: t("ui.backends_flow.it_is_kept_in_the_editor_s_secret_storage_and_never_shown_again"), password: true, validate: validateSecret });
 
-/** Asks for an API key and stores and sends it; says only what happened. */
-async function askKey(d: BackendsFlowDeps, endpoint: string, account: string): Promise<boolean> {
-  const value = await d.ui.input(secretPrompt(t("ui.backends_flow.api_key_for_account_on_endpoint", { account: shown(account, 32), endpoint: shown(endpoint, 48) })));
-  if (value === undefined) return false;
-  try { await d.credentials.setKey(endpoint, account, value); } catch (e) { d.ui.warn(reasonOf(e)); await d.refresh().catch(() => undefined); return false; }
-  await d.refresh();
-  const sent = d.state().endpoints?.endpoints.find((x) => x.id === endpoint)?.accounts.find((a) => a.label === account)?.hasKey === true;
-  d.ui.info(sent ? t("ui.backends_flow.the_key_was_saved_and_sent_to_the_gateway") : t("ui.backends_flow.the_key_was_saved_and_will_be_sent_when_the_gateway_is_attached"));
-  return true;
-}
-
-const DEFAULT_ACCOUNT = "main";
-type NewEndpoint = Pick<Endpoint, "id" | "label" | "family" | "baseUrl"> & { account: string };
-
-/** A known provider: nothing to type but the key. A second endpoint of the same provider gets the next free id. */
-function presetEndpoint(p: ProviderPreset, taken: ReadonlySet<string>): NewEndpoint {
-  let n = 1;
-  while (taken.has(n === 1 ? p.id : `${p.id}-${n}`)) n += 1;
-  return { id: n === 1 ? p.id : `${p.id}-${n}`, label: n === 1 ? p.label : `${p.label} ${n}`, family: p.family, baseUrl: p.baseUrl, account: DEFAULT_ACCOUNT };
-}
-
-async function askCustomEndpoint(d: BackendsFlowDeps, taken: ReadonlySet<string>): Promise<NewEndpoint | undefined> {
-  const family = await d.ui.choose<Family>(t("ui.backends_flow.add_a_model_endpoint"), t("ui.backends_flow.which_protocol_does_the_api_speak"), FAMILIES.map((f) => ({ label: FAMILY_LABEL(f), value: f })));
-  if (family === undefined) return undefined;
-  const id = await d.ui.input({ title: t("ui.backends_flow.name_the_endpoint"), prompt: t("ui.backends_flow.a_short_id_you_will_see_in_lists"), validate: (v) => validateEndpointId(v) ?? (taken.has(v.trim()) ? t("ui.backends_flow.an_endpoint_with_that_id_exists") : undefined) });
-  if (id === undefined) return undefined;
-  const baseUrl = await d.ui.input({ title: t("ui.backends_flow.address_of_the_api"), prompt: t("ui.backends_flow.the_base_address_for_example_https_api_example_com_v1"), validate: validateBaseUrl });
-  if (baseUrl === undefined) return undefined;
-  const account = await d.ui.input({ title: t("ui.backends_flow.first_account"), prompt: t("ui.backends_flow.a_label_for_the_first_account_a_key_is_asked_next"), value: DEFAULT_ACCOUNT, validate: validateAccountLabel });
-  if (account === undefined) return undefined;
-  return { id: id.trim(), label: id.trim(), family, baseUrl: baseUrl.trim(), account: account.trim() };
-}
-
-export async function addEndpoint(d: BackendsFlowDeps): Promise<void> {
-  const s = await endpointsOf(d);
-  if (!s) return;
-  if (s.endpoints.length >= MAX_ENDPOINTS) { d.ui.warn(t("ui.backends_flow.there_are_too_many_endpoints")); return; }
-  const taken = new Set(s.endpoints.map((e) => e.id));
-  const provider = await d.ui.choose<ProviderPreset | "custom">(t("ui.backends_flow.add_a_model_endpoint"), t("ui.backends_flow.choose_a_provider_or_enter_an_address"), [
-    ...PROVIDER_PRESETS.map((p): Choice<ProviderPreset | "custom"> => ({ label: p.label, description: p.baseUrl, value: p })),
-    { label: t("ui.backends_flow.other_provider"), description: t("ui.backends_flow.you_enter_the_protocol_and_the_address"), value: "custom" },
-  ]);
-  if (provider === undefined) return;
-  const chosen = provider === "custom" ? await askCustomEndpoint(d, taken) : presetEndpoint(provider, taken);
-  if (chosen === undefined) return;
-  const { account, ...rest } = chosen;
-  const wire: Endpoint = { ...rest, headers: [], accounts: [{ label: account, maxConcurrent: DEFAULT_CONCURRENCY, hasKey: false, health: { state: "healthy", untilMs: null, reason: "", inFlight: 0 } }], models: [], timeoutMs: DEFAULT_TIMEOUT_MS };
-  if (!(await upsert(d, wire, t("ui.backends_flow.the_endpoint_was_not_added")))) return;
-  d.ui.info(t("ui.backends_flow.endpoint_added", { endpoint: shown(wire.id, 48) }));
-  if (await askKey(d, wire.id, account)) await discoverModels(d, wire.id);
-}
-
-export async function removeEndpoint(d: BackendsFlowDeps, id: string | undefined): Promise<void> {
-  const e = await pickEndpoint(d, id, t("ui.backends_flow.remove_an_endpoint"));
-  if (!e) return;
-  if (!(await d.ui.confirm(t("ui.backends_flow.remove_the_endpoint_question", { endpoint: shown(e.id, 48) }), t("ui.backends_flow.its_accounts_models_and_the_keys_saved_in_this_editor_are_removed"), t("ui.backends_flow.remove_endpoint")))) return;
-  if ((await call(d, "managed.endpoint.remove", { id: e.id }, t("ui.backends_flow.the_endpoint_was_not_removed"))) === undefined) return;
-  try { await d.credentials.dropEndpoint(e); } catch (err) { d.ui.warn(reasonOf(err)); }
-  d.ui.info(t("ui.backends_flow.endpoint_removed", { endpoint: shown(e.id, 48) }));
-}
 
 /** Tests the endpoint (one request to the provider; nothing is sent to a model). */
 export async function testEndpoint(d: BackendsFlowDeps, id: string | undefined): Promise<void> {
@@ -439,6 +384,23 @@ const capabilityPresets = (): { label: string; caps: EndpointModel["capabilities
 const optionalNumber = (min: number, max: number) => (v: string): string | undefined => (v.trim() === "" ? undefined : validateWholeNumber(min, max)(v));
 const numberOrNull = (v: string): number | null => (v.trim() === "" ? null : Number(v.trim()));
 
+/** The effort levels typed by the owner: nothing typed means unknown, `none` means the model takes no effort. */
+function parseEffortInput(raw: string): EndpointModel["effort"] {
+  const v = raw.trim();
+  if (v === "") return { support: "unknown", levels: [], from: null };
+  if (v.toLowerCase() === "none") return { support: "unsupported", levels: [], from: "override" };
+  return { support: "levels", levels: [...new Set(v.split(",").map((x) => x.trim()).filter((x) => x !== ""))], from: "override" };
+}
+const validateEffortInput = (v: string): string | undefined => (v.length <= 256 && v.split(",").every((x) => x.trim().length <= 32) ? undefined : t("ui.backends_flow.use_a_short_word"));
+
+/** Asks for the levels of a model. A value the provider reported is shown but kept the provider's unless the owner changes it. */
+async function askEffort(d: BackendsFlowDeps, current: EndpointModel["effort"]): Promise<EndpointModel["effort"] | undefined> {
+  const shownValue = current.support === "unsupported" ? "none" : current.levels.join(", ");
+  const typed = await d.ui.input({ title: t("ui.profile_flow.effort_levels"), prompt: t("ui.profile_flow.comma_separated_levels_you_verified"), ...(shownValue !== "" ? { value: shownValue } : {}), validate: validateEffortInput });
+  if (typed === undefined) return undefined;
+  return typed.trim() === shownValue ? current : parseEffortInput(typed);
+}
+
 /** Registers a model the provider does not list (or lists wrongly): its id, its context window and what it can do. */
 export async function addModel(d: BackendsFlowDeps, id: string | undefined): Promise<void> {
   const e = await pickEndpoint(d, id, t("ui.backends_flow.add_a_model_to_an_endpoint"));
@@ -449,7 +411,9 @@ export async function addModel(d: BackendsFlowDeps, id: string | undefined): Pro
   if (window === undefined) return;
   const caps = await d.ui.choose<EndpointModel["capabilities"]>(t("ui.backends_flow.what_can_the_model_do"), t("ui.backends_flow.choose_what_this_model_supports"), capabilityPresets().map((p) => ({ label: p.label, value: p.caps })));
   if (caps === undefined) return;
-  const model: EndpointModel = { id: modelId.trim(), source: "manual", contextWindow: numberOrNull(window), maxOutput: null, capabilities: caps };
+  const effort = await askEffort(d, { support: "unknown", levels: [], from: null });
+  if (effort === undefined) return;
+  const model: EndpointModel = { id: modelId.trim(), source: "manual", contextWindow: numberOrNull(window), maxOutput: null, capabilities: caps, effort, accounts: [] };
   if (await upsert(d, { ...e, models: [...e.models, model] }, t("ui.backends_flow.the_model_was_not_added"))) d.ui.info(t("ui.backends_flow.model_added", { model: shown(model.id, 80) }));
 }
 
@@ -468,7 +432,9 @@ async function editModel(d: BackendsFlowDeps, e: Endpoint): Promise<void> {
   if (out === undefined) return;
   const caps = await d.ui.choose<EndpointModel["capabilities"]>(t("ui.backends_flow.what_can_the_model_do"), t("ui.backends_flow.choose_what_this_model_supports"), capabilityPresets().map((p) => ({ label: p.label, value: p.caps })));
   if (caps === undefined) return;
-  const next: EndpointModel = { ...m, contextWindow: numberOrNull(window), maxOutput: numberOrNull(out), capabilities: caps };
+  const effort = await askEffort(d, m.effort);
+  if (effort === undefined) return;
+  const next: EndpointModel = { ...m, source: m.source === "discovered" ? "override" : m.source, contextWindow: numberOrNull(window), maxOutput: numberOrNull(out), capabilities: caps, effort };
   if (await upsert(d, { ...e, models: e.models.map((x) => (x.id === m.id ? next : x)) }, t("ui.backends_flow.the_model_was_not_changed"))) d.ui.info(t("ui.backends_flow.model_changed", { model: shown(m.id, 80) }));
 }
 
@@ -479,12 +445,24 @@ async function removeModel(d: BackendsFlowDeps, e: Endpoint): Promise<void> {
   if (await upsert(d, { ...e, models: e.models.filter((x) => x.id !== m.id) }, t("ui.backends_flow.the_model_was_not_removed"))) d.ui.info(t("ui.backends_flow.model_removed", { model: shown(m.id, 80) }));
 }
 
+/** A key never follows a profile to another address: they are removed and asked for again. */
 async function setAddress(d: BackendsFlowDeps, e: Endpoint): Promise<void> {
   const url = await d.ui.input({ title: t("ui.backends_flow.address_of_the_api"), prompt: t("ui.backends_flow.the_base_address_for_example_https_api_example_com_v1"), value: e.baseUrl, validate: validateBaseUrl });
-  if (url === undefined || url.trim() === e.baseUrl) return;
-  const sendsKeys = e.accounts.some((a) => a.hasKey) || e.headers.some((h) => h.hasSecret);
-  if (sendsKeys && !(await d.ui.confirm(t("ui.backends_flow.send_the_keys_to_a_new_address_question"), t("ui.backends_flow.the_keys_and_header_values_of_this_endpoint_are_sent_to_the_new_address", { address: shown(url.trim(), 200) }), t("ui.backends_flow.send_keys_to_the_new_address")))) return;
-  if (await upsert(d, { ...e, baseUrl: url.trim() }, t("ui.backends_flow.the_address_was_not_changed"))) d.ui.info(t("ui.backends_flow.the_address_was_changed"));
+  if (url === undefined || normalizedUrl(url) === normalizedUrl(e.baseUrl)) return;
+  const keyed = e.accounts.filter((a) => a.hasKey || d.state().endpointSecrets?.saved.includes(keyOfAccount(e.id, a.label)) === true);
+  const headers = e.headers.filter((h) => h.hasSecret);
+  if ((keyed.length > 0 || headers.length > 0) && !(await d.ui.confirm(t("ui.profile_flow.move_the_profile_to_a_new_address_question"), t("ui.profile_flow.its_keys_are_removed_and_you_enter_them_again", { address: shown(url.trim(), 200) }), t("ui.profile_flow.change_address_and_remove_keys")))) return;
+  if (!(await upsert(d, { ...e, baseUrl: url.trim() }, t("ui.backends_flow.the_address_was_not_changed")))) return;
+  const left = await d.credentials.dropEndpoint(e);
+  if (left > 0) d.ui.warn(t("ui.profile_flow.removed_but_secrets_remain", { count: left }));
+  d.ui.info(t("ui.backends_flow.the_address_was_changed"));
+  for (const a of keyed) await askKey(d, e.id, a.label);
+}
+
+async function rename(d: BackendsFlowDeps, e: Endpoint): Promise<void> {
+  const name = await d.ui.input({ title: t("ui.profile_flow.profile_name"), prompt: t("ui.profile_flow.a_name_to_tell_profiles_apart"), value: e.label, validate: (v) => (v.trim() === "" || v.trim().length > 120 ? t("ui.profile_flow.use_at_most_120_characters") : undefined) });
+  if (name === undefined || name.trim() === e.label) return;
+  if (await upsert(d, { ...e, label: name.trim() }, t("ui.profile_flow.the_profile_was_not_renamed"))) d.ui.info(t("ui.profile_flow.profile_renamed", { profile: shown(name.trim(), 60) }));
 }
 
 async function setTimeoutOf(d: BackendsFlowDeps, e: Endpoint): Promise<void> {
@@ -501,7 +479,7 @@ async function addHeader(d: BackendsFlowDeps, e: Endpoint): Promise<void> {
   const value = await d.ui.input(secretPrompt(t("ui.backends_flow.value_of_header", { name: shown(name, 64) })));
   if (value === undefined) return;
   if (!(await upsert(d, { ...e, headers: [...e.headers, { name, hasSecret: false }] }, t("ui.backends_flow.the_header_was_not_added")))) return;
-  try { await d.credentials.setHeaderValue(e.id, name, value); d.ui.info(t("ui.backends_flow.the_header_was_added")); } catch (err) { d.ui.warn(reasonOf(err)); }
+  try { await d.credentials.setHeaderValue(e.id, name, value, destinationOf(e)); d.ui.info(t("ui.backends_flow.the_header_was_added")); } catch (err) { d.ui.warn(reasonOf(err)); }
   await d.refresh().catch(() => undefined);
 }
 
@@ -515,7 +493,7 @@ async function changeHeader(d: BackendsFlowDeps, e: Endpoint): Promise<void> {
   if (name === undefined) return;
   const value = await d.ui.input(secretPrompt(t("ui.backends_flow.value_of_header", { name: shown(name, 64) })));
   if (value === undefined) return;
-  try { await d.credentials.setHeaderValue(e.id, name, value); d.ui.info(t("ui.backends_flow.the_header_value_was_saved")); } catch (err) { d.ui.warn(reasonOf(err)); }
+  try { await d.credentials.setHeaderValue(e.id, name, value, destinationOf(e)); d.ui.info(t("ui.backends_flow.the_header_value_was_saved")); } catch (err) { d.ui.warn(reasonOf(err)); }
   await d.refresh().catch(() => undefined);
 }
 
@@ -537,13 +515,14 @@ async function setConcurrency(d: BackendsFlowDeps, e: Endpoint): Promise<void> {
   if (await upsert(d, { ...e, accounts: e.accounts.map((a) => (a.label === account.label ? { ...a, maxConcurrent: Number(raw.trim()) } : a)) }, t("ui.backends_flow.the_limit_was_not_changed"))) d.ui.info(t("ui.backends_flow.the_limit_was_changed"));
 }
 
-type EditAction = "address" | "timeout" | "addHeader" | "changeHeader" | "removeHeader" | "concurrency" | "modelDetails" | "removeModel";
+type EditAction = "name" | "address" | "timeout" | "addHeader" | "changeHeader" | "removeHeader" | "concurrency" | "modelDetails" | "removeModel";
 
 /** The Edit menu of an endpoint: one place for everything that is not a button of its own. */
 export async function editEndpoint(d: BackendsFlowDeps, id: string | undefined): Promise<void> {
   const e = await pickEndpoint(d, id, t("ui.backends_flow.edit_an_endpoint"));
   if (!e) return;
   const what = await d.ui.choose<EditAction>(t("ui.backends_flow.edit_endpoint", { endpoint: shown(e.id, 48) }), t("ui.backends_flow.what_do_you_want_to_change"), [
+    { label: t("ui.profile_flow.profile_name"), value: "name" },
     { label: t("presentation.backends_page.address"), value: "address" },
     { label: t("presentation.backends_page.timeout"), value: "timeout" },
     { label: t("ui.backends_flow.add_a_header"), value: "addHeader" },
@@ -555,6 +534,7 @@ export async function editEndpoint(d: BackendsFlowDeps, id: string | undefined):
   ]);
   if (what === undefined) return;
   switch (what) {
+    case "name": return rename(d, e);
     case "address": return setAddress(d, e);
     case "timeout": return setTimeoutOf(d, e);
     case "addHeader": return addHeader(d, e);
@@ -575,7 +555,7 @@ export async function addAccount(d: BackendsFlowDeps, id: string | undefined): P
   if (label === undefined) return;
   const limit = await d.ui.input({ title: t("ui.backends_flow.requests_at_once"), prompt: t("ui.backends_flow.how_many_requests_this_account_may_have_in_flight"), value: String(DEFAULT_CONCURRENCY), validate: validateWholeNumber(1, MAX_ACCOUNT_REQUESTS) });
   if (limit === undefined) return;
-  const account = { label: label.trim(), maxConcurrent: Number(limit.trim()), hasKey: false, health: { state: "healthy" as const, untilMs: null, reason: "", inFlight: 0 } };
+  const account: EndpointAccount = { label: label.trim(), maxConcurrent: Number(limit.trim()), hasKey: false, health: { state: "healthy", untilMs: null, reason: "", inFlight: 0 }, discovery: { state: "never", fetchedAtMs: null, expiresAtMs: null, refreshing: false, errorClass: "", message: "", modelCount: null } };
   if (!(await upsert(d, { ...e, accounts: [...e.accounts, account] }, t("ui.backends_flow.the_account_was_not_added")))) return;
   await askKey(d, e.id, account.label);
 }
@@ -620,43 +600,7 @@ export async function removeAccount(d: BackendsFlowDeps, target: string | undefi
   if (await upsert(d, { ...a.endpoint, accounts: a.endpoint.accounts.filter((x) => x.label !== a.label) }, t("ui.backends_flow.the_account_was_not_removed"))) d.ui.info(t("ui.backends_flow.the_account_was_removed"));
 }
 
-// ------------------------------------------------------------------------------------------------ default models per kind of work
-
-const refLabel = (r: ModelRef): string => `${shown(r.endpoint, 48)} / ${shown(r.model, 80)}${r.effort !== null ? ` (${shown(r.effort, 32)})` : ""}`;
-type RoutePick = { kind: "model"; ref: ModelRef } | { kind: "done" } | { kind: "clear" };
-
-/** Sets the ordered models of one kind of work: the first that can run is used, the next one after a failure. */
-export async function setWorkloadModels(d: BackendsFlowDeps, target: string | undefined): Promise<void> {
-  const s = await endpointsOf(d);
-  if (!s) return;
-  const workload = (WORKLOADS as readonly string[]).includes(target ?? "") ? (target as Workload) : await d.ui.choose<Workload>(t("ui.backends_flow.default_models_for_a_kind_of_work"), t("ui.backends_flow.choose_the_kind_of_work"), WORKLOADS.map((w) => ({ label: WORKLOAD_LABEL(w), value: w })));
-  if (workload === undefined) return;
-  const available: ModelRef[] = s.endpoints.flatMap((e) => e.models.map((m): ModelRef => ({ endpoint: e.id, model: m.id, effort: null })));
-  if (available.length === 0) { d.ui.info(t("ui.backends_flow.add_or_find_a_model_first")); return; }
-  const chosen: ModelRef[] = [];
-  for (let i = 0; i < MAX_WORKLOAD_MODELS; i += 1) {
-    const rest = available.filter((a) => !chosen.some((c) => c.endpoint === a.endpoint && c.model === a.model));
-    const pick = await d.ui.choose<RoutePick>(t("ui.backends_flow.models_for_work", { work: WORKLOAD_LABEL(workload) }), chosen.length === 0 ? t("ui.backends_flow.choose_the_first_model_to_try") : t("ui.backends_flow.chosen_models", { models: chosen.map(refLabel).join(" → ") }), [
-      ...(chosen.length > 0 ? [{ label: t("ui.backends_flow.done"), value: { kind: "done" } as RoutePick }] : [{ label: t("ui.backends_flow.let_the_gateway_choose"), value: { kind: "clear" } as RoutePick }]),
-      ...rest.map((r) => ({ label: refLabel(r), value: { kind: "model", ref: r } as RoutePick })),
-    ]);
-    if (pick === undefined) return;
-    if (pick.kind === "done") break;
-    if (pick.kind === "clear") { chosen.length = 0; break; }
-    const thinks = s.endpoints.find((e) => e.id === pick.ref.endpoint)?.models.find((m) => m.id === pick.ref.model)?.capabilities.thinking === true;
-    let effort: string | null = null;
-    if (thinks) {
-      const typed = await d.ui.input({ title: t("ui.backends_flow.effort"), prompt: t("ui.backends_flow.the_reasoning_effort_as_the_provider_names_it_leave_empty_for_its_default"), validate: (v) => (v.trim().length <= 32 && ![...v].some((c) => (c.codePointAt(0) ?? 0) < 32) ? undefined : t("ui.backends_flow.use_a_short_word")) });
-      if (typed === undefined) return;
-      effort = typed.trim() === "" ? null : typed.trim();
-    }
-    chosen.push({ ...pick.ref, effort });
-    if (rest.length <= 1) break;
-  }
-  const workloads: Record<string, unknown> = {};
-  for (const w of WORKLOADS) workloads[w] = (w === workload ? chosen : s.workloads[w]).map((r) => ({ endpoint: r.endpoint, model: r.model, ...(r.effort !== null ? { effort: r.effort } : {}) }));
-  if ((await call(d, "managed.routing.set", { workloads, ...(s.defaultEffort !== null ? { defaultEffort: s.defaultEffort } : {}) }, t("ui.backends_flow.the_default_models_were_not_changed"))) !== undefined) d.ui.info(t("ui.backends_flow.the_default_models_were_changed"));
-}
+// ------------------------------------------------------------------------------------------------ what applies to every kind of work
 
 /** Sets the effort used when a model has no effort of its own. Empty means the provider's default. */
 export async function setDefaultEffort(d: BackendsFlowDeps): Promise<void> {

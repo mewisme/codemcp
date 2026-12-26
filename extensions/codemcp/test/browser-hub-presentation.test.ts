@@ -4,7 +4,7 @@ import type { AssetFact } from "../src/workspace/runtimes-facts.js";
 import { grantRef, parseHub, parseProfile, parseSession, type BrowserHub, type ProfileRow, type SessionRow } from "../src/ui/browser-hub.js";
 import { ACTIONS, ROUTES } from "../src/ui/presentation/actions.js";
 import type { Button } from "../src/ui/presentation/actions.js";
-import type { Block, Item } from "../src/ui/presentation/blocks.js";
+import type { Block, Item, Row } from "../src/ui/presentation/blocks.js";
 import { BROWSER_TABS, browserBlocks, type BrowserTab } from "../src/ui/presentation/browser-page.js";
 import { freshView, pageOf, topicsFor } from "../src/ui/presentation/pages.js";
 import { applyUi, knownTarget } from "../src/ui/presentation/targets.js";
@@ -24,7 +24,9 @@ const hub = (over: Partial<BrowserHub> = {}): BrowserHub => ({ profiles: [], ses
 const st = (h: BrowserHub | undefined, over = {}) => state({ browserHub: h, ...over });
 const page = (s: ReturnType<typeof state>, tab: BrowserTab) => JSON.stringify(pageOf("browser", s, { ...freshView(), browserTab: tab }));
 const flat = (blocks: Block[]): Block[] => blocks.flatMap((b) => (b.t === "split" ? [b, ...flat(b.primary), ...flat(b.detail)] : b.t === "disclosure" ? [b, ...flat(b.blocks)] : [b]));
-const buttons = (blocks: Block[]): Button[] => flat(blocks).flatMap((b) => (b.t === "buttons" ? b.items : b.t === "banner" ? (b.actions ?? []) : b.t === "list" ? b.items.flatMap((i: Item) => i.actions ?? []) : b.t === "grid" ? b.rows.flatMap((r) => r.actions ?? []) : []));
+const some = (...items: (Button | undefined)[]): Button[] => items.filter((b): b is Button => b !== undefined);
+const buttons = (blocks: Block[]): Button[] => flat(blocks).flatMap((b) => (b.t === "buttons" ? b.items : b.t === "filters" ? (b.actions ?? []) : b.t === "list" ? b.items.flatMap((i: Item) => i.actions ?? []) : b.t === "rows" ? b.items.flatMap((r: Row) => some(r.button, r.go)) : b.t === "card" ? some(b.button, ...(b.buttons ?? []), b.link) : b.t === "heading" ? some(b.link) : []));
+const headOf = (s: ReturnType<typeof state>) => pageOf("browser", s, freshView()).head;
 
 describe("the Browser page keeps its route and becomes the Camoufox hub", () => {
   it("is still the browser route with Overview, Profiles, Sessions and Settings tabs wired to the tab action", () => {
@@ -53,7 +55,8 @@ describe("the Browser page keeps its route and becomes the Camoufox hub", () => 
 describe("Overview says honestly whether Camoufox can run", () => {
   it("is ready with its version, and the tools use it", () => {
     const j = page(st(hub()), "overview");
-    expect(j).toContain("Camoufox 152.0.4 is ready");
+    expect(j).toContain("Camoufox is ready");
+    expect(j).toContain("152.0.4 · Headless by default");
   });
   it("points to Runtimes & Assets when the program is missing, downloading, failed or unsupported, and never says ready", () => {
     for (const [a, words] of [[asset({ state: "missing", gone: true, installedCount: 0 }), "Not installed"], [asset({ state: "downloading", gone: true }), "Downloading"], [asset({ state: "failed", gone: true, error: { code: "x", message: "the digest did not match" } }), "the digest did not match"], [asset({ state: "unsupported", gone: true, unsupportedReason: "no build for this platform" }), "no build for this platform"]] as const) {
@@ -69,11 +72,22 @@ describe("Overview says honestly whether Camoufox can run", () => {
   it("is offline-honest: a program that is ready but could not be rechecked says so", () => {
     expect(page(st(hub({ camoufox: asset({ offline: true }) })), "overview")).toContain("Ready (offline)");
   });
-  it("disables Test until Camoufox is installed", () => {
-    const missing = browserBlocks(st(hub({ camoufox: asset({ state: "missing" }) })), "overview");
-    expect(buttons(missing).find((b) => b.action === "browser.test")?.disabledReason).toBeTruthy();
-    expect(JSON.stringify(missing)).not.toContain("do not use Camoufox yet");
-    expect(buttons(browserBlocks(st(hub()), "overview")).find((b) => b.action === "browser.test")?.disabledReason).toBeUndefined();
+  it("disables Test until Camoufox is installed, and explains an unsupported platform instead of offering it", () => {
+    const missing = st(hub({ camoufox: asset({ state: "missing" }) }));
+    expect(headOf(missing)?.buttons?.find((b) => b.action === "browser.test")?.disabledReason).toBeTruthy();
+    expect(page(missing, "overview")).not.toContain("do not use Camoufox yet");
+    expect(headOf(st(hub()))?.buttons?.find((b) => b.action === "browser.test")?.disabledReason).toBeUndefined();
+    const unsupported = headOf(st(hub({ camoufox: asset({ state: "unsupported", gone: true, unsupportedReason: "no build for this platform" }) })));
+    expect(unsupported?.buttons).toBeUndefined();
+    expect(unsupported?.note).toBe("no build for this platform");
+  });
+  it("shows one empty state without sessions, and a viewer row per session with them", () => {
+    const empty = buttons(browserBlocks(st(hub()), "overview"));
+    expect(empty.some((b) => b.action === "ui.browser.tab" && b.target === "profiles")).toBe(true);
+    expect(empty.some((b) => b.action === "browser.viewer.open")).toBe(false);
+    const live = browserBlocks(st(hub({ sessions: [session({ tabIds: ["t1", "t2"] })] })), "overview");
+    expect(buttons(live).find((b) => b.action === "browser.viewer.open")?.target).toBe("br-1");
+    expect(JSON.stringify(live)).toContain("2 tabs open");
   });
   it("says it is not attached, or still checking, instead of showing counts", () => {
     expect(page(st(undefined, { snapshot: snap({ link: { state: "stopped" } }) }), "overview")).toContain("Not tested in this window");

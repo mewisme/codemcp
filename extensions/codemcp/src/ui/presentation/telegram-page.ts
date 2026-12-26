@@ -11,14 +11,14 @@ import {
   type AccountView, type ActivityEntry, type FeatureView, type NotifyLevel, type NotifyMode, type PairingRequest, type PairingView, type Role, type TelegramState, type TelegramStatus,
 } from "../telegram.js";
 import type { Button } from "./actions.js";
-import type { Badge, Block, Cell, Forms, GridRow, Item, Tone } from "./blocks.js";
+import type { Badge, Block, Forms, Item, PageHead, Row, Tone } from "./blocks.js";
 import { ago, plain } from "./copy.js";
 import type { Topic } from "./store.js";
 
 export const TELEGRAM_TABS = ["overview", "pairing", "accounts", "features", "notifications", "activity"] as const;
 export type TelegramTab = (typeof TELEGRAM_TABS)[number];
 export const isTelegramTab = (v: unknown): v is TelegramTab => typeof v === "string" && (TELEGRAM_TABS as readonly string[]).includes(v);
-const tabLabel = (telegram: TelegramTab): string => {
+export const tabLabel = (telegram: TelegramTab): string => {
   switch (telegram) {
     case "overview": return t("common.overview");
     case "pairing": return t("presentation.telegram_page.pairing");
@@ -209,8 +209,10 @@ function activityResult(r: string): Badge {
 
 const attached = (st: UiState): boolean => st.snapshot.companion.state === "connected" && st.snapshot.link.state === "attached";
 
-function tabs(tab: TelegramTab, st: UiState): Block {
-  return { t: "filters", tabs: true, label: t("presentation.telegram_page.telegram_sections"), items: TELEGRAM_TABS.map((id) => ({ label: tabLabel(id), ...(id === "pairing" && (st.telegram?.counts.pending ?? 0) > 0 ? { count: st.telegram?.counts.pending ?? 0 } : id === "accounts" && st.telegram ? { count: st.telegram.counts.accounts } : {}), action: "ui.telegram.tab" as const, target: id, active: id === tab })) };
+function tabs(tab: TelegramTab, st: UiState, eph: TelegramEphemeral): Block {
+  // A new code is this tab's command; the text under the code says what it invalidates.
+  const actions: Button[] = tab === "pairing" && eph.pairing && st.telegram ? [{ label: t("presentation.telegram_page.regenerate"), icon: "refresh", action: "telegram.pairing.regenerate" }] : [];
+  return { t: "filters", tabs: true, ...(actions.length ? { actions } : {}), label: t("presentation.telegram_page.telegram_sections"), items: TELEGRAM_TABS.map((id) => ({ label: tabLabel(id), ...(id === "pairing" && (st.telegram?.counts.pending ?? 0) > 0 ? { count: st.telegram?.counts.pending ?? 0 } : id === "accounts" && st.telegram ? { count: st.telegram.counts.accounts } : {}), action: "ui.telegram.tab" as const, target: id, active: id === tab })) };
 }
 
 /** What is wrong with reading Telegram facts at all (no gateway, or an answer this editor could not read). */
@@ -234,6 +236,96 @@ function pollingText(s: TelegramStatus, now: number): string {
   return bits.join(" · ");
 }
 
+/** The right side of the title: the gateway's state of the bot, once it reported one. */
+export function telegramHead(st: UiState): PageHead | undefined {
+  return st.telegram ? { status: telegramBadge(st.telegram) } : undefined;
+}
+
+const toTab = (tab: TelegramTab, label: string): Button => ({ label, action: "ui.telegram.tab", target: tab });
+const botName = (s: TelegramStatus): string => (s.bot ? `@${shownText(s.bot.username, 64)} (${shownText(s.bot.name, 64)})` : t("presentation.selectors.not_verified_yet"));
+const queueText = (s: TelegramStatus): string => t("presentation.telegram_page.waiting_accepted_by_telegram_failed_unknown", { depth: s.queue.depth, sent: s.queue.sent, failed: s.queue.failed, unknown: s.queue.unknown });
+const configureToken = (s: TelegramStatus): Button => ({ label: s.hasCredential ? t("presentation.telegram_page.replace_token") : t("presentation.telegram_page.configure_token"), icon: "key", action: "telegram.configureToken" });
+const testButton = (): Button => ({ label: t("presentation.connections_page.test_connection"), icon: "beaker", action: "telegram.test" });
+const botFather = (): Button => ({ label: t("presentation.telegram_page.open_botfather_in_telegram"), icon: "link-external", action: "telegram.openBotFather", link: true });
+
+/** Before the bot is on: the three steps in order, only the next one raised with the page's one primary action. */
+function setupSteps(s: TelegramStatus): Block[] {
+  const current = !s.hasCredential ? 1 : !s.bot ? 2 : 3;
+  const rows = (row: Row): Block => ({ t: "rows", label: row.title, items: [row] });
+  const card = (icon: string, title: string, text: string, button: Button, link?: Button): Block => ({ t: "card", tone: "neutral", icon, title, text, button: { ...button, primary: true }, ...(link ? { link } : {}) });
+  const waiting = t("presentation.telegram_page.waiting");
+  const done = fixed(t("presentation.telegram_page.done"), "ok", "pass");
+  const one = t("presentation.telegram_page.step_add_a_bot_token");
+  const two = t("presentation.telegram_page.step_test_the_connection");
+  const three = t("presentation.telegram_page.step_enable_and_pair");
+  const enable: Button = { label: t("common.enable"), icon: "play", action: "telegram.enable" };
+  return [
+    { t: "heading", level: 3, text: t("presentation.telegram_page.connect_a_telegram_bot") },
+    { t: "text", text: stateSentence(s) },
+    current === 1
+      ? card("lock", one, t("presentation.telegram_page.use_a_token_from_botfather"), configureToken(s), botFather())
+      : rows({ id: "step.token", title: one, text: t("presentation.telegram_page.added_the_token_itself_is_never"), status: done, button: configureToken(s) }),
+    current === 2
+      ? card("beaker", two, t("presentation.telegram_page.checks_that_telegram_accepts_the_token"), testButton())
+      : rows(current === 1 ? { id: "step.test", title: two, text: t("presentation.telegram_page.available_after_a_token_is_added"), aside: waiting } : { id: "step.test", title: two, text: botName(s), status: done, button: testButton() }),
+    current === 3
+      ? card("play", three, t("presentation.telegram_page.verify_the_bot_before_pairing"), enable)
+      : rows({ id: "step.enable", title: three, text: t("presentation.telegram_page.verify_the_bot_before_pairing"), ...(current === 2 ? { button: enable } : { aside: waiting }) }),
+  ];
+}
+
+/** With the bot on: its health, who is waiting, what failed to go out, then the accounts. */
+function botHealth(s: TelegramStatus, now: number): Block[] {
+  const b = telegramBadge(s);
+  const connected = s.state === "connected";
+  const disable: Button = { label: t("common.disable"), icon: "debug-stop", action: "telegram.disable" };
+  const reconnect: Button = { label: t("common.reconnect"), icon: "debug-restart", action: "telegram.reconnect" };
+  const blocks: Block[] = [connected
+    ? { t: "rows", label: t("presentation.telegram_page.bot"), items: [{ id: "bot", icon: b.icon, title: botName(s), text: pollingText(s, now), status: b }] }
+    : {
+        t: "card", tone: b.tone, icon: b.icon, title: t("presentation.telegram_page.telegram", { label: b.label }),
+        text: s.state === "reconnecting" ? `${stateSentence(s)} ${pollingText(s, now)}` : stateSentence(s),
+        button: { ...(s.state === "auth_failed" ? configureToken(s) : reconnect), primary: true },
+        buttons: [...(s.state === "auth_failed" ? [reconnect] : []), testButton(), disable],
+      }];
+  const requests = t("presentation.telegram_page.pairing_requests");
+  if (s.counts.pending > 0 && connected) blocks.push({ t: "card", tone: "warn", icon: "bell", title: t("presentation.telegram_page.requests_waiting", { count: s.counts.pending }), button: { ...toTab("pairing", t("presentation.telegram_page.review")), primary: true } });
+  const rows: Row[] = [];
+  if (!(s.counts.pending > 0 && connected)) {
+    rows.push({ id: "requests", icon: "bell", title: requests, text: s.counts.pending > 0 ? t("presentation.telegram_page.requests_waiting", { count: s.counts.pending }) : t("presentation.telegram_page.no_request_is_waiting"), go: toTab("pairing", requests) });
+  }
+  if (s.queue.failed > 0 || s.queue.unknown > 0) {
+    const title = t("presentation.telegram_page.delivery_failures");
+    rows.push({ id: "failures", icon: "warning", title, text: queueText(s), status: fixed(t("common.failed"), s.queue.failed > 0 ? "error" : "warn", "warning"), go: toTab("activity", title) });
+  }
+  const pairFirst = connected && s.counts.accounts === 0 && s.counts.pending === 0;
+  if (!pairFirst) {
+    const title = t("presentation.telegram_page.paired_accounts");
+    rows.push({ id: "accounts", icon: "person", title, aside: String(s.counts.accounts), go: toTab("accounts", title) });
+  }
+  if (rows.length > 0) blocks.push({ t: "rows", label: t("presentation.telegram_page.telegram_state"), items: rows });
+  if (pairFirst) blocks.push({ t: "card", tone: "neutral", icon: "person-add", title: t("presentation.telegram_page.pair_an_account"), text: t("presentation.telegram_page.create_a_code_on_the_pairing"), button: { ...toTab("pairing", t("presentation.telegram_page.pair_an_account")), primary: true } });
+  if (connected) blocks.push({ t: "buttons", label: t("presentation.telegram_page.telegram_actions"), layout: "related", items: [testButton(), reconnect, disable] });
+  return blocks;
+}
+
+function preferences(s: TelegramStatus): Block[] {
+  const language = t("presentation.telegram_page.bot_language");
+  const storage = t("presentation.telegram_page.storage_and_delivery");
+  const queued = s.queue.depth === 0 && s.queue.sent === 0 && s.queue.failed === 0 && s.queue.unknown === 0 ? t("presentation.telegram_page.no_notifications_queued") : queueText(s);
+  return [
+    { t: "heading", level: 2, text: t("presentation.telegram_page.preferences") },
+    { t: "rows", label: t("presentation.telegram_page.preferences"), items: [
+      {
+        id: "language", icon: "comment", title: language,
+        text: s.language === undefined || s.language === null ? t("presentation.telegram_page.not_chosen_yet_the_person_s") : t("presentation.telegram_page.language_used_for_bot_messages"),
+        picker: { id: "telegram-language", label: language, value: s.language ?? "", action: "telegram.language.set", options: [{ value: "en", label: "English" }, { value: "vi", label: "Tiếng Việt" }] },
+      },
+      { id: "storage", icon: "shield", title: storage, text: `${s.storage === "ok" ? t("presentation.telegram_page.private_storage_is_working") : t("presentation.telegram_page.private_storage_is_unavailable")} ${queued}`, go: toTab("notifications", storage) },
+    ] },
+  ];
+}
+
 function overviewTab(st: UiState, forms: Forms): Block[] {
   const s = st.telegram;
   const gap = unavailable(st, st.telegramError, t("presentation.telegram_page.telegram_state"));
@@ -243,35 +335,21 @@ function overviewTab(st: UiState, forms: Forms): Block[] {
     return blocks;
   }
   if (gap) blocks.push(gap);
-  const b = telegramBadge(s);
-  blocks.push({ t: "banner", tone: b.tone, icon: b.icon, title: t("presentation.telegram_page.telegram", { label: b.label }), text: stateSentence(s) });
   if (s.webhookActive || s.polling.lastErrorCode === "webhook_active") {
     blocks.push({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.telegram_page.this_bot_has_a_webhook"), text: t("presentation.telegram_page.telegram_delivers_a_bot_s_messages"), actions: [{ label: t("presentation.telegram_page.remove_webhook"), icon: "trash", action: "telegram.removeWebhook", danger: true }] });
   }
-  blocks.push({ t: "facts", items: [
-    { k: t("presentation.telegram_page.bot"), v: s.bot ? `@${shownText(s.bot.username, 64)} (${shownText(s.bot.name, 64)})` : t("presentation.selectors.not_verified_yet") },
-    { k: t("forms.registry.bot_token"), v: s.hasCredential ? t("presentation.telegram_page.added_the_token_itself_is_never") : t("presentation.telegram_page.not_added") },
-    { k: t("presentation.telegram_page.polling"), v: s.state === "connected" || s.state === "reconnecting" ? pollingText(s, st.now) : t("presentation.telegram_page.not_polling") },
-    { k: t("presentation.telegram_page.bot_language"), v: s.language === "vi" ? t("presentation.telegram_page.vietnamese") : s.language === "en" ? t("presentation.telegram_page.english") : t("presentation.telegram_page.not_chosen_yet_the_person_s") },
-    { k: t("presentation.telegram_page.paired_accounts"), v: String(s.counts.accounts) },
-    { k: t("presentation.telegram_page.pairing_requests_waiting"), v: String(s.counts.pending) },
-    { k: t("presentation.telegram_page.notification_queue"), v: t("presentation.telegram_page.waiting_accepted_by_telegram_failed_unknown", { depth: s.queue.depth, sent: s.queue.sent, failed: s.queue.failed, unknown: s.queue.unknown }) },
-    { k: t("presentation.telegram_page.private_storage"), v: s.storage === "ok" ? t("ui.managed.working") : t("common.unavailable") },
-  ] });
-  const on = s.enabled;
-  const noToken = !s.hasCredential ? t("presentation.telegram_page.add_the_bot_token_first") : undefined;
-  blocks.push({ t: "buttons", label: t("presentation.telegram_page.telegram_actions"), items: [
-    { label: s.hasCredential ? t("presentation.telegram_page.replace_token") : t("presentation.telegram_page.configure_token"), icon: "key", action: "telegram.configureToken", primary: !s.hasCredential },
-    { label: t("presentation.connections_page.test_connection"), icon: "beaker", action: "telegram.test", ...(noToken !== undefined ? { disabledReason: noToken } : {}) },
-    on ? { label: t("common.disable"), icon: "debug-stop", action: "telegram.disable" } : { label: t("common.enable"), icon: "play", action: "telegram.enable", primary: s.hasCredential, ...(noToken !== undefined ? { disabledReason: noToken } : {}) },
-    { label: t("common.reconnect"), icon: "debug-restart", action: "telegram.reconnect", ...(noToken !== undefined ? { disabledReason: noToken } : on ? {} : { disabledReason: t("presentation.telegram_page.turn_telegram_on_first") }) },
-    { label: t("common.remove_token"), icon: "trash", action: "telegram.removeToken", danger: true, ...(noToken !== undefined ? { disabledReason: t("presentation.telegram_page.there_is_no_token_to_remove") } : {}) },
-  ] });
-  blocks.push({ t: "buttons", label: t("presentation.telegram_page.bot_language"), layout: "related", items: (["en", "vi"] as const).map((l): Button => ({ label: l === "vi" ? "Tiếng Việt" : "English", icon: s.language === l ? "check" : "globe", action: "telegram.language.set", target: l, ...(s.language === l ? { primary: true, disabledReason: t("presentation.telegram_page.current_language") } : {}) })) });
-  blocks.push({ t: "text", small: true, text: t("presentation.telegram_page.create_a_bot_and_get_its") });
-  blocks.push({ t: "buttons", label: t("presentation.pages.help"), items: [{ label: t("presentation.telegram_page.open_botfather_in_telegram"), icon: "link-external", action: "telegram.openBotFather" } satisfies Button] });
+  const setup = !s.hasCredential || !s.enabled;
+  blocks.push(...(setup ? setupSteps(s) : botHealth(s, st.now)), ...preferences(s));
+  const credential: Block[] = [];
   const form = forms.get("telegram.config");
-  if (form) blocks.push({ t: "disclosure", summary: t("presentation.telegram_page.bot_token_form"), blocks: [{ t: "form", form }] });
+  if (form) credential.push({ t: "form", form });
+  // Setup already offers these on its steps; removal is only here, away from the everyday actions.
+  const manage: Button[] = [
+    ...(setup ? [] : [configureToken(s)]),
+    ...(s.hasCredential ? [botFather(), { label: t("common.remove_token"), icon: "trash", action: "telegram.removeToken" as const, danger: true, link: true }] : []),
+  ];
+  if (manage.length > 0) credential.push({ t: "buttons", label: t("presentation.telegram_page.telegram_actions"), items: manage });
+  if (credential.length > 0) blocks.push({ t: "disclosure", summary: t("presentation.telegram_page.bot_token_form"), blocks: credential });
   return blocks;
 }
 
@@ -300,16 +378,13 @@ function pairingTab(st: UiState, eph: TelegramEphemeral): Block[] {
   blocks.push({ t: "text", text: t("presentation.telegram_page.pairing_connects_one_telegram_account_to") });
   if (!s.pairingAllowed) blocks.push({ t: "banner", tone: "warn", icon: "lock", title: t("presentation.telegram_page.new_pairing_is_turned_off"), text: t("presentation.telegram_page.no_code_can_be_created_while"), actions: [{ label: t("presentation.telegram_page.allow_new_pairing"), icon: "unlock", action: "telegram.pairing.allow" }] });
   if (live) {
-    blocks.push({ t: "heading", level: 2, text: t("presentation.telegram_page.pairing_code") });
-    blocks.push({ t: "countdown", label: t("presentation.pages.expires_in"), expiresAtMs: live.expiresAtMs });
-    if (isPlainQrSvg(live.qrSvg)) blocks.push({ t: "qr", label: t("presentation.telegram_page.qr_code_of_the_pairing_link"), svg: live.qrSvg });
-    blocks.push({ t: "copy", label: t("presentation.telegram_page.pairing_code"), text: live.code, concealed: true });
-    blocks.push({ t: "copy", label: t("presentation.telegram_page.pairing_link"), text: live.link });
-    blocks.push({ t: "buttons", label: t("presentation.telegram_page.pairing_code_actions"), layout: "related", items: [
-      { label: t("presentation.telegram_page.open_telegram"), icon: "link-external", action: "telegram.pairing.openTelegram", primary: true },
-      { label: t("presentation.telegram_page.regenerate"), icon: "refresh", action: "telegram.pairing.regenerate" },
-      { label: t("presentation.telegram_page.cancel_code"), icon: "close", action: "telegram.pairing.cancel", danger: true },
-    ] });
+    blocks.push({
+      t: "pairing", ...(isPlainQrSvg(live.qrSvg) ? { qr: live.qrSvg } : {}), qrLabel: t("presentation.telegram_page.qr_code_of_the_pairing_link"),
+      codeLabel: t("presentation.telegram_page.pairing_code"), code: live.code, linkLabel: t("presentation.telegram_page.pairing_link"), link: live.link,
+      countdownLabel: t("presentation.pages.expires_in"), expiresAtMs: live.expiresAtMs,
+      open: { label: t("presentation.telegram_page.open_telegram"), icon: "link-external", action: "telegram.pairing.openTelegram", primary: true },
+      cancel: { label: t("presentation.telegram_page.cancel_code"), icon: "close", action: "telegram.pairing.cancel", danger: true },
+    });
     blocks.push({ t: "text", small: true, text: t("presentation.telegram_page.a_new_code_makes_the_old") });
   } else {
     const why = !ready ? t("presentation.telegram_page.telegram_must_be_connected_first") : !s.pairingAllowed ? t("presentation.telegram_page.new_pairing_is_turned_off_2") : undefined;
@@ -325,43 +400,49 @@ function pairingTab(st: UiState, eph: TelegramEphemeral): Block[] {
 
 // ------------------------------------------------------------------------------------------------ accounts
 
-function capabilityRows(a: AccountView, features: FeatureView[]): GridRow[] {
-  return features.map((f): GridRow => {
+function capabilityRows(a: AccountView, features: FeatureView[]): Row[] {
+  return features.map((f): Row => {
     const effective = a.capabilities[f.id] === true;
     const override = a.overrides[f.id];
     const src = override === undefined ? t("presentation.telegram_page.role_default") : t("presentation.telegram_page.set_for_this_account");
-    const cells = [
-      { text: capabilityLabel(f.id), strong: true },
-      !f.supported ? { text: t("common.unavailable"), icon: "circle-slash", tone: "neutral" as const } : effective ? { text: t("presentation.telegram_page.allowed"), icon: "pass", tone: "ok" as const } : { text: t("presentation.telegram_page.not_allowed"), icon: "circle-outline", tone: "neutral" as const },
-      { text: !f.supported ? plain(reasonLabel(f.id, f.unsupportedReason, t("presentation.telegram_page.not_supported_yet")), 120) : !f.enabled ? t("presentation.telegram_page.the_feature_is_off_in_features", { src }) : src },
-    ];
-    if (!f.supported) return { id: `cap.${a.userId}.${f.id}`, cells };
-    return { id: `cap.${a.userId}.${f.id}`, cells, actions: [{ label: effective ? t("common.deny") : t("common.allow"), icon: effective ? "circle-slash" : "check", action: "telegram.account.toggleCapability", target: `${a.userId}:${f.id}` }] };
+    const row: Row = {
+      id: `cap.${a.userId}.${f.id}`,
+      title: capabilityLabel(f.id),
+      text: !f.supported ? plain(reasonLabel(f.id, f.unsupportedReason, t("presentation.telegram_page.not_supported_yet")), 120) : !f.enabled ? t("presentation.telegram_page.the_feature_is_off_in_features", { src }) : src,
+      status: !f.supported ? fixed(t("common.unavailable"), "neutral", "circle-slash") : effective ? fixed(t("presentation.telegram_page.allowed"), "ok", "pass") : fixed(t("presentation.telegram_page.not_allowed"), "neutral", "circle-outline"),
+    };
+    if (!f.supported) return row;
+    return { ...row, button: { label: effective ? t("common.deny") : t("common.allow"), icon: effective ? "circle-slash" : "check", action: "telegram.account.toggleCapability", target: `${a.userId}:${f.id}` } };
   });
 }
 
-function accountBlocks(a: AccountView, st: UiState): Block[] {
+/** One account as a row; its role, permissions and management unfold under it. */
+function accountRow(a: AccountView, st: UiState): Row {
   const enabled = a.status === "paired";
-  const roleButtons: Button[] = (["owner", "operator", "viewer"] as const).map((r) => ({ label: roleLabel(r), icon: r === a.role ? "check" : "person", action: "telegram.account.setRole" as const, target: `${a.userId}:${r}`, ...(r === a.role ? { primary: true, disabledReason: t("presentation.telegram_page.current_role") } : {}) }));
-  const item: Item = {
+  const roleButtons: Button[] = (["owner", "operator", "viewer"] as const).map((r) => ({ label: roleLabel(r), ...(r === a.role ? { icon: "check" } : {}), action: "telegram.account.setRole" as const, target: `${a.userId}:${r}`, pressed: r === a.role, ...(r === a.role ? { disabledReason: t("presentation.telegram_page.current_role") } : {}) }));
+  const features = st.telegramFeatures?.features;
+  return {
     id: `account.${a.userId}`,
+    icon: "person",
     title: displayName(a),
-    subtitle: t("presentation.telegram_page.telegram_user_id", { value: shownText(a.userId, 24) }),
+    text: [t("presentation.telegram_page.telegram_user_id", { value: shownText(a.userId, 24) }), roleLabel(a.role)].join(" · "),
     status: enabled ? fixed(t("presentation.telegram_page.paired"), "ok", "pass") : fixed(t("presentation.telegram_page.disabled"), "neutral", "circle-slash"),
-    meta: [t("presentation.telegram_page.role_role", { role: roleLabel(a.role) }), t("presentation.telegram_page.paired_paired", { paired: ago(st.now - a.pairedAtMs) }), a.lastSeenAtMs !== undefined ? t("presentation.telegram_page.last_message", { message: ago(st.now - a.lastSeenAtMs) }) : t("presentation.telegram_page.no_message_yet")],
-    actions: [
-      { label: enabled ? t("common.disable") : t("common.enable"), icon: enabled ? "debug-pause" : "play", action: "telegram.account.toggleEnabled", target: a.userId },
-      { label: t("presentation.oauth_page.revoke"), icon: "trash", action: "telegram.account.revoke", target: a.userId, danger: true },
+    body: [
+      { t: "facts", items: [
+        { k: t("presentation.telegram_page.paired"), v: ago(st.now - a.pairedAtMs) },
+        { k: t("presentation.telegram_page.activity"), v: a.lastSeenAtMs !== undefined ? t("presentation.telegram_page.last_message", { message: ago(st.now - a.lastSeenAtMs) }) : t("presentation.telegram_page.no_message_yet") },
+      ] },
+      { t: "buttons", label: t("presentation.telegram_page.role_of_value", { value: displayName(a) }), layout: "related", items: roleButtons },
+      { t: "text", small: true, text: ROLE_HELP[a.role]() },
+      { t: "disclosure", summary: t("presentation.telegram_page.what_may_do", { what: displayName(a) }), blocks: features
+        ? [{ t: "rows", label: t("presentation.telegram_page.capabilities_of", { value: displayName(a) }), items: capabilityRows(a, features) }]
+        : [{ t: "text", small: true, text: st.telegramFeaturesError !== undefined ? plain(st.telegramFeaturesError, 160) : t("presentation.telegram_page.loading_the_capability_list") }] },
+      { t: "buttons", label: t("presentation.telegram_page.account_account", { account: shownText(a.userId, 24) }), items: [
+        { label: enabled ? t("common.disable") : t("common.enable"), icon: enabled ? "debug-pause" : "play", action: "telegram.account.toggleEnabled", target: a.userId },
+        { label: t("presentation.oauth_page.revoke"), icon: "trash", action: "telegram.account.revoke", target: a.userId, danger: true },
+      ] },
     ],
   };
-  const features = st.telegramFeatures?.features;
-  return [
-    { t: "list", label: t("presentation.telegram_page.account_account", { account: shownText(a.userId, 24) }), items: [item] },
-    { t: "buttons", label: t("presentation.telegram_page.role_of_value", { value: displayName(a) }), layout: "related", items: roleButtons },
-    { t: "disclosure", summary: t("presentation.telegram_page.what_may_do", { what: displayName(a) }), blocks: features
-      ? [{ t: "grid", label: t("presentation.telegram_page.capabilities_of", { value: displayName(a) }), head: [t("common.capability"), t("presentation.telegram_page.now"), t("presentation.runtimes_page.why")], rows: capabilityRows(a, features), compact: true }]
-      : [{ t: "text", small: true, text: st.telegramFeaturesError !== undefined ? plain(st.telegramFeaturesError, 160) : t("presentation.telegram_page.loading_the_capability_list") }] },
-  ];
 }
 
 function accountsTab(st: UiState): Block[] {
@@ -369,28 +450,34 @@ function accountsTab(st: UiState): Block[] {
   if (gap) return [gap];
   const accounts = st.telegramAccounts;
   if (!accounts) return [{ t: "banner", tone: "neutral", icon: "loading", title: t("presentation.telegram_page.checking_accounts"), text: t("presentation.telegram_page.the_gateway_has_not_reported_the") }];
-  const blocks: Block[] = [{ t: "text", small: true, text: oneAccountNote() }];
-  blocks.push({ t: "terms", items: (["owner", "operator", "viewer"] as const).map((r) => ({ term: roleLabel(r), text: ROLE_HELP[r]() })) });
-  blocks.push({ t: "text", small: true, text: t("presentation.telegram_page.a_role_is_a_ceiling_not") });
+  // The role explanations are one help away instead of standing above every account.
+  const blocks: Block[] = [{ t: "disclosure", summary: t("presentation.telegram_page.role_permissions"), icon: "question", blocks: [
+    { t: "terms", items: (["owner", "operator", "viewer"] as const).map((r) => ({ term: roleLabel(r), text: ROLE_HELP[r]() })) },
+    { t: "text", small: true, text: t("presentation.telegram_page.a_role_is_a_ceiling_not") },
+    { t: "text", small: true, text: oneAccountNote() },
+  ] }];
+  blocks.push({ t: "heading", level: 2, text: t("presentation.telegram_page.paired_accounts") });
   if (accounts.length === 0) blocks.push({ t: "list", label: t("presentation.telegram_page.accounts"), items: [], empty: { title: t("presentation.telegram_page.no_account_is_paired"), text: t("presentation.telegram_page.create_a_code_on_the_pairing") } });
-  for (const a of accounts) blocks.push(...accountBlocks(a, st));
+  else blocks.push({ t: "rows", label: t("presentation.telegram_page.paired_accounts"), items: accounts.map((a) => accountRow(a, st)) });
   return blocks;
 }
 
 // ------------------------------------------------------------------------------------------------ features
 
-function featureRows(list: FeatureView[], roles: Record<Role, string[]>): GridRow[] {
-  return list.map((f): GridRow => {
+function featureRows(list: FeatureView[], roles: Record<Role, string[]>): Row[] {
+  return list.map((f): Row => {
     const allowed = (["owner", "operator", "viewer"] as const).filter((r) => roles[r].includes(f.id)).map(roleLabel);
-    const cells = [
-      { text: capabilityLabel(f.id), strong: true },
-      { text: f.command !== undefined ? plain(f.command, 40) : t("common.none") },
-      { text: RISK_WORDS[f.risk](), tone: f.risk === "safe" ? "neutral" as const : "warn" as const },
-      !f.supported ? { text: t("common.unavailable"), icon: "circle-slash", tone: "neutral" as const } : f.enabled ? { text: t("presentation.telegram_page.on"), icon: "pass", tone: "ok" as const } : { text: t("common.off"), icon: "circle-outline", tone: "neutral" as const },
-      { text: !f.supported ? plain(reasonLabel(f.id, f.unsupportedReason, t("presentation.telegram_page.not_supported_yet")), 160) : allowed.length > 0 ? t("presentation.telegram_page.roles_roles", { roles: allowed.join(", ") }) : t("presentation.telegram_page.no_role_may_use_it_yet") },
-    ];
-    if (!f.supported) return { id: `feature.${f.id}`, cells };
-    return { id: `feature.${f.id}`, cells, actions: [{ label: f.enabled ? t("common.turn_off") : t("common.turn_on"), icon: f.enabled ? "debug-stop" : "play", action: "telegram.feature.toggle", target: f.id }] };
+    const who = !f.supported ? plain(reasonLabel(f.id, f.unsupportedReason, t("presentation.telegram_page.not_supported_yet")), 160) : allowed.length > 0 ? t("presentation.telegram_page.roles_roles", { roles: allowed.join(", ") }) : t("presentation.telegram_page.no_role_may_use_it_yet");
+    const row: Row = {
+      id: `feature.${f.id}`,
+      title: capabilityLabel(f.id),
+      text: [...(f.command !== undefined ? [plain(f.command, 40)] : []), RISK_WORDS[f.risk](), who].join(" · "),
+      status: !f.supported ? fixed(t("common.unavailable"), "neutral", "circle-slash") : f.enabled ? fixed(t("presentation.telegram_page.on"), "ok", "pass") : fixed(t("common.off"), "neutral", "circle-outline"),
+    };
+    if (!f.supported) return row;
+    // Turning on a risky feature is confirmed first, so it stays a button that says so; everything else is a switch.
+    if (!f.enabled && f.risk !== "safe") return { ...row, button: { label: t("common.turn_on"), icon: "play", action: "telegram.feature.toggle", target: f.id } };
+    return { ...row, toggle: { on: f.enabled, label: capabilityLabel(f.id), action: "telegram.feature.toggle", target: f.id } };
   });
 }
 
@@ -398,14 +485,15 @@ function featuresTab(st: UiState): Block[] {
   const blocks: Block[] = [];
   const s = st.telegram;
   if (s) {
-    blocks.push({ t: "facts", items: [
-      { k: t("presentation.pages.telegram"), v: s.enabled ? t("presentation.telegram_page.on") : t("common.off") },
-      { k: t("presentation.telegram_page.new_pairing"), v: s.pairingAllowed ? t("presentation.telegram_page.allowed") : t("presentation.telegram_page.turned_off") },
-      { k: t("presentation.telegram_page.chats"), v: t("presentation.telegram_page.private_chats_with_your_bot_only") },
-    ] });
-    blocks.push({ t: "buttons", label: t("presentation.telegram_page.telegram_switches"), layout: "related", items: [
-      s.enabled ? { label: t("presentation.telegram_page.turn_telegram_off"), icon: "debug-stop", action: "telegram.disable" } : { label: t("presentation.telegram_page.turn_telegram_on"), icon: "play", action: "telegram.enable", ...(!s.hasCredential ? { disabledReason: t("presentation.telegram_page.add_the_bot_token_first") } : {}) },
-      s.pairingAllowed ? { label: t("presentation.telegram_page.stop_new_pairing"), icon: "lock", action: "telegram.pairing.disallow" } : { label: t("presentation.telegram_page.allow_new_pairing"), icon: "unlock", action: "telegram.pairing.allow" },
+    const toggle: Button | undefined = s.enabled ? { label: t("presentation.telegram_page.turn_telegram_off"), icon: "debug-stop", action: "telegram.disable" }
+      : s.hasCredential ? { label: t("presentation.telegram_page.turn_telegram_on"), icon: "play", action: "telegram.enable" } : undefined;
+    blocks.push({ t: "rows", label: t("presentation.telegram_page.telegram_switches"), items: [
+      { id: "switch.telegram", title: t("presentation.pages.telegram"), status: s.enabled ? fixed(t("presentation.telegram_page.on"), "ok", "pass") : fixed(t("common.off"), "neutral", "circle-outline"), ...(toggle ? { button: toggle } : { text: t("presentation.telegram_page.add_the_bot_token_first") }) },
+      {
+        id: "switch.pairing", title: t("presentation.telegram_page.new_pairing"), status: s.pairingAllowed ? fixed(t("presentation.telegram_page.allowed"), "ok", "pass") : fixed(t("presentation.telegram_page.turned_off"), "neutral", "lock"),
+        button: s.pairingAllowed ? { label: t("presentation.telegram_page.stop_new_pairing"), icon: "lock", action: "telegram.pairing.disallow" } : { label: t("presentation.telegram_page.allow_new_pairing"), icon: "unlock", action: "telegram.pairing.allow" },
+      },
+      { id: "switch.chats", title: t("presentation.telegram_page.chats"), text: t("presentation.telegram_page.private_chats_with_your_bot_only") },
     ] });
   }
   blocks.push({ t: "text", small: true, text: t("presentation.telegram_page.codemcp_only_talks_in_private_chats") });
@@ -417,23 +505,25 @@ function featuresTab(st: UiState): Block[] {
   for (const group of ["basic", "monitoring", "remote", "future"] as const) {
     const list = f.features.filter((x) => x.group === group);
     if (list.length === 0) continue;
-    blocks.push({ t: "disclosure", open: group !== "future", summary: GROUP_WORDS[group](), blocks: [{ t: "grid", label: GROUP_WORDS[group](), head: [t("presentation.telegram_page.feature"), t("presentation.logs_blocks.command"), t("presentation.telegram_page.risk"), t("common.state"), t("common.details")], rows: featureRows(list, f.roles), compact: true }] });
+    blocks.push({ t: "disclosure", open: group !== "future", summary: GROUP_WORDS[group](), blocks: [{ t: "rows", label: GROUP_WORDS[group](), items: featureRows(list, f.roles) }] });
   }
   return blocks;
 }
 
 // ------------------------------------------------------------------------------------------------ notifications
 
-function eventRows(accountId: string, st: UiState, events: Record<string, boolean>): GridRow[] {
-  return (st.telegramNotifications?.catalog ?? []).map((c): GridRow => {
+function eventRows(accountId: string, st: UiState, events: Record<string, boolean>): Row[] {
+  return (st.telegramNotifications?.catalog ?? []).map((c): Row => {
     const on = events[c.id] === true;
-    const cells = [
-      { text: eventLabel(c.id), strong: true },
-      !c.supported ? { text: t("common.unavailable"), icon: "circle-slash", tone: "neutral" as const } : on ? { text: t("presentation.telegram_page.on"), icon: "pass", tone: "ok" as const } : { text: t("common.off"), icon: "circle-outline", tone: "neutral" as const },
-      { text: !c.supported ? plain(reasonLabel(c.id, c.unsupportedReason, t("presentation.telegram_page.no_source_for_this_yet")), 160) : c.security ? t("presentation.telegram_page.security_notice") : "" },
-    ];
-    if (!c.supported) return { id: `event.${accountId}.${c.id}`, cells };
-    return { id: `event.${accountId}.${c.id}`, cells, actions: [{ label: on ? t("common.turn_off") : t("common.turn_on"), icon: on ? "bell-slash" : "bell", action: "telegram.notify.toggleEvent", target: `${accountId}:${c.id}` }] };
+    const text = !c.supported ? plain(reasonLabel(c.id, c.unsupportedReason, t("presentation.telegram_page.no_source_for_this_yet")), 160) : c.security ? t("presentation.telegram_page.security_notice") : undefined;
+    const row: Row = {
+      id: `event.${accountId}.${c.id}`,
+      title: eventLabel(c.id),
+      ...(text !== undefined ? { text } : {}),
+      status: !c.supported ? fixed(t("common.unavailable"), "neutral", "circle-slash") : on ? fixed(t("presentation.telegram_page.on"), "ok", "pass") : fixed(t("common.off"), "neutral", "circle-outline"),
+    };
+    if (!c.supported) return row;
+    return { ...row, toggle: { on, label: eventLabel(c.id), action: "telegram.notify.toggleEvent", target: `${accountId}:${c.id}` } };
   });
 }
 
@@ -450,31 +540,38 @@ function notificationsTab(st: UiState): Block[] {
   if (s) blocks.push({ t: "facts", items: [{ k: t("presentation.telegram_page.queue"), v: t("presentation.telegram_page.waiting_accepted_by_telegram_failed_unknown", { depth: s.queue.depth, sent: s.queue.sent, failed: s.queue.failed, unknown: s.queue.unknown }) }, { k: t("presentation.telegram_page.delivery"), v: t("presentation.telegram_page.accepted_by_telegram_means_the_telegram") }] });
   const accounts = st.telegramAccounts ?? [];
   if (n.accounts.length === 0) blocks.push({ t: "list", label: t("presentation.telegram_page.notification_settings"), items: [], empty: { title: t("presentation.telegram_page.no_account_to_notify"), text: t("presentation.telegram_page.pair_an_account_first_notification_settings") } });
+  const people: Row[] = [];
   for (const entry of n.accounts) {
     const acc = accounts.find((a) => a.userId === entry.userId);
     const who = acc ? displayName(acc) : t("presentation.telegram_page.telegram_user_id", { value: shownText(entry.userId, 24) });
     const p = entry.prefs;
     const q = p.quietHours;
     const off = new Date(st.now).getTimezoneOffset();
-    blocks.push({ t: "heading", level: 3, text: who });
-    blocks.push({ t: "buttons", label: t("presentation.telegram_page.detail_level_of", { who }), layout: "related", items: (["minimal", "standard", "detailed"] as const).map((l): Button => ({ label: LEVEL_WORDS[l](), icon: l === p.level ? "check" : "circle-outline", action: "telegram.notify.setLevel", target: `${entry.userId}:${l}`, ...(l === p.level ? { primary: true, disabledReason: t("presentation.telegram_page.current_level") } : {}) })) });
-    blocks.push({ t: "text", small: true, text: LEVEL_HELP[p.level]() });
-    blocks.push({ t: "buttons", label: t("presentation.telegram_page.delivery_of", { who }), layout: "related", items: (["immediate", "batched", "muted"] as const).map((m): Button => ({ label: MODE_WORDS[m](), icon: m === p.mode ? "check" : "circle-outline", action: "telegram.notify.setMode", target: `${entry.userId}:${m}`, ...(m === p.mode ? { primary: true, disabledReason: t("presentation.telegram_page.current_mode") } : {}) })) });
-    blocks.push({ t: "buttons", label: t("presentation.telegram_page.quiet_hours_of", { who }), layout: "related", items: [{ label: q !== null && q.enabled ? t("presentation.telegram_page.quiet_hours_change", { hours: clockText(utcToLocalMin(q.startMin, off)), value: clockText(utcToLocalMin(q.endMin, off)) }) : t("presentation.telegram_page.set_quiet_hours"), icon: "clock", action: "telegram.notify.quietHours", target: entry.userId }] });
-    blocks.push({ t: "text", small: true, text: t("presentation.telegram_page.quiet_hours_use_this_computer_s") });
-    blocks.push({ t: "disclosure", summary: t("presentation.telegram_page.events_for", { who }), blocks: [{ t: "grid", label: t("presentation.telegram_page.events_for", { who }), head: [t("presentation.telegram_page.event"), t("common.state"), t("common.details")], rows: eventRows(entry.userId, st, p.events), compact: true }] });
+    const choice = (label: string, action: "telegram.notify.setLevel" | "telegram.notify.setMode", value: string, current: boolean, why: string): Button =>
+      ({ label, ...(current ? { icon: "check" } : {}), action, target: `${entry.userId}:${value}`, pressed: current, ...(current ? { disabledReason: why } : {}) });
+    people.push({
+      id: `notify.${entry.userId}`, icon: "person", title: who, text: [LEVEL_WORDS[p.level](), MODE_WORDS[p.mode]()].join(" · "), open: n.accounts.length === 1,
+      body: [
+        { t: "buttons", label: t("presentation.telegram_page.detail_level_of", { who }), layout: "related", items: (["minimal", "standard", "detailed"] as const).map((l) => choice(LEVEL_WORDS[l](), "telegram.notify.setLevel", l, l === p.level, t("presentation.telegram_page.current_level"))) },
+        { t: "text", small: true, text: LEVEL_HELP[p.level]() },
+        { t: "buttons", label: t("presentation.telegram_page.delivery_of", { who }), layout: "related", items: (["immediate", "batched", "muted"] as const).map((m) => choice(MODE_WORDS[m](), "telegram.notify.setMode", m, m === p.mode, t("presentation.telegram_page.current_mode"))) },
+        { t: "buttons", label: t("presentation.telegram_page.quiet_hours_of", { who }), layout: "related", items: [{ label: q !== null && q.enabled ? t("presentation.telegram_page.quiet_hours_change", { hours: clockText(utcToLocalMin(q.startMin, off)), value: clockText(utcToLocalMin(q.endMin, off)) }) : t("presentation.telegram_page.set_quiet_hours"), icon: "clock", action: "telegram.notify.quietHours", target: entry.userId }] },
+        { t: "text", small: true, text: t("presentation.telegram_page.quiet_hours_use_this_computer_s") },
+        { t: "disclosure", summary: t("presentation.telegram_page.events_for", { who }), blocks: [{ t: "rows", label: t("presentation.telegram_page.events_for", { who }), items: eventRows(entry.userId, st, p.events) }] },
+      ],
+    });
   }
+  if (people.length > 0) blocks.push({ t: "rows", label: t("presentation.telegram_page.notification_settings"), items: people });
   return blocks;
 }
 
 // ------------------------------------------------------------------------------------------------ activity
 
-function activityRow(e: ActivityEntry, st: UiState): (string | Cell)[] {
+function activityRow(e: ActivityEntry, i: number, st: UiState): Row {
   const accounts = st.telegramAccounts ?? [];
   const who = e.userId !== undefined ? accounts.find((a) => a.userId === e.userId) : undefined;
-  const r = activityResult(e.result);
   const account = e.userId === undefined ? "" : who ? t("presentation.telegram_page.value_id_value2", { value: displayName(who), value2: shownText(e.userId, 24) }) : t("presentation.telegram_page.telegram_user_id", { value: shownText(e.userId, 24) });
-  return [ago(st.now - e.atMs), activityTypeLabel(e.type), { text: r.label, tone: r.tone, icon: r.icon }, account, plain(shownText(e.summary, 200), 200)];
+  return { id: `activity.${i}`, lead: ago(st.now - e.atMs), title: plain(shownText(e.summary, 200), 200), text: [activityTypeLabel(e.type), account].filter(Boolean).join(" · "), status: activityResult(e.result) };
 }
 
 /** The activity types present on the page that was loaded: the only values the type filter accepts besides `all`. */
@@ -493,7 +590,7 @@ function activityTab(st: UiState, type: string): Block[] {
     { t: "text", small: true, text: t("presentation.telegram_page.pairing_decisions_account_changes_command_outcomes") },
     { t: "filters", label: t("presentation.telegram_page.filter_by_type"), items: [{ label: t("common.all"), action: "ui.telegram.activityFilter" as const, target: "all", active: type === "all" }, ...types.map((item) => ({ label: activityTypeLabel(item), action: "ui.telegram.activityFilter" as const, target: item.replace(/[^A-Za-z0-9._:-]/g, "_"), active: item === type }))] },
     shown.length > 0
-      ? { t: "table", label: t("presentation.telegram_page.telegram_activity"), head: [t("common.time"), t("presentation.telegram_page.type"), t("presentation.managed_page.result"), t("presentation.telegram_page.account"), t("presentation.telegram_page.what_happened")], rows: shown.map((e) => activityRow(e, st)) }
+      ? { t: "rows", label: t("presentation.telegram_page.telegram_activity"), items: shown.map((e, i) => activityRow(e, i, st)) }
       : { t: "banner", tone: "neutral", icon: "info", title: t("presentation.telegram_page.no_activity"), text: type === "all" ? t("presentation.telegram_page.nothing_has_happened_with_telegram_yet") : t("presentation.telegram_page.nothing_of_this_type_on_this") },
   ];
   const nav: Button[] = [
@@ -507,7 +604,7 @@ function activityTab(st: UiState, type: string): Block[] {
 // ------------------------------------------------------------------------------------------------ the page
 
 export function telegramBlocks(st: UiState, tab: TelegramTab, forms: Forms, eph: TelegramEphemeral, activityType: string): Block[] {
-  const blocks: Block[] = [tabs(tab, st)];
+  const blocks: Block[] = [tabs(tab, st, eph)];
   switch (tab) {
     case "overview": blocks.push(...overviewTab(st, forms)); break;
     case "pairing": blocks.push(...pairingTab(st, eph)); break;

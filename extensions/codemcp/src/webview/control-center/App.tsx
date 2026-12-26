@@ -1,62 +1,64 @@
 import * as React from "react";
-import type { NavItem, Shell } from "@/ui/presentation/blocks";
+import type { PageHead } from "@/ui/presentation/blocks";
 import { t } from "@/lib/i18n";
 import { useNotice, useSnapshot } from "@/lib/host-state";
 import { cn } from "cn";
-import { Codicon } from "@/components/app/codicon";
+import { ActionGroup } from "@/components/app/action-button";
 import { press, takeFocusRequest } from "@/components/app/press";
+import { Icon } from "@/components/app/icon";
+import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { TONE_TEXT } from "@/components/app/tone";
-import { ToneStatus } from "@/components/app/tone-status";
-import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import { Blocks } from "@/webview/control-center/blocks";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { Blocks, StatusText } from "@/webview/control-center/blocks";
+import { FindPage } from "@/webview/control-center/find-page";
+import { Header } from "@/webview/control-center/header";
 import { loadState, saveState } from "@/lib/bridge";
 import { FormsLifecycle } from "@/webview/control-center/forms/lifecycle";
+import { SaveSlot } from "@/webview/control-center/forms/save-slot";
+import { OverflowMenu } from "@/webview/control-center/tab-bar";
 import { PageDialog } from "@/webview/control-center/page-dialog";
+import "@/theme/layout.css";
 
-/** Compact navigation keeps the whole label available to the user through a Radix tooltip. */
-function NavButton({ n }: { n: NavItem }) {
-  const label = React.useRef<HTMLSpanElement>(null);
-  const [open, setOpen] = React.useState(false);
+/** The page title with what belongs beside it (a state, a version, the page's own actions). */
+function PageHeading({ title, head, titleRef, onSaveSlot }: { title: string; head: PageHead | undefined; titleRef: React.RefObject<HTMLHeadingElement | null>; onSaveSlot?: (e: HTMLElement | null) => void }) {
   return (
-    <li>
-      <Tooltip open={open} onOpenChange={(o) => setOpen(o && label.current !== null && label.current.scrollWidth > label.current.clientWidth)}>
-        <TooltipTrigger asChild>
-          <button type="button" data-key={`nav:${n.route}`} aria-current={n.active ? "page" : undefined}
-            onClick={() => press({ label: n.label, route: n.route })} className="cc-nav-link">
-            <Codicon name={n.icon} />
-            <span ref={label} className="min-w-0 flex-1 truncate">{n.label}</span>
-            {n.badge ? <><span aria-hidden="true" className="cc-nav-count">{n.badge}</span><span className="sr-only">{`, ${n.badgeLabel ?? String(n.badge)}`}</span></> : null}
-          </button>
-        </TooltipTrigger>
-        <TooltipContent side="right" className="[overflow-wrap:anywhere]">{n.label}</TooltipContent>
-      </Tooltip>
-    </li>
+    <div className="cc-page-heading">
+      <h1 id="page-title" ref={titleRef} tabIndex={-1} className="cc-page-title outline-none">{title}</h1>
+      {head ? (
+        <div className="cc-page-actions">
+          {head.status ? <StatusText s={head.status} /> : null}
+          {head.note ? <span className="cc-page-note">{head.note}</span> : null}
+          {head.buttons?.length ? <ActionGroup items={head.buttons} /> : null}
+          {head.menu ? <PageMenu menu={head.menu} /> : null}
+          {head.more?.length ? <OverflowMenu items={head.more} label={t("web.tabs.more_actions", { section: title })} /> : null}
+        </div>
+      ) : null}
+      {onSaveSlot ? <div ref={onSaveSlot} className="cc-page-save" /> : null}
+    </div>
   );
 }
 
-/** A real container-responsive route picker, independent of the monitor's viewport. */
-function CompactNav({ shell, route }: { shell: Shell; route: string }) {
-  const value = route.startsWith("tools.") ? "tools.activity" : route;
+function PageMenu({ menu }: { menu: NonNullable<PageHead["menu"]> }) {
   return (
-    <div className="cc-compact-nav">
-      <Select value={value} onValueChange={(r) => {
-        const n = shell.nav.flatMap((g) => g.items).find((x) => x.route === r);
-        if (n) press({ label: n.label, route: n.route });
-      }}>
-        <SelectTrigger className="w-full" aria-label={t("web.common.control_center_sections")} data-key="nav-picker"><SelectValue /></SelectTrigger>
-        <SelectContent>
-          {shell.nav.map((g) => (
-            <SelectGroup key={g.label}>
-              <SelectLabel>{g.label}</SelectLabel>
-              {g.items.map((n) => <SelectItem key={n.route} value={n.route}>{n.label}</SelectItem>)}
-            </SelectGroup>
-          ))}
-        </SelectContent>
-      </Select>
-    </div>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button type="button" size="sm" variant="outline" className="gap-2" data-key={`menu:${menu.label}`}>{menu.label}<Icon name="chevron-down" /></Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        {menu.items.map((b) => (
+          <DropdownMenuItem key={`${b.action ?? b.route}:${b.target ?? ""}:${b.label}`} variant={b.danger === true ? "destructive" : "default"} disabled={b.disabledReason !== undefined} onSelect={() => press(b)}>
+            {b.icon !== undefined ? <Icon name={b.icon} /> : null}
+            <span className="grid min-w-0">
+              <span>{b.label}</span>
+              {b.disabledReason !== undefined ? <span className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{b.disabledReason}</span> : null}
+            </span>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -67,6 +69,16 @@ export function App() {
   const title = React.useRef<HTMLHeadingElement>(null);
   const route = snap?.page.route;
   const shownRoute = React.useRef<string | undefined>(undefined);
+  const [finding, setFinding] = React.useState(false);
+  const [compact, setCompact] = React.useState(false);
+  const [saveSlot, setSaveSlot] = React.useState<HTMLElement | null>(null);
+  const searchRef = React.useRef<HTMLButtonElement>(null);
+  const closeFind = React.useCallback(() => {
+    setFinding(false);
+    requestAnimationFrame(() => searchRef.current?.focus());
+  }, []);
+  // A route change (from a menu, a deep link or the command palette) leaves the index.
+  React.useEffect(() => setFinding(false), [route]);
 
   React.useEffect(() => {
     if (route === undefined) return;
@@ -106,14 +118,12 @@ export function App() {
   if (shell.detail === true) {
     return (
       <TooltipProvider delayDuration={400}>
-        <div className="@container/app cc-shell">
+        <div className="@container/app cc-shell" data-layout="page">
           <FormsLifecycle />
           <PageDialog />
           <main id="main" aria-labelledby="page-title" className={cn("cc-content", `page-${page.route.replace(/\./g, "-")}`)}>
             <div className="cc-content-inner">
-              <div className="cc-page-heading">
-                <h1 id="page-title" ref={title} tabIndex={-1} className="cc-page-title outline-none">{page.title}</h1>
-              </div>
+              <PageHeading title={page.title} head={page.head} titleRef={title} />
               <Blocks blocks={page.blocks} />
             </div>
           </main>
@@ -125,62 +135,22 @@ export function App() {
     );
   }
 
-  const currentGroup = shell.nav.find((g) => g.items.some((n) => n.active));
-
   return (
     <TooltipProvider delayDuration={400}>
-      <div className="@container/app cc-shell">
+      <div className="@container/app cc-shell" data-layout="page" data-compact={compact ? "true" : undefined}>
         <PageDialog />
         <FormsLifecycle />
-        <header className="cc-topbar">
-          <div className="cc-brand">
-            <span aria-hidden="true" className="cc-brand-mark"><Codicon name="symbol-method" /></span>
-            <span className="cc-brand-title">CodeMCP</span>
+        <Header shell={shell} route={page.route} title={page.title} finding={finding} searchRef={searchRef} onCompact={setCompact} onFind={() => (finding ? closeFind() : setFinding(true))} />
+        <main id="main" aria-labelledby="page-title"
+          className={cn("cc-content", `page-${page.route.replace(/\./g, "-")}`)}>
+          <div className="cc-content-inner">
+            {finding ? <FindPage nav={shell.nav} find={shell.find} onClose={closeFind} compact={compact} /> : null}
+            <div className="contents" hidden={finding}>
+              <PageHeading title={page.title} head={page.head} titleRef={title} onSaveSlot={setSaveSlot} />
+              <SaveSlot.Provider value={saveSlot}><Blocks blocks={page.blocks} /></SaveSlot.Provider>
+            </div>
           </div>
-          <ul aria-label={t("web.legacy.control_center.status")} className="cc-header-status">
-            {shell.chips.filter((c, i) => i < 2 || (i === 2 && c.tone === "warn")).map((c) => (
-              <li key={c.label} className="min-w-0 max-w-full">
-                <button type="button" data-key={`chip:${c.label}`} title={`${c.label}: ${c.status}`}
-                  onClick={() => press({ label: c.label, route: c.route })} className="cc-header-chip">
-                  <ToneStatus tone={c.tone} className="max-w-full">
-                    <span className="opacity-80">{c.label}</span>
-                    <span className="font-semibold [overflow-wrap:anywhere]">{c.status}</span>
-                  </ToneStatus>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </header>
-
-        <CompactNav shell={shell} route={page.route} />
-        <div className="cc-body">
-          <nav aria-label={t("web.common.control_center_sections")} className="cc-sidebar">
-            <div className="cc-sidebar-inner">
-              {shell.nav.map((g, i) => (
-                <section key={g.label} aria-labelledby={`nav-group-${i}`}>
-                  <h2 id={`nav-group-${i}`} className="cc-nav-group-title">{g.label}</h2>
-                  <ul aria-labelledby={`nav-group-${i}`} className="m-0 grid list-none gap-0.5 p-0">
-                    {g.items.map((n) => <NavButton key={n.route} n={n} />)}
-                  </ul>
-                </section>
-              ))}
-            </div>
-          </nav>
-
-          <main id="main" aria-labelledby="page-title"
-            className={cn("cc-content", `page-${page.route.replace(/\./g, "-")}`)}>
-            <div className="cc-content-inner">
-              <div className="cc-page-heading">
-                <div className="cc-breadcrumb" aria-hidden="true">
-                  <span>CodeMCP</span>
-                  {currentGroup ? <><span className="cc-breadcrumb-sep">/</span><span>{currentGroup.label}</span></> : null}
-                </div>
-                <h1 id="page-title" ref={title} tabIndex={-1} className="cc-page-title outline-none">{page.title}</h1>
-              </div>
-              <Blocks blocks={page.blocks} />
-            </div>
-          </main>
-        </div>
+        </main>
 
         <div role="status" aria-live="polite" className={cn("cc-toast", !notice && "sr-only", notice?.level === "error" && TONE_TEXT.error)}>
           {notice?.text}

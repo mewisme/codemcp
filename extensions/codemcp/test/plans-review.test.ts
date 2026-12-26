@@ -74,7 +74,7 @@ describe("the plan review page shows everything and pins what it showed", () => 
   });
 
   it("the model is inert JSON: control characters are shown as escapes and nothing can end the script element", () => {
-    const html = decisionHtml({ cspSource: "x", css: "c", icons: "i", js: "j", nonce: "n" }, reviewView(reviewModel(detail({ body: "</script><img src=x>\u202e\n" }), IDENTITY, "demo")));
+    const html = decisionHtml({ cspSource: "x", css: "c", js: "j", nonce: "n" }, reviewView(reviewModel(detail({ body: "</script><img src=x>\u202e\n" }), IDENTITY, "demo")));
     expect(html.match(/<\/script>/g)).toHaveLength(2); // the model element and the page script, nothing from the body
     expect(modelJson(reviewView(reviewModel(detail({ body: "\u202e" }), IDENTITY, "demo")))).toContain("U+202E");
   });

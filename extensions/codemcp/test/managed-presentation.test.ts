@@ -6,9 +6,10 @@ import { MANAGED_STATES, STATE_INFO, parseManagedAgent, parseManagedAgentPage, p
 import { ACTIONS, ROUTES, type Button } from "../src/ui/presentation/actions.js";
 import type { Block } from "../src/ui/presentation/blocks.js";
 import { MAX_SHOWN_RESULT, clip, inTreeOrder, managedBadge, managedRow, managedView } from "../src/ui/presentation/managed-page.js";
-import { freshView, pageOf, shellOf, topicsFor } from "../src/ui/presentation/pages.js";
+import { freshView, pageOf, topicsFor } from "../src/ui/presentation/pages.js";
+import { shellOf } from "../src/ui/presentation/shell.js";
 import { decodeWebviewMessage } from "../src/ui/presentation/protocol.js";
-import { workspaceRows } from "../src/ui/presentation/sidebar.js";
+import { inspectSection, sidebarModel } from "../src/ui/presentation/sidebar.js";
 import { PresentationStore, type StoreDeps } from "../src/ui/presentation/store.js";
 import { applyUi, knownTarget } from "../src/ui/presentation/targets.js";
 import { AGENT, OFF, RESULT, STATUS, agent } from "./support/managed.js";
@@ -25,16 +26,22 @@ const ag = (over: Record<string, unknown> = {}): ManagedAgent => parseManagedAge
 const page = (st = state()) => pageOf("managed", st, freshView());
 /** The details tab of one agent: its own page, not a pane beside the list. */
 const detailPage = (st = state(), selected = "magent-0001") => pageOf("managed.detail", st, { ...freshView(), selectedManaged: selected });
-const gridOf = (bs: Block[]) => { const g = flat(bs).find((b) => b.t === "grid" && b.label === "Managed agents"); return g && g.t === "grid" ? g : undefined; };
-const flat = (bs: Block[]): Block[] => bs.flatMap((b) => b.t === "disclosure" ? [b, ...flat(b.blocks)] : b.t === "split" ? [b, ...flat(b.primary), ...flat(b.detail)] : [b]);
-const buttons = (bs: Block[]): Button[] => flat(bs).flatMap((b) => (b.t === "buttons" ? b.items : b.t === "banner" ? (b.actions ?? []) : b.t === "list" ? b.items.flatMap((i) => i.actions ?? []) : []));
-const listOf = (bs: Block[], label: string) => { const l = flat(bs).find((b) => b.t === "list" && b.label === label); return l && l.t === "list" ? l.items : []; };
+const rowsNamed = (bs: Block[], label: string) => flat(bs).flatMap((b) => (b.t === "rows" && b.label === label ? b.items : []));
+const flat = (bs: Block[]): Block[] => bs.flatMap((b) => b.t === "disclosure" ? [b, ...flat(b.blocks)] : b.t === "split" ? [b, ...flat(b.primary), ...flat(b.detail)] : b.t === "card" ? [b, ...flat(b.body ?? [])] : [b]);
+const buttons = (bs: Block[]): Button[] => flat(bs).flatMap((b): Button[] => {
+  switch (b.t) {
+    case "buttons": return b.items;
+    case "banner": return b.actions ?? [];
+    case "card": return [...(b.button ? [b.button] : []), ...(b.buttons ?? [])];
+    case "heading": return b.link ? [b.link] : [];
+    case "disclosure": return b.aside ? [b.aside] : [];
+    case "rows": return b.items.flatMap((r) => (r.button ? [r.button] : []));
+    default: return [];
+  }
+});
 const allText = (bs: Block[]): string => JSON.stringify(bs);
 const on = (over: Record<string, unknown> = {}, agents = rows(AGENT)) => state({ managed: status(over), managedAgents: agents });
-const backendRows = (st: ReturnType<typeof state>) => {
-  const table = flat(page(st).blocks).find((b) => b.t === "grid" && b.label === "Backends");
-  return table?.t === "grid" ? table.rows : [];
-};
+const backendRows = (st: ReturnType<typeof state>) => rowsNamed(page(st).blocks, "Backends");
 
 describe("the setup status is honest", () => {
   it("says no backend is on, and never calls the first backend's flag the managed agents setting", () => {
@@ -58,10 +65,15 @@ describe("the setup status is honest", () => {
 });
 
 describe("the Managed agents page: setup", () => {
-  it("lists every backend with its state in one table and sends the person to Agent backends to change anything", () => {
+  it("lists every backend as one row and sends the person to Agent backends to change anything", () => {
     const st = state({ managed: status({ backends: [WEB_BACKEND, { ...API_BACKEND, enabled: true }] }) });
-    expect(backendRows(st).map((r) => [r.cells[0]?.text, r.cells[1]?.text])).toEqual([["chatgpt-web", "Ready"], ["model-api", "Not ready"]]);
+    expect(backendRows(st).map((r) => [r.title, r.status?.label])).toEqual([["ChatGPT Web", "Ready"], ["Model API", "Not ready"]]);
     expect(buttons(page(st).blocks).find((b) => b.route === "backends")).toBeDefined();
+  });
+  it("makes turning a backend on the primary step while none is on", () => {
+    const card = page(state({ managed: parseManagedStatus(OFF_STATUS) })).blocks.find((b) => b.t === "card");
+    expect(card?.t === "card" && card.button).toMatchObject({ route: "backends" });
+    expect(page(on()).blocks.some((b) => b.t === "card")).toBe(false);
   });
   it("has no flat managed-agents settings: no form, no Enable, Disable or Check readiness for the first backend", () => {
     const form = { formId: "managed.config", schemaVersion: 1, title: "Managed agents settings", revision: "r", canSave: true, fields: [] };
@@ -85,35 +97,26 @@ describe("the Managed agents page: setup", () => {
 describe("the Managed agents page: agents", () => {
   it("shows every state as its own word with its one-line meaning, and never needs-your-action", () => {
     for (const s of MANAGED_STATES) {
-      const row = gridOf(page(on({}, rows(agent({ state: s })))).blocks)?.rows[0];
-      expect(row!.cells[1], s).toMatchObject({ text: STATE_INFO[s].label, tone: STATE_INFO[s].tone });
+      const row = rowsNamed(page(on({}, rows(agent({ state: s })))).blocks, "Managed agents")[0];
+      expect(row!.status, s).toMatchObject({ label: STATE_INFO[s].label, tone: STATE_INFO[s].tone });
       expect(JSON.stringify(row), s).not.toMatch(/needs your action|needs you/i);
     }
   });
-  it("shows a Dashboardcn distribution of gateway-reported agent states, not a redundant one-line facts card", () => {
-    const st = on({ agents: { running: 2, queued: 1, total: 11 } });
-    const blocks = page(st).blocks;
-    const chart = blocks.find((b) => b.t === "chart" && b.label === "Agents");
-    expect(chart).toMatchObject({ t: "chart", kind: "shares", summary: "2 running, 1 queued, 11 in total" });
-    if (chart?.t !== "chart") throw new Error("Agent distribution missing");
-    expect(chart.items.map((it) => [it.label, it.value, it.tone])).toEqual([
-      ["Running", 2, "ok"],
-      ["Queued", 1, "warn"],
-      ["Not running", 8, "neutral"],
-    ]);
-    expect(blocks.some((b) => b.t === "facts" && b.items.some((i) => i.k === "Agents"))).toBe(false);
+  it("says the gateway-reported counts in one line, not in cards or charts", () => {
+    const blocks = page(on({ agents: { running: 2, queued: 1, total: 11 } })).blocks;
+    expect(allText(blocks)).toContain("2 running, 1 queued, 11 in total");
+    expect(blocks.some((b) => b.t === "chart" || (b.t === "facts" && b.items.some((i) => i.k === "Agents")))).toBe(false);
   });
 
   it("lists parents before their children, labels each as managed (autonomous) and shows attempt, turn, response time, retry reason and ingress", () => {
     const st = on({}, rows(agent({ id: "magent-0003", parentId: "magent-0001", depth: 1, state: "backoff", statusReason: "attempt lost", attempt: 2, turn: 3, summary: "child" }), agent({ id: "magent-0002", summary: "other root" }), AGENT));
-    const rowsOf = gridOf(page(st).blocks)!.rows;
-    expect(rowsOf.map((r) => r.cells[0]!.text)).toEqual(["other root", "Audit the build scripts", "↳ child"]);
-    const child = rowsOf.find((r) => r.cells[0]!.text === "↳ child")!;
-    expect(child.cells[1]).toMatchObject({ text: "Recovering: waiting to retry", tone: "warn" });
-    expect(child.cells[2]!.text).toBe("ChatGPT Web");
-    expect(child.cells[3]!.text).toBe("Attempt 2 · turn 3");
-    expect(child.cells[5]!.text).toBe("1m ago");
-    expect(child.select).toEqual({ label: "Details", action: "ui.managed.select", target: "magent-0003" });
+    const rowsOf = rowsNamed(page(st).blocks, "Managed agents");
+    expect(rowsOf.map((r) => r.title)).toEqual(["other root", "Audit the build scripts", "↳ child"]);
+    const child = rowsOf.find((r) => r.title === "↳ child")!;
+    expect(child.status).toMatchObject({ label: "Recovering: waiting to retry", tone: "warn" });
+    expect(child.text).toContain("ChatGPT Web · Attempt 2 · turn 3");
+    expect(child.text).toContain("1m ago");
+    expect(child.go).toEqual({ label: "Details", action: "ui.managed.select", target: "magent-0003" });
     // the reason and the parent are on the details tab, not crowded into the table
     const tab = JSON.stringify(detailPage(st, "magent-0003").blocks);
     expect(tab).toContain("attempt lost");
@@ -122,15 +125,15 @@ describe("the Managed agents page: agents", () => {
   it("keeps a long managed-agent summary whole in the details tab", () => {
     const title = "Analyze workspace metadata and report results ".repeat(14);
     const st = on({}, rows(agent({ summary: title })));
-    expect(gridOf(page(st).blocks)!.rows[0]!.cells[0]!.text.length).toBeGreaterThan(0);
-    expect(detailPage(st).blocks[0]).toMatchObject({ t: "heading", text: title.trim() });
+    expect(rowsNamed(page(st).blocks, "Managed agents")[0]!.title.length).toBeGreaterThan(0);
+    expect(detailPage(st).blocks.find((b) => b.t === "heading")).toMatchObject({ t: "heading", text: title.trim() });
   });
   it("offers Delete only for an agent that never ran, as a row action and in its details", () => {
     const never = on({}, rows(agent({ state: "queued", attempt: 0 }), agent({ id: "magent-0002", state: "working", attempt: 1 }), agent({ id: "magent-0003", state: "cancelled", attempt: 0 }), agent({ id: "magent-0004", state: "failed", attempt: 2 })));
-    const g = gridOf(page(never).blocks)!;
-    const del = (id: string) => g.rows.find((r) => r.id === `managed.${id}`)!.actions;
-    expect(del("magent-0001")).toEqual([{ label: "Delete", icon: "trash", action: "managed.delete", target: "magent-0001", danger: true }]);
-    expect(del("magent-0003")?.[0]).toMatchObject({ action: "managed.delete" });
+    const g = rowsNamed(page(never).blocks, "Managed agents");
+    const del = (id: string) => g.find((r) => r.id === `managed.${id}`)!.button;
+    expect(del("magent-0001")).toEqual({ label: "Delete", icon: "trash", action: "managed.delete", target: "magent-0001", danger: true });
+    expect(del("magent-0003")).toMatchObject({ action: "managed.delete" });
     expect(del("magent-0002")).toBeUndefined();
     expect(del("magent-0004")).toBeUndefined();
     expect(buttons(detailPage(never).blocks).some((b) => b.action === "managed.delete")).toBe(true);
@@ -149,7 +152,7 @@ describe("the Managed agents page: agents", () => {
     expect(pageOf("agents", state({ managed: status(), managedAgents: rows(AGENT) }), freshView()).blocks.some((b) => JSON.stringify(b).includes("magent-"))).toBe(false);
   });
   it("shows no list while managed agents are off and an honest empty state when none ran", () => {
-    expect(listOf(page(state({ managed: parseManagedStatus(OFF_STATUS) })).blocks, "Managed agents")).toEqual([]);
+    expect(rowsNamed(page(state({ managed: parseManagedStatus(OFF_STATUS) })).blocks, "Managed agents")).toEqual([]);
     expect(allText(page(state({ managed: parseManagedStatus(OFF_STATUS) })).blocks)).toContain("there is no list");
     const none = page(state({ managed: status(), managedAgents: rows() }));
     expect(allText(none.blocks)).toContain("No managed agent has run yet");
@@ -203,7 +206,7 @@ describe("the details of one agent", () => {
     const labels = (st: ReturnType<typeof state>) => buttons(detailOf(st)).map((b) => b.label).filter((l) => ["Cancel agent", "Copy result", "Open in Operations"].includes(l));
     expect(labels(on())).toEqual(["Cancel agent", "Open in Operations"]);
     expect(labels(completed())).toEqual(["Copy result", "Open in Operations"]);
-    expect(labels(on({}, rows(agent({ state: "idle", result: RESULT }))))).toEqual(["Cancel agent", "Copy result", "Open in Operations"]);
+    expect(labels(on({}, rows(agent({ state: "idle", result: RESULT }))))).toEqual(["Copy result", "Cancel agent", "Open in Operations"]);
     const cancel = buttons(detailOf(on())).find((b) => b.label === "Cancel agent")!;
     expect(cancel).toMatchObject({ action: "managed.cancel", target: "magent-0001", danger: true });
     expect(buttons(detailOf(on())).find((b) => b.label === "Open in Operations")).toMatchObject({ route: "operations" });
@@ -223,10 +226,8 @@ describe("the details of one agent", () => {
     expect(text).toContain("⟦U+2066⟧");
     expect(text).toContain("⟦U+0007⟧");
     // markup stays inert text in a text field; the renderer only ever draws text
-    for (const file of [["src", "webview", "control-center", "blocks.tsx"], ["src", "webview-legacy", "control-center.ts"]]) {
-      const render = readFileSync(join(here, "..", ...file), "utf8");
-      expect(render).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|dangerouslySetInnerHTML|document\.write|DOMParser/);
-    }
+    const render = readFileSync(join(here, "..", "src", "webview", "control-center", "blocks.tsx"), "utf8");
+    expect(render).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|dangerouslySetInnerHTML|document\.write|DOMParser/);
   });
   it("cuts a very long result at a character boundary and says Copy result copies all of it", () => {
     const long = "😀".repeat(MAX_SHOWN_RESULT);
@@ -296,7 +297,7 @@ describe("selection, targets and forged messages", () => {
 });
 
 describe("the commands", () => {
-  const manifest = JSON.parse(manifestText(join(here, "..", "package.json"))) as { contributes: { commands: { command: string; title: string }[]; menus: Record<string, { command: string; when?: string }[]> } };
+  const manifest = JSON.parse(manifestText(join(here, "..", "package.json"))) as { contributes: { commands: { command: string; title: string }[] } };
   const contributed = new Map(manifest.contributes.commands.map((c) => [c.command, c.title]));
   it("contributes the managed-agent commands for agents, and none that silently targets one backend", () => {
     for (const c of ["showAgents", "cancel", "copyResult", "delete"]) expect(contributed.has(`codemcp.managed.${c}`), c).toBe(true);
@@ -310,10 +311,6 @@ describe("the commands", () => {
     expect(managed).toHaveLength(3);
     for (const c of managed) expect(contributed.has(c), c).toBe(true);
   });
-  it("puts only read-only and navigation commands on the sidebar row's menu", () => {
-    const menu = manifest.contributes.menus["view/item/context"]!.filter((m) => m.when?.includes("ws.managed"));
-    expect(menu.map((m) => m.command).sort()).toEqual(["codemcp.managed.showAgents"]);
-  });
 });
 
 describe("the navigation and the sidebar", () => {
@@ -322,6 +319,7 @@ describe("the navigation and the sidebar", () => {
     expect(nav[1]!.items.map((i) => i.route)).not.toContain("managed");
     expect(shellOf(on(), "managed").nav.flatMap((g) => g.items).filter((i) => i.active).map((i) => i.route)).toEqual(["agents"]);
   });
+  const workspaceRows = (st: ReturnType<typeof state>) => inspectSection(sidebarModel(st), "workspace");
   it("has no row before the gateway reported, then one row with the state and the running count", () => {
     expect(managedRow(state())).toBeUndefined();
     expect(workspaceRows(state()).map((n) => n.id)).not.toContain("ws.managed");
@@ -330,7 +328,9 @@ describe("the navigation and the sidebar", () => {
     expect(managedRow(on({ agents: { running: 0, queued: 0, total: 0 } }))?.description).toBe("1 of 1 backends ready · none running");
     expect(managedRow(on({ backends: [{ ...WEB_BACKEND, ready: false }] }))?.tone).toBe("warn");
     const row = workspaceRows(on()).find((n) => n.id === "ws.managed")!;
-    expect(row).toMatchObject({ label: "Managed agents", context: "ws.managed", command: { command: "codemcp.controlCenter.open", args: ["managed"] } });
+    expect(row).toMatchObject({ label: "Managed agents", command: { command: "codemcp.controlCenter.open", args: ["managed"] } });
+    // Only read-only and navigation commands.
+    expect(row.menu.map((a) => a.command)).toEqual(["codemcp.managed.showAgents", "codemcp.controlCenter.open"]);
   });
   it("leaves the Operations row exactly as it was", () => {
     const before = workspaceRows(state()).find((n) => n.id === "ws.operations");

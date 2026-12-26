@@ -19,7 +19,8 @@ const dangerous = (): Set<string> => new Set([
   t("ui.backends_flow.remove_key"),
   t("ui.backends_flow.remove_model"),
   t("ui.backends_flow.remove_the_path"),
-  t("ui.backends_flow.send_keys_to_the_new_address"),
+  t("ui.profile_flow.change_address_and_remove_keys"),
+  t("ui.profile_flow.remove_provider"),
   t("ui.backends_flow.turn_the_guard_off"),
   t("ui.browser_hub_flow.close_and_apply"),
   t("ui.browser_hub_flow.close_and_restart"),
@@ -36,7 +37,16 @@ const dangerous = (): Set<string> => new Set([
   t("ui.oauth_flow.turn_oauth_off"),
   t("ui.oauth_flow.turn_off_authentication"),
   t("ui.panels.close_sessions"),
+  t("ui.operations_flow.enable_full_control"),
+  t("ui.operations_flow.i_checked_reconcile_workspace"),
+  t("ui.operations_flow.stop_eligible_deactivate"),
+  t("ui.operations_flow.stop_operation"),
   t("ui.telegram_flow.revoke_account"),
+  t("ui.tokens_flow.revoke_button"),
+  t("ui.tokens_flow.delete_button"),
+  t("ui.tokens_flow.disable_legacy_button"),
+  t("ui.tokens_flow.disable_anyway_button"),
+  t("ui.tokens_flow.reset_button"),
 ]);
 
 /** Whether the confirming `button` of a question belongs to a destructive action. */

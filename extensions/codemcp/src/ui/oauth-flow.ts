@@ -7,9 +7,9 @@ import type { UiState } from "./models.js";
 import type { Choice } from "./operations-flow.js";
 import { shown, type PendingConsent } from "./oauth-consent.js";
 import {
-  CLIENT_ID, GRANT_ID, identityLabel, issuerChangeWarning, issuerWouldChange, noAuthRisk, parseClientList, parseCreatedClient, parseDeletedClient, parseGrantPage, parseOAuthTest, scopeInfo, validatePublicUrl, type AuthMode, type OAuthClient, type OAuthGrant, type OAuthStatus, type OAuthTestResult,
+  CLIENT_ID, GRANT_ID, identityLabel, issuerChangeWarning, issuerWouldChange, noAuthRisk, parseClientList, parseCreatedClient, parseDeletedClient, parseGrantPage, parseOAuthTest, scopeInfo, validatePublicUrl, type AuthChange, type AuthMode, type OAuthClient, type OAuthGrant, type OAuthStatus, type OAuthTestResult,
 } from "./oauth.js";
-import { activeWorkspaceIdentity, copyBlockedReason, localAuthOf } from "./presentation/oauth-page.js";
+import { activeWorkspaceIdentity, copyBlockedReason, currentMode, localAuthOf } from "./presentation/oauth-page.js";
 import { t } from "../i18n.js";
 
 export interface OAuthFlowUi {
@@ -41,6 +41,7 @@ export interface OAuthFlowDeps {
   /** Fetches the OAuth topics (status and the first page of clients) so a decision is made on current facts. */
   refresh(): Promise<void>;
   setTest(result: OAuthTestResult | undefined): void;
+  setAuthChange(change: AuthChange | undefined): void;
   consents: ReviewPort;
   now(): number;
 }
@@ -86,8 +87,16 @@ async function configure(d: OAuthFlowDeps, status: OAuthStatus | undefined, enab
 /** Turns OAuth on. No address is asked for: the gateway uses the Named Tunnel when one is set up in OAuth mode, otherwise it starts a Quick Tunnel. */
 export async function enableOAuth(d: OAuthFlowDeps): Promise<void> {
   const status = await statusOf(d);
-  if (localAuthOf(d.state()) === "none") await d.gateway("ingress.setLocalAuth", { mode: "bearer" });
-  if (!(await configure(d, status, true, undefined))) return;
+  const wasOpen = localAuthOf(d.state()) === "none";
+  if (wasOpen) await d.gateway("ingress.setLocalAuth", { mode: "bearer" });
+  let on = false;
+  try {
+    on = await configure(d, status, true, undefined);
+  } finally {
+    // OAuth did not turn on: the local endpoint goes back to the way it was. A failed restore leaves the stricter token.
+    if (!on && wasOpen) await d.gateway("ingress.setLocalAuth", { mode: "none", acknowledge: true }).catch(() => undefined);
+  }
+  if (!on) return;
   await d.refresh();
   const after = d.state().oauth;
   const where = after?.issuer ? t("ui.oauth_flow.at_issuer", { issuer: after.issuer }) : "";
@@ -133,11 +142,31 @@ export async function disableOAuth(d: OAuthFlowDeps): Promise<boolean> {
   return true;
 }
 
+/**
+ * A method chosen on the page or in the Quick Pick. The page keeps the previous one marked until the gateway has answered;
+ * a failure is kept beside it with a retry.
+ */
 export async function setMode(d: OAuthFlowDeps, mode: AuthMode): Promise<void> {
+  if (d.state().authChange?.phase === "pending") return;
+  const from = currentMode(d.state());
+  d.setAuthChange({ mode, ...(from !== undefined ? { from } : {}), phase: "pending" });
+  try {
+    await applyMode(d, mode);
+  } catch (e) {
+    d.setAuthChange({ mode, phase: "failed", error: shown(e instanceof Error ? e.message : String(e), 240) });
+    await d.refresh().catch(() => undefined);
+    throw e;
+  }
+  d.setAuthChange(undefined);
+}
+
+async function applyMode(d: OAuthFlowDeps, mode: AuthMode): Promise<void> {
   const st = d.state();
   const local = localAuthOf(st);
   if (mode === "oauth") {
-    if (st.oauth?.enabled === true) { d.ui.info(t("ui.oauth_flow.oauth_is_already_on")); return; }
+    if (st.oauth?.enabled === true && local !== "none") { d.ui.info(t("ui.oauth_flow.oauth_is_already_on")); return; }
+    const detail = local === "none" ? `${t("ui.oauth_flow.codemcp_publishes_a_public_https_address")} ${t("ui.oauth_flow.the_local_endpoint_will_need_a_token")}` : t("ui.oauth_flow.codemcp_publishes_a_public_https_address");
+    if (!(await d.ui.confirm(t("ui.oauth_flow.turn_oauth_on"), detail, t("ui.oauth_flow.turn_oauth_on_2")))) return;
     await enableOAuth(d);
     return;
   }

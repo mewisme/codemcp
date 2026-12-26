@@ -1,18 +1,21 @@
 // What happens when the person stops an operation, deactivates, reconciles or changes the permission mode. Free of `vscode`
-// so the rules can be tested: every one of these asks through a native Quick Pick (never a modal), the gateway is called only
-// after an explicit choice, dismissing or Cancel does nothing, and no message claims more than the gateway reported.
+// so the rules can be tested: a risky action asks a confirmation (Cancel and one explicit button), a decision between several
+// answers is a choice; the gateway is called only after an explicit answer, dismissing does nothing, and no message claims more
+// than the gateway reported.
 import { t } from "../i18n.js";
 import type { OperationView } from "./models.js";
 import { isModeId, MODE_IDS, type ModeId } from "./presentation/actions.js";
 import { fullControlWarning, modeFallbacks } from "./presentation/copy.js";
 import { operationRow, type OperationRow } from "./presentation/selectors.js";
 
-/** One line of a Quick Pick. A line without a `value` (or a separator) is information: choosing it does nothing. */
-export interface Choice<T> { label: string; description?: string; detail?: string; value?: T; separator?: boolean }
+/** One line of a choice. A line without a `value` (or a separator) is information. `selected` marks the line that is current. */
+export interface Choice<T> { label: string; description?: string; detail?: string; value?: T; separator?: boolean; selected?: boolean }
 
 export interface FlowUi {
-  /** A native Quick Pick. Resolves `undefined` when dismissed or when an information line was chosen. The first line is the default. */
+  /** A choice between several answers, without a Cancel line. Resolves `undefined` when cancelled or dismissed. */
   choose<T>(title: string, placeholder: string, items: Choice<T>[]): Promise<T | undefined>;
+  /** A confirmation of a consequence: `true` only when the person pressed `button`. */
+  confirm(title: string, detail: string, button: string): Promise<boolean>;
   info(message: string): void;
   warn(message: string): void;
 }
@@ -43,6 +46,9 @@ function item<T>(r: OperationRow): Choice<T> {
   };
 }
 
+/** An operation as one line of a confirmation's consequences. */
+const line = (r: OperationRow): string => `• ${r.kindLabel}: ${r.title} (${r.caller})`;
+
 function byKind(rows: OperationRow[]): string {
   const n = new Map<string, number>();
   for (const r of rows) n.set(r.kindLabel.toLowerCase(), (n.get(r.kindLabel.toLowerCase()) ?? 0) + 1);
@@ -69,11 +75,12 @@ export async function stopOperation(d: FlowDeps, op: OperationView): Promise<Sto
     d.ui.warn(t("ui.operations_flow.codemcp_cannot_stop", { title: r.title, detail: r.stopReason ?? t("ui.operations_flow.it_cannot_be_stopped") }));
     return "refused";
   }
-  const go = await d.ui.choose<boolean>(t("ui.operations_flow.stop_stop_2", { stop: r.kindLabel.toLowerCase() }), t("ui.operations_flow.cancel_keeps_it_running_dismissing_this"), [
-    { label: t("ui.confirm_pick.cancel"), description: t("ui.operations_flow.keep_it_running"), value: false },
-    { label: t("ui.operations_flow.stop_stop", { stop: r.kindLabel.toLowerCase() }), description: t("ui.operations_flow.caller_running", { title: r.title, caller: r.caller, duration: r.duration }), detail: t("ui.operations_flow.codemcp_asks_it_to_end_and"), value: true },
-  ]);
-  if (go !== true) return "cancelled";
+  const go = await d.ui.confirm(
+    t("ui.operations_flow.stop_stop_2", { stop: r.kindLabel.toLowerCase() }),
+    `${t("ui.operations_flow.caller_running", { title: r.title, caller: r.caller, duration: r.duration })}\n${t("ui.operations_flow.codemcp_asks_it_to_end_and")}`,
+    t("ui.operations_flow.stop_operation"),
+  );
+  if (!go) return "cancelled";
   const res = await d.gateway("operations.stop", { id: op.id });
   await d.refresh();
   if (res["confirmed"] === true) {
@@ -92,15 +99,14 @@ export type DeactivateOutcome = "deactivated" | "cancelled" | "opened" | "blocke
 async function offerBlockers(d: FlowDeps, c: FlowCoordination, list: OperationView[]): Promise<DeactivateOutcome> {
   const rows = list.map((o) => operationRow(o, d.now()));
   const eligible = rows.filter((r) => r.canStop);
-  const pick = await d.ui.choose<"stop" | "open" | "cancel">(
+  const pick = await d.ui.choose<"stop" | "open">(
     t("ui.operations_flow.deactivate_is_blocked_by_running_operations", { count: rows.length }),
     t("ui.operations_flow.nothing_has_been_stopped_choose_what"),
     [
       { label: t("ui.operations_flow.stop_eligible_deactivate"), description: eligible.length > 0 ? t("ui.operations_flow.of_can_be_stopped_by_codemcp", { count: eligible.length, count2: rows.length, value: byKind(eligible) }) : t("ui.operations_flow.none_of_them_can_be_stopped"), value: "stop" },
       { label: t("ui.operations_flow.open_operations"), description: t("ui.operations_flow.look_at_each_one_in_the"), value: "open" },
-      { label: t("ui.confirm_pick.cancel"), description: t("ui.operations_flow.stay_active"), value: "cancel" },
       sep(t("ui.operations_flow.blocking_operations")),
-      ...rows.map((r) => item<"stop" | "open" | "cancel">(r)),
+      ...rows.map((r) => item<"stop" | "open">(r)),
     ],
   );
   if (pick === "open") { d.openOperations(); return "opened"; }
@@ -143,22 +149,17 @@ export async function stopEligibleAndDeactivate(d: FlowDeps, c: FlowCoordination
   const rows = list.map((o) => operationRow(o, d.now()));
   const eligible = rows.filter((r) => r.canStop);
   const stuck = rows.filter((r) => !r.canStop);
-  const go = await d.ui.choose<boolean>(
+  const go = await d.ui.confirm(
     t("ui.operations_flow.stop_eligible_operations_and_deactivate"),
-    t("ui.operations_flow.cancel_keeps_everything_as_it_is"),
     [
-      { label: t("ui.confirm_pick.cancel"), description: t("ui.operations_flow.keep_everything_running_and_stay_active"), value: false },
-      {
-        label: t("ui.operations_flow.stop_eligible_deactivate"),
-        description: eligible.length === 0 ? t("ui.operations_flow.nothing_to_stop_deactivate_this_workspace") : t("ui.operations_flow.stop_then_deactivate", { count: eligible.length, value: byKind(eligible) }),
-        detail: stuck.length > 0 ? t("ui.operations_flow.cannot_be_stopped_by_codemcp_and", { count: stuck.length }) : t("ui.operations_flow.unknown_outcomes_are_never_cleared_by"),
-        value: true,
-      },
-      ...(eligible.length > 0 ? [sep<boolean>(t("ui.operations_flow.will_be_stopped")), ...eligible.map((r) => item<boolean>(r))] : []),
-      ...(stuck.length > 0 ? [sep<boolean>(t("ui.operations_flow.cannot_be_stopped_by_codemcp")), ...stuck.map((r) => item<boolean>(r))] : []),
-    ],
+      eligible.length === 0 ? t("ui.operations_flow.nothing_to_stop_deactivate_this_workspace") : t("ui.operations_flow.stop_then_deactivate", { count: eligible.length, value: byKind(eligible) }),
+      stuck.length > 0 ? t("ui.operations_flow.cannot_be_stopped_by_codemcp_and", { count: stuck.length }) : t("ui.operations_flow.unknown_outcomes_are_never_cleared_by"),
+      ...(eligible.length > 0 ? [t("ui.operations_flow.will_be_stopped"), ...eligible.map(line)] : []),
+      ...(stuck.length > 0 ? [t("ui.operations_flow.cannot_be_stopped_by_codemcp"), ...stuck.map(line)] : []),
+    ].join("\n"),
+    t("ui.operations_flow.stop_eligible_deactivate"),
   );
-  if (go !== true) return "cancelled";
+  if (!go) return "cancelled";
   return deactivate(d, c, true);
 }
 
@@ -176,21 +177,17 @@ export async function reconcileFlow(d: FlowDeps, c: FlowCoordination): Promise<R
     /* the confirmation still explains what reconciling means */
   }
   const rows = unknown.map((o) => operationRow(o, d.now()));
-  const ok = await d.ui.choose<boolean>(
+  const ok = await d.ui.confirm(
     t("ui.operations_flow.reconcile_this_workspace"),
-    t("ui.operations_flow.only_continue_after_you_checked_for"),
     [
-      { label: t("ui.confirm_pick.cancel"), description: t("ui.operations_flow.leave_the_workspace_as_it_is"), value: false },
-      {
-        label: t("ui.operations_flow.i_checked_reconcile_workspace"),
-        description: rows.length > 0 ? (t("ui.operations_flow.unknown_outcomes_will_be_marked_reconciled", { count: rows.length })) : t("ui.operations_flow.no_unknown_operation_is_listed_the"),
-        detail: t("ui.operations_flow.make_sure_no_command_or_process"),
-        value: true,
-      },
-      ...(rows.length > 0 ? [sep<boolean>(t("ui.operations_flow.operations_with_an_unknown_outcome")), ...rows.map((r) => item<boolean>(r))] : []),
-    ],
+      t("ui.operations_flow.only_continue_after_you_checked_for"),
+      rows.length > 0 ? t("ui.operations_flow.unknown_outcomes_will_be_marked_reconciled", { count: rows.length }) : t("ui.operations_flow.no_unknown_operation_is_listed_the"),
+      t("ui.operations_flow.make_sure_no_command_or_process"),
+      ...(rows.length > 0 ? [t("ui.operations_flow.operations_with_an_unknown_outcome"), ...rows.map(line)] : []),
+    ].join("\n"),
+    t("ui.operations_flow.i_checked_reconcile_workspace"),
   );
-  if (ok !== true) return "cancelled";
+  if (!ok) return "cancelled";
   await c.reconcile(true);
   await d.refresh();
   d.ui.info(t("ui.operations_flow.workspace_reconciled_the_unknown_outcomes_are"));
@@ -201,15 +198,12 @@ export async function reconcileFlow(d: FlowDeps, c: FlowCoordination): Promise<R
 
 export type ModeOutcome = "set" | "cancelled";
 
-/** Changes the permission mode. Only Full Control asks, with Cancel as the default; every other mode applies directly. */
+/** Changes the permission mode. Only Full Control asks a confirmation; every other mode applies directly. */
 export async function setMode(d: FlowDeps, mode: ModeId): Promise<ModeOutcome> {
   const label = modeFallbacks()[mode]?.label ?? mode;
   if (mode === "full_control") {
-    const go = await d.ui.choose<boolean>(t("ui.operations_flow.turn_on_full_control"), t("ui.operations_flow.cancel_is_the_default_dismissing_this"), [
-      { label: t("ui.confirm_pick.cancel"), description: t("ui.operations_flow.keep_the_current_permission_mode"), value: false },
-      { label: t("ui.operations_flow.enable_full_control"), description: t("ui.operations_flow.nothing_will_ask_you_before_it"), detail: fullControlWarning(), value: true },
-    ]);
-    if (go !== true) return "cancelled";
+    const go = await d.ui.confirm(t("ui.operations_flow.turn_on_full_control"), `${t("ui.operations_flow.nothing_will_ask_you_before_it")}\n${fullControlWarning()}`, t("ui.operations_flow.enable_full_control"));
+    if (!go) return "cancelled";
     await d.gateway("policy.set", { mode, confirmed: true });
   } else {
     await d.gateway("policy.set", { mode });
@@ -227,6 +221,7 @@ export async function chooseMode(d: FlowDeps, current: string | undefined): Prom
     description: id === "ask" ? t("ui.browser_settings.default") : undefined,
     detail: fallback[id]?.text,
     value: id,
+    selected: id === current,
   } as Choice<ModeId>)));
   return isModeId(pick) ? pick : undefined;
 }

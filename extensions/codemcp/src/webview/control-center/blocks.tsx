@@ -1,24 +1,26 @@
 // Draws the blocks the extension host sends. The host decides every word, status, permission and button; this file only
 // presents them (text nodes only: nothing the host sends is ever inserted as markup).
 import * as React from "react";
-import type { Block, Cell, Item as HostItem } from "@/ui/presentation/blocks";
+import type { Badge, Block, Cell, Item as HostItem, Picker, Row } from "@/ui/presentation/blocks";
 import { send } from "@/lib/bridge";
 import { announce } from "@/lib/host-state";
 import { t } from "@/lib/i18n";
 import { cn } from "cn";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from "@/components/ui/item";
 import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { RadiosBlock } from "@/webview/control-center/radios-block";
+import { TokenEditorBlock } from "@/webview/control-center/token-editor";
+import { PayloadBlock, SourceBlock } from "@/webview/control-center/payload-blocks";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { ActionGroup } from "@/components/app/action-button";
-import { Codicon } from "@/components/app/codicon";
+import { ActionButton, ActionGroup } from "@/components/app/action-button";
+import { Icon } from "@/components/app/icon";
 import { keyOf, press } from "@/components/app/press";
 import { StatusBadge } from "@/components/app/status-badge";
 import { MorphChevron } from "@/components/app/morph-chevron";
@@ -27,10 +29,16 @@ import { SystemNoticeBanner } from "@/components/registry/localmode/system-notic
 import { ChartBlock, TimelineBlock } from "@/webview/control-center/chart-blocks";
 import { TONE_TEXT, toneOf } from "@/components/app/tone";
 import { FormBlock } from "@/webview/control-center/forms/form-block";
+import { RoutingEditor } from "@/webview/control-center/routing-editor";
+import { EndpointCreateForm, ProviderForm } from "@/webview/control-center/endpoint-forms";
+import { OverflowMenu, TabBar } from "@/webview/control-center/tab-bar";
+import { copyText } from "@/lib/copy-text";
+import { Switch } from "@/components/ui/switch";
 import { SettingsGroupsBlock } from "@/webview/control-center/forms/settings-groups";
 import { GridBlock } from "@/webview/control-center/tables/grid-block";
+import { textFlow } from "@/webview/control-center/tables/grid-model";
 import { noticePoints } from "@/webview/control-center/notice-format";
-import { SplitBlock } from "@/webview/control-center/split-block";
+import { SplitBlock, useInlineDetail } from "@/webview/control-center/split-block";
 
 const folded = new Set<string>();
 const toneClass = (item: Cell["tone"]): string => (toneOf(item) === "neutral" ? "" : TONE_TEXT[toneOf(item)]);
@@ -50,10 +58,89 @@ function NoticeBody({ title, text: details }: { title?: string; text?: string })
 }
 
 
+/** A state said in words with its own mark; colour is only an extra cue. */
+export function StatusText({ s }: { s: Badge }) {
+  return <span className={cn("cc-status", toneClass(s.tone))}>{s.icon ? <Icon name={s.icon} /> : null}<span>{s.label}</span></span>;
+}
+
+function RowView({ r }: { r: Row }) {
+  const textId = React.useId();
+  const [open, setOpen] = React.useState(() => r.open === true ? !folded.has(`closed:row:${r.id}`) : folded.has(`open:row:${r.id}`));
+  const toggle = (): void => {
+    setOpen(!open);
+    folded.delete(`${open ? "open" : "closed"}:row:${r.id}`);
+    folded.add(`${open ? "closed" : "open"}:row:${r.id}`);
+  };
+  // In a narrow master/detail region the details of the selected row open right under it.
+  const inline = useInlineDetail(r.selected === true);
+  const expands = r.go !== undefined && inline !== undefined;
+  return (
+    <>
+    <li className="cc-row" data-id={r.id} data-selected={r.selected === true ? "true" : undefined} data-expanded={expands && inline.expanded ? "true" : undefined} data-go={r.go !== undefined || r.body !== undefined ? "true" : undefined}>
+      {r.lead !== undefined ? <span className="cc-row-lead">{r.lead}</span> : null}
+      {r.icon !== undefined ? <span aria-hidden="true" className="cc-tile"><Icon name={r.icon} /></span> : null}
+      <span className="cc-row-copy">
+        {r.go !== undefined
+          ? <button type="button" className="cc-row-title cc-row-hit" data-key={keyOf(r.go)} aria-describedby={r.text ? textId : undefined} aria-current={r.selected === true ? "true" : undefined} aria-expanded={expands ? inline.expanded : undefined} onClick={() => press(r.go!)}>{r.title}</button>
+          : r.body !== undefined
+            ? <button type="button" className="cc-row-title cc-row-hit" data-key={`row:${r.id}`} aria-expanded={open} aria-describedby={r.text ? textId : undefined} onClick={toggle}>{r.title}</button>
+            : <span className="cc-row-title">{r.title}</span>}
+        {r.text ? <span id={textId} className="cc-row-text">{r.text}</span> : null}
+      </span>
+      {r.status !== undefined || r.aside !== undefined || r.button !== undefined || r.picker !== undefined || r.toggle !== undefined || r.go !== undefined || r.body !== undefined ? (
+        <span className="cc-row-end">
+          {r.status ? <StatusText s={r.status} /> : null}
+          {r.aside ? <span className="cc-row-aside">{r.aside}</span> : null}
+          {r.button ? <span className="cc-row-button"><ActionButton b={r.button} quiet /></span> : null}
+          {r.picker ? <span className="cc-row-button"><PickerView p={r.picker} /></span> : null}
+          {r.toggle ? <span className="cc-row-button"><Switch checked={r.toggle.on} aria-label={r.toggle.label} data-key={keyOf(r.toggle)} onCheckedChange={() => press(r.toggle!)} /></span> : null}
+          {r.go !== undefined ? <Icon name={expands && inline.expanded ? "chevron-down" : "chevron-right"} className="cc-row-chevron" /> : null}
+          {r.body !== undefined ? <Icon name={open ? "chevron-down" : "chevron-right"} className="cc-row-chevron" /> : null}
+        </span>
+      ) : null}
+      {r.body !== undefined && open ? <div className="cc-row-body"><Blocks blocks={r.body} /></div> : null}
+    </li>
+    {inline?.slot ? <li className="cc-row-detail">{inline.slot}</li> : null}
+    </>
+  );
+}
+
+function CardView({ b }: { b: Extract<Block, { t: "card" }> }) {
+  const actions = [...(b.button ? [{ ...b.button, primary: true }] : []), ...(b.buttons ?? [])];
+  return (
+    <section className="cc-card" data-tone={b.tone} data-stack={b.text !== undefined && actions.length > 1 ? "true" : undefined}>
+      <div className="cc-card-head">
+        {b.icon !== undefined ? <span aria-hidden="true" className={cn("cc-card-icon", toneClass(b.tone))}><Icon name={b.icon} /></span> : null}
+        <div className="cc-row-copy">
+          <strong className="cc-row-title">{b.title}</strong>
+          {b.text ? <p className="cc-row-text">{b.text}</p> : null}
+          {b.link ? <span className="mt-1"><ActionButton b={{ ...b.link, link: true }} /></span> : null}
+        </div>
+        {b.status !== undefined || actions.length > 0 ? (
+          <div className="cc-card-actions">
+            {b.status ? <StatusText s={b.status} /> : null}
+            <ActionGroup items={actions} />
+          </div>
+        ) : null}
+      </div>
+      {b.body?.length ? <div className="cc-card-body"><Blocks blocks={b.body} /></div> : null}
+    </section>
+  );
+}
+
+function PickerView({ p }: { p: Picker }) {
+  return (
+    <Select value={p.value} onValueChange={(v) => send({ type: "action", action: p.action, target: v })}>
+      <SelectTrigger size="sm" className="cc-picker" aria-label={p.label} data-key={`pick:${p.id}`}><SelectValue /></SelectTrigger>
+      <SelectContent>{p.options.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}</SelectContent>
+    </Select>
+  );
+}
+
 export function CellView({ c }: { c: Cell }) {
   return (
     <span className={cn("inline-flex min-w-0 items-center gap-1", toneClass(c.tone), c.strong === true && "font-semibold")}>
-      {c.icon !== undefined ? <Codicon name={c.icon} /> : null}
+      {c.icon !== undefined ? <Icon name={c.icon} /> : null}
       <span className="whitespace-nowrap">{c.text}</span>
     </span>
   );
@@ -82,13 +169,13 @@ function ItemRow({ i, actionLayout }: { i: HostItem; actionLayout?: "card" }) {
   const cardActions = actionLayout === "card" && (i.actions?.length ?? 0) > 0;
   const progressId = React.useId();
   return (
-    <Item asChild variant="outline" className={cn("@container/row items-start gap-x-4 gap-y-3 text-[length:1em]", cardActions && "cc-action-card", i.selected === true && "border-ring bg-accent")}>
+    <Item asChild className={cn("@container/row items-start gap-x-4 gap-y-2 text-[length:1em]", cardActions && "cc-action-card")}>
       <li data-id={i.id}>
         <ItemContent className="min-w-0 basis-56 gap-0">
           <ItemTitle className="cc-item-title line-clamp-none w-full flex-wrap items-center gap-x-2 gap-y-1 text-[length:1em] leading-normal">
             {select !== undefined
-              ? <button type="button" className="min-w-0 text-left font-semibold leading-5 text-[var(--vscode-textLink-foreground)] [overflow-wrap:anywhere] hover:underline" data-key={keyOf(select)} aria-current={i.selected === true ? "true" : undefined} title={i.title} onClick={() => press(select)}>{i.title}</button>
-              : <span className="min-w-0 font-semibold leading-5 [overflow-wrap:anywhere]">{i.title}</span>}
+              ? <button type="button" className="min-w-0 text-left font-medium leading-5 [overflow-wrap:anywhere] hover:text-(--ds-accent-text) hover:underline" data-key={keyOf(select)} aria-current={i.selected === true ? "true" : undefined} title={i.title} onClick={() => press(select)}>{i.title}</button>
+              : <span className="min-w-0 font-medium leading-5 [overflow-wrap:anywhere]">{i.title}</span>}
             {i.status ? <StatusBadge s={i.status} /> : null}
           </ItemTitle>
           {i.subtitle ? <ItemDescription className="line-clamp-none [overflow-wrap:anywhere]">{i.subtitle}</ItemDescription> : null}
@@ -101,7 +188,7 @@ function ItemRow({ i, actionLayout }: { i: HostItem; actionLayout?: "card" }) {
           {i.text ? <p className="my-1 [overflow-wrap:anywhere]">{i.text}</p> : null}
           {i.meta?.length ? <ul className="m-0 flex list-none flex-wrap gap-x-3 p-0 text-xs text-muted-foreground">{i.meta.map((m, k) => <li key={k} className="[overflow-wrap:anywhere]">{m}</li>)}</ul> : null}
         </ItemContent>
-        {i.actions?.length ? <ItemActions className={cn("max-w-full flex-wrap @md/row:ms-auto", cardActions && "cc-action-card-actions")}><ActionGroup items={i.actions} /></ItemActions> : null}
+        {i.actions?.length || i.menu?.length ? <ItemActions className={cn("max-w-full flex-wrap @md/row:ms-auto", cardActions && "cc-action-card-actions")}>{i.actions?.length ? <ActionGroup items={i.actions} /> : null}{i.menu?.length ? <OverflowMenu items={i.menu} label={t("web.tabs.more_actions", { section: i.title })} /> : null}</ItemActions> : null}
         {i.sections?.map((sec) => (
           <section key={sec.title} data-slot="item-section" aria-label={sec.title} className="cc-item-section">
             <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
@@ -122,28 +209,50 @@ function ItemRow({ i, actionLayout }: { i: HostItem; actionLayout?: "card" }) {
 }
 
 /** A short non-secret value with a Copy button. */
+/** One field of the pairing card with its Copy button inside it. */
+function CopyField({ label, value, concealed, extra }: { label: string; value: string; concealed?: boolean; extra?: React.ReactNode }) {
+  return (
+    <div className="cc-pair-field">
+      <div className="cc-pair-label"><span>{label}</span>{extra}</div>
+      <div className="cc-pair-value">
+        <code data-slot="copy-text" aria-hidden={concealed === true ? "true" : undefined}>{value}</code>
+        <Button type="button" size="icon-sm" variant="ghost" data-key={`copy:${label}`} aria-label={t("web.control_center.copy_value", { label })} title={t("web.control_center.copy_value", { label })}
+          onClick={() => { void copyText(value).then((ok) => ok
+            ? announce("info", t("web.legacy.control_center.copied_label", { label }))
+            : announce("error", t("web.legacy.control_center.could_not_copy_select_the_text"))); }}><Icon name="copy" /></Button>
+      </div>
+    </div>
+  );
+}
+
+function PairingCard({ b }: { b: Extract<Block, { t: "pairing" }> }) {
+  return (
+    <div className="cc-pair">
+      {b.qr !== undefined ? <img className="cc-pair-qr" src={`data:image/svg+xml;base64,${btoa(b.qr)}`} alt={b.qrLabel} width={224} height={224} /> : null}
+      <div className="cc-pair-fields">
+        <CopyField label={b.codeLabel} value={b.code} concealed extra={<Countdown b={{ t: "countdown", label: b.countdownLabel, expiresAtMs: b.expiresAtMs }} />} />
+        <CopyField label={b.linkLabel} value={b.link} />
+        <div className="cc-pair-actions">
+          <ActionButton b={b.open} />
+          <ActionButton b={b.cancel} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function CopyRow({ b }: { b: Extract<Block, { t: "copy" }> }) {
   const copy = (): void => {
-    const done = (): void => announce("info", t("web.legacy.control_center.copied_label", { label: b.label }));
-    const fallback = (): void => {
-      const item = document.createElement("textarea");
-      item.value = b.text;
-      item.setAttribute("aria-hidden", "true");
-      item.style.position = "fixed";
-      item.style.opacity = "0";
-      document.body.append(item);
-      item.select();
-      try { document.execCommand("copy"); done(); } catch { announce("error", t("web.legacy.control_center.could_not_copy_select_the_text")); }
-      item.remove();
-    };
-    if (navigator.clipboard) navigator.clipboard.writeText(b.text).then(done, fallback); else fallback();
+    void copyText(b.text).then((ok) => ok
+      ? announce("info", t("web.legacy.control_center.copied_label", { label: b.label }))
+      : announce("error", t("web.legacy.control_center.could_not_copy_select_the_text")));
   };
   return (
     <div data-slot="copy-row" className="cc-copy-row grid gap-1.5">
       <span data-slot="copy-label" className="text-xs text-muted-foreground">{b.label}</span>
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <code data-slot="copy-text" className="min-w-0 flex-1 rounded-md border bg-muted px-2 py-1 font-mono text-xs [overflow-wrap:anywhere]" aria-hidden={b.concealed === true ? "true" : undefined}>{b.text}</code>
-        <Button type="button" size="sm" variant="secondary" data-key={`copy:${b.label}`} onClick={copy}><Codicon name="copy" /><span>{t("web.legacy.control_center.copy")}</span></Button>
+        <Button type="button" size="sm" variant="secondary" data-key={`copy:${b.label}`} onClick={copy}><Icon name="copy" /><span>{t("web.legacy.control_center.copy")}</span></Button>
       </div>
     </div>
   );
@@ -165,7 +274,7 @@ function SearchBox({ b }: { b: Extract<Block, { t: "search" }> }) {
   return (
     <div className="my-2 grid max-w-md gap-1">
       <Label htmlFor={id}>{b.label}</Label>
-      <Input id={id} type="search" data-key="search" autoComplete="off" spellCheck={false} defaultValue={b.value}
+      <Input id={id} type="search" data-key="search" autoComplete="off" spellCheck={false} defaultValue={b.value} placeholder={b.label}
         onChange={(e) => { const v = e.currentTarget.value; if (timer.current !== undefined) clearTimeout(timer.current); timer.current = setTimeout(() => send({ type: "filter", value: v.slice(0, 64) }), 250); }} />
     </div>
   );
@@ -175,27 +284,78 @@ function Disclosure({ b }: { b: Extract<Block, { t: "disclosure" }> }) {
   const [open, setOpen] = React.useState(() => (b.open === true && !folded.has(`closed:${b.summary}`)) || folded.has(`open:${b.summary}`));
   return (
     <Collapsible open={open} onOpenChange={(o) => { setOpen(o); folded.delete(`open:${b.summary}`); folded.delete(`closed:${b.summary}`); folded.add(`${o ? "open" : "closed"}:${b.summary}`); }} className="cc-disclosure">
-      <CollapsibleTrigger className="flex w-full items-center gap-2 px-3 py-2 text-left font-semibold hover:bg-accent/40">
-        <MorphChevron open={open} /><span className="[overflow-wrap:anywhere]">{b.summary}</span>
-      </CollapsibleTrigger>
-      <CollapsibleContent className="px-3 pb-3"><Blocks blocks={b.blocks} /></CollapsibleContent>
+      <div className="cc-disclosure-line">
+        <CollapsibleTrigger className={cn("cc-disclosure-trigger", (b.icon !== undefined || b.text !== undefined || b.status !== undefined) && "cc-disclosure-row")} data-key={`disclosure:${b.summary}`}>
+          {b.icon !== undefined || b.text !== undefined || b.status !== undefined ? (
+            <>
+              {b.icon !== undefined ? <span aria-hidden="true" className="cc-tile"><Icon name={b.icon} /></span> : null}
+              <span className="cc-row-copy">
+                <span className="cc-row-title">{b.summary}</span>
+                {b.text ? <span className="cc-row-text">{b.text}</span> : null}
+              </span>
+              <span className="cc-row-end">{b.status ? <StatusText s={b.status} /> : null}<MorphChevron open={open} /></span>
+            </>
+          ) : <><MorphChevron open={open} /><span className="[overflow-wrap:anywhere]">{b.summary}</span></>}
+        </CollapsibleTrigger>
+        {b.aside ? <ActionButton b={{ ...b.aside, link: true }} /> : null}
+      </div>
+      <CollapsibleContent className="cc-disclosure-body"><Blocks blocks={b.blocks} /></CollapsibleContent>
     </Collapsible>
   );
 }
 
 export function BlockView({ b }: { b: Block }): React.ReactNode {
   switch (b.t) {
-    case "heading": return b.level === 2 ? <h2 className="cc-section-title">{b.text}</h2> : <h3 className="cc-subsection-title">{b.text}</h3>;
+    case "heading": {
+      const h = b.level === 2 ? <h2 className="cc-section-title">{b.text}</h2> : <h3 className="cc-subsection-title">{b.text}</h3>;
+      return b.link ? <div className="cc-section-line">{h}<ActionButton b={{ ...b.link, link: true }} /></div> : h;
+    }
+    case "rows":
+      if (b.items.length === 0 && b.empty) return <div className="cc-empty"><div className="cc-empty-title">{b.empty.title}</div><p className="cc-empty-text">{b.empty.text}</p></div>;
+      return <ul aria-label={b.label} className="cc-rows">{b.items.map((r) => <RowView key={r.id} r={r} />)}</ul>;
+    case "card": return <CardView b={b} />;
+    case "status": return b.text === undefined
+      ? <div className="cc-status-line"><StatusText s={b.status} />{b.aside ? <span className="cc-page-note">{b.aside}</span> : null}{b.menu?.length ? <OverflowMenu items={b.menu} label={t("web.tabs.more_actions", { section: b.status.label })} /> : null}</div>
+      : (
+        <div className="cc-summary">
+          <span aria-hidden="true" className={cn("cc-card-icon", toneClass(b.status.tone))}><Icon name={b.status.icon} /></span>
+          <div className="cc-row-copy">
+            <strong className="cc-row-title">{b.status.label}</strong>
+            <p className="cc-row-text">{b.text}</p>
+          </div>
+          {b.aside ? <span className="cc-page-note">{b.aside}</span> : null}
+        </div>
+      );
+    case "toolbar":
+      return (
+        <div role="group" aria-label={b.label} className="cc-toolbar">
+          {b.pickers?.map((p) => <PickerView key={p.id} p={p} />)}
+          {b.lead ? <StatusText s={b.lead} /> : null}
+          {b.leadButtons?.length ? <ActionGroup items={b.leadButtons} /> : null}
+          <div className="cc-toolbar-end">
+            {b.status ? <StatusText s={b.status} /> : null}
+            {b.buttons?.length ? <ActionGroup items={b.buttons} /> : null}
+          </div>
+        </div>
+      );
+    case "progress": {
+      return (
+        <div className="cc-progress">
+          <Progress value={b.value} aria-label={b.label} />
+          <div className="cc-progress-line"><span>{b.text}</span>{b.aside ? <span>{b.aside}</span> : null}</div>
+        </div>
+      );
+    }
     case "text": return <p className={cn("cc-copy", b.small === true && "text-xs text-muted-foreground", toneClass(b.tone))}>{b.text}</p>;
     case "banner":
       // A notice with no action is a state report (SystemNoticeBanner); a failure or something to act on keeps the full Alert.
       if (b.tone !== "error" && !b.actions?.length) {
-        return <SystemNoticeBanner className="cc-alert cc-system-notice" tone={b.tone === "warn" ? "warning" : b.tone === "ok" ? "success" : "info"} icon={<Codicon name={b.icon} />}><NoticeBody title={b.title} text={b.text} /></SystemNoticeBanner>;
+        return <SystemNoticeBanner className="cc-alert cc-system-notice" tone={b.tone === "warn" ? "warning" : b.tone === "ok" ? "success" : "info"} icon={<Icon name={b.icon} />}><NoticeBody title={b.title} text={b.text} /></SystemNoticeBanner>;
       }
       return (
         <Alert className="cc-alert cc-alert-with-actions" data-tone={b.tone}>
           <div className="cc-alert-message">
-            <span className={cn("cc-alert-icon", toneClass(b.tone))} aria-hidden="true"><Codicon name={b.icon} /></span>
+            <span className={cn("cc-alert-icon", toneClass(b.tone))} aria-hidden="true"><Icon name={b.icon} /></span>
             <div className="cc-alert-copy">
               <AlertTitle className={cn("[overflow-wrap:anywhere]", toneClass(b.tone))}>{b.title}</AlertTitle>
               {b.text ? <AlertDescription className="cc-notice-description"><NoticeBody text={b.text} /></AlertDescription> : null}
@@ -210,7 +370,7 @@ export function BlockView({ b }: { b: Block }): React.ReactNode {
           {b.items.map((m) => (
             <div key={m.label} className="cc-metric-card">
               <span className="cc-metric-label">
-                {m.icon ? <Codicon name={m.icon} /> : null}
+                {m.icon ? <Icon name={m.icon} /> : null}
                 <span className="[overflow-wrap:anywhere]">{m.label}</span>
               </span>
               <strong className={cn("cc-metric-value", toneClass(m.tone))}>{m.value}</strong>
@@ -226,9 +386,9 @@ export function BlockView({ b }: { b: Block }): React.ReactNode {
               <button type="button" data-key={`card:${c.route}`}
                 onClick={() => press({ label: c.title, route: c.route })} className="cc-feature-card">
                 <span className="cc-feature-head">
-                  <span className="cc-feature-icon"><Codicon name={c.icon} /></span>
+                  <span className="cc-feature-icon"><Icon name={c.icon} /></span>
                   <span className="cc-feature-title">{c.title}</span>
-                  <Codicon name="chevron-right" className="cc-feature-arrow" />
+                  <Icon name="chevron-right" className="cc-feature-arrow" />
                 </span>
                 <span className="cc-feature-details">
                   <ToneStatus tone={c.tone}>{c.status}</ToneStatus>
@@ -242,47 +402,31 @@ export function BlockView({ b }: { b: Block }): React.ReactNode {
     case "list":
       if (b.items.length === 0 && b.empty) {
         return (
-          <section className="my-3 rounded-md border border-dashed p-4">
-            <div className="font-semibold">{b.empty.title}</div>
-            <p className="my-1 text-muted-foreground">{b.empty.text}</p>
-            {b.empty.actions?.length ? <ActionGroup items={b.empty.actions} className="mt-2" /> : null}
+          <section className="cc-empty">
+            <div className="cc-empty-title">{b.empty.title}</div>
+            <p className="cc-empty-text">{b.empty.text}</p>
+            {b.empty.actions?.length ? <ActionGroup items={b.empty.actions} className="mt-2 justify-center" /> : null}
           </section>
         );
       }
-      return <ul aria-label={b.label} className={cn("cc-list", b.layout === "tiles" && "[grid-template-columns:repeat(auto-fill,minmax(min(100%,18rem),1fr))]")}>{b.items.map((i) => <ItemRow key={i.id} i={i} actionLayout={b.actionLayout} />)}</ul>;
+      return <ul aria-label={b.label} className={cn("cc-list", b.layout === "tiles" && "cc-list-tiles")}>{b.items.map((i) => <ItemRow key={i.id} i={i} actionLayout={b.actionLayout} />)}</ul>;
     case "split": return <SplitBlock b={b} render={(x) => <Blocks blocks={x} />} />;
     case "settingsGroups": return <SettingsGroupsBlock b={b} />;
     case "facts":
       return (
-        <div role="region" aria-label={t("web.control_center.blocks.details")} tabIndex={0} className="cc-static-table cc-facts my-3 rounded-md border focus-visible:ring-2 focus-visible:ring-ring">
-          <Table>
-            <caption className="sr-only">{t("web.control_center.blocks.details")}</caption>
-            <TableHeader className="sr-only"><TableRow><TableHead>{t("web.control_center.blocks.title")}</TableHead><TableHead>{t("web.control_center.blocks.value")}</TableHead></TableRow></TableHeader>
-            <TableBody>{b.items.map((f, i) => (
-              <TableRow key={i} className="cc-fact-pair">
-                <TableHead scope="row" className="cc-fact-label">{f.k}</TableHead>
-                <TableCell className="cc-fact-value">{f.v}</TableCell>
-              </TableRow>
-            ))}</TableBody>
-          </Table>
-        </div>
+        <dl className="cc-facts" aria-label={t("web.control_center.blocks.details")}>
+          {b.items.map((f, i) => <div key={i} className="cc-fact"><dt>{f.k}</dt><dd>{f.v}</dd></div>)}
+        </dl>
       );
-    case "buttons": return <ActionGroup items={b.items} label={b.label} className="my-3" />;
+    case "buttons": return b.menu?.length
+      ? <div className="cc-action-line my-3 flex flex-wrap items-center gap-2"><ActionGroup items={b.items} label={b.label} /><OverflowMenu items={b.menu} label={t("web.tabs.more_actions", { section: b.label })} /></div>
+      : <ActionGroup items={b.items} label={b.label} className="my-3" />;
     case "disclosure": return <Disclosure b={b} />;
     case "filters": {
       // One option of the group is always the active one (the host keeps the state), so it is a single-choice group.
       const active = b.items.find((f) => f.active);
       if (b.tabs === true) {
-        const text = (f: (typeof b.items)[number]): string => `${f.label}${f.count !== undefined ? ` (${f.count})` : ""}`;
-        return (
-          <Tabs value={active === undefined ? "" : `${active.action}:${active.target}`} onValueChange={(v) => { const f = b.items.find((x) => `${x.action}:${x.target}` === v); if (f !== undefined) press({ label: f.label, action: f.action, target: f.target }); }} className="cc-tabs my-3">
-            <TabsList variant="line" aria-label={b.label} className="group-data-horizontal/tabs:h-auto w-full flex-wrap justify-start border-b p-0">
-              {b.items.map((f) => (
-                <TabsTrigger key={`${f.action}:${f.target}`} value={`${f.action}:${f.target}`} data-key={`${f.action}:${f.target}`} aria-controls={undefined} className="h-auto max-w-full flex-none px-3 py-1.5 text-[length:1em] whitespace-nowrap">{text(f)}</TabsTrigger>
-              ))}
-            </TabsList>
-          </Tabs>
-        );
+        return <TabBar label={b.label} actions={b.actions} menu={b.menu} tabs={b.items.map((f) => ({ value: `${f.action}:${f.target}`, key: `${f.action}:${f.target}`, label: f.label, ...(f.count !== undefined ? { count: f.count } : {}), active: f.active, select: () => press({ label: f.label, action: f.action, target: f.target }) }))} />;
       }
       return (
         <ToggleGroup type="single" variant="outline" size="sm" spacing={1} aria-label={b.label} value={active === undefined ? "" : `${active.action}:${active.target}`}
@@ -296,14 +440,12 @@ export function BlockView({ b }: { b: Block }): React.ReactNode {
       );
     }
     case "pre":
-      return (
-        <div role="region" aria-label={b.label} tabIndex={0} className="my-2 max-h-96 overflow-auto rounded-md border bg-muted focus-visible:ring-2 focus-visible:ring-ring">
-          <pre className="m-0 p-3 font-mono text-xs whitespace-pre-wrap [overflow-wrap:anywhere]">{b.text}</pre>
-        </div>
-      );
+      return <PayloadBlock b={b} />;
+    case "source":
+      return <SourceBlock b={b} />;
     case "steps": {
       const Tag = b.bullets === true ? "ul" : "ol";
-      return <Tag aria-label={b.label} className={cn("my-2 grid gap-1 pl-5", b.bullets === true ? "list-disc" : "list-decimal")}>{b.items.map((s, k) => <li key={k} className="[overflow-wrap:anywhere]">{s}</li>)}</Tag>;
+      return <Tag aria-label={b.label} className={cn("cc-reading my-2 grid gap-1 pl-5", b.bullets === true ? "list-disc" : "list-decimal")}>{b.items.map((s, k) => <li key={k} className="[overflow-wrap:anywhere]">{s}</li>)}</Tag>;
     }
     case "terms":
       return <dl className="cc-terms">{b.items.map((item) => (
@@ -311,11 +453,11 @@ export function BlockView({ b }: { b: Block }): React.ReactNode {
       ))}</dl>;
     case "table":
       return (
-        <div role="region" aria-label={b.label} tabIndex={0} className="cc-static-table my-3 rounded-md border focus-visible:ring-2 focus-visible:ring-ring">
-          <Table className="w-max min-w-full table-auto">
+        <div role="region" aria-label={b.label} tabIndex={0} className="cc-static-table my-3 rounded-md border">
+          <Table className="w-full table-auto">
             <caption className="sr-only">{b.label}</caption>
             <TableHeader><TableRow>{b.head.map((c) => <TableHead key={c} scope="col">{c}</TableHead>)}</TableRow></TableHeader>
-            <TableBody>{b.rows.map((r, ri) => <TableRow key={ri}>{r.map((c, ci) => <TableCell key={ci} className="whitespace-nowrap">{typeof c === "string" ? c : <CellView c={c} />}</TableCell>)}</TableRow>)}</TableBody>
+            <TableBody>{b.rows.map((r, ri) => <TableRow key={ri}>{r.map((c, ci) => <TableCell key={ci} className={textFlow(typeof c === "string" ? c : c.text)}>{typeof c === "string" ? c : <CellView c={c} />}</TableCell>)}</TableRow>)}</TableBody>
           </Table>
         </div>
       );
@@ -323,39 +465,18 @@ export function BlockView({ b }: { b: Block }): React.ReactNode {
     case "chart": return <ChartBlock b={b} />;
     case "timeline": return <TimelineBlock b={b} />;
     case "form": return <FormBlock form={b.form} />;
+    case "routing": return <RoutingEditor view={b.view} />;
+    case "endpointCreate": return <EndpointCreateForm key={b.selected ?? ""} b={b} />;
+    case "providerForm": return <ProviderForm key={b.id} b={b} />;
     case "copy": return <CopyRow b={b} />;
     case "qr": return <figure className="my-3"><img className="max-w-full rounded-md bg-white p-2" src={`data:image/svg+xml;base64,${btoa(b.svg)}`} alt={b.label} width={224} height={224} /></figure>;
+    case "pairing": return <PairingCard b={b} />;
     case "countdown": return <Countdown b={b} />;
-    case "radios":
-      return (
-        <fieldset className="cc-choice-fieldset">
-          <legend className="cc-subsection-title">{b.label}</legend>
-          {b.hint !== undefined ? <p className="cc-choice-hint">{b.hint}</p> : null}
-          <RadioGroup value={b.items.find((i) => i.checked)?.id ?? ""} onValueChange={(v) => send({ type: "action", action: b.action, target: v })} className="cc-choice-list">
-            {b.items.map((it) => (
-              <div key={it.id} className={cn("cc-choice-option", it.checked && "cc-choice-selected")}>
-                <RadioGroupItem value={it.id} id={`radio-${it.id}`} data-key={`radio:${it.id}`} aria-describedby={`radio-${it.id}-text`} className="mt-1 shrink-0" />
-                <Label htmlFor={`radio-${it.id}`} className="cc-choice-label">
-                  <span className="font-semibold">{it.label}</span>
-                  <span id={`radio-${it.id}-text`} className="text-muted-foreground">{it.text}</span>
-                </Label>
-              </div>
-            ))}
-          </RadioGroup>
-        </fieldset>
-      );
+    case "radios": return <RadiosBlock b={b} />;
+    case "tokenEditor": return <TokenEditorBlock key={b.editor.key} editor={b.editor} />;
     case "search": return <SearchBox b={b} />;
     case "tabs":
-      // The panel of a tab is the page itself (the host navigates), so the triggers carry no aria-controls to a panel that is not here.
-      return (
-        <Tabs value={b.items.find((x) => x.active)?.route ?? ""} onValueChange={(route) => { const x = b.items.find((y) => y.route === route); if (x !== undefined) press({ label: x.label, route: x.route }); }} className="cc-tabs">
-          <TabsList variant="line" aria-label={b.label} className="group-data-horizontal/tabs:h-auto w-full flex-wrap justify-start border-b p-0">
-            {b.items.map((x) => (
-              <TabsTrigger key={x.route} value={x.route} data-key={`tab:${x.route}`} aria-controls={undefined} className="h-auto max-w-full flex-none px-3 py-1.5 text-[length:1em] whitespace-nowrap">{x.label}</TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
-      );
+      return <TabBar label={b.label} actions={b.actions} menu={b.menu} tabs={b.items.map((x) => ({ value: x.route, key: `tab:${x.route}`, label: x.label, ...(x.count !== undefined ? { count: x.count } : {}), active: x.active, select: () => press({ label: x.label, route: x.route }) }))} />;
   }
 }
 

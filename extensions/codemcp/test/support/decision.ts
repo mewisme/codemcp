@@ -3,7 +3,7 @@ import type { DecisionView } from "../../src/ui/decision-model.js";
 import type { PageContext } from "../../src/ui/decision-page.js";
 
 /** A page context with recognisable asset addresses. */
-export const pageCtx = (over: Partial<PageContext> = {}): PageContext => ({ cspSource: "vscode-resource:", css: "x.css", icons: "i.css", js: "x.js", nonce: "NONCE123", ...over });
+export const pageCtx = (over: Partial<PageContext> = {}): PageContext => ({ cspSource: "vscode-resource:", css: "x.css", js: "x.js", nonce: "NONCE123", ...over });
 
 const MODEL = /<script nonce="[^"]*" type="application\/json" id="model">([\s\S]*?)<\/script>/;
 

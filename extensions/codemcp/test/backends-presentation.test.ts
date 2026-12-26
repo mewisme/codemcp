@@ -5,21 +5,32 @@ import { ACTIONS, ROUTES } from "../src/ui/presentation/actions.js";
 import type { Block } from "../src/ui/presentation/blocks.js";
 import { backendsBlocks as tabBlocks, BACKENDS_TABS, orderedBackends } from "../src/ui/presentation/backends-page.js";
 import { attemptBlocks, childBlocks } from "../src/ui/presentation/managed-page.js";
-import { freshView, pageOf, titleOf, topicsFor } from "../src/ui/presentation/pages.js";
+import { freshView, pageOf, topicsFor } from "../src/ui/presentation/pages.js";
+import { titleOf } from "../src/ui/presentation/titles.js";
 import { decodeWebviewMessage } from "../src/ui/presentation/protocol.js";
 import { PresentationStore, type StoreDeps } from "../src/ui/presentation/store.js";
 import { knownTarget } from "../src/ui/presentation/targets.js";
+import { applyEndpointsNav, endpointsBlocks, profileBadge } from "../src/ui/presentation/endpoints-page.js";
 import { AGENT, STATUS } from "./support/managed.js";
 import { API_BACKEND, CHILD_AGENT, GEMINI_BACKEND, ENDPOINT, ENDPOINTS, FAILOVER_AGENT, HEALTHY, MULTI, NO_ENDPOINTS, WEB_BACKEND } from "./support/backends.js";
 import { NOW, provider, snap, state } from "./support/ui-state.js";
 
 const status = (raw: Record<string, unknown> = MULTI) => parseManagedStatus(raw)!;
 const endpoints = (raw: Record<string, unknown> = ENDPOINTS) => parseEndpoints(raw)!;
-const flat = (bs: Block[]): Block[] => bs.flatMap((b) => (b.t === "disclosure" ? [b, ...flat(b.blocks)] : [b]));
-const buttons = (bs: Block[]) => flat(bs).flatMap((b) => (b.t === "buttons" ? b.items : b.t === "list" ? b.items.flatMap((i) => i.actions ?? []) : b.t === "grid" ? b.rows.flatMap((r) => r.actions ?? []) : []));
+const flat = (bs: Block[]): Block[] => bs.flatMap((b) => (b.t === "disclosure" ? [b, ...flat(b.blocks)] : b.t === "card" ? [b, ...flat(b.body ?? [])] : b.t === "split" ? [b, ...flat(b.primary), ...flat(b.detail)] : [b]));
+const buttons = (bs: Block[]) => flat(bs).flatMap((b) => (b.t === "buttons" ? b.items : b.t === "filters" ? (b.actions ?? []) : b.t === "card" ? [...(b.button ? [{ ...b.button, primary: true }] : []), ...(b.buttons ?? [])] : b.t === "rows" ? b.items.flatMap((r) => (r.button ? [r.button] : [])) : b.t === "grid" ? b.rows.flatMap((r) => r.actions ?? []) : []));
+const rowsNamed = (bs: Block[], label: string) => flat(bs).flatMap((b) => (b.t === "rows" && b.label === label ? b.items : []));
+/** One backend: its row and the card it opens. */
+const entry = (bs: Block[], name: string) => {
+  const d = flat(bs).find((b) => b.t === "disclosure" && b.summary === name);
+  if (d?.t !== "disclosure") throw new Error(`no backend ${name}`);
+  const card = d.blocks[0]!;
+  if (card.t !== "card") throw new Error("no card");
+  return { row: d, card, actions: buttons(d.blocks) };
+};
 const grid = (bs: Block[], label: string) => { const g = flat(bs).find((b) => b.t === "grid" && b.label === label); return g?.t === "grid" ? g : undefined; };
 /** Every tab of the page in one list: most checks are about a block, not about the tab that shows it. */
-const backendsBlocks = (st: ReturnType<typeof state>) => BACKENDS_TABS.flatMap((tab) => tabBlocks(st, tab));
+const backendsBlocks = (st: ReturnType<typeof state>) => BACKENDS_TABS.flatMap((tab) => tabBlocks(st, tab, undefined, { id: "openai" }));
 const page = (over: Parameters<typeof state>[0] = {}) => backendsBlocks(state({ managed: status(), endpoints: endpoints(), ...over }));
 
 describe("what the gateway says is read strictly", () => {
@@ -80,8 +91,8 @@ describe("the Agent backends page", () => {
     const has = (tab: (typeof BACKENDS_TABS)[number], text: string) => JSON.stringify(tabBlocks(st, tab)).includes(text);
     expect(has("backends", "Failover order")).toBe(false);
     expect(has("routing", "Failover order")).toBe(true);
-    expect(has("routing", "Default models")).toBe(false);
-    expect(has("endpoints", "Default models")).toBe(true);
+    expect(has("routing", "Default models")).toBe(true);
+    expect(has("endpoints", "Default models")).toBe(false);
     expect(has("endpoints", "Failover order")).toBe(false);
   });
 
@@ -96,71 +107,109 @@ describe("the Agent backends page", () => {
     const text = JSON.stringify(bs);
     expect(text).toContain("No model endpoint yet");
     expect(text).toContain("Every backend is optional");
-    expect(buttons(bs).find((b) => b.action === "backends.endpoint.add")).toMatchObject({ primary: true });
-    expect(flat(bs).some((b) => b.t === "list" && b.items.length === 0 && b.empty !== undefined)).toBe(true);
+    expect(buttons(bs).find((b) => b.action === "ui.endpoints.nav" && b.target === "create")).toMatchObject({ primary: true });
+    expect(flat(bs).some((b) => b.t === "rows" && b.items.length === 0 && b.empty !== undefined)).toBe(true);
   });
   it("says there is nothing to show while the gateway has not answered, and why when it failed", () => {
     expect(JSON.stringify(backendsBlocks(state({ managed: undefined })))).toContain("Checking");
     expect(JSON.stringify(backendsBlocks(state({ managed: undefined, managedError: "gateway gone" })))).toContain("gateway gone");
     expect(JSON.stringify(page({ endpoints: undefined, endpointsError: "list failed" }))).toContain("list failed");
   });
-  it("shows each backend honestly and offers the actions that fit", () => {
+  it("shows each backend as one row, opens the one needing a step and gives only it a primary", () => {
     const bs = page();
-    const list = flat(bs).find((b) => b.t === "list" && b.label === "Backends");
-    const items = list?.t === "list" ? list.items : [];
-    expect(items.map((i) => [i.id, i.status?.label])).toEqual([["backend.chatgpt-web", "Ready"], ["backend.model-api", "Not ready"]]);
-    expect(items[1]!.text).toContain("no endpoint has a usable account");
-    expect(items[1]!.actions?.map((a) => a.action)).toEqual(["backends.disable", "backends.check", "backends.setScopeCeiling", "backends.setBudget"]);
-    expect(items[0]!.actions?.map((a) => a.action)).toEqual(["backends.disable", "backends.check"]);
-    const off = page({ managed: status({ ...MULTI, backends: [{ ...WEB_BACKEND, enabled: false }, API_BACKEND] }) });
-    const first = flat(off).find((b) => b.t === "list" && b.label === "Backends");
-    expect(first?.t === "list" && first.items[0]!.actions?.find((a) => a.action === "backends.enable")).toMatchObject({ target: "chatgpt-web", primary: true });
-    expect(first?.t === "list" && first.items[0]!.actions?.find((a) => a.action === "backends.check")?.disabledReason).toBeDefined();
+    const web = entry(bs, "ChatGPT Web");
+    const api = entry(bs, "Model API");
+    expect([web.row.status?.label, api.row.status?.label]).toEqual(["Ready", "Not ready"]);
+    expect([web.row.open, api.row.open]).toEqual([undefined, true]);
+    expect(api.card.text).toContain("no endpoint has a usable account");
+    expect(api.card.button).toMatchObject({ action: "backends.check", target: "model-api" });
+    expect(web.card.button).toBeUndefined();
+    expect(api.actions.map((a) => a.action).filter((a) => a !== "ui.endpoints.nav")).toEqual(["backends.check", "backends.disable", "backends.setScopeCeiling", "backends.setBudget"]);
+    // The Model API row says how much is configured and leads to the endpoints, the profile and the routing, naming where it came from.
+    expect(api.row).toMatchObject({ text: "1 profile(s) · 2 model(s)", aside: { action: "ui.endpoints.nav", target: "from:model-api:list" } });
+    expect(rowsNamed(bs, "Profiles").map((r) => r.go?.target)).toContain("from:model-api:open:openai");
+    expect(api.actions.filter((a) => a.action === "ui.endpoints.nav").map((a) => a.target)).toEqual(["from:model-api:create", "from:model-api:templates", "from:model-api:routing"]);
+  });
+  it("offers Add profile on the Model API row when none is configured, and says it cannot tell when the list failed", () => {
+    expect(entry(page({ endpoints: endpoints(NO_ENDPOINTS) }), "Model API").row).toMatchObject({ text: "No profile yet", aside: { target: "from:model-api:create" } });
+    expect(entry(page({ endpoints: undefined, endpointsError: "list failed" }), "Model API").row).toMatchObject({ text: "Model endpoints unavailable" });
+  });
+  it("leads back to the backend it came from with that row open, and refuses a link to something gone", () => {
+    const st = state({ managed: status(), endpoints: endpoints() });
+    const there = applyEndpointsNav("from:model-api:open:openai", st, {})!;
+    expect(there).toEqual({ backendsTab: "endpoints", endpointsView: { from: "model-api", id: "openai" } });
+    const back = applyEndpointsNav("back", st, there.endpointsView)!;
+    expect(back).toEqual({ backendsTab: "backends", endpointsView: { from: "model-api" } });
+    expect(entry(tabBlocks(st, "backends", undefined, back.endpointsView), "Model API").row.open).toBe(true);
+    expect(applyEndpointsNav("open:gone", st, {})).toBeUndefined();
+    expect(applyEndpointsNav("from:ghost:list", st, {})).toBeUndefined();
+    // A built-in provider is not an editable template.
+    expect(applyEndpointsNav("templates:openai", st, {})).toBeUndefined();
+    expect(applyEndpointsNav("create:openai", st, {})?.endpointsView).toEqual({ panel: "create", template: "openai" });
+  });
+  it("says where a profile is between saved, delivered, discovered and ready, and offers the key when it has none", () => {
+    const profile = (over: Record<string, unknown>) => ({ ...ENDPOINTS, endpoints: [{ ...ENDPOINT, ...over }] });
+    const label = (raw: Record<string, unknown>, saved: string[] = []) => profileBadge(state({ endpoints: endpoints(raw), endpointSecrets: { saved, issues: [] } }), endpoints(raw).endpoints[0]!).label;
+    expect(label(profile({ state: "noKey" }))).toBe("Needs a key");
+    expect(label(profile({ state: "noKey" }), ["codemcp.endpoint.openai.account.main"])).toBe("Saved, not sent");
+    expect(label(profile({ state: "delivered" }))).toBe("Key delivered");
+    expect(label(profile({ state: "discovered" }))).toBe("No usable model");
+    expect(label(profile({ state: "ready" }))).toBe("Ready");
+    expect(label(profile({ state: "ready", accounts: [{ ...HEALTHY, discovery: { state: "stale", fetchedAt: 1, modelCount: 2 } }] }))).toBe("Ready, list out of date");
+  });
+  it("draws the draft of a new profile and the saved providers, and shows leftover secrets with a retry", () => {
+    const st = state({ endpoints: endpoints(), endpointSecrets: { saved: [], issues: [], orphans: ["codemcp.endpoint.gone.account.main"] } });
+    const create = endpointsBlocks(st, { panel: "create" }).find((b) => b.t === "endpointCreate");
+    expect(create?.t === "endpointCreate" && create.providers.map((p) => p.id)).toContain("anthropic");
+    expect(JSON.stringify(create)).not.toMatch(/"key"/);
+    const added = endpointsBlocks(st, { panel: "templates", template: "new" });
+    expect(flat(added).some((b) => b.t === "providerForm" && b.id === "" && b.remove === undefined)).toBe(true);
+    expect(flat(added).flatMap((b) => (b.t === "banner" ? (b.actions ?? []) : [])).map((a) => a.action)).toContain("backends.cleanup.retry");
+  });
+  it("never offers Enable as the next step before the connector is named, and never turns a backend on by itself", () => {
+    const off = { ...WEB_BACKEND, enabled: false, ready: false };
+    const unnamed = entry(page({ managed: status({ ...MULTI, backends: [{ ...off, config: { ...off.config, connectorName: "" } }] }), accounts: [provider({ id: "chatgpt-web", status: "connected_verified", lastVerifiedAt: NOW - 1000 })] }), "ChatGPT Web");
+    expect(unnamed.card.button).toMatchObject({ action: "backends.setConnector", target: "chatgpt-web" });
+    expect(unnamed.actions.find((a) => a.action === "backends.enable")?.primary).toBeUndefined();
+    expect(unnamed.actions.find((a) => a.action === "backends.check")?.disabledReason).toBeDefined();
+    const named = entry(page({ managed: status({ ...MULTI, backends: [off] }), accounts: [provider({ id: "chatgpt-web", status: "connected_verified", lastVerifiedAt: NOW - 1000 })] }), "ChatGPT Web");
+    expect(named.card.button).toMatchObject({ action: "backends.enable", target: "chatgpt-web" });
   });
   it("carries the sign-in account on the card of every web backend, and none on a model API", () => {
     const gemini = { ...WEB_BACKEND, id: "gemini-web", family: "gemini-web", enabled: false, ready: false };
     const blocks = page({ managed: status({ ...MULTI, backends: [WEB_BACKEND, gemini, API_BACKEND] }), accounts: [provider({ id: "chatgpt-web", status: "connected_verified", lastVerifiedAt: NOW - 1000 }), provider({ id: "gemini-web", chat: false, privacyMode: "none" })] });
-    const items = flat(blocks).flatMap((b) => (b.t === "list" && b.label === "Backends" ? b.items : []));
-    const chatgpt = items.find((i) => i.id === "backend.chatgpt-web")!.sections![0]!;
-    expect(chatgpt.status).toMatchObject({ label: "Connected", tone: "ok" });
-    expect(chatgpt.actions?.map((a) => `${a.action}:${a.target}`)).toEqual(["account.verify:chatgpt-web", "account.disconnect:chatgpt-web", "account.forget:chatgpt-web"]);
-    expect(chatgpt.actions?.find((a) => a.action === "account.forget")?.danger).toBe(true);
-    expect(chatgpt.meta?.[0]).toContain("Temporary Chat");
+    const chatgpt = entry(blocks, "ChatGPT Web");
+    expect(chatgpt.row.text).toBe("Account: Connected");
+    expect(chatgpt.actions.filter((a) => a.action?.startsWith("account.")).map((a) => `${a.action}:${a.target}`)).toEqual(["account.verify:chatgpt-web", "account.disconnect:chatgpt-web", "account.forget:chatgpt-web"]);
+    expect(chatgpt.actions.find((a) => a.action === "account.forget")?.danger).toBe(true);
+    expect(JSON.stringify(chatgpt.row)).toContain("Temporary Chat");
     // Gemini has an account like the others, but no chat task can run on it: no chat privacy line.
-    const g = items.find((i) => i.id === "backend.gemini-web")!.sections![0]!;
-    expect(g.status?.label).toBe("Not connected");
-    expect(g.actions?.map((a) => a.action)).toEqual(["account.login"]);
-    expect(g.meta).toBeUndefined();
-    expect(items.find((i) => i.id === "backend.model-api")!.sections).toBeUndefined();
+    const g = entry(blocks, "Gemini Web");
+    expect(g.row.text).toBe("Account: Not connected");
+    expect(g.actions.filter((a) => a.action?.startsWith("account.")).map((a) => a.action)).toEqual(["account.login"]);
+    expect(JSON.stringify(g.row)).not.toContain("privacy");
+    expect(entry(blocks, "Model API").actions.some((a) => a.action?.startsWith("account."))).toBe(false);
   });
   it("shows a Camoufox backend with a link to Runtimes & Assets until the program is installed, and no second install control", () => {
-    const camoufox = WEB_BACKEND;
-    const connector = (hub?: unknown) => {
-      const blocks = page({ managed: status({ ...MULTI, backends: [camoufox, API_BACKEND] }), ...(hub === undefined ? {} : { browserHub: hub as never }) });
-      const items = flat(blocks).flatMap((b) => (b.t === "list" && b.label === "Backends" ? b.items : []));
-      return items.find((i) => i.id === "backend.chatgpt-web")!.sections!.find((x) => x.title === "Connector")!;
-    };
-    const missing = connector();
-    expect(missing.text).toContain("Camoufox is not installed yet");
-    expect(missing.actions!.map((a) => [a.label, a.route])).toContainEqual(["Install Camoufox in Runtimes & Assets", "runtimes"]);
-    const ready = connector({ profiles: [], sessions: [], limits: { maxSessions: 8, maxPerOwner: 2, maxTabs: 10 }, camoufox: { id: "camoufox", state: "ready" } });
-    expect(ready.text).not.toContain("not installed");
-    expect(ready.actions!.every((a) => a.route === undefined)).toBe(true);
+    const card = (hub?: unknown) => entry(page({ managed: status({ ...MULTI, backends: [WEB_BACKEND, API_BACKEND] }), ...(hub === undefined ? {} : { browserHub: hub as never }) }), "ChatGPT Web");
+    const links = (e: ReturnType<typeof card>) => e.actions.filter((a) => a.route !== undefined).map((a) => [a.label, a.route]);
+    expect(links(card())).toContainEqual(["Install Camoufox in Runtimes & Assets", "runtimes"]);
+    const hub = { profiles: [], sessions: [], limits: { maxSessions: 8, maxPerOwner: 2, maxTabs: 10 } };
+    const missing = card({ ...hub, camoufox: { id: "camoufox", state: "missing" } });
+    expect(missing.card.text).toContain("Camoufox is not installed yet");
+    expect(missing.card.button).toBeUndefined();
+    expect(links(card({ ...hub, camoufox: { id: "camoufox", state: "ready" } }))).toEqual([]);
   });
   it("shows the connector name of every browser backend with its own value, and the other settings folded under it", () => {
     const blocks = page({ managed: status({ ...MULTI, backends: [WEB_BACKEND, GEMINI_BACKEND, API_BACKEND] }), browserHub: { profiles: [], sessions: [], limits: undefined, status: undefined, camoufox: { id: "camoufox", state: "ready" } } as never });
-    const items = flat(blocks).flatMap((b) => (b.t === "list" && b.label === "Backends" ? b.items : []));
-    const connector = (id: string) => items.find((i) => i.id === `backend.${id}`)!.sections!.find((s) => s.title === "Connector")!;
-    expect(connector("chatgpt-web").text).toBe("Connector name: My ChatGPT connector");
-    expect(connector("gemini-web")).toMatchObject({ status: { label: "Not set" }, text: expect.stringContaining("No connector name is set yet") });
-    for (const id of ["chatgpt-web", "gemini-web"]) {
-      const c = connector(id);
-      expect(c.actions).toEqual([expect.objectContaining({ action: "backends.setConnector", target: id })]);
-      expect(c.more!.actions.map((a) => [a.action, a.target])).toEqual([["backends.setConcurrency", id], ["backends.setModelCeiling", id], ["backends.setEffortCeiling", id]]);
+    const more = (name: string) => flat(entry(blocks, name).card.body!).find((b) => b.t === "disclosure" && b.summary === "More settings") as Extract<Block, { t: "disclosure" }>;
+    const facts = (name: string) => more(name).blocks.flatMap((b) => (b.t === "facts" ? b.items : []));
+    expect(facts("ChatGPT Web")[0]).toEqual({ k: "Connector name", v: "My ChatGPT connector" });
+    expect(facts("Gemini Web")).toEqual([{ k: "Connector name", v: "Not set" }, { k: "Agents running at once", v: "1" }, { k: "Model ceiling (tier)", v: "3" }, { k: "Effort ceiling", v: "high" }]);
+    for (const [name, id] of [["ChatGPT Web", "chatgpt-web"], ["Gemini Web", "gemini-web"]] as const) {
+      const all = entry(blocks, name).actions.filter((a) => a.action?.startsWith("backends.set"));
+      expect(new Set(all.map((a) => `${a.action}:${a.target}`))).toEqual(new Set(["backends.setConnector", "backends.setConcurrency", "backends.setModelCeiling", "backends.setEffortCeiling"].map((x) => `${x}:${id}`)));
     }
-    expect(connector("gemini-web").more!.facts).toEqual([{ k: "Agents running at once", v: "1" }, { k: "Model ceiling (tier)", v: "3" }, { k: "Effort ceiling", v: "high" }]);
-    expect(connector("gemini-web").actions![0]!.primary).toBe(true);
-    expect(items.find((i) => i.id === "backend.model-api")!.sections).toBeUndefined();
   });
   it("has no flat managed-agents form on any page", () => {
     for (const route of ["backends", "managed", "settings", "overview"] as const) expect(JSON.stringify(pageOf(route, state({ managed: status() }), freshView())), route).not.toContain("managed.config");
@@ -175,12 +224,12 @@ describe("the Agent backends page", () => {
   });
   it("sends a failed sign-in readiness check to the same card's sign in", () => {
     const failing = { ...WEB_BACKEND, ready: false, readiness: [{ id: "signedIn", ok: false, detail: "not signed in" }] };
-    const g = grid(page({ managed: status({ ...MULTI, backends: [failing, API_BACKEND] }) }), "Readiness checklist")!;
-    expect(g.rows.find((r) => r.id === "backend.chatgpt-web.signedIn")!.actions).toEqual([expect.objectContaining({ action: "account.login", target: "chatgpt-web" })]);
+    const r = rowsNamed(page({ managed: status({ ...MULTI, backends: [failing, API_BACKEND] }) }), "Readiness checklist");
+    expect(r.find((x) => x.id === "backend.chatgpt-web.signedIn")!.button).toMatchObject({ action: "account.login", target: "chatgpt-web" });
   });
   it("lists the failover order with the ends disabled and a backend outside the order marked", () => {
     const g = grid(page(), "Failover order")!;
-    expect(g.rows.map((r) => [r.cells[0]!.text, r.cells[1]!.text])).toEqual([["1", "model-api"], ["2", "chatgpt-web"]]);
+    expect(g.rows.map((r) => [r.cells[0]!.text, r.cells[1]!.text])).toEqual([["1", "Model API"], ["2", "ChatGPT Web"]]);
     expect(g.rows[0]!.actions?.[0]).toMatchObject({ action: "backends.moveUp", target: "model-api", disabledReason: expect.any(String) });
     expect(g.rows[1]!.actions?.[1]!.disabledReason).toBeDefined();
     const partial = page({ managed: status({ ...MULTI, config: { ...MULTI.config, routingOrder: ["model-api"] } }) });
@@ -200,16 +249,19 @@ describe("the Agent backends page", () => {
   it("shows an endpoint with accounts, models and the default models, and a cooling account with its time left", () => {
     const bs = page();
     const accounts = grid(bs, "Accounts of openai")!;
-    expect(accounts.rows.map((r) => r.cells.map((c) => c.text))).toEqual([
+    expect(accounts.rows.map((r) => r.cells.slice(0, 3).map((c) => c.text))).toEqual([
       ["main · up to 4", "Saved and sent", "Healthy · 1 running"],
       ["spare · up to 2", "Saved and sent", "Cooling down for 2m"],
     ]);
     expect(accounts.rows[1]!.cells[2]!.tone).toBe("warn");
     const models = grid(bs, "Models of openai")!;
-    expect(models.rows.map((r) => [r.cells[0]!.text, r.cells[1]!.text, r.cells[2]!.text])).toEqual([["gpt-x", "Endpoint", "200,000 / 8,000"], ["local-7b", "Added", ""]]);
-    const defaults = grid(bs, "Default models by kind of work")!;
-    expect(defaults.rows.find((r) => r.id === "workload.coding")!.cells[1]!.text).toBe("openai / gpt-x (high) → openai / local-7b");
-    expect(defaults.rows.find((r) => r.id === "workload.light")!.cells[1]!.text).toBe("The gateway chooses");
+    expect(models.rows.map((r) => [r.cells[0]!.text, r.cells[1]!.text, r.cells[2]!.text, r.cells[3]!.text])).toEqual([["gpt-x", "Endpoint", "Provider default", "200,000 / 8,000"], ["local-7b", "Added", "Provider default", ""]]);
+  });
+  it("hands the routing tab the saved order of each kind of work, and the default effort", () => {
+    const bs = tabBlocks(state({ managed: status(), endpoints: endpoints() }), "routing");
+    const editor = bs.find((b) => b.t === "routing");
+    expect(editor?.t === "routing" && editor.view.saved.coding).toEqual([{ endpoint: "openai", model: "gpt-x", effort: "high" }, { endpoint: "openai", model: "local-7b", effort: null }]);
+    expect(editor?.t === "routing" && editor.view.saved.light).toEqual([]);
     expect(JSON.stringify(bs)).toContain("medium");
   });
   it("marks an account with no key, and one whose key is saved here but not sent", () => {
@@ -232,7 +284,6 @@ describe("the Agent backends page", () => {
     expect(all.find((b) => b.action === "backends.account.setKey")).toMatchObject({ target: "openai:main" });
     expect(all.filter((b) => b.danger).map((b) => b.action)).toEqual(expect.arrayContaining(["backends.account.removeKey", "backends.account.remove", "backends.endpoint.remove"]));
     expect(all.find((b) => b.action === "backends.endpoint.remove")).toMatchObject({ target: "openai", danger: true });
-    expect(all.find((b) => b.action === "backends.routing.setWorkload")).toMatchObject({ target: expect.stringMatching(/^(light|coding|reasoning|multimodal)$/) });
   });
   it("never puts a key, a header value or a local path into a block", () => {
     const st = state({ managed: status(), endpoints: endpoints(), endpointSecrets: { saved: ["codemcp.endpoint.openai.account.main", "codemcp.endpoint.openai.header.X-Org"], issues: [] } });
@@ -253,8 +304,6 @@ describe("targets and forged messages", () => {
     expect(knownTarget("endpointAccount", "c", "openai:spare", st)).toBe(true);
     expect(knownTarget("endpointAccount", "c", "openai:gone", st)).toBe(false);
     expect(knownTarget("endpointAccount", "c", "openai", st)).toBe(false);
-    expect(knownTarget("workload", "c", "coding", st)).toBe(true);
-    expect(knownTarget("workload", "c", "chat", st)).toBe(false);
     expect(knownTarget("backend", "c", "model-api", state())).toBe(false);
   });
   it("maps every backends action onto a backends command and decodes only known ones", () => {
@@ -270,36 +319,34 @@ describe("the managed agents page shows the execution tree and the attempts", ()
   const child = parseManagedAgent(CHILD_AGENT)!;
   const st = state({ managed: status(), managedAgents: parseManagedAgentPage({ agents: [FAILOVER_AGENT, CHILD_AGENT], total: 2, offset: 0 })! });
   it("names the backend and the route of each agent in the list and indents sub-agents", () => {
-    const g = grid(pageOf("managed", st, freshView()).blocks, "Managed agents")!;
-    expect(g.rows.map((r) => r.cells[0]!.text)).toEqual(["Audit the build scripts", "↳ child task"]);
-    expect(g.rows[0]!.cells[2]!.text).toBe("ChatGPT Web");
-    expect(g.rows[1]!.cells[2]!.text).toBe("model-api · openai / local-7b · spare");
+    const g = rowsNamed(pageOf("managed", st, freshView()).blocks, "Managed agents");
+    expect(g.map((r) => r.title)).toEqual(["Audit the build scripts", "↳ child task"]);
+    expect(g[0]!.text).toMatch(/^ChatGPT Web · Attempt/);
+    expect(g[1]!.text).toMatch(/^Model API · openai \/ local-7b · spare · /);
   });
   it("shows the attempts with usage and a failover in words", () => {
     const bs = attemptBlocks(fo);
-    const g = grid(bs, "Attempts of the agent")!;
-    expect(g.rows.map((r) => r.cells.map((c) => c.text))).toEqual([
-      ["1", "model-api · failed", "openai / gpt-x (high) · main", "3 requests, 5 tool calls, 12,000 in / 800 out"],
-      ["2", "ChatGPT Web · working", "", ""],
+    expect(rowsNamed(bs, "Attempts of the agent").map((r) => [r.title, r.text])).toEqual([
+      ["Attempt 1 · Model API · failed", "openai / gpt-x (high) · main · 3 requests, 5 tool calls, 12,000 in / 800 out"],
+      ["Attempt 2 · ChatGPT Web · working", undefined],
     ]);
     const steps = bs.find((b) => b.t === "steps");
-    expect(steps?.t === "steps" && steps.items).toEqual(["Attempt 1 on model-api ended as failed; attempt 2 continued on ChatGPT Web."]);
+    expect(steps?.t === "steps" && steps.items).toEqual(["Attempt 1 on Model API ended as failed; attempt 2 continued on ChatGPT Web."]);
     expect(attemptBlocks(parseManagedAgent(AGENT)!)).toEqual([]);
   });
   it("lists the sub-agents of the details tab and links each to its own details", () => {
-    const g = grid(childBlocks(fo, st), "Sub-agents of the agent")!;
-    expect(g.rows.map((r) => r.select)).toEqual([{ label: "Details", action: "ui.managed.select", target: "magent-0011" }]);
+    expect(rowsNamed(childBlocks(fo, st), "Sub-agents of the agent").map((r) => r.go)).toEqual([{ label: "Details", action: "ui.managed.select", target: "magent-0011" }]);
     expect(childBlocks(child, st)).toEqual([]);
   });
   it("the details tab says route, candidates, limits and root, and has no reply block for a model API agent", () => {
     const text = JSON.stringify(pageOf("managed.detail", st, { ...freshView(), selectedManaged: "magent-0010" }).blocks);
-    expect(text).toContain("model-api → ChatGPT Web");
+    expect(text).toContain("Model API → ChatGPT Web");
     expect(text).toContain("read only; not under secrets/**");
     const apiOnly = state({ managed: status(), managedAgents: parseManagedAgentPage({ agents: [{ ...CHILD_AGENT, lastVisibleReply: null }], total: 1, offset: 0 })! });
     const t2 = JSON.stringify(pageOf("managed.detail", apiOnly, { ...freshView(), selectedManaged: "magent-0011" }).blocks);
     expect(t2).not.toContain("Last visible");
-    expect(t2).toContain("Managed agent (autonomous), model-api");
-    expect(t2).toContain("Running on its own on model-api and calling CodeMCP tools.");
+    expect(t2).toContain("Managed agent (autonomous), Model API");
+    expect(t2).toContain("Running on its own on Model API and calling CodeMCP tools.");
     expect(t2).not.toContain("ChatGPT");
     expect(text).toContain("Running on its own on ChatGPT Web and calling CodeMCP tools.");
   });

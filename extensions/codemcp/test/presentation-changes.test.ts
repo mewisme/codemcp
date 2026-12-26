@@ -1,7 +1,7 @@
 // The Changes and Capabilities pages: what they claim, what they refuse to claim, and which buttons they may carry.
 import { describe, expect, it } from "vitest";
 import { ACTIONS, ROUTES, type Button } from "../src/ui/presentation/actions.js";
-import type { Block } from "../src/ui/presentation/blocks.js";
+import type { Block, Row } from "../src/ui/presentation/blocks.js";
 import { pageOf, freshView, topicsFor } from "../src/ui/presentation/pages.js";
 import { knownTarget } from "../src/ui/presentation/targets.js";
 import type { ChangesFacts } from "../src/ui/models.js";
@@ -15,7 +15,8 @@ const changes = (): ChangesFacts => ({
   ],
   drafts: [{ id: "draft-1", caller: "alice", agent: null, root: 0, expiresInMs: 600_000, files: 3, selectedFiles: 1, own: 1, other: 1, review: 1, unattributed: 2 }],
 });
-const walkButtons = (blocks: Block[]): Button[] => blocks.flatMap((b) => (b.t === "grid" ? b.rows.flatMap((r) => r.actions ?? []) : b.t === "buttons" ? b.items : []));
+const walkButtons = (blocks: Block[]): Button[] => blocks.flatMap((b) => (b.t === "rows" ? b.items.flatMap((r) => (r.button ? [r.button] : [])) : b.t === "buttons" ? b.items : []));
+const rowsIn = (blocks: Block[], label: string): Row[] => blocks.flatMap((b) => (b.t === "rows" && b.label === label ? b.items : []));
 
 describe("Changes page", () => {
   it("is a tab of Tools and Data and fetches only the changes", () => {
@@ -25,21 +26,15 @@ describe("Changes page", () => {
     expect(p.blocks[0]).toMatchObject({ t: "tabs" });
   });
 
-  it("shows edits in one sortable DataTable, preserving provenance, unsaved and untracked paths", () => {
+  it("shows one row per changed file, preserving provenance, unsaved and untracked paths", () => {
     const blocks = pageOf("tools.changes", state({ changes: changes() }), freshView()).blocks;
-    const g = blocks.find((b) => b.t === "grid" && b.label === "Recent edits");
-    expect(g?.t).toBe("grid");
-    if (g?.t !== "grid") throw new Error("Recent edits table is missing");
-    expect(g.head).toEqual(["Tool", "Caller", "Time", "Status", "Changed files"]);
-    expect(g.compact).toBe(true);
-    expect(g.nowrap).toBe(true);
-    const rows = g.rows;
-    expect(rows[0]?.cells[3]).toMatchObject({ text: "Verified edit", tone: "ok" });
-    expect(rows[0]?.cells[4]?.text).toContain("unsaved in the editor");
-    expect(rows[1]?.cells[3]).toMatchObject({ text: "Not confirmed", tone: "warn" });
-    expect(rows[1]?.cells[4]?.text).toContain("lines not tracked");
-    expect(rows[1]?.cells[1]?.text).toContain("managed agent ag-1");
-    expect(blocks.some((b) => b.t === "list" && b.label === "Recent edits")).toBe(false);
+    const [a, x] = rowsIn(blocks, "Recent edits");
+    expect(a).toMatchObject({ title: "src/a.ts", status: { label: "Verified edit", tone: "ok" } });
+    expect(a!.text).toContain("unsaved in the editor");
+    expect(x).toMatchObject({ title: "docs/x.md", status: { label: "Not confirmed", tone: "warn" } });
+    expect(x!.text).toContain("lines not tracked");
+    expect(x!.text).toContain("managed agent ag-1");
+    expect(blocks.some((b) => b.t === "grid")).toBe(false);
   });
 
   it("offers a diff only for files it lists, through one allowlisted action that names a listed file", () => {
@@ -57,16 +52,12 @@ describe("Changes page", () => {
     expect(ACTIONS["change.diff"]).toEqual({ kind: "command", command: "codemcp.changes.openDiff", target: "change" });
   });
 
-  it("displays commit drafts in a non-paginated DataTable without changing anything", () => {
+  it("lists commit drafts without offering any action on them", () => {
     const blocks = pageOf("tools.changes", state({ changes: changes() }), freshView()).blocks;
-    const table = blocks.find((b) => b.t === "grid" && b.label === "Commit drafts");
-    expect(table?.t).toBe("grid");
-    if (table?.t !== "grid") throw new Error("Draft grid missing");
-    expect(table.pagination).toBe(false);
-    expect(table.head).toEqual(["Commit drafts", "Caller", "Expires in", "Status", "Details"]);
-    expect(table.rows).toHaveLength(1);
-    expect(table.rows[0]?.cells[4]?.text).toContain("1 own, 1 another caller's, 1 to review, 2 unattributed");
-    expect(table.rows[0]?.actions).toBeUndefined();
+    const drafts = rowsIn(blocks, "Commit drafts");
+    expect(drafts).toHaveLength(1);
+    expect(drafts[0]!.text).toContain("1 own, 1 another caller's, 1 to review, 2 unattributed");
+    expect(drafts[0]!.button).toBeUndefined();
   });
 
   it("is an honest empty and unavailable page", () => {
@@ -79,34 +70,29 @@ describe("Changes page", () => {
 });
 
 describe("Capabilities page", () => {
+  const caps = (blocks: Block[]): Row[] => blocks.flatMap((b) => (b.t === "rows" ? b.items : [])).filter((r) => r.id.startsWith("cap."));
+  const groups = (blocks: Block[]): string[] => blocks.flatMap((b) => (b.t === "heading" && b.level === 2 ? [b.text] : []));
+
   it("never shows an unavailable or degraded capability as available", () => {
     const st = state({ capabilities: { rows: [
       { id: "host.native", label: "Native module", source: "native-module", state: "unavailable", reason: "state: unavailable" },
       { id: "host.trust", label: "Workspace trust", source: "editor", state: "degraded", reason: "not trusted" },
       { id: "host.changes", label: "Change journal", source: "workspace-host", state: "available" },
     ], parseCache: null } });
-    const g = pageOf("tools.capabilities", st, freshView()).blocks.find((b) => b.t === "grid" && b.label === "Capabilities");
-    expect(g?.t).toBe("grid");
-    if (g?.t !== "grid") return;
-    const rows = g.rows.filter((r) => r.id.startsWith("cap.host."));
-    expect(rows.map((r) => [r.id, r.cells[2]!.text])).toEqual([["cap.host.native", "Unavailable"], ["cap.host.trust", "Degraded"], ["cap.host.changes", "Available"]]);
-    expect(rows[0]!.cells[4]!.text).toContain("unavailable");
-    expect(g.pagination).toBe(false);
+    const rows = caps(pageOf("tools.capabilities", st, freshView()).blocks).filter((r) => r.id.startsWith("cap.host."));
+    expect(rows.map((r) => [r.id, r.status!.label])).toEqual([["cap.host.native", "Unavailable"], ["cap.host.trust", "Degraded"], ["cap.host.changes", "Available"]]);
+    expect(rows[0]!.text).toContain("unavailable");
   });
 
   it("keeps the domains apart and says the list grants nothing", () => {
     const blocks = pageOf("tools.capabilities", state({ capabilities: { rows: [], parseCache: null } }), freshView()).blocks;
-    const g = blocks.find((b) => b.t === "grid" && b.label === "Capabilities");
-    expect(g?.t).toBe("grid");
-    if (g?.t !== "grid") return;
-    expect(g.head).toEqual(["Group", "Capability", "Status", "Source", "Details"]);
-    expect(g.rows.map((r) => r.cells[0]?.text)).toEqual(expect.arrayContaining(["Connections", "Tools"]));
+    expect(groups(blocks)).toEqual(expect.arrayContaining(["Connections", "Tools"]));
     expect(JSON.stringify(blocks)).toContain("do not grant access");
   });
 
   it("shows a gateway that has not answered as missing, not as ready", () => {
-    const blocks = pageOf("tools.capabilities", state({ info: undefined }), freshView()).blocks;
-    const g = blocks.find((b) => b.t === "grid" && b.label === "Capabilities");
-    expect(g?.t === "grid" ? g.rows.some((r) => r.cells[0]?.text === "Tools" || r.cells[0]?.text === "Connections") : true).toBe(false);
+    const found = groups(pageOf("tools.capabilities", state({ info: undefined }), freshView()).blocks);
+    expect(found).not.toContain("Tools");
+    expect(found).not.toContain("Connections");
   });
 });

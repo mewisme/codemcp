@@ -5,17 +5,17 @@
 import { t } from "../../i18n.js";
 import type { UiState } from "../models.js";
 import type { CfSlotView } from "../cloudflare.js";
-import type { Block, Forms, GridRow } from "./blocks.js";
+import type { Button } from "./actions.js";
+import type { Block, Forms, PageHead, Row } from "./blocks.js";
 import { integrationStateWord, plain } from "./copy.js";
-import { mcpModeBlocks } from "./mcp-mode-blocks.js";
-import { noAuthBanner } from "./oauth-page.js";
+import { mcpExposureBlocks } from "./mcp-mode-blocks.js";
+import { localAuthOf, noAuthBanner } from "./oauth-page.js";
 import { connectionSummaries, type Summary } from "./selectors.js";
 
 export const CONN_TABS = ["overview", "openai", "named", "quick", "local"] as const;
 export type ConnTab = (typeof CONN_TABS)[number];
 export const isConnTab = (v: unknown): v is ConnTab => typeof v === "string" && (CONN_TABS as readonly string[]).includes(v);
-const tabLabel = (conn: ConnTab): string => (conn === "overview" ? t("common.overview") : conn === "openai" ? t("presentation.connections_page.openai") : conn === "named" ? t("presentation.connections_page.cloudflare_named") : conn === "quick" ? t("presentation.connections_page.cloudflare_quick") : t("common.local_mcp"));
-const SUMMARY_ID: Record<Exclude<ConnTab, "overview">, string> = { openai: "openai", named: "cloudflare-named", quick: "cloudflare-quick", local: "local" };
+export const tabLabel = (conn: ConnTab): string => (conn === "overview" ? t("common.overview") : conn === "openai" ? t("presentation.connections_page.openai") : conn === "named" ? t("presentation.connections_page.cloudflare_named") : conn === "quick" ? t("presentation.connections_page.cloudflare_quick") : t("common.local_mcp"));
 
 /** The forms a tab edits (the host resolves exactly these while the tab is shown). */
 export const FORM_OF_TAB: Partial<Record<ConnTab, string>> = { openai: "connection.openai", named: "connection.named", local: "connection.local" };
@@ -46,29 +46,98 @@ export function namedStateWord(c: { namedEnabled: boolean; hasNamedToken: boolea
   }
 }
 
+export const connectionsHead = (): PageHead => ({ buttons: [{ label: t("presentation.connections_page.mcp_client_sign_in"), icon: "key", route: "authentication" }] });
+
+const TAB_OF_SUMMARY: Record<string, Exclude<ConnTab, "overview">> = { openai: "openai", "cloudflare-named": "named", "cloudflare-quick": "quick", local: "local" };
+
+/** The sentence under the title: what is on here, and how many remote paths need the reader. Built from health, never from words. */
+function sentence(local: Summary, remote: Summary[]): string {
+  const here = local.health === "connected" ? t("presentation.connections_page.local_access_is_on")
+    : local.health === "inactive" ? t("presentation.connections_page.local_access_is_off")
+    : local.health === "blocked" ? t("presentation.connections_page.local_access_needs_attention")
+    : t("presentation.connections_page.local_access_status", { status: local.status });
+  if (remote.length === 0) return here;
+  const blocked = remote.filter((s) => s.health === "blocked").length;
+  const connected = remote.filter((s) => s.health === "connected").length;
+  const there = blocked > 0 ? t("presentation.connections_page.remote_need_attention", { count: blocked })
+    : connected > 0 ? t("presentation.connections_page.remote_ready", { count: connected })
+    : t("presentation.connections_page.no_remote_connection_is_on");
+  return `${here} ${there}`;
+}
+
+const detailOf = (s: Summary): string => (s.detail && s.detail.trim().toLowerCase() !== s.status.trim().toLowerCase() ? plain(s.detail, 200) : "");
+
+function connectionRow(s: Summary, tab: ConnTab): Row {
+  const local = tab === "local";
+  const button = local ? (s.actions.find((a) => a.action === "gateway.copyConnection") ?? s.actions.find((a) => a.action === "localHttp.enable")) : undefined;
+  const text = detailOf(s);
+  return {
+    id: s.id, icon: local ? "terminal" : "cloud", title: s.title, ...(text ? { text } : {}),
+    status: { label: s.status, tone: s.tone, icon: s.icon },
+    ...(button ? { button: { ...button, primary: false } } : {}),
+    go: { label: s.title, action: "ui.connections.tab", target: tab },
+  };
+}
+
+/** What a failed connection opens in place: the facts the gateway reported, its other actions and the way to its settings. */
+function failureDetails(st: UiState, s: Summary, tab: ConnTab, rest: Button[]): Block {
+  const c = st.snapshot.cloudflare;
+  const o = st.snapshot.openai;
+  const facts: { k: string; v: string }[] = [];
+  if (tab === "openai" && o) facts.push(
+    { k: t("forms.registry.tunnel_id_2"), v: o.tunnelId !== "" ? plain(o.tunnelId, 128) : t("common.not_set") },
+    { k: t("forms.registry.api_key"), v: o.hasCredential ? t("presentation.connections_page.stored_never_shown") : t("presentation.connections_page.not_stored") });
+  if (tab === "named" && c) {
+    facts.push({ k: t("common.state"), v: namedStateWord(c) });
+    if (c.named.lastError) facts.push({ k: t("presentation.connections_page.last_connection_error"), v: plain(c.named.lastError, 240) });
+  }
+  return { t: "disclosure", summary: t("common.details"), blocks: [
+    ...(facts.length > 0 ? [{ t: "facts", items: facts } as const] : []),
+    { t: "buttons", label: s.title, items: [...rest, { label: t("presentation.connections_page.configure"), icon: "settings-gear", action: "ui.connections.tab", target: tab }] },
+  ] };
+}
+
 function overview(st: UiState): Block[] {
   const all = connectionSummaries(st.snapshot);
-  const rows: GridRow[] = all.flatMap((s) => {
-    const tab = (Object.keys(SUMMARY_ID) as (keyof typeof SUMMARY_ID)[]).find((k) => SUMMARY_ID[k] === s.id);
-    if (!tab) return [];
-    return [{
-      id: s.id,
-      cells: [
-        { text: s.title, strong: true },
-        { text: s.status, tone: s.tone },
-        { text: s.detail && s.detail.trim().toLowerCase() !== s.status.trim().toLowerCase() ? plain(s.detail, 200) : "" },
-      ],
-      actions: [
-        { label: s.health === "notConfigured" ? t("presentation.connections_page.set_up") : t("presentation.connections_page.configure"), icon: "settings-gear", iconOnly: true, action: "ui.connections.tab", target: tab },
-        ...s.actions.filter((a) => a.icon === "debug-restart" && a.action !== undefined).map((a) => ({ ...a, iconOnly: true })),
-      ],
-    }];
-  });
+  const local = all.find((s) => s.id === "local")!;
+  const remote = all.filter((s) => s.id !== "local");
+  // Only the first failure carries the page's one primary button.
+  let primaryUsed = localAuthOf(st) === "none";
+  const group = (items: Summary[], label: string): Block[] => {
+    const out: Block[] = [];
+    let rows: Row[] = [];
+    const flush = (): void => { if (rows.length > 0) { out.push({ t: "rows", label, items: rows }); rows = []; } };
+    for (const s of items) {
+      const tab = TAB_OF_SUMMARY[s.id];
+      if (!tab) continue;
+      if (s.health !== "blocked") { rows.push(connectionRow(s, tab)); continue; }
+      flush();
+      const recovery = s.actions.find((a) => a.primary === true);
+      const rest = s.actions.filter((a) => a !== recovery);
+      const lead = recovery !== undefined && !primaryUsed;
+      if (lead) primaryUsed = true;
+      const detail = detailOf(s);
+      out.push({
+        t: "card", tone: "error", icon: "warning", title: s.title, text: detail ? `${s.status} · ${detail}` : s.status,
+        ...(lead ? { button: recovery } : recovery ? { buttons: [{ ...recovery, primary: false }] } : {}),
+        body: [
+          { t: "text", text: tab === "local" ? t("presentation.connections_page.clients_cannot_connect_until_it_is_on") : t("presentation.connections_page.the_tunnel_cannot_accept_requests") },
+          failureDetails(st, s, tab, rest),
+        ],
+      });
+    }
+    flush();
+    return out;
+  };
   return [
-    { t: "grid", label: t("presentation.connections_page.connections"), head: [t("presentation.connections_page.connection"), t("common.status"), t("common.details")], rows,
-      pagination: false, empty: { title: t("presentation.connections_page.the_gateway_has_not_reported_its"), text: t("presentation.connections_page.connections_appear_once_the_gateway_is") } },
-    ...mcpModeBlocks(st.snapshot),
-    { t: "buttons", label: t("presentation.connections_page.related"), layout: "related", items: [{ label: t("presentation.connections_page.mcp_client_sign_in"), icon: "key", route: "authentication" }, { label: t("presentation.connections_page.accounts"), icon: "account", route: "backends" }] },
+    { t: "text", text: sentence(local, remote) },
+    { t: "heading", text: t("presentation.connections_page.on_this_machine"), level: 2 },
+    ...group([local], t("presentation.connections_page.on_this_machine")),
+    { t: "heading", text: t("presentation.connections_page.remote_access"), level: 2 },
+    ...(remote.length > 0 ? group(remote, t("presentation.connections_page.remote_access"))
+      : [{ t: "rows", label: t("presentation.connections_page.remote_access"), items: [], empty: { title: t("presentation.connections_page.the_gateway_has_not_reported_its"), text: t("presentation.connections_page.connections_appear_once_the_gateway_is") } } satisfies Block]),
+    ...mcpExposureBlocks(st.snapshot),
+    { t: "buttons", label: t("presentation.connections_page.related"), layout: "related", items: [{ label: t("presentation.connections_page.accounts"), icon: "account", route: "backends", link: true }] },
   ];
 }
 

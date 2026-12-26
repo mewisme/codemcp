@@ -1,0 +1,133 @@
+/* The sidebar view. Colours and sizes come from tokens.css only; the surface is the editor's own side bar (or panel).
+   Structure is type, alignment and one hairline between sections. Secondary controls appear on hover and keyboard focus,
+   and are always shown where there is no hover. */
+
+body {
+  padding: 0;
+  overflow-x: hidden;
+  background: var(--vscode-sideBar-background, var(--ds-bg));
+}
+
+#app { container-type: inline-size; }
+
+.sb { display: flex; flex-direction: column; padding: 0 6px 16px; }
+.sb h1, .sb h2, .sb h3, .sb p, .sb ul { margin: 0; }
+.sb ul { display: flex; flex-direction: column; gap: 1px; padding: 0; list-style: none; }
+.sb button { font: inherit; cursor: pointer; }
+
+/* ---------- Header ---------- */
+.sb-header { display: flex; align-items: center; gap: 2px; min-height: 36px; padding: 0 2px 0 6px; }
+.sb-mark { margin-inline-end: 6px; }
+.sb-header h1 { flex: 1; min-width: 0; overflow: hidden; font-size: var(--ds-text-m); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------- Sections ---------- */
+.sb-section { padding: 8px 0; border-top: 1px solid var(--ds-line); }
+.sb-head { display: flex; align-items: center; justify-content: space-between; min-height: 22px; padding: 0 2px 2px 6px; }
+.sb-head h2 { color: var(--ds-text-3); font-size: var(--ds-text-xs); font-weight: 600; }
+.sb-group { display: flex; gap: 6px; padding: 6px 6px 2px; color: var(--ds-text-3); font-size: var(--ds-text-xs); font-weight: 400; }
+.sb-group span { font-variant-numeric: tabular-nums; }
+
+/* ---------- Rows ---------- */
+.sb-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  column-gap: 6px;
+  align-items: start;
+  min-width: 0;
+  padding: 4px 2px 4px 4px;
+  border-radius: var(--ds-radius-m);
+  transition: background-color var(--ds-motion);
+}
+.sb-row:hover { background: var(--ds-hover); }
+
+.sb-dot { justify-self: center; width: 6px; height: 6px; margin-top: 6px; border: 1px solid var(--ds-text-3); border-radius: 50%; }
+.sb-glyph { justify-self: center; margin-top: 2px; font-size: 14px; color: var(--ds-text-3); }
+.sb-row[data-tone="ok"] .sb-dot { border-color: var(--ds-success); background: var(--ds-success); }
+.sb-row[data-tone="warn"] .sb-dot { border-color: var(--ds-warning); background: var(--ds-warning); }
+.sb-row[data-tone="error"] .sb-dot { border-color: var(--ds-danger); background: var(--ds-danger); }
+.sb-row[data-tone="ok"] .sb-glyph { color: var(--ds-success); }
+.sb-row[data-tone="warn"] .sb-glyph { color: var(--ds-warning); }
+.sb-row[data-tone="error"] .sb-glyph { color: var(--ds-danger); }
+
+.sb-text { display: flex; flex-direction: column; min-width: 0; }
+/* The title button's hit area and focus ring cover the whole row. */
+.sb-title { overflow: hidden; padding: 0; border: 0; background: transparent; color: var(--ds-text); line-height: 18px; text-align: start; text-overflow: ellipsis; white-space: nowrap; outline: none; }
+.sb-title::after { content: ""; position: absolute; inset: 0; border-radius: var(--ds-radius-m); }
+.sb-title:focus-visible::after { outline: 1px solid var(--ds-focus); outline-offset: -1px; }
+/* The second line: state and provider cut off together (status first), with the next step at its end. */
+.sb-line { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; min-width: 0; font-size: var(--ds-text-s); line-height: 17px; }
+.sb-sub { display: flex; flex: 1 1 0; max-width: 100%; color: var(--ds-text-3); white-space: nowrap; }
+/* The state is kept whole (the next step wraps below before it is cut); the provider gives way first. */
+.sb-status { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.sb-meta { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; contain: inline-size; }
+.sb-meta::before { content: "\00B7"; margin-inline: 5px; }
+/* With no next step beside it, a long state (Vietnamese runs longer) wraps instead of being cut. */
+.sb-line:not(:has(.sb-inline)) .sb-status { white-space: normal; }
+.sb-row[data-tone="warn"] .sb-status { color: var(--ds-warning); }
+.sb-row[data-tone="error"] .sb-status { color: var(--ds-danger); }
+
+.sb-trail { position: relative; top: -2px; display: flex; align-items: center; justify-content: flex-end; min-width: 22px; }
+.sb-icon { display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; padding: 0; border: 0; border-radius: var(--ds-radius-s); background: transparent; color: var(--ds-text-3); }
+.sb-icon .cm-icon { font-size: 14px; }
+.sb-icon:hover, .sb-icon[data-state="open"] { background: var(--ds-active); color: var(--ds-text); }
+.sb-quiet { opacity: 0; }
+.sb-row:hover .sb-quiet, .sb-row:focus-within .sb-quiet, .sb-quiet[data-state="open"] { opacity: 1; }
+@media (hover: none) { .sb-quiet { opacity: 1; } }
+
+/* A one-line fact: name on the left, its state on the right, wrapping below only when there is no room. */
+.sb-fact { min-height: var(--ds-row); padding-block: 2px; }
+.sb-fact { padding-block: 5px 3px; }
+.sb-fact .sb-text { flex-direction: row; flex-wrap: wrap; align-items: baseline; column-gap: 8px; }
+.sb-fact .sb-title { flex: 1 0 auto; max-width: 100%; color: var(--ds-text-2); }
+.sb-fact .sb-line { flex: 0 1 auto; }
+.sb-fact .sb-sub { flex: 0 1 auto; white-space: normal; overflow-wrap: anywhere; }
+.sb-fact[data-tone="neutral"] .sb-dot { visibility: hidden; }
+.sb-fact .sb-status { color: var(--ds-text); }
+.sb-fact[data-tone="warn"] .sb-status { color: var(--ds-warning); }
+.sb-fact[data-tone="error"] .sb-status { color: var(--ds-danger); }
+
+/* The workspace itself is the primary identity of the view. */
+.sb-identity { padding-block: 6px; margin-bottom: 4px; }
+.sb-identity .sb-title { font-size: var(--ds-text-l); font-weight: 600; line-height: 20px; }
+
+/* The next step of an entry, on its second line: text, not a button-shaped block. */
+.sb-inline { position: relative; flex: none; margin-inline-start: auto; padding: 0; border: 0; background: transparent; color: var(--ds-accent-text); font-size: var(--ds-text-s); line-height: 17px; }
+.sb-inline:hover { text-decoration: underline; }
+.sb-inline:focus-visible { outline: 1px solid var(--ds-focus); outline-offset: 1px; }
+
+/* The one action that the whole view is waiting for (activate, reconcile). */
+.sb-block { position: relative; grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.sb-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: 1 1 auto; min-width: 0; min-height: var(--ds-control); padding: 2px 10px; border: 1px solid var(--ds-line-strong); border-radius: var(--ds-radius-m); background: transparent; color: var(--ds-text); }
+.sb-btn:hover { background: var(--ds-active); }
+.sb-btn-primary { border-color: transparent; background: var(--ds-accent-fill); color: var(--ds-accent-contrast); }
+.sb-btn-primary:hover { background: var(--ds-accent-fill-hover); }
+.sb-btn:focus-visible { outline: 1px solid var(--ds-focus); outline-offset: 2px; }
+
+/* ---------- Empty and unavailable ---------- */
+.sb-notice { display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: 6px; padding: 4px; }
+.sb-notice .cm-icon { justify-self: center; margin-top: 2px; font-size: 14px; color: var(--ds-text-3); }
+.sb-notice p { color: var(--ds-text-3); font-size: var(--ds-text-s); line-height: 16px; overflow-wrap: anywhere; }
+.sb-notice .sb-notice-title { color: var(--ds-text-2); font-size: var(--ds-text-m); line-height: 18px; }
+.sb-link { padding: 2px 0; border: 0; background: transparent; color: var(--ds-accent-text); font-size: var(--ds-text-s); text-align: start; }
+.sb > section > .sb-link { margin-inline-start: 26px; }
+.sb-link:hover { text-decoration: underline; }
+.sb-link:focus-visible, .sb-icon:focus-visible { outline: 1px solid var(--ds-focus); outline-offset: -1px; }
+
+/* ---------- Loading ---------- */
+.sb-skeleton { display: flex; flex-direction: column; gap: 8px; padding: 10px; }
+.sb-skeleton i { display: block; height: 14px; border-radius: var(--ds-radius-s); background: var(--ds-surface-2); animation: sb-pulse 1.4s ease-in-out infinite; }
+.sb-skeleton i:nth-child(odd) { width: 70%; }
+@keyframes sb-pulse { 50% { opacity: 0.5; } }
+
+body:is(.vscode-high-contrast, .vscode-high-contrast-light) .sb-row:hover { outline: 1px dashed var(--ds-line); }
+body:is(.vscode-high-contrast, .vscode-high-contrast-light) .sb-skeleton i { border: 1px solid var(--ds-line); }
+
+/* The panel is wide: sections stay readable instead of stretching. */
+@container (min-width: 520px) { .sb { max-width: 480px; } }
+@media (prefers-reduced-motion: reduce) { .sb-row, .sb-skeleton i { transition: none; animation: none; } }
+body.vscode-reduce-motion .sb-row { transition: none; }
+body.vscode-reduce-motion .sb-skeleton i { animation: none; }
+
+/* Beside a next step there is no room for the provider in a narrow view; it stays in the row tooltip. */
+@container (max-width: 359px) { .sb-line:has(.sb-inline) .sb-meta { display: none; } }

@@ -50,7 +50,7 @@ export function devPageHtml(p: DevPage): string {
   const preamble = `import RefreshRuntime from "${p.origin}/@react-refresh";RefreshRuntime.injectIntoGlobalHook(window);window.$RefreshReg$=()=>{};window.$RefreshSig$=()=>(type)=>type;window.__vite_plugin_react_preamble_installed__=true;`;
   return `<!doctype html>
 <html lang="${escapeHtml(p.lang)}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${devCsp(p.origin, p.nonce)}"><meta property="csp-nonce" nonce="${p.nonce}"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escapeHtml(p.title)}</title><link rel="stylesheet" href="${p.origin}/media/codicons/codicon.css"></head>
+<title>${escapeHtml(p.title)}</title></head>
 <body${p.bodyAttrs ?? ""}>${p.body}
 <script nonce="${p.nonce}" type="module">${preamble}</script>
 <script nonce="${p.nonce}" type="module" src="${p.origin}/@vite/client"></script>

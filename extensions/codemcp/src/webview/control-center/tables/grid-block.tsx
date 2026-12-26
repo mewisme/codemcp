@@ -16,6 +16,7 @@
 import * as React from "react";
 import { useDataTable } from "@/hooks/use-data-table";
 import { DataTable } from "@/components/data-table/data-table";
+import { DataTablePagination } from "@/components/data-table/data-table-pagination";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { t } from "@/lib/i18n";
 import type { ReactTable, Row } from "@tanstack/react-table";
@@ -23,15 +24,16 @@ import type { DataTableFeatures } from "@/lib/data-table-features";
 import type { Button } from "@/ui/presentation/actions";
 import type { Block, GridRow } from "@/ui/presentation/blocks";
 import { press } from "@/components/app/press";
+import { GridCards } from "./grid-cards";
 import { buildColumns } from "./grid-columns";
-import { ACTIONS_COLUMN, clampPageIndex, columnIdOf, DEFAULT_PAGE_SIZE, PAGE_SIZES, planGrid, REMOTE_MAX_ROWS, summarizeRows, tableKey } from "./grid-model";
+import { clampPageIndex, DEFAULT_PAGE_SIZE, PAGE_SIZES, planGrid, REMOTE_MAX_ROWS, summarizeRows, tableKey } from "./grid-model";
 import { GridToolbar } from "./grid-toolbar";
 import { useWidthBand } from "./use-width-band";
 
 type GridBlockData = Extract<Block, { t: "grid" }>;
 
-/** Only the toolbar adapts to narrow widths. Columns keep useful minimum widths and scroll together. */
-const BANDS = [640, 768] as const;
+/** The toolbar folds its filters below this container width. */
+const BANDS = [640] as const;
 
 const markedRow = (row: Row<DataTableFeatures, GridRow>): string | undefined => (row.original.selected === true ? "bg-accent" : undefined);
 
@@ -87,16 +89,16 @@ function RowsSummary({ table, loaded, remote }: { table: ReactTable<DataTableFea
 
 function GridTable({ b }: { b: GridBlockData }) {
   const wrap = React.useRef<HTMLDivElement>(null);
-  const band = useWidthBand(wrap, BANDS);
-  const collapsed = band === 0;
-  const pinned = band >= 2;
+  const collapsed = useWidthBand(wrap, BANDS) === 0;
 
   const plan = planGrid(b);
+  // Columns are never squeezed past reading or scrolled sideways: a container too narrow for them gets cards.
+  const floors = React.useMemo(() => [plan.floor], [plan.floor]);
+  const cards = useWidthBand(wrap, floors) === 0;
   const loaded = b.rows.length;
-  const nowrap = b.nowrap === true;
   // The columns are rebuilt only when what they show changes (heads, kinds of filters, options, sizes), not on every snapshot.
-  const signature = JSON.stringify([plan.columns, plan.hasActions, plan.actionsSize, nowrap]);
-  const columns = React.useMemo(() => buildColumns(plan, nowrap), [signature]);
+  const signature = JSON.stringify([plan.columns, plan.hasActions, plan.actionsSize]);
+  const columns = React.useMemo(() => buildColumns(plan), [signature]);
 
   // A remote list is drawn with an empty row for each call not loaded yet, so the pager counts every page that exists.
   const remote = b.remote;
@@ -112,10 +114,6 @@ function GridTable({ b }: { b: GridBlockData }) {
     getRowId: (_row, index) => plan.ids[index] ?? `${PENDING}${index}`,
     config: { id: tableKey(b), enableGlobalFilter: plan.search, defaultPageSize: b.pagination === false ? Math.max(DEFAULT_PAGE_SIZE, b.rows.length) : DEFAULT_PAGE_SIZE, pageSizeOptions: [...PAGE_SIZES] },
   });
-
-  React.useEffect(() => {
-    table.setColumnPinning(pinned ? { start: [columnIdOf(0)], end: plan.hasActions ? [ACTIONS_COLUMN] : [] } : { start: [], end: [] });
-  }, [table, pinned, plan.hasActions]);
 
   // Rows the host hides by default start filtered out; once the person changes the filter it is theirs.
   const startedFilter = React.useRef(false);
@@ -154,10 +152,19 @@ function GridTable({ b }: { b: GridBlockData }) {
   const summary = <RowsSummary table={table} loaded={b.rows.length} remote={remote !== undefined} />;
   return (
     <div ref={wrap} data-slot="grid-block" className={`cc-grid-block @container/grid flex w-full min-w-0 flex-col gap-2 ${b.compact === true ? "[&_td]:align-top" : ""}`}>
-      {plan.toolbar ? <GridToolbar table={table} plan={plan} collapsed={collapsed} label={b.label} /> : null}
+      {plan.toolbar ? <GridToolbar table={table} plan={plan} collapsed={collapsed || cards} label={b.label} /> : null}
       {remote !== undefined ? <LazyRows table={table} loaded={loaded} total={Math.min(remote.total, REMOTE_MAX_ROWS)} more={remote.more} /> : null}
-      <DataTable table={table} regionLabel={b.label} pagination={b.pagination ?? plan.pagination} summary={summary}
-        emptyText={t("web.tables.grid_block.no_loaded_row_matches")} rowClassName={markedRow} />
+      {cards ? (
+        <>
+          <GridCards table={table} label={b.label} emptyText={t("web.tables.grid_block.no_loaded_row_matches")} />
+          {b.pagination ?? plan.pagination
+            ? <DataTablePagination table={table}>{summary}</DataTablePagination>
+            : <div className="p-1 text-xs text-muted-foreground">{summary}</div>}
+        </>
+      ) : (
+        <DataTable table={table} regionLabel={b.label} pagination={b.pagination ?? plan.pagination} summary={summary}
+          emptyText={t("web.tables.grid_block.no_loaded_row_matches")} rowClassName={markedRow} />
+      )}
     </div>
   );
 }

@@ -3,13 +3,14 @@
 // their accounts and models, and the default model per workload. Nothing is "Ready" unless the gateway said ready; no API key or
 // header value exists in any block (only "saved" / "sent"), and every text that came from the gateway is neutralised plain text.
 import { t } from "../../i18n.js";
-import { FAMILY_LABEL, FANOUT_LABEL, BUDGET_KEYS, BUDGET_LABEL, WORKLOADS, WORKLOAD_LABEL, claimGuardExplainer, modelsNote, routingExplainer, scopeWords, secretNote, spilloverExplainer, type BackendInfo, type Endpoint, type EndpointAccount, type EndpointModel, type EndpointsState, type ModelRef } from "../backends.js";
-import { keyOfAccount, keyOfHeader } from "../endpoint-credentials.js";
+import { FANOUT_LABEL, BUDGET_KEYS, BUDGET_LABEL, claimGuardExplainer, routingExplainer, scopeWords, spilloverExplainer, type BackendInfo, type EndpointsState } from "../backends.js";
+import { endpointsBlocks, modelApiLink, modelApiProfiles, modelApiSummary, type EndpointsView } from "./endpoints-page.js";
 import { codedText } from "../wire-text.js";
+import { routingView } from "../routing/view.js";
 import type { AccountRow, UiState } from "../models.js";
 import type { Button } from "./actions.js";
-import type { Badge, Block, Forms, GridRow, Item, ItemSection, Tone } from "./blocks.js";
-import { agoBare, modeWord, plain } from "./copy.js";
+import type { Badge, Block, Forms, GridRow, Row, Tone } from "./blocks.js";
+import { agoBare, modeWord, plain, providerName } from "./copy.js";
 import { accountSummaries } from "./selectors.js";
 
 const badge = (label: string, tone: Tone, icon: string): Badge => ({ label, tone, icon });
@@ -37,25 +38,22 @@ const firstFailure = (b: BackendInfo): string | undefined => {
   return f === undefined ? undefined : `${plain(f.id, 40)}${codedText(f) !== "" ? `: ${plain(codedText(f), 240)}` : ""}`;
 };
 
-/** The sign-in account of a web backend, as the part of its card that carries Sign in, Done, Check, Disconnect and Forget (and, where a chat task can run on it, the privacy mode it was verified in). */
-function accountSection(b: BackendInfo, st: UiState): ItemSection | undefined {
+/** The sign-in account of a web backend: its state, what to do next, and the other actions (check, disconnect, forget). */
+function accountOf(b: BackendInfo, st: UiState): { badge: Badge; detail: string | undefined; next: Button | undefined; rest: Button[]; mode: string | undefined } | undefined {
   if (b.kind !== "web") return undefined;
   const s = accountSummaries(st).find((x) => x.id === `account.${b.id}`);
   if (s === undefined) return undefined;
   const row: AccountRow | undefined = st.accounts?.find((r) => r.id === b.id);
   const known = row !== undefined && row.status !== "not_connected";
-  const mode = row?.chat === true && row.privacyMode ? (modeWord(row.privacyMode) ?? plain(row.privacyMode, 40)) : undefined;
-  const extra: Button[] = known ? [
-    { label: t("common.disconnect"), icon: "debug-disconnect", action: "account.disconnect", target: b.id },
-    { label: t("presentation.pages.forget_sign_in_data"), icon: "trash", action: "account.forget", target: b.id, danger: true },
-  ] : [];
-  return {
-    title: t("presentation.backends_page.account"),
-    status: { label: s.status, tone: s.tone, icon: s.icon },
-    ...(s.detail !== undefined ? { text: s.detail } : {}),
-    ...(mode !== undefined ? { meta: [t("presentation.backends_page.chat_privacy_mode", { mode })] } : {}),
-    actions: [...s.actions, ...extra],
-  };
+  const next = s.actions.find((a) => a.primary === true);
+  const rest: Button[] = [
+    ...s.actions.filter((a) => a !== next),
+    ...(known ? [
+      { label: t("common.disconnect"), icon: "debug-disconnect", action: "account.disconnect" as const, target: b.id },
+      { label: t("presentation.pages.forget_sign_in_data"), icon: "trash", action: "account.forget" as const, target: b.id, danger: true },
+    ] : []),
+  ];
+  return { badge: { label: s.status, tone: s.tone, icon: s.icon }, detail: s.detail, next, rest, mode: row?.chat === true && row.privacyMode ? (modeWord(row.privacyMode) ?? plain(row.privacyMode, 40)) : undefined };
 }
 
 /** A backend on Camoufox whose program is not installed yet: one button to Runtimes & Assets, where it is installed (no second install UI). */
@@ -65,69 +63,117 @@ function camoufoxMissing(st: UiState): Button[] {
   return [{ label: t("presentation.backends_page.install_camoufox_in_runtimes_assets"), icon: "cloud-download", route: "runtimes" }];
 }
 
-/** The connector of a browser backend: its name as the site lists it, and the other settings folded under it. Every browser backend has the same ones. */
-function connectorSection(b: BackendInfo, st: UiState): ItemSection | undefined {
+interface Step { title: string; text?: string | undefined; button?: Button }
+
+/** The next required step of a backend. Enabling is always the person's own press; nothing here turns a backend on by itself. */
+function nextStep(b: BackendInfo, st: UiState, account: ReturnType<typeof accountOf>): Step {
+  const hub = st.browserHub?.camoufox;
+  if (b.kind === "web" && hub !== undefined && hub.state !== "ready" && hub.state !== "installed") {
+    return { title: t("presentation.browser_page.camoufox"), text: t("presentation.backends_page.camoufox_is_not_installed_yet"), button: { label: t("presentation.backends_page.install_camoufox_in_runtimes_assets"), icon: "cloud-download", route: "runtimes" } };
+  }
+  if (account?.next !== undefined) return { title: account.next.action === "account.login" ? t("presentation.pages.sign_in_to", { provider: providerName(b.id) }) : account.badge.label, text: account.detail, button: account.next };
+  if (b.kind === "web" && b.config !== null && b.config.connectorName === "") {
+    return { title: t("presentation.backends_page.connector_name"), text: t("presentation.backends_page.match_the_connector_name"), button: { label: t("presentation.backends_page.set_connector_name"), icon: "edit", action: "backends.setConnector", target: b.id } };
+  }
+  if (b.enabled && !b.ready) {
+    const signIn = b.readiness.some((r) => !r.ok && r.id === "signedIn");
+    return {
+      title: t("presentation.backends_page.not_ready_yet"), text: firstFailure(b),
+      button: signIn ? { label: t("presentation.copy.sign_in"), icon: "sign-in", action: "account.login", target: b.id } : { label: t("presentation.managed_page.check_readiness"), icon: "beaker", action: "backends.check", target: b.id },
+    };
+  }
+  if (!b.enabled) return { title: t("presentation.backends_page.enable_this_backend"), text: t("presentation.backends_page.nothing_turns_on_by_itself"), button: { label: t("common.enable"), icon: "play", action: "backends.enable", target: b.id } };
+  return { title: t("presentation.backends_page.ready_for_managed_agents") };
+}
+
+/** What the collapsed row says: the account and the connector of a browser backend, the protocol of a model API. */
+function summaryText(b: BackendInfo, account: ReturnType<typeof accountOf>): string {
+  if (b.kind !== "web") return `${kindWord(b)} · ${plain(b.family, 40)}`;
+  return [
+    ...(account ? [t("presentation.backends_page.account_state", { status: account.badge.label })] : []),
+    ...(b.config !== null && b.config.connectorName === "" ? [t("presentation.backends_page.connector_name_missing")] : []),
+  ].join(" · ");
+}
+
+/** The settings that matter less, folded under the card: connector limits of a browser backend, scope and budget of a model API. */
+function moreSettings(b: BackendInfo, setName: Button | undefined): Block | undefined {
   const c = b.config;
-  if (b.kind !== "web" || c === null) return undefined;
-  const name = c.connectorName;
-  return {
-    title: t("presentation.backends_page.connector"),
-    ...(name === "" ? { status: badge(t("common.not_set"), "warn", "warning") } : {}),
-    text: (name === "" ? t("presentation.backends_page.no_connector_name_is_set_yet") : t("presentation.backends_page.connector_name_name", { name: plain(name, 64) })) + (camoufoxMissing(st).length > 0 ? " " + t("presentation.backends_page.camoufox_is_not_installed_yet") : ""),
-    actions: [{ label: t("presentation.backends_page.set_connector_name"), icon: "edit", action: "backends.setConnector", target: b.id, ...(name === "" ? { primary: true } : {}) }, ...camoufoxMissing(st)],
-    more: {
-      summary: t("presentation.backends_page.more_settings"),
-      facts: [
-        { k: t("presentation.backends_page.agents_running_at_once"), v: c.maxAgents === null ? t("common.not_reported") : String(c.maxAgents) },
-        { k: t("presentation.backends_page.model_ceiling"), v: String(c.maxModelTier ?? 3) },
-        { k: t("presentation.backends_page.effort_ceiling"), v: c.maxEffort === "" ? "high" : plain(c.maxEffort, 32) },
-      ],
-      actions: [
-        { label: t("presentation.backends_page.set_agents_at_once"), icon: "list-ordered", action: "backends.setConcurrency", target: b.id, group: "backends.setConcurrency" },
-        { label: t("presentation.backends_page.set_model_ceiling"), icon: "symbol-ruler", action: "backends.setModelCeiling", target: b.id, group: "backends.setModelCeiling" },
-        { label: t("presentation.backends_page.set_effort_ceiling"), icon: "dashboard", action: "backends.setEffortCeiling", target: b.id, group: "backends.setEffortCeiling" },
-      ],
-    },
-  };
+  const blocks: Block[] = [];
+  if (b.kind === "web" && c !== null) {
+    blocks.push({ t: "facts", items: [
+      { k: t("presentation.backends_page.connector_name"), v: c.connectorName === "" ? t("common.not_set") : plain(c.connectorName, 64) },
+      { k: t("presentation.backends_page.agents_running_at_once"), v: c.maxAgents === null ? t("common.not_reported") : String(c.maxAgents) },
+      { k: t("presentation.backends_page.model_ceiling"), v: String(c.maxModelTier ?? 3) },
+      { k: t("presentation.backends_page.effort_ceiling"), v: c.maxEffort === "" ? "high" : plain(c.maxEffort, 32) },
+    ] });
+    blocks.push({ t: "buttons", label: t("presentation.backends_page.more_settings"), items: [
+      ...(setName ? [setName] : []),
+      { label: t("presentation.backends_page.set_agents_at_once"), icon: "list-ordered", action: "backends.setConcurrency", target: b.id },
+      { label: t("presentation.backends_page.set_model_ceiling"), icon: "symbol-ruler", action: "backends.setModelCeiling", target: b.id },
+      { label: t("presentation.backends_page.set_effort_ceiling"), icon: "dashboard", action: "backends.setEffortCeiling", target: b.id },
+    ] });
+  }
+  if (b.kind === "native") blocks.push({ t: "buttons", label: t("presentation.backends_page.more_settings"), items: [
+    { label: t("presentation.backends_page.set_scope_limit"), icon: "shield", action: "backends.setScopeCeiling", target: b.id },
+    { label: t("presentation.backends_page.set_budget"), icon: "dashboard", action: "backends.setBudget", target: b.id },
+  ] });
+  return blocks.length === 0 ? undefined : { t: "disclosure", summary: t("presentation.backends_page.more_settings"), blocks };
 }
 
-function backendItem(b: BackendInfo, st: UiState): Item {
-  const failure = b.enabled && !b.ready ? firstFailure(b) : undefined;
-  const sections = [accountSection(b, st), connectorSection(b, st)].flatMap((x) => (x === undefined ? [] : [x]));
-  const actions: Button[] = [
-    b.enabled ? { label: t("common.disable"), icon: "debug-stop", action: "backends.disable", target: b.id } : { label: t("common.enable"), icon: "play", action: "backends.enable", target: b.id, primary: true },
-    { label: t("presentation.managed_page.check_readiness"), icon: "beaker", action: "backends.check", target: b.id, ...(b.enabled ? {} : { disabledReason: t("presentation.backends_page.turn_the_backend_on_first") }) },
-    ...(b.kind === "native" ? [
-      { label: t("presentation.backends_page.set_scope_limit"), icon: "shield", action: "backends.setScopeCeiling" as const, target: b.id },
-      { label: t("presentation.backends_page.set_budget"), icon: "dashboard", action: "backends.setBudget" as const, target: b.id },
-    ] : []),
-  ];
-  return {
-    id: `backend.${b.id}`,
-    title: plain(b.id, 64),
-    subtitle: `${kindWord(b)} · ${plain(b.family, 40)}`,
-    status: backendBadge(b),
-    meta: [
-      t("presentation.backends_page.running_of_capacity", { running: b.running, capacity: b.capacity }),
-      ...(b.queued > 0 ? [t("presentation.managed_page.queued_queued", { queued: b.queued })] : []),
-      t("presentation.backends_page.scope_limit_scopes", { scopes: scopeWords(b.scopeCeiling) }),
-      ...(b.terms.grade !== "" ? [t("presentation.backends_page.terms_grade", { grade: plain(b.terms.grade, 32) })] : []),
-      b.lastCheckedMs === null ? t("presentation.backends_page.not_checked_yet") : t("presentation.backends_page.checked_ago", { ago: agoBare(st.now - b.lastCheckedMs) }),
-    ],
-    ...(failure !== undefined ? { text: failure } : {}),
-    ...(sections.length > 0 ? { sections } : {}),
-    actions,
-  };
-}
-
-function readinessGrid(backends: readonly BackendInfo[]): Block {
-  const rows: GridRow[] = backends.flatMap((b) => b.readiness.map((r): GridRow => ({
+function readinessRows(b: BackendInfo): Block | undefined {
+  if (b.readiness.length === 0) return undefined;
+  return { t: "disclosure", summary: t("presentation.managed_page.readiness_checklist"), blocks: [{ t: "rows", label: t("presentation.managed_page.readiness_checklist"), items: b.readiness.map((r): Row => ({
     id: `backend.${b.id}.${r.id}`,
-    cells: [{ text: plain(b.id, 64), strong: true }, { text: plain(r.id, 40) }, { text: r.ok ? t("presentation.managed_page.passed") : t("common.failed"), tone: r.ok ? "ok" : "error" }, { text: r.ok ? "" : plain(codedText(r), 300) }],
+    title: plain(r.id, 40),
+    ...(r.ok ? {} : { text: plain(codedText(r), 300) }),
+    status: r.ok ? badge(t("presentation.managed_page.passed"), "ok", "pass") : badge(t("common.failed"), "error", "error"),
     // A failed sign-in check is fixed on the same card: the person signs in there, then turns the backend on.
-    ...(!r.ok && r.id === "signedIn" ? { actions: [{ label: t("presentation.copy.sign_in"), icon: "sign-in", action: "account.login" as const, target: b.id }] } : {}),
-  })));
-  return { t: "grid", label: t("presentation.managed_page.readiness_checklist"), head: [t("presentation.backends_page.backend"), t("presentation.managed_page.check"), t("common.status"), t("common.details")], rows, pagination: false, compact: true, empty: { title: t("presentation.backends_page.nothing_has_been_checked_yet"), text: t("presentation.backends_page.use_check_readiness_on_a_backend") } };
+    ...(!r.ok && r.id === "signedIn" ? { button: { label: t("presentation.copy.sign_in"), icon: "sign-in", action: "account.login" as const, target: b.id } } : {}),
+  })) }] };
+}
+
+/** One backend: a row, and (opened) the card with its next step, account, limits and settings. Only the focused one carries a primary. */
+function backendEntry(b: BackendInfo, st: UiState, focus: boolean): Block {
+  const account = accountOf(b, st);
+  const step = nextStep(b, st, account);
+  const primary = step.button;
+  const toggle: Button = b.enabled ? { label: t("common.disable"), icon: "debug-stop", action: "backends.disable", target: b.id } : { label: t("common.enable"), icon: "play", action: "backends.enable", target: b.id };
+  const check: Button = { label: t("presentation.managed_page.check_readiness"), icon: "beaker", action: "backends.check", target: b.id, ...(b.enabled ? {} : { disabledReason: t("presentation.backends_page.turn_the_backend_on_first") }) };
+  const install = b.kind === "web" ? camoufoxMissing(st) : [];
+  const actions = [toggle, check, ...install].filter((a) => !(a.action === primary?.action && a.route === primary?.route));
+  if (primary !== undefined && !focus) actions.unshift({ ...primary, primary: false });
+  const setName: Button | undefined = b.kind === "web" && b.config !== null && primary?.action !== "backends.setConnector"
+    ? { label: t("presentation.backends_page.set_connector_name"), icon: "edit", action: "backends.setConnector", target: b.id }
+    : undefined;
+  const body: Block[] = [];
+  if (account !== undefined) {
+    body.push({ t: "status", status: account.badge, ...(account.detail !== undefined && account.detail !== step.text ? { aside: account.detail } : {}) });
+    const manage: Block[] = [
+      ...(account.mode !== undefined ? [{ t: "text" as const, small: true, text: t("presentation.backends_page.chat_privacy_mode", { mode: account.mode }) }] : []),
+      ...(account.rest.length > 0 ? [{ t: "buttons" as const, label: t("presentation.backends_page.manage_account"), items: account.rest }] : []),
+    ];
+    if (manage.length > 0) body.push({ t: "disclosure", summary: t("presentation.backends_page.manage_account"), blocks: manage });
+  }
+  body.push({ t: "facts", items: [
+    { k: t("presentation.backends_page.concurrency"), v: [t("presentation.backends_page.running_of_capacity", { running: b.running, capacity: b.capacity }), ...(b.queued > 0 ? [t("presentation.managed_page.queued_queued", { queued: b.queued })] : [])].join(" · ") },
+    { k: t("presentation.backends_page.allowed_scope"), v: scopeWords(b.scopeCeiling) },
+    ...(b.terms.grade !== "" ? [{ k: t("presentation.backends_page.terms"), v: t("presentation.backends_page.terms_grade", { grade: plain(b.terms.grade, 32) }) }] : []),
+    { k: t("presentation.managed_page.check"), v: b.lastCheckedMs === null ? t("presentation.backends_page.not_checked_yet") : t("presentation.backends_page.checked_ago", { ago: agoBare(st.now - b.lastCheckedMs) }) },
+  ] });
+  body.push({ t: "buttons", label: t("presentation.backends_page.backends"), items: actions });
+  if (b.kind === "native") body.push(...modelApiProfiles(st, b));
+  for (const extra of [moreSettings(b, setName), readinessRows(b)]) if (extra) body.push(extra);
+  return {
+    t: "disclosure", summary: providerName(b.id), icon: b.kind === "web" ? "comment-discussion" : "server-environment", text: b.kind === "native" ? modelApiSummary(st) : summaryText(b, account), status: backendBadge(b), ...(b.kind === "native" ? { aside: modelApiLink(st, b) } : {}), ...(focus ? { open: true } : {}),
+    blocks: [{ t: "card", tone: primary === undefined ? "ok" : "neutral", title: step.title, ...(step.text !== undefined ? { text: step.text } : {}), ...(focus && primary !== undefined ? { button: primary } : {}), body }],
+  };
+}
+
+/** The backend to open: one that is on but not ready, else one with a signed-in account and no connector name, else the first when none is on. */
+function focusBackend(backends: readonly BackendInfo[], st: UiState): string | undefined {
+  return (backends.find((b) => b.enabled && !b.ready)
+    ?? backends.find((b) => b.kind === "web" && b.config?.connectorName === "" && accountOf(b, st)?.badge.tone === "ok")
+    ?? (backends.some((b) => b.enabled) ? undefined : backends[0]))?.id;
 }
 
 // ------------------------------------------------------------------------------------------------ order and core settings
@@ -138,7 +184,7 @@ function orderGrid(backends: readonly BackendInfo[], order: readonly string[]): 
     id: `order.${b.id}`,
     cells: [
       { text: index === undefined ? "—" : String(index + 1) },
-      { text: plain(b.id, 64), strong: true },
+      { text: providerName(b.id), strong: true },
       { text: index === undefined ? t("presentation.backends_page.not_in_the_order") : backendBadge(b).label, tone: index === undefined ? "neutral" : backendBadge(b).tone },
     ],
     actions: [
@@ -180,124 +226,36 @@ function coreBlocks(s: NonNullable<UiState["managed"]>): Block[] {
   return blocks;
 }
 
-// ------------------------------------------------------------------------------------------------ endpoints
+// ------------------------------------------------------------------------------------------------ routing
 
-/** What the model is known to support, in words; "Unknown" when the provider said nothing and you did not either. */
-function capabilityText(m: EndpointModel): string {
-  const c = m.capabilities;
-  if (c.tools === null && c.images === null && c.thinking === null) return t("presentation.backends_page.unknown");
-  const on = [c.tools === true ? t("presentation.backends_page.tools") : "", c.images === true ? t("presentation.backends_page.images") : "", c.thinking === true ? t("presentation.backends_page.thinking") : ""].filter(Boolean);
-  return on.length === 0 ? t("presentation.backends_page.text_only") : on.join(", ");
-}
-
-/** What the editor and the gateway say about one secret: saved here, sent there. Never the value. */
-function keyState(st: UiState, hasOnGateway: boolean, storageKey: string): { label: string; tone: Tone } {
-  const saved = st.endpointSecrets?.saved.includes(storageKey) === true;
-  if (hasOnGateway) return { label: t("presentation.backends_page.saved_and_sent"), tone: "ok" };
-  return saved ? { label: t("presentation.backends_page.saved_not_sent_yet"), tone: "warn" } : { label: t("presentation.backends_page.no_key"), tone: "warn" };
-}
-
-function accountRow(st: UiState, e: Endpoint, a: EndpointAccount): GridRow {
-  const k = keyState(st, a.hasKey, keyOfAccount(e.id, a.label));
-  const h = a.health;
-  const healthCell = !a.hasKey || h.state === "nokey" ? { text: t("presentation.backends_page.unusable_without_a_key"), tone: "warn" as const }
-    : h.state === "healthy" ? { text: t("presentation.backends_page.healthy"), tone: "ok" as const, icon: "pass" }
-    : h.state === "cooling" ? { text: h.untilMs === null ? t("presentation.backends_page.cooling_down") : t("presentation.backends_page.cooling_down_for", { time: agoBare(Math.max(0, h.untilMs - st.now)) }), tone: "warn" as const, icon: "watch" }
-    : { text: h.reason !== "" ? t("presentation.backends_page.disabled_by_the_gateway_because", { reason: plain(h.reason, 120) }) : t("presentation.backends_page.disabled_by_the_gateway"), tone: "error" as const, icon: "error" };
-  const target = `${e.id}:${a.label}`;
-  return {
-    id: `account.${e.id}.${a.label}`,
-    cells: [{ text: t("presentation.backends_page.account_up_to", { label: plain(a.label, 40), max: a.maxConcurrent }), strong: true }, { text: k.label, tone: k.tone }, { ...healthCell, text: h.inFlight > 0 && a.hasKey ? `${healthCell.text} · ${t("presentation.backends_page.in_flight_of_max", { inFlight: h.inFlight })}` : healthCell.text }],
-    actions: [
-      { label: a.hasKey ? t("presentation.backends_page.replace_key") : t("presentation.backends_page.set_key"), icon: "key", action: "backends.account.setKey", target },
-      { label: t("presentation.backends_page.remove_key"), icon: "trash", action: "backends.account.removeKey", target, danger: true, ...(!a.hasKey && st.endpointSecrets?.saved.includes(keyOfAccount(e.id, a.label)) !== true ? { disabledReason: t("presentation.backends_page.there_is_no_key_to_remove") } : {}) },
-      { label: t("presentation.backends_page.remove_account"), icon: "close", action: "backends.account.remove", target, danger: true },
-    ],
-  };
-}
-
-function modelRow(m: EndpointModel): GridRow {
-  return {
-    id: `model.${m.id}`,
-    cells: [
-      { text: plain(m.id, 120), strong: true },
-      { text: m.source === "manual" ? t("presentation.backends_page.source_added") : m.source === "override" ? t("presentation.backends_page.source_changed") : t("presentation.backends_page.source_provider") },
-      { text: m.contextWindow === null && m.maxOutput === null ? "" : `${m.contextWindow === null ? "?" : count(m.contextWindow)} / ${m.maxOutput === null ? "?" : count(m.maxOutput)}` },
-      { text: capabilityText(m) },
-    ],
-  };
-}
-
-function endpointBlock(st: UiState, e: Endpoint, openByDefault: boolean): Block {
-  const inner: Block[] = [];
-  inner.push({ t: "facts", items: [
-    { k: t("presentation.backends_page.protocol"), v: FAMILY_LABEL(e.family) },
-    { k: t("presentation.backends_page.address"), v: plain(e.baseUrl, 300) },
-    { k: t("presentation.backends_page.timeout"), v: t("presentation.backends_page.seconds", { seconds: Math.round(e.timeoutMs / 1000) }) },
-    { k: t("presentation.backends_page.extra_headers"), v: e.headers.length === 0 ? t("common.none_2") : e.headers.map((h) => `${plain(h.name, 64)} (${keyState(st, h.hasSecret, keyOfHeader(e.id, h.name)).label})`).join(", ") },
-  ] });
-  inner.push({ t: "grid", label: t("presentation.backends_page.accounts_of", { endpoint: plain(e.id, 48) }), pagination: false, compact: true,
-    head: [t("presentation.backends_page.account"), t("presentation.backends_page.api_key"), t("presentation.backends_page.health")],
-    rows: e.accounts.map((a) => accountRow(st, e, a)),
-    empty: { title: t("presentation.backends_page.no_account_yet"), text: t("presentation.backends_page.add_an_account_to_give_this_endpoint_a_key") } });
-  inner.push({ t: "grid", label: t("presentation.backends_page.models_of", { endpoint: plain(e.id, 48) }),
-    head: [t("presentation.backends_page.model"), t("presentation.backends_page.source"), t("presentation.backends_page.context_and_answer"), t("presentation.backends_page.capabilities")],
-    rows: e.models.map(modelRow),
-    empty: { title: t("presentation.backends_page.no_model_yet"), text: modelsNote() } });
-  inner.push({ t: "buttons", label: t("presentation.backends_page.endpoint_actions_of", { endpoint: plain(e.id, 48) }), items: [
-    { label: t("presentation.backends_page.test_the_endpoint"), icon: "beaker", action: "backends.endpoint.test", target: e.id },
-    { label: t("presentation.backends_page.find_models"), icon: "search", action: "backends.endpoint.discover", target: e.id },
-    { label: t("presentation.backends_page.add_a_model"), icon: "add", action: "backends.endpoint.addModel", target: e.id },
-    { label: t("presentation.backends_page.add_an_account"), icon: "account", action: "backends.endpoint.addAccount", target: e.id },
-    { label: t("presentation.backends_page.edit_the_endpoint"), icon: "edit", action: "backends.endpoint.edit", target: e.id },
-    { label: t("presentation.backends_page.remove_the_endpoint"), icon: "trash", action: "backends.endpoint.remove", target: e.id, danger: true },
-  ] });
-  const usable = e.accounts.some((a) => a.hasKey && a.health.state !== "disabled");
-  return { t: "disclosure", summary: `${plain(e.label !== "" ? e.label : e.id, 80)} · ${FAMILY_LABEL(e.family)}${usable ? "" : ` · ${t("presentation.backends_page.no_usable_account")}`}`, blocks: inner, open: openByDefault };
-}
-
-const refText = (r: ModelRef): string => `${plain(r.endpoint, 48)} / ${plain(r.model, 80)}${r.effort !== null ? ` (${plain(r.effort, 32)})` : ""}`;
-
+/** What applies to every kind of work: the default effort, the scope limit and the budget. */
 function routingBlocks(s: EndpointsState): Block[] {
-  const rows: GridRow[] = WORKLOADS.map((w) => ({
-    id: `workload.${w}`,
-    cells: [{ text: WORKLOAD_LABEL(w), strong: true }, { text: s.workloads[w].length === 0 ? t("presentation.backends_page.the_gateway_chooses") : s.workloads[w].map(refText).join(" → ") }],
-    actions: [{ label: t("presentation.backends_page.set_models"), icon: "edit", action: "backends.routing.setWorkload", target: w }],
-  }));
   const budget = BUDGET_KEYS.flatMap((k) => (s.budget[k] === undefined ? [] : [{ k: BUDGET_LABEL(k), v: count(s.budget[k] ?? 0) }]));
   return [
     { t: "heading", text: t("presentation.backends_page.default_models"), level: 3 },
-    { t: "text", small: true, text: t("presentation.backends_page.each_kind_of_work_tries_the_models_in_order") },
-    { t: "grid", label: t("presentation.backends_page.default_models_by_work"), head: [t("presentation.backends_page.kind_of_work"), t("presentation.backends_page.models_in_order")], rows, pagination: false, compact: true },
     { t: "facts", items: [{ k: t("presentation.backends_page.default_effort"), v: s.defaultEffort ?? t("presentation.backends_page.the_provider_s_default") }, { k: t("presentation.backends_page.scope_limit"), v: scopeWords(s.scopeCeiling) }, ...(budget.length === 0 ? [{ k: t("presentation.backends_page.budget_per_agent"), v: t("presentation.backends_page.the_gateway_s_defaults") }] : budget)] },
     { t: "buttons", label: t("presentation.backends_page.model_defaults_actions"), items: [{ label: t("presentation.backends_page.set_default_effort"), icon: "settings", action: "backends.routing.setEffort" }] },
   ];
 }
 
-function endpointsSection(st: UiState): Block[] {
-  const blocks: Block[] = [{ t: "heading", text: t("presentation.backends_page.model_endpoints"), level: 2 }];
-  blocks.push({ t: "text", small: true, text: secretNote() });
-  const issues = st.endpointSecrets?.issues ?? [];
-  if (issues.length > 0) blocks.push({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.backends_page.a_key_or_header_value_was_not_sent"), text: issues.map((i) => `${plain(i.what, 120)}: ${plain(i.why, 200)}`).join("\n") });
-  const e = st.endpoints;
-  if (!e) {
-    blocks.push({ t: "banner", tone: "neutral", icon: st.endpointsError ? "warning" : "sync", title: st.endpointsError ? t("presentation.backends_page.model_endpoints_unavailable") : t("common.checking"), ...(st.endpointsError ? { text: plain(st.endpointsError, 240) } : {}) });
-    return blocks;
-  }
-  if (e.endpoints.length === 0) blocks.push({ t: "banner", tone: "neutral", icon: "server-environment", title: t("presentation.backends_page.no_model_endpoint_yet"), text: t("presentation.backends_page.an_endpoint_is_an_api_address_with_one_or_more_accounts_and_the_models_it_serves") });
-  for (const ep of e.endpoints) blocks.push(endpointBlock(st, ep, e.endpoints.length <= 2));
-  blocks.push({ t: "buttons", label: t("presentation.backends_page.endpoint_list_actions"), items: [{ label: t("presentation.backends_page.add_an_endpoint"), icon: "add", action: "backends.endpoint.add", primary: e.endpoints.length === 0 }] });
-  if (e.endpoints.length > 0) blocks.push(...routingBlocks(e));
-  return blocks;
-}
 
 export const BACKENDS_TABS = ["backends", "routing", "endpoints", "settings"] as const;
 export type BackendsTab = (typeof BACKENDS_TABS)[number];
 export const isBackendsTab = (v: unknown): v is BackendsTab => typeof v === "string" && (BACKENDS_TABS as readonly string[]).includes(v);
-const tabLabel = (tab: BackendsTab): string => (tab === "backends" ? t("presentation.backends_page.backends") : tab === "routing" ? t("presentation.backends_page.routing") : tab === "endpoints" ? t("presentation.backends_page.model_endpoints") : t("presentation.backends_page.account_settings"));
-const tabs = (tab: BackendsTab): Block => ({ t: "filters", tabs: true, label: t("presentation.backends_page.backend_sections"), items: BACKENDS_TABS.map((id) => ({ label: tabLabel(id), action: "ui.backends.tab" as const, target: id, active: id === tab })) });
+export const tabLabel = (tab: BackendsTab): string => (tab === "backends" ? t("presentation.backends_page.backends") : tab === "routing" ? t("presentation.backends_page.routing") : tab === "endpoints" ? t("presentation.backends_page.model_endpoints") : t("presentation.backends_page.account_settings"));
+const tabs = (tab: BackendsTab): Block => ({
+  t: "filters", tabs: true, label: t("presentation.backends_page.backend_sections"),
+  items: BACKENDS_TABS.map((id) => ({ label: tabLabel(id), action: "ui.backends.tab" as const, target: id, active: id === tab })),
+});
 
-export function backendsBlocks(st: UiState, tab: BackendsTab = "backends", forms: Forms = new Map()): Block[] {
+/** The model editor of each kind of work, then what applies to all of them. */
+function modelRouting(st: UiState): Block[] {
+  const e = st.endpoints;
+  if (!e) return [{ t: "banner", tone: "neutral", icon: st.endpointsError ? "warning" : "sync", title: st.endpointsError ? t("presentation.backends_page.model_endpoints_unavailable") : t("common.checking"), ...(st.endpointsError ? { text: plain(st.endpointsError, 240) } : {}) }];
+  return [{ t: "routing", view: routingView(e) }, ...routingBlocks(e)];
+}
+
+export function backendsBlocks(st: UiState, tab: BackendsTab = "backends", forms: Forms = new Map(), view: EndpointsView = {}): Block[] {
   const blocks: Block[] = [tabs(tab)];
   if (tab === "settings") {
     blocks.push({ t: "text", small: true, text: t("presentation.pages.unattended_use_is_blocked_by_the") });
@@ -305,7 +263,8 @@ export function backendsBlocks(st: UiState, tab: BackendsTab = "backends", forms
     if (form) blocks.push({ t: "form", form });
     return blocks;
   }
-  if (tab === "endpoints") return [...blocks, ...endpointsSection(st)];
+  if (tab === "endpoints") return [...blocks, { t: "heading", text: t("presentation.backends_page.model_endpoints"), level: 2 }, ...endpointsBlocks(st, view)];
+  if (tab === "routing") blocks.push(...modelRouting(st));
   const s = st.managed;
   if (!s) {
     blocks.push({ t: "banner", tone: "neutral", icon: st.managedError ? "warning" : "sync", title: st.managedError ? t("presentation.backends_page.backends_unavailable") : t("common.checking"), ...(st.managedError ? { text: plain(st.managedError, 240) } : {}) });
@@ -319,9 +278,19 @@ export function backendsBlocks(st: UiState, tab: BackendsTab = "backends", forms
     blocks.push(...coreBlocks(s));
     return blocks;
   }
-  blocks.push({ t: "banner", tone: "neutral", icon: "info", title: t("presentation.backends_page.agents_run_on_the_backends_you_turn_on"), text: t("presentation.backends_page.every_backend_is_optional_with_none_on_the_rest_of_codemcp_works_as_before") });
-  if (backends.length > 0 && !backends.some((b) => b.enabled)) blocks.push({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.backends_page.no_backend_is_on"), text: t("presentation.backends_page.managed_agents_cannot_start_until_you_turn_one_on") });
-  blocks.push({ t: "list", label: t("presentation.backends_page.backends"), items: backends.map((b) => backendItem(b, st)), layout: "rows", actionLayout: "card", empty: { title: t("presentation.backends_page.no_backend_to_order"), text: t("presentation.backends_page.the_gateway_reported_no_backend") } });
-  if (backends.some((b) => b.readiness.length > 0)) blocks.push(readinessGrid(backends));
+  if (backends.length === 0) blocks.push({ t: "rows", label: t("presentation.backends_page.backends"), items: [], empty: { title: t("presentation.backends_page.no_backend_to_order"), text: t("presentation.backends_page.the_gateway_reported_no_backend") } });
+  else if (!backends.some((b) => b.enabled)) blocks.push({ t: "text", small: true, text: t("presentation.backends_page.managed_agents_need_an_enabled") });
+  // Coming back from the endpoints, the row the reader left is the open one; the order stays as it was.
+  const focus = view.from !== undefined && backends.some((b) => b.id === view.from) ? view.from : focusBackend(backends, st);
+  for (const kind of ["web", "native"] as const) {
+    const group = backends.filter((b) => b.kind === kind);
+    if (group.length === 0) continue;
+    blocks.push({ t: "heading", text: kind === "web" ? t("presentation.backends_page.browser_chat") : t("presentation.backends_page.model_api"), level: 2 });
+    for (const b of group) blocks.push(backendEntry(b, st, b.id === focus));
+  }
+  blocks.push({ t: "disclosure", summary: t("presentation.backends_page.review_backend_policy"), blocks: [
+    { t: "text", text: t("presentation.backends_page.agents_run_on_the_backends_you_turn_on") },
+    { t: "text", small: true, text: t("presentation.backends_page.every_backend_is_optional_with_none_on_the_rest_of_codemcp_works_as_before") },
+  ] });
   return blocks;
 }

@@ -7,6 +7,7 @@ import { t } from "../../i18n.js";
 export function providerName(id: string): string {
   if (id === "chatgpt-web") return t("presentation.copy.chatgpt_web");
   if (id === "gemini-web") return t("presentation.copy.gemini_web");
+  if (id === "model-api") return t("presentation.backends_page.model_api");
   return plain(id, 40);
 }
 
@@ -179,16 +180,6 @@ export function categoryWord(c: string): string {
     case "network": return t("ui.oauth.network");
     case "control": return t("ui.oauth.control");
     default: return c;
-  }
-}
-export function categoryHelp(c: string): string {
-  switch (c) {
-    case "read": return t("ui.oauth.read_and_search_files_git_state");
-    case "write": return t("ui.oauth.edit_create_rename_or_delete_files");
-    case "execute": return t("ui.oauth.run_commands_tests_and_debug_sessions");
-    case "network": return t("ui.oauth.use_the_web_and_the_browser");
-    case "control": return t("ui.oauth.change_codemcp_s_own_state_such");
-    default: return "";
   }
 }
 /** What a permission value means in words, with the icon that goes with it (never colour alone). */

@@ -1,6 +1,6 @@
 import { MorphIcon } from "morphicons/react";
 
-// Icon data in morphicons' path-string form (Codicons are a font and cannot morph): chevron-right and chevron-down on a 24 grid.
+// Lucide chevron-right and chevron-down in morphicons' path-string form, so the two can morph.
 const RIGHT = "M9 6l6 6-6 6";
 const DOWN = "M6 9l6 6 6-6";
 

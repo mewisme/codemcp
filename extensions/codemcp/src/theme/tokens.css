@@ -1,0 +1,121 @@
+/* CodeMCP Design System: tokens.
+   A warm neutral palette with one restrained accent, one value set per editor theme kind (VS Code puts
+   `vscode-light`, `vscode-dark`, `vscode-high-contrast` or `vscode-high-contrast-light` on <body> and
+   swaps it live). High contrast takes every colour from the editor theme, never from this palette.
+   Tokens live on <body> so portals (menus, dialogs, tooltips) inherit them. */
+
+body {
+  /* Page widths of the Control Center (webview/control-center/layout-widths.ts) */
+  --ds-page-min: 640px;
+  --ds-page-max: 1440px;
+  --ds-reading-width: 760px;
+
+  /* Surfaces, from the page outwards */
+  --ds-bg: #fefdf8;
+  --ds-surface-1: #f7f6f0;
+  --ds-surface-2: #eae8e2;
+  --ds-elevated: #ffffff;
+  --ds-hover: rgb(61 57 41 / 0.06);
+  --ds-active: rgb(61 57 41 / 0.1);
+  --ds-selected: rgb(61 57 41 / 0.08);
+
+  /* Text */
+  --ds-text: #1f1e1b;
+  --ds-text-2: #57554e;
+  --ds-text-3: #6b685f;
+  --ds-disabled: #9b988e;
+
+  /* Lines */
+  --ds-line: rgb(61 57 41 / 0.11);
+  --ds-line-strong: rgb(61 57 41 / 0.2);
+
+  /* Accent: decoration and indicators (--ds-accent), filled actions (--ds-accent-fill), text links (--ds-accent-text) */
+  --ds-accent: #d97757;
+  --ds-accent-fill: #a94626;
+  --ds-accent-fill-hover: #96452a;
+  --ds-accent-contrast: #ffffff;
+  --ds-accent-text: #9c4a2c;
+  --ds-accent-soft: rgb(217 119 87 / 0.13);
+  --ds-focus: var(--vscode-focusBorder, #c6613f);
+
+  /* State: always paired with a label or an icon, never colour alone */
+  --ds-success: #2f7a46;
+  --ds-warning: #855800;
+  --ds-danger: #b3362b;
+  --ds-info: #2f66a8;
+
+  /* Geometry */
+  --ds-radius-s: 4px;
+  --ds-radius-m: 6px;
+  --ds-radius-l: 8px;
+  --ds-control: 30px;
+  --ds-row: 28px;
+
+  /* Type: one scale, from the editor's UI font size */
+  --ds-font: var(--vscode-font-size, 13px);
+  --ds-text-xs: calc(var(--ds-font) - 2px);
+  --ds-text-s: calc(var(--ds-font) - 1px);
+  --ds-text-m: var(--ds-font);
+  --ds-text-l: calc(var(--ds-font) + 2px);
+  --ds-text-xl: calc(var(--ds-font) + 5px);
+  --ds-mono: var(--vscode-editor-font-family, ui-monospace, monospace);
+
+  /* Motion and depth: short and quiet; only floating layers cast a shadow */
+  --ds-motion: 120ms ease;
+  --ds-shadow-float: 0 6px 24px rgb(20 18 12 / 0.14), 0 1px 3px rgb(20 18 12 / 0.1);
+}
+
+body.vscode-dark {
+  --ds-bg: #1d1d1b;
+  --ds-surface-1: #252523;
+  --ds-surface-2: #2a2a28;
+  --ds-elevated: #292927;
+  --ds-hover: rgb(236 234 225 / 0.06);
+  --ds-active: rgb(236 234 225 / 0.11);
+  --ds-selected: rgb(236 234 225 / 0.09);
+  --ds-text: #ecebe6;
+  --ds-text-2: #bbb8ae;
+  --ds-text-3: #99968c;
+  --ds-disabled: #6e6c65;
+  --ds-line: rgb(236 234 225 / 0.1);
+  --ds-line-strong: rgb(236 234 225 / 0.19);
+  --ds-accent-fill: #e2997c;
+  --ds-accent-fill-hover: #eaab91;
+  --ds-accent-contrast: #1c1c1c;
+  --ds-accent-text: #e2997c;
+  --ds-accent-soft: rgb(217 119 87 / 0.17);
+  --ds-focus: var(--vscode-focusBorder, #d97757);
+  --ds-success: #7bc08f;
+  --ds-warning: #e0b25a;
+  --ds-danger: #f08579;
+  --ds-info: #85b3e8;
+  --ds-shadow-float: 0 6px 24px rgb(0 0 0 / 0.45), 0 1px 3px rgb(0 0 0 / 0.35);
+}
+
+body:is(.vscode-high-contrast, .vscode-high-contrast-light) {
+  --ds-bg: var(--vscode-editor-background);
+  --ds-surface-1: var(--vscode-editor-background);
+  --ds-surface-2: var(--vscode-editor-background);
+  --ds-elevated: var(--vscode-editorWidget-background, var(--vscode-editor-background));
+  --ds-hover: transparent;
+  --ds-active: transparent;
+  --ds-selected: transparent;
+  --ds-text: var(--vscode-foreground);
+  --ds-text-2: var(--vscode-foreground);
+  --ds-text-3: var(--vscode-descriptionForeground, var(--vscode-foreground));
+  --ds-disabled: var(--vscode-disabledForeground);
+  --ds-line: var(--vscode-contrastBorder, var(--vscode-foreground));
+  --ds-line-strong: var(--vscode-contrastBorder, var(--vscode-foreground));
+  --ds-accent: var(--vscode-contrastActiveBorder, var(--vscode-focusBorder));
+  --ds-accent-fill: var(--vscode-button-background);
+  --ds-accent-fill-hover: var(--vscode-button-hoverBackground, var(--vscode-button-background));
+  --ds-accent-contrast: var(--vscode-button-foreground);
+  --ds-accent-text: var(--vscode-textLink-foreground);
+  --ds-accent-soft: transparent;
+  --ds-focus: var(--vscode-focusBorder, var(--vscode-contrastActiveBorder));
+  --ds-success: var(--vscode-testing-iconPassed, var(--vscode-foreground));
+  --ds-warning: var(--vscode-editorWarning-foreground, var(--vscode-foreground));
+  --ds-danger: var(--vscode-errorForeground, var(--vscode-foreground));
+  --ds-info: var(--vscode-editorInfo-foreground, var(--vscode-foreground));
+  --ds-shadow-float: none;
+}

@@ -90,8 +90,8 @@ function walk(dir, out = []) {
   }
   return out;
 }
-const OWN = new Set(["i18n.ts", "i18n-core.ts", "i18n-messages.gen.ts", "lib/i18n.ts", "webview-legacy/i18n.ts"]);
-const isWeb = (r) => /^(webview|components|hooks|lib)\//.test(r) || /^webview-legacy\/[^/]+\.ts$/.test(r);
+const OWN = new Set(["i18n.ts", "i18n-core.ts", "i18n-messages.gen.ts", "lib/i18n.ts"]);
+const isWeb = (r) => /^(webview|components|hooks|lib)\//.test(r);
 const used = new Map();
 const srcDir = join(ext, "src");
 for (const file of walk(srcDir)) {

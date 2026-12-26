@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { ACTIONS, isActionId, ROUTES, type Button } from "../src/ui/presentation/actions.js";
 import type { Block } from "../src/ui/presentation/blocks.js";
-import { freshView, pageOf, shellOf, topicsFor } from "../src/ui/presentation/pages.js";
+import { freshView, pageOf, topicsFor } from "../src/ui/presentation/pages.js";
+import { shellOf } from "../src/ui/presentation/shell.js";
 import { decodeWebviewMessage } from "../src/ui/presentation/protocol.js";
 import { PresentationStore, TELEGRAM_TOPICS, TOPICS, type StoreDeps } from "../src/ui/presentation/store.js";
 import { activityTypeFor, telegramTopics, TELEGRAM_TABS } from "../src/ui/presentation/telegram-page.js";
@@ -25,10 +26,14 @@ function buttonsIn(blocks: Block[]): Button[] {
   return blocks.flatMap((b): Button[] => {
     switch (b.t) {
       case "buttons": return b.items;
+      case "filters": return b.actions ?? [];
+      case "pairing": return [b.open, b.cancel];
       case "banner": return b.actions ?? [];
       case "list": return [...b.items.flatMap((i) => [...(i.actions ?? []), ...(i.select ? [i.select] : [])]), ...(b.empty?.actions ?? [])];
       case "grid": return b.rows.flatMap((r) => [...(r.actions ?? []), ...(r.select ? [r.select] : [])]);
       case "disclosure": return buttonsIn(b.blocks);
+      case "rows": return b.items.flatMap((r) => [...(r.button ? [r.button] : []), ...(r.go ? [r.go] : []), ...(r.toggle ? [r.toggle] : []), ...(r.body ? buttonsIn(r.body) : [])]);
+      case "card": return [...(b.button ? [b.button] : []), ...(b.buttons ?? []), ...(b.link ? [b.link] : [])];
       case "split": return [...buttonsIn(b.primary), ...buttonsIn(b.detail)];
       default: return [];
     }
@@ -46,7 +51,8 @@ describe("the Telegram route", () => {
     expect(topicsFor("telegram", { telegramTab: "activity" })).toEqual(["telegram", "telegramActivity"]);
     for (const tab of TELEGRAM_TABS) for (const t of telegramTopics(tab)) expect(TELEGRAM_TOPICS).toContain(t);
     // Nothing the pairing code travels in is a topic: it is never fetched into the shared state.
-    expect(TOPICS.join(",")).not.toMatch(/pairing|code|credential|token/i);
+    // "tokens" is the bearer-token list: ids and lifecycle only, never a secret (tokens-flow tests).
+    expect(TOPICS.filter((topic) => topic !== "tokens").join(",")).not.toMatch(/pairing|code|credential|token/i);
   });
 
   it("builds every section in a healthy, an empty and an unattached state without throwing, JSON-safe", () => {
@@ -72,6 +78,20 @@ describe("what the page says", () => {
     expect(authFailed).toContain("rejected the bot token");
   });
 
+  it("sets up in order: one primary for the next step, no disabled buttons, removal only once a token exists", () => {
+    const at = (over: Record<string, unknown>) => buttonsIn(page(full({ telegram: parseStatus({ ...STATUS, ...over })! }), "overview").blocks);
+    for (const [over, next] of [
+      [{ state: "disabled", enabled: false, hasCredential: false, bot: null }, "telegram.configureToken"],
+      [{ state: "disabled", enabled: false, hasCredential: true, bot: null }, "telegram.test"],
+      [{ state: "disabled", enabled: false, hasCredential: true }, "telegram.enable"],
+    ] as const) {
+      const buttons = at(over);
+      expect(buttons.filter((b) => b.primary).map((b) => b.action)).toEqual([next]);
+      expect(buttons.some((b) => b.disabledReason !== undefined)).toBe(false);
+      expect(buttons.some((b) => b.action === "telegram.removeToken")).toBe(over.hasCredential);
+    }
+  });
+
   it("offers an explicit Remove webhook action only when a webhook is set", () => {
     const some = buttonsIn(page(full({ telegram: parseStatus({ ...STATUS, webhookActive: true })! }), "overview").blocks).map((b) => b.action);
     expect(some).toContain("telegram.removeWebhook");
@@ -90,14 +110,14 @@ describe("what the page says", () => {
     expect(JSON.stringify(st)).not.toContain(CODE);
     const without = page(st, "pairing");
     expect(JSON.stringify(without)).not.toContain(CODE);
-    expect(without.blocks.some((b) => b.t === "qr")).toBe(false);
+    expect(without.blocks.some((b) => b.t === "pairing")).toBe(false);
     expect(buttonsIn(without.blocks).map((b) => b.action)).toContain("telegram.pairing.generate");
     const withCode = page(st, "pairing", { pairing: live() });
     const json = JSON.stringify(withCode);
     expect(json).toContain(CODE);
-    expect(withCode.blocks.find((b) => b.t === "qr")).toBeDefined();
-    expect(withCode.blocks.find((b) => b.t === "countdown")).toMatchObject({ expiresAtMs: NOW + 200_000 });
-    expect(withCode.blocks.filter((b) => b.t === "copy").map((b) => b.t === "copy" && b.label)).toEqual(["Pairing code", "Pairing link"]);
+    const card = withCode.blocks.find((b) => b.t === "pairing");
+    expect(card).toMatchObject({ expiresAtMs: NOW + 200_000, codeLabel: "Pairing code", linkLabel: "Pairing link" });
+    expect(card?.t === "pairing" && card.qr).toBeTruthy();
     expect(buttonsIn(withCode.blocks).map((b) => b.action)).toEqual(expect.arrayContaining(["telegram.pairing.openTelegram", "telegram.pairing.regenerate", "telegram.pairing.cancel", "telegram.review"]));
     expect(json).toContain("authorizes nothing by itself");
     expect(json).toContain("press Start");
@@ -157,12 +177,12 @@ describe("what the page says", () => {
     const p = page(full(), "activity");
     const json = JSON.stringify(p);
     expect(json).toContain("Accepted by the Telegram API");
-    const table = p.blocks.find((b) => b.t === "table") as Extract<Block, { t: "table" }>;
-    for (const r of table.rows) expect(JSON.stringify(r[2])).not.toMatch(/deliver|read/i);
+    const list = p.blocks.find((b) => b.t === "rows") as Extract<Block, { t: "rows" }>;
+    for (const r of list.items) expect(r.status?.label).not.toMatch(/deliver|read/i);
     expect(buttonsIn(p.blocks).map((b) => b.target)).toContain("older");
     // The type filter only offers the types on the page and narrows the list.
-    const filtered = page(full(), "activity", {}, "notification").blocks.find((b) => b.t === "table") as Extract<Block, { t: "table" }>;
-    expect(filtered.rows).toHaveLength(1);
+    const filtered = page(full(), "activity", {}, "notification").blocks.find((b) => b.t === "rows") as Extract<Block, { t: "rows" }>;
+    expect(filtered.items).toHaveLength(1);
   });
 });
 

@@ -39,6 +39,7 @@ export interface ConsentModel {
   loopback: boolean;
   resource: string;
   workspace: string;
+  workspaceName: string;
   expiresAtUnixMs: number;
   remainingText: string;
   scopes: ScopeRow[];
@@ -70,6 +71,7 @@ export function consentModel(req: ConsentRequest, where: Where, now: number): Co
     loopback: req.redirectLoopback,
     resource: shown(req.resource, 300),
     workspace: `${shown(where.workspace, 120)} — ${shown(where.remote, 80)}`,
+    workspaceName: shown(where.workspace, 120),
     expiresAtUnixMs: req.expiresAtUnixMs,
     remainingText: remaining(req.expiresAtUnixMs - now),
     scopes: rows,
@@ -96,6 +98,8 @@ export function consentView(m: ConsentModel): DecisionView {
   return {
     page: "oauth-consent",
     title: m.title,
+    workspace: m.workspaceName,
+    note: t("ui.oauth_consent.nothing_granted_yet"),
     lead: t("ui.oauth_consent.this_allows_an_mcp_client_to"),
     sections,
     actions: { positive: { label: t("common.approve") }, deny: { label: t("common.deny") } },
@@ -171,7 +175,7 @@ export interface ConsentDeps {
   log(line: string): void;
 }
 
-export interface PendingConsent { consentId: string; client: string; remainingText: string; /** The page is on screen (otherwise it waits for the one that is). */ open: boolean }
+export interface PendingConsent { consentId: string; client: string; clientId?: string; redirectUri?: string; remainingText: string; /** The page is on screen (otherwise it waits for the one that is). */ open: boolean }
 
 interface Entry { req: ConsentRequest; model: () => ConsentModel; session: ConsentSession | undefined; open(): void; cancel(why: string): void }
 
@@ -193,7 +197,7 @@ export class OAuthConsent {
   /** Requests waiting for an answer in this window (the sidebar and the review command read it). */
   pending(): PendingConsent[] {
     const now = this.d.now();
-    return [...this.entries.values()].map((e) => ({ consentId: e.req.consentId, client: shown(e.req.client.display, 80), remainingText: remaining(e.req.expiresAtUnixMs - now), open: e.session !== undefined }));
+    return [...this.entries.values()].map((e) => ({ consentId: e.req.consentId, client: shown(e.req.client.display, 80), clientId: shown(e.req.client.id, 300), redirectUri: shown(e.req.redirectUri, 300), remainingText: remaining(e.req.expiresAtUnixMs - now), open: e.session !== undefined }));
   }
 
   /**

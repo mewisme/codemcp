@@ -8,9 +8,6 @@
       "path": "extensions/codemcp"
     },
     {
-      "path": "extensions/codemcp/src/webview-legacy"
-    },
-    {
       "path": "integration-tests"
     }
   ]

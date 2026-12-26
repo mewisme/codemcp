@@ -10,16 +10,20 @@ import { displayLanguage } from "./language.js";
 import { escapeHtml } from "./approval-detail.js";
 import { brandTabIcon } from "./branding.js";
 import { devPageHtml, webviewDevOrigin } from "./webview-dev.js";
-import { legacyPageHtml, legacyWebview } from "../webview-legacy/host/page.js";
 import { isManagedAgentId } from "./managed.js";
 import { ACTIONS, isDetailRoute, isRoute, type ActionId, type DetailRoute, type Route } from "./presentation/actions.js";
 import type { HostMessage } from "./presentation/blocks.js";
-import { detailShell, freshView, pageOf, shellOf, topicsFor, type ViewState } from "./presentation/pages.js";
+import { freshView, pageOf, topicsFor, type ViewState } from "./presentation/pages.js";
+import { ACTIVITY_TOPICS } from "./presentation/activity-status.js";
+import { detailShell, shellOf } from "./presentation/shell.js";
 import { decodeWebviewMessage } from "./presentation/protocol.js";
-import type { PresentationStore } from "./presentation/store.js";
+import type { PresentationStore, Topic } from "./presentation/store.js";
 import { applyUi, knownTarget } from "./presentation/targets.js";
+import type { EndpointMessage } from "./endpoint-messages.js";
 import { FORM_OF_TAB, isConnTab } from "./presentation/connections-page.js";
 import { isAuthTab } from "./presentation/oauth-page.js";
+import type { TokensView } from "./presentation/tokens-page.js";
+import { tokenErrorText, type TokensActionId, type TokensFlow } from "./tokens-flow.js";
 import { isBackendsTab } from "./presentation/backends-page.js";
 import { isBrowserTab } from "./presentation/browser-page.js";
 import { isTelegramTab } from "./presentation/telegram-page.js";
@@ -29,6 +33,8 @@ import { SETTINGS_FORMS } from "./presentation/settings-page.js";
 import type { FormHost } from "./forms/host.js";
 import { isStatusFilter, isTraceTab, type TraceFeed } from "./trace-feed.js";
 import type { FormPick, FormSubmit, ResolvedForm } from "./forms/types.js";
+import { saveRouting, syncModels, type RoutingGateway } from "./routing/host.js";
+import type { RoutingResult } from "./routing/types.js";
 import { pickKindOf } from "./forms/decode.js";
 import { nativeDialogs } from "./flow-vscode.js";
 import { PageDialogs, runWithSurface } from "./page-dialogs.js";
@@ -48,10 +54,14 @@ export interface ControlCenterDeps {
   openDetail?(route: DetailRoute, target: string): void;
   /** Resolves forms and applies saves; the page never reaches settings or secrets any other way. */
   forms: FormHost;
+  /** Used by the routing editor only, for the methods of `routing/host.ts`. */
+  gateway: RoutingGateway;
   /** The live call history the Activity page shows; the page only asks it to select, filter, pause or page. */
   trace: TraceFeed;
   /** The Telegram pairing code, which never enters the shared state: held only while the Pairing section is on screen. */
   telegram: TelegramPairingSource;
+  /** The Bearer tokens tab's buttons and form. */
+  tokens: TokensFlow;
 }
 
 /** Where the Pairing section gets the live code and its QR picture. */
@@ -63,17 +73,15 @@ export interface TelegramPairingSource {
 }
 
 export function pageHtml(webview: Pick<vscode.Webview, "cspSource" | "asWebviewUri">, uri: (...p: string[]) => vscode.Uri, nonce: string, lang = "en"): string {
-  if (legacyWebview()) return legacyPageHtml(webview, uri, nonce, lang);
   const dev = webviewDevOrigin();
   if (dev !== undefined) return devPageHtml({ origin: dev, nonce, lang, title: t("ui.control_center.codemcp_control_center"), entry: "/src/webview/control-center.tsx", body: `<div id="app" aria-busy="true"><p>${escapeHtml(t("common.loading"))}</p></div>` });
   const css = webview.asWebviewUri(uri("dist", "app", "assets", "control-center.css"));
-  const icons = webview.asWebviewUri(uri("media", "codicons", "codicon.css"));
   const js = webview.asWebviewUri(uri("dist", "app", "control-center.js"));
   // Local assets only: the page needs no network, no eval and no inline script. Style nonce covers the few libraries that add a <style> element.
   const csp = [`default-src 'none'`, `style-src ${webview.cspSource} 'nonce-${nonce}'`, `font-src ${webview.cspSource}`, `script-src 'nonce-${nonce}'`, `img-src ${webview.cspSource} data:`, `form-action 'none'`, `base-uri 'none'`].join("; ");
   return `<!doctype html>
 <html lang="${escapeHtml(lang)}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escapeHtml(t("ui.control_center.codemcp_control_center"))}</title><link rel="stylesheet" href="${icons}"><link rel="stylesheet" href="${css}"></head>
+<title>${escapeHtml(t("ui.control_center.codemcp_control_center"))}</title><link rel="stylesheet" href="${css}"></head>
 <body><div id="app" aria-busy="true"><p>${escapeHtml(t("common.loading"))}</p></div>
 <script nonce="${nonce}" type="module" src="${js}"></script></body></html>`;
 }
@@ -105,6 +113,8 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     if (kind === "detail") this.route = "managed.detail";
   }
 
+  private savingEndpoint = false;
+
   /** Opens or reveals the tab. `route` and `target` come from callers outside this class and are validated here. */
   open(route?: unknown, target?: unknown): void {
     if (this.kind === "detail") {
@@ -130,6 +140,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     if (this.route === "authentication" && isAuthTab(target)) this.view = { ...this.view, authTab: target };
     if (this.route === "telegram" && isTelegramTab(target)) this.view = { ...this.view, telegramTab: target };
     if (this.route === "plans" && isPlanId(target)) this.selectPlan(target);
+    if (typeof target === "string") this.view = { ...this.view, reveal: (this.view.reveal ?? 0) + 1 };
     if (this.panel) {
       try { this.panel.reveal(undefined, false); this.show(); return; } catch { this.release(); }
     }
@@ -149,7 +160,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
   }
 
   private options(): vscode.WebviewPanelOptions & vscode.WebviewOptions {
-    return { enableScripts: true, enableCommandUris: false, enableForms: false, retainContextWhenHidden: false, localResourceRoots: [vscode.Uri.joinPath(this.d.extensionUri, "media"), vscode.Uri.joinPath(this.d.extensionUri, "dist", legacyWebview() ? "webview" : "app")] };
+    return { enableScripts: true, enableCommandUris: false, enableForms: false, retainContextWhenHidden: false, localResourceRoots: [vscode.Uri.joinPath(this.d.extensionUri, "media"), vscode.Uri.joinPath(this.d.extensionUri, "dist", "app")] };
   }
 
   private attach(panel: vscode.WebviewPanel): void {
@@ -159,11 +170,11 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     panel.title = "CodeMCP";
     brandTabIcon(panel, this.d.extensionUri);
     panel.webview.html = pageHtml(panel.webview, (...p) => vscode.Uri.joinPath(this.d.extensionUri, ...p), randomBytes(16).toString("base64"), displayLanguage());
-    this.watch = this.d.store.watch(panel.visible ? topicsFor(this.route, this.view) : []);
+    this.watch = this.d.store.watch(panel.visible ? this.watched() : []);
     this.syncHold();
     this.subs.push(
       panel.webview.onDidReceiveMessage((raw: unknown) => { void this.onMessage(raw); }),
-      panel.onDidChangeViewState(() => { if (!panel.visible) this.dialogs.closeAll(); this.watch?.set(panel.visible ? topicsFor(this.route, this.view) : []); this.syncHold(); if (panel.visible) { void this.d.store.fetch(topicsFor(this.route, this.view)); this.post(true); } }),
+      panel.onDidChangeViewState(() => { if (!panel.visible) this.dialogs.closeAll(); this.watch?.set(panel.visible ? this.watched() : []); this.syncHold(); if (panel.visible) { void this.d.store.fetch(topicsFor(this.route, this.view)); this.post(true); } }),
       this.d.store.onDidChange(() => this.schedule()),
     );
   }
@@ -188,8 +199,14 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     this.lastSig = "";
   }
 
+  /** What is polled while the tab is on screen: the page's topics, plus the header's status on every page but a details tab. */
+  private watched(): Topic[] {
+    const page = topicsFor(this.route, this.view);
+    return this.kind === "detail" ? page : [...new Set([...page, ...ACTIVITY_TOPICS])];
+  }
+
   private show(): void {
-    this.watch?.set(topicsFor(this.route, this.view));
+    this.watch?.set(this.watched());
     this.syncHold();
     void this.d.store.fetch(topicsFor(this.route, this.view));
     this.post(true);
@@ -253,7 +270,8 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
   private selectAgent(id: string): void {
     if (!TARGET.test(id)) return;
     this.route = "agents";
-    this.view = { ...this.view, selectedAgent: id };
+    // A deep link to a task outside the chosen group must not land on another task.
+    this.view = { ...this.view, selectedAgent: id, agentFilter: "all" };
   }
 
   private selectManaged(id: string): void {
@@ -291,14 +309,42 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
         this.post(false);
         return;
       case "form.submit": await this.submit(m); return;
+      case "token.save":
+        await this.runTokens(() => this.d.tokens.save(m, this.view.tokens));
+        return;
       case "form.cancel": this.post(true); return;
       case "form.pick": await this.pick(m); return;
+      case "routing.save": await this.routing(saveRouting(this.d.gateway, m)); return;
+      case "routing.sync": await this.routing(syncModels(this.d.gateway)); return;
+      case "endpoint.create":
+      case "endpoint.template": await this.endpointForm(m); return;
       case "action": await this.act(m.action, m.target); return;
       case "dialog.confirm":
       case "dialog.input":
       case "dialog.pick":
       case "dialog.copy": this.dialogs.answer(m); return;
     }
+  }
+
+  /** A confirmed draft of the Model endpoints page: the flow asks its questions on this page, then the page shows what it made. */
+  private async endpointForm(m: EndpointMessage): Promise<void> {
+    if (this.savingEndpoint) return;
+    this.savingEndpoint = true;
+    try {
+      const made = await runWithSurface(this.dialogs.surface, () => this.d.run("codemcp.backends.endpoint.submit", m));
+      await this.d.store.fetch(topicsFor(this.route, this.view)).catch(() => undefined);
+      const was = this.view.endpointsView;
+      if (typeof made === "string" && was !== undefined) {
+        const from = was.from === undefined ? {} : { from: was.from };
+        // A profile made for a backend leads back to that backend; otherwise the new one opens.
+        this.view = m.type === "endpoint.template" ? { ...this.view, endpointsView: { ...from, panel: "templates", template: made } }
+          : was.from !== undefined ? { ...this.view, backendsTab: "backends", endpointsView: from }
+          : { ...this.view, endpointsView: { id: made } };
+      }
+    } catch (e) {
+      this.notice("error", t("ui.control_center.could_not_complete_that", { detail: e instanceof Error ? e.message : t("common.request_failed") }));
+    } finally { this.savingEndpoint = false; }
+    this.post(true);
   }
 
   /** Opens the editor's own file or folder dialog for a path field; only a path the person chose goes back, and it is still checked at save. */
@@ -309,6 +355,15 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     const uri = chosen?.[0];
     if (uri === undefined) return;
     void this.panel?.webview.postMessage({ type: "form.picked", formId: m.formId, fieldId: m.fieldId, value: uri.scheme === "file" ? uri.fsPath : uri.path } satisfies HostMessage);
+  }
+
+  /** Redraws with the facts after the request before answering it, so the editor settles on what is really saved. */
+  private async routing(request: Promise<RoutingResult>): Promise<void> {
+    const result = await request;
+    await this.d.store.fetch(["endpoints"]).catch(() => undefined);
+    this.post(true);
+    await this.chain;
+    void this.panel?.webview.postMessage(result satisfies HostMessage);
   }
 
   private async submit(m: FormSubmit): Promise<void> {
@@ -336,6 +391,19 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     }
   }
 
+  /** Runs one operation of the tokens tab (its questions are asked on this page) and redraws with what the gateway now says. */
+  private async runTokens(run: () => Promise<TokensView | undefined>): Promise<void> {
+    try {
+      const next = await runWithSurface(this.dialogs.surface, run);
+      if (next) this.view = { ...this.view, tokens: next };
+      else this.notice("error", t("ui.control_center.that_item_is_no_longer_available"));
+    } catch (e) {
+      this.notice("error", tokenErrorText(e));
+    }
+    await this.d.store.fetch(["tokens"]).catch(() => undefined);
+    this.post(true);
+  }
+
   private async act(action: ActionId, target: string | undefined): Promise<void> {
     const spec = ACTIONS[action];
     const st = this.d.store.state();
@@ -346,10 +414,11 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
         return;
       }
       if (this.traceUi(spec.ui, target)) return;
+      if (spec.ui === "tokens") { await this.runTokens(() => this.d.tokens.act(action as TokensActionId, target, this.view.tokens)); return; }
       const next = applyUi(spec.ui, target, st, this.view);
       if (next) {
         this.view = next;
-        if (spec.ui === "select-agent") this.route = "agents";
+        if (spec.ui === "select-agent" || spec.ui === "filter-agents") this.route = "agents";
         if (spec.ui === "select-managed") { this.d.store.setManagedSelected(next.selectedManaged); await this.d.store.fetch(["managedDetail"]).catch(() => undefined); }
         if (spec.ui === "select-plan") { this.d.store.setPlanSelected(next.selectedPlan); this.show(); return; }
         if (spec.ui === "oauth-page") { this.d.store.setOAuthOffset(next.oauthOffset); await this.d.store.fetch(["oauthGrants"]).catch(() => undefined); }
