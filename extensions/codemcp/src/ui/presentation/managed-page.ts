@@ -5,7 +5,7 @@
 // (untrusted page text) are separate blocks, and neither is ever interpreted: everything here is neutralised plain text.
 import { t } from "../../i18n.js";
 import { visible } from "../approval-detail.js";
-import { anyBackendOn, isTerminal, canCancel, canDelete, childAttested, managedExplainer, PAGE_LIMIT, resultStatusWord, STATE_INFO, stateMeaning, untrustedReplyNote, type AgentAttempt, type ManagedAgent, type ManagedStatus } from "../managed.js";
+import { isTerminal, canCancel, canDelete, childAttested, managedExplainer, PAGE_LIMIT, resultStatusWord, STATE_INFO, stateMeaning, untrustedReplyNote, type AgentAttempt, type ManagedAgent, type ManagedStatus } from "../managed.js";
 import type { UiState } from "../models.js";
 import { shown } from "../oauth-consent.js";
 import { scopeInfo } from "../oauth.js";
@@ -57,19 +57,6 @@ export function managedView(st: UiState): ManagedView {
   const s = st.managed;
   if (!s) return { state: "unknown", badge: st.managedError ? fixed(t("common.unavailable"), "warn", "warning") : fixed(t("common.checking"), "neutral", "sync"), running: 0 };
   return { state: "known", badge: managedBadge(s), status: s, running: s.agents.running };
-}
-
-/** The sidebar's Workspace row: only once the gateway has reported the managed agents state. */
-export function managedRow(st: UiState): { description: string; tooltip: string; tone: Tone; icon: string } | undefined {
-  const v = managedView(st);
-  if (v.status === undefined || v.status.backends.length === 0) return undefined;
-  const s = v.status;
-  const anyOn = anyBackendOn(s);
-  const running = anyOn ? (s.agents.running === 0 ? t("presentation.managed_page.none_running") : t("common.running_running", { running: s.agents.running })) : "";
-  const queued = anyOn && s.agents.queued > 0 ? t("presentation.managed_page.queued_queued", { queued: s.agents.queued }) : "";
-  const description = [v.badge.label, running, queued].filter(Boolean).join(" · ");
-  const tooltip = [t("presentation.managed_page.managed_agents_2", { label: v.badge.label }), anyOn ? t("presentation.managed_page.running_queued_in_total_2", { running: s.agents.running, queued: s.agents.queued, total: s.agents.total }) : ""].filter(Boolean).join("\n");
-  return { description, tooltip, tone: v.badge.tone, icon: v.badge.tone === "ok" ? (s.agents.running > 0 ? "sync" : "robot") : v.badge.icon };
 }
 
 // ------------------------------------------------------------------------------------------------ setup

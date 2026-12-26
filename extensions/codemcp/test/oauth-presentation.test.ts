@@ -5,9 +5,10 @@ import { parseClientList, parseGrantPage, parseOAuthStatus, type GrantPage, type
 import { ACTIONS } from "../src/ui/presentation/actions.js";
 import type { Button } from "../src/ui/presentation/actions.js";
 import type { Block } from "../src/ui/presentation/blocks.js";
-import { authenticationVerdict, oauthBadge, oauthRow, oauthView, type AuthTab } from "../src/ui/presentation/oauth-page.js";
+import { authenticationVerdict, oauthBadge, oauthView, type AuthTab } from "../src/ui/presentation/oauth-page.js";
 import { freshView, pageOf, topicsFor } from "../src/ui/presentation/pages.js";
 import { shellOf } from "../src/ui/presentation/shell.js";
+import type { AuthSnapshot } from "../src/ui/auth-policy.js";
 import { decodeWebviewMessage } from "../src/ui/presentation/protocol.js";
 import { inspectSection, sidebarModel } from "../src/ui/presentation/sidebar.js";
 import { applyUi, knownTarget } from "../src/ui/presentation/targets.js";
@@ -49,7 +50,7 @@ describe("Connections page", () => {
     const p = pageOf("connections", state({ oauth: status() }), freshView());
     const rows = p.blocks.flatMap((b) => (b.t === "rows" ? b.items : []));
     const titles = [...rows.map((r) => r.title), ...p.blocks.flatMap((b) => (b.t === "card" ? [b.title] : []))];
-    for (const title of ["Local MCP", "OpenAI Secure Tunnel", "Cloudflare Named Tunnel", "Cloudflare Quick Tunnel"]) expect(titles).toContain(title);
+    for (const title of ["Local MCP", "OpenAI", "Cloudflare Named", "Cloudflare Quick"]) expect(titles).toContain(title);
     expect(JSON.stringify(p)).not.toMatch(/Authorized clients|Copy MCP URL|discovery/i);
     expect(p.head?.buttons?.[0]).toMatchObject({ route: "authentication" });
   });
@@ -107,16 +108,13 @@ describe("Authentication page", () => {
     }
     expect(button(state(), "Copy MCP URL")).toBeUndefined();
   });
-  it("shows OAuth details and tools only when OAuth is chosen and on, keeping connection settings reachable", () => {
+  it("shows OAuth details and tools only while OAuth is on, keeping connection settings reachable", () => {
     const off = state({ oauth: status({ enabled: false, state: "not_configured" }), info: info({ localAuth: "bearer" }) });
-    const open = state({ oauth: status(), info: info({ localAuth: "none" }) });
-    for (const st of [off, open]) {
-      expect(page(st).blocks.some((b) => b.t === "facts")).toBe(false);
-      expect(button(st, "Copy MCP URL")).toBeUndefined();
-      expect(button(st, "Run discovery check")).toBeUndefined();
-      expect(button(st, "Run discovery check", "diagnostics")).toBeUndefined();
-      expect(button(st, "Connection settings")).toMatchObject({ target: "configuration" });
-    }
+    expect(page(off).blocks.some((b) => b.t === "facts")).toBe(false);
+    expect(button(off, "Copy MCP URL")).toBeUndefined();
+    expect(button(off, "Run discovery check")).toBeUndefined();
+    expect(button(off, "Run discovery check", "diagnostics")).toBeUndefined();
+    expect(button(off, "Connection settings")).toMatchObject({ target: "configuration" });
     expect(button(off, "Use my own HTTPS URL", "configuration") ?? button(off, "Change my own HTTPS URL", "configuration")).toBeDefined();
   });
   it("has no separate Enable or Disable control on any section", () => {
@@ -127,31 +125,32 @@ describe("Authentication page", () => {
       }
     }
   });
-  const radiosOf = (st: ReturnType<typeof state>) => page(st).blocks.find((b) => b.t === "radios");
-  const marks = (st: ReturnType<typeof state>): string[] => { const r = radiosOf(st); return r?.t === "radios" ? r.items.filter((i) => i.checked).map((i) => i.id) : []; };
-  it("marks the method the gateway reports, and none while it has not said", () => {
-    expect(marks(state({ oauth: status(), info: info({ localAuth: "bearer" }) }))).toEqual(["oauth"]);
-    expect(marks(state({ oauth: status({ enabled: false, state: "not_configured" }), info: info({ localAuth: "bearer" }) }))).toEqual(["bearer"]);
-    expect(marks(state({ oauth: status({ enabled: false, state: "not_configured" }), info: info({ localAuth: "none" }) }))).toEqual(["none"]);
-    expect(marks(state())).toEqual([]);
+  const editorOf = (st: ReturnType<typeof state>) => page(st).blocks.find((b) => b.t === "authPolicy");
+  const routeRows = (st: ReturnType<typeof state>) => page(st).blocks.flatMap((b) => (b.t === "rows" ? b.items : [])).filter((r) => r.id.startsWith("auth.route."));
+  const route = (over: Partial<AuthSnapshot["routes"][number]>): AuthSnapshot["routes"][number] => ({ id: "local", configured: true, layer: null, supported: ["bearer"], effective: ["bearer"], issues: [], ...over });
+  it("draws the switches from the saved policy, and none while the gateway has not said", () => {
+    expect(editorOf(state({ authPolicy: auth({ revision: 7, methods: { oauth: true, bearer: false }, offBlockers: ["oauth_enabled"] }) })))
+      .toMatchObject({ policy: { revision: 7, saved: { requireAuth: true, oauth: true, bearer: false }, attempt: 0, offBlockers: [{ key: "oauth_enabled", text: "Turn OAuth off before turning authentication off." }] } });
+    expect(editorOf(state())).toBeUndefined();
+    expect(editorOf(state({ authPolicyError: "unreadable" }))).toBeUndefined();
   });
-  it("keeps the previous method marked while a choice is applied, and offers a retry after a failure", () => {
-    const off = status({ enabled: false, state: "not_configured" });
-    const pending = state({ oauth: status(), info: info({ localAuth: "bearer" }), authChange: { mode: "oauth", from: "bearer", phase: "pending" } });
-    expect(marks(pending)).toEqual(["bearer"]);
-    expect(radiosOf(pending)).toMatchObject({ busy: true });
-    expect(page(pending).blocks.some((b) => b.t === "facts")).toBe(false);
-    const failed = state({ oauth: off, info: info({ localAuth: "bearer" }), authChange: { mode: "oauth", phase: "failed", error: "tunnel did not start" } });
-    expect(marks(failed)).toEqual(["bearer"]);
-    expect(page(failed).blocks.find((b) => b.t === "banner")).toMatchObject({ tone: "error", text: "tunnel did not start", actions: [{ action: "oauth.setMode", target: "oauth" }] });
-    // Reached another way since: the old failure is no longer news.
-    expect(page(state({ oauth: status(), info: info({ localAuth: "bearer" }), authChange: { mode: "oauth", phase: "failed" } })).blocks.some((b) => b.t === "banner")).toBe(false);
+  it("says what each connection really accepts, and why a granted method is missing", () => {
+    const rows = routeRows(state({ authPolicy: auth({ routes: [
+      route({ id: "local", effective: ["bearer"] }),
+      route({ id: "named", supported: ["oauth", "bearer"], effective: ["oauth"], issues: [{ key: "bearer_no_grant" }] }),
+      route({ id: "quick", configured: false, effective: [] }),
+      route({ id: "oauth", supported: ["oauth"], effective: [], issues: [{ key: "no_method" }] }),
+    ] }) }));
+    expect(rows.map((r) => r.status?.label)).toEqual(["Bearer token", "OAuth", "Not configured", "Refuses everything"]);
+    expect(rows[1]).toMatchObject({ button: { action: "ui.auth.tab", target: "tokens" } });
+    expect(rows[1]!.text).toContain("No active token is granted this connection");
+    expect(routeRows(state({ authPolicy: auth({ requireAuth: false, routes: [route({ effective: [] })] }) }))[0]?.status).toMatchObject({ label: "No authentication", tone: "warn" });
   });
-  it("shows a persistent warning, with a way back, only while the local endpoint needs no authentication", () => {
-    const none = page(state({ oauth: status({ enabled: false, state: "not_configured" }), info: info({ localAuth: "none" }) }));
-    const banner = none.blocks[0];
-    expect(banner).toMatchObject({ t: "banner", tone: "warn", title: "No authentication is on for the local MCP endpoint" });
-    expect(banner?.t === "banner" ? banner.actions?.[0] : undefined).toMatchObject({ action: "oauth.setMode", target: "bearer" });
+  it("shows a persistent warning only while the local endpoint needs no authentication, and its button never changes the policy", () => {
+    const off = state({ oauth: status({ enabled: false, state: "not_configured" }), info: info({ localAuth: "none" }) });
+    expect(page(off).blocks[0]).toMatchObject({ t: "banner", tone: "warn", title: "No authentication is on for the local MCP endpoint", actions: [] });
+    const elsewhere = page(off, "requests").blocks[0];
+    expect(elsewhere?.t === "banner" ? elsewhere.actions : undefined).toEqual([expect.objectContaining({ action: "ui.auth.tab", target: "methods" })]);
     expect(page(state({ oauth: status(), info: info({ localAuth: "bearer" }) })).blocks.some((b) => b.t === "banner" && b.title.startsWith("No authentication"))).toBe(false);
   });
   it("says that choosing OAuth does not publish a tunnel, shows the local address to route, and the troubleshooting list in plain words", () => {
@@ -187,7 +186,7 @@ describe("authorized clients", () => {
     const [a, b] = rowsOf(st);
     expect(a).toMatchObject({ title: "Acme", status: { label: "Active" } });
     for (const part of ["Verified document at acme.example", "Read", "Last used: never", "Connected: ", "Expires: ", "Workspace: "]) expect(a!.text, part).toContain(part);
-    expect(a!.button).toEqual({ label: "Revoke", icon: "trash", action: "oauth.revoke", target: "g-1", danger: true });
+    expect(a!.button).toEqual({ label: "Revoke", icon: "circle-slash", action: "oauth.revoke", target: "g-1", danger: true });
     expect(b!.status?.label).toBe("Revoked");
     expect(b!.text).toContain("Execute (high risk)");
     expect(b!.button).toEqual({ label: "Delete", icon: "trash", action: "oauth.deleteRevoked", target: "g-2", danger: true });
@@ -279,13 +278,11 @@ describe("what a page button can reach", () => {
   });
   it("maps every OAuth action onto a contributed command and nothing else", () => {
     const ids = Object.keys(ACTIONS).filter((k) => k.startsWith("oauth."));
-    expect(ids.sort()).toEqual(["oauth.client.create", "oauth.client.delete", "oauth.copyUrl", "oauth.deleteRevoked", "oauth.reviewPending", "oauth.revoke", "oauth.revokeAll", "oauth.setMode", "oauth.setPublicUrl", "oauth.switchIngress", "oauth.test"]);
+    expect(ids.sort()).toEqual(["oauth.client.create", "oauth.client.delete", "oauth.copyUrl", "oauth.deleteRevoked", "oauth.reviewPending", "oauth.revoke", "oauth.revokeAll", "oauth.setPublicUrl", "oauth.switchIngress", "oauth.test"]);
     for (const id of ids) { const spec = ACTIONS[id as keyof typeof ACTIONS]; expect(spec.kind === "command" && titles.has(spec.command), id).toBe(true); }
   });
-  it("accepts only known modes and listed grants as targets, and the page can name no other thing", () => {
+  it("accepts only listed grants as targets, and the page can name no other thing", () => {
     const st = state({ oauthGrants: grants([GRANT]) });
-    expect(knownTarget("authMode", "codemcp.oauth.setMode", "none", st)).toBe(true);
-    expect(knownTarget("authMode", "codemcp.oauth.setMode", "anything", st)).toBe(false);
     expect(knownTarget("grant", "codemcp.oauth.revoke", "g-1", st)).toBe(true);
     const revoked = state({ oauthGrants: grants([{ ...GRANT, status: "revoked" }]) });
     expect(knownTarget("grant", "codemcp.oauth.deleteRevoked", "g-1", st)).toBe(false);
@@ -296,24 +293,28 @@ describe("what a page button can reach", () => {
     expect(knownTarget("grant", "codemcp.oauth.revoke", "g-9", st)).toBe(false);
     expect(knownTarget("grant", "codemcp.oauth.revoke", "g-1", state())).toBe(false);
     expect(decodeWebviewMessage({ type: "action", action: "oauth.revoke" })).toBeUndefined(); // a revoke needs a target
-    expect(decodeWebviewMessage({ type: "action", action: "oauth.setMode" })).toBeUndefined();
+    expect(decodeWebviewMessage({ type: "action", action: "oauth.setMode", target: "none" })).toBeUndefined(); // no one-click way to turn authentication off
     expect(decodeWebviewMessage({ type: "action", action: "oauth.revoke", target: "g-1" })).toEqual({ type: "action", action: "oauth.revoke", target: "g-1" });
     expect(decodeWebviewMessage({ type: "action", action: "oauth.copyUrl", target: "x y" })).toBeUndefined();
   });
 });
 
+const auth = (over: Partial<AuthSnapshot> = {}): AuthSnapshot => ({ revision: 1, requireAuth: true, methods: { oauth: true, bearer: true }, routes: [], offBlockers: [], storageError: null, ...over });
+
 describe("sidebar", () => {
   const workspaceRows = (st: ReturnType<typeof state>) => inspectSection(sidebarModel(st), "workspace");
   const row = (st: ReturnType<typeof state>) => workspaceRows(st).find((r) => r.id === "ws.connections");
-  it("adds an Authentication row only when OAuth is on, a consent waits, or authentication is off, and it only navigates", () => {
-    expect(row(state())).toBeUndefined();
-    expect(row(state({ oauth: status({ enabled: false, state: "not_configured" }) }))).toBeUndefined();
-    expect(row(state({ oauth: status() }))).toMatchObject({ label: "Authentication", description: "OAuth: ready", command: { command: "codemcp.controlCenter.open", args: ["authentication"] } });
-    expect(row(state({ oauth: status({ state: "awaiting_approval", pendingConsents: 2 }) }))?.description).toBe("OAuth: 2 awaiting approval");
-    expect(row(state({ oauth: status({ lastSelfTest: { at: 1, ok: false } }) }))?.description).toBe("OAuth: ready, but the last test failed");
-    expect(oauthRow(state({ oauth: status({ enabled: false, state: "not_configured" }), info: info({ localAuth: "none" }) }))).toMatchObject({ description: "No authentication (loopback only)", tone: "warn", icon: "warning" });
+  it("states which methods the gateway accepts as one value, and only navigates", () => {
+    const value = (over: Partial<AuthSnapshot> = {}, more: Parameters<typeof state>[0] = {}) => row(state({ authPolicy: auth(over), ...more }))?.description;
+    expect(row(state({ authPolicy: auth() }))).toMatchObject({ label: "Authentication", description: "OAuth + Bearer", command: { command: "codemcp.controlCenter.open", args: ["authentication"] } });
+    expect(value({ methods: { oauth: false, bearer: true } })).toBe("Bearer");
+    expect(value({ requireAuth: false })).toBe("No authentication");
+    expect(value({ methods: { oauth: false, bearer: false } })).toBe("No method enabled");
+    expect(value({}, { oauth: status({ state: "awaiting_approval", pendingConsents: 2 }) })).toBe("OAuth + Bearer · 2 approvals waiting");
+    expect(row(state())?.description).toBe("Checking…");
+    expect(row(state({ authPolicyError: "unreadable" }))?.description).toBe("Not available");
   });
   it("leaves the default sidebar as it was", () => {
-    expect(workspaceRows(state()).map((n) => n.label)).toEqual(["demo", "MCP Gateway", "Permissions", "Operations"]);
+    expect(workspaceRows(state()).map((n) => n.label)).toEqual(["demo", "Gateway", "Authentication", "Permissions", "Operations"]);
   });
 });

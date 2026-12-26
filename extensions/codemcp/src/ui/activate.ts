@@ -6,6 +6,7 @@ import { join } from "node:path";
 import * as vscode from "vscode";
 import { ProtocolError, sanitizeDiagnostic, type FolderUri } from "@codemcp/protocol";
 import { askInput, choosePick, confirmPick, pickItem } from "./flow-vscode.js";
+import { mayActivateHere } from "./switch-confirm.js";
 import { migrateProfiles } from "./profile-migration.js";
 import { Approvals } from "./approvals.js";
 import { createApprovalPrompt } from "./approval-detail.js";
@@ -33,7 +34,9 @@ import { resolveStateDir } from "./endpoint.js";
 import { Runtime } from "./runtime.js";
 import { computeOverall, type Snapshot } from "./status.js";
 import { GatewaySupervisor } from "./supervisor.js";
-import { CloudflareTunnels, type NamedSettings } from "./cloudflare.js";
+import { CloudflareTunnels, deleteTokenWithConfirm, setTokenFromDialog, type NamedSettings } from "./cloudflare.js";
+import { parseAuthSnapshot } from "./auth-policy.js";
+import { copyMcpUrl, isMcpChannel } from "./presentation/mcp-url.js";
 import { LocalHttp, type LocalDescriptor } from "./local-http.js";
 import { McpMode, type McpModeName } from "./mcp-mode.js";
 import { RELEASES } from "../releases.js";
@@ -414,8 +417,8 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     secrets: {
       "openai.apiKey": { configured: async () => ((await context.secrets.get(OPENAI_KEY_SECRET)) ?? "").length > 0, replace: (v) => tunnel.setCredential(v), remove: () => tunnel.removeCredential() },
       "telegram.botToken": { configured: () => telegramCredential.configured(), replace: async (v) => { await telegramCredential.set(v); }, remove: () => telegramCredential.remove() },
-      "cloudflare.named.token": { configured: async () => ((await context.secrets.get(CF_TOKEN_SECRET)) ?? "").length > 0, replace: (v) => cloudflare.setNamedToken(v), remove: () => cloudflare.removeNamedToken() },
     },
+    namedTokenStored: async () => ((await context.secrets.get(CF_TOKEN_SECRET)) ?? "").length > 0,
     trusted: () => vscode.workspace.isTrusted,
     confirm: (title, detail, button) => confirmPick(title, detail, button),
     log,
@@ -553,6 +556,12 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     try { await vscode.commands.executeCommand("codemcp.controlCenter.open", route, tab); return true; } catch { return false; }
   };
 
+  const activateHere = async (request?: unknown): Promise<void> => {
+    const confirm = (holder: string | null): Promise<boolean> => confirmPick(t("ui.activate.switch_from_window", { window: holder ?? t("presentation.selectors.another_window") }), t("ui.activate.switch_from_window_detail"), t("ui.activate.activate_here"));
+    if (!(await mayActivateHere(coordination.view(), request, confirm))) return;
+    await run(t("ui.activate.activate_this_window"), () => coordination.activate());
+  };
+
   const pick = async (): Promise<void> => {
     const v = coordination.view();
     const items: (vscode.QuickPickItem & { action?: "here" | "none" | "reconcile" | "info" })[] = [
@@ -565,7 +574,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     if (v.state === "blocked") items.unshift({ label: t("ui.activate.debug_restart_reconcile_blocked_workspace"), detail: t("ui.activate.confirm_that_the_interrupted_operation_is"), action: "reconcile" });
     const chosen = await pickItem(items, { title: t("ui.activate.codemcp_active_workspace"), placeHolder: t("ui.activate.choose_where_mcp_tools_may_run"), info: (i) => i.action === "info" });
     if (!chosen) return;
-    if (chosen.action === "here") await run(t("ui.activate.activate_this_window"), () => coordination.activate());
+    if (chosen.action === "here") await activateHere();
     else if (chosen.action === "none") {
       if (v.role === "holder") await attempt(t("ui.activate.deactivate"), () => deactivateFlow(flowDeps, coordination));
       else void vscode.window.showInformationMessage(t("ui.activate.codemcp_only_the_active_window_can"));
@@ -583,7 +592,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       const o = computeOverall(snapshot());
       await vscode.window.showInformationMessage(t("ui.activate.codemcp_label_detail", { label: o.label, detail: o.detail }));
     }),
-    vscode.commands.registerCommand("codemcp.activateHere", () => run(t("ui.activate.activate_this_window"), () => coordination.activate())),
+    vscode.commands.registerCommand("codemcp.activateHere", activateHere),
     vscode.commands.registerCommand("codemcp.deactivate", () => attempt(t("ui.activate.deactivate"), () => deactivateFlow(flowDeps, coordination))),
     vscode.commands.registerCommand("codemcp.operations.stopEligibleAndDeactivate", () => attempt(t("ui.activate.stop_what_can_be_stopped_and"), () => stopEligibleAndDeactivate(flowDeps, coordination))),
     vscode.commands.registerCommand("codemcp.reconcile", () => attempt(t("ui.activate.reconcile"), () => reconcileFlow(flowDeps, coordination))),
@@ -604,13 +613,12 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     ...registerWhatsNew({ whatsNew, version: manifest.version, repository: manifest.repository.url, dismissClient: (principal) => mcpMode.dismissClient(principal), log }),
     // The gateway owns the connection; poll its sanitized status so the UI reflects reconnects and rejections.
     ((): { dispose(): void } => {
-      const h = setInterval(() => { if (rt.snapshot().link.state !== "attached") return; if (tunnel.view().enabled) void tunnel.refresh().catch(() => undefined); if (cloudflare.view().namedEnabled || cloudflare.view().quick.configured) void cloudflare.refresh(); void localHttp.refresh(); void mcpMode.refresh(); }, 2000);
+      const h = setInterval(() => { if (rt.snapshot().link.state !== "attached") return; if (tunnel.view().enabled) void tunnel.refresh().catch(() => undefined); void cloudflare.refresh(); void localHttp.refresh(); void mcpMode.refresh(); }, 2000);
       return { dispose: () => clearInterval(h) };
     })(),
     context.secrets.onDidChange((ev) => {
       if (ev.key.startsWith("codemcp.endpoint.")) void endpointCredentials.sync(false, ev.key).catch((err: unknown) => log(`model endpoint secrets sync failed: ${problem(err)}`));
       if (ev.key === OPENAI_KEY_SECRET) forms.secretChanged("openai.apiKey");
-      if (ev.key === CF_TOKEN_SECRET) forms.secretChanged("cloudflare.named.token");
       if (ev.key === TELEGRAM_TOKEN_SECRET) { forms.secretChanged("telegram.botToken"); void telegramCredential.sync().catch((err: unknown) => log(`telegram token sync failed: ${problem(err)}`)); panels.formsChanged(); }
       if (ev.key === OPENAI_KEY_SECRET || ev.key === CF_TOKEN_SECRET) { syncTunnel(); panels.formsChanged(); }
     }),
@@ -628,13 +636,19 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     rt.onDidChange(() => { syncBrowser(); syncLocalHttp(); syncMcpMode(); syncAttention(); telemetry.sync(); telemetry.observe(); }),
     rt.onDidChange(() => { if (rt.snapshot().link.state === "attached" && (tunnel.view().blocker === t("common.not_attached_to_the_gateway") || cloudflare.view().blocker === t("common.not_attached_to_the_gateway"))) syncTunnel(); }),
     vscode.commands.registerCommand("codemcp.cloudflare.setNamedToken", async () => {
-      // The Control Center form is the primary path; the secure input box below stays as the fallback when the page cannot open.
-      if (await openInCenter("connections", "named")) return;
-      const token = await askInput({ title: t("ui.activate.codemcp_cloudflare_named_tunnel_token"), prompt: t("ui.activate.the_run_token_of_your_named"), password: true, validate: (v) => (v.trim().length < 20 ? t("ui.activate.that_does_not_look_like_a") : undefined) });
-      if (!token) return;
-      await run(t("ui.activate.store_the_tunnel_token"), async () => { await cloudflare.setNamedToken(token); return {}; });
+      // A blank masked box every time: the stored token is never read back into it.
+      await setTokenFromDialog(
+        () => askInput({ title: t("ui.activate.codemcp_cloudflare_named_tunnel_token"), prompt: t("ui.activate.the_run_token_of_your_named"), password: true, validate: (v) => (v.trim().length < 20 ? t("ui.activate.that_does_not_look_like_a") : undefined) }),
+        (token) => run(t("ui.activate.store_the_tunnel_token"), async () => { await cloudflare.setNamedToken(token); return {}; }),
+      );
     }),
-    vscode.commands.registerCommand("codemcp.cloudflare.removeNamedToken", () => run(t("ui.activate.remove_the_tunnel_token"), async () => { await cloudflare.removeNamedToken(); return {}; })),
+    vscode.commands.registerCommand("codemcp.cloudflare.removeNamedToken", () => deleteTokenWithConfirm(
+      () => confirmPick(t("ui.activate.delete_the_named_tunnel_token"), t("ui.activate.the_named_tunnel_stops_and_clients"), t("ui.activate.delete_token")),
+      () => run(t("ui.activate.remove_the_tunnel_token"), async () => { await cloudflare.removeNamedToken(); return {}; }),
+    )),
+    vscode.commands.registerCommand("_codemcp.copyMcpUrl", (channel: unknown) => (isMcpChannel(channel)
+      ? copyMcpUrl(channel, { refresh: (c) => (c === "local" ? localHttp.refresh() : cloudflare.refresh()), snapshot, authPolicy: () => coordination.request("auth.status", {}).then(parseAuthSnapshot, () => undefined), write: (text) => vscode.env.clipboard.writeText(text) })
+      : { ok: false, reason: t("ui.control_center.that_item_is_no_longer_available") })),
     vscode.commands.registerCommand("codemcp.cloudflare.startQuick", async () => {
       const ok = await confirmPick(
         t("ui.activate.start_a_public_quick_tunnel"),

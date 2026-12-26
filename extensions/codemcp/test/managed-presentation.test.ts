@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { MANAGED_STATES, STATE_INFO, parseManagedAgent, parseManagedAgentPage, parseManagedStatus, type ManagedAgent, type ManagedStatus } from "../src/ui/managed.js";
 import { ACTIONS, ROUTES, type Button } from "../src/ui/presentation/actions.js";
 import type { Block } from "../src/ui/presentation/blocks.js";
-import { MAX_SHOWN_RESULT, clip, inTreeOrder, managedBadge, managedRow, managedView } from "../src/ui/presentation/managed-page.js";
+import { MAX_SHOWN_RESULT, clip, inTreeOrder, managedBadge, managedView } from "../src/ui/presentation/managed-page.js";
 import { freshView, pageOf, topicsFor } from "../src/ui/presentation/pages.js";
 import { shellOf } from "../src/ui/presentation/shell.js";
 import { decodeWebviewMessage } from "../src/ui/presentation/protocol.js";
@@ -320,15 +320,14 @@ describe("the navigation and the sidebar", () => {
     expect(shellOf(on(), "managed").nav.flatMap((g) => g.items).filter((i) => i.active).map((i) => i.route)).toEqual(["agents"]);
   });
   const workspaceRows = (st: ReturnType<typeof state>) => inspectSection(sidebarModel(st), "workspace");
-  it("has no row before the gateway reported, then one row with the state and the running count", () => {
-    expect(managedRow(state())).toBeUndefined();
-    expect(workspaceRows(state()).map((n) => n.id)).not.toContain("ws.managed");
-    expect(managedRow(state({ managed: parseManagedStatus(OFF_STATUS) }))).toMatchObject({ description: "No backend is on", tone: "neutral" });
-    expect(managedRow(on({ agents: { running: 2, queued: 1, total: 6 } }))).toMatchObject({ description: "1 of 1 backends ready · 2 running · 1 queued", tone: "ok" });
-    expect(managedRow(on({ agents: { running: 0, queued: 0, total: 0 } }))?.description).toBe("1 of 1 backends ready · none running");
-    expect(managedRow(on({ backends: [{ ...WEB_BACKEND, ready: false }] }))?.tone).toBe("warn");
-    const row = workspaceRows(on()).find((n) => n.id === "ws.managed")!;
-    expect(row).toMatchObject({ label: "Managed agents", command: { command: "codemcp.controlCenter.open", args: ["managed"] } });
+  it("has no sidebar row before the gateway reported, then counts the ready backends as one value", () => {
+    const backends = (st: ReturnType<typeof state>) => workspaceRows(st).find((n) => n.id === "ws.managed");
+    expect(backends(state())).toBeUndefined();
+    expect(backends(state({ managed: parseManagedStatus(OFF_STATUS) }))?.description).toBe("Off");
+    expect(backends(on())?.description).toBe("1 / 1 ready");
+    expect(backends(on({ backends: [{ ...WEB_BACKEND, ready: false }] }))).toMatchObject({ description: "0 / 1 ready", icon: "warning" });
+    const row = backends(on())!;
+    expect(row).toMatchObject({ label: "Backends", command: { command: "codemcp.controlCenter.open", args: ["managed"] } });
     // Only read-only and navigation commands.
     expect(row.menu.map((a) => a.command)).toEqual(["codemcp.managed.showAgents", "codemcp.controlCenter.open"]);
   });

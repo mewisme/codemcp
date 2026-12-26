@@ -6,6 +6,26 @@
       "vi": "Code mode là mặc định: client MCP chỉ thấy search, execute và approval_wait, nên danh sách tool tốn ít ngữ cảnh hơn nhiều."
     },
     {
+      "en": "A new Control Center: status, connections and pending work in one place, with every item one click from its settings.",
+      "vi": "Control Center mới: trạng thái, kết nối và việc đang chờ ở cùng một nơi, mỗi mục chỉ cách cài đặt của nó một lần bấm."
+    },
+    {
+      "en": "A token for each app: give it its own permissions, connections and expiry, and revoke it without touching the others.",
+      "vi": "Token riêng cho từng ứng dụng: đặt quyền, kết nối và hạn dùng riêng, thu hồi mà không ảnh hưởng token khác."
+    },
+    {
+      "en": "OAuth and bearer tokens can be on at the same time, and each connection shows which methods it accepts.",
+      "vi": "OAuth và bearer token có thể bật cùng lúc, mỗi kết nối cho biết nó nhận phương thức nào."
+    },
+    {
+      "en": "Copy the URL of a connection straight from the Connections page.",
+      "vi": "Sao chép URL của một kết nối ngay trên trang Kết nối."
+    },
+    {
+      "en": "Model endpoints: add your own provider from a preset and route the agents' work to its models.",
+      "vi": "Model endpoint: thêm nhà cung cấp của bạn từ mẫu có sẵn và điều hướng công việc của agent sang model của họ."
+    },
+    {
       "en": "Approvals no longer time out with the client: the agent waits with approval_wait and the call runs once when you allow it, for up to 10 minutes.",
       "vi": "Phê duyệt không còn hết hạn theo client: agent chờ bằng approval_wait và lời gọi chạy đúng một lần khi bạn cho phép, trong tối đa 10 phút."
     },

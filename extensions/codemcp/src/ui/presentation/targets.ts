@@ -3,7 +3,7 @@
 import type { UiState } from "../models.js";
 import { isBackendId, isEndpointId } from "../backends.js";
 import { isManagedAgentId } from "../managed.js";
-import { CLIENT_ID, GRANT_ID, isAuthMode, PAGE_SIZE } from "../oauth.js";
+import { CLIENT_ID, GRANT_ID, PAGE_SIZE } from "../oauth.js";
 import { isModeId, type ActionSpec, type TargetKind } from "./actions.js";
 import { isBackendsTab } from "./backends-page.js";
 import { applyEndpointsNav } from "./endpoints-page.js";
@@ -13,11 +13,13 @@ import { isConnTab } from "./connections-page.js";
 import { isAuthTab } from "./oauth-page.js";
 import { activityTypeFor, isTelegramTab } from "./telegram-page.js";
 import { isPlanTab } from "./plans-page.js";
+import { actionWire } from "../whats-new.js";
 import { COMMENT_ID, ITEM_ID, SESSION_HANDLE, isPlanId } from "../plans.js";
 import { isBotLanguage, isLevel, isMode, isRole, USER_ID } from "../telegram.js";
 import { OP_KIND_FILTERS, OP_STATE_FILTERS, isOpTab } from "./pages-core.js";
 import { isRuntimeTab } from "./runtimes-page.js";
 import type { ViewState } from "./pages.js";
+import { changeKey, changeWire, clientWire } from "./wire-ids.js";
 
 /** `userId:thing` targets of the Telegram page: split at the first colon. */
 const pair = (t: string): [string, string] | undefined => { const i = t.indexOf(":"); return i > 0 ? [t.slice(0, i), t.slice(i + 1)] : undefined; };
@@ -26,15 +28,30 @@ const notifies = (st: UiState, id: string): boolean => USER_ID.test(id) && st.te
 
 export const AGENT_FILTERS = ["all", "needs", "active", "blocked", "finished"] as const;
 
+/** The argument the command of a button gets, or undefined when `target` names nothing that exists now. */
+export function targetArg(kind: TargetKind, command: string, target: string, st: UiState): string | undefined {
+  switch (kind) {
+    case "change": {
+      for (const r of st.changes?.recent ?? []) {
+        const file = r.files.find((f) => changeWire(f) === target);
+        if (file) return changeKey(file);
+      }
+      return undefined;
+    }
+    case "mcpClient": return st.snapshot.mcp?.actual?.clients.find((c) => clientWire(c.principal) === target)?.principal;
+    default: return knownTarget(kind, command, target, st) ? target : undefined;
+  }
+}
+
 /** Whether `target` names a thing of this kind that exists in the current state. */
 export function knownTarget(kind: TargetKind, command: string, target: string, st: UiState): boolean {
   switch (kind) {
     case "agent": return st.agents?.some((a) => a.agentId === target) === true;
     case "account": return st.accounts?.some((p) => p.id === target) === true || (command === "codemcp.account.login" && st.agents?.some((a) => a.provider === target) === true);
     case "operation": return [...(st.operations?.items ?? []), ...(st.operations?.blockers ?? [])].some((o) => o.id === target);
-    case "change": return st.changes?.recent.some((r) => r.files.some((f) => `${f.root}:${f.path}` === target)) === true;
+    case "change":
+    case "mcpClient": return targetArg(kind, command, target, st) !== undefined;
     case "mode": return isModeId(target);
-    case "authMode": return isAuthMode(target);
     case "grant": return GRANT_ID.test(target) && st.oauthGrants?.grants.some((g) => g.id === target && (command !== "codemcp.oauth.deleteRevoked" || g.status === "revoked")) === true;
     case "oauthClient": return CLIENT_ID.test(target) && st.oauthClients?.clients.some((c) => c.clientId === target) === true;
     case "asset": return st.runtimes?.assets.some((a) => a.id === target) === true;
@@ -66,8 +83,7 @@ export function knownTarget(kind: TargetKind, command: string, target: string, s
     case "planDecision": { const p = pair(target); return p !== undefined && isPlanId(p[0]) && ITEM_ID.test(p[1]) && st.planDetail?.read.plan.planId === p[0] && st.planDetail.read.ledger.lockedDecisions.some((d) => d.id === p[1]); }
     case "planComment": { const p = pair(target); return p !== undefined && isPlanId(p[0]) && COMMENT_ID.test(p[1]) && st.planDetail?.read.plan.planId === p[0] && st.planDetail.comments.some((c) => c.commentId === p[1] && !c.resolved); }
     case "planSession": return SESSION_HANDLE.test(target) && st.planSessions?.some((s) => s.handle === target) === true;
-    case "releaseAction": return st.snapshot.whatsNew?.releases.some((r) => r.actions.some((a) => `${r.version}/${a.id}` === target)) === true;
-    case "mcpClient": return st.snapshot.mcp?.actual?.clients.some((c) => c.principal === target) === true;
+    case "releaseAction": return st.snapshot.whatsNew?.releases.some((r) => r.actions.some((a) => actionWire(r.version, a) === target)) === true;
     case "managedAgent": return isManagedAgentId(target) && (st.managedAgents?.agents.some((a) => a.id === target) === true || st.managedDetail?.id === target);
   }
 }

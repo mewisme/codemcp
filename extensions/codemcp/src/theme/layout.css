@@ -10,13 +10,12 @@ html:has(.cc-shell[data-layout="page"]) { scroll-padding-block: 57px 8px; }
 .cc-shell[data-layout="page"] .cc-content { container: app / inline-size; width: 100%; min-width: var(--ds-page-min); max-width: var(--ds-page-max); margin-inline: auto; }
 /* Sparse content keeps a reading measure; data-heavy surfaces use the whole page. */
 .cc-reading { max-width: var(--ds-reading-width); }
-/* Every route has the same page width. The reading measure belongs to the text-heavy blocks themselves (prose, facts,
-   notices, forms, the text of a row), never to a route; headings, tab lines, toolbars, lists and tables use the page. */
-.cc-shell[data-layout="page"] :is(.cc-copy, .cc-facts, .cc-alert, .cc-summary, .cc-status-line, .cc-settings-editor, .cc-settings-search, .cc-choice-fieldset, .cc-pair, .cc-copy-row, .cc-card:not(:has(> .cc-card-body)), .cc-term dd, .cc-row-copy, .cc-item-section p, .cc-list [data-slot="item-content"]) { max-width: var(--ds-reading-width); }
-/* On a wide page a row's actions follow its text column instead of drifting to the far edge. */
-@container app (min-width: 860px) {
-  .cc-shell[data-layout="page"] :is(.cc-row-end, .cc-card-actions, .cc-list [data-slot="item-actions"]) { margin-inline-start: 0; }
-}
+/* Every route has the same page width, and cards, notices, sections, rows, toolbars and dividers fill their parent. The
+   reading measure belongs only to the prose inside them, never to a route or to a box. */
+.cc-shell[data-layout="page"] :is(.cc-copy, .cc-row-text, .cc-alert-copy, .cc-notice-copy, .cc-fact dd, .cc-term dd, .cc-setting-help, .cc-item-section p, .cc-list [data-slot="item-content"] > :is(p, [data-slot="item-description"], ul)) { max-width: var(--ds-reading-width); }
+/* A switch stays beside its label; the row and its divider still span the section. The full-width help and path must cross
+   a flexible track: spanning only the label and the switch would size the switch column to their text and squeeze the label. */
+.cc-shell[data-layout="page"] .cc-field-row[data-kind="boolean"] { grid-template-columns: minmax(0, var(--ds-reading-width)) max-content minmax(0, 1fr); grid-template-areas: "path path path" "title control ." "help help help"; }
 
 /* The expanded details of a row in a narrow master/detail region. */
 .cc-row-detail { min-width: 0; padding: 12px 14px 4px; border-bottom: 1px solid var(--ds-line); background: var(--ds-surface-1); }

@@ -35,7 +35,7 @@ const dangerous = (): Set<string> => new Set([
   t("ui.oauth_flow.revoke_client"),
   t("ui.oauth_flow.switch_address"),
   t("ui.oauth_flow.turn_oauth_off"),
-  t("ui.oauth_flow.turn_off_authentication"),
+  t("ui.auth_policy.off_button"),
   t("ui.panels.close_sessions"),
   t("ui.operations_flow.enable_full_control"),
   t("ui.operations_flow.i_checked_reconcile_workspace"),

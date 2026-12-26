@@ -14,7 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from "@/components/ui/item";
 import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
-import { RadiosBlock } from "@/webview/control-center/radios-block";
+import { AuthPolicyBlock } from "@/webview/control-center/auth-policy-editor";
 import { TokenEditorBlock } from "@/webview/control-center/token-editor";
 import { PayloadBlock, SourceBlock } from "@/webview/control-center/payload-blocks";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -87,17 +87,18 @@ function RowView({ r }: { r: Row }) {
             : <span className="cc-row-title">{r.title}</span>}
         {r.text ? <span id={textId} className="cc-row-text">{r.text}</span> : null}
       </span>
-      {r.status !== undefined || r.aside !== undefined || r.button !== undefined || r.picker !== undefined || r.toggle !== undefined || r.go !== undefined || r.body !== undefined ? (
+      {r.status ? <span className="cc-row-status"><StatusText s={r.status} /></span> : null}
+      {r.aside !== undefined || r.button !== undefined || r.buttons?.length || r.picker !== undefined || r.toggle !== undefined ? (
         <span className="cc-row-end">
-          {r.status ? <StatusText s={r.status} /> : null}
           {r.aside ? <span className="cc-row-aside">{r.aside}</span> : null}
           {r.button ? <span className="cc-row-button"><ActionButton b={r.button} quiet /></span> : null}
+          {r.buttons?.map((x) => <span key={keyOf(x)} className="cc-row-button"><ActionButton b={x} quiet /></span>)}
           {r.picker ? <span className="cc-row-button"><PickerView p={r.picker} /></span> : null}
           {r.toggle ? <span className="cc-row-button"><Switch checked={r.toggle.on} aria-label={r.toggle.label} data-key={keyOf(r.toggle)} onCheckedChange={() => press(r.toggle!)} /></span> : null}
-          {r.go !== undefined ? <Icon name={expands && inline.expanded ? "chevron-down" : "chevron-right"} className="cc-row-chevron" /> : null}
-          {r.body !== undefined ? <Icon name={open ? "chevron-down" : "chevron-right"} className="cc-row-chevron" /> : null}
         </span>
       ) : null}
+      {r.go !== undefined ? <Icon name={expands && inline.expanded ? "chevron-down" : "chevron-right"} className="cc-row-chevron" /> : null}
+      {r.body !== undefined ? <Icon name={open ? "chevron-down" : "chevron-right"} className="cc-row-chevron" /> : null}
       {r.body !== undefined && open ? <div className="cc-row-body"><Blocks blocks={r.body} /></div> : null}
     </li>
     {inline?.slot ? <li className="cc-row-detail">{inline.slot}</li> : null}
@@ -164,19 +165,19 @@ function MoreSettings({ more }: { more: NonNullable<NonNullable<HostItem["sectio
   );
 }
 
-function ItemRow({ i, actionLayout }: { i: HostItem; actionLayout?: "card" }) {
+function ItemRow({ i, actionLayout, aligned }: { i: HostItem; actionLayout?: "card"; /** The state has its own column in the list's grid. */ aligned: boolean }) {
   const select = i.select;
   const cardActions = actionLayout === "card" && (i.actions?.length ?? 0) > 0;
   const progressId = React.useId();
   return (
-    <Item asChild className={cn("@container/row items-start gap-x-4 gap-y-2 text-[length:1em]", cardActions && "cc-action-card")}>
+    <Item asChild className={cn("items-start gap-x-4 gap-y-2 text-[length:1em]", !aligned && "@container/row", cardActions && "cc-action-card")}>
       <li data-id={i.id}>
         <ItemContent className="min-w-0 basis-56 gap-0">
           <ItemTitle className="cc-item-title line-clamp-none w-full flex-wrap items-center gap-x-2 gap-y-1 text-[length:1em] leading-normal">
             {select !== undefined
               ? <button type="button" className="min-w-0 text-left font-medium leading-5 [overflow-wrap:anywhere] hover:text-(--ds-accent-text) hover:underline" data-key={keyOf(select)} aria-current={i.selected === true ? "true" : undefined} title={i.title} onClick={() => press(select)}>{i.title}</button>
               : <span className="min-w-0 font-medium leading-5 [overflow-wrap:anywhere]">{i.title}</span>}
-            {i.status ? <StatusBadge s={i.status} /> : null}
+            {i.status && !aligned ? <StatusBadge s={i.status} /> : null}
           </ItemTitle>
           {i.subtitle ? <ItemDescription className="line-clamp-none [overflow-wrap:anywhere]">{i.subtitle}</ItemDescription> : null}
           {i.progress ? (
@@ -188,6 +189,7 @@ function ItemRow({ i, actionLayout }: { i: HostItem; actionLayout?: "card" }) {
           {i.text ? <p className="my-1 [overflow-wrap:anywhere]">{i.text}</p> : null}
           {i.meta?.length ? <ul className="m-0 flex list-none flex-wrap gap-x-3 p-0 text-xs text-muted-foreground">{i.meta.map((m, k) => <li key={k} className="[overflow-wrap:anywhere]">{m}</li>)}</ul> : null}
         </ItemContent>
+        {i.status && aligned ? <span className="cc-item-status"><StatusText s={i.status} /></span> : null}
         {i.actions?.length || i.menu?.length ? <ItemActions className={cn("max-w-full flex-wrap @md/row:ms-auto", cardActions && "cc-action-card-actions")}>{i.actions?.length ? <ActionGroup items={i.actions} /> : null}{i.menu?.length ? <OverflowMenu items={i.menu} label={t("web.tabs.more_actions", { section: i.title })} /> : null}</ItemActions> : null}
         {i.sections?.map((sec) => (
           <section key={sec.title} data-slot="item-section" aria-label={sec.title} className="cc-item-section">
@@ -409,7 +411,7 @@ export function BlockView({ b }: { b: Block }): React.ReactNode {
           </section>
         );
       }
-      return <ul aria-label={b.label} className={cn("cc-list", b.layout === "tiles" && "cc-list-tiles")}>{b.items.map((i) => <ItemRow key={i.id} i={i} actionLayout={b.actionLayout} />)}</ul>;
+      return <ul aria-label={b.label} data-actions={b.actionLayout} className={cn("cc-list", b.layout === "tiles" && "cc-list-tiles")}>{b.items.map((i) => <ItemRow key={i.id} i={i} actionLayout={b.actionLayout} aligned={b.layout !== "tiles" && b.actionLayout !== "card"} />)}</ul>;
     case "split": return <SplitBlock b={b} render={(x) => <Blocks blocks={x} />} />;
     case "settingsGroups": return <SettingsGroupsBlock b={b} />;
     case "facts":
@@ -472,7 +474,7 @@ export function BlockView({ b }: { b: Block }): React.ReactNode {
     case "qr": return <figure className="my-3"><img className="max-w-full rounded-md bg-white p-2" src={`data:image/svg+xml;base64,${btoa(b.svg)}`} alt={b.label} width={224} height={224} /></figure>;
     case "pairing": return <PairingCard b={b} />;
     case "countdown": return <Countdown b={b} />;
-    case "radios": return <RadiosBlock b={b} />;
+    case "authPolicy": return <AuthPolicyBlock policy={b.policy} />;
     case "tokenEditor": return <TokenEditorBlock key={b.editor.key} editor={b.editor} />;
     case "search": return <SearchBox b={b} />;
     case "tabs":

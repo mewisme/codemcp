@@ -61,8 +61,8 @@ describe("what is new after an update", () => {
   it("marks only an action that is on screen", async () => {
     const w = make(memory({ "codemcp.whatsNew.lastVersion": "0.4.0" }), "0.5.0", true);
     await w.start();
-    await w.markDone("0.6.0/a");
-    await w.markDone("0.5.0/a");
+    await w.markDone("0.6.0:a");
+    await w.markDone("0.5.0:a");
     expect(w.view().done).toEqual(["0.5.0/a"]);
   });
 });

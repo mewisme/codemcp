@@ -11,7 +11,7 @@ import { backendsBlocks, type BackendsTab } from "./backends-page.js";
 import type { EndpointsView } from "./endpoints-page.js";
 import { browserBlocks, browserHead, type BrowserTab } from "./browser-page.js";
 import { activityHead, traceCallPage } from "./activity-page.js";
-import { authenticationBlocks, type AuthTab } from "./oauth-page.js";
+import { authenticationBlocks, type AuthFormView, type AuthTab } from "./oauth-page.js";
 import { connectionsBlocks, connectionsHead, type ConnTab } from "./connections-page.js";
 import { freshTokensView, type TokensView } from "./tokens-page.js";
 import { telegramBlocks, telegramHead, telegramTopics, type TelegramEphemeral, type TelegramTab } from "./telegram-page.js";
@@ -53,6 +53,8 @@ export interface ViewState {
   authTab: AuthTab;
   /** Bearer tokens tab: the status filter and the open form. */
   tokens: TokensView;
+  /** Sign-in tab: the host's answer to the last Save of the authentication switches. */
+  authForm?: AuthFormView | undefined;
   /** Connections page: the transport being shown. */
   connTab: ConnTab;
   /** Permissions page: the mode being looked at (never applied by looking) and whether the comparison is shown. */
@@ -85,7 +87,7 @@ export function pageOf(route: Route, st: UiState, v: ViewState, forms: Forms = n
       case "browser": return browserBlocks(st, v.browserTab, forms);
       case "telegram": return telegramBlocks(st, v.telegramTab, forms, eph, v.telegramActivityType);
       case "connections": return connectionsBlocks(st, v.connTab, forms);
-      case "authentication": return authenticationBlocks(st, v.authTab, v.tokens);
+      case "authentication": return authenticationBlocks(st, v.authTab, v.tokens, v.authForm);
       case "settings": return settingsBlocks(v.settingsQuery, forms, st.snapshot, modeWords(policyView(st)));
       case "runtimes": return runtimesBlocks(st, forms, v.runtimeTab);
       case "diagnostics": return diagnostics(st);
@@ -123,8 +125,8 @@ export function topicsFor(route: Route, v?: Pick<ViewState, "telegramTab" | "sel
     case "tools.call": return ["trace", "changes", "logs"];
     case "browser": return ["accounts", "browserHub"];
     case "telegram": return telegramTopics(v?.telegramTab ?? "overview");
-    case "connections": return ["info"];
-    case "authentication": return ["info", "oauth", "oauthGrants", "oauthClients", "tokens"];
+    case "connections": return ["info", "authPolicy"];
+    case "authentication": return ["info", "oauth", "oauthGrants", "oauthClients", "tokens", "authPolicy"];
     case "settings": return ["policy"];
     case "runtimes": return ["runtimes"];
     case "diagnostics": return ["info", "accounts"];

@@ -39,7 +39,7 @@ function Tasks({ tasks }: { tasks: SidebarView["tasks"] }) {
           <Icon name={notice.icon} className={TONE_TEXT[toneOf(notice.tone)]} />
           <div>
             <p className="sb-notice-title">{notice.title}</p>
-            <p>{notice.text}</p>
+            {notice.text ? <p>{notice.text}</p> : null}
             {notice.action ? <button type="button" className="sb-link" data-focus="ag.notice" onClick={() => press(notice.action!.key)}>{notice.action.label}</button> : null}
           </div>
         </div>

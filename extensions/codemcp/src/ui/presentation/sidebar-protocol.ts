@@ -16,8 +16,12 @@ export interface SidebarAction {
 export interface SidebarRow {
   /** Stable across updates: the page keys rows and keeps focus by it. */
   id: string;
-  /** A one-line fact, the workspace's own identity, or a two-line entry. */
+  /** A one-line fact, the workspace's own identity, or a two-line chat task. */
   kind: "fact" | "identity" | "item";
+  /** Icon naming what the row is; the state has its own glyph. */
+  lead?: string;
+  /** The row's button already says the state: it is read out, not shown. */
+  quiet?: true;
   /** The agent or provider id the row stands for. */
   ref?: string;
   title: string;

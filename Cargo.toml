@@ -26,6 +26,7 @@ missing_docs = "warn"
 all = { level = "deny", priority = -1 }
 
 [profile.release]
+trim-paths = "object"
 lto = "thin"
 codegen-units = 1
 strip = "symbols"

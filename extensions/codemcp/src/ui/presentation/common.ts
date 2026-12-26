@@ -26,7 +26,7 @@ export function operationsStatus(st: UiState): { status: string; tone: Tone; ico
   if (o.state === "unavailable") return { status: t("common.unavailable"), tone: "neutral", icon: "warning" };
   if (o.state === "loading") return { status: t("common.checking"), tone: "neutral", icon: "sync" };
   if (o.unknown > 0) return { status: t("presentation.pages.unknown_outcomes", { count: o.unknown }), tone: "error", icon: "question" };
-  return o.running > 0 ? { status: t("common.running_running", { running: o.running }), tone: o.blocking > 0 ? "warn" : "neutral", icon: "sync" } : { status: t("presentation.pages.nothing_running"), tone: "ok", icon: "pass" };
+  return o.running > 0 ? { status: t("common.running_running", { running: o.running }), tone: o.blocking > 0 ? "warn" : "neutral", icon: "sync" } : { status: t("presentation.pages.nothing_running"), tone: "neutral", icon: "circle-outline" };
 }
 
 /** One line for the Runtimes & Assets card: only what the workspace host reported. */

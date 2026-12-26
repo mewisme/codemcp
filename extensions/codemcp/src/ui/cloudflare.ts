@@ -27,6 +27,8 @@ export interface CloudflareView {
   hasNamedToken: boolean;
   named: CfSlotView;
   quick: CfSlotView;
+  /** The Quick Tunnel that publishes the OAuth origin: its own session with its own address. */
+  oauthQuick?: CfSlotView | undefined;
   /** Why the Named Tunnel is not running although enabled. */
   blocker?: string | undefined;
   /** The gateway could not be asked: `named` and `quick` are the last known answer. */
@@ -49,6 +51,8 @@ export interface CloudflareDeps {
   settings: () => NamedSettings;
   request(method: string, payload: Record<string, unknown>): Promise<Record<string, unknown>>;
   log(line: string): void;
+  /** Waits between two looks at a replacement token's connector; one second unless a test says otherwise. */
+  pause?(): Promise<void>;
 }
 
 /** What is missing before a Named Tunnel can start, in the order the user should fix it. */
@@ -60,6 +64,17 @@ export function namedBlocker(s: NamedSettings, hasToken: boolean): string | unde
   if (s.audience.trim() === "") return t("ui.cloudflare.set_codemcp_cloudflare_named_audience");
   if (s.allowedCallers.length === 0) return t("ui.cloudflare.list_at_least_one_allowed_caller");
   return undefined;
+}
+
+/** Asks for a new run token and saves it; cancelling the question changes nothing. */
+export async function setTokenFromDialog(ask: () => PromiseLike<string | undefined>, save: (token: string) => Promise<void>): Promise<void> {
+  const token = await ask();
+  if (token) await save(token);
+}
+
+/** Deleting stops the Named Tunnel, so it happens only after an explicit yes. */
+export async function deleteTokenWithConfirm(confirm: () => PromiseLike<boolean>, remove: () => Promise<void>): Promise<void> {
+  if (await confirm()) await remove();
 }
 
 type Obj = Record<string, unknown>;
@@ -82,6 +97,11 @@ function slot(v: unknown): CfSlotView {
     authMode: typeof detail["authMode"] === "string" ? detail["authMode"] : undefined,
   };
 }
+
+/** How many one-second looks a replacement token gets (on top of the gateway's own wait) before the old one comes back. */
+const READY_POLLS = 20;
+/** Connector failures from before registration: the Edge never saw the token, so they say nothing about it. */
+const EDGE_NOT_REACHED = /^(no Edge address|cannot open a UDP socket|cannot start edge connection|edge )/;
 
 /** Pushes Cloudflare tunnel settings to the gateway, which owns the processes. Secrets are read on demand. */
 export class CloudflareTunnels {
@@ -112,10 +132,15 @@ export class CloudflareTunnels {
   }
 
   sync(force = false): Promise<void> {
-    return this.serial(() => this.doSync(force));
+    return this.serial(async () => { await this.doSync(force); });
   }
 
-  private async doSync(force: boolean): Promise<void> {
+  private slots(status: Obj): Pick<CloudflareView, "named" | "quick" | "oauthQuick"> {
+    return { named: slot(status["named"]), quick: slot(status["quick"]), oauthQuick: slot(status["oauthQuick"]) };
+  }
+
+  /** Resolves with why the gateway refused a Named Tunnel configuration, or nothing when it did not. */
+  private async doSync(force: boolean): Promise<string | undefined> {
     const s = this.d.settings();
     const token = await this.d.secrets.get();
     const hasNamedToken = (token ?? "").length > 0;
@@ -131,7 +156,7 @@ export class CloudflareTunnels {
     const blocker = s.enabled ? namedBlocker(s, hasNamedToken) : undefined;
     if (!s.enabled || blocker) {
       if (named["configured"] === true) status = await this.d.request("tunnel.cloudflare.stop", { mode: "named" });
-      this.set({ namedEnabled: s.enabled, hasNamedToken, named: slot(status["named"]), quick: slot(status["quick"]), ...(blocker !== undefined ? { blocker } : {}) });
+      this.set({ namedEnabled: s.enabled, hasNamedToken, ...this.slots(status), ...(blocker !== undefined ? { blocker } : {}) });
       return;
     }
     const detail = asSlot(named["detail"]);
@@ -154,20 +179,22 @@ export class CloudflareTunnels {
           allowedOrigins: s.allowedOrigins,
         });
       } catch (e) {
-        const why = sanitizeDiagnostic(e instanceof Error ? e.message : "error");
+        const message = e instanceof Error ? e.message : "error";
+        const why = sanitizeDiagnostic(token ? message.replaceAll(token, "[redacted]") : message);
         this.d.log(`cloudflare configure refused: ${why}`);
-        this.set({ namedEnabled: true, hasNamedToken, named: slot(named), quick: slot(status["quick"]), blocker: t("ui.cloudflare.the_gateway_refused_the_configuration", { why }) });
-        return;
+        this.set({ namedEnabled: true, hasNamedToken, ...this.slots(status), blocker: t("ui.cloudflare.the_gateway_refused_the_configuration", { why }) });
+        return why;
       }
     }
-    this.set({ namedEnabled: true, hasNamedToken, named: slot(status["named"]), quick: slot(status["quick"]) });
+    this.set({ namedEnabled: true, hasNamedToken, ...this.slots(status) });
+    return;
   }
 
   refresh(): Promise<void> {
     return this.serial(async () => {
       try {
         const st = await this.d.request("tunnel.cloudflare.status", {});
-        this.set({ ...this.current, named: slot(st["named"]), quick: slot(st["quick"]), stale: false });
+        this.set({ ...this.current, ...this.slots(st), stale: false });
       } catch {
         // Keep the last known view, and say that it is last known.
         if (this.current.stale !== true) this.set({ ...this.current, stale: true });
@@ -175,9 +202,52 @@ export class CloudflareTunnels {
     });
   }
 
-  async setNamedToken(token: string): Promise<void> {
-    await this.d.secrets.store(token.trim());
-    await this.sync(true);
+  /** Watches a freshly configured Named Tunnel: why its token did not connect, or nothing when it did or the failure is not the token's. */
+  private async neverReady(): Promise<string | undefined> {
+    const pause = this.d.pause ?? (() => new Promise<void>((done) => setTimeout(done, 1000)));
+    for (let poll = 0; ; poll++) {
+      let named: CfSlotView;
+      try {
+        named = slot((await this.d.request("tunnel.cloudflare.status", {}))["named"]);
+      } catch {
+        return undefined;
+      }
+      this.set({ ...this.current, named });
+      const { state, lastError } = named;
+      if (!named.configured || state === "ready" || state === "waiting_for_remote_config") return undefined;
+      const gaveUp = state === "auth_failed" || state === "failed";
+      if (!gaveUp && poll < READY_POLLS) {
+        await pause();
+        continue;
+      }
+      if (!gaveUp && EDGE_NOT_REACHED.test(lastError ?? "")) return undefined;
+      return lastError ?? t("ui.cloudflare.no_connection_in_time");
+    }
+  }
+
+  /**
+   * Replaces the run token. A token the gateway refuses, or one that never connects, is not kept: the previous one
+   * comes back. A token that could not be tried (Edge or gateway unreachable) stays.
+   */
+  setNamedToken(token: string): Promise<void> {
+    return this.serial(async () => {
+      const previous = await this.d.secrets.get();
+      await this.d.secrets.store(token.trim());
+      const refused = await this.doSync(true);
+      if (refused !== undefined) {
+        if (previous) await this.d.secrets.store(previous);
+        else await this.d.secrets.delete();
+        await this.doSync(false);
+        throw new Error(t("ui.cloudflare.the_token_was_not_accepted_nothing", { why: refused }));
+      }
+      // The gateway has already retired the old connector for a slow one, so going back means configuring again.
+      if (!previous || previous === token.trim()) return;
+      const why = await this.neverReady();
+      if (why === undefined) return;
+      await this.d.secrets.store(previous);
+      await this.doSync(true);
+      throw new Error(t("ui.cloudflare.the_new_token_never_connected_restored", { why }));
+    });
   }
 
   async removeNamedToken(): Promise<void> {
@@ -190,12 +260,12 @@ export class CloudflareTunnels {
     const r = await this.d.request("tunnel.cloudflare.quick.start", { acknowledge: true });
     const q = asSlot(r["quick"]);
     const token = typeof q["token"] === "string" ? q["token"] : "";
-    this.set({ ...this.current, named: slot(r["named"]), quick: slot(q) });
+    this.set({ ...this.current, ...this.slots(r), quick: slot(q) });
     return { url: typeof q["url"] === "string" ? q["url"] : undefined, token };
   }
 
   async stopQuick(): Promise<void> {
     const r = await this.d.request("tunnel.cloudflare.stop", { mode: "quick" });
-    this.set({ ...this.current, named: slot(r["named"]), quick: slot(r["quick"]) });
+    this.set({ ...this.current, ...this.slots(r) });
   }
 }

@@ -76,6 +76,20 @@ describe("sidebar availability rules", () => {
     expect(rows(fresh, "accounts").at(-1)!.id).toBe("browser");
   });
 
+  it("says each thing once: the button stands for the state it already names", () => {
+    const identity = (st: UiState) => sidebarModel(st).view.workspace.rows[0]!;
+    const inactive = state({ snapshot: snap({ coordination: coord({ state: "none", role: "nobody", holderLabel: null }) }) });
+    expect(identity(inactive)).toMatchObject({ quiet: true, buttons: [{ label: "Activate here", show: "block" }] });
+    // Switching away names the window that holds the workspace.
+    const other = state({ snapshot: snap({ coordination: coord({ role: "other", holderLabel: "api-server" }) }) });
+    expect(identity(other).status).toBe("Active in api-server");
+    expect(identity(other).quiet).toBeUndefined();
+    const account = (status: string) => sidebarModel(state({ accounts: [provider({ status, lastVerifiedAt: NOW - 1000 })] })).view.accounts.rows[0]!;
+    expect(account("unknown_stale")).toMatchObject({ quiet: true, buttons: [{ label: "Check sign-in" }] });
+    // A failure is still worded next to its recovery.
+    expect(account("expired").quiet).toBeUndefined();
+  });
+
   it("clicking a row only navigates", () => {
     const st = state({ agents: [task()] });
     for (const section of ["workspace", "agents", "accounts"] as const) for (const r of rows(st, section)) expect("command" in r && r.command.command, r.id).toBe("codemcp.controlCenter.open");

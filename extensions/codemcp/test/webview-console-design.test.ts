@@ -27,14 +27,11 @@ describe("current React console design", () => {
   });
 
 
-  it("renders semantic host-owned metrics, cards and permission choice groups", () => {
+  it("renders semantic host-owned metrics, metrics and cards", () => {
     const blocks = source("webview/control-center/blocks.tsx");
     expect(blocks).toContain("cc-metric-grid");
     expect(blocks).toContain("cc-feature-grid");
     expect(blocks).toContain("cc-section-title");
-    const radios = source("webview/control-center/radios-block.tsx");
-    expect(radios).toContain("cc-choice-option");
-    expect(radios).toContain("<RadioGroup");
     expect(blocks).toContain("press({ label: c.title, route: c.route })");
     expect(blocks).not.toContain("dangerouslySetInnerHTML");
   });

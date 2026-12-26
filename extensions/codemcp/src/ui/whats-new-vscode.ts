@@ -28,6 +28,7 @@ export function registerWhatsNew(d: WhatsNewCommandDeps): vscode.Disposable[] {
       else if (found?.action.type === "openDoc") await vscode.env.openExternal(vscode.Uri.parse(`${d.repository}/blob/v${found.release.version}-vsc/${found.action.params.path}`));
     }),
     vscode.commands.registerCommand("codemcp.release.done", async (ref: unknown) => { if (typeof ref === "string") await d.whatsNew.markDone(ref); }),
+    vscode.commands.registerCommand("codemcp.release.undo", async (ref: unknown) => { if (typeof ref === "string") await d.whatsNew.undoDone(ref); }),
     vscode.commands.registerCommand("codemcp.mcp.dismissClient", async (principal: unknown) => { if (typeof principal === "string") await d.dismissClient(principal); }),
   ];
 }

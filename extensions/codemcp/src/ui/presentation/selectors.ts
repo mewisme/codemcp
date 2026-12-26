@@ -301,7 +301,7 @@ export function readiness(st: UiState): Readiness {
   if (gw.health !== "connected") attention.push(gw);
   if (!(s.coordination.state === "active" && s.coordination.role === "holder")) attention.push(ws);
   const waiting = approvalsWaiting(st);
-  if (waiting > 0) attention.push({ id: "approvals-waiting", title: t("presentation.selectors.approvals_are_waiting_for_you", { count: waiting }), status: t("common.waiting_for_you"), detail: t("presentation.selectors.answer_the_prompt_in_the_editor"), tone: "warn", health: "degraded", icon: "bell", actions: [{ label: t("presentation.selectors.review_operations"), icon: "pulse", route: "operations", primary: true }] });
+  if (waiting > 0) attention.push({ id: "approvals-waiting", title: t("presentation.selectors.approvals_are_waiting_for_you", { count: waiting }), status: t("common.waiting_for_you"), detail: t("presentation.selectors.answer_the_prompt_in_the_editor"), tone: "warn", health: "degraded", icon: "bell", actions: [{ label: t("presentation.selectors.review_operations"), icon: "pulse", action: "ui.operation.tab", target: "approvals", primary: true }] });
   const ops = operationsView(st);
   if (ops.state === "ready" && ops.unknown > 0) attention.push({ id: "operations-unknown", title: t("presentation.pages_core.operations_have_an_unknown_outcome", { count: ops.unknown }), status: t("presentation.selectors.needs_your_check"), detail: t("presentation.selectors.codemcp_lost_track_of_how_these"), tone: "error", health: "blocked", icon: "question", actions: [{ label: t("presentation.selectors.review_operations"), icon: "pulse", route: "operations", primary: true }] });
   const tasks = st.agents ? agentSummaries(st.agents, st.now).filter((a) => a.group === "needs") : [];

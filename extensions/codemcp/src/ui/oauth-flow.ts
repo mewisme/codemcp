@@ -7,9 +7,10 @@ import type { UiState } from "./models.js";
 import type { Choice } from "./operations-flow.js";
 import { shown, type PendingConsent } from "./oauth-consent.js";
 import {
-  CLIENT_ID, GRANT_ID, identityLabel, issuerChangeWarning, issuerWouldChange, noAuthRisk, parseClientList, parseCreatedClient, parseDeletedClient, parseGrantPage, parseOAuthTest, scopeInfo, validatePublicUrl, type AuthChange, type AuthMode, type OAuthClient, type OAuthGrant, type OAuthStatus, type OAuthTestResult,
+  CLIENT_ID, GRANT_ID, identityLabel, issuerChangeWarning, issuerWouldChange, parseClientList, parseCreatedClient, parseDeletedClient, parseGrantPage, parseOAuthTest, scopeInfo, validatePublicUrl, type OAuthClient, type OAuthGrant, type OAuthStatus, type OAuthTestResult,
 } from "./oauth.js";
-import { activeWorkspaceIdentity, copyBlockedReason, currentMode, localAuthOf } from "./presentation/oauth-page.js";
+import { activeWorkspaceIdentity, copyBlockedReason, localAuthOf } from "./presentation/oauth-page.js";
+import { blockerText } from "./presentation/auth-text.js";
 import { t } from "../i18n.js";
 
 export interface OAuthFlowUi {
@@ -41,7 +42,6 @@ export interface OAuthFlowDeps {
   /** Fetches the OAuth topics (status and the first page of clients) so a decision is made on current facts. */
   refresh(): Promise<void>;
   setTest(result: OAuthTestResult | undefined): void;
-  setAuthChange(change: AuthChange | undefined): void;
   consents: ReviewPort;
   now(): number;
 }
@@ -136,58 +136,17 @@ export async function disableOAuth(d: OAuthFlowDeps): Promise<boolean> {
   const status = await statusOf(d);
   if (status?.enabled !== true) { d.ui.info(t("ui.oauth_flow.oauth_is_already_off")); return true; }
   if (!(await d.ui.confirm(t("ui.oauth_flow.turn_oauth_off_2"), t("ui.oauth_flow.clients_that_connect_through_oauth_can"), t("ui.oauth_flow.turn_oauth_off")))) return false;
-  await d.gateway("oauth.configure", { enabled: false });
+  try {
+    await d.gateway("oauth.configure", { enabled: false });
+  } catch (e) {
+    // With Bearer off too, this would leave no way in: the switches on the Authentication page choose another method first.
+    if (!(e instanceof Error && e.message.startsWith("method_required:"))) throw e;
+    d.ui.warn(blockerText("method_required"));
+    return false;
+  }
   await d.refresh();
   d.ui.info(t("ui.oauth_flow.oauth_is_off"));
   return true;
-}
-
-/**
- * A method chosen on the page or in the Quick Pick. The page keeps the previous one marked until the gateway has answered;
- * a failure is kept beside it with a retry.
- */
-export async function setMode(d: OAuthFlowDeps, mode: AuthMode): Promise<void> {
-  if (d.state().authChange?.phase === "pending") return;
-  const from = currentMode(d.state());
-  d.setAuthChange({ mode, ...(from !== undefined ? { from } : {}), phase: "pending" });
-  try {
-    await applyMode(d, mode);
-  } catch (e) {
-    d.setAuthChange({ mode, phase: "failed", error: shown(e instanceof Error ? e.message : String(e), 240) });
-    await d.refresh().catch(() => undefined);
-    throw e;
-  }
-  d.setAuthChange(undefined);
-}
-
-async function applyMode(d: OAuthFlowDeps, mode: AuthMode): Promise<void> {
-  const st = d.state();
-  const local = localAuthOf(st);
-  if (mode === "oauth") {
-    if (st.oauth?.enabled === true && local !== "none") { d.ui.info(t("ui.oauth_flow.oauth_is_already_on")); return; }
-    const detail = local === "none" ? `${t("ui.oauth_flow.codemcp_publishes_a_public_https_address")} ${t("ui.oauth_flow.the_local_endpoint_will_need_a_token")}` : t("ui.oauth_flow.codemcp_publishes_a_public_https_address");
-    if (!(await d.ui.confirm(t("ui.oauth_flow.turn_oauth_on"), detail, t("ui.oauth_flow.turn_oauth_on_2")))) return;
-    await enableOAuth(d);
-    return;
-  }
-  if (mode === "bearer") {
-    if (local === "none") {
-      await d.gateway("ingress.setLocalAuth", { mode: "bearer" });
-      d.ui.info(t("ui.oauth_flow.the_local_mcp_endpoint_uses_a"));
-    }
-    if (st.oauth?.enabled === true && !(await disableOAuth(d))) { await d.refresh(); return; }
-    await d.refresh();
-    return;
-  }
-  if (local === "none") { d.ui.info(t("ui.oauth_flow.the_local_mcp_endpoint_already_needs")); return; }
-  if (st.oauth?.enabled === true) {
-    d.ui.warn(t("ui.oauth_flow.turn_oauth_off_first_no_authentication"));
-    return;
-  }
-  if (!(await d.ui.confirm(t("ui.oauth_flow.turn_off_authentication_for_the_local"), noAuthRisk(), t("ui.oauth_flow.turn_off_authentication")))) return;
-  await d.gateway("ingress.setLocalAuth", { mode: "none", acknowledge: true });
-  await d.refresh();
-  d.ui.warn(t("ui.oauth_flow.the_local_mcp_endpoint_needs_no"));
 }
 
 export async function copyUrl(d: OAuthFlowDeps): Promise<void> {

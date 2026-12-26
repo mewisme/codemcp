@@ -6,7 +6,7 @@ import { freshView, pageOf, topicsFor } from "../src/ui/presentation/pages.js";
 import { shellOf } from "../src/ui/presentation/shell.js";
 import { agentSummaries, agentSummary, browserSummary, connectionSummaries, gatewaySummary, accountSummary, accountSummaries, readiness, workspaceSummary } from "../src/ui/presentation/selectors.js";
 import { inspectSection, sidebarModel } from "../src/ui/presentation/sidebar.js";
-import { NOW, coord, hello, info, provider, snap, state, task } from "./support/ui-state.js";
+import { NOW, coord, hello, info, operations, provider, snap, state, task } from "./support/ui-state.js";
 import { traceCall, traceView } from "./support/trace.js";
 
 const workspaceRows = (st: ReturnType<typeof state>) => inspectSection(sidebarModel(st), "workspace");
@@ -185,6 +185,16 @@ describe("every Control Center page is built from state, never from demo content
     expect(pageOf("overview", quiet, freshView()).blocks.some((b) => b.t === "card")).toBe(false);
     expect(JSON.stringify(pageOf("overview", broken, freshView()))).toContain("CodeMCP needs attention");
     expect(JSON.stringify(pageOf("agents", broken, freshView()))).toContain("Chat tasks are unavailable");
+  });
+  it("the overview offers activation once, without a state badge, and tells idle from healthy", () => {
+    const st = state({ snapshot: snap({ coordination: coord({ state: "none", role: "nobody", holderLabel: null }) }), operations: operations([]) });
+    const blocks = pageOf("overview", st, freshView()).blocks;
+    const card = blocks.find((b) => b.t === "card")!;
+    expect(card).toMatchObject({ icon: "folder", button: { action: "workspace.activate", primary: true } });
+    expect(card).not.toHaveProperty("status");
+    const items = blocks.flatMap((b) => (b.t === "rows" ? b.items : []));
+    expect(items.filter((r) => r.aside === "Connections")).toEqual([]);
+    expect(items.find((r) => r.id === "operations")?.status).toMatchObject({ label: "Nothing running", tone: "neutral", icon: "circle-outline" });
   });
   it("every button is a route or an allowlisted action, and actions that need a target carry one", () => {
     const st = state({ agents: [task(), task({ agentId: "b", state: "failed", resumable: true }), task({ agentId: "c", state: "completed", resultJson: 1 })], snapshot: snap({ openai: { enabled: true, tunnelId: "t", hasCredential: true, state: "connected" } }) });

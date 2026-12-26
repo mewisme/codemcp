@@ -25,10 +25,10 @@ describe("Unified Webview layouts", () => {
     expect(layout).toMatchObject({ t: "settingsGroups", groups: [] });
     expect(page.some((b) => b.t === "banner")).toBe(true);
   });
-  it("splits connections into this machine and remote access, each row opening its own settings", () => {
+  it("lists every channel then access, each channel row opening its own settings", () => {
     const blocks = pageOf("connections", state(), freshView()).blocks;
     expect(blocks.some((b) => b.t === "grid" || b.t === "filters")).toBe(false);
-    expect(blocks.flatMap((b) => (b.t === "heading" ? [b.text] : [])).slice(0, 2)).toEqual(["On this machine", "Remote access"]);
+    expect(blocks.flatMap((b) => (b.t === "heading" ? [b.text] : [])).slice(0, 2)).toEqual(["Connection channels", "Access"]);
     const rows = blocks.flatMap((b) => (b.t === "rows" ? b.items : [])).filter((r) => r.go?.action === "ui.connections.tab");
     const cards = blocks.filter((b) => b.t === "card");
     expect(rows.length + cards.length).toBe(4);
@@ -38,7 +38,7 @@ describe("Unified Webview layouts", () => {
     const st = state({ snapshot: snap({ openai: { enabled: true, hasCredential: true, tunnelId: "tunnel_demo", state: "authFailed" } }) });
     const blocks = pageOf("connections", st, freshView()).blocks;
     const card = blocks.find((b) => b.t === "card");
-    expect(card).toMatchObject({ tone: "error", title: "OpenAI Secure Tunnel", button: { action: "openai.setCredential" } });
+    expect(card).toMatchObject({ tone: "error", title: "OpenAI", button: { action: "openai.setCredential" } });
     expect(JSON.stringify(card)).toContain("openai.disable");
     expect(JSON.stringify(blocks)).toContain("1 remote connection needs attention.");
     expect(blocks.filter((b) => b.t === "card")).toHaveLength(1);

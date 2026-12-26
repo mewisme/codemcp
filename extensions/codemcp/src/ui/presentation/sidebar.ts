@@ -5,10 +5,9 @@ import { t } from "../../i18n.js";
 import type { UiState } from "../models.js";
 import { agentSummaries, agentsAvailability, approvalsWaiting, browserSummary, gatewaySummary, modeWords, operationsView, policyView, accountSummaries, workspaceSummary, type AgentSummary, type Summary } from "./selectors.js";
 import type { Route } from "./actions.js";
-import type { Tone } from "./blocks.js";
 import { plain, truncate } from "./copy.js";
-import { managedRow } from "./managed-page.js";
-import { oauthRow } from "./oauth-page.js";
+import { managedView } from "./managed-page.js";
+import { noAuthRisk } from "../oauth.js";
 import { decodeSidebarMessage, type SidebarAction, type SidebarGroup, type SidebarRow, type SidebarView } from "./sidebar-protocol.js";
 
 export const OPEN_CC = "codemcp.controlCenter.open";
@@ -28,7 +27,7 @@ type Act = (owner: string, slug: string, command: string, label: string, icon: s
 
 const at = (show: NonNullable<SidebarAction["show"]>, a: SidebarAction): SidebarAction => ({ ...a, show });
 
-function row(act: Act, base: { id: string; kind: SidebarRow["kind"]; ref?: string; title: string; status: string; meta?: string; tooltip: string; icon: string; tone: Tone }, route: Route, target?: string, buttons: SidebarAction[] = [], menu: SidebarAction[] = []): SidebarRow {
+function row(act: Act, base: Pick<SidebarRow, "id" | "kind" | "ref" | "title" | "status" | "meta" | "tooltip" | "icon" | "tone" | "lead" | "quiet">, route: Route, target?: string, buttons: SidebarAction[] = [], menu: SidebarAction[] = []): SidebarRow {
   const openAction = act(base.id, "open", OPEN_CC, t("ui.sidebar.open_in_control_center"), "go-to-file", { args: target ? [route, target] : [route] });
   return { ...base, open: openAction.key, buttons, menu: [...menu, openAction], menuLabel: t("ui.sidebar.more_actions_for", { name: base.title }) };
 }
@@ -39,7 +38,8 @@ function workspaceRows(st: UiState, act: Act): SidebarRow[] {
   const snap = st.snapshot;
   const w = workspaceSummary(snap);
   const g = gatewaySummary(snap);
-  const holds = snap.coordination.role === "holder";
+  const c = snap.coordination;
+  const holds = c.role === "holder";
   const httpOn = snap.localHttp?.enabled === true;
   const rows: SidebarRow[] = [];
 
@@ -48,11 +48,14 @@ function workspaceRows(st: UiState, act: Act): SidebarRow[] {
     : act("ws.workspace", "activate", "codemcp.activateHere", t("ui.activate.activate_here"), "play");
   // Activating or reconciling is the one thing to do; deactivating is rare and stays a quiet icon.
   const leaseButton = at(holds ? "icon" : "block", lease);
-  const buttons = snap.coordination.state === "blocked" ? [at("block", act("ws.workspace", "reconcile", "codemcp.reconcile", t("presentation.selectors.reconcile"), "debug-restart")), leaseButton] : [leaseButton];
-  rows.push(row(act, { id: "ws.workspace", kind: "identity", title: w.title, status: w.status, tooltip: tip(w.title, w.status, w.detail), icon: w.icon, tone: w.tone }, "overview", undefined, buttons,
+  const buttons = c.state === "blocked" ? [at("block", act("ws.workspace", "reconcile", "codemcp.reconcile", t("presentation.selectors.reconcile"), "debug-restart")), leaseButton] : [leaseButton];
+  // Taking the workspace away from another window is named; with no active workspace the button already says it all.
+  const status = c.state === "active" && !holds ? t("presentation.sidebar.active_in_window", { window: plain(c.holderLabel ?? t("presentation.selectors.another_window"), 40) }) : w.status;
+  rows.push(row(act, { id: "ws.workspace", kind: "identity", title: w.title, status, ...(c.state === "none" ? { quiet: true as const } : {}), lead: "folder", tooltip: tip(w.title, status, w.detail), icon: w.icon, tone: w.tone }, "overview", undefined, buttons,
     [...buttons, act("ws.workspace", "pick", "codemcp.pickWorkspace", t("ui.sidebar.choose_active_workspace"), "list-selection")]));
 
-  rows.push(row(act, { id: "ws.gateway", kind: "fact", title: g.title, status: g.status, tooltip: tip(g.title, g.status, g.detail), icon: g.icon, tone: g.tone }, g.health === "connected" ? "connections" : "diagnostics", undefined, [], [
+  const gatewayTitle = t("presentation.sidebar.gateway");
+  rows.push(row(act, { id: "ws.gateway", kind: "fact", title: gatewayTitle, status: g.status, tooltip: tip(g.title, g.status, g.detail), icon: g.icon, tone: g.tone }, g.health === "connected" ? "connections" : "diagnostics", undefined, [], [
     httpOn
       ? act("ws.gateway", "localHttpOff", "codemcp.localHttp.disable", t("ui.sidebar.turn_off_local_mcp_http"), "debug-stop")
       : act("ws.gateway", "localHttpOn", "codemcp.localHttp.enable", t("ui.sidebar.turn_on_local_mcp_http"), "play"),
@@ -60,15 +63,14 @@ function workspaceRows(st: UiState, act: Act): SidebarRow[] {
     act("ws.gateway", "restart", "codemcp.restartGateway", t("common.restart_gateway"), "debug-restart", { danger: true }),
   ]));
 
-  const oa = oauthRow(st);
-  if (oa) rows.push(row(act, { id: "ws.connections", kind: "fact", title: t("presentation.pages.authentication"), status: oa.description, tooltip: oa.tooltip, icon: oa.icon, tone: oa.tone }, "authentication", undefined, [], [
+  rows.push(row(act, { id: "ws.connections", kind: "fact", title: t("presentation.pages.authentication"), ...authFact(st) }, "authentication", (st.oauth?.pendingConsents ?? 0) > 0 ? "requests" : undefined, [], [
     act("ws.connections", "review", "codemcp.oauth.reviewPending", t("ui.sidebar.review_pending_connection"), "bell"),
     act("ws.connections", "clients", "codemcp.oauth.showClients", t("ui.sidebar.show_authorized_clients"), "verified"),
     act("ws.connections", "copyUrl", "codemcp.oauth.copyUrl", t("ui.sidebar.copy_oauth_url"), "link"),
   ]));
 
-  const mr = managedRow(st);
-  if (mr) rows.push(row(act, { id: "ws.managed", kind: "fact", title: t("common.managed_agents"), status: mr.description, tooltip: mr.tooltip, icon: mr.icon, tone: mr.tone }, "managed", undefined, [], [
+  const backends = backendsFact(st);
+  if (backends) rows.push(row(act, { id: "ws.managed", kind: "fact", title: t("presentation.sidebar.backends"), ...backends }, "managed", undefined, [], [
     act("ws.managed", "show", "codemcp.managed.showAgents", t("ui.sidebar.show_managed_agents"), "robot"),
   ]));
 
@@ -85,20 +87,52 @@ function workspaceRows(st: UiState, act: Act): SidebarRow[] {
   const ops = operationsView(st);
   const waiting = approvalsWaiting(st);
   if (ops.state === "ready") {
-    const bits = [ops.running === 0 ? t("presentation.pages.nothing_running") : t("common.running_running", { running: ops.running })];
+    const bits = [t("common.running_running", { running: ops.running })];
     if (ops.unknown > 0) bits.push(t("presentation.pages.unknown_outcomes", { count: ops.unknown }));
     else if (ops.blocking > 0) bits.push(t("presentation.sidebar.block_deactivate", { blocking: ops.blocking }));
     if (waiting > 0) bits.push(t("common.approvals_waiting", { count: waiting }));
     const runningPart = t("presentation.sidebar.operations_are", { count: ops.running });
     const blockPart = t("presentation.sidebar.blocking_block", { count: ops.blocking });
     const tooltip = [t("presentation.sidebar.running_deactivate", { runningPart, blockPart }), ops.unknown > 0 ? t("presentation.sidebar.operations_have_an_unknown_outcome", { count: ops.unknown }) : "", waiting > 0 ? t("presentation.sidebar.a_request_is_waiting_for_your") : t("presentation.sidebar.nothing_is_waiting_for_your_answer")].filter(Boolean).join(" ");
-    rows.push(row(act, { id: "ws.operations", kind: "fact", title: t("common.operations"), status: bits.join(" · "), tooltip, icon: waiting > 0 ? "bell" : ops.unknown > 0 ? "question" : "pulse", tone: ops.unknown > 0 ? "error" : waiting > 0 || ops.blocking > 0 ? "warn" : "neutral" }, "operations"));
+    rows.push(row(act, { id: "ws.operations", kind: "fact", title: t("common.operations"), status: bits.join(" · "), tooltip, icon: waiting > 0 ? "bell" : ops.unknown > 0 ? "question" : "pulse", tone: ops.unknown > 0 ? "error" : waiting > 0 || ops.blocking > 0 ? "warn" : "neutral" }, "operations", waiting > 0 ? "approvals" : undefined));
   } else {
     const why = ops.state === "unavailable" ? ops.reason : t("presentation.selectors.waiting_for_the_gateway");
     const base = ops.state === "loading" ? t("common.checking") : t("common.not_available");
-    rows.push(row(act, { id: "ws.operations", kind: "fact", title: t("common.operations"), status: waiting > 0 ? `${base} · ${t("common.approvals_waiting", { count: waiting })}` : base, tooltip: why, icon: waiting > 0 ? "bell" : "pulse", tone: waiting > 0 ? "warn" : "neutral" }, "operations"));
+    rows.push(row(act, { id: "ws.operations", kind: "fact", title: t("common.operations"), status: waiting > 0 ? `${base} · ${t("common.approvals_waiting", { count: waiting })}` : base, tooltip: why, icon: waiting > 0 ? "bell" : "pulse", tone: waiting > 0 ? "warn" : "neutral" }, "operations", waiting > 0 ? "approvals" : undefined));
   }
   return rows;
+}
+
+type Fact = Pick<SidebarRow, "status" | "tooltip" | "icon" | "tone">;
+
+/** Which credentials the gateway accepts, as one value ("OAuth + Bearer"); a consent waiting for an answer is added to it. */
+function authFact(st: UiState): Fact {
+  const p = st.authPolicy;
+  const waiting = st.oauth?.pendingConsents ?? 0;
+  const title = t("presentation.pages.authentication");
+  if (!p) {
+    const status = st.snapshot.link.state === "attached" && st.authPolicyError === undefined ? t("common.checking") : t("common.not_available");
+    return { status, tooltip: tip(title, status, st.authPolicyError === undefined ? undefined : plain(st.authPolicyError, 200)), icon: "shield", tone: "neutral" };
+  }
+  const methods = [p.methods.oauth ? "OAuth" : "", p.methods.bearer ? "Bearer" : ""].filter(Boolean).join(" + ");
+  const open = !p.requireAuth || methods === "";
+  const value = !p.requireAuth ? t("presentation.sidebar.no_authentication") : methods || t("presentation.sidebar.no_method_enabled");
+  const status = waiting > 0 ? `${value} · ${t("common.approvals_waiting", { count: waiting })}` : value;
+  const detail = [!p.requireAuth ? noAuthRisk() : "", waiting > 0 ? t("presentation.oauth_page.oauth_connections_are_waiting_for_your", { count: waiting }) : ""].filter(Boolean).join(" ");
+  return { status, tooltip: tip(title, value, detail || undefined), icon: waiting > 0 ? "bell" : "warning", tone: open || waiting > 0 ? "warn" : "neutral" };
+}
+
+/** Ready backends among the enabled ones, as one value; no row before the gateway reported them. */
+function backendsFact(st: UiState): Fact | undefined {
+  const v = managedView(st);
+  const s = v.status;
+  if (!s || s.backends.length === 0) return undefined;
+  const on = s.backends.filter((b) => b.enabled);
+  const ready = on.filter((b) => b.ready).length;
+  const status = on.length === 0 ? t("common.off") : t("presentation.sidebar.backends_ready", { ready, total: on.length });
+  const tooltip = [t("presentation.managed_page.managed_agents_2", { label: v.badge.label }), on.length > 0 ? t("presentation.managed_page.running_queued_in_total_2", { running: s.agents.running, queued: s.agents.queued, total: s.agents.total }) : ""].filter(Boolean).join("\n");
+  if (on.length === 0) return { status, tooltip, icon: "circle-outline", tone: "neutral" };
+  return ready < on.length ? { status, tooltip, icon: "warning", tone: "warn" } : { status, tooltip, icon: "pass", tone: "ok" };
 }
 
 function taskRow(a: AgentSummary, act: Act): SidebarRow {
@@ -132,7 +166,7 @@ function taskSection(st: UiState, act: Act): SidebarView["tasks"] {
     return { title, groups: [], notice: { title: t("presentation.sidebar.chat_tasks_unavailable"), text: plain(av.reason ?? "", 160), icon: "warning", tone: "warn", action: act("ag.unavailable", "open", OPEN_CC, t("common.open_diagnostics"), "pulse", { args: ["agents"] }) } };
   }
   if (av.state === "empty" || !st.agents) {
-    return { title, groups: [], help: act("ag.how", "open", OPEN_CC, t("presentation.sidebar.how_chat_tasks_work"), "question", { args: ["agents"] }), notice: { title: t("common.no_chat_tasks_yet"), text: t("ui.sidebar.tasks_empty_hint"), icon: "comment-discussion", tone: "neutral" } };
+    return { title, groups: [], help: act("ag.how", "open", OPEN_CC, t("presentation.sidebar.how_chat_tasks_work"), "question", { args: ["agents"] }), notice: { title: t("common.no_chat_tasks_yet"), text: "", icon: "comment-discussion", tone: "neutral" } };
   }
   const all = agentSummaries(st.agents, st.now);
   const shown = all.slice(0, MAX_TASK_ROWS);
@@ -166,14 +200,15 @@ function accountRow(p: Summary, act: Act): SidebarRow {
   const step = first?.primary === true && (first.action === "account.login" || first.action === "account.done" || first.action === "account.verify")
     ? account(first.action.slice("account.".length) as "login" | "done" | "verify", first.label, first.icon ?? "arrow-right")
     : undefined;
-  return row(act, { id: p.id, kind: "item", ref, title: p.title, status: p.status, tooltip: tip(p.title, p.status, p.detail), icon: p.icon, tone: p.tone }, "backends", ref, step ? [at("inline", step)] : [], menu);
+  // "Check sign-in" already says the sign-in needs checking; only a failure is also worded.
+  return row(act, { id: p.id, kind: "fact", ref, title: p.title, status: p.status, ...(step && p.tone !== "error" ? { quiet: true as const } : {}), lead: "globe", tooltip: tip(p.title, p.status, p.detail), icon: p.icon, tone: p.tone }, "backends", ref, step ? [at("inline", step)] : [], menu);
 }
 
 function accountRows(st: UiState, act: Act): SidebarRow[] {
   const rows = accountSummaries(st).map((p) => accountRow(p, act));
   const b = browserSummary(st);
   const closeAll = act("browser", "closeAll", "codemcp.browser.closeAll", t("ui.sidebar.close_all_sessions"), "close-all", { danger: true });
-  rows.push(row(act, { id: "browser", kind: "item", title: b.title, status: b.status, tooltip: tip(b.title, b.status, b.detail), icon: b.icon, tone: b.tone }, "browser", undefined, [], [
+  rows.push(row(act, { id: "browser", kind: "fact", title: b.title, status: b.status, lead: "monitor", tooltip: tip(b.title, b.status, b.detail), icon: b.tone === "ok" ? "pass" : b.tone === "neutral" ? "circle-outline" : "warning", tone: b.tone }, "browser", undefined, [], [
     act("browser", "test", "codemcp.browser.test", t("ui.sidebar.test_browser"), "beaker"),
     closeAll,
   ]));

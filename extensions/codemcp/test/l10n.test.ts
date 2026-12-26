@@ -1,6 +1,7 @@
 // The translations are a contract: every key in every catalog, the same placeholders, plural forms of the language, and a `t()` that
 // resolves them the same way in the host and in the pages.
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
@@ -85,5 +86,17 @@ describe("catalogs", () => {
     expect(of("Sign in")).toBe("Đăng nhập");
     expect(of("ChatGPT Web")).toBe("ChatGPT Web");
     expect(of("OAuth")).toBe("OAuth");
+  });
+
+  it("names the Cloudflare channels the same way everywhere in Vietnamese", () => {
+    const manifest = Object.values(JSON.parse(readFileSync(join(repo, "extensions", "codemcp", "package.nls.vi.json"), "utf8")) as Record<string, string>);
+    const translated = /đường hầm (có tên|nhanh)|cloudflare (có tên|nhanh)/i;
+    expect([...Object.values(catalogOf("vi")), ...manifest].filter((v) => translated.test(v as string))).toEqual([]);
+  });
+
+  it("does not call the Quick Tunnel development-only, in either language", () => {
+    const manifests = ["package.nls.json", "package.nls.vi.json"].flatMap((f) => Object.values(JSON.parse(readFileSync(join(repo, "extensions", "codemcp", f), "utf8")) as Record<string, string>));
+    const all = [...Object.values(catalogOf("en")), ...Object.values(catalogOf("vi")), ...manifests] as string[];
+    expect(all.filter((v) => /quick/i.test(v) && /for development|development only|để phát triển|cho phát triển/i.test(v))).toEqual([]);
   });
 });

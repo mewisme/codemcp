@@ -37,7 +37,8 @@ const bySide = (v: unknown): Record<TokenConnection, TokenScope[]> | undefined =
   const o = object(v);
   const local = subset(TOKEN_SCOPES, o?.["local"]);
   const remote = subset(TOKEN_SCOPES, o?.["remote"]);
-  return local && remote ? { local, remote } : undefined;
+  const named = subset(TOKEN_SCOPES, o?.["named"]);
+  return local && remote && named ? { local, remote, named } : undefined;
 };
 
 export function parseToken(raw: unknown): ManagedToken | undefined {

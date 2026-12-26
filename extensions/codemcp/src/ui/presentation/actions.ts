@@ -10,14 +10,14 @@ export const DETAIL_ROUTES = ["managed.detail", "tools.call"] as const;
 export type DetailRoute = (typeof DETAIL_ROUTES)[number];
 export const isDetailRoute = (v: unknown): v is DetailRoute => typeof v === "string" && (DETAIL_ROUTES as readonly string[]).includes(v);
 
-export type TargetKind = "agent" | "account" | "operation" | "mode" | "authMode" | "grant" | "oauthClient" | "managedAgent" | "backend" | "endpoint" | "endpointTemplate" | "endpointAccount" | "change" | "asset" | "kernel" | "log" | "tracePayload" | "tgRequest" | "tgAccount" | "tgAccountRole" | "tgAccountCap" | "tgFeature" | "tgLanguage" | "tgNotifyEvent" | "tgNotifyLevel" | "tgNotifyMode" | "browserProfile" | "browserGrant" | "browserSession" | "browserTab" | "plan" | "planDecision" | "planComment" | "planSession" | "releaseAction" | "mcpClient";
+export type TargetKind = "agent" | "account" | "operation" | "mode" | "grant" | "oauthClient" | "managedAgent" | "backend" | "endpoint" | "endpointTemplate" | "endpointAccount" | "change" | "asset" | "kernel" | "log" | "tracePayload" | "tgRequest" | "tgAccount" | "tgAccountRole" | "tgAccountCap" | "tgFeature" | "tgLanguage" | "tgNotifyEvent" | "tgNotifyLevel" | "tgNotifyMode" | "browserProfile" | "browserGrant" | "browserSession" | "browserTab" | "plan" | "planDecision" | "planComment" | "planSession" | "releaseAction" | "mcpClient";
 /** The permission presets the gateway knows (`policy.get` lists the same ids); a button may name only one of these. */
 export const MODE_IDS = ["read_only", "ask", "auto_execute", "trusted_workspace", "full_control"] as const;
 export type ModeId = (typeof MODE_IDS)[number];
 export const isModeId = (v: unknown): v is ModeId => typeof v === "string" && (MODE_IDS as readonly string[]).includes(v);
 export type ActionSpec =
   | { kind: "command"; command: string; target?: TargetKind }
-  | { kind: "ui"; ui: "select-agent" | "filter-agents" | "filter-activity" | "select-trace" | "trace-tab" | "trace-status" | "trace-scope" | "trace-live" | "trace-more" | "select-operation" | "filter-operation-kind" | "filter-operation-state" | "filter-operation-caller" | "operation-tab" | "runtimes-tab" | "oauth-page" | "select-managed" | "auth-tab" | "backends-tab" | "connections-tab" | "telegram-tab" | "browser-tab" | "telegram-activity-filter" | "telegram-activity-page" | "select-plan" | "plans-tab" | "permissions-preview" | "permissions-compare" | "tokens" | "endpoints-nav" };
+  | { kind: "ui"; ui: "copy-mcp-url" | "select-agent" | "filter-agents" | "filter-activity" | "select-trace" | "trace-tab" | "trace-status" | "trace-scope" | "trace-live" | "trace-more" | "select-operation" | "filter-operation-kind" | "filter-operation-state" | "filter-operation-caller" | "operation-tab" | "runtimes-tab" | "oauth-page" | "select-managed" | "auth-tab" | "backends-tab" | "connections-tab" | "telegram-tab" | "browser-tab" | "telegram-activity-filter" | "telegram-activity-page" | "select-plan" | "plans-tab" | "permissions-preview" | "permissions-compare" | "tokens" | "endpoints-nav" };
 
 const cmd = (command: string, target?: TargetKind): ActionSpec => (target ? { kind: "command", command, target } : { kind: "command", command });
 
@@ -79,7 +79,6 @@ export const ACTIONS = {
   "cloudflare.named.reconnect": cmd("codemcp.cloudflare.named.reconnect"),
   "cloudflare.startQuick": cmd("codemcp.cloudflare.startQuick"),
   "cloudflare.stopQuick": cmd("codemcp.cloudflare.stopQuick"),
-  "oauth.setMode": cmd("codemcp.oauth.setMode", "authMode"),
   "oauth.setPublicUrl": cmd("codemcp.oauth.setPublicUrl"),
   "oauth.switchIngress": cmd("codemcp.oauth.switchIngress"),
   "oauth.copyUrl": cmd("codemcp.oauth.copyUrl"),
@@ -158,6 +157,7 @@ export const ACTIONS = {
   "memory.manage": cmd("codemcp.memory.manage"),
   "release.run": cmd("codemcp.release.run", "releaseAction"),
   "release.done": cmd("codemcp.release.done", "releaseAction"),
+  "release.undo": cmd("codemcp.release.undo", "releaseAction"),
   "mcp.clientDismiss": cmd("codemcp.mcp.dismissClient", "mcpClient"),
   "context.debug": cmd("codemcp.context.debug"),
   "audit.open": cmd("codemcp.showAuditLog"),
@@ -208,6 +208,7 @@ export const ACTIONS = {
   "ui.tokens.reset": { kind: "ui", ui: "tokens" },
   "ui.permissions.preview": { kind: "ui", ui: "permissions-preview" },
   "ui.connections.tab": { kind: "ui", ui: "connections-tab" },
+  "connections.copyUrl": { kind: "ui", ui: "copy-mcp-url" },
   "ui.backends.tab": { kind: "ui", ui: "backends-tab" },
   "ui.endpoints.nav": { kind: "ui", ui: "endpoints-nav" },
   "ui.telegram.tab": { kind: "ui", ui: "telegram-tab" },

@@ -11,7 +11,7 @@ const activity: Activity = {
   elevated: "Elevated access: Full Control",
   rows: [
     { id: "gateway", label: "Gateway", value: "Ready", tone: "ok", icon: "pass", route: "connections" },
-    { id: "running", label: "Running", value: "Unknown", detail: "not attached", tone: "neutral", icon: "question", route: "operations" },
+    { id: "running", label: "Running", value: "Unknown", detail: "not attached", tone: "neutral", icon: "question", route: "operations", section: { label: "Connections", link: { label: "Manage", route: "connections" } } },
   ],
   activate: { label: "Activate here", action: "workspace.activate" },
   links: [{ label: "Permissions", route: "permissions" }, { label: "Sign-in", route: "authentication" }, { label: "Diagnostics", route: "diagnostics" }],
@@ -36,7 +36,7 @@ describe("the header's status chip", () => {
   });
   it("lists every line with its value and detail, the activation and the three links", () => {
     const html = renderToStaticMarkup(createElement(ActivityPanel, { activity, onClose: nothing, onNavigate: nothing }));
-    for (const key of ["activity:close", "activity:gateway", "activity:running", "activity:activate", "activity-link:permissions", "activity-link:authentication", "activity-link:diagnostics"]) {
+    for (const key of ["activity:close", "activity:gateway", "activity:manage", "activity:running", "activity:activate", "activity-link:permissions", "activity-link:authentication", "activity-link:diagnostics"]) {
       expect(html).toContain(`data-key="${key}"`);
     }
     expect(html).toContain("Unknown");

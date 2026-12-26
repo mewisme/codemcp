@@ -112,3 +112,9 @@ describe("shared Webview layout across every host route", () => {
     expect(approval).toContain('data-choice="deny"');
   });
 });
+describe("the authentication editor", () => {
+  it("caps only its prose: its switches, dividers and Save bar stay as wide as the rows below", () => {
+    const editor = source("webview/control-center/auth-policy-editor.tsx");
+    expect(editor).not.toMatch(/<(?:section|div)\b[^>]*cc-reading/);
+  });
+});

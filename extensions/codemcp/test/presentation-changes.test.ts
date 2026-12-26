@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 import { ACTIONS, ROUTES, type Button } from "../src/ui/presentation/actions.js";
 import type { Block, Row } from "../src/ui/presentation/blocks.js";
 import { pageOf, freshView, topicsFor } from "../src/ui/presentation/pages.js";
-import { knownTarget } from "../src/ui/presentation/targets.js";
+import { knownTarget, targetArg } from "../src/ui/presentation/targets.js";
+import { decodeWebviewMessage } from "../src/ui/presentation/protocol.js";
 import type { ChangesFacts } from "../src/ui/models.js";
 import { NOW, state } from "./support/ui-state.js";
 
@@ -11,7 +12,7 @@ const changes = (): ChangesFacts => ({
   records: 2, trackedFiles: 1, trackedLines: 40,
   recent: [
     { id: "chg-2", tool: "edit_file", at: NOW - 5000, evidence: "verified", state: "applied", caller: "alice", files: [{ root: 0, path: "src/a.ts", kind: "modify", added: 2, removed: 1, dirty: true, saved: false, verified: true, tracked: true }] },
-    { id: "chg-1", tool: "edit_apply", at: NOW - 9000, evidence: "observed", state: "unverified", caller: "bob", agentId: "ag-1", files: [{ root: 0, path: "docs/x.md", kind: "modify", added: 0, removed: 0, dirty: null, saved: false, verified: false, tracked: false }] },
+    { id: "chg-1", tool: "edit_apply", at: NOW - 9000, evidence: "observed", state: "unverified", caller: "bob", agentId: "ag-1", files: [{ root: 0, path: "docs/deep/x y@2.md", kind: "modify", added: 0, removed: 0, dirty: null, saved: false, verified: false, tracked: false }] },
   ],
   drafts: [{ id: "draft-1", caller: "alice", agent: null, root: 0, expiresInMs: 600_000, files: 3, selectedFiles: 1, own: 1, other: 1, review: 1, unattributed: 2 }],
 });
@@ -31,7 +32,7 @@ describe("Changes page", () => {
     const [a, x] = rowsIn(blocks, "Recent edits");
     expect(a).toMatchObject({ title: "src/a.ts", status: { label: "Verified edit", tone: "ok" } });
     expect(a!.text).toContain("unsaved in the editor");
-    expect(x).toMatchObject({ title: "docs/x.md", status: { label: "Not confirmed", tone: "warn" } });
+    expect(x).toMatchObject({ title: "docs/deep/x y@2.md", status: { label: "Not confirmed", tone: "warn" } });
     expect(x!.text).toContain("lines not tracked");
     expect(x!.text).toContain("managed agent ag-1");
     expect(blocks.some((b) => b.t === "grid")).toBe(false);
@@ -44,8 +45,11 @@ describe("Changes page", () => {
     for (const b of buttons) {
       expect(b.action).toBe("change.diff");
       expect(b.label).toBe("Show diff");
+      // A path in a subfolder has characters a page target may not have; the button must still get through the decoder.
+      expect(decodeWebviewMessage({ type: "action", action: b.action, target: b.target })).toBeDefined();
       expect(knownTarget("change", "codemcp.changes.openDiff", b.target!, st)).toBe(true);
     }
+    expect(buttons.map((b) => targetArg("change", "codemcp.changes.openDiff", b.target!, st))).toEqual(["0:src/a.ts", "0:docs/deep/x y@2.md"]);
     expect(knownTarget("change", "codemcp.changes.openDiff", "0:not/listed.ts", st)).toBe(false);
     expect(knownTarget("change", "codemcp.changes.openDiff", "0:../../etc/passwd", st)).toBe(false);
     expect(knownTarget("change", "codemcp.changes.openDiff", "0:src/a.ts", state())).toBe(false);

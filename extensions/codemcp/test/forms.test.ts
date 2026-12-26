@@ -20,7 +20,7 @@ interface Rig {
   writes: string[];
   secrets: Record<SecretId, { value: string | undefined; calls: string[] }>;
   confirms: string[];
-  state: { trusted: boolean; confirm: boolean; failOn?: string; ignoreWrites?: boolean };
+  state: { trusted: boolean; confirm: boolean; failOn?: string; ignoreWrites?: boolean; namedToken: boolean };
 }
 
 function rig(): Rig {
@@ -28,8 +28,8 @@ function rig(): Rig {
   const workspace = new Map<string, unknown>();
   const writes: string[] = [];
   const confirms: string[] = [];
-  const state: Rig["state"] = { trusted: true, confirm: true };
-  const secrets: Rig["secrets"] = { "openai.apiKey": { value: undefined, calls: [] }, "cloudflare.named.token": { value: undefined, calls: [] }, "telegram.botToken": { value: undefined, calls: [] } };
+  const state: Rig["state"] = { trusted: true, confirm: true, namedToken: false };
+  const secrets: Rig["secrets"] = { "openai.apiKey": { value: undefined, calls: [] }, "telegram.botToken": { value: undefined, calls: [] } };
   const port = (id: SecretId): SecretPort => ({
     configured: async () => (secrets[id].value ?? "") !== "",
     replace: async (v) => { secrets[id].calls.push("replace"); secrets[id].value = v; writes.push(`secret:${id}`); },
@@ -50,7 +50,8 @@ function rig(): Rig {
         if (value === undefined) user.delete(key); else user.set(key, value);
       },
     },
-    secrets: { "openai.apiKey": port("openai.apiKey"), "cloudflare.named.token": port("cloudflare.named.token"), "telegram.botToken": port("telegram.botToken") },
+    secrets: { "openai.apiKey": port("openai.apiKey"), "telegram.botToken": port("telegram.botToken") },
+    namedTokenStored: async () => state.namedToken,
     trusted: () => state.trusted,
     confirm: async (title) => { confirms.push(title); return state.confirm; },
     log: () => undefined,
@@ -89,7 +90,7 @@ describe("form registry covers the manifest", () => {
     expect([all.length, all.filter((p) => p.deprecationMessage === undefined).length, all.filter((p) => p.deprecationMessage !== undefined).length]).toEqual([42, 39, 3]);
   });
   it("lists secrets as secrets only, under the existing storage ids", () => {
-    expect(FIELDS.filter((f) => f.kind === "secret").map((f) => [f.id, f.storage.kind === "secret" && f.storage.secret])).toEqual([["openai.apiKey", "openai.apiKey"], ["telegram.botToken", "telegram.botToken"], ["cloudflare.named.token", "cloudflare.named.token"]]);
+    expect(FIELDS.filter((f) => f.kind === "secret").map((f) => [f.id, f.storage.kind === "secret" && f.storage.secret])).toEqual([["openai.apiKey", "openai.apiKey"], ["telegram.botToken", "telegram.botToken"]]);
   });
 });
 
@@ -97,7 +98,7 @@ describe("what a form shows", () => {
   it("never carries a secret value, only whether one is stored, and shows where each value comes from", async () => {
     const r = rig();
     r.secrets["openai.apiKey"].value = "sk-SUPERSECRET-value";
-    r.secrets["cloudflare.named.token"].value = "TOKEN-SUPERSECRET-value-123456";
+    r.state.namedToken = true;
     r.user.set("openai.tunnelId", "tun_1");
     const forms = [await r.host.resolve("connection.openai"), await r.host.resolve("connection.named"), await r.host.resolve("settings.connections")];
     expect(JSON.stringify(forms)).not.toContain("SUPERSECRET");
@@ -192,10 +193,10 @@ describe("saving", () => {
     const r = rig();
     const res = await submit(r, "connection.named", { "cloudflare.named.enabled": true, "cloudflare.named.hostname": "mcp.example.com" });
     expect(res.ok).toBe(false);
-    expect(Object.keys(res.fieldErrors).sort()).toEqual(["cloudflare.named.allowedCallers", "cloudflare.named.audience", "cloudflare.named.teamDomain", "cloudflare.named.token"]);
+    expect(Object.keys(res.fieldErrors).sort()).toEqual(["cloudflare.named.allowedCallers", "cloudflare.named.audience", "cloudflare.named.enabled", "cloudflare.named.teamDomain"]);
     expect(r.writes).toEqual([]);
     expect(r.user.has("cloudflare.named.authMode")).toBe(false);
-    r.secrets["cloudflare.named.token"].value = "x".repeat(30);
+    r.state.namedToken = true;
     const good = await submit(r, "connection.named", { "cloudflare.named.enabled": true, "cloudflare.named.hostname": "mcp.example.com", "cloudflare.named.teamDomain": "team.cloudflareaccess.com", "cloudflare.named.audience": "abc123", "cloudflare.named.allowedCallers": ["me@example.com"] });
     expect(good.ok).toBe(true);
     expect(r.confirms).toEqual(["Enable the Cloudflare Named Tunnel?"]);
@@ -203,14 +204,14 @@ describe("saving", () => {
   });
   it("lets an OAuth-mode Named Tunnel skip the Access fields", async () => {
     const r = rig();
-    r.secrets["cloudflare.named.token"].value = "x".repeat(30);
+    r.state.namedToken = true;
     const res = await submit(r, "connection.named", { "cloudflare.named.authMode": "oauth", "cloudflare.named.hostname": "mcp.example.com", "cloudflare.named.enabled": true });
     expect(res.ok).toBe(true);
   });
   it("asks before the risky changes and writes nothing when the answer is no", async () => {
     const r = rig();
     r.state.confirm = false;
-    r.secrets["cloudflare.named.token"].value = "x".repeat(30);
+    r.state.namedToken = true;
     const res = await submit(r, "connection.named", { "cloudflare.named.authMode": "oauth", "cloudflare.named.hostname": "mcp.example.com", "cloudflare.named.enabled": true });
     expect(res.ok).toBe(false);
     expect(r.writes).toEqual([]);
@@ -237,11 +238,11 @@ describe("secrets", () => {
   });
   it("never touches a stored secret when the form carries no secret operation", async () => {
     const r = rig();
-    r.secrets["cloudflare.named.token"].value = "x".repeat(30);
-    const res = await submit(r, "connection.named", { "cloudflare.named.hostname": "mcp.example.com" });
+    r.secrets["openai.apiKey"].value = "old-key-123456";
+    const res = await submit(r, "connection.openai", { "openai.tunnelId": "tun_2" });
     expect(res.ok).toBe(true);
-    expect(r.secrets["cloudflare.named.token"].calls).toEqual([]);
-    expect(r.secrets["cloudflare.named.token"].value).toBe("x".repeat(30));
+    expect(r.secrets["openai.apiKey"].calls).toEqual([]);
+    expect(r.secrets["openai.apiKey"].value).toBe("old-key-123456");
   });
   it("refuses a value that does not look like a key, without echoing it", async () => {
     const r = rig();

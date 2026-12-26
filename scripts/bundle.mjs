@@ -69,4 +69,4 @@ rmSync(join(dir, "media", "codicons"), { recursive: true, force: true });
 // Branding: assets/branding is the canonical set; only what the manifest and the host load by path ships (media/branding is generated).
 rmSync(join(dir, "media", "branding"), { recursive: true, force: true });
 mkdirSync(join(dir, "media", "branding"), { recursive: true });
-for (const f of ["png/light/codemcp-solid-light-512.png", "svg/native/codemcp-activitybar.svg", "svg/light/codemcp-outline-light.svg", "svg/dark/codemcp-outline-dark.svg", "svg/native/codemcp-high-contrast-light.svg", "svg/native/codemcp-high-contrast-dark.svg"]) cpSync(join(root, "assets", "branding", f), join(dir, "media", "branding", f.split("/").pop()));
+for (const f of ["png/light/codemcp-solid-light-512.png", "svg/native/codemcp-activitybar.svg", "svg/light/codemcp-outline-light.svg", "svg/dark/codemcp-outline-dark.svg", "svg/native/codemcp-high-contrast-light.svg", "svg/native/codemcp-high-contrast-dark.svg", "font/codemcp-icons.woff"]) cpSync(join(root, "assets", "branding", f), join(dir, "media", "branding", f.split("/").pop()));

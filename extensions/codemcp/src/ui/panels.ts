@@ -12,9 +12,9 @@ import { registerBrowserHubCommands, vscodeBrowserHubUi } from "./browser-hub-vs
 import type { BrowserHubDeps } from "./browser-hub-flow.js";
 import type { BackendsFlowDeps } from "./backends-flow.js";
 import type { EndpointCredentials } from "./endpoint-credentials.js";
-import { copyUrl, createClient, deleteClient, deleteRevokedGrant, disableOAuth, enableOAuth, reviewPending, revokeAll, revokeGrant, setMode as setAuthMode, setPublicUrl, showClients, switchIngress, testConnection, type OAuthFlowDeps } from "./oauth-flow.js";
+import { copyUrl, createClient, deleteClient, deleteRevokedGrant, disableOAuth, enableOAuth, reviewPending, revokeAll, revokeGrant, setPublicUrl, showClients, switchIngress, testConnection, type OAuthFlowDeps } from "./oauth-flow.js";
 import type { OAuthConsent } from "./oauth-consent.js";
-import { AUTH_MODES, CLIENT_ID, GRANT_ID, isAuthMode, MODE_LABELS, type AuthMode } from "./oauth.js";
+import { CLIENT_ID, GRANT_ID } from "./oauth.js";
 import { vscodeOAuthFlowUi } from "./oauth-vscode.js";
 import { ControlCenter, CONTROL_CENTER_TYPE, type ControlCenterDeps } from "./control-center.js";
 import { TokensFlow } from "./tokens-flow.js";
@@ -37,7 +37,7 @@ import { registerTelegramCommands, vscodeTelegramFlowUi } from "./telegram-vscod
 import type { LocalAssetFacts } from "./camoufox-assets.js";
 import { runtimeAction, type LocalAssets, type RuntimesFlowDeps } from "./runtimes-flow.js";
 import type { RuntimeAction } from "../workspace/runtimes-facts.js";
-import { chooseMode, setMode, stopOperation, type Choice, type FlowDeps as OpsFlowDeps } from "./operations-flow.js";
+import { chooseMode, setMode, stopOperation, type FlowDeps as OpsFlowDeps } from "./operations-flow.js";
 import { askInput, choosePick, confirmPick, pickItem, vscodeFlowUi } from "./flow-vscode.js";
 import { registerLogs } from "./logs.js";
 import type { Snapshot } from "./status.js";
@@ -72,7 +72,6 @@ export interface PanelDeps {
   onFacts?(): void;
 }
 
-const modeChoices = (): Choice<AuthMode>[] => AUTH_MODES.map((m) => ({ label: MODE_LABELS[m].label, detail: MODE_LABELS[m].text, value: m }));
 
 /** Tasks whose chat tab was already closed after they ended. */
 const closedChats = new Set<string>();
@@ -109,7 +108,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
     log: d.log,
   });
-  const SHOWS: Record<SidebarSection, Topic[]> = { workspace: ["operations", "policy", "approvals", "info", "oauth", "managed"], agents: ["agents"], accounts: ["accounts"] };
+  const SHOWS: Record<SidebarSection, Topic[]> = { workspace: ["operations", "policy", "approvals", "info", "oauth", "authPolicy", "managed"], agents: ["agents"], accounts: ["accounts"] };
   const sidebarTopics = Object.values(SHOWS).flat();
   const watch = store.watch([]);
   const sidebar = new SidebarView({
@@ -121,7 +120,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
   });
 
   const tokens = new TokensFlow({ gateway: d.gateway, confirm: confirmPick, reveal: revealToken, list: () => store.state().tokens, now: () => Date.now() });
-  const centerDeps: ControlCenterDeps = { store, extensionUri: d.extensionUri, log: d.log, forms: d.forms, gateway: d.gateway, trace: d.trace, tokens, telegram: { pairing: () => d.telegram.pairing.current(), watchPairing: () => d.telegram.pairing.watch() }, run: (command, ...args) => vscode.commands.executeCommand(command, ...args) };
+  const centerDeps: ControlCenterDeps = { store, extensionUri: d.extensionUri, log: d.log, forms: d.forms, gateway: d.gateway, trace: d.trace, tokens, authPolicy: { gateway: d.gateway, confirm: confirmPick, refresh: () => store.fetch(["authPolicy", "info", "oauth", "oauthGrants", "tokens"]) }, telegram: { pairing: () => d.telegram.pairing.current(), watchPairing: () => d.telegram.pairing.watch() }, run: (command, ...args) => vscode.commands.executeCommand(command, ...args) };
   const detail = new ControlCenter(centerDeps, "detail");
   const center = new ControlCenter({ ...centerDeps, openDetail: (route, target) => detail.open(route, target) });
   const redraw = (changed: ReadonlySet<Topic | "snapshot">): void => {
@@ -189,9 +188,8 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     gateway: d.gateway,
     ui: vscodeOAuthFlowUi(),
     state: () => store.state(),
-    refresh: () => store.fetch(["oauth", "oauthGrants", "oauthClients", "info"]),
+    refresh: () => store.fetch(["oauth", "oauthGrants", "oauthClients", "info", "authPolicy"]),
     setTest: (r) => store.setOAuthTest(r),
-    setAuthChange: (c) => store.setAuthChange(c),
     consents: d.oauthConsent,
     now: () => Date.now(),
   };
@@ -389,11 +387,8 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     vscode.commands.registerCommand("codemcp.oauth.switchIngress", guard(t("ui.panels.switch_the_oauth_address"), () => switchIngress(oauthFlow))),
     vscode.commands.registerCommand("codemcp.oauth.setPublicUrl", guard(t("ui.panels.set_the_oauth_public_url"), () => setPublicUrl(oauthFlow))),
     vscode.commands.registerCommand("codemcp.oauth.test", guard(t("ui.panels.test_oauth"), () => testConnection(oauthFlow))),
-    vscode.commands.registerCommand("codemcp.oauth.setMode", (arg?: unknown) => guard(t("ui.panels.change_how_mcp_clients_authenticate"), async () => {
-      if (arg !== undefined && !isAuthMode(arg)) throw new Error(t("ui.panels.that_is_not_an_authentication_mode"));
-      const mode = arg ?? (await oauthFlow.ui.choose(t("ui.panels.codemcp_how_mcp_clients_authenticate"), t("ui.panels.choose_a_mode_you_are_asked"), modeChoices()));
-      if (mode !== undefined) await setAuthMode(oauthFlow, mode);
-    })()),
+    // The switches live on the page: the command opens them, and nothing changes without Save and a confirmation.
+    vscode.commands.registerCommand("codemcp.oauth.setMode", () => center.open("authentication", "methods")),
     vscode.commands.registerCommand("codemcp.oauth.revoke", (arg?: unknown) => guard(t("ui.panels.revoke_the_client"), async () => {
       if (typeof arg === "string" && GRANT_ID.test(arg)) await revokeGrant(oauthFlow, arg);
       else await showClients(oauthFlow);

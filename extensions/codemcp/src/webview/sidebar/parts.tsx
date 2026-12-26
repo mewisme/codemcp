@@ -37,8 +37,8 @@ export function Menu({ actions, label, focus, className, open, onOpenChange }: {
 }
 
 /**
- * One entry. The title is the row's button and its hit area covers the whole row; the other controls sit above it. Status
- * is always written out: the dot or glyph only repeats it in colour.
+ * One entry. The title is the row's button and its hit area covers the whole row; the other controls sit above it. The state
+ * is written out (the glyph only repeats it), unless the row's own button already says it.
  */
 export function Row({ row }: { row: SidebarRow }) {
   const [menu, setMenu] = useState(false);
@@ -50,11 +50,12 @@ export function Row({ row }: { row: SidebarRow }) {
   const actions = row.menu.length > 1 ? row.menu : [];
   return (
     <li className={`sb-row sb-${row.kind}`} data-tone={row.tone} onContextMenu={(e) => { e.preventDefault(); if (actions.length > 0) setMenu(true); }}>
-      {row.kind === "item" && row.ref !== undefined && row.id.startsWith("agent.") ? <Icon name={row.icon} className="sb-glyph" /> : <span className="sb-dot" aria-hidden="true" />}
+      {row.kind === "item" ? <Icon name={row.icon} className="sb-glyph" /> : row.lead !== undefined ? <Icon name={row.lead} className="sb-lead" /> : null}
       <div className="sb-text">
         <button type="button" className="sb-title" data-focus={`${row.id}/open`} title={row.tooltip} aria-describedby={subId} onClick={() => press(row.open)}>{row.title}</button>
         <div className="sb-line">
-          <span id={subId} className="sb-sub">
+          <span id={subId} className={row.quiet ? "sr-only" : "sb-sub"}>
+            {row.kind !== "item" && !row.quiet && row.tone !== "neutral" ? <Icon name={row.icon} className="sb-state" /> : null}
             <span className="sb-status">{row.status}</span>
             {row.meta ? <span className="sb-meta">{row.meta}</span> : null}
           </span>

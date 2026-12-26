@@ -12,7 +12,7 @@ body {
 
 .sb { display: flex; flex-direction: column; padding: 0 6px 16px; }
 .sb h1, .sb h2, .sb h3, .sb p, .sb ul { margin: 0; }
-.sb ul { display: flex; flex-direction: column; gap: 1px; padding: 0; list-style: none; }
+.sb ul { display: flex; flex-direction: column; padding: 0; list-style: none; }
 .sb button { font: inherit; cursor: pointer; }
 
 /* ---------- Header ---------- */
@@ -30,27 +30,22 @@ body {
 /* ---------- Rows ---------- */
 .sb-row {
   position: relative;
-  display: grid;
-  grid-template-columns: 16px minmax(0, 1fr) auto;
+  display: flex;
   column-gap: 6px;
-  align-items: start;
+  align-items: flex-start;
   min-width: 0;
-  padding: 4px 2px 4px 4px;
+  padding: 4px 2px 4px 6px;
   border-radius: var(--ds-radius-m);
   transition: background-color var(--ds-motion);
 }
 .sb-row:hover { background: var(--ds-hover); }
 
-.sb-dot { justify-self: center; width: 6px; height: 6px; margin-top: 6px; border: 1px solid var(--ds-text-3); border-radius: 50%; }
-.sb-glyph { justify-self: center; margin-top: 2px; font-size: 14px; color: var(--ds-text-3); }
-.sb-row[data-tone="ok"] .sb-dot { border-color: var(--ds-success); background: var(--ds-success); }
-.sb-row[data-tone="warn"] .sb-dot { border-color: var(--ds-warning); background: var(--ds-warning); }
-.sb-row[data-tone="error"] .sb-dot { border-color: var(--ds-danger); background: var(--ds-danger); }
+.sb-glyph, .sb-lead { flex: none; width: 16px; margin-top: 2px; font-size: 14px; color: var(--ds-text-3); }
 .sb-row[data-tone="ok"] .sb-glyph { color: var(--ds-success); }
 .sb-row[data-tone="warn"] .sb-glyph { color: var(--ds-warning); }
 .sb-row[data-tone="error"] .sb-glyph { color: var(--ds-danger); }
 
-.sb-text { display: flex; flex-direction: column; min-width: 0; }
+.sb-text { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; }
 /* The title button's hit area and focus ring cover the whole row. */
 .sb-title { overflow: hidden; padding: 0; border: 0; background: transparent; color: var(--ds-text); line-height: 18px; text-align: start; text-overflow: ellipsis; white-space: nowrap; outline: none; }
 .sb-title::after { content: ""; position: absolute; inset: 0; border-radius: var(--ds-radius-m); }
@@ -64,10 +59,11 @@ body {
 .sb-meta::before { content: "\00B7"; margin-inline: 5px; }
 /* With no next step beside it, a long state (Vietnamese runs longer) wraps instead of being cut. */
 .sb-line:not(:has(.sb-inline)) .sb-status { white-space: normal; }
-.sb-row[data-tone="warn"] .sb-status { color: var(--ds-warning); }
-.sb-row[data-tone="error"] .sb-status { color: var(--ds-danger); }
+.sb-row[data-tone="warn"] .sb-status, .sb-row[data-tone="warn"] .sb-state { color: var(--ds-warning); }
+.sb-row[data-tone="error"] .sb-status, .sb-row[data-tone="error"] .sb-state { color: var(--ds-danger); }
 
-.sb-trail { position: relative; top: -2px; display: flex; align-items: center; justify-content: flex-end; min-width: 22px; }
+/* Every row keeps the same trailing slot, so values and actions end on one axis. */
+.sb-trail { position: relative; top: -2px; display: flex; flex: none; align-items: center; justify-content: flex-end; min-width: 22px; }
 .sb-icon { display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; padding: 0; border: 0; border-radius: var(--ds-radius-s); background: transparent; color: var(--ds-text-3); }
 .sb-icon .cm-icon { font-size: 14px; }
 .sb-icon:hover, .sb-icon[data-state="open"] { background: var(--ds-active); color: var(--ds-text); }
@@ -75,21 +71,25 @@ body {
 .sb-row:hover .sb-quiet, .sb-row:focus-within .sb-quiet, .sb-quiet[data-state="open"] { opacity: 1; }
 @media (hover: none) { .sb-quiet { opacity: 1; } }
 
-/* A one-line fact: name on the left, its state on the right, wrapping below only when there is no room. */
-.sb-fact { min-height: var(--ds-row); padding-block: 2px; }
-.sb-fact { padding-block: 5px 3px; }
+/* A one-line fact: name on the left, its value or next step against the right edge, below the name only when there is no room. */
+.sb-fact { min-height: var(--ds-row); padding-block: 5px 3px; }
+.sb-fact + .sb-fact { border-top: 1px solid var(--ds-line); border-start-start-radius: 0; border-start-end-radius: 0; }
 .sb-fact .sb-text { flex-direction: row; flex-wrap: wrap; align-items: baseline; column-gap: 8px; }
-.sb-fact .sb-title { flex: 1 0 auto; max-width: 100%; color: var(--ds-text-2); }
-.sb-fact .sb-line { flex: 0 1 auto; }
-.sb-fact .sb-sub { flex: 0 1 auto; white-space: normal; overflow-wrap: anywhere; }
-.sb-fact[data-tone="neutral"] .sb-dot { visibility: hidden; }
-.sb-fact .sb-status { color: var(--ds-text); }
+.sb-fact .sb-title { flex: 1 0 auto; max-width: 100%; color: var(--ds-text-2); white-space: normal; overflow-wrap: anywhere; }
+.sb-fact .sb-line { flex: 0 1 auto; justify-content: flex-end; margin-inline-start: auto; }
+.sb-fact .sb-sub { flex: 0 1 auto; align-items: center; gap: 4px; white-space: normal; overflow-wrap: anywhere; }
+.sb-fact .sb-status { flex: 0 1 auto; color: var(--ds-text); white-space: normal; }
+.sb-fact .sb-state { flex: none; font-size: 13px; }
+.sb-fact[data-tone="ok"] .sb-status, .sb-fact[data-tone="ok"] .sb-state { color: var(--ds-success); }
 .sb-fact[data-tone="warn"] .sb-status { color: var(--ds-warning); }
 .sb-fact[data-tone="error"] .sb-status { color: var(--ds-danger); }
 
-/* The workspace itself is the primary identity of the view. */
-.sb-identity { padding-block: 6px; margin-bottom: 4px; }
-.sb-identity .sb-title { font-size: var(--ds-text-l); font-weight: 600; line-height: 20px; }
+/* The workspace itself is the primary identity of the view: its name, then the one thing to do, beside it or below. */
+.sb-identity { flex-wrap: wrap; padding-block: 6px; margin-bottom: 4px; }
+/* The name keeps a readable width and wraps inside it; the button drops below only when less than that is left. */
+.sb-identity .sb-text { flex: 1 1 12ch; }
+.sb-identity .sb-title { font-size: var(--ds-text-l); font-weight: 600; line-height: 20px; white-space: normal; overflow-wrap: anywhere; }
+.sb-identity .sb-status { white-space: normal; }
 
 /* The next step of an entry, on its second line: text, not a button-shaped block. */
 .sb-inline { position: relative; flex: none; margin-inline-start: auto; padding: 0; border: 0; background: transparent; color: var(--ds-accent-text); font-size: var(--ds-text-s); line-height: 17px; }
@@ -97,7 +97,8 @@ body {
 .sb-inline:focus-visible { outline: 1px solid var(--ds-focus); outline-offset: 1px; }
 
 /* The one action that the whole view is waiting for (activate, reconcile). */
-.sb-block { position: relative; grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.sb-block { position: relative; display: flex; flex: 0 0 auto; flex-wrap: wrap; gap: 6px; max-width: 100%; margin-inline-start: auto; }
+@container (max-width: 359px) { .sb-block { flex-basis: 100%; margin-top: 6px; } }
 .sb-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: 1 1 auto; min-width: 0; min-height: var(--ds-control); padding: 2px 10px; border: 1px solid var(--ds-line-strong); border-radius: var(--ds-radius-m); background: transparent; color: var(--ds-text); }
 .sb-btn:hover { background: var(--ds-active); }
 .sb-btn-primary { border-color: transparent; background: var(--ds-accent-fill); color: var(--ds-accent-contrast); }
@@ -123,8 +124,6 @@ body {
 body:is(.vscode-high-contrast, .vscode-high-contrast-light) .sb-row:hover { outline: 1px dashed var(--ds-line); }
 body:is(.vscode-high-contrast, .vscode-high-contrast-light) .sb-skeleton i { border: 1px solid var(--ds-line); }
 
-/* The panel is wide: sections stay readable instead of stretching. */
-@container (min-width: 520px) { .sb { max-width: 480px; } }
 @media (prefers-reduced-motion: reduce) { .sb-row, .sb-skeleton i { transition: none; animation: none; } }
 body.vscode-reduce-motion .sb-row { transition: none; }
 body.vscode-reduce-motion .sb-skeleton i { animation: none; }

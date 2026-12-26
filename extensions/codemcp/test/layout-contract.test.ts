@@ -48,6 +48,30 @@ describe("the Control Center layout contract", () => {
     expect(offenders).toEqual([]);
   });
 
+  it("fills the parent: the reading measure caps prose, never a box, and no wide rule pulls actions off the far edge", () => {
+    const layout = css("layout.css");
+    const boxes = /\.cc-(card|alert|summary|status-line|facts|settings-editor|settings-search|choice-fieldset|pair|copy-row|row-copy|rows|list)$|\[data-slot="item-content"\]$/;
+    const capped = [...layout.matchAll(/([^{}]+)\{[^{}]*max-width: var\(--ds-reading-width\)[^{}]*\}/g)]
+      .flatMap(([, selector]) => selector!.replace(/^[^:]*:is\(([\s\S]*)\)\s*$/, "$1").split(/,(?![^()]*\))/))
+      .map((s) => s.trim()).filter((s) => boxes.test(s));
+    expect(capped).toEqual([]);
+    expect(layout).not.toContain("margin-inline-start: 0");
+  });
+
+  it("aligns each group of rows on one grid, with state, actions and chevron in shared tracks", () => {
+    const consoleCss = css("console.css");
+    expect(consoleCss).toContain("[copy] minmax(0, 1fr) [status] auto [end] auto [chevron] auto");
+    expect(consoleCss).toContain(".cc-rows > .cc-row { display: grid; grid-template-columns: subgrid;");
+    expect(consoleCss).toContain("[copy] minmax(0, 1fr) [status] auto [end] auto; container: list / inline-size;");
+  });
+
+  it("keeps a long setting explanation from widening the switch column", () => {
+    const rule = /\.cc-field-row\[data-kind="boolean"\] \{ grid-template-columns: ([^;]+); grid-template-areas: ([^;]+); \}/.exec(css("layout.css"));
+    // A spanning item sizes intrinsic tracks unless it also crosses a flexible one.
+    expect(rule?.[1]).toBe("minmax(0, var(--ds-reading-width)) max-content minmax(0, 1fr)");
+    expect(rule?.[2]).toBe('"path path path" "title control ." "help help help"');
+  });
+
   it("switches the endpoint form at the same width as the lists", () => {
     expect([...css("endpoints.css").matchAll(/@media \(max-width: (\d+)px\)/g)].map((m) => Number(m[1]))).toEqual([SPLIT_MIN - 1]);
   });

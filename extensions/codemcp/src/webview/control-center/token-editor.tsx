@@ -13,16 +13,21 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Icon } from "@/components/app/icon";
 import { enterSubmits } from "@/webview/control-center/submit-keys";
 
-type ConnectionChoice = TokenConnection | "both";
 type ExpiryChoice = ExpiryPreset | "keep" | "custom";
-interface Draft { name: string; scopes: TokenScope[]; connection: ConnectionChoice; expiry: ExpiryChoice; custom: string }
+interface Draft { name: string; scopes: TokenScope[]; connections: TokenConnection[]; expiry: ExpiryChoice; custom: string }
 
 /** Drafts outlive a redraw that remounts the form; a new `key` (the form opened again) starts fresh. */
 const drafts = new Map<string, Draft>();
 
-const startDraft = (m: TokenEditorModel): Draft => ({ name: m.name, scopes: m.scopes, connection: m.connections.length > 1 ? "both" : (m.connections[0] ?? "local"), expiry: m.id === undefined ? "24h" : "keep", custom: "" });
+const startDraft = (m: TokenEditorModel): Draft => ({ name: m.name, scopes: m.scopes, connections: m.connections, expiry: m.id === undefined ? "24h" : "keep", custom: "" });
 
-const connectionName = (c: TokenConnection): string => (c === "local" ? t("web.tokens.local") : t("web.tokens.remote"));
+function connectionName(c: TokenConnection): string {
+  switch (c) {
+    case "local": return t("web.tokens.local");
+    case "remote": return t("web.tokens.quick_tunnel");
+    case "named": return t("web.tokens.named_tunnel");
+  }
+}
 const expiryName = (e: ExpiryChoice): string => {
   switch (e) {
     case "keep": return t("web.tokens.keep_current_expiry");
@@ -40,7 +45,7 @@ export function TokenEditorBlock({ editor: m }: { editor: TokenEditorModel }) {
   const change = (patch: Partial<Draft>): void => setDraft((d) => { const next = { ...d, ...patch }; drafts.set(m.key, next); return next; });
   const busy = sent === m.attempt;
 
-  const connections: TokenConnection[] = draft.connection === "both" ? [...TOKEN_CONNECTIONS] : [draft.connection];
+  const { connections } = draft;
   const rules = { limits: m.limits, denied: m.denied };
   const effective = connections.map((c) => ({ c, scopes: effectiveScopes(draft.scopes, c, rules) }));
   const label = (s: TokenScope): string => m.scopeOptions.find((o) => o.id === s)?.label ?? s;
@@ -54,6 +59,7 @@ export function TokenEditorBlock({ editor: m }: { editor: TokenEditorModel }) {
   const name = draft.name.trim();
   const blocked = name === "" ? t("web.tokens.name_is_required")
     : draft.scopes.length === 0 ? t("web.tokens.choose_a_permission")
+    : connections.length === 0 ? t("web.tokens.choose_a_connection")
     : effective.every((e) => e.scopes.length === 0) ? t("web.tokens.no_effective_rights")
     : expiryProblem;
 
@@ -72,16 +78,17 @@ export function TokenEditorBlock({ editor: m }: { editor: TokenEditorModel }) {
             <Label htmlFor="token-name">{t("web.tokens.application_name")}</Label>
             <Input id="token-name" data-key="tokenEditor:name" value={draft.name} maxLength={NAME_MAX} autoComplete="off" spellCheck={false} disabled={busy} onChange={(e) => change({ name: e.target.value })} />
           </div>
-          <div className="grid justify-items-start gap-1.5">
-            <Label htmlFor="token-connection">{t("web.tokens.connection")}</Label>
-            <Select value={draft.connection} disabled={busy} onValueChange={(v) => change({ connection: v as ConnectionChoice })}>
-              <SelectTrigger id="token-connection" data-key="tokenEditor:connection" className="min-w-48"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                {TOKEN_CONNECTIONS.map((c) => <SelectItem key={c} value={c}>{connectionName(c)}</SelectItem>)}
-                <SelectItem value="both">{t("web.tokens.local_and_remote")}</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
+          <fieldset className="m-0 grid min-w-0 justify-items-start gap-2 border-0 p-0" disabled={busy} aria-describedby="token-named-note">
+            <legend className="mb-1.5 p-0 font-medium">{t("web.tokens.connection")}</legend>
+            {TOKEN_CONNECTIONS.map((c) => (
+              <div key={c} className="flex items-center gap-2">
+                <Checkbox id={`token-connection-${c}`} data-key={`tokenEditor:connection:${c}`} checked={connections.includes(c)}
+                  onCheckedChange={(on) => change({ connections: TOKEN_CONNECTIONS.filter((x) => (x === c ? on === true : connections.includes(x))) })} />
+                <Label htmlFor={`token-connection-${c}`} className="font-normal">{connectionName(c)}</Label>
+              </div>
+            ))}
+            <p id="token-named-note" className="m-0 text-muted-foreground">{t("web.tokens.named_is_a_separate_grant")}</p>
+          </fieldset>
           <div className="grid justify-items-start gap-1.5">
             <Label htmlFor="token-expiry">{t("web.tokens.expires_after")}</Label>
             <Select value={draft.expiry} disabled={busy} onValueChange={(v) => change({ expiry: v as ExpiryChoice })}>

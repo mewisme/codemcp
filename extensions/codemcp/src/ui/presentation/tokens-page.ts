@@ -2,7 +2,7 @@
 // edit form, and the rotating system token older clients still use. Only metadata is here; a secret never enters a block.
 import type { UiState } from "../models.js";
 import { scopeInfo } from "../oauth.js";
-import { TOKEN_SCOPES, type TokenConnection, type TokenScope } from "../tokens-rules.js";
+import { TOKEN_CONNECTIONS, TOKEN_SCOPES, type TokenConnection, type TokenScope } from "../tokens-rules.js";
 import { TOKEN_STATUSES, type ManagedToken, type TokenList, type TokenStatus } from "../tokens.js";
 import { t } from "../../i18n.js";
 import type { Badge, Block, Item } from "./blocks.js";
@@ -43,7 +43,13 @@ export function statusBadge(status: TokenStatus): Badge {
   }
 }
 
-export const connectionLabel = (c: TokenConnection): string => (c === "local" ? t("presentation.tokens.local") : t("presentation.tokens.remote"));
+export function connectionLabel(c: TokenConnection): string {
+  switch (c) {
+    case "local": return t("presentation.tokens.local");
+    case "remote": return t("presentation.tokens.quick_tunnel");
+    case "named": return t("presentation.tokens.named_tunnel");
+  }
+}
 export const scopeWords = (scopes: readonly string[]): string => scopes.map((s) => scopeInfo(s).word).join(", ");
 
 function remaining(token: ManagedToken, now: number): string {
@@ -57,13 +63,15 @@ function remaining(token: ManagedToken, now: number): string {
 
 function item(token: ManagedToken, now: number): Item {
   const live = token.status === "active" || token.status === "expiring";
-  const effective = TOKEN_SCOPES.filter((s) => token.effective.local.includes(s) || token.effective.remote.includes(s));
+  const effective = TOKEN_SCOPES.filter((s) => TOKEN_CONNECTIONS.some((c) => token.effective[c].includes(s)));
   const narrowed = live && effective.length !== token.scopes.length;
   const edit: Button = { label: t("presentation.tokens.edit"), icon: "edit", action: "ui.tokens.edit", target: token.id };
-  // A revoked token cannot be edited; an active one is revoked first, an ended one can only be removed.
-  const actions: Button[] = token.status === "revoked" ? [] : [edit];
-  if (live) actions.push({ label: t("presentation.tokens.revoke"), action: "ui.tokens.revoke", target: token.id, danger: true });
-  else actions.push({ label: t("presentation.tokens.delete"), icon: "trash", action: "ui.tokens.delete", target: token.id, danger: true });
+  // One visible command per state: edit a live token (Revoke waits in its menu and is confirmed by name), remove an ended
+  // one. A revoked token cannot be edited; an expired one still can, from its menu.
+  const remove: Button = live
+    ? { label: t("presentation.tokens.revoke"), icon: "circle-slash", action: "ui.tokens.revoke", target: token.id, danger: true }
+    : { label: t("presentation.tokens.delete"), icon: "trash", action: "ui.tokens.delete", target: token.id, danger: true };
+  const commands = live ? { actions: [edit], menu: [remove] } : { actions: [remove], ...(token.status === "expired" ? { menu: [edit] } : {}) };
   return {
     id: `token.${token.id}`,
     title: plain(token.name, 64),
@@ -72,7 +80,7 @@ function item(token: ManagedToken, now: number): Item {
     // The id's last four characters tell two tokens apart and are nothing of the secret.
     meta: [`…${token.id.slice(-4)}`, t("presentation.tokens.expires_on", { date: localTime(token.expiresAtUnixMs) }), token.lastUsedAtUnixMs === null ? t("presentation.tokens.never_used") : t("presentation.tokens.last_used_at", { date: localTime(token.lastUsedAtUnixMs) })],
     ...(narrowed ? { text: effective.length > 0 ? t("presentation.tokens.effective_now", { scopes: scopeWords(effective) }) : t("presentation.tokens.no_effective_rights_now") } : {}),
-    actions,
+    ...commands,
   };
 }
 

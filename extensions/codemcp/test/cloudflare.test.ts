@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CloudflareTunnels, namedBlocker, type NamedSettings } from "../src/ui/cloudflare.js";
+import { CloudflareTunnels, deleteTokenWithConfirm, namedBlocker, setTokenFromDialog, type NamedSettings } from "../src/ui/cloudflare.js";
 
 const GOOD: NamedSettings = { enabled: true, hostname: "MCP.example.com", authMode: "access", teamDomain: "acme.cloudflareaccess.com", audience: "aud", allowedCallers: ["alice@example.com"], scopes: [], allowedOrigins: [] };
 const SLOT = { edgeLocation: "FRA", routesReady: false, consecutiveFailures: 0, sessions: 0, lastError: null, counters: {} };
@@ -13,6 +13,8 @@ function harness(over: Partial<NamedSettings> = {}, token: string | undefined = 
     logs: [] as string[],
     down: false,
     refuse: undefined as string | undefined,
+    /** What the connector reports once configured. */
+    after: { state: "connecting", lastError: null as string | null },
   };
   const t = new CloudflareTunnels({
     secrets: { get: async () => st.token, store: async (v) => void (st.token = v), delete: async () => void (st.token = undefined) },
@@ -23,7 +25,7 @@ function harness(over: Partial<NamedSettings> = {}, token: string | undefined = 
       if (method === "tunnel.cloudflare.configure") {
         if (st.refuse) throw new Error(st.refuse);
         const oauth = payload["authMode"] === "oauth";
-        st.gw = { ...st.gw, named: { configured: true, state: "connecting", ...SLOT, detail: oauth ? { hostname: String(payload["hostname"]).toLowerCase(), authMode: "oauth" } : { hostname: String(payload["hostname"]).toLowerCase(), authMode: "access", scopes: (payload["scopes"] as string[]).length ? payload["scopes"] : ["read"], allowedCallers: (payload["allowed"] as string[]).length } } };
+        st.gw = { ...st.gw, named: { configured: true, ...SLOT, ...st.after, detail: oauth ? { hostname: String(payload["hostname"]).toLowerCase(), authMode: "oauth" } : { hostname: String(payload["hostname"]).toLowerCase(), authMode: "access", scopes: (payload["scopes"] as string[]).length ? payload["scopes"] : ["read"], allowedCallers: (payload["allowed"] as string[]).length } } };
       } else if (method === "tunnel.cloudflare.stop") {
         st.gw = { ...st.gw, [payload["mode"] as string]: { configured: false } };
       } else if (method === "tunnel.cloudflare.quick.start") {
@@ -32,6 +34,7 @@ function harness(over: Partial<NamedSettings> = {}, token: string | undefined = 
       return st.gw;
     },
     log: (l) => st.logs.push(l),
+    pause: async () => {},
   });
   return { st, t };
 }
@@ -178,5 +181,67 @@ describe("CloudflareTunnels", () => {
     h.st.down = false;
     await h.t.refresh();
     expect(h.t.view().stale).toBe(false);
+  });
+});
+
+describe("Named Tunnel token dialog", () => {
+  it("keeps the stored token when the dialog is cancelled and does not call the gateway", async () => {
+    const h = harness();
+    await setTokenFromDialog(async () => undefined, (v) => h.t.setNamedToken(v));
+    expect(h.st.token).toBe("TUNNEL-TOKEN-SECRET");
+    expect(h.st.calls).toEqual([]);
+  });
+
+  it("restores the previous token and never logs the new one when the gateway refuses it", async () => {
+    const h = harness();
+    await h.t.sync();
+    h.st.refuse = "Unauthorized NEW-TOKEN-VALUE";
+    await expect(h.t.setNamedToken("NEW-TOKEN-VALUE")).rejects.toThrow(/nothing changed/);
+    expect(h.st.token).toBe("TUNNEL-TOKEN-SECRET");
+    expect(h.st.logs.join()).not.toContain("NEW-TOKEN-VALUE");
+    expect(JSON.stringify(h.t.view())).not.toContain("NEW-TOKEN-VALUE");
+    expect(h.t.view().hasNamedToken).toBe(true);
+    expect(h.t.view().named.configured).toBe(true);
+  });
+
+  it.each([
+    ["auth_failed", "the Edge permanently refused this connector: Unauthorized"],
+    ["retrying", "the Edge refused registration: bad secret"],
+    ["connecting", null],
+  ])("brings the previous token back when the new one stays %s after the gateway accepted it", async (state, lastError) => {
+    const h = harness();
+    await h.t.sync();
+    h.st.after = { state, lastError };
+    await expect(h.t.setNamedToken("NEW-TOKEN-VALUE")).rejects.toThrow(/previous token was restored/);
+    expect(h.st.token).toBe("TUNNEL-TOKEN-SECRET");
+    expect(h.st.calls.filter((c) => c.method.endsWith("configure")).at(-1)!.payload["token"]).toBe("TUNNEL-TOKEN-SECRET");
+  });
+
+  it.each([
+    ["ready", null],
+    ["waiting_for_remote_config", null],
+    ["retrying", "edge handshake timed out (UDP may be blocked)"],
+    ["retrying", "no Edge address could be resolved"],
+  ])("keeps the new token when it is %s (%s)", async (state, lastError) => {
+    const h = harness();
+    await h.t.sync();
+    h.st.after = { state, lastError };
+    await h.t.setNamedToken("NEW-TOKEN-VALUE");
+    expect(h.st.token).toBe("NEW-TOKEN-VALUE");
+  });
+
+  it("stores nothing when the first token is refused", async () => {
+    const h = harness({}, "");
+    h.st.refuse = "refused";
+    await expect(h.t.setNamedToken("FIRST-TOKEN")).rejects.toThrow();
+    expect(h.st.token).toBeUndefined();
+  });
+
+  it("deletes only after the impact is confirmed", async () => {
+    const h = harness();
+    await deleteTokenWithConfirm(async () => false, () => h.t.removeNamedToken());
+    expect(h.st.token).toBe("TUNNEL-TOKEN-SECRET");
+    await deleteTokenWithConfirm(async () => true, () => h.t.removeNamedToken());
+    expect(h.st.token).toBeUndefined();
   });
 });

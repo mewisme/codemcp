@@ -15,8 +15,9 @@ export class StatusBar implements vscode.Disposable {
   /** `lines` are extra facts for the tooltip (permission mode, running operations, approvals waiting). */
   update(s: Snapshot, lines: readonly string[] = []): void {
     const o = computeOverall(s);
-    const icon = o.severity === "ok" ? "$(plug)" : o.severity === "pending" ? "$(sync~spin)" : o.severity === "warn" ? "$(warning)" : "$(error)";
-    this.item.text = `${icon} ${t("common.codemcp_codemcp", { codemcp: o.label })}`;
+    const state = o.severity === "ok" ? "" : o.severity === "pending" ? "$(sync~spin) " : o.severity === "warn" ? "$(warning) " : "$(error) ";
+    // The brand glyph is contributed by the manifest (contributes.icons); the name stays as text, so the item reads without it.
+    this.item.text = `$(codemcp-brand) ${t("common.codemcp_codemcp", { codemcp: `${state}${o.label}` })}`;
     this.item.tooltip = [o.detail, ...lines].join("\n");
     this.item.backgroundColor =
       o.severity === "error" ? new vscode.ThemeColor("statusBarItem.errorBackground")

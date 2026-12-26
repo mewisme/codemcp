@@ -1,6 +1,7 @@
 // The Diagnostics and About pages.
 import { aboutRows, diagnosticsChecks, elapsed, fallbacks, gatewayVersionMismatch, healthWord, redactReport, type Check, type CheckId, type Health, type UiState } from "../models.js";
 import { t } from "../../i18n.js";
+import { channelBadge, channelFacts, type ChannelFact, type ChannelId } from "./channels.js";
 import { plain, plainFull } from "./copy.js";
 import { type Badge, type Block, type PageHead, type Row, type Tone } from "./blocks.js";
 
@@ -43,6 +44,24 @@ function groupRow(all: Check[], g: Group): Row | undefined {
   };
 }
 
+const TUNNEL_CHECK: Partial<Record<ChannelId, CheckId>> = { openai: "openai", named: "cloudflareNamed", quick: "cloudflareQuick" };
+
+/** The remote tunnels, counted by the state each one is really in; one row each, the same facts the other views show. */
+function tunnelRow(facts: ChannelFact[]): Row {
+  const title = t("presentation.diagnostics.remote_tunnels");
+  const failed = facts.find((f) => f.state === "blocked") ?? facts.find((f) => f.state === "degraded");
+  const detail = (f: ChannelFact): string | undefined => (f.detail === undefined ? undefined : plainFull(redactReport(f.detail)));
+  return {
+    id: "tunnels", icon: "cloud", title,
+    text: failed ? `${failed.name}: ${detail(failed) ?? failed.status}` : facts.map((f) => f.name).join(", "),
+    status: channelBadge(facts),
+    body: [{ t: "rows", label: title, items: facts.map((f): Row => {
+      const text = detail(f);
+      return { id: `tunnels.${TUNNEL_CHECK[f.id]}`, title: f.name, ...(text === undefined ? {} : { text }), status: { label: f.status, tone: f.tone, icon: f.icon }, go: f.open };
+    }) }],
+  };
+}
+
 export const diagnosticsHead = (): PageHead => ({
   buttons: [
     { label: t("presentation.pages_core.refresh"), icon: "refresh", action: "data.refresh" },
@@ -77,22 +96,26 @@ export function diagnostics(st: UiState): Block[] {
     { id: "workspace", icon: "folder", title: t("common.active_workspace"), members: ["workspace"], text: (c) => c.map(detailOf).join(" · ") },
   ];
   const optional: Group[] = [
-    { id: "tunnels", icon: "cloud", title: t("presentation.diagnostics.remote_tunnels"), members: ["openai", "cloudflareNamed", "cloudflareQuick"], text: (c) => c.map((x) => x.name).join(", ") },
     { id: "browser", icon: "browser", title: t("ui.models.browser_tools"), members: ["browser"], text: (c) => c.map(detailOf).join(" · "), word: (h) => (h === "connected" ? t("common.available") : undefined) },
   ];
   const rowsOf = (groups: Group[]): Row[] => groups.map((g) => groupRow(checks, g)).filter((r) => r !== undefined);
   const coreRows = rowsOf(core);
-  const optionalRows = rowsOf(optional);
+  const optionalRows = [tunnelRow(channelFacts(st).filter((f) => f.id !== "local")), ...rowsOf(optional)];
 
-  const tone: Tone = bad.some((c) => c.health === "blocked") ? "error" : bad.length ? "warn" : "ok";
+  // The headline speaks for the core; a failing optional service is named beside it, never mixed into the core's count.
+  const coreBad = bad.filter((c) => core.some((g) => g.members.includes(c.id)));
+  const optionalBad = bad.filter((c) => !coreBad.includes(c));
+  const tone: Tone = coreBad.some((c) => c.health === "blocked") ? "error" : coreBad.length ? "warn" : "ok";
+  const optionalNote = optionalBad.length ? t("presentation.diagnostics.optional_to_look_at", { names: optionalBad.map((c) => c.name).join(", ") }) : undefined;
   const blocks: Block[] = [{
     t: "status",
     status: {
       tone, icon: tone === "ok" ? "pass" : "warning",
-      label: bad.length ? t("presentation.pages.to_look_at", { issues: bad.length })
+      label: coreBad.length ? t("presentation.pages.to_look_at", { issues: coreBad.length })
         : coreRows.every((r) => r.status?.tone === "ok") ? t("presentation.diagnostics.core_services_are_connected") : t("presentation.pages.no_problems_found"),
     },
-    text: bad.length ? bad.map((c) => c.name).join(", ") : t("presentation.diagnostics.optional_connections_are_listed_separately"),
+    text: coreBad.length ? [coreBad.map((c) => c.name).join(", "), optionalNote].filter((x) => x !== undefined).join(". ")
+      : optionalNote ?? t("presentation.diagnostics.optional_connections_are_listed_separately"),
   }];
   if (bad.length) {
     blocks.push({ t: "heading", text: t("presentation.diagnostics.failures"), level: 2 }, { t: "rows", label: t("presentation.diagnostics.failures"), items: bad.map((c) => checkRow(c, `failure.${c.id}`)) });
@@ -100,7 +123,7 @@ export function diagnostics(st: UiState): Block[] {
     if (fb.length) blocks.push({ t: "heading", text: t("presentation.pages.expected_fallbacks"), level: 2 }, { t: "steps", label: t("presentation.pages.fallbacks"), items: fb });
   }
   blocks.push({ t: "heading", text: t("presentation.diagnostics.core_checks"), level: 2 }, { t: "rows", label: t("presentation.diagnostics.core_checks"), items: coreRows });
-  if (optionalRows.length) blocks.push({ t: "heading", text: t("presentation.diagnostics.optional_services"), level: 2 }, { t: "rows", label: t("presentation.diagnostics.optional_services"), items: optionalRows });
+  blocks.push({ t: "heading", text: t("presentation.diagnostics.optional_services"), level: 2 }, { t: "rows", label: t("presentation.diagnostics.optional_services"), items: optionalRows });
 
   blocks.push({ t: "heading", text: t("presentation.diagnostics.technical_details"), level: 2, link: { label: t("presentation.diagnostics.open_live_log"), icon: "output", route: "tools.activity" } });
   if (i) {

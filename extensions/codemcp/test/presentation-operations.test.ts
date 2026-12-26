@@ -276,15 +276,15 @@ describe("the Overview and the sidebar share one set of summaries", () => {
     const blocks = pageOf("overview", st, freshView()).blocks;
     expect(blocks.some((b) => b.t === "grid" || b.t === "metrics" || b.t === "banner")).toBe(false);
     expect(cards(blocks)).toHaveLength(1);
-    expect(cards(blocks)[0]?.button).toMatchObject({ route: "operations" });
+    expect(cards(blocks)[0]?.button).toMatchObject({ action: "ui.operation.tab", target: "approvals" });
     const all = rows(blocks);
     expect(all.filter((r) => r.id.startsWith("op.")).map((r) => r.go?.route)).toEqual(["operations", "operations"]);
     expect(all.find((r) => r.id === "permissions")).toMatchObject({ title: "Ask for Approval", go: { route: "permissions" } });
-    expect(all.find((r) => r.id === "local")?.go).toMatchObject({ route: "connections" });
+    expect(all.find((r) => r.id === "local")?.go).toMatchObject({ action: "ui.connections.tab", target: "local" });
     expect(all.find((r) => r.id === "runtimes")?.go).toMatchObject({ route: "runtimes" });
     expect(all.find((r) => r.id === "browser")?.go).toMatchObject({ route: "browser" });
     expect(menu(st)).toEqual(["workspace.pick", "workspace.deactivate"]);
-    expect(nextAction(st)).toMatchObject({ route: "operations", primary: true });
+    expect(nextAction(st)).toMatchObject({ action: "ui.operation.tab", target: "approvals", primary: true });
   });
   it("shows Activate here only once when this workspace is inactive", () => {
     const st = state({ snapshot: snap({ coordination: coord({ state: "none", role: "nobody" }) }) });

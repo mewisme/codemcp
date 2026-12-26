@@ -3,7 +3,8 @@
 
 export const TOKEN_SCOPES = ["read", "write", "execute", "network", "control"] as const;
 export type TokenScope = (typeof TOKEN_SCOPES)[number];
-export const TOKEN_CONNECTIONS = ["local", "remote"] as const;
+/** `remote` is the Quick Tunnel only; `named` (Cloudflare Named Tunnel) is its own grant that no token gets on its own. */
+export const TOKEN_CONNECTIONS = ["local", "remote", "named"] as const;
 export type TokenConnection = (typeof TOKEN_CONNECTIONS)[number];
 export const EXPIRY_PRESETS = ["24h", "7d", "30d"] as const;
 export type ExpiryPreset = (typeof EXPIRY_PRESETS)[number];

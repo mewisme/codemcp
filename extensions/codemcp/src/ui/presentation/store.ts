@@ -9,7 +9,8 @@ import { redactReport } from "../models.js";
 import { parseEndpoints } from "../backends.js";
 import type { CredentialIssue } from "../endpoint-credentials.js";
 import { PAGE_LIMIT, parseManagedAgent, parseManagedAgentPage, parseManagedStatus } from "../managed.js";
-import { parseClientList, parseGrantPage, parseOAuthStatus, PAGE_SIZE, type AuthChange, type OAuthTestResult } from "../oauth.js";
+import { parseClientList, parseGrantPage, parseOAuthStatus, PAGE_SIZE, type OAuthTestResult } from "../oauth.js";
+import { parseAuthSnapshot } from "../auth-policy.js";
 import { parseTokenList } from "../tokens.js";
 import { ACTIVITY_PAGE, TelegramClient } from "../telegram.js";
 import { loadPlanDetail, parsePlanList, parseSessions } from "../plans.js";
@@ -18,12 +19,12 @@ import type { Snapshot } from "../status.js";
 import type { TraceView } from "../trace-feed.js";
 import type { RuntimesFacts } from "../../workspace/runtimes-facts.js";
 
-export type Topic = "info" | "accounts" | "agents" | "work" | "changes" | "capabilities" | "trace" | "skills" | "memory" | "operations" | "policy" | "approvals" | "oauth" | "oauthGrants" | "oauthClients" | "tokens" | "managed" | "managedDetail" | "endpoints" | "runtimes" | "browserHub" | "logs" | "telegram" | "telegramAccounts" | "telegramFeatures" | "telegramNotifications" | "telegramActivity" | "plans" | "planDetail" | "planSessions";
-export const TOPICS: readonly Topic[] = ["info", "accounts", "agents", "work", "changes", "capabilities", "trace", "skills", "memory", "operations", "policy", "approvals", "oauth", "oauthGrants", "oauthClients", "tokens", "managed", "managedDetail", "endpoints", "runtimes", "browserHub", "logs", "telegram", "telegramAccounts", "telegramFeatures", "telegramNotifications", "telegramActivity", "plans", "planDetail", "planSessions"];
+export type Topic = "info" | "accounts" | "agents" | "work" | "changes" | "capabilities" | "trace" | "skills" | "memory" | "operations" | "policy" | "approvals" | "oauth" | "oauthGrants" | "oauthClients" | "tokens" | "authPolicy" | "managed" | "managedDetail" | "endpoints" | "runtimes" | "browserHub" | "logs" | "telegram" | "telegramAccounts" | "telegramFeatures" | "telegramNotifications" | "telegramActivity" | "plans" | "planDetail" | "planSessions";
+export const TOPICS: readonly Topic[] = ["info", "accounts", "agents", "work", "changes", "capabilities", "trace", "skills", "memory", "operations", "policy", "approvals", "oauth", "oauthGrants", "oauthClients", "tokens", "authPolicy", "managed", "managedDetail", "endpoints", "runtimes", "browserHub", "logs", "telegram", "telegramAccounts", "telegramFeatures", "telegramNotifications", "telegramActivity", "plans", "planDetail", "planSessions"];
 /** The topics that ask the gateway for Telegram facts (the gateway pushes `telegram.changed` when they may have changed). */
 export const TELEGRAM_TOPICS: readonly Topic[] = ["telegram", "telegramAccounts", "telegramFeatures", "telegramNotifications", "telegramActivity"];
 /** How often a visible topic is asked again (milliseconds). Nothing is polled while nothing shows it. */
-export const CADENCE: Record<Topic, number> = { agents: 3000, accounts: 5000, info: 5000, work: 5000, changes: 3000, capabilities: 15000, trace: 60000, skills: 15000, memory: 15000, operations: 3000, policy: 15000, approvals: 5000, oauth: 5000, oauthGrants: 5000, oauthClients: 5000, tokens: 5000, managed: 5000, managedDetail: 3000, endpoints: 2000, runtimes: 3000, browserHub: 3000, logs: 3000, telegram: 5000, telegramAccounts: 5000, telegramFeatures: 15000, telegramNotifications: 15000, telegramActivity: 5000, plans: 4000, planDetail: 3000, planSessions: 4000 };
+export const CADENCE: Record<Topic, number> = { agents: 3000, accounts: 5000, info: 5000, work: 5000, changes: 3000, capabilities: 15000, trace: 60000, skills: 15000, memory: 15000, operations: 3000, policy: 15000, approvals: 5000, oauth: 5000, oauthGrants: 5000, oauthClients: 5000, tokens: 5000, authPolicy: 5000, managed: 5000, managedDetail: 3000, endpoints: 2000, runtimes: 3000, browserHub: 3000, logs: 3000, telegram: 5000, telegramAccounts: 5000, telegramFeatures: 15000, telegramNotifications: 15000, telegramActivity: 5000, plans: 4000, planDetail: 3000, planSessions: 4000 };
 
 export interface StoreDeps {
   snapshot(): Snapshot;
@@ -66,8 +67,8 @@ type Data = {
   oauthGrants?: UiState["oauthGrants"]; oauthGrantsError?: string;
   oauthClients?: UiState["oauthClients"]; oauthClientsError?: string;
   tokens?: UiState["tokens"]; tokensError?: string;
+  authPolicy?: UiState["authPolicy"]; authPolicyError?: string;
   oauthTest?: OAuthTestResult;
-  authChange?: AuthChange;
   managed?: UiState["managed"]; managedError?: string;
   managedAgents?: UiState["managedAgents"]; managedAgentsError?: string;
   managedDetail?: UiState["managedDetail"]; managedDetailError?: string;
@@ -198,13 +199,6 @@ export class PresentationStore {
     this.emit(new Set<Topic | "snapshot">(["oauth"]));
   }
 
-  /** Shows the sign-in method change in progress or failed; `undefined` once the gateway has answered. */
-  setAuthChange(change: AuthChange | undefined): void {
-    if (change) this.data.authChange = change;
-    else delete this.data.authChange;
-    this.emit(new Set<Topic | "snapshot">(["oauth"]));
-  }
-
   /** A secret of an endpoint was stored, sent or failed to send: redraw what shows it. */
   noteEndpointSecrets(): void {
     this.emit(new Set<Topic | "snapshot">(["endpoints"]));
@@ -256,7 +250,7 @@ export class PresentationStore {
     this.ticket.set(topic, ticket);
     this.lastAsked.set(topic, this.d.now());
     const epoch = this.key();
-    const needsGateway = topic === "info" || topic === "accounts" || topic === "operations" || topic === "policy" || topic === "approvals" || topic === "oauth" || topic === "oauthGrants" || topic === "oauthClients" || topic === "tokens" || topic === "managed" || topic === "managedDetail" || topic === "endpoints" || topic === "planSessions" || TELEGRAM_TOPICS.includes(topic);
+    const needsGateway = topic === "info" || topic === "accounts" || topic === "operations" || topic === "policy" || topic === "approvals" || topic === "oauth" || topic === "oauthGrants" || topic === "oauthClients" || topic === "tokens" || topic === "authPolicy" || topic === "managed" || topic === "managedDetail" || topic === "endpoints" || topic === "planSessions" || TELEGRAM_TOPICS.includes(topic);
     if ((needsGateway && !attached) || (!needsGateway && !identity)) return;
     this.stats.fetches++;
     this.stats.byTopic[topic] = (this.stats.byTopic[topic] ?? 0) + 1;
@@ -295,6 +289,7 @@ export class PresentationStore {
       case "oauthGrants": return ["oauthGrants", "oauthGrantsError"];
       case "oauthClients": return ["oauthClients", "oauthClientsError"];
       case "tokens": return ["tokens", "tokensError"];
+      case "authPolicy": return ["authPolicy", "authPolicyError"];
       case "managed": return ["managed", "managedError", "managedAgents", "managedAgentsError"];
       case "managedDetail": return ["managedDetail", "managedDetailError"];
       case "endpoints": return ["endpoints", "endpointsError"];
@@ -330,6 +325,7 @@ export class PresentationStore {
       case "oauthGrants": return { oauthGrantsError: why };
       case "oauthClients": return { oauthClientsError: why };
       case "tokens": return { tokensError: why };
+      case "authPolicy": return { authPolicyError: why };
       case "managed": return { managedError: why };
       case "managedDetail": return { managedDetailError: why };
       case "endpoints": return { endpointsError: why };
@@ -416,6 +412,10 @@ export class PresentationStore {
       case "tokens": {
         const list = parseTokenList(await this.d.gateway("tokens.list", {}));
         return list ? { tokens: list } : { tokensError: "the gateway sent a list of bearer tokens this editor could not read" };
+      }
+      case "authPolicy": {
+        const policy = parseAuthSnapshot(await this.d.gateway("auth.status", {}));
+        return policy ? { authPolicy: policy } : { authPolicyError: "the gateway sent an authentication policy this editor could not read" };
       }
       case "managed": {
         const status = parseManagedStatus(await this.d.gateway("managed.status", {}));

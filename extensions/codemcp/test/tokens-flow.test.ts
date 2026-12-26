@@ -16,11 +16,11 @@ const SECRET = `cmcp_0123456789abcdef_${"f".repeat(64)}`;
 const token = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
   id: "tkn_00000000000a7d2a", name: "VS Code local", masked: "cmcp_00000000000a7d2a_••••", scopes: ["read"], connections: ["local"],
   createdAtUnixMs: NOW - DAY, expiresAtUnixMs: NOW + 14 * DAY, revokedAtUnixMs: null, lastUsedAtUnixMs: null, status: "active",
-  effective: { local: ["read"], remote: [] }, ...over,
+  effective: { local: ["read"], remote: [], named: [] }, ...over,
 });
 const list = (tokens: unknown[] = [token()], over: Record<string, unknown> = {}): TokenList => parseTokenList({
   tokens, nowUnixMs: NOW, scopes: ["read", "write", "execute", "network", "control"],
-  limits: { local: ["read", "write", "execute", "network", "control"], remote: ["read"] },
+  limits: { local: ["read", "write", "execute", "network", "control"], remote: ["read"], named: ["read"] },
   workspace: { active: true, mode: "ask", denied: [], ask: ["execute"] }, localHttp: { enabled: true, url: "http://127.0.0.1:1/mcp", auth: "bearer" },
   legacy: { accepted: true, lastUsedAtUnixMs: null }, storageError: null, ...over,
 })!;
@@ -114,14 +114,14 @@ describe("editing a token", () => {
 describe("lifecycle", () => {
   const tokens = list([
     token(),
-    token({ id: "tkn_00000000000019f0", name: "Test runner", status: "expired", expiresAtUnixMs: NOW - DAY, effective: { local: [], remote: [] } }),
-    token({ id: "tkn_000000000000dead", name: "Old", status: "revoked", revokedAtUnixMs: NOW - DAY, effective: { local: [], remote: [] } }),
+    token({ id: "tkn_00000000000019f0", name: "Test runner", status: "expired", expiresAtUnixMs: NOW - DAY, effective: { local: [], remote: [], named: [] } }),
+    token({ id: "tkn_000000000000dead", name: "Old", status: "revoked", revokedAtUnixMs: NOW - DAY, effective: { local: [], remote: [], named: [] } }),
   ]);
-  const acts = (i: Item) => i.actions?.map((a) => a.action);
+  const acts = (i: Item) => [i.actions?.map((a) => a.action), i.menu?.map((a) => a.action) ?? []];
 
   it("offers only what each status allows, with a masked id", () => {
     const shown = items(page(tokens).blocks);
-    expect(shown.map(acts)).toEqual([["ui.tokens.edit", "ui.tokens.revoke"], ["ui.tokens.edit", "ui.tokens.delete"], ["ui.tokens.delete"]]);
+    expect(shown.map(acts)).toEqual([[["ui.tokens.edit"], ["ui.tokens.revoke"]], [["ui.tokens.delete"], ["ui.tokens.edit"]], [["ui.tokens.delete"], []]]);
     expect(shown[0]?.meta?.[0]).toBe("…7d2a");
   });
 

@@ -5,6 +5,7 @@ import type { ActionId, Button, Route } from "./actions.js";
 import type { DialogAnswer, DialogHostMessage } from "../dialog-types.js";
 import type { TokenEditorModel } from "./tokens-page.js";
 import type { TokenSave } from "../tokens-messages.js";
+import type { AuthSave } from "../auth-policy-messages.js";
 import type { RoutingMessage, RoutingResult, RoutingView } from "../routing/types.js";
 import type { EndpointMessage } from "../endpoint-messages.js";
 import type { Family } from "../backends.js";
@@ -41,6 +42,8 @@ export interface Row {
   /** A quiet word at the right end (where the row leads). */
   aside?: string;
   button?: Button;
+  /** More actions at the right end, after `button` (update and remove a stored secret). */
+  buttons?: Button[];
   /** A choice list at the right end (the bot language); choosing sends its action with the value as target. */
   picker?: Picker;
   /** An on/off switch at the right end, for a choice that applies at once; flipping it sends the action. */
@@ -88,6 +91,19 @@ export interface GridRow {
   actions?: Button[];
 }
 
+/** The authentication switches as the gateway has them saved; unsaved flips live on the page. */
+export interface AuthPolicyModel {
+  revision: number;
+  saved: { requireAuth: boolean; oauth: boolean; bearer: boolean };
+  /** Counts the host's answers to Save, so the page knows when to settle its draft. */
+  attempt: number;
+  /** The last Save was not confirmed: the draft stays. */
+  declined?: true;
+  error?: string;
+  /** Why authentication cannot be turned off now. */
+  offBlockers: { key: string; text: string }[];
+}
+
 export type Block =
   /** Level 2 is a small section label (with an optional link at its right end); level 3 is a title inside a section. */
   | { t: "heading"; text: string; level: 2 | 3; link?: Button }
@@ -124,7 +140,7 @@ export type Block =
   | { t: "terms"; items: { term: string; text: string }[] }
   | { t: "table"; label: string; head: string[]; rows: (string | Cell)[][] }
   | { t: "grid"; label: string; head: string[]; rows: GridRow[]; /** Index of the column to emphasise (the current one). */ highlightCol?: number; /** Disable pagination for concise reference inventories; all rows are displayed. */ pagination?: boolean; empty?: { title: string; text: string }; /** Density hint for shorter grids; both compact and regular grids keep readable column minimums and horizontal scroll. */ compact?: boolean; /** Prefer roomier one-line columns for log-like data (all table cells remain on one line). */ nowrap?: boolean; /** The rows are only the newest part of a longer list the host keeps: `total` rows exist, and `more` is sent when the person pages past what is loaded. Filtering and sorting belong to the host then (the grid offers neither). */ remote?: { total: number; more: Button }; /** Rows whose cell in column `col` is one of `values` start hidden by that column's filter; the person can show them again. */ hideByDefault?: { col: number; values: string[] } }
-  | { t: "radios"; label: string; hint?: string; action: ActionId; /** A choice is being applied by the host: nothing can be chosen until it answers. */ busy?: true; items: { id: string; label: string; text: string; checked: boolean; /** Said at the end of the row ("In use", "Switching…"). */ status?: Badge }[] }
+  | { t: "authPolicy"; policy: AuthPolicyModel }
   | { t: "search"; label: string; value: string }
   /** The create or edit form of a managed bearer token; never carries a secret. */
   | { t: "tokenEditor"; editor: TokenEditorModel }
@@ -159,13 +175,20 @@ export interface NavGroup { id: NavGroupId; label: string; icon: string; descrip
 export interface FindEntry { id: string; group: NavGroupId; trail: string[]; title: string; text: string; route: Route; action?: ActionId; target?: string }
 
 /** One line of the activity panel; `route` is the page that explains or changes it. */
-export interface ActivityRow { id: "gateway" | "workspace" | "mode" | "connection" | "auth" | "running" | "decisions"; label: string; value: string; detail?: string; tone: Tone; icon: string; route: Route }
+export interface ActivityRow {
+  id: "gateway" | "workspace" | "mode" | "local" | "openai" | "named" | "quick" | "auth" | "running" | "decisions";
+  label: string; value: string; detail?: string; tone: Tone; icon: string; route: Route;
+  /** Picks the tab of `route` this line is about; sent after the navigation. */
+  action?: ActionId; target?: string;
+  /** Set on the first row of a group: its heading and the link that manages the group. */
+  section?: { label: string; link: Button };
+}
 /** The header's status chip and the panel it opens. */
 export interface Activity {
   trigger: { status: string; tone: Tone; icon: string };
   /** Set while the permission mode is elevated: the warning stays on the closed chip. */
   elevated?: string;
-  /** Failures first. */
+  /** Fixed order; one row per connection channel, so a failing one never hides the others. */
   rows: ActivityRow[];
   /** Activate or reconcile, when this window does not hold a healthy workspace. */
   activate?: Button;
@@ -215,6 +238,7 @@ export type WebviewMessage =
   | FormCancel
   | FormPick
   | TokenSave
+  | AuthSave
   | DialogAnswer
   | RoutingMessage
   | EndpointMessage;

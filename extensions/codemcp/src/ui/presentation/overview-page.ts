@@ -1,10 +1,10 @@
 // The Overview page: what needs the reader first, then what is running, how the workspace is reached and what it runs on.
 import { redactReport, type UiState } from "../models.js";
 import { t } from "../../i18n.js";
-import { type Button } from "./actions.js";
 import { plain, plainFull } from "./copy.js";
 import { type Block, type PageHead, type Row } from "./blocks.js";
-import { agentSummaries, browserSummary, connectionSummaries, gatewaySummary, localSummary, modeWords, operationsView, policyView, readiness, workspaceSummary, type AgentSummary, type Summary } from "./selectors.js";
+import { agentSummaries, browserSummary, modeWords, operationsView, policyView, readiness, workspaceSummary, type AgentSummary, type Summary } from "./selectors.js";
+import { channelFacts } from "./channels.js";
 import { staleClientRows } from "./whats-new-page.js";
 import { badge, operationsStatus, runtimesStatus } from "./common.js";
 
@@ -51,11 +51,13 @@ export function overview(st: UiState): Block[] {
     const main = first.actions.find((a) => a.primary === true) ?? first.actions[0];
     // A failed gateway replaces the opening: cause in the headline and text, recovery as the buttons.
     const failed = first.id === "gateway" && r.tone === "error";
+    // "Activate here" already says the workspace is not active here: no badge or state dot repeats it.
+    const activation = main?.action === "workspace.activate";
     blocks.push({
-      t: "card", tone: first.tone, icon: first.icon,
+      t: "card", tone: first.tone, icon: activation ? "folder" : first.icon,
       title: failed ? r.headline : first.title,
       ...(first.detail ? { text: first.detail } : {}),
-      ...(first.id === "tasks-need-you" ? {} : { status: badge(first) }),
+      ...(first.id === "tasks-need-you" || activation ? {} : { status: badge(first) }),
       ...(main ? { button: main } : {}),
       ...(first.actions.length > 1 ? { buttons: first.actions.filter((a) => a !== main).map((a) => ({ ...a, primary: false })) } : {}),
     });
@@ -129,22 +131,12 @@ function accessRows(st: UiState): Row[] {
     text: pv.state === "ready" ? pv.meaning : modeWords(pv),
     aside: t("common.permissions"), go: { label: t("common.permissions"), route: "permissions" },
   }];
-  const to: Button = { label: t("presentation.connections_page.connections"), route: "connections" };
-  const gw = gatewaySummary(st.snapshot);
-  const local = localSummary(st.snapshot, gw);
-  const on = local.health === "connected";
-  rows.push({
-    id: "local", icon: "link", title: local.title,
-    text: on ? t("presentation.overview.only_clients_on_this_machine") : (local.detail ?? local.status),
-    ...(on ? {} : { status: badge(local) }),
-    aside: to.label, go: to,
-  });
-  // Remote transports are listed only while they are in use or failing: with one on, "this machine only" is not the whole story.
-  if (st.snapshot.link.state === "attached") {
-    for (const c of connectionSummaries(st.snapshot)) {
-      if (c.id === "local" || (c.health !== "connected" && c.health !== "degraded" && c.health !== "blocked")) continue;
-      rows.push({ id: c.id, icon: c.icon, title: c.title, ...(c.detail ? { text: c.detail } : {}), status: badge(c), aside: to.label, go: to });
-    }
+  // Local is always listed; remote channels only while they are in use or failing: with one on, "this machine only" is not the whole story.
+  for (const c of channelFacts(st)) {
+    const local = c.id === "local";
+    if (!local && (c.state === "off" || c.state === "unconfigured" || c.state === "unavailable")) continue;
+    const text = local ? (c.state === "active" ? t("presentation.overview.only_clients_on_this_machine") : (c.detail ?? c.status)) : c.detail;
+    rows.push({ id: c.summaryId, icon: local ? "link" : "cloud", title: c.name, ...(text ? { text } : {}), status: { label: c.status, tone: c.tone, icon: c.icon }, go: c.open });
   }
   return rows;
 }
@@ -170,7 +162,7 @@ function environmentRows(st: UiState): Row[] {
     },
     {
       id: "browser", icon: "browser", title: t("common.browser"), text: browserText.join(" · "),
-      ...(browser.health === "connected" ? {} : { status: badge(browser) }),
+      status: badge(browser),
       go: { label: t("common.details"), route: "browser" },
     },
   ];

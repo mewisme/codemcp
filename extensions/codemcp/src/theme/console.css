@@ -111,6 +111,30 @@ button.cc-row-hit { padding: 0; border: 0; background: transparent; color: inher
 .cc-row-aside { color: var(--ds-text-3); font-size: var(--ds-text-s); }
 .cc-row-button { position: relative; z-index: 1; }
 .cc-row-chevron { flex: none; color: var(--ds-text-3); font-size: 14px; }
+.cc-row-status { min-width: 0; margin-inline-start: auto; }
+.cc-row-status ~ .cc-row-end, .cc-row-status ~ .cc-row-chevron, .cc-row-end ~ .cc-row-chevron { margin-inline-start: 0; }
+.cc-row-copy + .cc-row-chevron { margin-inline-start: auto; }
+
+/* One grid per group of rows: content takes the flexible track; state, actions and the chevron each get one shared track,
+   so they line up down the group. A track nobody uses collapses. Without subgrid the flex rows above stay. */
+@supports (grid-template-columns: subgrid) {
+  .cc-rows { display: grid; grid-template-columns: [lead] auto [tile] auto [copy] minmax(0, 1fr) [status] auto [end] auto [chevron] auto; container: rows / inline-size; }
+  .cc-rows > * { grid-column: 1 / -1; }
+  .cc-rows > .cc-row { display: grid; grid-template-columns: subgrid; column-gap: 0; row-gap: 6px; }
+  .cc-row > :is(.cc-row-lead, .cc-tile, .cc-row-copy, .cc-row-status, .cc-row-end, .cc-row-chevron) { grid-row: 1; margin-inline: 0; }
+  .cc-row > .cc-row-lead { grid-column: lead; margin-inline-end: 12px; }
+  .cc-row > .cc-tile { grid-column: tile; margin-inline-end: 12px; }
+  .cc-row > .cc-row-copy { grid-column: copy; }
+  .cc-row > .cc-row-status { grid-column: status; justify-self: start; margin-inline-start: 16px; }
+  .cc-row > .cc-row-end { grid-column: end; justify-self: end; margin-inline-start: 16px; }
+  .cc-row > .cc-row-chevron { grid-column: chevron; justify-self: end; margin-inline-start: 12px; }
+  .cc-row > .cc-row-body { grid-column: 1 / -1; }
+  /* A narrow group keeps the state under its object. */
+  @container rows (max-width: 520px) {
+    .cc-row > .cc-row-status { grid-column: copy; grid-row: 2; margin-inline-start: 0; }
+    .cc-row > :is(.cc-row-end, .cc-row-chevron) { grid-row: 1 / span 2; }
+  }
+}
 
 /* ---------- Raised panel ---------- */
 .cc-card { margin: 4px 0 14px; padding: 14px 20px; border: 1px solid transparent; border-radius: var(--ds-radius-l); background: var(--ds-surface-1); }
@@ -170,6 +194,21 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .cc-card { border-co
 .cc-list [data-slot="item-description"] { font-size: var(--ds-text-s); line-height: 1.5; color: var(--ds-text-3); }
 @container row (max-width: 500px) { .cc-list [data-slot="item-actions"] { margin-inline-start: 0; } }
 .cc-list-tiles { grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr)); column-gap: 24px; }
+.cc-item-status { min-width: 0; margin-inline-start: auto; }
+.cc-list .cc-item-status ~ [data-slot="item-actions"] { margin-inline-start: 0; }
+/* Lists align like row groups. Tiles and the action cards keep their own layout. */
+@supports (grid-template-columns: subgrid) {
+  .cc-list:not(.cc-list-tiles, [data-actions="card"]) { grid-template-columns: [copy] minmax(0, 1fr) [status] auto [end] auto; container: list / inline-size; }
+  .cc-list:not(.cc-list-tiles, [data-actions="card"]) > [data-slot="item"] { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; column-gap: 0; }
+  .cc-list:not(.cc-list-tiles, [data-actions="card"]) > [data-slot="item"] > [data-slot="item-content"] { grid-column: copy; grid-row: 1; }
+  .cc-list > [data-slot="item"] > .cc-item-status { grid-column: status; grid-row: 1; justify-self: start; margin-inline-start: 16px; }
+  .cc-list:not(.cc-list-tiles, [data-actions="card"]) > [data-slot="item"] > [data-slot="item-actions"] { grid-column: end; grid-row: 1; justify-self: end; margin-inline-start: 16px; }
+  .cc-list:not(.cc-list-tiles, [data-actions="card"]) > [data-slot="item"] > .cc-item-section { grid-column: 1 / -1; }
+  @container list (max-width: 520px) {
+    .cc-list > [data-slot="item"] > .cc-item-status { grid-column: copy; grid-row: 2; margin-inline-start: 0; }
+    .cc-list:not(.cc-list-tiles, [data-actions="card"]) > [data-slot="item"] > [data-slot="item-actions"] { grid-row: 1 / span 2; }
+  }
+}
 .cc-empty { display: grid; justify-items: center; gap: 4px; margin: 12px 0; padding: 24px 16px; text-align: center; }
 .cc-empty-title { font-weight: 600; }
 .cc-empty-text { max-width: 52ch; margin: 0; color: var(--ds-text-3); font-size: var(--ds-text-s); line-height: 1.55; overflow-wrap: anywhere; }
@@ -426,24 +465,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .cc-alert { border-c
   .cc-setting-info-popover { width: min(26rem, calc(100vw - 28px)); }
 }
 
-/* ---------- Choices (permission and configuration radio lists) ---------- */
-.cc-choice-fieldset { min-width: 0; margin: 14px 0 20px; padding: 0; border: 0; }
-.cc-choice-fieldset > legend { margin-bottom: 6px; padding: 0; }
-.cc-choice-hint { margin: 0 0 10px; color: var(--ds-text-3); font-size: var(--ds-text-s); line-height: 1.6; }
-.cc-choice-list { display: grid; border: 1px solid var(--ds-line); border-radius: var(--ds-radius-l); overflow: hidden; }
-.cc-choice-list > * + * { border-top: 1px solid var(--ds-line); }
-.cc-choice-option { display: flex; align-items: flex-start; gap: 10px; min-width: 0; padding: 10px 14px; transition: background-color var(--ds-motion); }
-.cc-choice-option:hover { background: var(--ds-hover); }
-.cc-choice-selected { background: var(--ds-selected); box-shadow: inset 2px 0 0 var(--ds-accent); }
-/* The whole row is the label's hit target, and keyboard focus rings the whole row. */
-.cc-choice-option { position: relative; }
-.cc-choice-label::after { content: ""; position: absolute; inset: 0; }
-.cc-choice-option:has(:focus-visible) { outline: 2px solid var(--ds-focus); outline-offset: -2px; }
-.cc-choice-option :focus-visible { outline: none; box-shadow: none; }
-.cc-choice-option [data-slot="radio-group-item"] { position: relative; z-index: 1; }
-.cc-choice-label { display: grid; flex: 1; gap: 2px; min-width: 0; font-weight: 400; line-height: 1.5; cursor: pointer; }
-.cc-choice-label span { overflow-wrap: anywhere; }
-
 /* ---------- Decision pages (approval, consent, rebind, pairing) ---------- */
 .cc-decision-page { font-size: var(--ds-text-m); background: var(--ds-bg); }
 .cc-decision-content { width: 100%; max-width: 760px; margin-inline: auto; padding: 20px 24px; }
@@ -463,15 +484,15 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .cc-alert { border-c
 .cc-shell :is(.cc-number-stepper [data-slot="button"], .cc-form-segmented [data-slot="toggle-group-item"], .cc-disclosure-row, .cc-tabs [data-slot="tabs-trigger"], .cm-code-body):focus-visible { outline-offset: -2px; }
 
 /* ---------- High contrast and forced colours: selection is an outline, never only a fill ---------- */
-body:is(.vscode-high-contrast, .vscode-high-contrast-light) :is(.cc-nav-link[aria-current="page"], .cc-settings-nav button[aria-current="page"], .cc-choice-selected, .cc-segments [data-state="on"], .cc-form-segmented [data-state="on"], .cc-list [data-slot="item"]:has([aria-current="true"])) {
+body:is(.vscode-high-contrast, .vscode-high-contrast-light) :is(.cc-nav-link[aria-current="page"], .cc-settings-nav button[aria-current="page"], .cc-segments [data-state="on"], .cc-form-segmented [data-state="on"], .cc-list [data-slot="item"]:has([aria-current="true"])) {
   outline: 1px solid var(--vscode-contrastActiveBorder, var(--ds-focus));
   outline-offset: -1px;
 }
 @media (forced-colors: active) {
-  .cc-nav-link[aria-current="page"], .cc-choice-selected, .cc-shell [data-state="on"] { outline: 1px solid Highlight; outline-offset: -1px; }
+  .cc-nav-link[aria-current="page"], .cc-shell [data-state="on"] { outline: 1px solid Highlight; outline-offset: -1px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .cc-feature-card, .cc-nav-link, .cc-header-chip, .cc-choice-option, .cc-form-segmented [data-slot="toggle-group-item"] { transition: none; }
+  .cc-feature-card, .cc-nav-link, .cc-header-chip, .cc-form-segmented [data-slot="toggle-group-item"] { transition: none; }
 }
 
 /* Disclosure drawn as a list row (one line per backend). */

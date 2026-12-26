@@ -1,12 +1,13 @@
 // The header's status chip and the panel anchored to it. The chip never navigates: it opens what the gateway, workspace,
 // permissions, connections and pending work look like now, with a link to the page behind each line.
 import * as React from "react";
-import type { Activity } from "@/ui/presentation/blocks";
-import type { Route } from "@/ui/presentation/actions";
+import type { Activity, ActivityRow } from "@/ui/presentation/blocks";
+import type { Button, Route } from "@/ui/presentation/actions";
 import { t } from "@/lib/i18n";
 import { cn } from "cn";
 import { Icon } from "@/components/app/icon";
 import { press } from "@/components/app/press";
+import { send } from "@/lib/bridge";
 import { TONE_TEXT, toneOf } from "@/components/app/tone";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import "@/theme/activity.css";
@@ -24,7 +25,7 @@ export function ActivityTrigger({ activity, iconOnly, ...props }: { activity: Ac
   );
 }
 
-export function ActivityPanel({ activity, onClose, onNavigate }: { activity: Activity; onClose: () => void; onNavigate: (label: string, route: Route) => void }) {
+export function ActivityPanel({ activity, onClose, onNavigate }: { activity: Activity; onClose: () => void; onNavigate: (to: Button | ActivityRow) => void }) {
   return (
     <>
       <div className="cc-activity-head">
@@ -33,13 +34,24 @@ export function ActivityPanel({ activity, onClose, onNavigate }: { activity: Act
       </div>
       <ul className="cc-activity-rows">
         {activity.rows.map((r) => (
-          <li key={r.id} data-tone={r.tone}>
-            <button type="button" data-key={`activity:${r.id}`} onClick={() => onNavigate(r.label, r.route)}>
-              <span className="cc-activity-label">{r.label}</span>
-              <span className={cn("cc-activity-value", r.tone !== "neutral" && TONE_TEXT[toneOf(r.tone)])}><Icon name={r.icon} /><span>{r.value}</span></span>
-              {r.detail ? <span className="cc-activity-detail">{r.detail}</span> : null}
-            </button>
-          </li>
+          <React.Fragment key={r.id}>
+            {r.section ? (
+              <li className="cc-activity-section">
+                <span>{r.section.label}</span>
+                <button type="button" data-key="activity:manage" onClick={() => onNavigate(r.section!.link)}>
+                  {r.section.link.icon ? <Icon name={r.section.link.icon} /> : null}{r.section.link.label}
+                </button>
+              </li>
+            ) : null}
+            <li data-tone={r.tone}>
+              <button type="button" data-key={`activity:${r.id}`} onClick={() => onNavigate(r)}>
+                <span className="cc-activity-label">{r.label}</span>
+                <span className={cn("cc-activity-value", r.tone !== "neutral" && TONE_TEXT[toneOf(r.tone)])}><Icon name={r.icon} /><span>{r.value}</span></span>
+                <span className="cc-activity-chevron" aria-hidden="true"><Icon name="chevron-right" /></span>
+                {r.detail ? <span className="cc-activity-detail">{r.detail}</span> : null}
+              </button>
+            </li>
+          </React.Fragment>
         ))}
       </ul>
       {activity.activate ? (
@@ -49,7 +61,7 @@ export function ActivityPanel({ activity, onClose, onNavigate }: { activity: Act
       ) : null}
       <div className="cc-activity-links">
         {activity.links.map((l) => (
-          <button key={l.route} type="button" data-key={`activity-link:${l.route}`} onClick={() => onNavigate(l.label, l.route!)}>
+          <button key={l.route} type="button" data-key={`activity-link:${l.route}`} onClick={() => onNavigate(l)}>
             {l.icon ? <Icon name={l.icon} /> : null}{l.label}
           </button>
         ))}
@@ -63,17 +75,19 @@ export function ActivityChip({ activity, iconOnly, route }: { activity: Activity
   const [open, setOpen] = React.useState(false);
   // Opening another page hands the focus to its heading; the panel must not take it back to the chip when it closes.
   const leaving = React.useRef(false);
-  const navigate = (label: string, to: Route): void => {
-    leaving.current = to !== route;
+  const navigate = (to: Button | ActivityRow): void => {
+    leaving.current = to.route !== route;
     setOpen(false);
-    press({ label, route: to });
+    press({ label: to.label, route: to.route! });
+    // The tab follows the navigation; `press` would drop it as a double click.
+    if (to.action !== undefined && to.target !== undefined) send({ type: "action", action: to.action, target: to.target });
   };
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <ActivityTrigger activity={activity} iconOnly={iconOnly} />
       </PopoverTrigger>
-      <PopoverContent align="end" sideOffset={6} collisionPadding={8} className="cc-activity" aria-labelledby="activity-title"
+      <PopoverContent align="end" sideOffset={6} collisionPadding={12} className="cc-activity" aria-labelledby="activity-title"
         onCloseAutoFocus={(e) => { if (leaving.current) { leaving.current = false; e.preventDefault(); } }}>
         <ActivityPanel activity={activity} onClose={() => setOpen(false)} onNavigate={navigate} />
       </PopoverContent>

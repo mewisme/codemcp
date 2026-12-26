@@ -9,7 +9,7 @@ import type { FieldKind, FieldOption, FieldValue, Impact } from "./types.js";
 
 export const FORM_SCHEMA_VERSION = 1;
 
-export type SecretId = "openai.apiKey" | "cloudflare.named.token" | "telegram.botToken";
+export type SecretId = "openai.apiKey" | "telegram.botToken";
 
 export type Storage =
   | { kind: "config"; /** Key under the `codemcp.` section. */ key: string; /** Declared `scope: machine`: only the user level counts, a workspace value is never written or read. */ machine: boolean; default: FieldValue }
@@ -115,7 +115,6 @@ export const FIELDS: readonly FieldDef[] = [
   { id: "localHttp.enabled", kind: "boolean", get label() { return t("forms.registry.local_mcp_over_http"); }, get help() { return t("forms.registry.a_loopback_only_endpoint_protected_by"); }, storage: config("localHttp.enabled", false), impact: "live" },
 
   { id: "cloudflare.named.enabled", kind: "boolean", get label() { return t("forms.registry.connect_the_cloudflare_named_tunnel"); }, get help() { return t("forms.registry.the_gateway_connects_to_cloudflare_itself"); }, storage: config("cloudflare.named.enabled", false), impact: "reconnect" },
-  { id: "cloudflare.named.token", kind: "secret", get label() { return t("forms.registry.tunnel_token"); }, get help() { return t("forms.registry.the_run_token_of_your_named"); }, storage: { kind: "secret", secret: "cloudflare.named.token" }, impact: "reconnect", maxLength: 4096 },
   { id: "cloudflare.named.hostname", kind: "text", get label() { return t("forms.registry.public_hostname"); }, get help() { return t("forms.registry.the_hostname_of_the_public_route"); }, storage: config("cloudflare.named.hostname", ""), impact: "reconnect", maxLength: 253, placeholder: "mcp.example.com", check: (v) => (asString(v).trim() === "" || HOSTNAME.test(asString(v).trim()) ? undefined : t("forms.registry.enter_a_hostname_only_such_as")) },
   { id: "cloudflare.named.authMode", kind: "select", get label() { return t("forms.registry.who_may_call"); }, get help() { return t("forms.registry.access_cloudflare_access_verifies_every_caller"); }, storage: config("cloudflare.named.authMode", "access"), impact: "reconnect", options: [{ value: "access", get label() { return t("forms.registry.cloudflare_access"); } }, { value: "oauth", get label() { return t("forms.registry.oauth"); } }] },
   { id: "cloudflare.named.teamDomain", kind: "text", get label() { return t("forms.registry.access_team_domain"); }, get help() { return t("forms.registry.your_cloudflare_access_team_domain_team"); }, storage: config("cloudflare.named.teamDomain", ""), impact: "reconnect", maxLength: 253, placeholder: "team.cloudflareaccess.com", showWhen: { field: "cloudflare.named.authMode", equals: "access" }, check: (v) => (asString(v).trim() === "" || TEAM_DOMAIN.test(asString(v).trim()) ? undefined : t("forms.registry.use_team_cloudflareaccess_com")) },
@@ -146,8 +145,8 @@ export const FORMS: readonly FormDef[] = [
     id: "connection.named", get title() { return t("common.cloudflare_named_tunnel"); }, confirms: [
       { field: "cloudflare.named.enabled", when: (from, to) => to === true && from !== true, get title() { return t("ui.activate.enable_the_cloudflare_named_tunnel"); }, detail: () => t("ui.activate.a_cloudflare_named_tunnel_publishes_this"), get button() { return t("ui.activate.enable_named_tunnel"); } },
     ],
-    fields: ["cloudflare.named.token", "cloudflare.named.hostname", "cloudflare.named.authMode", "cloudflare.named.teamDomain", "cloudflare.named.audience", "cloudflare.named.allowedCallers", "cloudflare.named.scopes", "cloudflare.named.allowedOrigins", "cloudflare.named.enabled"],
-    get description() { return t("forms.registry.token_hostname_and_who_may_call"); },
+    fields: ["cloudflare.named.hostname", "cloudflare.named.authMode", "cloudflare.named.teamDomain", "cloudflare.named.audience", "cloudflare.named.allowedCallers", "cloudflare.named.scopes", "cloudflare.named.allowedOrigins", "cloudflare.named.enabled"],
+    get description() { return t("forms.registry.hostname_and_who_may_call"); },
   },
   {
     id: "telegram.config", get title() { return t("forms.registry.telegram_bot_token"); }, fields: ["telegram.botToken"], confirms: [],

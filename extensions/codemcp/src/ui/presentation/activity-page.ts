@@ -12,6 +12,7 @@ import { plain } from "./copy.js";
 import { logOf, openLogButton } from "./logs-blocks.js";
 import { clip } from "./managed-page.js";
 import { codeCell, foldLiterals } from "./code-mode.js";
+import { changeWire } from "./wire-ids.js";
 
 const SHOWN_EXCERPT = 4096;
 
@@ -288,7 +289,7 @@ function changes(st: UiState, d: NonNullable<TraceView["detail"]>): Block[] {
     return blocks;
   }
   for (const r of recs) {
-    blocks.push({ t: "list", label: t("presentation.activity_page.changed_files"), items: r.files.slice(0, 50).map((f) => ({ id: `${r.id}:${f.root}:${f.path}`, title: plain(f.path, 100), subtitle: t("presentation.activity_page.kind_added_removed_value", { kind: f.kind, added: f.added, removed: f.removed, value: f.verified ? t("presentation.activity_page.verified_on_disk") : f.saved ? t("presentation.activity_page.saved") : t("presentation.activity_page.not_saved") }), actions: [{ label: t("presentation.activity_page.open_comparison"), icon: "git-compare", action: "change.diff" as const, target: `${f.root}:${f.path}` }] })) });
+    blocks.push({ t: "list", label: t("presentation.activity_page.changed_files"), items: r.files.slice(0, 50).map((f) => ({ id: `${r.id}:${f.root}:${f.path}`, title: plain(f.path, 100), subtitle: t("presentation.activity_page.kind_added_removed_value", { kind: f.kind, added: f.added, removed: f.removed, value: f.verified ? t("presentation.activity_page.verified_on_disk") : f.saved ? t("presentation.activity_page.saved") : t("presentation.activity_page.not_saved") }), actions: [{ label: t("presentation.activity_page.open_comparison"), icon: "git-compare", action: "change.diff" as const, target: changeWire(f) }] })) });
   }
   return blocks;
 }

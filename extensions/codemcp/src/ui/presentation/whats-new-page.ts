@@ -2,10 +2,11 @@
 import type { Localized, ReleaseAction } from "../../releases.js";
 import { currentLanguage, t } from "../../i18n.js";
 import type { Snapshot } from "../status.js";
-import { actionRef } from "../whats-new.js";
+import { actionRef, actionWire } from "../whats-new.js";
 import type { Button, Route } from "./actions.js";
 import type { Block, PageHead, Row } from "./blocks.js";
 import { plain } from "./copy.js";
+import { clientWire } from "./wire-ids.js";
 
 const say = (text: Localized): string => text[currentLanguage()];
 
@@ -15,7 +16,7 @@ export function staleClientBlocks(s: Snapshot): Block[] {
     t: "banner", tone: "warn", icon: "debug-restart",
     title: t("presentation.whats_new.refresh_tools_of", { client: plain(c.label, 60) }),
     text: t("presentation.whats_new.refresh_then_enable_new_actions"),
-    actions: [{ label: t("presentation.whats_new.done"), icon: "check", action: "mcp.clientDismiss", target: c.principal }],
+    actions: [{ label: t("presentation.whats_new.done"), icon: "check", action: "mcp.clientDismiss", target: clientWire(c.principal) }],
   }));
 }
 
@@ -25,7 +26,7 @@ export function staleClientRows(s: Snapshot): Row[] {
     id: `client.${c.principal}`, icon: "link",
     title: t("presentation.whats_new.refresh_tools_of", { client: plain(c.label, 60) }),
     text: t("presentation.whats_new.refresh_then_enable_new_actions"),
-    button: { label: t("presentation.whats_new.mark_done"), icon: "check", action: "mcp.clientDismiss", target: c.principal },
+    button: { label: t("presentation.whats_new.mark_done"), icon: "check", action: "mcp.clientDismiss", target: clientWire(c.principal) },
   }));
 }
 
@@ -40,18 +41,21 @@ function split(text: string): { title: string; text?: string } {
 function openButton(version: string, action: ReleaseAction): Button | undefined {
   if (action.type === "note") return undefined;
   const label = t("presentation.whats_new.open");
-  return action.type === "openRoute" ? { label, route: action.params.route as Route } : { label, action: "release.run", target: actionRef(version, action) };
+  return action.type === "openRoute" ? { label, route: action.params.route as Route } : { label, action: "release.run", target: actionWire(version, action) };
 }
-
-const doneButton = (version: string, action: ReleaseAction): Button => ({ label: t("presentation.whats_new.mark_done"), icon: "check", action: "release.done", target: actionRef(version, action) });
 
 const ACTION_ICON: Record<ReleaseAction["type"], string> = { openSetting: "settings-gear", openRoute: "arrow-right", openDoc: "book", note: "info" };
 
-function actionRow(version: string, a: ReleaseAction, done: boolean): Row {
-  const base = { id: `release.${actionRef(version, a)}`, icon: ACTION_ICON[a.type], title: say(a.title) };
-  if (done) return { ...base, status: { label: t("presentation.whats_new.marked_done"), tone: "ok", icon: "pass-filled" } };
+function actionRow(version: string, a: ReleaseAction, done: boolean, saving: boolean, failed: boolean): Row {
   const go = openButton(version, a);
-  return { ...base, button: doneButton(version, a), ...(go ? { go } : {}) };
+  const base: Row = { id: `release.${actionRef(version, a)}`, icon: ACTION_ICON[a.type], title: say(a.title), ...(go ? { go } : {}) };
+  if (saving) return { ...base, status: { label: t("presentation.whats_new.saving"), tone: "neutral", icon: "sync~spin" } };
+  const action = done ? "release.undo" : "release.done";
+  const target = actionWire(version, a);
+  if (failed) return { ...base, status: { label: t("presentation.whats_new.not_saved"), tone: "error", icon: "error" }, button: { label: t("presentation.whats_new.retry"), icon: "refresh", action, target } };
+  return done
+    ? { ...base, status: { label: t("presentation.whats_new.marked_done"), tone: "ok", icon: "pass-filled" }, button: { label: t("presentation.whats_new.undo"), icon: "discard", action, target } }
+    : { ...base, button: { label: t("presentation.whats_new.mark_done"), icon: "check", action, target } };
 }
 
 export function whatsNewHead(s: Snapshot): PageHead | undefined {
@@ -62,10 +66,11 @@ export function whatsNewHead(s: Snapshot): PageHead | undefined {
 export function whatsNewBlocks(s: Snapshot): Block[] {
   const view = s.whatsNew;
   const stale = staleClientRows(s);
-  const needed = (rows: Row[]): Block[] => rows.length === 0 ? [] : [
-    { t: "heading", text: t("presentation.whats_new.action_needed"), level: 2 },
-    { t: "rows", label: t("presentation.whats_new.action_needed"), items: rows },
+  const counted = (title: string, rows: Row[]): Block[] => rows.length === 0 ? [] : [
+    { t: "heading", text: `${title} · ${rows.length}`, level: 2 },
+    { t: "rows", label: title, items: rows },
   ];
+  const needed = (rows: Row[]): Block[] => counted(t("presentation.whats_new.action_needed"), rows);
   const latest = view?.releases[0];
   if (!view || !latest) return [...needed(stale), { t: "text", text: t("presentation.whats_new.no_notes_for_this_version") }];
 
@@ -73,7 +78,6 @@ export function whatsNewBlocks(s: Snapshot): Block[] {
   const cloudflare = s.cloudflare !== undefined && (s.cloudflare.namedEnabled || s.cloudflare.quick.configured);
   const connections = { "openai-tunnel": openai, cloudflare, "local-http": s.localHttp?.enabled === true };
   const applies = (a: ReleaseAction): boolean => !a.when || a.when.connection.some((c) => connections[c]);
-  const isDone = (version: string, a: ReleaseAction): boolean => view.done.includes(actionRef(version, a));
 
   const lead = latest.highlights[0]!;
   // The one setting a release can change under the reader's feet: its action is offered beside the lead change.
@@ -81,24 +85,20 @@ export function whatsNewBlocks(s: Snapshot): Block[] {
   const leadParts = split(say(lead));
   const blocks: Block[] = [{
     t: "card", tone: "neutral", icon: "package", title: leadParts.title, ...(leadParts.text ? { text: leadParts.text } : {}),
-    ...(mode ? {
-      buttons: [
-        { label: t("presentation.whats_new.review_mode"), icon: "arrow-right", action: "release.run", target: actionRef(latest.version, mode) },
-        ...(isDone(latest.version, mode) ? [] : [{ ...doneButton(latest.version, mode), link: true }]),
-      ],
-    } : {}),
+    ...(mode ? { buttons: [{ label: t("presentation.whats_new.review_mode"), icon: "arrow-right", action: "release.run", target: actionWire(latest.version, mode) }] } : {}),
   }];
 
   const open: Row[] = [...stale];
   const finished: Row[] = [];
   for (const release of view.releases) {
     for (const a of release.actions) {
-      if (a === mode || !applies(a)) continue;
-      const done = isDone(release.version, a);
-      (done ? finished : open).push(actionRow(release.version, a, done));
+      if (!applies(a)) continue;
+      const key = actionRef(release.version, a);
+      const done = view.done.includes(key);
+      (done ? finished : open).push(actionRow(release.version, a, done, view.pending.includes(key), view.failed.includes(key)));
     }
   }
-  blocks.push(...needed(open));
+  blocks.push(...needed(open), ...counted(t("presentation.whats_new.marked_done"), finished));
 
   const highlight = (text: string, id: string): Row => ({ id, icon: "sparkle", ...split(text) });
   const rows = latest.highlights.slice(1).map((h, i) => highlight(say(h), `highlight.${latest.version}.${i + 1}`));
@@ -114,7 +114,6 @@ export function whatsNewBlocks(s: Snapshot): Block[] {
     const title = t("presentation.whats_new.version", { version: release.version });
     more.push({ t: "heading", text: title, level: 2 }, { t: "rows", label: title, items: release.highlights.map((h, i) => highlight(say(h), `highlight.${release.version}.${i}`)) });
   }
-  if (finished.length) more.push({ t: "rows", label: t("presentation.whats_new.marked_done"), items: finished });
   if (more.length) blocks.push({ t: "disclosure", summary: t("presentation.whats_new.more_changes"), blocks: more });
   return blocks;
 }

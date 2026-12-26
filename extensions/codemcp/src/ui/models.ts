@@ -6,8 +6,9 @@ import { computeOverall } from "./status.js";
 import type { ManagedAgent, ManagedAgentPage, ManagedStatus } from "./managed.js";
 import type { EndpointsState } from "./backends.js";
 import type { CredentialIssue } from "./endpoint-credentials.js";
-import type { AuthChange, ClientList, GrantPage, LocalAuth, OAuthStatus, OAuthTestResult } from "./oauth.js";
+import type { ClientList, GrantPage, LocalAuth, OAuthStatus, OAuthTestResult } from "./oauth.js";
 import type { TokenList } from "./tokens.js";
+import type { AuthSnapshot } from "./auth-policy.js";
 import type { AccountView, ActivityPage, FeaturesView, NotificationsView, PairingRequest, TelegramStatus } from "./telegram.js";
 import { t } from "../i18n.js";
 import type { RuntimesFacts } from "../workspace/runtimes-facts.js";
@@ -284,8 +285,9 @@ export interface UiState {
   tokensError?: string | undefined;
   /** The last Test connection result of this editor session; dropped when the gateway detaches. */
   oauthTest?: OAuthTestResult | undefined;
-  /** The sign-in method being applied, or the one that could not be. */
-  authChange?: AuthChange | undefined;
+  /** `auth.status`: the authentication policy and what each route accepts; the error is why it could not be read. */
+  authPolicy?: AuthSnapshot | undefined;
+  authPolicyError?: string | undefined;
   /** `managed.status`; the error is why it could not be read. */
   managed?: ManagedStatus | undefined;
   managedError?: string | undefined;

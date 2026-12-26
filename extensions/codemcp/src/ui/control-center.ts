@@ -18,12 +18,16 @@ import { ACTIVITY_TOPICS } from "./presentation/activity-status.js";
 import { detailShell, shellOf } from "./presentation/shell.js";
 import { decodeWebviewMessage } from "./presentation/protocol.js";
 import type { PresentationStore, Topic } from "./presentation/store.js";
-import { applyUi, knownTarget } from "./presentation/targets.js";
+import { applyUi, targetArg } from "./presentation/targets.js";
 import type { EndpointMessage } from "./endpoint-messages.js";
 import { FORM_OF_TAB, isConnTab } from "./presentation/connections-page.js";
+import { isOpTab } from "./presentation/pages-core.js";
+import { channelName, isMcpChannel, type CopyResult, type McpChannel } from "./presentation/mcp-url.js";
 import { isAuthTab } from "./presentation/oauth-page.js";
 import type { TokensView } from "./presentation/tokens-page.js";
 import { tokenErrorText, type TokensActionId, type TokensFlow } from "./tokens-flow.js";
+import { saveAuthPolicy, type AuthPolicyDeps, type AuthSaveOutcome } from "./auth-policy-flow.js";
+import type { AuthSave } from "./auth-policy-messages.js";
 import { isBackendsTab } from "./presentation/backends-page.js";
 import { isBrowserTab } from "./presentation/browser-page.js";
 import { isTelegramTab } from "./presentation/telegram-page.js";
@@ -62,6 +66,8 @@ export interface ControlCenterDeps {
   telegram: TelegramPairingSource;
   /** The Bearer tokens tab's buttons and form. */
   tokens: TokensFlow;
+  /** What saving the authentication switches calls; its confirmation is asked on this page. */
+  authPolicy: AuthPolicyDeps;
 }
 
 /** Where the Pairing section gets the live code and its QR picture. */
@@ -114,6 +120,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
   }
 
   private savingEndpoint = false;
+  private savingAuth = false;
 
   /** Opens or reveals the tab. `route` and `target` come from callers outside this class and are validated here. */
   open(route?: unknown, target?: unknown): void {
@@ -135,6 +142,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     if (this.route === "agents" && typeof target === "string") this.selectAgent(target);
     if (this.route === "managed" && typeof target === "string") this.selectManaged(target);
     if (this.route === "connections" && isConnTab(target)) this.view = { ...this.view, connTab: target };
+    if (this.route === "operations" && isOpTab(target)) this.view = { ...this.view, opTab: target };
     if (this.route === "backends" && isBackendsTab(target)) this.view = { ...this.view, backendsTab: target };
     if (this.route === "browser" && isBrowserTab(target)) this.view = { ...this.view, browserTab: target };
     if (this.route === "authentication" && isAuthTab(target)) this.view = { ...this.view, authTab: target };
@@ -309,6 +317,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
         this.post(false);
         return;
       case "form.submit": await this.submit(m); return;
+      case "auth.save": await this.saveAuth(m); return;
       case "token.save":
         await this.runTokens(() => this.d.tokens.save(m, this.view.tokens));
         return;
@@ -391,6 +400,22 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     }
   }
 
+  /** Saves the authentication switches: preview, the person's confirmation, then apply; the page hears how it ended. */
+  private async saveAuth(m: AuthSave): Promise<void> {
+    if (this.savingAuth) return;
+    this.savingAuth = true;
+    let outcome: AuthSaveOutcome;
+    try {
+      outcome = await runWithSurface(this.dialogs.surface, () => saveAuthPolicy(this.d.authPolicy, m, m.revision));
+    } finally { this.savingAuth = false; }
+    this.view = { ...this.view, authForm: {
+      attempt: (this.view.authForm?.attempt ?? 0) + 1,
+      ...(outcome.status === "declined" ? { declined: true as const } : {}),
+      ...(outcome.status === "failed" ? { error: outcome.error } : {}),
+    } };
+    this.post(true);
+  }
+
   /** Runs one operation of the tokens tab (its questions are asked on this page) and redraws with what the gateway now says. */
   private async runTokens(run: () => Promise<TokensView | undefined>): Promise<void> {
     try {
@@ -404,6 +429,18 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     this.post(true);
   }
 
+  /** The host resolves the address at this moment; the page only names the channel and hears whether it was written. */
+  private async copyUrl(channel: McpChannel): Promise<void> {
+    try {
+      const r = (await this.d.run("_codemcp.copyMcpUrl", channel)) as CopyResult;
+      if (r.ok) this.notice("info", t("ui.control_center.copied_the_mcp_url", { channel: channelName(channel) }));
+      else this.notice("error", t("ui.control_center.the_url_was_not_copied", { channel: channelName(channel), reason: r.reason }));
+    } catch (e) {
+      this.notice("error", t("ui.control_center.could_not_complete_that", { detail: e instanceof Error ? e.message : t("common.request_failed") }));
+    }
+    this.post(true);
+  }
+
   private async act(action: ActionId, target: string | undefined): Promise<void> {
     const spec = ACTIONS[action];
     const st = this.d.store.state();
@@ -414,11 +451,15 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
         return;
       }
       if (this.traceUi(spec.ui, target)) return;
+      if (spec.ui === "copy-mcp-url") { if (isMcpChannel(target)) await this.copyUrl(target); return; }
       if (spec.ui === "tokens") { await this.runTokens(() => this.d.tokens.act(action as TokensActionId, target, this.view.tokens)); return; }
       const next = applyUi(spec.ui, target, st, this.view);
       if (next) {
         this.view = next;
         if (spec.ui === "select-agent" || spec.ui === "filter-agents") this.route = "agents";
+        // Choosing a tab from elsewhere (a diagnostics row, the activity panel) also opens its page.
+        const tabRoute = spec.ui === "operation-tab" ? "operations" : spec.ui === "connections-tab" ? "connections" : undefined;
+        if (tabRoute !== undefined && this.route !== tabRoute) { this.route = tabRoute; this.show(); return; }
         if (spec.ui === "select-managed") { this.d.store.setManagedSelected(next.selectedManaged); await this.d.store.fetch(["managedDetail"]).catch(() => undefined); }
         if (spec.ui === "select-plan") { this.d.store.setPlanSelected(next.selectedPlan); this.show(); return; }
         if (spec.ui === "oauth-page") { this.d.store.setOAuthOffset(next.oauthOffset); await this.d.store.fetch(["oauthGrants"]).catch(() => undefined); }
@@ -435,8 +476,8 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     }
     let arg: string | undefined;
     if ("target" in spec) {
-      if (!target || !knownTarget(spec.target, spec.command, target, st)) { this.notice("error", t("ui.control_center.that_item_is_no_longer_available_2")); void this.d.store.fetch(topicsFor(this.route, this.view)); return; }
-      arg = target;
+      arg = target ? targetArg(spec.target, spec.command, target, st) : undefined;
+      if (arg === undefined) { this.notice("error", t("ui.control_center.that_item_is_no_longer_available_2")); void this.d.store.fetch(topicsFor(this.route, this.view)); return; }
     }
     try {
       await runWithSurface(this.dialogs.surface, () => (arg === undefined ? this.d.run(spec.command) : this.d.run(spec.command, arg)));

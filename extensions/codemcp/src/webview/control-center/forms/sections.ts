@@ -24,7 +24,7 @@ const sections: Record<string, readonly SectionSpec[]> = {
     { id: "credential", label: () => t("web.forms.sections.credentials"), fields: ["openai.apiKey"] },
   ],
   "connection.named": [
-    { id: "connection", label: () => t("web.forms.sections.tunnel"), fields: ["cloudflare.named.token", "cloudflare.named.hostname", "cloudflare.named.enabled"] },
+    { id: "connection", label: () => t("web.forms.sections.tunnel"), fields: ["cloudflare.named.hostname", "cloudflare.named.enabled"] },
     { id: "authentication", label: () => t("web.forms.sections.authentication"), fields: ["cloudflare.named.authMode", "cloudflare.named.teamDomain", "cloudflare.named.audience"] },
     { id: "access", label: () => t("web.forms.sections.access_policy"), fields: ["cloudflare.named.allowedCallers", "cloudflare.named.scopes", "cloudflare.named.allowedOrigins"] },
   ],

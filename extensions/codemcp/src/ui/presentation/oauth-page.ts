@@ -6,8 +6,10 @@ import { t } from "../../i18n.js";
 import type { UiState } from "../models.js";
 import { shown } from "../oauth-consent.js";
 import {
-  AUTH_MODES, identityLabel, MODE_LABELS, noAuthRisk, oauthTroubleshooting, PAGE_SIZE, scopeInfo, type AuthMode, type LocalAuth, type OAuthGrant, type OAuthStatus,
+  identityLabel, noAuthRisk, oauthTroubleshooting, PAGE_SIZE, scopeInfo, type LocalAuth, type OAuthGrant, type OAuthStatus,
 } from "../oauth.js";
+import { choiceOf, type AuthRoute, type AuthSnapshot } from "../auth-policy.js";
+import { blockerText, issueText, methodsText, routeName } from "./auth-text.js";
 import type { Button } from "./actions.js";
 import type { Badge, Block, Item, Row, Tone } from "./blocks.js";
 import { ago, integrationStateWord, plain } from "./copy.js";
@@ -47,7 +49,7 @@ export function ingressText(s: OAuthStatus): string {
   const when = s.tunnel !== undefined ? ` ${t("presentation.oauth_page.tunnel_tunnel", { tunnel: integrationStateWord(s.tunnel.state) })}` : "";
   switch (s.ingress) {
     case "named": return `${t("presentation.oauth_page.your_named_tunnel")}${when}`;
-    case "quick": return `${t("presentation.oauth_page.a_quick_tunnel_started_for_oauth")}${when}${t("presentation.oauth_page.development_only_the_address_changes_on")}`;
+    case "quick": return `${t("presentation.oauth_page.a_quick_tunnel_started_for_oauth")}${when}${t("presentation.oauth_page.the_address_changes_on_every_restart")}`;
     case "manual": return t("presentation.oauth_page.your_own_https_url_you_route");
     case "auto": return t("presentation.oauth_page.chosen_automatically_your_named_tunnel_in");
   }
@@ -67,28 +69,6 @@ export function oauthView(st: UiState): OAuthView {
   if (!s) return { state: "unknown", badge: st.oauthError ? fixed(t("common.unavailable"), "warn", "warning") : fixed(t("common.checking"), "neutral", "sync"), copyBlocked: copyBlockedReason(undefined) ?? t("presentation.oauth_page.unavailable"), pending: 0 };
   const blocked = copyBlockedReason(s);
   return { state: "known", badge: oauthBadge(s), status: s, ...(blocked !== undefined ? { copyBlocked: blocked } : {}), pending: s.pendingConsents };
-}
-
-/** The mode radio group's current value; undefined while the gateway has not said. */
-export function currentMode(st: UiState): AuthMode | undefined {
-  if (localAuthOf(st) === "none") return "none";
-  if (st.oauth?.enabled === true) return "oauth";
-  return st.info !== undefined && st.oauth !== undefined ? "bearer" : undefined;
-}
-
-/** The sidebar's Connections row: only when there is something to say (OAuth on, a consent waiting, or no authentication). */
-export function oauthRow(st: UiState): { description: string; tooltip: string; tone: Tone; icon: string } | undefined {
-  const v = oauthView(st);
-  const none = localAuthOf(st) === "none";
-  const s = v.status;
-  if (!none && (!s || (!s.enabled && s.pendingConsents === 0))) return undefined;
-  const parts: string[] = [];
-  if (none) parts.push(t("presentation.oauth_page.no_authentication_loopback_only"));
-  if (s?.enabled === true || (s !== undefined && s.pendingConsents > 0)) parts.push(t("presentation.oauth_page.oauth_oauth", { oauth: v.badge.label.toLowerCase() }));
-  const waiting = s?.pendingConsents ?? 0;
-  const tip = [none ? noAuthRisk() : "", s?.enabled === true ? t("presentation.oauth_page.oauth_is", { value: v.badge.label.toLowerCase() }) : "", waiting > 0 ? (t("presentation.oauth_page.oauth_connections_are_waiting_for_your", { count: waiting })) : ""].filter(Boolean).join(" ");
-  const tone: Tone = none ? "warn" : v.badge.tone;
-  return { description: parts.join(" · "), tooltip: tip, tone, icon: none ? "warning" : waiting > 0 ? "bell" : v.badge.icon };
 }
 
 // ------------------------------------------------------------------------------------------------ the page
@@ -123,7 +103,7 @@ function grantRow(g: OAuthGrant, st: UiState): Row {
   const scopes = g.scopes.length === 0 ? t("presentation.managed_page.no_permissions")
     : g.scopes.map((s) => `${scopeInfo(s).word}${scopeInfo(s).high ? ` ${t("presentation.managed_page.high_risk")}` : ""}`).join(", ");
   const button: Button | undefined = g.status === "active"
-    ? { label: t("presentation.oauth_page.revoke"), icon: "trash", action: "oauth.revoke", target: g.id, danger: true }
+    ? { label: t("presentation.oauth_page.revoke"), icon: "circle-slash", action: "oauth.revoke", target: g.id, danger: true }
     : g.status === "revoked"
       ? { label: t("ui.manage.delete"), icon: "trash", action: "oauth.deleteRevoked", target: g.id, danger: true }
       : undefined;
@@ -198,10 +178,10 @@ export function connectorClients(st: UiState): Block[] {
   return blocks;
 }
 
-/** The persistent warning while the local endpoint needs no token. */
-export function noAuthBanner(st: UiState): Block | undefined {
+/** The persistent warning while the local endpoint needs no token; its button leads to the switches, never around them. */
+export function noAuthBanner(st: UiState, action: Button = { label: t("presentation.auth.turn_on_authentication"), icon: "key", route: "authentication", primary: true }): Block | undefined {
   return localAuthOf(st) === "none"
-    ? { t: "banner", tone: "warn", icon: "warning", title: t("presentation.oauth_page.no_authentication_is_on_for_the"), text: `${noAuthRisk()} ${t("presentation.oauth_page.it_is_for_local_development_only")}`, actions: [{ label: t("presentation.oauth_page.use_a_bearer_token"), icon: "key", action: "oauth.setMode", target: "bearer", primary: true }] }
+    ? { t: "banner", tone: "warn", icon: "warning", title: t("presentation.oauth_page.no_authentication_is_on_for_the"), text: `${noAuthRisk()} ${t("presentation.oauth_page.it_is_for_local_development_only")}`, actions: [action] }
     : undefined;
 }
 
@@ -277,37 +257,63 @@ function pendingBlocks(st: UiState, v: OAuthView): Block[] {
   return blocks;
 }
 
-/**
- * The method rows. The mark is the gateway's answer, never the click: while a choice is being applied the previous method
- * stays marked, and a failed one leaves it there with a retry.
- */
-function methodChoice(st: UiState): Block[] {
-  const change = st.authChange;
-  const pending = change?.phase === "pending" ? change : undefined;
-  const mode = pending ? pending.from : currentMode(st);
-  const blocks: Block[] = [];
-  if (change?.phase === "failed" && change.mode !== mode) {
-    blocks.push({ t: "banner", tone: "error", icon: "error", title: t("presentation.oauth_page.could_not_switch_to_method", { method: MODE_LABELS[change.mode].label }), ...(change.error !== undefined ? { text: change.error } : {}),
-      actions: [{ label: t("presentation.oauth_page.retry"), icon: "refresh", action: "oauth.setMode", target: change.mode }] });
-  }
-  blocks.push({
-    t: "radios", label: t("presentation.oauth_page.how_mcp_clients_authenticate"), action: "oauth.setMode", ...(pending ? { busy: true as const } : {}),
-    items: AUTH_MODES.map((m) => ({
-      id: m, label: MODE_LABELS[m].label, text: MODE_LABELS[m].text, checked: mode === m,
-      ...(pending?.mode === m ? { status: fixed(t("presentation.oauth_page.switching"), "warn", "sync") } : mode === m ? { status: fixed(t("presentation.oauth_page.in_use"), "ok", "pass") } : {}),
-    })),
-  });
-  return blocks;
+/** What the page's host said about the last Save of the switches. */
+export interface AuthFormView { attempt: number; error?: string; declined?: true }
+
+function routeRow(r: AuthRoute, policy: AuthSnapshot): Row {
+  const open = !policy.requireAuth && r.id === "local";
+  const status: Badge = !r.configured ? fixed(t("presentation.copy.not_configured"), "neutral", "circle-outline")
+    : open ? fixed(t("presentation.auth.no_authentication"), "warn", "warning")
+    : r.effective.length > 0 ? fixed(methodsText(r.effective), "ok", "pass")
+    : r.layer === "access" ? fixed(t("presentation.auth.cloudflare_access"), "ok", "shield")
+    : fixed(t("presentation.auth.refuses_everything"), "error", "error");
+  const text = [
+    r.supported.length > 0 ? t("presentation.auth.supports", { methods: methodsText(r.supported) }) : "",
+    r.layer === "access" ? t("presentation.auth.access_checks_every_request") : "",
+    ...(r.configured ? r.issues.map(issueText) : []),
+  ].filter(Boolean).join(" ");
+  const grant = r.configured && r.issues.some((i) => i.key === "bearer_no_grant");
+  return { id: `auth.route.${r.id}`, icon: "plug", title: routeName(r.id), status, ...(text ? { text } : {}), ...(grant ? { button: { label: t("presentation.auth.manage_tokens"), icon: "key", action: "ui.auth.tab" as const, target: "tokens" } } : {}) };
 }
 
-/** Sign-in: the method, and below it only what can be used with it now. OAuth details need OAuth chosen and on at the gateway. */
-function methodsTab(st: UiState, v: OAuthView): Block[] {
+/** How the gateway reads a request. Read only: no credential is ever typed into this page. */
+function classification(): Block {
+  return { t: "disclosure", summary: t("presentation.auth.how_requests_are_classified"), blocks: [
+    { t: "text", small: true, text: t("presentation.auth.header_alone_does_not_pick") },
+    { t: "facts", items: [
+      { k: t("presentation.auth.valid_codemcp_token"), v: t("presentation.auth.uses_the_tokens_permissions") },
+      { k: t("presentation.auth.valid_oauth_token"), v: t("presentation.auth.uses_the_approved_permissions") },
+      { k: t("presentation.auth.no_credential"), v: t("presentation.auth.refused_401_with_discovery") },
+      { k: t("presentation.auth.rejected_token"), v: t("presentation.auth.refused_no_fallback") },
+      { k: t("presentation.auth.missing_permission"), v: t("presentation.auth.refused_403") },
+    ] },
+  ] };
+}
+
+function policyBlocks(st: UiState, form: AuthFormView | undefined): Block[] {
+  const policy = st.authPolicy;
+  if (!policy) return [{ t: "banner", tone: "neutral", icon: st.authPolicyError ? "warning" : "sync", title: st.authPolicyError ? t("presentation.auth.policy_unavailable") : t("common.checking"), ...(st.authPolicyError ? { text: plain(st.authPolicyError, 200) } : {}) }];
+  return [
+    { t: "heading", text: t("presentation.auth.sign_in_methods"), level: 2, link: goTab(t("presentation.auth.manage_tokens"), "tokens") },
+    ...(policy.storageError !== null ? [{ t: "banner", tone: "error", icon: "error", title: t("presentation.auth.policy_could_not_be_read"), text: plain(policy.storageError, 240) } as Block] : []),
+    { t: "authPolicy", policy: {
+      revision: policy.revision, saved: choiceOf(policy), attempt: form?.attempt ?? 0,
+      ...(form?.declined ? { declined: true as const } : {}), ...(form?.error !== undefined ? { error: form.error } : {}),
+      offBlockers: policy.offBlockers.map((key) => ({ key, text: blockerText(key) })),
+    } },
+    { t: "heading", text: t("presentation.auth.what_each_connection_accepts"), level: 3 },
+    { t: "rows", label: t("presentation.auth.what_each_connection_accepts"), items: policy.routes.map((r) => routeRow(r, policy)) },
+    classification(),
+  ];
+}
+
+/** Sign-in: the switches, what each route accepts now, and below them what can be done with OAuth while it is on. */
+function methodsTab(st: UiState, v: OAuthView, form: AuthFormView | undefined): Block[] {
   const s = v.status;
-  const blocks = methodChoice(st);
-  const mode = st.authChange?.phase === "pending" ? st.authChange.from : currentMode(st);
+  const blocks = policyBlocks(st, form);
   const settings = goTab(t("presentation.oauth_page.connection_settings"), "configuration");
   if (!s) blocks.push({ t: "banner", tone: v.badge.tone, icon: v.badge.icon, title: t("presentation.oauth_page.oauth_oauth", { oauth: v.badge.label }), text: plain(st.oauthError ?? v.copyBlocked ?? "", 240) });
-  if (s && mode === "oauth") {
+  if (s?.enabled === true) {
     const verdict = authenticationVerdict(st);
     blocks.push(
       { t: "heading", text: t("presentation.oauth_page.oauth_oauth", { oauth: v.badge.label }), level: 2, link: settings },
@@ -325,7 +331,7 @@ function methodsTab(st: UiState, v: OAuthView): Block[] {
     );
     if (v.copyBlocked !== undefined) blocks.push({ t: "text", small: true, text: v.copyBlocked });
   } else {
-    // The tunnel and the own-URL choice can be prepared before OAuth is chosen.
+    // The tunnel and the own-URL choice can be prepared before OAuth is turned on.
     blocks.push({ t: "buttons", label: t("presentation.oauth_page.oauth_configuration"), items: [{ ...settings, icon: "gear" }] });
   }
   blocks.push({ t: "text", small: true, text: t("presentation.oauth_page.provider_sign_in_is_managed_separately") });
@@ -367,7 +373,7 @@ function diagnosticsTab(st: UiState, v: OAuthView): Block[] {
     { k: t("presentation.oauth_page.local_port"), v: s !== undefined && s.port !== null ? String(s.port) : t("presentation.oauth_page.chosen_by_the_gateway") },
     { k: t("presentation.oauth_page.local_development_origin_http_127_0"), v: s ? (s.devLoopback ? t("presentation.oauth_page.on_for_local_clients_and_tests") : t("common.off")) : t("common.not_reported") },
   ] });
-  if (currentMode(st) === "oauth") blocks.push({ t: "buttons", label: t("presentation.oauth_page.oauth_actions"), items: [discoveryCheck()] });
+  if (s?.enabled === true) blocks.push({ t: "buttons", label: t("presentation.oauth_page.oauth_actions"), items: [discoveryCheck()] });
   if (st.oauthTest) {
     blocks.push({ t: "list", label: t("presentation.oauth_page.discovery_checks"), items: st.oauthTest.checks.map((c): Item => ({ id: `check.${c.id}`, title: plain(c.id.replace(/[._:-]+/g, " "), 60), ...(codedText(c) !== "" ? { subtitle: plain(codedText(c), 200) } : {}), status: c.ok ? fixed(t("presentation.managed_page.passed"), "ok", "pass") : fixed(t("common.failed"), "error", "error") })), empty: { title: t("presentation.oauth_page.no_checks"), text: t("presentation.oauth_page.the_gateway_reported_no_checks") } });
   }
@@ -376,14 +382,15 @@ function diagnosticsTab(st: UiState, v: OAuthView): Block[] {
 }
 
 /** The Authentication page: one short screen per section, so status, clients, configuration and diagnostics are not stacked. */
-export function authenticationBlocks(st: UiState, tab: AuthTab, tokens: TokensView = freshTokensView()): Block[] {
+export function authenticationBlocks(st: UiState, tab: AuthTab, tokens: TokensView = freshTokensView(), form?: AuthFormView): Block[] {
   const v = oauthView(st);
   const blocks: Block[] = [];
-  const ban = noAuthBanner(st);
-  if (ban) blocks.push(ban);
+  // The sign-in tab has the switches themselves, so its copy of the warning needs no button.
+  const ban = noAuthBanner(st, goTab(t("presentation.auth.turn_on_authentication"), "methods"));
+  if (ban) blocks.push(tab === "methods" && ban.t === "banner" ? { ...ban, actions: [] } : ban);
   blocks.push(tabs(tab, v));
   switch (tab) {
-    case "methods": blocks.push(...methodsTab(st, v)); break;
+    case "methods": blocks.push(...methodsTab(st, v, form)); break;
     case "tokens": blocks.push(...tokensBlocks(st, tokens)); break;
     case "requests": blocks.push(...issuerChanged(v.status), ...pendingBlocks(st, v)); break;
     case "clients": blocks.push(...authorizedClients(st)); break;

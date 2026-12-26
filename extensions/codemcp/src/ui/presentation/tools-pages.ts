@@ -8,6 +8,7 @@ import { operationsView } from "./selectors.js";
 import { traceExplorer } from "./activity-page.js";
 import { MAX_ROWS } from "./common.js";
 import { titleOf } from "./titles.js";
+import { changeWire } from "./wire-ids.js";
 
 /** The sections of "Tools & data": one menu entry opens the first, tabs on each page switch between them. */
 const MORE: Route[] = ["tools.activity", "tools.reviews", "tools.changes", "tools.capabilities", "tools.skills", "tools.memory"];
@@ -75,7 +76,7 @@ export function changes(st: UiState): Block[] {
       title: plain(f.path, 120),
       text: [`+${f.added} −${f.removed}`, ...about, ...(f.dirty === true ? [t("presentation.pages.unsaved_in_the_editor")] : []), ...(f.tracked ? [] : [t("presentation.pages.lines_not_tracked")]), ...(i === listed.length - 1 ? more : [])].join(" · "),
       status: evidence,
-      ...(f.kind === "modify" || f.kind === "create" ? { button: { label: t("presentation.pages.show_diff"), icon: "diff", iconOnly: true, action: "change.diff" as const, target: `${f.root}:${f.path}` } } : {}),
+      ...(f.kind === "modify" || f.kind === "create" ? { button: { label: t("presentation.pages.show_diff"), icon: "diff", iconOnly: true, action: "change.diff" as const, target: changeWire(f) } } : {}),
     }));
   });
   blocks.push({ t: "rows", label: t("presentation.pages.recent_edits"), items: recent, empty: { title: t("presentation.pages.no_recorded_edits"), text: t("presentation.pages.nothing_has_been_edited_through_codemcp") } });

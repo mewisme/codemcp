@@ -81,6 +81,15 @@
     }
   },
   "contributes": {
+    "icons": {
+      "codemcp-brand": {
+        "description": "%icon.codemcp-brand%",
+        "default": {
+          "fontPath": "media/branding/codemcp-icons.woff",
+          "fontCharacter": "\\E900"
+        }
+      }
+    },
     "viewsContainers": {
       "activitybar": [
         {
@@ -439,6 +448,12 @@
         "title": "%command.release.done.title%",
         "category": "%command.category%",
         "icon": "$(check)"
+      },
+      {
+        "command": "codemcp.release.undo",
+        "title": "%command.release.undo.title%",
+        "category": "%command.category%",
+        "icon": "$(discard)"
       },
       {
         "command": "codemcp.mcp.dismissClient",
@@ -1554,6 +1569,10 @@
         },
         {
           "command": "codemcp.release.done",
+          "when": "false"
+        },
+        {
+          "command": "codemcp.release.undo",
           "when": "false"
         },
         {

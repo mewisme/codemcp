@@ -27,6 +27,8 @@ export interface SecretPort {
 export interface FormPorts {
   config: ConfigPort;
   secrets: Record<SecretId, SecretPort>;
+  /** Whether the Named Tunnel token is stored; it is set and deleted by its own commands, never by a form. */
+  namedTokenStored(): Promise<boolean>;
   trusted(): boolean;
   confirm(title: string, detail: string, button: string): Promise<boolean>;
   log(line: string): void;
@@ -126,7 +128,7 @@ export class FormHost {
     const list = (id: string): string[] => { const v = merged.get(id); return Array.isArray(v) ? v : []; };
     const configured = async (s: SecretId): Promise<boolean> => secretsAfter.get(s) ?? (await this.d.secrets[s].configured());
     if (merged.get("cloudflare.named.enabled") === true) {
-      if (!(await configured("cloudflare.named.token"))) put("cloudflare.named.token", t("forms.host.store_the_tunnel_token_before_turning"));
+      if (!(await this.d.namedTokenStored())) put("cloudflare.named.enabled", t("forms.host.store_the_tunnel_token_before_turning"));
       if (str("cloudflare.named.hostname") === "") put("cloudflare.named.hostname", t("forms.host.enter_the_public_hostname_before_turning"));
       if (merged.get("cloudflare.named.authMode") !== "oauth") {
         if (str("cloudflare.named.teamDomain") === "") put("cloudflare.named.teamDomain", t("forms.host.cloudflare_access_needs_the_team_domain"));

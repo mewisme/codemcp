@@ -16,19 +16,6 @@ export type GrantStatus = (typeof GRANT_STATUSES)[number];
 
 /** Which way the local listener authenticates: a random bearer token, or nothing (loopback only, runtime only). */
 export type LocalAuth = "bearer" | "none";
-/** What the person picks on the Connections page. */
-export const AUTH_MODES = ["oauth", "bearer", "none"] as const;
-export type AuthMode = (typeof AUTH_MODES)[number];
-export const isAuthMode = (v: unknown): v is AuthMode => typeof v === "string" && (AUTH_MODES as readonly string[]).includes(v);
-
-/** A method choice the host is applying, or one that failed. `from` is the method in use when it was chosen. */
-export interface AuthChange {
-  mode: AuthMode;
-  from?: AuthMode;
-  phase: "pending" | "failed";
-  error?: string;
-}
-
 /** Where the gateway publishes the OAuth origin: `auto` (not chosen yet), the Named Tunnel, a Quick Tunnel it started, or the person's own URL. */
 export const OAUTH_INGRESS = ["auto", "named", "quick", "manual"] as const;
 export type OAuthIngress = (typeof OAUTH_INGRESS)[number];
@@ -400,21 +387,6 @@ export function identityLabel(identity: ClientIdentity, host: string): string {
     case "known": return t("ui.oauth.known_client");
   }
 }
-
-export const MODE_LABELS: Record<AuthMode, { label: string; text: string }> = {
-  oauth: {
-    get label() { return t("ui.oauth.oauth"); },
-    get text() { return t("ui.oauth.approve_each_connecting_client_over_https"); },
-  },
-  bearer: {
-    get label() { return t("ui.oauth.bearer_token"); },
-    get text() { return t("ui.oauth.use_a_token_with_its_own_expiry"); },
-  },
-  none: {
-    get label() { return t("ui.oauth.no_authentication"); },
-    get text() { return t("ui.oauth.for_local_development_on_loopback_only"); },
-  },
-};
 
 export const noAuthRisk = (): string => t("ui.oauth.any_program_or_web_page_that");
 
