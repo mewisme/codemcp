@@ -17,6 +17,8 @@ import type { PlanDetail, PlanSession, PlanSummary } from "./plans.js";
 
 /** What `inspect.logs` answers: whether new runs are being logged, the active workspace, and the logs kept so far, newest first. */
 import type { TraceView } from "./trace-feed.js";
+import type { CapItems, CapSnapshot, CapToolList } from "./capabilities-model.js";
+import type { CapabilitySecretFacts } from "./capability-vscode.js";
 import type { BrowserHub } from "./browser-hub.js";
 export interface LogsFacts { enabled: boolean; /** The workspace this window has active (never shown); a log is "this workspace's" when its `workspace` equals it. */ currentWorkspace: string | null; /** Whether finished logs are removed automatically after `retentionMs`. */ autoCleanup: boolean; retentionMs: number; /** Whether new runs can be logged at all; `ok: false` carries why (the private folder could not be made or secured). Absent from an older host. */ storage?: { ok: boolean; reason?: string | undefined } | undefined; logs: LogInfo[] }
 
@@ -334,6 +336,14 @@ export interface UiState {
   approvals: { pending: Pending[]; history: ApprovalRecord[] };
   /** OAuth connections this window can review now (display-safe text only). */
   oauthPending?: PendingConsent[] | undefined;
+  /** The Capabilities page: `capabilities.snapshot` and `capabilities.tools` (decoded and bounded), and which servers have a stored credential (names only). */
+  capSnapshot?: CapSnapshot | undefined;
+  capSnapshotError?: string | undefined;
+  capTools?: CapToolList | undefined;
+  capToolsError?: string | undefined;
+  capItems?: CapItems | undefined;
+  capItemsError?: string | undefined;
+  capSecrets?: CapabilitySecretFacts | undefined;
   features: Features;
   now: number;
 }

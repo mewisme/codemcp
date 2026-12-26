@@ -31,6 +31,7 @@ The [project README](../README.md) explains what CodeMCP is and how to install i
 | Document | Covers |
 | --- | --- |
 | [Editor UI](guides/editor-ui.md) | Sidebar, Control Center pages, status bar |
+| [Capabilities](guides/capabilities.md) · [Tiếng Việt](vi/guides/capabilities.md) | Upstream MCP servers, trust, credentials, and the rules, prompts, agents, tools, workflows, profiles and bundles defined in files |
 | [Permissions and operations](guides/permissions-and-operations.md) | The five permission modes, approvals, what is running, stopping it |
 | [Runtimes & Assets](guides/runtimes-and-assets.md) | The Control Center page for `execute`'s runtimes: Bun download and verification, Python, kernels, settings, actions |
 | [Browser](guides/browser.md) | The Camoufox browser, profiles, live viewer, provider sign-in |

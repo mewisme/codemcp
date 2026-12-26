@@ -116,6 +116,13 @@ calls of its own, it uses the same `confirmPick` and notification helpers.
 | Import / adopt result | notification | no | counts | Kept |
 | Cancel task from the task list | was modal | yes | stops waiting, nothing was sent | QP |
 
+## `src/ui/capability-vscode.ts`
+
+| Purpose | Kind | Destructive | User is told | Decision |
+| --- | --- | --- | --- | --- |
+| Review of a whole definition or bundle (`TextDocumentContentProvider` `codemcp-review:` + `showInformationMessage`) | editor + notification | writes or trusts only on the named button; dismissing does nothing | every file, server and value, unshortened, read-only | Notification, so the document stays readable while asked |
+| Exclude `.cm` from Git (`showWarningMessage` / `showInformationMessage`) | notification | no | why it cannot, that it is already excluded, or that it was done | Kept |
+
 ## `src/ui/flow-vscode.ts` and `src/ui/approval-vscode.ts`
 
 | Purpose | Kind | Destructive | User is told | Decision |

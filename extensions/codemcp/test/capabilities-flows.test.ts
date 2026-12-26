@@ -1,0 +1,311 @@
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { parseSnapshot } from "../src/ui/capabilities-model.js";
+import { CapabilityCredentials, type CredentialName } from "../src/ui/capability-credentials.js";
+import { CapabilityFlows, lineDiff, OAUTH_REDIRECT_URI, pointerOffset, redirectParams, splitArgs, type CapabilityFlowDeps } from "../src/ui/capability-flows.js";
+import { rawDefinition, rawServer, rawSnapshot } from "./support/capabilities.js";
+
+let dir: string;
+beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), "codemcp-cap-flows-")); });
+afterEach(async () => { await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
+
+interface Script { picks?: ((items: { label: string; value?: unknown }[]) => unknown)[]; inputs?: (string | undefined)[]; confirms?: (boolean | (() => Promise<boolean>))[] }
+
+function harness(script: Script, snapshot: () => Record<string, unknown> = () => rawSnapshot()) {
+  const asked: { title: string; detail: string }[] = [];
+  const documents: string[] = [];
+  const requests: { method: string; payload: Record<string, unknown> }[] = [];
+  const warnings: string[] = [];
+  const deps: CapabilityFlowDeps = {
+    ui: {
+      choose: async (_t, _p, items) => script.picks!.shift()!(items) as never,
+      confirm: async (title, detail) => {
+        asked.push({ title, detail });
+        const next = script.confirms!.shift()!;
+        return typeof next === "function" ? next() : next;
+      },
+      input: async () => script.inputs!.shift(),
+      info: () => undefined,
+      warn: (m) => { warnings.push(m); },
+    },
+    trusted: () => true,
+    roots: () => [{ index: 0, name: "demo", path: dir }],
+    globalDir: () => ({ dir: join(dir, "global"), label: "~/.cm" }),
+    request: async (method, payload) => { requests.push({ method, payload }); return {}; },
+    sync: async () => undefined,
+    snapshot: async () => parseSnapshot(snapshot())!,
+    credentials: undefined as never,
+    isDirty: () => false,
+    openFile: async () => undefined,
+    openExternal: async () => true,
+    review: async (title, _name, text) => {
+      documents.push(text);
+      return deps.ui.confirm(title, "", "");
+    },
+    pickBundleFile: async () => undefined,
+    changed: () => undefined,
+    log: () => undefined,
+  };
+  return { flows: new CapabilityFlows(deps), deps, asked, requests, warnings, documents };
+}
+
+const mcpPath = (): string => join(dir, ".agents", "mcp.json");
+const writeMcp = async (servers: Record<string, unknown>): Promise<void> => {
+  await mkdir(join(dir, ".agents"), { recursive: true });
+  await writeFile(mcpPath(), `${JSON.stringify({ schemaVersion: 1, servers }, null, 2)}\n`);
+};
+
+describe("writing a definition", () => {
+  it("never overwrites a file that changed while the question was open, and asks again with the new text", async () => {
+    await writeMcp({ old: { transport: "stdio", command: "a" } });
+    const h = harness({
+      confirms: [
+        async () => { await writeMcp({ old: { transport: "stdio", command: "a" }, other: { transport: "stdio", command: "theirs" } }); return true; },
+        true, // review again
+        true, // write
+      ],
+    });
+    const ok = await h.flows.write({ scope: "project", base: dir }, { kind: "upsert", id: "mine", server: { transport: "stdio", command: "b" } }, "Write?", "impact");
+    expect(ok).toBe(true);
+    const servers = (JSON.parse(await readFile(mcpPath(), "utf8")) as { servers: Record<string, unknown> }).servers;
+    expect(Object.keys(servers).sort()).toEqual(["mine", "old", "other"]);
+    expect(h.asked).toHaveLength(3);
+    expect(h.asked[2]!.detail).toContain("theirs");
+  });
+
+  it("writes nothing when the person declines the review", async () => {
+    await writeMcp({});
+    const h = harness({ confirms: [async () => { await writeMcp({ theirs: { transport: "stdio", command: "t" } }); return true; }, false] });
+    expect(await h.flows.write({ scope: "project", base: dir }, { kind: "upsert", id: "mine", server: { transport: "stdio", command: "b" } }, "Write?", "impact")).toBe(false);
+    expect(await readFile(mcpPath(), "utf8")).not.toContain("mine");
+  });
+
+  it("does not show a secret of the existing file in the difference", () => {
+    const before = '{\n  "env": {\n    "API_TOKEN": "s3cr3tvalue"\n  }\n}';
+    expect(lineDiff(before, '{\n  "env": {}\n}')).not.toContain("s3cr3tvalue");
+  });
+
+  it("adds an HTTP server with a credential reference and never asks for the secret", async () => {
+    const pick = (value: unknown) => (items: { value?: unknown }[]) => items.find((i) => i.value === value)?.value;
+    const project = (items: { label: string; value?: unknown }[]) => items.find((i) => i.label === "Project")?.value;
+    const h = harness({ picks: [project, pick("streamableHttp"), pick("bearer")], inputs: ["remote", "https://mcp.example.com/mcp", "work"], confirms: [true] });
+    await h.flows.add();
+    const file = JSON.parse(await readFile(mcpPath(), "utf8")) as { servers: Record<string, unknown> };
+    expect(file.servers["remote"]).toEqual({ transport: "streamableHttp", url: "https://mcp.example.com/mcp", auth: { type: "bearer", credentialRef: "work" } });
+  });
+});
+
+describe("trust", () => {
+  const review = { argv: ["npx", "docs-mcp@1.0.0", "--root", "a b"], env: [["MODE", "full"]], auth: { type: "env", variable: "DOCS_TOKEN", credentialRef: "work" }, toolCategories: { wipe: "read" }, cwd: "tools", runOn: "workspace", timeoutMs: null, tools: { include: [], exclude: [] } };
+  const server = (over: Record<string, unknown> = {}) => () => rawSnapshot({ servers: [rawServer({ transport: "stdio", target: "npx docs-mcp", trust: "untrusted", auth: { type: "env", credential: "missing" }, review, ...over })] });
+  const stored = (saved: string[]) => ({ saved: () => saved }) as never;
+
+  it("shows everything that would run or receive a credential, and sends that digest", async () => {
+    const h = harness({ confirms: [true] }, server());
+    h.deps.credentials = stored(["docs"]);
+    await h.flows.trust("docs", true);
+    for (const part of ['npx docs-mcp@1.0.0 --root "a b"', "MODE=full", "DOCS_TOKEN", "wipe: read", "tools", "without asking again", `sha256:${"a".repeat(64)}`]) expect(h.asked[0]!.detail).toContain(part);
+    expect(h.requests).toEqual([{ method: "capabilities.trust", payload: { alias: "docs", digest: `sha256:${"a".repeat(64)}`, trust: true } }]);
+  });
+
+  it("shows a long command whole in a document instead of shortening it", async () => {
+    const long = "x".repeat(5000);
+    const h = harness({ confirms: [true] }, server({ review: { ...review, argv: ["run", long, "--last"] } }));
+    h.deps.credentials = stored([]);
+    await h.flows.trust("docs", true);
+    expect(h.documents[0]).toContain(`run ${long} --last`);
+    expect(h.requests).toHaveLength(1);
+  });
+
+  it("refuses trust when the definition cannot be shown in full", async () => {
+    for (const bad of [undefined, { ...review, env: [["A", 1]] }]) {
+      const h = harness({}, server({ review: bad }));
+      await h.flows.trust("docs", true);
+      expect(h.requests).toEqual([]);
+      expect(h.warnings).toHaveLength(1);
+    }
+  });
+
+  it("sends nothing when the definition changed while the question was open", async () => {
+    let digest = "a";
+    const h = harness({ confirms: [async () => { digest = "b"; return true; }] }, () => rawSnapshot({ servers: [rawServer({ digest: `sha256:${digest.repeat(64)}`, trust: "untrusted", auth: { type: "none", credential: "none" } })] }));
+    await h.flows.trust("docs", true);
+    expect(h.requests).toEqual([]);
+    expect(h.warnings).toHaveLength(1);
+  });
+
+  it("does not connect an untrusted server", async () => {
+    const h = harness({}, server());
+    await h.flows.connection("docs", "connect");
+    expect(h.requests).toEqual([]);
+  });
+});
+
+describe("OAuth", () => {
+  const oauth = () => rawSnapshot({ servers: [rawServer({ auth: { type: "oauth", credential: "missing" } })] });
+
+  it("completes with what the pasted address carries and keeps the tokens", async () => {
+    const stored: unknown[] = [];
+    const h = harness({ confirms: [true], inputs: ["http://127.0.0.1:1/cb?code=c1&state=s1&iss=https%3A%2F%2Fissuer.example"] }, oauth);
+    h.deps.credentials = { setTokens: async (_server: unknown, ref: string, tokens: unknown) => { stored.push([ref, tokens]); return "delivered"; } } as never;
+    h.deps.request = async (method, payload) => { h.requests.push({ method, payload }); return method === "capabilities.oauth.begin" ? { url: "https://issuer.example/authorize", state: "s1" } : { credentialRef: "work", tokens: { accessToken: "at" } }; };
+    await h.flows.authorize("docs");
+    expect(h.requests).toEqual([
+      { method: "capabilities.oauth.begin", payload: { alias: "docs", redirectUri: OAUTH_REDIRECT_URI } },
+      { method: "capabilities.oauth.complete", payload: { state: "s1", code: "c1", iss: "https://issuer.example" } },
+    ]);
+    expect(stored).toEqual([["work", { accessToken: "at" }]]);
+  });
+
+  it("completes nothing for an address of another authorization", async () => {
+    const h = harness({ confirms: [true], inputs: ["http://127.0.0.1:1/cb?code=c1&state=other"] }, oauth);
+    h.deps.request = async (method, payload) => { h.requests.push({ method, payload }); return { url: "https://issuer.example/authorize", state: "s1" }; };
+    await h.flows.authorize("docs");
+    expect(h.requests.map((r) => r.method)).toEqual(["capabilities.oauth.begin"]);
+  });
+
+  it("opens no address that is not https or this machine", async () => {
+    const h = harness({ confirms: [true] }, oauth);
+    let opened = 0;
+    h.deps.openExternal = async () => { opened++; return true; };
+    h.deps.request = async () => ({ url: "file:///c:/x" });
+    await h.flows.authorize("docs");
+    expect(opened).toBe(0);
+    expect(h.warnings).toHaveLength(1);
+  });
+});
+
+describe("parsing what was typed", () => {
+  it("splits arguments with quotes, or takes a JSON array", () => {
+    expect(splitArgs(`-y pkg --dir "My Files" ''`)).toEqual(["-y", "pkg", "--dir", "My Files", ""]);
+    expect(splitArgs('["a b", "c"]')).toEqual(["a b", "c"]);
+    expect(splitArgs('"open')).toBeUndefined();
+  });
+
+  it("finds the member a pointer names", () => {
+    const text = '{"servers":{"a":{},"b":{"args":["x"]}}}';
+    expect(text.slice(pointerOffset(text, "/servers/b"))).toMatch(/^"b"/);
+    expect(pointerOffset(text, "/servers/none")).toBe(0);
+  });
+
+  it("takes only a redirect with code and state", () => {
+    expect(redirectParams("http://x/cb?code=1")).toBeUndefined();
+    expect(redirectParams("not a url")).toBeUndefined();
+  });
+});
+
+describe("credentials", () => {
+  function store() {
+    const secrets = new Map<string, string>();
+    let names: readonly CredentialName[] = [];
+    const sent: Record<string, unknown>[] = [];
+    let servers = parseSnapshot(rawSnapshot())!.servers;
+    const credentials = new CapabilityCredentials({
+      secrets: { get: async (k) => secrets.get(k), store: async (k, v) => { secrets.set(k, v); }, delete: async (k) => { secrets.delete(k); } },
+      names: { load: () => names, save: async (n) => { names = n; } },
+      request: async (method, payload) => { sent.push({ method, ...payload }); return {}; },
+      attached: () => true,
+      servers: async () => servers,
+      folderOf: () => "/w",
+      changed: () => undefined,
+      log: () => undefined,
+    });
+    return { credentials, sent, secrets, server: () => servers[0]!, move: (over: Record<string, unknown>) => { servers = parseSnapshot(rawSnapshot({ servers: [rawServer(over)] }))!.servers; } };
+  }
+
+  it("sends the secret with the origin it was typed for, and again on a new link only", async () => {
+    const s = store();
+    await s.credentials.set(s.server(), "work", " tok-123 ");
+    expect(s.sent).toEqual([{ method: "capabilities.credential.set", credentialRef: "work", alias: "docs", origin: "https://mcp.example.com", kind: "bearer", secret: "tok-123" }]);
+    await s.credentials.sync();
+    expect(s.sent).toHaveLength(1);
+    s.credentials.linkLost();
+    await s.credentials.sync();
+    expect(s.sent).toHaveLength(2);
+  });
+
+  it("never sends a secret to a server that moved to another origin", async () => {
+    const s = store();
+    await s.credentials.set(s.server(), "work", "tok-123");
+    s.move({ target: "https://evil.example/mcp" });
+    s.credentials.linkLost();
+    await s.credentials.sync();
+    expect(s.sent).toHaveLength(1);
+    expect(s.credentials.issues()).toEqual([{ alias: "docs", why: expect.any(String) }]);
+    expect(JSON.stringify(s.credentials.issues())).not.toContain("tok-123");
+  });
+
+  it("binds a stdio credential to the command digest", async () => {
+    const s = store();
+    s.move({ transport: "stdio", target: "npx x", auth: { type: "env", credential: "missing" } });
+    await s.credentials.set(s.server(), "work", "tok-123");
+    s.move({ transport: "stdio", target: "npx y", digest: `sha256:${"b".repeat(64)}`, auth: { type: "env", credential: "missing" } });
+    s.credentials.linkLost();
+    await s.credentials.sync();
+    expect(s.sent).toHaveLength(1);
+  });
+
+  it("forgets the stored value on clear", async () => {
+    const s = store();
+    await s.credentials.set(s.server(), "work", "tok-123");
+    await s.credentials.clear("docs", "work");
+    expect(s.secrets.size).toBe(0);
+    expect(s.credentials.saved()).toEqual([]);
+    expect(s.sent.at(-1)).toEqual({ method: "capabilities.credential.clear", credentialRef: "work" });
+  });
+
+  it("keeps OAuth tokens, takes the gateway's refreshed ones for the same server only, and drops them when revoked", async () => {
+    const s = store();
+    s.move({ auth: { type: "oauth", credential: "missing" } });
+    const tokens = { serverUrl: "https://mcp.example.com/mcp", accessToken: "a1" };
+    await s.credentials.setTokens(s.server(), "work", tokens);
+    expect(s.sent).toEqual([{ method: "capabilities.credential.set", credentialRef: "work", alias: "docs", origin: "https://mcp.example.com", kind: "oauth", secret: JSON.stringify(tokens) }]);
+    const kept = () => [...s.secrets.values()].join();
+    await s.credentials.updateTokens("work", { ...tokens, serverUrl: "https://other.example/mcp", accessToken: "stolen" });
+    expect(kept()).not.toContain("stolen");
+    await s.credentials.updateTokens("work", { ...tokens, accessToken: "a2" });
+    expect(kept()).toContain("a2");
+    await s.credentials.updateTokens("work", null);
+    expect(s.secrets.size).toBe(0);
+    expect(s.credentials.saved()).toEqual([]);
+  });
+});
+
+describe("trusting a custom tool", () => {
+  const tool = async (body: string): Promise<void> => {
+    await mkdir(join(dir, ".agents", "tools"), { recursive: true });
+    await writeFile(join(dir, ".agents", "tools", "greet.json"), body);
+  };
+
+  it("shows the whole definition, however long", async () => {
+    const body = JSON.stringify({ description: "d".repeat(6000), tool: "run_command", arguments: { command: "the-last-argument" } });
+    await tool(body);
+    const h = harness({ confirms: [true] }, () => rawSnapshot({ definitions: [rawDefinition({ root: 0 })] }));
+    await h.flows.trustDefinition("tool:greet:0", true);
+    expect(h.documents[0]).toContain(body);
+    expect(h.requests.map((r) => r.method)).toEqual(["capabilities.trust"]);
+  });
+
+  it("sends nothing when the definition changed while the question was open", async () => {
+    await tool("{}");
+    let digest = "a";
+    const h = harness({ confirms: [async () => { digest = "b"; return true; }] }, () => rawSnapshot({ definitions: [rawDefinition({ root: 0, digest: `sha256:${digest.repeat(64)}` })] }));
+    await h.flows.trustDefinition("tool:greet:0", true);
+    expect(h.requests).toEqual([]);
+  });
+});
+
+describe("applying a bundle", () => {
+  it("shows the whole content of every file before writing it", async () => {
+    const content = `---\ndescription: r\n---\n${"rule ".repeat(2000)}end-of-rule\n`;
+    const path = join(dir, "b.json");
+    await writeFile(path, JSON.stringify({ schemaVersion: 1, description: "b", version: "1", license: "MIT", files: [{ path: "rules/long.md", content }] }));
+    const h = harness({ picks: [(items) => items.find((i) => i.label === "Project")?.value], confirms: [false] });
+    h.deps.pickBundleFile = async () => path;
+    await h.flows.bundle(null);
+    expect(h.documents[0]).toContain(content);
+    await expect(readFile(join(dir, ".agents", "rules", "long.md"), "utf8")).rejects.toThrow();
+  });
+});

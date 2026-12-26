@@ -20,6 +20,37 @@ const skill = (dir: string, name: string, fm: string, body = "Body text\n", extr
   }
 };
 
+describe("containment and CodeMCP directories", () => {
+  let root: string;
+  let dir: string;
+  let user: string;
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), "cm-skills2-"));
+    [root, user] = [join(dir, "root"), join(dir, "user")];
+    skill(join(dir, "elsewhere"), "stolen", "name: stolen\ndescription: outside the root");
+    mkdirSync(join(root, ".claude"), { recursive: true });
+    symlinkSync(join(dir, "elsewhere"), join(root, ".claude", "skills"), "junction");
+    skill(join(root, ".cm", "skills"), "own", "name: own\ndescription: project-local", "body", { ".env": "TOKEN=1", "keys/server.pem": "PEM", "ok.txt": "fine" });
+    skill(join(root, ".github", "skills"), "own", "name: own\ndescription: shared");
+    skill(join(user, ".copilot", "skills"), "mine", "name: mine\ndescription: personal");
+    skill(join(user, ".cm", "skills"), "mine", "name: mine\ndescription: codemcp global");
+    skill(join(user, ".cm", "skills"), "global-only", "name: global-only\ndescription: codemcp global");
+  });
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  it("refuses a skills directory linked out of the root, and orders .cm first and ~/.cm last", async () => {
+    const { skills, problems } = await discoverSkills([{ index: 0, path: root }], user);
+    expect(skills.map((s) => [s.name, s.description])).toEqual([["own", "project-local"], ["mine", "personal"], ["global-only", "codemcp global"]]);
+    expect(problems.map((p) => p.location)).toEqual([".claude/skills"]);
+  });
+
+  it("neither lists nor returns credential files inside a skill", async () => {
+    const { skills } = await discoverSkills([{ index: 0, path: root }], undefined);
+    expect((await readSkill(skills, "own", undefined)).resources).toEqual(["ok.txt"]);
+    for (const resource of [".env", "keys/server.pem"]) await expect(readSkill(skills, "own", resource)).rejects.toThrow(/credentials/);
+  });
+});
+
 beforeAll(() => {
   base = mkdtempSync(join(tmpdir(), "cm-skills-"));
   [proj, proj2, home, outside] = ["p1", "p2", "home", "outside"].map((n) => join(base, n)) as [string, string, string, string];

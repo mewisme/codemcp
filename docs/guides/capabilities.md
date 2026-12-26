@@ -1,0 +1,65 @@
+# Capabilities
+
+**Language:** English · [Tiếng Việt](../vi/guides/capabilities.md).
+
+Capabilities are what you add to CodeMCP with files: upstream MCP servers, and rules, prompts, agents, tools, workflows,
+profiles, bundles and skills. The **Capabilities** page of the Control Center shows what was found, where it came from and
+why something is not in use. Adding a definition never grants a permission: every call still goes through the permission
+mode and approvals.
+
+## Where definitions live
+
+| Scope | Directory | Meant for |
+| --- | --- | --- |
+| Global | `~/.cm/` (or `CODEMCP_CONFIG_DIR`) | you, in every workspace |
+| Project | `<root>/.agents/` | the team, committed |
+| Project-local | `<root>/.cm/` | you, in this project; **Exclude .cm from Git** keeps it out of commits |
+
+A higher scope (project-local over project over global) replaces a definition of the same name as a whole. Each directory
+may hold `mcp.json`, `capabilities.json` (settings), `capabilities.lock.json`, and `rules/`, `prompts/`, `agents/`,
+`tools/`, `workflows/`, `profiles/`, `bundles/`, `skills/`. Unknown fields and duplicate JSON keys are errors, listed on the
+**Diagnostics** tab. Project files are read only in a trusted VS Code workspace for anything that runs.
+
+## Upstream MCP servers
+
+```json
+{"schemaVersion": 1, "servers": {
+  "docs": {"transport": "stdio", "command": "npx", "args": ["-y", "docs-mcp@1.0.0"]},
+  "remote": {"transport": "streamableHttp", "url": "https://example.com/mcp", "auth": {"type": "oauth", "credentialRef": "work"}}
+}}
+```
+
+CodeMCP speaks MCP `2026-07-28` only; an older server is reported as incompatible. `auth` is `none`, `bearer`, `header`,
+`env` or `oauth`. A file holds a reference (`credentialRef`), never a secret.
+
+1. **Add** or **Import** a server, or find one with **Search registry**.
+2. **Review and trust** it: the exact command or URL and the definition digest are shown. Any change needs trust again.
+3. Give it its credential (**Set credential**) or **Authorize** it. For OAuth the browser opens the issuer's page; after you
+   approve, copy the address the browser was sent back to (the page itself does not load) and paste it into the editor.
+   **Sign out** revokes the authorization where the server supports it and removes the tokens.
+4. **Connect**. Its tools appear to MCP clients as `mcp__<server>_<tool>` and ask for approval unless you run in Full Control.
+
+Secrets and tokens are kept in the editor's secret storage, bound to the server they were given for, and sent only to your
+own gateway, which holds them in memory. The server details show prompts, resources, the lockfile entry and an identifier
+to copy.
+
+## Files other than servers
+
+| Kind | File | What it does |
+| --- | --- | --- |
+| Rule | `rules/<name>.md` | added to the project instructions that `project_context` returns, labelled with where it came from |
+| Prompt | `prompts/<name>.md` | an MCP prompt with `{{argument}}` substitution |
+| Agent | `agents/<name>.json` | instructions and scopes for a managed agent |
+| Tool | `tools/<name>.json` | `custom__<name>`: one governed call of an existing tool |
+| Workflow | `workflows/<name>.json` | `workflow__<name>`: a few governed calls in order |
+| Profile | `profiles/<name>.json` | narrows the tools, skills, prompts and rules in use; it never adds or permits anything |
+| Bundle | `bundles/<name>.json` | definition files and servers to preview and write into a scope |
+
+Tools and workflows from a project run only after you trust them. Choose the active profile with **Select profile**, or name
+a `defaultProfile` under `settings` in `capabilities.json`. Rule texts are data from files: they cannot change tool policy
+or permissions. Skills follow [Skills, context and memory](memory-and-skills.md); `.cm/skills` and `~/.cm/skills` are read too.
+
+## When something does not work
+
+The **Diagnostics** tab lists file errors, lockfile mismatches and credential problems; **Call history** opens the recorded
+calls with their results. A server that does not connect shows its state and reason in its details.

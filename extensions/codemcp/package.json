@@ -269,6 +269,131 @@
         "category": "%command.category%"
       },
       {
+        "command": "codemcp.capabilities.excludeLocalConfig",
+        "title": "%command.capabilities.excludeLocalConfig.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "codemcp.capabilities.addServer",
+        "title": "%command.capabilities.addServer.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "codemcp.capabilities.importServers",
+        "title": "%command.capabilities.importServers.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "codemcp.capabilities.editServer",
+        "title": "%command.capabilities.editServer.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "codemcp.capabilities.overrideServer",
+        "title": "%command.capabilities.overrideServer.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "codemcp.capabilities.enableServer",
+        "title": "%command.capabilities.enableServer.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "codemcp.capabilities.disableServer",
+        "title": "%command.capabilities.disableServer.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "codemcp.capabilities.removeServer",
+        "title": "%command.capabilities.removeServer.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "codemcp.capabilities.openSource",
+        "title": "%command.capabilities.openSource.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "codemcp.capabilities.trustServer",
+        "title": "%command.capabilities.trustServer.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "codemcp.capabilities.revokeServer",
+        "title": "%command.capabilities.revokeServer.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "codemcp.capabilities.connectServer",
+        "title": "%command.capabilities.connectServer.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "codemcp.capabilities.disconnectServer",
+        "title": "%command.capabilities.disconnectServer.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "codemcp.capabilities.refreshServer",
+        "title": "%command.capabilities.refreshServer.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "codemcp.capabilities.setCredential",
+        "title": "%command.capabilities.setCredential.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "codemcp.capabilities.clearCredential",
+        "title": "%command.capabilities.clearCredential.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "codemcp.capabilities.authorize",
+        "title": "%command.capabilities.authorize.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "codemcp.capabilities.signOut",
+        "title": "%command.capabilities.signOut.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "codemcp.capabilities.trustDefinition",
+        "title": "%command.capabilities.trustDefinition.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "codemcp.capabilities.revokeDefinition",
+        "title": "%command.capabilities.revokeDefinition.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "codemcp.capabilities.openDefinition",
+        "title": "%command.capabilities.openDefinition.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "codemcp.capabilities.selectProfile",
+        "title": "%command.capabilities.selectProfile.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "codemcp.capabilities.searchCatalog",
+        "title": "%command.capabilities.searchCatalog.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "codemcp.capabilities.applyBundle",
+        "title": "%command.capabilities.applyBundle.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "codemcp.capabilities.applyBundleFile",
+        "title": "%command.capabilities.applyBundleFile.title%",
+        "category": "%command.category%"
+      },
+      {
         "command": "codemcp.cloudflare.startQuick",
         "title": "%command.cloudflare.startQuick.title%",
         "category": "%command.category%"

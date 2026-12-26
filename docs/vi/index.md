@@ -26,6 +26,7 @@
 | Tài liệu | Nội dung |
 | --- | --- |
 | [Editor UI](guides/editor-ui.md) | Sidebar, Control Center, biểu mẫu và thanh trạng thái |
+| [Năng lực](guides/capabilities.md) | Máy chủ MCP upstream, tin cậy, thông tin xác thực, và các định nghĩa bằng tệp |
 | [Quyền và thao tác](guides/permissions-and-operations.md) | Năm permission mode, approval, dừng tác vụ |
 | [Runtimes & Assets](guides/runtimes-and-assets.md) | Tải Bun, Python, kernel và quản lý runtime |
 | [Trình duyệt](guides/browser.md) | Trình duyệt Camoufox, profile, viewer trực tiếp, đăng nhập provider |

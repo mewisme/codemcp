@@ -20,7 +20,7 @@ export const MAP = {
   "cloud-download": "cloud-download", code: "code", comment: "message-square", "comment-discussion": "messages-square", copy: "copy", cpu: "cpu",
   dashboard: "layout-dashboard", debug: "bug", "debug-continue": "play", "debug-disconnect": "unplug", "debug-pause": "pause", "debug-alt": "bug-play", megaphone: "megaphone",
   "debug-restart": "rotate-ccw", "debug-stop": "square", diff: "file-diff", discard: "rotate-ccw", edit: "pencil", ellipsis: "ellipsis",
-  error: "circle-x", export: "download", eye: "eye", "eye-closed": "eye-off", file: "file", "file-code": "file-code", "file-text": "file-text",
+  error: "circle-x", extensions: "blocks", export: "download", eye: "eye", "eye-closed": "eye-off", file: "file", "file-code": "file-code", "file-text": "file-text",
   folder: "folder", "folder-add": "folder-plus", gear: "settings", "git-commit": "git-commit-horizontal", "git-compare": "git-compare",
   globe: "globe", "go-to-file": "file-symlink", help: "circle-question-mark", home: "house", info: "info", key: "key-round", link: "link",
 "link-external": "external-link", layout: "layout-dashboard", "list-flat": "list", "list-ordered": "list-ordered", "list-selection": "list-filter", loading: "loader",

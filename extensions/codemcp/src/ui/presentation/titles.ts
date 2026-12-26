@@ -22,7 +22,8 @@ export function titleOf(route: Route): string {
     case "tools.activity": return t("presentation.pages.activity_approvals");
     case "tools.reviews": return t("presentation.pages.reviews_experiments");
     case "tools.changes": return t("presentation.activity_page.changes");
-    case "tools.capabilities": return t("presentation.pages.capabilities");
+    case "tools.capabilities": return t("presentation.pages.runtime_features");
+    case "capabilities": return t("presentation.pages.capabilities");
     case "tools.skills": return t("presentation.pages.skills");
     case "tools.memory": return t("presentation.pages.memory");
     case "plans": return t("presentation.plans_page.plans");

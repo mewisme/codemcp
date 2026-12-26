@@ -20,6 +20,7 @@ import { modeWords, policyView } from "./selectors.js";
 import { whatsNewBlocks, whatsNewHead } from "./whats-new-page.js";
 import { runtimesBlocks, runtimesHead, type RuntimeTab } from "./runtimes-page.js";
 import { plansBlocks, plansHead, type PlanTab } from "./plans-page.js";
+import { capabilitiesBlocks, capabilitiesHead, capabilitiesTopics, type CapTab } from "./capabilities-page.js";
 import { overview, overviewHead } from "./overview-page.js";
 import { agents } from "./agents-page.js";
 import { about, aboutHead, diagnostics, diagnosticsHead } from "./system-pages.js";
@@ -71,8 +72,12 @@ export interface ViewState {
   /** Telegram page: the section being shown, and the activity type filter (`all` or a type present on the page). */
   telegramTab: TelegramTab;
   telegramActivityType: string;
+  /** Capabilities page: the section being shown, the server whose details are open and the search words. */
+  capTab: CapTab;
+  capSelected?: string | undefined;
+  capQuery: string;
 }
-export const freshView = (): ViewState => ({ planTab: "draft", agentFilter: "all", activityFilter: "", opKind: "all", opState: "all", opTab: "running", opCaller: "all", runtimeTab: "runtimes", oauthOffset: 0, authTab: "methods", tokens: freshTokensView(), connTab: "overview", backendsTab: "backends", browserTab: "overview", settingsQuery: "", telegramTab: "overview", telegramActivityType: "all" });
+export const freshView = (): ViewState => ({ planTab: "draft", agentFilter: "all", activityFilter: "", opKind: "all", opState: "all", opTab: "running", opCaller: "all", runtimeTab: "runtimes", oauthOffset: 0, authTab: "methods", tokens: freshTokensView(), connTab: "overview", backendsTab: "backends", browserTab: "overview", settingsQuery: "", telegramTab: "overview", telegramActivityType: "all", capTab: "servers", capQuery: "" });
 
 /** `eph` is what a page may show that never lives in the shared state (the Telegram pairing code): given only while that page is on screen. */
 export function pageOf(route: Route, st: UiState, v: ViewState, forms: Forms = new Map(), eph: TelegramEphemeral = {}): Page {
@@ -100,20 +105,21 @@ export function pageOf(route: Route, st: UiState, v: ViewState, forms: Forms = n
       case "tools.skills": return skills(st);
       case "tools.memory": return memory(st);
       case "plans": return plansBlocks(st, v);
+      case "capabilities": return capabilitiesBlocks(st, v);
       case "managed.detail": return managedDetailPage(st, v.selectedManaged).blocks;
       case "tools.call": return traceCallPage(st).blocks;
     }
   })();
   const title = route === "managed.detail" ? managedDetailPage(st, v.selectedManaged).title : route === "tools.call" ? traceCallPage(st).title : titleOf(route);
   const accessHead = route === "permissions" ? permissionsHead(st) : route === "connections" ? connectionsHead() : undefined;
-  const workHead = route === "operations" ? operationsHead(st) : route === "runtimes" ? runtimesHead() : route === "tools.activity" ? activityHead() : route === "plans" ? plansHead(st, v) : undefined;
+  const workHead = route === "operations" ? operationsHead(st) : route === "runtimes" ? runtimesHead() : route === "tools.activity" ? activityHead() : route === "plans" ? plansHead(st, v) : route === "capabilities" ? capabilitiesHead(st, v.capTab) : undefined;
   const head = workHead ?? accessHead ?? (route === "browser" ? browserHead(st) : route === "telegram" ? telegramHead(st)
     : route === "overview" ? overviewHead(st) : route === "diagnostics" ? diagnosticsHead() : route === "about" ? aboutHead() : route === "whatsNew" ? whatsNewHead(st.snapshot) : undefined);
   return { route, title, blocks, ...(head ? { head } : {}) };
 }
 
 /** Which remote facts a page needs: the host fetches only these while it is shown. */
-export function topicsFor(route: Route, v?: Pick<ViewState, "telegramTab" | "selectedPlan">): Topic[] {
+export function topicsFor(route: Route, v?: Pick<ViewState, "telegramTab" | "selectedPlan"> & Partial<Pick<ViewState, "capTab">>): Topic[] {
   switch (route) {
     case "overview": return ["agents", "accounts", "info", "operations", "policy", "approvals", "plans", "runtimes", "browserHub"];
     case "operations": return ["operations", "approvals", "logs"];
@@ -132,6 +138,7 @@ export function topicsFor(route: Route, v?: Pick<ViewState, "telegramTab" | "sel
     case "diagnostics": return ["info", "accounts"];
     case "about": return ["info"];
     case "whatsNew": return [];
+    case "capabilities": return capabilitiesTopics(v?.capTab ?? "servers");
     case "tools.activity": return ["trace", "changes", "logs"];
     case "tools.reviews": return ["work"];
     case "tools.changes": return ["changes"];

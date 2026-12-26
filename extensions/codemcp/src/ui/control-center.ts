@@ -30,6 +30,7 @@ import { saveAuthPolicy, type AuthPolicyDeps, type AuthSaveOutcome } from "./aut
 import type { AuthSave } from "./auth-policy-messages.js";
 import { isBackendsTab } from "./presentation/backends-page.js";
 import { isBrowserTab } from "./presentation/browser-page.js";
+import { isCapTab } from "./presentation/capabilities-page.js";
 import { isTelegramTab } from "./presentation/telegram-page.js";
 import { isPlanId } from "./plans.js";
 import type { PairingView } from "./telegram.js";
@@ -148,6 +149,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     if (this.route === "authentication" && isAuthTab(target)) this.view = { ...this.view, authTab: target };
     if (this.route === "telegram" && isTelegramTab(target)) this.view = { ...this.view, telegramTab: target };
     if (this.route === "plans" && isPlanId(target)) this.selectPlan(target);
+    if (this.route === "capabilities" && isCapTab(target)) this.view = { ...this.view, capTab: target };
     if (typeof target === "string") this.view = { ...this.view, reveal: (this.view.reveal ?? 0) + 1 };
     if (this.panel) {
       try { this.panel.reveal(undefined, false); this.show(); return; } catch { this.release(); }
@@ -313,7 +315,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
       case "navigate": this.navigate(m.route); return;
       case "filter":
         if (this.route === "tools.activity") { this.d.trace.setFilter({ text: m.value }); return; }
-        this.view = this.route === "settings" ? { ...this.view, settingsQuery: m.value } : { ...this.view, activityFilter: m.value };
+        this.view = this.route === "settings" ? { ...this.view, settingsQuery: m.value } : this.route === "capabilities" ? { ...this.view, capQuery: m.value } : { ...this.view, activityFilter: m.value };
         this.post(false);
         return;
       case "form.submit": await this.submit(m); return;
@@ -463,7 +465,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
         if (spec.ui === "select-managed") { this.d.store.setManagedSelected(next.selectedManaged); await this.d.store.fetch(["managedDetail"]).catch(() => undefined); }
         if (spec.ui === "select-plan") { this.d.store.setPlanSelected(next.selectedPlan); this.show(); return; }
         if (spec.ui === "oauth-page") { this.d.store.setOAuthOffset(next.oauthOffset); await this.d.store.fetch(["oauthGrants"]).catch(() => undefined); }
-        if (spec.ui === "telegram-tab" || spec.ui === "backends-tab" || spec.ui === "browser-tab") { this.show(); return; }
+        if (spec.ui === "telegram-tab" || spec.ui === "backends-tab" || spec.ui === "browser-tab" || spec.ui === "capabilities-tab") { this.show(); return; }
         if (spec.ui === "telegram-activity-page") {
           const page = st.telegramActivity;
           this.d.store.setTelegramBefore(target === "older" ? page?.nextBefore : undefined);

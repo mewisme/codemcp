@@ -13,6 +13,8 @@ import { isConnTab } from "./connections-page.js";
 import { isAuthTab } from "./oauth-page.js";
 import { activityTypeFor, isTelegramTab } from "./telegram-page.js";
 import { isPlanTab } from "./plans-page.js";
+import { isCapTab } from "./capabilities-page.js";
+import { findDefinition, findServer } from "../capabilities-model.js";
 import { actionWire } from "../whats-new.js";
 import { COMMENT_ID, ITEM_ID, SESSION_HANDLE, isPlanId } from "../plans.js";
 import { isBotLanguage, isLevel, isMode, isRole, USER_ID } from "../telegram.js";
@@ -85,6 +87,8 @@ export function knownTarget(kind: TargetKind, command: string, target: string, s
     case "planSession": return SESSION_HANDLE.test(target) && st.planSessions?.some((s) => s.handle === target) === true;
     case "releaseAction": return st.snapshot.whatsNew?.releases.some((r) => r.actions.some((a) => actionWire(r.version, a) === target)) === true;
     case "managedAgent": return isManagedAgentId(target) && (st.managedAgents?.agents.some((a) => a.id === target) === true || st.managedDetail?.id === target);
+    case "capServer": return findServer(st.capSnapshot, target) !== undefined;
+    case "capDefinition": return findDefinition(st.capSnapshot, target) !== undefined;
   }
 }
 
@@ -125,6 +129,8 @@ export function applyUi(ui: Extract<ActionSpec, { kind: "ui" }>["ui"], target: s
       const page = st.telegramActivity;
       return page !== undefined && ((target === "older" && page.nextBefore !== undefined) || (target === "newest" && page.before !== undefined)) ? view : undefined;
     }
+    case "capabilities-tab": return isCapTab(target) ? { ...view, capTab: target } : undefined;
+    case "capabilities-select": return findServer(st.capSnapshot, target) ? { ...view, capSelected: view.capSelected === target ? undefined : target } : undefined;
     // The trace explorer acts on the live feed, not on page state: the Control Center handles these before it gets here.
     case "filter-activity":
     case "select-trace":

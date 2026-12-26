@@ -14,17 +14,18 @@ import { parseAuthSnapshot } from "../auth-policy.js";
 import { parseTokenList } from "../tokens.js";
 import { ACTIVITY_PAGE, TelegramClient } from "../telegram.js";
 import { loadPlanDetail, parsePlanList, parseSessions } from "../plans.js";
+import { parseSnapshot, readTools, parseItems, type CapItems, type CapSnapshot, type CapToolList } from "../capabilities-model.js";
 import type { AgentRow, BrowserStatus, Features, GatewayApproval, GatewayInfo, CapabilitiesFacts, ChangesFacts, LogsFacts, MemoryRow, OperationView, OperationsFacts, PolicyFacts, AccountRow, SkillRow, UiState, WorkOverview, ApprovalRecord, Pending } from "../models.js";
 import type { Snapshot } from "../status.js";
 import type { TraceView } from "../trace-feed.js";
 import type { RuntimesFacts } from "../../workspace/runtimes-facts.js";
 
-export type Topic = "info" | "accounts" | "agents" | "work" | "changes" | "capabilities" | "trace" | "skills" | "memory" | "operations" | "policy" | "approvals" | "oauth" | "oauthGrants" | "oauthClients" | "tokens" | "authPolicy" | "managed" | "managedDetail" | "endpoints" | "runtimes" | "browserHub" | "logs" | "telegram" | "telegramAccounts" | "telegramFeatures" | "telegramNotifications" | "telegramActivity" | "plans" | "planDetail" | "planSessions";
-export const TOPICS: readonly Topic[] = ["info", "accounts", "agents", "work", "changes", "capabilities", "trace", "skills", "memory", "operations", "policy", "approvals", "oauth", "oauthGrants", "oauthClients", "tokens", "authPolicy", "managed", "managedDetail", "endpoints", "runtimes", "browserHub", "logs", "telegram", "telegramAccounts", "telegramFeatures", "telegramNotifications", "telegramActivity", "plans", "planDetail", "planSessions"];
+export type Topic = "info" | "accounts" | "agents" | "work" | "changes" | "capabilities" | "trace" | "skills" | "memory" | "operations" | "policy" | "approvals" | "oauth" | "oauthGrants" | "oauthClients" | "tokens" | "authPolicy" | "managed" | "managedDetail" | "endpoints" | "runtimes" | "browserHub" | "logs" | "telegram" | "telegramAccounts" | "telegramFeatures" | "telegramNotifications" | "telegramActivity" | "plans" | "planDetail" | "planSessions" | "capSnapshot" | "capTools" | "capItems";
+export const TOPICS: readonly Topic[] = ["info", "accounts", "agents", "work", "changes", "capabilities", "trace", "skills", "memory", "operations", "policy", "approvals", "oauth", "oauthGrants", "oauthClients", "tokens", "authPolicy", "managed", "managedDetail", "endpoints", "runtimes", "browserHub", "logs", "telegram", "telegramAccounts", "telegramFeatures", "telegramNotifications", "telegramActivity", "plans", "planDetail", "planSessions", "capSnapshot", "capTools", "capItems"];
 /** The topics that ask the gateway for Telegram facts (the gateway pushes `telegram.changed` when they may have changed). */
 export const TELEGRAM_TOPICS: readonly Topic[] = ["telegram", "telegramAccounts", "telegramFeatures", "telegramNotifications", "telegramActivity"];
 /** How often a visible topic is asked again (milliseconds). Nothing is polled while nothing shows it. */
-export const CADENCE: Record<Topic, number> = { agents: 3000, accounts: 5000, info: 5000, work: 5000, changes: 3000, capabilities: 15000, trace: 60000, skills: 15000, memory: 15000, operations: 3000, policy: 15000, approvals: 5000, oauth: 5000, oauthGrants: 5000, oauthClients: 5000, tokens: 5000, authPolicy: 5000, managed: 5000, managedDetail: 3000, endpoints: 2000, runtimes: 3000, browserHub: 3000, logs: 3000, telegram: 5000, telegramAccounts: 5000, telegramFeatures: 15000, telegramNotifications: 15000, telegramActivity: 5000, plans: 4000, planDetail: 3000, planSessions: 4000 };
+export const CADENCE: Record<Topic, number> = { agents: 3000, accounts: 5000, info: 5000, work: 5000, changes: 3000, capabilities: 15000, trace: 60000, skills: 15000, memory: 15000, operations: 3000, policy: 15000, approvals: 5000, oauth: 5000, oauthGrants: 5000, oauthClients: 5000, tokens: 5000, authPolicy: 5000, managed: 5000, managedDetail: 3000, endpoints: 2000, runtimes: 3000, browserHub: 3000, logs: 3000, telegram: 5000, telegramAccounts: 5000, telegramFeatures: 15000, telegramNotifications: 15000, telegramActivity: 5000, plans: 4000, planDetail: 3000, planSessions: 4000, capSnapshot: 5000, capTools: 15000, capItems: 15000 };
 
 export interface StoreDeps {
   snapshot(): Snapshot;
@@ -41,6 +42,7 @@ export interface StoreDeps {
   traceVisible?(visible: boolean): void;
   /** What this editor knows of the endpoint secrets (never a value): the keys it holds and the pushes that failed. */
   oauthPending?(): UiState["oauthPending"];
+  capabilitySecrets?(): UiState["capSecrets"];
   endpointSecrets?(): { saved: readonly string[]; issues: readonly CredentialIssue[] };
   now(): number;
   setTimeout(fn: () => void, ms: number): unknown;
@@ -57,6 +59,7 @@ type Data = {
   agents?: AgentRow[]; agentsError?: string;
   work?: WorkOverview; workError?: string;
   changes?: ChangesFacts; changesError?: string;
+  capSnapshot?: CapSnapshot; capSnapshotError?: string; capTools?: CapToolList; capToolsError?: string; capItems?: CapItems; capItemsError?: string;
   capabilities?: CapabilitiesFacts; capabilitiesError?: string;
   skills?: { list: SkillRow[]; problems: { location: string; reason: string }[] }; skillsError?: string;
   memory?: MemoryRow[]; memoryError?: string;
@@ -112,7 +115,7 @@ export class PresentationStore {
   /** The current facts. Remote facts exist only while the gateway they came from is attached. */
   state(): UiState {
     const trace = this.d.trace?.();
-    const base: UiState = { snapshot: this.d.snapshot(), ...this.data, ...(trace ? { trace } : {}), approvals: this.d.approvals(), features: this.d.features(), now: this.d.now(), ...(this.d.endpointSecrets ? { endpointSecrets: this.d.endpointSecrets() } : {}), ...(this.d.oauthPending ? { oauthPending: this.d.oauthPending() } : {}) };
+    const base: UiState = { snapshot: this.d.snapshot(), ...this.data, ...(trace ? { trace } : {}), approvals: this.d.approvals(), features: this.d.features(), now: this.d.now(), ...(this.d.endpointSecrets ? { endpointSecrets: this.d.endpointSecrets() } : {}), ...(this.d.oauthPending ? { oauthPending: this.d.oauthPending() } : {}), ...(this.d.capabilitySecrets ? { capSecrets: this.d.capabilitySecrets() } : {}) };
     const f = this.forced;
     if (!f) return base;
     const merged: Record<string, unknown> = { ...base, ...f, snapshot: { ...base.snapshot, ...f.snapshot } };
@@ -204,6 +207,13 @@ export class PresentationStore {
     this.emit(new Set<Topic | "snapshot">(["endpoints"]));
   }
 
+  /** The gateway said definitions or connections changed, or a stored credential did: ask again for what is on screen. */
+  noteCapabilities(): void {
+    const shown = [...this.watchedTopics()].filter((item) => item === "capSnapshot" || item === "capTools" || item === "capItems");
+    if (shown.length > 0) void this.fetch(shown).catch((e: unknown) => this.d.log(`view refresh failed: ${err(e)}`));
+    this.emit(new Set<Topic | "snapshot">(["capSnapshot"]));
+  }
+
   /** The live pairing code appeared, changed or was dropped (it is not part of the shared state; the page redraws). */
   notePairing(): void {
     this.emit(new Set<Topic | "snapshot">(["telegram"]));
@@ -250,7 +260,7 @@ export class PresentationStore {
     this.ticket.set(topic, ticket);
     this.lastAsked.set(topic, this.d.now());
     const epoch = this.key();
-    const needsGateway = topic === "info" || topic === "accounts" || topic === "operations" || topic === "policy" || topic === "approvals" || topic === "oauth" || topic === "oauthGrants" || topic === "oauthClients" || topic === "tokens" || topic === "authPolicy" || topic === "managed" || topic === "managedDetail" || topic === "endpoints" || topic === "planSessions" || TELEGRAM_TOPICS.includes(topic);
+    const needsGateway = topic === "info" || topic === "accounts" || topic === "operations" || topic === "policy" || topic === "approvals" || topic === "oauth" || topic === "oauthGrants" || topic === "oauthClients" || topic === "tokens" || topic === "authPolicy" || topic === "managed" || topic === "managedDetail" || topic === "endpoints" || topic === "planSessions" || topic === "capSnapshot" || topic === "capTools" || topic === "capItems" || TELEGRAM_TOPICS.includes(topic);
     if ((needsGateway && !attached) || (!needsGateway && !identity)) return;
     this.stats.fetches++;
     this.stats.byTopic[topic] = (this.stats.byTopic[topic] ?? 0) + 1;
@@ -304,6 +314,9 @@ export class PresentationStore {
       case "plans": return ["plans", "plansError"];
       case "planDetail": return ["planDetail", "planDetailError"];
       case "planSessions": return ["planSessions", "planSessionsError"];
+      case "capSnapshot": return ["capSnapshot", "capSnapshotError"];
+      case "capTools": return ["capTools", "capToolsError"];
+      case "capItems": return ["capItems", "capItemsError"];
     }
   }
 
@@ -340,6 +353,9 @@ export class PresentationStore {
       case "plans": return { plansError: why };
       case "planDetail": return { planDetailError: why };
       case "planSessions": return { planSessionsError: why };
+      case "capSnapshot": return { capSnapshotError: why };
+      case "capTools": return { capToolsError: why };
+      case "capItems": return { capItemsError: why };
     }
   }
 
@@ -470,6 +486,18 @@ export class PresentationStore {
       case "planSessions": {
         const list = parseSessions(await this.d.gateway("plansession.list", {}));
         return list ? { planSessions: list } : { planSessionsError: "the gateway sent a list of Plan Mode sessions this editor could not read" };
+      }
+      case "capSnapshot": {
+        const snapshot = parseSnapshot(await this.d.gateway("capabilities.snapshot", {}));
+        return snapshot ? { capSnapshot: snapshot } : { capSnapshotError: "the gateway sent a capability snapshot this editor could not read" };
+      }
+      case "capTools": {
+        const tools = await readTools(this.d.gateway);
+        return tools ? { capTools: tools } : { capToolsError: "the gateway sent a list of tools this editor could not read" };
+      }
+      case "capItems": {
+        const items = parseItems(await this.d.gateway("capabilities.items", {}));
+        return items ? { capItems: items } : { capItemsError: "the gateway sent a list of prompts and resources this editor could not read" };
       }
       case "endpoints": {
         const list = parseEndpoints(await this.d.gateway("managed.endpoint.list", {}));

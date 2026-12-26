@@ -123,7 +123,7 @@ export function capabilities(st: UiState): Block[] {
     oa.enabled ? (oa.state === "ready" ? "available" : "degraded") : "disabled",
     t("presentation.pages.gateway"), oa.enabled ? undefined : t("presentation.pages.off"));
   const cap = st.capabilities;
-  if (cap) for (const r of cap.rows) add(t("presentation.pages.capabilities"), r.id, plain(r.label, 80), r.state,
+  if (cap) for (const r of cap.rows) add(t("presentation.pages.runtime_features"), r.id, plain(r.label, 80), r.state,
     r.source === "native-module" ? t("presentation.pages.native_module") : r.source === "editor" ? t("presentation.pages.editor") : t("presentation.pages.workspace_host"), r.reason);
   const m = st.managed;
   if (m) add(t("presentation.managed_page.agents"), "agents.managed", t("common.managed_agents"),
@@ -135,9 +135,9 @@ export function capabilities(st: UiState): Block[] {
 
   blocks.push({ t: "text", small: true,
     text: t("presentation.pages.listed_capabilities_do_not_grant_access") });
-  if (groups.size === 0) blocks.push({ t: "rows", label: t("presentation.pages.capabilities"), items: [], empty: { title: t("presentation.pages.nothing_to_show"), text: t("presentation.activity_page.the_gateway_has_not_answered_yet") } });
+  if (groups.size === 0) blocks.push({ t: "rows", label: t("presentation.pages.runtime_features"), items: [], empty: { title: t("presentation.pages.nothing_to_show"), text: t("presentation.activity_page.the_gateway_has_not_answered_yet") } });
   for (const [group, items] of groups) blocks.push({ t: "heading", text: group, level: 2 }, { t: "rows", label: group, items });
-  if (st.capabilitiesError) blocks.push(unavailable(t("presentation.pages.capabilities"), st.capabilitiesError));
+  if (st.capabilitiesError) blocks.push(unavailable(t("presentation.pages.runtime_features"), st.capabilitiesError));
   blocks.push({ t: "disclosure", summary: t("presentation.pages.help_for_models"), open: false, blocks: [
     { t: "text", small: true, text: t("presentation.pages.tool_descriptions_are_short_longer_guides") },
     { t: "buttons", label: t("presentation.pages.help"), items: [{ label: t("presentation.pages.open_a_help_guide"), icon: "book", action: "help.openGuide" }] },

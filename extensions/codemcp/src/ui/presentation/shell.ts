@@ -13,6 +13,7 @@ import { CONN_TABS, tabLabel as connTab } from "./connections-page.js";
 import { AUTH_TABS, authTabLabel } from "./oauth-page.js";
 import { TELEGRAM_TABS, tabLabel as telegramTab } from "./telegram-page.js";
 import { PLAN_TABS, tabLabel as planTab } from "./plans-page.js";
+import { CAP_TABS, tabLabel as capTab } from "./capabilities-page.js";
 
 /** Plans an agent submitted that wait for the person's review. */
 const pendingPlans = (st: UiState): number => st.plans?.filter((p) => p.status === "in_review" && !p.archived).length ?? 0;
@@ -27,6 +28,7 @@ function pageText(route: Route): string {
     case "agents": return t("ui.nav_page.agents");
     case "managed": return t("ui.nav_page.managed");
     case "plans": return t("ui.nav_page.plans");
+    case "capabilities": return t("ui.nav_page.capabilities");
     case "tools.activity": return t("ui.nav_page.tools_activity");
     case "tools.reviews": return t("ui.nav_page.tools_reviews");
     case "tools.changes": return t("ui.nav_page.tools_changes");
@@ -52,11 +54,11 @@ const GROUPS: { id: NavGroupId; icon: string; routes: Route[] }[] = [
   { id: "overview", icon: "home", routes: ["overview"] },
   { id: "work", icon: "pulse", routes: ["operations", "agents", "plans", "tools.activity"] },
   { id: "access", icon: "shield", routes: ["connections", "authentication", "permissions"] },
-  { id: "integrations", icon: "plug", routes: ["backends", "browser", "telegram"] },
+  { id: "integrations", icon: "plug", routes: ["capabilities", "backends", "browser", "telegram"] },
   { id: "system", icon: "terminal", routes: ["runtimes", "diagnostics", "settings", "whatsNew", "about"] },
 ];
 
-const ICONS: Partial<Record<Route, string>> = { overview: "home", operations: "pulse", agents: "comment-discussion", plans: "notebook", "tools.activity": "tools", connections: "plug", authentication: "key", permissions: "shield", backends: "server-environment", browser: "browser", telegram: "comment", runtimes: "server-process", diagnostics: "debug-alt", settings: "settings-gear", whatsNew: "megaphone", about: "info" };
+const ICONS: Partial<Record<Route, string>> = { overview: "home", operations: "pulse", agents: "comment-discussion", plans: "notebook", "tools.activity": "tools", connections: "plug", authentication: "key", permissions: "shield", backends: "server-environment", browser: "browser", telegram: "comment", runtimes: "server-process", diagnostics: "debug-alt", settings: "settings-gear", whatsNew: "megaphone", about: "info", capabilities: "extensions" };
 
 function groupWords(id: NavGroupId): { label: string; description: string } {
   switch (id) {
@@ -87,6 +89,7 @@ function findEntries(): FindEntry[] {
     for (const id of ids.slice(1)) out.push({ id: `${route}.${id}`, group, trail: [groupWords(group).label, titleOf(route)], title: label(id), text: pageText(route), route, action, target: id });
   };
   tabs("plans", "work", PLAN_TABS, planTab, "ui.plans.tab");
+  tabs("capabilities", "integrations", CAP_TABS, capTab, "ui.capabilities.tab");
   tabs("connections", "access", CONN_TABS, connTab, "ui.connections.tab");
   tabs("authentication", "access", AUTH_TABS, authTabLabel, "ui.auth.tab");
   tabs("backends", "integrations", BACKENDS_TABS, backendsTab, "ui.backends.tab");

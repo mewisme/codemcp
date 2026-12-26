@@ -2,11 +2,14 @@ import { createHash } from "node:crypto";
 import { promises as fsp } from "node:fs";
 import { join, sep } from "node:path";
 import { ProtocolError } from "@codemcp/protocol";
-import { isInside } from "./fsguard.js";
-import { splitRelative } from "./fsguard.js";
+import { globalConfigDir } from "./capabilities/layout.js";
+import { canonicalSegments, isInside, isSensitivePath, SENSITIVE_MESSAGE, splitRelative } from "./fsguard.js";
 
-/** Conventional skill directories (VS Code Agent Skills): project first, then personal; earlier wins on a name clash. */
-export const PROJECT_DIRS = [".github/skills", ".claude/skills", ".agents/skills"] as const;
+/**
+ * Conventional skill directories (VS Code Agent Skills): project first, then personal; earlier wins on a name clash.
+ * `.cm` is the owner's project-local override and precedes the shared ones; `~/.cm/skills` comes after the personal ones.
+ */
+export const PROJECT_DIRS = [".cm/skills", ".github/skills", ".claude/skills", ".agents/skills"] as const;
 export const PERSONAL_DIRS = [".copilot/skills", ".claude/skills", ".agents/skills"] as const;
 
 export interface SkillInfo {
@@ -109,17 +112,33 @@ export interface DiscoverResult {
 
 const caseInsensitive = process.platform === "win32" || process.platform === "darwin";
 
-/** Discovers skills in precedence order: project roots (by index, `.github` > `.claude` > `.agents`), then personal. */
+/**
+ * Discovers skills in precedence order: project roots (by index, `.cm` > `.github` > `.claude` > `.agents`), then
+ * personal, then the global CodeMCP directory (only when personal skills are readable at all, i.e. `home` is given).
+ */
 export async function discoverSkills(roots: { index: number; path: string | undefined }[], home: string | undefined): Promise<DiscoverResult> {
   const found = new Map<string, SkillInfo>();
   const problems: SkillProblem[] = [];
   const places: { scope: "project" | "personal"; root?: number; base: string; rel: string; label: string }[] = [];
   for (const r of roots) if (r.path) for (const rel of PROJECT_DIRS) places.push({ scope: "project", root: r.index, base: r.path, rel, label: rel });
-  if (home) for (const rel of PERSONAL_DIRS) places.push({ scope: "personal", base: home, rel, label: `~/${rel}` });
+  if (home) {
+    for (const rel of PERSONAL_DIRS) places.push({ scope: "personal", base: home, rel, label: `~/${rel}` });
+    const global = globalConfigDir(process.env, home);
+    if (global.dir !== undefined) places.push({ scope: "personal", base: global.dir, rel: "skills", label: `${global.label}/skills` });
+  }
   for (const p of places) {
     const skillsDir = join(p.base, ...p.rel.split("/"));
     const skillsReal = await realpathOrUndefined(skillsDir);
     if (!skillsReal) continue;
+    // A repository must not reach outside its root through a linked skills directory. Personal directories are the
+    // user's own and are often links into a dotfiles checkout.
+    if (p.scope === "project") {
+      const rootReal = await realpathOrUndefined(p.base);
+      if (!rootReal || !isInside(rootReal, skillsReal, caseInsensitive, sep)) {
+        problems.push({ location: p.label, reason: "the skills directory is a link that leaves the workspace root" });
+        continue;
+      }
+    }
     for (const name of (await listDir(skillsDir)).slice(0, MAX_PER_DIR)) {
       const location = `${p.label}/${name}`;
       const dir = join(skillsDir, name);
@@ -177,7 +196,7 @@ async function walk(dir: string, rel: string, depth: number, out: string[]): Pro
     if (e.isSymbolicLink()) continue;
     const r = rel ? `${rel}/${e.name}` : e.name;
     if (e.isDirectory()) await walk(join(dir, e.name), r, depth + 1, out);
-    else if (e.isFile() && r !== "SKILL.md") out.push(r);
+    else if (e.isFile() && r !== "SKILL.md" && !isSensitivePath(r.split("/"))) out.push(r);
   }
 }
 
@@ -202,7 +221,11 @@ export async function readSkill(skills: SkillInfo[], rawName: string, resource: 
   if (!skill) throw new ProtocolError("InvalidRequest", `no skill named ${JSON.stringify(name)}; use skill_list`);
   const cap = (s: string): { s: string; truncated: boolean } => (Buffer.byteLength(s) > MAX_FILE ? { s: Buffer.from(s).subarray(0, MAX_FILE).toString("utf8"), truncated: true } : { s, truncated: false });
   if (resource === undefined) {
-    const source = await fsp.readFile(join(skill.dir, "SKILL.md"));
+    const file = join(skill.dir, "SKILL.md");
+    // Checked again: it may have been replaced by a link or grown since discovery.
+    const st = await fsp.lstat(file);
+    if (!st.isFile() || st.size > MAX_FILE) throw new ProtocolError("InvalidRequest", "SKILL.md is no longer a readable file");
+    const source = await fsp.readFile(file);
     const { body } = parseFrontmatter(source.toString("utf8"));
     const revision = revisionOfBytes(source);
     const resources: string[] = [];
@@ -211,10 +234,13 @@ export async function readSkill(skills: SkillInfo[], rawName: string, resource: 
     return { name: skill.name, location: skill.location, scope: skill.scope, revision, ...(expectedRevision !== undefined && expectedRevision !== revision ? { outdated: true } : {}), body: c.s, resources, truncated: c.truncated };
   }
   const segs = splitRelative(resource);
+  if (isSensitivePath(segs)) throw new ProtocolError("InvalidRequest", SENSITIVE_MESSAGE);
   const target = join(skill.dir, ...segs);
   const [real, base] = await Promise.all([realpathOrUndefined(target), realpathOrUndefined(skill.dir)]);
   if (!real || !base) throw new ProtocolError("InvalidRequest", "resource not found");
-  if (!isInside(base, real, caseInsensitive, sep)) throw new ProtocolError("InvalidRequest", "resource resolves outside the skill directory");
+  const canonical = canonicalSegments(base, real, caseInsensitive, sep);
+  if (!canonical) throw new ProtocolError("InvalidRequest", "resource resolves outside the skill directory");
+  if (isSensitivePath(canonical)) throw new ProtocolError("InvalidRequest", SENSITIVE_MESSAGE);
   const st = await fsp.stat(real);
   if (!st.isFile()) throw new ProtocolError("InvalidRequest", "resource is not a regular file");
   if (st.size > 4 * MAX_FILE) throw new ProtocolError("InvalidRequest", "resource is too large");

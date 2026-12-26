@@ -58,6 +58,7 @@ import { applyLanguage, displayLanguage } from "./language.js";
 import type { GatewayLink } from "../workspace/eval/bridge.js";
 import { FormHost } from "./forms/host.js";
 import { watchVisualFixture } from "./presentation/fixture.js";
+import { registerCapabilities } from "./capability-vscode.js";
 import { setWebviewDevOrigin } from "./webview-dev.js";
 import { testBackend, type BrowserSettingsDeps } from "./browser-settings.js";
 
@@ -134,6 +135,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
   });
   const hooksTelegram: { changed?: () => void; pairing?: () => void } = {};
   const hooksEndpoints: { changed?: () => void } = {};
+  const hooksCapabilities: { changed?: () => void } = {};
   let testDecision: "allowOnce" | "deny" | undefined; // set only through the non-production test hook below
   const approvals: { current?: Approvals } = {};
   const previews = new SnapshotRegistry();
@@ -470,6 +472,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     { dispose: () => feed.dispose() },
   );
   registerTrace(context, { feed, request: (method, payload) => coordination.request(method, payload), log });
+  const capabilities = registerCapabilities(context, coordination, (method, payload) => bridge.call(method, payload), log, () => hooksCapabilities.changed?.());
 
   // The viewer tabs of browser sessions: frames arrive as window-only gateway events and go to the tab of their stream alone.
   const viewers = new BrowserViewers({ extensionUri: context.extensionUri, request: (method, payload) => coordination.request(method, payload), log });
@@ -492,6 +495,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     oauthConsent: oauth.consent,
     telegram: { client: telegramClient, credential: telegramCredential, pairing: pairingFeed, review: telegramReview },
     endpointCredentials,
+    capabilities,
     log,
     onFacts: () => hooks.facts?.(),
     features: () => ({
@@ -505,6 +509,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
   hooksTelegram.changed = panels.telegramChanged;
   hooksTelegram.pairing = panels.pairingChanged;
   hooksEndpoints.changed = panels.endpointSecretsChanged;
+  hooksCapabilities.changed = panels.capabilitiesChanged;
   // Work plans: the editor files, the review page (the only place a plan is approved) and the commands behind the Plans page.
   registerPlans(context, {
     extensionUri: context.extensionUri,

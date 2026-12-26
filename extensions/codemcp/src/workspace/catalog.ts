@@ -29,6 +29,7 @@ import { changesList, type ChangeJournal } from "./changes.js";
 import { gitDraft, type GitDraftStore } from "./drafts.js";
 import { problemTrace, type ProblemStore } from "./problems.js";
 import { discoverSkills, readSkill } from "./skills.js";
+import { selectByName, type EffectiveContext } from "./capabilities/effective.js";
 import { planEdits, type TextEdit } from "./textedit.js";
 import { evalInterrupt, evalReset, evalRun, evalSessions, evalStatus } from "./eval/tools.js";
 import type { EvalManager } from "./eval/manager.js";
@@ -57,6 +58,8 @@ export interface ToolCtx {
   agents: (identity: string) => AgentEngineHandle | undefined;
   /** Home directory of the workspace host (personal skills). */
   home: string | undefined;
+  /** Rules and skill filter of the gateway's capability definitions, as the window last sent them. */
+  capabilities?: EffectiveContext | undefined;
   /** Linear-time regular expressions (native module); undefined when it is unavailable, which disables regex search only. */
   regex?: ((pattern: string, caseInsensitive: boolean) => { scan(text: string, max: number): string }) | undefined;
   /** Condenses a finished command's output (native module, any shell); undefined when it is unavailable, which leaves only the token budget. */
@@ -463,14 +466,14 @@ function rootsForSkills(c: ToolCtx): { index: number; path: string | undefined }
 }
 
 async function skillList(_a: Args, c: ToolCtx): Promise<ToolResult> {
-  const { skills, problems } = await discoverSkills(rootsForSkills(c), c.home);
-  const items = skills.map((s) => ({ revision: s.revision, name: s.name, description: s.description, scope: s.scope, root: s.root, location: s.location, argumentHint: s.argumentHint, userInvocable: s.userInvocable, disableModelInvocation: s.disableModelInvocation, shadows: s.shadows }));
+  const { skills: found, problems } = await discoverSkills(rootsForSkills(c), c.home);
+  const items = selectByName(found, c.capabilities?.skills).map((s) => ({ revision: s.revision, name: s.name, description: s.description, scope: s.scope, root: s.root, location: s.location, argumentHint: s.argumentHint, userInvocable: s.userInvocable, disableModelInvocation: s.disableModelInvocation, shadows: s.shadows }));
   return result({ count: items.length, skills: items, problems }, items.length === 0 ? "No skills found." : items.map((s) => `- ${s.name} (${s.scope}, ${s.location}): ${s.description}`).join("\n"));
 }
 
 async function skillRead(a: Args, c: ToolCtx): Promise<ToolResult> {
   const { skills } = await discoverSkills(rootsForSkills(c), c.home);
-  const r = await readSkill(skills, str(a, "name") ?? "", str(a, "resource"), str(a, "expectedRevision"));
+  const r = await readSkill(selectByName(skills, c.capabilities?.skills), str(a, "name") ?? "", str(a, "resource"), str(a, "expectedRevision"));
   return { content: text(r.body ?? r.text ?? ""), structuredContent: { ...r, body: undefined, text: undefined } as unknown as Record<string, unknown> };
 }
 
@@ -486,7 +489,7 @@ function knownDigests(v: unknown): Partial<Record<SourceId, string>> {
 
 async function projectContext(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
   const include = Array.isArray(a["include"]) ? (a["include"] as string[]).filter((s): s is SourceId => (ALL_SOURCES as string[]).includes(s)) : undefined;
-  const r = await buildContext({ files: c.files, editor: c.editor, roots: c.roots, cache: c.context, home: c.home, signal: c.signal, memory: c.memory(env.workspaceIdentity), principal: env.callerId }, { include, maxBytes: num(a, "maxBytes", 32_768), mode: a["mode"] === "manifest" || a["mode"] === "delta" ? a["mode"] : "full", known: knownDigests(a["known"]) });
+  const r = await buildContext({ files: c.files, editor: c.editor, roots: c.roots, cache: c.context, home: c.home, signal: c.signal, memory: c.memory(env.workspaceIdentity), principal: env.callerId, capabilities: c.capabilities }, { include, maxBytes: num(a, "maxBytes", 32_768), mode: a["mode"] === "manifest" || a["mode"] === "delta" ? a["mode"] : "full", known: knownDigests(a["known"]) });
   const body = r.text || (r.unchanged.length > 0 ? "(nothing changed since the revisions you hold)" : "(no context available)");
   return { content: text(body), structuredContent: { revision: r.revision, sources: r.sources, unchanged: r.unchanged, totalBytes: r.totalBytes, maxBytes: r.maxBytes, droppedSources: r.droppedSources } };
 }

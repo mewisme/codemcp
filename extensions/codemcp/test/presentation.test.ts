@@ -267,7 +267,7 @@ describe("every Control Center page is built from state, never from demo content
         ["Overview", ["overview"]],
         ["Work", ["operations", "agents", "plans", "tools.activity"]],
         ["Access", ["connections", "authentication", "permissions"]],
-        ["Integrations", ["backends", "browser", "telegram"]],
+        ["Integrations", ["capabilities", "backends", "browser", "telegram"]],
         ["System", ["runtimes", "diagnostics", "settings", "whatsNew", "about"]],
       ]);
       const current = shell.nav.flatMap((g) => g.items).filter((n) => n.active);

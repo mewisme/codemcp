@@ -1,0 +1,330 @@
+{
+  "capSnapshot": {
+    "revision": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "dropped": 0,
+    "profile": {
+      "active": "review",
+      "available": [
+        "review"
+      ]
+    },
+    "servers": [
+      {
+        "id": "healthy",
+        "alias": "healthy",
+        "scope": "project",
+        "state": "effective",
+        "trust": "trusted",
+        "health": "ready",
+        "transport": "streamableHttp",
+        "target": "https://healthy.example.com/mcp",
+        "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "source": {
+          "scope": "project",
+          "root": 0,
+          "path": ".agents/mcp.json",
+          "pointer": "/servers/healthy"
+        },
+        "shadowed": [
+          {
+            "scope": "global",
+            "root": 0,
+            "path": "mcp.json",
+            "pointer": "/servers/healthy"
+          }
+        ],
+        "auth": {
+          "type": "none",
+          "credential": "none"
+        },
+        "counts": {
+          "tools": 12,
+          "resources": 3,
+          "prompts": 1
+        },
+        "checkedAtUnixMs": 1766800000000
+      },
+      {
+        "id": "invalid",
+        "alias": "invalid",
+        "scope": "project",
+        "state": "invalid",
+        "trust": "untrusted",
+        "health": "stopped",
+        "transport": "streamableHttp",
+        "target": "https://invalid.example.com/mcp",
+        "digest": "",
+        "source": {
+          "scope": "project",
+          "root": 0,
+          "path": ".agents/mcp.json",
+          "pointer": "/servers/invalid"
+        },
+        "shadowed": [],
+        "auth": {
+          "type": "none",
+          "credential": "none"
+        },
+        "counts": {
+          "tools": 0,
+          "resources": 0,
+          "prompts": 0
+        },
+        "reason": "transport: expected stdio or streamableHttp"
+      },
+      {
+        "id": "disabled",
+        "alias": "disabled",
+        "scope": "project",
+        "state": "disabled",
+        "trust": "trusted",
+        "health": "stopped",
+        "transport": "streamableHttp",
+        "target": "https://disabled.example.com/mcp",
+        "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "source": {
+          "scope": "project",
+          "root": 0,
+          "path": ".agents/mcp.json",
+          "pointer": "/servers/disabled"
+        },
+        "shadowed": [],
+        "auth": {
+          "type": "none",
+          "credential": "none"
+        },
+        "counts": {
+          "tools": 0,
+          "resources": 0,
+          "prompts": 0
+        }
+      },
+      {
+        "id": "untrusted",
+        "alias": "untrusted",
+        "scope": "project",
+        "state": "effective",
+        "trust": "untrusted",
+        "health": "stopped",
+        "transport": "stdio",
+        "target": "npx -y @example/docs-mcp@1.4.0 --root ./docs",
+        "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "source": {
+          "scope": "project",
+          "root": 0,
+          "path": ".agents/mcp.json",
+          "pointer": "/servers/untrusted"
+        },
+        "shadowed": [],
+        "auth": {
+          "type": "none",
+          "credential": "none"
+        },
+        "counts": {
+          "tools": 0,
+          "resources": 0,
+          "prompts": 0
+        }
+      },
+      {
+        "id": "needs-auth",
+        "alias": "needs-auth",
+        "scope": "project",
+        "state": "effective",
+        "trust": "trusted",
+        "health": "authRequired",
+        "transport": "streamableHttp",
+        "target": "https://needs-auth.example.com/mcp",
+        "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "source": {
+          "scope": "project",
+          "root": 0,
+          "path": ".agents/mcp.json",
+          "pointer": "/servers/needs-auth"
+        },
+        "shadowed": [],
+        "auth": {
+          "type": "oauth",
+          "credential": "missing"
+        },
+        "counts": {
+          "tools": 0,
+          "resources": 0,
+          "prompts": 0
+        }
+      },
+      {
+        "id": "incompatible",
+        "alias": "incompatible",
+        "scope": "project",
+        "state": "effective",
+        "trust": "trusted",
+        "health": "incompatible",
+        "transport": "streamableHttp",
+        "target": "https://incompatible.example.com/mcp",
+        "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "source": {
+          "scope": "project",
+          "root": 0,
+          "path": ".agents/mcp.json",
+          "pointer": "/servers/incompatible"
+        },
+        "shadowed": [],
+        "auth": {
+          "type": "none",
+          "credential": "none"
+        },
+        "counts": {
+          "tools": 0,
+          "resources": 0,
+          "prompts": 0
+        },
+        "reason": "server supports only 2025-06-18"
+      },
+      {
+        "id": "very-long-server-name-for-wrapping",
+        "alias": "very-long-server-name-for-wrapping",
+        "scope": "project",
+        "state": "effective",
+        "trust": "trusted",
+        "health": "ready",
+        "transport": "stdio",
+        "target": "uvx a-very-long-package-name-with-many-parts==10.200.3000 --flag-with-a-long-name value-with-a-long-name",
+        "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "source": {
+          "scope": "project",
+          "root": 0,
+          "path": ".agents/mcp.json",
+          "pointer": "/servers/very-long-server-name-for-wrapping"
+        },
+        "shadowed": [],
+        "auth": {
+          "type": "env",
+          "credential": "missing"
+        },
+        "counts": {
+          "tools": 0,
+          "resources": 0,
+          "prompts": 0
+        }
+      }
+    ],
+    "definitions": [
+      {
+        "kind": "rule",
+        "name": "style",
+        "scope": "project",
+        "state": "effective",
+        "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "source": {
+          "scope": "project",
+          "root": 0,
+          "path": ".agents/rules/style.md",
+          "pointer": ""
+        },
+        "shadowed": [],
+        "description": "House style for answers."
+      },
+      {
+        "kind": "tool",
+        "name": "greet",
+        "exposed": "custom__greet",
+        "scope": "project",
+        "state": "effective",
+        "digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "source": {
+          "scope": "project",
+          "root": 0,
+          "path": ".agents/tools/greet.json",
+          "pointer": ""
+        },
+        "shadowed": [],
+        "description": "Says hello through the docs server.",
+        "trust": "untrusted"
+      },
+      {
+        "kind": "workflow",
+        "name": "release",
+        "exposed": "workflow__release",
+        "scope": "global",
+        "state": "invalid",
+        "digest": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "source": {
+          "scope": "global",
+          "path": "workflows/release.json",
+          "pointer": ""
+        },
+        "shadowed": [],
+        "description": "Runs the release checks."
+      },
+      {
+        "kind": "profile",
+        "name": "review",
+        "scope": "projectLocal",
+        "state": "effective",
+        "digest": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "source": {
+          "scope": "projectLocal",
+          "root": 0,
+          "path": ".cm/profiles/review.json",
+          "pointer": ""
+        },
+        "shadowed": [],
+        "description": "Read-only tools for reviews."
+      },
+      {
+        "kind": "bundle",
+        "name": "docs-kit",
+        "scope": "project",
+        "state": "effective",
+        "digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "source": {
+          "scope": "project",
+          "root": 0,
+          "path": ".agents/bundles/docs-kit.json",
+          "pointer": ""
+        },
+        "shadowed": [],
+        "description": "Docs rules and server."
+      }
+    ],
+    "diagnostics": [
+      {
+        "severity": "error",
+        "code": "unknownField",
+        "message": "unknown field \"tranport\"",
+        "path": ".agents/mcp.json",
+        "pointer": "/servers/invalid"
+      },
+      {
+        "severity": "warning",
+        "code": "missingTool",
+        "message": "the profile names a tool that does not exist",
+        "path": ".cm/profiles/review.json"
+      }
+    ]
+  },
+  "capTools": {
+    "partial": false,
+    "tools": [
+      {
+        "exposed": "mcp__healthy_search",
+        "original": "search",
+        "alias": "healthy",
+        "description": "Search the documentation and return the matching pages.",
+        "category": "network",
+        "schema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"query\": {\n      \"type\": \"string\"\n    }\n  },\n  \"required\": [\n    \"query\"\n  ]\n}",
+        "annotations": "{\n  \"readOnlyHint\": true\n}"
+      },
+      {
+        "exposed": "mcp__healthy_read_page",
+        "original": "read_page",
+        "alias": "healthy",
+        "description": "Read one page.",
+        "category": "read",
+        "schema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"id\": {\n      \"type\": \"string\"\n    }\n  }\n}",
+        "annotations": ""
+      }
+    ]
+  }
+}

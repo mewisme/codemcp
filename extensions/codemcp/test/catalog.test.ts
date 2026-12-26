@@ -679,12 +679,12 @@ describe("catalogue parity", () => {
     // The work plan tools are defined in plan_tools.rs (plan_mode_enter is answered by the gateway itself)
     const planRs = readFileSync(join(__dirname, "../../../crates/gateway/src/plan_tools.rs"), "utf8");
     const planDefs = [...planRs.matchAll(/def\(\s*"(plan_[a-z_]+)",\s*"[^"]*",\s*Category::(\w+),/g)].map((m) => [m[1]!, m[2]!.toLowerCase()] as const);
-    const advertised = [...rs.matchAll(/^\s+name: "([a-z_]+)",/gm)].map((m) => m[1]!).concat(planDefs.map(([n]) => n)).filter((n) => !gatewayLocal(n));
+    const advertised = [...rs.matchAll(/^\s+name: "([a-z_]+)"\.into\(\),/gm)].map((m) => m[1]!).concat(planDefs.map(([n]) => n)).filter((n) => !gatewayLocal(n));
     // agent_task_* are internal operations the gateway routes for the Tasks extension; they are not advertised tools
     const internal = ["agent_task_get", "agent_task_update", "agent_task_cancel", "operations_snapshot", "operations_stop"];
     const implemented = ["workspace_info", ...Object.keys(CATALOG).filter((n) => !internal.includes(n))];
     expect(implemented.sort()).toEqual(advertised.sort());
-    const categories = [...rs.matchAll(/name: "([a-z_]+)",[\s\S]*?category: Category::(\w+),/g)].map((m) => [m[1]!, m[2]!.toLowerCase()] as const).concat(planDefs);
+    const categories = [...rs.matchAll(/name: "([a-z_]+)"\.into\(\),[\s\S]*?category: Category::(\w+),/g)].map((m) => [m[1]!, m[2]!.toLowerCase()] as const).concat(planDefs);
     for (const [name, cat] of categories) if (name !== "workspace_info" && !gatewayLocal(name)) expect(CATALOG[name]!.category, name).toBe(cat);
   });
 });

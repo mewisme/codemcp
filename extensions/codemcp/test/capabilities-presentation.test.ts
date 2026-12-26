@@ -1,0 +1,137 @@
+import { describe, expect, it } from "vitest";
+import { definitionKey, parseItems, parseLocks, parseSnapshot, parseToolPage, safeTarget } from "../src/ui/capabilities-model.js";
+import type { Block } from "../src/ui/presentation/blocks.js";
+import { freshView, pageOf, type ViewState } from "../src/ui/presentation/pages.js";
+import type { UiState } from "../src/ui/models.js";
+import { decodeWebviewMessage } from "../src/ui/presentation/protocol.js";
+import { applyUi, knownTarget } from "../src/ui/presentation/targets.js";
+import { CAP_TABS } from "../src/ui/presentation/capabilities-page.js";
+import { rawDefinition, rawServer, rawSnapshot } from "./support/capabilities.js";
+import { state } from "./support/ui-state.js";
+
+const snapshot = (over: Record<string, unknown> = {}) => parseSnapshot(rawSnapshot(over))!;
+const st = (over: Record<string, unknown> = {}) => state({ capSnapshot: snapshot(over) });
+const flat = (bs: Block[]): Block[] => bs.flatMap((b) => (b.t === "split" ? [b, ...flat(b.primary), ...flat(b.detail)] : [b]));
+const page = (s: UiState, over: Partial<ViewState> = {}) => pageOf("capabilities", s, { ...freshView(), ...over });
+const actions = (bs: Block[]): string[] => flat(bs).flatMap((b) => (b.t === "buttons" ? [...b.items, ...(b.menu ?? [])].map((x) => x.action ?? "") : []));
+
+describe("a hostile snapshot", () => {
+  it("drops entries that are not the contract's and counts them", () => {
+    const s = snapshot({
+      servers: [rawServer(), rawServer({ alias: "../x" }), rawServer({ alias: "b", health: "pwned" }), rawServer({ alias: "c", source: { scope: "project", path: "../../etc/passwd" } }), null, "x"],
+      definitions: [rawDefinition(), rawDefinition({ kind: "script" }), rawDefinition({ name: "A B" })],
+    });
+    expect(s.servers.map((x) => x.alias)).toEqual(["docs"]);
+    expect(s.definitions).toHaveLength(1);
+    expect(s.dropped).toBe(7);
+  });
+
+  it("rejects an answer that is not a snapshot at all", () => {
+    for (const raw of [null, [], {}, { revision: 1, servers: [] }, { revision: "r", servers: "x" }]) expect(parseSnapshot(raw)).toBeUndefined();
+  });
+
+  it("removes control and direction characters and bounds texts", () => {
+    const s = snapshot({ servers: [rawServer({ reason: `bad\u202e\u0007 ${"x".repeat(5000)}` })] });
+    // eslint-disable-next-line no-control-regex
+    expect(s.servers[0]!.reason).not.toMatch(/[\u0000-\u001f\u202e]/);
+    expect(s.servers[0]!.reason!.length).toBeLessThanOrEqual(300);
+  });
+
+  it("bounds tool schemas and refuses unusable tool names", () => {
+    const tool = { exposed: "mcp__docs_a", original: "a", alias: "docs", description: "d", category: "read", inputSchema: { big: "y".repeat(50_000) } };
+    const out = parseToolPage({ tools: [tool, { ...tool, exposed: "has space" }] })!;
+    expect(out.tools).toHaveLength(1);
+    expect(out.tools[0]!.schema.length).toBeLessThan(8100);
+  });
+});
+
+describe("no secret reaches the page", () => {
+  it("masks credentials a target could carry", () => {
+    expect(safeTarget("https://user:pa55@host.example/x?token=abc123&q=1")).not.toMatch(/pa55|abc123|user/);
+    expect(safeTarget("npx server --api-key sk-abcdefghijklmnopqrstuvwxyz")).not.toContain("sk-abc");
+  });
+
+  it("keeps them out of every tab, even when the gateway sends them", () => {
+    const s = st({ servers: [rawServer({ target: "https://u:hunter2@h.example/?key=zzz9secret", reason: "Authorization: Bearer abcdefabcdefabcdefabcdefabcdefabcdef", auth: { type: "bearer", credential: "configured", secret: "LEAK1", credentialRef: "work" }, secret: "LEAK2" })] });
+    for (const capTab of CAP_TABS) {
+      const text = JSON.stringify(page(s, { capTab, capSelected: "docs" }));
+      expect(text, capTab).not.toMatch(/hunter2|zzz9secret|abcdefabcdefabcdef|LEAK/);
+    }
+  });
+});
+
+describe("the server details", () => {
+  it("offers trust, not connect, for an untrusted definition", () => {
+    const got = actions(page(st({ servers: [rawServer({ trust: "untrusted", health: "stopped" })] })).blocks);
+    expect(got).toContain("capabilities.server.trust");
+    expect(got).not.toContain("capabilities.server.connect");
+  });
+
+  it("offers connect once trusted and disconnect once connected", () => {
+    expect(actions(page(st({ servers: [rawServer({ health: "stopped" })] })).blocks)).toContain("capabilities.server.connect");
+    const ready = actions(page(st()).blocks);
+    expect(ready).toContain("capabilities.server.disconnect");
+    expect(ready).not.toContain("capabilities.server.connect");
+  });
+
+  it("tells the person to update an incompatible server and offers no fallback", () => {
+    const blocks = flat(page(st({ servers: [rawServer({ health: "incompatible" })] })).blocks);
+    expect(blocks.some((b) => b.t === "banner" && b.text?.includes("2026-07-28") === true)).toBe(true);
+  });
+
+  it("offers authorization for an OAuth server without a token and no secret entry", () => {
+    const got = actions(page(st({ servers: [rawServer({ health: "authRequired", auth: { type: "oauth", credential: "missing" } })] })).blocks);
+    expect(got).toContain("capabilities.server.authorize");
+    expect(got).not.toContain("capabilities.server.setCredential");
+  });
+
+  it("says a saved credential the gateway does not have yet is not sent", () => {
+    const s = state({ capSnapshot: snapshot(), capSecrets: { saved: ["docs"], issues: [] } });
+    expect(JSON.stringify(page(s))).toContain("saved, not sent yet");
+  });
+});
+
+describe("targets from the page", () => {
+  it("accepts only servers and definitions that exist now", () => {
+    const s = st();
+    expect(knownTarget("capServer", "codemcp.capabilities.removeServer", "docs", s)).toBe(true);
+    expect(knownTarget("capServer", "codemcp.capabilities.removeServer", "gone", s)).toBe(false);
+    expect(knownTarget("capDefinition", "codemcp.capabilities.trustDefinition", definitionKey(s.capSnapshot!.definitions[0]!), s)).toBe(true);
+    expect(applyUi("capabilities-select", "gone", s, freshView())).toBeUndefined();
+    expect(applyUi("capabilities-tab", "nope", s, freshView())).toBeUndefined();
+  });
+
+  it("refuses a command button without its target", () => {
+    expect(decodeWebviewMessage({ type: "action", action: "capabilities.server.trust" })).toBeUndefined();
+    expect(decodeWebviewMessage({ type: "action", action: "capabilities.server.add" })).toBeDefined();
+  });
+});
+
+describe("the tool search", () => {
+  it("filters by name and description", () => {
+    const tools = [{ exposed: "mcp__docs_search", original: "search", alias: "docs", description: "Find pages", category: "read", schema: "", annotations: "" }, { exposed: "mcp__docs_write", original: "write", alias: "docs", description: "Change a page", category: "network", schema: "", annotations: "" }];
+    const s = state({ capSnapshot: snapshot(), capTools: { tools, partial: false } });
+    const rows = (capQuery: string) => page(s, { capTab: "tools", capQuery }).blocks.flatMap((b) => (b.t === "rows" ? b.items.map((r) => r.title) : []));
+    expect(rows("")).toHaveLength(2);
+    expect(rows("CHANGE")).toEqual(["mcp__docs_write"]);
+  });
+});
+
+describe("what the server offers and what the lockfile says", () => {
+  it("shows prompts, resources and the locked version of the selected server, with secrets masked", () => {
+    const items = parseItems({
+      prompts: [{ alias: "docs", original: "summarize", description: "Sum up", arguments: [{ name: "topic", required: true }, { name: "tone", required: false }] }],
+      resources: [{ alias: "docs", original: "https://u:hunter2@h.example/r", name: "Readme", mimeType: "text/plain" }, { alias: "other", original: "file:///x", name: "not-mine" }],
+      templates: [],
+    })!;
+    const locks = parseLocks([{ path: ".agents/capabilities.lock.json", root: 0, content: JSON.stringify({ entries: { "mcpServer:docs": { definitionDigest: `sha256:${"b".repeat(64)}`, package: { name: "docs-mcp", version: "4.0.0" } } } }) }]);
+    const s = state({ capSnapshot: snapshot({ servers: [rawServer({ root: 0, counts: { tools: 0, resources: 1, prompts: 1 } })] }), capItems: items, capSecrets: { saved: [], issues: [], locks } });
+    const text = JSON.stringify(page(s, { capSelected: "docs" }));
+    expect(text).toContain("summarize");
+    expect(text).toContain("topic, tone?");
+    expect(text).toContain("Readme");
+    expect(text).not.toMatch(/hunter2|not-mine/);
+    expect(text).toContain("docs-mcp@4.0.0");
+    expect(text).toContain("differs from the definition");
+  });
+});

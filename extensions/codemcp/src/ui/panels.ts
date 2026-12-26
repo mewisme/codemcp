@@ -12,6 +12,7 @@ import { registerBrowserHubCommands, vscodeBrowserHubUi } from "./browser-hub-vs
 import type { BrowserHubDeps } from "./browser-hub-flow.js";
 import type { BackendsFlowDeps } from "./backends-flow.js";
 import type { EndpointCredentials } from "./endpoint-credentials.js";
+import type { CapabilitySecretFacts } from "./capability-vscode.js";
 import { copyUrl, createClient, deleteClient, deleteRevokedGrant, disableOAuth, enableOAuth, reviewPending, revokeAll, revokeGrant, setPublicUrl, showClients, switchIngress, testConnection, type OAuthFlowDeps } from "./oauth-flow.js";
 import type { OAuthConsent } from "./oauth-consent.js";
 import { CLIENT_ID, GRANT_ID } from "./oauth.js";
@@ -60,6 +61,8 @@ export interface PanelDeps {
   telegram: { client: TelegramClient; credential: TelegramCredential; pairing: PairingFeed; review: TelegramReview };
   /** The API keys and header values of model endpoints (secret storage here, gateway memory there). */
   endpointCredentials: EndpointCredentials;
+  /** Which upstream servers have a stored credential (names only). */
+  capabilities: { secretFacts(): CapabilitySecretFacts };
   log(line: string): void;
   extensionUri: vscode.Uri;
   /** The viewer tab of a browser session (created only by it, for a session the Browser hub listed). */
@@ -89,7 +92,7 @@ function idOf(arg: unknown): string | undefined {
 }
 
 /** Registers the sidebar view, the Control Center and the commands behind both. */
-export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): { refresh(): void; model(name: string): Promise<unknown>; stats(): Record<string, number>; message(raw: unknown): Promise<unknown>; force: PresentationStore["force"]; ops: OpsFlowDeps; statusLines(): string[]; formsChanged(): void; telegramChanged(): void; pairingChanged(): void; endpointSecretsChanged(): void; refreshPlans(): Promise<void> } {
+export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): { refresh(): void; model(name: string): Promise<unknown>; stats(): Record<string, number>; message(raw: unknown): Promise<unknown>; force: PresentationStore["force"]; ops: OpsFlowDeps; statusLines(): string[]; formsChanged(): void; telegramChanged(): void; pairingChanged(): void; endpointSecretsChanged(): void; capabilitiesChanged(): void; refreshPlans(): Promise<void> } {
   let pageHold: { dispose(): void } | undefined;
   const store = new PresentationStore({
     snapshot: d.snapshot,
@@ -101,6 +104,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     features: d.features,
     oauthPending: () => d.oauthConsent.pending(),
     endpointSecrets: () => ({ saved: [...d.endpointCredentials.saved()], issues: d.endpointCredentials.issues(), orphans: d.endpointCredentials.orphans() }),
+    capabilitySecrets: () => d.capabilities.secretFacts(),
     trace: () => d.trace.view(),
     traceVisible: (visible) => { if (visible) pageHold ??= d.trace.acquire(); else { pageHold?.dispose(); pageHold = undefined; } },
     now: () => Date.now(),
@@ -431,6 +435,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     telegramChanged: () => { const shown = [...store.watchedTopics()].filter((item) => TELEGRAM_TOPICS.includes(item)); if (shown.length > 0) void store.fetch(shown).catch(() => undefined); },
     pairingChanged: () => store.notePairing(),
     endpointSecretsChanged: () => store.noteEndpointSecrets(),
+    capabilitiesChanged: () => store.noteCapabilities(),
     refreshPlans: () => store.fetch(["plans", "planDetail", "planSessions"]),
     force: (patch) => store.force(patch),
     ops,
