@@ -185,8 +185,8 @@ describe("model endpoints, accounts, headers, models and routing", () => {
   it("refuses what the UI validates first: an uppercase id, an http address that is not loopback, a duplicate account, an unknown field", async () => {
     expect((await refused("managed.endpoint.upsert", { endpoint: endpoint({ id: "Bad_Id" }), create: true })).code).toBe("InvalidRequest");
     expect((await refused("managed.endpoint.upsert", { endpoint: endpoint({ id: "remote", baseUrl: "http://api.example.com/v1" }), create: true })).code).toBe("InvalidRequest");
-    expect((await refused("managed.endpoint.upsert", { endpoint: endpoint({ accounts: [{ label: "a", maxConcurrent: 1 }, { label: "a", maxConcurrent: 1 }] }), create: true })).code).toBe("InvalidRequest");
-    expect((await refused("managed.endpoint.upsert", { endpoint: endpoint({ models: [{ id: "m", source: "manual" }] }), create: true })).code).toBe("InvalidRequest");
+    expect((await refused("managed.endpoint.upsert", { endpoint: endpoint({ id: "dup-account", accounts: [{ label: "a", maxConcurrent: 1 }, { label: "a", maxConcurrent: 1 }] }), create: true })).code).toBe("InvalidRequest");
+    expect((await refused("managed.endpoint.upsert", { endpoint: endpoint({ id: "bad-model", models: [{ id: "m", source: "manual" }] }), create: true })).code).toBe("InvalidRequest");
   });
 
   it("sets and clears a key and a header value, never echoing them, and the gateway uses them on the wire", async () => {
@@ -209,7 +209,8 @@ describe("model endpoints, accounts, headers, models and routing", () => {
     expect(r!.ok).toBe(true);
     expect(r!.modelCount).toBeGreaterThanOrEqual(2);
     expect(seen.length).toBeGreaterThan(0);
-    const headers = seen[0]!.headers;
+    // A model list fetched in the background after the key was set may arrive late: the test's own request is the last one.
+    const headers = seen.at(-1)!.headers;
     expect(`${headers["authorization"] ?? ""}${headers["x-api-key"] ?? ""}`).toContain(SECRET);
     expect(headers["x-org"]).toBe(HEADER_SECRET);
     // a test with an account that has no key is an answer, not a crash

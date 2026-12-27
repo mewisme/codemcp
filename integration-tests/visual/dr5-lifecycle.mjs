@@ -4,9 +4,10 @@
 //        [--kind gateway] [--real-focus] [--only <scenario regex>] [--version 1.151.1] [--vsix <file>]
 import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { evaluate, key, rectOf, click, root, sleep, typeText, waitFor } from "./harness.mjs";
-import { command, answer, arg, clickTabClose, close, closeAll, ctrlS, ctrlW, dialogText, fill, finish, focusForm, formState, has, openEditor, openWindow, prepare, pressKey, report, stealOsFocus, tabs, tryForm, typeInto, withForm, words, writeProbe } from "./dr5-kit.mjs";
+import { activateWindow, command, answer, arg, clickTabClose, close, closeAll, ctrlS, ctrlW, dialogText, ENTRIES, fill, finish, focusForm, formState, has, openEditor, openWindow, prepare, pressKey, report, stealOsFocus, tabs, tryForm, typeInto, withForm, words, writeProbe } from "./dr5-kit.mjs";
+import { freePort, oauthSeed } from "./oauth-client.mjs";
 
 const OUT = arg("--out");
 const MODE = arg("--mode", "off");
@@ -18,18 +19,41 @@ const log = report(OUT, `DR5 lifecycle · files.autoSave ${MODE} · ${KIND}`);
 
 const second = mkdtempSync(join(tmpdir(), "codemcp-dr5-root-"));
 cpSync(join(root, "integration-tests/fixtures/workspace"), second, { recursive: true });
-const ed = await openWindow({ settings: { "files.autoSave": MODE, "files.autoSaveDelay": DELAY }, seed: ({ folder }) => writeFileSync(join(folder, "dr5-control.txt"), "control\n") });
+// Authentication remembers its tab, so "Manage tokens" is only there on the first visit.
+ENTRIES.bearer.press = [{ optional: "presentation.auth.manage_tokens" }, "presentation.tokens.create_token"];
+ENTRIES.named.fill = { "cloudflare.named.teamDomain": "dr6.cloudflareaccess.com", "cloudflare.named.allowedOrigins": "https://dr6.example.invalid" };
+// Routing has nothing to type, so no marker: its writes are judged by changed files and the pending state.
+const TEXTLESS = KIND === "routing";
+// OAuth runs (development loopback) so its client editor reaches a real review.
+const port = KIND === "oauth-client" ? await freePort() : undefined;
+const ed = await openWindow({ settings: { "files.autoSave": MODE, "files.autoSaveDelay": DELAY }, seed: (dirs) => { writeFileSync(join(dirs.folder, "dr5-control.txt"), "control\n"); if (port) oauthSeed(`http://127.0.0.1:${port}`, port)(dirs); } });
+/** Counts content changes of `files` (relative to the window's work dir) until `stop()`. */
+function watchWrites(files) {
+  const read = (f) => { try { return readFileSync(resolve(ed.work, f), "utf8"); } catch { return undefined; } };
+  const last = files.map(read), counts = files.map(() => 0);
+  const poll = () => files.forEach((f, i) => { const now = read(f); if (now !== undefined && now !== last[i]) { counts[i]++; last[i] = now; } });
+  const timer = setInterval(poll, 20);
+  return { stop() { clearInterval(timer); poll(); return Object.fromEntries(files.map((f, i) => [f, counts[i]])); } };
+}
+let single;
 const t = (k) => words(ed.locale, k);
 const control = join(ed.folder, "dr5-control.txt");
 const disk = () => readFileSync(control, "utf8");
 
+const textEditorShown = "!!document.querySelector('.part.editor .monaco-editor .view-lines')";
 async function showControl() {
-  await key(ed, "p", { ctrl: true, code: "KeyP", vk: 80 });
-  await sleep(600);
-  await typeText(ed, "dr5-control.txt");
-  await sleep(700);
-  await key(ed, "Enter", { code: "Enter", vk: 13 });
-  await waitFor(ed, "!!document.querySelector('.part.editor .monaco-editor .view-lines')", 10000, "the text editor");
+  // Quick Open needs the workbench to own the keyboard; a busy machine can lose the first try.
+  for (let attempt = 1; ; attempt++) {
+    const sb = await evaluate(ed, `(() => { const r = document.querySelector('.part.statusbar')?.getBoundingClientRect(); return r ? { x: r.x + r.width * 0.62, y: r.y + r.height / 2 } : null; })()`);
+    if (sb) await click(ed, sb.x, sb.y);
+    await key(ed, "p", { ctrl: true, code: "KeyP", vk: 80 });
+    await sleep(600);
+    await typeText(ed, "dr5-control.txt");
+    await sleep(700 * attempt);
+    await key(ed, "Enter", { code: "Enter", vk: 13 });
+    try { return await waitFor(ed, textEditorShown, 10000, "the text editor"); }
+    catch (e) { if (attempt === 3) throw e; await key(ed, "Escape", { code: "Escape", vk: 27 }); }
+  }
 }
 async function editControl(word) {
   const r = await rectOf(ed, ".part.editor .monaco-editor .view-lines");
@@ -49,7 +73,7 @@ try {
   await sleep(1500);
   const afterSwitch = disk().includes("typed");
   let afterWindow = afterSwitch;
-  if (MODE === "onWindowChange" && has("--real-focus")) { await showControl(); await editControl("again"); await stealOsFocus(); afterWindow = disk().includes("again"); }
+  if (MODE === "onWindowChange" && has("--real-focus")) { await showControl(); const active = await activateWindow(ed); log.note("window had the OS focus before it was taken away", active); await editControl("again"); await stealOsFocus(); afterWindow = disk().includes("again"); }
   const seen = { afterWait, afterSwitch, afterWindow };
   if (MODE === "off") log.check("control text file is not auto-saved", !afterWait && !afterSwitch, seen);
   else if (MODE === "afterDelay") log.check("control text file is saved after the delay", afterWait, seen);
@@ -87,14 +111,14 @@ try {
   const keptAfterReopen = async (name) => {
     await openEditor(ed, KIND, { resume: true });
     const state = await formState(ed);
-    log.check(`${name}: the draft comes back`, Object.values(state?.values ?? {}).some((v) => v.includes(marker)), state);
+    log.check(`${name}: the draft comes back`, TEXTLESS ? !!state?.pending : Object.values(state?.values ?? {}).some((v) => v.includes(marker)), state);
   };
   const scenarios = {
     "idle and focus change": async () => {
       await dirty();
       await showControl();
       await editControl("focus");
-      if (MODE === "onWindowChange" && has("--real-focus")) await stealOsFocus();
+      if (MODE === "onWindowChange" && has("--real-focus")) { await activateWindow(ed); await stealOsFocus(); }
       await untouched("auto save after switching editors");
       // Left dirty (auto save off), closing it would ask; put it back.
       await showControl();
@@ -140,6 +164,7 @@ try {
       log.check("split keeps the draft in a usable form", !!(await formState(ed))?.pending, { tabs: open.length });
     },
     "rapid edits then X": async () => {
+      if (TEXTLESS) return log.skip("rapid edits then X", "no text control");
       await dirty();
       const target = fields.find((f) => f.value === marker) ?? fields[0];
       const selector = `[data-dr5="${target.i}"]`;
@@ -161,27 +186,36 @@ try {
         await ctrlS(ed);
         await sleep(800);
         log.check("Ctrl+S never confirms a review", !!(await formState(ed))?.review && probe.changes().length === 0, probe.changes());
-        await tryForm(ed, (p) => p.eval(`(() => { const b = document.querySelector('[data-key="editor:confirm"]'); b.click(); b.click(); return true; })()`));
+        await tryForm(ed, (p) => p.eval(`(() => { const b = document.querySelector('[data-key="editor:confirm"]'); setTimeout(() => { b.click(); b.click(); }, 30); return true; })()`));
       }
       const result = await finish(ed, first?.heading);
       await sleep(2000);
       const found = probe.count(marker);
+      const written = probe.changes().filter((p) => !p.endsWith("dr5-control.txt"));
       // Positive control of the probe: an applied form must be visible on disk.
-      log.check("Ctrl+S then confirm writes", result.applied && found.n > 0, { result, found, written: probe.changes() });
-      log.note("occurrences of the marker after one apply (compare with a single click)", found);
+      log.check("Ctrl+S then confirm writes", result.applied && (TEXTLESS ? written.length > 0 : found.n > 0), { result, found, written });
+      single = { n: found.n, files: written };
       probe.reset();
       await key(ed, "s", { ctrl: true, code: "KeyS", vk: 83 });
       await sleep(1500);
-      log.check("a later Ctrl+S writes nothing more", probe.count(marker).n === found.n, probe.changes());
+      log.check("a later Ctrl+S writes nothing more", probe.count(marker).n === found.n && probe.changes().filter((p) => !p.endsWith("dr5-control.txt")).length === 0, probe.changes());
     },
     "button double click applies once": async () => {
       await dirty();
-      await withForm(ed, (p) => p.eval(`(() => { const b = document.querySelector('[data-key="editor:submit"]'); b.click(); b.click(); return true; })()`));
-      await sleep(900);
-      if ((await formState(ed))?.review) await pressKey(ed, "confirm");
-      const result = await finish(ed);
-      await sleep(2000);
-      log.note("occurrences after a double click (equal to the Ctrl+S run means one write)", { result, ...probe.count(marker) });
+      const watch = watchWrites(single?.files ?? []);
+      let result, writes;
+      try {
+        await withForm(ed, (p) => p.eval(`(() => { const b = document.querySelector('[data-key="editor:submit"]'); setTimeout(() => { b.click(); b.click(); }, 30); return true; })()`));
+        await sleep(900);
+        if ((await formState(ed))?.review) await pressKey(ed, "confirm");
+        result = await finish(ed);
+        await sleep(2000);
+      } finally { writes = watch.stop(); }
+      const found = probe.count(marker);
+      const counts = Object.values(writes);
+      // Named has no object file: VS Code rewrites settings.json once per changed setting (one per marker field).
+      const most = KIND === "named" ? found.n : 1;
+      log.check("double click: each target file written once, one copy of the object", !!single && result.applied && counts.some((c) => c > 0) && counts.every((c) => c <= most) && found.n === single.n, { result, writes, occurrences: found.n, afterCtrlS: single?.n });
     },
     "reload window": async () => {
       await dirty();
@@ -223,7 +257,7 @@ try {
   };
   for (const [name, run] of Object.entries(scenarios)) {
     if (only && !only.test(name)) continue;
-    try { await run(); } catch (e) { log.fail(name, e); await log.shot(ed, `failed-${name.replace(/\W+/g, "-")}`).catch(() => undefined); await key(ed, "Escape", { code: "Escape", vk: 27 }); }
+    try { await run(); } catch (e) { console.error(e?.stack ?? e); log.fail(name, e); await log.shot(ed, `failed-${name.replace(/\W+/g, "-")}`).catch(() => undefined); await key(ed, "Escape", { code: "Escape", vk: 27 }); }
   }
   const title = (await tabs(ed)).find((x) => x.active)?.label;
   log.note("active tab title at the end", title);

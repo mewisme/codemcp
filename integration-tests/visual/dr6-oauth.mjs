@@ -33,7 +33,7 @@ try {
     await openEditor(ed, "oauth-client");
     const text = await formText(ed);
     log.check("off: the prerequisite is shown with a way to set it up", text.includes(t("web.editor.oauth_client.needs_oauth")) && text.includes(t("web.editor.oauth_client.open_setup")), text.slice(0, 500));
-    await measure(ed, log, "form", "oauth-off");
+    await measure(ed, log, "form", "oauth-off", [640, 1440], { shot: false });
     await typeInto(ed, '[data-field="name"]', "dr6 kept");
     await withForm(ed, (p) => p.eval(`(() => { const b = [...document.querySelectorAll('.cm-editor button')].find((e) => e.textContent.trim().startsWith(${JSON.stringify(t("web.editor.oauth_client.open_setup"))})); setTimeout(() => b.click(), 30); return true; })()`));
     await sleep(2500);
@@ -68,7 +68,7 @@ try {
   await step(ed, log, "OAuth success", async () => {
     await fill("dr6-success");
     log.check("success: nothing created at the review", !stored(ed, "dr6-success"));
-    await measure(ed, log, "form", "oauth-review");
+    await measure(ed, log, "form", "oauth-review", [640, 1440], { shot: false });
     await pressKey(ed, "confirm");
     const revealed = await dismissReveal(ed);
     log.check("success: the client is created and its secret shown once", revealed && stored(ed, "dr6-success"), { revealed });
@@ -88,8 +88,8 @@ try {
     await sleep(2500);
     const state = await formState(ed);
     const text = await formText(ed);
-    log.check("stopped: localized banner, draft kept, nothing created", text.includes(t("editor.oauth_client.not_running_title")) && Object.values(state.values).includes(REDIRECT) && !stored(ed, "dr6-recovery"), state);
-    await measure(ed, log, "form", "oauth-stopped");
+    log.check("stopped: localized banner, draft kept, nothing created", text.includes(t("web.editor.oauth_client.draft_kept")) && Object.values(state.values).includes(REDIRECT) && !stored(ed, "dr6-recovery"), state);
+    await measure(ed, log, "form", "oauth-stopped", [640, 1440], { shot: false });
     await command(ed, title("oauth.enable"));
     await sleep(1500);
     const asked = await dialogText(ed).catch(() => null);

@@ -45,8 +45,10 @@ export const KINDS = Object.keys(ENTRIES).filter((k) => k !== "mcp-server");
  * configuration directory (never the real ~/.cm) and debug port. */
 export async function openWindow({ locale = "en", theme = "dark", settings = {}, width = 1900, height = 1000, seed } = {}) {
   const vsix = arg("--vsix");
-  const ed = await launch({ vscodeExe: vscodeExePath(arg("--version", "1.151.1")), ...(vsix ? { vsix } : { extensionDevelopmentPath: join(root, "extensions/codemcp") }), width, height, theme, seed, env: { CODEMCP_CONFIG_DIR: mkdtempSync(join(tmpdir(), "codemcp-dr5-config-")) }, settings: { "codemcp.language": locale, "files.simpleDialog.enable": true, ...settings } });
+  const config = mkdtempSync(join(tmpdir(), "codemcp-dr5-config-"));
+  const ed = await launch({ vscodeExe: vscodeExePath(arg("--version", "1.151.1")), ...(vsix ? { vsix } : { extensionDevelopmentPath: join(root, "extensions/codemcp") }), width, height, theme, seed, env: { CODEMCP_CONFIG_DIR: config }, settings: { "codemcp.language": locale, "files.simpleDialog.enable": true, ...settings } });
   ed.locale = locale;
+  ed.config = config;
   try {
     await sleep(5000);
     await openActivity(ed, "CodeMCP");
@@ -87,7 +89,10 @@ export async function withForm(ed, fn, ms = 15000) {
   }
   throw new Error("no form editor on screen");
 }
-export const tryForm = async (ed, fn) => { const p = await formSession(ed).catch(() => undefined); if (!p) return undefined; try { return await fn(p); } finally { p.close(); } };
+// A frame disposed by the click just made (the form closed on apply) never answers: that is "no form", not a failure.
+const gone = (e) => { if (!/timed out|closed|destroyed/i.test(String(e?.message))) throw e; return undefined; };
+export const tryForm = async (ed, fn) => { const p = await formSession(ed).catch(() => undefined); if (!p) return undefined; try { return await fn(p).catch(gone); } finally { p.close(); } };
+const tryCenter = async (ed, fn) => { const p = await pageSession(ed, undefined, "!!document.querySelector('#page-title')").catch(() => undefined); if (!p) return undefined; try { return await fn(p).catch(gone); } finally { p.close(); } };
 
 /** What the form shows right now. */
 export const formState = (ed) => tryForm(ed, (p) => p.eval(`(() => {
@@ -117,15 +122,19 @@ export const ctrlW = (ed) => key(ed, "w", { ctrl: true, code: "KeyW", vk: 87 });
 export async function dialogText(ed) {
   const inForm = await tryForm(ed, (p) => p.eval(`[...document.querySelectorAll('[role=dialog],[role=alertdialog]')].find((e) => e.getBoundingClientRect().width > 0)?.innerText ?? null`));
   if (inForm) return inForm;
+  // The "continue a draft?" question of a Control Center button is the page's own dialog.
+  const inCenter = await tryCenter(ed, (p) => p.eval(`[...document.querySelectorAll('[role=dialog],[role=alertdialog]')].find((e) => e.getBoundingClientRect().width > 0)?.innerText ?? null`));
+  if (inCenter) return inCenter;
   return evaluate(ed, `(() => { const m = [...document.querySelectorAll('.monaco-dialog-box')].find((e) => e.getBoundingClientRect().width > 0); if (m) return m.innerText; const q = document.querySelector('.quick-input-widget'); return q && q.style.display !== 'none' && q.offsetParent !== null ? q.innerText : null; })()`);
 }
 /** Chooses the option or button starting with `label`, wherever the dialog is. False when there is none. */
 export async function answer(ed, label, { last = false } = {}) {
   // The page's own choice dialog is a list of radio labels confirmed by its last button.
-  const picked = await tryForm(ed, (p) => p.eval(`(() => { const o = [...document.querySelectorAll('[role=dialog] label')].find((e) => e.textContent.trim().startsWith(${JSON.stringify(label)})); if (!o) return false; o.click(); return true; })()`));
-  if (picked) {
+  const radio = `(() => { const o = [...document.querySelectorAll('[role=dialog] label')].filter((e) => e.textContent.trim().startsWith(${JSON.stringify(label)})).at(${last ? -1 : 0}); if (!o) return false; o.click(); return true; })()`;
+  const surface = await tryForm(ed, (p) => p.eval(radio)) ? tryForm : await tryCenter(ed, (p) => p.eval(radio)) ? tryCenter : undefined;
+  if (surface) {
     await sleep(300);
-    await tryForm(ed, (p) => p.eval(`(() => { const b = [...document.querySelectorAll('[role=dialog] button')].filter((x) => x.getBoundingClientRect().width > 0).at(-1); setTimeout(() => b?.click(), 30); return true; })()`));
+    await surface(ed, (p) => p.eval(`(() => { const b = [...document.querySelectorAll('[role=dialog] button')].filter((x) => x.getBoundingClientRect().width > 0).at(-1); setTimeout(() => b?.click(), 30); return true; })()`));
     await sleep(700);
     return true;
   }
@@ -149,7 +158,7 @@ export async function choose(ed, selector, text) {
 
 /** In the new-profile form: a gateway created through "add gateway" comes back selected. */
 async function customProvider(ed) {
-  const clicked = await withForm(ed, (p) => p.eval(`(() => { const b = document.querySelector('[data-key="profile:addGateway"]'); if (!b) return false; b.click(); return true; })()`));
+  const clicked = await withForm(ed, (p) => p.eval(`(() => { const b = document.querySelector('[data-key="profile:addGateway"]'); if (!b) return false; setTimeout(() => b.click(), 30); return true; })()`));
   if (!clicked) return;
   const end = Date.now() + 15000;
   while (Date.now() < end && !await tryForm(ed, (p) => p.eval(`!!document.querySelector('[data-key="gateway:label"]')`))) await sleep(400);
@@ -219,7 +228,7 @@ export async function openEditor(ed, kind, { resume = false } = {}) {
       await sleep(600);
       continue;
     }
-    if (await tryForm(ed, (p) => p.eval("!!document.querySelector('.cm-editor form, .cm-editor-banner')"))) { await entry.before?.(ed); return asked; }
+    if (await tryForm(ed, (p) => p.eval("!!document.querySelector('.cm-editor form, .cm-editor-banner')"))) { if (!resume) await entry.before?.(ed); return asked; }
     await sleep(400);
   }
   throw new Error(`the ${kind} editor did not open (asked: ${asked.join(" / ") || "nothing"})`);
@@ -241,12 +250,14 @@ export async function typeInto(ed, selector, text) {
 /** Fills every empty text control with a plausible value; `marker` is the unique word the write probe searches for. */
 export async function fill(ed, kind, marker) {
   // Routing has no text to type: choosing the first offered model is its edit.
-  if (kind === "routing") await withForm(ed, (p) => p.eval(`(() => { document.querySelector('.cm-route-add:not([disabled])')?.click(); return true; })()`));
+  // A kept unapplied draft is already an edit (a second click would take it back to what is saved).
+  if (kind === "routing" && !(await formState(ed))?.pending) await withForm(ed, (p) => p.eval(`(() => { document.querySelector('.cm-route-add:not([aria-disabled="true"]), [data-key="routing:clear"]:not([disabled])')?.click(); return true; })()`));
   const controls = await withForm(ed, (p) => p.eval(`(() => [...document.querySelectorAll('.cm-editor form input:not([type=checkbox]):not([type=radio]):not([type=password]):not([type=hidden]), .cm-editor form textarea')].map((e, i) => { e.dataset.dr5 = i; return { i, type: e.type, field: e.closest('[data-field]')?.dataset.field ?? e.dataset.field ?? e.id, value: e.value, readOnly: e.readOnly || e.disabled }; }))()`));
   const fields = [];
   for (const c of controls) {
     const override = ENTRIES[kind].fill?.[c.field];
-    if (c.readOnly || (override === undefined && (c.value !== "" || /search|date|filter/i.test(`${c.type} ${c.field}`)))) continue;
+    // A single-object editor (named) reopens the kept draft of an earlier scenario: an old probe word is overwritten.
+    if (c.readOnly || (override === undefined && ((c.value !== "" && !c.value.includes("dr5probe")) || /search|date|filter/i.test(`${c.type} ${c.field}`)))) continue;
     const value = override ?? (/url|uri|redirect|endpoint/i.test(`${c.type} ${c.field}`) ? `https://${marker}.example.invalid/v1`
       : c.type === "number" || /context|output|limit|token/i.test(c.field) ? "4096"
       : /host/i.test(c.field) ? `${marker}.example.invalid`
@@ -273,6 +284,8 @@ export async function finish(ed, heading) {
     if (dialog) {
       // A secret is never typed by the harness: the key dialog of a keyless gateway is sent empty; whatever else is asked (confirm, one-time result) takes its main button.
       steps.push(dialog.split("\n")[0]);
+      const keyless = words(ed.locale, "editor.profile.create_without_key");
+      if (dialog.includes(keyless) && await answer(ed, keyless)) continue;
       const done = await tryForm(ed, (p) => p.eval(`(() => { const d = document.querySelector('[role=dialog],[role=alertdialog]'); if (!d) return false; const b = [...d.querySelectorAll('button')].at(-1); b?.click(); return !!b; })()`));
       if (!done) await key(ed, "Escape", { code: "Escape", vk: 27 });
       continue;
@@ -309,7 +322,7 @@ function walk(dir, out) {
  * differ from the baseline (files that changed while nothing was done are excluded); `count(marker)` counts the marker.
  */
 export async function writeProbe(ed, extra = []) {
-  const roots = [join(ed.work, "state"), join(ed.work, "user", "User"), ed.folder, ...extra];
+  const roots = [join(ed.work, "state"), join(ed.work, "user", "User"), ed.folder, ...(ed.config ? [ed.config] : []), ...extra];
   const snap = () => { const out = new Map(); for (const r of roots) walk(r, out); return out; };
   const hashes = (m) => new Map([...m].map(([p, b]) => [p, createHash("sha1").update(b).digest("hex")]));
   const diff = (a, b) => [...new Set([...a.keys(), ...b.keys()])].filter((p) => a.get(p) !== b.get(p));
@@ -326,6 +339,16 @@ export async function writeProbe(ed, extra = []) {
   };
 }
 
+const powershell = (script) => new Promise((ok) => { let out = ""; const p = spawn("powershell", ["-NoProfile", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { stdio: ["ignore", "pipe", "ignore"] }); p.stdout.on("data", (d) => { out += d; }); p.on("exit", () => ok(out.trim())); p.on("error", () => ok("")); });
+const USER32 = "Add-Type -Name U -Namespace Dr5 -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool SetForegroundWindow(System.IntPtr h); [DllImport(\"user32.dll\")] public static extern System.IntPtr GetForegroundWindow(); [DllImport(\"user32.dll\")] public static extern void keybd_event(byte v, byte s, uint f, System.UIntPtr e);'";
+
+/** Gives this window the OS focus (a window started from a background process never had it). False when Windows refused. */
+export async function activateWindow(ed) {
+  const out = await powershell([USER32, `$h = (Get-Process -Id ${ed.proc.pid}).MainWindowHandle`, "[Dr5.U]::keybd_event(0x12,0,0,[UIntPtr]::Zero); [Dr5.U]::SetForegroundWindow($h) | Out-Null; [Dr5.U]::keybd_event(0x12,0,2,[UIntPtr]::Zero)", "Start-Sleep -Milliseconds 500", "[Dr5.U]::GetForegroundWindow() -eq $h"].join("; "));
+  await sleep(800);
+  return out.endsWith("True");
+}
+
 /**
  * Another process takes the OS focus for a moment (the only way to raise onWindowChange): a small window of our own that
  * closes itself. Disturbs the desktop.
@@ -333,13 +356,13 @@ export async function writeProbe(ed, extra = []) {
 export async function stealOsFocus() {
   const script = [
     "Add-Type -AssemblyName System.Windows.Forms",
-    "Add-Type -Name U -Namespace Dr5 -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool SetForegroundWindow(System.IntPtr h); [DllImport(\"user32.dll\")] public static extern void keybd_event(byte v, byte s, uint f, System.UIntPtr e);'",
+    USER32,
     "$f = New-Object System.Windows.Forms.Form; $f.Text = 'DR5 focus probe'; $f.TopMost = $true",
     "$f.Add_Shown({ [Dr5.U]::keybd_event(0x12,0,0,[UIntPtr]::Zero); [Dr5.U]::SetForegroundWindow($f.Handle) | Out-Null; [Dr5.U]::keybd_event(0x12,0,2,[UIntPtr]::Zero) })",
     "$t = New-Object System.Windows.Forms.Timer; $t.Interval = 2500; $t.Add_Tick({ $f.Close() }); $t.Start()",
     "[System.Windows.Forms.Application]::Run($f)",
   ].join("; ");
-  await new Promise((ok) => { const p = spawn("powershell", ["-NoProfile", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { stdio: "ignore" }); p.on("exit", ok); p.on("error", ok); });
+  await powershell(script);
   await sleep(800);
 }
 
