@@ -223,6 +223,47 @@ fn handoff_target_leaving_aborts_the_handoff_and_keeps_the_holder() {
 }
 
 #[test]
+fn an_aborted_handoff_and_the_next_one_of_the_same_generation_are_told_apart() {
+    let mut c = two_windows("abort-again");
+    let g1 = grant(c.activate("A").unwrap());
+    assert_eq!(c.pending_handoff().unwrap(), None);
+    c.begin_operation(&adm("A", "ws-a", g1), "op", Category::Write, "write_file")
+        .unwrap();
+    c.activate("B").unwrap();
+    let first = c.pending_handoff().unwrap();
+    assert!(first.is_some());
+    c.activate("B").unwrap(); // asking again is the same handoff
+    assert_eq!(c.pending_handoff().unwrap(), first);
+    c.window_gone("B").unwrap();
+    assert_eq!(c.pending_handoff().unwrap(), None);
+    c.register_window(win("B", Some("ws-b"))).unwrap();
+    c.activate("B").unwrap();
+    let second = c.pending_handoff().unwrap();
+    assert!(second.is_some() && second != first);
+    assert_eq!(c.lease().unwrap().generation, g1);
+}
+
+#[test]
+fn losing_the_workspace_host_during_a_handoff_blocks_like_without_one() {
+    let mut c = two_windows("host-handoff");
+    let g1 = grant(c.activate("A").unwrap());
+    c.begin_operation(
+        &adm("A", "ws-a", g1),
+        "op",
+        Category::Execute,
+        "run_command",
+    )
+    .unwrap();
+    assert!(matches!(c.activate("B").unwrap(), Transfer::Waiting { .. }));
+    c.set_host_connected("A", false).unwrap();
+    let l = c.lease().unwrap();
+    assert_eq!(
+        (l.state, l.blocked_reason),
+        (State::Blocked, Some(BlockReason::RemoteDisconnected))
+    );
+}
+
+#[test]
 fn changing_the_holders_folders_ends_the_lease_for_the_old_workspace() {
     let mut c = two_windows("folders");
     let g = grant(c.activate("A").unwrap());

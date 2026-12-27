@@ -412,6 +412,51 @@ async fn a_child_can_only_do_what_its_scopes_and_the_table_allow_and_only_in_its
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_agent_lives_through_a_handoff_that_only_waits_and_ends_with_one_that_completes() {
+    let (h, seam, parent) = setup("m-handoff").await;
+    let c = spawn_and_claim(&h, &seam, &parent, 0, json!({})).await;
+    let working = h.managed_get(&c.id).await["state"].clone();
+    let hub = h.running.hub.clone();
+    let (finish, call) = open_call(&hub, "op-handoff", "t").await;
+    let next = |id: &'static str| {
+        let dir = h.dir.clone();
+        async move {
+            let w = Client::connect(&dir, id, ok_responder()).await;
+            w.register("/proj/b").await;
+            assert_eq!(w.activate().await.payload["result"], "waiting");
+            // The sweep that ends what is no longer held runs twice a second.
+            tokio::time::sleep(Duration::from_millis(1300)).await;
+            w
+        }
+    };
+
+    let wb = next("wb").await;
+    assert_eq!(h.managed_get(&c.id).await["state"], working);
+    // Alive, but nothing new is admitted for it.
+    let before = h.log.exec.lock().unwrap().len();
+    let r = c.mcp.call("read_file", json!({"path": "a.rs"})).await;
+    assert!(is_error(&r), "{}", text(&r));
+    assert_eq!(h.log.exec.lock().unwrap().len(), before);
+    // The other window closes: the first workspace is active again, with its agent.
+    wb.close();
+    eventually(
+        || hub.lease().unwrap().state == codemcp_coordinator::State::Active,
+        "the handoff to be aborted",
+    )
+    .await;
+    let r = c.mcp.call("read_file", json!({"path": "a.rs"})).await;
+    assert!(!is_error(&r), "{}", text(&r));
+
+    let _wc = next("wc").await;
+    assert_eq!(h.managed_get(&c.id).await["state"], working);
+    finish.notify_one();
+    assert!(call.await.unwrap().is_ok());
+    let v = h.wait_state(&c.id, &["interrupted"]).await;
+    assert_eq!(v["statusReason"], "workspace_changed");
+    h.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_claim_guard_asks_in_the_auto_modes_but_not_in_full_control() {
     let (h, seam, parent) = setup("m-guard").await;
     let (r, _id) = spawn_agent(&parent, "Summarise the module", json!({})).await;

@@ -5,7 +5,9 @@ use codemcp_gateway::config::Config;
 use codemcp_gateway::endpoint::EndpointFile;
 use codemcp_gateway::frames::read_bounded_line;
 use codemcp_gateway::run::{Running, StartError, StartOptions};
-use codemcp_protocol::{Envelope, Kind, PROTOCOL_VERSION, parse_envelope};
+use codemcp_protocol::{
+    Category, Envelope, ExecutionEnvelope, Kind, PROTOCOL_VERSION, ProtocolError, parse_envelope,
+};
 use interprocess::local_socket::tokio::{Stream, prelude::*};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -316,4 +318,76 @@ pub async fn stored_payload(w: &Client, args: Value) -> Envelope {
         r = w.request("trace.payload", args.clone()).await;
     }
     r
+}
+
+pub fn exec_env(
+    window: &str,
+    ws: &str,
+    generation: u64,
+    op: &str,
+    category: Category,
+) -> ExecutionEnvelope {
+    ExecutionEnvelope {
+        request_id: format!("req-{op}"),
+        operation_id: op.to_owned(),
+        caller_id: "test-caller".into(),
+        window_instance_id: window.to_owned(),
+        workspace_identity: ws.to_owned(),
+        activation_generation: generation,
+        task_id: None,
+        tool: "t".into(),
+        category,
+        args: json!({}),
+        deadline_unix_ms: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64
+            + 20_000,
+        cancellation_id: None,
+        agent_id: None,
+        attempt_generation: None,
+        execution_workspace_id: None,
+        source_revision: None,
+        intent: None,
+        idempotency_key: None,
+        parent_operation_id: None,
+        path_policy: None,
+        context_filter: None,
+        roots: None,
+    }
+}
+
+/// An effectful call of the active workspace that runs until it is notified, so that a handoff has to wait for it.
+pub async fn open_call(
+    hub: &Arc<codemcp_gateway::hub::Hub>,
+    op: &str,
+    tool: &str,
+) -> (
+    Arc<tokio::sync::Notify>,
+    tokio::task::JoinHandle<Result<Value, ProtocolError>>,
+) {
+    let lease = hub.lease().unwrap();
+    let mut env = exec_env(
+        lease.window_id.as_deref().unwrap(),
+        lease.workspace_identity.as_deref().unwrap(),
+        lease.generation as u64,
+        op,
+        Category::Network,
+    );
+    env.tool = tool.to_owned();
+    let finish = Arc::new(tokio::sync::Notify::new());
+    let (hub2, wait) = (hub.clone(), finish.clone());
+    let call = tokio::spawn(async move {
+        hub2.execute_local(env, |_| async move {
+            wait.notified().await;
+            Ok(json!({"done": true}))
+        })
+        .await
+    });
+    eventually(
+        || hub.open_effectful(lease.generation) == 1,
+        "the call to be in flight",
+    )
+    .await;
+    (finish, call)
 }

@@ -6,7 +6,7 @@ use crate::conn::{accept_loop, bind};
 use crate::endpoint::{EndpointFile, random_token, write_endpoint};
 use crate::hub::Hub;
 use crate::tools;
-use codemcp_coordinator::{CoordError, Coordinator, LockOutcome, OwnerLock, State, try_owner_lock};
+use codemcp_coordinator::{CoordError, Coordinator, LockOutcome, OwnerLock, try_owner_lock};
 use codemcp_mcp::{CodeMode, McpServer, Registry, RegistryHandle};
 use std::sync::Arc;
 use tokio::task::JoinHandle;
@@ -100,10 +100,7 @@ pub async fn start_with(cfg: Config, options: StartOptions) -> Result<Running, S
         LockOutcome::Busy => return Err(StartError::Busy),
     };
     let (mut coord, recovered) = open_db(&cfg)?;
-    let held = coord
-        .lease()
-        .map(|l| matches!(l.state, State::Active | State::Transferring))
-        .unwrap_or(false);
+    let held = coord.lease().is_ok_and(|l| l.state.is_held());
     let token = random_token()?;
     let hub = Hub::new(coord, cfg.clone(), token.clone(), recovered);
     let (listener, endpoint) = bind(&cfg)?;
@@ -119,6 +116,8 @@ pub async fn start_with(cfg: Config, options: StartOptions) -> Result<Running, S
     )?;
     if held {
         hub.start_holder_grace();
+        // A handoff that was waiting when the last gateway ended waits for calls nobody will finish any more.
+        hub.schedule_deadline();
     }
     // The managed agent backends: the settings of the single-backend layout move to ChatGPT Web once, then each
     // backend loads its own. A backend that is not registered here does not exist for the runtime.
@@ -155,7 +154,7 @@ pub async fn start_with(cfg: Config, options: StartOptions) -> Result<Running, S
         Arc::downgrade(&hub),
         std::time::Duration::from_secs(5),
     ));
-    // Browser sessions belong to one workspace generation: when the lease changes or ends they are closed.
+    // Browser sessions and managed agents belong to one workspace generation: when it is no longer held they end.
     let sweeper = {
         let hub = Arc::clone(&hub);
         tokio::spawn(async move {
@@ -164,15 +163,13 @@ pub async fn start_with(cfg: Config, options: StartOptions) -> Result<Running, S
                 for principal in hub.tokens.newly_expired() {
                     hub.end_token_access(&principal);
                 }
-                let current = hub
-                    .lease()
-                    .ok()
-                    .filter(|l| l.state == State::Active)
-                    .and_then(|l| u64::try_from(l.generation).ok());
+                let held = hub.held_generation();
                 if let Some(m) = hub.managed() {
-                    m.fence_workspace(current.and_then(|g| i64::try_from(g).ok()));
+                    m.fence_workspace(held);
                 }
-                hub.browser.fence(current).await;
+                hub.browser
+                    .fence(held.and_then(|g| u64::try_from(g).ok()))
+                    .await;
             }
         })
     };

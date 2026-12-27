@@ -1455,7 +1455,8 @@ fn valid_request_id(s: &str) -> bool {
 
 impl HubBackend {
     /// The running eval a request of a window names, checked against the lease as it is now. A parent that is unknown,
-    /// another window's or finished is "not running"; a lease that moved is a changed workspace.
+    /// another window's or finished is "not running"; a lease that moved is a changed workspace. While a handoff waits
+    /// for the eval the lease has not moved; a new call it makes is refused where every call is bound to the lease.
     fn nested_parent(&self, window: &str, p: &Value) -> Result<Arc<LiveEval>, ProtocolError> {
         let id = p
             .get("parentOperationId")
@@ -1469,7 +1470,7 @@ impl HubBackend {
             .hub
             .lease()
             .map_err(|_| ProtocolError::new(ErrorCode::Internal, "coordination storage error"))?;
-        let current = lease.state == State::Active
+        let current = lease.state.is_held()
             && lease.window_id.as_deref() == Some(window)
             && lease.workspace_identity.as_deref() == Some(parent.workspace.as_str())
             && u64::try_from(lease.generation).ok() == Some(parent.generation);

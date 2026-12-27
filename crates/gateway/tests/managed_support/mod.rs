@@ -141,6 +141,8 @@ pub async fn harness(o: Opts) -> Harness {
 pub async fn harness_in(dir: std::path::PathBuf, o: Opts) -> Harness {
     let mut c = cfg(&dir);
     c.browser_headless = true;
+    // A test that holds a handoff open ends it itself.
+    c.transfer_deadline = Duration::from_secs(20);
     let running = start_with(
         c,
         StartOptions {

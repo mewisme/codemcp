@@ -26,7 +26,6 @@ use codemcp_capability_config::{
     Auth, LockStatus, Lockfile, Resolution, ResolvedServer, Scope, ServerState, Severity,
     SourceFile, ToolCategory, Transport, canonical_json, exposed_tool_name, sha256_digest,
 };
-use codemcp_coordinator::State as LeaseState;
 use codemcp_mcp::{RegistryHandle, ToolDef};
 use codemcp_protocol::{Category, ErrorCode, ProtocolError};
 use codemcp_upstream::oauth::{OAuthConfig, Tokens};
@@ -676,13 +675,15 @@ impl Capabilities {
             })
     }
 
-    /// Reads the lease (inside the state lock, so that updates cannot be applied out of order).
+    /// Reads the lease (inside the state lock, so that updates cannot be applied out of order). A handoff that waits
+    /// keeps the activation: its connections carry the calls the handoff waits for. New calls are refused where they
+    /// are bound to the lease, not here.
     fn refresh_active(hub: &Hub, inner: &mut Inner) -> bool {
         let active =
             hub.lease()
                 .ok()
                 .and_then(|l| match (l.state, l.window_id, l.workspace_identity) {
-                    (LeaseState::Active, Some(window), Some(workspace)) => Some(Active {
+                    (state, Some(window), Some(workspace)) if state.is_held() => Some(Active {
                         window,
                         workspace,
                         generation: u64::try_from(l.generation).ok()?,

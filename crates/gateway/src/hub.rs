@@ -219,13 +219,8 @@ impl Hub {
                 b.settings.headless = cfg_headless;
                 b.settings.allow_private_network = cfg_allow_private;
                 let live = weak.clone();
-                let current: codemcp_browser::CurrentGeneration = Arc::new(move || {
-                    live.upgrade()?
-                        .lease()
-                        .ok()
-                        .filter(|l| l.state == State::Active)
-                        .and_then(|l| u64::try_from(l.generation).ok())
-                });
+                let current: codemcp_browser::CurrentGeneration =
+                    Arc::new(move || u64::try_from(live.upgrade()?.held_generation()?).ok());
                 codemcp_browser::Manager::new(b, current)
             },
             accounts: crate::accounts::Accounts::open(account_store, account_ttl, account_origins),
@@ -1013,25 +1008,26 @@ impl Hub {
     fn activate(self: &Arc<Self>, window: &str) -> Result<Value, ProtocolError> {
         let t = self.lock().coord.activate(window).map_err(perr)?;
         if let Transfer::Waiting { .. } = t {
-            let lease = self.lock().coord.lease().map_err(perr)?;
-            self.schedule_deadline(lease.generation);
+            self.schedule_deadline();
         }
         self.broadcast();
         Ok(transfer_json(&t))
     }
 
-    pub(crate) fn schedule_deadline(self: &Arc<Self>, generation: i64) {
+    /// Bounds the handoff that is pending now, if any. The timer ends that handoff only, never a later one.
+    pub(crate) fn schedule_deadline(self: &Arc<Self>) {
+        let Ok(Some(handoff)) = self.lock().coord.pending_handoff() else {
+            return;
+        };
         let hub = Arc::clone(self);
         tokio::spawn(async move {
             tokio::time::sleep(hub.cfg.transfer_deadline).await;
             {
                 let mut g = hub.lock();
-                if let Ok(l) = g.coord.lease()
-                    && l.state == State::Transferring
-                    && l.generation == generation
-                {
-                    let _ = g.coord.settle_transfer(true);
+                if !matches!(g.coord.pending_handoff(), Ok(Some(now)) if now == handoff) {
+                    return;
                 }
+                let _ = g.coord.settle_transfer(true);
             }
             hub.broadcast();
         });
@@ -1491,14 +1487,9 @@ impl Hub {
                 let mut g = hub.lock();
                 let Ok(snap) = g.coord.snapshot() else { return };
                 let l = snap.lease;
-                match (l.state, l.window_id) {
-                    (State::Active | State::Transferring, Some(w))
-                        if !snap.windows.iter().any(|x| x.info.window_id == w) =>
-                    {
-                        Some(w)
-                    }
-                    _ => None,
-                }
+                l.window_id.filter(|w| {
+                    l.state.is_held() && !snap.windows.iter().any(|x| x.info.window_id == *w)
+                })
             };
             if let Some(w) = holder {
                 let _ = hub.lock().coord.window_gone(&w);
@@ -1515,6 +1506,15 @@ impl Hub {
     /// Current lease (diagnostics and tests).
     pub fn lease(&self) -> Result<Lease, String> {
         self.lock().coord.lease().map_err(|e| e.to_string())
+    }
+
+    /// The generation whose work stays alive: held until the lease really leaves, so also while a handoff waits.
+    /// Whether NEW work may start is a different question, which only an `active` lease answers with yes.
+    pub fn held_generation(&self) -> Option<i64> {
+        self.lease()
+            .ok()
+            .filter(|l| l.state.is_held())
+            .map(|l| l.generation)
     }
 
     /// Effectful operations still open for a generation (diagnostics and tests).

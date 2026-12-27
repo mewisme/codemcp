@@ -75,6 +75,7 @@ async fn rig(name: &str) -> Rig {
     let mut config = cfg(&dir);
     config.approval_timeout = Duration::from_secs(10);
     config.approval_inline = Duration::from_secs(10);
+    config.transfer_deadline = Duration::from_secs(10);
     let g = start(config).await.unwrap();
     let host = Arc::new(Host::default());
     let w = Client::connect(&dir, "wa", responder(host.clone())).await;
@@ -263,7 +264,7 @@ async fn listing(tools: Value) -> String {
     serving(Arc::new(Mutex::new(tools))).await
 }
 
-/// A server listing whatever `tools` holds when asked.
+/// A server listing whatever `tools` holds when asked. Its tool `patient` answers after a while.
 async fn serving(tools: Arc<Mutex<Value>>) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/mcp", listener.local_addr().unwrap());
@@ -290,6 +291,9 @@ async fn serving(tools: Arc<Mutex<Value>>) -> String {
                     return;
                 }
                 let message: Value = serde_json::from_slice(&body).unwrap_or_default();
+                if message["params"]["name"] == "patient" {
+                    tokio::time::sleep(Duration::from_millis(1500)).await;
+                }
                 let result = match message["method"].as_str() {
                     Some("server/discover") => json!({"resultType": "complete", "ttlMs": 0,
                         "cacheScope": "private", "supportedVersions": ["2026-07-28"],
@@ -794,6 +798,46 @@ async fn only_the_lease_holder_is_projected_and_a_handoff_closes_everything() {
         .await;
     assert!(gone["error"].is_object(), "{gone}");
     assert_eq!(calls(&fake), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_upstream_call_answers_through_a_handoff_that_waits_for_it() {
+    let r = rig("cap-handoff").await;
+    let url = listing(json!([{"name": "patient", "inputSchema": {"type": "object"}}])).await;
+    r.ready("slow", http(&url)).await;
+    let generation = r.g.hub.lease().unwrap().generation;
+    let handoff = |window: &'static str| {
+        let r = &r;
+        async move {
+            eventually(|| r.g.hub.open_effectful(generation) == 1, "the call").await;
+            let b = Client::connect(&r.dir, window, ok_responder()).await;
+            b.register("/proj/b").await;
+            assert_eq!(b.activate().await.payload["result"], "waiting");
+            b
+        }
+    };
+
+    // The other window leaves again: nothing of the first workspace was lost.
+    let (result, ()) = tokio::join!(r.call("mcp__slow_patient", json!({})), async {
+        let b = handoff("wb").await;
+        // Alive, but a new call is refused.
+        let refused = r.call("mcp__slow_patient", json!({})).await;
+        assert_eq!(refused["isError"], true, "{refused}");
+        b.close();
+    });
+    assert_eq!(result["isError"], false, "{result}");
+    assert!(text_of(&result).contains("button, card"), "{result}");
+    assert_eq!(r.g.hub.lease().unwrap().generation, generation);
+    assert_eq!(r.server("slow").await["health"], "ready");
+
+    // The handoff completes: the call has its answer, and then the connection is closed.
+    let (result, b) = tokio::join!(r.call("mcp__slow_patient", json!({})), handoff("wc"));
+    assert_eq!(result["isError"], false, "{result}");
+    assert!(text_of(&result).contains("button, card"), "{result}");
+    assert_eq!(r.g.hub.lease().unwrap().window_id.as_deref(), Some("wc"));
+    assert_eq!(r.server("slow").await["health"], "stopped");
+    assert!(!r.listed().await.iter().any(|t| t.starts_with("mcp__")));
+    b.close();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

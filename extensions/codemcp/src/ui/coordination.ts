@@ -101,7 +101,7 @@ export class Coordination {
     };
   }
 
-  /** The lease this window holds right now, or undefined. */
+  /** The lease new work of this window may start under right now, or undefined (also while a handoff waits). */
   heldLease(): { generation: number; workspaceIdentity: string } | undefined {
     const s = this.snapshot;
     if (!s || !this.holds()) return undefined;
@@ -110,8 +110,17 @@ export class Coordination {
   }
 
   private holds(): boolean {
+    return this.snapshot?.lease.state === "active" && this.keptLease() !== undefined;
+  }
+
+  /**
+   * The lease whose work this window keeps alive. A handoff that waits (`transferring`) waits for exactly that work, so the
+   * lease ends here only when it leaves the window. The gateway admits nothing new meanwhile.
+   */
+  private keptLease(): { generation: number; workspaceIdentity: string } | undefined {
     const l = this.snapshot?.lease;
-    return l?.state === "active" && l.windowId === this.d.windowInstanceId;
+    if (!l?.workspaceIdentity || l.windowId !== this.d.windowInstanceId || (l.state !== "active" && l.state !== "transferring")) return undefined;
+    return { generation: l.generation, workspaceIdentity: l.workspaceIdentity };
   }
 
   /** Called after every (re)attach to the gateway. */
@@ -233,8 +242,7 @@ export class Coordination {
   }
 
   private async syncHost(): Promise<void> {
-    const l = this.snapshot?.lease;
-    const desired = this.holds() && l?.workspaceIdentity ? { generation: l.generation, workspaceIdentity: l.workspaceIdentity } : undefined;
+    const desired = this.keptLease();
     const same = desired === this.hostLease || (desired && this.hostLease && desired.generation === this.hostLease.generation && desired.workspaceIdentity === this.hostLease.workspaceIdentity);
     if (same) return;
     try {
@@ -262,8 +270,9 @@ export class Coordination {
   private async execute(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
     const env = parseExecution(payload);
     await this.chain; // let a just-received activation reach the workspace host first
-    const l = this.snapshot?.lease;
-    if (!this.holds() || !l || l.generation !== env.activationGeneration || l.workspaceIdentity !== env.workspaceIdentity || env.windowInstanceId !== this.d.windowInstanceId) {
+    // A call the gateway admitted just before another window asked for the workspace is one the handoff waits for.
+    const l = this.keptLease();
+    if (!l || l.generation !== env.activationGeneration || l.workspaceIdentity !== env.workspaceIdentity || env.windowInstanceId !== this.d.windowInstanceId) {
       throw new ProtocolError("WorkspaceChanged", "this window no longer holds the workspace the call was created for");
     }
     const remaining = Math.max(1, env.deadlineUnixMs - Date.now());

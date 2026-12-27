@@ -226,6 +226,56 @@ async fn a_denied_open_starts_nothing_and_a_new_activation_closes_sessions() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_session_lives_through_a_handoff_that_only_waits_and_ends_with_one_that_completes() {
+    if !have_browser() {
+        return;
+    }
+    let dir = temp_state_dir("browser-handoff");
+    let mut c = cfg(&dir);
+    c.transfer_deadline = std::time::Duration::from_secs(20);
+    let g = start(c).await.unwrap();
+    let (ra, _) = window(true);
+    let a = Client::connect(&dir, "wa", ra).await;
+    a.register("/proj/a").await;
+    use_camoufox(&a).await;
+    a.activate().await;
+    let m = endpoint_of(&dir);
+    let opened = tool(&m, "browser_open", json!({})).await;
+    let sid = opened["structuredContent"]["sessionId"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{opened}"))
+        .to_owned();
+    let (finish, call) = open_call(&g.hub, "op-handoff", "t").await;
+
+    let b = Client::connect(&dir, "wb", ok_responder()).await;
+    b.register("/proj/b").await;
+    assert_eq!(b.activate().await.payload["result"], "waiting");
+    // The sweep that ends what is no longer held runs twice a second.
+    tokio::time::sleep(std::time::Duration::from_millis(1300)).await;
+    assert!(g.hub.browser.is_alive(&sid));
+    b.close();
+    eventually(
+        || g.hub.lease().unwrap().state == codemcp_coordinator::State::Active,
+        "the handoff to be aborted",
+    )
+    .await;
+    let snap = tool(&m, "browser_snapshot", json!({"sessionId": sid})).await;
+    assert_eq!(snap["isError"], false, "{snap}");
+
+    let b = Client::connect(&dir, "wc", ok_responder()).await;
+    b.register("/proj/b").await;
+    assert_eq!(b.activate().await.payload["result"], "waiting");
+    finish.notify_one();
+    assert!(call.await.unwrap().is_ok());
+    eventually(
+        || !g.hub.browser.is_alive(&sid),
+        "the completed handoff to close the session",
+    )
+    .await;
+    g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn without_camoufox_only_browser_tools_fail_and_say_why() {
     let dir = temp_state_dir("browser-http3");
     let g = start(cfg(&dir)).await.unwrap();

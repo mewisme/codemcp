@@ -267,7 +267,7 @@ impl Hub {
                         Err(e) => perr(e).message,
                         Ok(_) => {
                             // Unreachable with nothing running; a handoff that waits still gets its deadline.
-                            self.schedule_deadline(before.generation);
+                            self.schedule_deadline();
                             "the handover did not complete; check VS Code".into()
                         }
                     });

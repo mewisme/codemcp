@@ -10,6 +10,82 @@ function coordination(bridgeCall: (m: string, p: Record<string, unknown>) => Pro
   return new Coordination({ windowInstanceId: "me", editor: "Code", environment: () => "local", label: () => "x", folders: () => [], bridgeCall, approve: async () => ({}), log: () => undefined });
 }
 
+describe("the host lease while the workspace is handed to another window", () => {
+  const lease = (state: string, windowId: string | null, generation: number) => ({ lease: { state, windowId, generation, workspaceIdentity: windowId === null ? null : "ws" }, windows: [] });
+
+  async function linked() {
+    const calls: { method: string; payload: Record<string, unknown> }[] = [];
+    const handlers = new Map<string, (p: Record<string, unknown>) => Promise<unknown>>();
+    let event: (method: string, payload: Record<string, unknown>) => void = () => undefined;
+    let close: () => void = () => undefined;
+    const link = {
+      request: async () => ({}),
+      handle: (m: string, fn: (p: Record<string, unknown>) => Promise<unknown>) => handlers.set(m, fn),
+      onEvent: (fn: typeof event) => { event = fn; },
+      onClose: (fn: () => void) => { close = fn; },
+    } as unknown as IpcClient;
+    const c = coordination(async (method, payload) => { calls.push({ method, payload }); return { ran: true }; });
+    await c.attach(link, lease("active", "me", 3));
+    const settle = async () => { for (let i = 0; i < 20; i += 1) await Promise.resolve(); };
+    await settle();
+    expect(calls.map((x) => x.method)).toEqual(["lease.set"]);
+    calls.length = 0;
+    return {
+      c, calls, close: async () => { close(); await settle(); },
+      show: async (s: unknown) => { event("state.changed", { snapshot: s }); await settle(); },
+      exec: (generation: number) => handlers.get("host.exec")!({ requestId: "r", operationId: "o", callerId: "alice", windowInstanceId: "me", workspaceIdentity: "ws", activationGeneration: generation, tool: "run_command", category: "execute", args: {}, deadlineUnixMs: Date.now() + 60_000 }),
+    };
+  }
+
+  it("stays while the handoff waits, and is cleared once another window has the next generation", async () => {
+    const w = await linked();
+    await w.show(lease("transferring", "me", 3));
+    expect(w.calls).toEqual([]);
+    await w.show(lease("active", "you", 4));
+    expect(w.calls).toEqual([{ method: "lease.clear", payload: {} }]);
+  });
+
+  it("is not touched when the handoff is aborted", async () => {
+    const w = await linked();
+    await w.show(lease("transferring", "me", 3));
+    await w.show(lease("active", "me", 3));
+    expect(w.calls).toEqual([]);
+    expect(w.c.heldLease()).toBeUndefined(); // no window row in this snapshot
+  });
+
+  it.each([["blocked", "me"], ["none", null]] as const)("is cleared when the handoff ends as %s", async (state, holder) => {
+    const w = await linked();
+    await w.show(lease("transferring", "me", 3));
+    await w.show(lease(state, holder, 3));
+    expect(w.calls.map((x) => x.method)).toEqual(["lease.clear"]);
+  });
+
+  it("is cleared when the gateway goes away while the handoff waits", async () => {
+    const w = await linked();
+    await w.show(lease("transferring", "me", 3));
+    await w.close();
+    expect(w.calls.map((x) => x.method)).toEqual(["lease.clear"]);
+  });
+
+  it("still runs a call the gateway admitted before the handoff began, and only of that generation", async () => {
+    const w = await linked();
+    await w.show(lease("transferring", "me", 3));
+    await expect(w.exec(3)).resolves.toEqual({ ran: true });
+    await expect(w.exec(2)).rejects.toMatchObject({ code: "WorkspaceChanged" });
+    await w.show(lease("active", "you", 4));
+    await expect(w.exec(3)).rejects.toMatchObject({ code: "WorkspaceChanged" });
+    expect(w.calls.map((x) => x.method)).toEqual(["exec", "lease.clear"]);
+  });
+
+  it("offers no lease for new work, and never one another window holds", async () => {
+    const w = await linked();
+    await w.show({ ...lease("transferring", "me", 3), windows: [{ windowId: "me", workspaceIdentity: "ws", isHolder: true }] });
+    expect(w.c.heldLease()).toBeUndefined();
+    await w.show(lease("transferring", "you", 4));
+    expect(w.calls.map((x) => x.method)).toEqual(["lease.clear"]);
+  });
+});
+
 describe("the host lease the workspace host refused because the previous activation is still stopping", () => {
   afterEach(() => { vi.useRealTimers(); });
 

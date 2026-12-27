@@ -218,13 +218,16 @@ pub(crate) fn short_workspace(id: &str) -> String {
 /// Everything the views need about the lease at the moment they are built.
 struct Scope {
     generation: i64,
+    /// New work is admitted, so the workspace host can be asked.
     active: bool,
+    /// The generation still runs, so its work can be stopped (also while a handoff waits for it).
+    held: bool,
     workspace: String,
     window: Option<String>,
 }
 
 fn call_view(r: &OpRow, s: &Scope) -> Value {
-    let current = s.active && r.generation == s.generation;
+    let current = s.held && r.generation == s.generation;
     let open = matches!(r.state.as_str(), "dispatched" | "unknown");
     let effectful = r.category != "read";
     let state = match (r.state.as_str(), r.cancel_requested) {
@@ -519,6 +522,7 @@ impl Hub {
         Ok(Scope {
             generation: lease.generation,
             active: lease.state == State::Active,
+            held: lease.state.is_held(),
             workspace: lease
                 .workspace_identity
                 .as_deref()
@@ -531,7 +535,7 @@ impl Hub {
     /// say, never another window's.
     fn holder_scope(&self, window: &str) -> Result<Scope, ProtocolError> {
         let s = self.scope()?;
-        if !s.active {
+        if !s.held {
             return Err(ProtocolError::new(
                 ErrorCode::NotActive,
                 "no workspace is active",
@@ -1014,7 +1018,7 @@ pub(crate) struct TelegramOps {
 impl Hub {
     /// Operations of the active workspace for Telegram, or `None` when no workspace is active.
     pub(crate) async fn telegram_operations(self: &Arc<Self>) -> Option<TelegramOps> {
-        let s = self.scope().ok().filter(|s| s.active)?;
+        let s = self.scope().ok().filter(|s| s.held)?;
         let (all, _) = self.all_views(&s, false).await.ok()?;
         let counts = json!({
             "running": all.iter().filter(|v| matches!(v["state"].as_str(), Some("running" | "pending" | "cancel_requested" | "terminating"))).count(),
@@ -1046,7 +1050,7 @@ impl Hub {
         let holder = self
             .scope()
             .ok()
-            .filter(|s| s.active)
+            .filter(|s| s.held)
             .and_then(|s| s.window)
             .ok_or_else(|| "no workspace is active".to_owned())?;
         let r = self

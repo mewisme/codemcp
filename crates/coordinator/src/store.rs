@@ -25,6 +25,12 @@ pub enum State {
 }
 
 impl State {
+    /// The holder still has its generation: work admitted under it keeps running and what belongs to it stays open.
+    /// Only `active` admits new work.
+    pub fn is_held(self) -> bool {
+        matches!(self, State::Active | State::Transferring)
+    }
+
     fn parse(s: &str) -> State {
         match s {
             "active" => State::Active,
@@ -356,6 +362,8 @@ struct WindowEntry {
 pub struct Coordinator {
     conn: Connection,
     windows: BTreeMap<String, WindowEntry>,
+    /// Handoffs started by this process; the number of the pending one while `transferring`.
+    handoffs: u64,
 }
 
 const EFFECTFUL_OPEN: &str = "SELECT COUNT(*) FROM operations WHERE generation=?1 AND category<>'read' AND state IN ('dispatched','unknown')";
@@ -456,6 +464,7 @@ impl Coordinator {
         let mut c = Self {
             conn,
             windows: BTreeMap::new(),
+            handoffs: 0,
         };
         c.recover_operations()?;
         Ok(c)
@@ -513,7 +522,7 @@ impl Coordinator {
             .map(|w| WindowView {
                 info: w.info.clone(),
                 is_holder: lease.window_id.as_deref() == Some(w.info.window_id.as_str())
-                    && matches!(lease.state, State::Active | State::Transferring),
+                    && lease.state.is_held(),
                 host_connected: w.host_connected,
             })
             .collect();
@@ -523,8 +532,8 @@ impl Coordinator {
     /// Registers (or updates) a window. A window that held the lease before a gateway restart is resumed.
     pub fn register_window(&mut self, info: WindowInfo) -> Result<Registered, CoordError> {
         let lease = self.lease()?;
-        let holds = matches!(lease.state, State::Active | State::Transferring)
-            && lease.window_id.as_deref() == Some(info.window_id.as_str());
+        let holds =
+            lease.state.is_held() && lease.window_id.as_deref() == Some(info.window_id.as_str());
         let resumed_holder = holds && !self.windows.contains_key(&info.window_id);
         let identity_changed =
             holds && info.workspace_identity.as_deref() != lease.workspace_identity.as_deref();
@@ -571,7 +580,7 @@ impl Coordinator {
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let lease = Self::read_lease(&tx)?;
-        if lease.state == State::Active && lease.window_id.as_deref() == Some(window_id) {
+        if lease.state.is_held() && lease.window_id.as_deref() == Some(window_id) {
             let open: i64 =
                 tx.query_row(EFFECTFUL_OPEN, params![lease.generation], |r| r.get(0))?;
             if open > 0 {
@@ -704,12 +713,19 @@ impl Coordinator {
                     "UPDATE lease SET state='transferring', pending_target=?1 WHERE id=1",
                     params![window_id],
                 )?;
+                self.handoffs += 1;
                 let lease = Self::read_lease(&tx)?;
                 Self::settle(&tx, &lease, &self.windows, false)?
             }
         };
         tx.commit()?;
         Ok(out?)
+    }
+
+    /// The number of the handoff that is pending now. A handoff that was aborted and one that began later under the
+    /// same generation have different numbers.
+    pub fn pending_handoff(&mut self) -> Result<Option<u64>, CoordError> {
+        Ok((self.lease()?.state == State::Transferring).then_some(self.handoffs))
     }
 
     /// Advances a pending handoff. `deadline_passed` turns "still waiting" into `blocked`.
@@ -1034,7 +1050,7 @@ impl Coordinator {
         drop(stmt);
         let lease = Self::read_lease(&tx)?;
         let open_grants = rows.iter().filter(|(_, e)| *e == 0).count();
-        let should_be_open = matches!(lease.state, State::Active | State::Transferring);
+        let should_be_open = lease.state.is_held();
         if open_grants > 1 {
             return Ok(Err(format!("{open_grants} open grants")));
         }

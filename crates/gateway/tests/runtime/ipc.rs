@@ -3,49 +3,12 @@
 
 use crate::common::*;
 use codemcp_gateway::run::StartError;
-use codemcp_protocol::{Category, ErrorCode, ExecutionEnvelope};
+use codemcp_protocol::{Category, ErrorCode};
 use rand::RngExt;
 use serde_json::json;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
-
-fn exec_env(
-    window: &str,
-    ws: &str,
-    generation: u64,
-    op: &str,
-    category: Category,
-) -> ExecutionEnvelope {
-    ExecutionEnvelope {
-        request_id: format!("req-{op}"),
-        operation_id: op.to_owned(),
-        caller_id: "test-caller".into(),
-        window_instance_id: window.to_owned(),
-        workspace_identity: ws.to_owned(),
-        activation_generation: generation,
-        task_id: None,
-        tool: "t".into(),
-        category,
-        args: json!({}),
-        deadline_unix_ms: std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_millis() as u64
-            + 20_000,
-        cancellation_id: None,
-        agent_id: None,
-        attempt_generation: None,
-        execution_workspace_id: None,
-        source_revision: None,
-        intent: None,
-        idempotency_key: None,
-        parent_operation_id: None,
-        path_policy: None,
-        context_filter: None,
-        roots: None,
-    }
-}
 
 fn gen_of(r: &codemcp_protocol::Envelope) -> u64 {
     assert!(r.error.is_none(), "{:?}", r.error);
@@ -716,5 +679,113 @@ async fn an_abandoned_local_operation_is_settled_and_does_not_block_the_workspac
     // the journal entry was finished: an effect in a browser is not an unknown write to the project
     assert_eq!(g.hub.open_effectful(g1 as i64), 0);
     assert_eq!(b.activate().await.payload["result"], "completed");
+    g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_deadline_of_an_aborted_handoff_does_not_end_the_next_one() {
+    let dir = temp_state_dir("handoff-again");
+    let mut c = cfg(&dir);
+    c.transfer_deadline = Duration::from_secs(2);
+    let g = start(c).await.unwrap();
+    let a = Client::connect(&dir, "wa", ok_responder()).await;
+    a.register("/proj/a").await;
+    a.activate().await;
+    let (finish, call) = open_call(&g.hub, "op-long", "t").await;
+    let b = Client::connect(&dir, "wb", ok_responder()).await;
+    b.register("/proj/b").await;
+    assert_eq!(b.activate().await.payload["result"], "waiting");
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    b.close();
+    eventually(
+        || g.hub.lease().unwrap().state == codemcp_coordinator::State::Active,
+        "the handoff to be aborted",
+    )
+    .await;
+    let b = Client::connect(&dir, "wc", ok_responder()).await;
+    b.register("/proj/b").await;
+    assert_eq!(b.activate().await.payload["result"], "waiting");
+    // Past the first deadline, before the second.
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    assert_eq!(
+        g.hub.lease().unwrap().state,
+        codemcp_coordinator::State::Transferring
+    );
+    finish.notify_one();
+    assert!(call.await.unwrap().is_ok());
+    assert_eq!(g.hub.lease().unwrap().window_id.as_deref(), Some("wc"));
+    g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_handoff_that_waited_when_the_gateway_ended_is_still_bounded_by_the_deadline() {
+    let dir = temp_state_dir("handoff-restart");
+    let config = cfg(&dir);
+    let first = start(config.clone()).await.unwrap();
+    let a = Client::connect(&dir, "wa", ok_responder()).await;
+    let ws = a.register("/proj/a").await["workspaceIdentity"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    a.close();
+    first.shutdown().await;
+    {
+        // What a gateway that dies in the middle of a handoff leaves behind.
+        let mut c = codemcp_coordinator::Coordinator::open(&config.db_path()).unwrap();
+        for (window, workspace) in [("wa", ws.as_str()), ("wb", "ws1:b")] {
+            c.register_window(codemcp_coordinator::WindowInfo {
+                window_id: window.into(),
+                label: window.into(),
+                editor: "test".into(),
+                environment: "local".into(),
+                workspace_identity: Some(workspace.into()),
+            })
+            .unwrap();
+        }
+        c.activate("wa").unwrap();
+        let generation = c.lease().unwrap().generation;
+        c.begin_operation(
+            &codemcp_coordinator::Admission {
+                window_id: "wa",
+                workspace_identity: &ws,
+                generation,
+            },
+            "op-lost",
+            Category::Execute,
+            "run_command",
+        )
+        .unwrap();
+        c.activate("wb").unwrap();
+    }
+    let second = start(config).await.unwrap();
+    let a = Client::connect(&dir, "wa", ok_responder()).await;
+    assert_eq!(a.register("/proj/a").await["resumedHolder"], true);
+    eventually(
+        || second.hub.lease().unwrap().state == codemcp_coordinator::State::Blocked,
+        "the handoff to end at its deadline",
+    )
+    .await;
+    second.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_holder_can_stop_the_call_a_handoff_waits_for() {
+    let dir = temp_state_dir("handoff-stop");
+    let mut c = cfg(&dir);
+    c.transfer_deadline = Duration::from_secs(20);
+    let g = start(c).await.unwrap();
+    let a = Client::connect(&dir, "wa", ok_responder()).await;
+    let b = Client::connect(&dir, "wb", ok_responder()).await;
+    a.register("/proj/a").await;
+    b.register("/proj/b").await;
+    a.activate().await;
+    let (_finish, call) = open_call(&g.hub, "op-stop", "browser_wait").await;
+    assert_eq!(b.activate().await.payload["result"], "waiting");
+    let other = b.request("operations.stop", json!({"id": "op-stop"})).await;
+    assert_eq!(other.error.unwrap().code, ErrorCode::NotActive);
+    let r = a.request("operations.stop", json!({"id": "op-stop"})).await;
+    assert!(r.error.is_none(), "{:?}", r.error);
+    assert_eq!(call.await.unwrap().unwrap_err().code, ErrorCode::Cancelled);
+    assert_eq!(g.hub.lease().unwrap().window_id.as_deref(), Some("wb"));
     g.shutdown().await;
 }
