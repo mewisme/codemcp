@@ -8,7 +8,7 @@ import type { MemoryHandle } from "./catalog.js";
 import type { PlanHandle } from "./plans.js";
 import type { AgentEngineHandle } from "./native.js";
 import { WorkspaceHost } from "./host.js";
-import { vscodeEditor } from "./editor.js";
+import { openDocumentFinder, vscodeEditor } from "./editor.js";
 import { nodeGrammarFetch } from "./grammars.js";
 import { nodeFileAccess } from "./files-node.js";
 import type { FileAccess } from "./files.js";
@@ -22,11 +22,12 @@ import { applyRuntimeSettings, readRuntimeSettings, type RuntimeSettingsReading 
  * File access through VS Code APIs: open documents (including unsaved edits) first, `workspace.fs` for bytes so
  * remote and virtual file systems work, and canonical paths for `file:` URIs to defeat symlink escapes.
  */
-function vscodeFileAccess(): FileAccess {
+export function vscodeFileAccess(): FileAccess {
   const node = nodeFileAccess();
+  const findOpen = openDocumentFinder(node.caseInsensitive);
   return {
     openDocument: (uri) => {
-      const doc = vscode.workspace.textDocuments.find((d) => !d.isClosed && d.uri.toString() === uri);
+      const doc = findOpen(uri);
       return doc ? { text: doc.getText(), dirty: doc.isDirty, version: doc.version } : undefined;
     },
     readDisk: async (uri) => vscode.workspace.fs.readFile(vscode.Uri.parse(uri)),

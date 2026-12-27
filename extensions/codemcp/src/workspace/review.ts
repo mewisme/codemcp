@@ -407,7 +407,7 @@ async function summarize(r: Review, env: ExecutionEnvelope, c: ToolCtx, withAgen
         const at = text.indexOf(f.fix.oldText);
         if (at < 0 || text.indexOf(f.fix.oldText, at + 1) >= 0) item.fixStatus = at < 0 ? "unverified: the text to replace is not in the file" : "unverified: the text to replace is ambiguous";
         else {
-          const p = await proposalFromEdits(c, env, "review-fix", [{ uri: t.uri, edits: [{ start: at, end: at + f.fix.oldText.length, newText: f.fix.newText }] }]);
+          const p = await proposalFromEdits(c, env, "review-fix", [{ uri: t.uri, edits: [{ start: at, end: at + f.fix.oldText.length, newText: f.fix.newText }], baseText: text }]);
           item.fixProposalId = String(p.structuredContent["proposalId"]);
           item.fixStatus = "proposal created; apply with edit_apply";
         }

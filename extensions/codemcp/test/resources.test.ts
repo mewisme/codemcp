@@ -131,7 +131,7 @@ describe("resolution", () => {
 
   it("serves stored edit proposals and commit plans only to their owner, in their activation, until they expire", async () => {
     const uri = `${uriOf(work)}/a.txt`;
-    const created = await proposalFromEdits(ctx(), env("lsp_rename", "alice", 1), "test", [{ uri, edits: [{ start: 0, end: 5, newText: "HOWDY" }] }]);
+    const created = await proposalFromEdits(ctx(), env("lsp_rename", "alice", 1), "test", [{ uri, edits: [{ start: 0, end: 5, newText: "HOWDY" }], baseText: "hello world\n" }]);
     const pid = created.structuredContent["proposalId"] as string;
     const t = text(await read(`codemcp://proposals/${pid}`));
     expect(t).toContain("-hello world");
@@ -174,7 +174,7 @@ describe("resolution", () => {
   it("describes a stored proposal for the approval prompt, with a stale badge once the file moved", async () => {
     const uri = `${uriOf(work)}/a.txt`;
     writeFileSync(join(work, "a.txt"), "hello world\n");
-    const created = await proposalFromEdits(ctx(), env("lsp_rename", "alice", 1), "test", [{ uri, edits: [{ start: 0, end: 5, newText: "HOWDY" }] }]);
+    const created = await proposalFromEdits(ctx(), env("lsp_rename", "alice", 1), "test", [{ uri, edits: [{ start: 0, end: 5, newText: "HOWDY" }], baseText: "hello world\n" }]);
     const id = created.structuredContent["proposalId"] as string;
     const fresh = await proposalDetail(ctx(), id);
     expect(fresh.stale).toBe(false);

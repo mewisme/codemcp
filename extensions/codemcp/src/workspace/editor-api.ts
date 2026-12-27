@@ -2,6 +2,11 @@
  * The editor primitives the tools need. `editor.ts` implements them with public VS Code APIs; tests substitute a fake
  * that works on real files. Nothing here decides policy: authorization and approval happened in the gateway.
  */
+import { ProtocolError } from "@codemcp/protocol";
+
+/** Refused before the editor was asked to change anything: what an edit that was sent and then refused cannot promise. */
+export class EditNotAttempted extends ProtocolError {}
+
 export interface Loc {
   uri: string;
   /** 1-based. */
@@ -51,6 +56,8 @@ export interface CodeActionItem {
 export interface FileEdit {
   uri: string;
   edits: { start: number; end: number; newText: string }[];
+  /** The text the edits were computed from: any other text in the editor refuses them. */
+  baseText: string;
   /** Refuse when an open document is at another version. */
   expectedVersion?: number | undefined;
 }
@@ -157,10 +164,10 @@ export interface EditorApi {
   codeActions(uri: string, startLine: number, startColumn: number, endLine: number, endColumn: number): Promise<CodeActionItem[]>;
   /** The language server's rename as per-file replacements. `unsupported` is set when the edit also renames or creates files. */
   renameEdits(uri: string, line: number, column: number, newName: string): Promise<{ files: FileEdit[]; unsupported?: string | undefined }>;
-  /** Applies edits to several documents as ONE all-or-nothing, undoable change. */
+  /** Applies edits to several documents as ONE all-or-nothing, undoable change; `docs` is keyed by each edit's `uri`. A document that holds another text than its `baseText` refuses them all with {@link EditNotAttempted}. */
   applyWorkspaceEdit(files: FileEdit[], opts: { save: boolean }): Promise<{ docs: Record<string, DocOutcome> }>;
-  /** Applies replacements (UTF-16 offsets into the current document text) as one undoable edit. */
-  applyTextEdits(uri: string, edits: { start: number; end: number; newText: string }[], opts: { expectedVersion?: number | undefined; save: boolean }): Promise<DocOutcome>;
+  /** Applies replacements (UTF-16 offsets into `baseText`) as one undoable edit, or refuses with {@link EditNotAttempted} when the document holds another text. */
+  applyTextEdits(uri: string, edits: { start: number; end: number; newText: string }[], opts: { baseText: string; expectedVersion?: number | undefined; save: boolean }): Promise<DocOutcome>;
   /** Creates (or, with `overwrite`, replaces) a file with `content`. For an open document honours `expectedVersion`. */
   writeFile(uri: string, content: string, opts: { overwrite: boolean; expectedVersion?: number | undefined }): Promise<{ version: number | null; saved: boolean }>;
   deletePath(uri: string, recursive: boolean): Promise<void>;

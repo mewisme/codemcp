@@ -2,7 +2,7 @@ import { createHmac, randomBytes } from "node:crypto";
 import { ProtocolError, type ExecutionEnvelope, type WorkspaceRoot } from "@codemcp/protocol";
 import { containingRoots, rootIndexOf } from "./roots.js";
 import type { ToolCtx } from "./catalog.js";
-import type { DocOutcome, EditorApi, FileEdit } from "./editor-api.js";
+import { EditNotAttempted, type DocOutcome, type EditorApi, type FileEdit } from "./editor-api.js";
 import { revisionOf, type FileAccess, type ToolResult } from "./files.js";
 import { isSensitivePath, splitRelative } from "./fsguard.js";
 
@@ -407,6 +407,8 @@ export function journalled(editor: EditorApi, files: FileAccess, roots: readonly
     const list = ts.filter((t): t is FileTransition => t !== undefined && t.before !== t.after);
     journal.record(env, list, { partial });
   };
+  // Opening a file is enough to even out its mixed line endings, so an edit refused before it was sent can leave another
+  // text behind than `before` although nothing was changed: only an edit that was attempted is looked at again.
   return {
     ...editor,
     async applyTextEdits(uri, edits, opts) {
@@ -416,7 +418,7 @@ export function journalled(editor: EditorApi, files: FileAccess, roots: readonly
         commit([await transition(uri, before, out, out.saved === true)]);
         return out;
       } catch (e) {
-        commit([await transition(uri, before, { version: 0, dirty: true, verified: false }, false)], true);
+        if (!(e instanceof EditNotAttempted)) commit([await transition(uri, before, { version: 0, dirty: true, verified: false }, false)], true);
         throw e;
       }
     },
@@ -428,7 +430,7 @@ export function journalled(editor: EditorApi, files: FileAccess, roots: readonly
         return out;
       } catch (e) {
         // all-or-nothing in the editor; if anything changed anyway, say so instead of recording success
-        commit(await Promise.all(fs.map((f) => transition(f.uri, before.get(f.uri), { version: 0, dirty: true, verified: false }, false))), true);
+        if (!(e instanceof EditNotAttempted)) commit(await Promise.all(fs.map((f) => transition(f.uri, before.get(f.uri), { version: 0, dirty: true, verified: false }, false))), true);
         throw e;
       }
     },

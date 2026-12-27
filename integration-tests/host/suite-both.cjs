@@ -424,6 +424,47 @@ exports.run = async function run() {
     assert.equal(doc.isDirty, false);
     assert.equal(await readText("a.txt"), diskBefore, "round trip restored the file");
 
+    // an unsaved document is found by a name VS Code spells differently in a URI, and (where the file system says so) in another case
+    const put = (rel, text) => vscode.workspace.fs.writeFile(vscode.Uri.joinPath(folder, rel), new TextEncoder().encode(text));
+    await put("suite/(group)/a (1)'s!.txt", "one\ntwo\n");
+    const odd = await vscode.workspace.openTextDocument(vscode.Uri.joinPath(folder, "suite/(group)/a (1)'s!.txt"));
+    const shift = new vscode.WorkspaceEdit();
+    shift.insert(odd.uri, new vscode.Position(0, 0), "unsaved\n");
+    await vscode.workspace.applyEdit(shift);
+    for (const p of ["suite/(group)/a (1)'s!.txt", ...(process.platform === "linux" ? [] : ["SUITE/(group)/A (1)'s!.txt"])]) {
+      const r = await sc("read_file", { path: p });
+      assert.ok(r.source === "editorBuffer" && r.dirty === true, p + ": " + JSON.stringify(r));
+      const upper = odd.getText().includes("TWO");
+      const e = await sc("edit_file", { path: p, edits: [upper ? { oldText: "TWO", newText: "two" } : { oldText: "two", newText: "TWO" }] });
+      assert.equal(e.verified, true);
+      assert.equal(odd.getText(), upper ? "unsaved\none\ntwo\n" : "unsaved\none\nTWO\n");
+    }
+    assert.equal(await readText("suite/(group)/a (1)'s!.txt"), "one\ntwo\n", "the disk is untouched");
+
+    // a closed file that mixes line endings: the editor evens them out, so an edit planned on the disk text is refused untouched
+    const mixedText = "a\r\nb\r\nc\r\nlimit = 10;\nd\n";
+    for (const name of ["edit_file", "edit_lines"]) {
+      const rel = "suite/mixed-" + name + ".txt";
+      await put(rel, mixedText);
+      const args = async () => {
+        if (name === "edit_file") return { path: rel, edits: [{ oldText: "limit = 10;", newText: "limit = 20;" }], save: true };
+        const text = String((await tool("read_file", { path: rel, anchors: true })).content[0].text);
+        return { path: rel, edits: [{ op: "replace", start: /^4#[0-9a-f]{4}/m.exec(text)[0], lines: ["limit = 20;"] }], save: true };
+      };
+      const planned = await args();
+      await assert.rejects(() => tool(name, planned), /Conflict|planned on/);
+      assert.equal(await readText(rel), mixedText, name + " wrote nothing");
+      assert.equal((await sc(name, await args())).verified, true);
+      assert.equal(await readText(rel), "a\r\nb\r\nc\r\nlimit = 20;\r\nd\r\n");
+    }
+
+    // two edits of one closed file at once: each lands in the right place or is refused
+    await put("suite/pair.txt", "one two three four\n");
+    const pair = await Promise.allSettled([["two", "a much longer word"], ["three", "3"]].map(([oldText, newText]) => tool("edit_file", { path: "suite/pair.txt", edits: [{ oldText, newText }], save: true })));
+    const landed = pair.map((r) => r.status === "fulfilled");
+    assert.ok(landed.some(Boolean), JSON.stringify(pair));
+    assert.equal(await readText("suite/pair.txt"), `one ${landed[0] ? "a much longer word" : "two"} ${landed[1] ? "3" : "three"} four\n`);
+
     // create, rename, delete
     await sc("write_file", { path: "suite/new.txt", content: "created" });
     assert.equal(await readText("suite/new.txt"), "created");

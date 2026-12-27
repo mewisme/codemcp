@@ -313,7 +313,7 @@ export async function gitResolvePreview(a: Args, c: ToolCtx, env: ExecutionEnvel
   const hasNewline = r.endLine < lines.length;
   const end = start + regionText.length + (hasNewline ? 1 : 0);
   const newText = pick.map((l) => l + eol).join("") + (hasNewline ? "" : "");
-  return proposalFromEdits(c, env, "conflict", [{ uri: t.uri, edits: [{ start, end, newText: hasNewline ? newText : newText.replace(/\r?\n$/, "") }], expectedVersion: open?.version }]);
+  return proposalFromEdits(c, env, "conflict", [{ uri: t.uri, edits: [{ start, end, newText: hasNewline ? newText : newText.replace(/\r?\n$/, "") }], baseText: content, expectedVersion: open?.version }]);
 }
 
 // ---- commit plans ------------------------------------------------------------------------------------------------

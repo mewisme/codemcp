@@ -5,10 +5,17 @@ import { promises as fsp } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { ProtocolError } from "@codemcp/protocol";
-import type { BreakpointInfo, DebugSessionInfo, ActiveContext, CodeActionItem, DiagnosticItem, EditorApi, DocOutcome, FileEdit, Loc, OutlineItem, SymbolItem } from "../../src/workspace/editor-api.js";
+import { EditNotAttempted, type BreakpointInfo, type DebugSessionInfo, type ActiveContext, type CodeActionItem, type DiagnosticItem, type EditorApi, type DocOutcome, type FileEdit, type Loc, type OutlineItem, type SymbolItem } from "../../src/workspace/editor-api.js";
 import { applyPlan } from "../../src/workspace/textedit.js";
 
 export type OpenDocs = Map<string, { text: string; dirty: boolean; version: number }>;
+
+/** The text VS Code holds for a file it opens: a file that mixes line endings gets the dominant one everywhere. */
+export function asOpened(disk: string): string {
+  const all = disk.match(/\r\n|\r|\n/g) ?? [];
+  const eol = all.filter((e) => e !== "\n").length > all.length / 2 ? "\r\n" : "\n";
+  return disk.replace(/\r\n|\r|\n/g, eol);
+}
 
 export function globToRegExp(glob: string): RegExp {
   let re = "";
@@ -51,7 +58,8 @@ export interface FakeEditor extends EditorApi {
   hovers: string[];
   impls: Loc[];
   actions: CodeActionItem[];
-  rename: { files: FileEdit[]; unsupported?: string };
+  /** What the language server answers; the text the edits are for is the one the editor holds. */
+  rename: { files: Omit<FileEdit, "baseText">[]; unsupported?: string };
   /** Debug sessions the fake editor currently runs. */
   debugSessions: DebugSessionInfo[];
   /** Answers DAP requests of every fake session (throws to simulate an adapter refusing). */
@@ -66,6 +74,23 @@ export interface FakeEditor extends EditorApi {
 export function fakeEditor(open: OpenDocs): FakeEditor {
   let bps: BreakpointInfo[] = [];
   const p = (uri: string): string => fileURLToPath(uri);
+  /** The document of a file as the editor would open it (undefined when it cannot). */
+  const opened = async (uri: string): Promise<{ text: string; version: number } | undefined> => {
+    try {
+      return open.get(uri) ?? { text: asOpened(new TextDecoder().decode(await fsp.readFile(p(uri)))), version: 1 };
+    } catch {
+      return undefined;
+    }
+  };
+  /** The adapter's check: refuses before anything is changed, and leaves the refused file open as the editor holds it. */
+  const requirePlanned = async (uri: string, o: { baseText: string; expectedVersion?: number | undefined }): Promise<void> => {
+    const doc = await opened(uri);
+    if (!doc) throw new EditNotAttempted("InvalidRequest", "the file cannot be opened as a text document");
+    if (o.expectedVersion !== undefined && doc.version !== o.expectedVersion) throw new EditNotAttempted("Conflict", "document changed");
+    if (doc.text === o.baseText) return;
+    if (!open.has(uri)) open.set(uri, { ...doc, dirty: false });
+    throw new EditNotAttempted("Conflict", "the text in the editor is not the text this edit was planned on");
+  };
   const listeners = new Set<() => void>();
   const ed: FakeEditor = {
     active: { openDocuments: [] },
@@ -102,7 +127,7 @@ export function fakeEditor(open: OpenDocs): FakeEditor {
     hover: async () => ed.hovers,
     implementations: async () => ed.impls,
     codeActions: async () => ed.actions,
-    renameEdits: async () => ed.rename,
+    renameEdits: async () => ({ ...ed.rename, files: await Promise.all(ed.rename.files.map(async (f) => ({ ...f, baseText: (await opened(f.uri))?.text ?? "" }))) }),
     debug: {
       sessions: () => ed.debugSessions,
       async launch(config, _folder, noDebug) {
@@ -137,18 +162,15 @@ export function fakeEditor(open: OpenDocs): FakeEditor {
     },
     async applyWorkspaceEdit(files, o) {
       // all-or-nothing: check every document before changing any
-      for (const f of files) {
-        const doc = open.get(f.uri);
-        if (doc && f.expectedVersion !== undefined && doc.version !== f.expectedVersion) throw new ProtocolError("Conflict", "document changed");
-      }
+      for (const f of files) await requirePlanned(f.uri, f);
       const docs: Record<string, DocOutcome> = {};
-      for (const f of files) docs[f.uri] = await ed.applyTextEdits(f.uri, f.edits, { expectedVersion: f.expectedVersion, save: o.save });
+      for (const f of files) docs[f.uri] = await ed.applyTextEdits(f.uri, f.edits, { baseText: f.baseText, expectedVersion: f.expectedVersion, save: o.save });
       return { docs };
     },
     async applyTextEdits(uri, edits, o) {
+      await requirePlanned(uri, o);
       const doc = open.get(uri);
       if (doc) {
-        if (o.expectedVersion !== undefined && doc.version !== o.expectedVersion) throw new ProtocolError("Conflict", "document changed");
         const next = applyPlan(doc.text, edits);
         doc.text = ed.diverge.has(uri) ? next + "\n/* changed by a format-on-type provider */" : next;
         doc.version += 1;
@@ -160,8 +182,7 @@ export function fakeEditor(open: OpenDocs): FakeEditor {
         if (saved) { await fsp.writeFile(p(uri), doc.text); doc.dirty = false; }
         return { version: doc.version, dirty: doc.dirty, verified, saved };
       }
-      const text = await fsp.readFile(p(uri), "utf8");
-      await fsp.writeFile(p(uri), applyPlan(text, edits));
+      await fsp.writeFile(p(uri), applyPlan(o.baseText, edits));
       return { version: 1, dirty: false, verified: true, ...(o.save ? { saved: true } : {}) };
     },
     async writeFile(uri, content, o) {

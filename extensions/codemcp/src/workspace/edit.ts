@@ -52,7 +52,14 @@ const need = (c: ToolCtx): EditApi => {
   return c.edit;
 };
 
-export async function snapshot(c: ToolCtx, uri: string): Promise<{ text: string; version: number | null; revision: string }> {
+/** A file's text as the editor sees it now; `version` is null for a file that is not open. */
+export interface TextSnapshot {
+  text: string;
+  version: number | null;
+  revision: string;
+}
+
+export async function snapshot(c: ToolCtx, uri: string): Promise<TextSnapshot> {
   const open = c.files.openDocument(uri);
   if (open) return { text: open.text, version: open.version, revision: revisionOf(new TextEncoder().encode(open.text)) };
   const bytes = await c.files.readDisk(uri);
@@ -76,7 +83,7 @@ export async function editLines(a: Record<string, unknown>, c: ToolCtx): Promise
   }
   const applied = edit.applyAnchored(before.text, JSON.stringify(a["edits"]));
   const save = a["save"] === true;
-  const out = await c.editor.applyTextEdits(t.uri, applied.replacements, { expectedVersion: before.version ?? undefined, save });
+  const out = await c.editor.applyTextEdits(t.uri, applied.replacements, { baseText: before.text, expectedVersion: before.version ?? undefined, save });
   const after = revisionOf(new TextEncoder().encode(applied.newText));
   const saveFailed = save && out.saved !== true;
   return {
@@ -87,7 +94,8 @@ export async function editLines(a: Record<string, unknown>, c: ToolCtx): Promise
 
 // ---- proposals ---------------------------------------------------------------------------------------------------
 
-interface ProposalFile extends FileEdit {
+/** A proposal keeps the revision, not the text, of what it was planned on: applying it reads the text again. */
+interface ProposalFile extends Omit<FileEdit, "baseText"> {
   rel: string;
   root: number;
   /** Revision of the text the edits were computed from. */
@@ -210,10 +218,11 @@ async function containedTarget(c: ToolCtx, uri: string, preferred?: number): Pro
 
 async function toProposalFiles(c: ToolCtx, edit: EditApi, files: FileEdit[], preferred?: number): Promise<ProposalFile[]> {
   const out: ProposalFile[] = [];
-  for (const f of files) {
+  for (const { baseText, ...f } of files) {
     const { rel: relPath, root } = await containedTarget(c, f.uri, preferred);
     if (isSensitivePath(splitRelative(relPath))) throw new ProtocolError("InvalidRequest", "the edit touches a credential file");
     const snap = await snapshot(c, f.uri);
+    if (snap.text !== baseText) throw new ProtocolError("Conflict", `${relPath} changed while the edit was being prepared; try again`);
     const newText = applyOffsets(snap.text, f.edits);
     out.push({ ...f, expectedVersion: snap.version ?? f.expectedVersion, rel: relPath, root, revision: snap.revision, diff: edit.diff(relPath, snap.text, newText), newRevision: revisionOf(new TextEncoder().encode(newText)) });
   }
@@ -278,7 +287,7 @@ export async function astRewrite(a: Record<string, unknown>, c: ToolCtx, env: Ex
   }
   const files: FileEdit[] = [];
   let total = 0;
-  const notes = { skippedNested: 0, filesWithParseErrors: 0, introducesParseErrors: [] as string[] };
+  const notes = { skippedNested: 0, skippedFiles: 0, filesWithParseErrors: 0, introducesParseErrors: [] as string[] };
   for (const rel of candidates) {
     const lang = ast.languageFor(rel);
     if (!lang || (only !== undefined && lang !== only) || isSensitivePath(splitRelative(rel))) continue;
@@ -299,8 +308,12 @@ export async function astRewrite(a: Record<string, unknown>, c: ToolCtx, env: Ex
         if (typeof a["path"] === "string") throw missingGrammarError(err);
         continue;
       }
-      if (err.code === "InvalidRequest" && typeof a["path"] !== "string" && only === undefined && /pattern/.test(err.message)) continue;
-      throw err;
+      if (err.code !== "InvalidRequest" || typeof a["path"] === "string") throw err;
+      // A pattern that is invalid for one language is not invalid for the others; anything else is about this one file
+      // (it could not be parsed or is too large), and the others still can.
+      if (!/pattern/.test(err.message)) notes.skippedFiles++;
+      else if (only !== undefined) throw err;
+      continue;
     }
     notes.skippedNested += r.skippedNested;
     if (r.hasParseErrors) notes.filesWithParseErrors++;
@@ -309,39 +322,41 @@ export async function astRewrite(a: Record<string, unknown>, c: ToolCtx, env: Ex
     const bytes = new TextEncoder().encode(snap.text);
     const edits = r.edits.slice(0, max - total).map((e) => ({ start: utf16At(bytes, e.startByte), end: utf16At(bytes, e.endByte), newText: e.newText }));
     total += edits.length;
-    files.push({ uri, edits, expectedVersion: snap.version ?? undefined });
+    files.push({ uri, edits, baseText: snap.text, expectedVersion: snap.version ?? undefined });
     if (total >= max) break;
   }
-  if (files.length === 0) throw new ProtocolError("InvalidRequest", "the pattern matches nothing");
+  if (files.length === 0) throw new ProtocolError("InvalidRequest", notes.skippedFiles > 0 ? `the pattern matches nothing (${notes.skippedFiles} file(s) could not be parsed)` : "the pattern matches nothing");
   if (notes.introducesParseErrors.length > 0) throw new ProtocolError("InvalidRequest", `the replacement would introduce syntax errors in ${notes.introducesParseErrors.slice(0, 5).join(", ")}; fix the template`);
   const proposal = c.proposals.create(env, "rewrite", await toProposalFiles(c, edit, files, rootIdx));
   const d = describe(proposal);
-  return { ...d, structuredContent: { ...d.structuredContent, skippedNestedMatches: notes.skippedNested, filesWithParseErrors: notes.filesWithParseErrors } };
+  return { ...d, structuredContent: { ...d.structuredContent, skippedNestedMatches: notes.skippedNested, filesWithParseErrors: notes.filesWithParseErrors, skippedFiles: notes.skippedFiles } };
 }
 
 /** `edit_apply`: applies a proposal if nothing it was based on has changed. */
 export async function editApply(a: Record<string, unknown>, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
   const p = c.proposals.get(env, typeof a["proposalId"] === "string" ? a["proposalId"] : "");
   const stale: string[] = [];
+  const planned: FileEdit[] = [];
   for (const f of p.files) {
-    let now: string;
+    let now: TextSnapshot;
     try {
       await containedTarget(c, f.uri); // a link swapped in after the preview must not redirect the edit
-      now = (await snapshot(c, f.uri)).revision;
+      now = await snapshot(c, f.uri);
     } catch (e) {
       // A target outside the agent's paths refuses the whole apply as such; it is not a stale proposal and stays available.
       if (e instanceof ProtocolError && e.message === PATH_DENIED) throw e;
       stale.push(f.rel);
       continue;
     }
-    if (now !== f.revision) stale.push(f.rel);
+    if (now.revision !== f.revision) stale.push(f.rel);
+    else planned.push({ uri: f.uri, edits: f.edits, baseText: now.text, expectedVersion: f.expectedVersion });
   }
   if (stale.length > 0) {
     c.proposals.discard(p.id);
     throw new ProtocolError("Conflict", `the proposal is stale: ${stale.slice(0, 10).join(", ")} changed since it was previewed; nothing was applied. Create a new proposal.`);
   }
   const save = a["save"] === true;
-  const out = await c.editor.applyWorkspaceEdit(p.files.map((f) => ({ uri: f.uri, edits: f.edits, expectedVersion: f.expectedVersion })), { save });
+  const out = await c.editor.applyWorkspaceEdit(planned, { save });
   c.proposals.discard(p.id);
   // What the editor reported, file by file: an edit is applied, a save is a separate fact, and neither is assumed.
   const rows = p.files.map((f) => {

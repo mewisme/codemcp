@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { PROTOCOL_VERSION, type ExecutionEnvelope, type WorkspaceRoot } from "@codemcp/protocol";
+import { PROTOCOL_VERSION, ProtocolError, type ExecutionEnvelope, type WorkspaceRoot } from "@codemcp/protocol";
 import { CATALOG, type ToolCtx } from "../src/workspace/catalog.js";
 import { ChangeJournal, align, journalled } from "../src/workspace/changes.js";
 import { ContextCache } from "../src/workspace/context.js";
@@ -157,8 +157,37 @@ describe("the journal", () => {
     const files = nodeFileAccess(open);
     const env = envFor("edit_file", alice, {});
     const stale = journalled(ed, files, roots, journal, env, () => false);
-    await stale.applyTextEdits(uriOf(join(repo, "src/b.rs")), [{ start: 0, end: 1, newText: "L" }], { save: true });
+    await stale.applyTextEdits(uriOf(join(repo, "src/b.rs")), [{ start: 0, end: 1, newText: "L" }], { baseText: lines(8), save: true });
     expect(sc(await run("changes_list", alice))["count"]).toBe(before);
+  });
+
+  it("records nothing for an edit refused before it was sent, although opening the file changed its text", async () => {
+    write("src/b.rs", "one\r\ntwo\r\nthree\n");
+    await expect(edit(alice, "src/b.rs", "three", "THREE")).rejects.toMatchObject({ code: "Conflict" });
+    expect(open.get(uriOf(join(repo, "src/b.rs")))?.text).toBe("one\r\ntwo\r\nthree\r\n");
+    expect(sc(await run("changes_list", alice))["count"]).toBe(0);
+    const wrapped = journalled(ed, nodeFileAccess(open), roots, journal, envFor("edit_apply", alice, {}), () => true);
+    write("docs/guide.md", "a\r\nb\r\nc\n");
+    await expect(wrapped.applyWorkspaceEdit([{ uri: uriOf(join(repo, "docs/guide.md")), edits: [{ start: 0, end: 1, newText: "A" }], baseText: "a\r\nb\r\nc\n" }], { save: false })).rejects.toMatchObject({ code: "Conflict" });
+    expect(sc(await run("changes_list", alice))["count"]).toBe(0);
+  });
+
+  it("still records what changed when the editor refused an edit it was sent", async () => {
+    const uris = ["src/a.rs", "src/b.rs"].map((f) => uriOf(join(repo, f)));
+    const texts = [lines(40), lines(8)];
+    uris.forEach((u, i) => open.set(u, { text: texts[i]!, dirty: false, version: 1 }));
+    // the editor changed one document and then answered that the edit failed
+    const half = (): Promise<never> => {
+      open.get(uris[0]!)!.text = lines(40).replace("line 3\n", "THREE\n");
+      return Promise.reject(new ProtocolError("Conflict", "the editor refused the edit"));
+    };
+    const wrapped = journalled({ ...ed, applyTextEdits: half, applyWorkspaceEdit: half }, nodeFileAccess(open), roots, journal, envFor("edit_apply", alice, {}), () => true);
+    const edits = [{ start: 0, end: 1, newText: "L" }];
+    await expect(wrapped.applyWorkspaceEdit(uris.map((uri, i) => ({ uri, edits, baseText: texts[i]! })), { save: false })).rejects.toMatchObject({ code: "Conflict" });
+    expect(sc(await run("changes_list", alice))["count"]).toBe(1);
+    open.get(uris[0]!)!.text = lines(40);
+    await expect(wrapped.applyTextEdits(uris[0]!, edits, { baseText: lines(40), save: false })).rejects.toMatchObject({ code: "Conflict" });
+    expect(sc(await run("changes_list", alice))["count"]).toBe(2);
   });
 
   it("keeps ownership across rename and forgets it on delete", async () => {

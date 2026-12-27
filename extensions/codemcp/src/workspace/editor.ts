@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
 import { ProtocolError, sanitizeDiagnostic } from "@codemcp/protocol";
 import { vscodeDebug } from "./debug-editor.js";
-import type { CodeActionItem, DiagnosticItem, DocOutcome, EditorApi, FileEdit, Loc, OutlineItem, SymbolItem } from "./editor-api.js";
+import { EditNotAttempted, type CodeActionItem, type DiagnosticItem, type DocOutcome, type EditorApi, type FileEdit, type Loc, type OutlineItem, type SymbolItem } from "./editor-api.js";
 import { TerminalLifecycleManager, readTerminalSettings, type TerminalHandle, type TerminalHost } from "./terminal-manager.js";
 
 const SEVERITY: DiagnosticItem["severity"][] = ["error", "warning", "information", "hint"];
@@ -72,6 +72,28 @@ async function saveObserved(doc: vscode.TextDocument): Promise<boolean> {
   }
 }
 
+/**
+ * What identifies a document: VS Code's own spelling of the URI, whoever wrote it (`(` and `%28` are one character), and
+ * for files on a case-insensitive file system any letter case, as the editor itself opens one document for all of them.
+ */
+export function documentKey(uri: vscode.Uri, caseInsensitive: boolean): string {
+  return (caseInsensitive && uri.scheme === "file" ? uri.with({ path: uri.path.toLowerCase() }) : uri).toString();
+}
+
+/** Finds the open document a URI string names, by {@link documentKey}. Keys are kept per document: a search asks once per file. */
+export function openDocumentFinder(caseInsensitive: boolean): (uri: string) => vscode.TextDocument | undefined {
+  const keys = new WeakMap<vscode.TextDocument, string>();
+  const keyOf = (doc: vscode.TextDocument): string => {
+    let key = keys.get(doc);
+    if (key === undefined) keys.set(doc, (key = documentKey(doc.uri, caseInsensitive)));
+    return key;
+  };
+  return (uri) => {
+    const wanted = documentKey(vscode.Uri.parse(uri), caseInsensitive);
+    return vscode.workspace.textDocuments.find((d) => !d.isClosed && keyOf(d) === wanted);
+  };
+}
+
 function replaceAll(doc: vscode.TextDocument, text: string): vscode.Range {
   void text;
   return new vscode.Range(doc.positionAt(0), doc.positionAt(doc.getText().length));
@@ -111,11 +133,36 @@ export function vscodeEditor(subscriptions: vscode.Disposable[]): EditorApi {
     try {
       return await vscode.workspace.openTextDocument(uri);
     } catch {
-      throw new ProtocolError("InvalidRequest", "the file cannot be opened as a text document");
+      throw new EditNotAttempted("InvalidRequest", "the file cannot be opened as a text document");
     }
   };
   const applyOrConflict = async (edit: vscode.WorkspaceEdit): Promise<void> => {
     if (!(await vscode.workspace.applyEdit(edit))) throw new ProtocolError("Conflict", "the editor refused the edit (the document changed or is read-only)");
+  };
+  /**
+   * Applies edits to one or more documents as one change and reports each document in the order of `files`. Offsets mean
+   * nothing in any text but the one they were planned on, and the opened document may hold another: the file changed on
+   * disk, an earlier edit landed, or the editor evened out mixed line endings. So every document is opened first, then all
+   * are compared and the edit is sent without an `await` in between; the editor itself refuses it if a document moves on
+   * after that, because the edit carries the versions seen here (which needs the document's own URI, not the caller's).
+   */
+  const applyPlanned = async (files: readonly FileEdit[], save: boolean): Promise<DocOutcome[]> => {
+    const docs: vscode.TextDocument[] = [];
+    for (const f of files) docs.push(await openDoc(vscode.Uri.parse(f.uri)));
+    const we = new vscode.WorkspaceEdit();
+    const expected = files.map((f, i) => {
+      const doc = docs[i]!;
+      if (f.expectedVersion !== undefined && doc.version !== f.expectedVersion) throw new EditNotAttempted("Conflict", `a document is at version ${doc.version}, not ${f.expectedVersion}`);
+      if (doc.isClosed || doc.getText() !== f.baseText) throw new EditNotAttempted("Conflict", "the text in the editor is not the text this edit was planned on (the file changed, or it mixes line endings, which the editor evens out); nothing was changed: read the file again and repeat the edit");
+      for (const e of f.edits) we.replace(doc.uri, new vscode.Range(doc.positionAt(e.start), doc.positionAt(e.end)), e.newText);
+      return applyReplacements(f.baseText, f.edits);
+    });
+    await applyOrConflict(we);
+    const verified = docs.map((d, i) => d.getText() === expected[i]);
+    // Every file is saved and reported on its own: one refusal never hides the others, and none is assumed saved.
+    const saved: boolean[] = [];
+    if (save) for (const d of docs) saved.push(await saveObserved(d));
+    return docs.map((d, i) => ({ version: d.version, dirty: d.isDirty, verified: verified[i]!, ...(save ? { saved: saved[i]! } : {}) }));
   };
   return {
     debug: vscodeDebug(subscriptions),
@@ -224,42 +271,20 @@ export function vscodeEditor(subscriptions: vscode.Disposable[]): EditorApi {
       const files: FileEdit[] = [];
       for (const [u, edits] of entries) {
         const doc = await openDoc(u);
-        files.push({ uri: u.toString(), expectedVersion: doc.version, edits: edits.map((e) => ({ start: doc.offsetAt(e.range.start), end: doc.offsetAt(e.range.end), newText: e.newText })) });
+        files.push({ uri: u.toString(), baseText: doc.getText(), expectedVersion: doc.version, edits: edits.map((e) => ({ start: doc.offsetAt(e.range.start), end: doc.offsetAt(e.range.end), newText: e.newText })) });
       }
       return { files };
     },
 
     async applyWorkspaceEdit(files, o) {
-      const we = new vscode.WorkspaceEdit();
-      const docs: vscode.TextDocument[] = [];
-      const expected: string[] = [];
-      for (const f of files) {
-        const u = vscode.Uri.parse(f.uri);
-        const doc = await openDoc(u);
-        if (f.expectedVersion !== undefined && doc.version !== f.expectedVersion) throw new ProtocolError("Conflict", `a document is at version ${doc.version}, not ${f.expectedVersion}`);
-        for (const e of f.edits) we.replace(u, new vscode.Range(doc.positionAt(e.start), doc.positionAt(e.end)), e.newText);
-        docs.push(doc);
-        expected.push(applyReplacements(doc.getText(), f.edits));
-      }
-      await applyOrConflict(we);
-      const out: Record<string, DocOutcome> = {};
-      for (const [i, d] of docs.entries()) out[d.uri.toString()] = { version: d.version, dirty: d.isDirty, verified: d.getText() === expected[i] };
-      // Every file is saved and reported on its own: one refusal never hides the others, and none is assumed saved.
-      if (o.save) for (const d of docs) { const saved = await saveObserved(d); const prev = out[d.uri.toString()]!; out[d.uri.toString()] = { ...prev, dirty: d.isDirty, saved }; }
-      return { docs: out };
+      const outcomes = await applyPlanned(files, o.save);
+      // Keyed by the caller's URI: the document's own spelling of it may differ.
+      return { docs: Object.fromEntries(files.map((f, i) => [f.uri, outcomes[i]!])) };
     },
 
     async applyTextEdits(uri, edits, o) {
-      const u = vscode.Uri.parse(uri);
-      const doc = await openDoc(u);
-      if (o.expectedVersion !== undefined && doc.version !== o.expectedVersion) throw new ProtocolError("Conflict", `the document is at version ${doc.version}, not ${o.expectedVersion}`);
-      const we = new vscode.WorkspaceEdit();
-      const expected = applyReplacements(doc.getText(), edits);
-      for (const e of edits) we.replace(u, new vscode.Range(doc.positionAt(e.start), doc.positionAt(e.end)), e.newText);
-      await applyOrConflict(we);
-      const verified = doc.getText() === expected;
-      const saved = o.save ? await saveObserved(doc) : undefined;
-      return { version: doc.version, dirty: doc.isDirty, verified, ...(saved === undefined ? {} : { saved }) };
+      const [outcome] = await applyPlanned([{ uri, edits, baseText: o.baseText, expectedVersion: o.expectedVersion }], o.save);
+      return outcome!;
     },
 
     async writeFile(uri, content, o) {

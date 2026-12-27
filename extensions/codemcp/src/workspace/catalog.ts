@@ -367,7 +367,7 @@ async function editFile(a: Args, c: ToolCtx): Promise<ToolResult> {
     throw new ProtocolError("Conflict", "the file changed since the revision you read; read it again before editing");
   }
   const plan = planEdits(cur.text, a["edits"] as TextEdit[]);
-  const out = await c.editor.applyTextEdits(t.uri, plan, { expectedVersion: cur.version ?? undefined, save: bool(a, "save") });
+  const out = await c.editor.applyTextEdits(t.uri, plan, { baseText: cur.text, expectedVersion: cur.version ?? undefined, save: bool(a, "save") });
   const saveFailed = bool(a, "save") && out.saved !== true;
   return result({ path: t.rel, root: t.rootIndex, applied: plan.length, version: out.version, dirty: out.dirty, verified: out.verified, saved: bool(a, "save") && !saveFailed, ...(saveFailed ? { saveFailed: true } : {}) }, `Edited ${t.rel}: ${plan.length} replacement(s); document version ${out.version}${out.dirty ? " (unsaved)" : ""}.${saveFailed ? " The save did NOT succeed: the change is applied in the editor but not written." : ""}${out.verified ? "" : " The editor's text differs from the intended result; read the file again."}`);
 }
