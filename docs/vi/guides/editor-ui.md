@@ -92,10 +92,14 @@ mới, CodeMCP hỏi trước có muốn tiếp tục bản nháp dở không. T
   với nút **Back** và nút xác nhận. Ctrl+S không bao giờ bấm nút xác nhận.
 - **Bản nháp.** Nội dung đang gõ nằm trong bộ nhớ của extension host, không ghi ra đĩa. Đóng tab (nút X, **Close All**) giữ
   bản nháp chưa áp dụng trong **30 phút**; nút **Đóng** trong tab hoặc **Ctrl+W** (**Cmd+W**) hỏi giữ hay bỏ. Trang tương
-  ứng liệt kê **Bản nháp trong cửa sổ này** với **Tiếp tục sửa** và **Bỏ nháp**. Reload window làm mất mọi bản nháp; gỡ một
-  thư mục workspace thì bản nháp thuộc thư mục đó bị bỏ.
+  ứng liệt kê **Bản nháp trong cửa sổ này** ngay dưới các tab, với **Tiếp tục sửa** và **Bỏ nháp**; **Tất cả bản nháp trong
+  cửa sổ này** hiện toàn bộ. Bỏ nháp sẽ hỏi trước. Reload window làm mất mọi bản nháp; gỡ một thư mục workspace thì bản
+  nháp thuộc thư mục đó bị bỏ; bản nháp của mục đã bị xóa hoặc thu hồi không được đề nghị tiếp tục nữa.
 - **Bị đổi ở nơi khác.** Nếu giá trị đã lưu thay đổi kể từ khi bắt đầu sửa thì không ghi gì: tab so sánh và cho chọn
-  **Tải bản hiện tại** hoặc **Giữ thay đổi của tôi**.
+  **Tải bản hiện tại** (hỏi trước khi thay thế thay đổi của bạn) hoặc **Giữ thay đổi của tôi**.
+- **Xem lại lần nữa.** Nếu nội dung bạn đã xem thay đổi trước khi xác nhận (ví dụ quyền thực tế của token) thì không ghi gì;
+  hãy kiểm tra lại tác động rồi xác nhận lại.
+- **Không tải được.** Nếu không đọc được giá trị hiện tại, tab báo rõ và có nút **Thử lại**; bản nháp được giữ.
 - **Secret** không bao giờ gõ trong tab. Key hay token được hỏi trong hộp thoại che nội dung đúng ở bước cần dùng; token hoặc
   client secret mới chỉ hiện một lần trong hộp thoại có nút copy, kể cả khi tab đã đóng. Bản nháp từ chối giá trị trông giống
   thông tin xác thực.

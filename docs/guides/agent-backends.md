@@ -84,8 +84,8 @@ routing are edited in [form editor tabs](editor-ui.md#form-editor-tabs): nothing
    **Mistral**, **xAI**, **Groq**), one of your saved providers, or a **Custom gateway**. A built-in provider needs an API key
    before anything is created: it is asked in a masked dialog as the last step, and cancelling leaves nothing behind. A custom gateway has a name, protocol (**OpenAI-compatible
    Chat Completions**, **OpenAI-compatible Responses** or **Anthropic-compatible Messages**) and base address such as
-   `https://api.example.com/v1`, and can be saved without a key: the profile then **needs a key** and takes no part in routing
-   until it has one. `https` is required (plain `http` only for this computer's own addresses); no user name, password, query or
+   `https://api.example.com/v1`. CodeMCP asks whether to **Add a key, then create** or **Create without a key for now**: without
+   one the profile **needs a key** and takes no part in routing until it has one. `https` is required (plain `http` only for this computer's own addresses); no user name, password, query or
    fragment; redirects are never followed.
 2. **Saved providers** (**Manage providers**): custom gateways stay in the picker even after their last profile is removed, and can
    be edited or removed there. A profile keeps its own copy of the provider it was made from, so changing or removing a provider
@@ -114,7 +114,9 @@ routing are edited in [form editor tabs](editor-ui.md#form-editor-tabs): nothing
    its **budget** (model requests, tool calls, tokens and run time per agent; defaults 30, 100, 1 000 000 and 20 minutes).
 
 With several accounts on one profile, requests go to the first healthy account with room (each has its own limit of requests at
-once). A rate limit puts that account on a cooldown, which the page shows. **Remove profile** first lists the accounts, keys,
+once, asked together with its name when you add it). A rate limit puts that account on a cooldown, which the page shows.
+Changes to one profile from two tabs or windows are combined when they do not touch the same thing; otherwise nothing is
+written and you save again after comparing. A removed profile is not re-created. **Remove profile** first lists the accounts, keys,
 manual models and routing entries it affects; saved providers are kept, and secrets that could not be deleted from the editor are
 listed with a retry.
 

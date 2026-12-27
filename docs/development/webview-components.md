@@ -32,6 +32,18 @@ All host-described configuration forms use the same **Grouped Settings Editor**:
 
 The Cloudflare Named fields are not grouped-settings cards: they are edited in a form editor (below).
 
+## Focus ring and filter bars
+
+- **Focus token.** `--ds-focus` (`theme/tokens.css`) is the only ring colour: the CodeMCP accent in light and dark, the
+  theme's focus colour in high contrast and `Highlight` under forced colours. Use `:focus-visible`, never the editor's
+  `focusBorder` or a new colour. One ring per control: an `input-group` (icon, input, shortcut) is outlined as a whole and its
+  input has none. `test/webview-focus-contract.test.ts` guards this.
+- **Filter bar.** A toolbar row with search and filters uses `FilterBar` (`webview/control-center/filter-bar.tsx`): search
+  first and taking the free space, then filters, actions at the end; set `wide` for several filters or actions, and the
+  search moves to its own row when the bar is narrow.
+- **Drafts placement.** The host places the draft list below the page's tab strip (top of a page without tabs), so tabs do not
+  move (`placeDrafts` in `ui/editors/drafts-block.ts`); the full list of the window is paged, 15 at a time.
+
 **Authority is unchanged:** the Webview never defines setting keys, storage locations, permissions, confirmation rules or secret values. Source of truth remains `ui/forms/registry.ts`, `FormHost`, the existing `FormsStore` revision/conflict/IME rules and the typed `form.submit` message. Secret fields are never restored/persisted. New forms automatically get an ungrouped shadcn Card until a semantic grouping is added; `test/webview-settings-editor.test.ts` ensures every known form field maps exactly once.
 
 ## Form editors

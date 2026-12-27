@@ -7,7 +7,10 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 ### Changed
 
 - **Forms open in their own editor tabs**: Bearer tokens, endpoint profiles, custom gateways, model details, model routing, the Cloudflare Named Tunnel, OAuth connector clients and MCP servers are each edited in a tab instead of inline forms and chains of prompts. Nothing is written until you press the tab's button or Ctrl+S (Cmd+S); Auto Save and Save All apply nothing. Risky changes show what is in use and what is proposed before a separate confirmation, secrets are asked in masked dialogs, and if the saved values changed meanwhile the tab compares them instead of overwriting.
-- **Drafts**: an unapplied form tab keeps its draft in memory for 30 minutes after it closes; the page it belongs to offers to continue or discard it. A window reload discards drafts.
+- **Drafts**: an unapplied form tab keeps its draft in memory for 30 minutes after it closes; the page it belongs to lists it under the selected tab, named after what you are editing, to continue or discard it, and **All drafts in this window** shows every one. Discarding a draft, or replacing your changes with the saved values, asks first. A window reload discards drafts.
+- **One place for OpenAI and Local MCP fields**: Settings shows their values and leads to Connections, where they are edited.
+- **Vietnamese** text across the extension and Telegram was rewritten for developers; terms such as workspace, endpoint, profile, token and agent stay in English.
+- **Focus ring**: every page, form, dialog and menu draws the same single ring in the CodeMCP accent; high-contrast and forced-colour themes use their own focus colour.
 
 ### Added
 
@@ -31,6 +34,8 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 - **Saved providers and model routing editor**: model endpoints are now profiles made from built-in or your own saved providers (a custom gateway can be saved without a key); models are found automatically when a key is added or replaced, with the reasoning-effort levels the provider reports, and the sync state and time are shown. One editor sets up to 8 models per kind of work with their order and effort, and removing a profile first lists what it affects.
 - **Activity panel**: the status chip in the Control Center header opens a live panel with the gateway, workspace, permission mode, one row for each connection (with **Manage**), sign-in methods, running work and what is waiting for you; each row opens the matching page or tab.
 - **Code Mode source view**: an `execute` call in Activity shows its code with long string literals folded, and opens the code, input or output in an editor.
+- **Capabilities filters and pages**: Tools & resources filters by origin and visibility, long tool and "needs attention" lists are paged, and a tool hidden by a profile links to that profile. While Capabilities are off the page offers **Open setting**.
+- **Key or no key**: creating a profile on a custom gateway asks whether to add a key first or create it without one. Adding an account asks its name and its limit of requests at once together.
 
 ### Changed
 
@@ -64,6 +69,13 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 - `code_actions` works on files that are not open in the editor, and `lsp_rename` and `debug_launch` say why the language server or the editor refused instead of `Internal: request failed`.
 - Telegram: old buttons no longer all stop working when many were sent, an expired menu button refreshes its screen, messages dropped by the rate limit get one reply, and approval messages left open by a gateway restart say so.
 - Updated the bundled WebAssembly runtime (wasmtime 36.0.25) for its security fixes.
+- Saving from two tabs or two windows no longer silently overwrites a model endpoint: independent changes are both kept, a conflicting one is shown to you, and a removed profile is not re-created.
+- A review is cancelled and shown again when what it described has changed, for example the permissions a Bearer token would actually have, or the Capabilities setting, lock or trust of an MCP server.
+- A form tab that cannot read the current values says so and offers **Retry**, and a draft whose item was deleted or revoked is no longer offered.
+- With OAuth off, the new-client form and the OAuth page say so and lead to Authentication settings, keeping what you typed.
+- After saving a token, model or OAuth client the page goes to the saved row and says when a filter hides it.
+- Searching Settings for a Named Tunnel field that is currently hidden focuses the sign-in method and explains when the field appears.
+- Text such as a pasted reply is entered in a multi-line box.
 
 ### Removed
 

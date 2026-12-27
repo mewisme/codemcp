@@ -67,7 +67,8 @@ không ghi gì cho đến khi bạn bấm nút chính của tab.
    **Mistral**, **xAI**, **Groq**), một provider bạn đã lưu, hoặc **Custom gateway**. Provider có sẵn cần API key trước khi
    tạo bất cứ thứ gì: key được hỏi trong hộp thoại che nội dung ở bước cuối, hủy thì không để lại gì. Custom gateway có tên, giao thức (**OpenAI-compatible Chat Completions**,
    **OpenAI-compatible Responses** hoặc **Anthropic-compatible Messages**) và địa chỉ gốc như `https://api.example.com/v1`,
-   và lưu được khi chưa có key: profile khi đó **cần key** và chưa tham gia định tuyến. Bắt buộc `https` (`http` thường chỉ
+   CodeMCP hỏi bạn muốn thêm key rồi tạo hay tạo trước không cần key: chưa có key thì profile **cần key** và chưa tham gia
+   định tuyến. Bắt buộc `https` (`http` thường chỉ
    cho địa chỉ của chính máy này); không user name, mật khẩu, query hay fragment; redirect không bao giờ được theo.
 2. **Provider đã lưu** (**Manage providers**): custom gateway vẫn còn trong danh sách chọn kể cả khi profile cuối cùng đã bị
    xóa, và sửa hoặc xóa được ở đó. Profile giữ bản sao riêng của provider đã tạo ra nó, nên đổi hay xóa provider không bao
@@ -95,7 +96,9 @@ không ghi gì cho đến khi bạn bấm nút chính của tab.
    **budget** (số request tới model, tool call, token và thời gian chạy mỗi agent; mặc định 30, 100, 1 000 000 và 20 phút).
 
 Với nhiều tài khoản trên một profile, request đi vào tài khoản khỏe đầu tiên còn chỗ (mỗi tài khoản có giới hạn request đồng
-thời riêng). Rate limit đưa tài khoản đó vào cooldown, trang có hiển thị. **Remove profile** liệt kê trước các tài khoản, key,
+thời riêng, được hỏi cùng tên khi thêm tài khoản). Rate limit đưa tài khoản đó vào cooldown, trang có hiển thị. Thay đổi
+cùng một profile từ hai tab hoặc hai cửa sổ được kết hợp nếu không đụng cùng một chỗ; nếu không thì không ghi gì, hãy so
+sánh rồi lưu lại. Profile đã bị xóa không được tạo lại. **Remove profile** liệt kê trước các tài khoản, key,
 model nhập tay và mục định tuyến bị ảnh hưởng; provider đã lưu được giữ, và secret không xóa được khỏi editor sẽ được liệt
 kê kèm nút thử lại.
 

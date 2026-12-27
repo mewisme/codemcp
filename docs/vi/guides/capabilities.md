@@ -60,6 +60,16 @@ Công cụ và quy trình của dự án chỉ chạy sau khi bạn tin cậy. C
 `execute` sẽ chặn cả việc chạy code, còn `capabilities.json` không đọc được thì chỉ còn các công cụ cố định (`search`, `execute`, `approval_wait`, `workspace_info` và các công cụ vòng đời của managed agent). Nội dung rule là dữ liệu từ tệp: không đổi được chính sách công cụ
 hay quyền. Skill theo [Memory và skill](memory-and-skills.md); `.cm/skills` và `~/.cm/skills` cũng được đọc.
 
+## Tìm công cụ, và khi tắt Capabilities
+
+**Tools & resources** lọc theo từ khóa, nguồn gốc và khả năng hiển thị, chia thành trang; công cụ bị profile ẩn có liên kết
+tới profile đó. Danh sách mục cần xử lý ở **Overview** cũng được phân trang.
+
+Khi `codemcp.capabilities.enabled` tắt, CodeMCP chỉ cung cấp công cụ có sẵn; server và định nghĩa đã lưu không được liệt kê
+hay nạp, trang có nút **Mở cài đặt**. Bạn vẫn **Add**, **Import** và sửa được: chỉ ghi tệp. Không gì được khởi động cho đến
+khi bật cài đặt; tệp, tin cậy và thông tin xác thực được giữ nguyên. Nếu cài đặt, lockfile hoặc độ tin cậy của server thay
+đổi trong lúc bạn đang xem lại thay đổi, hãy kiểm tra lại tác động rồi xác nhận lại.
+
 ## Khi có gì không chạy
 
 Tab **Chẩn đoán** liệt kê lỗi tệp, lockfile không khớp và lỗi thông tin xác thực; **Lịch sử gọi** mở các lệnh gọi đã ghi

@@ -62,6 +62,16 @@ a `defaultProfile` under `settings` in `capabilities.json`. A choice is remember
 `execute` also stops code runs, and a `capabilities.json` that cannot be read leaves only the fixed tools (`search`, `execute`, `approval_wait`, `workspace_info` and the lifecycle tools of a managed agent). Rule texts are data from files: they cannot change tool policy
 or permissions. Skills follow [Skills, context and memory](memory-and-skills.md); `.cm/skills` and `~/.cm/skills` are read too.
 
+## Finding tools, and turning Capabilities off
+
+**Tools & resources** filters by search, origin and visibility and is shown in pages; a tool hidden by a profile links to that
+profile. The **Overview** list of items that need attention is paged too.
+
+With `codemcp.capabilities.enabled` off, CodeMCP offers only its built-in tools, and saved servers and definitions are not
+listed or loaded; the page has **Open setting**. You can still **Add**, **Import** and edit: that writes the files only.
+Nothing starts until you turn the setting on, and files, trust and credentials are kept. If the setting, the lock or a
+server's trust changes while you review a server change, check the effect and confirm again.
+
 ## When something does not work
 
 The **Diagnostics** tab lists file errors, lockfile mismatches and credential problems; **Call history** opens the recorded

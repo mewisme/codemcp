@@ -102,10 +102,14 @@ file: there is nothing on disk to open.
   what is in use and what is proposed, with **Back** and a confirm button. Ctrl+S never presses the confirm button.
 - **Drafts.** What you type is kept in the extension host's memory, never on disk. Closing a tab (Tab X, **Close All**) keeps an
   unapplied draft for **30 minutes**; **Close** in the tab or **Ctrl+W** (**Cmd+W**) asks whether to keep or discard it. The
-  page the editor belongs to lists **Drafts in this window** with **Continue editing** and **Discard draft**. Reloading the
-  window loses every draft, and removing a workspace folder drops the drafts that belonged to it.
+  page the editor belongs to lists **Drafts in this window** below its tabs with **Continue editing** and **Discard draft**;
+  **All drafts in this window** shows every one. Discarding asks first. Reloading the window loses every draft, removing a
+  workspace folder drops the drafts that belonged to it, and a draft whose item was deleted or revoked is not offered again.
 - **Changed elsewhere.** If the saved values changed since the tab started, nothing is written: the tab compares them and offers
-  **Load current** or **Keep my changes**.
+  **Load current** (asks before it replaces your changes) or **Keep my changes**.
+- **Review again.** If what you reviewed changes before you confirm (for example the permissions a token would really have),
+  nothing is written and you check the effect and confirm again.
+- **Loading failed.** If the current values cannot be read, the tab says so and offers **Retry**; your draft is kept.
 - **Secrets** are never typed into a tab. A key or token is asked in a short masked dialog at the step that uses it, and a new
   token or client secret is shown once in a dialog with a copy button, even if the tab was closed meanwhile. A draft refuses
   values that look like a credential.
