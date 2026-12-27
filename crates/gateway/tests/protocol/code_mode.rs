@@ -52,9 +52,9 @@ async fn code_mode_offers_two_tools_and_reaches_the_native_ones_through_execute(
 
     let status = set_mode(&h, "code").await;
     assert_eq!(status["mode"], "code");
-    assert_eq!(status["publicToolCount"], 3);
+    assert_eq!(status["publicToolCount"], 2);
     assert!(status["toolCount"].as_u64().unwrap() > 100);
-    assert_eq!(tool_names(&m).await, ["search", "execute", "approval_wait"]);
+    assert_eq!(tool_names(&m).await, ["search", "execute"]);
     let code = m.initialize_instructions().await;
     assert_ne!(code, direct);
     assert!(code.len() < 4096, "{}", code.len());
@@ -163,10 +163,7 @@ async fn the_facade_grants_nothing_a_credential_does_not_have() {
     let reader = h
         .ingress_scoped("tunnel:reader", "openai-tunnel", Some(vec![Category::Read]))
         .await;
-    assert_eq!(
-        tool_names(&reader).await,
-        ["search", "execute", "approval_wait"]
-    );
+    assert_eq!(tool_names(&reader).await, ["search", "execute"]);
     let writer = h
         .ingress_scoped(
             "tunnel:writer",
@@ -258,10 +255,7 @@ async fn a_switch_keeps_sessions_consistent_and_plan_mode_in_force() {
     let status = set_mode(&h, "direct").await;
     assert_eq!(status["staleSessions"], 1);
     // The session keeps the surface its instructions describe, and its restriction.
-    assert_eq!(
-        tool_names(&session).await,
-        ["search", "execute", "approval_wait"]
-    );
+    assert_eq!(tool_names(&session).await, ["search", "execute"]);
     let r = session.call("write_file", write.clone()).await;
     assert_eq!(r["error"]["code"], -32602, "{r}");
     let r = session

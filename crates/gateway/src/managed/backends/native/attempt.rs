@@ -84,6 +84,8 @@ impl Shared {
             scopes: None,
             session: Some(self.session.clone()),
             tasks: false,
+            // A child is offered its tools by name.
+            mode: codemcp_mcp::McpMode::Direct,
         }
     }
 

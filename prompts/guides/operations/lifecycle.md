@@ -36,7 +36,7 @@ Every call has a deadline: 30 seconds for ordinary tools, the command timeout pl
 
 A call that needs the owner's approval waits for it inside the request for about 20 seconds. After that it returns `status` `pending_approval` with an `approvalId`: the call is kept by CodeMCP, stays open for 10 minutes and runs once, by itself, when the owner approves it.
 
-1. Call `approval_wait` with that `approvalId`, and again while `status` is `pending` or `running`. Do not end your turn: the owner may just be away.
+1. Call `approval_wait` with that `approvalId` (in code mode through `execute` with action `call`; `next` in the answer is the exact call), and again while `status` is `pending` or `running`. Do not end your turn: the owner may just be away.
 2. `done` carries the original result in `result`. `denied` is final. `expired` means nobody answered: say so, and ask before trying again. `cancelled` and `failed` say why in `error`.
 3. Do not make the original call again while it is open. If you do, or if your client lost the answer, you get the same ticket back and nothing runs twice.
 

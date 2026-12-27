@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "digest": "15392d313c606f585e91d3a5d3188052873b8e826c0cdb5a37f54ea77522b811",
+  "digest": "0b1168f6f37cc5a51372d77f50db647e3554cfaf400677fc62c88e496e3f151b",
   "tools": [
     {
       "name": "agent_cancel",
@@ -1099,8 +1099,8 @@
         "eval/jobs"
       ],
       "template": false,
-      "revision": "d84a480b5f55d05369e053465f321e3ee9c44bf6cc6850ac62ac88f378b02fc5",
-      "bytes": 4129
+      "revision": "e6a0eaabb98a49c02d6068caccad08ab849547838d581afa7d589f1aaf794934",
+      "bytes": 4112
     },
     {
       "id": "experiments/overview",
@@ -1214,8 +1214,8 @@
         "status"
       ],
       "template": false,
-      "revision": "800425ab8ae6ed6ac4509212f6ce133f7dd47b3fab91c08707be236e66c57e5f",
-      "bytes": 4078
+      "revision": "f11284fa1ab19f664564a57fcbb6391aa208bc0b4f2604c7d8f63d85f39e85b9",
+      "bytes": 4061
     },
     {
       "id": "memory/provenance",
@@ -1260,8 +1260,8 @@
         "debug/overview"
       ],
       "template": false,
-      "revision": "fdc6dff1e07aafdf06515b484bc3e8a486050acf862dcac58d13240388636992",
-      "bytes": 8657
+      "revision": "82165b95ffb42386909ed8ad63bfa4172c9a269dc55dd8a2299ff437a9f3b111",
+      "bytes": 8749
     },
     {
       "id": "plans/workflow",
@@ -1680,7 +1680,7 @@
         },
         {
           "name": "code",
-          "description": "The gateway is in code mode (only search, execute and approval_wait are public).",
+          "description": "The gateway is in code mode (only search and execute are public).",
           "required": false
         }
       ],
@@ -1688,20 +1688,20 @@
         "problem_trace",
         "get_diagnostics"
       ],
-      "revision": "63efafd41b2f0d067ecb89b2298d6c64342068be6a4daf2ee2c3a361391e5a14",
-      "bytes": 1469
+      "revision": "8713390e421057f659ee3328bccb7e43a8b61e49da8a0979e0ab0db235e3062a",
+      "bytes": 1454
     }
   ],
   "instructions": [
     {
       "name": "code",
-      "revision": "e832886945fafa7a88f2e8cc717f5c6ecb5c2e20e75b95fcd678479a635d9a0c",
-      "bytes": 896
+      "revision": "bd5aa677439e01973d0809ce1b8e265c7e89bb3fefa71bd596b9f683fabe9c21",
+      "bytes": 881
     },
     {
       "name": "code_note",
-      "revision": "933fc9d1c51d0d833d88601b8efd853fbe9926f98136e5cad22206571998155d",
-      "bytes": 242
+      "revision": "5d07e3046c580bc1632a22d70407d0dee42c6595ed0fec465bf368df49a62868",
+      "bytes": 227
     },
     {
       "name": "common",

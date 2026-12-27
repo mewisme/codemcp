@@ -525,6 +525,7 @@ mod tests {
             scopes: None,
             session: session.map(str::to_owned),
             tasks: false,
+            mode: codemcp_mcp::McpMode::Direct,
         }
     }
 

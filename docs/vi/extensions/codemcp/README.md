@@ -38,9 +38,9 @@ Hoạt động với **Microsoft Visual Studio Code** (từ 1.82, Stable/Insider
 
 ## Chế độ công cụ MCP
 
-- **Code mode** (mặc định): client chỉ thấy ba tool. `search` tìm tool, `execute` gọi một tool
-  (`{"action":"call","tool":"read_file","args":{"path":"a.ts"}}`) hoặc chạy code gọi nhiều tool, `approval_wait` chờ bạn
-  quyết định một phê duyệt. Nhờ vậy định nghĩa tool không chiếm ngữ cảnh của model.
+- **Code mode** (mặc định): client chỉ thấy hai tool. `search` tìm tool, `execute` gọi một tool
+  (`{"action":"call","tool":"read_file","args":{"path":"a.ts"}}`) hoặc chạy code gọi nhiều tool.
+  Nhờ vậy định nghĩa tool không chiếm ngữ cảnh của model.
 - **Direct mode:** mọi tool gốc được liệt kê riêng, dành cho client cần như vậy.
 
 Đặt `codemcp.mcp.mode` rồi kết nối lại client. Quyền và phê duyệt giống nhau ở cả hai chế độ.

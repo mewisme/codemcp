@@ -336,21 +336,41 @@ async fn the_ninth_open_call_waits_inside_its_request() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn code_mode_has_the_tool_and_a_call_through_execute_gets_a_ticket() {
+async fn in_code_mode_the_ticket_is_made_and_collected_through_execute() {
     let h = Rig::new("pend-code").await;
     let r = h
         .win
         .request("mcp.configure", json!({"mode": "code"}))
         .await;
     assert!(r.error.is_none());
-    assert_eq!(r.payload["publicToolCount"], 3);
+    assert_eq!(r.payload["publicToolCount"], 2);
     let m = h.listed().await;
     let args = json!({"action": "call", "tool": "write_file", "args": write("a.txt")});
     let r = m.call("execute", args).await;
     assert_eq!(structured(&r)["status"], "pending_approval", "{r}");
     let id = structured(&r)["approvalId"].clone();
+    let next = structured(&r)["next"].clone();
+    assert_eq!(
+        next,
+        json!({"tool": "execute", "arguments": {"action": "call", "tool": "approval_wait", "args": {"approvalId": id}}})
+    );
+    assert!(text(&r).contains(&format!("call execute with {}", next["arguments"])));
+
+    // The tool itself is not public, like every other native tool.
+    let direct = wait(&m, &id, 10).await;
+    assert_eq!(direct["error"]["code"], -32602, "{direct}");
+
+    let poll = |ms: u64| {
+        let mut args = next["arguments"].clone();
+        args["args"]["timeoutMs"] = json!(ms);
+        m.call("execute", args)
+    };
+    let r = poll(10).await;
+    assert_eq!(structured(&r)["status"], "pending", "{r}");
+    assert_eq!(structured(&r)["next"], next);
     h.person.decide("allowOnce");
-    let r = wait(&m, &id, 5_000).await;
+    let r = poll(5_000).await;
     assert_eq!(structured(&r)["status"], "done", "{r}");
+    assert_eq!(h.person.runs("write_file"), 1);
     h.end().await;
 }

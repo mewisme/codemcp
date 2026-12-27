@@ -101,7 +101,7 @@ Mode lưu theo workspace identity trong `permissions.json` của state dir, mặ
 Client MCP tự bỏ một lời gọi sau một thời gian, thường nhanh hơn lúc bạn kịp trả lời. Vì vậy lời gọi chỉ chờ bạn trong request khoảng 20 giây. Sau đó:
 
 1. Client nhận `status: pending_approval` kèm `approvalId`. Prompt vẫn mở trong VS Code (và trên Telegram nếu bạn dùng) trong 10 phút.
-2. Client gọi `approval_wait` cho đến khi bạn quyết định. Khi bạn cho phép, gateway chạy lời gọi đúng một lần và client lấy kết quả.
+2. Client gọi `approval_wait` (ở [code mode](../reference/mcp-modes.md) thì qua `execute`) cho đến khi bạn quyết định. Khi bạn cho phép, gateway chạy lời gọi đúng một lần và client lấy kết quả.
 3. Client gọi lại lời gọi cũ thì nhận đúng ticket đó: một prompt, một lần chạy. Client mất kết nối không làm prompt biến mất; client hủy request thì có. Khi workspace đổi hoặc kết nối bị thu hồi, ticket kết thúc và không có gì chạy.
 
 Ticket thuộc về client đã gọi (và managed agent nếu có); mỗi client có tối đa 8 ticket đang mở, lời gọi thêm sẽ chờ trong request. Ticket chỉ nằm trong bộ nhớ: gateway khởi động lại thì id không còn được nhận ra và client được nhắc kiểm tra kết quả trước. Client chưa lấy danh sách tool hiện tại không biết `approval_wait`, nên lời gọi của nó chờ tối đa 2 phút như trước: hãy làm mới danh sách tool. Lời gọi do code trong `execute` thực hiện không sống lâu hơn cell, nên prompt đóng theo `timeoutMs` của cell.

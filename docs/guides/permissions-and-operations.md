@@ -123,7 +123,7 @@ MCP clients give up on a tool call after a time of their own, often sooner than 
 for about 20 seconds only. After that:
 
 1. The client gets `status: pending_approval` with an `approvalId`. The prompt stays open in VS Code (and on Telegram, if you use it) for 10 minutes.
-2. The client calls `approval_wait` until you decided. When you allow the call, the gateway runs it once and the client collects the result.
+2. The client calls `approval_wait` (in [code mode](../reference/mcp-modes.md) through `execute`) until you decided. When you allow the call, the gateway runs it once and the client collects the result.
 3. A client that repeats the call instead gets the same ticket: one prompt, one run. A client that disconnects does not take the prompt down;
    a client that cancels the request does. When the workspace changes or the connection is revoked, the ticket ends and nothing runs.
 

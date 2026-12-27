@@ -37,9 +37,9 @@ Works with **Microsoft Visual Studio Code** (1.82 or newer, Stable or Insiders),
 
 ## MCP tool modes
 
-- **Code mode** (default): the client sees three tools. `search` finds capabilities, `execute` calls one
-  (`{"action":"call","tool":"read_file","args":{"path":"a.ts"}}`) or runs code that calls several, and `approval_wait`
-  waits for your decision on a prompt. This keeps tool definitions out of the model's context.
+- **Code mode** (default): the client sees two tools. `search` finds capabilities, `execute` calls one
+  (`{"action":"call","tool":"read_file","args":{"path":"a.ts"}}`) or runs code that calls several.
+  This keeps tool definitions out of the model's context.
 - **Direct mode:** every native tool is advertised individually, for clients that prefer that.
 
 Set `codemcp.mcp.mode`, then reconnect your client. Permissions and approvals are the same in both. The tool names below are

@@ -576,7 +576,7 @@ impl HubBackend {
                 if polls && e.code == ErrorCode::WorkspaceChanged && ctx.transport == "oauth" =>
             {
                 match self.hub.tickets.open_rebind(&ctx.caller) {
-                    Some(t) => Ok(t.pending_answer()),
+                    Some(t) => Ok(t.pending_answer(ctx.mode)),
                     None => Err(e),
                 }
             }
@@ -608,7 +608,7 @@ impl HubBackend {
             generation: lease.map_or(0, |l| l.generation),
         };
         if let Some(t) = tickets.same_call(&owner, &tool.name, &key) {
-            return Ok(t.pending_answer());
+            return Ok(t.pending_answer(ctx.mode));
         }
         let ticket = tickets.create(NewTicket {
             owner,
@@ -638,7 +638,7 @@ impl HubBackend {
         if overdue {
             if tickets.detach(&ticket, false) {
                 request.open = false;
-                return Ok(ticket.pending_answer());
+                return Ok(ticket.pending_answer(ctx.mode));
             }
             let _ = task.await;
         }
@@ -830,6 +830,7 @@ impl HubBackend {
                             agent: agent.clone(),
                         },
                         &args,
+                        ctx.mode,
                     )
                     .await;
             }

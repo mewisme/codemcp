@@ -245,7 +245,6 @@ async fn code_mode_search_keeps_a_dynamic_tools_own_parameters() {
             instructions: "c".into(),
             search_description: "s",
             prompt_note: "n",
-            also_public: &[],
         })
         .unwrap();
     s.registry_handle().publish(vec![def(

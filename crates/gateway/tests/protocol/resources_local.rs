@@ -15,6 +15,7 @@ fn ctx(scopes: Option<Vec<Category>>) -> CallCtx {
         scopes,
         session: None,
         tasks: false,
+        mode: codemcp_mcp::McpMode::Direct,
     }
 }
 
