@@ -27,6 +27,10 @@ lease. At most one window holds it; `none` is a valid resting state and nothing 
 | blocked | reconcile | none |
 
 Read-only calls in flight are cancelled during a handoff; effectful calls (write, execute, network, control) are waited for.
+While the lease is `transferring`, the holding window keeps its generation: MCP server connections, browser sessions and
+agents of the workspace stay open until the lease leaves. New calls are refused in that time, including calls made by an
+`execute` cell or an agent that is still running. The wait ends after 10 seconds; the workspace is then `blocked`. A handoff
+that was waiting when the gateway stopped gets a new deadline after the restart.
 
 ## Recovery
 

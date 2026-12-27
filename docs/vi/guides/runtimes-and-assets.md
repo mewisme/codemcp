@@ -39,6 +39,8 @@ Chương trình đã cài trên kênh mới nhất (Camoufox, Bun ở `latest`, 
 
 ## Python
 
+Khi workspace chưa được tin cậy, CodeMCP không chạy Python nào nằm trong thư mục của workspace, kể cả interpreter đã cấu hình; CodeMCP tìm lại khi bạn cấp trust.
+
 CodeMCP ưu tiên Python của máy: interpreter đã cấu hình, environment đang active, `.venv` của project, rồi Python hệ thống. Chỉ khi không có CPython 3.9 đến 3.14 nào dùng được và không cấu hình interpreter, CodeMCP mới tải bản hỗ trợ mới nhất từ GitHub release của [`astral-sh/python-build-standalone`](https://github.com/astral-sh/python-build-standalone) vào private storage, chạy nền sau khi khởi động hoặc khi cell đầu tiên cần. `%pip install` trong kernel đó cài vào thư mục package riêng của kernel, không vào Python tải về.
 
 ## Settings

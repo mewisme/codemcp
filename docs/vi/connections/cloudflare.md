@@ -34,7 +34,7 @@ Gateway chọn cơ chế theo bảng ánh xạ hostname được xây từ setti
    - `failed`: đã dừng thử;
    - `stopped`: đã tắt.
 
-Chỉ coi hostname sẵn sàng khi `ready`. Khi đổi config, gateway chạy connector thay thế trước và chỉ loại connector cũ sau đó; Edge cân bằng tải giữa các connector cùng tunnel. Nếu Edge từ chối cấu hình mới, connector cũ vẫn phục vụ và báo lỗi.
+Chỉ coi hostname sẵn sàng khi `ready`. Khi đổi config, gateway chạy connector thay thế trước và chỉ loại connector cũ sau đó; Edge cân bằng tải giữa các connector cùng tunnel. Nếu Edge từ chối cấu hình mới, connector cũ vẫn phục vụ và báo lỗi. Sửa bất kỳ trường nào, kể cả một allowed caller, đều cấu hình lại tunnel đang chạy. Sau khi gateway khởi động lại hoặc crash, mỗi cửa sổ gửi lại settings; tunnel đang chạy đúng cấu hình đó được giữ nguyên.
 
 ### Cấu hình bằng giao diện editor
 
@@ -54,7 +54,7 @@ Hướng dẫn thực hành từng trường: [Kết nối ChatGPT — Cloudflar
 
 Quick Tunnel này **không tự chạy** và khác với Quick Tunnel dành riêng cho OAuth khi chưa có Named Tunnel ([OAuth](oauth.md)). Người có URL có thể kết nối tới Cloudflare route, nên gateway còn yêu cầu bearer token: [token được quản lý](local-http.md#bearer-token) cho phép kết nối từ xa, hoặc **token ngẫu nhiên mỗi lần chạy**, chỉ hiển thị một lần kèm nút Copy, và chỉ cung cấp **read-only tools**. Nó chỉ phục vụ đúng hostname API cấp, không dùng chung danh tính Named và không phục vụ OAuth.
 
-Địa chỉ Quick Tunnel đổi mỗi lần khởi động và không cam kết uptime: cần địa chỉ cố định hoặc dịch vụ chạy lâu thì dùng Named Tunnel. Phiên OAuth Quick là phiên riêng, có dòng riêng và được quản lý ở Authentication.
+Quick Tunnel đang bật được khởi động lại sau khi gateway restart, với địa chỉ và token mới chỉ hiển thị một lần. Địa chỉ Quick Tunnel đổi mỗi lần khởi động và không cam kết uptime: cần địa chỉ cố định hoặc dịch vụ chạy lâu thì dùng Named Tunnel. Phiên OAuth Quick là phiên riêng, có dòng riêng và được quản lý ở Authentication.
 
 Giới hạn: không cam kết uptime, không hỗ trợ SSE, hostname thay đổi mỗi lần Start. Stop hoặc gateway exit sẽ đóng connector và hủy đăng ký.
 

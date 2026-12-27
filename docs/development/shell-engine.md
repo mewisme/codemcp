@@ -37,6 +37,16 @@ Upstream builds with a nightly compiler; CodeMCP builds with the pinned stable (
 - Package names, dependency specs and lints: the ported crates carry their own relaxed lint tables (CodeMCP's `unsafe_code = "deny"` and clippy `-D warnings` apply to CodeMCP-owned crates only).
 - Release builds use CodeMCP's `panic = "abort"`: a panic inside a utility ends the worker, which the host reports as a failed run (never replayed).
 
+Behaviour corrected against upstream (keep these when updating; tests in `crates/shell-worker/tests`):
+
+- Path operands: an empty operand names nothing (`shell-utils/src/host.rs`), and on Windows so does a last name of only dots
+  and spaces other than `.` and `..`. `rm` refuses `.` and `..` with either separator, `find` refuses `-delete` with `-prune`
+  unless `-depth` is given, and `ln -f` checks the source before it removes the destination.
+- `cat` refuses an input that is also its output; `sed` closes every kind of range on its last line.
+- The body of `>(...)` is not an orphaned job. At the end of a script the shell waits up to 5 seconds for such bodies; in a
+  one-shot run a body still running after that is ended without a message.
+- `$_` is set in bash mode. Programs started by the shell get their path in `_`; bundled utilities see their bare name.
+
 ## Updating from upstream
 
 Pin a new upstream commit, diff the listed crates against the previous pin, re-apply the changes above, then run the

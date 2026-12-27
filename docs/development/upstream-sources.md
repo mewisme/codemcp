@@ -131,4 +131,11 @@ incorporated:
     license: MIT
     license_file: extensions/codemcp/src/components/registry/diceui/LICENSE
     changes: "fixed palette colours replaced by the success/warning/foreground tokens; text-xs minimum; the pulsing ring stops with prefers-reduced-motion"
+  - upstream: tree-sitter-elisp (Wilfred Hughes)
+    release: "crate 1.7.2, as locked in Cargo.lock"
+    paths: ["grammar compiled to a wasm module"]
+    codemcp_path: crates/ast/tests/fixtures/elisp/
+    license: MIT
+    license_file: crates/ast/tests/fixtures/elisp/LICENSE
+    changes: "test fixture only, never shipped"
 ```

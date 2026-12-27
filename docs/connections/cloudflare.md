@@ -57,6 +57,8 @@ different scheme, and an unknown `Host` is refused (403) before any router sees 
 
 Reconfiguring starts the replacement connector first and retires the old one afterwards (the Edge load-balances the
 connectors of one tunnel). If the Edge refuses the replacement the old tunnel keeps serving and the error is returned.
+Any edited field, including one allowed caller, reconfigures the running tunnel. After a gateway restart or crash each
+window sends its settings again; a tunnel that already runs the same configuration is kept.
 
 ### In the editor (Control Center → Connections → Cloudflare Named)
 
@@ -76,7 +78,8 @@ and the deprecated `named.originPort` stays ignored and is not shown as a contro
 
 ## Quick Tunnel (temporary address)
 
-A Quick Tunnel gets a new address on every start and promises no uptime: use a Named Tunnel for a fixed address or a
+A Quick Tunnel that was on is started again after a gateway restart, with a new address and token shown once. A Quick Tunnel
+gets a new address on every start and promises no uptime: use a Named Tunnel for a fixed address or a
 long-running service. The OAuth Quick session is separate, listed on its own row and managed under Authentication.
 
 **CodeMCP: Cloudflare: Start Quick Tunnel…** asks in a Quick Pick that states the public exposure, then provisions a

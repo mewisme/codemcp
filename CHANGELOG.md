@@ -11,6 +11,15 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `legacy` holds 
 
 ### Fixed
 
+- **Workspace handoff waits for running work**: activating another window no longer aborts a command, write or network call that is still running. The call finishes with its result, and MCP server connections, browser sessions and agents of the workspace stay open until the lease really leaves. New calls are refused while the handoff waits, including calls from a running `execute` cell. After the deadline (10 s) the workspace is blocked, as documented.
+- **No project Python before trust**: in an untrusted workspace CodeMCP no longer starts a Python interpreter that lies in the project (`.venv`, `venv`, or a configured path). It looks again when you trust the workspace.
+- **Edits cannot land in the wrong place**: an edit is applied only when the editor still holds the text it was planned on; otherwise the call answers `Conflict` and changes nothing. A closed file that mixes line endings answers `Conflict` once, because VS Code evens them out when it opens the file.
+- **Unsaved text is found under every spelling of a path**: names with `( ) ' ! *`, and another letter case on Windows and macOS, no longer hide the open document.
+- **Downloaded grammars work in `ast_search`, `ast_rewrite` and the outline**. A glob skips a file that cannot be parsed and counts it in `skippedFiles`.
+- **Tunnels come back after the gateway is replaced** (restart, crash, or closing the window that owned it). A Quick Tunnel returns with a new address and token.
+- **Edited Access rules take effect at once**: a change of allowed callers, audience, team domain or allowed origins is sent to a running Named Tunnel.
+- **Embedded shell, deleting and overwriting commands**: on Windows `rm -rf ./`, `../` and `dir/..` are refused. `find` with `-delete` and `-prune` stops unless `-depth` is given, as in GNU find. An empty operand, such as an unset variable in `find "$DIR" -delete`, names nothing instead of the working directory. `ln -f` keeps the target when the source is missing. `cat` refuses an input that is also its output instead of filling the disk.
+- **Embedded shell, wrong results**: output of `>(...)` is complete in pipelines, subshells and nested scripts. `$_` holds the last argument of the previous command. `sed` writes the text of `c` for ranges that end at a line, `+N` or `~N`.
 - The Visual Studio Marketplace page no longer shows the header image markup as text.
 
 ## 0.5.0 - 2026-12-27

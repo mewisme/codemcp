@@ -33,6 +33,13 @@ Upstream build với Rust nightly, trong khi CodeMCP dùng **stable cố định
 - Các crate port có lint table nới lỏng riêng; `unsafe_code = "deny"` và Clippy `-D warnings` của CodeMCP chỉ áp dụng phần CodeMCP sở hữu.
 - Release dùng `panic = "abort"`: nếu utility panic, worker chết; host báo failed run và **không replay**.
 
+Hành vi đã sửa so với upstream (giữ lại khi cập nhật; test nằm trong `crates/shell-worker/tests`):
+
+- Đường dẫn: toán hạng rỗng không chỉ tới gì cả (`shell-utils/src/host.rs`); trên Windows, tên cuối chỉ gồm dấu chấm và khoảng trắng (khác `.` và `..`) cũng vậy. `rm` từ chối `.` và `..` với cả hai loại dấu phân cách, `find` từ chối `-delete` đi cùng `-prune` nếu không có `-depth`, và `ln -f` kiểm tra nguồn trước khi xóa đích.
+- `cat` từ chối input đồng thời là output của nó; `sed` đóng mọi loại khoảng dòng ở đúng dòng cuối.
+- Phần thân của `>(...)` không bị coi là job mồ côi. Khi script kết thúc, shell chờ các phần này tối đa 5 giây; ở chế độ chạy một lần, phần còn chạy sau đó bị dừng mà không có thông báo.
+- `$_` được đặt ở chế độ bash. Chương trình do shell chạy nhận đường dẫn của mình trong `_`; tiện ích tích hợp chỉ thấy tên.
+
 ## Cập nhật từ upstream
 
 Pin commit mới, diff các crate port với commit cũ, áp dụng lại các thay đổi trên, rồi chạy `cargo test -p codemcp-shell-worker`, `cargo deny check`, `pnpm run verify:notices`. Không theo dõi `upstream main` tự động trong CI.

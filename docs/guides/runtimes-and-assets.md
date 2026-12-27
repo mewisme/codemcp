@@ -54,6 +54,9 @@ running; on macOS and Linux an older Camoufox stays for 24 hours after the new o
 
 ## Python
 
+While the workspace is not trusted, no Python inside its folders is started, not even a configured one; CodeMCP looks again when
+you grant trust.
+
 CodeMCP uses your own Python when it can: the configured interpreter, the active environment, the project's `.venv`, then the system
 Python. Only when none of these is a usable CPython 3.9 to 3.14, and no interpreter is configured, it downloads the newest supported
 version from the [`astral-sh/python-build-standalone`](https://github.com/astral-sh/python-build-standalone) GitHub releases into

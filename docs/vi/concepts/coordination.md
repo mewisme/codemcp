@@ -24,7 +24,7 @@ Mỗi máy local chạy một gateway duy nhất (OS file lock `owner.lock` tron
 | `active` | holder đổi workspace folders | `none` (hoặc `blocked` nếu còn effectful call) |
 | `blocked` | reconcile | `none` |
 
-Khi handoff, read-only call đang chạy bị cancel; effectful call (`write`, `execute`, `network`, `control`) được đợi hoàn tất.
+Khi handoff, read-only call đang chạy bị cancel; effectful call (`write`, `execute`, `network`, `control`) được đợi hoàn tất. Trong lúc `transferring`, cửa sổ đang giữ lease vẫn giữ generation: kết nối MCP server, browser session và agent của workspace còn mở cho đến khi lease thật sự rời đi. Lời gọi mới bị từ chối trong thời gian này, kể cả lời gọi từ cell `execute` hoặc agent còn đang chạy. Thời gian chờ tối đa là 10 giây, sau đó workspace chuyển sang `blocked`. Nếu gateway dừng khi handoff đang chờ, handoff có deadline mới sau khi gateway chạy lại.
 
 ## Phục hồi
 
