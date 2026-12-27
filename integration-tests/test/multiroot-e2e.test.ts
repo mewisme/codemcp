@@ -62,7 +62,8 @@ async function workspace() {
   writeFileSync(join(pkg, "a.txt"), "needle one\n");
   for (const d of [app, pkg]) writeFileSync(join(d, "n.ts"), "const needle = 1;\n");
   git(app, "init", "-q", "-b", "main");
-  for (const [k, v] of [["user.name", "t"], ["user.email", "t@t"], ["core.autocrlf", "false"], ["commit.gpgsign", "false"]]) git(app, "config", k!, v!);
+  // No auto maintenance: it runs detached after a commit (not on Windows) and removes objects/maintenance.lock under cpSync.
+  for (const [k, v] of [["user.name", "t"], ["user.email", "t@t"], ["core.autocrlf", "false"], ["commit.gpgsign", "false"], ["maintenance.auto", "false"]]) git(app, "config", k!, v!);
   git(app, "add", "-A");
   git(app, "commit", "-q", "-m", "init");
   cpSync(app, back, { recursive: true });
@@ -103,9 +104,12 @@ async function workspace() {
     log: () => undefined,
   });
   const sup = new GatewaySupervisor({ stateDir: () => resolveStateDir(BIN, env), gatewayBinary: BIN, identity: ID, windowInstanceId: id, editor: "test", env, sleep: (ms) => sleep(Math.min(ms, 60)) });
-  sup.onAttached((c) => void co.attach(c, c.helloInfo.snapshot));
+  let attached: Promise<void> | undefined;
+  sup.onAttached((c) => { attached = co.attach(c, c.helloInfo.snapshot); });
   await sup.start();
   cleanup.push(() => sup.stop());
+  // The gateway handles requests concurrently: activate only after attach has registered the window.
+  await attached;
   await co.setHostConnected(true);
   await until(() => co.view().state !== "unknown", "initial snapshot");
   await co.activate();

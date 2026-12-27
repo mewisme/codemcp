@@ -94,6 +94,8 @@ beforeEach(() => {
   git(dirA, "config", "user.email", "t@example.com");
   git(dirA, "config", "user.name", "Tester");
   git(dirA, "config", "core.autocrlf", "false");
+  // No auto maintenance: it runs detached after a commit (not on Windows) and removes objects/maintenance.lock under cpSync.
+  git(dirA, "config", "maintenance.auto", "false");
   writeFileSync(join(dirA, "a.ts"), "one\n");
   writeFileSync(join(dirA, ".gitignore"), "report.tap\n"); // a run's report must not change the revision it is evidence for
   git(dirA, "add", ".");
