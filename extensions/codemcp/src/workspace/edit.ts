@@ -3,6 +3,7 @@ import { isMissingGrammar, missingGrammarError, type AstApi } from "./ast.js";
 import type { ToolCtx } from "./catalog.js";
 import type { FileEdit } from "./editor-api.js";
 import { resolveTarget, revisionOf, type ToolResult } from "./files.js";
+import { containingRoots } from "./roots.js";
 import { PATH_DENIED } from "./pathpolicy.js";
 import { isSensitivePath, splitRelative } from "./fsguard.js";
 import type { NativeApi } from "./native.js";
@@ -190,21 +191,16 @@ function describe(p: Proposal): ToolResult {
  * fragment, no reserved names), and its canonical location (symlinks and junctions resolved) must stay inside the
  * canonical root. A prefix match alone is never authority. Called again at apply time.
  */
-async function containedTarget(c: ToolCtx, uri: string): Promise<{ rel: string; root: number }> {
-  const base = c.roots.map((r) => ({ r, base: r.uri.replace(/\/+$/, "") + "/" })).find((x) => uri.startsWith(x.base));
-  if (!base) throw new ProtocolError("InvalidRequest", "the edit touches a file outside the workspace roots");
-  const tail = uri.slice(base.base.length);
+async function containedTarget(c: ToolCtx, uri: string, preferred?: number): Promise<{ rel: string; root: number }> {
+  const owners = containingRoots(c.roots, uri);
+  const owner = owners.find((o) => o.root.index === preferred) ?? owners[0];
+  if (!owner) throw new ProtocolError("InvalidRequest", "the edit touches a file outside the workspace roots");
+  const tail = uri.slice(owner.root.uri.replace(/\/+$/, "").length + 1);
   // a real "?" or "#" in a file name is always percent-encoded in a URI; a raw one is a query or fragment, never a path
   if (/[?#]/.test(tail)) throw new ProtocolError("InvalidRequest", "the edit touches a file outside the workspace roots (a URI with a query or fragment is not a path)");
-  let relPath: string;
-  try {
-    relPath = decodeURIComponent(tail);
-  } catch {
-    throw new ProtocolError("InvalidRequest", "the edit touches a file with an invalid path");
-  }
   let t;
   try {
-    t = await resolveTarget(c.files, c.roots, relPath, base.r.index, false);
+    t = await resolveTarget(c.files, c.roots, owner.rel, owner.root.index, false);
   } catch (e) {
     if (e instanceof ProtocolError && e.code === "InvalidRequest" && e.message !== PATH_DENIED) throw new ProtocolError("InvalidRequest", "the edit touches a file outside the workspace roots (or at a path that is not a plain relative path)");
     throw e;
@@ -212,10 +208,10 @@ async function containedTarget(c: ToolCtx, uri: string): Promise<{ rel: string; 
   return { rel: t.rel, root: t.rootIndex };
 }
 
-async function toProposalFiles(c: ToolCtx, edit: EditApi, files: FileEdit[]): Promise<ProposalFile[]> {
+async function toProposalFiles(c: ToolCtx, edit: EditApi, files: FileEdit[], preferred?: number): Promise<ProposalFile[]> {
   const out: ProposalFile[] = [];
   for (const f of files) {
-    const { rel: relPath, root } = await containedTarget(c, f.uri);
+    const { rel: relPath, root } = await containedTarget(c, f.uri, preferred);
     if (isSensitivePath(splitRelative(relPath))) throw new ProtocolError("InvalidRequest", "the edit touches a credential file");
     const snap = await snapshot(c, f.uri);
     const newText = applyOffsets(snap.text, f.edits);
@@ -257,7 +253,7 @@ export async function lspRename(a: Record<string, unknown>, c: ToolCtx, env: Exe
   const r = await c.editor.renameEdits(t.uri, Number(a["line"]), Number(a["column"]), newName);
   if (r.unsupported) throw new ProtocolError("UnsupportedCapability", r.unsupported);
   if (r.files.length === 0) throw new ProtocolError("InvalidRequest", "the language server offers no rename at this position");
-  const files = await toProposalFiles(c, edit, r.files);
+  const files = await toProposalFiles(c, edit, r.files, typeof a["root"] === "number" ? a["root"] : undefined);
   return describe(c.proposals.create(env, "rename", files));
 }
 
@@ -318,7 +314,7 @@ export async function astRewrite(a: Record<string, unknown>, c: ToolCtx, env: Ex
   }
   if (files.length === 0) throw new ProtocolError("InvalidRequest", "the pattern matches nothing");
   if (notes.introducesParseErrors.length > 0) throw new ProtocolError("InvalidRequest", `the replacement would introduce syntax errors in ${notes.introducesParseErrors.slice(0, 5).join(", ")}; fix the template`);
-  const proposal = c.proposals.create(env, "rewrite", await toProposalFiles(c, edit, files));
+  const proposal = c.proposals.create(env, "rewrite", await toProposalFiles(c, edit, files, rootIdx));
   const d = describe(proposal);
   return { ...d, structuredContent: { ...d.structuredContent, skippedNestedMatches: notes.skippedNested, filesWithParseErrors: notes.filesWithParseErrors } };
 }

@@ -3,9 +3,10 @@
 import { ProtocolError, type ExecutionEnvelope } from "@codemcp/protocol";
 import type { ToolCtx } from "../catalog.js";
 import { rootFsPath } from "../cwd.js";
+import { rootIndexOf } from "../roots.js";
 import type { ToolResult } from "../files.js";
-import type { EvalManager, EvalOutput, JobView } from "./manager.js";
-import { parseEvalArgs, parseJobOrSelector, parseSelector } from "./sessions.js";
+import type { EvalManager, EvalOutput, JobView, SessionInfo } from "./manager.js";
+import { parseEvalArgs, parseJobOrSelector, parseSelector, type BoundSelector, type Selector } from "./sessions.js";
 
 type Args = Record<string, unknown>;
 
@@ -15,6 +16,19 @@ function manager(c: ToolCtx): EvalManager {
 }
 
 const done = (structured: Record<string, unknown>, summary: string): ToolResult => ({ content: [{ type: "text", text: summary }], structuredContent: structured });
+
+/** The selector with its root index resolved to the folder that is at that index now. */
+function bound({ root, ...sel }: Selector, c: ToolCtx): BoundSelector {
+  const folder = c.roots[root];
+  if (!folder) throw new ProtocolError("InvalidRequest", `no workspace root at index ${root}`);
+  return { ...sel, rootUri: folder.uri };
+}
+
+/** A kernel as its caller sees it: the current index of its folder, absent when that folder is no longer open. */
+function sessionView({ rootUri, ...s }: SessionInfo, c: ToolCtx): Omit<SessionInfo, "rootUri"> & { root?: number } {
+  const root = rootIndexOf(c.roots, rootUri);
+  return root === undefined ? s : { ...s, root };
+}
 
 type View = EvalOutput["displays"][number];
 const PREVIEW_ROWS = 8;
@@ -66,14 +80,14 @@ export async function evalRun(a: Args, c: ToolCtx, env: ExecutionEnvelope): Prom
   const m = manager(c);
   const args = parseEvalArgs(a);
   const cwd = rootFsPath(c.roots, args.root);
-  const out = await m.run({ env, args, cwd, signal: c.signal, isCurrent: () => c.leaseIs?.(env) ?? true, artifacts: c.artifacts, execLog: c.execLog });
+  const out = await m.run({ env, args, cwd, rootUri: c.roots[args.root]!.uri, signal: c.signal, isCurrent: () => c.leaseIs?.(env) ?? true, artifacts: c.artifacts, execLog: c.execLog });
   return { content: [{ type: "text", text: narrate(out) }], structuredContent: out as unknown as Record<string, unknown> };
 }
 
 /** `execute_sessions`: the caller's own kernels. */
 export async function evalSessions(_a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
-  const list = manager(c).sessions(env);
-  return done({ count: list.length, sessions: list }, list.length === 0 ? "No eval sessions." : list.map((s) => `${s.runtime}/${s.sessionId} (root ${s.root}): ${s.state}${s.queued > 0 ? `, ${s.queued} queued` : ""}`).join("\n"));
+  const list = manager(c).sessions(env).map((s) => sessionView(s, c));
+  return done({ count: list.length, sessions: list }, list.length === 0 ? "No eval sessions." : list.map((s) => `${s.runtime}/${s.sessionId} (${s.root === undefined ? "folder no longer open" : `root ${s.root}`}): ${s.state}${s.queued > 0 ? `, ${s.queued} queued` : ""}`).join("\n"));
 }
 
 /** `execute_status`: runtime availability, limits, and optionally one session or one background job of the caller. */
@@ -87,7 +101,8 @@ export async function evalStatus(a: Args, c: ToolCtx, env: ExecutionEnvelope): P
   }
   const sel = which.selector;
   const runtimes = (await m.runtimes(c.signal)).map((r) => ({ runtime: r.runtime, state: r.state, ...(r.version !== undefined ? { version: r.version } : {}), ...(r.reason !== undefined ? { reason: r.reason } : {}), ...(r.retryable !== undefined ? { retryable: r.retryable } : {}) }));
-  const session = a["language"] !== undefined ? m.session(env, sel) : undefined;
+  const found = a["language"] !== undefined ? m.session(env, bound(sel, c)) : undefined;
+  const session = found && sessionView(found, c);
   const mine = m.sessions(env).length;
   const structured = { runtimes, limits: { kernelsPerCaller: m.limits.maxKernelsPerOwner, kernels: m.limits.maxKernelsTotal, concurrentCells: m.limits.maxConcurrentRuns, queuedPerSession: m.limits.maxQueuedPerKernel, idleMinutes: Math.round(m.limits.idleMs / 60_000), backgroundJobsPerCaller: m.limits.maxJobsPerOwner }, yourSessions: mine, ...(a["language"] !== undefined ? { session: session ?? null } : {}) };
   return done(structured, runtimes.map((r) => `${r.runtime}: ${r.state}${r.version ? ` ${r.version}` : ""}${r.reason ? ` (${r.reason})` : ""}`).join("\n"));
@@ -115,13 +130,13 @@ export async function evalInterrupt(a: Args, c: ToolCtx, env: ExecutionEnvelope)
     return done({ jobId: which.jobId, ...r }, r.stopped ? stopText("interrupt", r) : `The job is ${r.state}; it had no running cell to stop${r.state === "queued" ? " (it was still waiting and was dropped)" : ""}.`);
   }
   const sel = which.selector;
-  const r = await m.interrupt(env, { ...sel, runtime: sel.runtime! });
+  const r = await m.interrupt(env, { ...bound(sel, c), runtime: sel.runtime! });
   return done({ runtime: sel.runtime, sessionId: sel.sessionId, ...r }, stopText("interrupt", r));
 }
 
 /** `execute_reset`: fresh globals for one of the caller's sessions. */
 export async function evalReset(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
   const sel = parseSelector(a, true);
-  const r = await manager(c).reset(env, { ...sel, runtime: sel.runtime! });
+  const r = await manager(c).reset(env, { ...bound(sel, c), runtime: sel.runtime! });
   return done({ runtime: sel.runtime, sessionId: sel.sessionId, reset: true, existed: r.found, ...r }, r.found ? `Session ${sel.sessionId} was reset: its kernel restarts empty.${r.stopped ? ` The running cell was stopped (${r.outcome}).` : ""}` : `Session ${sel.sessionId} has no kernel; it starts empty.`);
 }

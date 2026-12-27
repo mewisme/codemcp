@@ -93,12 +93,12 @@ describe("discovery and precedence", () => {
     expect(on.skills.map((s) => s.name)).toEqual(["owner", "shared"]);
   });
 
-  it("resolves name clashes: project over personal, root order, then .github > .claude > .agents", async () => {
+  it("resolves name clashes per root: project over personal, then .github > .claude > .agents", async () => {
     const { skills } = await discover();
-    const byName = Object.fromEntries(skills.map((s) => [s.name, s]));
-    expect(Object.keys(byName).sort()).toEqual(["deploy", "lint", "only-two", "personal-only"]);
+    expect(skills.map((s) => `${s.name}@${s.root ?? "~"}`).sort()).toEqual(["deploy@0", "deploy@1", "lint@0", "only-two@1", "personal-only@~"]);
+    const byName = Object.fromEntries(skills.filter((s) => s.root !== 1).map((s) => [s.name, s]));
     expect(byName["deploy"]).toMatchObject({ scope: "project", root: 0, location: ".github/skills/deploy", description: "Deploy the app. Use when asked to ship.", argumentHint: "[env]" });
-    expect(byName["deploy"]!.shadows).toEqual([".claude/skills/deploy", ".github/skills/deploy", "~/.copilot/skills/deploy"]);
+    expect(byName["deploy"]!.shadows).toEqual([".claude/skills/deploy", "~/.copilot/skills/deploy"]);
     expect(byName["lint"]).toMatchObject({ description: "Lint the project and report.", userInvocable: false, disableModelInvocation: true });
     expect(byName["personal-only"]).toMatchObject({ scope: "personal", location: "~/.copilot/skills/personal-only" });
     expect(skills.every((s) => !s.location.includes(base))).toBe(true);
@@ -123,7 +123,7 @@ describe("discovery and precedence", () => {
 describe("readSkill", () => {
   it("progressive disclosure: body plus a resource list, slash activation, no resource contents", async () => {
     const { skills } = await discover();
-    const r = await readSkill(skills, "/deploy", undefined);
+    const r = await readSkill(skills, "/deploy", undefined, undefined, 0);
     expect(r.body).toBe("# Deploy\nRun the pipeline.\n");
     expect(r.resources).toEqual(expect.arrayContaining(["scripts/run.sh", "ref/notes.md"]));
     expect(r.resources).not.toContain("SKILL.md");
@@ -134,13 +134,28 @@ describe("readSkill", () => {
 
   it("reads text resources inside the skill and nothing else", async () => {
     const { skills } = await discover();
-    expect((await readSkill(skills, "deploy", "ref/notes.md")).text).toBe("notes");
+    expect((await readSkill(skills, "deploy", "ref/notes.md", undefined, 0)).text).toBe("notes");
     expect((await readSkill(skills, "personal-only", "res.txt")).text).toBe("personal resource");
     for (const bad of ["../../outside/secret.txt", "/etc/passwd", "..\\x", "escape.txt", "escape-dir/secret.txt", "%2e%2e/x", "SKILL.md/../../x"]) {
-      await expect(readSkill(skills, "deploy", bad), bad).rejects.toMatchObject({ code: "InvalidRequest" });
+      await expect(readSkill(skills, "deploy", bad, undefined, 0), bad).rejects.toMatchObject({ code: "InvalidRequest" });
     }
     await expect(readSkill(skills, "personal-only", "bin.dat")).rejects.toMatchObject({ message: expect.stringContaining("binary") });
-    await expect(readSkill(skills, "deploy", "scripts")).rejects.toMatchObject({ message: expect.stringContaining("not a regular file") });
+    await expect(readSkill(skills, "deploy", "scripts", undefined, 0)).rejects.toMatchObject({ message: expect.stringContaining("not a regular file") });
+  });
+});
+
+describe("skills of the same name in two folders", () => {
+  it("refuses an unqualified name with the candidates, and reads the folder asked for", async () => {
+    const { skills } = await discover();
+    const label = (i: number): string => `${["app", "api"][i]!} (root ${i})`;
+    await expect(readSkill(skills, "deploy", undefined, undefined, undefined, label)).rejects.toMatchObject({ code: "InvalidRequest", message: expect.stringMatching(/app \(root 0\).*api \(root 1\)/) });
+    expect((await readSkill(skills, "deploy", undefined, undefined, 1)).root).toBe(1);
+  });
+
+  it("reads a name only one folder has without a root, and the personal one for a folder without it", async () => {
+    const { skills } = await discoverSkills([{ index: 0, path: proj }, { index: 1, path: join(base, "switch") }], home);
+    expect(await readSkill(skills, "deploy", undefined)).toMatchObject({ scope: "project", root: 0 });
+    expect(await readSkill(skills, "deploy", undefined, undefined, 1)).toMatchObject({ scope: "personal" });
   });
 });
 

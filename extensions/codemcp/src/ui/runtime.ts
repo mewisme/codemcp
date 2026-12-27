@@ -10,6 +10,8 @@ export interface RuntimeDeps {
   supervisor: GatewaySupervisor;
   coordination: Coordination;
   identity: BuildIdentity;
+  /** This window's workspace folder names, in root index order. */
+  folders?(): string[];
   companionTimeoutMs(): number;
   healthIntervalMs: number;
   setInterval(fn: () => void, ms: number): unknown;
@@ -39,6 +41,7 @@ export class Runtime {
       companion: this.companion,
       link: this.deps.supervisor.link,
       coordination: this.deps.coordination.view(),
+      folders: this.deps.folders?.(),
     };
   }
 

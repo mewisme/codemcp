@@ -24,7 +24,7 @@ pub use kinds::{
 };
 pub use lock::{LockEntry, LockError, LockPackage, LockStatus, Lockfile};
 pub use names::{exposed_tool_name, is_definition_name, is_server_id};
-pub use resolve::resolve;
+pub use resolve::{resolve, resolve_in};
 pub use spec::{Auth, RunOn, ServerSpec, ToolCategory, ToolFilter, Transport};
 pub use template::{MAX_RENDERED_BYTES, Template, TemplateError, render_arguments, render_prompt};
 

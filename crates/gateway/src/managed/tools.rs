@@ -660,6 +660,7 @@ impl ManagedRuntime {
                 read: None,
                 write: None,
                 deny: owner_deny,
+                roots: None,
             };
             policy
                 .get_or_insert_with(Default::default)

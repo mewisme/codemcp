@@ -22,7 +22,11 @@ export const CREDENTIAL_STATES = ["none", "missing", "configured", "expired"] as
 export const DEFINITION_KINDS = ["rule", "prompt", "agent", "tool", "workflow", "profile", "bundle", "plugin"] as const;
 export type CapKind = (typeof DEFINITION_KINDS)[number];
 
-export interface CapSource { scope: CapScope; root?: number; path: string; pointer: string }
+export interface CapSource {
+  scope: CapScope; root?: number; path: string; pointer: string;
+  /** Directory `root` meant when the gateway read the file. The index alone may name another folder by now. */
+  folder?: string;
+}
 
 /**
  * Everything a trust decision covers, as the gateway resolved it (`servers[].review`). Kept complete: it is only for the
@@ -310,6 +314,14 @@ export function parseSnapshot(raw: unknown): CapSnapshot | undefined {
   };
   const servers = all(raw["servers"], MAX_SERVERS, server);
   const definitions = all(raw["definitions"], MAX_DEFINITIONS, definition);
+  // The folders the gateway read: each source carries its folder, so it is never looked up by index alone.
+  const folders = new Map<unknown, string>(list(raw["roots"], 64).flatMap((r) => (isObject(r) && typeof r["path"] === "string" && r["path"] !== "" ? [[r["index"], r["path"]] as const] : [])));
+  for (const entry of [...servers, ...definitions]) {
+    for (const from of [entry.source, ...entry.shadowed]) {
+      const folder = from.root === undefined ? undefined : folders.get(from.root);
+      if (folder !== undefined) from.folder = folder;
+    }
+  }
   const diagnostics = all(raw["diagnostics"], MAX_DIAGNOSTICS, diagnostic);
 return { revision: text(raw["revision"], 100), servers, definitions, diagnostics, profile: profileState(raw["profile"]), dropped };
 }
@@ -367,9 +379,9 @@ export const LOCK_PATHS: Record<string, CapScope> = { "capabilities.lock.json": 
 export const BUNDLE_KEY = "bundle:";
 
 /** An installed bundle as its lockfile records it: the files it wrote and their digests. */
-export interface CapBundle { scope: CapScope; root?: number; name: string; files: Record<string, string> }
+export interface CapBundle { scope: CapScope; root?: number; folder?: string; name: string; files: Record<string, string> }
 
-type LockFile = { path: string; root?: number; content: string };
+type LockFile = { path: string; root?: number; folder?: string; content: string };
 
 function* lockEntries(files: readonly LockFile[]): Generator<{ scope: CapScope; root?: number; key: string; entry: Json }> {
   for (const file of files) {
@@ -382,7 +394,7 @@ function* lockEntries(files: readonly LockFile[]): Generator<{ scope: CapScope; 
       continue;
     }
     const entries = isObject(doc) && isObject(doc["entries"]) ? Object.entries(doc["entries"]).slice(0, MAX_SERVERS * 2) : [];
-    for (const [key, entry] of entries) if (isObject(entry)) yield { scope, ...rootOf(file.root), key, entry };
+    for (const [key, entry] of entries) if (isObject(entry)) yield { scope, ...rootOf(file.root), ...(file.folder !== undefined ? { folder: file.folder } : {}), key, entry };
   }
 }
 
@@ -412,8 +424,12 @@ export function parseInstalledBundles(files: readonly LockFile[]): CapBundle[] {
   return out;
 }
 
+/** Names a project entry by its folder, not its index: a key from before a folder change finds nothing instead of another project's entry. */
+const folderKey = (root: number | undefined, folder: string | undefined): string =>
+  folder !== undefined ? `:${createHash("sha256").update(folder).digest("hex").slice(0, 8)}` : root === undefined ? "" : `:${root}`;
+
 /** The id the page uses for an installed bundle. */
-export const bundleKey = (b: Pick<CapBundle, "scope" | "name" | "root">): string => `${b.scope}:${b.name}${b.root === undefined ? "" : `:${b.root}`}`;
+export const bundleKey = (b: Pick<CapBundle, "scope" | "name" | "root" | "folder">): string => `${b.scope}:${b.name}${folderKey(b.root, b.folder)}`;
 
 export interface CapPrompt { alias: string; name: string; description: string; arguments: string[] }
 export interface CapResource { alias: string; uri: string; name: string; description: string; mimeType: string; template: boolean }
@@ -443,6 +459,6 @@ export function parseItems(raw: unknown): CapItems | undefined {
 }
 
 /** The id a button uses for a definition (the Control Center never sends a path). */
-export const definitionKey = (d: Pick<CapDefinition, "kind" | "name" | "root">): string => `${d.kind}:${d.name}${d.root === undefined ? "" : `:${d.root}`}`;
+export const definitionKey = (d: Pick<CapDefinition, "kind" | "name" | "root"> & { source?: CapSource }): string => `${d.kind}:${d.name}${folderKey(d.root, d.source?.folder)}`;
 export const findDefinition = (s: CapSnapshot | undefined, key: string): CapDefinition | undefined => s?.definitions.find((d) => definitionKey(d) === key);
 export const findServer = (s: CapSnapshot | undefined, alias: string): CapServer | undefined => s?.servers.find((x) => x.alias === alias);

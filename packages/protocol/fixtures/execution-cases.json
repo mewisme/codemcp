@@ -1,5 +1,30 @@
 [
   {
+    "name": "root binding",
+    "raw": "{\"requestId\":\"r1\",\"operationId\":\"op1\",\"callerId\":\"caller-1\",\"windowInstanceId\":\"w1\",\"workspaceIdentity\":\"ws1:abcdef\",\"activationGeneration\":3,\"tool\":\"read_file\",\"category\":\"read\",\"args\":{\"path\":\"a.txt\"},\"deadlineUnixMs\":1800000000000,\"roots\":{\"topology\":\"t1:ab\",\"ids\":[\"r1:ab\",\"r1:cd\"],\"names\":[\"front\",\"back\"]}}",
+    "expect": "ok"
+  },
+  {
+    "name": "per-root path policy",
+    "raw": "{\"requestId\":\"r1\",\"operationId\":\"op1\",\"callerId\":\"caller-1\",\"windowInstanceId\":\"w1\",\"workspaceIdentity\":\"ws1:abcdef\",\"activationGeneration\":3,\"tool\":\"read_file\",\"category\":\"read\",\"args\":{\"path\":\"a.txt\"},\"deadlineUnixMs\":1800000000000,\"pathPolicy\":{\"layers\":[{\"deny\":[\"**/*.pem\"],\"roots\":{\"front\":{\"write\":[\"src/**\"]},\"back\":{\"write\":[]}}}]}}",
+    "expect": "ok"
+  },
+  {
+    "name": "per-root path policy with an unknown key",
+    "raw": "{\"requestId\":\"r1\",\"operationId\":\"op1\",\"callerId\":\"caller-1\",\"windowInstanceId\":\"w1\",\"workspaceIdentity\":\"ws1:abcdef\",\"activationGeneration\":3,\"tool\":\"read_file\",\"category\":\"read\",\"args\":{\"path\":\"a.txt\"},\"deadlineUnixMs\":1800000000000,\"pathPolicy\":{\"layers\":[{\"roots\":{\"front\":{\"allow\":[\"src/**\"]}}}]}}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "root binding with more ids than names",
+    "raw": "{\"requestId\":\"r1\",\"operationId\":\"op1\",\"callerId\":\"caller-1\",\"windowInstanceId\":\"w1\",\"workspaceIdentity\":\"ws1:abcdef\",\"activationGeneration\":3,\"tool\":\"read_file\",\"category\":\"read\",\"args\":{\"path\":\"a.txt\"},\"deadlineUnixMs\":1800000000000,\"roots\":{\"topology\":\"t1:ab\",\"ids\":[\"r1:ab\",\"r1:cd\"],\"names\":[\"front\"]}}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "root binding with an unknown key",
+    "raw": "{\"requestId\":\"r1\",\"operationId\":\"op1\",\"callerId\":\"caller-1\",\"windowInstanceId\":\"w1\",\"workspaceIdentity\":\"ws1:abcdef\",\"activationGeneration\":3,\"tool\":\"read_file\",\"category\":\"read\",\"args\":{\"path\":\"a.txt\"},\"deadlineUnixMs\":1800000000000,\"roots\":{\"topology\":\"t1:ab\",\"ids\":[],\"names\":[],\"paths\":[]}}",
+    "expect": "InvalidRequest"
+  },
+  {
     "name": "minimal valid",
     "raw": "{\"requestId\":\"r1\",\"operationId\":\"op1\",\"callerId\":\"caller-1\",\"windowInstanceId\":\"w1\",\"workspaceIdentity\":\"ws1:abcdef\",\"activationGeneration\":3,\"tool\":\"read_file\",\"category\":\"read\",\"args\":{\"path\":\"a.txt\"},\"deadlineUnixMs\":1800000000000}",
     "expect": "ok"

@@ -36,6 +36,7 @@ pub mod product_telemetry;
 pub(crate) mod profiles_ipc;
 pub mod redial;
 pub mod resources;
+mod roots;
 pub mod run;
 pub mod switch;
 pub mod telegram;

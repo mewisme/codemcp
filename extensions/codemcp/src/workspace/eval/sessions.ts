@@ -31,10 +31,11 @@ export const ownerKey = (o: Owner): string => `${lineageKey(o)}\u0000${o.attempt
 export interface SessionRef {
   runtime: EvalRuntime;
   sessionId: string;
-  root: number;
+  /** URI of the workspace folder the kernel was started in: never its index, which another folder may take over. */
+  rootUri: string;
 }
 
-export const sessionKey = (o: Owner, s: SessionRef): string => `${ownerKey(o)}\u0000${s.root}\u0000${s.runtime}\u0000${s.sessionId}`;
+export const sessionKey = (o: Owner, s: SessionRef): string => `${ownerKey(o)}\u0000${s.rootUri}\u0000${s.runtime}\u0000${s.sessionId}`;
 
 export interface EvalArgs {
   language: EvalLanguage;
@@ -119,6 +120,9 @@ export interface Selector {
   sessionId: string;
   root: number;
 }
+
+/** A selector whose root index has been resolved to the folder it names now. */
+export type BoundSelector = Omit<Selector, "root"> & { rootUri: string };
 
 export function parseSelector(a: Record<string, unknown>, languageRequired: boolean): Selector {
   for (const k of Object.keys(a)) if (!SELECT_KEYS.has(k)) throw bad(`unknown argument ${k.slice(0, 40)}`);

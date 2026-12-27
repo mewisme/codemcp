@@ -10,6 +10,7 @@ fn spec(read: Option<Vec<String>>, write: Option<Vec<String>>, deny: &[&str]) ->
         read,
         write,
         deny: deny.iter().map(|s| (*s).to_owned()).collect(),
+        roots: None,
     }
 }
 fn comp(s: &PolicySpec) -> Compiled {
@@ -163,6 +164,7 @@ fn pattern_rejections_and_caps() {
         read: Some(big.clone()),
         write: Some(big.clone()),
         deny: big[..8].to_vec(),
+        roots: None,
     };
     assert_eq!(s.compile(&o).unwrap_err(), PolicyError::SpecTooLarge);
     assert!(
@@ -260,11 +262,13 @@ fn random_may_descend_conservative_and_layers_narrow() {
             read: Some(rand_list(&mut r, 3)),
             write: None,
             deny: rand_list(&mut r, 2),
+            roots: None,
         };
         let s2 = PolicySpec {
             read: Some(rand_list(&mut r, 3)),
             write: None,
             deny: rand_list(&mut r, 2),
+            roots: None,
         };
         let c1 = s1.compile(&o).unwrap();
         let c2 = s2.compile(&o).unwrap();
@@ -292,4 +296,38 @@ fn random_may_descend_conservative_and_layers_narrow() {
             }
         }
     }
+}
+
+#[test]
+fn a_per_folder_spec_never_matches_unflattened_and_its_entries_are_validated() {
+    let o = Options::default();
+    let s =
+        PolicySpec::from_json(r#"{"deny":["*.pem"],"roots":{"app":{"read":["src/**"]}}}"#).unwrap();
+    assert!(matches!(s.compile(&o), Err(PolicyError::RootScoped)));
+    let text = describe_layers(std::slice::from_ref(&s), &o).unwrap();
+    assert!(
+        text.contains("layer 1 in folder app: read: src/**"),
+        "{text}"
+    );
+    assert!(text.contains("layer 1 in other folders: nothing"), "{text}");
+    for bad in [
+        r#"{"roots":{"app":{"read":["../x"]}}}"#,
+        r#"{"roots":{"":{}}}"#,
+    ] {
+        let s = PolicySpec::from_json(bad).unwrap();
+        assert!(describe_layers(&[s], &o).is_err(), "{bad}");
+    }
+    assert!(PolicySpec::from_json(r#"{"roots":{"app":{"roots":{}}}}"#).is_err());
+}
+
+#[test]
+fn narrowing_keeps_only_folders_both_sides_list() {
+    let spec = |j: &str| PolicySpec::from_json(j).unwrap();
+    let a = spec(r#"{"roots":{"a":{},"b":{"read":["x"]}}}"#);
+    let b = spec(r#"{"roots":{"b":{"deny":["y"]},"c":{}}}"#);
+    let n = a.narrow(&b).roots.unwrap();
+    assert_eq!(n.keys().collect::<Vec<_>>(), ["b"]);
+    assert_eq!(n["b"].read.as_deref(), Some(&["x".to_string()][..]));
+    assert_eq!(n["b"].deny, ["y"]);
+    assert_eq!(a.narrow(&PolicySpec::default()).roots, a.roots);
 }

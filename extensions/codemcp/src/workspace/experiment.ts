@@ -6,6 +6,7 @@ import type { ToolCtx } from "./catalog.js";
 import { rootFsPath } from "./cwd.js";
 import type { ToolResult } from "./files.js";
 import { isSensitivePath, splitRelative } from "./fsguard.js";
+import { requireRootIndex } from "./roots.js";
 import { parseAdded } from "./review.js";
 import { NO_LOG } from "./exec-log.js";
 import { displayCommand, secretValues } from "./redact.js";
@@ -72,7 +73,8 @@ export interface Experiment {
   id: string;
   caller: string;
   generation: number;
-  root: number;
+  /** URI and directory of the folder the isolated copy was made from. */
+  rootUri: string;
   rootPath: string;
   name: string;
   command: string;
@@ -175,7 +177,7 @@ export async function experimentPrepare(a: Args, c: ToolCtx, env: ExecutionEnvel
   const copy = iso.create(rootPath, scratch, id);
   let e: Experiment;
   try {
-    e = c.experiments.create(env, { id, root, rootPath, name, command, metric: { name: m["name"], direction: m["direction"] }, runs: int(a, "runs", 5, 3, 20), warmup: int(a, "warmup", 0, 0, 3), timeoutMs: int(a, "timeoutMs", 120_000, 1000, 600_000), permittedPaths, copy, scratch, fingerprint: fingerprint() });
+    e = c.experiments.create(env, { id, rootUri: c.roots[root]!.uri, rootPath, name, command, metric: { name: m["name"], direction: m["direction"] }, runs: int(a, "runs", 5, 3, 20), warmup: int(a, "warmup", 0, 0, 3), timeoutMs: int(a, "timeoutMs", 120_000, 1000, 600_000), permittedPaths, copy, scratch, fingerprint: fingerprint() });
   } catch (err) {
     iso.remove(rootPath, copy.path, scratch);
     throw err;
@@ -236,6 +238,7 @@ export async function experimentRun(a: Args, c: ToolCtx, env: ExecutionEnvelope)
   const iso = c.isolation;
   if (!iso) throw new ProtocolError("UnsupportedCapability", "experiments need the native module, which is unavailable");
   const e = c.experiments.get(env, typeof a["experimentId"] === "string" ? a["experimentId"] : "");
+  requireRootIndex(c.roots, e.rootUri); // nothing runs for a folder that is no longer open
   const name = typeof a["label"] === "string" ? a["label"] : "";
   if (!LABEL.test(name)) throw bad("label is lowercase letters, digits and dashes (at most 30)");
   if ([...e.labels.values()].some((l) => l.state === "running")) throw new ProtocolError("Conflict", "a label is still running; wait for it or cancel the experiment");

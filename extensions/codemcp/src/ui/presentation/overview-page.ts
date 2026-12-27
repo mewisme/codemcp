@@ -79,6 +79,14 @@ export function overview(st: UiState): Block[] {
     { t: "rows", label: t("presentation.overview.environment"), items: environmentRows(st) },
   );
 
+  const folders = st.snapshot.folders ?? [];
+  if (folders.length > 1) {
+    blocks.push(
+      { t: "heading", text: t("presentation.overview.workspace_folders"), level: 2 },
+      { t: "rows", label: t("presentation.overview.workspace_folders"), items: folders.map((name, index): Row => ({ id: `root.${index}`, icon: "folder", title: plain(name, 80), text: t("presentation.overview.root_index", { index }) })) },
+    );
+  }
+
   const others = st.snapshot.coordination.windows.filter((x) => x.windowId !== st.snapshot.coordination.youId);
   if (others.length) {
     blocks.push(

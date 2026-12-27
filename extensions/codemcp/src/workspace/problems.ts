@@ -6,7 +6,7 @@ import { randomBytes } from "node:crypto";
 import { ProtocolError, type ExecutionEnvelope, type WorkspaceRoot } from "@codemcp/protocol";
 import { outlineOf, sourceOf } from "./ast.js";
 import type { ToolCtx } from "./catalog.js";
-import { relOf } from "./changes.js";
+import { relativeToRoot } from "./roots.js";
 import { rootFsPath } from "./cwd.js";
 import type { DiagnosticItem, Loc, OutlineItem } from "./editor-api.js";
 import { resolveTarget, type Target, type ToolResult } from "./files.js";
@@ -135,7 +135,7 @@ export function captureProblems(store: ProblemStore, payload: Record<string, unk
     // Every item is checked before the first is stored.
     const items = raw.map((v) => {
       const item = decodeItem(v);
-      const at = relOf(roots, item.uri);
+      const at = relativeToRoot(roots, item.uri);
       if (!at) throw invalid("the file is outside the workspace");
       return { item: sanitized(item, at.path), at };
     });
@@ -260,7 +260,7 @@ async function contextAt(c: ToolCtx, env: ExecutionEnvelope, root: number, targe
   let outside = 0;
   const locate = (locs: Loc[], max: number) => {
     const inside = locs.flatMap((l) => {
-      const at = relOf(c.roots, l.uri);
+      const at = relativeToRoot(c.roots, l.uri);
       if (!at) outside++;
       return at ? [{ root: at.root, path: at.path, line: l.line, column: l.column }] : [];
     });
@@ -292,7 +292,7 @@ async function contextAt(c: ToolCtx, env: ExecutionEnvelope, root: number, targe
     })(),
   ]);
   if (outside > 0) out.outsideWorkspace = outside;
-  const owner = c.changes.ownerAt(c.changes.attribute(root, target.rel, source).owners[line - 1] ?? 0);
+  const owner = c.changes.ownerAt(c.changes.attribute(c.roots[root]!.uri, target.rel, source).owners[line - 1] ?? 0);
   out.lastEditedBy = owner === undefined ? "unknown" : owner.caller === env.callerId ? "you" : "another_agent";
   return out;
 }
@@ -305,7 +305,7 @@ function answer(body: Record<string, unknown>): ToolResult {
 /** The reported shape of one diagnostic; related locations outside the roots are dropped. */
 function describe(c: ToolCtx, item: DiagnosticItem, root: number, path: string): Record<string, unknown> {
   const related = (item.related ?? []).flatMap((r) => {
-    const at = relOf(c.roots, r.uri);
+    const at = relativeToRoot(c.roots, r.uri);
     return at ? [{ root: at.root, path: at.path, line: r.line, column: r.column, message: r.message }] : [];
   });
   return { root, path, line: item.line, column: item.column, endLine: item.endLine, endColumn: item.endColumn, severity: item.severity, message: item.message, source: item.source, code: item.code, ...(related.length > 0 ? { relatedInformation: related } : {}) };
@@ -314,7 +314,7 @@ function describe(c: ToolCtx, item: DiagnosticItem, root: number, path: string):
 /** The diagnostics of one file as the editor reports them now, sanitized like stored ones. */
 function currentDiagnostics(c: ToolCtx, root: number, path: string): DiagnosticItem[] {
   return c.editor.diagnostics().flatMap((d) => {
-    const at = relOf(c.roots, d.uri);
+    const at = relativeToRoot(c.roots, d.uri, root);
     return at && at.root === root && at.path === path ? [sanitized(d, path)] : [];
   });
 }
@@ -359,14 +359,16 @@ async function byName(c: ToolCtx, frame: StackFrame, seen: Map<string, { root: n
     seen.set(name, all);
   }
   const fold = (s: string): string => (c.files.caseInsensitive ? s.toLowerCase() : s);
-  const matches = (seen.get(name) ?? []).filter((f) => `/${fold(f.path)}`.endsWith(`/${fold(suffix)}`));
+  // Nested folders list one file twice: it is one match, owned by the most specific folder (the shortest path).
+  const files = new Map((seen.get(name) ?? []).sort((a, b) => b.path.length - a.path.length).map((f) => [`${c.roots[f.root]!.uri.replace(/\/+$/, "")}/${f.path.split("/").map(encodeURIComponent).join("/")}`, f]));
+  const matches = [...files.values()].filter((f) => `/${fold(f.path)}`.endsWith(`/${fold(suffix)}`));
   if (matches.length !== 1) return undefined;
   const target = await reachable(c, matches[0]!.root, matches[0]!.path);
   return target ? { root: matches[0]!.root, target } : undefined;
 }
 
 async function traceDiagnostic(c: ToolCtx, env: ExecutionEnvelope, stored: DiagnosticProblem): Promise<ToolResult> {
-  const at = relOf(c.roots, stored.item.uri);
+  const at = relativeToRoot(c.roots, stored.item.uri);
   if (!at) return answer({ id: stored.id, kind: "diagnostic", stillPresent: false, problem: null, missing: ["code"] });
   const was = stored.item;
   const now = currentDiagnostics(c, at.root, at.path)
@@ -423,7 +425,7 @@ export async function problemTrace(a: Record<string, unknown>, c: ToolCtx, env: 
     const problems = store.list().map((p) => {
       const ageMs = store.now() - p.at;
       if (p.kind === "diagnostic") {
-        const at = relOf(c.roots, p.item.uri);
+        const at = relativeToRoot(c.roots, p.item.uri);
         return { id: p.id, kind: p.kind, severity: p.item.severity, ...at, line: p.item.line, message: clip(p.item.message, 200), ageMs };
       }
       const placed = p.frames.flatMap((f) => {

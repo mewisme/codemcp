@@ -1,1 +1,1 @@
-Describe the active workspace: root indexes and URIs (the `root` argument of other tools), trust state, native module state, versions. `NotActive` when no workspace is active.
+Describe the active workspace: roots (`index`, `uri`, `id`), `rootTopology`, trust, native module state, versions. Pass `id` as `rootId` to other tools. `NotActive` when no workspace is active.

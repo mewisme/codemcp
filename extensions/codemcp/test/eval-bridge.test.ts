@@ -302,7 +302,7 @@ for (const L of LANGS) {
       const mineByBob = await r.run(L.language, L.callMine, { env: bob, sessionId: "a" });
       expect(mineByBob.stdout.trim()).toBe("InvalidRequest"); // forwarded to the gateway, which does not know it
       expect(r.gw.calls().map((c) => c.payload["tool"])).toEqual(["add"]);
-      const sel = parseSelector({ language: L.language, sessionId: "a" }, true);
+      const sel = { ...parseSelector({ language: L.language, sessionId: "a" }, true), rootUri: r.work };
       expect(r.m.session(bob, sel)?.kernelId).not.toBe(mine.kernelId);
       expect(await r.m.interrupt(envelope({ callerId: "carol" }), { ...sel, runtime: sel.runtime! })).toMatchObject({ found: false });
     }, T);
@@ -313,7 +313,7 @@ for (const L of LANGS) {
       await r.run(L.language, L.define, { env: e, sessionId: "a" });
       const kernel = r.m.sessions(e)[0]!.kernelId;
       expect(r.bridge.definedTools(kernel)).toHaveLength(1);
-      const sel = parseSelector({ language: L.language, sessionId: "a" }, true);
+      const sel = { ...parseSelector({ language: L.language, sessionId: "a" }, true), rootUri: r.work };
       await r.m.reset(e, { ...sel, runtime: sel.runtime! });
       expect(r.bridge.definedTools(kernel)).toHaveLength(0);
       expect((await r.run(L.language, L.defined, { env: e, sessionId: "a" })).stdout).toContain("[]");

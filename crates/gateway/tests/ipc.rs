@@ -45,6 +45,7 @@ fn exec_env(
         parent_operation_id: None,
         path_policy: None,
         context_filter: None,
+        roots: None,
     }
 }
 

@@ -161,13 +161,13 @@ fn entries<'a, T>(
     kind: &'static str,
     prefix: Option<&'static str>,
     list: &'a [Resolved<T>],
+    folders: &'a [String],
     description: fn(&T) -> &str,
 ) -> impl Iterator<Item = Entry<'a>> {
-    let mut taken = std::collections::HashSet::new();
     list.iter().map(move |r| Entry {
         kind,
         name: &r.name,
-        exposed: prefix.map(|p| super::custom::exposed_name(p, &r.name, r.root, &mut taken)),
+        exposed: prefix.map(|p| super::custom::exposed_name(p, r, list, folders)),
         root: r.root,
         state: r.state,
         digest: &r.digest,
@@ -179,20 +179,25 @@ fn entries<'a, T>(
 
 fn definitions(snap: &WindowSnapshot) -> impl Iterator<Item = Entry<'_>> {
     let r = &snap.resolution;
-    entries("rule", None, &r.rules, |v| {
+    let f = &snap.folders;
+    entries("rule", None, &r.rules, f, |v| {
         v.description.as_deref().unwrap_or("")
     })
-    .chain(entries("prompt", None, &r.prompts, |v| &v.description))
-    .chain(entries("agent", None, &r.agents, |v| &v.description))
-    .chain(entries("tool", Some("custom__"), &r.tools, |v| {
+    .chain(entries("prompt", None, &r.prompts, f, |v| &v.description))
+    .chain(entries("agent", None, &r.agents, f, |v| &v.description))
+    .chain(entries("tool", Some("custom__"), &r.tools, f, |v| {
         &v.description
     }))
-    .chain(entries("workflow", Some("workflow__"), &r.workflows, |v| {
-        &v.description
-    }))
-    .chain(entries("profile", None, &r.profiles, |v| &v.description))
-    .chain(entries("bundle", None, &r.bundles, |v| &v.description))
-    .chain(entries("plugin", None, &r.plugins, |v| &v.description))
+    .chain(entries(
+        "workflow",
+        Some("workflow__"),
+        &r.workflows,
+        f,
+        |v| &v.description,
+    ))
+    .chain(entries("profile", None, &r.profiles, f, |v| &v.description))
+    .chain(entries("bundle", None, &r.bundles, f, |v| &v.description))
+    .chain(entries("plugin", None, &r.plugins, f, |v| &v.description))
 }
 
 /// The definition of a tool or workflow exactly as it was digested: what the owner reads before trusting it.
@@ -491,6 +496,8 @@ impl Capabilities {
             "definitions": definitions,
             "diagnostics": diagnostics,
             "profile": profile,
+            // The folders the `root` indices above refer to: the window may have changed its folders since.
+            "roots": snap.roots.iter().map(|r| json!({"index": r.index, "path": r.path})).collect::<Vec<_>>(),
         })
     }
 
@@ -508,7 +515,7 @@ impl Capabilities {
         let mut inner = self.lock();
         let off = inner.session.get(window).filter(|o| !o.is_empty());
         if next.enabled && off.is_some() {
-            next.resolution = resolve(&mut next.files, next.root_count, off);
+            next.resolution = resolve(&mut next.files, &next.folders, off);
         }
         let old = inner.windows.get(window);
         if old.is_some_and(|o| o.seq >= seq) {
@@ -932,7 +939,7 @@ impl Capabilities {
             windows, session, ..
         } = &mut *inner;
         if let Some(snap) = windows.get_mut(window) {
-            snap.resolution = resolve(&mut snap.files, snap.root_count, session.get(window));
+            snap.resolution = resolve(&mut snap.files, &snap.folders, session.get(window));
         }
         self.reconcile(&mut inner);
         self.announce(hub, inner);

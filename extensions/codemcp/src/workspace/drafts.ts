@@ -1,10 +1,11 @@
-import { ProtocolError, type ExecutionEnvelope } from "@codemcp/protocol";
+import { ProtocolError, type ExecutionEnvelope, type WorkspaceRoot } from "@codemcp/protocol";
 import type { ToolCtx } from "./catalog.js";
 import type { Owner } from "./changes.js";
 import { rootFsPath } from "./cwd.js";
 import type { ToolResult } from "./files.js";
 import { isSensitivePath, joinUri, splitRelative } from "./fsguard.js";
-import { diffAgainst, need, snapshot, untracked, userStaged, worktreeEntries, type Entry, type PlanFile, type PlanGroup, type Snapshot } from "./gitops.js";
+import { requireRootIndex, rootIndexOf } from "./roots.js";
+import { checkoutOf, diffAgainst, need, snapshot, untracked, userStaged, worktreeEntries, type Entry, type PlanFile, type PlanGroup, type Snapshot } from "./gitops.js";
 
 /**
  * Agent-aware commit drafts. A draft is a read-only, short-lived, owner-bound proposal of WHICH changes belong to the
@@ -45,7 +46,9 @@ interface Draft {
   caller: string;
   agent: { agentId: string; attempt: number | null } | null;
   generation: number;
-  root: number;
+  /** URI of the drafted folder and the git directory of its checkout: both must still hold when the draft is used. */
+  rootUri: string;
+  checkout: string;
   base: Snapshot;
   createdAt: number;
   files: DraftFile[];
@@ -90,10 +93,14 @@ export class GitDraftStore {
   }
 
   /** What the user may see of every caller's drafts: counts and states, never content. */
-  overview(): { id: string; caller: string; agent: Draft["agent"]; root: number; expiresInMs: number; files: number; selectedFiles: number; own: number; other: number; review: number; unattributed: number }[] {
+  overview(roots: readonly WorkspaceRoot[]): { id: string; caller: string; agent: Draft["agent"]; root: number; expiresInMs: number; files: number; selectedFiles: number; own: number; other: number; review: number; unattributed: number }[] {
     this.prune();
     const count = (d: Draft, a: Attribution): number => d.files.reduce((n, f) => n + f.hunks.filter((h) => h.attribution === a).length + (f.whole && f.attribution === a ? 1 : 0), 0);
-    return [...this.items.values()].map((d) => ({ id: d.id, caller: d.caller, agent: d.agent, root: d.root, expiresInMs: Math.max(0, d.createdAt + TTL_MS - this.now()), files: d.files.length, selectedFiles: d.files.filter((f) => f.selected).length, own: count(d, "own"), other: count(d, "other"), review: count(d, "review"), unattributed: count(d, "unattributed") }));
+    // A draft of a folder that is no longer open cannot be used and is not listed.
+    return [...this.items.values()].flatMap((d) => {
+      const root = rootIndexOf(roots, d.rootUri);
+      return root === undefined ? [] : [{ id: d.id, caller: d.caller, agent: d.agent, root, expiresInMs: Math.max(0, d.createdAt + TTL_MS - this.now()), files: d.files.length, selectedFiles: d.files.filter((f) => f.selected).length, own: count(d, "own"), other: count(d, "other"), review: count(d, "review"), unattributed: count(d, "unattributed") }];
+    });
   }
 
   clear(): void {
@@ -188,7 +195,11 @@ function project(d: Draft, now: number, stale: string | undefined): ToolResult {
 
 /** Why a draft can no longer be used, or undefined when the repository and the selected files are exactly as they were. */
 async function staleness(c: ToolCtx, d: Draft): Promise<string | undefined> {
-  const cwd = rootFsPath(c.roots, d.root);
+  const idx = rootIndexOf(c.roots, d.rootUri);
+  if (idx === undefined) return "the workspace folder of the draft is no longer open";
+  const cwd = rootFsPath(c.roots, idx);
+  const checkout = await checkoutOf(c, cwd).catch(() => undefined);
+  if (checkout !== undefined && checkout !== d.checkout) return "the folder now holds a different Git checkout";
   const now = await snapshot(c, cwd).catch(() => undefined);
   if (now === undefined) return "the repository cannot be read";
   if (now.head !== d.base.head) return "HEAD changed";
@@ -206,9 +217,7 @@ async function staleness(c: ToolCtx, d: Draft): Promise<string | undefined> {
   }
   for (const f of d.files) {
     if (!f.selected) continue;
-    const root = c.roots[d.root];
-    if (!root) return "the workspace root is gone";
-    if (c.files.openDocument(joinUri(root.uri, splitRelative(f.path)))?.dirty) return `${f.path} has unsaved changes in the editor; save it and make a new draft`;
+    if (c.files.openDocument(joinUri(d.rootUri, splitRelative(f.path)))?.dirty) return `${f.path} has unsaved changes in the editor; save it and make a new draft`;
   }
   return undefined;
 }
@@ -217,7 +226,8 @@ async function build(c: ToolCtx, env: ExecutionEnvelope, a: Record<string, unkno
   const vcs = need(c);
   const root = typeof a["root"] === "number" ? a["root"] : 0;
   const cwd = rootFsPath(c.roots, root);
-  const rootInfo = c.roots[root]!;
+  const rootUri = c.roots[root]!.uri;
+  const checkout = await checkoutOf(c, cwd);
   const filter = Array.isArray(a["paths"]) ? (a["paths"] as unknown[]).filter((x): x is string => typeof x === "string").map((p) => splitRelative(p).join("/")) : [];
   const base = await snapshot(c, cwd);
   if (base.inProgress) throw new ProtocolError("Conflict", `a ${base.inProgress} is in progress; finish or abort it first`);
@@ -232,11 +242,11 @@ async function build(c: ToolCtx, env: ExecutionEnvelope, a: Record<string, unkno
 
   for (const f of parsed.slice(0, MAX_FILES)) {
     const segs = splitRelative(f.path);
-    const uri = joinUri(rootInfo.uri, segs);
+    const uri = joinUri(rootUri, segs);
     const sensitive = isSensitivePath(segs) ? "credential file" : vcs.forbiddenPath(f.path);
     const { text, dirty } = f.status === "deleted" ? { text: undefined, dirty: false } : await diskAndDirty(c, uri);
     const blocked = sensitive ? `${sensitive}: never committed by CodeMCP` : f.binary ? "binary file" : f.status === "deleted" ? "a deletion has no recorded author" : staged.has(f.path) ? "the user staged changes in this file" : dirty ? "unsaved changes in the editor; save the file first" : f.status === "renamed" || f.status === "copied" || f.status === "modeOnly" ? `${f.status} change` : undefined;
-    const attr = text !== undefined ? c.changes.attribute(root, f.path, text) : { owners: [] as number[], tracked: false, gaps: [] as number[] };
+    const attr = text !== undefined ? c.changes.attribute(rootUri, f.path, text) : { owners: [] as number[], tracked: false, gaps: [] as number[] };
     const foreignGap = (g: number): boolean => {
       if (g === 0) return false;
       const o = who(g);
@@ -260,16 +270,16 @@ async function build(c: ToolCtx, env: ExecutionEnvelope, a: Record<string, unkno
   }
   for (const p of fresh.slice(0, Math.max(0, MAX_FILES - files.length))) {
     const segs = splitRelative(p);
-    const uri = joinUri(rootInfo.uri, segs);
+    const uri = joinUri(rootUri, segs);
     const sensitive = isSensitivePath(segs) ? "credential file" : vcs.forbiddenPath(p);
     const { text, dirty } = await diskAndDirty(c, uri);
     const blocked = sensitive ? `${sensitive}: never committed by CodeMCP` : text === undefined ? "binary or unreadable file" : dirty ? "unsaved changes in the editor; save the file first" : undefined;
-    const attr = text !== undefined ? c.changes.attribute(root, p, text) : { owners: [] as number[], tracked: false, touchedBy: [0] };
+    const attr = text !== undefined ? c.changes.attribute(rootUri, p, text) : { owners: [] as number[], tracked: false, touchedBy: [0] };
     const lines = attr.owners.map((_, i) => i + 1);
     const k = text === undefined ? { attribution: "unattributed" as Attribution, reason: "unreadable" } : lines.length === 0 ? { attribution: "unattributed" as Attribution, reason: "empty-file" } : classify(attr.owners, lines, who, me);
     files.push({ path: p, status: "untracked", whole: true, attribution: k.attribution, dirty, staged: false, blocked, reason: blocked ?? k.reason, hunks: [], selected: blocked === undefined && k.attribution === "own" });
   }
-  const draft = c.drafts.create(env, { root, base, files, contents: {} });
+  const draft = c.drafts.create(env, { rootUri, checkout, base, files, contents: {} });
   draft.contents = await baselineContents(c, draft);
   return project(draft, c.drafts.clock(), undefined);
 }
@@ -278,7 +288,7 @@ async function build(c: ToolCtx, env: ExecutionEnvelope, a: Record<string, unkno
 async function baselineContents(c: ToolCtx, d: Draft): Promise<Record<string, Entry>> {
   const paths = d.files.map((f) => f.path);
   if (paths.length === 0) return {};
-  return Object.fromEntries(await worktreeEntries(c, rootFsPath(c.roots, d.root), paths, d.base.head));
+  return Object.fromEntries(await worktreeEntries(c, rootFsPath(c.roots, requireRootIndex(c.roots, d.rootUri)), paths, d.base.head));
 }
 
 type PathSel = { path: string; hunks?: string[] };
@@ -299,6 +309,7 @@ export async function gitDraft(a: Record<string, unknown>, c: ToolCtx, env: Exec
   if (action === "create") return build(c, env, a);
   const id = typeof a["draftId"] === "string" ? a["draftId"] : "";
   const d = c.drafts.get(env, id);
+  if (typeof a["root"] === "number" && c.roots[a["root"]]?.uri !== d.rootUri) throw new ProtocolError("InvalidRequest", "the draft belongs to another workspace root; omit root");
   if (action === "discard") {
     c.drafts.discard(d.id);
     return { content: [{ type: "text", text: `Discarded ${d.id}.` }], structuredContent: { draftId: d.id, discarded: true } };
@@ -356,8 +367,9 @@ export async function gitDraft(a: Record<string, unknown>, c: ToolCtx, env: Exec
 /** The root a draft was made for: a plan made from it must be about that repository, never another root's. */
 export function draftRoot(a: Record<string, unknown>, c: ToolCtx, env: ExecutionEnvelope): number {
   const d = c.drafts.get(env, String(a["draftId"]));
-  if (a["root"] !== undefined && a["root"] !== d.root) throw new ProtocolError("InvalidRequest", `the draft belongs to root ${d.root}, not root ${String(a["root"])}`);
-  return d.root;
+  const root = requireRootIndex(c.roots, d.rootUri);
+  if (a["root"] !== undefined && a["root"] !== root) throw new ProtocolError("InvalidRequest", `the draft belongs to root ${root}, not root ${String(a["root"])}`);
+  return root;
 }
 
 /** The commit groups of a draft for `git_commit_plan`: the selected hunks only, after every precondition is checked again. */

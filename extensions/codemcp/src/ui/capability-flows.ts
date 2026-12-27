@@ -92,7 +92,8 @@ export function sourceLocation(d: Pick<CapabilityFlowDeps, "roots" | "globalDir"
     const base = d.globalDir().dir;
     return base !== undefined && isConfigPath(segs) ? { base, segs, scope } : undefined;
   }
-  const base = d.roots().find((r) => r.index === (source.root ?? 0))?.path;
+  // By folder, not index: after a folder change an old index names another project.
+  const base = d.roots().find((r) => r.path !== null && r.path === source.folder)?.path;
   const dir = PROJECT_LAYOUT.find((l) => l.scope === scope)!.dir;
   return base !== null && base !== undefined && segs[0] === dir && isConfigPath(segs.slice(1)) ? { base, segs, scope } : undefined;
 }
@@ -645,8 +646,8 @@ export class CapabilityFlows {
     });
   }
 
-  private lockTarget(scope: ConfigScope, root: number | undefined): EditTarget | undefined {
-    const base = scope === "global" ? this.d.globalDir().dir : this.d.roots().find((r) => r.index === (root ?? 0))?.path;
+  private lockTarget(scope: ConfigScope, folder: string | undefined): EditTarget | undefined {
+    const base = scope === "global" ? this.d.globalDir().dir : this.d.roots().find((r) => r.path !== null && r.path === folder)?.path;
     return base === null || base === undefined ? undefined : { scope, base };
   }
 
@@ -659,10 +660,12 @@ export class CapabilityFlows {
       const answer = await this.d.request("capabilities.lock", { alias: server.alias });
       if (!isObject(answer)) throw new ProtocolError("Internal", t("common.request_failed"));
       const { scope, root, path, key, entry } = answer;
+      // The file named is this server's own folder's, or the answer is about another one.
+      if (scope !== "global" && typeof root === "number" && root !== server.source.root) throw new ProtocolError("Conflict", t("capabilities.source_changed"));
       // The answer names the file and the entry; neither may be anything but this server's lockfile and entry.
       if (typeof scope !== "string" || !isConfigScope(scope) || typeof path !== "string" || LOCK_PATHS[path] !== scope || key !== `mcpServer:${server.id}` || !isObject(entry) || entry["definitionDigest"] !== server.digest) throw new ProtocolError("Conflict", t("capabilities.source_changed"));
       if (scope !== "global" && !this.d.trusted()) return this.d.ui.warn(t("capabilities.trust.untrusted_workspace"));
-      const target = this.lockTarget(scope, typeof root === "number" ? root : undefined);
+      const target = this.lockTarget(scope, server.source.folder);
       if (!target) return this.d.ui.warn(t("capabilities.no_destination"));
       const plan = await planLock(target, (entries) => { entries[key] = entry; });
       if (plan.change === "same") return this.d.ui.info(t("capabilities.lock.already", { name: server.alias }));
@@ -788,7 +791,7 @@ export class CapabilityFlows {
       const base = await fsp.realpath(target.base).catch(() => undefined);
       const read = base === undefined ? undefined : await readContained(base, path.split("/"));
       if (read?.kind !== "ok") continue;
-      for (const bundle of parseInstalledBundles([{ path, content: read.text, ...(target.scope !== "global" && root !== undefined ? { root } : {}) }])) out.push({ bundle, target });
+      for (const bundle of parseInstalledBundles([{ path, content: read.text, ...(target.scope !== "global" && root !== undefined ? { root, folder: target.base } : {}) }])) out.push({ bundle, target });
     }
     return out;
   }

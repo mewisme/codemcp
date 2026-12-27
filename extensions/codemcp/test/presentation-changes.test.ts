@@ -11,8 +11,8 @@ import { NOW, state } from "./support/ui-state.js";
 const changes = (): ChangesFacts => ({
   records: 2, trackedFiles: 1, trackedLines: 40,
   recent: [
-    { id: "chg-2", tool: "edit_file", at: NOW - 5000, evidence: "verified", state: "applied", caller: "alice", files: [{ root: 0, path: "src/a.ts", kind: "modify", added: 2, removed: 1, dirty: true, saved: false, verified: true, tracked: true }] },
-    { id: "chg-1", tool: "edit_apply", at: NOW - 9000, evidence: "observed", state: "unverified", caller: "bob", agentId: "ag-1", files: [{ root: 0, path: "docs/deep/x y@2.md", kind: "modify", added: 0, removed: 0, dirty: null, saved: false, verified: false, tracked: false }] },
+    { id: "chg-2", tool: "edit_file", at: NOW - 5000, evidence: "verified", state: "applied", caller: "alice", files: [{ root: 0, rootUri: "file:///ws", path: "src/a.ts", kind: "modify", added: 2, removed: 1, dirty: true, saved: false, verified: true, tracked: true }] },
+    { id: "chg-1", tool: "edit_apply", at: NOW - 9000, evidence: "observed", state: "unverified", caller: "bob", agentId: "ag-1", files: [{ root: 0, rootUri: "file:///ws", path: "docs/deep/x y@2.md", kind: "modify", added: 0, removed: 0, dirty: null, saved: false, verified: false, tracked: false }] },
   ],
   drafts: [{ id: "draft-1", caller: "alice", agent: null, root: 0, expiresInMs: 600_000, files: 3, selectedFiles: 1, own: 1, other: 1, review: 1, unattributed: 2 }],
 });
@@ -38,6 +38,15 @@ describe("Changes page", () => {
     expect(blocks.some((b) => b.t === "grid")).toBe(false);
   });
 
+  it("names the folder of every row only when the window has several", () => {
+    const rowsFor = (roots: { index: number; name: string }[]): Row[] => {
+      const blocks = pageOf("tools.changes", state({ changes: { ...changes(), roots } }), freshView()).blocks;
+      return [...rowsIn(blocks, "Recent edits"), ...rowsIn(blocks, "Commit drafts")];
+    };
+    for (const r of rowsFor([{ index: 0, name: "front" }, { index: 1, name: "back" }])) expect(r.text).toMatch(/^front · /);
+    for (const r of rowsFor([{ index: 0, name: "front" }])) expect(r.text).not.toContain("front");
+  });
+
   it("offers a diff only for files it lists, through one allowlisted action that names a listed file", () => {
     const st = state({ changes: changes() });
     const buttons = walkButtons(pageOf("tools.changes", st, freshView()).blocks);
@@ -49,7 +58,7 @@ describe("Changes page", () => {
       expect(decodeWebviewMessage({ type: "action", action: b.action, target: b.target })).toBeDefined();
       expect(knownTarget("change", "codemcp.changes.openDiff", b.target!, st)).toBe(true);
     }
-    expect(buttons.map((b) => targetArg("change", "codemcp.changes.openDiff", b.target!, st))).toEqual(["0:src/a.ts", "0:docs/deep/x y@2.md"]);
+    expect(buttons.map((b) => targetArg("change", "codemcp.changes.openDiff", b.target!, st))).toEqual([JSON.stringify(["file:///ws", "src/a.ts"]), JSON.stringify(["file:///ws", "docs/deep/x y@2.md"])]);
     expect(knownTarget("change", "codemcp.changes.openDiff", "0:not/listed.ts", st)).toBe(false);
     expect(knownTarget("change", "codemcp.changes.openDiff", "0:../../etc/passwd", st)).toBe(false);
     expect(knownTarget("change", "codemcp.changes.openDiff", "0:src/a.ts", state())).toBe(false);

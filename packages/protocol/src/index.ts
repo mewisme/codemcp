@@ -289,10 +289,33 @@ export interface ExecutionEnvelope {
   pathPolicy?: PathPolicy;
   /** What the host leaves out of skills and definition rules for this caller, on top of the workspace's own choice. */
   contextFilter?: ContextFilter;
+  /** The ordered folders the call was admitted against; the host refuses the call when its live folders differ. */
+  roots?: RootBinding;
 }
 
+/** The folders of a window at admission, in the editor's order. */
+export interface RootBinding {
+  /** Token of the ordered folder list (`t1:…`). */
+  topology: string;
+  /** Stable root id (`r1:…`) per folder index. */
+  ids: string[];
+  /** Display name per folder index; never an absolute path. */
+  names: string[];
+}
+
+/** Most folders in a root binding. */
+export const MAX_ROOTS = 64;
+
 /** One path policy; `read`/`write` absent = unrestricted, `[]` = nothing allowed. Mirrors `codemcp-path-policy`. */
-export interface PolicySpec {
+export interface PolicySpec extends PolicyRules {
+  /**
+   * Extra rules per workspace folder, keyed by root id or unique folder name. The lists above apply to every folder;
+   * when this is present a folder must also pass its entry, and a folder without an entry is denied.
+   */
+  roots?: Record<string, PolicyRules>;
+}
+
+export interface PolicyRules {
   read?: string[];
   write?: string[];
   deny?: string[];
@@ -325,7 +348,7 @@ const EXEC_KEYS = new Set([
   "requestId", "operationId", "callerId", "windowInstanceId", "workspaceIdentity", "activationGeneration",
   "taskId", "tool", "category", "args", "deadlineUnixMs", "cancellationId",
   "agentId", "attemptGeneration", "executionWorkspaceId", "sourceRevision", "intent", "idempotencyKey",
-  "parentOperationId", "pathPolicy", "contextFilter",
+  "parentOperationId", "pathPolicy", "contextFilter", "roots",
 ]);
 const POLICY_KEYS = new Set(["read", "write", "deny"]);
 
@@ -342,24 +365,40 @@ function parsePathPolicy(value: unknown, bad: () => ProtocolError): PathPolicy {
   const layers: PolicySpec[] = [];
   for (const item of raw as unknown[]) {
     if (!isObject(item)) throw bad();
-    for (const k of Object.keys(item)) if (!POLICY_KEYS.has(k)) throw bad();
-    const layer: PolicySpec = {};
-    for (const k of ["read", "write", "deny"] as const) {
-      const list = item[k];
-      // JSON null is an absent optional list in serde; it is never a list.
-      if (list === undefined || (list === null && k !== "deny")) continue;
-      if (!Array.isArray(list) || list.length > MAX_POLICY_PATTERNS) throw bad();
-      for (const p of list as unknown[]) {
-        if (typeof p !== "string" || utf8Len(p) > MAX_POLICY_PATTERN_BYTES) throw bad();
-      }
-      if (k === "deny" && list.length === 0) continue;
-      layer[k] = list as string[];
+    const { roots, ...lists } = item;
+    const layer: PolicySpec = parsePolicyRules(lists, bad);
+    if (roots !== undefined && roots !== null) {
+      if (!isObject(roots)) throw bad();
+      const entries = Object.entries(roots);
+      if (entries.length > MAX_ROOTS) throw bad();
+      layer.roots = Object.fromEntries(entries.map(([key, rules]) => {
+        // eslint-disable-next-line no-control-regex
+        if (utf8Len(key) > 256 || /[\u0000-\u001f\u007f-\u009f]/.test(key) || !isObject(rules)) throw bad();
+        return [key, parsePolicyRules(rules, bad)];
+      }));
     }
-    // Rust serialises read, write, deny in this order and skips an empty deny.
+    // Rust skips an empty deny and an absent list.
     if (utf8Len(JSON.stringify(layer)) > MAX_POLICY_LAYER_BYTES) throw bad();
     layers.push(layer);
   }
   return { layers };
+}
+
+function parsePolicyRules(item: Record<string, unknown>, bad: () => ProtocolError): PolicyRules {
+  for (const k of Object.keys(item)) if (!POLICY_KEYS.has(k)) throw bad();
+  const rules: PolicyRules = {};
+  for (const k of ["read", "write", "deny"] as const) {
+    const list = item[k];
+    // JSON null is an absent optional list in serde; it is never a list.
+    if (list === undefined || (list === null && k !== "deny")) continue;
+    if (!Array.isArray(list) || list.length > MAX_POLICY_PATTERNS) throw bad();
+    for (const p of list as unknown[]) {
+      if (typeof p !== "string" || utf8Len(p) > MAX_POLICY_PATTERN_BYTES) throw bad();
+    }
+    if (k === "deny" && list.length === 0) continue;
+    rules[k] = list as string[];
+  }
+  return rules;
 }
 
 export function parseExecution(value: unknown): ExecutionEnvelope {
@@ -409,7 +448,19 @@ export function parseExecution(value: unknown): ExecutionEnvelope {
   }
   if (value["pathPolicy"] !== undefined && value["pathPolicy"] !== null) env.pathPolicy = parsePathPolicy(value["pathPolicy"], bad);
   if (value["contextFilter"] !== undefined && value["contextFilter"] !== null) env.contextFilter = parseContextFilter(value["contextFilter"], bad);
+  if (value["roots"] !== undefined && value["roots"] !== null) env.roots = parseRootBinding(value["roots"], bad);
   return env;
+}
+
+function parseRootBinding(value: unknown, bad: () => ProtocolError): RootBinding {
+  if (!isObject(value)) throw bad();
+  for (const k of Object.keys(value)) if (k !== "topology" && k !== "ids" && k !== "names") throw bad();
+  const { topology, ids, names } = value;
+  if (!validIdent(topology, MAX_ID_LEN) || !isStrings(ids) || !isStrings(names) || ids.length > MAX_ROOTS || ids.length !== names.length) throw bad();
+  if (!ids.every((s) => validIdent(s, MAX_ID_LEN))) throw bad();
+  // eslint-disable-next-line no-control-regex
+  if (!names.every((s) => utf8Len(s) <= 256 && !/[\u0000-\u001f\u007f-\u009f]/.test(s))) throw bad();
+  return { topology, ids, names };
 }
 
 const isStrings = (v: unknown): v is string[] => Array.isArray(v) && v.every((s) => typeof s === "string");
@@ -457,6 +508,8 @@ export interface WorkspaceRoot {
   scheme: string;
   authority: string;
   index: number;
+  /** Stable root id, in `workspace_info` of a call that carries a root binding. */
+  id?: string;
 }
 
 /** Result of the `workspace_info` tool: the exact active roots, build versions and health. */
@@ -472,6 +525,8 @@ export interface WorkspaceInfoResult {
   workspaceIdentity: string;
   generation: number;
   roots: WorkspaceRoot[];
+  /** Token of the current folder order; send it with a numeric `root`. */
+  rootTopology?: string;
   /** Where the project rules are: the call to make and how many memory rules and notes `project_context` will list. */
   projectContext: { call: string; memoryRules: number; memoryNotes: number };
 }

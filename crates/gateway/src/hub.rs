@@ -10,7 +10,7 @@ use codemcp_protocol::{Envelope, ErrorCode, ExecutionEnvelope, Kind, ProtocolErr
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 
@@ -115,6 +115,8 @@ pub struct Hub {
     pub(crate) tickets: crate::pending::Tickets,
     /// Workspace switches made outside the editor.
     pub(crate) switches: crate::switch::Switches,
+    /// Folder list of every registered window, as it last reported it.
+    roots: Mutex<HashMap<String, codemcp_protocol::RootBinding>>,
     /// Running `execute` operations: what the calls made by their code are bound to.
     pub nested: Arc<crate::nested::LiveEvals>,
     /// Announces a waiting prompt outside the editor when its window is in the background.
@@ -234,6 +236,7 @@ impl Hub {
             capabilities: crate::capabilities::Capabilities::open(&capability_state),
             tickets: crate::pending::Tickets::default(),
             switches,
+            roots: Mutex::default(),
             nested: Arc::new(crate::nested::LiveEvals::default()),
             attention: Arc::new(crate::attention::Attention::default()),
             telemetry: crate::product_telemetry::ProductTelemetry::new(),
@@ -971,6 +974,8 @@ impl Hub {
                     .map_err(|_| bad("invalid workspace folder"))?,
             )
         };
+        let binding = crate::roots::binding(&environment, &folders)
+            .map_err(|_| bad("invalid workspace folder"))?;
         let info = WindowInfo {
             window_id: window.to_owned(),
             label,
@@ -979,8 +984,17 @@ impl Hub {
             workspace_identity: identity.clone(),
         };
         let reg = self.lock().coord.register_window(info).map_err(perr)?;
+        {
+            let mut roots = self.roots.lock().unwrap_or_else(PoisonError::into_inner);
+            match binding.clone() {
+                Some(b) => roots.insert(window.to_owned(), b),
+                None => roots.remove(window),
+            };
+        }
         self.broadcast();
-        Ok(json!({"workspaceIdentity": identity, "resumedHolder": reg.resumed_holder}))
+        Ok(
+            json!({"workspaceIdentity": identity, "resumedHolder": reg.resumed_holder, "roots": binding}),
+        )
     }
 
     fn host_state(&self, window: &str, p: &Value) -> Result<Value, ProtocolError> {
@@ -1111,6 +1125,15 @@ impl Hub {
         Ok(self.policy.describe(Some(&ws)))
     }
 
+    /// The folders `window` last reported; none for an unknown window or one without folders.
+    pub(crate) fn root_binding(&self, window: &str) -> Option<codemcp_protocol::RootBinding> {
+        self.roots
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(window)
+            .cloned()
+    }
+
     /// Runs one internal tool of the workspace host on behalf of the local UI (never an MCP caller). It is journalled
     /// and fenced like any other call.
     pub async fn internal_call(
@@ -1131,6 +1154,7 @@ impl Hub {
                 "no workspace is active",
             ));
         };
+        let roots = self.root_binding(&window);
         let env = ExecutionEnvelope {
             request_id: self.next_id("req-"),
             operation_id: self.next_id(&format!("op-{}-", now_ms())),
@@ -1153,6 +1177,7 @@ impl Hub {
             parent_operation_id: None,
             path_policy: None,
             context_filter: None,
+            roots,
         };
         let payload = self.execute(env).await?;
         Ok(payload
@@ -1425,6 +1450,7 @@ impl Hub {
                 "no workspace is active",
             ));
         };
+        let roots = self.root_binding(&window);
         let env = ExecutionEnvelope {
             request_id: self.next_id("req-"),
             operation_id: self.next_id(&format!("op-{}-", now_ms())),
@@ -1447,6 +1473,7 @@ impl Hub {
             parent_operation_id: None,
             path_policy: None,
             context_filter: None,
+            roots,
         };
         let payload = self.execute(env).await?;
         Ok(payload

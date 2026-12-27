@@ -110,6 +110,27 @@ pub const FAMILIES: &[Family] = &[
         "text/x-diff"
     ),
     family!(
+        "git.root.diff",
+        "codemcp://git/roots/{rootId}/diff",
+        "Working tree diff of a root",
+        "The Git diff of one workspace root, by its rootId.",
+        "text/x-diff"
+    ),
+    family!(
+        "git.root.status",
+        "codemcp://git/roots/{rootId}/status",
+        "Git status of a root",
+        "Branch and changed files of one workspace root, by its rootId.",
+        "application/json"
+    ),
+    family!(
+        "git.root.commit",
+        "codemcp://git/roots/{rootId}/commits/{sha}",
+        "Git commit of a root",
+        "One commit (message and capped diff) of one workspace root, by rootId and hexadecimal object id.",
+        "text/x-diff"
+    ),
+    family!(
         "git.draft",
         "codemcp://git/drafts/{draftId}",
         "Git draft",
@@ -330,9 +351,9 @@ pub fn need(family_id: &str) -> Option<Need> {
         | "tools.item" => Need::Read,
         "workspace.info" | "workspace.roots" => Need::Tool("workspace_info"),
         "workspace.active" => Need::Tool("project_context"),
-        "git.diff" => Need::Tool("git_diff"),
-        "git.status" => Need::Tool("git_status"),
-        "git.commit" => Need::Tool("git_show"),
+        "git.diff" | "git.root.diff" => Need::Tool("git_diff"),
+        "git.status" | "git.root.status" => Need::Tool("git_status"),
+        "git.commit" | "git.root.commit" => Need::Tool("git_show"),
         "git.draft" => Need::Tool("git_draft"),
         "git.plan" => Need::Tool("git_commit_plan"),
         "plans.list" => Need::Tool("plan_list"),

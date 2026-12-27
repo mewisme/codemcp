@@ -165,11 +165,11 @@ describe("the journal", () => {
     await edit(alice, "src/b.rs", "line 2\n", "TWO\n");
     await run("rename_path", alice, { from: "src/b.rs", to: "src/c.rs" });
     g("add", "-N", "src/c.rs");
-    const owners = journal.attribute(0, "src/c.rs", lines(8).replace("line 2\n", "TWO\n"));
+    const owners = journal.attribute(roots[0]!.uri, "src/c.rs", lines(8).replace("line 2\n", "TWO\n"));
     expect(owners.tracked).toBe(true);
     expect(owners.owners.filter((o) => o > 0)).toHaveLength(1);
     await run("delete_path", alice, { path: "src/c.rs" });
-    expect(journal.attribute(0, "src/c.rs", "x\n").tracked).toBe(false);
+    expect(journal.attribute(roots[0]!.uri, "src/c.rs", "x\n").tracked).toBe(false);
   });
 
   it("claims no file for a process", () => {

@@ -144,7 +144,9 @@ export function vscodeEditor(subscriptions: vscode.Disposable[]): EditorApi {
       const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.parse(root.uri));
       if (!folder) return [];
       const found = await vscode.workspace.findFiles(new vscode.RelativePattern(folder, glob), "**/{node_modules,.git,.hg,.svn}/**", max);
-      return found.map((u) => vscode.workspace.asRelativePath(u, false).replace(/\\/g, "/"));
+      // Relative to the folder asked about: `asRelativePath` would answer for the deepest folder of nested ones.
+      const base = folder.uri.path.replace(/\/+$/, "").length + 1;
+      return found.map((u) => u.path.slice(base));
     },
 
     diagnostics() {

@@ -29,7 +29,7 @@ export interface McpServerDeps {
   /** Sends the definition files to the gateway now. */
   sync(): Promise<void>;
   /** Shows the server just written, once the gateway knows it, and answers the alias it is listed under. */
-  select(written: { id: string; scope: ConfigScope; root: number | undefined }): Promise<string | undefined>;
+  select(written: { id: string; scope: ConfigScope; /** Directory of the folder written to; undefined for a global server. */ folder: string | undefined }): Promise<string | undefined>;
   changed(): void;
   log(line: string): void;
   /** Calls `listener` when a definition file or the workspace folders changed. */
@@ -38,10 +38,11 @@ export interface McpServerDeps {
 
 /** The editor target of a server's own definition; the definition must come from an `mcp.json`. */
 export function mcpServerTarget(server: Pick<CapServer, "id" | "source">, roots: readonly McpRoot[]): EditorTarget | undefined {
-  const { scope, path, root } = server.source;
+  const { scope, path, folder } = server.source;
   if (path.split("/").at(-1) !== "mcp.json") return undefined;
   if (scope === "global") return { id: server.id, scope };
-  const uri = roots.find((r) => r.index === (root ?? 0))?.uri;
+  // By folder, not index: a server listed before a folder change must not open another project's file.
+  const uri = roots.find((r) => r.path !== null && r.path === folder)?.uri;
   return uri === undefined ? undefined : { id: server.id, scope, root: uri };
 }
 
@@ -267,8 +268,7 @@ export function createMcpServerAdapter(d: McpServerDeps): EditorAdapter<McpServe
       let alias: string | undefined;
       try {
         await d.sync();
-        const root = d.roots().find((r) => r.path === found.target.base)?.index;
-        alias = await d.select({ id, scope: found.target.scope, root: found.target.scope === "global" ? undefined : root });
+        alias = await d.select({ id, scope: found.target.scope, folder: found.target.scope === "global" ? undefined : found.target.base });
       } catch (e) {
         d.log(`mcp server editor: sync after write failed: ${e instanceof Error ? e.name : "error"}`);
       }

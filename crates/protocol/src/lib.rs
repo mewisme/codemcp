@@ -4,7 +4,7 @@
 //! `packages/protocol/fixtures/cases.json` so they cannot drift.
 
 use codemcp_path_policy::{
-    MAX_LAYERS, MAX_PATTERN_BYTES, MAX_PATTERNS, MAX_SPEC_BYTES, PolicySpec,
+    MAX_LAYERS, MAX_PATTERN_BYTES, MAX_PATTERNS, MAX_ROOT_KEY_BYTES, MAX_SPEC_BYTES, PolicySpec,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -402,7 +402,26 @@ pub struct ExecutionEnvelope {
     /// choice.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_filter: Option<ContextFilter>,
+    /// The ordered workspace folders the call was admitted against. The workspace host refuses the call when its live
+    /// folders differ, so a folder index never names another project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roots: Option<RootBinding>,
 }
+
+/// The folders of a window at admission, in the editor's order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RootBinding {
+    /// Token of the ordered folder list (`t1:…`).
+    pub topology: String,
+    /// Stable root id (`r1:…`) per folder index.
+    pub ids: Vec<String>,
+    /// Display name per folder index; never an absolute path.
+    pub names: Vec<String>,
+}
+
+/// Most folders in a [`RootBinding`].
+pub const MAX_ROOTS: usize = 64;
 
 /// The narrowing of one caller's skills and definition rules, attached to an [`ExecutionEnvelope`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -429,16 +448,28 @@ impl PathPolicy {
     fn within_caps(&self) -> bool {
         self.layers.len() <= MAX_LAYERS
             && self.layers.iter().all(|l| {
-                let lists = [
-                    l.read.as_deref(),
-                    l.write.as_deref(),
-                    Some(l.deny.as_slice()),
-                ];
-                lists.iter().flatten().all(|list| {
-                    list.len() <= MAX_PATTERNS && list.iter().all(|p| p.len() <= MAX_PATTERN_BYTES)
-                }) && serde_json::to_string(l).is_ok_and(|j| j.len() <= MAX_SPEC_BYTES)
+                let scoped = l.roots.iter().flatten();
+                lists_within_caps(&l.read, &l.write, &l.deny)
+                    && l.roots.as_ref().is_none_or(|r| r.len() <= MAX_ROOTS)
+                    && scoped.into_iter().all(|(key, r)| {
+                        key.len() <= MAX_ROOT_KEY_BYTES
+                            && !key.chars().any(char::is_control)
+                            && lists_within_caps(&r.read, &r.write, &r.deny)
+                    })
+                    && serde_json::to_string(l).is_ok_and(|j| j.len() <= MAX_SPEC_BYTES)
             })
     }
+}
+
+fn lists_within_caps(
+    read: &Option<Vec<String>>,
+    write: &Option<Vec<String>>,
+    deny: &[String],
+) -> bool {
+    [read.as_deref(), write.as_deref(), Some(deny)]
+        .into_iter()
+        .flatten()
+        .all(|list| list.len() <= MAX_PATTERNS && list.iter().all(|p| p.len() <= MAX_PATTERN_BYTES))
 }
 
 /// Validates an execution envelope carried in a request payload.
@@ -486,6 +517,17 @@ pub fn parse_execution(payload: &Value) -> Result<ExecutionEnvelope, ProtocolErr
     }
     if env.path_policy.as_ref().is_some_and(|p| !p.within_caps()) {
         return Err(invalid("path policy exceeds the allowed size"));
+    }
+    if env.roots.as_ref().is_some_and(|r| {
+        !valid_ident(&r.topology, MAX_ID_LEN)
+            || r.ids.len() > MAX_ROOTS
+            || r.ids.len() != r.names.len()
+            || r.ids.iter().any(|s| !valid_ident(s, MAX_ID_LEN))
+            || r.names
+                .iter()
+                .any(|s| s.len() > 256 || s.chars().any(char::is_control))
+    }) {
+        return Err(invalid("invalid root binding"));
     }
     if !env.args.is_object() {
         return Err(invalid("args must be an object"));

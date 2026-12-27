@@ -216,6 +216,7 @@ fn layer(read: &[&str], write: &[&str]) -> PolicySpec {
         read: Some(read.iter().map(ToString::to_string).collect()),
         write: Some(write.iter().map(ToString::to_string).collect()),
         deny: Vec::new(),
+        roots: None,
     }
 }
 

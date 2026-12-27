@@ -9,6 +9,7 @@ import { proposalFromEdits } from "./edit.js";
 import { resolveTarget, type ToolResult } from "./files.js";
 import { HOOKED_BASE, runGitRaw, type GitRun } from "./git.js";
 import { isSensitivePath, splitRelative } from "./fsguard.js";
+import { requireRootIndex, rootIndexOf } from "./roots.js";
 import type { NativeApi } from "./native.js";
 import { draftGroups, draftRoot } from "./drafts.js";
 
@@ -114,6 +115,15 @@ async function gitDirOf(c: ToolCtx, cwd: string): Promise<string> {
     gitDirs.set(cwd, d);
   }
   return d;
+}
+
+/**
+ * The git directory of `cwd` as it is now: what a draft or plan records and compares, so that a clone or a linked worktree
+ * that has taken the folder's place is never mistaken for the checkout the record was made from.
+ */
+export async function checkoutOf(c: ToolCtx, cwd: string): Promise<string> {
+  gitDirs.delete(cwd);
+  return gitDirOf(c, cwd);
 }
 
 /** The branch HEAD points at, read from the HEAD file (no process); null when detached or unreadable. */
@@ -329,7 +339,9 @@ interface CommitPlan {
   digest: string;
   caller: string;
   generation: number;
-  root: number;
+  /** URI of the planned folder and the git directory of its checkout: both must still hold when the plan is used. */
+  rootUri: string;
+  checkout: string;
   base: Snapshot;
   groups: PlanGroup[];
   order: number[];
@@ -350,7 +362,10 @@ const MAX_FILES_PER_GROUP = 200;
 export async function planDetail(c: ToolCtx, id: string): Promise<{ text: string; stale: boolean }> {
   const p = c.commitPlans.peek(id);
   if (!p) return { text: "This commit plan no longer exists (it expired or the workspace changed), so applying it will fail.", stale: true };
-  const now = await snapshot(c, rootFsPath(c.roots, p.root)).catch(() => undefined);
+  const idx = rootIndexOf(c.roots, p.rootUri);
+  const cwd = idx === undefined ? undefined : rootFsPath(c.roots, idx);
+  const intact = cwd !== undefined && (await checkoutOf(c, cwd).catch(() => undefined)) === p.checkout;
+  const now = intact ? await snapshot(c, cwd).catch(() => undefined) : undefined;
   const stale = now === undefined || now.head !== p.base.head || now.branch !== p.base.branch || now.indexDigest !== p.base.indexDigest;
   const lines = p.order.map((n, i) => {
     const g = p.groups[n]!;
@@ -387,7 +402,7 @@ export class CommitPlanStore {
     this.prune();
     while (this.items.size >= MAX_PLANS) this.items.delete(this.items.keys().next().value as string);
     const id = `plan-${this.now().toString(36)}-${(++this.seq).toString(36)}`;
-    const digest = createHash("sha256").update(JSON.stringify([plan.base, plan.groups, plan.order, plan.contents, plan.sourceTree])).digest("hex").slice(0, 16);
+    const digest = createHash("sha256").update(JSON.stringify([plan.rootUri, plan.checkout, plan.base, plan.groups, plan.order, plan.contents, plan.sourceTree])).digest("hex").slice(0, 16);
     const full: CommitPlan = { ...plan, id, digest, caller: env.callerId, generation: env.activationGeneration, createdAt: this.now() };
     this.items.set(id, full);
     return full;
@@ -443,8 +458,10 @@ export async function gitCommitPlan(a: Args, c: ToolCtx, env: ExecutionEnvelope)
   if (fromDraft && a["groups"] !== undefined) throw new ProtocolError("InvalidRequest", "give either draftId or groups, not both");
   const idx = fromDraft ? draftRoot(a, c, env) : num(a, "root", 0);
   const cwd = rootFsPath(c.roots, idx);
+  const rootUri = c.roots[idx]!.uri;
   const groups = fromDraft ? await draftGroups(a, c, env) : parseGroups(a);
   const includeStaged = fromDraft ? false : a["includeStaged"] === true;
+  const checkout = await checkoutOf(c, cwd);
   const snap = await snapshot(c, cwd);
   const problems: { group: number | null; path?: string; code: string; message: string }[] = [];
   const problem = (group: number | null, code: string, message: string, path?: string): void => void problems.push({ group, code, message, ...(path ? { path } : {}) });
@@ -508,7 +525,7 @@ export async function gitCommitPlan(a: Args, c: ToolCtx, env: ExecutionEnvelope)
         if (rec.state === "running") { problem(gi + 1, "evidence-running", `${rid} is still running`); continue; }
         if (rec.state !== "exited" || rec.exitCode !== 0) { problem(gi + 1, "evidence-failed", `${rid} did not pass (state ${rec.state}, exit code ${String(rec.exitCode)})`); continue; }
         const at = rec.meta["sourceTree"];
-        if (typeof at !== "string" || rec.meta["root"] !== idx) problem(gi + 1, "evidence-unbound", `${rid} was not bound to a source revision of this repository`);
+        if (typeof at !== "string" || rec.meta["rootUri"] !== rootUri) problem(gi + 1, "evidence-unbound", `${rid} was not bound to a source revision of this repository`);
         else if (sourceTree === null || at !== sourceTree) problem(gi + 1, "evidence-stale", `${rid} ran on a different working tree than the one being committed; run the tests again`);
       }
     }
@@ -519,7 +536,7 @@ export async function gitCommitPlan(a: Args, c: ToolCtx, env: ExecutionEnvelope)
   }
   const paths = [...new Set(groups.flatMap((g) => g.files.map((f) => f.path)))];
   const contents = Object.fromEntries(await worktreeEntries(c, cwd, paths, snap.head));
-  const plan = c.commitPlans.create(env, { root: idx, base: snap, groups, order: ordered.order, includeStaged, contents, sourceTree });
+  const plan = c.commitPlans.create(env, { rootUri, checkout, base: snap, groups, order: ordered.order, includeStaged, contents, sourceTree });
   return result({ valid: true, planId: plan.id, planDigest: plan.digest, order: ordered.order.map((i) => i + 1), groups: groups.map((g, i) => ({ index: i + 1, message: g.message.split("\n")[0], files: g.files.length, dependsOn: g.dependsOn.map((x) => x + 1), evidence: g.evidence })), base: snap, expiresInMs: PLAN_TTL_MS, apply: "git_commit_apply" }, `Plan ${plan.id} (${groups.length} commit(s)) is valid. Nothing was staged or committed; apply it with git_commit_apply.`);
 }
 
@@ -675,7 +692,12 @@ export async function gitCommitApply(a: Args, c: ToolCtx, env: ExecutionEnvelope
   const vcs = need(c);
   const plan = c.commitPlans.get(env, typeof a["planId"] === "string" ? a["planId"] : "");
   if (typeof a["planDigest"] === "string" && a["planDigest"] !== plan.digest) throw fail("planDigest does not match this plan");
-  const cwd = rootFsPath(c.roots, plan.root);
+  if (typeof a["root"] === "number" && c.roots[a["root"]]?.uri !== plan.rootUri) throw new ProtocolError("InvalidRequest", "the plan was made for another workspace root; omit root");
+  const cwd = rootFsPath(c.roots, requireRootIndex(c.roots, plan.rootUri));
+  if ((await checkoutOf(c, cwd)) !== plan.checkout) {
+    c.commitPlans.discard(plan.id);
+    throw fail("the folder now holds a different Git checkout than the one the plan was made from; nothing was committed. Plan again.");
+  }
   const before = await snapshot(c, cwd);
   if (before.head !== plan.base.head || before.branch !== plan.base.branch || before.indexDigest !== plan.base.indexDigest) {
     c.commitPlans.discard(plan.id);

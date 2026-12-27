@@ -44,6 +44,7 @@ import { WhatsNew } from "./whats-new.js";
 import { registerWhatsNew } from "./whats-new-vscode.js";
 import { registerManagement } from "./manage.js";
 import { registerPlans } from "./plans-vscode.js";
+import { projectStoreHost } from "./project-stores.js";
 import { registerProblems } from "./problems-vscode.js";
 import { registerTelemetry } from "./telemetry-vscode.js";
 import { assetEvent } from "./telemetry.js";
@@ -252,6 +253,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     supervisor,
     coordination,
     identity: IDENTITY,
+    folders: () => (vscode.workspace.workspaceFolders ?? []).map((f) => f.name),
     companionTimeoutMs: () => 5_000,
     healthIntervalMs: 30_000,
     setInterval: (fn, ms) => setInterval(fn, ms),
@@ -405,8 +407,11 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
   context.subscriptions.push(browserAssetEvents, { dispose: () => camoufox.dispose() }, rt.onDidChange(() => { void camoufox.sync(); }));
   camoufox.start();
 
+  // The user's plans and memory: the workspace's and, in a multi-root window, those of each open folder's own store.
+  const storeHost = projectStoreHost((method, payload) => bridge.call(method, payload), () => coordination.view().windows.find((w) => w.windowId === windowInstanceId)?.workspaceIdentity ?? undefined, () => coordination.projects());
   registerManagement(context, {
-    call: (method, payload) => bridge.call(method, payload),
+    call: storeHost,
+    projects: () => coordination.projects(),
     identity: () => coordination.view().windows.find((w) => w.windowId === windowInstanceId)?.workspaceIdentity ?? undefined,
   });
 
@@ -485,7 +490,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     trace: feed,
     snapshot,
     gateway: (method, payload) => coordination.request(method, payload),
-    host: (method, payload) => bridge.call(method, payload),
+    host: storeHost,
     camoufox,
     identity: () => coordination.view().windows.find((w) => w.windowId === windowInstanceId)?.workspaceIdentity ?? undefined,
     approvals: () => approvals.current,
@@ -510,7 +515,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
   // Work plans: the editor files, the review page (the only place a plan is approved) and the commands behind the Plans page.
   registerPlans(context, {
     extensionUri: context.extensionUri,
-    host: (method, payload) => bridge.call(method, payload),
+    host: storeHost,
     gateway: (method, payload) => coordination.request(method, payload),
     identity: () => coordination.view().windows.find((w) => w.windowId === windowInstanceId)?.workspaceIdentity ?? undefined,
     workspaceLabel: () => coordination.view().windows.find((w) => w.windowId === windowInstanceId)?.label ?? t("common.workspace"),

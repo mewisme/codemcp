@@ -95,7 +95,8 @@ struct WindowSnapshot {
     enabled: bool,
     /// The sources as sent, to resolve again when the session overlay changes.
     files: Vec<SourceFile>,
-    root_count: u32,
+    /// What identifies each folder index, whatever the order of the folders (alias suffixes).
+    folders: Vec<String>,
     roots: Vec<Root>,
     resolution: Resolution,
     /// Lockfiles by root (`None` for global); `None` as a value is a file that could not be read.
@@ -231,6 +232,20 @@ fn clip(s: &str, n: usize) -> String {
 
 fn find<'a>(resolution: &'a Resolution, alias: &str) -> Option<&'a ResolvedServer> {
     resolution.servers.iter().find(|s| s.alias == alias)
+}
+
+/// A short name of the folder at `index` that follows the folder, not its position. A folder with no
+/// local path holds no definition files, so its index is enough.
+fn folder_tag(roots: &[Root], index: u32) -> String {
+    let Some(path) = root_path(roots, index) else {
+        return index.to_string();
+    };
+    let mut key = path.trim_end_matches(['/', '\\']).to_owned();
+    if key.as_bytes().get(1) == Some(&b':') {
+        key.make_ascii_lowercase();
+    }
+    // `sha256:` and then the hex digits.
+    codemcp_capability_config::sha256_digest(key.as_bytes())[7..13].to_owned()
 }
 
 fn root_path(roots: &[Root], index: u32) -> Option<&str> {
@@ -876,9 +891,9 @@ fn decides_upstream(path: &str) -> bool {
 }
 
 /// The resolution of a window's sources with its session overlay on top (a `Session` scope file that only disables).
-fn resolve(files: &mut Vec<SourceFile>, roots: u32, off: Option<&Overlay>) -> Resolution {
+fn resolve(files: &mut Vec<SourceFile>, folders: &[String], off: Option<&Overlay>) -> Resolution {
     let Some(off) = off.filter(|o| !o.is_empty()) else {
-        return codemcp_capability_config::resolve(files, roots);
+        return codemcp_capability_config::resolve_in(files, folders);
     };
     let disabled: Vec<&String> = off.keys().collect();
     files.push(SourceFile {
@@ -889,7 +904,7 @@ fn resolve(files: &mut Vec<SourceFile>, roots: u32, off: Option<&Overlay>) -> Re
             .to_string(),
         digest: String::new(),
     });
-    let resolution = codemcp_capability_config::resolve(files, roots);
+    let resolution = codemcp_capability_config::resolve_in(files, folders);
     files.pop();
     resolution
 }
@@ -906,7 +921,8 @@ fn window_snapshot(mut p: SyncPayload) -> WindowSnapshot {
         .max()
         .unwrap_or(0)
         .min(64);
-    let resolution = resolve(&mut p.files, roots, None);
+    let folders: Vec<String> = (0..roots).map(|i| folder_tag(&p.roots, i)).collect();
+    let resolution = resolve(&mut p.files, &folders, None);
     let locks = p
         .files
         .iter()
@@ -935,7 +951,7 @@ fn window_snapshot(mut p: SyncPayload) -> WindowSnapshot {
         trusted: p.trusted,
         enabled: p.enabled,
         files: p.files,
-        root_count: roots,
+        folders,
         roots: p.roots,
         resolution,
         locks,

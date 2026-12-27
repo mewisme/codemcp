@@ -11,7 +11,7 @@ import type { EvalBackend, EvalRuntime } from "./types.js";
 export { EvalManager, DEFAULT_LIMITS, scrubReason, type EvalCall, type EvalLimits, type EvalManagerDeps, type EvalOutput, type KernelOverview, type SessionInfo, type StopOutcome } from "./manager.js";
 export { BRIDGE_LIMITS, createToolBridge, type BridgeCall, type CellBridge, type DefinedTool, type GatewayLink, type ToolBridge, type ToolBridgeDeps } from "./bridge.js";
 export { FRAME_VERSION, FrameDecoder, FrameError, encodeFrame } from "./frames.js";
-export { parseEvalArgs, parseSelector, type EvalArgs, type Selector } from "./sessions.js";
+export { parseEvalArgs, parseSelector, type BoundSelector, type EvalArgs, type Selector } from "./sessions.js";
 export { evalInterrupt, evalReset, evalRun, evalSessions, evalStatus } from "./tools.js";
 export type { BackendStatus, EvalBackend, EvalLanguage, EvalRuntime } from "./types.js";
 

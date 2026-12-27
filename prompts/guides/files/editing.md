@@ -77,7 +77,7 @@ Creates missing parent directories. An existing file is `Conflict` unless `overw
 
 ## Paths, roots, protected files
 
-Paths are relative to a workspace root, forward slashes, no `..`, no absolute paths, no URIs. In multi-root workspaces pass `root` (index from `workspace_info`; default 0). Symlinks that leave the root are rejected. Credential files (`.env*`, `.npmrc`, private keys, `*.pem`/`*.key`, `.ssh/`, `.git/config`, and similar) are never returned or edited through these tools; a proposal that would touch one, or a file outside the roots, is refused.
+Paths are relative to a workspace root, forward slashes, no `..`, no absolute paths, no URIs. In multi-root workspaces pass `rootId` (from `workspace_info`). Reads without it use root 0; writes and commands are refused without it (or `root` plus `rootTopology`). `WorkspaceChanged` means the folders changed: call `workspace_info` again. Symlinks that leave the root are rejected. Credential files (`.env*`, `.npmrc`, private keys, `*.pem`/`*.key`, `.ssh/`, `.git/config`, and similar) are never returned or edited through these tools; a proposal that would touch one, or a file outside the roots, is refused.
 
 ## Worked example
 

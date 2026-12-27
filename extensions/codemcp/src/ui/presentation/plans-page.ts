@@ -89,6 +89,7 @@ const planRow = (st: UiState, p: PlanSummary, selected: boolean): Row => ({
   id: `plan.${p.planId}`,
   title: plain(p.title, 80),
   text: [
+    ...(p.project !== undefined ? [plain(p.project, 40)] : []),
     ...(waitsForReview(p) ? [] : [statusCell(p).text]),
     `${t("presentation.plans_page.revision")} ${p.approved ? `${p.revision} · ${t("presentation.plans_page.approved")} ${p.approved.revision}` : `${p.revision}`}`,
     ...(p.progress && p.progress.total > 0 ? [t("presentation.plans_page.value_of_value_done", { done: p.progress.done, total: p.progress.total })] : []),

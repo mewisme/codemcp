@@ -69,6 +69,14 @@ const MAX_TEXT_BYTES = 8 * 1024 * 1024;
 const SHA = /^[0-9a-fA-F]{7,64}$/;
 
 const bad = (m: string): ProtocolError => new ProtocolError("InvalidRequest", m);
+
+/** The current index of the folder a reference names; `env.roots.ids` is aligned with the folders the host checked. */
+function rootIndex(env: ExecutionEnvelope, rootId: string): number {
+  const index = env.roots?.ids.indexOf(rootId) ?? -1;
+  if (index < 0) throw new ProtocolError("WorkspaceChanged", "no open workspace folder has this rootId; call workspace_info");
+  return index;
+}
+
 const json = (v: unknown): string => JSON.stringify(v, null, 2);
 
 const firstText = (r: ToolResult): string => {
@@ -386,7 +394,7 @@ const HANDLERS: ResourceHandler[] = [
     id: "git.diff",
     template: "codemcp://git/diff",
     name: "Working tree diff",
-    description: "The Git diff of the first workspace root (see resource_list for roots; multi-root workspaces use git_diff with root).",
+    description: "The Git diff of the first workspace root; another root is codemcp://git/roots/{rootId}/diff.",
     mimeType: "text/x-diff",
     privacy: "workspace",
     lifecycle: "revisioned",
@@ -413,6 +421,39 @@ const HANDLERS: ResourceHandler[] = [
     resolve: async ({ sha }, x) => {
       if (!SHA.test(sha!)) throw bad("a commit is named by 7 to 64 hexadecimal characters");
       return text(firstText(await x.call("git_show", { rev: sha, root: 0 })), "git_show");
+    },
+  },
+  {
+    id: "git.root.diff",
+    template: "codemcp://git/roots/{rootId}/diff",
+    name: "Working tree diff of a root",
+    description: "The Git diff of one workspace root, by its rootId.",
+    mimeType: "text/x-diff",
+    privacy: "workspace",
+    lifecycle: "revisioned",
+    resolve: async ({ rootId }, x) => text(firstText(await x.call("git_diff", { root: rootIndex(x.env, rootId!) })), "git_diff"),
+  },
+  {
+    id: "git.root.status",
+    template: "codemcp://git/roots/{rootId}/status",
+    name: "Git status of a root",
+    description: "Branch and changed files of one workspace root, by its rootId.",
+    mimeType: "application/json",
+    privacy: "workspace",
+    lifecycle: "revisioned",
+    resolve: async ({ rootId }, x) => text(json((await x.call("git_status", { root: rootIndex(x.env, rootId!) })).structuredContent), "git_status"),
+  },
+  {
+    id: "git.root.commit",
+    template: "codemcp://git/roots/{rootId}/commits/{sha}",
+    name: "Git commit of a root",
+    description: "One commit (message and capped diff) of one workspace root, by rootId and hexadecimal object id.",
+    mimeType: "text/x-diff",
+    privacy: "workspace",
+    lifecycle: "immutable",
+    resolve: async ({ rootId, sha }, x) => {
+      if (!SHA.test(sha!)) throw bad("a commit is named by 7 to 64 hexadecimal characters");
+      return text(firstText(await x.call("git_show", { rev: sha, root: rootIndex(x.env, rootId!) })), "git_show");
     },
   },
   {
@@ -521,11 +562,11 @@ const HANDLERS: ResourceHandler[] = [
     id: "workspace.roots",
     template: "codemcp://workspace/roots",
     name: "Workspace roots",
-    description: "The roots of the active workspace by index and name (no paths).",
+    description: "The roots of the active workspace by index, name and rootId (no paths).",
     mimeType: "application/json",
     privacy: "workspace",
     lifecycle: "revisioned",
-    resolve: (_p, { c }) => Promise.resolve(text(json({ roots: c.roots.map((r) => ({ index: r.index, name: r.name, scheme: r.scheme })) }), "workspace roots")),
+    resolve: (_p, { c, env }) => Promise.resolve(text(json({ roots: c.roots.map((r) => ({ index: r.index, rootId: env.roots?.ids[r.index], name: r.name, scheme: r.scheme })) }), "workspace roots")),
   },
   {
     id: "capabilities.list",

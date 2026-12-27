@@ -4,6 +4,7 @@ import { resolveCwd, rootFsPath } from "./cwd.js";
 import { sourceRevisionOf } from "./gitops.js";
 import { resolveTarget, type ToolResult } from "./files.js";
 import { isSensitivePath, splitRelative } from "./fsguard.js";
+import { requireRootIndex, rootIndexOf } from "./roots.js";
 import { displayCommand, secretValues } from "./redact.js";
 import { writeLogInput } from "./runner.js";
 import { NO_LOG } from "./exec-log.js";
@@ -58,7 +59,7 @@ async function start(a: Args, c: ToolCtx, env: ExecutionEnvelope, kind: "process
   const log = c.execLog?.open({ source: kind, title: displayCommand(command, 160), operationId: env.operationId, generation: env.activationGeneration, workspace: env.workspaceIdentity }) ?? NO_LOG;
   writeLogInput(log, command, secretValues(process.env));
   try {
-    return supervisor(c).start(env, { kind, command, cwd: dir.cwd, timeoutMs, terminal: sink, log, spill: c.artifacts?.writer(env, kind), backend, fallback, workerBinary: c.shellWorker, meta: { ...meta, root: idx, cwdRel: dir.rel, backend } });
+    return supervisor(c).start(env, { kind, command, cwd: dir.cwd, timeoutMs, terminal: sink, log, spill: c.artifacts?.writer(env, kind), backend, fallback, workerBinary: c.shellWorker, meta: { ...meta, rootUri: c.roots[idx]!.uri, cwdRel: dir.rel, backend } });
   } catch (e) {
     log.end(e instanceof ProtocolError ? e.code : "failed"); // nothing started, so nothing else will end this log
     sink.dispose(); // nothing started, so nothing will ever finish this terminal
@@ -69,7 +70,7 @@ async function start(a: Args, c: ToolCtx, env: ExecutionEnvelope, kind: "process
 /** `process_start`: runs a command in the background and returns its id. */
 export async function processStart(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
   const r = await start(a, c, env, "process", {});
-  return result({ ...describeProcess(r), cwd: r.meta["cwdRel"], root: r.meta["root"] }, `Started ${r.id}. Poll process_status; read output with process_output; stop it with process_cancel.`);
+  return result({ ...describeProcess(r), cwd: r.meta["cwdRel"], root: rootIndexOf(c.roots, r.meta["rootUri"] as string) }, `Started ${r.id}. Poll process_status; read output with process_output; stop it with process_cancel.`);
 }
 
 export async function processStatus(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
@@ -141,7 +142,8 @@ async function finalize(c: ToolCtx, r: ProcessRecord): Promise<Finalized> {
   let out: Finalized;
   if (!spec) out = { report: undefined, status: "not requested" };
   else {
-    const f = await readText(c, spec.path, r.meta["root"] as number);
+    // The report is read from the folder the run started in, wherever it is listed now.
+    const f = await readText(c, spec.path, requireRootIndex(c.roots, r.meta["rootUri"] as string));
     if (!f) out = { report: undefined, status: "missing" };
     else if (f.mtimeMs < r.startedAt - 1000 || (spec.mtimeBefore !== null && f.mtimeMs <= spec.mtimeBefore)) out = { report: undefined, status: "stale" };
     else {

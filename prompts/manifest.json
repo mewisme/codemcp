@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "digest": "a2ae37266b49c8489e79546168b3112275fefc6f61e903b0b95d25ea5d3a4347",
+  "digest": "15392d313c606f585e91d3a5d3188052873b8e826c0cdb5a37f54ea77522b811",
   "tools": [
     {
       "name": "agent_cancel",
@@ -774,8 +774,8 @@
     },
     {
       "name": "workspace_info",
-      "revision": "195e85a8f6373cec89494dfa0c0452eb44e239bdfbf39c3e7fc6c3d0c83f4525",
-      "bytes": 175
+      "revision": "016b5052f0e92e97ba3a5cf13c3277423f25af61f2b569ea091598280c839ad5",
+      "bytes": 193
     },
     {
       "name": "write_file",
@@ -948,8 +948,8 @@
         "context/resources"
       ],
       "template": false,
-      "revision": "d40661d915f21343808eccd1d305525423c4e9c7e5234a98f1754aef043f554b",
-      "bytes": 2983
+      "revision": "18394735dfe3a15f45d0917bcec6bb1a1ff28983dbd647a5c2adbc320a38535c",
+      "bytes": 3232
     },
     {
       "id": "context/resources",
@@ -966,8 +966,8 @@
         "memory/provenance"
       ],
       "template": false,
-      "revision": "9e38ca15341455104b6e2f5130efbfd5286b0e1413ce6c6f3a5088a124967dcf",
-      "bytes": 6393
+      "revision": "01c652748e41797b6279ce899e526e6752a6b564592f40831e2bec1843ae2aca",
+      "bytes": 6735
     },
     {
       "id": "context/skills",
@@ -983,8 +983,8 @@
         "context/resources"
       ],
       "template": false,
-      "revision": "3c22275117a175bef816707f25ee664b95f05e9851dc7cde9e3d433be23ea350",
-      "bytes": 2591
+      "revision": "0f81270908e3fc770f4d08027268fc843be620f64f1760fd61a9870bdda89dce",
+      "bytes": 3054
     },
     {
       "id": "debug/overview",
@@ -1140,8 +1140,8 @@
         "ast/search"
       ],
       "template": false,
-      "revision": "c50032b1b1bbd6d5bc881a1050db2fb347d6cf326dbf6669bab36c38d642b903",
-      "bytes": 6136
+      "revision": "e0ed0364576a5a54af92f44a5ed86cf52928c9fe136d306fea653a0f48a9a3f3",
+      "bytes": 6301
     },
     {
       "id": "git/conflicts",

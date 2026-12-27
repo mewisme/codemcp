@@ -79,6 +79,8 @@ export interface HostPreview {
   files?: { path: string; root: number; before: string; after: string }[];
   /** Why per-file before/after documents are absent although a proposal exists. */
   filesNote?: string;
+  /** Folder names by root index; only for a multi-root workspace. */
+  roots?: string[];
 }
 
 export function parseHostPreview(raw: unknown): HostPreview {
@@ -104,6 +106,8 @@ export function parseHostPreview(raw: unknown): HostPreview {
     }
     if (ok.length === files.length) out.files = ok;
   }
+  const roots: unknown = Reflect.get(raw, "roots");
+  if (Array.isArray(roots) && roots.length <= 200 && roots.every((r): r is string => typeof r === "string" && r.length > 0 && r.length <= 256)) out.roots = roots;
   const note: unknown = Reflect.get(raw, "filesNote");
   if (typeof note === "string" && note.length <= 200) out.filesNote = note;
   return out;
@@ -157,7 +161,8 @@ export function planPreviews(req: ApprovalRequest, subject: { kind: "proposal" |
         plan.exact = { heading: t("ui.approval_preview.exact_command"), text, languageId: lang };
         plan.facts.push({ label: t("ui.approval_preview.shell"), value: src.engine === "embedded" ? t("ui.approval_preview.embedded_bash_engine_bundled_not_a") : (host?.shell?.name ?? t("ui.approval_preview.not_reported_by_the_workspace_host")) });
         plan.facts.push({ label: t("ui.approval_preview.directory"), value: src.cwd !== undefined && src.cwd !== "" ? src.cwd : t("ui.approval_preview.workspace_root") });
-        plan.facts.push({ label: t("ui.approval_preview.workspace_root_index"), value: String(src.root ?? 0) });
+        const folder = host?.roots?.[src.root ?? 0];
+        plan.facts.push(folder === undefined ? { label: t("ui.approval_preview.workspace_root_index"), value: String(src.root ?? 0) } : { label: t("ui.approval_preview.workspace_folder"), value: `${folder} (${src.root ?? 0})` });
         plan.specs.push({ action: "open", label: t("ui.approval_preview.open_in_editor"), name: safeName(req.tool, lang), languageId: lang, text });
         break;
       }
@@ -192,7 +197,8 @@ export function planPreviews(req: ApprovalRequest, subject: { kind: "proposal" |
       const files = host?.files ?? [];
       files.forEach((f, i) => {
         const language = languageForPath(f.path);
-        plan.specs.push({ action: "diff", label: t("ui.approval_preview.open_diff", { diff: i + 1, count: files.length, path: f.path }), name: safeName(f.path, language, f.path.split(/[\\/]/).pop() ?? "file"), languageId: language, before: f.before, after: f.after });
+        const folder = host?.roots?.[f.root];
+        plan.specs.push({ action: "diff", label: t("ui.approval_preview.open_diff", { diff: i + 1, count: files.length, path: folder === undefined ? f.path : `${folder}: ${f.path}` }), name: safeName(f.path, language, f.path.split(/[\\/]/).pop() ?? "file"), languageId: language, before: f.before, after: f.after });
       });
       if (files.length === 0) plan.notes.push(host?.filesNote ?? t("ui.approval_preview.per_file_before_and_after_documents"));
     } else {

@@ -63,6 +63,7 @@ pub fn fingerprint(env: &ExecutionEnvelope) -> String {
         "idempotencyKey": env.idempotency_key,
         "parentOperation": env.parent_operation_id,
         "pathPolicy": env.path_policy,
+        "roots": env.roots,
     });
     let bytes = serde_json::to_vec(&canon).unwrap_or_default();
     Sha256::digest(bytes)
@@ -1040,8 +1041,9 @@ pub struct Grants {
 impl Grants {
     fn key(env: &ExecutionEnvelope) -> String {
         let scope = grant_scope(&env.tool, &env.args);
+        // A grant follows the folder, not its index: after a reorder it covers the same folder or nothing.
         format!(
-            "{}|{}|{}|{}|{}|{}|{}|{}",
+            "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
             env.caller_id,
             env.tool,
             env.workspace_identity,
@@ -1050,7 +1052,13 @@ impl Grants {
             env.agent_id.as_deref().unwrap_or(""),
             env.attempt_generation
                 .map_or(String::new(), |g| g.to_string()),
-            env.execution_workspace_id.as_deref().unwrap_or("")
+            env.execution_workspace_id.as_deref().unwrap_or(""),
+            crate::roots::selected_id(env).unwrap_or(""),
+            // A grant for the workspace store covers no folder's own store, and the other way round.
+            env.args
+                .get("project")
+                .and_then(Value::as_str)
+                .unwrap_or("")
         )
     }
 
@@ -1398,6 +1406,7 @@ mod tests {
             parent_operation_id: None,
             path_policy: None,
             context_filter: None,
+            roots: None,
         }
     }
 
@@ -1504,6 +1513,22 @@ mod tests {
             .unwrap(),
             Decision::Deny
         );
+    }
+
+    #[test]
+    fn a_memory_grant_never_crosses_between_stores() {
+        let g = Grants::default();
+        let save = |project: Option<&str>| {
+            let mut args = json!({"text": "x"});
+            if let Some(p) = project {
+                args["project"] = json!(p);
+            }
+            env("memory_save", Category::Write, args, 1)
+        };
+        g.grant(&save(None));
+        assert!(!g.covers(&save(Some("r1:a"))));
+        g.grant(&save(Some("r1:a")));
+        assert!(!g.covers(&save(Some("r1:b"))));
     }
 
     #[test]

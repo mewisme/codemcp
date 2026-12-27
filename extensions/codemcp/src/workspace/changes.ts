@@ -1,5 +1,6 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { ProtocolError, type ExecutionEnvelope, type WorkspaceRoot } from "@codemcp/protocol";
+import { containingRoots, rootIndexOf } from "./roots.js";
 import type { ToolCtx } from "./catalog.js";
 import type { DocOutcome, EditorApi, FileEdit } from "./editor-api.js";
 import { revisionOf, type FileAccess, type ToolResult } from "./files.js";
@@ -38,7 +39,8 @@ export type RecordState = "applied" | "unverified" | "partial" | "process";
 export type FileKind = "modify" | "create" | "delete" | "rename";
 
 export interface ChangeFileEntry {
-  root: number;
+  /** URI of the folder the path is relative to: never its index, which another folder may take over. */
+  rootUri: string;
   path: string;
   kind: FileKind;
   renamedFrom?: string;
@@ -70,7 +72,7 @@ export interface ChangeRecord {
 }
 
 interface Ledger {
-  root: number;
+  rootUri: string;
   path: string;
   revision: string;
   d: string[];
@@ -84,7 +86,7 @@ interface Ledger {
 
 /** One file's state around an operation, as read from the editor. */
 export interface FileTransition {
-  root: number;
+  rootUri: string;
   path: string;
   kind: FileKind;
   renamedFrom?: string;
@@ -194,8 +196,8 @@ export class ChangeJournal {
     return index > 0 ? this.owners[index - 1] : undefined;
   }
 
-  private key(root: number, path: string): string {
-    return `${root}:${path}`;
+  private key(rootUri: string, path: string): string {
+    return `${rootUri}\u0000${path}`;
   }
 
   private evict(): void {
@@ -222,7 +224,7 @@ export class ChangeJournal {
    * The ledger of a file brought up to `text`: lines that survived keep their author, new lines have none. This is how an
    * external change (a formatter, the user, a process) ends up as "unattributed" and never inherits an author.
    */
-  private reconcile(l: Ledger | undefined, root: number, path: string, text: string, author: number, deleter = -1): Ledger {
+  private reconcile(l: Ledger | undefined, rootUri: string, path: string, text: string, author: number, deleter = -1): Ledger {
     const d = this.digests(text);
     const map = l ? align(l.d, d) : new Int32Array(d.length).fill(-1);
     const o = d.map((_, i) => (map[i]! >= 0 ? l!.o[map[i]!]! : author));
@@ -241,23 +243,23 @@ export class ChangeJournal {
         prevOld = oi;
       }
     }
-    return { root, path, revision: revisionOf(new TextEncoder().encode(text)), d, o, g };
+    return { rootUri, path, revision: revisionOf(new TextEncoder().encode(text)), d, o, g };
   }
 
   /** Authors of the lines of `text` (the file as it is now), who deleted lines at each boundary (see {@link Ledger.g}), and whether the journal knows it. */
-  attribute(root: number, path: string, text: string): { owners: number[]; tracked: boolean; gaps: number[] } {
-    const l = this.ledgers.get(this.key(root, path));
+  attribute(rootUri: string, path: string, text: string): { owners: number[]; tracked: boolean; gaps: number[] } {
+    const l = this.ledgers.get(this.key(rootUri, path));
     const n = lineList(text).lines.length;
     if (!l || !ChangeJournal.trackable(path, text)) return { owners: new Array<number>(n).fill(0), tracked: false, gaps: new Array<number>(n + 1).fill(-1) };
-    const r = this.reconcile(l, root, path, text, 0, -1);
+    const r = this.reconcile(l, rootUri, path, text, 0, -1);
     return { owners: r.o, tracked: true, gaps: r.g };
   }
 
   /** Drops the ledger of a path (and of everything below it) after something outside the journal removed or moved it. */
-  forget(root: number, path: string): void {
+  forget(rootUri: string, path: string): void {
     for (const k of [...this.ledgers.keys()]) {
       const l = this.ledgers.get(k)!;
-      if (l.root === root && (l.path === path || l.path.startsWith(`${path}/`))) this.drop(k);
+      if (l.rootUri === rootUri && (l.path === path || l.path.startsWith(`${path}/`))) this.drop(k);
     }
   }
 
@@ -268,15 +270,15 @@ export class ChangeJournal {
     const author = this.ownerIndex(owner);
     const files: ChangeFileEntry[] = [];
     for (const t of transitions.slice(0, MAX_FILES_PER_RECORD)) {
-      const key = this.key(t.root, t.path);
+      const key = this.key(t.rootUri, t.path);
       const credit = t.verified && !opts.partial ? author : 0;
       let added = 0;
       let removed = 0;
       let tracked = false;
       if (t.kind === "rename" && t.renamedFrom !== undefined) {
-        const from = this.ledgers.get(this.key(t.root, t.renamedFrom));
+        const from = this.ledgers.get(this.key(t.rootUri, t.renamedFrom));
         if (from) {
-          this.drop(this.key(t.root, t.renamedFrom));
+          this.drop(this.key(t.rootUri, t.renamedFrom));
           this.store(key, { ...from, path: t.path });
           tracked = true;
         }
@@ -285,8 +287,8 @@ export class ChangeJournal {
       } else if (ChangeJournal.trackable(t.path, t.after) && ChangeJournal.trackable(t.path, t.before)) {
         let base = this.ledgers.get(key);
         if (t.before === null) base = undefined;
-        else if (!base || base.revision !== revisionOf(new TextEncoder().encode(t.before))) base = this.reconcile(base, t.root, t.path, t.before, 0, -1);
-        const next = this.reconcile(base, t.root, t.path, t.after, credit, author === 0 ? -1 : author);
+        else if (!base || base.revision !== revisionOf(new TextEncoder().encode(t.before))) base = this.reconcile(base, t.rootUri, t.path, t.before, 0, -1);
+        const next = this.reconcile(base, t.rootUri, t.path, t.after, credit, author === 0 ? -1 : author);
         const map = align(base?.d ?? [], next.d);
         added = map.reduce((n, m) => n + (m < 0 ? 1 : 0), 0);
         removed = (base?.d.length ?? 0) - (next.d.length - added);
@@ -296,7 +298,7 @@ export class ChangeJournal {
         this.drop(key);
       }
       files.push({
-        root: t.root, path: t.path, kind: t.kind, ...(t.renamedFrom !== undefined ? { renamedFrom: t.renamedFrom } : {}),
+        rootUri: t.rootUri, path: t.path, kind: t.kind, ...(t.renamedFrom !== undefined ? { renamedFrom: t.renamedFrom } : {}),
         beforeRevision: t.before === null ? null : revisionOf(new TextEncoder().encode(t.before)),
         afterRevision: t.after === null ? null : revisionOf(new TextEncoder().encode(t.after)),
         dirty: t.dirty, saved: t.saved, verified: t.verified, added, removed, tracked,
@@ -332,14 +334,14 @@ export class ChangeJournal {
   }
 
   /** Records visible to one principal, newest first. Another principal's records do not exist for it. */
-  list(caller: string, f: { path?: string | undefined; root?: number | undefined; operationId?: string | undefined; id?: string | undefined; limit: number }): ChangeRecord[] {
+  list(caller: string, f: { path?: string | undefined; rootUri?: string | undefined; operationId?: string | undefined; id?: string | undefined; limit: number }): ChangeRecord[] {
     const out: ChangeRecord[] = [];
     for (let i = this.records.length - 1; i >= 0 && out.length < f.limit; i--) {
       const r = this.records[i]!;
       if (r.owner.caller !== caller) continue;
       if (f.id !== undefined && r.id !== f.id) continue;
       if (f.operationId !== undefined && r.operationId !== f.operationId) continue;
-      if (f.path !== undefined && !r.files.some((x) => x.path === f.path && (f.root === undefined || x.root === f.root))) continue;
+      if (f.path !== undefined && !r.files.some((x) => x.path === f.path && (f.rootUri === undefined || x.rootUri === f.rootUri))) continue;
       out.push(r);
     }
     return out;
@@ -366,20 +368,6 @@ export class ChangeJournal {
 
 // ---- capture at the editor boundary ----------------------------------------------------------------------------------
 
-export function relOf(roots: readonly WorkspaceRoot[], uri: string): { root: number; path: string } | undefined {
-  for (const r of roots) {
-    const base = r.uri.replace(/\/+$/, "") + "/";
-    if (uri.startsWith(base)) {
-      try {
-        return { root: r.index, path: decodeURIComponent(uri.slice(base.length)) };
-      } catch {
-        return undefined;
-      }
-    }
-  }
-  return undefined;
-}
-
 /** Text of a file as the editor sees it now (open buffer first, else disk); null when absent, undefined when unreadable as text. */
 async function textNow(files: FileAccess, uri: string): Promise<string | null | undefined> {
   const open = files.openDocument(uri);
@@ -400,9 +388,14 @@ async function textNow(files: FileAccess, uri: string): Promise<string | null | 
  * superseded call never enters the journal.
  */
 export function journalled(editor: EditorApi, files: FileAccess, roots: readonly WorkspaceRoot[], journal: ChangeJournal, env: ExecutionEnvelope, current: () => boolean): EditorApi {
+  /** The record key of a document: its most specific folder, by URI. */
+  const locate = (uri: string): { rootUri: string; path: string } | undefined => {
+    const best = containingRoots(roots, uri)[0];
+    return best && { rootUri: best.root.uri, path: best.rel };
+  };
   const snapshot = async (uris: string[]): Promise<Map<string, string | null | undefined>> => new Map(await Promise.all(uris.map(async (u) => [u, await textNow(files, u)] as const)));
   const transition = async (uri: string, before: string | null | undefined, outcome: DocOutcome | undefined, saved: boolean, kind?: FileKind): Promise<FileTransition | undefined> => {
-    const rel = relOf(roots, uri);
+    const rel = locate(uri);
     if (!rel || before === undefined) return undefined;
     const after = await textNow(files, uri);
     if (after === undefined) return undefined;
@@ -451,23 +444,23 @@ export function journalled(editor: EditorApi, files: FileAccess, roots: readonly
       }
     },
     async deletePath(uri, recursive) {
-      const rel = relOf(roots, uri);
+      const rel = locate(uri);
       const before = (await snapshot([uri])).get(uri);
       await editor.deletePath(uri, recursive);
       if (rel && current()) {
-        journal.forget(rel.root, rel.path);
+        journal.forget(rel.rootUri, rel.path);
         if (before !== undefined && before !== null) journal.record(env, [{ ...rel, kind: "delete", before, after: null, verified: true, dirty: false, saved: true }]);
         else if (before === null) journal.record(env, [{ ...rel, kind: "delete", before: "", after: null, verified: true, dirty: false, saved: true }]);
       }
     },
     async renamePath(from, to) {
-      const a = relOf(roots, from);
-      const b = relOf(roots, to);
+      const a = locate(from);
+      const b = locate(to);
       const text = await textNow(files, from);
       await editor.renamePath(from, to);
-      if (a && b && a.root === b.root && current()) {
+      if (a && b && a.rootUri === b.rootUri && current()) {
         if (typeof text === "string") journal.record(env, [{ ...b, kind: "rename", renamedFrom: a.path, before: text, after: text, verified: true, dirty: false, saved: true }]);
-        else journal.forget(a.root, a.path); // a directory or unreadable file moved: nothing about it is known any more
+        else journal.forget(a.rootUri, a.path); // a directory or unreadable file moved: nothing about it is known any more
       }
     },
   };
@@ -482,16 +475,23 @@ export async function changesList(a: Record<string, unknown>, c: ToolCtx, env: E
   const path = typeof a["path"] === "string" ? splitRelative(a["path"]).join("/") : undefined;
   if (a["path"] !== undefined && path === undefined) throw new ProtocolError("InvalidRequest", "path must be a string");
   const root = typeof a["root"] === "number" ? a["root"] : undefined;
+  const rootUri = root === undefined ? undefined : c.roots[root]?.uri;
+  if (root !== undefined && rootUri === undefined) throw new ProtocolError("InvalidRequest", `no workspace root at index ${root}`);
   const recs = c.changes.list(env.callerId, {
-    path, root,
+    path, rootUri,
     operationId: typeof a["operationId"] === "string" ? a["operationId"] : undefined,
     id: typeof a["id"] === "string" ? a["id"] : undefined,
     limit: clip(a["limit"], 20, 100),
   });
-  // Under a path policy a record shows only files the agent may read, and a record with none (a command ran) is not shown at all.
-  const visible = c.paths === undefined ? recs : recs.flatMap((r) => {
-    const files = r.files.filter((f) => c.paths!.allows("read", f.root, f.path.split("/")));
-    return files.length === 0 ? [] : [{ ...r, files }];
+  // A file is reported under the current index of its folder, and not at all once the folder is no longer open. Under a path
+  // policy a record shows only files the agent may read. A record left with no file is hidden; without a policy, one that
+  // never had any (a command ran) is shown.
+  const visible = recs.flatMap((r) => {
+    const files = r.files.flatMap(({ rootUri: uri, ...f }) => {
+      const at = rootIndexOf(c.roots, uri);
+      return at === undefined || (c.paths !== undefined && !c.paths.allows("read", at, f.path.split("/"))) ? [] : [{ root: at, ...f }];
+    });
+    return files.length === 0 && (r.files.length > 0 || c.paths !== undefined) ? [] : [{ ...r, files }];
   });
   const rows = visible.map((r) => ({
     id: r.id, operationId: r.operationId, tool: r.tool, at: r.at, evidence: r.evidence, state: r.state, generation: r.generation,

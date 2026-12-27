@@ -203,3 +203,8 @@ export const modeFallbacks = (): Record<string, { label: string; text: string }>
 });
 
 export const fullControlWarning = (): string => t("presentation.copy.full_control_removes_the_approval_prompts");
+/** The name of a row's workspace folder, as a list to spread into its facts; empty with one folder, which needs no name. */
+export function folderFact(roots: readonly { index: number; name: string }[] | undefined, root: number): string[] {
+  const name = roots !== undefined && roots.length > 1 ? roots.find((r) => r.index === root)?.name : undefined;
+  return name === undefined ? [] : [plain(name, 40)];
+}

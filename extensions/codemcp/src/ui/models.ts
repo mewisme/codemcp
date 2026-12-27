@@ -106,7 +106,7 @@ export interface ChangeRow {
   state: string;
   caller: string;
   agentId?: string;
-  files: { root: number; path: string; kind: string; added: number; removed: number; dirty: boolean | null; saved: boolean; verified: boolean; tracked: boolean }[];
+  files: { root: number; rootUri: string; path: string; kind: string; added: number; removed: number; dirty: boolean | null; saved: boolean; verified: boolean; tracked: boolean }[];
   filesOmitted?: number;
 }
 
@@ -130,6 +130,8 @@ export interface ChangesFacts {
   trackedLines: number;
   recent: ChangeRow[];
   drafts: DraftRow[];
+  /** The window's folders, to name the root of a row. */
+  roots?: { index: number; name: string }[];
 }
 
 /** A host capability and why it is or is not available (the gateway's tool registry stays the authority over tools). */
@@ -480,8 +482,8 @@ export function browserHealth(info: GatewayInfo | undefined): { health: Health; 
   return { health: "connected", detail: t("ui.models.camoufox_open_sessions", { sessions: info.browser?.sessions ?? 0 }) };
 }
 
-export interface SkillRow { name: string; description: string; scope: string; location: string; shadows: string[]; userInvocable: boolean; disableModelInvocation: boolean }
-export interface MemoryRow { id: string; scope: string; kind: string; text: string; source: string; principal: string; confidence: number; verified: boolean; createdAtUnixMs: number }
+export interface SkillRow { name: string; description: string; scope: string; /** Folder of a project skill in a multi-root workspace. */ root?: number; rootName?: string; location: string; shadows: string[]; userInvocable: boolean; disableModelInvocation: boolean }
+export interface MemoryRow { id: string; scope: string; kind: string; text: string; source: string; principal: string; confidence: number; verified: boolean; createdAtUnixMs: number; /** The folder whose own store holds it, and that store; absent for workspace memory. */ project?: string; store?: string }
 
 // ---------------------------------------------------------------- diagnostics
 

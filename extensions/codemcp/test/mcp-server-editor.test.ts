@@ -24,7 +24,7 @@ afterEach(() => {
 const dialogs = {} as DialogSurface;
 const spec = { transport: "stdio", command: "npx", args: ["tool@1"], cwd: "sub", note: { mine: true }, auth: { type: "env", variable: "TOOL_HOME", credentialRef: "tool" } };
 
-function setup(status = { enabled: true, trusted: true }, snapshot = () => parseSnapshot(rawSnapshot())!) {
+function setup(status = { enabled: true, trusted: true }, snapshot: () => Record<string, unknown> = () => rawSnapshot()) {
   const roots: McpRoot[] = [0, 1].map((index) => {
     const path = mkdtempSync(join(tmpdir(), "cm-mcped-"));
     dirs.push(path);
@@ -36,7 +36,7 @@ function setup(status = { enabled: true, trusted: true }, snapshot = () => parse
   const listeners = new Set<() => void>();
   const adapter = createMcpServerAdapter({
     trusted: () => status.trusted, enabled: () => status.enabled, roots: () => roots, globalDir: () => ({ dir: undefined, label: "~/.cm" }),
-    isDirty: (p) => dirty.has(p), snapshot: async () => snapshot(), sync: async () => {}, select: async () => "tool-alias", changed: () => {}, log: () => {},
+    isDirty: (p) => dirty.has(p), snapshot: async () => parseSnapshot({ roots, ...snapshot() })!, sync: async () => {}, select: async () => "tool-alias", changed: () => {}, log: () => {},
     watch: (listener) => { listeners.add(listener); return { dispose: () => { listeners.delete(listener); } }; },
   });
   const file = (i: number) => join(roots[i]!.path!, ".agents", "mcp.json");
@@ -51,9 +51,16 @@ function setup(status = { enabled: true, trusted: true }, snapshot = () => parse
   return { adapter, roots, dirty, file, read, open, changed };
 }
 
-const editTarget = (roots: McpRoot[], root: number): EditorTarget => mcpServerTarget({ id: "tool", source: { scope: "project", path: ".agents/mcp.json", pointer: "", root } }, roots)!;
+const editTarget = (roots: McpRoot[], root: number): EditorTarget => mcpServerTarget({ id: "tool", source: { scope: "project", path: ".agents/mcp.json", pointer: "", root, folder: roots[root]!.path! } }, roots)!;
 
 describe("mcp-server editor", () => {
+  it("follows the folder a server was listed from, never the folder now at its old index", () => {
+    const listed = { id: "tool", source: { scope: "project" as const, path: ".agents/mcp.json", pointer: "", root: 0, folder: "/w/front" } };
+    const at = (index: number, path: string) => ({ index, name: path, path, uri: `file://${path}` });
+    expect(mcpServerTarget(listed, [at(0, "/w/back"), at(1, "/w/front")])).toMatchObject({ root: "file:///w/front" });
+    expect(mcpServerTarget(listed, [at(0, "/w/back")])).toBeUndefined();
+  });
+
   it("keeps a draft while the file cannot be read or trust is away, and drops it once the server is gone", async () => {
     const status = { enabled: true, trusted: true };
     const s = setup(status);
@@ -113,7 +120,7 @@ describe("mcp-server editor", () => {
 
   it("asks again, writing nothing, when the server's trust is revoked after the review", async () => {
     let trust = "trusted";
-    const s = setup(undefined, () => parseSnapshot(rawSnapshot({ servers: [rawServer({ id: "tool", trust })] }))!);
+    const s = setup(undefined, () => rawSnapshot({ servers: [rawServer({ id: "tool", trust })] }));
     const { loaded, submit } = await s.open(editTarget(s.roots, 0));
     const draft = { ...loaded.draft, command: "node" };
     expect((await submit(draft, false)).type).toBe("review");

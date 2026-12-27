@@ -8,9 +8,11 @@ export interface ManageDeps {
   call(method: string, payload: Record<string, unknown>): Promise<Record<string, unknown>>;
   /** Workspace identity of this window's folders, if known. */
   identity(): string | undefined;
+  /** The open folders of a multi-root window that have memory of their own. */
+  projects(): readonly { identity: string; name: string }[];
 }
 
-type Mem = { id: string; scope: string; kind: string; text: string; source: string; principal: string; confidence: number; verified: boolean; createdAtUnixMs: number };
+type Mem = { id: string; scope: string; kind: string; text: string; source: string; principal: string; confidence: number; verified: boolean; createdAtUnixMs: number; project?: string; store?: string };
 
 const problem = (e: unknown): string => sanitizeDiagnostic(e instanceof Error ? e.message : t("common.request_failed"));
 
@@ -24,13 +26,25 @@ async function guarded(what: string, fn: () => Promise<void>): Promise<void> {
 
 /** Memory, skills and context views: everything is read from or sent to the workspace host; nothing is stored here. */
 export function registerManagement(context: vscode.ExtensionContext, d: ManageDeps): void {
-  const mem = async (method: string, args: Record<string, unknown> = {}): Promise<Record<string, unknown>> => {
+  const attached = (): string => {
     const identity = d.identity();
     if (!identity) throw new Error(t("ui.manage.this_window_is_not_attached_to"));
-    return d.call("memory.call", { identity, method, args });
+    return identity;
+  };
+
+  /** The store a new or imported memory goes to: asked only when folders have their own; `null` when the person cancels. */
+  const chooseStore = async (): Promise<string | undefined | null> => {
+    const projects = d.projects();
+    if (projects.length === 0) return undefined;
+    const pick = await vscode.window.showQuickPick([{ label: t("common.workspace"), store: undefined as string | undefined }, ...projects.map((p) => ({ label: p.name, store: p.identity as string | undefined }))], { title: t("ui.manage.which_memory") });
+    return pick ? pick.store : null;
   };
 
   const manage = async (): Promise<void> => {
+    // One workspace for the whole dialog: a folder change meanwhile must not redirect what the person chose.
+    const identity = attached();
+    const mem = (method: string, args: Record<string, unknown> = {}, project?: string): Promise<Record<string, unknown>> =>
+      d.call("memory.call", { identity, method, args, ...(project === undefined ? {} : { project }) });
     const list = (await mem("list", { limit: 100 }))["memories"] as Mem[];
     type Item = vscode.QuickPickItem & { action: "add" | "export" | "import" | "adopt" | "mem"; m?: Mem };
     const items: Item[] = [
@@ -39,15 +53,17 @@ export function registerManagement(context: vscode.ExtensionContext, d: ManageDe
       { label: t("ui.manage.cloud_download_import_memory_from_a"), action: "import" },
       { label: t("ui.manage.history_adopt_memory_from_another_workspace"), action: "adopt" },
       { label: "", kind: vscode.QuickPickItemKind.Separator, action: "mem" },
-      ...list.map((m): Item => ({ label: `${m.verified ? "$(verified)" : "$(question)"} ${m.text.replace(/\s+/g, " ").slice(0, 80)}`, description: `${m.scope} · ${m.kind}`, detail: `${m.verified ? t("ui.manage.verified_by_you") : t("ui.manage.unverified_claim_from_confidence", { source: m.source, principal: m.principal, confidence: m.confidence })} · ${new Date(m.createdAtUnixMs).toLocaleString()}`, action: "mem", m })),
+      ...list.map((m): Item => ({ label: `${m.verified ? "$(verified)" : "$(question)"} ${m.text.replace(/\s+/g, " ").slice(0, 80)}`, description: `${m.project === undefined ? "" : `${m.project} · `}${m.scope} · ${m.kind}`, detail: `${m.verified ? t("ui.manage.verified_by_you") : t("ui.manage.unverified_claim_from_confidence", { source: m.source, principal: m.principal, confidence: m.confidence })} · ${new Date(m.createdAtUnixMs).toLocaleString()}`, action: "mem", m })),
     ];
     const pick = await vscode.window.showQuickPick(items, { title: t("ui.manage.codemcp_memory_private_to_this_workspace"), placeHolder: list.length ? t("ui.manage.select_a_memory_to_edit_verify") : t("ui.manage.no_memories_yet") });
     if (!pick) return;
+    const store = pick.m ? pick.m.store : await chooseStore();
+    if (store === null) return;
     if (pick.action === "add") {
       const text = await vscode.window.showInputBox({ title: t("ui.manage.add_a_memory"), prompt: t("ui.manage.credentials_and_secrets_are_refused"), ignoreFocusOut: true });
-      if (text) await mem("save", { text, kind: "fact", confidence: 1 });
+      if (text) await mem("save", { text, kind: "fact", confidence: 1 }, store);
     } else if (pick.action === "export") {
-      const doc = await mem("export");
+      const doc = await mem("export", {}, store);
       const uri = await vscode.window.showSaveDialog({ title: t("ui.manage.export_codemcp_memory"), filters: { JSON: ["json"] }, saveLabel: t("common.export") });
       if (uri) await vscode.workspace.fs.writeFile(uri, new TextEncoder().encode(JSON.stringify(doc, null, 2)));
     } else if (pick.action === "import") {
@@ -59,7 +75,7 @@ export function registerManagement(context: vscode.ExtensionContext, d: ManageDe
       const doc = JSON.parse(new TextDecoder().decode(bytes)) as unknown;
       const ok = await confirmPick(t("ui.manage.import_memories_into_this_workspace"), t("ui.manage.entries_are_re_checked_credentials_are"), t("ui.manage.import"));
       if (ok) {
-        const r = await mem("import", { document: doc });
+        const r = await mem("import", { document: doc }, store);
         void vscode.window.showInformationMessage(t("ui.manage.codemcp_imported_memories_skipped", { imported: String(r["added"]), skipped: String(r["skipped"]) }));
       }
     } else if (pick.action === "adopt") {
@@ -68,7 +84,7 @@ export function registerManagement(context: vscode.ExtensionContext, d: ManageDe
       if (!file) return;
       const ok = await confirmPick(t("ui.manage.copy_durable_memories_from_that_database"), t("ui.manage.the_other_database_is_only_read"), t("ui.manage.adopt"));
       if (ok) {
-        const r = await mem("adopt", { path: file.fsPath });
+        const r = await mem("adopt", { path: file.fsPath }, store);
         void vscode.window.showInformationMessage(t("ui.manage.codemcp_adopted_memories_skipped", { adopted: String(r["added"]), skipped: String(r["skipped"]) }));
       }
     } else if (pick.m) {
@@ -77,19 +93,19 @@ export function registerManagement(context: vscode.ExtensionContext, d: ManageDe
       const verifyLabel = t("ui.manage.verify_as_correct");
       const deleteLabel = t("ui.manage.delete");
       const act = await vscode.window.showQuickPick([m.verified ? editLabel : verifyLabel, ...(m.verified ? [] : [editLabel]), deleteLabel], { title: m.text.slice(0, 80) });
-      if (act === verifyLabel) await mem("update", { id: m.id, verified: true, confidence: 1 });
+      if (act === verifyLabel) await mem("update", { id: m.id, verified: true, confidence: 1 }, store);
       else if (act === editLabel) {
         const text = await vscode.window.showInputBox({ title: t("ui.manage.edit_memory_your_edit_makes_it"), value: m.text, ignoreFocusOut: true });
-        if (text && text !== m.text) await mem("update", { id: m.id, text, verified: true, confidence: 1 });
-      } else if (act === deleteLabel) await mem("delete", { id: m.id });
+        if (text && text !== m.text) await mem("update", { id: m.id, text, verified: true, confidence: 1 }, store);
+      } else if (act === deleteLabel) await mem("delete", { id: m.id }, store);
     }
   };
 
   const skills = async (): Promise<void> => {
     const r = await d.call("skills.list", {});
-    const list = r["skills"] as { name: string; description: string; scope: string; location: string; shadows: string[]; userInvocable: boolean; disableModelInvocation: boolean }[];
+    const list = r["skills"] as { name: string; description: string; scope: string; rootName?: string; location: string; shadows: string[]; userInvocable: boolean; disableModelInvocation: boolean }[];
     const problems = r["problems"] as { location: string; reason: string }[];
-    const items: vscode.QuickPickItem[] = list.map((s) => ({ label: `$(book) ${s.name}`, description: `${s.scope} · ${s.location}${s.userInvocable ? "" : ` · ${t("ui.manage.hidden_from_menu")}`}${s.disableModelInvocation ? ` · ${t("ui.manage.manual_only")}` : ""}`, detail: `${s.description}${s.shadows.length ? `\n${t("ui.manage.hides_hides", { hides: s.shadows.join(", ") })}` : ""}` }));
+    const items: vscode.QuickPickItem[] = list.map((s) => ({ label: `$(book) ${s.name}`, description: `${s.scope} · ${s.rootName === undefined ? "" : `${s.rootName} · `}${s.location}${s.userInvocable ? "" : ` · ${t("ui.manage.hidden_from_menu")}`}${s.disableModelInvocation ? ` · ${t("ui.manage.manual_only")}` : ""}`, detail: `${s.description}${s.shadows.length ? `\n${t("ui.manage.hides_hides", { hides: s.shadows.join(", ") })}` : ""}` }));
     for (const p of problems) items.push({ label: `$(warning) ${p.location}`, description: t("ui.manage.not_loaded"), detail: p.reason });
     await vscode.window.showQuickPick(items, { title: t("ui.manage.codemcp_skills_project_overrides_personal_the"), placeHolder: items.length ? t("ui.manage.skills_found") : t("ui.manage.no_skills_found_in_github_skills") });
   };

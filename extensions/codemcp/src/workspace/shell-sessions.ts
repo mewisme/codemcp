@@ -1,5 +1,5 @@
 /**
- * Persistent embedded shell sessions: one worker process per (caller, workspace activation, root, session name) that
+ * Persistent embedded shell sessions: one worker process per (caller, workspace activation, root folder, session name) that
  * keeps its bash state (variables, functions, working directory) across `run_command` calls.
  *
  * A session belongs to the caller that created it and to the activation it was created in; a different caller or a later
@@ -22,7 +22,8 @@ const DEFAULT_IDLE_MS = 15 * 60_000;
 export interface SessionKey {
   caller: string;
   generation: number;
-  root: number;
+  /** URI of the workspace folder the session was opened in: never its index, which another folder may take over. */
+  rootUri: string;
   name: string;
 }
 
@@ -42,7 +43,7 @@ interface Cell {
   end(reason: Error | undefined): void;
 }
 
-const keyOf = (k: SessionKey): string => JSON.stringify([k.caller, k.generation, k.root, k.name]);
+const keyOf = (k: SessionKey): string => JSON.stringify([k.caller, k.generation, k.rootUri, k.name]);
 /** The structured owner of a session: its caller and activation, never a prefix of the serialised key. */
 const ownerOf = (k: SessionKey): string => JSON.stringify([k.caller, k.generation]);
 const noop = (): void => undefined;

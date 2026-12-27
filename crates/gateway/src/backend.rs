@@ -162,7 +162,14 @@ impl HubBackend {
         tool: &ToolDef,
         args: Value,
     ) -> Result<ExecutionEnvelope, ProtocolError> {
-        self.bind_named(ctx, &tool.name, tool.category, args)
+        let mut env = self.bind_named(ctx, &tool.name, tool.category, args)?;
+        if !tool.is_dynamic() && crate::roots::takes_root(&tool.input_schema) {
+            crate::roots::resolve(env.roots.as_ref(), env.category, &mut env.args)?;
+        }
+        if !tool.is_dynamic() && crate::roots::is_store_tool(&tool.name) {
+            crate::roots::check_project(env.roots.as_ref(), &env.args)?;
+        }
+        Ok(env)
     }
 
     fn bind_named(
@@ -208,6 +215,7 @@ impl HubBackend {
             )
         };
         let args_for_deadline = args.clone();
+        let roots = self.hub.root_binding(&window);
         Ok(ExecutionEnvelope {
             request_id: sanitize_id(&ctx.request_id, &self.next("req")),
             operation_id: self.next("op"),
@@ -230,6 +238,7 @@ impl HubBackend {
             parent_operation_id: None,
             path_policy: None,
             context_filter: None,
+            roots,
         })
     }
 
@@ -296,6 +305,14 @@ impl HubBackend {
             Some(r) => r.summary(&env.args)?,
             None => summary(&env.tool, &env.args, self.reviewers()),
         };
+        if route.is_none()
+            && (crate::tools::TOOLS_TAKING_ROOT.contains(env.tool.as_str())
+                || crate::roots::is_store_tool(&env.tool))
+            && let Some(root) = crate::roots::label(env)
+        {
+            lines.truncate(19);
+            lines.insert(0, root);
+        }
         if let Some(id) = &env.parent_operation_id {
             // The page shows what the person is deciding: this is a separate decision from the one that let the code
             // run, and the code can never have it made for it.
@@ -387,7 +404,16 @@ impl HubBackend {
                         "the active workspace changed before this call was approved; nothing ran",
                     ),
                 },
-                _ => std::future::pending().await,
+                // A prompt whose target folders moved is taken down, not left to be answered.
+                _ => {
+                    while !self.roots_changed(env) {
+                        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                    }
+                    ProtocolError::new(
+                        ErrorCode::WorkspaceChanged,
+                        "the workspace folders changed before this call was approved; nothing ran",
+                    )
+                }
             }
         };
         let _attention = self
@@ -456,14 +482,25 @@ impl HubBackend {
         }
     }
 
+    /// Whether the folders of the call's window are no longer the ones it was admitted against.
+    fn roots_changed(&self, env: &ExecutionEnvelope) -> bool {
+        env.roots.as_ref().is_some_and(|bound| {
+            self.hub
+                .root_binding(&env.window_instance_id)
+                .is_none_or(|live| live.topology != bound.topology)
+        })
+    }
+
     /// Resolves when the workspace activation the call is bound to is no longer the active one.
     async fn lease_moved(&self, env: &ExecutionEnvelope) {
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-            if self.hub.lease().is_ok_and(|l| {
-                l.state != State::Active
-                    || u64::try_from(l.generation).ok() != Some(env.activation_generation)
-            }) {
+            if self.roots_changed(env)
+                || self.hub.lease().is_ok_and(|l| {
+                    l.state != State::Active
+                        || u64::try_from(l.generation).ok() != Some(env.activation_generation)
+                })
+            {
                 return;
             }
         }
@@ -1001,6 +1038,13 @@ impl HubBackend {
                     env.deadline_unix_ms = env.deadline_unix_ms.min(p.deadline_unix_ms);
                 }
             }
+            // Folders reordered or replaced while the call waited: it was shown for another mapping.
+            if self.roots_changed(&env) {
+                return Err(ProtocolError::new(
+                    ErrorCode::WorkspaceChanged,
+                    "the workspace folders changed before this call was dispatched; nothing ran",
+                ));
+            }
             // The wait for approval is an await: a deactivation may have started meanwhile, and a call approved before
             // it must not slip in after its fence went up.
             if tool.category.is_effectful()
@@ -1474,6 +1518,19 @@ impl HubBackend {
                     tool.category.as_str()
                 ),
             ));
+        }
+        // A call of a cell means the folder its `execute` runs in, unless it names another one.
+        if !tool.is_dynamic()
+            && crate::roots::takes_root(&tool.input_schema)
+            && let Some((root_id, topology)) = &parent.root
+            && let Some(o) = args.as_object_mut()
+            && !o.contains_key("rootId")
+        {
+            if o.contains_key("root") {
+                o.entry("rootTopology").or_insert_with(|| json!(topology));
+            } else {
+                o.insert("rootId".to_owned(), json!(root_id));
+            }
         }
         registry
             .validate(name, &args)

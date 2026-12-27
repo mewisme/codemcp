@@ -36,7 +36,7 @@ interface RunOpts {
 }
 
 function run(m: EvalManager, e: ExecutionEnvelope, args: Record<string, unknown>, o: RunOpts = {}): Promise<EvalOutput> {
-  const call: EvalCall = { env: e, args: parseEvalArgs(args), cwd: o.cwd ?? base, signal: o.signal ?? new AbortController().signal, isCurrent: o.isCurrent ?? (() => true), artifacts: "store" in o ? o.store : artifacts };
+  const call: EvalCall = { env: e, args: parseEvalArgs(args), cwd: o.cwd ?? base, rootUri: o.cwd ?? base, signal: o.signal ?? new AbortController().signal, isCurrent: o.isCurrent ?? (() => true), artifacts: "store" in o ? o.store : artifacts };
   return m.run(call);
 }
 
@@ -44,7 +44,7 @@ const py1 = (m: EvalManager, e: ExecutionEnvelope, ...ops: Op[]) => run(m, e, { 
 const js1 = (m: EvalManager, e: ExecutionEnvelope, ...ops: Op[]) => run(m, e, { language: "js", code: cell(...ops) });
 const sel = (language: "py" | "js", sessionId = "default", root = 0) => {
   const s = parseSelector({ language, sessionId, root }, true);
-  return { ...s, runtime: s.runtime! };
+  return { ...s, runtime: s.runtime!, rootUri: base };
 };
 /** Polls for a condition (never a guessed delay). */
 async function until(p: () => boolean, what = "the condition"): Promise<void> {
@@ -224,7 +224,7 @@ describe("owners and sessions", () => {
     await run(m, env(), { language: "py", code: cell({ set: ["r", 1] }), root: 0 });
     const other = await run(m, env(), { language: "py", code: cell({ get: "r" }), root: 1 }, { cwd: join(base, "r1") });
     expect(other.stdout).toBe("r=null\n");
-    expect(m.sessions(env()).map((s) => s.root).sort()).toEqual([0, 1]);
+    expect(m.sessions(env()).map((s) => s.rootUri).sort()).toEqual([base, join(base, "r1")].sort());
     expect(py.kernels.at(-1)!.spec.cwd).toBe(join(base, "r1"));
   });
 

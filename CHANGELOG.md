@@ -4,6 +4,11 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 
 ## Unreleased
 
+### Fixed
+
+- **Multi-root: a reorder or replacement of folders could move a call to another project**: calls, approvals and session grants are bound to the folders they were admitted against and fail when those change; shell and eval sessions, processes, test reports, commit plans, drafts, recorded changes and diffs keep their folder instead of its index; a commit plan or draft cannot apply to another checkout.
+- **Multi-root: nested folders** are reported consistently relative to the folder asked about, and a path policy applies through every folder containing a file.
+
 ### Changed
 
 - **Forms open in their own editor tabs**: Bearer tokens, endpoint profiles, custom gateways, model details, model routing, the Cloudflare Named Tunnel, OAuth connector clients and MCP servers are each edited in a tab instead of inline forms and chains of prompts. Nothing is written until you press the tab's button or Ctrl+S (Cmd+S); Auto Save and Save All apply nothing. Risky changes show what is in use and what is proposed before a separate confirmation, secrets are asked in masked dialogs, and if the saved values changed meanwhile the tab compares them instead of overwriting.
@@ -11,8 +16,17 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 - **One place for OpenAI and Local MCP fields**: Settings shows their values and leads to Connections, where they are edited.
 - **Vietnamese** text across the extension and Telegram was rewritten for developers; terms such as workspace, endpoint, profile, token and agent stay in English.
 - **Focus ring**: every page, form, dialog and menu draws the same single ring in the CodeMCP accent; high-contrast and forced-colour themes use their own focus colour.
+- **Multi-root workspaces: writes and commands name their folder**: with several folders open, a call that writes, executes or controls a session must pass `rootId` (from `workspace_info`), or `root` with `rootTopology`; a bare index or nothing is refused. Reads without a selector still use folder 0. Code running in `execute` inherits the folder of the call.
+- **Multi-root MCP server aliases**: when folders define the same server id, every folder's copy gets a suffix derived from its path (folder 0 no longer keeps the bare id), so reordering folders does not move an alias to another project.
+- **`project_context` and skills in multi-root workspaces**: sources are labelled by folder and share the budget; a project skill name defined by several folders needs `root` or `rootId`.
+- **`get_diagnostics` with `root`** and no path returns only that folder's diagnostics.
 
 ### Added
+
+- **Stable root ids** in `workspace_info` (`id`, `rootTopology`), shown by name in approval prompts and the Control Center.
+- **Per-folder path policy**: `policy.paths.roots` confines a managed agent differently in each folder.
+- **Project stores**: memory and plan tools accept `project` to use the store one folder has when opened alone.
+- **Git resources per folder**: `codemcp://git/roots/{rootId}/diff`, `/status` and `/commits/{sha}`.
 
 - **Upstream MCP servers**: CodeMCP can connect to MCP 2026-07-28 servers defined in `mcp.json` under `.agents`, `.cm` and `~/.cm` (STDIO and Streamable HTTP, older protocol versions are refused). A server does nothing until you trust its exact definition; its tools appear as `mcp__<server>_<tool>` in direct and code mode and go through the same approval, audit and call history as built-in tools. A call whose outcome cannot be known is reported as unknown and never retried. Upstream resources and prompts, OAuth sign-in and per-spawn delegation to managed agents are included.
 - **Capabilities page**: the Control Center adds, imports, trusts, connects and signs in to MCP servers, lists their tools, picks a profile, searches the MCP Registry and applies bundles. The former Tools & data "Capabilities" page is now "Runtime features". **Capabilities: Exclude .cm from Git** keeps project-local definitions private.

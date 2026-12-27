@@ -112,6 +112,14 @@ pub(crate) fn root_fits(scope: Scope, root: Option<u32>, roots: u32) -> bool {
 ///
 /// The result depends only on the set of files, not on their order.
 pub fn resolve(files: &[SourceFile], roots: u32) -> Resolution {
+    let folders: Vec<String> = (0..roots).map(|i| i.to_string()).collect();
+    resolve_in(files, &folders)
+}
+
+/// [`resolve`] for a window whose folders are named: `folders[i]` identifies folder `i` whatever its
+/// position, and is what a duplicated server alias is suffixed with.
+pub fn resolve_in(files: &[SourceFile], folders: &[String]) -> Resolution {
+    let roots = u32::try_from(folders.len()).unwrap_or(u32::MAX);
     let mut ordered: Vec<&SourceFile> = files.iter().collect();
     ordered.sort_by(|a, b| {
         (a.scope, a.root, &a.path, &a.content).cmp(&(b.scope, b.root, &b.path, &b.content))
@@ -181,7 +189,7 @@ pub fn resolve(files: &[SourceFile], roots: u32) -> Resolution {
         }
     }
 
-    let servers = merge(&layers, roots, &mut sink);
+    let servers = merge(&layers, folders, &mut sink);
     let definitions = definitions::resolve(&candidates, roots, defaults, &mut sink);
 
     let mut diagnostics = sink.0;
@@ -457,7 +465,12 @@ struct Entry<'a> {
     shadowed: BTreeSet<&'a Provenance>,
 }
 
-fn merge(layers: &BTreeMap<LayerKey, Layer>, roots: u32, sink: &mut Sink) -> Vec<ResolvedServer> {
+fn merge(
+    layers: &BTreeMap<LayerKey, Layer>,
+    folders: &[String],
+    sink: &mut Sink,
+) -> Vec<ResolvedServer> {
+    let roots = u32::try_from(folders.len()).unwrap_or(u32::MAX);
     let mut entries: BTreeMap<(&str, Option<u32>), Entry> = BTreeMap::new();
     let mut known: BTreeSet<&str> = BTreeSet::new();
     for layer in layers.values() {
@@ -567,7 +580,7 @@ fn merge(layers: &BTreeMap<LayerKey, Layer>, roots: u32, sink: &mut Sink) -> Vec
         );
     }
     let entries: Vec<_> = entries.into_iter().take(MAX_SERVERS).collect();
-    let aliases = aliases(entries.iter().map(|(key, _)| *key));
+    let aliases = aliases(entries.iter().map(|(key, _)| *key), folders);
     entries
         .into_iter()
         .zip(aliases)
@@ -588,17 +601,26 @@ fn merge(layers: &BTreeMap<LayerKey, Layer>, roots: u32, sink: &mut Sink) -> Vec
         .collect()
 }
 
-/// Unique aliases for keys sorted by `(id, root)`: the first of an id keeps it, the next ones get
-/// `-r<root>`.
-fn aliases<'a>(keys: impl Iterator<Item = (&'a str, Option<u32>)> + Clone) -> Vec<String> {
+/// Unique aliases for keys sorted by `(id, root)`. An id that several entries carry is suffixed
+/// `-r<folder>` for every folder's entry (the shared one keeps the plain id), so an alias never
+/// moves to another folder when the folders are reordered.
+fn aliases<'a>(
+    keys: impl Iterator<Item = (&'a str, Option<u32>)> + Clone,
+    folders: &[String],
+) -> Vec<String> {
     let mut taken: BTreeSet<String> = keys.clone().map(|(id, _)| id.to_owned()).collect();
-    let mut previous = None;
+    let mut count: BTreeMap<&str, usize> = BTreeMap::new();
+    for (id, _) in keys.clone() {
+        *count.entry(id).or_default() += 1;
+    }
     keys.map(|(id, root)| {
-        if previous != Some(id) {
-            previous = Some(id);
+        let Some(root) = root.filter(|_| count[id] > 1) else {
             return id.to_owned();
-        }
-        let mut suffix = format!("-r{}", root.unwrap_or(0));
+        };
+        let folder = folders
+            .get(root as usize)
+            .map_or_else(|| root.to_string(), Clone::clone);
+        let mut suffix = format!("-r{folder}");
         let mut attempt = 1;
         loop {
             let stem = &id[..id.len().min(32usize.saturating_sub(suffix.len()))];
@@ -607,7 +629,7 @@ fn aliases<'a>(keys: impl Iterator<Item = (&'a str, Option<u32>)> + Clone) -> Ve
                 return alias;
             }
             attempt += 1;
-            suffix = format!("-r{}-{attempt}", root.unwrap_or(0));
+            suffix = format!("-r{folder}-{attempt}");
         }
     })
     .collect()

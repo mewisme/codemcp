@@ -399,7 +399,8 @@ impl Capabilities {
             })
             .filter_map(|r| {
                 let rule = r.value.as_ref()?;
-                Some(json!({"name": r.name, "scope": r.source.scope, "path": r.source.path, "text": rule.body}))
+                let folder = r.root.and_then(|i| super::root_path(&snap.roots, i));
+                Some(json!({"name": r.name, "scope": r.source.scope, "path": r.source.path, "text": rule.body, "folder": folder}))
             })
             .collect();
         let agents: Vec<Value> = snap

@@ -33,6 +33,8 @@ export interface ReviewModel {
   lint: PlanLint;
   /** The revision approved before, to compare with. */
   previous?: { revision: number; body: string; ledgerHash: string };
+  /** The folder whose own store holds the plan. */
+  project?: string;
   /** Why the page was opened again (the plan changed while it was open). */
   notice?: string;
   /** The plan-mode session that submitted the plan, when it is listed now and still planning: Approve can end its Plan Mode. */
@@ -43,7 +45,7 @@ export function reviewModel(detail: PlanDetail, identity: string, workspaceLabel
   const r = detail.read;
   const prev = detail.approved && detail.approved.revision !== r.revision ? { revision: detail.approved.revision, body: detail.approved.body, ledgerHash: detail.approved.ledgerHash } : undefined;
   return {
-    identity, workspaceLabel, planId: r.plan.planId, title: r.plan.title, status: r.plan.status, revision: r.revision, ledgerVersion: r.ledgerVersion, bodyHash: r.bodyHash, ledgerHash: r.ledgerHash,
+    identity, workspaceLabel, ...(r.plan.project !== undefined ? { project: r.plan.project } : {}), planId: r.plan.planId, title: r.plan.title, status: r.plan.status, revision: r.revision, ledgerVersion: r.ledgerVersion, bodyHash: r.bodyHash, ledgerHash: r.ledgerHash,
     bodyBytes: r.bodyBytes, author: r.author, body: r.body, ledger: r.ledger, lint: detail.lint, ...(prev ? { previous: prev } : {}), ...(notice !== undefined ? { notice } : {}),
     ...(endHandle !== undefined ? { endSession: { handle: endHandle } } : {}),
   };
@@ -136,6 +138,7 @@ export function reviewView(m: ReviewModel): DecisionView {
   const facts: FactView[] = [
     { label: t("ui.plans_review.plan"), value: `${m.title} (${m.planId})`, strong: true },
     { label: t("common.workspace"), value: m.workspaceLabel },
+    ...(m.project !== undefined ? [{ label: t("ui.approval_preview.workspace_folder"), value: m.project, strong: true }] : []),
     { label: t("ui.plans_review.status"), value: m.status },
     { label: t("ui.plans_review.revision"), value: `${m.revision}` },
     { label: t("ui.plans_review.ledger_version"), value: `${m.ledgerVersion}` },

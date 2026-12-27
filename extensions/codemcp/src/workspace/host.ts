@@ -7,6 +7,7 @@ import {
 import { CATALOG, type MemoryHandle, type ToolCtx } from "./catalog.js";
 import { callPlan, requirePlans, type PlanHandle } from "./plans.js";
 import { assertPathClass, confineToolCtx } from "./pathpolicy.js";
+import { assertRootBinding, rootIndexOf } from "./roots.js";
 import type { AgentEngineHandle } from "./native.js";
 import { ContextCache, buildContext, scanMemoryRules, type SourceId } from "./context.js";
 import { discoverSkills } from "./skills.js";
@@ -447,13 +448,21 @@ export class WorkspaceHost {
    */
   private inspectChanges(): Record<string, unknown> {
     this.requireTrusted();
-    const records = this.changes.all().slice(-50).reverse().map((r) => ({
-      id: r.id, tool: r.tool, at: r.at, evidence: r.evidence, state: r.state, caller: r.owner.caller,
-      ...(r.owner.agentId !== undefined ? { agentId: r.owner.agentId } : {}),
-      files: r.files.slice(0, 30).map((f) => ({ root: f.root, path: f.path, kind: f.kind, added: f.added, removed: f.removed, dirty: f.dirty, saved: f.saved, verified: f.verified, tracked: f.tracked })),
-      ...(r.files.length > 30 ? { filesOmitted: r.files.length - 30 } : {}),
-    }));
-    return { ...this.changes.overview(), recent: records, drafts: this.drafts.overview(), roots: this.deps.facts.workspaceRoots().map((r) => ({ index: r.index, name: r.name })) };
+    const open = this.deps.facts.workspaceRoots();
+    const records = this.changes.all().slice(-50).reverse().map((r) => {
+      // Files of a folder that is no longer open are not listed: there is nothing their comparison could open.
+      const files = r.files.flatMap((f) => {
+        const root = rootIndexOf(open, f.rootUri);
+        return root === undefined ? [] : [{ root, rootUri: f.rootUri, path: f.path, kind: f.kind, added: f.added, removed: f.removed, dirty: f.dirty, saved: f.saved, verified: f.verified, tracked: f.tracked }];
+      });
+      return {
+        id: r.id, tool: r.tool, at: r.at, evidence: r.evidence, state: r.state, caller: r.owner.caller,
+        ...(r.owner.agentId !== undefined ? { agentId: r.owner.agentId } : {}),
+        files: files.slice(0, 30),
+        ...(files.length > 30 ? { filesOmitted: files.length - 30 } : {}),
+      };
+    });
+    return { ...this.changes.overview(), recent: records, drafts: this.drafts.overview(open), roots: open.map((r) => ({ index: r.index, name: r.name })) };
   }
 
   /** Facts for the Runtimes & Assets page (see runtimes.ts). */
@@ -503,9 +512,10 @@ export class WorkspaceHost {
 
   private async skillsList(): Promise<Record<string, unknown>> {
     this.requireTrusted();
-    const roots = this.deps.facts.workspaceRoots().map((r) => ({ index: r.index, path: r.scheme === "file" ? fileURLToPath(r.uri) : undefined }));
+    const folders = this.deps.facts.workspaceRoots();
+    const roots = folders.map((r) => ({ index: r.index, path: r.scheme === "file" ? fileURLToPath(r.uri) : undefined }));
     const { skills, problems } = await discoverSkills(roots, this.deps.home, this.deps.capabilitiesEnabled?.());
-    return { skills: skills.map((s) => ({ name: s.name, description: s.description, scope: s.scope, root: s.root, location: s.location, userInvocable: s.userInvocable, disableModelInvocation: s.disableModelInvocation, shadows: s.shadows })), problems };
+    return { skills: skills.map((s) => ({ name: s.name, description: s.description, scope: s.scope, root: s.root, location: s.location, userInvocable: s.userInvocable, disableModelInvocation: s.disableModelInvocation, shadows: s.shadows, ...(s.root !== undefined && folders.length > 1 ? { rootName: folders.find((r) => r.index === s.root)?.name } : {}) })), problems };
   }
 
   private applyCapabilities(p: Record<string, unknown>): Record<string, unknown> {
@@ -566,6 +576,7 @@ export class WorkspaceHost {
     if (env.tool !== "workspace_info" && !entry) throw new ProtocolError("UnsupportedCapability", "tool is not available");
     const category: Category = env.tool === "workspace_info" ? "read" : entry!.category;
     if (category !== env.category) throw new ProtocolError("InvalidRequest", "category does not match the tool");
+    assertRootBinding(env, this.deps.facts.workspaceRoots());
     // A path policy confines only tools that declare it; everything else (and any tool without a class) is refused before it runs.
     assertPathClass(env.tool, entry === undefined ? "pure" : entry.pathClass, env);
     // Declared capability: only workspace_info works in an untrusted workspace.
@@ -612,6 +623,13 @@ export class WorkspaceHost {
     return env === undefined ? ctx : confineToolCtx(ctx, env, this.deps.native.api?.PathPolicy, this.deps.facts.platform);
   }
 
+  /** The window's folders changed: anything cached about the old list is dropped (parsed files are keyed by root index). */
+  foldersChanged(): void {
+    this.problems.clear(); // stored problems name files of the folders that were open when they were captured
+    this.cache.clear();
+    this.astCache = undefined;
+  }
+
   /** The activation's parse cache (created on first use; dropped with the activation). Never shared across activations. */
   private parseCache(): AstCacheHandle | undefined {
     const api = this.deps.native.api;
@@ -638,7 +656,11 @@ export class WorkspaceHost {
       native: this.deps.native.state,
       workspaceIdentity: env.workspaceIdentity,
       generation: env.activationGeneration,
-      roots: this.deps.facts.workspaceRoots(),
+      roots: this.deps.facts.workspaceRoots().map((r) => {
+        const id = env.roots?.ids[r.index];
+        return id === undefined ? r : { ...r, id };
+      }),
+      ...(env.roots !== undefined ? { rootTopology: env.roots.topology } : {}),
       projectContext: { call: "project_context {\"mode\":\"manifest\"}, then include instructions and memory for the project rules", memoryRules: found?.verified.length ?? 0, memoryNotes: found?.pendingTotal ?? 0 },
     };
     return { content: [{ type: "text", text: JSON.stringify(info, null, 2) }], structuredContent: info as unknown as Record<string, unknown> };

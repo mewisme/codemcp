@@ -16,7 +16,7 @@ import { kernelEnv } from "./env.js";
 import type { CellBridge, ToolBridge } from "./bridge.js";
 import { LIMITS, OutputCollector, type Chunk, type OutDisplay } from "./output.js";
 import { KernelRegistry, RunSlots, type ActiveCell, type Kernel } from "./registry.js";
-import { Tombstones, ownerKey, ownerOf, sessionKey, type EvalArgs, type Owner, type Selector, type SessionRef } from "./sessions.js";
+import { Tombstones, ownerKey, ownerOf, sessionKey, type EvalArgs, type BoundSelector, type Owner, type SessionRef } from "./sessions.js";
 import { runtimeOf, type BackendStatus, type CellState, type EvalBackend, type EvalCellResult, type EvalRuntime, type KernelEvents, type KernelHandle } from "./types.js";
 
 export interface EvalLimits {
@@ -58,6 +58,8 @@ export interface EvalCall {
   args: EvalArgs;
   /** Absolute directory of the requested workspace root, resolved by the host. */
   cwd: string;
+  /** URI of that folder: what the session's kernel is bound to. */
+  rootUri: string;
   /** Lifetime of the call: the deadline, a cancellation or the end of the lease aborts it. */
   signal: AbortSignal;
   /** Whether the call still belongs to the active workspace activation. */
@@ -105,7 +107,7 @@ export interface EvalOutput {
 export interface SessionInfo {
   sessionId: string;
   runtime: EvalRuntime;
-  root: number;
+  rootUri: string;
   kernelId: string;
   state: Kernel["state"];
   persistent: boolean;
@@ -277,7 +279,7 @@ export class EvalManager {
     const owner = ownerOf(env);
     await this.rollover(owner);
     live();
-    const ref: SessionRef = { runtime, sessionId: args.persistent ? (args.sessionId as string) : `${THROWAWAY}-${hex(6)}`, root: args.root };
+    const ref: SessionRef = { runtime, sessionId: args.persistent ? (args.sessionId as string) : `${THROWAWAY}-${hex(6)}`, rootUri: call.rootUri };
     const kernel = await this.acquire(call, owner, ref, live);
     if (job) job.kernel = kernel;
     if (kernel.queued >= this.limits.maxQueuedPerKernel) throw new ProtocolError("RateLimited", `this session already has ${this.limits.maxQueuedPerKernel} cells waiting; wait for them or interrupt the running one`);
@@ -768,7 +770,7 @@ export class EvalManager {
     return {
       sessionId: k.persistent ? k.session.sessionId : THROWAWAY,
       runtime: k.runtime,
-      root: k.session.root,
+      rootUri: k.session.rootUri,
       kernelId: k.id,
       state: k.state,
       persistent: k.persistent,
@@ -786,8 +788,8 @@ export class EvalManager {
   }
 
   /** One of the caller's sessions, or undefined (also for another owner's: nothing says it exists). */
-  session(env: ExecutionEnvelope, sel: Selector): SessionInfo | undefined {
-    const k = sel.runtime === undefined ? undefined : this.registry.find(ownerOf(env), { runtime: sel.runtime, sessionId: sel.sessionId, root: sel.root });
+  session(env: ExecutionEnvelope, sel: BoundSelector): SessionInfo | undefined {
+    const k = sel.runtime === undefined ? undefined : this.registry.find(ownerOf(env), { runtime: sel.runtime, sessionId: sel.sessionId, rootUri: sel.rootUri });
     return k && k.state !== "disposing" ? this.info(k) : undefined;
   }
 
@@ -839,16 +841,16 @@ export class EvalManager {
     return { kernels: this.registry.live(), runningCells: this.slots.active, waitingForSlot: this.slots.waiting };
   }
 
-  async interrupt(env: ExecutionEnvelope, sel: Selector & { runtime: EvalRuntime }): Promise<StopOutcome & { found: boolean }> {
-    const k = this.registry.find(ownerOf(env), { runtime: sel.runtime, sessionId: sel.sessionId, root: sel.root });
+  async interrupt(env: ExecutionEnvelope, sel: BoundSelector & { runtime: EvalRuntime }): Promise<StopOutcome & { found: boolean }> {
+    const k = this.registry.find(ownerOf(env), { runtime: sel.runtime, sessionId: sel.sessionId, rootUri: sel.rootUri });
     if (!k || k.state === "disposing") return { found: false, stopped: false, outcome: "ended" };
     return { found: true, ...(await this.stopOutcome(k, "interrupted")) };
   }
 
   /** Fresh globals for one of the caller's sessions: the running cell stops, waiting cells are dropped, then the kernel restarts empty. */
-  async reset(env: ExecutionEnvelope, sel: Selector & { runtime: EvalRuntime }): Promise<StopOutcome & { found: boolean }> {
+  async reset(env: ExecutionEnvelope, sel: BoundSelector & { runtime: EvalRuntime }): Promise<StopOutcome & { found: boolean }> {
     const owner = ownerOf(env);
-    const ref = { runtime: sel.runtime, sessionId: sel.sessionId, root: sel.root };
+    const ref = { runtime: sel.runtime, sessionId: sel.sessionId, rootUri: sel.rootUri };
     this.tombstones.take(sessionKey(owner, ref));
     const k = this.registry.find(owner, ref);
     if (!k || k.state === "disposing") return { found: false, stopped: false, outcome: "ended" };

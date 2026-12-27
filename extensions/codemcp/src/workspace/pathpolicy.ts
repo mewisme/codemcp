@@ -1,4 +1,4 @@
-import { ProtocolError, type ExecutionEnvelope, type WorkspaceRoot } from "@codemcp/protocol";
+import { MAX_POLICY_LAYERS, ProtocolError, type ExecutionEnvelope, type PolicySpec, type RootBinding, type WorkspaceRoot } from "@codemcp/protocol";
 import type { ToolCtx } from "./catalog.js";
 import type { EditorApi, FileEdit, Loc } from "./editor-api.js";
 import type { FileAccess } from "./files.js";
@@ -16,6 +16,9 @@ import { canonicalSegments } from "./fsguard.js";
  * (symlinks and junctions resolved, nearest existing ancestor for a path that does not exist yet); both must be allowed and
  * the canonical location must be inside the canonical root. A denial is always the same error and never carries the policy,
  * the pattern that matched or an absolute path.
+ *
+ * Folders: every folder has its own matcher (the policy's lists plus its `roots` entry), and a path must pass the matcher of
+ * EVERY folder that contains it, relative to that folder, so a nested or overlapping folder cannot widen access.
  *
  * Not confined: a tool that runs code (commands, eval, tests, debug, processes) reaches files
  * by means no matcher can follow, so it is `unconfinable`; open-editor-buffer reads are judged lexically (the callers reach
@@ -59,36 +62,72 @@ interface Located {
   segs: string[];
 }
 
+/** One folder's policy: all of these must allow (the native matcher takes a limited number of layers each). */
+export type RootMatcher = readonly PathMatcher[];
+
+/** The decoded segments of a folder URI, scheme and authority included, for containment between folders. */
+function uriParts(uri: string, fold: (s: string) => string): string[] {
+  return uri.replace(/\/+$/, "").split("/").map((p) => {
+    try {
+      return fold(decodeURIComponent(p));
+    } catch {
+      return fold(p);
+    }
+  });
+}
+
 /** The checks of one call. Everything is derived from the compiled matcher; nothing is cached across calls. */
 export class PathGuard implements PathFilter {
   private rootReal = new Map<number, Promise<string | undefined>>();
+  private readonly fold: (s: string) => string;
+  private readonly parts: string[][];
 
-  constructor(private readonly matcher: PathMatcher, readonly roots: readonly WorkspaceRoot[], private readonly raw: FileAccess) {}
+  /** `matchers[i]` is the policy of `roots[i]`. */
+  constructor(private readonly matchers: readonly RootMatcher[], readonly roots: readonly WorkspaceRoot[], private readonly raw: FileAccess) {
+    this.fold = raw.caseInsensitive ? (s) => s.toLowerCase() : (s) => s;
+    this.parts = roots.map((r) => uriParts(r.uri, this.fold));
+  }
+
+  /** Whether every folder containing `segs` of the folder at `root` passes `test` with the path relative to it. */
+  private everywhere(root: number, segs: readonly string[], test: (m: PathMatcher, rel: string) => boolean): boolean {
+    const at = this.roots.findIndex((r) => r.index === root);
+    if (at < 0) return false;
+    const passes = (i: number, rel: readonly string[]): boolean => this.matchers[i]!.every((m) => test(m, relOf(rel)));
+    if (this.roots.length === 1) return passes(at, segs);
+    const own = this.parts[at]!;
+    const full = segs.length === 0 ? own : [...own, ...segs.map(this.fold)];
+    return this.parts.every((base, i) => {
+      if (i === at) return passes(i, segs);
+      if (base.length > full.length || base.some((p, n) => p !== full[n])) return true;
+      // the path as spelled by the caller, not folded: the matcher folds case itself
+      const depth = base.length - own.length;
+      return passes(i, depth >= 0 ? segs.slice(depth) : [...uriParts(this.roots[at]!.uri, (s) => s).slice(base.length), ...segs]);
+    });
+  }
 
   allows(op: PathOp, root: number, segs: readonly string[]): boolean {
-    return this.matcher.check(op, relOf(segs)).allow;
+    return this.everywhere(root, segs, (m, rel) => m.check(op, rel).allow);
   }
 
   mayDescend(op: PathOp, root: number, segs: readonly string[]): boolean {
-    void root;
-    return this.matcher.mayDescend(op, relOf(segs));
+    return this.everywhere(root, segs, (m, rel) => m.mayDescend(op, rel));
   }
 
   /** The root a URI lies in and its segments below it; undefined for anything else (another scheme, a query, a fragment). */
   locate(uri: string): Located | undefined {
+    let best: { root: WorkspaceRoot; base: string } | undefined;
     for (const root of this.roots) {
       const base = root.uri.replace(/\/+$/, "");
-      if (uri === base) return { root, segs: [] };
-      if (!uri.startsWith(base + "/")) continue;
-      const tail = uri.slice(base.length + 1);
-      if (/[?#]/.test(tail)) return undefined;
-      try {
-        return { root, segs: tail.split("/").filter((s) => s !== "").map((s) => decodeURIComponent(s)) };
-      } catch {
-        return undefined;
-      }
+      if ((uri === base || uri.startsWith(base + "/")) && (best === undefined || base.length > best.base.length)) best = { root, base };
     }
-    return undefined;
+    if (best === undefined) return undefined;
+    const tail = uri.slice(best.base.length + 1);
+    if (/[?#]/.test(tail)) return undefined;
+    try {
+      return { root: best.root, segs: tail.split("/").filter((s) => s !== "").map((s) => decodeURIComponent(s)) };
+    } catch {
+      return undefined;
+    }
   }
 
   /** Lexical allow for a URI (sync): the filter for results that name a file. */
@@ -289,6 +328,32 @@ export function assertPathClass(tool: string, cls: PathClass | undefined, env: E
   throw new ProtocolError("UnsupportedCapability", `${tool} cannot be confined to a path policy`);
 }
 
+/** The plain layers of one folder: each layer's lists, then its entry for the folder (nothing when it lists none). */
+function folderLayers(layers: readonly PolicySpec[], id: string | undefined, name: string, uniqueName: boolean): PolicySpec[] {
+  return layers.flatMap(({ roots, ...lists }) => {
+    if (roots === undefined) return [lists];
+    const keys = new Set([...(id === undefined ? [] : [id]), ...(uniqueName ? [name] : [])]);
+    const entries = [...keys].flatMap((k) => (Object.hasOwn(roots, k) ? [roots[k]!] : []));
+    return [lists, ...(entries.length > 0 ? entries : [{ read: [], write: [] }])];
+  });
+}
+
+/** One matcher per folder; throws what the native constructor throws. */
+function folderMatchers(layers: readonly PolicySpec[], roots: readonly WorkspaceRoot[], binding: RootBinding | undefined, compile: (layers: readonly PolicySpec[]) => PathMatcher): RootMatcher[] {
+  // Without per-folder entries every folder has the same policy.
+  if (layers.every((l) => l.roots === undefined)) {
+    const shared = [compile(layers)];
+    return roots.map(() => shared);
+  }
+  const names = roots.map((r, i) => binding?.names[i] ?? r.name);
+  return roots.map((_, i) => {
+    const flat = folderLayers(layers, binding?.ids[i], names[i]!, names.indexOf(names[i]!) === names.lastIndexOf(names[i]!));
+    const chunks: PathMatcher[] = [];
+    for (let n = 0; n < flat.length; n += MAX_POLICY_LAYERS) chunks.push(compile(flat.slice(n, n + MAX_POLICY_LAYERS)));
+    return chunks;
+  });
+}
+
 /**
  * The context one call runs with: unchanged without a policy; with one, files and editor are wrapped and `paths` is set. A
  * policy that cannot be compiled, or a host without the native matcher, refuses the call (fail closed).
@@ -296,12 +361,12 @@ export function assertPathClass(tool: string, cls: PathClass | undefined, env: E
 export function confineToolCtx(ctx: ToolCtx, env: ExecutionEnvelope, factory: PathMatcherFactory | undefined, platform: string): ToolCtx {
   if (env.pathPolicy === undefined) return ctx;
   if (factory === undefined) throw new ProtocolError("UnsupportedCapability", "a path policy needs the native module, which is unavailable");
-  let matcher: PathMatcher;
+  let matchers: RootMatcher[];
   try {
-    matcher = new factory(JSON.stringify(env.pathPolicy.layers), platform === "win32" || platform === "darwin", platform === "win32");
+    matchers = folderMatchers(env.pathPolicy.layers, ctx.roots, env.roots, (layers) => new factory(JSON.stringify(layers), platform === "win32" || platform === "darwin", platform === "win32"));
   } catch {
     throw new ProtocolError("InvalidRequest", "the path policy cannot be compiled");
   }
-  const guard = new PathGuard(matcher, ctx.roots, ctx.files);
+  const guard = new PathGuard(matchers, ctx.roots, ctx.files);
   return { ...ctx, files: guardFiles(ctx.files, guard), editor: guardEditor(ctx.editor, guard), paths: guard };
 }

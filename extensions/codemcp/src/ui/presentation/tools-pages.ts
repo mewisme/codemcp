@@ -2,7 +2,7 @@
 import { elapsed, redactReport, type UiState } from "../models.js";
 import { t } from "../../i18n.js";
 import { type Button, type Route } from "./actions.js";
-import { plain, ago, truncate } from "./copy.js";
+import { plain, ago, truncate, folderFact } from "./copy.js";
 import { type Badge, type Block, type Item, type Row, type Tone } from "./blocks.js";
 import { operationsView } from "./selectors.js";
 import { traceExplorer } from "./activity-page.js";
@@ -74,7 +74,7 @@ export function changes(st: UiState): Block[] {
       id: `change.${r.id}.${i}`,
       icon: "file",
       title: plain(f.path, 120),
-      text: [`+${f.added} −${f.removed}`, ...about, ...(f.dirty === true ? [t("presentation.pages.unsaved_in_the_editor")] : []), ...(f.tracked ? [] : [t("presentation.pages.lines_not_tracked")]), ...(i === listed.length - 1 ? more : [])].join(" · "),
+      text: [...folderFact(c.roots, f.root), `+${f.added} −${f.removed}`, ...about, ...(f.dirty === true ? [t("presentation.pages.unsaved_in_the_editor")] : []), ...(f.tracked ? [] : [t("presentation.pages.lines_not_tracked")]), ...(i === listed.length - 1 ? more : [])].join(" · "),
       status: evidence,
       ...(f.kind === "modify" || f.kind === "create" ? { button: { label: t("presentation.pages.show_diff"), icon: "diff", iconOnly: true, action: "change.diff" as const, target: changeWire(f) } } : {}),
     }));
@@ -87,7 +87,7 @@ export function changes(st: UiState): Block[] {
       id: `draft.${d.id}`,
       icon: "git-commit",
       title: t("presentation.pages.draft_draft", { draft: plain(d.id, 40) }),
-      text: [d.agent ? t("presentation.pages.managed_agent", { value: plain(d.caller, 40), agent: plain(d.agent.agentId, 30) }) : plain(d.caller, 40), `${t("presentation.pages.expires_in")} ${elapsed(d.expiresInMs)}`, t("presentation.pages.hunks_own_another_caller_s_to", { own: d.own, other: d.other, review: d.review, unattributed: d.unattributed })].join(" · "),
+      text: [...folderFact(c.roots, d.root), d.agent ? t("presentation.pages.managed_agent", { value: plain(d.caller, 40), agent: plain(d.agent.agentId, 30) }) : plain(d.caller, 40), `${t("presentation.pages.expires_in")} ${elapsed(d.expiresInMs)}`, t("presentation.pages.hunks_own_another_caller_s_to", { own: d.own, other: d.other, review: d.review, unattributed: d.unattributed })].join(" · "),
       status: { label: t("presentation.pages.of_file_s_selected", { selectedFiles: d.selectedFiles, files: d.files }), tone: d.selectedFiles > 0 ? "ok" : "neutral", icon: d.selectedFiles > 0 ? "checklist" : "circle-outline" },
     })),
     empty: { title: t("presentation.pages.no_drafts"), text: t("presentation.pages.a_caller_makes_a_draft_to") },
@@ -155,10 +155,10 @@ export function skills(st: UiState): Block[] {
   const blocks: Block[] = [tabs("tools.skills")];
   if (!st.skills) return [...blocks, unavailable(t("presentation.pages.skills"), st.skillsError)];
   blocks.push({ t: "rows", label: t("presentation.pages.skills"), items: st.skills.list.map((s): Row => ({
-    id: `skill.${s.scope}.${s.name}`,
+    id: `skill.${s.scope}.${s.name}${s.rootName === undefined ? "" : `.${s.root}`}`,
     icon: "book",
     title: plain(s.name, 80),
-    text: [plain(s.scope, 50), plain(s.description, 220),
+    text: [plain(s.scope, 50), ...(s.rootName === undefined ? [] : [plain(s.rootName, 64)]), plain(s.description, 220),
       ...(s.userInvocable ? [] : [t("presentation.pages.hidden_from_the_menu")]),
       ...(s.disableModelInvocation ? [t("presentation.pages.manual_only")] : []),
       ...(s.shadows.length ? [t("ui.manage.hides_hides", { hides: s.shadows.map((x) => plain(x, 30)).join(", ") })] : [])].join(" · "),
@@ -178,6 +178,6 @@ export function memory(st: UiState): Block[] {
   const blocks: Block[] = [tabs("tools.memory", st.memory ? [{ label: t("presentation.pages.manage_memory"), icon: "edit", action: "memory.manage", primary: true }] : undefined)];
   if (!st.memory) return [...blocks, unavailable(t("presentation.pages.memory"), st.memoryError ?? t("presentation.pages.memory_needs_the_native_module")), { t: "buttons", label: t("presentation.pages.memory_actions"), items: [{ label: t("common.open_diagnostics"), icon: "pulse", route: "diagnostics" }] }];
   blocks.push({ t: "text", small: true, text: t("presentation.pages.memory_is_private_to_this_workspace") });
-  blocks.push({ t: "rows", label: t("presentation.pages.memories"), items: st.memory.slice(0, MAX_ROWS).map((m): Row => ({ id: `memory.${m.id}`, icon: "notebook", title: truncate(plain(m.text, 200), 120), text: `${plain(m.kind, 30)} · ${ago(st.now - m.createdAtUnixMs)}`, status: m.verified ? { label: t("presentation.pages.verified_by_you"), tone: "ok", icon: "verified" } : { label: t("presentation.pages.unverified_claim_from", { value: plain(m.source, 30) }), tone: "warn", icon: "question" } })), empty: { title: t("presentation.pages.no_memories"), text: t("presentation.pages.nothing_is_remembered_for_this_workspace") } });
+  blocks.push({ t: "rows", label: t("presentation.pages.memories"), items: st.memory.slice(0, MAX_ROWS).map((m): Row => ({ id: `memory.${m.store === undefined ? "" : `${m.store}.`}${m.id}`, icon: "notebook", title: truncate(plain(m.text, 200), 120), text: `${m.project === undefined ? "" : `${plain(m.project, 40)} · `}${plain(m.kind, 30)} · ${ago(st.now - m.createdAtUnixMs)}`, status: m.verified ? { label: t("presentation.pages.verified_by_you"), tone: "ok", icon: "verified" } : { label: t("presentation.pages.unverified_claim_from", { value: plain(m.source, 30) }), tone: "warn", icon: "question" } })), empty: { title: t("presentation.pages.no_memories"), text: t("presentation.pages.nothing_is_remembered_for_this_workspace") } });
   return blocks;
 }

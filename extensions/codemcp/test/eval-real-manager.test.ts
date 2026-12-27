@@ -105,7 +105,7 @@ for (const L of LANGS) {
       const otherGet = L.language === "py" ? "console.log(typeof marker === 'undefined' ? 'missing' : marker)" : "print(globals().get('marker', 'missing'))";
       if (BUN_PATH) await r.run(otherLang, otherSet, { env: e, sessionId: "s" });
       const sel = parseSelector({ language: L.language, sessionId: "s" }, true);
-      const res = await r.m.reset(e, { ...sel, runtime: sel.runtime! });
+      const res = await r.m.reset(e, { ...sel, runtime: sel.runtime!, rootUri: r.work });
       expect(res.found).toBe(true);
       expect((await r.run(L.language, L.getGlobal, { env: e, sessionId: "s" })).stdout.trim()).toBe("missing");
       if (BUN_PATH) expect((await r.run(otherLang, otherGet, { env: e, sessionId: "s" })).stdout.trim()).toMatch(/from-/);

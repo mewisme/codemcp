@@ -22,13 +22,25 @@ for (const version of versions) {
   for (const scenario of [
     { name: "both", dev: ["extensions/codemcp", "integration-tests/debug-fixture"], suite: "suite-both.cjs" },
     { name: "capabilities", dev: ["extensions/codemcp"], suite: "suite-capabilities.cjs" },
+    { name: "multiroot", dev: ["extensions/codemcp"], suite: "suite-multiroot.cjs", roots: ["app", "back", "front"] },
   ]) {
     const work = mkdtempSync(join(tmpdir(), "codemcp-it-"));
     const userData = join(work, "user");
     mkdirSync(join(userData, "User"), { recursive: true });
     writeFileSync(join(userData, "User", "settings.json"), JSON.stringify({ "codemcp.browser.privateMode": "headless", "codemcp.localHttp.enabled": true, "security.workspace.trust.enabled": false, "telemetry.telemetryLevel": "off", "update.mode": "none" }));
-    const folder = join(work, "workspace");
-    cpSync(join(here, "fixtures/workspace"), folder, { recursive: true });
+    let folder = join(work, "workspace");
+    if (scenario.roots) {
+      // Identical folders, listed by a .code-workspace file.
+      for (const name of scenario.roots) {
+        cpSync(join(here, "fixtures/workspace"), join(folder, name), { recursive: true });
+        writeFileSync(join(folder, name, "n.ts"), "const needle = 1;\n");
+      }
+      const file = join(folder, "multi.code-workspace");
+      writeFileSync(file, JSON.stringify({ folders: scenario.roots.map((path) => ({ path })) }));
+      folder = file;
+    } else {
+      cpSync(join(here, "fixtures/workspace"), folder, { recursive: true });
+    }
     const out = join(work, "out.json");
     process.stdout.write(`[${version}] ${scenario.name} ... `);
     try {

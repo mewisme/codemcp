@@ -115,11 +115,13 @@ const caseInsensitive = process.platform === "win32" || process.platform === "da
 /**
  * Discovers skills in precedence order: project roots (by index, `.cm` > `.github` > `.claude` > `.agents`), then
  * personal, then the global CodeMCP directory (only when personal skills are readable at all, i.e. `home` is given).
+ * One entry per root and name; a personal skill is listed while some root has no project skill of its name.
  * `codemcp` false (the capability infrastructure is off) leaves CodeMCP's own `.cm` and `~/.cm` directories out.
  */
 export async function discoverSkills(roots: { index: number; path: string | undefined }[], home: string | undefined, codemcp = true): Promise<DiscoverResult> {
-  const found = new Map<string, SkillInfo>();
+  const skills: SkillInfo[] = [];
   const problems: SkillProblem[] = [];
+  const projects = Math.max(1, roots.length);
   const places: { scope: "project" | "personal"; root?: number; base: string; rel: string; label: string }[] = [];
   for (const r of roots) if (r.path) for (const rel of PROJECT_DIRS) if (codemcp || rel !== ".cm/skills") places.push({ scope: "project", root: r.index, base: r.path, rel, label: rel });
   if (home) {
@@ -171,15 +173,37 @@ export async function discoverSkills(roots: { index: number; path: string | unde
         if (description.length === 0 || description.length > 1024) throw new Error("description is required (max 1024 characters)");
         const bool = (k: string, d: boolean): boolean => (fields[k] === "true" ? true : fields[k] === "false" ? false : d);
         const info: SkillInfo = { revision: revisionOfBytes(source), name, description, scope: p.scope, root: p.root, location, argumentHint: fields["argument-hint"], userInvocable: bool("user-invocable", true), disableModelInvocation: bool("disable-model-invocation", false), context: fields["context"], shadows: [], dir: dirReal };
-        const existing = found.get(name);
-        if (existing) existing.shadows.push(location);
-        else found.set(name, info);
+        if (p.scope === "project") {
+          // Each root keeps its own skill of a name: independent projects never hide each other.
+          const own = skills.find((s) => s.name === name && s.root === p.root);
+          if (own) own.shadows.push(location);
+          else skills.push(info);
+        } else {
+          const above = skills.filter((s) => s.name === name);
+          for (const s of above) s.shadows.push(location);
+          // The personal skill stays readable for the roots that have no project skill of this name.
+          if (!above.some((s) => s.scope === "personal") && above.length < projects) skills.push(info);
+        }
       } catch (e) {
         problems.push({ location, reason: e instanceof Error ? e.message : "invalid skill" });
       }
     }
   }
-  return { skills: [...found.values()], problems };
+  return { skills, problems };
+}
+
+/**
+ * The skill `name` means. With `root`: that folder's project skill, else the personal one. Without: the project skill
+ * when only one folder has it, else the personal one; several folders having their own is ambiguous.
+ */
+function selectSkill(skills: SkillInfo[], name: string, root: number | undefined, label: (root: number) => string): SkillInfo {
+  let found = skills.filter((s) => s.name === name && s.scope === "project" && (root === undefined || s.root === root));
+  // Two folders that reach one directory through a link hold one skill, not two.
+  found = found.filter((s, i) => found.findIndex((o) => o.dir === s.dir) === i);
+  if (found.length > 1) throw new ProtocolError("InvalidRequest", `several workspace folders have a skill named ${JSON.stringify(name)}; pass rootId (or root) to skill_read. Candidates: ${found.map((s) => `${label(s.root!)}: ${s.location}`).join("; ")}`);
+  const skill = found[0] ?? skills.find((s) => s.name === name && s.scope === "personal");
+  if (!skill) throw new ProtocolError("InvalidRequest", `no skill named ${JSON.stringify(name)}; use skill_list`);
+  return skill;
 }
 
 const RESOURCE_LIMIT = 100;
@@ -205,6 +229,8 @@ export interface SkillContent {
   name: string;
   location: string;
   scope: "project" | "personal";
+  /** Root index of a project skill. */
+  root?: number;
   revision: string;
   /** Set when the caller named a revision that is no longer the current one. */
   outdated?: boolean;
@@ -216,10 +242,9 @@ export interface SkillContent {
 }
 
 /** Reads a skill's instructions, or one resource under its directory. Nothing is executed. */
-export async function readSkill(skills: SkillInfo[], rawName: string, resource: string | undefined, expectedRevision?: string): Promise<SkillContent> {
+export async function readSkill(skills: SkillInfo[], rawName: string, resource: string | undefined, expectedRevision?: string, root?: number, label: (root: number) => string = (i) => `root ${i}`): Promise<SkillContent> {
   const name = rawName.startsWith("/") ? rawName.slice(1) : rawName; // exact slash activation: "/skill-name"
-  const skill = skills.find((s) => s.name === name);
-  if (!skill) throw new ProtocolError("InvalidRequest", `no skill named ${JSON.stringify(name)}; use skill_list`);
+  const skill = selectSkill(skills, name, root, label);
   const cap = (s: string): { s: string; truncated: boolean } => (Buffer.byteLength(s) > MAX_FILE ? { s: Buffer.from(s).subarray(0, MAX_FILE).toString("utf8"), truncated: true } : { s, truncated: false });
   if (resource === undefined) {
     const file = join(skill.dir, "SKILL.md");
@@ -232,7 +257,7 @@ export async function readSkill(skills: SkillInfo[], rawName: string, resource: 
     const resources: string[] = [];
     await walk(skill.dir, "", 0, resources);
     const c = cap(body);
-    return { name: skill.name, location: skill.location, scope: skill.scope, revision, ...(expectedRevision !== undefined && expectedRevision !== revision ? { outdated: true } : {}), body: c.s, resources, truncated: c.truncated };
+    return { name: skill.name, location: skill.location, scope: skill.scope, ...(skill.root === undefined ? {} : { root: skill.root }), revision, ...(expectedRevision !== undefined && expectedRevision !== revision ? { outdated: true } : {}), body: c.s, resources, truncated: c.truncated };
   }
   const segs = splitRelative(resource);
   if (isSensitivePath(segs)) throw new ProtocolError("InvalidRequest", SENSITIVE_MESSAGE);
@@ -248,5 +273,5 @@ export async function readSkill(skills: SkillInfo[], rawName: string, resource: 
   const bytes = await fsp.readFile(real);
   if (bytes.subarray(0, 8000).includes(0)) throw new ProtocolError("InvalidRequest", "resource looks binary; only text can be read");
   const c = cap(bytes.toString("utf8"));
-  return { name: skill.name, location: skill.location, scope: skill.scope, revision: skill.revision, ...(expectedRevision !== undefined && expectedRevision !== skill.revision ? { outdated: true } : {}), resource: segs.join("/"), text: c.s, truncated: c.truncated };
+  return { name: skill.name, location: skill.location, scope: skill.scope, ...(skill.root === undefined ? {} : { root: skill.root }), revision: skill.revision, ...(expectedRevision !== undefined && expectedRevision !== skill.revision ? { outdated: true } : {}), resource: segs.join("/"), text: c.s, truncated: c.truncated };
 }

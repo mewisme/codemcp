@@ -84,7 +84,11 @@ export function registerCapabilities(context: vscode.ExtensionContext, coordinat
     request, roots, trusted: () => vscode.workspace.isTrusted, enabled, globalDir, log,
     synced: (sources) => {
       const next = parseLocks(sources.files);
-      const installed = parseInstalledBundles(sources.files);
+      const folders = new Map(roots().map((r) => [r.index, r.path]));
+      const installed = parseInstalledBundles(sources.files.map((f) => {
+        const folder = f.root === undefined ? undefined : folders.get(f.root);
+        return folder ? { ...f, folder } : f;
+      }));
       if (JSON.stringify([next, installed]) !== JSON.stringify([locks, bundles])) {
         locks = next;
         bundles = installed;
@@ -107,7 +111,7 @@ export function registerCapabilities(context: vscode.ExtensionContext, coordinat
     request,
     attached,
     servers: async () => (await snapshot()).servers,
-    folderOf: (server) => (server.scope === "global" ? undefined : (roots().find((r) => r.index === (server.root ?? 0))?.path ?? undefined)),
+    folderOf: (server) => (server.scope === "global" ? undefined : (roots().find((r) => r.path !== null && r.path === server.source.folder)?.path ?? undefined)),
     changed,
     log,
   });
@@ -245,8 +249,8 @@ export function registerCapabilities(context: vscode.ExtensionContext, coordinat
         isDirty,
         snapshot,
         sync: () => sync.flush(),
-        select: async ({ id, scope, root }) => {
-          const server = (await snapshot()).servers.find((s) => s.id === id && s.source.scope === scope && (scope === "global" || (s.source.root ?? 0) === root));
+        select: async ({ id, scope, folder }) => {
+          const server = (await snapshot()).servers.find((s) => s.id === id && s.source.scope === scope && (scope === "global" || s.source.folder === folder));
           if (server) select(server.alias);
           return server?.alias;
         },

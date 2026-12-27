@@ -9,6 +9,8 @@ export interface CapabilityRule {
   scope: string;
   path: string;
   text: string;
+  /** Local directory of the workspace folder a project rule was read from. */
+  folder?: string;
 }
 
 export interface EffectiveContext {
@@ -53,7 +55,8 @@ export function parseEffective(raw: unknown): EffectiveContext | undefined {
     const text = typeof r["text"] === "string" ? r["text"].slice(0, MAX_RULE_TEXT).trim() : "";
     if (!name || !text || total + text.length > MAX_TOTAL_TEXT) continue;
     total += text.length;
-    out.push({ name, scope: oneLine(r["scope"], 24), path: oneLine(r["path"], 200), text });
+    const folder = typeof r["folder"] === "string" ? r["folder"].slice(0, 4096) : "";
+    out.push({ name, scope: oneLine(r["scope"], 24), path: oneLine(r["path"], 200), text, ...(folder ? { folder } : {}) });
   }
   return { rules: out, skills: Array.isArray(skills) ? skills.filter((s): s is string => typeof s === "string").slice(0, MAX_SELECTORS) : null };
 }

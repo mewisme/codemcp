@@ -45,6 +45,11 @@ export function callPlan(handle: PlanHandle, method: string, args: Record<string
   }
 }
 
+/** What a hand-off prompt adds for a plan in a folder's own store. */
+export function projectPlanNote(projectId: string): string {
+  return `\nThis is a project plan: pass project "${projectId}" to every plan_* call and read it with plan_read (resource_read reads the workspace plans only).\n`;
+}
+
 /** Short stable label of a workspace identity (12 hex of its SHA-256), shown to people and pinned in hand-off prompts. */
 export function workspaceIdentityHash(identity: string): string {
   return createHash("sha256").update(identity, "utf8").digest("hex").slice(0, 12);

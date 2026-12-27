@@ -3,7 +3,7 @@
 use codemcp_capability_config::{
     Auth, DiagnosticCode as Code, MAX_FILE_BYTES, Resolution, ResolvedServer, Scope,
     ServerState as State, SourceFile, Transport, exposed_tool_name, is_server_id, resolve,
-    sha256_digest,
+    resolve_in, sha256_digest,
 };
 
 fn file(scope: Scope, root: Option<u32>, path: &str, content: &str) -> SourceFile {
@@ -122,8 +122,36 @@ fn multi_root_definitions_stay_in_their_root_with_distinct_aliases() {
         .iter()
         .map(|s| (s.alias.as_str(), s.root, command(s)))
         .collect();
-    assert_eq!(got, [("a", Some(0), "zero"), ("a-r1", Some(1), "one")]);
+    assert_eq!(got, [("a-r0", Some(0), "zero"), ("a-r1", Some(1), "one")]);
     assert!(r.servers.iter().all(|s| s.shadowed.is_empty()));
+}
+
+#[test]
+fn a_duplicated_alias_follows_its_folder_through_a_reorder() {
+    let aliases = |first: (&str, &str), second: (&str, &str)| {
+        let files = [
+            project(0, &mcp(&stdio("a", first.1))),
+            project(1, &mcp(&stdio("a", second.1))),
+        ];
+        let folders = [first.0.to_owned(), second.0.to_owned()];
+        let mut got: Vec<(String, String)> = resolve_in(&files, &folders)
+            .servers
+            .iter()
+            .map(|s| (command(s).to_owned(), s.alias.clone()))
+            .collect();
+        got.sort();
+        got
+    };
+    let before = aliases(("aaaaaa", "front"), ("bbbbbb", "back"));
+    let after = aliases(("bbbbbb", "back"), ("aaaaaa", "front"));
+    assert_eq!(before, after);
+    assert_eq!(
+        before,
+        [
+            ("back".to_owned(), "a-rbbbbbb".to_owned()),
+            ("front".to_owned(), "a-raaaaaa".to_owned()),
+        ]
+    );
 }
 
 #[test]

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { ShellSessionStore, type SessionKey } from "../src/workspace/shell-sessions.js";
 
 const bin = join(__dirname, "..", "bin", process.platform === "win32" ? "codemcp-gateway.exe" : "codemcp-gateway");
-const key = (over: Partial<SessionKey> = {}): SessionKey => ({ caller: "alice", generation: 1, root: 0, name: "main", ...over });
+const key = (over: Partial<SessionKey> = {}): SessionKey => ({ caller: "alice", generation: 1, rootUri: "file:///a", name: "main", ...over });
 const cell = (command: string, dir: string, signal = new AbortController().signal) => ({ command, cwd: dir, timeoutMs: 30_000, signal, workerBinary: bin });
 
 describe.skipIf(!existsSync(bin))("persistent embedded shell sessions", () => {
@@ -18,7 +18,7 @@ describe.skipIf(!existsSync(bin))("persistent embedded shell sessions", () => {
       const r = await store.run(key(), cell("echo $((x+1)); f hi; basename \"$PWD\"", dir));
       expect(r.backend).toBe("embedded");
       expect(r.output.replace(/\r\n/g, "\n")).toMatch(/42\nf:hi\nsub\n/);
-      for (const other of [key({ caller: "mallory" }), key({ generation: 2 }), key({ root: 1 }), key({ name: "other" })]) {
+      for (const other of [key({ caller: "mallory" }), key({ generation: 2 }), key({ rootUri: "file:///b" }), key({ name: "other" })]) {
         const o = await store.run(other, cell("echo \"[${x:-unset}]\"", dir));
         expect(o.output).toContain("[unset]");
       }

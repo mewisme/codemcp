@@ -5,6 +5,7 @@ import { rootFsPath } from "./cwd.js";
 import { proposalFromEdits, snapshot } from "./edit.js";
 import { resolveTarget, type ToolResult } from "./files.js";
 import { isSensitivePath, splitRelative } from "./fsguard.js";
+import { requireRootIndex } from "./roots.js";
 import { diffOf, type DiffSource } from "./gitops.js";
 import { maskSecrets } from "./redact.js";
 
@@ -34,7 +35,8 @@ interface Review {
   id: string;
   caller: string;
   generation: number;
-  root: number;
+  /** URI of the reviewed folder: the review's paths are relative to it, wherever it is listed now. */
+  rootUri: string;
   createdAt: number;
   description: string;
   head: string | null;
@@ -151,24 +153,18 @@ export function staticFindings(r: Pick<Review, "added" | "files">): Finding[] {
   return out;
 }
 
-const uriRel = (c: ToolCtx, uri: string): { rel: string; root: number } | undefined => {
-  for (const r of c.roots) {
-    const base = r.uri.replace(/\/+$/, "") + "/";
-    if (uri.startsWith(base)) return { rel: decodeURIComponent(uri.slice(base.length)), root: r.index };
-  }
-  return undefined;
-};
-
 /** Diagnostics on added lines of the reviewed files, as findings. */
-export function diagnosticFindings(c: ToolCtx, r: Pick<Review, "added" | "root">): Finding[] {
+export function diagnosticFindings(c: ToolCtx, r: Pick<Review, "added" | "rootUri">): Finding[] {
   const out: Finding[] = [];
+  const base = r.rootUri.replace(/\/+$/, "") + "/";
   for (const d of c.editor.diagnostics()) {
-    const at = uriRel(c, d.uri);
-    const text = at?.root === r.root ? r.added.get(at.rel)?.get(d.line) : undefined;
-    if (!at || text === undefined) continue;
+    if (!d.uri.startsWith(base)) continue;
+    const rel = decodeURIComponent(d.uri.slice(base.length));
+    const text = r.added.get(rel)?.get(d.line);
+    if (text === undefined) continue;
     const severity: Severity = d.severity === "error" ? "P1" : d.severity === "warning" ? "P2" : "P3";
     const title = `${d.source ?? "diagnostic"}${d.code !== undefined ? ` ${d.code}` : ""}: ${d.message}`.slice(0, 200);
-    out.push({ id: fid("static", at.rel, d.line, title), severity, title, path: at.rel, line: d.line, confidence: 0.9, evidence: `Reported by the editor's language tooling on an added line.`, source: "static", lineText: text });
+    out.push({ id: fid("static", rel, d.line, title), severity, title, path: rel, line: d.line, confidence: 0.9, evidence: `Reported by the editor's language tooling on an added line.`, source: "static", lineText: text });
   }
   return out;
 }
@@ -195,11 +191,12 @@ export function reviewOverview(r: Review): Record<string, unknown> {
 export const reviewStart = (kind: "diff" | "commit" | "branch") => async (a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> => {
   const root = typeof a["root"] === "number" ? a["root"] : 0;
   const cwd = rootFsPath(c.roots, root);
+  const rootUri = c.roots[root]!.uri;
   const d = await diffOf(c, cwd, sourceOf(a, kind));
   if (d.text.trim() === "") throw new ProtocolError("InvalidRequest", "there is nothing to review: the diff is empty");
   const { added, files } = parseAdded(d.text);
-  const base = { root, description: d.description, head: d.head, diffDigest: createHash("sha256").update(d.text).digest("hex").slice(0, 16), diffText: d.text, added, files, assist: [], problems: [] as string[] };
-  const findings = sortFindings([...staticFindings({ added, files }), ...diagnosticFindings(c, { added, root })]).slice(0, MAX_FINDINGS);
+  const base = { rootUri, description: d.description, head: d.head, diffDigest: createHash("sha256").update(d.text).digest("hex").slice(0, 16), diffText: d.text, added, files, assist: [], problems: [] as string[] };
+  const findings = sortFindings([...staticFindings({ added, files }), ...diagnosticFindings(c, { added, rootUri })]).slice(0, MAX_FINDINGS);
   const review = c.reviews.create(env, { ...base, findings });
   return summarize(review, env, c, false);
 };
@@ -255,6 +252,7 @@ function chunks(diff: string): string[] {
 export async function reviewAssist(a: Args, c: ToolCtx, env: ExecutionEnvelope, call: CallTool): Promise<ToolResult> {
   const r = c.reviews.get(env, typeof a["reviewId"] === "string" ? a["reviewId"] : "");
   if (r.assist.length > 0) throw new ProtocolError("Conflict", "reviewer agents were already started for this review");
+  requireRootIndex(c.roots, r.rootUri); // refused before a reviewer is created, not after
   const backend = typeof a["backend"] === "string" ? a["backend"] : "";
   if (backend === "") throw new ProtocolError("InvalidRequest", "backend is required (chatgpt-web)");
   const focus = typeof a["focus"] === "string" ? a["focus"].trim().slice(0, 500) : "";
@@ -293,6 +291,7 @@ const isAgentFinding = (v: unknown): v is AgentFinding => {
 /** `review_import`: findings from a SARIF 2.1.0 report the caller supplies. Paths outside the workspace are dropped. */
 export async function reviewImport(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
   const r = c.reviews.get(env, typeof a["reviewId"] === "string" ? a["reviewId"] : "");
+  requireRootIndex(c.roots, r.rootUri); // refused before anything is added to the review
   const raw = typeof a["sarif"] === "string" ? a["sarif"] : "";
   if (raw.length === 0 || raw.length > 1_000_000) throw new ProtocolError("InvalidRequest", "sarif must be a JSON document of at most 1 MB");
   let doc: unknown;
@@ -386,13 +385,14 @@ export function mergeFindings(list: Finding[]): { findings: Finding[]; merged: n
 
 async function summarize(r: Review, env: ExecutionEnvelope, c: ToolCtx, withAgents: boolean, call?: CallTool): Promise<ToolResult> {
   if (withAgents && call) await collect(r, call);
+  const root = requireRootIndex(c.roots, r.rootUri);
   const { findings, merged } = mergeFindings(r.findings);
   const out: (Finding & { stale: boolean; fixProposalId?: string; fixStatus?: string })[] = [];
   for (const f of findings) {
     let stale = false;
     if (f.lineText !== null) {
       try {
-        const t = await resolveTarget(c.files, c.roots, f.path, r.root, false);
+        const t = await resolveTarget(c.files, c.roots, f.path, root, false);
         const now = (await snapshot(c, t.uri)).text.split(/\r?\n/)[f.line - 1];
         stale = now !== f.lineText;
       } catch {
@@ -402,7 +402,7 @@ async function summarize(r: Review, env: ExecutionEnvelope, c: ToolCtx, withAgen
     const item: (typeof out)[number] = { ...f, stale };
     if (f.fix && !stale) {
       try {
-        const t = await resolveTarget(c.files, c.roots, f.path, r.root, false);
+        const t = await resolveTarget(c.files, c.roots, f.path, root, false);
         const text = (await snapshot(c, t.uri)).text;
         const at = text.indexOf(f.fix.oldText);
         if (at < 0 || text.indexOf(f.fix.oldText, at + 1) >= 0) item.fixStatus = at < 0 ? "unverified: the text to replace is not in the file" : "unverified: the text to replace is ambiguous";

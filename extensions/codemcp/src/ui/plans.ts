@@ -33,6 +33,8 @@ export interface PlanSummary {
   createdBy: string;
   createdAtUnixMs: number;
   updatedAtUnixMs: number;
+  /** The folder whose own store holds the plan; absent for a workspace plan. */
+  project?: string;
 }
 
 export interface LedgerDecision { id: string; decision: string; why: string; rejectedAlternatives: string[]; source: string }
@@ -129,6 +131,7 @@ export function parseSummary(v: unknown): PlanSummary | undefined {
     planId: r["planId"], title: r["title"], status, archived: r["archived"] === true, revision: num(r["revision"]), ledgerVersion: num(r["ledgerVersion"]),
     approved: parseApproval(r["approved"]), hasNewerDraft: r["hasNewerDraft"] === true, progress: p ? { done: num(p["done"]), total: num(p["total"]) } : null,
     submittedSessionHandle: typeof r["submittedSessionHandle"] === "string" && SESSION_HANDLE.test(r["submittedSessionHandle"]) ? r["submittedSessionHandle"] : null,
+    ...(typeof r["project"] === "string" ? { project: r["project"] } : {}),
     createdBy: str(r["createdBy"]), createdAtUnixMs: num(r["createdAtUnixMs"]), updatedAtUnixMs: num(r["updatedAtUnixMs"]),
   };
 }

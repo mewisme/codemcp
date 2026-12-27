@@ -306,7 +306,7 @@ describe("eval cell log", () => {
   it("logs the masked stdout and stderr of a cell under the cell id and ends it with the cell state", async () => {
     const { m, store, art } = mkManager();
     try {
-      const out = await m.run({ env: evalEnv("op-ev"), args: parseEvalArgs({ language: "py", code: cell({ out: "a\n" }, { err: `b ${SECRET}\n` }, { display: { type: "text", data: "D" } }, { out: "c\n" }), title: "my cell" }), cwd: base, signal: new AbortController().signal, isCurrent: () => true, artifacts: art, execLog: store });
+      const out = await m.run({ env: evalEnv("op-ev"), args: parseEvalArgs({ language: "py", code: cell({ out: "a\n" }, { err: `b ${SECRET}\n` }, { display: { type: "text", data: "D" } }, { out: "c\n" }), title: "my cell" }), cwd: base, rootUri: base, signal: new AbortController().signal, isCurrent: () => true, artifacts: art, execLog: store });
       expect(out.state).toBe("completed");
       const [info] = store.list();
       expect(info).toMatchObject({ source: "eval", state: "ended", status: "completed", operationId: "op-ev", title: "python cell: my cell" });
@@ -330,7 +330,7 @@ describe("eval cell log", () => {
     const { m, store, art } = mkManager();
     try {
       const stop = new AbortController();
-      const p = m.run({ env: evalEnv("op-st"), args: parseEvalArgs({ language: "js", code: cell({ out: "before\n" }, { hang: true }) }), cwd: base, signal: stop.signal, isCurrent: () => true, artifacts: art, execLog: store });
+      const p = m.run({ env: evalEnv("op-st"), args: parseEvalArgs({ language: "js", code: cell({ out: "before\n" }, { hang: true }) }), cwd: base, rootUri: base, signal: stop.signal, isCurrent: () => true, artifacts: art, execLog: store });
       setTimeout(() => stop.abort(), 300);
       await p.catch(() => undefined);
       const [info] = store.list();
@@ -346,7 +346,7 @@ describe("eval cell log", () => {
   it("without a store the cell runs exactly the same", async () => {
     const { m, art } = mkManager();
     try {
-      const out = await m.run({ env: evalEnv("op-nl"), args: parseEvalArgs({ language: "py", code: cell({ out: "x\n" }) }), cwd: base, signal: new AbortController().signal, isCurrent: () => true, artifacts: art });
+      const out = await m.run({ env: evalEnv("op-nl"), args: parseEvalArgs({ language: "py", code: cell({ out: "x\n" }) }), cwd: base, rootUri: base, signal: new AbortController().signal, isCurrent: () => true, artifacts: art });
       expect(out).toMatchObject({ state: "completed", stdout: "x\n" });
     } finally {
       await m.dispose();

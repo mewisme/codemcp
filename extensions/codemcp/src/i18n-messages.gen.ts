@@ -1719,11 +1719,13 @@ export interface Messages {
   "presentation.overview.open_a_chat_paste_a_reply": undefined;
   "presentation.overview.other_windows": undefined;
   "presentation.overview.review_tasks": undefined;
+  "presentation.overview.root_index": { index: Arg };
   "presentation.overview.runtimes": undefined;
   "presentation.overview.switch_workspace": undefined;
   "presentation.overview.tasks_need_input": { count: number };
   "presentation.overview.workspace_access": undefined;
   "presentation.overview.workspace_actions": undefined;
+  "presentation.overview.workspace_folders": undefined;
   "presentation.pages.a_caller_makes_a_draft_to": undefined;
   "presentation.pages.about": undefined;
   "presentation.pages.activity_approvals": undefined;
@@ -2788,6 +2790,7 @@ export interface Messages {
   "ui.approval_preview.shell": undefined;
   "ui.approval_preview.the_request_does_not_carry_the": { tool: Arg };
   "ui.approval_preview.the_subject_is_kib_more_than": { value: Arg };
+  "ui.approval_preview.workspace_folder": undefined;
   "ui.approval_preview.workspace_root": undefined;
   "ui.approval_preview.workspace_root_index": undefined;
   "ui.approval_preview_vscode.preview_expired_the_approval_request_it": undefined;
@@ -3267,6 +3270,7 @@ export interface Messages {
   "ui.manage.verified_by_you": undefined;
   "ui.manage.verify_as_correct": undefined;
   "ui.manage.what_an_mcp_client_receives_from": undefined;
+  "ui.manage.which_memory": undefined;
   "ui.managed.a_managed_agent_is_a_real": undefined;
   "ui.managed.a_restart_or_a_change_of": undefined;
   "ui.managed.a_turn_is_done_the_parent": undefined;

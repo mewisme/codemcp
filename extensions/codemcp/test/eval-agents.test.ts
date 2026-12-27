@@ -448,7 +448,7 @@ describe.skipIf(!!BUN_PATH === false)("handles belong to the kernel state that m
       const first = await r.run("py", PY_HEAD + LANGS[0]!.s["keepAcrossReset"]!, { env: e, sessionId: "s", timeoutMs: 60_000 });
       expect(first.state).toBe("completed");
       // A reset that keeps a reference alive outside the user's globals: the generation, not the namespace, ends the handle.
-      const sel = { runtime: "python" as const, sessionId: "s", root: 0 };
+      const sel = { runtime: "python" as const, sessionId: "s", rootUri: r.work };
       await r.m.reset(e, sel);
       const after = await r.run("py", PY_HEAD + LANGS[0]!.s["useAfterReset"]!, { env: e, sessionId: "s", timeoutMs: 60_000 });
       expect(after.state).toBe("completed");

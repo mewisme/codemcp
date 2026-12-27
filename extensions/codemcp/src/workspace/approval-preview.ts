@@ -12,9 +12,11 @@ const MAX_FILES_BYTES = 640 * 1024;
 
 export async function approvalPreview(c: ToolCtx, p: Record<string, unknown>): Promise<Record<string, unknown>> {
   const kind = p["kind"];
+  // Folder names, in index order, so the page can name a folder rather than number it; one folder needs no name.
+  const roots = c.roots.length > 1 ? { roots: c.roots.map((r) => r.name) } : {};
   if (kind === "shell") {
     const s = commandShell();
-    return { shell: { family: s.family, name: s.name } };
+    return { shell: { family: s.family, name: s.name }, ...roots };
   }
   const id = p["id"];
   if (kind !== "proposal" || typeof id !== "string" || id.length === 0 || id.length > 128) throw new ProtocolError("InvalidRequest", "invalid inspection request");
@@ -33,5 +35,5 @@ export async function approvalPreview(c: ToolCtx, p: Record<string, unknown>): P
     if (bytes > MAX_FILES_BYTES) return { files: [], filesNote: "The files are too large to offer as before and after documents; the complete patch is the exact change." };
     files.push({ path: f.rel, root: f.root, before: now.text, after });
   }
-  return { files };
+  return { files, ...roots };
 }

@@ -58,6 +58,7 @@ The [project README](../README.md) explains what CodeMCP is and how to install i
 | --- | --- |
 | [Architecture](concepts/architecture.md) | Components, envelope, policy flow, design decisions |
 | [Coordination](concepts/coordination.md) | One active workspace, lease states, handoff, recovery |
+| [Multi-root workspaces](concepts/multi-root.md) | Root ids, choosing a folder, folder changes, per-folder paths, project stores |
 | [Security](concepts/security.md) | Threat model, trust boundaries, residual risks |
 | [Provider terms](concepts/provider-terms.md) | Why chat tasks are person-mediated |
 

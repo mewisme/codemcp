@@ -1,3 +1,4 @@
+import type { PlanProject } from "./project-stores.js";
 import {
   ProtocolError, parseExecution, sanitizeDiagnostic,
   type CoordinationSnapshot, type FolderUri, type LeaseState, type WireWindow,
@@ -57,6 +58,8 @@ export class Coordination {
   private disposed = false;
   private syncRetry: ReturnType<typeof setTimeout> | undefined;
   private syncAttempts = 0;
+  /** The folder list last announced and the root ids the gateway gave it, in order. */
+  private announced: { folders: string; ids: string[]; names: string[] } | undefined;
 
   constructor(private readonly d: CoordinationDeps) {}
 
@@ -165,9 +168,24 @@ export class Coordination {
   async update(): Promise<void> {
     const c = this.client;
     if (!c) return;
-    await c.request("workspace.update", {
-      label: this.d.label(), environment: this.d.environment(), editor: this.d.editor, folders: this.d.folders() as unknown as Record<string, unknown>[],
+    const folders = this.d.folders();
+    const r = await c.request("workspace.update", {
+      label: this.d.label(), environment: this.d.environment(), editor: this.d.editor, folders: folders as unknown as Record<string, unknown>[],
     });
+    const roots = r["roots"] as { ids?: unknown; names?: unknown } | null | undefined;
+    const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+    this.announced = { folders: JSON.stringify(folders), ids: strings(roots?.ids), names: strings(roots?.names) };
+    this.emit();
+  }
+
+  /**
+   * The open folders that have a store of their own beside the workspace's: each one of a multi-root window. Empty while
+   * the folders differ from the announced ones, so a folder that was just removed is never offered.
+   */
+  projects(): PlanProject[] {
+    const a = this.announced;
+    if (!a || a.ids.length < 2 || a.folders !== JSON.stringify(this.d.folders())) return [];
+    return a.ids.flatMap((id, i) => (/^r1:[0-9a-f]{32}$/.test(id) ? [{ id, identity: `ws1:${id.slice(3)}`, name: a.names[i] ?? id }] : []));
   }
 
   /** The workspace host became reachable / unreachable. */

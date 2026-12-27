@@ -74,9 +74,9 @@ describe("Activity & Data explorer", () => {
     const cmd = text(callTab(traceView({ rows: [run], total: 1, selected: SPAN, tab: "changes", detail: detail(run) })));
     expect(cmd).toContain("cannot observe completely");
     const edit = traceCall({ spanId: SPAN, tool: "edit_file", operationId: "op-7" });
-    const st = { changes: { records: 1, trackedFiles: 1, trackedLines: 1, drafts: [], recent: [{ id: "c1", operationId: "op-7", tool: "edit_file", at: 1, evidence: "verified" as const, state: "done", caller: "alice", files: [{ root: 0, path: "src/a.ts", kind: "modify", added: 2, removed: 1, dirty: false, saved: true, verified: true, tracked: true }] }] } };
+    const st = { changes: { records: 1, trackedFiles: 1, trackedLines: 1, drafts: [], recent: [{ id: "c1", operationId: "op-7", tool: "edit_file", at: 1, evidence: "verified" as const, state: "done", caller: "alice", files: [{ root: 0, rootUri: "file:///ws", path: "src/a.ts", kind: "modify", added: 2, removed: 1, dirty: false, saved: true, verified: true, tracked: true }] }] } };
     const b = callTab(traceView({ rows: [edit], total: 1, selected: SPAN, tab: "changes", detail: detail(edit) }), st);
-    expect(buttons(b).some((x) => x.action === "change.diff" && x.target === changeWire({ root: 0, path: "src/a.ts" }))).toBe(true);
+    expect(buttons(b).some((x) => x.action === "change.diff" && x.target === changeWire({ rootUri: "file:///ws", path: "src/a.ts" }))).toBe(true);
   });
 
   it("a call that started a process names it and says the call ending is not the process ending", () => {

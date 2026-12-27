@@ -77,6 +77,15 @@ pub struct LiveEval {
     pub(crate) ticket: Option<Arc<crate::pending::Ticket>>,
     /// Set when the parent is a `custom__` or `workflow__` call rather than running code.
     pub(crate) composite: Option<CompositeStep>,
+    /// The workspace folder the call selected, as (root id, topology of the folder list it was admitted against).
+    pub(crate) root: Option<(String, String)>,
+}
+
+/// The folder a call names explicitly. A composite names none, so its calls inherit none.
+fn selected_root(env: &ExecutionEnvelope) -> Option<(String, String)> {
+    env.args.get("root")?;
+    let id = crate::roots::selected_id(env)?;
+    Some((id.to_owned(), env.roots.as_ref()?.topology.clone()))
 }
 
 /// One call a composite makes.
@@ -129,6 +138,7 @@ impl LiveEval {
                 route,
                 dispatched: std::sync::OnceLock::new(),
             }),
+            root: selected_root(env),
         })
     }
 
@@ -289,6 +299,7 @@ impl LiveEvals {
             agents: Mutex::new(Vec::new()),
             ticket,
             composite: None,
+            root: selected_root(env),
         });
         lock(&self.map).insert(env.operation_id.clone(), live);
         EvalGuard {

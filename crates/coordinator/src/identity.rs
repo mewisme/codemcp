@@ -129,6 +129,49 @@ pub fn workspace_identity(env_id: &str, folders: &[FolderUri]) -> Result<String,
     Ok(format!("ws1:{hex}"))
 }
 
+fn hex16(digest: &[u8]) -> String {
+    digest.iter().take(16).map(|b| format!("{b:02x}")).collect()
+}
+
+/// Stable identity of one folder in an environment, e.g. `r1:3f9a…`. The hex part equals the one of the
+/// [`workspace_identity`] of that folder alone, which names the folder's own (project) stores.
+pub fn root_id(env_id: &str, folder: &FolderUri) -> Result<String, IdentityError> {
+    let ws = workspace_identity(env_id, std::slice::from_ref(folder))?;
+    Ok(format!("r1:{}", ws.trim_start_matches("ws1:")))
+}
+
+/// Token of the ordered folder list, e.g. `t1:9c2b…`. The workspace host computes the same value from its own view of
+/// the folders (`topologyToken` in the TS protocol package), so the key form ignores what differs between the two
+/// halves of the extension: a remote folder is `vscode-remote` to the UI and `file` to the host.
+pub fn topology_token(folders: &[FolderUri]) -> String {
+    let mut h = Sha256::new();
+    for (i, f) in folders.iter().enumerate() {
+        let remote = f.scheme.eq_ignore_ascii_case("vscode-remote");
+        let scheme = if remote {
+            "file".to_owned()
+        } else {
+            f.scheme.to_ascii_lowercase()
+        };
+        let authority = if remote {
+            String::new()
+        } else {
+            f.authority.to_ascii_lowercase()
+        };
+        let trimmed = f.path.trim_end_matches('/');
+        let path = if trimmed.is_empty() { "/" } else { trimmed };
+        let path = if has_drive_letter(path) {
+            path.to_lowercase()
+        } else {
+            path.to_owned()
+        };
+        if i > 0 {
+            h.update(b"\n");
+        }
+        h.update(format!("{scheme}://{authority}{path}").as_bytes());
+    }
+    format!("t1:{}", hex16(&h.finalize()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -184,6 +227,32 @@ mod tests {
         assert_eq!(
             workspace_identity("x", &[f("vscode-remote", "WSL+Debian", "/w")]).unwrap(),
             workspace_identity("x", &[f("vscode-remote", "wsl+debian", "/w")]).unwrap()
+        );
+    }
+
+    #[test]
+    fn root_ids_are_stable_and_topology_follows_order_only() {
+        let a = f("file", "", "/c:/Work/A");
+        let b = f("file", "", "/c:/Work/B");
+        let id = root_id("local", &a).unwrap();
+        assert!(id.starts_with("r1:") && id.len() == 35);
+        assert_eq!(
+            id.trim_start_matches("r1:"),
+            workspace_identity("local", std::slice::from_ref(&a))
+                .unwrap()
+                .trim_start_matches("ws1:")
+        );
+        let ab = topology_token(&[a.clone(), b.clone()]);
+        assert_ne!(ab, topology_token(&[b.clone(), a.clone()]));
+        // The remote UI view and the host's `file` view of one list agree; so do trailing slashes and drive case.
+        assert_eq!(
+            topology_token(&[f("vscode-remote", "ssh-remote+h", "/w/a"), b.clone()]),
+            topology_token(&[f("file", "", "/w/a/"), f("file", "", "/C:/WORK/b")])
+        );
+        // Shared with the TS test of `topologyToken`.
+        assert_eq!(
+            topology_token(&[f("file", "", "/c:/Work/A"), f("file", "", "/home/u/Proj")]),
+            "t1:28cf9c9dac895d7e6b65db40697f2fdb"
         );
     }
 

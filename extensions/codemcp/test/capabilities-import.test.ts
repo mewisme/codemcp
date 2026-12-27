@@ -34,7 +34,7 @@ function harness(script: Script) {
     globalDir: () => ({ dir: join(dir, "global"), label: "~/.cm" }),
     request: async () => ({}),
     sync: async () => undefined,
-    snapshot: async () => parseSnapshot(rawSnapshot())!,
+    snapshot: async () => parseSnapshot(rawSnapshot({ roots: [{ index: 0, path: dir }] }))!,
     credentials: undefined as never,
     isDirty: () => false,
     openFile: async () => undefined,

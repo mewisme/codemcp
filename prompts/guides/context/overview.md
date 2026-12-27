@@ -24,6 +24,8 @@ guides:
 | `git` | branch, upstream, changed paths (up to 25 per root) | 4 KiB | cached |
 | `tree` | two directory levels | 8 KiB | cached |
 
+In a multi-root workspace every section names its root (`[<index>: <name>]`), and the roots that contribute to a source share its budget fairly, so one large project cannot crowd out another. Pass `rootId` (or `root`) to describe one project only.
+
 Cached sources are refreshed when files or documents change and on every workspace switch. There is no background indexing.
 
 ## Parameters

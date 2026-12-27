@@ -52,20 +52,24 @@ pub(crate) struct Composite {
     pub(crate) sensitive: bool,
 }
 
-/// The name a definition is published under. A second root's definition of the same name carries the root.
-pub(super) fn exposed_name(
+/// The name a definition is published under. A folder's definition of a name that several definitions
+/// carry is suffixed with that folder, so the name keeps meaning the same project after a reorder.
+pub(super) fn exposed_name<T>(
     prefix: &str,
-    name: &str,
-    root: Option<u32>,
-    taken: &mut HashSet<String>,
+    r: &Resolved<T>,
+    list: &[Resolved<T>],
+    folders: &[String],
 ) -> String {
-    let exposed = format!("{prefix}{name}");
-    if taken.insert(exposed.clone()) {
-        return exposed;
+    let exposed = format!("{prefix}{}", r.name);
+    match r.root {
+        Some(root) if list.iter().filter(|o| o.name == r.name).count() > 1 => {
+            let folder = folders
+                .get(root as usize)
+                .map_or_else(|| root.to_string(), Clone::clone);
+            format!("{exposed}-r{folder}")
+        }
+        _ => exposed,
     }
-    let exposed = format!("{exposed}-r{}", root.unwrap_or(0));
-    taken.insert(exposed.clone());
-    exposed
 }
 
 /// A composite may not reach another composite, agents, code execution or the gateway's own waiting tools.
@@ -105,15 +109,15 @@ struct Candidate<'a> {
     body: Body,
 }
 
-/// The usable definitions with the names they are published under, which are claimed by every definition of the list so
-/// that enabling one never renames another.
+/// The usable definitions with the names they are published under, which are decided by every definition
+/// of the list so that enabling one never renames another.
 fn effective<'a, T>(
     prefix: &'static str,
     list: &'a [Resolved<T>],
+    folders: &'a [String],
 ) -> impl Iterator<Item = (String, &'a Resolved<T>, &'a T)> {
-    let mut taken = HashSet::new();
     list.iter().filter_map(move |r| {
-        let exposed = exposed_name(prefix, &r.name, r.root, &mut taken);
+        let exposed = exposed_name(prefix, r, list, folders);
         let value = r.value.as_ref()?;
         (r.state == ServerState::Effective).then_some((exposed, r, value))
     })
@@ -121,7 +125,7 @@ fn effective<'a, T>(
 
 fn candidates(snap: &WindowSnapshot) -> Vec<Candidate<'_>> {
     let mut out = Vec::new();
-    for (exposed, r, v) in effective("custom__", &snap.resolution.tools) {
+    for (exposed, r, v) in effective("custom__", &snap.resolution.tools, &snap.folders) {
         out.push(Candidate {
             exposed,
             source: r.source.scope,
@@ -135,7 +139,7 @@ fn candidates(snap: &WindowSnapshot) -> Vec<Candidate<'_>> {
             body: Body::Custom(v.clone()),
         });
     }
-    for (exposed, r, v) in effective("workflow__", &snap.resolution.workflows) {
+    for (exposed, r, v) in effective("workflow__", &snap.resolution.workflows, &snap.folders) {
         out.push(Candidate {
             exposed,
             source: r.source.scope,

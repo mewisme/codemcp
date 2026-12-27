@@ -14,6 +14,7 @@ import type { ProcessSupervisor } from "./processes.js";
 import { astRewrite, editApply, editLines, lspRename, type EditApi, type ProposalStore } from "./edit.js";
 import type { AgentEngineHandle } from "./native.js";
 import { ALL_SOURCES, buildContext, type ContextCache, type SourceId } from "./context.js";
+import { relativeToRoot } from "./roots.js";
 import type { EditorApi, Loc } from "./editor-api.js";
 import { isReadable, readBoundary, readFile, recheckTarget, resolveTarget, revisionOf, type FileAccess, type ReadFileArgs, type ToolResult } from "./files.js";
 import { joinUri, splitRelative } from "./fsguard.js";
@@ -36,7 +37,7 @@ import type { EvalManager } from "./eval/manager.js";
 import type { AssetManager } from "./assets/index.js";
 import type { HostStatus } from "./help.js";
 import { PATH_DENIED, assertPathClass, type PathClass, type PathFilter } from "./pathpolicy.js";
-import { callPlan, requirePlans, workspaceIdentityHash, type PlanOpener } from "./plans.js";
+import { callPlan, projectPlanNote, requirePlans, workspaceIdentityHash, type PlanOpener } from "./plans.js";
 
 /** One workspace's private memory database (the NAPI MemoryStore). */
 export interface MemoryHandle {
@@ -126,26 +127,11 @@ const str = (a: Args, k: string): string | undefined => (typeof a[k] === "string
 const bool = (a: Args, k: string): boolean => a[k] === true;
 const rootIndex = (a: Args): number => num(a, "root", 0);
 
-/** Where a location is relative to the roots, or undefined when it lies outside every root. */
-function relativize(roots: WorkspaceRoot[], uri: string): { root: number; path: string } | undefined {
-  for (const r of roots) {
-    const base = r.uri.replace(/\/+$/, "") + "/";
-    if (uri.startsWith(base)) {
-      try {
-        return { root: r.index, path: decodeURIComponent(uri.slice(base.length)) };
-      } catch {
-        return undefined;
-      }
-    }
-  }
-  return undefined;
-}
-
-function relLocs(roots: WorkspaceRoot[], locs: Loc[]): { items: { root: number; path: string; line: number; column: number }[]; outside: number } {
+function relLocs(roots: WorkspaceRoot[], locs: Loc[], preferred?: number): { items: { root: number; path: string; line: number; column: number }[]; outside: number } {
   const items: { root: number; path: string; line: number; column: number }[] = [];
   let outside = 0;
   for (const l of locs) {
-    const r = relativize(roots, l.uri);
+    const r = relativeToRoot(roots, l.uri, preferred);
     if (r) items.push({ ...r, line: l.line, column: l.column });
     else outside++;
   }
@@ -235,16 +221,22 @@ const SEV = ["error", "warning", "information", "hint"] as const;
 
 async function getDiagnostics(a: Args, c: ToolCtx): Promise<ToolResult> {
   const min = Math.max(0, SEV.indexOf((str(a, "severity") as (typeof SEV)[number] | undefined) ?? "warning"));
-  const only = str(a, "path") === undefined ? undefined : (await resolveTarget(c.files, c.roots, str(a, "path")!, rootIndex(a), false)).uri;
+  const named = typeof a["root"] === "number" ? a["root"] : undefined;
+  if (named !== undefined && !c.roots[named]) throw new ProtocolError("InvalidRequest", "no such workspace root");
+  const only = str(a, "path") === undefined ? undefined : await resolveTarget(c.files, c.roots, str(a, "path")!, rootIndex(a), false);
   const items: Record<string, unknown>[] = [];
   const max = num(a, "maxResults", 200);
   for (const d of c.editor.diagnostics()) {
     if (SEV.indexOf(d.severity) > min) continue;
-    if (only !== undefined && d.uri !== only) continue;
-    const rel = relativize(c.roots, d.uri);
+    const rel = relativeToRoot(c.roots, d.uri, named);
     if (!rel) continue;
+    // A named root without a path narrows to that folder; a path names one file of one folder.
+    if (only !== undefined) {
+      const at = relativeToRoot(c.roots, d.uri, only.rootIndex);
+      if (at?.root !== only.rootIndex || at.path !== only.rel) continue;
+    } else if (named !== undefined && rel.root !== named) continue;
     const related = (d.related ?? []).flatMap((r) => {
-      const at = relativize(c.roots, r.uri);
+      const at = relativeToRoot(c.roots, r.uri, named);
       return at ? [{ root: at.root, path: at.path, line: r.line, column: r.column, message: r.message.slice(0, 500) }] : [];
     });
     items.push({ root: rel.root, path: rel.path, line: d.line, column: d.column, endLine: d.endLine, endColumn: d.endColumn, severity: d.severity, message: d.message.slice(0, 500), source: d.source, code: d.code, ...(related.length > 0 ? { relatedInformation: related } : {}) });
@@ -257,7 +249,7 @@ async function findSymbols(a: Args, c: ToolCtx): Promise<ToolResult> {
   const max = num(a, "maxResults", 50);
   const all = await c.editor.workspaceSymbols(str(a, "query") ?? "");
   const items = all.flatMap((s) => {
-    const r = relativize(c.roots, s.uri);
+    const r = relativeToRoot(c.roots, s.uri);
     return r ? [{ name: s.name, kind: s.kind, container: s.container, root: r.root, path: r.path, line: s.line, column: s.column }] : [];
   });
   return result({ count: Math.min(items.length, max), truncated: items.length > max, symbols: items.slice(0, max) });
@@ -268,7 +260,7 @@ async function atPosition(a: Args, c: ToolCtx, kind: "def" | "ref" | "impl"): Pr
   const line = num(a, "line", 1);
   const column = num(a, "column", 1);
   const locs = kind === "def" ? await c.editor.definitions(t.uri, line, column) : kind === "impl" ? await c.editor.implementations(t.uri, line, column) : await c.editor.references(t.uri, line, column, bool(a, "includeDeclaration"));
-  const { items, outside } = relLocs(c.roots, locs);
+  const { items, outside } = relLocs(c.roots, locs, typeof a["root"] === "number" ? a["root"] : undefined);
   const max = num(a, "maxResults", 200);
   return result({ count: Math.min(items.length, max), truncated: items.length > max, outsideWorkspace: outside, locations: items.slice(0, max) });
 }
@@ -432,10 +424,10 @@ async function runCommandTool(a: Args, c: ToolCtx, env: ExecutionEnvelope): Prom
   sink.write(`$ ${command}\r\n`);
   const log = c.execLog?.open({ source: "command", title: displayCommand(command, 160), operationId: env.operationId, generation: env.activationGeneration, workspace: env.workspaceIdentity, ref: env.operationId }) ?? NO_LOG;
   writeLogInput(log, command, secretValues(process.env));
-  // A session keeps one bash state per caller, activation, root and name; cells run one after the other.
+  // A session keeps one bash state per caller, activation, root folder and name; cells run one after the other.
   const run = (o: RunOptions): ReturnType<typeof runCommand> =>
     sessionName !== undefined && c.shellSessions && c.shellWorker
-      ? c.shellSessions.run({ caller: env.callerId, generation: env.activationGeneration, root: idx, name: sessionName }, { command: o.command, cwd: o.cwd, timeoutMs: o.timeoutMs, signal: o.signal, workerBinary: c.shellWorker, ...(o.onData ? { onData: o.onData } : {}) }, { reset: a["resetSession"] === true })
+      ? c.shellSessions.run({ caller: env.callerId, generation: env.activationGeneration, rootUri: c.roots[idx]!.uri, name: sessionName }, { command: o.command, cwd: o.cwd, timeoutMs: o.timeoutMs, signal: o.signal, workerBinary: c.shellWorker, ...(o.onData ? { onData: o.onData } : {}) }, { reset: a["resetSession"] === true })
       : runCommand(o);
   let killed: Termination | undefined;
   const spill = c.artifacts?.writer(env, "command", mode === "raw" ? undefined : MIN_OPTIMIZE_BYTES);
@@ -467,17 +459,27 @@ function rootsForSkills(c: ToolCtx): { index: number; path: string | undefined }
   return c.roots.map((r) => ({ index: r.index, path: r.scheme === "file" ? fileURLToPath(r.uri) : undefined }));
 }
 
-async function skillList(_a: Args, c: ToolCtx): Promise<ToolResult> {
+const rootName = (c: ToolCtx, index: number): string => c.roots.find((r) => r.index === index)?.name ?? "";
+
+/** The folder a call restricts itself to; undefined when it names none. */
+function selectedRoot(a: Args, c: ToolCtx): number | undefined {
+  const root = a["root"];
+  if (root === undefined) return undefined;
+  if (!c.roots.some((r) => r.index === root)) throw new ProtocolError("InvalidRequest", `no workspace root ${String(root)}; call workspace_info`);
+  return root as number;
+}
+
+async function skillList(_a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
   const { skills: found, problems } = await discoverSkills(rootsForSkills(c), c.home, c.capabilitiesEnabled);
-  const items = selectSkills(found, c.capabilities).map((s) => ({ revision: s.revision, name: s.name, description: s.description, scope: s.scope, root: s.root, location: s.location, argumentHint: s.argumentHint, userInvocable: s.userInvocable, disableModelInvocation: s.disableModelInvocation, shadows: s.shadows }));
+  const items = selectSkills(found, c.capabilities).map((s) => ({ revision: s.revision, name: s.name, description: s.description, scope: s.scope, root: s.root, location: s.location, argumentHint: s.argumentHint, userInvocable: s.userInvocable, disableModelInvocation: s.disableModelInvocation, shadows: s.shadows, ...(s.root !== undefined && c.roots.length > 1 ? { rootId: env.roots?.ids[s.root], rootName: rootName(c, s.root) } : {}) }));
   // A problem names its skill directory, so a caller with selectors of its own only hears of skills it has.
   const own = c.capabilities?.callerSkills?.length ? selectSkills(problems.map((p) => ({ ...p, name: p.location.slice(p.location.lastIndexOf("/") + 1) })), c.capabilities).map(({ location, reason }) => ({ location, reason })) : problems;
-  return result({ count: items.length, skills: items, problems: own }, items.length === 0 ? "No skills found." : items.map((s) => `- ${s.name} (${s.scope}, ${s.location}): ${s.description}`).join("\n"));
+  return result({ count: items.length, skills: items, problems: own }, items.length === 0 ? "No skills found." : items.map((s) => `- ${s.name} (${s.scope}, ${s.rootName === undefined ? "" : `root ${s.root} ${s.rootName}, `}${s.location}): ${s.description}`).join("\n"));
 }
 
 async function skillRead(a: Args, c: ToolCtx): Promise<ToolResult> {
   const { skills } = await discoverSkills(rootsForSkills(c), c.home, c.capabilitiesEnabled);
-  const r = await readSkill(selectSkills(skills, c.capabilities), str(a, "name") ?? "", str(a, "resource"), str(a, "expectedRevision"));
+  const r = await readSkill(selectSkills(skills, c.capabilities), str(a, "name") ?? "", str(a, "resource"), str(a, "expectedRevision"), selectedRoot(a, c), (i) => `${rootName(c, i)} (root ${i})`);
   return { content: text(r.body ?? r.text ?? ""), structuredContent: { ...r, body: undefined, text: undefined } as unknown as Record<string, unknown> };
 }
 
@@ -493,14 +495,26 @@ function knownDigests(v: unknown): Partial<Record<SourceId, string>> {
 
 async function projectContext(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
   const include = Array.isArray(a["include"]) ? (a["include"] as string[]).filter((s): s is SourceId => (ALL_SOURCES as string[]).includes(s)) : undefined;
-  const r = await buildContext({ files: c.files, editor: c.editor, roots: c.roots, cache: c.context, home: c.home, signal: c.signal, memory: c.memory(env.workspaceIdentity), principal: env.callerId, capabilities: c.capabilities, capabilitiesEnabled: c.capabilitiesEnabled }, { include, maxBytes: num(a, "maxBytes", 32_768), mode: a["mode"] === "manifest" || a["mode"] === "delta" ? a["mode"] : "full", known: knownDigests(a["known"]) });
+  const r = await buildContext({ files: c.files, editor: c.editor, roots: c.roots, cache: c.context, home: c.home, signal: c.signal, memory: c.memory(env.workspaceIdentity), principal: env.callerId, capabilities: c.capabilities, capabilitiesEnabled: c.capabilitiesEnabled }, { include, root: selectedRoot(a, c), maxBytes: num(a, "maxBytes", 32_768), mode: a["mode"] === "manifest" || a["mode"] === "delta" ? a["mode"] : "full", known: knownDigests(a["known"]) });
   const body = r.text || (r.unchanged.length > 0 ? "(nothing changed since the revisions you hold)" : "(no context available)");
   return { content: text(body), structuredContent: { revision: r.revision, sources: r.sources, unchanged: r.unchanged, totalBytes: r.totalBytes, maxBytes: r.maxBytes, droppedSources: r.droppedSources } };
 }
 
+/**
+ * The store a memory or plan call uses: the workspace's, or with `project` (the rootId of a folder this call is bound to)
+ * the one that folder has when it is opened alone. The identity comes from the matched id, never from other caller text.
+ */
+function storeIdentity(a: Args, env: ExecutionEnvelope): string {
+  const project = a["project"];
+  if (project === undefined) return env.workspaceIdentity;
+  const id = env.roots?.ids.find((i) => i === project);
+  if (id === undefined || !/^r1:[0-9a-f]{32}$/.test(id)) throw new ProtocolError("WorkspaceChanged", "no open workspace folder has this project id; call workspace_info");
+  return `ws1:${id.slice(3)}`;
+}
+
 function memoryCall(method: string, pick: string[], summarize: (v: Record<string, unknown>) => string): CatalogEntry["run"] {
   return async (a, c, env) => {
-    const h = c.memory(env.workspaceIdentity);
+    const h = c.memory(storeIdentity(a, env));
     if (!h) throw new ProtocolError("UnsupportedCapability", "memory needs the native module, which is unavailable");
     const args: Record<string, unknown> = {};
     for (const k of pick) if (a[k] !== undefined) args[k] = a[k]; // only known keys; the caller can never set the actor
@@ -535,12 +549,13 @@ const planLine = (p: Record<string, unknown>): string => `${String(p["planId"])}
  * Work-plan tools. The caller's id is the principal and `_actor` is always `assistant`, set by `callPlan` after the picked
  * arguments, so a model-sent `_actor` can never reach the store. `inject` adds host-derived arguments.
  */
-function planCall(method: string, pick: string[], summarize: (v: Record<string, unknown>) => string, inject?: (env: ExecutionEnvelope) => Args): CatalogEntry["run"] {
+function planCall(method: string, pick: string[], summarize: (v: Record<string, unknown>) => string, inject?: (identity: string) => Args): CatalogEntry["run"] {
   return async (a, c, env) => {
-    const h = requirePlans(c.plans, env.workspaceIdentity);
+    const identity = storeIdentity(a, env);
+    const h = requirePlans(c.plans, identity);
     const args: Args = {};
     for (const k of pick) if (a[k] !== undefined) args[k] = a[k];
-    if (inject !== undefined) Object.assign(args, inject(env));
+    if (inject !== undefined) Object.assign(args, inject(identity));
     const out = callPlan(h, method, args, env.callerId, "assistant");
     return { content: text(summarize(out)), structuredContent: out };
   };
@@ -548,7 +563,8 @@ function planCall(method: string, pick: string[], summarize: (v: Record<string, 
 
 /** `plan_read`: the store's read result with an exact-bytes page of the body, its content hash and the workspace label. */
 async function planRead(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
-  const h = requirePlans(c.plans, env.workspaceIdentity);
+  const identity = storeIdentity(a, env);
+  const h = requirePlans(c.plans, identity);
   const args: Args = {};
   for (const k of ["planId", "revision"]) if (a[k] !== undefined) args[k] = a[k];
   const out = callPlan(h, "read", args, env.callerId, "assistant");
@@ -562,9 +578,17 @@ async function planRead(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<To
   const body = buf.subarray(p.from, p.to).toString("utf8");
   return {
     content: text(more ? body + moreFooter(p.to, buf.length) : body),
-    structuredContent: { ...out, body, contentSha256: out["bodyHash"], workspaceIdentityHash: workspaceIdentityHash(env.workspaceIdentity), offset: p.from, nextOffset: more ? p.to : null, complete: !more },
+    structuredContent: { ...out, body, contentSha256: out["bodyHash"], workspaceIdentityHash: workspaceIdentityHash(identity), offset: p.from, nextOffset: more ? p.to : null, complete: !more },
   };
 }
+
+/** `plan_implement_prompt`: a project plan is found only with `project`, so its prompt says so. */
+const planImplementPrompt: CatalogEntry["run"] = async (a, c, env) => {
+  const out = await planCall("implement_prompt", ["planId"], (v) => String(v["prompt"]), (identity) => ({ identity: workspaceIdentityHash(identity) }))(a, c, env);
+  if (a["project"] === undefined) return out;
+  const prompt = `${String((out.structuredContent as Record<string, unknown>)["prompt"])}${projectPlanNote(String(a["project"]))}`;
+  return { content: text(prompt), structuredContent: { ...(out.structuredContent as Record<string, unknown>), prompt } };
+};
 
 /** `plan_comment`: adds a comment, or resolves one when `resolveCommentId` is given. */
 const planComment: CatalogEntry["run"] = (a, c, env) =>
@@ -843,7 +867,7 @@ export const CATALOG: Record<string, CatalogEntry> = {
   plan_history: { category: "read", pathClass: "pure", run: planCall("history", ["planId"], (v) => `${Array.isArray(v["revisions"]) ? v["revisions"].length : 0} revision(s), ${Array.isArray(v["ledgerVersions"]) ? v["ledgerVersions"].length : 0} ledger version(s), ${Array.isArray(v["events"]) ? v["events"].length : 0} event(s).`) },
   plan_status: { category: "read", pathClass: "pure", run: planCall("status", ["planId"], (v) => String(v["line"])) },
   plan_lint: { category: "read", pathClass: "pure", run: planCall("lint", ["planId", "revision", "ledgerVersion"], planFindings) },
-  plan_implement_prompt: { category: "read", pathClass: "pure", run: planCall("implement_prompt", ["planId"], (v) => String(v["prompt"]), (env) => ({ identity: workspaceIdentityHash(env.workspaceIdentity) })) },
+  plan_implement_prompt: { category: "read", pathClass: "pure", run: planImplementPrompt },
   plan_create: { category: "write", pathClass: "pure", run: planCall("create", ["title", "body", "ledger"], (v) => `Created ${planLine(planOf(v))}.`) },
   plan_update: { category: "write", pathClass: "pure", run: planCall("update", ["planId", "expectedRevision", "body", "title", "note"], (v) => `Updated to revision ${String(v["revision"])}: ${planLine(planOf(v))}.`) },
   plan_patch: { category: "write", pathClass: "pure", run: planCall("patch", ["planId", "expectedRevision", "edits"], (v) => `Patched to revision ${String(v["revision"])}: ${planLine(planOf(v))}.`) },

@@ -102,11 +102,12 @@ export function frameCandidates(file: string, roots: WorkspaceRoot[], caseInsens
   let below: { root: number; rel: string }[];
   if (/^(?:[A-Za-z]:)?\//.test(path)) {
     const fold = (s: string): string => (caseInsensitive ? s.toLowerCase() : s);
+    // Nested folders both contain the file: the most specific one owns it.
     below = roots.flatMap((r) => {
       if (!r.uri.startsWith("file:")) return [];
       const base = fileURLToPath(r.uri).replace(/\\/g, "/").replace(/\/+$/, "") + "/";
       return fold(path).startsWith(fold(base)) ? [{ root: r.index, rel: path.slice(base.length) }] : [];
-    });
+    }).sort((a, b) => a.rel.length - b.rel.length);
   } else {
     below = roots.map((r) => ({ root: r.index, rel: path }));
   }

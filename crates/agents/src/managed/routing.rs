@@ -2,7 +2,7 @@
 //! route and usage, the live capacity hook, and the immutable per-agent policy.
 
 use super::error::ManagedError;
-use codemcp_path_policy::{Compiled, Options, PolicySpec};
+use codemcp_path_policy::{Options, PolicySpec, describe_layers};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -194,20 +194,9 @@ impl AgentPolicy {
         if self.path_layers.len() > MAX_POLICY_LAYERS {
             return Err(invalid("policy has too many path layers"));
         }
-        self.compile_paths(&Options::default())
+        describe_layers(&self.path_layers, &Options::default())
             .map(|_| ())
             .map_err(|e| ManagedError::Invalid(format!("path policy: {e}")))
-    }
-
-    /// The compiled path matcher (`None` when the policy has no path constraint).
-    pub fn compile_paths(
-        &self,
-        options: &Options,
-    ) -> Result<Option<Compiled>, codemcp_path_policy::PolicyError> {
-        if self.path_layers.is_empty() {
-            return Ok(None);
-        }
-        Compiled::layered(self.path_layers.clone(), options).map(Some)
     }
 
     /// Whether the tool passes the allow and deny lists.
@@ -273,10 +262,12 @@ impl AgentPolicy {
                 self.capabilities.join(", ")
             ));
         }
-        if let Ok(Some(c)) = self.compile_paths(&Options::default()) {
-            lines.push(format!("paths: {}", c.to_summary()));
-        } else if self.has_paths() {
-            lines.push("paths: <invalid>".to_string());
+        if self.has_paths() {
+            let paths = describe_layers(&self.path_layers, &Options::default());
+            lines.push(format!(
+                "paths: {}",
+                paths.as_deref().unwrap_or("<invalid>")
+            ));
         }
         if lines.is_empty() {
             "no extra restrictions".to_string()

@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import { openChangeDiff } from "./change-diff.js";
+import { changeKey } from "./presentation/wire-ids.js";
 import { terminalManager } from "../workspace/editor.js";
 import { sanitizeDiagnostic } from "@codemcp/protocol";
 import { t } from "../i18n.js";
@@ -396,7 +397,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
       const ref = idOf(arg);
       if (ref === undefined) throw new Error(t("ui.panels.choose_a_change_in_the_control"));
       await store.fetch(["changes"]);
-      if (!(store.state().changes?.recent ?? []).some((r) => r.files.some((f) => `${f.root}:${f.path}` === ref))) throw new Error(t("ui.panels.that_change_is_no_longer_listed"));
+      if (!(store.state().changes?.recent ?? []).some((r) => r.files.some((f) => changeKey(f) === ref))) throw new Error(t("ui.panels.that_change_is_no_longer_listed"));
       await openChangeDiff(ref);
     })()),
     vscode.commands.registerCommand("codemcp.permissions.setMode", (arg?: unknown) => guard(t("ui.panels.change_the_permission_mode"), async () => {

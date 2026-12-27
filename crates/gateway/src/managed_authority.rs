@@ -504,7 +504,7 @@ pub fn parse_policy(args: &Value) -> Result<Option<AgentPolicy>, ProtocolError> 
     if let Some(paths) = obj.get("paths") {
         let spec: codemcp_path_policy::PolicySpec =
             serde_json::from_value(paths.clone()).map_err(|_| {
-                refuse("policy.paths accepts only read, write and deny (lists of strings)")
+                refuse("policy.paths accepts only read, write, deny (lists of strings) and roots (the same lists per folder id or name)")
             })?;
         policy.path_layers.push(spec);
     }
@@ -740,6 +740,7 @@ mod tests {
             read: Some(vec!["src/**/*.ts".into()]),
             write: Some(Vec::new()),
             deny: Vec::new(),
+            roots: None,
         };
         let a = with_policy(
             vec![Category::Read, Category::Write, Category::Execute],
@@ -763,6 +764,10 @@ mod tests {
     #[test]
     fn a_policy_argument_is_parsed_strictly() {
         use serde_json::json;
+        let scoped = parse_policy(&json!({"policy": {"paths": {"roots": {"app": {"write": []}}}}}));
+        assert!(scoped.unwrap().unwrap().path_layers[0].roots.is_some());
+        let escaping = json!({"policy": {"paths": {"roots": {"app": {"read": ["../etc"]}}}}});
+        assert!(parse_policy(&escaping).is_err());
         assert_eq!(parse_policy(&json!({})).unwrap(), None);
         assert_eq!(parse_policy(&json!({"policy": {}})).unwrap(), None);
         let p = parse_policy(&json!({"policy": {

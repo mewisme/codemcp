@@ -24,6 +24,8 @@ export interface Snapshot {
   companion: CompanionState;
   link: Link;
   coordination: CoordinationView;
+  /** This window's workspace folder names, in root index order. */
+  folders?: string[] | undefined;
   openai?: TunnelView | undefined;
   cloudflare?: CloudflareView | undefined;
   /** The opt-in loopback MCP endpoint: requested (setting) and actual (gateway). */

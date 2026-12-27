@@ -2,9 +2,9 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { parseSnapshot } from "../src/ui/capabilities-model.js";
+import { bundleKey, definitionKey, parseSnapshot } from "../src/ui/capabilities-model.js";
 import { CapabilityCredentials, type CredentialName } from "../src/ui/capability-credentials.js";
-import { CapabilityFlows, lineDiff, OAUTH_REDIRECT_URI, pointerOffset, redirectParams, type CapabilityFlowDeps } from "../src/ui/capability-flows.js";
+import { CapabilityFlows, lineDiff, OAUTH_REDIRECT_URI, pointerOffset, redirectParams, sourceLocation, type CapabilityFlowDeps } from "../src/ui/capability-flows.js";
 import { rawDefinition, rawServer, rawSnapshot } from "./support/capabilities.js";
 
 let dir: string;
@@ -36,7 +36,7 @@ function harness(script: Script, snapshot: () => Record<string, unknown> = () =>
     globalDir: () => ({ dir: join(dir, "global"), label: "~/.cm" }),
     request: async (method, payload) => { requests.push({ method, payload }); return {}; },
     sync: async () => undefined,
-    snapshot: async () => parseSnapshot(snapshot())!,
+    snapshot: async () => parseSnapshot({ roots: [{ index: 0, path: dir }], ...snapshot() })!,
     credentials: undefined as never,
     isDirty: () => false,
     openFile: async () => undefined,
@@ -334,11 +334,12 @@ describe("credentials", () => {
 });
 
 describe("trusting a custom tool", () => {
+  const greetKey = (): string => definitionKey({ kind: "tool", name: "greet", root: 0, source: { scope: "project", root: 0, path: "", pointer: "", folder: dir } });
   const review = { description: "d".repeat(6000), tool: "run_command", arguments: { command: "the-last-argument\u2028hidden" } };
 
   it("shows the whole definition the gateway digested, with hidden characters made visible", async () => {
     const h = harness({ confirms: [true] }, () => rawSnapshot({ definitions: [rawDefinition({ root: 0, review })] }));
-    await h.flows.trustDefinition("tool:greet:0", true);
+    await h.flows.trustDefinition(greetKey(), true);
     expect(h.documents[0]).toContain("d".repeat(6000));
     expect(h.documents[0]).toContain("the-last-argument⟦U+2028⟧hidden");
     expect(h.requests.map((r) => r.method)).toEqual(["capabilities.trust"]);
@@ -346,7 +347,7 @@ describe("trusting a custom tool", () => {
 
   it("refuses trust when the gateway sends no definition to show", async () => {
     const h = harness({}, () => rawSnapshot({ definitions: [rawDefinition({ root: 0 })] }));
-    await h.flows.trustDefinition("tool:greet:0", true);
+    await h.flows.trustDefinition(greetKey(), true);
     expect(h.requests).toEqual([]);
     expect(h.warnings).toHaveLength(1);
   });
@@ -354,7 +355,7 @@ describe("trusting a custom tool", () => {
   it("sends nothing when the definition changed while the question was open", async () => {
     let digest = "a";
     const h = harness({ confirms: [async () => { digest = "b"; return true; }] }, () => rawSnapshot({ definitions: [rawDefinition({ root: 0, review, digest: `sha256:${digest.repeat(64)}` })] }));
-    await h.flows.trustDefinition("tool:greet:0", true);
+    await h.flows.trustDefinition(greetKey(), true);
     expect(h.requests).toEqual([]);
   });
 });
@@ -458,9 +459,23 @@ describe("applying a bundle", () => {
     h.deps.pickBundleFile = async () => path;
     await h.flows.bundle(null);
     await writeFile(join(dir, ".agents", "rules", "a.md"), "mine\n");
-    await h.flows.removeBundle("project:kit:0");
+    await h.flows.removeBundle(bundleKey({ scope: "project", name: "kit", root: 0, folder: dir }));
     expect(await readFile(join(dir, ".agents", "rules", "a.md"), "utf8")).toBe("mine\n");
     await expect(readFile(join(dir, ".agents", "plugins", "b.json"), "utf8")).rejects.toThrow();
     expect(await readFile(join(dir, ".agents", "capabilities.lock.json"), "utf8")).not.toContain("bundle:kit");
+  });
+});
+
+describe("sources listed before the folders changed", () => {
+  const source = { scope: "project" as const, root: 0, path: ".agents/mcp.json", pointer: "", folder: "/w/front" };
+  const at = (...paths: string[]) => ({ roots: () => paths.map((path, index) => ({ index, name: path, path })), globalDir: () => ({ dir: undefined, label: "~/.cm" }) });
+  it("are found in their own folder after a reorder, and refused once it is gone", () => {
+    expect(sourceLocation(at("/w/back", "/w/front"), source)?.base).toBe("/w/front");
+    expect(sourceLocation(at("/w/back"), source)).toBeUndefined();
+  });
+
+  it("give definitions a key that an old index cannot reuse", () => {
+    const snapshot = (...paths: string[]) => parseSnapshot(rawSnapshot({ roots: paths.map((path, index) => ({ index, path })), definitions: [rawDefinition({ root: 0, source: { scope: "project", root: 0, path: ".agents/tools/greet.json", pointer: "" } })] }))!;
+    expect(definitionKey(snapshot("/w/front").definitions[0]!)).not.toBe(definitionKey(snapshot("/w/back").definitions[0]!));
   });
 });
