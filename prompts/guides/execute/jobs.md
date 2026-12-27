@@ -23,7 +23,7 @@ An `execute` call is synchronous by default: it returns when the cell ends, and 
 ## Rules
 
 - The original `timeoutMs` counts from the start of the cell and is not extended.
-- Once the `execute` call has returned, the cell can no longer call CodeMCP tools: `ToolError` with code `UnsupportedCapability`. Calls in flight at that moment are cancelled. So a background cell cannot use `tool.*`, `read`, `write`, `sh`, or `agent()`; do tool work in the foreground, or have the background cell only compute and write via its language's own APIs.
+- Once the `execute` call has returned, the cell can no longer call CodeMCP tools: `ToolError` with code `UnsupportedCapability`. Calls in flight at that moment are cancelled. So a background cell cannot use `tool.*`, `read`, `write`, `sh`, or `subagent()`; do tool work in the foreground, or have the background cell only compute and write via its language's own APIs. Subagent runs the cell started end as `cancelled` when the `execute` call returns; start work that must outlive the call with `subagent_start` directly, not from a cell.
 - The approval of a background cell says the code keeps running in the background. The cell is one `eval_cell` in the operations list and can be stopped there.
 - A job belongs to the caller that started it; another caller sees its id as unknown.
 - At most 4 jobs per caller and 8 in the editor run at once (`RateLimited` beyond that). A finished job's result stays readable for ten minutes (at most 40 finished jobs). Jobs and kernels end with the workspace activation: nothing survives a handoff.

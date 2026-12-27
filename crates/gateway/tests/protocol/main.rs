@@ -2,8 +2,8 @@
 
 #[path = "../common/mod.rs"]
 mod common;
-#[path = "../managed_support/mod.rs"]
-mod managed_support;
+#[path = "../support/mod.rs"]
+mod support;
 
 mod client_catalogs;
 mod code_mode;

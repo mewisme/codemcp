@@ -303,29 +303,21 @@ async fn flow(exe: String) {
     // The default mode of a private session is a setting: with a window, there is nothing to stream, only a window to focus.
     let st = wa.request("browser.status", json!({})).await;
     assert_eq!(st.payload["privateHeadless"], true);
-    assert_eq!(st.payload["agentHeadless"], true);
-    let r = wa
-        .request("browser.configure", json!({"agentHeadless": false}))
-        .await;
-    assert!(r.error.is_none(), "{r:?}");
+    for (bad, why) in [
+        (json!({"privateHeadless": "no"}), "a non-boolean mode"),
+        (json!({"agentHeadless": false}), "an unknown setting"),
+    ] {
+        let r = wa.request("browser.configure", bad).await;
+        assert!(r.error.is_some(), "{why} is refused");
+    }
     let st = wa.request("browser.status", json!({})).await;
-    assert_eq!(st.payload["agentHeadless"], false);
-    assert_eq!(
-        st.payload["privateHeadless"], true,
-        "the two modes are separate settings"
-    );
-    let r = wa
-        .request("browser.configure", json!({"agentHeadless": "no"}))
-        .await;
-    assert!(r.error.is_some(), "a non-boolean mode is refused");
-    let r = wa
-        .request("browser.configure", json!({"agentHeadless": true}))
-        .await;
-    assert!(r.error.is_none(), "{r:?}");
+    assert_eq!(st.payload["privateHeadless"], true);
     let r = wa
         .request("browser.configure", json!({"privateHeadless": false}))
         .await;
     assert!(r.error.is_none(), "{r:?}");
+    let st = wa.request("browser.status", json!({})).await;
+    assert_eq!(st.payload["privateHeadless"], false);
     let headed = tool(&m, "browser_open", json!({"url": format!("{base}/")})).await;
     assert_eq!(headed["isError"], false, "{headed}");
     assert_eq!(headed["structuredContent"]["headless"], false);

@@ -43,7 +43,6 @@ pub struct Running {
     accept: JoinHandle<()>,
     sweeper: JoinHandle<()>,
     link_watch: JoinHandle<()>,
-    ticker: JoinHandle<()>,
     _lock: OwnerLock,
 }
 
@@ -78,8 +77,6 @@ fn open_db(cfg: &Config) -> Result<(Coordinator, bool), StartError> {
 #[doc(hidden)]
 #[derive(Default, Clone)]
 pub struct StartOptions {
-    /// Seams of the managed agent runtime.
-    pub managed: crate::managed::Seams,
     /// Seams of the native Cloudflare tunnels (a mock Edge, a fake Quick API, fixed Access keys).
     pub cloudflare: crate::cloudflare::CloudflareSeams,
     /// Seams of the Telegram integration (a fake Bot API, short timers).
@@ -119,42 +116,12 @@ pub async fn start_with(cfg: Config, options: StartOptions) -> Result<Running, S
         // A handoff that was waiting when the last gateway ended waits for calls nobody will finish any more.
         hub.schedule_deadline();
     }
-    // The managed agent backends: the settings of the single-backend layout move to ChatGPT Web once, then each
-    // backend loads its own. A backend that is not registered here does not exist for the runtime.
-    let managed_dir = cfg.state_dir.join("managed");
-    let _ = std::fs::create_dir_all(&managed_dir);
-    let _ =
-        crate::managed::config::migrate_v1(&managed_dir, crate::managed::backends::web::CHATGPT_ID);
-    let mut backends = crate::managed::backends::BackendRegistry::new();
-    backends.register(crate::managed::backends::web::WebBackend::open(
-        crate::managed::backends::web::SiteProfile::chatgpt(),
-        Arc::downgrade(&hub),
-        &managed_dir,
-        options.managed.chatgpt,
-    ));
-    backends.register(crate::managed::backends::web::WebBackend::open(
-        crate::managed::backends::web::SiteProfile::gemini(),
-        Arc::downgrade(&hub),
-        &managed_dir,
-        crate::managed::backends::web::Seams::default(),
-    ));
-    backends.register(crate::managed::backends::native::NativeBackend::open(
-        &managed_dir,
-        options.managed.native,
-    ));
-    for extra in options.managed.extra {
-        backends.register(extra);
-    }
-    let managed =
-        crate::managed::ManagedRuntime::open(&cfg.state_dir, backends, options.managed.policy);
-    hub.set_managed(Arc::clone(&managed));
-    let ticker = managed.start();
     let accept = tokio::spawn(accept_loop(Arc::clone(&hub), listener));
     let link_watch = tokio::spawn(crate::product_telemetry::watch(
         Arc::downgrade(&hub),
         std::time::Duration::from_secs(5),
     ));
-    // Browser sessions and managed agents belong to one workspace generation: when it is no longer held they end.
+    // Browser sessions and subagent runs belong to one workspace generation: when it is no longer held they end.
     let sweeper = {
         let hub = Arc::clone(&hub);
         tokio::spawn(async move {
@@ -164,9 +131,7 @@ pub async fn start_with(cfg: Config, options: StartOptions) -> Result<Running, S
                     hub.end_token_access(&principal);
                 }
                 let held = hub.held_generation();
-                if let Some(m) = hub.managed() {
-                    m.fence_workspace(held);
-                }
+                hub.subagents.fence(held);
                 hub.browser
                     .fence(held.and_then(|g| u64::try_from(g).ok()))
                     .await;
@@ -177,34 +142,31 @@ pub async fn start_with(cfg: Config, options: StartOptions) -> Result<Running, S
         .and_then(|r| r.with_resource_templates(crate::resources::templates().collect()))
         .and_then(|r| r.with_prompts(tools::prompts()))
         .map_err(StartError::Storage)?;
-    // One catalogue for the server, the pipeline and the in-process backends.
+    // One catalogue for the server, the pipeline and the subagents.
     let registry = RegistryHandle::from(registry);
     hub.capabilities.install(&hub, registry.clone());
-    // The instructions mention the advisory fan-out tool unless the owner configured fan-out `off`.
-    let fanout = managed.config().fanout_mode != codemcp_agents::managed::FanoutMode::Off;
     let backend = Arc::new(HubBackend::new(Arc::clone(&hub), registry.clone()));
     hub.set_backend(Arc::downgrade(&backend));
-    // Backends that run tools themselves use this very instance, so every call they make passes the same limiter,
-    // review, approvals, audit and fencing as a call from any ingress.
-    {
-        let pipeline: Arc<dyn codemcp_mcp::Backend> = backend.clone();
-        managed.attach(crate::managed::backends::BackendHost {
-            runtime: Arc::downgrade(&managed),
-            tools: Arc::downgrade(&pipeline),
-            registry: registry.clone(),
-        });
-    }
+    // Subagents use this very instance, so every call they make passes the same limiter, review, approvals, audit and
+    // fencing as a call from any ingress.
+    let pipeline: Arc<dyn codemcp_mcp::Backend> = backend.clone();
+    hub.subagents.attach(
+        Arc::downgrade(&hub),
+        Arc::downgrade(&pipeline),
+        registry.clone(),
+    );
+    drop(pipeline);
     let mcp = Arc::new(
         McpServer::new(
             registry,
             backend,
             "codemcp",
             crate::VERSION,
-            &codemcp_prompts::instructions(false, fanout),
+            &codemcp_prompts::instructions(false),
         )
         .with_code_mode(CodeMode {
             mode: cfg.initial_mcp_mode(),
-            instructions: codemcp_prompts::instructions(true, fanout),
+            instructions: codemcp_prompts::instructions(true),
             search_description: tools::search_description(),
             prompt_note: codemcp_prompts::code_mode_note(),
         })
@@ -273,7 +235,6 @@ pub async fn start_with(cfg: Config, options: StartOptions) -> Result<Running, S
         accept,
         sweeper,
         link_watch,
-        ticker,
         _lock: lock,
     })
 }
@@ -286,10 +247,7 @@ impl Running {
         self.sweeper.abort();
         self.link_watch.abort();
         self.local_http.shutdown().await;
-        if let Some(m) = self.hub.managed() {
-            m.shutdown().await;
-        }
-        self.ticker.abort();
+        self.hub.subagents.shutdown().await;
         self.hub.capabilities.shutdown().await;
         self.hub.browser.shutdown().await;
         if let Some(t) = self.hub.tunnel_manager() {

@@ -458,6 +458,23 @@ impl ModelEndpoints {
         Ok(())
     }
 
+    /// The revision of every key and header value a request could carry now, by endpoint and by what holds it. An entry
+    /// goes or changes when the value was cleared or replaced, or no longer goes to where it was given for.
+    pub fn held_secrets(&self) -> HashMap<(String, String), u64> {
+        let mut out = HashMap::new();
+        for def in &self.doc().endpoints {
+            for a in &def.accounts {
+                if let Some(r) = self.secrets.key_revision(def, &a.label) {
+                    out.insert((def.id.clone(), format!("account {}", a.label)), r);
+                }
+            }
+            for (name, (_, r)) in self.secrets.header_values(def) {
+                out.insert((def.id.clone(), format!("header {name}")), r);
+            }
+        }
+        out
+    }
+
     /// Forgets the key of an account.
     pub fn clear_credential(&self, endpoint: &str, account: &str) -> Result<(), EndpointError> {
         let _edit = lock(&self.edit);

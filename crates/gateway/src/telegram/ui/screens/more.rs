@@ -1,5 +1,5 @@
 //! Screens that mirror the rest of the Control Center: operation detail, the call history with masked payloads, the
-//! permission mode, browser sessions and provider sign-ins. All of them show metadata or text that was masked
+//! permission mode and browser sessions. All of them show metadata or text that was masked
 //! when it was captured; none shows an address, a token, a path of the workspace or the arguments of a call.
 
 use super::*;
@@ -71,12 +71,14 @@ pub(super) async fn operation(ctx: &Ctx<'_>, id: &str) -> View {
             ));
             html.push_str(&stamp(ctx));
             v = View::new(html);
-            if ctx.can("operations.stop")
-                && (op["cancellable"] == true || op["terminable"] == true)
-                && let Some(tok) = ctx.button_data(
-                    &Screen::Operation(id.to_owned()),
-                    Act::StopSelect(Target::Operation(id.to_owned())),
-                )
+            let target = if op["kind"] == "subagent" {
+                Target::Run(id.to_owned())
+            } else {
+                Target::Operation(id.to_owned())
+            };
+            if may_stop(ctx, &op)
+                && let Some(tok) =
+                    ctx.button_data(&Screen::Operation(id.to_owned()), Act::StopSelect(target))
             {
                 v.rows
                     .push(vec![btn(l.m("screen.stop_2"), tok).styled("danger")]);
@@ -191,13 +193,8 @@ pub(super) async fn browser(ctx: &Ctx<'_>) -> View {
             .as_i64()
             .map(|t| ago(l, ctx.now - t))
             .unwrap_or_default();
-        let owner = x["provider"]
-            .as_str()
-            .filter(|p| !p.is_empty())
-            .map(|p| format!(" · {}", esc(p, 24)))
-            .unwrap_or_default();
         html.push_str(&format!(
-            "• {} · {}{owner} · {used}\n",
+            "• {} · {} · {used}\n",
             esc(x["adapter"].as_str().unwrap_or("?"), 16),
             esc(x["status"].as_str().unwrap_or("?"), 20)
         ));
@@ -237,90 +234,6 @@ pub(super) async fn browser(ctx: &Ctx<'_>) -> View {
         v.rows.push(row);
     }
     footer(&mut v, ctx, &Screen::Browser);
-    v
-}
-
-// ------------------------------------------------------------------------------------- providers
-
-fn provider_word(l: L, status: &str) -> String {
-    match status {
-        "connected" => l.m("screen.signed_in").into(),
-        "not_connected" => l.m("screen.not_signed_in").into(),
-        "checking" => l.m("screen.checking").into(),
-        "expired" | "stale" => l.m("screen.needs_a_check").into(),
-        other => esc(&other.replace('_', " "), 24),
-    }
-}
-
-pub(super) async fn providers(ctx: &Ctx<'_>) -> View {
-    let l = ctx.l;
-    let list = ctx.hub.telegram_accounts().await;
-    let items = list["providers"].as_array().cloned().unwrap_or_default();
-    let mut html = format!("<b>🔑 {}</b>\n", l.m("screen.provider_sign_ins"));
-    if items.is_empty() {
-        html.push_str(l.m("screen.no_providers"));
-    }
-    let mut buttons = Vec::new();
-    for p in &items {
-        let name = esc(p["name"].as_str().unwrap_or("?"), 40);
-        let status = p["status"].as_str().unwrap_or("?");
-        let verified = p["lastVerifiedAt"]
-            .as_i64()
-            .map(|t| format!(" · {} {}", l.m("screen.checked"), ago(l, ctx.now - t)))
-            .unwrap_or_default();
-        let tab = if p["loginTabOpen"] == true {
-            format!(" · {}", l.m("screen.sign_in_tab_open"))
-        } else {
-            String::new()
-        };
-        html.push_str(&format!(
-            "• <b>{name}</b> — {}{verified}{tab}\n",
-            provider_word(l, status)
-        ));
-        if ctx.can("providers.control")
-            && let Some(id) = p["id"].as_str()
-        {
-            if let Some(tok) = ctx.button_data(
-                &Screen::Providers,
-                Act::ControlConfirm(Control::ProviderVerify(id.to_owned())),
-            ) {
-                buttons.push(btn(
-                    format!(
-                        "✔ {} {}",
-                        l.m("screen.verify"),
-                        sanitize_display(p["name"].as_str().unwrap_or(id), 16)
-                    ),
-                    tok,
-                ));
-            }
-            if status == "connected"
-                && let Some(tok) = ctx.button_data(
-                    &Screen::Providers,
-                    Act::ControlSelect(Control::ProviderDisconnect(id.to_owned())),
-                )
-            {
-                buttons.push(
-                    btn(
-                        format!(
-                            "⛓ {} {}",
-                            l.m("screen.disconnect"),
-                            sanitize_display(p["name"].as_str().unwrap_or(id), 16)
-                        ),
-                        tok,
-                    )
-                    .styled("danger"),
-                );
-            }
-        }
-    }
-    html.push_str(&format!(
-        "\n<i>{}</i>",
-        l.m("screen.signing_in_is_done_by_a")
-    ));
-    html.push_str(&stamp(ctx));
-    let mut v = View::new(html);
-    v.grid(buttons);
-    footer(&mut v, ctx, &Screen::Providers);
     v
 }
 

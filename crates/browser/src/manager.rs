@@ -1,14 +1,14 @@
 //! Session registry and operations: ownership, workspace-generation fencing, cancellation, origin policy.
 //!
-//! A session is one Camoufox browser (or one window of a shared one) and the tabs it owns. Admission into the
+//! A session is one Camoufox browser and the tabs it owns. Admission into the
 //! coordinator's operation journal happens in the gateway before an operation reaches this module; here every side
 //! effect is fenced AGAIN against the live workspace generation, immediately before it is sent to the browser.
 
 use crate::adapter::{AdapterStatus, Cap, Capabilities, camoufox_capabilities};
-use crate::driver::{CfLaunch, CfShared, Conn, Join, launch_camoufox, shared_conn, start_shared};
+use crate::driver::{CfLaunch, Conn, launch_camoufox};
 use crate::error::BrowserError;
 use crate::page::{ElementRef, focus_js, locate_js, snapshot_js, valid_ref};
-use crate::policy::{NetGuard, check_url, within_origins};
+use crate::policy::{NetGuard, check_url};
 use crate::profile::{
     ProfileError, ProfileKind, ProfileLease, ProfileManager, ProfileRecord, effective_headless,
 };
@@ -30,15 +30,12 @@ pub type CurrentGeneration = Arc<dyn Fn() -> Option<u64> + Send + Sync>;
 /// How new sessions run. Changes apply to NEW sessions only.
 #[derive(Debug, Clone)]
 pub struct Settings {
-    /// The host has no display (tests, servers): every window opens headless and a visible sign-in is refused.
+    /// The host has no display (tests, servers): every window opens headless.
     pub headless: bool,
     /// The provisioned Camoufox executable, once it is installed.
     pub camoufox_executable: Option<PathBuf>,
     /// The mode a private Camoufox session starts in when the caller names none: without a window (`true`) or with one.
     pub private_headless: bool,
-    /// The mode the provider profiles of the agent backends (ChatGPT Web, Gemini Web) work in: without a window (`true`,
-    /// the default) or with one. A person's sign-in is always a visible window, whatever this says.
-    pub agent_headless: bool,
     /// Let browser tools reach private, loopback, link-local and internal destinations (off by default; owner-only).
     pub allow_private_network: bool,
 }
@@ -52,14 +49,8 @@ pub struct Config {
     pub max_sessions: usize,
     /// Sessions one caller may have open.
     pub max_per_owner: usize,
-    /// Callers that may hold more (or fewer) sessions than [`Config::max_per_owner`]: the managed-agent runtime holds
-    /// one tab per running agent in one shared browser.
-    pub owner_caps: std::collections::HashMap<String, usize>,
-    /// Directory for throw-away and persistent provider profiles (outside any project).
+    /// Directory for throw-away and persistent profiles (outside any project).
     pub profile_root: PathBuf,
-    /// How long the background browser of a provider profile stays up after its last tab closed, so that the readiness
-    /// checks of every backend and the next agent reuse one start. Zero (the default): it closes with its last tab.
-    pub shared_linger: std::time::Duration,
 }
 
 impl Config {
@@ -70,14 +61,11 @@ impl Config {
                 headless: false,
                 camoufox_executable: None,
                 private_headless: true,
-                agent_headless: true,
                 allow_private_network: false,
             },
             max_sessions: 3,
             max_per_owner: 2,
-            owner_caps: std::collections::HashMap::new(),
             profile_root,
-            shared_linger: std::time::Duration::ZERO,
         }
     }
 }
@@ -89,17 +77,11 @@ pub struct OpenSpec<'a> {
     pub owner: &'a str,
     /// Workspace identity of the activation the session is bound to.
     pub workspace: &'a str,
-    /// Activation generation the session is bound to. `None` is a login-owned context that belongs to the user, not to
-    /// a workspace activation: a handoff does not close it and it carries no tool authority (only its owner reaches it).
+    /// Activation generation the session is bound to. `None` belongs to the user, not to a workspace activation (the
+    /// owner's browser test): a handoff does not close it and it carries no tool authority.
     pub generation: Option<u64>,
-    /// Provider this session talks to, when it is a provider session.
-    pub provider: Option<&'a str>,
-    /// Durable managed-agent profile of a provider account; `None` is a throw-away profile.
-    pub auth_profile: Option<&'a str>,
     /// Task the session serves.
     pub task_id: Option<&'a str>,
-    /// Origins automated operations may stay in (provider sessions); `None` for general sessions.
-    pub allowed_origins: Option<Vec<String>>,
     /// First page to load.
     pub url: Option<&'a str>,
 }
@@ -112,9 +94,6 @@ pub enum ProfileChoice<'a> {
     Private,
     /// A durable `tool-persisted` profile by opaque id; the caller's principal needs a grant for it.
     Persisted(&'a str),
-    /// The one shared `managed-agent` profile every provider account signs in to. Only provider and managed-agent
-    /// code may ask for this: no `browser_*` path constructs it.
-    Managed,
 }
 
 /// What a session asks for beyond [`OpenSpec`]: its profile and how its window behaves.
@@ -124,8 +103,6 @@ pub struct OpenExtras<'a> {
     pub profile: ProfileChoice<'a>,
     /// A per-session headless (`true`) or headed (`false`) override; refused unless the profile allows it.
     pub headless: Option<bool>,
-    /// A person signs in by hand: the window is visible whatever the profile prefers.
-    pub login: bool,
     /// Start the browser with main-world access, so `browser_evaluate` and init scripts may run in the page's own
     /// JavaScript world. Off by default: the default world is isolated from page scripts.
     pub main_world: bool,
@@ -198,8 +175,6 @@ pub struct SessionInfo {
     pub url: String,
     /// Page title.
     pub title: String,
-    /// Provider, for provider sessions.
-    pub provider: Option<String>,
     /// The tab the page address and title describe.
     pub tab_id: String,
     /// Opaque profile id (Camoufox sessions).
@@ -215,12 +190,8 @@ pub struct SessionSummary {
     pub owner: String,
     /// Workspace identity.
     pub workspace: String,
-    /// Bound generation (`None` for a login-owned context).
+    /// Bound generation (`None`: bound to no workspace activation).
     pub generation: Option<u64>,
-    /// Provider.
-    pub provider: Option<String>,
-    /// Persistent profile reference (opaque).
-    pub auth_profile: Option<String>,
     /// Task the session serves.
     pub task_id: Option<String>,
     /// Active tab id.
@@ -251,12 +222,9 @@ pub(crate) struct Session {
     pub(crate) owner: String,
     pub(crate) workspace: String,
     pub(crate) generation: Option<u64>,
-    pub(crate) provider: Option<String>,
-    pub(crate) auth_profile: Option<String>,
     pub(crate) task_id: Option<String>,
     pub(crate) profile: Option<(String, ProfileKind)>,
     pub(crate) headless: Option<bool>,
-    pub(crate) allowed_origins: Option<Vec<String>>,
     pub(crate) created_ms: u64,
     pub(crate) last_used_ms: AtomicU64,
     pub(crate) conn: Conn,
@@ -318,8 +286,6 @@ struct Inner {
     sessions: Mutex<HashMap<String, Arc<Session>>>,
     seq: AtomicU64,
     launching: AtomicU64,
-    /// The Camoufox browser of each durable provider profile (by profile id), shared by the sessions using it.
-    cf_shared: tokio::sync::Mutex<HashMap<String, Arc<CfShared>>>,
     profiles: ProfileManager,
     /// The destination policy (SEC-01).
     net: Arc<NetGuard>,
@@ -367,18 +333,6 @@ pub(crate) fn now_ms() -> u64 {
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
-/// A cookie call that failed: the browser's own message repeats the cookies, so only this fixed text leaves.
-fn cookie_failure(what: &str) -> BrowserError {
-    BrowserError::Failed(format!("the browser could not {what} the sign-in cookies"))
-}
-
-fn valid_ref_name(s: &str) -> bool {
-    !s.is_empty()
-        && s.len() <= 40
-        && s.bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-}
-
 impl Manager {
     /// Creates a manager; nothing is launched until a session is opened.
     pub fn new(cfg: Config, current: CurrentGeneration) -> Self {
@@ -394,7 +348,6 @@ impl Manager {
                 sessions: Mutex::default(),
                 seq: AtomicU64::new(1),
                 launching: AtomicU64::new(0),
-                cf_shared: tokio::sync::Mutex::new(HashMap::new()),
                 net,
                 proxy: tokio::sync::OnceCell::new(),
                 profiles,
@@ -455,10 +408,7 @@ impl Manager {
             owner: "settings-test",
             workspace: "",
             generation: None,
-            provider: None,
-            auth_profile: None,
             task_id: None,
-            allowed_origins: None,
             url: None,
         };
         self.admit(&spec)?;
@@ -492,22 +442,7 @@ impl Manager {
     ) -> Result<SessionInfo, BrowserError> {
         if let Some(u) = spec.url {
             check_url(u)?;
-            match &spec.allowed_origins {
-                Some(o) if !within_origins(u, o) => {
-                    return Err(BrowserError::Denied(
-                        "that address is outside the origins this session may use".to_owned(),
-                    ));
-                }
-                Some(_) => {}
-                None => self.inner.net.check(u).await?,
-            }
-        }
-        if let Some(p) = spec.auth_profile
-            && !valid_ref_name(p)
-        {
-            return Err(BrowserError::InvalidRequest(
-                "a managed-agent profile needs a plain profile name".to_owned(),
-            ));
+            self.inner.net.check(u).await?;
         }
         self.admit(&spec)?;
         let id = self.new_id();
@@ -525,12 +460,9 @@ impl Manager {
             owner: spec.owner.to_owned(),
             workspace: spec.workspace.to_owned(),
             generation: spec.generation,
-            provider: spec.provider.map(str::to_owned),
-            auth_profile: spec.auth_profile.map(str::to_owned),
             task_id: spec.task_id.map(str::to_owned),
             profile,
             headless,
-            allowed_origins: spec.allowed_origins.clone(),
             created_ms: now_ms(),
             last_used_ms: AtomicU64::new(now_ms()),
             conn,
@@ -558,7 +490,7 @@ impl Manager {
         format!("br-{nonce:08x}")
     }
 
-    /// Limits, and one session per managed-agent profile.
+    /// The limits on open sessions.
     fn admit(&self, spec: &OpenSpec<'_>) -> Result<(), BrowserError> {
         let s = lock(&self.inner.sessions);
         let launching = usize::try_from(self.inner.launching.load(Ordering::SeqCst)).unwrap_or(0);
@@ -568,24 +500,11 @@ impl Manager {
                 self.inner.cfg.max_sessions
             )));
         }
-        let cap = self
-            .inner
-            .cfg
-            .owner_caps
-            .get(spec.owner)
-            .copied()
-            .unwrap_or(self.inner.cfg.max_per_owner);
+        let cap = self.inner.cfg.max_per_owner;
         if s.values().filter(|x| x.owner == spec.owner).count() >= cap {
             return Err(BrowserError::Capacity(format!(
                 "you already have {cap} browser sessions open; close one first"
             )));
-        }
-        if let Some(p) = spec.auth_profile
-            && s.values().any(|x| x.auth_profile.as_deref() == Some(p))
-        {
-            return Err(BrowserError::Capacity(
-                "that provider profile is already open in another session".to_owned(),
-            ));
         }
         Ok(())
     }
@@ -612,83 +531,6 @@ impl Manager {
             })
     }
 
-    /// Copies the sign-in cookies of a profile of the old per-account layout into the shared `managed-agent` profile
-    /// and returns how many it copied (`0`: that profile holds no sign-in the browser can read, for example the
-    /// leftover of another browser engine). Nothing is deleted. The cookie values stay in this process.
-    pub async fn import_legacy_session(&self, legacy_id: &str) -> Result<usize, BrowserError> {
-        let pm = &self.inner.profiles;
-        let legacy = pm
-            .legacy_managed()
-            .map_err(profile_failure)?
-            .into_iter()
-            .find(|p| p.id == legacy_id)
-            .ok_or_else(|| BrowserError::InvalidRequest("no such old profile".to_owned()))?;
-        let exe = self.camoufox_exe()?;
-        let lease = pm.acquire(&legacy.id).map_err(profile_failure)?;
-        let old = self
-            .start_camoufox(exe.clone(), pm.dir_of(&legacy), true, true, lease, false)
-            .await?;
-        let read = old.browser.cookies(None).await;
-        old.shut().await;
-        drop(old);
-        // The browser's own error text carries the cookie values: it is never passed on.
-        let cookies = crate::ops::normalise_cookies(
-            read.map_err(|_| cookie_failure("read"))?
-                .iter()
-                .map(|c| {
-                    json!({"name": c["name"], "value": c["value"], "domain": c["domain"], "path": c["path"],
-                           "expires": c["expires"], "httpOnly": c["httpOnly"], "secure": c["secure"], "sameSite": c["sameSite"]})
-                })
-                .collect(),
-        );
-        if cookies.is_empty() {
-            return Ok(0);
-        }
-        let n = cookies.len();
-        let shared = pm.managed().map_err(profile_failure)?;
-        let conn = self.join_managed(&shared, exe, true, false).await?;
-        let set = conn.browser.set_cookies(None, cookies).await;
-        conn.shut().await;
-        set.map_err(|_| cookie_failure("write"))?;
-        Ok(n)
-    }
-
-    /// Removes the cookies of `domains` (and their subdomains) from the shared `managed-agent` profile and returns how
-    /// many it removed: the account's sign-in, without touching the other accounts. This Camoufox has no removal call,
-    /// so each cookie is overwritten with an expired one, which the cookie store treats as a deletion.
-    pub async fn forget_cookies(&self, domains: &[&str]) -> Result<usize, BrowserError> {
-        let pm = &self.inner.profiles;
-        let shared = pm.managed().map_err(profile_failure)?;
-        if !pm.dir_of(&shared).is_dir() {
-            return Ok(0);
-        }
-        let exe = self.camoufox_exe()?;
-        let conn = self.join_managed(&shared, exe, true, false).await?;
-        let all = conn.browser.cookies(None).await;
-        let doomed: Vec<Value> = all
-            .as_deref()
-            .unwrap_or_default()
-            .iter()
-            .filter(|c| {
-                let host = c["domain"].as_str().unwrap_or("").trim_start_matches('.');
-                domains
-                    .iter()
-                    .any(|d| host == *d || host.ends_with(&format!(".{d}")))
-            })
-            .map(|c| json!({"name": c["name"], "value": "", "domain": c["domain"], "path": c["path"], "expires": 1}))
-            .collect();
-        let n = doomed.len();
-        let removed = if doomed.is_empty() {
-            Ok(())
-        } else {
-            conn.browser.set_cookies(None, doomed).await
-        };
-        conn.shut().await;
-        all.map_err(|_| cookie_failure("read"))?;
-        removed.map_err(|_| cookie_failure("remove"))?;
-        Ok(n)
-    }
-
     /// Resolves the profile and mode of a Camoufox session, takes the profile's lease and starts the browser.
     async fn connect_camoufox(
         &self,
@@ -698,32 +540,22 @@ impl Manager {
         host_headless: bool,
     ) -> Result<Connected, BrowserError> {
         let pm = &self.inner.profiles;
-        let choice = match (extras.profile, spec.auth_profile) {
-            (ProfileChoice::Private, Some(_)) => ProfileChoice::Managed,
-            (other, _) => other,
-        };
         let mode = |default, allow| {
-            effective_headless(default, allow, extras.headless, extras.login, host_headless)
+            effective_headless(default, allow, extras.headless, host_headless)
                 .map_err(profile_failure)
         };
-        let (rec, headless, lease): (Option<ProfileRecord>, bool, ProfileLease) = match choice {
+        match extras.profile {
             ProfileChoice::Private => {
-                if extras.login {
-                    return Err(BrowserError::InvalidRequest(
-                        "a sign-in needs a durable profile; a private profile is deleted when the session ends"
-                            .to_owned(),
-                    ));
-                }
                 let headless = mode(self.settings().private_headless, true)?;
                 let (pid, dir, lease) = pm.new_private().map_err(profile_failure)?;
                 let conn = self
                     .start_camoufox(exe, dir, false, headless, lease, extras.main_world)
                     .await?;
-                return Ok(Connected {
+                Ok(Connected {
                     conn,
                     profile: Some((pid, ProfileKind::ToolPrivate)),
                     headless: Some(headless),
-                });
+                })
             }
             ProfileChoice::Persisted(pid) => {
                 let rec = pm
@@ -731,93 +563,17 @@ impl Manager {
                     .map_err(profile_failure)?;
                 let headless = mode(rec.headless, rec.allow_mode_override)?;
                 let lease = pm.acquire(&rec.id).map_err(profile_failure)?;
-                (Some(rec), headless, lease)
-            }
-            ProfileChoice::Managed => {
-                let rec = pm.managed().map_err(profile_failure)?;
-                let headless = mode(self.settings().agent_headless, rec.allow_mode_override)?;
+                let dir = pm.dir_of(&rec);
                 let conn = self
-                    .join_managed(&rec, exe, headless, extras.main_world)
+                    .start_camoufox(exe, dir, true, headless, lease, extras.main_world)
                     .await?;
-                return Ok(Connected {
+                Ok(Connected {
                     conn,
                     profile: Some((rec.id, rec.kind)),
                     headless: Some(headless),
-                });
-            }
-        };
-        let rec = rec.ok_or_else(|| BrowserError::Failed("no profile".to_owned()))?;
-        let dir = pm.dir_of(&rec);
-        let conn = self
-            .start_camoufox(exe, dir, true, headless, lease, extras.main_world)
-            .await?;
-        Ok(Connected {
-            conn,
-            profile: Some((rec.id, rec.kind)),
-            headless: Some(headless),
-        })
-    }
-
-    /// One more window of the browser that owns a provider profile, started when none runs. A running browser keeps
-    /// the window mode it started with: a request that needs the other mode (a visible sign-in while agents run in
-    /// the background, or the reverse) is refused instead of changing what the person sees.
-    async fn join_managed(
-        &self,
-        rec: &ProfileRecord,
-        exe: PathBuf,
-        headless: bool,
-        main_world: bool,
-    ) -> Result<Conn, BrowserError> {
-        let mut map = self.inner.cf_shared.lock().await;
-        if let Some(existing) = map.get(&rec.id).cloned() {
-            match existing.join(headless, main_world) {
-                Join::Joined => {
-                    drop(map);
-                    return shared_conn(existing, None).await;
-                }
-                Join::Mismatch { .. } if existing.is_idle() => {
-                    // Nobody uses it, it only waits out its linger: the other window mode may take its place.
-                    existing.retire().await;
-                    map.remove(&rec.id);
-                }
-                Join::Mismatch { headless: running } => {
-                    return Err(BrowserError::Capacity(format!(
-                        "that provider profile is already open in a {} window; finish that use first",
-                        if running { "background" } else { "visible" }
-                    )));
-                }
-                Join::Gone => {
-                    existing.wait_gone().await;
-                    map.remove(&rec.id);
-                }
+                })
             }
         }
-        let lease = self
-            .inner
-            .profiles
-            .acquire(&rec.id)
-            .map_err(profile_failure)?;
-        let (shared, first) = start_shared(CfLaunch {
-            exe,
-            profile: self.inner.profiles.dir_of(rec),
-            keep_profile: true,
-            headless,
-            lease,
-            main_world,
-            env: std::collections::BTreeMap::new(),
-            proxy: self.filter_proxy().await?,
-            linger: self.inner.cfg.shared_linger,
-        })
-        .await?;
-        let Join::Joined = shared.join(headless, main_world) else {
-            shared.retire().await;
-            return Err(BrowserError::Failed(
-                "the Camoufox browser ended while it was starting".to_owned(),
-            ));
-        };
-        map.insert(rec.id.clone(), shared.clone());
-        drop(map);
-        shared_conn(shared, Some(first)).await
     }
 
     async fn start_camoufox(
@@ -838,7 +594,6 @@ impl Manager {
             main_world,
             env: std::collections::BTreeMap::new(),
             proxy: self.filter_proxy().await?,
-            linger: std::time::Duration::ZERO,
         })
         .await
     }
@@ -970,8 +725,8 @@ impl Manager {
         }
     }
 
-    /// Reads the page address and title, and enforces the session's origin policy: a provider session that ended up
-    /// outside its allowed origins (a redirect, a link) is closed and the operation is denied.
+    /// Reads the page address and title, and judges the address the page ENDED on (after redirects and scripts) again:
+    /// a page that landed on a private destination is blanked and refused.
     pub(crate) async fn describe(&self, s: &Session) -> Result<SessionInfo, BrowserError> {
         let v = self
             .eval(
@@ -981,23 +736,9 @@ impl Manager {
             .await?;
         let v: Value = serde_json::from_str(&v).unwrap_or_default();
         let url = v["url"].as_str().unwrap_or("");
-        match &s.allowed_origins {
-            Some(allowed) if !within_origins(url, allowed) => {
-                self.close(&s.owner, &s.id).await;
-                return Err(BrowserError::Denied(
-                    "the page left the origins this session may use; the session was closed"
-                        .to_owned(),
-                ));
-            }
-            Some(_) => {}
-            // The address the page ENDED on (after redirects and scripts) is judged again: a page that landed on a
-            // private destination is blanked and refused.
-            None => {
-                if let Err(e) = self.inner.net.check(url).await {
-                    let _ = s.conn.navigate("about:blank").await;
-                    return Err(e);
-                }
-            }
+        if let Err(e) = self.inner.net.check(url).await {
+            let _ = s.conn.navigate("about:blank").await;
+            return Err(e);
         }
         Ok(SessionInfo {
             id: s.id.clone(),
@@ -1010,7 +751,6 @@ impl Manager {
                 .chars()
                 .take(200)
                 .collect(),
-            provider: s.provider.clone(),
         })
     }
 
@@ -1030,27 +770,18 @@ impl Manager {
     pub async fn navigate_in(&self, t: &Tgt<'_>, url: &str) -> Result<SessionInfo, BrowserError> {
         check_url(url)?;
         let s = self.session(t.owner, t.generation, t.session).await?;
-        if let Some(allowed) = &s.allowed_origins
-            && !within_origins(url, allowed)
-        {
-            return Err(BrowserError::Denied(
-                "that address is outside the origins this session may use".to_owned(),
-            ));
-        }
         let _g = self.lock_op(&s).await?;
         self.select_tab(&s, t.tab)?;
         self.navigate_active(&s, url).await
     }
 
-    /// Navigates the active tab; the caller holds the operation lock and checked the URL and origins.
+    /// Navigates the active tab; the caller holds the operation lock and checked the URL.
     pub(crate) async fn navigate_active(
         &self,
         s: &Session,
         url: &str,
     ) -> Result<SessionInfo, BrowserError> {
-        if s.allowed_origins.is_none() {
-            self.inner.net.check(url).await?;
-        }
+        self.inner.net.check(url).await?;
         self.fence_effect(s).await?;
         // Mark the current document: the new one will not carry the mark, which tells "the new page is loaded" apart
         // from "the old page is still the one reporting `complete`" (a same-URL navigation or a not-yet-committed one).
@@ -1450,8 +1181,6 @@ impl Manager {
                 owner: s.owner.clone(),
                 workspace: s.workspace.clone(),
                 generation: s.generation,
-                provider: s.provider.clone(),
-                auth_profile: s.auth_profile.clone(),
                 task_id: s.task_id.clone(),
                 tab_id: s.conn.target(),
                 tab_ids: s.conn.tab_ids(),
@@ -1492,8 +1221,7 @@ impl Manager {
         s.conn.shut().await;
     }
 
-    /// Closes every workspace-bound session whose generation differs from `current` (all of them when `None`). Login-owned
-    /// contexts belong to the user and stay.
+    /// Closes every workspace-bound session whose generation differs from `current` (all of them when `None`).
     pub async fn fence(&self, current: Option<u64>) {
         let stale: Vec<Arc<Session>> = {
             let mut m = lock(&self.inner.sessions);
@@ -1509,150 +1237,11 @@ impl Manager {
         }
     }
 
-    /// Closes everything, login-owned contexts included (the gateway is going away).
+    /// Closes everything (the gateway is going away).
     /// (Disposable profiles go with their sessions; durable ones are never touched.)
     pub async fn shutdown(&self) {
         let all: Vec<Arc<Session>> = lock(&self.inner.sessions).drain().map(|(_, s)| s).collect();
         for s in all {
-            self.shut(&s).await;
-        }
-        // A provider browser that only waits out its linger goes too.
-        let idle: Vec<Arc<CfShared>> = self
-            .inner
-            .cf_shared
-            .lock()
-            .await
-            .drain()
-            .map(|(_, s)| s)
-            .collect();
-        for s in idle {
-            s.retire().await;
-        }
-    }
-
-    /// Reads one fixed, read-only script's JSON answer from a session's page. Only a compile-time string can be run (no
-    /// caller-supplied script), the answer is bounded, and the session's owner and scope apply as for every operation.
-    pub async fn observe(
-        &self,
-        owner: &str,
-        generation: Option<u64>,
-        id: &str,
-        script: &'static str,
-    ) -> Result<Value, BrowserError> {
-        let s = self.session(owner, generation, id).await?;
-        let _g = self.lock_op(&s).await?;
-        let raw = self.eval(&s, script).await?;
-        if raw.len() > 2048 {
-            return Err(BrowserError::Failed(
-                "the page answer was too large".to_owned(),
-            ));
-        }
-        serde_json::from_str(&raw)
-            .map_err(|_| BrowserError::Failed("unreadable page answer".to_owned()))
-    }
-
-    /// Runs a script in a session's page and returns its JSON value (a returned promise is awaited). Meant for
-    /// in-process page drivers (`codemcp-web-agent`) that compose their own scripts; no MCP-reachable path takes a
-    /// caller-supplied script. Owner, generation and liveness are re-checked exactly as for every other operation, the
-    /// answer is bounded by `max_bytes`, and a timeout is `Uncertain` because the script may have clicked something.
-    pub async fn evaluate_value(
-        &self,
-        owner: &str,
-        generation: Option<u64>,
-        id: &str,
-        expression: &str,
-        timeout: Duration,
-        max_bytes: usize,
-    ) -> Result<Value, BrowserError> {
-        let s = self.session(owner, generation, id).await?;
-        let _g = self.lock_op(&s).await?;
-        let r = s
-            .conn
-            .eval(expression, true, timeout)
-            .await
-            .map_err(|e| self.failed(&s, &e, true))?;
-        if let Some(ex) = r.get("exceptionDetails") {
-            let text = ex["exception"]["description"]
-                .as_str()
-                .or_else(|| ex["text"].as_str())
-                .unwrap_or("the page rejected the operation");
-            return Err(BrowserError::Failed(text.chars().take(300).collect()));
-        }
-        let v = r["result"]["value"].clone();
-        if v.to_string().len() > max_bytes {
-            return Err(BrowserError::Failed(
-                "the page answer was too large".to_owned(),
-            ));
-        }
-        Ok(v)
-    }
-
-    /// Types `text` into the focused element with real input events (`Input.insertText`). Like
-    /// [`Self::evaluate_value`]: only in-process page drivers compose what is typed. Fenced like every effect.
-    pub async fn insert_text_value(
-        &self,
-        owner: &str,
-        generation: Option<u64>,
-        id: &str,
-        text: &str,
-    ) -> Result<(), BrowserError> {
-        if text.len() > 256 * 1024 {
-            return Err(BrowserError::InvalidRequest(
-                "text is limited to 256 KiB".to_owned(),
-            ));
-        }
-        let s = self.session(owner, generation, id).await?;
-        let _g = self.lock_op(&s).await?;
-        self.fence_effect(&s).await?;
-        s.conn
-            .insert_text(text)
-            .await
-            .map_err(|e| self.failed(&s, &e, true))
-    }
-
-    /// Presses and releases Enter in the focused element with real key events. Like
-    /// [`Self::insert_text_value`], for in-process page drivers only.
-    pub async fn press_enter(
-        &self,
-        owner: &str,
-        generation: Option<u64>,
-        id: &str,
-    ) -> Result<(), BrowserError> {
-        let s = self.session(owner, generation, id).await?;
-        let _g = self.lock_op(&s).await?;
-        for down in [true, false] {
-            self.fence_effect(&s).await?;
-            s.conn
-                .key_enter(down)
-                .await
-                .map_err(|e| self.failed(&s, &e, true))?;
-        }
-        Ok(())
-    }
-
-    /// Ids of the sessions that talk to `provider` (any owner), for the user's own views and for revocation.
-    pub fn provider_sessions(&self, provider: &str) -> Vec<String> {
-        let mut v: Vec<String> = lock(&self.inner.sessions)
-            .values()
-            .filter(|s| s.provider.as_deref() == Some(provider))
-            .map(|s| s.id.clone())
-            .collect();
-        v.sort();
-        v
-    }
-
-    /// Closes every session that talks to `provider` (sign-out of the product, not of the website).
-    pub async fn close_provider(&self, provider: &str) {
-        let gone: Vec<Arc<Session>> = {
-            let mut m = lock(&self.inner.sessions);
-            let ids: Vec<String> = m
-                .values()
-                .filter(|s| s.provider.as_deref() == Some(provider))
-                .map(|s| s.id.clone())
-                .collect();
-            ids.iter().filter_map(|i| m.remove(i)).collect()
-        };
-        for s in gone {
             self.shut(&s).await;
         }
     }
@@ -1729,9 +1318,9 @@ impl Manager {
         Ok((rec, closed))
     }
 
-    /// Deletes a `tool-persisted` profile and its data (the user confirmed). Refused while a browser owns it.
+    /// Deletes a durable profile and its data (the user confirmed). Refused while a browser owns it.
     pub fn delete_profile(&self, profile_id: &str) -> Result<(), ProfileError> {
-        self.inner.profiles.delete_persisted(profile_id)
+        self.inner.profiles.delete(profile_id)
     }
 
     /// Whether a session exists and is still alive (closing the tab or the browser by hand ends it).

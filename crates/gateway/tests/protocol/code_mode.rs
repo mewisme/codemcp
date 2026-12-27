@@ -1,18 +1,12 @@
 //! The two public modes through the real gateway: what is advertised and callable, that the facade changes no
-//! privilege (approval, plan mode, managed agents, credential scopes), and how a switch treats existing clients.
+//! privilege (approval, plan mode, subagents, credential scopes), and how a switch treats existing clients.
 #![allow(missing_docs)]
 
 use crate::common;
-use crate::managed_support::*;
+use crate::support::*;
 use codemcp_protocol::Category;
 use serde_json::{Value, json};
 use std::sync::atomic::Ordering;
-
-async fn setup(name: &'static str) -> (Harness, ScriptedSeam) {
-    let seam = ScriptedSeam::new();
-    let h = harness(Opts::new(name, seam.seams(fast_policy()))).await;
-    (h, seam)
-}
 
 async fn set_mode(h: &Harness, mode: &str) -> Value {
     h.ipc("mcp.configure", json!({"mode": mode})).await
@@ -45,7 +39,7 @@ async fn found(m: &Mcp, query: &str) -> Vec<String> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn code_mode_offers_two_tools_and_reaches_the_native_ones_through_execute() {
-    let (h, _seam) = setup("code-surface").await;
+    let h = harness("code-surface").await;
     let m = h.local_mcp();
     assert!(tool_names(&m).await.len() > 100);
     let direct = m.initialize_instructions().await;
@@ -94,7 +88,7 @@ async fn code_mode_offers_two_tools_and_reaches_the_native_ones_through_execute(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn search_is_ranked_bounded_and_returns_schemas_only_when_asked() {
-    let (h, _seam) = setup("code-search").await;
+    let h = harness("code-search").await;
     set_mode(&h, "code").await;
     let m = h.local_mcp();
 
@@ -158,7 +152,7 @@ async fn search_is_ranked_bounded_and_returns_schemas_only_when_asked() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_facade_grants_nothing_a_credential_does_not_have() {
-    let (h, _seam) = setup("code-scopes").await;
+    let h = harness("code-scopes").await;
     set_mode(&h, "code").await;
     let reader = h
         .ingress_scoped("tunnel:reader", "openai-tunnel", Some(vec![Category::Read]))
@@ -212,7 +206,7 @@ async fn the_facade_grants_nothing_a_credential_does_not_have() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn approvals_name_the_target_tool_and_its_arguments() {
-    let (h, _seam) = setup("code-approval").await;
+    let h = harness("code-approval").await;
     set_mode(&h, "code").await;
     let m = h.local_mcp();
     h.allow.store(false, Ordering::SeqCst);
@@ -231,7 +225,7 @@ async fn approvals_name_the_target_tool_and_its_arguments() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_switch_keeps_sessions_consistent_and_plan_mode_in_force() {
-    let (h, _seam) = setup("code-switch").await;
+    let h = harness("code-switch").await;
     set_mode(&h, "code").await;
     let session = h.local_mcp().init().await;
     let r = session
@@ -297,76 +291,82 @@ fn a_fresh_configuration_is_code_mode_and_the_saved_choice_wins_over_the_default
     assert_eq!(cfg.initial_mcp_mode(), codemcp_mcp::McpMode::Code);
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_managed_child_claims_through_execute_and_sees_only_what_it_may_call() {
-    let (h, seam) = setup("code-managed").await;
-    let parent = h.local_mcp();
-    let (r, id) = spawn_agent(
-        &parent,
-        "Summarise the module",
-        json!({"scopes": ["read", "execute"], "policy": {"paths": {"read": ["src/**"]}}}),
-    )
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn runs_are_started_and_followed_through_execute_and_use_the_tools_by_name() {
+    let api = Double::start(vec![
+        tool_turn("c1", "read_file", &json!({"path": "src/a.rs"}), None),
+        result_turn("a.rs is fine"),
+        Reply::Hang,
+    ])
     .await;
-    assert!(!is_error(&r), "{}", text(&r));
-    let launch = seam.launch(0).await;
-    let (_, token) = launch.credentials();
+    let h = harness("code-subagent").await;
+    enable_subagents(&h, &[("alpha", &api, KEY_A)], &["read", "execute"]).await;
     set_mode(&h, "code").await;
-
-    let child = h
-        .ingress_as("tunnel:child", "openai-tunnel")
-        .await
-        .init()
+    let m = h.local_mcp();
+    assert!(
+        found(&m, "start a subagent")
+            .await
+            .contains(&"subagent_start".to_owned())
+    );
+    // The tool itself is not public, like every other native tool.
+    let direct = m.call("subagent_start", json!({"task": "x"})).await;
+    assert_eq!(direct["error"]["code"], -32602, "{direct}");
+    // The scopes of a credential hold behind the facade too.
+    let reader = h
+        .ingress_scoped("tunnel:reader", "openai-tunnel", Some(vec![Category::Read]))
         .await;
-    let r = child
-        .call(
-            "execute",
-            run_call("agent_claim", json!({"agentId": id, "claimToken": token})),
-        )
+    let args = json!({"task": "x"});
+    let r = reader
+        .call("execute", run_call("subagent_start", args))
+        .await;
+    assert!(is_error(&r) && text(&r).contains("Forbidden"), "{r}");
+    assert!(h.log.prompts.lock().unwrap().is_empty());
+
+    let start = json!({"task": "Read a.rs", "scopes": ["read", "execute"], "policy": {"paths": {"read": ["src/**"]}}});
+    let r = m
+        .call("execute", run_call("subagent_start", start.clone()))
         .await;
     assert!(!is_error(&r), "{}", text(&r));
-
-    assert!(
-        found(&child, "read file")
-            .await
-            .contains(&"read_file".to_owned())
-    );
-    for (query, hidden) in [
-        ("write file", "write_file"),
-        ("run a terminal command", "run_command"),
-        ("run code", "execute"),
-        ("spawn agent", "agent_spawn"),
-        ("problem_trace", "problem_trace"),
-    ] {
-        assert!(
-            !found(&child, query).await.contains(&hidden.to_owned()),
-            "{query}"
-        );
-    }
-    assert!(
-        found(&child, "agent_complete")
-            .await
-            .contains(&"agent_complete".to_owned())
-    );
-    let catalogue = child
+    assert_eq!(h.log.prompts.lock().unwrap()[0]["tool"], "subagent_start");
+    let id = structured(&r)["runId"].as_str().unwrap().to_owned();
+    let r = m
         .call(
             "execute",
-            run_call("resource_read", json!({"uri": "codemcp://tools"})),
+            run_call("subagent_wait", json!({"runIds": [id], "timeoutMs": 30000})),
         )
         .await;
-    assert!(
-        !text(&catalogue).contains("\"run_command\""),
-        "{}",
-        text(&catalogue)
+    assert_eq!(
+        structured(&r)["runs"][0]["result"]["text"],
+        "a.rs is fine",
+        "{r}"
     );
-    for args in [
-        run_call("write_file", json!({"path": "src/a", "content": "x"})),
-        run_call("problem_trace", json!({"id": "p-1"})),
-        json!({"language": "py", "code": "1"}),
+    assert_eq!(h.log.tools(), ["read_file"]);
+
+    // The run is offered the native tools by name, not the facade, and none that its restrictions rule out.
+    let tools = offered(&api.chats()[0]);
+    assert!(tools.contains(&"read_file".to_owned()), "{tools:?}");
+    for hidden in [
+        "search",
+        "execute",
+        "run_command",
+        "write_file",
+        "subagent_start",
+        "problem_trace",
     ] {
-        let r = child.call("execute", args).await;
-        assert!(is_error(&r), "{r}");
+        assert!(!tools.contains(&hidden.to_owned()), "{hidden}");
     }
-    assert_eq!(h.log.count("write_file"), 0);
-    assert_eq!(h.log.count("execute"), 0);
+
+    let r = m.call("execute", run_call("subagent_start", start)).await;
+    let id = structured(&r)["runId"].as_str().unwrap().to_owned();
+    for (tool, args) in [
+        ("subagent_get", json!({"runId": id})),
+        ("subagent_list", json!({})),
+        ("subagent_capacity", json!({})),
+        ("subagent_cancel", json!({"runId": id})),
+    ] {
+        let r = m.call("execute", run_call(tool, args)).await;
+        assert!(!is_error(&r), "{tool}: {}", text(&r));
+    }
+    assert_eq!(h.wait_end(&id).await["state"], "cancelled");
     h.shutdown().await;
 }

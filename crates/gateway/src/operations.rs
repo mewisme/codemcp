@@ -39,6 +39,8 @@ pub struct PendingApproval {
     pub tool: String,
     /// Caller.
     pub principal: String,
+    /// The subagent run that made the call, if one did.
+    pub agent_id: Option<String>,
     /// Ingress.
     pub ingress: String,
     /// Created, ms since the epoch.
@@ -125,7 +127,7 @@ impl Operations {
     /// `approvals.pending` answer.
     pub fn pending_json(&self) -> Value {
         json!({"pending": lock(&self.approvals).iter().map(|(id, p)| json!({
-            "approvalId": id, "tool": p.tool, "principal": p.principal, "ingress": p.ingress,
+            "approvalId": id, "tool": p.tool, "principal": p.principal, "agentId": p.agent_id, "ingress": p.ingress,
             "createdAt": p.created_ms, "expiresAt": p.expires_ms,
         })).collect::<Vec<_>>()})
     }
@@ -338,7 +340,7 @@ fn host_view(r: &Value, s: &Scope) -> Option<Value> {
     let kind = r.get("kind")?.as_str()?;
     if !matches!(
         kind,
-        "process" | "test" | "debug" | "chat_task" | "eval_kernel" | "eval_cell" | "asset"
+        "process" | "test" | "debug" | "eval_kernel" | "eval_cell" | "asset"
     ) {
         return None;
     }
@@ -431,41 +433,30 @@ fn browser_view(b: &SessionSummary, s: &Scope) -> Value {
     })
 }
 
-/// A managed agent as an operation row: running work that blocks deactivation while it starts, works, completes,
-/// fences or backs off (and while an `unknown` end is unconfirmed).
-fn managed_view(v: &Value, blocking: bool, s: &Scope) -> Value {
-    let state = v["state"].as_str().unwrap_or("");
-    let shown = match state {
-        "queued" => "pending",
-        "starting" | "working" | "completion_pending" | "backoff" => "running",
-        "fencing" => "terminating",
-        other => other,
-    };
-    let cancellable = matches!(
-        state,
-        "queued" | "starting" | "working" | "completion_pending" | "idle" | "backoff"
-    );
-    let started = u64::try_from(v["createdMs"].as_i64().unwrap_or(0)).unwrap_or(0);
-    let updated = u64::try_from(v["updatedMs"].as_i64().unwrap_or(0)).unwrap_or(0);
+/// A subagent run that has not ended. It never holds the workspace: it ends with its generation, and a call it dispatched
+/// is a row of its own.
+fn subagent_view(generation: u64, v: &Value, s: &Scope) -> Value {
+    let started = v["createdAtMs"].as_u64().unwrap_or(0);
+    let title = v["title"].as_str().unwrap_or("subagent run");
     json!({
-        "id": clean(v["id"].as_str().unwrap_or(""), 96),
-        "kind": "managed_agent",
-        "tool": "agent_spawn",
-        "summary": clean(&format!("managed ChatGPT agent: {}", v["summary"].as_str().unwrap_or("")), 120),
-        "principal": clean(v["controller"].as_str().unwrap_or(""), 64),
+        "id": clean(v["runId"].as_str().unwrap_or(""), 96),
+        "kind": "subagent",
+        "tool": "subagent_start",
+        "summary": clean(title, 120),
+        "principal": clean(v["principal"].as_str().unwrap_or(""), 64),
         "ingress": "unknown",
         "workspace": s.workspace,
-        "generation": v["generation"],
-        "parentId": v["parentId"],
+        "generation": generation,
+        "parentId": Value::Null,
         "startedAt": started,
-        "updatedAt": updated,
+        "updatedAt": v["startedAtMs"].as_u64().unwrap_or(started),
         "durationMs": now_ms().saturating_sub(started),
-        "state": shown,
+        "state": if v["state"] == "queued" { "pending" } else { "running" },
         "effectful": true,
-        "blocking": blocking,
-        "cancellable": cancellable,
+        "blocking": false,
+        "cancellable": true,
         "terminable": false,
-        "stopDisabledReason": if cancellable { Value::Null } else { json!("It is already ending.") },
+        "stopDisabledReason": Value::Null,
         "owner": "mcp",
         "outcome": Value::Null,
         "confirmed": Value::Null,
@@ -568,45 +559,10 @@ impl Hub {
         )
     }
 
-    /// Managed agents that are not finished (plus `unknown` ones whose tab was never confirmed closed).
-    fn managed_views(&self, s: &Scope) -> Vec<Value> {
-        let Some(m) = self.managed().and_then(|rt| rt.manager().cloned()) else {
-            return Vec::new();
-        };
-        let blockers: std::collections::HashMap<String, ()> = m
-            .reconcile_blockers()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|b| (b.agent_id, ()))
-            .collect();
-        let mut rows = m.owner_list(&codemcp_agents::managed::ListFilter {
-            active_only: true,
-            ..Default::default()
-        });
-        for id in blockers.keys() {
-            if !rows.iter().any(|v| v["id"] == id.as_str())
-                && let Some(v) = m.owner_get(id)
-            {
-                rows.push(v);
-            }
-        }
-        rows.iter()
-            .map(|v| {
-                managed_view(
-                    v,
-                    v["id"].as_str().is_some_and(|id| blockers.contains_key(id)),
-                    s,
-                )
-            })
-            .collect()
-    }
-
     fn browser_views(&self, s: &Scope) -> Vec<Value> {
         self.browser
             .summaries()
             .iter()
-            // Provider sign-in tabs belong to the person (Backends page); they are not work CodeMCP started.
-            .filter(|b| b.owner != crate::managed::backends::web::MANAGED_OWNER)
             .filter(|b| b.generation.is_some() && b.generation == u64::try_from(s.generation).ok())
             .map(|b| browser_view(b, s))
             .collect()
@@ -650,7 +606,12 @@ impl Hub {
                 items.push(v);
             }
         }
-        items.extend(self.managed_views(s));
+        items.extend(
+            self.subagents
+                .open_views()
+                .iter()
+                .map(|(g, v)| subagent_view(*g, v, s)),
+        );
         items.extend(self.browser_views(s));
         items.sort_by(|a, b| {
             let (x, y) = (
@@ -687,8 +648,7 @@ impl Hub {
                     | "test"
                     | "debug"
                     | "browser"
-                    | "chat_task"
-                    | "managed_agent"
+                    | "subagent"
                     | "eval_kernel"
                     | "eval_cell"
                     | "asset"
@@ -858,14 +818,18 @@ impl Hub {
                 self.browser.close(&owner, &id).await;
                 Ok(json!({"state": "cancelled", "confirmed": !self.browser.is_alive(&id)}))
             }
-            "managed_agent" => {
-                let rt = self
-                    .managed()
-                    .ok_or_else(|| bad("managed agents are not available"))?;
-                let r = rt.owner_cancel(&id).await?;
-                Ok(json!({"state": r["state"], "confirmed": r["confirmed"]}))
+            "subagent" => {
+                let run = self
+                    .subagents
+                    .cancel_run(&id)
+                    .ok_or_else(|| bad("no such subagent run"))?;
+                // A call in flight may take a moment to say how it ended.
+                let ended = run["state"] != "running";
+                Ok(
+                    json!({"state": if ended { "cancelled" } else { "cancel_requested" }, "confirmed": ended}),
+                )
             }
-            "process" | "test" | "debug" | "chat_task" | "eval_kernel" | "eval_cell" | "asset" => {
+            "process" | "test" | "debug" | "eval_kernel" | "eval_cell" | "asset" => {
                 let r = self
                     .internal_call(
                         "operations_stop",
@@ -1120,6 +1084,7 @@ mod tests {
                 PendingApproval {
                     tool: "run_command".into(),
                     principal: "alice".into(),
+                    agent_id: None,
                     ingress: "http".into(),
                     created_ms: 1,
                     expires_ms: 2,

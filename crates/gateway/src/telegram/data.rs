@@ -1,11 +1,10 @@
-//! What the bot's screens and controls read and do beyond the operations and agents adapters: the call history,
-//! the permission mode, browser and provider state. Each function returns metadata, or text that was masked when
+//! What the bot's screens and controls read and do beyond the operations and subagent adapters: the call history,
+//! the permission mode and browser state. Each function returns metadata, or text that was masked when
 //! it was captured (`codemcp_trace::redact`); none of them returns an address, a token or an unmasked payload.
 
 use crate::hub::Hub;
 use codemcp_trace::CallFilter;
 use serde_json::Value;
-use std::sync::Arc;
 
 /// Bytes of a stored payload read for one page of the bot.
 pub(super) const PAYLOAD_PAGE_BYTES: usize = 3000;
@@ -116,34 +115,5 @@ impl Hub {
     /// Closes every browser session.
     pub(crate) async fn telegram_browser_close(&self) {
         self.browser.shutdown().await;
-    }
-
-    /// Each provider with its effective sign-in status.
-    pub(crate) async fn telegram_accounts(&self) -> Value {
-        self.accounts.list(&self.browser).await
-    }
-
-    /// Checks that a provider is signed in; returns the status it reached.
-    pub(crate) async fn telegram_provider_verify(
-        self: &Arc<Self>,
-        id: &str,
-    ) -> Result<String, String> {
-        self.accounts
-            .verify(&self.browser, id)
-            .await
-            .map(|v| v["status"].as_str().unwrap_or("unknown").to_owned())
-            .map_err(|e| e.to_string())
-    }
-
-    /// Ends a provider's sign-in record and closes its tab; returns the status it reached.
-    pub(crate) async fn telegram_provider_disconnect(
-        self: &Arc<Self>,
-        id: &str,
-    ) -> Result<String, String> {
-        self.accounts
-            .disconnect(&self.browser, id)
-            .await
-            .map(|v| v["status"].as_str().unwrap_or("unknown").to_owned())
-            .map_err(|e| e.to_string())
     }
 }

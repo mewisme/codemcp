@@ -34,15 +34,6 @@ pub struct Config {
     /// Test fixtures only: start with private-network destinations allowed. There is no environment variable for it; the
     /// owner turns it on through `browser.configure {allowPrivateNetwork}`.
     pub browser_allow_private: bool,
-    /// How long the background Camoufox browser of the agent profile stays up after its last tab closed, so that the
-    /// checks of every agent backend and the next agent share one start. Tests use zero: a browser that outlives the
-    /// test would keep the test process's output open.
-    pub browser_linger: Duration,
-    /// How long a provider verification stays recent when no sign-in tab is open to renew it.
-    pub account_ttl: Duration,
-    /// Test-only: replaces a provider's origin and sign-in address with a local mock page (id -> (origin, login url)).
-    /// Always empty outside tests.
-    pub account_origins: std::collections::HashMap<String, (String, String)>,
     /// How soon a tunnel that ended on its own (rejected, refused, stopped) is started again. Tests shorten it.
     pub tunnel_redial: crate::redial::Redial,
 }
@@ -90,9 +81,6 @@ impl Config {
                 Ok("1" | "true")
             ),
             browser_allow_private: false,
-            browser_linger: Duration::from_secs(90),
-            account_ttl: Duration::from_millis(crate::accounts::DEFAULT_TTL_MS),
-            account_origins: std::collections::HashMap::new(),
             tunnel_redial: crate::redial::Redial::default(),
         })
     }

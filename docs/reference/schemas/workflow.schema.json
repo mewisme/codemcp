@@ -61,7 +61,7 @@
             "maxLength": 128,
             "pattern": "^[A-Za-z0-9_.-]+$",
             "not": {
-              "pattern": "^(custom__|workflow__|agent_|eval$|eval_)"
+              "pattern": "^(custom__|workflow__|subagent_|execute$|execute_)"
             }
           },
           "arguments": {

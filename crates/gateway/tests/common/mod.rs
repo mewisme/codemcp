@@ -47,9 +47,6 @@ pub fn cfg(dir: &std::path::Path) -> Config {
         browser_headless: true,
         // The fixtures serve their pages from loopback; the default policy refuses it, so the fixture config says otherwise.
         browser_allow_private: true,
-        browser_linger: Duration::ZERO,
-        account_ttl: Duration::from_secs(3600),
-        account_origins: std::collections::HashMap::new(),
         tunnel_redial: codemcp_gateway::redial::Redial::default(),
     }
 }

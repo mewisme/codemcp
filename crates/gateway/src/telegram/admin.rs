@@ -158,6 +158,10 @@ impl TelegramManager {
     fn account_view(&self, store: &Store, a: &Account) -> Value {
         let global = store.features().unwrap_or_default();
         let mut v = serde_json::to_value(a).unwrap_or(Value::Null);
+        // A stored switch of a capability that no longer exists stays in the store and means nothing.
+        if let Some(o) = v["overrides"].as_object_mut() {
+            o.retain(|id, _| registry::capability(id).is_some());
+        }
         v["capabilities"] = json!(registry::effective_map(&global, a));
         v
     }

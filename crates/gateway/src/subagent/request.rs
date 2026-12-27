@@ -4,23 +4,39 @@
 use super::config::{BudgetDefaults, HARD};
 use crate::model_api::endpoints::parse_workload;
 use crate::model_api::state::ModelEndpoints;
-use codemcp_agent_runtime::{Budget, ModelRef, RouteRequest, Workload};
-use serde_json::Value;
+use codemcp_agent_runtime::{Budget, CandidateSource, ModelRef, RouteRequest, Workload};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
-/// The options of one agent, with defaults applied.
+/// The options of one run, with defaults applied.
 #[derive(Debug, Clone)]
 pub struct Options {
-    /// The model the spawn named (`endpoint/model` or a model id found on exactly one endpoint).
+    /// The model the request named (`endpoint/model` or a model id found on exactly one endpoint).
     pub model: Option<String>,
-    /// The effort the spawn asked for.
+    /// The effort the request asked for.
     pub effort: Option<String>,
     /// The workload class.
     pub workload: Workload,
     /// The budget the run is held to.
     pub budget: BudgetDefaults,
+    /// Where the run may go: exactly what the owner could read when it was admitted.
+    pub routes: Vec<Pinned>,
 }
 
-/// Reads the options from an `agent_spawn` argument object or the stored options (both have the same shape; they
+/// A destination fixed before the owner is asked. The gateway records it in the arguments as `routes`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pinned {
+    /// Endpoint id.
+    pub endpoint: String,
+    /// Host (and port).
+    pub host: String,
+    /// Model id.
+    pub model: String,
+    /// Effort, when one is set.
+    pub effort: Option<String>,
+}
+
+/// Reads the options from a `subagent_start` argument object or the stored options (both have the same shape; they
 /// were validated when the spawn was admitted). A budget value above the hard limit is clamped to it.
 pub fn parse_options(v: Option<&Value>, defaults: BudgetDefaults) -> Options {
     let text = |k: &str| {
@@ -54,7 +70,19 @@ pub fn parse_options(v: Option<&Value>, defaults: BudgetDefaults) -> Options {
             .and_then(parse_workload)
             .unwrap_or(Workload::Coding),
         budget,
+        routes: pinned(v),
     }
+}
+
+fn pinned(args: Option<&Value>) -> Vec<Pinned> {
+    args.and_then(|v| v.get("routes"))
+        .and_then(|r| Vec::deserialize(r).ok())
+        .unwrap_or_default()
+}
+
+/// The host an endpoint has now; `None` when it is gone.
+pub fn host_now(state: &ModelEndpoints, endpoint: &str) -> Option<String> {
+    state.doc().endpoint(endpoint).map(|d| host_of(&d.base_url))
 }
 
 impl Options {
@@ -91,7 +119,7 @@ fn host_of(base_url: &str) -> String {
         .unwrap_or_else(|| "an unknown host".to_owned())
 }
 
-/// The router request of an agent, or why the model it names cannot be resolved.
+/// The router request of a run, or why the model it names cannot be resolved.
 pub fn route_request(state: &ModelEndpoints, opts: &Options) -> Result<RouteRequest, String> {
     let explicit = match &opts.model {
         None => None,
@@ -146,7 +174,7 @@ pub fn route_request(state: &ModelEndpoints, opts: &Options) -> Result<RouteRequ
     })
 }
 
-/// The candidates of an agent in the order they are tried, or why there are none.
+/// The candidates of a run in the order they are tried, or why there are none.
 pub fn plan(state: &ModelEndpoints, opts: &Options) -> Result<Vec<Candidate>, String> {
     let req = route_request(state, opts)?;
     let doc = state.doc();
@@ -173,7 +201,54 @@ pub fn plan(state: &ModelEndpoints, opts: &Options) -> Result<Vec<Candidate>, St
         .collect())
 }
 
-/// Why no route resolves for a spawn, in words for the caller; `None` when one does.
+/// The `routes` argument of a request: where it goes if it is admitted now.
+pub fn pin(
+    state: &ModelEndpoints,
+    defaults: BudgetDefaults,
+    args: &Value,
+) -> Result<Value, String> {
+    let to: Vec<Pinned> = plan(state, &parse_options(Some(args), defaults))?
+        .into_iter()
+        .map(|c| Pinned {
+            endpoint: c.endpoint,
+            host: c.host,
+            model: c.model,
+            effort: c.effort,
+        })
+        .collect();
+    Ok(json!(to))
+}
+
+/// What a run uses when it leaves the queue: the candidates of now that it was admitted with. A key or a model list
+/// that arrived meanwhile never adds a destination the owner was not shown.
+pub fn held(
+    state: &ModelEndpoints,
+    opts: &Options,
+) -> Result<(Option<u64>, CandidateSource), String> {
+    let shown = |endpoint: &str, model: &str| {
+        opts.routes.iter().any(|p| {
+            p.endpoint == endpoint
+                && p.model == model
+                && host_now(state, endpoint).as_deref() == Some(p.host.as_str())
+        })
+    };
+    let max_output = plan(state, opts)?
+        .iter()
+        .filter(|c| shown(&c.endpoint, &c.model))
+        .filter_map(|c| c.max_output)
+        .min();
+    let mut found = state
+        .router()
+        .plan(&route_request(state, opts)?)
+        .map_err(|e| e.to_string())?;
+    found.retain(|c| shown(&c.endpoint, &c.model));
+    if found.is_empty() {
+        return Err("the models this run was started with are not available any more".to_owned());
+    }
+    Ok((max_output, CandidateSource::new(found)))
+}
+
+/// Why no route resolves for a request, in words for the caller; `None` when one does.
 pub fn unrouted_reason(
     state: &ModelEndpoints,
     defaults: BudgetDefaults,
@@ -191,17 +266,16 @@ pub fn unrouted_reason(
         .map(|why| format!("no model can be routed: {why}"))
 }
 
-/// The owner's lines for an unattended spawn on this backend. `None` when no route resolves: the spawn is refused
-/// rather than shown with a guess.
-pub fn review_lines(
-    state: &ModelEndpoints,
-    defaults: BudgetDefaults,
-    args: &Value,
-) -> Option<Vec<String>> {
+/// The owner's lines about where a task goes. `None` when no route resolves: the request is refused rather than shown
+/// with a guess.
+pub fn review_lines(defaults: BudgetDefaults, args: &Value) -> Option<Vec<String>> {
     let opts = parse_options(Some(args), defaults);
-    let candidates = plan(state, &opts).ok()?;
+    let candidates = &opts.routes;
+    if candidates.is_empty() {
+        return None;
+    }
     let mut hosts: Vec<&str> = Vec::new();
-    for c in &candidates {
+    for c in candidates {
         if !hosts.contains(&c.host.as_str()) {
             hosts.push(&c.host);
         }
@@ -221,25 +295,66 @@ pub fn review_lines(
     let b = opts.budget;
     Some(vec![
         format!(
-            "Runs on a model API: the task and every tool result the agent reads are sent to {}.",
+            "Runs on a model API: the task and every tool result the subagent reads are sent to {}.",
             hosts.join(", ")
         ),
         format!("Models, in the order they are tried: {}.", tried.join("; ")),
         format!(
-            "Budget: at most {} model requests, {} tool calls, {} tokens and {} minutes.",
+            "Budget: at most {} model requests, {} tool calls, {} tokens (as the provider reports them) and {} minutes.",
             b.max_turns,
             b.max_tool_calls,
             b.max_tokens,
             b.max_wall_seconds.div_ceil(60)
         ),
-        "File contents the agent reads leave this machine for those hosts. Every write, command or other effectful call it makes still asks you.".to_owned(),
+        "File contents the subagent reads leave this machine for those hosts. Its tool calls follow the permission mode of the workspace, like the calls of the client that starts it.".to_owned(),
     ])
+}
+
+/// The name of a workload.
+pub fn workload_name(w: Workload) -> &'static str {
+    match w {
+        Workload::Light => "light",
+        Workload::Coding => "coding",
+        Workload::Reasoning => "reasoning",
+        Workload::Multimodal => "multimodal",
+    }
+}
+
+/// Where each kind of work goes now, for callers: only the workloads a model takes.
+pub fn routes(state: &ModelEndpoints, defaults: BudgetDefaults) -> Vec<Value> {
+    ["light", "coding", "reasoning", "multimodal"]
+        .iter()
+        .filter_map(|w| {
+            let opts = parse_options(Some(&json!({"workload": w})), defaults);
+            let models: Vec<Value> = plan(state, &opts)
+                .ok()?
+                .iter()
+                .map(|c| json!({"endpoint": c.endpoint, "model": c.model, "effort": c.effort}))
+                .collect();
+            Some(json!({"workload": w, "models": models}))
+        })
+        .collect()
+}
+
+/// What every run is told, from the guide callers can read too.
+pub fn instructions() -> String {
+    let Some(g) = codemcp_prompts::guide("subagent/model") else {
+        return String::new();
+    };
+    let body = g.body.replace("\r\n", "\n");
+    let Some((_, rest)) = body.split_once("## Instructions\n") else {
+        return String::new();
+    };
+    rest.split("\n## ")
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_owned()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn options_take_defaults_and_clamp_to_the_hard_limits() {
@@ -258,6 +373,11 @@ mod tests {
         assert_eq!(o.budget.max_turns, 3);
         assert_eq!(o.budget.max_tokens, HARD.max_tokens);
         assert_eq!(o.budget.max_tool_calls, d.max_tool_calls);
+    }
+
+    #[test]
+    fn the_instructions_come_from_the_guide_and_name_the_ending_tool() {
+        assert!(instructions().contains(crate::subagent::RESULT_TOOL));
     }
 
     #[test]

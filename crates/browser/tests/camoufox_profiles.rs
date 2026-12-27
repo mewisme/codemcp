@@ -2,9 +2,7 @@
 //! Prints SKIPPED when `CODEMCP_CAMOUFOX_EXE` is unset.
 #![allow(missing_docs)]
 
-use codemcp_browser::{
-    BrowserError, Config, Manager, OpenExtras, OpenSpec, ProfileChoice, ProfileKind,
-};
+use codemcp_browser::{BrowserError, Config, Manager, OpenExtras, OpenSpec, ProfileChoice, Tgt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -57,18 +55,17 @@ fn spec<'a>(owner: &'a str, url: &'a str) -> OpenSpec<'a> {
         owner,
         workspace: "w",
         generation: Some(1),
-        provider: None,
-        auth_profile: None,
         task_id: None,
-        allowed_origins: None,
         url: Some(url),
     }
 }
 
 async fn js(m: &Manager, owner: &str, id: &str, expr: &str) -> serde_json::Value {
-    m.evaluate_value(owner, Some(1), id, expr, Duration::from_secs(10), 4096)
+    let t = Tgt::new(owner, Some(1), id);
+    m.evaluate(&t, expr, Duration::from_secs(10), false)
         .await
-        .unwrap_or_else(|e| panic!("{expr}: {e}"))
+        .unwrap_or_else(|e| panic!("{expr}: {e}"))["value"]
+        .clone()
 }
 
 fn temp_root(tag: &str) -> PathBuf {
@@ -234,41 +231,47 @@ async fn a_persisted_profile_keeps_its_data_and_has_one_owner() {
     let _ = std::fs::remove_dir_all(root);
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn managed_profiles_are_not_reachable_from_tools() {
-    let Some(exe) = exe() else { return };
-    let root = temp_root("managed");
-    let m = manager(&root, exe);
-    let url = format!("http://127.0.0.1:{}/", serve().await);
-    let managed = m.profiles().managed().unwrap();
-    // A tool names the managed profile id (granted or not): refused as unknown.
+/// Needs no browser: every refusal comes before one would start.
+#[tokio::test]
+async fn a_profile_an_earlier_version_signed_in_is_out_of_reach_and_stays_until_the_user_deletes_it()
+ {
+    let root = temp_root("former");
+    let data = root.join("auth").join("managed-agents");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("cookies.sqlite"), b"x").unwrap();
+    std::fs::create_dir_all(root.join("profiles")).unwrap();
+    std::fs::write(
+        root.join("profiles").join("index.json"),
+        r#"{"version":1,"profiles":[{"id":"pm_old","kind":"managed-agent","label":"managed-agents","dir":"auth/managed-agents","headless":true,"allowModeOverride":false,"createdMs":1,"grants":["client"]}]}"#,
+    )
+    .unwrap();
+    // Any existing file passes the installation check; it is never run.
+    let m = manager(&root, std::env::current_exe().unwrap());
     let by_id = OpenExtras {
-        profile: ProfileChoice::Persisted(&managed.id),
+        profile: ProfileChoice::Persisted("pm_old"),
         ..OpenExtras::default()
     };
-    assert!(m.open_with(spec("client", &url), by_id).await.is_err());
-    assert!(m.profiles().grant(&managed.id, "client").is_err());
+    // Even a grant in the stored record opens nothing.
+    let refused = m
+        .open_with(spec("client", "http://127.0.0.1:9/"), by_id)
+        .await
+        .unwrap_err();
+    assert_eq!(refused.to_string(), "no such browser profile");
+    assert!(m.profiles().grant("pm_old", "client").is_err());
     assert!(
         m.profiles()
             .list_for_principal("client")
             .unwrap()
             .is_empty()
     );
-    // The provider path opens it, in the shared `auth/managed-agents` directory.
-    let mut s = spec("provider", &url);
-    s.auth_profile = Some("chatgpt-web");
-    let info = m.open(s).await.expect("provider session");
-    assert_eq!(info.profile_id.as_deref(), Some(managed.id.as_str()));
-    set_marker(&m, "provider", &info.id, "signed-in").await;
-    let sessions = m.summaries();
-    assert_eq!(sessions[0].profile_kind, Some(ProfileKind::ManagedAgent));
-    // The host here cannot show windows, so even a profile that prefers a visible window runs headless.
-    assert_eq!(sessions[0].headless, Some(true));
-    m.close("provider", &info.id).await;
-    assert!(
-        root.join("auth").join("managed-agents").is_dir(),
-        "data stays"
-    );
+    // A gateway start and stop leave it alone.
+    m.shutdown().await;
+    let m = manager(&root, std::env::current_exe().unwrap());
+    assert_eq!(m.profiles().list_all().unwrap().len(), 1);
+    assert!(data.join("cookies.sqlite").exists());
+    m.delete_profile("pm_old").unwrap();
+    assert!(!data.exists());
+    assert!(m.profiles().list_all().unwrap().is_empty());
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -350,7 +353,6 @@ async fn window_mode_follows_the_profile_and_overrides_need_permission() {
     let ask = |headless| OpenExtras {
         profile: ProfileChoice::Persisted(&rec.id),
         headless,
-        login: false,
         main_world: false,
     };
     // The profile default is headless; a per-session headed override is refused until the profile allows it.
@@ -386,16 +388,6 @@ async fn window_mode_follows_the_profile_and_overrides_need_permission() {
         .expect("override");
     assert_eq!(m.summaries()[0].headless, Some(true));
     m.close("c", &h.id).await;
-    // A manual sign-in is always visible.
-    let login = OpenExtras {
-        profile: ProfileChoice::Persisted(&rec.id),
-        headless: Some(true),
-        login: true,
-        main_world: false,
-    };
-    let l = m.open_with(spec("c", &url), login).await.expect("login");
-    assert_eq!(m.summaries()[0].headless, Some(false));
-    m.close("c", &l.id).await;
     m.shutdown().await;
     let _ = std::fs::remove_dir_all(root);
 }

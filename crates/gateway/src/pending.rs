@@ -5,7 +5,7 @@
 //! the request is answered with a **ticket**, the call stays with the gateway, runs once when it is approved, and its
 //! caller collects the result with `approval_wait` (in code mode through `execute`, like every native tool).
 //!
-//! * A ticket belongs to its principal (and, for a managed agent, to that agent). Another caller's id looks unknown.
+//! * A ticket belongs to its principal (and, for a subagent, to that run). Another caller's id looks unknown.
 //! * Repeating the same call while its ticket is open, or before its result was collected, returns the same ticket: the
 //!   action never runs twice because a client retried.
 //! * Tickets live in memory only. After a restart an id is unknown and its caller is told to check the effect.
@@ -48,7 +48,7 @@ fn wait_call(mode: McpMode, id: &str) -> Value {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Owner {
     pub principal: String,
-    /// The managed agent (and its attempt) that made the call.
+    /// The subagent run that made the call.
     pub agent: Option<(String, i64)>,
 }
 

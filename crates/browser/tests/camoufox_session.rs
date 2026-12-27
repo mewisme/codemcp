@@ -48,10 +48,7 @@ async fn open_snapshot_click_type_screenshot_close() {
             owner: "o",
             workspace: "w",
             generation: Some(1),
-            provider: None,
-            auth_profile: None,
             task_id: None,
-            allowed_origins: None,
             url: Some(&url),
         })
         .await

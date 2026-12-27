@@ -941,9 +941,7 @@ fn session_result(i: &SessionInfo, verb: &str) -> Value {
 /// Maps a browser failure to a protocol error.
 pub fn browser_error(e: BrowserError) -> ProtocolError {
     let code = match &e {
-        BrowserError::Unavailable(_)
-        | BrowserError::LoginRequired(_)
-        | BrowserError::BlockedByProvider(_) => ErrorCode::UnsupportedCapability,
+        BrowserError::Unavailable(_) => ErrorCode::UnsupportedCapability,
         BrowserError::InvalidRequest(_) | BrowserError::Refused(_) | BrowserError::Denied(_) => {
             ErrorCode::InvalidRequest
         }
@@ -956,10 +954,7 @@ pub fn browser_error(e: BrowserError) -> ProtocolError {
         }
     };
     let message = match &e {
-        BrowserError::Timeout(_)
-        | BrowserError::Uncertain(_)
-        | BrowserError::LoginRequired(_)
-        | BrowserError::BlockedByProvider(_) => format!("{}: {e}", e.kind()),
+        BrowserError::Timeout(_) | BrowserError::Uncertain(_) => format!("{}: {e}", e.kind()),
         _ => e.to_string(),
     };
     ProtocolError::new(code, message)
@@ -1022,7 +1017,6 @@ pub async fn exec(hub: &Hub, env: &ExecutionEnvelope) -> Result<Value, ProtocolE
                 profile: str_arg(a, "profileId")
                     .map_or(ProfileChoice::Private, ProfileChoice::Persisted),
                 headless: a.get("headless").and_then(Value::as_bool),
-                login: false,
                 main_world: a.get("mainWorld").and_then(Value::as_bool) == Some(true),
             };
             let i = b
@@ -1031,10 +1025,7 @@ pub async fn exec(hub: &Hub, env: &ExecutionEnvelope) -> Result<Value, ProtocolE
                         owner,
                         workspace: &env.workspace_identity,
                         generation,
-                        provider: None,
-                        auth_profile: None,
                         task_id: env.task_id.as_deref(),
-                        allowed_origins: None,
                         url: str_arg(a, "url"),
                     },
                     extras,
@@ -1535,7 +1526,7 @@ fn list_output(hub: &Hub, env: &ExecutionEnvelope) -> Value {
                    "profileKind": r.profile_kind.map(|k| k.as_str()), "headless": r.headless})
         })
         .collect();
-    // Only persisted profiles this caller was granted are ever listed; managed-agent profiles never are.
+    // Only persisted profiles this caller was granted are ever listed; a profile an earlier version signed in never is.
     let profiles: Vec<Value> = b
         .profiles()
         .list_for_principal(owner)

@@ -65,7 +65,7 @@ pub(super) fn shown(
 }
 
 fn fixed(name: &str) -> bool {
-    ALWAYS.contains(&name) || crate::managed_authority::is_child_tool(name)
+    ALWAYS.contains(&name)
 }
 
 impl Inner {
@@ -250,7 +250,7 @@ impl Capabilities {
     }
 
     /// Whether the profiles in force keep the tool `name` for the caller `principal`, further narrowed by the profiles
-    /// `also` a managed agent is bound to.
+    /// `also` a subagent run is bound to.
     pub(crate) fn permits(&self, principal: &str, name: &str, also: &[String]) -> bool {
         self.judge(principal, also, |snap, chosen| {
             shown(snap, chosen, also, name)

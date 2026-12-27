@@ -118,9 +118,7 @@ impl Hub {
         }
         self.tickets.revoke(principal);
         self.catalogs.forget(principal);
-        if let Some(rt) = self.managed() {
-            rt.cancel_controlled(principal);
-        }
+        self.subagents.end_access(principal);
     }
 
     /// The permission mode of the active workspace with the scopes it denies and asks for.
@@ -196,8 +194,9 @@ impl Hub {
                     self.tokens
                         .update(id, change, flag(p, "confirmExpansion"), &denied)?;
                 // Scopes are read on every call; what a cut back token had delegated ends too.
-                if narrowed && let Some(rt) = self.managed() {
-                    rt.cancel_controlled(&format!("{PRINCIPAL_PREFIX}{id}"));
+                if narrowed {
+                    self.subagents
+                        .end_access(&format!("{PRINCIPAL_PREFIX}{id}"));
                 }
                 audit(id);
                 Ok(json!({"token": token}))

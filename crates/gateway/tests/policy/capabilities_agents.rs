@@ -1,21 +1,24 @@
 //! Upstream tools against the two restrictions that are not permission modes: a planning session, and the authority of
-//! a managed agent. The window and the agent's driver are the labelled doubles of `managed_support`; the upstream is
-//! the scripted HTTP fake.
+//! a subagent run, with the agent definitions that instruct and narrow one. The window and the model are the labelled
+//! doubles of `support`; the upstream is the scripted HTTP fake.
 #![allow(missing_docs, clippy::await_holding_lock)]
 
-use crate::managed_support::*;
+use crate::common::eventually;
+use crate::support::*;
 use codemcp_upstream::testing::{FakeHttp, Scenario};
 use serde_json::{Value, json};
 
 struct Rig {
     h: Harness,
-    seam: ScriptedSeam,
+    api: Double,
     fake: FakeHttp,
 }
 
 async fn rig(name: &'static str) -> Rig {
-    let seam = ScriptedSeam::new();
-    let h = harness(Opts::new(name, seam.seams(fast_policy()))).await;
+    let h = harness(name).await;
+    let api = Double::start(vec![Reply::Hang, Reply::Hang]).await;
+    let all = ["read", "write", "execute", "network"];
+    enable_subagents(&h, &[("alpha", &api, KEY_A)], &all).await;
     let fake = FakeHttp::start(Scenario::Modern).await.unwrap();
     let definition = json!({"transport": "streamableHttp", "url": fake.url});
     let config = json!({"schemaVersion": 1, "servers": {"fake": definition, "other": definition}});
@@ -42,7 +45,7 @@ async fn rig(name: &'static str) -> Rig {
         let view = h.ipc("capabilities.connect", json!({"alias": alias})).await;
         assert_eq!(view["health"], "ready", "{view}");
     }
-    Rig { h, seam, fake }
+    Rig { h, api, fake }
 }
 
 fn calls(fake: &FakeHttp) -> usize {
@@ -70,61 +73,80 @@ async fn a_planning_session_cannot_use_an_effectful_upstream_tool() {
     r.h.shutdown().await;
 }
 
+/// The summary the owner saw of the last start.
+fn asked(h: &Harness) -> String {
+    h.log
+        .prompts
+        .lock()
+        .unwrap()
+        .iter()
+        .rfind(|p| p["tool"] == "subagent_start")
+        .map(|p| p["summary"].to_string())
+        .unwrap()
+}
+
+fn asks(h: &Harness) -> usize {
+    h.log.prompts.lock().unwrap().len()
+}
+
+impl Rig {
+    /// Starts a run and returns its id and what the model was sent. Any run before it is ended first.
+    async fn run(&self, owner: &Mcp, extra: Value) -> (String, Seen) {
+        let before = self.api.chats().len();
+        let (r, id) = start_run(owner, "The task itself", extra).await;
+        assert!(!is_error(&r), "{}", text(&r));
+        eventually(|| self.api.chats().len() > before, "the model was asked").await;
+        (id, self.api.chats()[before].clone())
+    }
+
+    async fn call_as(&self, id: &str, tool: &str, args: Value) -> Result<(), String> {
+        self.h.running.hub.subagents.call_as(id, tool, args).await
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_managed_agent_has_only_the_upstream_servers_it_was_delegated() {
+async fn a_run_has_only_the_upstream_servers_it_was_delegated() {
     let r = rig("cap-child").await;
     let owner = r.h.local_mcp().init().await;
-    let (unknown, _) = spawn_agent(
+    let (unknown, _) = start_run(
         &owner,
         "task",
         json!({"scopes": ["read", "network"], "capabilities": ["nosuch"]}),
     )
     .await;
     assert!(refused(&unknown), "{unknown}");
+    assert_eq!(asks(&r.h), 0, "nobody was asked");
 
-    let child = spawn_and_claim(
-        &r.h,
-        &r.seam,
-        &owner,
-        0,
-        json!({"scopes": ["read", "network"], "capabilities": ["fake"]}),
-    )
-    .await;
-    let shown =
-        r.h.log
-            .prompts
-            .lock()
-            .unwrap()
-            .iter()
-            .rfind(|p| p["tool"] == "agent_spawn")
-            .map(|p| p["summary"].to_string())
-            .unwrap();
+    let (id, seen) = r
+        .run(
+            &owner,
+            json!({"scopes": ["read", "network"], "capabilities": ["fake"]}),
+        )
+        .await;
+    let shown = asked(&r.h);
     assert!(
         shown.contains("MCP servers delegated") && shown.contains("fake"),
         "{shown}"
     );
-    let allowed = child.mcp.call("mcp__fake_echo", json!({})).await;
-    assert!(!refused(&allowed), "{allowed}");
-    let denied = child.mcp.call("mcp__other_echo", json!({})).await;
-    assert!(refused(&denied), "{denied}");
+    let tools = offered(&seen);
+    assert!(tools.contains(&"mcp__fake_echo".to_owned()), "{tools:?}");
+    assert!(!tools.contains(&"mcp__other_echo".to_owned()), "{tools:?}");
+    r.call_as(&id, "mcp__fake_echo", json!({})).await.unwrap();
+    let e = r.call_as(&id, "mcp__other_echo", json!({})).await;
+    assert!(e.unwrap_err().contains("not delegated"));
     assert_eq!(calls(&r.fake), 1);
+    owner.call("subagent_cancel", json!({"runId": id})).await;
+    r.h.wait_end(&id).await;
 
-    let plain = spawn_and_claim(
-        &r.h,
-        &r.seam,
-        &owner,
-        1,
-        json!({"scopes": ["read", "network"]}),
-    )
-    .await;
-    let denied = plain.mcp.call("mcp__fake_echo", json!({})).await;
-    assert!(refused(&denied), "{denied}");
+    let (id, seen) = r.run(&owner, json!({"scopes": ["read", "network"]})).await;
+    assert!(!offered(&seen).iter().any(|t| t.starts_with("mcp__")));
+    assert!(r.call_as(&id, "mcp__fake_echo", json!({})).await.is_err());
     assert_eq!(calls(&r.fake), 1);
     r.h.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn an_agent_definition_instructs_and_only_narrows_the_agent() {
+async fn an_agent_definition_instructs_and_only_narrows_the_run() {
     let r = rig("cap-definition").await;
     let owner = r.h.local_mcp().init().await;
     let servers = json!({"schemaVersion": 1, "servers": {
@@ -135,69 +157,81 @@ async fn an_agent_definition_instructs_and_only_narrows_the_agent() {
         "capabilities.sync",
         json!({"seq": 2, "trusted": true, "roots": [], "problems": [], "files": [
             file("mcp.json", servers),
-            file("agents/reviewer.json", json!({"schemaVersion": 1, "description": "d",
+            // `backend` is still read, so that files of earlier releases load, and has no effect.
+            file("agents/reviewer.json", json!({"schemaVersion": 1, "description": "d", "backend": "chatgpt-web",
                 "prompt": "Review as a skeptic.", "scopes": ["read", "network"], "profile": "narrow"})),
             file("profiles/narrow.json", json!({"schemaVersion": 1, "description": "d",
                 "include": ["read_file", "write_file", "mcp__fake_echo"]}))]}),
     )
     .await;
-    let (unknown, _) = spawn_agent(&owner, "task", json!({"agent": "nosuch"})).await;
-    assert!(refused(&unknown), "{unknown}");
-    let (none, _) = spawn_agent(
-        &owner,
-        "task",
+    for extra in [
+        json!({"agent": "nosuch"}),
         json!({"agent": "reviewer", "scopes": ["write"]}),
-    )
-    .await;
-    assert!(refused(&none), "{none}");
-
-    let child = spawn_and_claim(
-        &r.h,
-        &r.seam,
-        &owner,
-        0,
-        json!({"agent": "reviewer", "scopes": ["read", "write", "network"],
-            "capabilities": ["fake", "other"]}),
-    )
-    .await;
-    let asked =
-        r.h.log
-            .prompts
-            .lock()
-            .unwrap()
-            .iter()
-            .rfind(|p| p["tool"] == "agent_spawn")
-            .map(ToString::to_string)
-            .unwrap();
-    assert!(asked.contains("Review as a skeptic."), "{asked}");
-
-    let listed = child.mcp.request("tools/list", json!({})).await.to_string();
-    assert!(listed.contains("\"mcp__fake_echo\""), "{listed}");
-    for dropped in ["\"mcp__other_echo\"", "\"list_files\"", "\"write_file\""] {
-        assert!(!listed.contains(dropped), "{dropped}: {listed}");
+    ] {
+        let (refusal, _) = start_run(&owner, "task", extra.clone()).await;
+        assert!(refused(&refusal), "{extra}: {refusal}");
     }
-    let allowed = child.mcp.call("mcp__fake_echo", json!({})).await;
-    assert!(!refused(&allowed), "{allowed}");
+    assert_eq!(asks(&r.h), 0, "nobody was asked");
+
+    let (id, seen) = r
+        .run(
+            &owner,
+            json!({"agent": "reviewer", "scopes": ["read", "write", "network"],
+                "capabilities": ["fake", "other"]}),
+        )
+        .await;
+    let shown = asked(&r.h);
+    assert!(
+        shown.contains("Review as a skeptic.") && shown.contains("The task itself"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("Tool scopes: read, network\""),
+        "the definition is the upper bound: {shown}"
+    );
+    let sent = seen.body["messages"].to_string();
+    assert!(
+        sent.contains("Review as a skeptic.") && sent.contains("The task itself"),
+        "{sent}"
+    );
+    assert_eq!(seen.body["model"], "test-model");
+    let view = r.h.run(&id).await;
+    assert_eq!(view["scopes"], json!(["read", "network"]));
+    assert_eq!(view["route"]["endpoint"], "alpha", "{view}");
+
+    let mut tools = offered(&seen);
+    tools.sort();
+    // A profile never hides `workspace_info`; no run is offered `approval_wait`.
+    assert_eq!(
+        tools,
+        [
+            "mcp__fake_echo",
+            "read_file",
+            "report_result",
+            "workspace_info"
+        ]
+    );
+    r.call_as(&id, "mcp__fake_echo", json!({})).await.unwrap();
     for (tool, args) in [
         ("mcp__other_echo", json!({})),
         ("list_files", json!({})),
         ("write_file", json!({"path": "a.txt", "content": "x"})),
     ] {
-        let denied = child.mcp.call(tool, args).await;
-        assert!(refused(&denied), "{tool}: {denied}");
+        assert!(r.call_as(&id, tool, args).await.is_err(), "{tool}");
     }
     assert_eq!(calls(&r.fake), 1);
+    assert_eq!(asks(&r.h), 2, "the start and the one allowed call");
     r.h.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn an_agent_definitions_rules_and_skills_are_what_the_agent_is_given() {
+async fn the_rules_and_skills_of_a_definition_are_what_the_run_is_given() {
     let r = rig("cap-given").await;
     let owner = r.h.local_mcp().init().await;
     let file = |path: &str, content: String| json!({"scope": "global", "path": path, "content": content, "digest": "sha256:0"});
     let agent = |skills: &[&str], rules: &[&str]| {
         json!({"schemaVersion": 1, "description": "d", "prompt": "Write docs.",
-            "scopes": ["read"], "profile": "quiet", "skills": skills, "rules": rules})
+            "scopes": ["read"], "skills": skills, "rules": rules})
         .to_string()
     };
     r.h.ipc(
@@ -205,46 +239,45 @@ async fn an_agent_definitions_rules_and_skills_are_what_the_agent_is_given() {
         json!({"seq": 2, "trusted": true, "roots": [], "problems": [], "files": [
             file("rules/style.md", "---\n---\nBe brief.".into()),
             file("rules/local.md", "---\n---\nLocal only.".into()),
-            file("prompts/review.md", "---\ndescription: d\n---\nReview.".into()),
-            file("profiles/quiet.json", json!({"schemaVersion": 1, "description": "d",
-                "include": ["*"], "prompts": []}).to_string()),
             file("agents/writer.json", agent(&["doc-a"], &["style"])),
             file("agents/noskill.json", agent(&["nope"], &[])),
             file("agents/norule.json", agent(&[], &["nope"]))]}),
     )
     .await;
     for (name, missing) in [("noskill", "skill"), ("norule", "rule")] {
-        let (refusal, _) = spawn_agent(&owner, "task", json!({"agent": name})).await;
+        let (refusal, _) = start_run(&owner, "task", json!({"agent": name})).await;
         assert!(
             refused(&refusal) && refusal.to_string().contains(&format!("a {missing} this")),
             "{refusal}"
         );
     }
+    assert_eq!(asks(&r.h), 0, "nobody was asked");
 
-    let child = spawn_and_claim(&r.h, &r.seam, &owner, 0, json!({"agent": "writer"})).await;
-    let asked =
-        r.h.log
-            .prompts
-            .lock()
-            .unwrap()
-            .iter()
-            .rfind(|p| p["tool"] == "agent_spawn")
-            .map(ToString::to_string)
-            .unwrap();
+    // A caller cannot name profiles itself: that is how the bound would be lifted.
+    let (forged, _) = start_run(&owner, "task", json!({"agent": "writer", "profiles": []})).await;
+    assert!(refused(&forged), "{forged}");
+
+    let (id, seen) = r.run(&owner, json!({"agent": "writer"})).await;
+    for text in [asked(&r.h), seen.body["messages"].to_string()] {
+        assert!(
+            text.contains("Be brief.") && text.contains("doc-a"),
+            "{text}"
+        );
+        assert!(!text.contains("Local only."), "{text}");
+    }
+    let before = r.h.log.exec.lock().unwrap().len();
     assert!(
-        asked.contains("Be brief.") && asked.contains("doc-a"),
-        "{asked}"
+        r.call_as(&id, "skill_read", json!({"name": "deploy"}))
+            .await
+            .is_err()
     );
-    assert!(!asked.contains("Local only."), "{asked}");
-
-    let other = child
-        .mcp
-        .call("skill_read", json!({"name": "deploy"}))
-        .await;
-    assert!(refused(&other), "{other}");
-    // The window is told what to leave out of the child's answers.
+    assert_eq!(r.h.log.exec.lock().unwrap().len(), before);
+    r.call_as(&id, "skill_read", json!({"name": "doc-a"}))
+        .await
+        .unwrap();
+    // The window is told what to leave out of the answers.
     for tool in ["skill_list", "project_context"] {
-        child.mcp.call(tool, json!({})).await;
+        r.call_as(&id, tool, json!({})).await.unwrap();
         let sent = r.h.log.exec.lock().unwrap().last().unwrap().clone();
         assert_eq!(
             sent["contextFilter"],
@@ -252,15 +285,5 @@ async fn an_agent_definitions_rules_and_skills_are_what_the_agent_is_given() {
             "{sent}"
         );
     }
-
-    // The owner's prompts follow the agent's profile too.
-    let owned = owner.request("prompts/list", json!({})).await.to_string();
-    assert!(owned.contains("user__review"), "{owned}");
-    let bound = child
-        .mcp
-        .request("prompts/list", json!({}))
-        .await
-        .to_string();
-    assert!(!bound.contains("user__review"), "{bound}");
     r.h.shutdown().await;
 }

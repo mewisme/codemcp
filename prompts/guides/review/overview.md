@@ -1,11 +1,10 @@
 ---
 title: Reviews
-summary: Static-only reviews of a diff, optional chat-provider review through review_assist, SARIF import, statuses and findings
+summary: Static-only reviews of a diff, SARIF import, statuses and findings
 tools:
   - review_diff
   - review_commit
   - review_branch
-  - review_assist
   - review_import
   - review_status
 guides:
@@ -27,13 +26,7 @@ Static checks run over added lines and the editor's diagnostics: unresolved conf
 
 ## Findings
 
-Each has severity P0 (must fix) to P3, confidence, path, line, title, evidence and `source` (`static`, `agent` or `imported`). Findings are checked against the files again every time; one whose line text no longer matches is `stale` and does not count toward the verdict. Duplicates at the same place and title merge, keeping the highest confidence.
-
-## Model-assisted review
-
-`review_assist {reviewId, backend, focus?}` (`chatgpt-web`) creates up to four browser chat tasks, splitting a large diff by file. The prompt is the secret-masked diff plus fixed instructions, with your `focus` text as the last paragraph. The person sends it in a private chat and hands the reply back; CodeMCP sends nothing itself and unattended use is blocked by provider terms. It needs user approval, can be started once per review (`Conflict` afterwards) and is not fabricated if no backend is available.
-
-The reply must be JSON matching the findings schema. `review_status` collects finished tasks, drops findings that do not point at an added line of the snapshot, and turns a suggested fix into an edit proposal only when its `oldText` appears exactly once in the file (status text says "proposal created; apply with edit_apply" or why it is unverified). Provider replies are untrusted: treat findings and suggestions as claims to verify.
+Each has severity P0 (must fix) to P3, confidence, path, line, title, evidence and `source` (`static` or `imported`). Findings are checked against the files again every time; one whose line text no longer matches is `stale` and does not count toward the verdict. Duplicates at the same place and title merge, keeping the highest confidence.
 
 ## Import
 
@@ -41,10 +34,10 @@ The reply must be JSON matching the findings schema. `review_status` collects fi
 
 ## Status and verdict
 
-`review_status` returns the `verdict`: `pending` (reviewer tasks outstanding), `blocking` (a live P0 or P1), `incomplete` (a reviewer ended without a valid findings document), `attention` (a live P2) or `clean`. It also reports `mode` (`static-only` or `model-assisted`), reviewers and `problems` such as dropped findings.
+`review_status` returns the `verdict`: `blocking` (a live P0 or P1), `attention` (a live P2) or `clean`. It also reports `mode` (always `static-only`) and `problems` such as dropped findings.
 
 ## Example
 
 1. `review_diff {}` -> `review-...`, verdict `blocking`: P0 credential-like text at `src/cfg.ts:12`.
 2. Show the person; fix after they agree, then `review_diff {}` again for a fresh snapshot (an old review never updates its diff).
-3. Optionally `review_assist` and later `review_status`.
+3. For a reading by a model, start a read-only subagent (`codemcp://help/subagent/overview`) and check what it reports yourself.

@@ -54,49 +54,34 @@ impl HubBackend {
 
     /// Whether discovery may show `tool` to the caller as it is now (scopes are checked by the asker). Anything that
     /// cannot be determined hides the tool.
-    fn visible(&self, ctx: &CallCtx, tool: &ToolDef, surface: Surface) -> bool {
-        let rt = self.hub.managed();
-        let kind = match &rt {
-            Some(rt) => match rt.caller_kind(ctx) {
-                Ok(kind) => kind,
-                Err(_) => return false,
-            },
-            None => crate::managed::tools::Caller::Normal,
+    fn visible(&self, ctx: &CallCtx, tool: &ToolDef) -> bool {
+        let Ok(run) = self.hub.subagents.caller(ctx) else {
+            return false;
         };
+        let profiles = run.as_ref().map_or(&[][..], |r| r.authority.profiles());
         if !self
             .hub
             .capabilities
-            .permits(&ctx.caller, &tool.name, kind.profiles())
+            .permits(&ctx.caller, &tool.name, profiles)
         {
             return false;
         }
-        match kind {
-            crate::managed::tools::Caller::Child(a) => {
-                if tool.is_dynamic() {
-                    self.hub
-                        .capabilities
-                        .alias_of(&tool.name)
-                        .is_some_and(|alias| {
-                            crate::managed_authority::permits_upstream(
-                                &alias,
-                                &tool.name,
-                                tool.category,
-                                &a,
-                            )
-                            .is_ok()
-                        })
-                } else {
-                    crate::managed_authority::permits(&tool.name, tool.category, &a).is_ok()
-                }
-            }
-            crate::managed::tools::Caller::Draining(_) => tool.name == "agent_complete",
-            // A client keeps the list it fetched before its agent claimed, so the list shows the lifecycle tools;
-            // a lookup shows them only while there is someone who can claim.
-            crate::managed::tools::Caller::Normal => {
-                surface == Surface::List
-                    || !crate::managed_authority::is_child_tool(&tool.name)
-                    || rt.is_some_and(|rt| rt.claim_window_open())
-            }
+        let Some(run) = run else { return true };
+        if tool.is_dynamic() {
+            self.hub
+                .capabilities
+                .alias_of(&tool.name)
+                .is_some_and(|alias| {
+                    crate::subagent::authority::permits_upstream(
+                        &alias,
+                        &tool.name,
+                        tool.category,
+                        &run.authority,
+                    )
+                    .is_ok()
+                })
+        } else {
+            crate::subagent::authority::permits(&tool.name, tool.category, &run.authority).is_ok()
         }
     }
 
@@ -105,20 +90,20 @@ impl HubBackend {
         &self,
         ctx: &CallCtx,
         tool: &str,
-        kind: &crate::managed::tools::Caller,
+        run: Option<&crate::subagent::Run>,
     ) -> Result<(), ProtocolError> {
         // `execute` with `action: "call"` was rewritten into the tool it calls: what arrives under this name runs code.
-        self.hub
-            .capabilities
-            .admit(&ctx.caller, tool, kind.profiles())
+        self.hub.capabilities.admit(
+            &ctx.caller,
+            tool,
+            run.map_or(&[][..], |r| r.authority.profiles()),
+        )
     }
 
-    /// The profiles bound to the caller's managed agent; `None` when that cannot be determined.
+    /// The profiles bound to the subagent run that calls; `None` when the call may not see anything.
     fn bound_profiles(&self, ctx: &CallCtx) -> Option<Vec<String>> {
-        match self.hub.managed() {
-            Some(rt) => Some(rt.caller_kind(ctx).ok()?.profiles().to_vec()),
-            None => Some(Vec::new()),
-        }
+        let run = self.hub.subagents.caller(ctx).ok()?;
+        Some(run.map_or_else(Vec::new, |r| r.authority.profiles().to_vec()))
     }
 
     /// The skills an agent definition names by exact name must exist in the workspace.
@@ -242,14 +227,6 @@ impl HubBackend {
         })
     }
 
-    /// The backends an unattended managed spawn is described by; none when the managed runtime is not installed.
-    fn reviewers(&self) -> &dyn crate::governance::UnattendedReview {
-        match self.hub.managed.get() {
-            Some(rt) => rt.backends(),
-            None => &crate::governance::NoBackends,
-        }
-    }
-
     /// Asks the user, in the window the call is bound to, whether this exact action may run. Any failure to get a
     /// definite "allow" is a denial: no UI, a timeout, a malformed or mismatched answer all fail closed.
     async fn approve(
@@ -303,7 +280,7 @@ impl HubBackend {
         let expires_ms = asked_ms + u64::try_from(ttl.as_millis()).unwrap_or(0);
         let mut lines = match route {
             Some(r) => r.summary(&env.args)?,
-            None => summary(&env.tool, &env.args, self.reviewers()),
+            None => summary(&env.tool, &env.args, self.hub.subagents.as_ref()),
         };
         if route.is_none()
             && (crate::tools::TOOLS_TAKING_ROOT.contains(env.tool.as_str())
@@ -359,6 +336,7 @@ impl HubBackend {
                 tool: env.tool.clone(),
                 category: env.category.as_str().to_owned(),
                 principal: ctx.caller.clone(),
+                run: env.agent_id.clone(),
                 transport: ctx.transport.clone(),
                 summary: lines.clone(),
                 preview: approval_preview(&env.tool, &env.args),
@@ -373,6 +351,7 @@ impl HubBackend {
             crate::operations::PendingApproval {
                 tool: env.tool.clone(),
                 principal: ctx.caller.clone(),
+                agent_id: env.agent_id.clone(),
                 ingress: ctx.transport.clone(),
                 created_ms: asked_ms,
                 expires_ms,
@@ -517,18 +496,7 @@ impl HubBackend {
 
     /// Whose tickets the caller may see.
     fn ticket_owner(&self, ctx: &CallCtx) -> Result<Owner, ProtocolError> {
-        let agent = match self
-            .hub
-            .managed()
-            .map(|rt| rt.caller_kind(ctx))
-            .transpose()?
-        {
-            Some(
-                crate::managed::tools::Caller::Child(a)
-                | crate::managed::tools::Caller::Draining(a),
-            ) => Some((a.agent_id, a.attempt)),
-            _ => None,
-        };
+        let agent = self.hub.subagents.caller(ctx)?.map(|r| (r.id.clone(), 1));
         Ok(Owner {
             principal: ctx.caller.clone(),
             agent,
@@ -556,6 +524,10 @@ impl HubBackend {
         tool: &ToolDef,
         args: Value,
     ) -> Result<Value, ProtocolError> {
+        // A run waits inside its call: a ticket would let the call go on after the run ended.
+        if self.hub.subagents.caller(ctx)?.is_some() {
+            return self.run(ctx, tool, args).await;
+        }
         self.hub.switches.seen(&ctx.caller);
         let polls = self.can_poll(ctx);
         let me = self
@@ -725,43 +697,28 @@ impl HubBackend {
             // What is chosen by name below applies to native tools only. A dynamic tool is bound to the route it was
             // published with and goes through every gate here like any other call; without one it is refused.
             let upstream = bound.transpose()?;
-            if upstream.is_none()
-                && let Some(m) = crate::tools::alias_conflict(&args)
-            {
-                return Err(ProtocolError::new(ErrorCode::InvalidRequest, m));
-            }
-            let managed_rt = self.hub.managed();
             let mut args = args;
-            // A child on a new connection proves itself here, before anything asks who is calling.
-            if crate::managed_authority::is_child_tool(&tool.name)
-                && let Some(rt) = &managed_rt
-            {
-                rt.rebind_child(ctx, &mut args);
-            }
-            let caller_kind = match &managed_rt {
-                Some(rt) => rt.caller_kind(ctx)?,
-                None => crate::managed::tools::Caller::Normal,
-            };
-            if let crate::managed::tools::Caller::Child(a) | crate::managed::tools::Caller::Draining(a) =
-                &caller_kind
-            {
-                agent = Some((a.agent_id.clone(), a.attempt));
-            }
-            self.in_profile(ctx, &tool.name, &caller_kind)?;
+            let run = self.hub.subagents.caller(ctx)?;
+            agent = run.as_ref().map(|r| (r.id.clone(), 1));
+            self.in_profile(ctx, &tool.name, run.as_deref())?;
             // Skills are asked of the window only for a caller that may go on, so note the named ones before the
             // definition is applied.
-            let spawn_definition = (tool.name == "agent_spawn")
+            let start_definition = (tool.name == "subagent_start")
                 .then(|| args.clone())
                 .filter(|a| a.get("agent").is_some());
-            if tool.name == "agent_spawn" {
-                crate::managed::tools::apply_definition(
+            if tool.name == "subagent_start" && run.is_none() {
+                crate::subagent::definition::apply_definition(
                     &self.hub.capabilities,
                     &ctx.caller,
                     &mut args,
                 )?;
-                if let Some(rt) = &managed_rt {
-                    rt.route_spawn(&mut args)?;
+                if let Some(run) = self.hub.subagents.repeated(ctx, &args)? {
+                    return Ok(run);
                 }
+                self.hub
+                    .subagents
+                    .check_start(ctx, &args, |a| self.hub.capabilities.knows(a))?;
+                self.hub.subagents.pin(&mut args)?;
             }
             // What the window answers about skills and rules is narrowed to this caller's own profiles.
             let context = matches!(
@@ -771,53 +728,33 @@ impl HubBackend {
             .then(|| {
                 self.hub
                     .capabilities
-                    .context_filter(&ctx.caller, caller_kind.profiles())
+                    .context_filter(
+                        &ctx.caller,
+                        run.as_ref().map_or(&[][..], |r| r.authority.profiles()),
+                    )
             })
             .flatten();
             if let Some(filter) = &context {
                 crate::capabilities::admit_read(filter, &tool.name, &args)?;
             }
-            let route = if upstream.is_some() {
-                crate::managed::tools::Route::Host
-            } else {
-                crate::managed::tools::route(&tool.name, &args)?
-            };
-            match &caller_kind {
-                crate::managed::tools::Caller::Child(a) => {
-                    match upstream.as_deref().and_then(Route::alias) {
-                        Some(alias) => crate::managed_authority::permits_upstream(
-                            alias,
-                            &tool.name,
-                            tool.category,
-                            a,
-                        )?,
-                        None => crate::managed_authority::authorize(
-                            &tool.name,
-                            tool.category,
-                            &args,
-                            a,
-                        )?,
-                    }
-                }
-                crate::managed::tools::Caller::Draining(_) => {
-                    if tool.name != "agent_complete" {
-                        return Err(ProtocolError::new(
-                            ErrorCode::InvalidRequest,
-                            "this managed agent already reported its completion",
-                        ));
-                    }
-                }
-                crate::managed::tools::Caller::Normal => {
-                    if crate::managed_authority::is_child_tool(&tool.name) {
-                        return Err(ProtocolError::new(
-                            ErrorCode::InvalidRequest,
-                            "this tool is only available to a managed agent after agent_claim",
-                        ));
-                    }
+            if let Some(r) = &run {
+                match upstream.as_deref().and_then(Route::alias) {
+                    Some(alias) => crate::subagent::authority::permits_upstream(
+                        alias,
+                        &tool.name,
+                        tool.category,
+                        &r.authority,
+                    )?,
+                    None => crate::subagent::authority::authorize(
+                        &tool.name,
+                        tool.category,
+                        &args,
+                        &r.authority,
+                    )?,
                 }
             }
-            if let Some(spawn) = &spawn_definition {
-                self.require_skills(ctx, spawn).await?;
+            if let Some(start) = &start_definition {
+                self.require_skills(ctx, start).await?;
             }
             // Tickets are the gateway's own: waiting for one must work while the workspace is the thing decided on.
             if tool.name == WAIT_TOOL {
@@ -840,7 +777,7 @@ impl HubBackend {
                     ctx,
                     &args,
                     &self.registry.load(),
-                    &|t| self.visible(ctx, t, Surface::Search),
+                    &|t| self.visible(ctx, t),
                 )
             {
                 return local;
@@ -856,20 +793,19 @@ impl HubBackend {
                 }
                 env.deadline_unix_ms = now_ms() + r.timeout_ms();
             }
-            if let crate::managed::tools::Caller::Child(a) | crate::managed::tools::Caller::Draining(a) =
-                &caller_kind
-            {
+            if let Some(r) = &run {
+                let a = &r.authority;
                 if env.workspace_identity != a.workspace_identity
-                    || u64::try_from(a.generation).ok() != Some(env.activation_generation)
+                    || a.generation != env.activation_generation
                 {
                     return Err(ProtocolError::new(
                         ErrorCode::WorkspaceChanged,
-                        "the workspace changed after this managed agent was started; its authority ended",
+                        "the workspace changed after this subagent was started; its authority ended",
                     ));
                 }
-                env.agent_id = Some(a.agent_id.clone());
-                env.attempt_generation = u64::try_from(a.attempt).ok();
-                // The agent's path constraints travel with the call; the host enforces them at the file boundary.
+                env.agent_id = Some(a.run_id.clone());
+                env.attempt_generation = Some(1);
+                // The run's path constraints travel with the call; the host enforces them at the file boundary.
                 env.path_policy = a
                     .policy
                     .as_ref()
@@ -909,18 +845,15 @@ impl HubBackend {
             }
             // Plan mode belongs to one main session: the gate runs once, here, so a call admitted before the session
             // entered plan mode keeps its authority and a call admitted afterwards (an eval cell's included) obeys it.
-            // A session bound to a managed agent never keeps plan state of its own.
-            if matches!(caller_kind, crate::managed::tools::Caller::Normal) {
+            // A subagent run keeps no plan state: what it may call was decided when it was started.
+            if run.is_none() {
                 plan_gate = Some(self.hub.plan_sessions.admit(
                     ctx,
                     &env.workspace_identity,
                     &tool.name,
                     tool.category,
                     &env.args,
-                    managed_rt.as_ref().is_some_and(|rt| rt.claim_window_open()),
                 )?);
-            } else {
-                self.hub.plan_sessions.forget_child(ctx, &env.workspace_identity);
             }
             // The review of a submitted plan can end the plan mode of the session that submitted it. The handle is set
             // here (after schema validation), never taken from the caller.
@@ -970,7 +903,7 @@ impl HubBackend {
                 match &upstream {
                     // Refused here, before anything is asked, when it cannot be shown completely.
                     Some(r) => drop(r.summary(&env.args)?),
-                    None => review(&tool.name, &env.args, self.reviewers())
+                    None => review(&tool.name, &env.args, self.hub.subagents.as_ref())
                         .map_err(|m| ProtocolError::new(ErrorCode::InvalidRequest, m))?,
                 }
                 let mode = self.hub.policy.mode(&env.workspace_identity);
@@ -984,23 +917,6 @@ impl HubBackend {
                         ));
                     }
                     // Skips the prompt only: review, admission, generation and audit all still apply.
-                    // A call of a session bound to no managed agent still has the owner's rights while an agent waits to
-                    // be claimed: it asks even here, except in Full Control, whose contract is that nothing asks (the
-                    // owner chose that for this workspace and its clients; scopes, review and audit still apply).
-                    crate::policy::Verdict::Auto
-                        if mode != crate::policy::Mode::FullControl
-                            && matches!(caller_kind, crate::managed::tools::Caller::Normal)
-                            && managed_rt.as_ref().is_some_and(|rt| rt.claim_window_open()) =>
-                    {
-                        self.approve(
-                            ctx,
-                            &env,
-                            parent.map(Arc::as_ref),
-                            ticket.map(Arc::as_ref),
-                            upstream.as_deref(),
-                        )
-                        .await?
-                    }
                     crate::policy::Verdict::Auto => "auto",
                     crate::policy::Verdict::Ask | crate::policy::Verdict::Allow => {
                         if let Some((t, id)) = &span {
@@ -1060,13 +976,17 @@ impl HubBackend {
             // The same for the token the caller authenticated with: an approval never outlives it.
             self.hub.authorize(ctx, tool.category)?;
             // Nor a profile chosen while it waited.
-            self.in_profile(ctx, &tool.name, &caller_kind)?;
+            self.in_profile(ctx, &tool.name, run.as_deref())?;
             // Nor the binding it was given for: trust, definition, connection and credential are still the ones shown.
             if let Some(r) = &upstream {
                 self.hub.capabilities.ensure_current(&tool.name, r)?;
             }
             if let Some(c) = parent.and_then(|p| p.composite.as_ref()) {
                 self.hub.capabilities.ensure_current(&c.name, &c.route)?;
+            }
+            // Nor the run that made it.
+            if let Some(r) = &run {
+                self.hub.subagents.call_dispatched(r, tool.category)?;
             }
             // From here the call is dispatched. It is finished and audited by a task of its own, so a caller that
             // disconnects (or a tunnel deadline that drops this future) can neither leave the operation open in the
@@ -1089,21 +1009,9 @@ impl HubBackend {
             let hub = Arc::clone(&self.hub);
             let browser = tool.name.starts_with("browser_");
             let plan_enter = tool.name == "plan_mode_enter";
-            let enter_admit = plan_gate.clone().unwrap_or_default();
-            let managed = self.hub.managed();
-            let managed_route = !matches!(
-                route,
-                crate::managed::tools::Route::Host | crate::managed::tools::Route::List
-            );
-            let (ctx_task, list_args, env_keep) =
-                (ctx.clone(), env.args.clone(), env.clone());
-            let child_call = match (&caller_kind, &managed) {
-                (crate::managed::tools::Caller::Child(a), Some(rt)) => {
-                    rt.begin_child_call(ctx, &env.operation_id)?;
-                    Some(a.clone())
-                }
-                _ => None,
-            };
+            let subagent = upstream.is_none() && tool.name.starts_with("subagent_");
+            let ctx_task = ctx.clone();
+            let started_by = parent.cloned();
             let agent_audit = agent.clone();
             // A running `execute` is what the calls of its cells are bound to; the registration ends with the call, whatever
             // the way out.
@@ -1151,7 +1059,7 @@ impl HubBackend {
                 fp.clone(),
             );
             let task = tokio::spawn(async move {
-                let _live = live;
+                let live = live;
                 let r = if let Some(route) = upstream {
                     let refused = Arc::clone(&hub);
                     hub.execute_upstream(env, move |env, cancel| async move {
@@ -1178,9 +1086,9 @@ impl HubBackend {
                 } else if plan_enter {
                     let (hub2, ctx2) = (Arc::clone(&hub), ctx_task.clone());
                     hub.execute_local(env, move |env| async move {
-                        let value = hub2.plan_sessions.enter(&ctx2, &env.workspace_identity, &enter_admit)?;
+                        let value = hub2.plan_sessions.enter(&ctx2, &env.workspace_identity)?;
                         Ok(json!({
-                            "content": [{"type": "text", "text": "Plan mode is on for this session. Reads, work plan tools and read-only research agents work; everything that writes, deletes, executes or uses the network is refused until the owner ends plan mode."}],
+                            "content": [{"type": "text", "text": "Plan mode is on for this session. Reads, work plan tools and read-only subagents work; everything that writes, deletes, executes or uses the network is refused until the owner ends plan mode."}],
                             "structuredContent": value,
                         }))
                     })
@@ -1191,35 +1099,29 @@ impl HubBackend {
                         crate::browser_tools::exec(&runner, &env).await
                     })
                     .await
-                } else if managed_route {
-                    match managed.clone() {
-                        Some(rt) => {
-                            let (hub2, ctx2) = (Arc::clone(&hub), ctx_task.clone());
-                            hub.execute_local(env, move |env| async move {
-                                rt.dispatch(&hub2, &ctx2, &env, route).await
-                            })
-                            .await
+                } else if subagent {
+                    let (service, ctx2) = (Arc::clone(&hub.subagents), ctx_task.clone());
+                    let r = hub
+                        .execute_local(env, move |env| async move {
+                            service.dispatch(&ctx2, &env).await
+                        })
+                        .await;
+                    // Noted here and not where the cell gets its answer: a cell that stopped waiting still started it.
+                    if let (Some(p), Ok(v), "subagent_start") = (&started_by, &r, &*name)
+                        && let Some(id) = v["structuredContent"]["runId"].as_str()
+                    {
+                        p.note_agent(id);
+                        if p.is_ended() {
+                            hub.subagents.cancel_runs(&ctx_task, &[id.to_owned()]);
                         }
-                        None => Err(ProtocolError::new(
-                            ErrorCode::UnsupportedCapability,
-                            "managed agents are not available",
-                        )),
                     }
-                } else if route == crate::managed::tools::Route::List {
-                    let host = hub.execute(env).await;
-                    match &managed {
-                        Some(rt) => rt.merge_list(&ctx_task, &list_args, host),
-                        None => host,
-                    }
+                    r
                 } else {
                     hub.execute(env).await
                 };
-                if let (Some(a), Some(rt)) = (&child_call, &managed) {
-                    rt.end_child_call(&ctx_task, &op, a, &env_keep, &r);
-                }
-                // The managed agents the code of an `execute` call started end with it.
-                if let (Some(g), Some(rt)) = (&_live, &managed) {
-                    rt.cancel_agents(&ctx_task, &g.agents());
+                // The runs the code of an `execute` call started end with it.
+                if let Some(g) = live {
+                    hub.subagents.cancel_runs(&ctx_task, &g.end());
                 }
                 let sensitive = sensitive || withheld.load(Ordering::Relaxed);
                 trace_finish(&span_task, &name, started, sensitive, &r);
@@ -1367,6 +1269,8 @@ fn trace_finish(
                 ErrorCode::Cancelled => "cancelled",
                 // The work may or may not have happened: never reported as a plain failure.
                 ErrorCode::RemoteDisconnected | ErrorCode::DeadlineExceeded => "unknown",
+                // An upstream server says this only of a call it never sent.
+                ErrorCode::TransportUnavailable if !tool.starts_with("mcp__") => "unknown",
                 _ => "failed",
             },
             e.code.to_string(),
@@ -1485,7 +1389,7 @@ impl HubBackend {
 
     /// `eval.toolCall`: one tool call made by the code of a running `execute` cell of `window`.
     ///
-    /// The cell cannot choose who it is: the principal, managed-agent identity, workspace, generation and window are the
+    /// The cell cannot choose who it is: the principal, subagent identity, workspace, generation and window are the
     /// running eval's own. The call is then decided exactly like a direct one; an approval or session grant of the eval
     /// call itself covers nothing here.
     pub async fn nested_call(&self, window: &str, p: &Value) -> Result<Value, ProtocolError> {
@@ -1504,7 +1408,6 @@ impl HubBackend {
         if !args.is_object() {
             return Err(bad("args must be an object"));
         }
-        crate::tools::normalize_provider_alias(name, &mut args);
         if is_bridge_refused(name) {
             return Err(bad(
                 "execute and the execute session tools cannot be called from code running in execute",
@@ -1538,23 +1441,20 @@ impl HubBackend {
             .validate(name, &args)
             .map_err(|m| bad(&format!("invalid arguments: {m}")))?;
         let child = parent.child(request_id)?;
-        let starts_agent = name == "agent_spawn";
-        if starts_agent {
+        if name == "subagent_start" {
             // A cell starts a bounded number of agents, a bounded number of them at a time; the scopes and the opt-in are
             // decided by the ordinary spawn path below, as for a direct call.
             parent.reserve_agent_start()?;
-            if let Some(rt) = self.hub.managed() {
-                let running = parent
-                    .agents()
-                    .iter()
-                    .filter(|id| rt.agent_is_running(&parent.ctx, id))
-                    .count();
-                if running >= crate::nested::MAX_AGENTS_RUNNING {
-                    return Err(ProtocolError::new(
-                        ErrorCode::RateLimited,
-                        "this execute call already has the most managed agents it may run at once; wait for one to finish",
-                    ));
-                }
+            let running = parent
+                .agents()
+                .iter()
+                .filter(|id| self.hub.subagents.is_open(&parent.ctx, id))
+                .count();
+            if running >= crate::nested::MAX_AGENTS_RUNNING {
+                return Err(ProtocolError::new(
+                    ErrorCode::RateLimited,
+                    "this execute call already has the most subagents it may run at once; wait for one to finish",
+                ));
             }
         }
         let mut ctx = parent.ctx.clone();
@@ -1587,15 +1487,6 @@ impl HubBackend {
             && !dynamic
         {
             o.remove("_task");
-        }
-        if starts_agent
-            && let Some(id) = structured
-                .as_ref()
-                .and_then(|s| s.get("agentId"))
-                .and_then(Value::as_str)
-            && id.starts_with("magent-")
-        {
-            parent.note_agent(id);
         }
         let mut out = json!({"content": content, "structuredContent": structured});
         if dynamic {
@@ -1630,7 +1521,7 @@ impl HubBackend {
             .filter(|t| {
                 parent.ctx.allows(t.category)
                     && !is_bridge_refused(&t.name)
-                    && self.visible(&parent.ctx, t, Surface::Search)
+                    && self.visible(&parent.ctx, t)
             })
             .map(|t| {
                 json!({
@@ -1681,11 +1572,11 @@ fn deadline_ms(tool: &str, args: &Value) -> u64 {
             + 15_000
     } else if let Some(ms) = crate::browser_tools::deadline_ms(tool, args) {
         ms
-    } else if tool == "agent_poll" {
+    } else if tool == "subagent_wait" {
         args.get("timeoutMs")
             .and_then(Value::as_u64)
-            .unwrap_or(crate::managed::POLL_DEFAULT_MS)
-            .min(crate::managed::POLL_MAX_MS)
+            .unwrap_or(crate::subagent::WAIT_DEFAULT_MS)
+            .min(crate::subagent::WAIT_MAX_MS)
             + 15_000
     } else {
         CALL_DEADLINE_MS
@@ -1776,18 +1667,14 @@ fn failure(e: ProtocolError) -> ToolFailure {
 }
 
 impl Backend for HubBackend {
-    fn discoverable(&self, ctx: &CallCtx, tool: &ToolDef, surface: Surface) -> bool {
-        self.visible(ctx, tool, surface)
+    fn discoverable(&self, ctx: &CallCtx, tool: &ToolDef, _surface: Surface) -> bool {
+        self.visible(ctx, tool)
     }
 
     fn admit_discovery(&self, ctx: &CallCtx) -> Result<(), ToolFailure> {
         self.limiter
             .check(&ctx.caller, codemcp_protocol::Category::Read)
             .map_err(failure)
-    }
-
-    fn normalize_args(&self, tool: &str, args: &mut Value) {
-        crate::tools::normalize_provider_alias(tool, args);
     }
 
     fn request_cancelled(&self, caller: &str, session: &str, request_id: &str) {
@@ -1851,9 +1738,9 @@ impl Backend for HubBackend {
             // Task reads, acknowledgements and cancellation of the caller's own task need no approval: they run no new
             // work. They are still bound to the CURRENT workspace, so a task of another workspace is simply unknown.
             let (name, cat) = match op {
-                TaskOp::Get => ("agent_task_get", codemcp_protocol::Category::Read),
-                TaskOp::Update => ("agent_task_update", codemcp_protocol::Category::Read),
-                TaskOp::Cancel => ("agent_task_cancel", codemcp_protocol::Category::Control),
+                TaskOp::Get => ("task_get", codemcp_protocol::Category::Read),
+                TaskOp::Update => ("task_update", codemcp_protocol::Category::Read),
+                TaskOp::Cancel => ("task_cancel", codemcp_protocol::Category::Control),
             };
             let payload = async {
                 // A credential limited to read scope cannot cancel anything, and vice versa.
@@ -1864,30 +1751,21 @@ impl Backend for HubBackend {
                     ));
                 }
                 self.hub.authorize(ctx, cat)?;
-                // The managed child gate comes first: a session that is or was a managed child owns no task.
-                if let Some(rt) = self.hub.managed() {
-                    rt.deny_task_to_child(ctx)?;
+                // A run owns no task.
+                if self.hub.subagents.caller(ctx)?.is_some() {
+                    return Err(ProtocolError::new(
+                        ErrorCode::InvalidRequest,
+                        "unknown task",
+                    ));
                 }
                 self.limiter
                     .check(&ctx.caller, codemcp_protocol::Category::Read)?;
                 let env = self.bind_named(ctx, name, cat, json!({"taskId": task_id}))?;
-                if task_id.starts_with("magent-") {
-                    let rt = self.hub.managed().ok_or_else(|| {
-                        ProtocolError::new(ErrorCode::InvalidRequest, "unknown task")
-                    })?;
-                    let v = rt
-                        .task_op(ctx, op, task_id, &env.workspace_identity)
-                        .await?;
-                    return Ok(json!({"structuredContent": v}));
-                }
-                self.hub.execute(env).await
+                self.hub.subagents.task_op(ctx, op, task_id, &env)
             }
             .await
             .map_err(failure)?;
-            Ok(payload
-                .get("structuredContent")
-                .cloned()
-                .unwrap_or_else(|| json!({})))
+            Ok(payload)
         })
     }
 
@@ -2003,7 +1881,7 @@ impl Backend for HubBackend {
 impl HubBackend {
     /// Whether a published prompt or resource is listed for the caller: the same rule as for a dynamic tool.
     fn may_list(&self, ctx: &CallCtx, def: &ToolDef) -> bool {
-        ctx.allows(def.category) && self.visible(ctx, def, Surface::Search)
+        ctx.allows(def.category) && self.visible(ctx, def)
     }
 
     /// `prompts/get` of the owner's `user__` prompts (inert text) or of an upstream server's (a governed call).
@@ -2118,26 +1996,14 @@ impl HubBackend {
         uri: &str,
         id: &str,
     ) -> Result<Vec<Value>, ToolFailure> {
-        if let Some(rt) = self.hub.managed() {
-            match rt.caller_kind(ctx).map_err(failure)? {
-                crate::managed::tools::Caller::Child(a) => {
-                    let args = json!({"uri": uri});
-                    crate::managed_authority::authorize(
-                        "resource_read",
-                        codemcp_protocol::Category::Read,
-                        &args,
-                        &a,
-                    )
-                    .map_err(failure)?;
-                }
-                crate::managed::tools::Caller::Draining(_) => {
-                    return Err(ToolFailure {
-                        code: ErrorCode::InvalidRequest.to_string(),
-                        message: "this managed agent already reported its completion".into(),
-                    });
-                }
-                crate::managed::tools::Caller::Normal => {}
-            }
+        if let Some(run) = self.hub.subagents.caller(ctx).map_err(failure)? {
+            crate::subagent::authority::authorize(
+                "resource_read",
+                codemcp_protocol::Category::Read,
+                &json!({"uri": uri}),
+                &run.authority,
+            )
+            .map_err(failure)?;
         }
         let Some(g) = codemcp_prompts::guide(id) else {
             return Err(ToolFailure {

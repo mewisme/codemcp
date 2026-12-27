@@ -399,6 +399,54 @@ async fn cancel_mid_stream() {
 }
 
 #[tokio::test]
+async fn progress_shows_what_the_model_writes_and_never_what_it_thinks() {
+    let think = |text: &str| StreamEvent::ThinkingDelta {
+        index: 0,
+        text: text.into(),
+    };
+    let write = |text: &str| StreamEvent::TextDelta {
+        index: 1,
+        text: text.into(),
+    };
+    let mut ev = vec![
+        think("secret plan "),
+        write("Reading"),
+        think("secret doubt"),
+        write(" a"),
+    ];
+    ev.extend(tool_use(2, "1", "read", p("a")));
+    ev.push(StreamEvent::Done {
+        stop_reason: StopReason::ToolUse,
+    });
+    // A turn of nothing but thinking says nothing.
+    let mut silent = vec![think("secret end")];
+    silent.extend(tool_use(1, "2", "complete", p("x")));
+    silent.push(StreamEvent::Done {
+        stop_reason: StopReason::ToolUse,
+    });
+    // Once at the end of a turn only, and once at every delta.
+    for interval in [Duration::from_secs(3600), Duration::ZERO] {
+        let client = ScriptedClient::new(vec![
+            Script::Events(ev.clone()),
+            Script::Events(silent.clone()),
+        ]);
+        let sink = RecSink::default();
+        let mut cfg = fast_cfg();
+        cfg.progress_interval = interval;
+        AgentLoop::with_config(Arc::new(SystemClock), cfg)
+            .run(
+                input(static_route(client, None)),
+                &complete_port(),
+                &sink,
+                &CancellationToken::new(),
+            )
+            .await;
+        let said = sink.progress.lock().unwrap().join(" ");
+        assert_eq!(said, "Reading a", "{interval:?}");
+    }
+}
+
+#[tokio::test]
 async fn thinking_blocks_are_replayed_verbatim() {
     let thinking = ContentBlock::Thinking {
         text: "plan".into(),

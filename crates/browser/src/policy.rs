@@ -47,15 +47,6 @@ pub fn origin_of(url: &str) -> Option<String> {
     Some(format!("{scheme}://{authority}"))
 }
 
-/// Whether `url` stays inside one of the allowed origins (exact scheme, host and port; `about:blank` is the
-/// neutral start page and is always fine).
-pub fn within_origins(url: &str, allowed: &[String]) -> bool {
-    if url == "about:blank" {
-        return true;
-    }
-    origin_of(url).is_some_and(|o| allowed.iter().any(|a| a.eq_ignore_ascii_case(&o)))
-}
-
 // ----- destination policy (SEC-01) -----
 
 /// Host and port of a plain http(s) URL (the authority was already checked to hold no credentials): the host is
@@ -469,26 +460,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn origins_are_compared_exactly() {
-        let allowed = vec!["https://chatgpt.com".to_owned()];
-        for ok in [
-            "https://chatgpt.com/",
-            "https://ChatGPT.com/c/1?x=1#y",
-            "about:blank",
+    fn an_origin_is_the_exact_scheme_host_and_port() {
+        for (url, origin) in [
+            ("https://Example.com/c/1?x=1#y", Some("https://example.com")),
+            (
+                "https://example.com:8443/",
+                Some("https://example.com:8443"),
+            ),
+            (
+                "https://evil.test/https://example.com",
+                Some("https://evil.test"),
+            ),
+            ("https://user@example.com/", None),
+            ("chrome://settings", None),
+            ("", None),
         ] {
-            assert!(within_origins(ok, &allowed), "{ok}");
-        }
-        for bad in [
-            "https://chatgpt.com.evil.test/",
-            "https://evil.test/https://chatgpt.com",
-            "http://chatgpt.com/",
-            "https://chatgpt.com:8443/",
-            "https://user@chatgpt.com/",
-            "https://auth.chatgpt.com/",
-            "chrome://settings",
-            "",
-        ] {
-            assert!(!within_origins(bad, &allowed), "{bad}");
+            assert_eq!(origin_of(url).as_deref(), origin, "{url}");
         }
     }
 

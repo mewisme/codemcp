@@ -2,13 +2,17 @@
 //! Replies carry metadata only: no arguments, paths, file content or pairing codes. The call history (`more`) shows
 //! payloads that were masked when they were recorded, and only to accounts that hold `monitoring.logs`.
 
-use super::{COMMANDS, L, Screen, View, ago, capability_label, clock, command, esc, id_fits, span};
+use super::{
+    COMMANDS, L, Screen, View, ago, capability_label, clock, command, esc, id_fits, run_name,
+    run_state, run_tail, span,
+};
 use crate::hub::Hub;
 use crate::telegram::registry;
 use crate::telegram::{Act, Bot, Control, Target, TelegramManager, now_ms};
 use codemcp_telegram::api::InlineButton;
-use codemcp_telegram::format::sanitize_display;
+use codemcp_telegram::format::{html_escape, sanitize_display};
 use codemcp_telegram::store::{Account, AccountStatus, NotifyLevel, NotifyMode, Role, Store};
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -37,7 +41,7 @@ pub(in crate::telegram) fn live_capable(screen: &Screen) -> bool {
         screen,
         Screen::Status
             | Screen::Workspace
-            | Screen::Agents(_)
+            | Screen::Runs(_)
             | Screen::Operations
             | Screen::Approvals
             | Screen::Recent
@@ -135,59 +139,27 @@ fn stamp(ctx: &Ctx<'_>) -> String {
     )
 }
 
-fn active_agent(state: &str) -> bool {
-    matches!(
-        state,
-        "queued" | "starting" | "working" | "completion_pending" | "idle" | "fencing" | "backoff"
-    )
+/// Whether a subagent run has not ended.
+fn open_run(run: &Value) -> bool {
+    matches!(run["state"].as_str(), Some("queued" | "running"))
 }
 
-fn running_agent(state: &str) -> bool {
-    matches!(state, "starting" | "working" | "completion_pending")
+/// Whether this person may stop an operation row. A subagent run is also a row; stopping it needs its own capability.
+fn may_stop(ctx: &Ctx<'_>, op: &Value) -> bool {
+    (op["cancellable"] == true || op["terminable"] == true)
+        && ctx.can(if op["kind"] == "subagent" {
+            "agents.cancel"
+        } else {
+            "operations.stop"
+        })
 }
 
-fn agent_state(l: L, s: &str) -> (&'static str, &'static str) {
-    match s {
-        "working" => ("🟢", l.m("screen.working")),
-        "starting" => ("🟢", l.m("screen.starting")),
-        "completion_pending" => ("🟢", l.m("screen.finishing")),
-        "queued" => ("🟡", l.m("screen.queued")),
-        "idle" => ("🟡", l.m("screen.idle")),
-        "backoff" => ("🟡", l.m("screen.retrying_soon")),
-        "fencing" => ("🟡", l.m("screen.cleaning_up")),
-        "completed" => ("✅", l.m("screen.completed")),
-        "partial" => ("🟠", l.m("screen.partly_done")),
-        "blocked" => ("🚫", l.m("screen.blocked")),
-        "cancelled" => ("⏹", l.m("screen.cancelled")),
-        "failed" => ("❌", l.m("screen.failed")),
-        "interrupted" => ("⚡", l.m("screen.interrupted")),
-        _ => ("❔", l.m("screen.unknown")),
-    }
-}
-
-fn short_id(id: &str) -> String {
-    let id = esc(id, 40);
-    if id.chars().count() > 14 {
-        let tail: String = id
-            .chars()
-            .rev()
-            .take(8)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect();
-        format!("…{tail}")
-    } else {
-        id
-    }
-}
-
-fn plural_agents(l: L, n: u64) -> String {
+fn plural_subagents(l: L, n: usize) -> String {
     l.f(
         if n == 1 {
-            "screen.agent_one"
+            "screen.subagent_one"
         } else {
-            "screen.agent_other"
+            "screen.subagent_other"
         },
         &[("n", &n.to_string())],
     )
@@ -199,13 +171,12 @@ pub(in crate::telegram) async fn render(ctx: &Ctx<'_>, screen: &Screen) -> View 
         Screen::Home => home(ctx).await,
         Screen::Status => status(ctx).await,
         Screen::Workspace => workspace(ctx).await,
-        Screen::Agents(p) => agents(ctx, *p),
-        Screen::Agent(id) => agent(ctx, id),
+        Screen::Runs(p) => runs(ctx, *p),
+        Screen::Run(id) => run(ctx, id),
         Screen::Operations => operations(ctx).await,
         Screen::Operation(id) => more::operation(ctx, id).await,
         Screen::Permissions => more::permissions(ctx),
         Screen::Browser => more::browser(ctx).await,
-        Screen::Providers => more::providers(ctx).await,
         Screen::Activity(cursor) => more::activity(ctx, *cursor).await,
         Screen::Call(id) => more::call(ctx, id).await,
         Screen::Payload(id, kind, offset) => more::payload(ctx, id, *kind, *offset).await,
@@ -229,8 +200,8 @@ struct Counts {
     ops_running: Option<u64>,
     stoppable: usize,
     approvals: Option<usize>,
-    agents_running: Option<u64>,
-    agents_total: Option<u64>,
+    /// Subagent runs: running, and all of them.
+    runs: Option<(usize, usize)>,
 }
 
 async fn counts(ctx: &Ctx<'_>) -> Counts {
@@ -239,8 +210,7 @@ async fn counts(ctx: &Ctx<'_>) -> Counts {
         ops_running: None,
         stoppable: 0,
         approvals: None,
-        agents_running: None,
-        agents_total: None,
+        runs: None,
     };
     if ctx.can("monitoring.workspace") {
         c.workspace = ctx.hub.telegram_workspace();
@@ -253,25 +223,15 @@ async fn counts(ctx: &Ctx<'_>) -> Counts {
             if ctx.can("monitoring.operations") {
                 c.ops_running = Some(ops.counts["running"].as_u64().unwrap_or(0));
             }
-            c.stoppable = ops
-                .items
-                .iter()
-                .filter(|v| v["cancellable"] == true || v["terminable"] == true)
-                .count();
+            c.stoppable = ops.items.iter().filter(|v| may_stop(ctx, v)).count();
         } else if ctx.can("monitoring.operations") {
             c.ops_running = Some(0);
         }
     }
-    if ctx.can("monitoring.agents")
-        && let Some(list) = ctx.hub.telegram_agents()
-    {
-        let all = list["agents"].as_array().cloned().unwrap_or_default();
-        c.agents_total = Some(list["total"].as_u64().unwrap_or(all.len() as u64));
-        c.agents_running = Some(
-            all.iter()
-                .filter(|a| running_agent(a["state"].as_str().unwrap_or("")))
-                .count() as u64,
-        );
+    if ctx.can("monitoring.agents") {
+        let all = ctx.hub.telegram_runs();
+        let running = all.iter().filter(|r| r["state"] == "running").count();
+        c.runs = Some((running, all.len()));
     }
     c
 }
@@ -292,8 +252,8 @@ async fn home(ctx: &Ctx<'_>) -> View {
     if let Some(n) = c.approvals {
         facts.push(format!("🛡 {n} {}", l.m("screen.waiting")));
     }
-    if let Some(n) = c.agents_running {
-        facts.push(format!("🤖 {}", plural_agents(l, n)));
+    if let Some((n, _)) = c.runs {
+        facts.push(format!("🤖 {}", plural_subagents(l, n)));
     }
     let mut html = format!("<b>🛰 CodeMCP</b>  <i>@{}</i>\n", esc(&ctx.bot.username, 40));
     if !facts.is_empty() {
@@ -306,14 +266,14 @@ async fn home(ctx: &Ctx<'_>) -> View {
         Some(n) if n > 0 => format!("{label} ({n})"),
         _ => label.to_owned(),
     };
-    let entries: [(Screen, &str, &str, Option<usize>); 16] = [
+    let entries: [(Screen, &str, &str, Option<usize>); 15] = [
         (Screen::Status, "📊", "home.status", None),
         (Screen::Workspace, "📁", "home.workspace", None),
         (
-            Screen::Agents(0),
+            Screen::Runs(0),
             "🤖",
-            "home.agents",
-            c.agents_running.map(|n| n as usize),
+            "home.subagents",
+            c.runs.map(|(running, _)| running),
         ),
         (
             Screen::Operations,
@@ -328,7 +288,6 @@ async fn home(ctx: &Ctx<'_>) -> View {
         (Screen::Connections, "🔌", "home.connections", None),
         (Screen::Permissions, "🔒", "home.permissions", None),
         (Screen::Browser, "🌐", "home.browser", None),
-        (Screen::Providers, "🔑", "home.providers", None),
         (Screen::Health, "🩺", "home.health", None),
         (Screen::Accounts, "👥", "home.accounts", None),
         (Screen::Notify, "🔔", "home.notifications", None),
@@ -400,11 +359,11 @@ async fn status(ctx: &Ctx<'_>) -> View {
     if let Some(n) = c.ops_running {
         html.push_str(&format!("⚙️ {}: {n}\n", l.m("screen.operations_running")));
     }
-    if let (Some(r), Some(t)) = (c.agents_running, c.agents_total) {
+    if let Some((r, t)) = c.runs {
         html.push_str(&format!(
             "🤖 {}: {r} {} / {t}\n",
-            l.m("ui.agents"),
-            l.m("screen.working")
+            l.m("ui.subagents"),
+            l.m("screen.running")
         ));
     }
     if let Some(n) = c.approvals {
@@ -415,7 +374,7 @@ async fn status(ctx: &Ctx<'_>) -> View {
     let mut links = Vec::new();
     for (screen, icon, label) in [
         (Screen::Workspace, "📁", "nav.workspace"),
-        (Screen::Agents(0), "🤖", "nav.agents"),
+        (Screen::Runs(0), "🤖", "nav.subagents"),
         (Screen::Operations, "⚙️", "nav.operations"),
         (Screen::Approvals, "🛡", "nav.approvals"),
     ] {
@@ -520,47 +479,40 @@ async fn workspace(ctx: &Ctx<'_>) -> View {
     v
 }
 
-// -------------------------------------------------------------------------------------------- agents
+// ------------------------------------------------------------------------------------- subagent runs
 
-fn agents(ctx: &Ctx<'_>, page: u32) -> View {
+fn runs(ctx: &Ctx<'_>, page: u32) -> View {
     let l = ctx.l;
-    let mut html = format!("<b>🤖 {}</b>", l.m("screen.managed_agents"));
-    let Some(list) = ctx.hub.telegram_agents() else {
-        html.push_str(&format!(
-            "\n{}",
-            l.m("screen.managed_agents_are_not_available_in")
-        ));
-        let mut v = View::new(html);
-        footer(&mut v, ctx, &Screen::Agents(page));
-        return v;
-    };
-    let all = list["agents"].as_array().cloned().unwrap_or_default();
+    let mut html = format!("<b>🤖 {}</b>", l.m("screen.subagent_runs"));
+    let all = ctx.hub.telegram_runs();
     let total = all.len();
     if total == 0 {
-        html.push_str(&format!("\n{}", l.m("screen.no_agents_yet_they_show_up")));
+        html.push_str(&format!("\n{}", l.m("screen.no_subagent_runs_yet")));
         let mut v = View::new(html);
-        footer(&mut v, ctx, &Screen::Agents(0));
+        footer(&mut v, ctx, &Screen::Runs(0));
         return v;
     }
     let pages = total.div_ceil(PAGE);
     let page = (page as usize).min(pages - 1);
     html.push_str(&format!(" ({total})\n"));
     let mut buttons = Vec::new();
-    for a in all.iter().skip(page * PAGE).take(PAGE) {
-        let id = a["id"].as_str().unwrap_or("?");
-        let (icon, label) = agent_state(l, a["state"].as_str().unwrap_or(""));
-        let age = a["updatedMs"]
-            .as_i64()
+    for r in all.iter().skip(page * PAGE).take(PAGE) {
+        let id = r["runId"].as_str().unwrap_or("?");
+        let title = r["title"].as_str();
+        let (icon, label) = run_state(l, r["state"].as_str().unwrap_or(""));
+        let age = ["finishedAtMs", "startedAtMs", "createdAtMs"]
+            .iter()
+            .find_map(|k| r[*k].as_i64())
             .map(|t| format!(" · {}", ago(l, ctx.now - t)))
             .unwrap_or_default();
         html.push_str(&format!(
-            "{icon} <code>{}</code> {label}{age}\n",
-            short_id(id)
+            "{icon} <b>{}</b>: {label}{age}\n",
+            html_escape(&run_name(title, id, 60))
         ));
         if id_fits(id) {
             buttons.push(btn(
-                format!("{icon} {}", short_id(id).replace("&amp;", "&")),
-                Screen::Agent(id.to_owned()).go(),
+                format!("{icon} {}", run_name(title, id, 24)),
+                Screen::Run(id.to_owned()).go(),
             ));
         }
     }
@@ -571,95 +523,96 @@ fn agents(ctx: &Ctx<'_>, page: u32) -> View {
         let p = u32::try_from(page).unwrap_or(0);
         let mut nav = Vec::new();
         if page > 0 {
-            nav.push(btn("⬅", Screen::Agents(p - 1).go()));
+            nav.push(btn("⬅", Screen::Runs(p - 1).go()));
         }
-        nav.push(btn(format!("{}/{pages}", page + 1), Screen::Agents(p).go()));
+        nav.push(btn(format!("{}/{pages}", page + 1), Screen::Runs(p).go()));
         if page + 1 < pages {
-            nav.push(btn("➡", Screen::Agents(p + 1).go()));
+            nav.push(btn("➡", Screen::Runs(p + 1).go()));
         }
         v.rows.push(nav);
     }
-    footer(
-        &mut v,
-        ctx,
-        &Screen::Agents(u32::try_from(page).unwrap_or(0)),
-    );
+    footer(&mut v, ctx, &Screen::Runs(u32::try_from(page).unwrap_or(0)));
     v
 }
 
-fn agent(ctx: &Ctx<'_>, id: &str) -> View {
+/// The text of one run: its state, title, route, usage and times. The task, the result and the model's own progress
+/// line are left out.
+fn run_html(l: L, now: i64, r: &Value) -> String {
+    let (icon, label) = run_state(l, r["state"].as_str().unwrap_or(""));
+    let mut html = format!(
+        "<b>🤖 {}</b> <code>{}</code>\n",
+        l.m("screen.subagent_run"),
+        esc(r["runId"].as_str().unwrap_or("?"), 44)
+    );
+    let title = esc(r["title"].as_str().unwrap_or(""), 80);
+    if !title.is_empty() {
+        html.push_str(&format!("<b>{title}</b>\n"));
+    }
+    html.push_str(&format!("<blockquote>{icon} {label}</blockquote>\n"));
+    let mut line = |k: &str, val: String| html.push_str(&format!("{}: {val}\n", l.m(k)));
+    if let Some(reason) = r["reason"].as_str() {
+        line("screen.reason", format!("<code>{}</code>", esc(reason, 40)));
+    }
+    if let Some(model) = r["route"]["model"].as_str() {
+        let mut route = format!(
+            "{}/{}",
+            esc(r["route"]["endpoint"].as_str().unwrap_or("?"), 40),
+            esc(model, 80)
+        );
+        if let Some(e) = r["route"]["effort"].as_str() {
+            route.push_str(&format!(" · {}", esc(e, 16)));
+        }
+        line("screen.model", route);
+    }
+    let used = |k: &str| r["usage"][k].as_u64().unwrap_or(0);
+    line("screen.model_requests", used("requests").to_string());
+    line("screen.run_tool_calls", used("toolCalls").to_string());
+    line("screen.input_tokens", used("inputTokens").to_string());
+    line("screen.output_tokens", used("outputTokens").to_string());
+    for (at, key) in [
+        ("createdAtMs", "screen.requested"),
+        ("startedAtMs", "screen.started"),
+        ("finishedAtMs", "screen.ended"),
+    ] {
+        if let Some(t) = r[at].as_i64() {
+            line(key, ago(l, now - t));
+        }
+    }
+    html.push_str(&format!("<i>{}</i>", l.m("screen.task_and_result_stay_in")));
+    html
+}
+
+fn run(ctx: &Ctx<'_>, id: &str) -> View {
     let l = ctx.l;
-    let found = ctx.hub.telegram_agents().and_then(|list| {
-        list["agents"]
-            .as_array()
-            .and_then(|a| a.iter().find(|a| a["id"] == id).cloned())
-    });
-    let Some(a) = found else {
+    let Some(r) = ctx
+        .hub
+        .telegram_runs()
+        .into_iter()
+        .find(|r| r["runId"] == id)
+    else {
         let mut v = View::new(format!(
             "<b>🤖 {}</b>\n{}",
-            l.m("screen.agent"),
-            l.m("screen.that_agent_no_longer_exists_it")
+            l.m("screen.subagent_run"),
+            l.m("screen.that_run_no_longer_exists")
         ));
         v.rows
-            .push(vec![btn(l.m("screen.agents"), Screen::Agents(0).go())]);
+            .push(vec![btn(l.m("screen.subagents"), Screen::Runs(0).go())]);
         return v;
     };
-    let state = a["state"].as_str().unwrap_or("");
-    let (icon, label) = agent_state(l, state);
-    let mut html = format!(
-        "<b>🤖 {}</b> <code>{}</code>\n<blockquote>{icon} {label}</blockquote>\n",
-        l.m("screen.agent"),
-        esc(id, 44)
-    );
-    let mut line = |k: &str, val: String| html.push_str(&format!("{k}: {val}\n"));
-    if let Some(kind) = a["kind"].as_str() {
-        line(l.m("screen.kind"), esc(kind, 24));
-    }
-    if let Some(n) = a["attempt"].as_i64() {
-        line(l.m("screen.attempt"), n.to_string());
-    }
-    if let Some(n) = a["turn"].as_i64() {
-        line(l.m("screen.turn"), n.to_string());
-    }
-    if a["parentId"].is_string() {
-        line(l.m("screen.sub_agent"), l.m("screen.yes").to_owned());
-    }
-    if let Some(t) = a["createdMs"].as_i64() {
-        line(l.m("screen.started"), ago(l, ctx.now - t));
-    }
-    if let Some(t) = a["lastActivityMs"].as_i64().or(a["updatedMs"].as_i64()) {
-        line(l.m("screen.last_activity"), ago(l, ctx.now - t));
-    }
-    line(
-        l.m("screen.reported_a_result"),
-        if a["result"].is_null() {
-            l.m("screen.no")
-        } else {
-            l.m("screen.yes_2")
-        }
-        .to_owned(),
-    );
-    html.push_str(&format!(
-        "<i>{}</i>",
-        l.m("screen.task_text_and_output_stay_in")
-    ));
-    let mut v = View::new(html);
-    if active_agent(state)
+    let mut v = View::new(run_html(l, ctx.now, &r));
+    if open_run(&r)
         && ctx.can("agents.cancel")
         && let Some(tok) = ctx.button_data(
-            &Screen::Agent(id.to_owned()),
-            Act::StopSelect(Target::Agent(id.to_owned())),
+            &Screen::Run(id.to_owned()),
+            Act::StopSelect(Target::Run(id.to_owned())),
         )
     {
         v.rows.push(vec![
-            btn(l.m("screen.cancel_this_agent"), tok).styled("danger"),
+            btn(l.m("screen.cancel_this_run"), tok).styled("danger"),
         ]);
     }
-    let mut nav = vec![btn(l.m("screen.agents"), Screen::Agents(0).go())];
-    nav.push(btn(
-        l.m("screen.refresh"),
-        Screen::Agent(id.to_owned()).go(),
-    ));
+    let mut nav = vec![btn(l.m("screen.subagents"), Screen::Runs(0).go())];
+    nav.push(btn(l.m("screen.refresh"), Screen::Run(id.to_owned()).go()));
     v.rows.push(nav);
     v
 }
@@ -714,11 +667,7 @@ async fn operations(ctx: &Ctx<'_>) -> View {
                     l.m("screen.more_not_shown")
                 ));
             }
-            stoppable = ops
-                .items
-                .iter()
-                .filter(|v| v["cancellable"] == true || v["terminable"] == true)
-                .count();
+            stoppable = ops.items.iter().filter(|v| may_stop(ctx, v)).count();
         }
     }
     html.push_str(&stamp(ctx));
@@ -786,18 +735,16 @@ async fn stop(ctx: &Ctx<'_>) -> View {
     let mut buttons = Vec::new();
     let mut lines = String::new();
     if let Some(ops) = ctx.hub.telegram_operations().await {
+        // Subagent runs are listed below, with those of every workspace.
         for i in ops
             .items
             .iter()
-            .filter(|v| v["cancellable"] == true || v["terminable"] == true)
+            .filter(|v| v["kind"] != "subagent" && may_stop(ctx, v))
             .take(LIST_MAX)
         {
             let Some(id) = i["id"].as_str() else { continue };
             let name = operation_name(i, 34);
-            lines.push_str(&format!(
-                "• <b>{}</b>\n",
-                codemcp_telegram::format::html_escape(&name)
-            ));
+            lines.push_str(&format!("• <b>{}</b>\n", html_escape(&name)));
             if let Some(tok) = ctx.button_data(
                 &Screen::Stop,
                 Act::StopSelect(Target::Operation(id.to_owned())),
@@ -806,25 +753,23 @@ async fn stop(ctx: &Ctx<'_>) -> View {
             }
         }
     }
-    if ctx.can("agents.cancel")
-        && let Some(list) = ctx.hub.telegram_agents()
-    {
-        for a in list["agents"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|a| active_agent(a["state"].as_str().unwrap_or("")))
+    if ctx.can("agents.cancel") {
+        for r in ctx
+            .hub
+            .telegram_runs()
+            .iter()
+            .filter(|r| open_run(r))
             .take(LIST_MAX)
         {
-            let Some(id) = a["id"].as_str() else { continue };
-            lines.push_str(&format!("• 🤖 <code>{}</code>\n", short_id(id)));
+            let Some(id) = r["runId"].as_str() else {
+                continue;
+            };
+            let name = run_name(r["title"].as_str(), id, 34);
+            lines.push_str(&format!("• 🤖 <b>{}</b>\n", html_escape(&name)));
             if let Some(tok) =
-                ctx.button_data(&Screen::Stop, Act::StopSelect(Target::Agent(id.to_owned())))
+                ctx.button_data(&Screen::Stop, Act::StopSelect(Target::Run(id.to_owned())))
             {
-                buttons.push(btn(
-                    format!("⏹ 🤖 {}", sanitize_display(&short_id(id), 20)),
-                    tok,
-                ));
+                buttons.push(btn(format!("⏹ 🤖 {name}"), tok));
             }
         }
     }
@@ -855,12 +800,13 @@ fn operation_name(op: &serde_json::Value, max: usize) -> String {
     }
 }
 
-/// A person's word for the state an operation or agent reached after a stop request.
+/// A person's word for the state an operation or subagent run reached after a stop request.
 pub(in crate::telegram) fn state_word(l: L, state: &str) -> String {
     match state {
         "cancel_requested" | "terminating" | "cancelling" => l.m("screen.being_stopped").into(),
         "cancelled" | "terminated" => l.m("screen.stopped").into(),
         "completed" => l.m("screen.already_finished").into(),
+        "failed" | "interrupted" | "unknown" => run_state(l, state).1.into(),
         other => esc(&other.replace('_', " "), 24),
     }
 }
@@ -881,8 +827,12 @@ pub(in crate::telegram) async fn confirm_view(ctx: &Ctx<'_>, target: &Target) ->
             };
             (what, target.clone())
         }
-        Target::Agent(id) => (
-            format!("{} <code>{}</code>", l.m("screen.agent_2"), short_id(id)),
+        Target::Run(id) => (
+            format!(
+                "{} <code>{}</code>",
+                l.m("screen.subagent_run"),
+                html_escape(&run_tail(id))
+            ),
             target.clone(),
         ),
     };
@@ -1098,11 +1048,11 @@ async fn connections(ctx: &Ctx<'_>) -> View {
             word(l, o.status()["state"].as_str().unwrap_or("not_configured"))
         ));
     }
-    if let Some(m) = hub.managed() {
+    if let Ok(s) = hub.subagents.owner("subagent.status", &Value::Null).await {
         html.push_str(&format!(
             "🤖 {}: {}\n",
-            l.m("screen.managed_agents"),
-            on_off(m.status()["enabled"] == true)
+            l.m("ui.subagents"),
+            on_off(s["enabled"] == true)
         ));
     }
     html.push_str(&format!(
@@ -1301,7 +1251,7 @@ fn event_label(l: L, id: &str) -> &'static str {
         "operation.failed" => l.m("screen.tool_call_failed"),
         "workspace.changed" => l.m("screen.workspace_changed"),
         "gateway.connection" => l.m("screen.editor_connected_or_lost"),
-        "agent.task" => l.m("screen.agent_changed_state"),
+        "agent.task" => l.m("screen.subagent_run_changed_state"),
         "security.notice" => l.m("screen.security_notices"),
         _ => l.m("screen.other"),
     }
@@ -1528,4 +1478,63 @@ pub(in crate::telegram) fn welcome(l: L, name: &str) -> String {
             l.m("screen.this_chat_now_follows_codemcp_here")
         )
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn view(state: &str) -> Value {
+        json!({
+            "runId": "sub-0123456789abcdef0123456789abcdef", "title": "Fix <b>it</b>", "state": state,
+            "route": {"endpoint": "work", "account": "main", "model": "m-1", "effort": "high"},
+            "usage": {"requests": 3, "inputTokens": 1200, "outputTokens": 45, "toolCalls": 7},
+            "progress": "SECRET progress", "reason": null,
+            "createdAtMs": 1000, "startedAtMs": 2000, "finishedAtMs": null,
+        })
+    }
+
+    #[test]
+    fn a_run_shows_its_title_route_and_usage_but_nothing_the_model_wrote() {
+        let html = run_html(L { vi: false }, 62_000, &view("running"));
+        for part in [
+            "Fix &lt;b&gt;it&lt;/b&gt;",
+            "🟢 running",
+            "work/m-1 · high",
+            "Model requests: 3",
+            "Tool calls: 7",
+            "Input tokens: 1200",
+            "Output tokens: 45",
+            "Started: 1 min ago",
+        ] {
+            assert!(html.contains(part), "{part} is not in {html}");
+        }
+        assert!(
+            !html.contains("SECRET") && !html.contains("Ended"),
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn every_run_state_has_its_own_words() {
+        for vi in [false, true] {
+            let mut seen = std::collections::HashSet::new();
+            for state in [
+                "queued",
+                "running",
+                "completed",
+                "failed",
+                "cancelled",
+                "interrupted",
+                "unknown",
+            ] {
+                assert!(seen.insert(run_state(L { vi }, state).1), "{state}");
+            }
+        }
+        assert!(
+            state_word(L { vi: false }, "unknown")
+                .contains("the outcome of a call could not be verified")
+        );
+    }
 }

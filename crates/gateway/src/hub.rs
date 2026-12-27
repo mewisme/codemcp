@@ -97,8 +97,6 @@ pub struct Hub {
     pub viewers: crate::viewer::Viewers,
     /// Managed browser sessions (local to the gateway's machine; closed whenever the workspace generation changes).
     pub browser: codemcp_browser::Manager,
-    /// Account sign-in records and the user-led sign-in flow.
-    pub accounts: crate::accounts::Accounts,
     /// Permission mode of each workspace.
     pub policy: crate::policy::PolicyStore,
     /// Managed bearer tokens and whether the system token is still accepted.
@@ -133,7 +131,8 @@ pub struct Hub {
     mcp: std::sync::OnceLock<std::sync::Weak<codemcp_mcp::McpServer>>,
     pub(crate) oauth: std::sync::OnceLock<Arc<crate::oauth_manager::OAuthManager>>,
     pub(crate) telegram: std::sync::OnceLock<Arc<crate::telegram::TelegramManager>>,
-    pub(crate) managed: std::sync::OnceLock<Arc<crate::managed::ManagedRuntime>>,
+    /// Subagent runs and the model APIs they use.
+    pub subagents: Arc<crate::subagent::SubagentService>,
     /// Which tool list each MCP client last fetched.
     pub(crate) catalogs: crate::client_catalogs::ClientCatalogs,
     /// Runtime-only: the loopback endpoint accepts requests without a bearer token (never persisted).
@@ -177,20 +176,16 @@ impl Hub {
     /// Creates the hub around an opened coordinator.
     pub fn new(coord: Coordinator, cfg: Config, token: String, recovered: bool) -> Arc<Self> {
         let cfg_allow_private = cfg.browser_allow_private;
-        let cfg_linger = cfg.browser_linger;
         let (cfg_profiles, cfg_headless) =
             (cfg.state_dir.join("browser-profiles"), cfg.browser_headless);
-        crate::accounts::migrate_state_file(&cfg.state_dir);
         let trace = crate::trace::Tracing::open(&cfg.state_dir);
         let catalogs = crate::client_catalogs::ClientCatalogs::open(&cfg.state_dir);
         let switches = crate::switch::Switches::open(&cfg.state_dir);
-        let account_store = cfg.state_dir.join("accounts.json");
+        let subagents = crate::subagent::SubagentService::open(&cfg.state_dir);
         let policy_store = cfg.state_dir.join("permissions.json");
         let tokens = Arc::new(crate::tokens::TokenStore::open(cfg.tokens_path()));
         let plan_sessions_store = cfg.state_dir.join("plan-sessions.json");
         let capability_state = cfg.state_dir.clone();
-        let account_ttl = u64::try_from(cfg.account_ttl.as_millis()).unwrap_or(u64::MAX);
-        let account_origins = cfg.account_origins.clone();
         let hub = Arc::new_cyclic(|weak: &std::sync::Weak<Hub>| Self {
             inner: Mutex::new(Inner {
                 coord,
@@ -206,16 +201,7 @@ impl Hub {
             viewers: crate::viewer::Viewers::default(),
             browser: {
                 let mut b = codemcp_browser::Config::new(cfg_profiles);
-                // Room for the person's own sessions next to up to four managed agent tabs. Every managed tab belongs
-                // to one owner, so the runtime may hold one tab per agent (and one for a readiness probe) in the one
-                // browser of a provider profile, while an ordinary caller keeps the default per-caller cap.
                 b.max_sessions = 8;
-                b.owner_caps.insert(
-                    crate::managed::backends::web::MANAGED_OWNER.to_owned(),
-                    crate::managed::backends::web::MAX_AGENTS_LIMIT + 2,
-                );
-                // The checks of both agent backends and the next agent share one start of the background browser.
-                b.shared_linger = cfg_linger;
                 b.settings.headless = cfg_headless;
                 b.settings.allow_private_network = cfg_allow_private;
                 let live = weak.clone();
@@ -223,7 +209,6 @@ impl Hub {
                     Arc::new(move || u64::try_from(live.upgrade()?.held_generation()?).ok());
                 codemcp_browser::Manager::new(b, current)
             },
-            accounts: crate::accounts::Accounts::open(account_store, account_ttl, account_origins),
             policy: crate::policy::PolicyStore::open(policy_store),
             grants: crate::governance::Grants::default(),
             plan_sessions: crate::plan_mode::PlanSessions::open(plan_sessions_store),
@@ -245,7 +230,7 @@ impl Hub {
             mcp: std::sync::OnceLock::new(),
             oauth: std::sync::OnceLock::new(),
             telegram: std::sync::OnceLock::new(),
-            managed: std::sync::OnceLock::new(),
+            subagents,
             catalogs,
             local_none: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             auth_gate: tokio::sync::Mutex::new(()),
@@ -392,7 +377,7 @@ impl Hub {
             "approvals.pending" => Ok(self.ops.pending_json()),
             "policy.get" => self.policy_get(),
             "plansession.list" => Ok(self.plan_sessions.list()),
-            "plansession.end" | "plansession.enroll" => self.plan_session_act(method, &req.payload),
+            "plansession.end" => self.plan_session_end(&req.payload),
             "policy.set" => self.policy_set(&req.payload),
             "internal.workspaceInfo" => self.workspace_info().await,
             "audit.list" => Ok(self.audit.list(
@@ -419,7 +404,6 @@ impl Hub {
             "telemetry.report.send" => self.telemetry.send_report(&req.payload).await,
             "browser.status" => Ok(self.browser_status()),
             "browser.test" => self.browser_test().await,
-            m if m.starts_with("accounts.") => self.accounts_call(window, m, &req.payload).await,
             "browser.sessions" => Ok(self.browser_sessions()),
             "browser.session.close" => self.browser_session_close(window, &req.payload).await,
             m if m.starts_with("profiles.") => self.profiles_call(window, m, &req.payload).await,
@@ -443,8 +427,8 @@ impl Hub {
                 self.capabilities_call(window, m, &req.payload).await
             }
             "ingress.setLocalAuth" => self.set_local_auth(&req.payload).await,
-            m if m.starts_with("managed.") || m.starts_with("agents.managed.") => {
-                self.managed_call(window, m, &req.payload).await
+            m if crate::subagent::SubagentService::answers(m) => {
+                self.subagents.owner(m, &req.payload).await
             }
             _ => Err(ProtocolError::new(
                 ErrorCode::UnknownMethod,
@@ -514,19 +498,15 @@ impl Hub {
         Ok(json!({}))
     }
 
-    /// Applies the owner's browser settings. Only `camoufoxExecutable`, `privateHeadless`, `agentHeadless` and
-    /// `allowPrivateNetwork` exist;
-    /// any other key is refused. New sessions use them.
+    /// Applies the owner's browser settings. Only `camoufoxExecutable`, `privateHeadless` and `allowPrivateNetwork`
+    /// exist; any other key is refused. New sessions use them.
     fn browser_configure(&self, p: &Value) -> Result<Value, ProtocolError> {
         let bad = |m: &str| ProtocolError::new(ErrorCode::InvalidRequest, m);
         if let Some(obj) = p.as_object()
             && let Some(k) = obj.keys().find(|k| {
                 !matches!(
                     k.as_str(),
-                    "camoufoxExecutable"
-                        | "privateHeadless"
-                        | "agentHeadless"
-                        | "allowPrivateNetwork"
+                    "camoufoxExecutable" | "privateHeadless" | "allowPrivateNetwork"
                 )
             })
         {
@@ -552,160 +532,13 @@ impl Hub {
             Some(Value::Bool(b)) => *b,
             Some(_) => return Err(bad("privateHeadless must be true or false")),
         };
-        let agent_headless = match p.get("agentHeadless") {
-            None => cur.agent_headless,
-            Some(Value::Bool(b)) => *b,
-            Some(_) => return Err(bad("agentHeadless must be true or false")),
-        };
         self.browser.configure(codemcp_browser::Settings {
             allow_private_network,
             camoufox_executable,
             private_headless,
-            agent_headless,
             headless: cur.headless,
         });
         Ok(json!({}))
-    }
-
-    /// The person's provider sign-in operations (an editor user action, never an MCP tool).
-    async fn accounts_call(
-        self: &Arc<Self>,
-        window: &str,
-        method: &str,
-        p: &Value,
-    ) -> Result<Value, ProtocolError> {
-        use crate::accounts::AccountError;
-        let id = p.get("provider").and_then(Value::as_str).unwrap_or("");
-        let fail = |e: AccountError| match e {
-            AccountError::Unknown => {
-                ProtocolError::new(ErrorCode::InvalidRequest, "unknown account")
-            }
-            AccountError::NeedsUser(m) => ProtocolError::new(ErrorCode::UnsupportedCapability, m),
-            AccountError::Browser(b) => ProtocolError::new(
-                match b {
-                    codemcp_browser::BrowserError::Unavailable(_) => {
-                        ErrorCode::UnsupportedCapability
-                    }
-                    codemcp_browser::BrowserError::Capacity(_) => ErrorCode::RateLimited,
-                    _ => ErrorCode::Internal,
-                },
-                b.to_string(),
-            ),
-            AccountError::Store => {
-                ProtocolError::new(ErrorCode::Internal, "the sign-in record could not be saved")
-            }
-        };
-        match method {
-            "accounts.list" => Ok(self.accounts.list(&self.browser).await),
-            "accounts.login" => self.accounts.login(&self.browser, id).await.map_err(fail),
-            "accounts.verify" => self.accounts.verify(&self.browser, id).await.map_err(fail),
-            "accounts.finish" => self.accounts.finish(&self.browser, id).await.map_err(fail),
-            // Sign in without the person (credentials fetched from this window for this use only).
-            "accounts.autoLogin" => {
-                let broker = crate::accounts::WindowBroker::new(Arc::clone(self), window);
-                self.accounts
-                    .auto_login(&self.browser, &broker, id)
-                    .await
-                    .map_err(fail)
-            }
-            "accounts.disconnect" => self
-                .accounts
-                .disconnect(&self.browser, id)
-                .await
-                .map_err(fail),
-            "accounts.forget" => self.accounts.forget(&self.browser, id).await.map_err(fail),
-            // Moves the sign-ins of the old per-account profiles into the shared one (see `accounts::migrate`).
-            "accounts.migrate" => self.accounts.migrate(&self.browser).await.map_err(fail),
-            "accounts.migrateResolve" => self
-                .accounts
-                .migrate_resolve(
-                    &self.browser,
-                    p.get("action").and_then(Value::as_str).unwrap_or(""),
-                )
-                .await
-                .map_err(fail),
-            m if m.starts_with("accounts.chat.") => {
-                self.chat_call(window, m, p).await.map_err(fail)
-            }
-            "accounts.configure" => {
-                if let Some(on) = p.get("verifyInContext").and_then(Value::as_bool) {
-                    self.accounts.set_verify_in_context(on);
-                }
-                Ok(json!({}))
-            }
-            _ => Err(ProtocolError::new(
-                ErrorCode::UnknownMethod,
-                "unknown method",
-            )),
-        }
-    }
-
-    /// Chat tabs of tasks: opened for the person (never by an MCP tool), bound to the lease of the window that asks.
-    async fn chat_call(
-        &self,
-        window: &str,
-        method: &str,
-        p: &Value,
-    ) -> Result<Value, crate::accounts::AccountError> {
-        use crate::accounts::{AccountError, ChatSpec};
-        let s = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or("");
-        let attempt = p.get("attempt").and_then(Value::as_i64).unwrap_or(1);
-        match method {
-            "accounts.chat.open" => {
-                let lease = self.lease().map_err(|_| {
-                    AccountError::NeedsUser("coordination is unavailable".to_owned())
-                })?;
-                let (State::Active, Some(w), Some(ws)) = (
-                    lease.state,
-                    lease.window_id.as_deref(),
-                    lease.workspace_identity.as_deref(),
-                ) else {
-                    return Err(AccountError::NeedsUser("no workspace is active".to_owned()));
-                };
-                if w != window {
-                    return Err(AccountError::NeedsUser(
-                        "only the window that holds the active workspace can open a task chat"
-                            .to_owned(),
-                    ));
-                }
-                self.accounts
-                    .chat_open(
-                        &self.browser,
-                        ChatSpec {
-                            account: s("provider"),
-                            agent_id: s("agentId"),
-                            attempt,
-                            workspace: ws,
-                            generation: u64::try_from(lease.generation).unwrap_or(0),
-                            allow_regular: p.get("allowRegular").and_then(Value::as_bool)
-                                == Some(true),
-                        },
-                    )
-                    .await
-            }
-            "accounts.chat.recheck" => {
-                self.accounts
-                    .chat_recheck(
-                        &self.browser,
-                        s("agentId"),
-                        attempt,
-                        p.get("allowRegular").and_then(Value::as_bool) == Some(true),
-                    )
-                    .await
-            }
-            "accounts.chat.close" => Ok(self
-                .accounts
-                .chat_close(&self.browser, s("agentId"), attempt)
-                .await),
-            "accounts.chat.closeTask" => {
-                self.accounts
-                    .chat_close_task(&self.browser, s("agentId"))
-                    .await;
-                Ok(json!({}))
-            }
-            "accounts.chat.list" => Ok(self.accounts.chat_list(&self.browser).await),
-            _ => Err(AccountError::NeedsUser("unknown chat operation".to_owned())),
-        }
     }
 
     /// The user's "Test" action: opens and closes one throw-away Camoufox session.
@@ -722,11 +555,10 @@ impl Hub {
         let s = self.browser.settings();
         json!({
             "privateHeadless": s.private_headless,
-            "agentHeadless": s.agent_headless,
             "allowPrivateNetwork": s.allow_private_network,
             "adapters": [status.to_json()],
             "sessions": self.browser.summaries().iter().map(|x| json!({
-                "id": x.id, "provider": x.provider, "taskId": x.task_id,
+                "id": x.id, "taskId": x.task_id,
                 "workspace": x.workspace, "generation": x.generation, "tabId": x.tab_id,
                 "createdMs": x.created_ms, "lastUsedMs": x.last_used_ms, "status": x.status,
             })).collect::<Vec<_>>(),
@@ -1075,18 +907,13 @@ impl Hub {
             .and_then(|l| l.workspace_identity)
     }
 
-    /// `plansession.end` and `plansession.enroll`: owner actions on one plan mode session, named by its masked handle.
-    fn plan_session_act(&self, method: &str, p: &Value) -> Result<Value, ProtocolError> {
+    /// `plansession.end`: ends plan mode of one session, named by its masked handle.
+    fn plan_session_end(&self, p: &Value) -> Result<Value, ProtocolError> {
         let handle = p
             .get("handle")
             .and_then(Value::as_str)
             .ok_or_else(|| ProtocolError::new(ErrorCode::InvalidRequest, "handle is required"))?;
-        let done = if method == "plansession.end" {
-            self.plan_sessions.end(handle)
-        } else {
-            self.plan_sessions.enroll(handle)
-        };
-        Ok(json!({ "done": done }))
+        Ok(json!({ "done": self.plan_sessions.end(handle) }))
     }
 
     /// `policy.get`

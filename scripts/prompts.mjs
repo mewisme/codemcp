@@ -24,10 +24,10 @@ const GUIDE_KEYS = ["title", "summary", "tools", "guides", "template"];
 const WORKFLOW_KEYS = ["title", "description", "tools", "arguments"];
 // Public tools of code mode that are a facade of the gateway, not part of `--print-tools`.
 const FACADE_TOOLS = new Set(["search"]);
-const INSTRUCTIONS = ["code", "code_note", "common", "direct", "fanout"];
+const INSTRUCTIONS = ["code", "code_note", "common", "direct"];
 const GUIDE_VARIABLES = ["trusted", "location", "nativeLoaded", "artifacts", "pythonReady", "python", "bunReady", "bun", "features", "problems"];
 // Tool-name families: a backticked snake_case word starting with one of these must be a real tool.
-const TOOL_FAMILIES = /^(git|ast|edit|review|experiment|process|test|debug|browser|memory|skill|agent|eval|execute|resource|find|lsp|changes|get|go|list|search|read|write|delete|rename|run|code|document|project|workspace|artifact|problem)_[a-z_]+$/;
+const TOOL_FAMILIES = /^(git|ast|edit|review|experiment|process|test|debug|browser|memory|skill|subagent|eval|execute|resource|find|lsp|changes|get|go|list|search|read|write|delete|rename|run|code|document|project|workspace|artifact|problem)_[a-z_]+$/;
 // Backticked words that merely look like tool names (prelude helpers, error codes, fields).
 const NOT_TOOLS = new Set(["eval_cell", "artifact_id"]);
 

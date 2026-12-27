@@ -171,7 +171,7 @@ impl Hub {
     /// Called after OAuth grants were revoked: everything owned by principals starting with `principal_prefix`
     /// (`oauth:` for all grants, the full id for one) must not outlive them.
     pub fn on_principal_revoked(&self, principal_prefix: &str) {
-        self.managed_principal_revoked(principal_prefix);
+        self.subagents.end_access_prefix(principal_prefix);
         self.catalogs.forget(principal_prefix);
         self.tickets.revoke(principal_prefix);
     }

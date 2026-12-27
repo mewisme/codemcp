@@ -23,7 +23,7 @@ guides:
 
 ## Helpers that exist (globals)
 
-`print`, `log(message, data?)`, `phase(title)` (progress notes shown with the result), `env(key?, value?)`, `output(x)`, `display.text(x)`, `display.markdown(x)`, `display.json(x)`, `display.table(rows)` (a non-empty array of flat objects), `display.image(bytes | base64, mime)`, `runtime()` (kernel facts; `completion.available` is false), `bun.version`, `bun.install(specs, { scripts? })`, `tool`, `ToolError`, `read(path)`, `write(path, content, { overwrite })`, `sh(command)`, `agent`, `wait`, `workpool`, `Agent`, `WorkPool`. The tool helpers (`tool`, `read`, `write`, `sh`) are async: always `await` them. See `codemcp://help/execute/tools` and `codemcp://help/agents/managed`.
+`print`, `log(message, data?)`, `phase(title)` (progress notes shown with the result), `env(key?, value?)`, `output(x)`, `display.text(x)`, `display.markdown(x)`, `display.json(x)`, `display.table(rows)` (a non-empty array of flat objects), `display.image(bytes | base64, mime)`, `runtime()` (kernel facts; `completion.available` is false), `bun.version`, `bun.install(specs, { scripts? })`, `tool`, `ToolError`, `read(path)`, `write(path, content, { overwrite })`, `sh(command)`, `subagent`, `wait`, `workpool`, `Subagent`, `WorkPool`. The tool helpers (`tool`, `read`, `write`, `sh`) are async: always `await` them. See `codemcp://help/execute/tools` and `codemcp://help/subagent/overview`.
 
 `completion()` and `judge()` do not exist (no model-completion capability). `await tool(fn, { name, parameters })` defines a tool that lives only in this kernel's `tool` namespace and never becomes an MCP tool; names, schema dialect and limits are as in the Python kernel (see `codemcp://help/execute/python`).
 

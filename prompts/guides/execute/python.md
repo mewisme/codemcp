@@ -21,7 +21,7 @@ guides:
 
 ## Helpers that exist (builtins)
 
-`display(obj)`, `display_markdown(text)`, `display_json(obj)`, `display_table(obj, title=None)` (a DataFrame or a list of dicts), `display_image(bytes_or_path, mime="image/png")`, `output` (same as `display`), `log(message, data=None)` and `phase(title)` (progress notes shown with the result), `runtime()` (kernel facts: version, cwd, bridge limits, defined tools; `completion.available` is false), `tool`, `ToolError`, `read(path)`, `write(path, content, overwrite=True)`, `sh(command)`, `agent`, `wait`, `workpool`, `Abort`, `Agent`, `WorkPool`. `tool`, `read`, `write`, `sh` call CodeMCP tools: see `codemcp://help/execute/tools`. `agent`/`wait`/`workpool` start managed agents: see `codemcp://help/agents/managed`. A global of the same name in your own code hides a helper.
+`display(obj)`, `display_markdown(text)`, `display_json(obj)`, `display_table(obj, title=None)` (a DataFrame or a list of dicts), `display_image(bytes_or_path, mime="image/png")`, `output` (same as `display`), `log(message, data=None)` and `phase(title)` (progress notes shown with the result), `runtime()` (kernel facts: version, cwd, bridge limits, defined tools; `completion.available` is false), `tool`, `ToolError`, `read(path)`, `write(path, content, overwrite=True)`, `sh(command)`, `subagent`, `wait`, `workpool`, `Abort`, `Subagent`, `WorkPool`. `tool`, `read`, `write`, `sh` call CodeMCP tools: see `codemcp://help/execute/tools`. `subagent`/`wait`/`workpool` start subagents: see `codemcp://help/subagent/overview`. A global of the same name in your own code hides a helper.
 
 `completion()` and `judge()` do not exist; CodeMCP has no model-completion capability and nothing simulates them.
 

@@ -56,13 +56,16 @@ fn adopt_endpoints(legacy_dir: &Path, dir: &Path) -> Result<(), StoreFault> {
     let target = dir.join("endpoints.json");
     let newest = u64::from(FILE_VERSION);
     // An adopted file no longer depends on the old one, whatever became of that.
-    let legacy = match store::read_json(&legacy_dir.join("endpoints.json"), newest) {
+    let old = store::read_json(&legacy_dir.join("endpoints.json"), newest).and_then(|v| {
+        if let Some(v) = &v {
+            EndpointsDoc::parse(v.clone())?;
+        }
+        Ok(v)
+    });
+    let legacy = match old {
         Ok(v) => v,
         Err(_) if store::adopt(&target, None, newest).is_ok() && target.exists() => None,
         Err(e) => return Err(e),
     };
-    if let Some(v) = &legacy {
-        EndpointsDoc::parse(v.clone())?;
-    }
     store::adopt(&target, legacy.as_ref(), newest)
 }

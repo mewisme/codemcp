@@ -5,7 +5,7 @@
 
 use crate::common::*;
 use codemcp_gateway::governance::{
-    NoBackends, approval_preview, grant_label, is_own_stop, needs_approval,
+    SubagentReview, approval_preview, grant_label, is_own_stop, needs_approval,
 };
 use codemcp_gateway::tools::{resources, tools};
 use codemcp_mcp::Registry;
@@ -14,14 +14,23 @@ use serde_json::{Value, json};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
-/// The eval tools are not managed spawns: no backend is involved in what the prompt shows.
+/// The eval tools start no subagent: no model is involved in what the prompt shows.
+struct NoModel;
+
+impl SubagentReview for NoModel {
+    fn review_lines(&self, _: &Value) -> Option<Vec<String>> {
+        None
+    }
+}
+
+/// The gateway's review of a call.
 fn review(tool: &str, args: &Value) -> Result<(), String> {
-    codemcp_gateway::governance::review(tool, args, &NoBackends)
+    codemcp_gateway::governance::review(tool, args, &NoModel)
 }
 
 /// See [`review`].
 fn summary(tool: &str, args: &Value) -> Vec<String> {
-    codemcp_gateway::governance::summary(tool, args, &NoBackends)
+    codemcp_gateway::governance::summary(tool, args, &NoModel)
 }
 
 /// Replaces `{"$repeat": [text, count]}` placeholders by the repeated text.

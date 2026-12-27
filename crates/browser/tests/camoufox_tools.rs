@@ -136,10 +136,7 @@ async fn open(e: &Env, path: &str, main_world: bool) -> SessionInfo {
             owner: "o",
             workspace: "w",
             generation: Some(1),
-            provider: None,
-            auth_profile: None,
             task_id: None,
-            allowed_origins: None,
             url: Some(&url),
         },
         OpenExtras {

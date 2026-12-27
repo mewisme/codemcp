@@ -1,8 +1,7 @@
 //! Browser sessions for CodeMCP.
 //!
-//! Browser sessions for CodeMCP: Camoufox is the only engine. A session is one Camoufox browser (or one window of a
-//! shared one) and the tabs it owns; pages the user opened are never adopted. Nothing here automates sign-in: typing
-//! into password fields is refused.
+//! Browser sessions for CodeMCP: Camoufox is the only engine. A session is one Camoufox browser and the tabs it owns;
+//! pages the user opened are never adopted. Nothing here automates sign-in: typing into password fields is refused.
 
 mod adapter;
 mod driver;
@@ -23,10 +22,6 @@ pub use manager::{
     SessionSummary, Settings, Snapshot, Tgt,
 };
 pub use ops::{Emulation, MAX_RESULT_BYTES, MAX_TABS};
-pub use policy::{
-    NetGuard, check_url, host_port, judge_host, non_public, origin_of, within_origins,
-};
-pub use profile::{
-    ProfileError, ProfileKind, ProfileLease, ProfileManager, ProfileRecord, valid_name,
-};
+pub use policy::{NetGuard, check_url, host_port, judge_host, non_public, origin_of};
+pub use profile::{ProfileError, ProfileKind, ProfileLease, ProfileManager, ProfileRecord};
 pub use viewer::{ViewerInput, ViewerStream};

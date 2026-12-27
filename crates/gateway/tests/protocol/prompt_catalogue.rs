@@ -80,9 +80,9 @@ fn descriptions_never_grow_past_what_the_rust_literals_cost() {
     // browser contract complete (tabs, scripts, input devices, reading, storage, observation) added 2 900 bytes. Later browser,
     // agent and memory tools and the 19 work plan tools (4 140 bytes, none over 550) brought it to 37 008. `agent_poll`
     // (replacing `agent_wait`), the `learn` tool and the longer agent guidance brought it to 38 135, and `approval_wait` to
-    // 38 700.
+    // 38 700. The six `subagent_*` tools in place of the `agent_*` ones took it down to about 35 100.
     let total: usize = tools().iter().map(|t| t.description.len()).sum();
-    assert!(total <= 38_750, "tool descriptions total {total} bytes");
+    assert!(total <= 35_200, "tool descriptions total {total} bytes");
     assert!(
         tools().iter().all(|t| t.description.len() <= 1_200),
         "one description is too long; move detail to a guide"
@@ -383,8 +383,10 @@ fn critical_safety_statements_survive_pruning() {
         ("git_commit_apply", "never pushes"),
         ("git_commit_apply", "--no-verify"),
         ("run_command", "never re-run"),
-        ("agent_get", "untrusted"),
-        ("agent_spawn", "untrusted"),
+        ("subagent_get", "untrusted"),
+        ("subagent_get", "may or may not have happened"),
+        ("subagent_start", "not verified"),
+        ("subagent_start", "sees the whole task"),
         ("memory_save", "unverified"),
         ("browser_snapshot", "untrusted"),
         ("browser_open", "untrusted"),

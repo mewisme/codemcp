@@ -132,7 +132,6 @@ async fn discovery_lists_fixed_resources_and_templates_without_any_object_ids() 
         "codemcp://git/diff",
         "codemcp://git/status",
         "codemcp://processes",
-        "codemcp://agents",
         "codemcp://changes",
         "codemcp://problems",
         "codemcp://capabilities",
@@ -153,7 +152,6 @@ async fn discovery_lists_fixed_resources_and_templates_without_any_object_ids() 
         .collect();
     for want in [
         "codemcp://processes/{processId}/output",
-        "codemcp://agents/{agentId}/result",
         "codemcp://git/commits/{sha}",
         "codemcp://artifacts/{artifactId}",
         "codemcp://skills/{name}/{+path}",
@@ -161,6 +159,13 @@ async fn discovery_lists_fixed_resources_and_templates_without_any_object_ids() 
     ] {
         assert!(names.contains(&want), "{want} is not a template");
     }
+    assert!(
+        !uris
+            .iter()
+            .chain(&names)
+            .any(|u| u.starts_with("codemcp://agents")),
+        "subagent runs are read with their tools only"
+    );
     assert!(tpl["result"]["resourceTemplates"][0]["mimeType"].is_string());
     assert_eq!(
         seen.lock().unwrap().len(),

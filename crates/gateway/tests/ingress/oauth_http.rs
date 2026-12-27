@@ -4,7 +4,7 @@
 #![allow(missing_docs)]
 
 use crate::common::*;
-use crate::managed_support;
+use crate::support::{self, Double, KEY_A, Reply, enable_subagents_from};
 use axum::Router;
 use axum::routing::get;
 use codemcp_gateway::config::Config;
@@ -177,7 +177,20 @@ async fn boot_on(
     configure: Option<Value>,
     activate: bool,
 ) -> Env {
-    let w = Client::connect(&dir, "wa", window(script.clone())).await;
+    let responder = window(script.clone());
+    boot_as(g, dir, script, responder, configure, activate).await
+}
+
+/// [`boot_on`] with a window that answers more than this suite's own double does.
+async fn boot_as(
+    g: Running,
+    dir: PathBuf,
+    script: Arc<Script>,
+    responder: Responder,
+    configure: Option<Value>,
+    activate: bool,
+) -> Env {
+    let w = Client::connect(&dir, "wa", responder).await;
     w.register("/proj/a").await;
     if activate {
         let r = w.activate().await;
@@ -2438,107 +2451,81 @@ impl Env {
     }
 }
 
-// ---- managed agents controlled through an OAuth grant -------------------------------------------------------
+// ---- subagent runs started through an OAuth grant -----------------------------------------------------------
 
 const ALL_SCOPES: [&str; 5] = ["read", "write", "execute", "network", "control"];
 
-/// A gateway with the managed-agent runtime (its "driver + tab" is a labelled double) and an OAuth origin; the window
-/// double answers consent, approvals and `host.exec`.
-async fn managed_env(name: &str) -> (Env, managed_support::ScriptedSeam) {
+/// A gateway with an OAuth origin and subagents on; the scripted model never finishes, so a run goes on until something
+/// ends it. The window double answers consent, approvals and `host.exec`.
+async fn subagent_env(name: &str) -> (Env, Double) {
     let dir = temp_state_dir(name);
-    let seam = managed_support::ScriptedSeam::new();
-    let mut c = cfg(&dir);
-    c.browser_headless = true;
-    let g = start_with(
-        c,
-        StartOptions {
-            managed: seam.seams(managed_support::fast_policy()),
-            ..StartOptions::default()
-        },
-    )
-    .await
-    .unwrap();
+    let g = start(cfg(&dir)).await.unwrap();
     let script = Script::new(Act::Approve(ALL_SCOPES.to_vec()));
-    let (managed_window, _log) =
-        managed_support::window(Arc::new(std::sync::atomic::AtomicBool::new(true)));
-    let oauth_window = window(script.clone());
+    let (editor, _log) = support::window(Arc::new(std::sync::atomic::AtomicBool::new(true)));
+    let oauth = window(script.clone());
     let both: Responder = Arc::new(move |e| match e.method.as_deref() {
-        Some("ui.oauth.consent") => oauth_window(e),
-        _ => managed_window(e),
+        Some(m) if m.starts_with("ui.oauth.") => oauth(e),
+        _ => editor(e),
     });
-    let w = Client::connect(&dir, "wa", both).await;
-    w.register("/proj/a").await;
-    let a = w.activate().await;
-    assert!(a.error.is_none(), "{:?}", a.error);
-    let r = w
-        .request("managed.configure", managed_support::base_config())
-        .await;
-    assert!(r.error.is_none(), "{:?}", r.error);
-    let r = w.request("oauth.configure", dev(&ALL_SCOPES)).await;
-    assert!(r.error.is_none(), "{:?}", r.error);
-    let st = w.request("oauth.status", json!({})).await.payload;
-    let env = Env {
-        g,
-        dir,
-        w,
-        script,
-        http: http_client(),
-        base: st["localOriginUrl"].as_str().unwrap_or("").to_owned(),
-        issuer: st["issuer"].as_str().unwrap_or("").to_owned(),
-        mcp_url: st["mcpUrl"].as_str().unwrap_or("").to_owned(),
-    };
-    (env, seam)
+    let e = boot_as(g, dir, script, both, Some(dev(&ALL_SCOPES)), true).await;
+    let api = Double::start(vec![Reply::Hang, Reply::Hang]).await;
+    enable_subagents_from(&e.w, &[("alpha", &api, KEY_A)], &["read"]).await;
+    (e, api)
 }
 
-/// Spawns an unattended managed agent through the OAuth grant and returns its id once its attempt has started.
-async fn spawn_through_grant(
-    e: &Env,
-    seam: &managed_support::ScriptedSeam,
-    access: &str,
-    n: usize,
-) -> String {
-    let r = e
-        .call(
-            access,
-            "agent_spawn",
-            json!({"provider": "chatgpt-web", "automation": "unattended", "prompt": "Review src"}),
-        )
-        .await;
-    assert_eq!(r.status(), 200);
-    let v: Value = r.json().await.unwrap();
-    let id = v["result"]["structuredContent"]["agentId"]
+/// Starts a run through the grant and returns its id once the model was asked.
+async fn start_through_grant(e: &Env, api: &Double, access: &str) -> String {
+    let v = sc(e, access, "subagent_start", json!({"task": "Review src"})).await;
+    let id = v["runId"]
         .as_str()
-        .unwrap_or_else(|| panic!("no agent in {v}"))
+        .unwrap_or_else(|| panic!("no run in {v}"))
         .to_owned();
-    seam.launch(n).await;
+    eventually(|| !api.chats().is_empty(), "the model was asked").await;
+    assert_eq!(owner_run(e, &id).await["state"], "running");
     id
 }
 
-async fn agent_state(e: &Env, id: &str) -> String {
-    e.w.request("agents.managed.get", json!({"agentId": id}))
+async fn owner_run(e: &Env, id: &str) -> Value {
+    e.w.request("subagent.run", json!({"runId": id}))
         .await
-        .payload["state"]
-        .as_str()
-        .unwrap_or("")
-        .to_owned()
+        .payload
 }
 
-async fn wait_cancelled(e: &Env, id: &str) {
+async fn wait_ended(e: &Env, api: &Double, id: &str, state: &str, reason: &str) {
     for _ in 0..400 {
-        if agent_state(e, id).await == "cancelled" {
+        let v = owner_run(e, id).await;
+        if v["state"] != "running" {
+            assert_eq!(
+                (v["state"].as_str(), v["reason"].as_str()),
+                (Some(state), Some(reason)),
+                "{v}"
+            );
+            eventually(
+                || api.gone.load(Ordering::SeqCst),
+                "the request to the model to be closed",
+            )
+            .await;
             return;
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
-    panic!("agent {id} was never fenced: {}", agent_state(e, id).await);
+    panic!("run {id} was never ended");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_client_revoking_its_refresh_token_fences_the_managed_agents_its_grant_controls() {
-    let (e, seam) = managed_env("oauth-managed-revoke").await;
+async fn a_client_revoking_its_refresh_token_ends_the_runs_of_its_grant_only() {
+    let (e, api) = subagent_env("oauth-run-revoke").await;
     let t = connect_client(&e, "Controller", "read write execute network control").await;
-    let id = spawn_through_grant(&e, &seam, &t.access, 0).await;
-    assert_eq!(agent_state(&e, &id).await, "starting");
+    let other = connect_client(&e, "Other", "read control").await;
+    let id = start_through_grant(&e, &api, &t.access).await;
+    let v = sc(&e, &other.access, "subagent_start", json!({"task": "Mine"})).await;
+    let kept = v["runId"].as_str().unwrap().to_owned();
+    // The run of another grant looks like one that does not exist.
+    let foreign = sc(&e, &other.access, "subagent_get", json!({"runId": id})).await;
+    assert_eq!(
+        foreign["error"]["message"], "unknown subagent run",
+        "{foreign}"
+    );
     let r = e
         .post_form(
             "/revoke",
@@ -2546,15 +2533,16 @@ async fn a_client_revoking_its_refresh_token_fences_the_managed_agents_its_grant
         )
         .await;
     assert_eq!(r.status(), 200);
-    wait_cancelled(&e, &id).await;
+    wait_ended(&e, &api, &id, "cancelled", "access_ended").await;
+    assert_eq!(owner_run(&e, &kept).await["state"], "running");
+    e.g.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn an_issuer_change_fences_the_managed_agents_of_every_revoked_grant() {
-    let (e, seam) = managed_env("oauth-managed-issuer").await;
+async fn an_issuer_change_ends_the_runs_of_every_revoked_grant() {
+    let (e, api) = subagent_env("oauth-run-issuer").await;
     let t = connect_client(&e, "Controller", "read write execute network control").await;
-    let id = spawn_through_grant(&e, &seam, &t.access, 0).await;
-    assert_eq!(agent_state(&e, &id).await, "starting");
+    let id = start_through_grant(&e, &api, &t.access).await;
     let r = e
         .w
         .request(
@@ -2563,26 +2551,65 @@ async fn an_issuer_change_fences_the_managed_agents_of_every_revoked_grant() {
         )
         .await;
     assert!(r.error.is_none(), "{:?}", r.error);
-    wait_cancelled(&e, &id).await;
+    wait_ended(&e, &api, &id, "cancelled", "access_ended").await;
+    e.g.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_replayed_refresh_token_fences_the_managed_agents_its_grant_controls() {
-    let (e, seam) = managed_env("oauth-managed-replay").await;
+async fn a_replayed_refresh_token_ends_the_runs_of_its_grant() {
+    let (e, api) = subagent_env("oauth-run-replay").await;
     let t = connect_client(&e, "Controller", "read write execute network control").await;
-    let id = spawn_through_grant(&e, &seam, &t.access, 0).await;
+    let id = start_through_grant(&e, &api, &t.access).await;
     let form = [
         ("grant_type", "refresh_token"),
         ("client_id", t.reg.client_id.as_str()),
         ("refresh_token", t.refresh.as_str()),
     ];
     assert_eq!(e.post_form("/token", &form).await.status(), 200);
+    assert_eq!(owner_run(&e, &id).await["state"], "running");
     assert_eq!(
         e.post_form("/token", &form).await.status(),
         400,
         "the replay is refused and takes the grant down"
     );
-    wait_cancelled(&e, &id).await;
+    wait_ended(&e, &api, &id, "cancelled", "access_ended").await;
+    e.g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_run_of_a_grant_ends_with_its_workspace_and_the_grant_starts_none_in_another() {
+    let (e, api) = subagent_env("oauth-run-bound").await;
+    let t = connect_client(&e, "Bound", "read control").await;
+    let id = start_through_grant(&e, &api, &t.access).await;
+    let wb_script = Script::new(Act::Approve(vec!["read"]));
+    let wb = switch_to_b(&e, wb_script).await;
+    wait_ended(&e, &api, &id, "interrupted", "workspace_changed").await;
+    // The grant belongs to the first workspace: in the other one it starts nothing and sees nothing.
+    for (tool, args) in [
+        ("subagent_start", json!({"task": "Go on over there"})),
+        ("subagent_get", json!({"runId": id})),
+    ] {
+        let v = sc(&e, &t.access, tool, args).await;
+        assert_eq!(v["error"]["code"], "WorkspaceChanged", "{tool}: {v}");
+    }
+    let runs = wb.request("subagent.runs", json!({})).await.payload;
+    assert_eq!(runs["runs"].as_array().unwrap().len(), 1, "{runs}");
+    assert_eq!(api.chats().len(), 1, "no model was asked again");
+
+    // Back in its workspace the grant works again; the run that was interrupted is not taken up.
+    let lease = e.g.hub.lease().unwrap();
+    let r = wb
+        .request(
+            "coordinator.deactivate",
+            json!({"generation": lease.generation}),
+        )
+        .await;
+    assert!(r.error.is_none(), "{:?}", r.error);
+    assert!(e.w.activate().await.error.is_none());
+    let v = sc(&e, &t.access, "subagent_get", json!({"runId": id})).await;
+    assert_eq!(v["state"], "interrupted", "{v}");
+    assert_eq!(api.chats().len(), 1);
+    e.g.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

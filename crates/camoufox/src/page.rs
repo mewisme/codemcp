@@ -42,7 +42,6 @@ pub(crate) struct State {
 pub struct Page {
     pub(crate) conn: Arc<Connection>,
     pub(crate) session_id: String,
-    target_id: String,
     pub(crate) state: Arc<Mutex<State>>,
     changed: Arc<Notify>,
     /// What to do with a dialog: 0 = alert and beforeunload accepted, confirm and prompt dismissed; 1 = accept all;
@@ -56,7 +55,6 @@ impl Page {
     pub(crate) fn attach(
         conn: Arc<Connection>,
         session_id: String,
-        target_id: String,
         mut events: tokio::sync::broadcast::Receiver<Event>,
     ) -> Self {
         let state = Arc::new(Mutex::new(State::default()));
@@ -98,16 +96,10 @@ impl Page {
         Self {
             conn,
             session_id,
-            target_id,
             state,
             changed,
             dialog_mode,
         }
-    }
-
-    /// Juggler target id of this tab.
-    pub fn target_id(&self) -> &str {
-        &self.target_id
     }
 
     /// Whether the tab is gone (closed by a person, by the page, or with its browser).

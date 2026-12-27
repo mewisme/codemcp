@@ -2,11 +2,11 @@
 //!
 //! The cell runs in the workspace host's kernel; its `tool.*` helpers ask the host, the host asks the gateway over the
 //! window's own authenticated connection (`eval.toolCall`), and the gateway runs the call through the SAME pipeline as a
-//! direct MCP call (rate limit, managed-agent authority, permission mode, review, the person's approval, session grants,
+//! direct MCP call (rate limit, subagent authority, permission mode, review, the person's approval, session grants,
 //! dispatch, audit). What this module adds is only the identity of the call and its lifetime:
 //!
 //! * a **registry of live `execute` operations**, filled when `execute` is dispatched and emptied when it ends, holds the
-//!   principal (the parent's own [`CallCtx`], so a managed agent's call stays that agent's call), the window, the
+//!   principal (the parent's own [`CallCtx`], so a subagent's call stays that run's call), the window, the
 //!   workspace identity, the activation generation and the deadline. A child takes all of them from there; the cell
 //!   never names a principal, an agent, a root or a window;
 //! * a child is refused when its parent is unknown, belongs to another window, has ended, or when the lease moved;
@@ -44,7 +44,7 @@ pub fn is_bridge_refused(tool: &str) -> bool {
 pub const MAX_CHILDREN_IN_FLIGHT: usize = 8;
 /// Most nested calls one `execute` operation may make in total.
 pub const MAX_CHILDREN_TOTAL: u64 = 1000;
-/// Most managed agents one `execute` operation may start in total, and at most this many of them working at once. An agent a
+/// Most subagents one `execute` operation may start in total, and at most this many of them working at once. An agent a
 /// cell started never outlives the call: when the `execute` call ends, the ones still running are cancelled.
 pub const MAX_AGENTS_STARTED: u64 = 8;
 /// See [`MAX_AGENTS_STARTED`].
@@ -210,18 +210,18 @@ impl LiveEval {
             .is_some_and(|tx| tx.send(true).is_ok())
     }
 
-    /// Admits one more managed-agent start (a cell may start at most [`MAX_AGENTS_STARTED`] per `execute` call).
+    /// Admits one more subagent start (a cell may start at most [`MAX_AGENTS_STARTED`] per `execute` call).
     pub fn reserve_agent_start(&self) -> Result<(), ProtocolError> {
         if self.agent_starts.fetch_add(1, Ordering::SeqCst) >= MAX_AGENTS_STARTED {
             return Err(ProtocolError::new(
                 ErrorCode::RateLimited,
-                "this execute call has started too many managed agents",
+                "this execute call has started too many subagents",
             ));
         }
         Ok(())
     }
 
-    /// Remembers a managed agent this call started, so it can be ended with the call.
+    /// Remembers a subagent run this call started, so it can be ended with the call.
     pub fn note_agent(&self, id: &str) {
         let mut g = lock(&self.agents);
         if !g.iter().any(|a| a == id) {
@@ -229,7 +229,7 @@ impl LiveEval {
         }
     }
 
-    /// The managed agents this call started.
+    /// The subagent runs this call started.
     pub fn agents(&self) -> Vec<String> {
         lock(&self.agents).clone()
     }
@@ -335,19 +335,22 @@ pub struct EvalGuard {
 }
 
 impl EvalGuard {
-    /// The managed agents the `execute` call started (for cleanup when it ends).
-    pub fn agents(&self) -> Vec<String> {
-        lock(&self.registry.map)
-            .get(&self.operation_id)
-            .map(|l| l.agents())
-            .unwrap_or_default()
+    /// Ends the call and names the subagent runs it started. The end comes first: a start that is recorded later sees
+    /// it and ends its own run, so none is missed.
+    pub fn end(self) -> Vec<String> {
+        self.close().map(|l| l.agents()).unwrap_or_default()
+    }
+
+    fn close(&self) -> Option<Arc<LiveEval>> {
+        let live = lock(&self.registry.map).remove(&self.operation_id)?;
+        // Not `send`: that keeps the old value when no child is listening.
+        live.ended.send_replace(true);
+        Some(live)
     }
 }
 
 impl Drop for EvalGuard {
     fn drop(&mut self) {
-        if let Some(live) = lock(&self.registry.map).remove(&self.operation_id) {
-            let _ = live.ended.send(true);
-        }
+        self.close();
     }
 }

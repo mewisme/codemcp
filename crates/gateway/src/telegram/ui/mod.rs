@@ -62,16 +62,48 @@ pub(super) fn clock(ms: i64) -> String {
     format!("{:02}:{:02}:{:02} UTC", s / 3600, (s / 60) % 60, s % 60)
 }
 
+/// The end of a run id, enough to tell runs apart (plain text).
+pub(super) fn run_tail(id: &str) -> String {
+    let id = format::sanitize_display(id, 40);
+    match id.char_indices().rev().nth(7) {
+        Some((at, _)) if id.len() > 14 => format!("…{}", &id[at..]),
+        _ => id,
+    }
+}
+
+/// What a run is called: the title its caller gave it, if any, and the end of its id (plain text).
+pub(super) fn run_name(title: Option<&str>, id: &str, max: usize) -> String {
+    let title = format::sanitize_display(title.unwrap_or(""), max);
+    if title.is_empty() {
+        run_tail(id)
+    } else {
+        format!("{title} ({})", run_tail(id))
+    }
+}
+
+/// The icon and wording of a run's state.
+pub(super) fn run_state(l: L, state: &str) -> (&'static str, &'static str) {
+    match state {
+        "queued" => ("🟡", l.m("screen.queued")),
+        "running" => ("🟢", l.m("screen.running")),
+        "completed" => ("✅", l.m("screen.completed")),
+        "failed" => ("❌", l.m("screen.failed")),
+        "cancelled" => ("⏹", l.m("screen.cancelled")),
+        "interrupted" => ("⚡", l.m("screen.interrupted")),
+        _ => ("❔", l.m("screen.outcome_unverified")),
+    }
+}
+
 /// A destination in the chat.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Screen {
     Home,
     Status,
     Workspace,
-    /// A page (0-based) of the agent list.
-    Agents(u32),
-    /// One agent.
-    Agent(String),
+    /// A page (0-based) of the subagent runs.
+    Runs(u32),
+    /// One subagent run.
+    Run(String),
     Operations,
     /// One operation.
     Operation(String),
@@ -81,8 +113,6 @@ pub(super) enum Screen {
     Permissions,
     /// Browser sessions and backends.
     Browser,
-    /// Provider sign-ins.
-    Providers,
     /// The call history, newest first, from the call after `Some(cursor)`.
     Activity(Option<u64>),
     /// One call of the history.
@@ -116,16 +146,15 @@ impl Screen {
             Self::Home => "h".into(),
             Self::Status => "st".into(),
             Self::Workspace => "ws".into(),
-            Self::Agents(0) => "ag".into(),
-            Self::Agents(p) => format!("ag:{p}"),
-            Self::Agent(id) => format!("a:{id}"),
+            Self::Runs(0) => "ag".into(),
+            Self::Runs(p) => format!("ag:{p}"),
+            Self::Run(id) => format!("a:{id}"),
             Self::Operations => "op".into(),
             Self::Operation(id) => format!("od:{id}"),
             Self::Approvals => "ap".into(),
             Self::Stop => "sp".into(),
             Self::Permissions => "pm".into(),
             Self::Browser => "br".into(),
-            Self::Providers => "pv".into(),
             Self::Activity(None) => "lg".into(),
             Self::Activity(Some(c)) => format!("lg:{c}"),
             Self::Call(id) => format!("c:{id}"),
@@ -145,7 +174,7 @@ impl Screen {
     /// Parses [`Screen::encode`] output; anything else is `None`.
     pub(super) fn decode(code: &str) -> Option<Self> {
         if let Some(id) = code.strip_prefix("a:") {
-            return id_fits(id).then(|| Self::Agent(id.to_owned()));
+            return id_fits(id).then(|| Self::Run(id.to_owned()));
         }
         if let Some(id) = code.strip_prefix("od:") {
             return id_fits(id).then(|| Self::Operation(id.to_owned()));
@@ -174,11 +203,7 @@ impl Screen {
             return id_fits(id).then(|| Self::Payload(id.to_owned(), kind, off));
         }
         if let Some(p) = code.strip_prefix("ag:") {
-            return p
-                .parse::<u32>()
-                .ok()
-                .filter(|p| *p < 1000)
-                .map(Self::Agents);
+            return p.parse::<u32>().ok().filter(|p| *p < 1000).map(Self::Runs);
         }
         if let Some(t) = code.strip_prefix("hp:") {
             return (t.len() <= 16 && t.bytes().all(|b| b.is_ascii_lowercase()))
@@ -188,11 +213,10 @@ impl Screen {
             "h" => Self::Home,
             "st" => Self::Status,
             "ws" => Self::Workspace,
-            "ag" => Self::Agents(0),
+            "ag" => Self::Runs(0),
             "op" => Self::Operations,
             "pm" => Self::Permissions,
             "br" => Self::Browser,
-            "pv" => Self::Providers,
             "lg" => Self::Activity(None),
             "ap" => Self::Approvals,
             "sp" => Self::Stop,
@@ -214,11 +238,10 @@ impl Screen {
             Self::Home | Self::Help(_) => "telegram.help",
             Self::Status => "monitoring.status",
             Self::Workspace => "monitoring.workspace",
-            Self::Agents(_) | Self::Agent(_) => "monitoring.agents",
+            Self::Runs(_) | Self::Run(_) => "monitoring.agents",
             Self::Operations | Self::Operation(_) => "monitoring.operations",
             Self::Permissions => "monitoring.permissions",
             Self::Browser => "monitoring.browser",
-            Self::Providers => "monitoring.providers",
             Self::Activity(_) | Self::Call(_) | Self::Payload(..) => "monitoring.logs",
             Self::Approvals => "approvals.list",
             Self::Stop => "operations.stop",
@@ -320,7 +343,7 @@ pub(super) const COMMANDS: &[Cmd] = &[
         icon: "📁",
     },
     Cmd {
-        name: "agents",
+        name: "subagents",
         cap: "monitoring.agents",
         icon: "🤖",
     },
@@ -348,11 +371,6 @@ pub(super) const COMMANDS: &[Cmd] = &[
         name: "browser",
         cap: "monitoring.browser",
         icon: "🌐",
-    },
-    Cmd {
-        name: "providers",
-        cap: "monitoring.providers",
-        icon: "🔑",
     },
     Cmd {
         name: "recent",
@@ -417,13 +435,12 @@ pub(super) fn screen_of(name: &str) -> Option<Screen> {
         "menu" => Screen::Home,
         "status" => Screen::Status,
         "workspace" => Screen::Workspace,
-        "agents" => Screen::Agents(0),
+        "subagents" => Screen::Runs(0),
         "operations" => Screen::Operations,
         "approvals" => Screen::Approvals,
         "logs" => Screen::Activity(None),
         "permissions" => Screen::Permissions,
         "browser" => Screen::Browser,
-        "providers" => Screen::Providers,
         "recent" => Screen::Recent,
         "usage" => Screen::Usage,
         "connections" => Screen::Connections,
@@ -483,7 +500,7 @@ pub(super) fn notification_view(l: L, kind: &str, text: &str, can: &dyn Fn(&str)
         "operation.failed" => Some((Screen::Recent, "🕘", l.m("ui.recent_calls"))),
         "workspace.changed" => Some((Screen::Workspace, "📁", l.m("ui.workspace"))),
         "gateway.connection" | "digest" => Some((Screen::Status, "📊", l.m("control.status"))),
-        "agent.task" => Some((Screen::Agents(0), "🤖", l.m("ui.agents"))),
+        "agent.task" => Some((Screen::Runs(0), "🤖", l.m("ui.subagents"))),
         _ => None,
     };
     let mut row = Vec::new();
@@ -506,19 +523,20 @@ pub(super) fn notification_view(l: L, kind: &str, text: &str, can: &dyn Fn(&str)
 mod tests {
     use super::*;
 
+    const RUN: &str = "sub-0123456789abcdef0123456789abcdef";
+
     fn every_screen() -> Vec<Screen> {
         vec![
             Screen::Home,
             Screen::Status,
             Screen::Workspace,
-            Screen::Agents(0),
-            Screen::Agents(7),
-            Screen::Agent("agent-0123456789abcdef".into()),
+            Screen::Runs(0),
+            Screen::Runs(7),
+            Screen::Run(RUN.into()),
             Screen::Operations,
             Screen::Operation("op-1234-5678".into()),
             Screen::Permissions,
             Screen::Browser,
-            Screen::Providers,
             Screen::Activity(None),
             Screen::Activity(Some(123_456_789_012)),
             Screen::Call("sp-0123456789abcdef0123456789abcdef".into()),
@@ -593,10 +611,20 @@ mod tests {
             assert!(s.go().len() <= 64 && s.open().len() <= 64, "{s:?}");
         }
         // The longest id that may travel still fits.
-        let longest = Screen::Agent("a".repeat(44));
-        assert!(longest.go().len() <= 64);
+        assert!(Screen::Run("a".repeat(44)).go().len() <= 64);
         assert!(Screen::Payload("a".repeat(44), 'e', 9_999_999).go().len() <= 64);
         assert!(Screen::Call("a".repeat(44)).go().len() <= 64);
+    }
+
+    #[test]
+    fn a_run_is_named_by_its_title_and_the_end_of_its_id() {
+        assert_eq!(run_name(None, RUN, 40), "…89abcdef");
+        assert_eq!(run_name(Some(" \n"), RUN, 40), "…89abcdef");
+        assert_eq!(
+            run_name(Some("Fix\nthe parser"), RUN, 40),
+            "Fix the parser (…89abcdef)"
+        );
+        assert_eq!(run_tail("missing"), "missing");
     }
 
     #[test]
@@ -614,6 +642,8 @@ mod tests {
             "hp:waytoolongtopicname",
             "h:",
             "n:h",
+            // The screen of provider sign-ins is gone; its buttons may still be in a chat.
+            "pv",
             &format!("a:{}", "b".repeat(45)),
         ] {
             assert_eq!(Screen::decode(bad), None, "{bad:?}");

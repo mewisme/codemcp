@@ -1,5 +1,5 @@
 //! The skills and definition rules of one caller. The window filters what it answers by the workspace's choice; a caller
-//! with a profile of its own, or a managed agent bound to some, is narrowed further by the filter sent with the call. A
+//! with a profile of its own, or a subagent run bound to some, is narrowed further by the filter sent with the call. A
 //! read that names a skill is refused here already.
 
 use codemcp_protocol::{ContextFilter, ErrorCode, ProtocolError};

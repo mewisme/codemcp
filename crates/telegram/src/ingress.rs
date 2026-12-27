@@ -74,8 +74,8 @@ pub enum Command {
     Status,
     /// `/workspace`.
     Workspace,
-    /// `/agents` or `/tasks`.
-    Agents,
+    /// `/subagents`.
+    Subagents,
     /// `/operations`.
     Operations,
     /// `/logs`.
@@ -84,8 +84,6 @@ pub enum Command {
     Permissions,
     /// `/browser`.
     Browser,
-    /// `/providers`.
-    Providers,
     /// `/approvals`.
     Approvals,
     /// `/stop`.
@@ -323,12 +321,11 @@ pub fn parse_command(text: &str, bot_username: &str) -> Command {
         "accounts" => Command::Accounts,
         "status" => Command::Status,
         "workspace" => Command::Workspace,
-        "agents" | "tasks" => Command::Agents,
+        "subagents" => Command::Subagents,
         "operations" => Command::Operations,
         "logs" | "activity" => Command::Logs,
         "permissions" => Command::Permissions,
         "browser" => Command::Browser,
-        "providers" => Command::Providers,
         "approvals" => Command::Approvals,
         "stop" => Command::Stop,
         "execute" => Command::Execute,
@@ -624,14 +621,15 @@ mod tests {
             ("/accounts", Command::Accounts),
             ("/status", Command::Status),
             ("/workspace", Command::Workspace),
-            ("/agents", Command::Agents),
-            ("/tasks", Command::Agents),
+            ("/subagents", Command::Subagents),
+            ("/agents", Command::Unknown),
+            ("/tasks", Command::Unknown),
             ("/operations", Command::Operations),
             ("/logs", Command::Logs),
             ("/activity", Command::Logs),
             ("/permissions", Command::Permissions),
             ("/browser", Command::Browser),
-            ("/providers", Command::Providers),
+            ("/providers", Command::Unknown),
             ("/approvals", Command::Approvals),
             ("/stop", Command::Stop),
             ("/execute", Command::Execute),

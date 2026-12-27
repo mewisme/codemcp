@@ -57,10 +57,7 @@ fn spec<'a>(url: Option<&'a str>) -> OpenSpec<'a> {
         owner: "o",
         workspace: "w",
         generation: Some(1),
-        provider: None,
-        auth_profile: None,
         task_id: None,
-        allowed_origins: None,
         url,
     }
 }

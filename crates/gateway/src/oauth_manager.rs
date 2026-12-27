@@ -513,6 +513,7 @@ impl OAuthManager {
                 tool: crate::operations::MOVE_CONNECTION.to_owned(),
                 category: "control".to_owned(),
                 principal: grant.client_display.clone(),
+                run: None,
                 transport: "oauth".to_owned(),
                 summary: Vec::new(),
                 preview: None,
@@ -535,6 +536,7 @@ impl OAuthManager {
             crate::operations::PendingApproval {
                 tool: crate::operations::MOVE_CONNECTION.to_owned(),
                 principal: principal.to_owned(),
+                agent_id: None,
                 ingress: "oauth".to_owned(),
                 created_ms: crate::hub::now_ms(),
                 expires_ms: expires_u,

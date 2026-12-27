@@ -3,7 +3,10 @@
 #![allow(missing_docs)]
 
 use crate::common::{Client, Responder, cfg, eventually, start_with, temp_state_dir};
-use crate::managed_support::{Mcp, is_error, structured, text};
+use crate::support::{
+    Double, KEY_A, Mcp, enable_subagents_from, is_error, result_turn, start_run, structured, text,
+    tool_turn,
+};
 use codemcp_gateway::run::{Running, StartOptions};
 use serde_json::{Value, json};
 use std::sync::{Arc, Condvar, Mutex};
@@ -13,6 +16,8 @@ use std::time::{Duration, Instant};
 #[derive(Default)]
 struct Person {
     answer: Mutex<Option<&'static str>>,
+    /// The tool this person allows without being told to.
+    at_once: Mutex<Option<&'static str>>,
     decided: Condvar,
     prompts: Mutex<Vec<Value>>,
     ran: Mutex<Vec<String>>,
@@ -40,12 +45,21 @@ impl Person {
         Arc::new(move |e| match e.method.as_deref() {
             Some("ui.approve") => {
                 me.prompts.lock().unwrap().push(e.payload.clone());
-                let g = me.answer.lock().unwrap();
-                let (g, _) = me
-                    .decided
-                    .wait_timeout_while(g, Duration::from_secs(8), |a| a.is_none())
-                    .unwrap();
-                let d = (*g)?;
+                let at_once = me
+                    .at_once
+                    .lock()
+                    .unwrap()
+                    .is_some_and(|t| e.payload["tool"] == t);
+                let d = if at_once {
+                    "allowOnce"
+                } else {
+                    let g = me.answer.lock().unwrap();
+                    let (g, _) = me
+                        .decided
+                        .wait_timeout_while(g, Duration::from_secs(8), |a| a.is_none())
+                        .unwrap();
+                    (*g)?
+                };
                 Some(Ok(
                     json!({"approvalId": e.payload["approvalId"], "fingerprint": e.payload["fingerprint"], "decision": d}),
                 ))
@@ -372,5 +386,61 @@ async fn in_code_mode_the_ticket_is_made_and_collected_through_execute() {
     let r = poll(5_000).await;
     assert_eq!(structured(&r)["status"], "done", "{r}");
     assert_eq!(h.person.runs("write_file"), 1);
+    h.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_run_waits_inside_its_call_and_never_gets_or_sees_a_ticket() {
+    let h = Rig::new("pend-run").await;
+    let api = Double::start(vec![
+        tool_turn("c1", "write_file", &write("a.txt"), None),
+        result_turn("written"),
+    ])
+    .await;
+    enable_subagents_from(&h.win, &[("alpha", &api, KEY_A)], &["read", "write"]).await;
+    *h.person.at_once.lock().unwrap() = Some("subagent_start");
+    let m = h.listed().await;
+    // The caller itself does get tickets.
+    let own = ticket(&m, "own.txt").await;
+    let (r, id) = start_run(&m, "Write a.txt", json!({"scopes": ["read", "write"]})).await;
+    assert!(!is_error(&r), "{}", text(&r));
+    eventually(|| h.person.prompts() == 3, "the write of the run").await;
+    // Longer than a call waits before it turns into a ticket.
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    assert_eq!(api.chats().len(), 1, "the model still waits for its call");
+    let list = m.call("approval_wait", json!({})).await;
+    let open = structured(&list)["approvals"].as_array().unwrap().clone();
+    assert_eq!(open.len(), 1, "{list}");
+    assert_eq!(open[0]["approvalId"], own);
+    // The owner sees which of the open questions is the run's.
+    let pending = h
+        .win
+        .request("approvals.pending", json!({}))
+        .await
+        .payload
+        .to_string();
+    assert_eq!(pending.matches("\"agentId\":\"").count(), 1, "{pending}");
+    assert!(
+        pending.contains(&format!("\"agentId\":\"{id}\"")),
+        "{pending}"
+    );
+    // Nor can the run look at the tickets of its caller.
+    let e = h
+        .running
+        .hub
+        .subagents
+        .call_as(&id, "approval_wait", json!({"approvalId": own}))
+        .await;
+    assert!(e.unwrap_err().contains("not available to a subagent"));
+
+    h.person.decide("allowOnce");
+    eventually(|| api.chats().len() == 2, "the model to go on").await;
+    let sent = api.chats()[1].body["messages"].to_string();
+    assert!(
+        sent.contains("ran write_file") && !sent.contains("pending_approval"),
+        "{sent}"
+    );
+    wait(&m, &own, 5_000).await;
+    assert_eq!(h.person.runs("write_file"), 2);
     h.end().await;
 }

@@ -19,12 +19,11 @@ fn label(cmd: &Command) -> &'static str {
         Command::Help | Command::HelpTopic(_) => "/help",
         Command::Status => "/status",
         Command::Workspace => "/workspace",
-        Command::Agents => "/agents",
+        Command::Subagents => "/subagents",
         Command::Operations => "/operations",
         Command::Logs => "/logs",
         Command::Permissions => "/permissions",
         Command::Browser => "/browser",
-        Command::Providers => "/providers",
         Command::Approvals => "/approvals",
         Command::Stop => "/stop",
         Command::Execute => "/execute",
@@ -59,13 +58,12 @@ fn target_of(cmd: &Command) -> Target3 {
         Command::HelpTopic(t) => Screen::Help(Some(t.clone())),
         Command::Status => Screen::Status,
         Command::Workspace => Screen::Workspace,
-        Command::Agents => Screen::Agents(0),
+        Command::Subagents => Screen::Runs(0),
         Command::Operations => Screen::Operations,
         Command::Approvals => Screen::Approvals,
         Command::Logs => Screen::Activity(None),
         Command::Permissions => Screen::Permissions,
         Command::Browser => Screen::Browser,
-        Command::Providers => Screen::Providers,
         Command::Stop => Screen::Stop,
         Command::Me => Screen::Me,
         Command::Notify => Screen::Notify,
@@ -425,7 +423,7 @@ impl TelegramManager {
         // The permission is read again now: a revoked or restricted account cannot finish a queued action.
         let capability = match target {
             Target::Operation(_) => "operations.stop",
-            Target::Agent(_) => "agents.cancel",
+            Target::Run(_) => "agents.cancel",
         };
         if !ctx.can(capability) {
             let _ =
@@ -443,7 +441,7 @@ impl TelegramManager {
         }
         let result = match &target {
             Target::Operation(id) => ctx.hub.telegram_stop(id).await,
-            Target::Agent(id) => ctx.hub.telegram_agent_cancel(id).await,
+            Target::Run(id) => ctx.hub.telegram_run_cancel(id),
         };
         let ok = result.is_ok();
         let _ = ctx.store.record_activity(
@@ -458,6 +456,7 @@ impl TelegramManager {
                 let state = screens::state_word(l, state);
                 l.f("chat.stop_state", &[("state", state.as_str())])
             }
+            Err(m) if m.is_empty() => l.m("screen.that_run_no_longer_exists").to_owned(),
             Err(m) => m.clone(),
         };
         let view = screens::stopped_view(l, ok, &detail);

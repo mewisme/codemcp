@@ -27,11 +27,11 @@ Help guides can be read from a cell like any other reference: `tool.resource_rea
 
 ## How a nested call is decided
 
-Each call goes through the same pipeline as a direct MCP call: rate limit, managed-agent authority, permission mode, review of the arguments, the person's approval (its own prompt, saying an execute cell requested it), session grants, dispatch and audit. It is a child of the running `execute` operation and keeps its principal, managed agent, window, workspace and activation; a cell cannot name another one.
+Each call goes through the same pipeline as a direct MCP call: rate limit, subagent authority, permission mode, review of the arguments, the person's approval (its own prompt, saying an execute cell requested it), session grants, dispatch and audit. It is a child of the running `execute` operation and keeps its principal, subagent run, window, workspace and activation; a cell cannot name another one.
 
 - Allowing an `execute` call, once or for the session, allows nothing its code calls. Reads need no prompt; writes, commands, network and control tools ask as they do directly, subject to the permission mode. Read-only mode refuses what it refuses. A prompt that finds no window denies.
 - `execute`, `execute_sessions`, `execute_status`, `execute_interrupt` and `execute_reset` are refused from a cell (`InvalidRequest`), so nesting depth is one.
-- A managed agent's cell keeps that agent's identity and scopes; tools a managed child may never call stay refused.
+- A subagent's cell keeps that run's identity and scopes; tools a subagent may never call stay refused.
 - A nested call never outlives its `execute` call: after the call returned (for example in a background job, see `codemcp://help/execute/jobs`) it fails with `ToolError` `UnsupportedCapability`; calls in flight are cancelled. It is also cancelled when the cell is stopped or times out.
 
 ## Errors

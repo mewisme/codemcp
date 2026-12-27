@@ -535,9 +535,9 @@ fn target(entry: &mut Entry, map: &Map<String, Value>, at: &[&str], in_workflow:
         let message = "custom tools and workflows cannot be called from a definition";
         entry.issue(Code::InvalidValue, &path, message);
     } else if in_workflow
-        && (lower.starts_with("agent_") || lower == "eval" || lower.starts_with("eval_"))
+        && (lower.starts_with("subagent_") || lower == "execute" || lower.starts_with("execute_"))
     {
-        let message = "agent and eval tools cannot be workflow steps";
+        let message = "subagent and execute tools cannot be workflow steps";
         entry.issue(Code::InvalidValue, &path, message);
     }
     name

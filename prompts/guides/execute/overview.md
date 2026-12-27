@@ -34,7 +34,7 @@ A cell is ARBITRARY CODE with the operating-system rights of the user who runs t
 
 - `sessionId` (default `default`), `root` (default 0, multi-root workspaces, must be on a real file system), `reset: true` (fresh globals before this cell), `persistent: false` (throw-away kernel; cannot be combined with `sessionId` or `reset`), `timeoutMs` (default 120000, at most 600000), `background` and `foregroundMs` (see `codemcp://help/execute/jobs`).
 - Cells of one session run one at a time in submission order; at most 8 wait. Different sessions run concurrently, at most 4 at once in the whole editor.
-- A kernel belongs to its owner: caller, managed agent attempt, workspace activation, root, runtime and `sessionId`. Another caller never sees or resets it, and a foreign session looks like a missing one. `kernelId` is an opaque name that grants nothing.
+- A kernel belongs to its owner: caller, subagent run, workspace activation, root, runtime and `sessionId`. Another caller never sees or resets it, and a foreign session looks like a missing one. `kernelId` is an opaque name that grants nothing.
 
 ## State, failure and death
 

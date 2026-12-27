@@ -185,7 +185,7 @@ fn schema_and_parser_reject_the_same_mistakes() {
         ("agent", "/scopes", json!(["admin"])),
         ("tool", "/tool", json!("custom__other")),
         ("tool", "/inputSchema/type", json!("string")),
-        ("workflow", "/steps/0/tool", json!("agent_spawn")),
+        ("workflow", "/steps/0/tool", json!("subagent_start")),
         ("workflow", "/maxConcurrency", json!(5)),
         ("profile", "/include", json!(["a*b"])),
         ("bundle", "/files/0/path", json!("bundles/nested.json")),

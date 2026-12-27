@@ -1056,7 +1056,6 @@ async fn every_screen_renders_valid_html_within_telegrams_limits() {
         "monitoring.logs",
         "monitoring.permissions",
         "monitoring.browser",
-        "monitoring.providers",
         "telegram.accounts",
         "operations.stop",
         "agents.cancel",
@@ -1075,8 +1074,7 @@ async fn every_screen_renders_valid_html_within_telegrams_limits() {
             "approvals.list": true, "monitoring.connections": true, "monitoring.recent": true,
             "monitoring.usage": true, "monitoring.health": true, "telegram.accounts": true,
             "operations.stop": true, "agents.cancel": true, "monitoring.logs": true,
-            "monitoring.permissions": true, "monitoring.browser": true,
-            "monitoring.providers": true}}),
+            "monitoring.permissions": true, "monitoring.browser": true}}),
     )
     .await;
     r.fake.push_private_message(111, "/menu");
@@ -1089,7 +1087,7 @@ async fn every_screen_renders_valid_html_within_telegrams_limits() {
     for label in [
         "Status",
         "Workspace",
-        "Agents",
+        "Subagents",
         "Operations",
         "Approvals",
         "Recent",
@@ -1098,7 +1096,6 @@ async fn every_screen_renders_valid_html_within_telegrams_limits() {
         "Connections",
         "Permissions",
         "Browser",
-        "Providers",
         "Health",
         "Accounts",
         "Notifications",
@@ -1121,7 +1118,6 @@ async fn every_screen_renders_valid_html_within_telegrams_limits() {
         "ac",
         "pm",
         "br",
-        "pv",
         "lg",
         "lg:5",
         "od:missing",
@@ -1169,15 +1165,60 @@ async fn every_screen_renders_valid_html_within_telegrams_limits() {
             );
         }
     }
+    // A button of the removed sign-in screen is answered and changes nothing.
+    let before = r.message(111, home.message_id).unwrap().text;
+    let cb = r.press(111, home.message_id, "n:pv");
+    let a = r.answered(&cb).await;
+    assert!(!a.alert && a.text.unwrap().contains("Unknown"));
+    assert_eq!(r.message(111, home.message_id).unwrap().text, before);
     // /ping, /me and /help <command> answer as new messages.
     for (cmd, needle) in [
         ("/ping", "Pong"),
         ("/me", "Your account"),
+        ("/subagents", "No runs yet"),
+        ("/providers", "I only understand commands"),
         ("/help status", "/status"),
     ] {
         r.fake.push_private_message(111, cmd);
         r.says(111, needle).await;
     }
+    r.stop();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stored_switch_of_a_removed_capability_is_ignored() {
+    let r = rig("tg-stale-switch").await;
+    r.pair(111).await;
+    {
+        let store = codemcp_telegram::store::Store::open(&r.dir.join("telegram.db")).unwrap();
+        for id in ["monitoring.providers", "providers.control"] {
+            store.set_feature(id, true).unwrap();
+            store.set_override(BOT_ID, 111, id, Some(true)).unwrap();
+        }
+    }
+    let list = ok(&r.w1, "telegram.accounts.list", json!({})).await;
+    let account = &list["accounts"][0];
+    assert_eq!(account["overrides"], json!({}));
+    assert!(account["capabilities"].get("providers.control").is_none());
+    let features = ok(&r.w1, "telegram.features.get", json!({})).await;
+    assert!(!features.to_string().contains("providers"));
+    // Saving still works, for the switches and for the account.
+    ok(
+        &r.w1,
+        "telegram.features.set",
+        json!({"id": "approvals.list", "enabled": true, "confirm": true}),
+    )
+    .await;
+    let account = ok(
+        &r.w1,
+        "telegram.accounts.update",
+        json!({"userId": "111", "role": "operator", "overrides": {"approvals.list": true}}),
+    )
+    .await;
+    assert_eq!(account["overrides"], json!({"approvals.list": true}));
+    assert_eq!(account["capabilities"]["approvals.list"], true);
+    r.fake.push_private_message(111, "/status");
+    r.says(111, "CodeMCP status").await;
     r.stop();
 }
 

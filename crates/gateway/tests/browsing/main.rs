@@ -1,10 +1,8 @@
-//! Browser tools, viewer, browser security and provider accounts.
+//! Browser tools, viewer and browser security.
 
 #[path = "../common/mod.rs"]
 mod common;
 
-mod accounts_auto_login;
-mod accounts_http;
 mod browser_camoufox;
 mod browser_http;
 mod browser_security;

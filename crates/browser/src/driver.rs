@@ -23,170 +23,9 @@ struct TabSet {
     active: String,
 }
 
-/// One Camoufox browser that several sessions of the same durable provider profile share (one tab each): a profile
-/// directory has exactly one owning browser, however many managed agents use the account at once. When the last session
-/// leaves, a background browser waits `linger` for the next one (a readiness check, the next agent) before it closes and
-/// frees the profile: starting Camoufox is the slow, visible part, so checks that follow each other share one start.
-pub(crate) struct CfShared {
-    pub browser: Arc<Browser>,
-    pub headless: bool,
-    pub main_world: bool,
-    /// How long an idle background browser stays up (zero: it closes with its last session).
-    linger: Duration,
-    /// `(sessions using the browser, retired, epoch)`; the epoch changes with every join, so a pending close that was
-    /// started before it knows it is outdated.
-    state: Mutex<(usize, bool, u64)>,
-    /// The first tab of every session: a new session opens its tab in the window of one that is still open.
-    openers: Mutex<Vec<std::sync::Weak<CfTab>>>,
-    /// Tabs are opened one at a time, so each one is told apart from the others by the tab that opened it.
-    open_gate: tokio::sync::Mutex<()>,
-    lease: Mutex<Option<ProfileLease>>,
-    gone: tokio::sync::watch::Sender<bool>,
-}
-
-/// What joining a shared browser came to.
-pub(crate) enum Join {
-    /// The caller is now one of its users and must `release` it exactly once.
-    Joined,
-    /// It runs in another window mode (or world) than the caller needs.
-    Mismatch { headless: bool },
-    /// It ended (or is ending); start a new one after `wait_gone`.
-    Gone,
-}
-
-impl CfShared {
-    fn new(
-        browser: Browser,
-        headless: bool,
-        main_world: bool,
-        lease: ProfileLease,
-        linger: Duration,
-    ) -> Arc<Self> {
-        Arc::new(Self {
-            browser: Arc::new(browser),
-            headless,
-            main_world,
-            // A visible window belongs to the person: it closes with its last session.
-            linger: if headless { linger } else { Duration::ZERO },
-            state: Mutex::new((0, false, 0)),
-            openers: Mutex::default(),
-            open_gate: tokio::sync::Mutex::new(()),
-            lease: Mutex::new(Some(lease)),
-            gone: tokio::sync::watch::channel(false).0,
-        })
-    }
-
-    fn state(&self) -> std::sync::MutexGuard<'_, (usize, bool, u64)> {
-        self.state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    /// Joins as a user when the browser is alive and runs the way the caller needs.
-    pub(crate) fn join(&self, headless: bool, main_world: bool) -> Join {
-        let mut st = self.state();
-        if st.1 || !self.browser.is_running() {
-            return Join::Gone;
-        }
-        if self.headless != headless || self.main_world != main_world {
-            return Join::Mismatch {
-                headless: self.headless,
-            };
-        }
-        st.0 += 1;
-        st.2 += 1;
-        Join::Joined
-    }
-
-    fn register_opener(&self, tab: &Arc<CfTab>) {
-        let mut o = self
-            .openers
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        o.retain(|w| w.upgrade().is_some_and(|t| !t.page.is_closed()));
-        o.push(Arc::downgrade(tab));
-    }
-
-    /// A tab that is still open, whose window a new tab can join.
-    fn opener(&self) -> Option<Arc<CfTab>> {
-        self.openers
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .iter()
-            .filter_map(std::sync::Weak::upgrade)
-            .find(|t| !t.page.is_closed())
-    }
-
-    /// No session uses the browser (it may be waiting out its linger).
-    pub(crate) fn is_idle(&self) -> bool {
-        let st = self.state();
-        st.0 == 0 && !st.1
-    }
-
-    /// A user leaves; after the last one the browser closes, at once or once its linger passed unused.
-    pub(crate) async fn release(self: &Arc<Self>) {
-        let epoch = {
-            let mut st = self.state();
-            st.0 = st.0.saturating_sub(1);
-            if st.0 != 0 {
-                return;
-            }
-            st.2
-        };
-        if self.linger.is_zero() {
-            self.retire().await;
-            return;
-        }
-        // The timer does not keep the browser alive: when its owner is gone the browser goes with it.
-        let (me, linger) = (Arc::downgrade(self), self.linger);
-        tokio::spawn(async move {
-            tokio::time::sleep(linger).await;
-            let Some(me) = me.upgrade() else { return };
-            let due = {
-                let st = me.state();
-                st.0 == 0 && st.2 == epoch
-            };
-            if due {
-                me.retire().await;
-            }
-        });
-    }
-
-    /// Ends the browser and frees the profile. Safe to repeat.
-    pub(crate) async fn retire(&self) {
-        let first = {
-            let mut st = self.state();
-            !std::mem::replace(&mut st.1, true)
-        };
-        if first {
-            self.browser.close().await;
-            self.lease
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take();
-            self.gone.send_replace(true);
-        }
-    }
-
-    /// Waits until a retired browser freed the profile.
-    pub(crate) async fn wait_gone(&self) {
-        self.retire_if_dead().await;
-        let mut rx = self.gone.subscribe();
-        let _ = tokio::time::timeout(Duration::from_secs(15), rx.wait_for(|g| *g)).await;
-    }
-
-    async fn retire_if_dead(&self) {
-        if !self.browser.is_running() {
-            self.retire().await;
-        }
-    }
-}
-
 /// A Camoufox browser process and the tabs a session owns.
 pub(crate) struct Conn {
-    pub browser: Arc<Browser>,
-    /// The shared browser of a durable provider profile (`None`: this session owns its browser).
-    pub shared: Option<Arc<CfShared>>,
+    pub browser: Browser,
     /// Context every tab of a private session opens in (one window: tabs share cookies and storage); `None` is the
     /// default context that owns a persistent profile.
     context: Option<String>,
@@ -296,16 +135,6 @@ impl Conn {
     }
 
     pub(crate) async fn shut(&self) {
-        if let Some(shared) = &self.shared {
-            // Only this session's tabs go; the browser stays for the profile's other users.
-            for t in self.tab_list() {
-                if !t.page.is_closed() {
-                    let _ = t.page.close().await;
-                }
-            }
-            shared.release().await;
-            return;
-        }
         self.browser.close().await;
         if let Some(dir) = &self.remove_dir {
             remove_dir(dir).await;
@@ -413,14 +242,11 @@ pub(crate) struct CfLaunch {
     pub env: std::collections::BTreeMap<String, String>,
     /// The filtering proxy every connection of the browser goes through (none: direct).
     pub proxy: Option<std::net::SocketAddr>,
-    /// How long an idle background provider browser stays up (see [`CfShared`]).
-    pub linger: Duration,
 }
 
 /// Starts the browser, makes its window context and blocks downloads. Cleans up after itself on failure.
 async fn start_browser(
     l: &CfLaunch,
-    remove_on_failure: bool,
 ) -> Result<(Browser, Option<String>), crate::error::BrowserError> {
     use crate::error::BrowserError;
     let mut env = l.env.clone();
@@ -444,7 +270,7 @@ async fn start_browser(
         ready_timeout: Duration::from_secs(120),
     };
     let cleanup = || async {
-        if remove_on_failure {
+        if !l.keep_profile {
             remove_dir(&l.profile).await;
         }
     };
@@ -495,12 +321,11 @@ pub(crate) async fn launch_camoufox(l: CfLaunch) -> Result<Conn, crate::error::B
     let removable = (!l.keep_profile).then(|| l.profile.clone());
     let mut last = String::new();
     for _ in 0..START_ATTEMPTS {
-        let (browser, context) = start_browser(&l, removable.is_some()).await?;
+        let (browser, context) = start_browser(&l).await?;
         match browser.new_page_in(context.as_deref()).await {
             Ok(page) => {
                 return Ok(Conn {
-                    browser: Arc::new(browser),
-                    shared: None,
+                    browser,
                     context,
                     tabs: Mutex::new(first_tab(page)),
                     seq: AtomicU64::new(2),
@@ -532,78 +357,6 @@ fn first_tab(page: Page) -> TabSet {
     TabSet {
         active: first.id.clone(),
         list: vec![first],
-    }
-}
-
-/// Starts the browser that owns a durable provider profile and opens its first tab (retried like
-/// [`launch_camoufox`]); the first session takes that tab.
-pub(crate) async fn start_shared(
-    l: CfLaunch,
-) -> Result<(Arc<CfShared>, Page), crate::error::BrowserError> {
-    let mut last = String::new();
-    for _ in 0..START_ATTEMPTS {
-        let (browser, _) = start_browser(&l, false).await?;
-        match browser.new_default_page().await {
-            Ok(page) => {
-                return Ok((
-                    CfShared::new(browser, l.headless, l.main_world, l.lease, l.linger),
-                    page,
-                ));
-            }
-            Err(e) => {
-                last = e.to_string();
-                browser.close().await;
-            }
-        }
-    }
-    Err(crate::error::BrowserError::Failed(format!(
-        "Camoufox opened no tab: {last}"
-    )))
-}
-
-/// A session that is one more window of a shared browser. The caller already joined it (and passes the first tab
-/// when it just started the browser); a failure here releases that.
-pub(crate) async fn shared_conn(
-    shared: Arc<CfShared>,
-    first: Option<Page>,
-) -> Result<Conn, crate::error::BrowserError> {
-    let page = match first {
-        Some(p) => Ok(p),
-        None => {
-            // One window for the whole browser: the tab opens next to the ones that are open. The first tab of a browser
-            // (and the one after every window was closed) has no window to join and gets one of its own.
-            let _one_at_a_time = shared.open_gate.lock().await;
-            let joined = match shared.opener() {
-                Some(opener) => shared.browser.new_tab_from(&opener.page).await.ok(),
-                None => None,
-            };
-            match joined {
-                Some(p) => Ok(p),
-                None => shared.browser.new_default_page().await,
-            }
-        }
-    };
-    match page {
-        Ok(page) => {
-            let tabs = first_tab(page);
-            shared.register_opener(&tabs.list[0]);
-            Ok(Conn {
-                browser: shared.browser.clone(),
-                main_world: shared.main_world,
-                shared: Some(shared),
-                context: None,
-                tabs: Mutex::new(tabs),
-                seq: AtomicU64::new(2),
-                remove_dir: None,
-                _lease: None,
-            })
-        }
-        Err(e) => {
-            shared.release().await;
-            Err(crate::error::BrowserError::Failed(format!(
-                "Camoufox opened no tab: {e}"
-            )))
-        }
     }
 }
 

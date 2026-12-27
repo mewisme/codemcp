@@ -42,6 +42,8 @@ pub(crate) struct ApprovalNotice {
     pub tool: String,
     pub category: String,
     pub principal: String,
+    /// The subagent run that asks, if one does.
+    pub run: Option<String>,
     pub transport: String,
     pub summary: Vec<String>,
     pub preview: Option<Value>,
@@ -217,6 +219,13 @@ fn plan(l: L, n: &ApprovalNotice, workspace: Option<&str>) -> Plan {
         l.m("prompt.caller"),
         esc(&n.principal, 60)
     ));
+    if let Some(r) = &n.run {
+        head.push_str(&format!(
+            "🤖 {} <code>{}</code>\n",
+            l.m("prompt.subagent_run"),
+            esc(r, 60)
+        ));
+    }
     let mut complete = !n.has_subject;
     let body = n
         .summary
@@ -742,6 +751,7 @@ mod tests {
             tool: "run_command".into(),
             category: "execute".into(),
             principal: "client".into(),
+            run: None,
             transport: "http".into(),
             summary,
             preview,
@@ -800,6 +810,28 @@ mod tests {
         );
         assert!(plan.complete);
         assert!(plan.chunks[0].contains("ls -l"));
+    }
+
+    #[test]
+    fn a_request_of_a_subagent_run_names_the_run_and_an_ordinary_one_names_none() {
+        for vi in [false, true] {
+            let l = L { vi };
+            let label = l.m("prompt.subagent_run");
+            assert!(!label.is_empty() && label != "prompt.subagent_run");
+            let mut n = notice(vec!["Command: ls".into()], None, false);
+            let own = plan(l, &n, None).head;
+            assert!(!own.contains(label) && !own.contains("sub-"), "{own}");
+            n.run = Some("sub-0123<b>".into());
+            let asked = plan(l, &n, None);
+            assert!(
+                asked
+                    .head
+                    .contains(&format!("{label} <code>sub-0123&lt;b&gt;</code>")),
+                "{}",
+                asked.head
+            );
+            assert!(asked.complete);
+        }
     }
 
     #[test]

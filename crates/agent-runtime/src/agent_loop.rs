@@ -482,8 +482,8 @@ impl AgentLoop {
                 ev = stream.next() => ev,
             };
             match ev {
-                Some(StreamEvent::TextDelta { text, .. })
-                | Some(StreamEvent::ThinkingDelta { text, .. }) => progress.push(&text),
+                // Not the model's reasoning: what it thinks is not for whoever reads the progress.
+                Some(StreamEvent::TextDelta { text, .. }) => progress.push(&text),
                 Some(StreamEvent::ToolUseError { id, message, .. }) => {
                     bad_args.insert(id, message);
                 }

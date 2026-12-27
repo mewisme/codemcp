@@ -25,38 +25,6 @@ pub fn search_description() -> &'static str {
 /// envelope, so tool implementations never see them.
 pub const CALL_META_KEYS: [&str; 2] = ["idempotencyKey", "intent"];
 
-/// Turns the deprecated `provider` input of a tool that names a backend into `backend`, the only key the rest of the
-/// gateway reads. This is the only place that does it, so approvals, traces and routing see one spelling. When both
-/// keys are sent with the same value the alias is dropped; when they differ both stay, and [`alias_conflict`] refuses
-/// the call.
-pub fn normalize_provider_alias(tool: &str, args: &mut serde_json::Value) {
-    if !matches!(tool, "agent_spawn" | "review_assist") {
-        return;
-    }
-    let Some(obj) = args.as_object_mut() else {
-        return;
-    };
-    let Some(provider) = obj.get("provider").cloned() else {
-        return;
-    };
-    match obj.get("backend") {
-        None => {
-            obj.remove("provider");
-            obj.insert("backend".to_owned(), provider);
-        }
-        Some(b) if *b == provider => {
-            obj.remove("provider");
-        }
-        Some(_) => {}
-    }
-}
-
-/// The refusal for a call that sent `backend` and the deprecated `provider` with different values.
-pub fn alias_conflict(args: &serde_json::Value) -> Option<&'static str> {
-    (args.get("backend").is_some() && args.get("provider").is_some())
-        .then_some("backend and the deprecated provider differ; send only backend")
-}
-
 /// Tools that are really implemented. A tool that is not here does not exist; there are no success-reporting stubs.
 /// Effectful tools additionally accept [`CALL_META_KEYS`].
 pub fn tools() -> Vec<ToolDef> {
@@ -606,18 +574,46 @@ fn catalogue() -> Vec<ToolDef> {
             category: Category::Write,
         },
         ToolDef {
-            name: "agent_spawn".into(),
-            title: "Start a browser chat task".into(),
-            description: doc("agent_spawn").into(),
-            input_schema: json!({"type": "object", "properties": {"model": {"type": "string", "minLength": 1, "maxLength": 128, "description": "Model on the backend: a model id on a model API backend (as that backend lists it), or on a web chat backend (`chatgpt-web`, `gemini-web`) an id or alias from that backend's `catalog` in `agent_fanout` `capacity.backends`; the page's model picker is set to it before the prompt is sent. Name `backend` too. Omit to let the owner's routing or the account's current choice stand."}, "effort": {"type": "string", "minLength": 1, "maxLength": 32, "description": "Reasoning effort: passed through as the provider names it on a model API backend; on a web chat backend an effort id from its `catalog` in `agent_fanout`, selected in the page's own control before the prompt is sent (refused when the page does not offer it)."}, "workload": {"type": "string", "enum": ["light", "coding", "reasoning", "multimodal"], "description": "Kind of work, for the owner's model routing on a model API backend."}, "budget": {"type": "object", "additionalProperties": false, "description": "Ceilings for an agent on a model API backend: turns, tool calls, tokens and wall-clock seconds. Conservative defaults apply and are shown in the approval.", "properties": {"maxTurns": {"type": "integer", "minimum": 1, "maximum": 200}, "maxToolCalls": {"type": "integer", "minimum": 1, "maximum": 1000}, "maxTokens": {"type": "integer", "minimum": 1000, "maximum": 20000000}, "maxWallSeconds": {"type": "integer", "minimum": 10, "maximum": 14400}}}, "capabilities": {"type": "array", "maxItems": 16, "items": {"type": "string", "minLength": 1, "maxLength": 40}, "description": "Unattended only: MCP server ids of this workspace whose tools the agent may also use, within its scopes (their tools are `network` unless configured otherwise). Default: none. Listed in the approval."}, "policy": {"type": "object", "additionalProperties": false, "description": "Restrictions for the managed agent beyond its scopes, fixed for its lifetime and enforced by CodeMCP on every call it makes: tools.allow lists the only tools it may call, tools.deny lists tools it never may; paths.read and paths.write are gitignore-style globs relative to the workspace root (for example src/**/*.ts) that the files it reads and writes must match, paths.deny always wins. With paths set, tools that run commands or reach files by other means are refused. Shown in full in the approval.", "properties": {"tools": {"type": "object", "additionalProperties": false, "properties": {"allow": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 64}}, "deny": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 64}}}}, "paths": {"type": "object", "additionalProperties": false, "properties": {"read": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 256}}, "write": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 256}}, "deny": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 256}}, "roots": {"type": "object", "maxProperties": 64, "additionalProperties": {"type": "object", "additionalProperties": false, "properties": {"read": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 256}}, "write": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 256}}, "deny": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 256}}}}}}}}}, "agent": {"type": "string", "minLength": 1, "maxLength": 48, "description": "Name of an agent definition of the workspace: its instructions go before `prompt`, its scopes cap yours, it gives the default backend and the profile that narrows the agent. Grants nothing."}, "backend": {"type": "string", "minLength": 1, "maxLength": 64, "description": "chatgpt-web for a chat task; for an unattended agent the id of a managed agent backend; omit it for an unattended agent to use the first enabled backend of the owner's routing order."}, "provider": {"type": "string", "minLength": 1, "maxLength": 64, "description": "Deprecated alias of backend, accepted for one more release; sending both with different values is refused."}, "prompt": {"type": "string", "minLength": 1, "maxLength": 16384, "description": "What the person has to send. Do not include secrets or private code you have no right to share with the provider."}, "automation": {"type": "string", "enum": ["interactive", "unattended"], "description": "interactive (default) waits for the person. unattended runs a managed agent on the backend named in backend (chatgpt-web, when the owner enabled managed agents); chatgpt-web unattended is blocked by its terms."}, "scopes": {"type": "array", "minItems": 1, "maxItems": 4, "items": {"type": "string", "enum": ["read", "write", "execute", "network"]}, "description": "Unattended only: the tool categories the managed agent may use (a subset of yours; control is never delegated). Default: read only. execute and network hand the agent your own rights for those tools."}, "parentId": {"type": "string", "minLength": 1, "maxLength": 64, "description": "Make this a child of one of your tasks (one child level)."}, "outputSchema": {"type": "object", "description": "JSON Schema of the reply. The person is shown that the reply must be only a JSON value; a wrong reply fails the task and the validated value is returned as resultJson."}, "timeoutMs": {"type": "integer", "minimum": 1000, "maximum": 7200000, "description": "How long a turn waits for the reply. Default 1800000."}, "idempotencyKey": {"type": "string", "minLength": 1, "maxLength": 128, "description": "Retrying with the same key returns the same task instead of creating another."}}, "required": ["prompt"], "additionalProperties": false}),
+            name: "subagent_start".into(),
+            title: "Start a subagent".into(),
+            description: doc("subagent_start").into(),
+            input_schema: json!({"type": "object", "properties": {"task": {"type": "string", "minLength": 1, "maxLength": 16384, "description": "The task, complete in itself: the subagent sees nothing of your conversation. Name the files, the goal and what the result must contain. It is sent to the owner's model provider and shown to the owner in full, so it must fit 4000 characters. No secrets."}, "title": {"type": "string", "minLength": 1, "maxLength": 80, "description": "A short name shown to the owner in lists."}, "workload": {"type": "string", "enum": ["light", "coding", "reasoning", "multimodal"], "description": "Kind of work, for the owner's model routing. Default coding."}, "model": {"type": "string", "minLength": 1, "maxLength": 192, "description": "A model from `subagent_capacity`, as `endpoint/model`. Omit it to use the owner's routing."}, "effort": {"type": "string", "minLength": 1, "maxLength": 32, "description": "Reasoning effort, as the provider names it."}, "scopes": {"type": "array", "minItems": 1, "maxItems": 4, "items": {"type": "string", "enum": ["read", "write", "execute", "network"]}, "description": "The tool categories the subagent may use: at most your own and what the owner allows; control is never delegated. Default: read only."}, "policy": {"type": "object", "additionalProperties": false, "description": "Restrictions beyond the scopes, enforced by CodeMCP on every call it makes: tools.allow lists the only tools it may call, tools.deny lists tools it never may; paths.read and paths.write are gitignore-style globs relative to the workspace root (for example src/**/*.ts) that the files it reads and writes must match, paths.deny always wins. With paths set, tools that run commands or reach files by other means are refused. Shown in full in the approval.", "properties": {"tools": {"type": "object", "additionalProperties": false, "properties": {"allow": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 64}}, "deny": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 64}}}}, "paths": {"type": "object", "additionalProperties": false, "properties": {"read": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 256}}, "write": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 256}}, "deny": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 256}}, "roots": {"type": "object", "maxProperties": 64, "additionalProperties": {"type": "object", "additionalProperties": false, "properties": {"read": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 256}}, "write": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 256}}, "deny": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 256}}}}}}}}}, "capabilities": {"type": "array", "maxItems": 16, "items": {"type": "string", "minLength": 1, "maxLength": 40}, "description": "MCP server ids of this workspace whose tools the subagent may also use, within its scopes. Default: none."}, "agent": {"type": "string", "minLength": 1, "maxLength": 48, "description": "Name of an agent definition of the workspace: its instructions go before the task, its scopes cap yours and its profile narrows the subagent. Grants nothing."}, "budget": {"type": "object", "additionalProperties": false, "description": "Ceilings of this run. The owner's defaults apply to what you leave out.", "properties": {"maxTurns": {"type": "integer", "minimum": 1, "maximum": 200}, "maxToolCalls": {"type": "integer", "minimum": 1, "maximum": 1000}, "maxTokens": {"type": "integer", "minimum": 1000, "maximum": 20000000}, "maxWallSeconds": {"type": "integer", "minimum": 10, "maximum": 14400}}}, "idempotencyKey": {"type": "string", "minLength": 1, "maxLength": 128, "description": "Retrying with the same key and task returns the same run instead of starting another."}}, "required": ["task"], "additionalProperties": false}),
             category: Category::Control,
         },
         ToolDef {
-            name: "agent_revive".into(),
-            title: "Revive task as a new conversation".into(),
-            description: doc("agent_revive").into(),
-            input_schema: json!({"type": "object", "properties": {"agentId": {"type": "string", "minLength": 1, "maxLength": 64}, "message": {"type": "string", "minLength": 1, "maxLength": 16384}}, "required": ["agentId", "message"], "additionalProperties": false}),
+            name: "subagent_get".into(),
+            title: "Get a subagent run".into(),
+            description: doc("subagent_get").into(),
+            input_schema: json!({"type": "object", "properties": {"runId": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["runId"], "additionalProperties": false}),
+            category: Category::Read,
+        },
+        ToolDef {
+            name: "subagent_list".into(),
+            title: "List subagent runs".into(),
+            description: doc("subagent_list").into(),
+            input_schema: json!({"type": "object", "properties": {"state": {"type": "string", "enum": ["queued", "running", "completed", "failed", "cancelled", "interrupted", "unknown"]}, "limit": {"type": "integer", "minimum": 1, "maximum": 50}, "cursor": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": [], "additionalProperties": false}),
+            category: Category::Read,
+        },
+        ToolDef {
+            name: "subagent_wait".into(),
+            title: "Wait for subagent runs".into(),
+            description: doc("subagent_wait").into(),
+            input_schema: json!({"type": "object", "properties": {"runIds": {"type": "array", "minItems": 1, "maxItems": 8, "items": {"type": "string", "minLength": 1, "maxLength": 64}, "description": "The runs to wait for. The call returns when any of them has ended, so leave out runs you already know the end of."}, "timeoutMs": {"type": "integer", "minimum": 1000, "maximum": 60000, "description": "How long to wait. Default 30000."}}, "required": ["runIds"], "additionalProperties": false}),
+            category: Category::Read,
+        },
+        ToolDef {
+            name: "subagent_cancel".into(),
+            title: "Cancel a subagent run".into(),
+            description: doc("subagent_cancel").into(),
+            input_schema: json!({"type": "object", "properties": {"runId": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["runId"], "additionalProperties": false}),
             category: Category::Control,
+        },
+        ToolDef {
+            name: "subagent_capacity".into(),
+            title: "Show what subagents can do now".into(),
+            description: doc("subagent_capacity").into(),
+            input_schema: json!({"type": "object", "properties": {}, "required": [], "additionalProperties": false}),
+            category: Category::Read,
         },
         ToolDef {
             name: crate::pending::WAIT_TOOL.into(),
@@ -660,13 +656,6 @@ fn catalogue() -> Vec<ToolDef> {
             description: doc("review_branch").into(),
             input_schema: json!({"type": "object", "properties": {"base": {"type": "string", "minLength": 1, "maxLength": 100}, "root": {"type": "integer", "minimum": 0, "maximum": 63, "description": "Index of the workspace root (multi-root workspaces). Defaults to 0."}}, "required": ["base"], "additionalProperties": false}),
             category: Category::Read,
-        },
-        ToolDef {
-            name: "review_assist".into(),
-            title: "Start reviewer agents".into(),
-            description: doc("review_assist").into(),
-            input_schema: json!({"type": "object", "properties": {"reviewId": {"type": "string", "minLength": 1, "maxLength": 100}, "backend": {"type": "string", "enum": ["chatgpt-web"]}, "provider": {"type": "string", "enum": ["chatgpt-web"], "description": "Deprecated alias of backend, accepted for one more release; sending both with different values is refused."}, "focus": {"type": "string", "maxLength": 500, "description": "What to look at closest. Your own words; sent as the last paragraph of the reviewer prompt."}}, "required": ["reviewId", "backend"], "additionalProperties": false}),
-            category: Category::Control,
         },
         ToolDef {
             name: "review_import".into(),
@@ -717,76 +706,6 @@ fn catalogue() -> Vec<ToolDef> {
             input_schema: json!({"type": "object", "properties": {"experimentId": {"type": "string", "minLength": 1, "maxLength": 100}, "discard": {"type": "boolean"}}, "required": ["experimentId"], "additionalProperties": false}),
             category: Category::Control,
         },
-        ToolDef {
-            name: "agent_list".into(),
-            title: "List agents".into(),
-            description: doc("agent_list").into(),
-            input_schema: json!({"type": "object", "properties": {"state": {"type": "string", "enum": ["queued", "starting", "working", "awaiting_login", "needs_user_action", "idle", "completed", "failed", "cancelled", "interrupted", "provider_blocked", "uncertain"]}, "parentId": {"type": "string", "minLength": 1, "maxLength": 64}, "limit": {"type": "integer", "minimum": 1, "maximum": 100}, "tree": {"type": "boolean"}}, "required": [], "additionalProperties": false}),
-            category: Category::Read,
-        },
-        ToolDef {
-            name: "agent_get".into(),
-            title: "Get agent".into(),
-            description: doc("agent_get").into(),
-            input_schema: json!({"type": "object", "properties": {"agentId": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["agentId"], "additionalProperties": false}),
-            category: Category::Read,
-        },
-        ToolDef {
-            name: "agent_poll".into(),
-            title: "Poll agents".into(),
-            description: doc("agent_poll").into(),
-            input_schema: json!({"type": "object", "properties": {"agentIds": {"type": "array", "minItems": 1, "maxItems": 16, "items": {"type": "string", "minLength": 1, "maxLength": 64}, "description": "The agents to poll: one id, or all the agents you started."}, "timeoutMs": {"type": "integer", "minimum": 1000, "maximum": 30000, "description": "How long this call may wait for news. Default 25000."}}, "required": ["agentIds"], "additionalProperties": false}),
-            category: Category::Read,
-        },
-        ToolDef {
-            name: "agent_send".into(),
-            title: "Message agent".into(),
-            description: doc("agent_send").into(),
-            input_schema: json!({"type": "object", "properties": {"agentId": {"type": "string", "minLength": 1, "maxLength": 64}, "message": {"type": "string", "minLength": 1, "maxLength": 16384}, "ifRevision": {"type": "integer", "minimum": 0}}, "required": ["agentId", "message"], "additionalProperties": false}),
-            category: Category::Control,
-        },
-        ToolDef {
-            name: "agent_cancel".into(),
-            title: "Cancel agent".into(),
-            description: doc("agent_cancel").into(),
-            input_schema: json!({"type": "object", "properties": {"agentId": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["agentId"], "additionalProperties": false}),
-            category: Category::Control,
-        },
-        ToolDef {
-            name: "agent_fanout".into(),
-            title: "Advise on splitting work across managed agents".into(),
-            description: doc("agent_fanout").into(),
-            input_schema: json!({"type": "object", "properties": {"mode": {"type": "string", "enum": ["off", "auto", "conservative", "aggressive", "reset"], "description": "Transient override for you in this workspace; reset returns to the configured mode."}, "tasks": {"type": "array", "maxItems": 16, "items": {"type": "object", "properties": {"id": {"type": "string", "minLength": 1, "maxLength": 64}, "title": {"type": "string", "maxLength": 200}, "reads": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 4096}}, "writes": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 4096}}, "workload": {"type": "string", "enum": ["light", "coding", "reasoning", "multimodal"], "description": "Kind of work; the advice names the backend an unattended spawn of this task would run on."}}, "required": ["id"], "additionalProperties": false}, "description": "Candidate units of work with the paths each reads and writes (relative to the workspace root)."}}, "required": [], "additionalProperties": false}),
-            category: Category::Read,
-        },
-        ToolDef {
-            name: "agent_claim".into(),
-            title: "Claim a managed agent identity".into(),
-            description: doc("agent_claim").into(),
-            input_schema: json!({"type": "object", "properties": {"agentId": {"type": "string", "minLength": 1, "maxLength": 64}, "claimToken": {"type": "string", "minLength": 16, "maxLength": 256}}, "required": ["agentId", "claimToken"], "additionalProperties": false}),
-            category: Category::Read,
-        },
-        ToolDef {
-            name: "agent_checkpoint".into(),
-            title: "Save a recovery checkpoint".into(),
-            description: doc("agent_checkpoint").into(),
-            input_schema: json!({"type": "object", "properties": {"text": {"type": "string", "minLength": 1, "maxLength": 8192}, "ifRevision": {"type": "integer", "minimum": 0}, "agentId": {"type": "string", "minLength": 1, "maxLength": 64}, "claimToken": {"type": "string", "minLength": 16, "maxLength": 256}}, "required": ["text"], "additionalProperties": false}),
-            category: Category::Read,
-        },
-        ToolDef {
-            name: "agent_reasoning".into(),
-            title: "Report a progress line".into(),
-            description: doc("agent_reasoning").into(),
-            input_schema: json!({"type": "object", "properties": {"text": {"type": "string", "minLength": 1, "maxLength": 512}, "agentId": {"type": "string", "minLength": 1, "maxLength": 64}, "claimToken": {"type": "string", "minLength": 16, "maxLength": 256}}, "required": ["text"], "additionalProperties": false}),
-            category: Category::Read,
-        },
-        ToolDef {
-            name: "agent_complete".into(),
-            title: "Report the outcome of the delegated task".into(),
-            description: doc("agent_complete").into(),
-            input_schema: json!({"type": "object", "properties": {"status": {"type": "string", "enum": ["completed", "partial", "blocked", "cancelled"]}, "summary": {"type": "string", "minLength": 1, "maxLength": 1024}, "resultMarkdown": {"type": "string", "maxLength": 65536}, "result_markdown": {"type": "string", "maxLength": 65536}, "agentId": {"type": "string", "minLength": 1, "maxLength": 64}, "claimToken": {"type": "string", "minLength": 16, "maxLength": 256}}, "required": ["status", "summary"], "additionalProperties": false}),
-            category: Category::Read,
-        },
     ];
     all.extend(crate::browser_tools::defs());
     all.extend(crate::plan_tools::defs());
@@ -826,56 +745,4 @@ pub fn prompts() -> Vec<PromptDef> {
                 .collect(),
         })
         .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_provider_alias_becomes_backend_before_validation_and_approval() {
-        let reg = codemcp_mcp::Registry::new(tools(), Vec::new()).unwrap();
-        for (tool, mut args) in [
-            (
-                "agent_spawn",
-                json!({"provider": "chatgpt-web", "prompt": "x"}),
-            ),
-            (
-                "review_assist",
-                json!({"reviewId": "r1", "provider": "chatgpt-web"}),
-            ),
-        ] {
-            assert!(
-                tool != "review_assist" || reg.validate(tool, &args).is_err(),
-                "{tool}: the schema requires backend"
-            );
-            normalize_provider_alias(tool, &mut args);
-            assert_eq!(args["backend"], "chatgpt-web");
-            assert!(args.get("provider").is_none());
-            reg.validate(tool, &args).unwrap();
-            let shown =
-                crate::governance::summary(tool, &args, &crate::governance::NoBackends).join(" ");
-            assert!(shown.contains("chatgpt-web"), "{shown}");
-        }
-    }
-
-    #[test]
-    fn both_spellings_are_accepted_when_equal_and_refused_when_they_differ() {
-        let mut same = json!({"backend": "chatgpt-web", "provider": "chatgpt-web", "prompt": "x"});
-        normalize_provider_alias("agent_spawn", &mut same);
-        assert_eq!(same["backend"], "chatgpt-web");
-        assert!(same.get("provider").is_none());
-        assert!(alias_conflict(&same).is_none());
-
-        let mut differ = json!({"backend": "chatgpt-web", "provider": "gemini-web", "prompt": "x"});
-        normalize_provider_alias("agent_spawn", &mut differ);
-        assert!(
-            alias_conflict(&differ).is_some(),
-            "different values stay and are refused"
-        );
-
-        let mut unrelated = json!({"provider": "gemini-web"});
-        normalize_provider_alias("read_file", &mut unrelated);
-        assert_eq!(unrelated["provider"], "gemini-web");
-    }
 }

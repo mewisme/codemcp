@@ -139,7 +139,8 @@ impl Default for SubagentConfig {
     }
 }
 
-fn parse_scope(s: &str) -> Option<Category> {
+/// The delegable scope named by `s`.
+pub fn parse_scope(s: &str) -> Option<Category> {
     match s {
         "read" => Some(Category::Read),
         "write" => Some(Category::Write),

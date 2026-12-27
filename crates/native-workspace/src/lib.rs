@@ -1,5 +1,5 @@
 //! Native workspace module: the NAPI surface used by the workspace side of the extension (envelope validation through the
-//! shared protocol crate, edit, AST, Git, memory and the chat-task engine).
+//! shared protocol crate, edit, AST, Git, isolated copies, memory and work plans).
 // `#[napi]` expands to FFI glue that needs `unsafe`; none of our own code does (denied workspace-wide).
 #![allow(missing_docs, unsafe_code)]
 
@@ -164,7 +164,7 @@ fn iso_err(m: String) -> Error {
 /// Creates an isolated Git working copy of `root` for `id` under `scratch` (JSON: path, baseSha, baselineTree, notes).
 #[napi]
 pub fn isolation_create(root: String, scratch: String, id: String) -> Result<String> {
-    let c = codemcp_agents::isolation::create(
+    let c = codemcp_isolation::create(
         std::path::Path::new(&root),
         std::path::Path::new(&scratch),
         &id,
@@ -176,7 +176,7 @@ pub fn isolation_create(root: String, scratch: String, id: String) -> Result<Str
 /// Restores an isolated copy to its baseline tree.
 #[napi]
 pub fn isolation_reset(path: String, scratch: String, baseline_tree: String) -> Result<()> {
-    codemcp_agents::isolation::reset(
+    codemcp_isolation::reset(
         std::path::Path::new(&path),
         std::path::Path::new(&scratch),
         &baseline_tree,
@@ -187,7 +187,7 @@ pub fn isolation_reset(path: String, scratch: String, baseline_tree: String) -> 
 /// Applies a unified diff to an isolated copy; returns the touched paths (JSON list).
 #[napi]
 pub fn isolation_apply(path: String, scratch: String, patch: String) -> Result<String> {
-    let paths = codemcp_agents::isolation::apply_patch(
+    let paths = codemcp_isolation::apply_patch(
         std::path::Path::new(&path),
         std::path::Path::new(&scratch),
         patch.as_bytes(),
@@ -199,7 +199,7 @@ pub fn isolation_apply(path: String, scratch: String, patch: String) -> Result<S
 /// Removes an isolated copy of `root`.
 #[napi]
 pub fn isolation_remove(root: String, path: String, scratch: String) -> Result<()> {
-    codemcp_agents::isolation::remove(
+    codemcp_isolation::remove(
         std::path::Path::new(&root),
         std::path::Path::new(&path),
         std::path::Path::new(&scratch),
@@ -634,115 +634,6 @@ impl RegexSearch {
             }
         }
         serde_json::Value::Array(out).to_string()
-    }
-}
-
-/// Agent engine of one workspace: owns a small runtime that schedules conversation tasks (web chats a person completes).
-/// Calls are JSON in, JSON out and never block on a task (long waits are polled by the caller).
-#[napi]
-pub struct AgentEngine {
-    engine: std::sync::Mutex<Option<codemcp_agents::Engine>>,
-    runtime: std::sync::Mutex<Option<tokio::runtime::Runtime>>,
-}
-
-fn agent_err(e: &codemcp_agents::AgentError) -> Error {
-    Error::new(
-        Status::InvalidArg,
-        serde_json::json!({"code": e.code(), "message": e.to_string()}).to_string(),
-    )
-}
-
-#[napi]
-impl AgentEngine {
-    /// Opens the engine.
-    #[napi(constructor)]
-    pub fn new(path: String, identity: String) -> Result<Self> {
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .map_err(|e| Error::from_reason(e.to_string()))?;
-        let engine = codemcp_agents::Engine::open(
-            std::path::Path::new(&path),
-            &identity,
-            codemcp_agents::Config::chat(),
-            runtime.handle().clone(),
-        )
-        .map_err(|e| agent_err(&e))?;
-        Ok(Self {
-            engine: std::sync::Mutex::new(Some(engine)),
-            runtime: std::sync::Mutex::new(Some(runtime)),
-        })
-    }
-
-    fn with<T>(&self, f: impl FnOnce(&codemcp_agents::Engine) -> T) -> Result<T> {
-        let g = self
-            .engine
-            .lock()
-            .map_err(|_| Error::from_reason("engine poisoned"))?;
-        g.as_ref()
-            .map(f)
-            .ok_or_else(|| Error::from_reason("engine closed"))
-    }
-
-    /// Runs one engine method.
-    #[napi]
-    pub fn call(&self, method: String, args_json: String, principal: String) -> Result<String> {
-        let args: serde_json::Value = serde_json::from_str(&args_json).map_err(|_| {
-            agent_err(&codemcp_agents::AgentError::Invalid(
-                "arguments are not valid JSON".into(),
-            ))
-        })?;
-        self.with(|e| codemcp_agents::dispatch(e, &method, &args, &principal))?
-            .map(|v| v.to_string())
-            .map_err(|e| agent_err(&e))
-    }
-
-    /// Binds the engine to the active generation; agents of any other generation are interrupted.
-    #[napi]
-    pub fn bind(&self, generation: i64) -> Result<()> {
-        self.with(|e| e.bind(generation))
-    }
-
-    /// The workspace was deactivated: stop everything.
-    #[napi]
-    pub fn fence_all(&self) -> Result<()> {
-        self.with(codemcp_agents::Engine::fence_all)
-    }
-
-    /// Which providers the engine can serve, and how (interactive, and why unattended use is blocked).
-    #[napi]
-    pub fn readiness(&self) -> Result<String> {
-        let rt = self
-            .runtime
-            .lock()
-            .map_err(|_| Error::from_reason("runtime poisoned"))?;
-        let rt = rt
-            .as_ref()
-            .ok_or_else(|| Error::from_reason("engine closed"))?;
-        let g = self
-            .engine
-            .lock()
-            .map_err(|_| Error::from_reason("engine poisoned"))?;
-        let e = g
-            .as_ref()
-            .ok_or_else(|| Error::from_reason("engine closed"))?;
-        Ok(rt.block_on(e.readiness()).to_string())
-    }
-
-    /// Stops all agents and releases the database and the runtime.
-    #[napi]
-    pub fn close(&self) {
-        if let Ok(mut g) = self.engine.lock()
-            && let Some(e) = g.take()
-        {
-            e.shutdown();
-        }
-        if let Ok(mut r) = self.runtime.lock()
-            && let Some(rt) = r.take()
-        {
-            rt.shutdown_timeout(std::time::Duration::from_secs(5));
-        }
     }
 }
 

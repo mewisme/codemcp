@@ -1,7 +1,8 @@
-//! Notifications. Sources are the gateway's own authoritative state (leases, pending approvals, the audit trail, managed
-//! agents), sampled by a watcher; nothing is invented. The text is a short, sanitized summary. A delivery status
+//! Notifications. Sources are the gateway's own authoritative state (leases, pending approvals, the audit trail,
+//! subagent runs), sampled by a watcher; nothing is invented. The text is a short, sanitized summary. A delivery status
 //! means "Telegram's API accepted the message" at best; Telegram never tells us a human read it.
 
+use super::ui::{L, run_name, run_state};
 use super::{TelegramManager, now_ms, registry};
 use codemcp_telegram::api::ApiError;
 use codemcp_telegram::format;
@@ -26,7 +27,8 @@ pub(crate) struct WatchState {
     windows: usize,
     approvals: HashSet<String>,
     audit_seq: u64,
-    agents: HashMap<String, String>,
+    /// The state of each subagent run, by run id.
+    runs: HashMap<String, String>,
     last_batch_ms: i64,
 }
 
@@ -44,6 +46,14 @@ pub(crate) struct Failure {
     pub reason: String,
 }
 
+/// One subagent run as a sample saw it.
+pub(crate) struct RunSeen {
+    pub id: String,
+    /// The title its caller gave it.
+    pub title: Option<String>,
+    pub state: String,
+}
+
 /// One sample of the gateway, taken by [`crate::hub::Hub::telegram_probe`].
 pub(crate) struct Probe {
     pub lease_active: bool,
@@ -53,7 +63,7 @@ pub(crate) struct Probe {
     pub approvals: Vec<(String, String, String)>,
     pub failures: Vec<Failure>,
     pub audit_seq: u64,
-    pub agents: Vec<(String, String)>,
+    pub runs: Vec<RunSeen>,
 }
 
 /// Wording at the three detail levels.
@@ -109,6 +119,24 @@ impl Msg {
             en: Text::keyed(false, key, args),
             vi: Text::keyed(true, key, args),
         }
+    }
+}
+
+/// The notification of a run that is in another state than before.
+fn run_msg(r: &RunSeen) -> Msg {
+    let name = run_name(r.title.as_deref(), &r.id, 80);
+    let text = |vi: bool| {
+        // The name goes in last, so that a marker inside a title stays text.
+        let state = run_state(L { vi }, &r.state).1;
+        Text::keyed(
+            vi,
+            "notice.subagent_run",
+            &[("state", state), ("name", &name)],
+        )
+    };
+    Msg {
+        en: text(false),
+        vi: text(true),
     }
 }
 
@@ -341,18 +369,12 @@ impl TelegramManager {
                 }
             }
             w.audit_seq = w.audit_seq.max(p.audit_seq);
-            for (id, state) in &p.agents {
-                if !first && w.agents.get(id).is_some_and(|old| old != state) {
-                    out.push((
-                        "agent.task",
-                        Msg::keyed(
-                            "notice.agent_task",
-                            &[("id", &clip(id, 24)), ("state", &clip(state, 24))],
-                        ),
-                    ));
+            for r in &p.runs {
+                if !first && w.runs.get(&r.id).is_some_and(|old| *old != r.state) {
+                    out.push(("agent.task", run_msg(r)));
                 }
             }
-            w.agents = p.agents.iter().cloned().collect();
+            w.runs = p.runs.into_iter().map(|r| (r.id, r.state)).collect();
             w.primed = true;
         }
         for (id, t) in out {
@@ -489,5 +511,25 @@ impl TelegramManager {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_run_notice_names_the_run_and_its_state_in_both_languages() {
+        let msg = run_msg(&RunSeen {
+            id: "sub-0123456789abcdef0123456789abcdef".into(),
+            title: Some("Read {state}".into()),
+            state: "unknown".into(),
+        });
+        assert_eq!(
+            msg.en.standard,
+            "Subagent run Read {state} (…89abcdef): unknown: the outcome of a call could not be verified"
+        );
+        assert!(msg.vi.standard.contains("không thể xác minh"));
+        assert!(!msg.en.minimal.contains("89abcdef"));
     }
 }

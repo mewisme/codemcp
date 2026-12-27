@@ -98,7 +98,7 @@ impl AdapterStatus {
     }
 }
 
-/// Boxed future (the provider trait is object-safe without extra crates).
+/// Boxed future (the name resolver is a plain function value without extra crates).
 pub type BoxFut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 pub(crate) fn camoufox_capabilities(available: Cap) -> Capabilities {

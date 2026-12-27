@@ -645,3 +645,101 @@ async fn reconciling_drops_unproven_host_resources_only_on_the_acknowledgement()
     assert_eq!(b["canDeactivate"], true, "{b}");
     g.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_subagent_run_is_a_row_that_is_stopped_on_request_and_never_blocks() {
+    use crate::support::{
+        Double, KEY_A, Reply, enable_subagents, harness, is_error, start_run, text,
+    };
+    let api = Double::start(vec![Reply::Hang, Reply::Hang]).await;
+    let h = harness("ops-subagent").await;
+    enable_subagents(&h, &[("alpha", &api, KEY_A)], &["read", "write"]).await;
+    h.ipc("subagent.configure", json!({"patch": {"maxRunning": 1}}))
+        .await;
+    let m = h.local_mcp().init().await;
+    let mut ids = Vec::new();
+    for title in ["First", "Second"] {
+        let extra = json!({"title": title, "scopes": ["read", "write"]});
+        let (r, id) = start_run(&m, "The secret task text", extra).await;
+        assert!(!is_error(&r), "{}", text(&r));
+        ids.push(id);
+    }
+    let rows = async || {
+        let l = h.ipc("operations.list", json!({"kind": "subagent"})).await;
+        assert!(!l.to_string().contains("secret task text"), "{l}");
+        items(&l)
+    };
+    let listed = rows().await;
+    assert_eq!(listed.len(), 2, "{listed:?}");
+    for (id, title, state) in [
+        (&ids[0], "First", "running"),
+        (&ids[1], "Second", "pending"),
+    ] {
+        let v = listed.iter().find(|v| v["id"] == id.as_str()).unwrap();
+        assert_eq!((&v["summary"], &v["state"]), (&json!(title), &json!(state)));
+        assert_eq!(
+            (&v["tool"], &v["principal"]),
+            (&json!("subagent_start"), &json!("local-token"))
+        );
+        assert_eq!(
+            (&v["blocking"], &v["cancellable"]),
+            (&json!(false), &json!(true))
+        );
+    }
+    let b = h.ipc("operations.blockers", json!({})).await;
+    assert_eq!(b["canDeactivate"], true, "{b}");
+
+    // Only the window that holds the workspace stops one.
+    let other = Client::connect(&h.dir, "wb", ok_responder()).await;
+    let denied = other
+        .request("operations.stop", json!({"id": ids[1]}))
+        .await;
+    assert!(denied.error.is_some());
+    h.ipc("operations.stop", json!({"id": ids[1]})).await;
+    assert_eq!(h.wait_end(&ids[1]).await["state"], "cancelled");
+    let listed = rows().await;
+    assert_eq!(listed.len(), 1, "a run that ended is no operation");
+    assert_eq!(listed[0]["id"], ids[0].as_str());
+
+    // A call the run dispatched is a row of its own, and blocks like any other call.
+    h.log.silent.lock().unwrap().push("write_file".to_owned());
+    let call = tokio::spawn({
+        let (service, id) = (h.running.hub.subagents.clone(), ids[0].clone());
+        async move {
+            service
+                .call_as(&id, "write_file", json!({"path": "a", "content": "x"}))
+                .await
+        }
+    });
+    eventually(|| h.log.count("write_file") == 1, "the write to be sent").await;
+    let b = h.ipc("operations.blockers", json!({})).await;
+    let blockers = b["blockers"].as_array().unwrap();
+    assert_eq!(blockers.len(), 1, "{b}");
+    assert_eq!(
+        (&blockers[0]["kind"], &blockers[0]["tool"]),
+        (&json!("call"), &json!("write_file"))
+    );
+    call.abort();
+    h.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_deactivation_goes_through_with_a_run_going_and_interrupts_it() {
+    use crate::support::{Double, KEY_A, Reply, enable_subagents, harness, start_run};
+    let api = Double::start(vec![Reply::Hang]).await;
+    let h = harness("ops-subagent-off").await;
+    enable_subagents(&h, &[("alpha", &api, KEY_A)], &["read"]).await;
+    let m = h.local_mcp().init().await;
+    let (_, id) = start_run(&m, "Read", json!({})).await;
+    assert_eq!(h.run(&id).await["state"], "running");
+    let generation = h.running.hub.lease().unwrap().generation;
+    h.ipc("coordinator.deactivate", json!({"generation": generation}))
+        .await;
+    let v = h.wait_end(&id).await;
+    assert_eq!(
+        (v["state"].as_str(), v["reason"].as_str()),
+        (Some("interrupted"), Some("workspace_changed")),
+        "{v}"
+    );
+    h.shutdown().await;
+}

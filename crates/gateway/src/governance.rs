@@ -35,7 +35,7 @@ pub fn is_plan_tool_without_prompt(tool: &str) -> bool {
 pub fn is_own_stop(tool: &str) -> bool {
     matches!(
         tool,
-        "agent_cancel"
+        "subagent_cancel"
             | "browser_close"
             | "browser_close_tab"
             | "process_cancel"
@@ -167,26 +167,21 @@ fn code_bearing_path(path: &str) -> bool {
         || segs.last().is_some_and(|f| FILES.contains(f))
 }
 
-/// What the approval of an unattended managed agent may say about the backend it runs on. An unattended agent works
-/// without a person at the keyboard, so the owner's prompt is the only place that shows where the task goes.
-pub trait UnattendedReview {
-    /// The backend's own lines of the prompt, or `None` when the backend is unknown or cannot be described to the
-    /// owner: such a spawn is refused, never shown as an ordinary chat task.
-    fn review_lines(&self, backend: &str, args: &Value) -> Option<Vec<String>>;
+/// Says where the task of a `subagent_start` goes, for the owner who decides about it.
+pub trait SubagentReview {
+    /// The owner's lines, `None` when no model can be named: the call is then refused, never shown with a guess.
+    fn review_lines(&self, args: &Value) -> Option<Vec<String>>;
 }
 
-/// No managed agent backend exists (the managed runtime is not installed): every unattended spawn is refused.
-pub struct NoBackends;
-
-impl UnattendedReview for NoBackends {
-    fn review_lines(&self, _backend: &str, _args: &Value) -> Option<Vec<String>> {
-        None
+impl SubagentReview for crate::subagent::SubagentService {
+    fn review_lines(&self, args: &Value) -> Option<Vec<String>> {
+        self.review_lines(args)
     }
 }
 
 /// Refuses calls whose approval prompt could not show everything that matters. The prompt is the user's only view of
 /// what "Allow" does, so a call that cannot be shown completely is not asked about at all.
-pub fn review(tool: &str, args: &Value, backends: &dyn UnattendedReview) -> Result<(), String> {
+pub fn review(tool: &str, args: &Value, subagents: &dyn SubagentReview) -> Result<(), String> {
     let s = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("");
     let fits = |what: &str, v: &str, max: usize| -> Result<(), String> {
         if v.chars().count() > max {
@@ -283,8 +278,6 @@ pub fn review(tool: &str, args: &Value, backends: &dyn UnattendedReview) -> Resu
         }
         "browser_type" => fits("the text", s("text"), 300),
         "browser_open" => fits("the URL", s("url"), 2048),
-        "agent_send" | "agent_revive" => fits("the message", s("message"), 1500),
-        "review_assist" => fits("the focus", s("focus"), 500),
         "experiment_prepare" => {
             fits("the command", s("command"), 1500)?;
             fits("the name", s("name"), 60)?;
@@ -294,23 +287,26 @@ pub fn review(tool: &str, args: &Value, backends: &dyn UnattendedReview) -> Resu
             Ok(())
         }
         "experiment_run" => fits("the patch", s("patch"), 6000),
-        "agent_spawn" if s("automation") == "unattended" => {
-            // An autonomous agent works without a person at the keyboard: its whole task and where it goes are
-            // shown to the owner, so a backend that cannot be described, or a task that does not fit, is refused.
-            fits("the backend name", s("backend"), 64)?;
-            if backends.review_lines(s("backend"), args).is_none() {
-                return Err(format!(
-                    "\"{}\" is not a managed agent backend of this CodeMCP, so an unattended agent cannot be started on it",
-                    s("backend")
-                ));
+        "subagent_start" => {
+            // It works without a person at the keyboard: its whole task and where it goes are shown to the owner, so a
+            // task that cannot be routed or does not fit is refused.
+            if subagents.review_lines(args).is_none() {
+                return Err(
+                    "no model can take this task, so it cannot be shown for approval".to_owned(),
+                );
             }
             // The restrictions are shown in full; a policy that cannot be parsed or shown completely is refused.
-            if let Some(p) = crate::managed_authority::parse_policy(args).map_err(|e| e.message)? {
+            if let Some(p) =
+                crate::subagent::authority::parse_policy(args).map_err(|e| e.message)?
+            {
                 fits("the policy", &p.summary(), 3000)?;
             }
-            fits("the task prompt", s("prompt"), 4000)
+            fits("the title", s("title"), 80)?;
+            if s("title").chars().any(char::is_control) {
+                return Err("the title must be one line of plain text".to_owned());
+            }
+            fits("the task", s("task"), 4000)
         }
-        "agent_spawn" => Ok(()),
         t if t.starts_with("browser_") => crate::browser_tools::review(t, args),
         _ => Ok(()),
     }
@@ -539,12 +535,7 @@ pub fn grant_label(tool: &str, args: &Value) -> Option<&'static str> {
         }
         "rename_path" if code_bearing_path(path("from")) || code_bearing_path(path("to")) => None,
         "rename_path" => Some("Allow this rename for the session"),
-        "agent_spawn" if args.get("automation").and_then(Value::as_str) == Some("unattended") => {
-            None
-        }
-        "agent_spawn" => Some("Allow chat tasks for this provider for the session"),
-        "agent_send" => Some("Allow messages to this task for the session"),
-        "agent_revive" | "review_assist" | "experiment_prepare" | "experiment_run" => None,
+        "subagent_start" | "experiment_prepare" | "experiment_run" => None,
         // A persisted profile, a mode override or main-world access is never covered by a grant for a plain site visit.
         "browser_open"
             if ["profileId", "headless", "mainWorld"]
@@ -572,8 +563,6 @@ fn grant_scope(tool: &str, args: &Value) -> String {
             args_hash(&json!([g("path"), g("root")]))
         }
         "rename_path" => args_hash(&json!([g("from"), g("to"), g("root")])),
-        "agent_spawn" => args_hash(&json!([g("backend"), g("automation")])),
-        "agent_send" => args_hash(&json!([g("agentId")])),
         "browser_click" => args_hash(&json!([g("sessionId")])),
         "browser_open" | "browser_navigate" | "browser_new_tab" => {
             let url = args
@@ -612,8 +601,8 @@ fn grant_scope(tool: &str, args: &Value) -> String {
 
 /// Human-readable facts shown in the approval prompt, built from the validated arguments (never from free text the
 /// caller controls beyond the arguments themselves).
-pub fn summary(tool: &str, args: &Value, backends: &dyn UnattendedReview) -> Vec<String> {
-    summary_raw(tool, args, backends)
+pub fn summary(tool: &str, args: &Value, subagents: &dyn SubagentReview) -> Vec<String> {
+    summary_raw(tool, args, subagents)
         .iter()
         .map(|l| escape_display(l))
         .collect()
@@ -642,7 +631,7 @@ fn session_line(args: &Value) -> Option<String> {
     })
 }
 
-fn summary_raw(tool: &str, args: &Value, backends: &dyn UnattendedReview) -> Vec<String> {
+fn summary_raw(tool: &str, args: &Value, subagents: &dyn SubagentReview) -> Vec<String> {
     let s = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("");
     let root = args.get("root").and_then(Value::as_u64).unwrap_or(0);
     match tool {
@@ -856,62 +845,36 @@ fn summary_raw(tool: &str, args: &Value, backends: &dyn UnattendedReview) -> Vec
             format!("Delete work plan {}", s("planId")),
             "Removes every revision, the ledger, comments and progress of the plan from the private plan store.".to_owned(),
         ],
-        "agent_spawn" if s("automation") == "unattended" => {
-            let provider = s("backend");
+        "subagent_start" => {
             let scopes = args
                 .get("scopes")
                 .and_then(Value::as_array)
                 .map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "))
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| "read".to_owned());
-            match backends.review_lines(provider, args) {
-                Some(own) => {
-                    // One item per line: "Label: value" is a row, "Label:\nbody" a block, anything else a paragraph.
-                    let mut lines = vec![
-                        format!(
-                            "Start an AUTONOMOUS managed agent on {provider}. It works without a person at the keyboard."
-                        ),
-                        format!("Tool scopes: {scopes}"),
-                        "Execute and network scopes give it your own rights for those tools (commands, processes, tests, web access).".to_owned(),
-                        format!("Task (sent to {provider}):\n{}", s("prompt")),
-                    ];
-                    // `review` already refused an unparsable policy; a missing one is shown as such.
-                    let restrictions = match crate::managed_authority::parse_policy(args) {
-                        Ok(Some(p)) => format!(
-                            "Restrictions enforced by CodeMCP on every call this agent makes (a parent agent's own restrictions narrow them further):\n{}",
-                            p.summary()
-                        ),
-                        _ => "Restrictions: none beyond the scopes above".to_owned(),
-                    };
-                    lines.push(restrictions);
-                    if let Some(fail) = args.get("failover").and_then(Value::as_array) {
-                        let ids: Vec<&str> = fail.iter().filter_map(Value::as_str).collect();
-                        if !ids.is_empty() {
-                            lines.push(format!(
-                                "If an attempt fails, the same task is retried, one attempt per backend, on: {}.",
-                                ids.join(", ")
-                            ));
-                        }
-                    }
-                    lines.extend(own);
-                    lines
-                }
-                // `review` refuses this call before it is ever asked about; if it is shown anyway it says so and
-                // never looks like an ordinary chat task.
-                None => vec![format!(
-                    "REFUSED: \"{provider}\" is not a managed agent backend of this CodeMCP; no unattended agent is started on it."
-                )],
+            // One item per line: "Label: value" is a row, "Label:\nbody" a block, anything else a paragraph.
+            let mut lines = vec![
+                "Start a subagent. It works on the task without a person at the keyboard.".to_owned(),
+                format!("Tool scopes: {scopes}"),
+                "Execute and network scopes give it the rights of the client that starts it for those tools (commands, processes, tests, web access).".to_owned(),
+                format!("Task:\n{}", s("task")),
+            ];
+            if !s("title").is_empty() {
+                lines.insert(1, format!("Title: {}", s("title")));
             }
+            // `review` already refused an unparsable policy; a missing one is shown as such.
+            lines.push(match crate::subagent::authority::parse_policy(args) {
+                Ok(Some(p)) => format!(
+                    "Restrictions enforced by CodeMCP on every call it makes:\n{}",
+                    p.summary()
+                ),
+                _ => "Restrictions: none beyond the scopes above".to_owned(),
+            });
+            lines.extend(subagents.review_lines(args).unwrap_or_else(|| {
+                vec!["REFUSED: no model can take this task; nothing is started.".to_owned()]
+            }));
+            lines
         }
-        "agent_spawn" => vec![
-            format!(
-                "Create a chat task for {} ({}): {}",
-                s("backend"),
-                if s("automation") == "unattended" { "unattended: refused by the provider's terms" } else { "you send it, in a private chat" },
-                head_tail(s("prompt"), 700)
-            ),
-            "Nothing is sent by CodeMCP. The prompt only leaves this machine if YOU send it in the provider's chat; the reply is untrusted text with no authority.".to_owned(),
-        ],
         "browser_open" => {
             let u = if s("url").is_empty() {
                 "(blank page)"
@@ -967,11 +930,6 @@ fn summary_raw(tool: &str, args: &Value, backends: &dyn UnattendedReview) -> Vec
                 "Without pressing Enter.".to_owned()
             },
         ],
-        "agent_send" => vec![format!("Queue for task {}: {}", s("agentId"), s("message"))],
-        "agent_revive" => vec![
-            format!("Start a NEW conversation for task {} from: {}", s("agentId"), s("message")),
-            "The earlier chat cannot be resumed and its prompt is not resubmitted.".to_owned(),
-        ],
         "experiment_prepare" => vec![
             format!("Prepare experiment {}: run `{}` repeatedly and read the metric {}", s("name"), s("command"), args.get("metric").map(|m| m["name"].to_string()).unwrap_or_default()),
             format!("It will run in an isolated copy of the workspace; permitted patch paths: {}", args.get("permittedPaths").map(Value::to_string).unwrap_or_else(|| "any non-credential path".to_owned())),
@@ -980,10 +938,6 @@ fn summary_raw(tool: &str, args: &Value, backends: &dyn UnattendedReview) -> Vec
         "experiment_run" => vec![
             format!("Run label {} of experiment {}: executes the command approved for the experiment in its isolated copy", s("label"), s("experimentId")),
             if s("patch").is_empty() { "No patch: the baseline is measured.".to_owned() } else { format!("The candidate patch is applied to the copy first and the patched code runs:\n{}", s("patch")) },
-        ],
-        "review_assist" => vec![
-            format!("Create a chat task for {} that asks for a review of {}", s("backend"), s("reviewId")),
-            "The (masked) diff becomes the prompt YOU would send in the provider's private chat; nothing is sent by CodeMCP and the reply is untrusted text.".to_owned(),
         ],
         "rename_path" => vec![
             format!("From: {}", s("from")),
@@ -1259,128 +1213,61 @@ pub fn audit_args_fingerprint(args: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::managed::backends::BackendRegistry;
-    use crate::managed::backends::testing::Fake;
-    use std::sync::Arc;
 
-    /// Tools other than an unattended managed spawn need no backend to be described.
+    /// Stands in for the service: the lines about where a task goes, or no route.
+    struct Routed(Option<&'static str>);
+
+    impl SubagentReview for Routed {
+        fn review_lines(&self, _args: &Value) -> Option<Vec<String>> {
+            self.0.map(|l| vec![l.to_owned()])
+        }
+    }
+
+    /// Only `subagent_start` is described by the service.
     fn review(tool: &str, args: &Value) -> Result<(), String> {
-        super::review(tool, args, &NoBackends)
+        super::review(tool, args, &Routed(None))
     }
 
     /// See [`review`].
     fn summary(tool: &str, args: &Value) -> Vec<String> {
-        super::summary(tool, args, &NoBackends)
-    }
-
-    fn registry_of(backends: Vec<Fake>) -> BackendRegistry {
-        let mut r = BackendRegistry::new();
-        for b in backends {
-            r.register(Arc::new(b));
-        }
-        r
-    }
-
-    fn unattended(provider: &str, prompt: &str) -> Value {
-        json!({"backend": provider, "automation": "unattended", "prompt": prompt, "scopes": ["read", "execute"]})
+        super::summary(tool, args, &Routed(None))
     }
 
     #[test]
-    fn an_unattended_spawn_on_an_unknown_backend_is_refused_never_shown_as_a_chat_task() {
-        let args = unattended("nowhere-web", "do it");
-        let none = super::review("agent_spawn", &args, &NoBackends);
-        assert!(none.is_err(), "no backend registered");
-        let reg = registry_of(vec![Fake {
-            id: "fake-web",
-            review: Some(vec!["fake line".to_owned()]),
-        }]);
-        let err = super::review("agent_spawn", &args, &reg).unwrap_err();
-        assert!(err.contains("nowhere-web"), "{err}");
-        let shown = super::summary("agent_spawn", &args, &reg).join(" ");
-        assert!(
-            shown.contains("REFUSED") && !shown.contains("Nothing is sent by CodeMCP"),
-            "{shown}"
-        );
-        // A backend that cannot describe itself to the owner is unknown too.
-        let mute = registry_of(vec![Fake {
-            id: "mute-web",
-            review: None,
-        }]);
-        assert!(super::review("agent_spawn", &unattended("mute-web", "x"), &mute).is_err());
-        // The empty provider is no backend.
-        assert!(super::review("agent_spawn", &unattended("", "x"), &reg).is_err());
-    }
-
-    #[test]
-    fn a_second_unattended_backend_gets_the_autonomous_prompt_with_scopes_and_the_whole_task() {
-        let reg = registry_of(vec![Fake {
-            id: "fake-web",
-            review: Some(vec!["Where it runs: the fake test double.".to_owned()]),
-        }]);
+    fn a_subagent_is_shown_with_its_whole_task_scopes_and_destination() {
+        let to = Routed(Some("Runs on a model API: sent to api.example.com."));
         let task = "Refactor the parser.\nThen run the tests.";
-        let args = unattended("fake-web", task);
-        super::review("agent_spawn", &args, &reg).expect("a described backend is asked about");
-        let shown = super::summary("agent_spawn", &args, &reg).join("\n");
-        assert!(shown.contains("AUTONOMOUS"), "{shown}");
-        assert!(shown.contains("fake-web"), "{shown}");
-        assert!(shown.contains("Tool scopes: read, execute"), "{shown}");
-        assert!(shown.contains(task), "the whole task is shown: {shown}");
-        assert!(
-            shown.contains("Where it runs: the fake test double."),
-            "{shown}"
-        );
-        assert!(!shown.contains("Nothing is sent by CodeMCP"), "{shown}");
-        // The default scope is stated too.
-        let no_scopes = json!({"backend": "fake-web", "automation": "unattended", "prompt": "x"});
-        assert!(
-            super::summary("agent_spawn", &no_scopes, &reg)
-                .join(" ")
-                .contains("Tool scopes: read")
-        );
-        // Never covered by a session grant, whichever backend it is.
-        assert!(grant_label("agent_spawn", &args).is_none());
-        assert!(grant_label("agent_spawn", &unattended("nowhere-web", "x")).is_none());
-    }
-
-    #[test]
-    fn an_unattended_task_that_does_not_fit_the_prompt_is_refused() {
-        let reg = registry_of(vec![Fake {
-            id: "fake-web",
-            review: Some(Vec::new()),
-        }]);
-        let at_limit = unattended("fake-web", &"p".repeat(4000));
-        assert!(super::review("agent_spawn", &at_limit, &reg).is_ok());
-        let over = unattended("fake-web", &"p".repeat(4001));
-        let err = super::review("agent_spawn", &over, &reg).unwrap_err();
-        assert!(err.contains("task prompt") && err.contains("4000"), "{err}");
-        let hidden = unattended("fake-web", "ok\u{202E}evil");
-        assert!(super::review("agent_spawn", &hidden, &reg).is_err());
-    }
-
-    #[test]
-    fn the_chatgpt_backend_keeps_its_autonomous_wording() {
-        use crate::managed::backends::web::{Seams, SiteProfile, WebBackend};
-        let dir = std::env::temp_dir().join(format!("cm-gov-chatgpt-{}", std::process::id()));
-        let mut reg = BackendRegistry::new();
-        reg.register(WebBackend::open(
-            SiteProfile::chatgpt(),
-            std::sync::Weak::new(),
-            &dir,
-            Seams::default(),
-        ));
-        let args = unattended("chatgpt-web", "Summarise the module");
-        super::review("agent_spawn", &args, &reg).unwrap();
-        let shown = super::summary("agent_spawn", &args, &reg).join("\n");
+        let args = json!({"task": task, "title": "Parser", "scopes": ["read", "execute"], "policy": {"tools": {"deny": ["write_file"]}}});
+        super::review("subagent_start", &args, &to).unwrap();
+        let shown = super::summary("subagent_start", &args, &to).join("\n");
         for needle in [
-            "Start an AUTONOMOUS managed agent on chatgpt-web",
-            "without a person at the keyboard",
+            task,
+            "Title: Parser",
             "Tool scopes: read, execute",
-            "Summarise the module",
-            "real ChatGPT Temporary Chat",
-            "OpenAI's terms do not permit",
+            "api.example.com",
+            "write_file",
         ] {
             assert!(shown.contains(needle), "{needle}: {shown}");
         }
+        let plain = super::summary("subagent_start", &json!({"task": "x"}), &to).join("\n");
+        assert!(plain.contains("Tool scopes: read\n"), "{plain}");
+        // Every start is its own decision.
+        assert!(grant_label("subagent_start", &args).is_none());
+    }
+
+    #[test]
+    fn a_subagent_that_cannot_be_shown_completely_is_refused() {
+        let to = Routed(Some("somewhere"));
+        let task = |t: &str| json!({"task": t});
+        assert!(super::review("subagent_start", &task(&"p".repeat(4000)), &to).is_ok());
+        let err = super::review("subagent_start", &task(&"p".repeat(4001)), &to).unwrap_err();
+        assert!(err.contains("4000"), "{err}");
+        assert!(super::review("subagent_start", &task("ok\u{202E}evil"), &to).is_err());
+        let policy = json!({"task": "x", "policy": {"paths": {"read": ["../etc"]}}});
+        assert!(super::review("subagent_start", &policy, &to).is_err());
+        assert!(review("subagent_start", &task("x")).is_err(), "no route");
+        let shown = summary("subagent_start", &task("x")).join(" ");
+        assert!(shown.contains("REFUSED"), "{shown}");
     }
 
     fn env(tool: &str, cat: Category, args: Value, generation: u64) -> ExecutionEnvelope {
@@ -1649,37 +1536,6 @@ mod tests {
     #[test]
     fn grants_cannot_be_widened_by_changing_what_matters() {
         let g = Grants::default();
-        let chat = env(
-            "agent_spawn",
-            Category::Control,
-            json!({"prompt": "a", "backend": "chatgpt-web"}),
-            1,
-        );
-        g.grant(&chat);
-        assert!(g.covers(&env(
-            "agent_spawn",
-            Category::Control,
-            json!({"prompt": "other prompt", "backend": "chatgpt-web"}),
-            1
-        )));
-        assert!(
-            !g.covers(&env(
-                "agent_spawn",
-                Category::Control,
-                json!({"prompt": "a", "backend": "gemini-web"}),
-                1
-            )),
-            "a grant for one provider never covers another"
-        );
-        assert!(
-            !g.covers(&env(
-                "agent_spawn",
-                Category::Control,
-                json!({"prompt": "a", "backend": "chatgpt-web", "automation": "unattended"}),
-                1
-            )),
-            "a grant for interactive tasks never covers an unattended one"
-        );
         let site = env(
             "browser_navigate",
             Category::Network,
@@ -1772,7 +1628,6 @@ mod tests {
         );
         assert!(review("run_command", &json!({"command": "ls -la && echo done"})).is_ok());
         assert!(review("browser_type", &json!({"text": "y".repeat(301)})).is_err());
-        assert!(review("agent_send", &json!({"message": "z".repeat(1501)})).is_err());
         let edits: Vec<_> = (0..11)
             .map(|_| json!({"oldText": "a", "newText": "b"}))
             .collect();
@@ -1787,22 +1642,9 @@ mod tests {
             )
             .is_err()
         );
-        assert!(
-            review(
-                "agent_spawn",
-                &json!({"backend": "chatgpt-web", "prompt": "p".repeat(10_000)})
-            )
-            .is_ok(),
-            "long prompts are shown head and tail with a note: the person sees all of it before sending"
-        );
         // what is shown carries no invisible characters, and omissions are stated
         let shown = summary("run_command", &json!({"command": "a\u{200B}b"}));
         assert!(shown[0].contains("⟦U+200B⟧"));
-        let read = summary(
-            "agent_spawn",
-            &json!({"backend": "chatgpt-web", "prompt": "p".repeat(5000)}),
-        );
-        assert!(read[0].contains("characters not shown"));
         let w = summary(
             "write_file",
             &json!({"path": ".git/hooks/pre-commit", "content": "c".repeat(2000)}),
@@ -1976,17 +1818,14 @@ mod tests {
     }
 
     #[test]
-    fn reviving_agents_is_approved_each_time_and_chat_tasks_are_granted_per_provider() {
-        for tool in [
-            "agent_revive",
-            "review_assist",
-            "experiment_prepare",
-            "experiment_run",
-        ] {
+    fn some_starts_are_approved_each_time_and_a_url_is_shown_whole() {
+        for tool in ["subagent_start", "experiment_prepare", "experiment_run"] {
             assert!(needs_approval(Category::Control, tool), "{tool}");
             assert!(grant_label(tool, &json!({})).is_none(), "{tool}");
         }
-        assert!(!needs_approval(Category::Control, "experiment_cancel"));
+        for tool in ["experiment_cancel", "subagent_cancel"] {
+            assert!(!needs_approval(Category::Control, tool), "{tool}");
+        }
         assert!(review("experiment_run", &json!({"patch": "x".repeat(6001)})).is_err());
         // A long browser URL is shown to the last character, or refused: never clipped in the prompt.
         let tail = "TAIL-MARKER";
@@ -2005,27 +1844,6 @@ mod tests {
                 "{tool}"
             );
         }
-        let a = json!({"backend": "chatgpt-web", "prompt": "x"});
-        let b = json!({"backend": "gemini-web", "prompt": "x"});
-        assert_ne!(
-            grant_scope("agent_spawn", &a),
-            grant_scope("agent_spawn", &b)
-        );
-        let shown = summary("agent_spawn", &a).join(" ");
-        assert!(
-            shown.contains("chatgpt-web") && shown.contains("Nothing is sent by CodeMCP"),
-            "{shown}"
-        );
-        let assist = summary(
-            "review_assist",
-            &json!({"reviewId": "r1", "backend": "chatgpt-web"}),
-        )
-        .join(" ");
-        assert!(
-            assist.contains("chatgpt-web") && assist.contains("YOU would send"),
-            "{assist}"
-        );
-        assert!(review("agent_revive", &json!({"message": "z".repeat(1501)})).is_err());
     }
 
     /// A tripwire for the whole catalogue: a tool whose name says it changes, starts, installs or deletes something must

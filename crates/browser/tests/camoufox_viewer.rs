@@ -3,7 +3,7 @@
 #![allow(missing_docs)]
 
 use codemcp_browser::ScreencastOptions;
-use codemcp_browser::{BrowserError, Config, Manager, OpenSpec, ViewerInput};
+use codemcp_browser::{BrowserError, Config, Manager, OpenSpec, Tgt, ViewerInput};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -58,10 +58,7 @@ async fn a_person_watches_and_controls_a_headless_session() {
             owner: "agent",
             workspace: "w",
             generation: Some(1),
-            provider: None,
-            auth_profile: None,
             task_id: None,
-            allowed_origins: None,
             url: Some(&url),
         })
         .await
@@ -70,8 +67,10 @@ async fn a_person_watches_and_controls_a_headless_session() {
     let eval = |expr: &'static str| {
         let (m, id) = (m.clone(), id.clone());
         async move {
-            m.evaluate_value("agent", Some(1), &id, expr, Duration::from_secs(10), 4096)
+            let t = Tgt::new("agent", Some(1), &id);
+            m.evaluate(&t, expr, Duration::from_secs(10), false)
                 .await
+                .map(|r| r["value"].clone())
         }
     };
 

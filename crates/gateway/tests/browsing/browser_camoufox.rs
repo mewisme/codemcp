@@ -517,7 +517,7 @@ async fn profiles_flow(exe: String) {
         json!([])
     );
 
-    // A managed-agent profile is never listed to a client and cannot be addressed or granted.
+    // A profile that does not exist cannot be granted.
     let list = w.request("profiles.list", json!({})).await.payload;
     assert_eq!(list["profiles"].as_array().unwrap().len(), 1);
     let bad_grant = w
@@ -544,5 +544,65 @@ async fn profiles_flow(exe: String) {
         w.request("profiles.list", json!({})).await.payload["profiles"],
         json!([])
     );
+    g.shutdown().await;
+}
+
+/// Earlier releases signed their web agents in with a profile of its own kind. It may still be there, with sign-ins in it:
+/// no client reaches it and the owner can delete it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_leftover_sign_in_profile_is_out_of_reach_of_clients_and_the_owner_deletes_it() {
+    let dir = temp_state_dir("browser-cf-leftover");
+    let root = dir.join("browser-profiles");
+    let data = root.join("auth").join("managed-agents");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("cookies.sqlite"), "sign-in").unwrap();
+    std::fs::create_dir_all(root.join("profiles")).unwrap();
+    std::fs::write(
+        root.join("profiles").join("index.json"),
+        json!({"version": 1, "profiles": [{
+            "id": "pm_old", "kind": "managed-agent", "label": "managed-agents", "dir": "auth/managed-agents",
+            "headless": true, "allowModeOverride": false, "createdMs": 1, "grants": ["local-token"],
+        }]})
+        .to_string(),
+    )
+    .unwrap();
+    let g = start(cfg(&dir)).await.unwrap();
+    let (r, _) = window();
+    let w = Client::connect(&dir, "wa", r).await;
+    w.register("/proj/a").await;
+    w.activate().await;
+    let m = endpoint_of(&dir);
+    let listed = tool(&m, "browser_list", json!({})).await;
+    assert_eq!(listed["structuredContent"]["profiles"], json!([]));
+    let open = tool(
+        &m,
+        "browser_open",
+        json!({"url": "about:blank", "profileId": "pm_old"}),
+    )
+    .await;
+    assert_eq!(open["isError"], true, "{open}");
+    let grant = w
+        .request(
+            "profiles.grant",
+            json!({"profileId": "pm_old", "principal": "local-token"}),
+        )
+        .await;
+    assert!(grant.error.is_some());
+    let list = w.request("profiles.list", json!({})).await.payload;
+    assert_eq!(list["profiles"][0]["kind"], "managed-agent", "{list}");
+    let unconfirmed = w
+        .request("profiles.delete", json!({"profileId": "pm_old"}))
+        .await;
+    assert!(unconfirmed.error.is_some() && data.exists());
+    let del = w
+        .request(
+            "profiles.delete",
+            json!({"profileId": "pm_old", "confirm": true}),
+        )
+        .await;
+    assert!(del.error.is_none(), "{del:?}");
+    assert!(!data.exists(), "the sign-ins are gone from the disk");
+    let list = w.request("profiles.list", json!({})).await.payload;
+    assert_eq!(list["profiles"], json!([]));
     g.shutdown().await;
 }

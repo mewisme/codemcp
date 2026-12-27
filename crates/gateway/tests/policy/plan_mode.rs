@@ -1,18 +1,11 @@
-//! Plan mode through the REAL gateway: MCP dispatcher, HubBackend, permission mode, managed runtime. The window is the
-//! labelled double of `managed_support` (it answers `ui.approve` and `host.exec` and records both). What is under
+//! Plan mode through the REAL gateway: MCP dispatcher, HubBackend, permission mode, subagent service. The window is the
+//! labelled double of `support` (it answers `ui.approve` and `host.exec` and records both). What is under
 //! test is the session gate: who is restricted, who is not, and that the plan store never opens a prompt.
 #![allow(missing_docs, clippy::await_holding_lock)]
 
-use crate::managed_support::*;
+use crate::support::*;
 use codemcp_protocol::Category;
 use serde_json::json;
-use std::sync::atomic::Ordering;
-
-async fn setup(name: &'static str) -> (Harness, ScriptedSeam) {
-    let seam = ScriptedSeam::new();
-    let h = harness(Opts::new(name, seam.seams(fast_policy()))).await;
-    (h, seam)
-}
 
 fn denied(r: &serde_json::Value) -> bool {
     is_error(r) && r["result"]["structuredContent"]["error"]["code"] == "ApprovalDenied"
@@ -20,7 +13,7 @@ fn denied(r: &serde_json::Value) -> bool {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn only_the_planning_session_is_restricted_and_plan_tools_never_prompt() {
-    let (h, _seam) = setup("pm-sessions").await;
+    let h = harness("pm-sessions").await;
     let planner = h.local_mcp().init().await;
     let other = h.local_mcp().init().await;
 
@@ -113,7 +106,7 @@ async fn only_the_planning_session_is_restricted_and_plan_tools_never_prompt() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_stateless_connection_cannot_enter_plan_mode() {
-    let (h, _seam) = setup("pm-stateless").await;
+    let h = harness("pm-stateless").await;
     let stateless = h.local_mcp();
     let r = stateless.call("plan_mode_enter", json!({})).await;
     assert!(is_error(&r));
@@ -126,7 +119,7 @@ async fn a_stateless_connection_cannot_enter_plan_mode() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_store_only_carve_out_works_in_read_only_mode_and_never_widens_it() {
-    let (h, _seam) = setup("pm-readonly").await;
+    let h = harness("pm-readonly").await;
     let r = h
         .win
         .request("policy.set", json!({"mode": "read_only"}))
@@ -148,7 +141,7 @@ async fn the_store_only_carve_out_works_in_read_only_mode_and_never_widens_it() 
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_ingress_scopes_stay_authoritative() {
-    let (h, _seam) = setup("pm-scopes").await;
+    let h = harness("pm-scopes").await;
     let read_only = h
         .ingress_scoped("tunnel:ro", "openai-tunnel", Some(vec![Category::Read]))
         .await;
@@ -178,84 +171,88 @@ async fn the_ingress_scopes_stay_authoritative() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_planners_research_child_is_read_only_and_never_changes_a_plan() {
-    let (h, seam) = setup("pm-child").await;
+async fn a_planner_starts_read_only_runs_only_and_a_run_never_changes_a_plan() {
+    let api = Double::start(vec![Reply::Hang, Reply::Hang]).await;
+    let h = harness("pm-run").await;
+    enable_subagents(&h, &[("alpha", &api, KEY_A)], &["read", "write"]).await;
     let planner = h.local_mcp().init().await;
     assert!(!is_error(&planner.call("plan_mode_enter", json!({})).await));
-    // A planning session may only start read-only children.
-    let (r, _) = spawn_agent(
-        &planner,
-        "Write things",
-        json!({"scopes": ["read", "write"]}),
-    )
-    .await;
+    let (r, _) = start_run(&planner, "Write it", json!({"scopes": ["read", "write"]})).await;
     assert!(denied(&r), "{r}");
-    let child = spawn_and_claim(&h, &seam, &planner, 0, json!({"scopes": ["read"]})).await;
-    // The attested planner keeps writing plans while the child exists; a stranger session cannot.
-    assert!(!is_error(
-        &planner
-            .call(
-                "plan_update",
-                json!({"planId": "plan-000000000000", "expectedRevision": 1, "body": "x"})
-            )
-            .await
-    ));
-    // The child reads and reports; it cannot change a plan nor enter plan mode.
-    assert!(!is_error(
-        &child
-            .mcp
-            .call("read_file", json!({"path": "src/a.rs"}))
-            .await
-    ));
-    for tool in [
-        "plan_create",
-        "plan_update",
-        "plan_submit",
-        "plan_mode_enter",
+    assert!(h.log.prompts.lock().unwrap().is_empty(), "nobody was asked");
+    let (r, _) = start_run(&planner, "Read it", json!({})).await;
+    assert!(!is_error(&r), "{}", text(&r));
+    let (r, id) = start_run(&planner, "Read it too", json!({"scopes": ["read"]})).await;
+    assert!(!is_error(&r), "{}", text(&r));
+    // The planner follows its runs and goes on with its plan meanwhile.
+    for (tool, args) in [
+        ("subagent_get", json!({"runId": id})),
+        ("subagent_list", json!({})),
+        ("subagent_wait", json!({"runIds": [id], "timeoutMs": 1000})),
+        ("subagent_capacity", json!({})),
+        (
+            "plan_update",
+            json!({"planId": "plan-000000000000", "expectedRevision": 1, "body": "x"}),
+        ),
     ] {
-        let r = child.mcp.call(tool, json!({"title": "T", "body": "x", "planId": "plan-000000000000", "expectedRevision": 1, "expectedLedgerVersion": 1})).await;
-        assert!(is_error(&r), "{tool}: {r}");
+        let r = planner.call(tool, args).await;
+        assert!(!is_error(&r), "{tool}: {}", text(&r));
+    }
+    // The run reads; it cannot change a plan nor enter plan mode.
+    let service = h.running.hub.subagents.clone();
+    service
+        .call_as(&id, "read_file", json!({"path": "src/a.rs"}))
+        .await
+        .unwrap();
+    for (tool, args) in [
+        ("plan_create", json!({"title": "T", "body": "x"})),
+        (
+            "plan_update",
+            json!({"planId": "plan-000000000000", "expectedRevision": 1, "body": "x"}),
+        ),
+        (
+            "plan_submit",
+            json!({"planId": "plan-000000000000", "expectedRevision": 1, "expectedLedgerVersion": 1}),
+        ),
+        ("plan_mode_enter", json!({})),
+    ] {
+        let e = service.call_as(&id, tool, args).await.unwrap_err();
+        assert!(e.contains("not available to a subagent"), "{tool}: {e}");
     }
     assert_eq!(h.log.count("plan_create"), 0);
     assert_eq!(h.log.count("plan_submit"), 0);
-    h.allow.store(true, Ordering::SeqCst);
+    assert_eq!(h.log.count("plan_update"), 1, "the planner's own");
+    let r = planner.call("subagent_cancel", json!({"runId": id})).await;
+    assert!(!is_error(&r), "{}", text(&r));
     h.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn during_a_claim_window_an_unattested_session_cannot_change_plans_until_the_owner_enrolls_it()
- {
-    let (h, seam) = setup("pm-claim").await;
-    let parent = h.local_mcp().init().await;
-    let stranger = h.local_mcp().init().await;
-    let (r, id) = spawn_agent(&parent, "Summarise", json!({})).await;
+async fn a_run_keeps_no_plan_state_and_what_it_was_given_before_plan_mode() {
+    let api = Double::start(vec![Reply::Hang]).await;
+    let h = harness("pm-run-state").await;
+    enable_subagents(&h, &[("alpha", &api, KEY_A)], &["read", "write"]).await;
+    let session = h.local_mcp().init().await;
+    let (r, id) = start_run(&session, "Write it", json!({"scopes": ["read", "write"]})).await;
     assert!(!is_error(&r), "{}", text(&r));
-    // Nobody has claimed yet: the stranger could be that child.
-    let r = stranger
-        .call("plan_create", json!({"title": "T", "body": "# Goal"}))
-        .await;
-    assert!(denied(&r), "{r}");
-    assert!(denied(&stranger.call("plan_mode_enter", json!({})).await));
-    assert_eq!(h.log.count("plan_create"), 0);
-    // Reads are not gated.
-    assert!(!is_error(&stranger.call("plan_list", json!({})).await));
-    // The owner sees the refused session and enrolls it.
+    assert!(!is_error(&session.call("plan_mode_enter", json!({})).await));
+    let write = json!({"path": "a.txt", "content": "x"});
+    assert!(denied(&session.call("write_file", write.clone()).await));
+    // The run was approved with write scope before; every write of it is still asked about.
+    let asked = h.log.prompts.lock().unwrap().len();
+    h.running
+        .hub
+        .subagents
+        .call_as(&id, "write_file", write)
+        .await
+        .unwrap();
+    assert_eq!(h.log.prompts.lock().unwrap().len(), asked + 1);
+    assert_eq!(h.log.count("write_file"), 1);
     let listed = h.ipc("plansession.list", json!({})).await;
-    let row = listed["sessions"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|s| s["state"] == "awaiting-enrollment")
-        .expect("the refused session is offered for enrollment")
-        .clone();
-    let done = h
-        .ipc("plansession.enroll", json!({"handle": row["handle"]}))
-        .await;
-    assert_eq!(done["done"], true);
-    let r = stranger
-        .call("plan_create", json!({"title": "T", "body": "# Goal"}))
-        .await;
-    assert!(!is_error(&r), "{}", text(&r));
-    drop((seam, id));
+    assert_eq!(
+        listed["sessions"].as_array().unwrap().len(),
+        1,
+        "only the session that entered plan mode: {listed}"
+    );
     h.shutdown().await;
 }

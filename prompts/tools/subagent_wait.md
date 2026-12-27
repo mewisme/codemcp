@@ -1,0 +1,1 @@
+Wait until any of the named subagent runs has ended, or the timeout passes (`timedOut`: they go on). Returns every named run. Call it again with the runs that are still going, and do not end your turn while you need them.

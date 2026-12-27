@@ -1,6 +1,6 @@
 //! Window-only owner methods for browser profiles and sessions (`profiles.*`, `browser.sessions`).
 //!
-//! These are reachable only from the signed-in editor window, like `accounts.*` and `trace.*`; no MCP caller can name
+//! These are reachable only from the signed-in editor window, like `trace.*`; no MCP caller can name
 //! them. They carry ids, labels, modes and counts: never filesystem paths, cookies or page data. Every change is
 //! recorded in the audit trail with the profile id only.
 
@@ -62,7 +62,7 @@ impl Hub {
     /// `browser.sessions`: every open browser session with its tabs and profile (no page content).
     pub(crate) fn browser_sessions(&self) -> Value {
         json!({"sessions": self.browser.summaries().iter().map(|x| json!({
-            "sessionId": x.id, "backend": "camoufox", "owner": x.owner, "provider": x.provider,
+            "sessionId": x.id, "backend": "camoufox", "owner": x.owner,
             "taskId": x.task_id, "workspace": x.workspace, "generation": x.generation,
             "activeTabId": x.tab_id, "tabIds": x.tab_ids,
             "profileId": x.profile_id, "profileKind": x.profile_kind.map(|k| k.as_str()), "headless": x.headless,

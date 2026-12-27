@@ -87,7 +87,7 @@ pub const CAPABILITIES: &[Capability] = &[
     },
     Capability {
         id: "monitoring.agents",
-        command: Some("/agents"),
+        command: Some("/subagents"),
         group: "monitoring",
         risk: Risk::Safe,
         supported: true,
@@ -229,17 +229,6 @@ pub const CAPABILITIES: &[Capability] = &[
         min_role: Role::Operator,
     },
     Capability {
-        id: "monitoring.providers",
-        command: Some("/providers"),
-        group: "monitoring",
-        risk: Risk::Sensitive,
-        supported: true,
-        unsupported_reason: None,
-        default_global: false,
-        default_account: false,
-        min_role: Role::Operator,
-    },
-    Capability {
         id: "telegram.accounts",
         command: Some("/accounts"),
         group: "monitoring",
@@ -260,17 +249,6 @@ pub const CAPABILITIES: &[Capability] = &[
         default_global: false,
         default_account: false,
         min_role: Role::Operator,
-    },
-    Capability {
-        id: "providers.control",
-        command: None,
-        group: "remote",
-        risk: Risk::Effectful,
-        supported: true,
-        unsupported_reason: None,
-        default_global: false,
-        default_account: false,
-        min_role: Role::Owner,
     },
     Capability {
         id: "workspace.release",
@@ -323,7 +301,7 @@ pub const CAPABILITIES: &[Capability] = &[
         risk: Risk::Effectful,
         supported: false,
         unsupported_reason: Some(
-            "Starting an agent from a chat message needs an agent adapter that CodeMCP does not have.",
+            "Starting a subagent needs a review of its full task that a chat message cannot show.",
         ),
         default_global: false,
         default_account: false,

@@ -22,7 +22,6 @@ codemcp-coordinator = { path = "../coordinator" }
 codemcp-trace = { path = "../trace" }
 codemcp-telemetry = { path = "../telemetry" }
 codemcp-browser = { path = "../browser" }
-codemcp-web-agent = { path = "../web-agent" }
 codemcp-mcp = { path = "../mcp" }
 codemcp-capability-config = { path = "../capability-config" }
 codemcp-upstream = { path = "../upstream" }
@@ -35,7 +34,6 @@ tower = { version = "0.5", default-features = false, features = ["util"] }
 bytes = "1"
 http = "1"
 codemcp-oauth = { path = "../oauth" }
-codemcp-agents = { path = "../agents" }
 codemcp-llm-api = { path = "../llm-api" }
 codemcp-agent-runtime = { path = "../agent-runtime" }
 async-trait = "0.1"

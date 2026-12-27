@@ -147,7 +147,7 @@ Mục `bundle:<name>` ghi lại một bundle đã cài: `source` và `files`, di
 | --- | --- |
 | `rules/<name>.md` | chỉ dẫn thêm vào ngữ cảnh |
 | `prompts/<name>.md` | mẫu prompt |
-| `agents/<name>.json` | agent được quản lý |
+| `agents/<name>.json` | agent definition cho một lượt chạy [subagent](../guides/subagent.md) |
 | `tools/<name>.json` | công cụ tùy chỉnh `custom__<name>` |
 | `workflows/<name>.json` | workflow `workflow__<name>` |
 | `profiles/<name>.json` | bộ lọc những gì phiên nhìn thấy |
@@ -203,10 +203,10 @@ Phần thân chỉ được dùng `{{name}}` của đối số đã khai báo. P
 ```
 
 `scopes` (`read`, `write`, `execute`, `network`, `control`) là giới hạn trên, không phải quyền được
-cấp. `backend` là tùy chọn. `rules` nêu tên các rule của workspace; nội dung của chúng được thêm vào prompt của agent
+cấp. `backend` vẫn được chấp nhận để file sẵn có nạp được, và không có tác dụng. `rules` nêu tên các rule của workspace; nội dung của chúng được thêm vào prompt của agent
 và không rule định nghĩa nào khác tới được agent. `skills` nêu tên các skill (chính xác hoặc `prefix*`); agent chỉ thấy
 và chỉ đọc được những skill đó. Bỏ một thành phần thì không lọc gì, danh sách rỗng loại bỏ tất cả. Rule hoặc skill (tên
-chính xác) không tồn tại thì việc spawn bị từ chối. Cả hai áp dụng cho agent unattended, giống như profile.
+chính xác) không tồn tại thì việc khởi động lượt chạy bị từ chối.
 
 ### Công cụ tùy chỉnh và workflow
 
@@ -237,7 +237,7 @@ Workflow có 1 đến 32 `steps` dạng `{id, tool, arguments, dependsOn, onErro
 mặc định, hoặc `continue`), `maxConcurrency` 1 đến 4 (mặc định 1) và `timeoutMs` tối đa 600000.
 `{"$step": "id", "pointer": "/json/pointer"}` đọc kết quả của một step mà nó phụ thuộc trực tiếp
 hoặc gián tiếp. Vòng lặp bị từ chối. Cả hai loại không được gọi `custom__*` hay `workflow__*`, và
-step của workflow không được gọi `agent_*` hay `eval`.
+step của workflow không được gọi `subagent_*` hay `execute`.
 
 ### Profile
 
@@ -250,8 +250,7 @@ step của workflow không được gọi `agent_*` hay `eval`.
 Bộ chọn là tên chính xác hoặc `prefix*`. `include` và `exclude` lọc công cụ. `skills`, `prompts` và
 `rules` chỉ lọc các loại đó khi có mặt; danh sách rỗng loại bỏ tất cả.
 
-Profile không bao giờ lấy đi `search`, `execute`, `approval_wait`, `workspace_info` hay các công cụ vòng đời của
-managed agent. Loại `execute` ra thì công cụ vẫn được liệt kê để còn gọi được công cụ khác, nhưng không chạy mã nữa.
+Profile không bao giờ lấy đi `search`, `execute`, `approval_wait` hay `workspace_info`. Loại `execute` ra thì công cụ vẫn được liệt kê để còn gọi được công cụ khác, nhưng không chạy mã nữa.
 Sau khi gateway khởi động lại, caller có thể bị thu hẹp bởi lựa chọn đã lưu hoặc profile mặc định sẽ nhận
 "capabilities not synced yet" cho tới khi cửa sổ gửi lại các file.
 

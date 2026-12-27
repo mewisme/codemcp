@@ -15,9 +15,9 @@ test = false
 doctest = false
 
 [dependencies]
-codemcp-agents = { path = "../agents" }
 codemcp-ast = { path = "../ast" }
 codemcp-edit = { path = "../edit" }
+codemcp-isolation = { path = "../isolation" }
 codemcp-memory = { path = "../memory" }
 codemcp-plans = { path = "../plans" }
 codemcp-path-policy = { path = "../path-policy" }
@@ -28,7 +28,7 @@ napi.workspace = true
 napi-derive.workspace = true
 regex = "1"
 serde_json.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
+tokio.workspace = true
 
 [build-dependencies]
 napi-build.workspace = true

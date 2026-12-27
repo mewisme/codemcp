@@ -6,7 +6,10 @@
 #![allow(missing_docs, clippy::await_holding_lock)]
 
 use crate::common::*;
-use crate::managed_support;
+use crate::support::{
+    self, Double, Harness, KEY_A, Reply, enable_subagents_from, is_error, result_turn, start_run,
+    structured, text, tool_turn,
+};
 use codemcp_gateway::config::Config;
 use codemcp_protocol::ErrorCode;
 use serde_json::{Value, json};
@@ -25,7 +28,6 @@ enum Answer {
     Gated,
 }
 
-#[derive(Default)]
 struct Host {
     prompts: Mutex<Vec<Value>>,
     execs: Mutex<Vec<Value>>,
@@ -35,7 +37,25 @@ struct Host {
     gate: Mutex<()>,
     /// `Some(true)`: the eval call was cancelled; `Some(false)`: it may end normally.
     ended: Mutex<Option<bool>>,
+    /// The state an eval call that ends normally reports.
+    state: Mutex<&'static str>,
     wake: Condvar,
+}
+
+impl Default for Host {
+    fn default() -> Self {
+        Self {
+            prompts: Mutex::default(),
+            execs: Mutex::default(),
+            cancels: Mutex::default(),
+            withdrawn: Mutex::default(),
+            answers: Mutex::default(),
+            gate: Mutex::default(),
+            ended: Mutex::default(),
+            state: Mutex::new("completed"),
+            wake: Condvar::new(),
+        }
+    }
 }
 
 impl Host {
@@ -123,7 +143,7 @@ fn responder(h: Arc<Host>) -> Responder {
                 return match *g {
                     Some(true) => Some(Err((ErrorCode::Cancelled, "stopped".into()))),
                     _ => Some(Ok(
-                        json!({"content": [{"type": "text", "text": "eval done"}], "structuredContent": {"state": "completed"}}),
+                        json!({"content": [{"type": "text", "text": "eval done"}], "structuredContent": {"state": *h.state.lock().unwrap()}}),
                     )),
                 };
             }
@@ -663,146 +683,41 @@ async fn the_cell_can_cancel_one_call_and_cannot_have_more_than_eight_waiting() 
     eval.await.unwrap();
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn the_cell_of_a_managed_agent_makes_calls_as_that_agent_within_its_scopes() {
-    use crate::managed_support::{
-        Harness, ScriptedSeam, base_config, fast_policy, spawn_and_claim,
-    };
-    let dir = temp_state_dir("br-managed");
-    let seam = ScriptedSeam::new();
-    let mut c = cfg(&dir);
-    c.browser_headless = true;
-    let running = crate::common::start_with(
-        c,
-        codemcp_gateway::run::StartOptions {
-            managed: seam.seams(fast_policy()),
-            ..Default::default()
-        },
-    )
-    .await
-    .unwrap();
-    let host = Arc::new(Host::default());
-    let win = Client::connect(&dir, "wa", responder(host.clone())).await;
-    win.register("/proj/a").await;
-    win.activate().await;
-    let h = Harness {
-        running,
-        dir: dir.clone(),
-        win,
-        log: Arc::default(),
-        allow: Arc::new(std::sync::atomic::AtomicBool::new(true)),
-    };
-    let r = h.win.request("managed.configure", base_config()).await;
-    assert!(r.error.is_none(), "{:?}", r.error);
-    let parent = h.local_mcp().init().await;
-    let child = spawn_and_claim(
-        &h,
-        &seam,
-        &parent,
-        0,
-        json!({"scopes": ["read", "execute"]}),
-    )
-    .await;
-    let agent = child.id.clone();
-    let mcp = Arc::new(child.mcp);
-    let m2 = mcp.clone();
-    let eval = tokio::spawn(async move {
-        m2.call(
-            "execute",
-            json!({"language": "py", "code": "1", "sessionId": "s"}),
-        )
-        .await
-    });
-    let hh = host.clone();
-    eventually(
-        || !hh.ran("execute").is_empty(),
-        "the child's eval call to run",
-    )
-    .await;
-    let first = host.ran("execute")[0].clone();
-    assert_eq!(first["agentId"], agent.as_str());
-    let op = first["operationId"].as_str().unwrap().to_owned();
-
-    let res = tool_call_on(&h.win, &op, "r1", "read_file", json!({"path": "a.txt"})).await;
-    assert_eq!(code(&res), "ok", "{:?}", res.error);
-    let read = host.ran("read_file")[0].clone();
-    assert_eq!(
-        read["agentId"],
-        agent.as_str(),
-        "the agent's identity is the parent's"
-    );
-    assert_eq!(read["attemptGeneration"], 1);
-    assert_eq!(read["callerId"], "tunnel:child");
-    assert_eq!(read["parentOperationId"], op.as_str());
-
-    // The cell cannot do what the agent was not delegated: a write is outside its scopes and never asks.
-    let res = tool_call_on(&h.win, &op, "w1", "write_file", WRITE()).await;
-    assert_eq!(code(&res), "InvalidRequest", "{:?}", res.error);
-    assert!(res.error.unwrap().message.contains("scopes"));
-    assert!(host.prompted("write_file").is_empty());
-    assert!(host.ran("write_file").is_empty());
-
-    let audit = h.win.request("audit.list", json!({})).await.payload;
-    let row = audit["events"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|e| e["tool"] == "read_file")
-        .unwrap();
-    assert_eq!(row["agentId"], agent.as_str());
-    assert_eq!(row["parentOperationId"], op.as_str());
-
-    host.finish_eval(false);
-    eval.await.unwrap();
-    h.shutdown().await;
-}
-
-/// A gateway with the managed-agent seam, an active workspace and the managed settings applied.
-async fn managed_rig(
+/// A gateway whose window is the [`Host`] of this file, with subagents on and a scripted model. `replies` are what the
+/// model answers, one per request.
+async fn subagent_rig(
     name: &str,
-    max_agents: u64,
-) -> (
-    managed_support::Harness,
-    managed_support::ScriptedSeam,
-    Arc<Host>,
-) {
-    use crate::managed_support::{Harness, ScriptedSeam, base_config, fast_policy};
+    replies: Vec<Reply>,
+    ceiling: &[&str],
+) -> (Harness, Double, Arc<Host>) {
     let dir = temp_state_dir(name);
-    let seam = ScriptedSeam::new();
     let mut c = cfg(&dir);
-    c.browser_headless = true;
-    let running = crate::common::start_with(
-        c,
-        codemcp_gateway::run::StartOptions {
-            managed: seam.seams(fast_policy()),
-            ..Default::default()
-        },
-    )
-    .await
-    .unwrap();
+    // Some of these tests hold a prompt open across other work.
+    c.approval_timeout = Duration::from_secs(30);
+    c.approval_inline = Duration::from_secs(30);
+    let running = start(c).await.unwrap();
     let host = Arc::new(Host::default());
     let win = Client::connect(&dir, "wa", responder(host.clone())).await;
     win.register("/proj/a").await;
     win.activate().await;
+    let api = Double::start(replies).await;
+    enable_subagents_from(&win, &[("alpha", &api, KEY_A)], ceiling).await;
     let h = Harness {
         running,
-        dir: dir.clone(),
+        dir,
         win,
         log: Arc::default(),
-        allow: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        allow: Arc::default(),
     };
-    let mut config = base_config();
-    config["maxAgents"] = json!(max_agents);
-    let r = h.win.request("managed.configure", config).await;
-    assert!(r.error.is_none(), "{:?}", r.error);
-    (h, seam, host)
+    (h, api, host)
 }
 
-/// Starts an `execute` call as `mcp` and returns the task and the eval's operation id once the host runs it.
+/// Starts an `execute` call as `mcp` and returns the task and the call's operation id once the host runs it.
 async fn eval_as(
-    mcp: Arc<managed_support::Mcp>,
+    mcp: Arc<support::Mcp>,
     host: &Arc<Host>,
 ) -> (tokio::task::JoinHandle<Value>, String) {
+    *host.ended.lock().unwrap() = None; // the double lets this call run until the test ends it
     let before = host.ran("execute").len();
     let task = tokio::spawn(async move {
         mcp.call(
@@ -811,72 +726,172 @@ async fn eval_as(
         )
         .await
     });
-    let hh = host.clone();
-    eventually(|| hh.ran("execute").len() > before, "the eval call to run").await;
-    let op = host.ran("execute")[before]["operationId"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let op = eval_operation(host, before).await;
     (task, op)
 }
 
-fn spawn_args(scopes: Value) -> Value {
-    json!({"provider": "chatgpt-web", "automation": "unattended", "prompt": "Summarise the module", "scopes": scopes})
+/// The operation id of the `execute` call number `n` once the host runs it.
+async fn eval_operation(host: &Arc<Host>, n: usize) -> String {
+    eventually(|| host.ran("execute").len() > n, "the execute call to run").await;
+    host.ran("execute")[n]["operationId"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+/// A `subagent_start` made by the code of a cell.
+async fn start_from_cell(
+    h: &Harness,
+    op: &str,
+    id: &str,
+    scopes: Value,
+) -> codemcp_protocol::Envelope {
+    tool_call_on(
+        &h.win,
+        op,
+        id,
+        "subagent_start",
+        json!({"task": "Summarise the module", "scopes": scopes}),
+    )
+    .await
+}
+
+fn run_id(e: &codemcp_protocol::Envelope) -> String {
+    assert_eq!(code(e), "ok", "{:?}", e.error);
+    e.payload["structuredContent"]["runId"]
+        .as_str()
+        .expect("the cell gets the run id")
+        .to_owned()
+}
+
+/// Every run of the gateway as (id, state).
+async fn run_states(h: &Harness) -> Vec<(String, String)> {
+    h.ipc("subagent.runs", json!({})).await["runs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            (
+                r["runId"].as_str().unwrap().to_owned(),
+                r["state"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_cell_starts_a_managed_agent_as_its_own_child_and_the_agent_ends_with_the_eval_call() {
-    let (h, _seam, host) = managed_rig("br-agent", 4).await;
-    let (eval, op) = eval_as(Arc::new(h.local_mcp().init().await), &host).await;
-
-    let res = tool_call_on(
-        &h.win,
-        &op,
-        "a1",
-        "agent_spawn",
-        spawn_args(json!(["read"])),
+async fn the_cell_of_a_run_makes_calls_as_that_run_within_its_scopes_and_starts_no_runs() {
+    let cell = json!({"language": "py", "code": "1", "sessionId": "s"});
+    let (h, _api, host) = subagent_rig(
+        "br-run-cell",
+        vec![tool_turn("c1", "execute", &cell, None), result_turn("done")],
+        &["read", "execute"],
     )
     .await;
+    let owner = h.local_mcp().init().await;
+    let (r, run) = start_run(&owner, "Run it", json!({"scopes": ["read", "execute"]})).await;
+    assert!(!is_error(&r), "{}", text(&r));
+    let op = eval_operation(&host, 0).await;
+    let first = host.ran("execute")[0].clone();
+    assert_eq!(first["agentId"], run.as_str());
+
+    let res = tool_call_on(&h.win, &op, "r1", "read_file", json!({"path": "a.txt"})).await;
     assert_eq!(code(&res), "ok", "{:?}", res.error);
-    let id = res.payload["structuredContent"]["agentId"]
-        .as_str()
-        .expect("the cell gets the agent id")
-        .to_owned();
-    assert!(id.starts_with("magent-"));
-    // The start is its own audited child call of the eval operation, decided like a direct spawn.
+    let read = host.ran("read_file")[0].clone();
+    assert_eq!(read["agentId"], run.as_str(), "the call is the run's");
+    assert_eq!(read["callerId"], first["callerId"]);
+    assert_eq!(read["parentOperationId"], op.as_str());
+
+    // The cell cannot do what the run was not delegated: a write is outside its scopes and never asks.
+    let res = tool_call_on(&h.win, &op, "w1", "write_file", WRITE()).await;
+    assert_eq!(code(&res), "InvalidRequest", "{:?}", res.error);
+    assert!(res.error.unwrap().message.contains("scopes"));
+    assert!(host.prompted("write_file").is_empty());
+    assert!(host.ran("write_file").is_empty());
+    // Nor start, see or stop runs.
+    let nested = start_from_cell(&h, &op, "d1", json!(["read"])).await;
+    assert_eq!(code(&nested), "InvalidRequest", "{:?}", nested.error);
+    for (tool, args) in [
+        ("subagent_list", json!({})),
+        ("subagent_cancel", json!({"runId": run})),
+    ] {
+        let res = tool_call_on(&h.win, &op, tool, tool, args).await;
+        assert_eq!(code(&res), "InvalidRequest", "{tool}: {:?}", res.error);
+    }
+    assert_eq!(host.prompted("subagent_start").len(), 1);
+    assert_eq!(run_states(&h).await.len(), 1);
+
     let audit = h.win.request("audit.list", json!({})).await.payload;
     let row = audit["events"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|e| e["tool"] == "agent_spawn")
-        .expect("an audit row for the nested spawn");
+        .find(|e| e["tool"] == "read_file")
+        .unwrap();
+    assert_eq!(row["agentId"], run.as_str());
     assert_eq!(row["parentOperationId"], op.as_str());
-    // The handle's calls are ordinary nested calls of the same owner.
-    let got = tool_call_on(&h.win, &op, "a2", "agent_get", json!({"agentId": id})).await;
-    assert_eq!(code(&got), "ok", "{:?}", got.error);
-    assert_eq!(got.payload["structuredContent"]["agentId"], id.as_str());
-    let fan = tool_call_on(&h.win, &op, "a3", "agent_fanout", json!({})).await;
-    assert_eq!(code(&fan), "ok", "{:?}", fan.error);
-    assert_eq!(
-        fan.payload["structuredContent"]["capacity"]["available"], true,
-        "{}",
-        fan.payload
-    );
 
-    // An agent a cell started never outlives the eval call.
-    assert_ne!(h.managed_get(&id).await["state"], "cancelled");
     host.finish_eval(false);
-    eval.await.unwrap();
-    let v = h.wait_state(&id, &["cancelled"]).await;
-    assert_eq!(v["state"], "cancelled");
+    assert_eq!(h.wait_end(&run).await["state"], "completed");
     h.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_cell_cannot_start_an_agent_with_more_authority_than_its_own_credential() {
+async fn a_cell_starts_a_run_after_its_own_approval_and_the_run_ends_with_the_execute_call() {
+    let (h, _api, host) = subagent_rig("br-run", vec![Reply::Hang, Reply::Hang], &["read"]).await;
+    let mcp = Arc::new(h.local_mcp().init().await);
+    // The second call goes on in the background: its answer ends the runs all the same.
+    for (n, state) in ["completed", "background"].into_iter().enumerate() {
+        let (eval, op) = eval_as(mcp.clone(), &host).await;
+        *host.state.lock().unwrap() = state;
+        host.answer("subagent_start", Answer::Deny);
+        let denied = start_from_cell(&h, &op, "a0", json!(["read"])).await;
+        assert_eq!(code(&denied), "ApprovalDenied", "{:?}", denied.error);
+        assert_eq!(run_states(&h).await.len(), n, "a refused start is no run");
+
+        host.answer("subagent_start", Answer::Once);
+        let started = start_from_cell(&h, &op, "a1", json!(["read"])).await;
+        let id = run_id(&started);
+        assert!(id.starts_with("sub-"), "{id}");
+        assert!(
+            started.payload["structuredContent"].get("_task").is_none(),
+            "the internal handle stays inside"
+        );
+        let asked = host.prompted("subagent_start");
+        assert_eq!(asked.len(), 2 * (n + 1), "every start is asked about");
+        assert_eq!(asked[2 * n + 1]["parentOperationId"], op.as_str());
+        assert!(
+            asked[2 * n + 1]["summary"]
+                .to_string()
+                .contains("Summarise the module")
+        );
+        // The start is an audited child call of the execute operation.
+        let audit = h.win.request("audit.list", json!({})).await.payload;
+        assert!(audit["events"].as_array().unwrap().iter().any(|e| {
+            e["tool"] == "subagent_start"
+                && e["parentOperationId"] == op.as_str()
+                && e["outcome"] == "ok"
+        }));
+        // The other tools are ordinary nested calls of the same owner.
+        let got = tool_call_on(&h.win, &op, "a2", "subagent_get", json!({"runId": id})).await;
+        assert_eq!(run_id(&got), id);
+        let ready = tool_call_on(&h.win, &op, "a3", "subagent_capacity", json!({})).await;
+        assert_eq!(ready.payload["structuredContent"]["ready"], true);
+
+        assert_eq!(h.run(&id).await["state"], "running");
+        host.finish_eval(false);
+        let out = eval.await.unwrap();
+        assert_eq!(structured(&out)["state"], state, "{out}");
+        assert_eq!(h.wait_end(&id).await["state"], "cancelled");
+    }
+    h.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_cell_cannot_start_a_run_with_more_authority_than_its_own_credential() {
     use codemcp_protocol::Category::{Control, Execute, Read};
-    let (h, _seam, host) = managed_rig("br-scope", 4).await;
+    let (h, _api, host) =
+        subagent_rig("br-scope", vec![Reply::Hang], &["read", "write", "execute"]).await;
     // A credential that may read, execute and use control tools, but not write.
     let scoped = h
         .ingress_scoped(
@@ -888,108 +903,128 @@ async fn a_cell_cannot_start_an_agent_with_more_authority_than_its_own_credentia
         .init()
         .await;
     let (eval, op) = eval_as(Arc::new(scoped), &host).await;
-    let too_much = tool_call_on(
-        &h.win,
-        &op,
-        "s1",
-        "agent_spawn",
-        spawn_args(json!(["write"])),
-    )
-    .await;
+    let too_much = start_from_cell(&h, &op, "s1", json!(["write"])).await;
     assert_eq!(code(&too_much), "InvalidRequest", "{:?}", too_much.error);
-    assert!(too_much.error.unwrap().message.contains("scopes"));
-    let ok = tool_call_on(
-        &h.win,
-        &op,
-        "s2",
-        "agent_spawn",
-        spawn_args(json!(["read", "execute"])),
-    )
-    .await;
-    assert_eq!(code(&ok), "ok", "{:?}", ok.error);
+    let why = too_much.error.unwrap().message;
+    assert!(why.contains("your own credential"), "{why}");
+    // Above the owner's ceiling, whatever the credential has.
+    let network = start_from_cell(&h, &op, "s2", json!(["network"])).await;
+    assert_eq!(code(&network), "InvalidRequest", "{:?}", network.error);
+    assert!(
+        host.prompted("subagent_start").is_empty(),
+        "nobody was asked"
+    );
+    run_id(&start_from_cell(&h, &op, "s3", json!(["read", "execute"])).await);
     host.finish_eval(false);
     eval.await.unwrap();
-    h.shutdown().await;
 
-    // A credential without the control scope can run code but cannot start an agent at all (and nothing is asked).
-    let (h, _seam, host) = managed_rig("br-scope-ro", 4).await;
-    let read_only = h
+    // Without the control scope a credential can run code but start nothing, and nobody is asked.
+    let asked = host.prompted("subagent_start").len();
+    let reader = h
         .ingress_scoped("tunnel:reader", "openai-tunnel", Some(vec![Read, Execute]))
         .await
         .init()
         .await;
-    let (eval, op) = eval_as(Arc::new(read_only), &host).await;
-    let denied = tool_call_on(
-        &h.win,
-        &op,
-        "r1",
-        "agent_spawn",
-        spawn_args(json!(["read"])),
-    )
-    .await;
+    let (eval, op) = eval_as(Arc::new(reader), &host).await;
+    let denied = start_from_cell(&h, &op, "r1", json!(["read"])).await;
     assert_eq!(code(&denied), "ApprovalDenied", "{:?}", denied.error);
-    assert!(host.prompted("agent_spawn").is_empty());
+    assert_eq!(host.prompted("subagent_start").len(), asked);
+    assert_eq!(run_states(&h).await.len(), 1);
     host.finish_eval(false);
     eval.await.unwrap();
     h.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn an_agents_own_cell_cannot_start_agents_and_a_cell_may_run_only_a_few_at_once() {
-    use crate::managed_support::spawn_and_claim;
-    let (h, seam, host) = managed_rig("br-depth", 4).await;
-    let parent = h.local_mcp().init().await;
-    let child = spawn_and_claim(
-        &h,
-        &seam,
-        &parent,
-        0,
-        json!({"scopes": ["read", "execute"]}),
-    )
-    .await;
-    let mcp = Arc::new(child.mcp);
+async fn one_execute_call_has_at_most_four_unfinished_runs() {
+    let (h, _api, host) = subagent_rig("br-open", vec![Reply::Hang; 6], &["read"]).await;
+    let mcp = Arc::new(h.local_mcp().init().await);
     let (eval, op) = eval_as(mcp, &host).await;
-    let nested = tool_call_on(
-        &h.win,
-        &op,
-        "d1",
-        "agent_spawn",
-        spawn_args(json!(["read"])),
-    )
-    .await;
-    assert!(
-        matches!(code(&nested).as_str(), "InvalidRequest" | "ApprovalDenied"),
-        "an agent's cell starts no agents: {:?}",
-        nested.error
-    );
-    assert_eq!(seam.count(), 1, "no second agent was launched");
+    let mut ids = Vec::new();
+    for n in 0..4 {
+        ids.push(run_id(
+            &start_from_cell(&h, &op, &format!("c{n}"), json!(["read"])).await,
+        ));
+    }
+    let fifth = start_from_cell(&h, &op, "c4", json!(["read"])).await;
+    assert_eq!(code(&fifth), "RateLimited", "{:?}", fifth.error);
+    let why = fifth.error.unwrap().message;
+    assert!(why.contains("at once"), "{why}");
+    assert_eq!(host.prompted("subagent_start").len(), 4, "nobody was asked");
+    // One that ended makes room.
+    h.ipc("subagent.cancel", json!({"runId": ids[0]})).await;
+    h.wait_end(&ids[0]).await;
+    ids.push(run_id(
+        &start_from_cell(&h, &op, "c5", json!(["read"])).await,
+    ));
     host.finish_eval(false);
     eval.await.unwrap();
-
-    *host.ended.lock().unwrap() = None; // the double lets the next eval call run until the test ends it
-    // An ordinary cell: at most four agents of this one call work at once (more would only queue), so the fifth start is refused.
-    let (eval, op) = eval_as(Arc::new(parent), &host).await;
-    for n in 0..4 {
-        let r = tool_call_on(
-            &h.win,
-            &op,
-            &format!("c{n}"),
-            "agent_spawn",
-            spawn_args(json!(["read"])),
-        )
-        .await;
-        assert_eq!(code(&r), "ok", "start {n}: {:?}", r.error);
+    for id in &ids {
+        assert_eq!(h.wait_end(id).await["state"], "cancelled", "{id}");
     }
-    let fifth = tool_call_on(
-        &h.win,
-        &op,
-        "c4",
-        "agent_spawn",
-        spawn_args(json!(["read"])),
-    )
-    .await;
-    assert_eq!(code(&fifth), "RateLimited", "{:?}", fifth.error);
+    h.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_execute_call_starts_at_most_eight_runs() {
+    let (h, _api, host) = subagent_rig("br-total", vec![Reply::Hang; 9], &["read"]).await;
+    let mcp = Arc::new(h.local_mcp().init().await);
+    let (eval, op) = eval_as(mcp.clone(), &host).await;
+    for n in 0..8 {
+        let id = run_id(&start_from_cell(&h, &op, &format!("t{n}"), json!(["read"])).await);
+        h.ipc("subagent.cancel", json!({"runId": id})).await;
+        h.wait_end(&id).await;
+    }
+    let ninth = start_from_cell(&h, &op, "t8", json!(["read"])).await;
+    assert_eq!(code(&ninth), "RateLimited", "{:?}", ninth.error);
+    let why = ninth.error.unwrap().message;
+    assert!(why.contains("started too many"), "{why}");
+    assert_eq!(host.prompted("subagent_start").len(), 8, "nobody was asked");
+    assert_eq!(run_states(&h).await.len(), 8);
     host.finish_eval(false);
     eval.await.unwrap();
     h.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_start_the_cell_gave_up_on_after_the_approval_leaves_no_run_behind() {
+    let (h, _api, host) = subagent_rig("br-gaveup", vec![Reply::Hang; 8], &["read"]).await;
+    let h = Arc::new(h);
+    let mcp = Arc::new(h.local_mcp().init().await);
+    host.answer("subagent_start", Answer::Gated);
+    // The owner allows and the cell gives up a moment later. Which of the two the gateway sees first differs from round
+    // to round; the outcome must not.
+    for round in 0..4u64 {
+        let (eval, op) = eval_as(mcp.clone(), &host).await;
+        let asked = host.prompted("subagent_start").len();
+        let gate = host.gate.lock().unwrap();
+        let start = tokio::spawn({
+            let (h, op) = (h.clone(), op.clone());
+            async move { start_from_cell(&h, &op, "g", json!(["read"])).await }
+        });
+        eventually(
+            || host.prompted("subagent_start").len() > asked,
+            "the prompt",
+        )
+        .await;
+        drop(gate);
+        tokio::time::sleep(Duration::from_millis(round)).await;
+        h.win
+            .request(
+                "eval.toolCancel",
+                json!({"parentOperationId": op, "requestId": "g"}),
+            )
+            .await;
+        let answer = code(&start.await.unwrap());
+        assert!(matches!(answer.as_str(), "ok" | "Cancelled"), "{answer}");
+        host.finish_eval(false);
+        eval.await.unwrap();
+        for _ in 0..3 {
+            for (id, _) in run_states(&h).await {
+                assert_eq!(h.wait_end(&id).await["state"], "cancelled");
+            }
+            // A start that was still on its way would show up now.
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
 }

@@ -3,7 +3,7 @@
 #![allow(missing_docs)]
 
 use crate::common::{Client, Responder, cfg, eventually, start_with, temp_state_dir};
-use crate::managed_support::{Mcp, is_error, text};
+use crate::support::{Mcp, is_error, text};
 use codemcp_coordinator::{FolderUri, root_id};
 use codemcp_gateway::run::StartOptions;
 use serde_json::{Value, json};

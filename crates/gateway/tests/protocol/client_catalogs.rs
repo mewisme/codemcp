@@ -2,7 +2,7 @@
 #![allow(missing_docs)]
 
 use crate::common::*;
-use crate::managed_support::{Harness, window};
+use crate::support::{Harness, window};
 use codemcp_gateway::run::StartOptions;
 use codemcp_protocol::Category;
 use serde_json::{Value, json};

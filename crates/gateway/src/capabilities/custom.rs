@@ -72,16 +72,15 @@ pub(super) fn exposed_name<T>(
     }
 }
 
-/// A composite may not reach another composite, agents, code execution or the gateway's own waiting tools.
+/// A composite may not reach another composite, subagents, code execution or the gateway's own waiting tools.
 fn refused_target(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     lower.starts_with("custom__")
         || lower.starts_with("workflow__")
-        || lower.starts_with("agent_")
-        || lower == "eval"
-        || lower.starts_with("eval_")
+        || lower.starts_with("subagent_")
+        || lower == "execute"
+        || lower.starts_with("execute_")
         || is_bridge_refused(&lower)
-        || crate::managed_authority::is_child_tool(&lower)
 }
 
 /// The order categories restrict a caller in: the wrapper is as restricted as its most restricted target.
@@ -361,7 +360,7 @@ pub(super) async fn call_target(
     run: &Run,
     step: &str,
     name: &str,
-    mut args: Value,
+    args: Value,
     cancel: &CancellationToken,
 ) -> Called {
     if cancel.is_cancelled() {
@@ -382,7 +381,6 @@ pub(super) async fn call_target(
             format!("the tool `{name}` is not available"),
         ));
     };
-    crate::tools::normalize_provider_alias(name, &mut args);
     // The run's report repeats what its calls answered.
     if crate::backend::withholds(name, &args) {
         run.withheld.store(true, Ordering::Relaxed);

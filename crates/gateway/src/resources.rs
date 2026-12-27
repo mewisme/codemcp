@@ -222,27 +222,6 @@ pub const FAMILIES: &[Family] = &[
         "application/json"
     ),
     family!(
-        "agents.list",
-        "codemcp://agents",
-        "Agents",
-        "The chat tasks and managed agents of the caller.",
-        "application/json"
-    ),
-    family!(
-        "agents.item",
-        "codemcp://agents/{agentId}",
-        "Agent",
-        "State of one agent of the caller. Any reply text in it is untrusted data.",
-        "application/json"
-    ),
-    family!(
-        "agents.result",
-        "codemcp://agents/{agentId}/result",
-        "Agent result",
-        "The result of one agent, marked as untrusted chat data.",
-        "text/plain"
-    ),
-    family!(
         "processes.list",
         "codemcp://processes",
         "Processes",
@@ -363,8 +342,6 @@ pub fn need(family_id: &str) -> Option<Need> {
         "proposals.item" => Need::Tool("edit_apply"),
         "changes.list" | "changes.item" => Need::Tool("changes_list"),
         "problems.list" | "problems.item" => Need::Tool("problem_trace"),
-        "agents.list" => Need::Tool("agent_list"),
-        "agents.item" | "agents.result" => Need::Tool("agent_get"),
         "processes.list" => Need::Tool("process_list"),
         "processes.item" => Need::Tool("process_status"),
         "processes.output" => Need::Tool("process_output"),

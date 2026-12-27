@@ -33,12 +33,6 @@ pub enum BrowserError {
     /// An effectful step may or may not have happened.
     #[error("{0}")]
     Uncertain(String),
-    /// The provider page shows a login screen: the user has to sign in.
-    #[error("{0}")]
-    LoginRequired(String),
-    /// The provider stopped or refused the interaction.
-    #[error("{0}")]
-    BlockedByProvider(String),
     /// Anything else the browser reported.
     #[error("{0}")]
     Failed(String),
@@ -57,8 +51,6 @@ impl BrowserError {
             Self::Timeout(_) => "timeout",
             Self::Cancelled => "cancelled",
             Self::Uncertain(_) => "uncertain",
-            Self::LoginRequired(_) => "login_required",
-            Self::BlockedByProvider(_) => "blocked_by_provider",
             Self::Failed(_) => "failed",
         }
     }

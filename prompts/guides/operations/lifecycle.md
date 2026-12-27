@@ -24,13 +24,13 @@ guides:
 Two different things exist, and they have different ids:
 
 - A **call** is one tool request. It is short, bounded by a deadline, and journalled by the gateway with an operation id (shown to the user, not something you pass around). Effectful calls (write, execute, network, control) are tracked until they settle.
-- A **resource** is something a call created that outlives it: a background process (`processId`), a test run (`runId`, the same kind of id), a debug session (`sessionId`), a browser session, a chat task or agent, a code kernel or cell. You address it with the id the creating call returned. Resources belong to the caller that created them and to one workspace activation. An id that is unknown, expired, another caller's or from an earlier activation answers with the same `InvalidRequest` error, so a missing id never reveals what else exists.
+- A **resource** is something a call created that outlives it: a background process (`processId`), a test run (`runId`, the same kind of id), a debug session (`sessionId`), a browser session, a subagent run, a code kernel or cell. You address it with the id the creating call returned. Resources belong to the caller that created them and to one workspace activation. An id that is unknown, expired, another caller's or from an earlier activation answers with the same `InvalidRequest` error, so a missing id never reveals what else exists.
 
 Prefer the call that returns an id and a status tool over one call that waits for a long time. `wait` options and `timeoutMs` bound how long a call may block, never how long the work is allowed to exist.
 
 ## Deadlines
 
-Every call has a deadline: 30 seconds for ordinary tools, the command timeout plus 15 seconds for `run_command` and `test_run` (the timeout counts at most 10 minutes there), the cell timeout plus a margin for `execute`, and the wait time plus 15 seconds for `agent_poll`. A call that has not finished by then fails with `DeadlineExceeded`. Starting a resource (`process_start`, `test_run` with `wait: false`, `debug_launch`) returns quickly and the resource keeps its own limits (for example `timeoutMs` of a process, at most 1 hour).
+Every call has a deadline: 30 seconds for ordinary tools, the command timeout plus 15 seconds for `run_command` and `test_run` (the timeout counts at most 10 minutes there), the cell timeout plus a margin for `execute`, and the wait time plus 15 seconds for `subagent_wait`. A call that has not finished by then fails with `DeadlineExceeded`. Starting a resource (`process_start`, `test_run` with `wait: false`, `debug_launch`) returns quickly and the resource keeps its own limits (for example `timeoutMs` of a process, at most 1 hour).
 
 ## Waiting for the owner
 
@@ -48,7 +48,7 @@ An unknown `approvalId` was collected long ago, belongs to someone else, or the 
 
 ## Cancellation and stop states
 
-You can stop your own resources: `process_cancel`, `test_cancel`, `debug_control` with `terminate`, and the owner tools of agents, code cells and the browser. The user can also stop anything from the Operations page, which ends a call with `Cancelled` ("stopped at the person's request"). A stop has stages:
+You can stop your own resources: `process_cancel`, `test_cancel`, `debug_control` with `terminate`, and the owner tools of subagents, code cells and the browser. The user can also stop anything from the Operations page, which ends a call with `Cancelled` ("stopped at the person's request"). A stop has stages:
 
 | State | Meaning |
 | --- | --- |
@@ -63,11 +63,11 @@ Never describe `requested`, `signal_sent` or `unknown` as "stopped". Re-check wi
 | Code | Meaning | What you do |
 | --- | --- | --- |
 | `NotActive` | No workspace is active, this one is not held by the calling window, it is being handed to another window, it is blocked awaiting reconciliation, or it is being released and accepts no new work. | Nothing you start now can run. Say so; do not retry in a loop. Reads may still work while a workspace is released; effectful calls will not. |
-| `WorkspaceChanged` | The active workspace or its activation changed after the call (or the agent or execute call that made it) was created. Its authority ended. | Resources from before are gone. Re-read the state (`workspace_info`, status tools) and start again only if the task is still wanted. Never reuse old ids. When the message says the owner switched the workspace, the call was returned once so that you notice: check that the change still makes sense in the new project before making it again. |
+| `WorkspaceChanged` | The active workspace or its activation changed after the call (or the subagent or execute call that made it) was created. Its authority ended. | Resources from before are gone. Re-read the state (`workspace_info`, status tools) and start again only if the task is still wanted. Never reuse old ids. When the message says the owner switched the workspace, the call was returned once so that you notice: check that the change still makes sense in the new project before making it again. |
 | `DeadlineExceeded` | The call ran out of time, or the window did not answer in time. | For a read, retry with a smaller request. For an effectful call the outcome is unknown: see below. |
 | `RemoteDisconnected` / `TransportUnavailable` | The window, remote host or a transport dropped. Effects may be unknown. | Same as an unknown outcome. |
 | `Cancelled` | The call was stopped, usually by the user. | Stop the plan; do not rerun it. |
-| `RateLimited` | Too many requests for your credential (reads: bursts of 60 refilling at 30 per second; everything else: bursts of 10 refilling at 2 per second), or a capacity limit such as 8 running processes or the browser or agent limits. | Wait and slow down, batch work, cancel something you no longer need. |
+| `RateLimited` | Too many requests for your credential (reads: bursts of 60 refilling at 30 per second; everything else: bursts of 10 refilling at 2 per second), or a capacity limit such as 8 running processes or the browser or subagent limits. | Wait and slow down, batch work, cancel something you no longer need. |
 | `ApprovalDenied` | The user or the permission mode refused, or the prompt timed out or had no window to appear in (`pending_approval` is not this error: see above). | Do not repeat the same request. Explain what you needed or propose a narrower step. |
 | `UntrustedWorkspace` | The workspace is not trusted. | Only `workspace_info` works; ask the user. |
 | `Conflict` | The target changed since you last saw it, or an `idempotencyKey` was already used. | Re-read, then decide. A reused key is refused, never rerun. |
@@ -76,9 +76,9 @@ Never describe `requested`, `signal_sent` or `unknown` as "stopped". Re-check wi
 
 ## Unknown outcomes: never run them again blindly
 
-If an effectful call (a command, a write, a commit, an agent spawn, a debug launch, an execute cell) ends with `DeadlineExceeded`, `RemoteDisconnected` or `TransportUnavailable`, the gateway records its fate as **unknown**: it may have completed, partly completed, or still be running. It is never replayed. You must not replay it either, just because the answer is missing:
+If an effectful call (a command, a write, a commit, a subagent start, a debug launch, an execute cell) ends with `DeadlineExceeded`, `RemoteDisconnected` or `TransportUnavailable`, the gateway records its fate as **unknown**: it may have completed, partly completed, or still be running. It is never replayed. You must not replay it either, just because the answer is missing:
 
-1. Check the effects with read-only tools (`git_status`, `read_file`, `process_list`, `debug_sessions`, `agent_list`, status tools).
+1. Check the effects with read-only tools (`git_status`, `read_file`, `process_list`, `debug_sessions`, `subagent_list`, status tools).
 2. If it is a resource you can name, ask its status tool.
 3. Only repeat an action when the check shows it did not happen and the user still wants it. Use `idempotencyKey` on effectful calls you might need to retry: a key an earlier call already used (in any state) is refused with `Conflict` instead of running again.
 4. Say plainly that the outcome was unknown, and what you verified.

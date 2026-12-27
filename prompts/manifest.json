@@ -1,67 +1,7 @@
 {
   "schema": 1,
-  "digest": "f36a352061f366b95fe78658bf6e8eaa92089f4ec948b4b291dc96073a6abccc",
+  "digest": "66bc418df7494ea719ab6a6e93471d42bcc7900fb29c6fb5be0a8436d14e75e9",
   "tools": [
-    {
-      "name": "agent_cancel",
-      "revision": "bd4824f9dd35dcab44600e96768f062c1ec6ac1ea80db087aa7c8bf8ad381c2a",
-      "bytes": 162
-    },
-    {
-      "name": "agent_checkpoint",
-      "revision": "a25b9e55ae22c859a157c535b16aaa6f6f422c137d587901e341363709e2f71b",
-      "bytes": 147
-    },
-    {
-      "name": "agent_claim",
-      "revision": "c7d3eb5475a0f09a87b49c62d2074aa10af16e59ca6ac97d05c18e3ce3abc4e2",
-      "bytes": 259
-    },
-    {
-      "name": "agent_complete",
-      "revision": "fecee7ece85aadfc1df9dc8d2c29cac33064f24a7c84338771e54e01ae90b33d",
-      "bytes": 294
-    },
-    {
-      "name": "agent_fanout",
-      "revision": "18468349e607770ad0bfd40c571ad7610cd8ac1a4a41d9c329c1107b92579e5a",
-      "bytes": 1114
-    },
-    {
-      "name": "agent_get",
-      "revision": "18daac790916a20acbe514cdeae8924b0cd8830040d48ffbbd401f46adbe408c",
-      "bytes": 208
-    },
-    {
-      "name": "agent_list",
-      "revision": "3ce01d0b5ada2fa72ea580587b821a9ec188034c003c4efd3a2172628a8cd750",
-      "bytes": 169
-    },
-    {
-      "name": "agent_poll",
-      "revision": "638da16c13012c5d91b626d0fc2a79d690883a7270c4c61ca43575d43c2e3163",
-      "bytes": 1053
-    },
-    {
-      "name": "agent_reasoning",
-      "revision": "202dec455ae4b32a9691624311f56d049ef9e5c099577859cb749b0f4128c229",
-      "bytes": 122
-    },
-    {
-      "name": "agent_revive",
-      "revision": "ccede3025c9e7073f865de549783710cccc55d5025e6a39cbc7d3010c42ea072",
-      "bytes": 252
-    },
-    {
-      "name": "agent_send",
-      "revision": "f885e464aa613759b0adc2fc6542518c9488277ed4eaae9643f3cf0503313ed0",
-      "bytes": 223
-    },
-    {
-      "name": "agent_spawn",
-      "revision": "085d004e4fe1c9b696a968c780d608ae43c5c6aea331df5306e658d44654494d",
-      "bytes": 1174
-    },
     {
       "name": "approval_wait",
       "revision": "ee429b1dde9bf1fe4f125137f7771afc88f8bc9d359da9ebbe7e3d9d5692574a",
@@ -594,8 +534,8 @@
     },
     {
       "name": "plan_mode_enter",
-      "revision": "3277ed1e30a534b73cb8c01e40a730a5f382fb32285d099f1cbe577608e1df18",
-      "bytes": 549
+      "revision": "712e496180842ffb9e9cf8089cf08568777a84ba40191091bfb4dcf4fcd20a02",
+      "bytes": 546
     },
     {
       "name": "plan_patch",
@@ -693,11 +633,6 @@
       "bytes": 606
     },
     {
-      "name": "review_assist",
-      "revision": "72bb3e49e11c0b356dba3546649766e4f7c399ae33157fbfaa898d1181d67680",
-      "bytes": 359
-    },
-    {
       "name": "review_branch",
       "revision": "a836bdf3349d1518cfd141e2d38cd262129d8ec1ef6a5aca425e48f345e8378e",
       "bytes": 207
@@ -748,6 +683,36 @@
       "bytes": 259
     },
     {
+      "name": "subagent_cancel",
+      "revision": "67b18784594ad2493da111889d86e222bc1b2084d8e2dd8a8133277d077cee63",
+      "bytes": 159
+    },
+    {
+      "name": "subagent_capacity",
+      "revision": "a93baf6ab734b298e0340ed88a0cd5ad505995556d40b506037dd3333d790859",
+      "bytes": 169
+    },
+    {
+      "name": "subagent_get",
+      "revision": "2e0fe90e203a03f184b44516027987cb39288d2d507da2ab291080ca3223577c",
+      "bytes": 302
+    },
+    {
+      "name": "subagent_list",
+      "revision": "ed29ba4c1fadcfeb9ffb745cee0ea3f2384c5d868547d363dce8403990225c3b",
+      "bytes": 178
+    },
+    {
+      "name": "subagent_start",
+      "revision": "26398997f6113e9961b96476c105764df247e55957e8eba4024342799aaac5f5",
+      "bytes": 503
+    },
+    {
+      "name": "subagent_wait",
+      "revision": "665ecf9686a44321d5ab412b00f6078398bfa387b6e851a8e2905e1e92c404c8",
+      "bytes": 221
+    },
+    {
       "name": "test_cancel",
       "revision": "e935bde073536ce97be98347e22995ea4b45fc3880e878ee936dc88e08bcc970",
       "bytes": 79
@@ -784,51 +749,6 @@
     }
   ],
   "guides": [
-    {
-      "id": "agents/managed",
-      "uri": "codemcp://help/agents/managed",
-      "title": "Chat tasks and managed agents",
-      "summary": "agent_spawn, wait, send, cancel, revive, fanout, plus the child-side claim, checkpoint, reasoning and complete tools; providers, gates, limits and trust",
-      "tools": [
-        "agent_spawn",
-        "agent_revive",
-        "agent_list",
-        "agent_get",
-        "agent_poll",
-        "agent_send",
-        "agent_cancel",
-        "agent_fanout",
-        "agent_claim",
-        "agent_checkpoint",
-        "agent_reasoning",
-        "agent_complete",
-        "execute"
-      ],
-      "guides": [
-        "execute/tools"
-      ],
-      "template": false,
-      "revision": "c8d1faeb2d65ea0f4d7bbd010c6ac0355cfa5c1a1c4a9d18b70b72514983c6df",
-      "bytes": 15767
-    },
-    {
-      "id": "agents/model-api",
-      "uri": "codemcp://help/agents/model-api",
-      "title": "Managed agents on a model API",
-      "summary": "the instructions a managed agent that runs on a model API endpoint is given, and how it is limited",
-      "tools": [
-        "agent_checkpoint",
-        "agent_reasoning",
-        "agent_complete",
-        "workspace_info"
-      ],
-      "guides": [
-        "agents/managed"
-      ],
-      "template": false,
-      "revision": "cf9b28bfe734a0a5ae860886b00762e56799236e8bc7edff4439c059a92f1eb0",
-      "bytes": 2190
-    },
     {
       "id": "ast/search",
       "uri": "codemcp://help/ast/search",
@@ -966,8 +886,8 @@
         "memory/provenance"
       ],
       "template": false,
-      "revision": "e4ff11fd9622c351899cc1825dbe9027fecca3e6a427a21092663887a4016310",
-      "bytes": 6741
+      "revision": "5a2076fe3ad49ded8f638ae7d819ee6ee5f4311802a0d5a9c37cdd7d253f2786",
+      "bytes": 6381
     },
     {
       "id": "context/skills",
@@ -1024,8 +944,8 @@
         "execute/jobs"
       ],
       "template": false,
-      "revision": "f8d60d4dcb4cf6619384a01e7233b17359f50644e39ea865dae71287a37f80b8",
-      "bytes": 4176
+      "revision": "fadf4e2eb4e6a8beba0a89cf60c0b98fc3fbe22e32575230a651d7528b2b36d3",
+      "bytes": 4185
     },
     {
       "id": "execute/jobs",
@@ -1042,8 +962,8 @@
         "execute/tools"
       ],
       "template": false,
-      "revision": "da07569f9d53c2ef476ad647439c366811c460b679d3f1c6fb5db6879439d73e",
-      "bytes": 2515
+      "revision": "12fba6478a9c7e9a2901fc25d148fd3cc12b168c2d71e47bb8d9d1fb8b66c850",
+      "bytes": 2688
     },
     {
       "id": "execute/overview",
@@ -1064,8 +984,8 @@
         "execute/jobs"
       ],
       "template": false,
-      "revision": "5bc6c1222ac6168438c92510743a5f88e27f24687577a0f4b7ef4062c73bbe0b",
-      "bytes": 6885
+      "revision": "8d613cb20f2641c71bf018eed5ff765e280597caa97760c328ae10c936e6c5ed",
+      "bytes": 6876
     },
     {
       "id": "execute/python",
@@ -1081,8 +1001,8 @@
         "execute/jobs"
       ],
       "template": false,
-      "revision": "bf03149e3c932aa9632e4aba714b5e7b03d458c4bbbc0e8e81f057f9bcb67f5c",
-      "bytes": 5263
+      "revision": "c90316b10ede5c6fa32fe8bb600bc435c9483ef193cc9b01c4e4c5df1218c546",
+      "bytes": 5270
     },
     {
       "id": "execute/tools",
@@ -1099,8 +1019,8 @@
         "execute/jobs"
       ],
       "template": false,
-      "revision": "52139f76a2353c7ed03b0deab7b9ea2c03a49c2f95301e529361a11178587bc0",
-      "bytes": 4115
+      "revision": "d255ad064c61f15ca7aae70b7530ba63e484befe290b0abf4c6aec9eb467cf23",
+      "bytes": 4097
     },
     {
       "id": "experiments/overview",
@@ -1214,8 +1134,8 @@
         "status"
       ],
       "template": false,
-      "revision": "230a5c5945164cd63ddccc9b7f2be14ad31124294fdaec1957968d53d0dabac2",
-      "bytes": 4076
+      "revision": "a5487da3d324c1739304c81a8f297d99930341203ff977f8fafbb241a2914b77",
+      "bytes": 4017
     },
     {
       "id": "memory/provenance",
@@ -1260,8 +1180,8 @@
         "debug/overview"
       ],
       "template": false,
-      "revision": "82165b95ffb42386909ed8ad63bfa4172c9a269dc55dd8a2299ff437a9f3b111",
-      "bytes": 8749
+      "revision": "72f8e9cf79b75b85a346d3329d48802c2b6f7d0f01f6dcab51d9de33be460ccd",
+      "bytes": 8760
     },
     {
       "id": "plans/workflow",
@@ -1288,17 +1208,16 @@
         "plan_archive",
         "plan_restore",
         "plan_delete",
-        "agent_spawn",
-        "agent_fanout",
+        "subagent_start",
         "resource_read"
       ],
       "guides": [
-        "agents/managed",
+        "subagent/overview",
         "context/resources"
       ],
       "template": false,
-      "revision": "d13bd2f09b10aab619733d0116c188c1c0537071dc38e9692b9be681b3850fad",
-      "bytes": 3883
+      "revision": "025174efe1d5193adfd0bfb9286e8fc57f8a84c67ac4fd2870b5dabe54919366",
+      "bytes": 3867
     },
     {
       "id": "processes/commands",
@@ -1346,12 +1265,11 @@
       "id": "review/overview",
       "uri": "codemcp://help/review/overview",
       "title": "Reviews",
-      "summary": "Static-only reviews of a diff, optional chat-provider review through review_assist, SARIF import, statuses and findings",
+      "summary": "Static-only reviews of a diff, SARIF import, statuses and findings",
       "tools": [
         "review_diff",
         "review_commit",
         "review_branch",
-        "review_assist",
         "review_import",
         "review_status"
       ],
@@ -1359,8 +1277,8 @@
         "git/draft"
       ],
       "template": false,
-      "revision": "ecdc0f2e1615b8693a5923c64d381281626e50265a1804b0d9a4c81e4723124d",
-      "bytes": 3311
+      "revision": "dc62edca26da8a548cf13ca7dbc019dfc042f9b1655e758e32cc5c8700f2a68d",
+      "bytes": 2269
     },
     {
       "id": "status",
@@ -1377,6 +1295,44 @@
       "template": true,
       "revision": "6de0a5b494f0b4fe444171916d110603a8d07ab826d912793c4f5f490c49c631",
       "bytes": 1500
+    },
+    {
+      "id": "subagent/model",
+      "uri": "codemcp://help/subagent/model",
+      "title": "What a subagent is told",
+      "summary": "the instructions every subagent run is given, and how a run ends",
+      "tools": [
+        "subagent_start",
+        "workspace_info"
+      ],
+      "guides": [
+        "subagent/overview"
+      ],
+      "template": false,
+      "revision": "f05e58d4729b7d0e4651ae81b4fd8083aa983247d7af3234769a9460d14291f6",
+      "bytes": 1795
+    },
+    {
+      "id": "subagent/overview",
+      "uri": "codemcp://help/subagent/overview",
+      "title": "Subagents",
+      "summary": "subagent_start, wait, get, list, cancel and capacity; what a run may do, how it ends, and how to split work",
+      "tools": [
+        "subagent_start",
+        "subagent_get",
+        "subagent_list",
+        "subagent_wait",
+        "subagent_cancel",
+        "subagent_capacity",
+        "execute"
+      ],
+      "guides": [
+        "subagent/model",
+        "execute/tools"
+      ],
+      "template": false,
+      "revision": "dc3b878ab1697a3d25b1640743a11c853ac9271353c2b20f7e7d4dde1998560c",
+      "bytes": 3693
     }
   ],
   "workflows": [
@@ -1428,7 +1384,7 @@
     {
       "name": "coordinate_review",
       "title": "Coordinate independent reviews",
-      "description": "Plan and, if the person asks for it, start read-only managed agents to review parts of the code independently, then verify their findings yourself",
+      "description": "Plan and, if the person asks for it, start read-only subagents to review parts of the code independently, then verify their findings yourself",
       "arguments": [
         {
           "name": "scope",
@@ -1437,16 +1393,14 @@
         }
       ],
       "tools": [
-        "agent_fanout",
-        "agent_spawn",
-        "agent_poll",
-        "agent_get",
-        "agent_list",
-        "agent_cancel",
+        "subagent_capacity",
+        "subagent_start",
+        "subagent_wait",
+        "subagent_cancel",
         "read_file"
       ],
-      "revision": "f3e2a8d5afbe2e0be0911e1c366d7b58bd0261a5463df03d47b83480d1c26df5",
-      "bytes": 1906
+      "revision": "4c8cc0e27e1ec572f238728bc1e18b463b0f30d949916556f807f8e2d55e79b1",
+      "bytes": 1506
     },
     {
       "name": "debug_issue",
@@ -1587,11 +1541,10 @@
         "git_diff",
         "review_diff",
         "review_status",
-        "read_file",
-        "review_assist"
+        "read_file"
       ],
-      "revision": "a9be9aeb6756bf965e40eae9e65fbb065d06013ceb1cf3a1b1016ff0eac6c770",
-      "bytes": 1868
+      "revision": "5cfe748bc8414a31cafbe00c931749b535fa0a27c937d9216d89561224a88fef",
+      "bytes": 1596
     },
     {
       "name": "run_analysis",
@@ -1705,18 +1658,13 @@
     },
     {
       "name": "common",
-      "revision": "744e9f70959c92117fbcf5f1a39c9a9d51c22f1df1f9b4c446faee96b137cbdf",
-      "bytes": 773
+      "revision": "8fdf16d0c2d8bd7a4b5f8e36c6e7bfe958cc6344acc98ea046138cb2fd4e0728",
+      "bytes": 776
     },
     {
       "name": "direct",
       "revision": "289236bb120a3b40e742017942f9e101ce99b97c315c22fc2f12bb4006222a5d",
       "bytes": 173
-    },
-    {
-      "name": "fanout",
-      "revision": "f01427c345213ca4010d6ca061b3c7b277ac94acc84f77eeb49889630a290900",
-      "bytes": 82
     }
   ]
 }

@@ -9,9 +9,7 @@
 //! State is keyed by workspace identity, principal, ingress and the session the transport proved. A session that
 //! cannot be named (stateless, no stamp) cannot enter plan mode: there is no principal-wide fallback.
 //!
-//! Role proof: a session that is bound to no managed agent is `Caller::Normal`, which includes a child that has not
-//! claimed yet. While a claim is pending, plan mutations therefore need a *main attestation*: either given by
-//! `plan_mode_enter` when no claim was pending, or by the owner in the Control Center.
+//! A subagent run keeps no plan state of its own: a planning session may start one only with read scope.
 
 use codemcp_mcp::CallCtx;
 use codemcp_protocol::{Category, ErrorCode, ProtocolError};
@@ -29,34 +27,16 @@ pub const STAMPED_TTL_MS: u64 = 24 * 60 * 60 * 1000;
 pub const LEGACY_TTL_MS: u64 = 60 * 60 * 1000;
 /// Most sessions tracked at once.
 const MAX_ENTRIES: usize = 256;
-/// Sessions refused during a claim window that the owner may enroll.
-const MAX_CANDIDATES: usize = 16;
-const CANDIDATE_TTL_MS: u64 = 10 * 60 * 1000;
 const FILE_VERSION: u64 = 1;
-
-/// Tools that change a plan (anything but a read).
-fn is_plan_mutation(tool: &str, category: Category) -> bool {
-    tool.starts_with("plan_") && category != Category::Read
-}
 
 /// Plan tools a planning session may not call: executing an approved plan belongs to the implementor.
 fn denied_while_planning(tool: &str) -> bool {
     matches!(tool, "plan_progress" | "plan_complete")
 }
 
-/// Agent tools a planning session may use: research children read only.
+/// Subagent tools a planning session may use: research that only reads.
 fn is_agent_tool(tool: &str) -> bool {
-    matches!(
-        tool,
-        "agent_list"
-            | "agent_get"
-            | "agent_poll"
-            | "agent_send"
-            | "agent_cancel"
-            | "agent_spawn"
-            | "agent_fanout"
-            | "agent_revive"
-    )
+    tool.starts_with("subagent_")
 }
 
 /// True when every `scopes` array anywhere in `args` names only `read`.
@@ -87,8 +67,6 @@ struct Key {
 struct Entry {
     /// The session is restricted.
     planning: bool,
-    /// The session is attested as a main agent (not a managed child).
-    main: bool,
     stamped: bool,
     entered_ms: u64,
     last_seen_ms: u64,
@@ -105,8 +83,6 @@ struct Inner {
     entries: HashMap<Key, Entry>,
     /// Sessions whose plan mode ran out and whose next successful result must say so.
     notices: HashSet<Key>,
-    /// Sessions refused a plan mutation during a claim window: the owner may enroll one as a main agent.
-    candidates: HashMap<Key, u64>,
     persisted_ms: u64,
 }
 
@@ -115,8 +91,6 @@ struct Inner {
 pub struct Admit {
     /// The caller's session key, when it has one (used to deliver the expiry notice).
     key: Option<Key>,
-    /// `plan_mode_enter` may attest the session as a main agent (no claim is pending).
-    pub main_ok: bool,
 }
 
 /// The plan-mode sessions of the gateway.
@@ -231,12 +205,10 @@ impl PlanSessions {
         })
     }
 
-    /// The gate every call of a session that is not a managed agent passes, after the call is bound to the current
+    /// The gate every call of a session that is not a subagent run passes, after the call is bound to the current
     /// workspace and before anything is asked or dispatched. It is evaluated once, at admission: a call admitted
     /// before the session entered plan mode keeps its authority, a call admitted afterwards obeys it (that includes
     /// the tool calls of an eval cell that was already running: they carry the starting session).
-    ///
-    /// `claim_open` says that a managed agent is waiting to claim its session.
     pub fn admit(
         &self,
         ctx: &CallCtx,
@@ -244,25 +216,22 @@ impl PlanSessions {
         tool: &str,
         category: Category,
         args: &Value,
-        claim_open: bool,
     ) -> Result<Admit, ProtocolError> {
         let key = Self::key_of(ctx, workspace);
         let now = now_ms();
         let mut guard = self.lock();
         let g: &mut Inner = &mut guard;
         let mut planning = false;
-        let mut main = false;
         if let Some(k) = &key {
             let snapshot = g.entries.get(k).map(|e| {
                 (
                     e.planning,
-                    e.main,
                     e.stamped,
                     now.saturating_sub(e.last_seen_ms) > ttl(e),
                 )
             });
             match snapshot {
-                Some((was_planning, _, _, true)) => {
+                Some((was_planning, _, true)) => {
                     g.entries.remove(k);
                     if was_planning {
                         if g.notices.len() < 64 {
@@ -271,8 +240,8 @@ impl PlanSessions {
                         self.persist(g);
                     }
                 }
-                Some((p, m, stamped, false)) => {
-                    (planning, main) = (p, m);
+                Some((p, stamped, false)) => {
+                    planning = p;
                     if let Some(e) = g.entries.get_mut(k) {
                         e.last_seen_ms = now;
                     }
@@ -284,22 +253,13 @@ impl PlanSessions {
             }
         }
         if tool == "plan_mode_enter" {
-            let Some(k) = &key else {
+            if key.is_none() {
                 return Err(ProtocolError::new(
                     ErrorCode::UnsupportedCapability,
                     "plan mode needs a client that identifies its conversation (an MCP session id, or the ChatGPT conversation stamp); this connection does not, so plan mode cannot be limited to one agent",
                 ));
-            };
-            if claim_open && !main {
-                Self::remember_candidate(g, k.clone(), now);
-                return Err(denied(
-                    "a managed agent is waiting to claim its session, so this session cannot yet prove it is a main agent; ask the owner to enroll it in the Control Center (Plans), or try again when no claim is pending",
-                ));
             }
-            return Ok(Admit {
-                key,
-                main_ok: !claim_open,
-            });
+            return Ok(Admit { key });
         }
         if planning {
             let ok = category == Category::Read
@@ -307,45 +267,16 @@ impl PlanSessions {
                 || (is_agent_tool(tool) && scopes_read_only(args));
             if !ok {
                 return Err(denied(format!(
-                    "this session is in plan mode: {tool} is not available while planning (reading, editing work plans and read-only research agents are); the owner can end plan mode in the Control Center (Plans)"
+                    "this session is in plan mode: {tool} is not available while planning (reading, editing work plans and read-only subagents are); the owner can end plan mode in the Control Center (Plans)"
                 )));
             }
-        } else if is_plan_mutation(tool, category)
-            && claim_open
-            && !main
-            && let Some(k) = &key
-        {
-            Self::remember_candidate(g, k.clone(), now);
-            return Err(denied(
-                "a managed agent is waiting to claim its session, so this session cannot yet prove it is a main agent and may not change plans; ask the owner to enroll it in the Control Center (Plans), or try again when no claim is pending",
-            ));
-        } else if is_plan_mutation(tool, category) && claim_open && !main {
-            return Err(denied(
-                "a managed agent is waiting to claim its session and this connection cannot be told apart from it, so plans cannot be changed right now",
-            ));
         }
-        Ok(Admit {
-            key,
-            main_ok: false,
-        })
-    }
-
-    fn remember_candidate(g: &mut Inner, k: Key, now: u64) {
-        g.candidates
-            .retain(|_, at| now.saturating_sub(*at) < CANDIDATE_TTL_MS);
-        if g.candidates.len() < MAX_CANDIDATES || g.candidates.contains_key(&k) {
-            g.candidates.insert(k, now);
-        }
+        Ok(Admit { key })
     }
 
     /// Puts the session of `ctx` into plan mode (the `plan_mode_enter` tool). `admit` has already refused a caller
     /// without a session or a role.
-    pub fn enter(
-        &self,
-        ctx: &CallCtx,
-        workspace: &str,
-        admit: &Admit,
-    ) -> Result<Value, ProtocolError> {
+    pub fn enter(&self, ctx: &CallCtx, workspace: &str) -> Result<Value, ProtocolError> {
         let Some(key) = Self::key_of(ctx, workspace) else {
             return Err(ProtocolError::new(
                 ErrorCode::UnsupportedCapability,
@@ -367,21 +298,18 @@ impl PlanSessions {
         let stamped = is_stamped(&key.session);
         let e = g.entries.entry(key.clone()).or_insert(Entry {
             planning: false,
-            main: false,
             stamped,
             entered_ms: now,
             last_seen_ms: now,
         });
         let already = e.planning;
         e.planning = true;
-        e.main |= admit.main_ok;
         e.last_seen_ms = now;
         if !already {
             e.entered_ms = now;
         }
         let expires = now + ttl(e);
         g.notices.remove(&key);
-        g.candidates.remove(&key);
         self.persist(&mut g);
         Ok(json!({
             "planMode": "active",
@@ -389,9 +317,9 @@ impl PlanSessions {
             "sessionKind": if stamped { "conversation-stamp" } else { "mcp-session" },
             "idleExpiresAtUnixMs": expires,
             "idleTtlMs": if stamped { STAMPED_TTL_MS } else { LEGACY_TTL_MS },
-            "allowed": "reading, work plan tools and read-only research agents (agent_spawn with read scope only)",
+            "allowed": "reading, work plan tools and read-only subagents (subagent_start with read scope only)",
             "blocked": "every call that writes, deletes, executes or uses the network, and plan_progress / plan_complete",
-            "next": "Research with read tools and read-only agents, write the plan with plan_create, plan_patch and plan_ledger_update, check it with plan_lint and plan_status, then plan_submit. A person reviews and approves it in the Control Center (Plans). See codemcp://help/plans/workflow.",
+            "next": "Research with read tools and read-only subagents, write the plan with plan_create, plan_patch and plan_ledger_update, check it with plan_lint and plan_status, then plan_submit. A person reviews and approves it in the Control Center (Plans). See codemcp://help/plans/workflow.",
         }))
     }
 
@@ -404,21 +332,18 @@ impl PlanSessions {
     /// Sessions for the Control Center: masked handle, principal, ingress, workspace, state and idle expiry.
     pub fn list(&self) -> Value {
         let now = now_ms();
-        let mut g = self.lock();
-        g.candidates
-            .retain(|_, at| now.saturating_sub(*at) < CANDIDATE_TTL_MS);
+        let g = self.lock();
         let mut rows: Vec<Value> = g
             .entries
             .iter()
-            .filter(|(_, e)| now.saturating_sub(e.last_seen_ms) <= ttl(e))
+            .filter(|(_, e)| e.planning && now.saturating_sub(e.last_seen_ms) <= ttl(e))
             .map(|(k, e)| {
                 json!({
                     "handle": handle_of(k),
                     "principal": k.principal,
                     "transport": k.transport,
                     "workspace": k.workspace,
-                    "state": if e.planning { "planning" } else { "enrolled" },
-                    "main": e.main,
+                    "state": "planning",
                     "stamped": e.stamped,
                     "enteredAtUnixMs": e.entered_ms,
                     "lastSeenUnixMs": e.last_seen_ms,
@@ -426,22 +351,6 @@ impl PlanSessions {
                 })
             })
             .collect();
-        for (k, at) in &g.candidates {
-            if !g.entries.contains_key(k) {
-                rows.push(json!({
-                    "handle": handle_of(k),
-                    "principal": k.principal,
-                    "transport": k.transport,
-                    "workspace": k.workspace,
-                    "state": "awaiting-enrollment",
-                    "main": false,
-                    "stamped": is_stamped(&k.session),
-                    "enteredAtUnixMs": at,
-                    "lastSeenUnixMs": at,
-                    "idleExpiresAtUnixMs": at + CANDIDATE_TTL_MS,
-                }));
-            }
-        }
         rows.sort_by(|a, b| a["handle"].as_str().cmp(&b["handle"].as_str()));
         json!({"sessions": rows})
     }
@@ -452,62 +361,21 @@ impl PlanSessions {
         Self::key_of(ctx, workspace).map(|k| handle_of(&k))
     }
 
-    /// Owner action: ends plan mode (and any attestation) of one session. Returns whether it existed.
+    /// Owner action: ends plan mode of one session. Returns whether it existed.
     pub fn end(&self, handle: &str) -> bool {
         let mut g = self.lock();
         let found: Vec<Key> = g
             .entries
             .keys()
-            .chain(g.candidates.keys())
             .filter(|k| handle_of(k) == handle)
             .cloned()
             .collect();
         for k in &found {
             g.entries.remove(k);
-            g.candidates.remove(k);
             g.notices.remove(k);
         }
         self.persist(&mut g);
         !found.is_empty()
-    }
-
-    /// Owner action: attests a session that was refused during a claim window as a main agent.
-    pub fn enroll(&self, handle: &str) -> bool {
-        let now = now_ms();
-        let mut g = self.lock();
-        let Some(k) = g
-            .candidates
-            .keys()
-            .find(|k| handle_of(k) == handle)
-            .cloned()
-        else {
-            return false;
-        };
-        g.candidates.remove(&k);
-        let stamped = is_stamped(&k.session);
-        g.entries.insert(
-            k,
-            Entry {
-                planning: false,
-                main: true,
-                stamped,
-                entered_ms: now,
-                last_seen_ms: now,
-            },
-        );
-        self.persist(&mut g);
-        true
-    }
-
-    /// A session became bound to a managed agent: it never keeps a main attestation or a restriction of its own.
-    pub fn forget_child(&self, ctx: &CallCtx, workspace: &str) {
-        let Some(k) = Self::key_of(ctx, workspace) else {
-            return;
-        };
-        let mut g = self.lock();
-        if g.entries.remove(&k).is_some() {
-            self.persist(&mut g);
-        }
     }
 }
 
@@ -534,53 +402,38 @@ mod tests {
         c: &CallCtx,
         tool: &str,
         cat: Category,
-        claim: bool,
     ) -> Result<Admit, ProtocolError> {
-        s.admit(c, "ws1:a", tool, cat, &json!({}), claim)
+        s.admit(c, "ws1:a", tool, cat, &json!({}))
     }
 
-    fn enter(s: &PlanSessions, c: &CallCtx, claim: bool) {
-        let a = call(s, c, "plan_mode_enter", Category::Control, claim).unwrap();
-        s.enter(c, "ws1:a", &a).unwrap();
+    fn enter(s: &PlanSessions, c: &CallCtx) {
+        call(s, c, "plan_mode_enter", Category::Control).unwrap();
+        s.enter(c, "ws1:a").unwrap();
     }
 
     #[test]
     fn planning_restricts_only_its_own_session() {
         let s = PlanSessions::memory();
         let (a, b) = (ctx("p", Some("openai:a")), ctx("p", Some("openai:b")));
-        enter(&s, &a, false);
-        assert!(call(&s, &a, "read_file", Category::Read, false).is_ok());
-        assert!(call(&s, &a, "plan_update", Category::Write, false).is_ok());
-        assert!(call(&s, &a, "write_file", Category::Write, false).is_err());
-        assert!(call(&s, &a, "run_command", Category::Execute, false).is_err());
-        assert!(call(&s, &a, "plan_progress", Category::Write, false).is_err());
-        assert!(call(&s, &b, "write_file", Category::Write, false).is_ok());
-        assert!(call(&s, &b, "run_command", Category::Execute, false).is_ok());
+        enter(&s, &a);
+        assert!(call(&s, &a, "read_file", Category::Read).is_ok());
+        assert!(call(&s, &a, "plan_update", Category::Write).is_ok());
+        assert!(call(&s, &a, "write_file", Category::Write).is_err());
+        assert!(call(&s, &a, "run_command", Category::Execute).is_err());
+        assert!(call(&s, &a, "plan_progress", Category::Write).is_err());
+        assert!(call(&s, &b, "write_file", Category::Write).is_ok());
+        assert!(call(&s, &b, "run_command", Category::Execute).is_ok());
         // Another workspace is unaffected.
         assert!(
-            s.admit(
-                &a,
-                "ws1:other",
-                "write_file",
-                Category::Write,
-                &json!({}),
-                false
-            )
-            .is_ok()
+            s.admit(&a, "ws1:other", "write_file", Category::Write, &json!({}),)
+                .is_ok()
         );
     }
 
     #[test]
     fn entering_needs_a_proved_session() {
         let s = PlanSessions::memory();
-        let e = call(
-            &s,
-            &ctx("p", None),
-            "plan_mode_enter",
-            Category::Control,
-            false,
-        )
-        .unwrap_err();
+        let e = call(&s, &ctx("p", None), "plan_mode_enter", Category::Control).unwrap_err();
         assert_eq!(e.code, ErrorCode::UnsupportedCapability);
     }
 
@@ -588,66 +441,29 @@ mod tests {
     fn children_of_a_planner_stay_read_only() {
         let s = PlanSessions::memory();
         let a = ctx("p", Some("openai:a"));
-        enter(&s, &a, false);
-        let ok = |args: Value| s.admit(&a, "ws1:a", "agent_spawn", Category::Control, &args, false);
-        assert!(ok(json!({"prompt": "x"})).is_ok());
+        enter(&s, &a);
+        let ok = |args: Value| s.admit(&a, "ws1:a", "subagent_start", Category::Control, &args);
+        assert!(ok(json!({"task": "x"})).is_ok());
         assert!(ok(json!({"scopes": ["read"]})).is_ok());
         assert!(ok(json!({"scopes": ["read", "execute"]})).is_err());
         assert!(ok(json!({"tasks": [{"scopes": ["write"]}]})).is_err());
     }
 
     #[test]
-    fn claim_window_needs_a_main_attestation() {
-        let s = PlanSessions::memory();
-        let stranger = ctx("p", Some("openai:x"));
-        assert!(call(&s, &stranger, "plan_update", Category::Write, true).is_err());
-        assert!(call(&s, &stranger, "plan_mode_enter", Category::Control, true).is_err());
-        // Reads and ordinary tools are not this gate's business.
-        assert!(call(&s, &stranger, "plan_read", Category::Read, true).is_ok());
-        // A planner that entered while no claim was pending keeps its attestation.
-        let planner = ctx("p", Some("openai:y"));
-        enter(&s, &planner, false);
-        assert!(call(&s, &planner, "plan_update", Category::Write, true).is_ok());
-        // The owner can enroll the refused session.
-        let listed = s.list();
-        let h = listed["sessions"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|r| r["state"] == "awaiting-enrollment")
-            .unwrap()["handle"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        assert!(s.enroll(&h));
-        assert!(call(&s, &stranger, "plan_update", Category::Write, true).is_ok());
-    }
-
-    #[test]
-    fn a_bound_child_loses_its_attestation() {
-        let s = PlanSessions::memory();
-        let a = ctx("p", Some("openai:a"));
-        enter(&s, &a, false);
-        s.forget_child(&a, "ws1:a");
-        assert!(call(&s, &a, "plan_update", Category::Write, true).is_err());
-        assert!(call(&s, &a, "write_file", Category::Write, false).is_ok());
-    }
-
-    #[test]
     fn expiry_reports_once_and_ends_the_restriction() {
         let s = PlanSessions::memory();
         let a = ctx("p", Some("mcp-legacy"));
-        enter(&s, &a, false);
+        enter(&s, &a);
         {
             let mut g = s.lock();
             for e in g.entries.values_mut() {
                 e.last_seen_ms = now_ms() - LEGACY_TTL_MS - 1;
             }
         }
-        let admit = call(&s, &a, "write_file", Category::Write, false).unwrap();
+        let admit = call(&s, &a, "write_file", Category::Write).unwrap();
         assert!(s.take_notice(&admit));
         assert!(!s.take_notice(&admit));
-        assert!(call(&s, &a, "write_file", Category::Write, false).is_ok());
+        assert!(call(&s, &a, "write_file", Category::Write).is_ok());
     }
 
     #[test]
@@ -658,17 +474,17 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         let s = PlanSessions::open(path.clone());
         let (st, lg) = (ctx("p", Some("openai:s")), ctx("p", Some("legacy-1")));
-        enter(&s, &st, false);
-        enter(&s, &lg, false);
+        enter(&s, &st);
+        enter(&s, &lg);
         let s2 = PlanSessions::open(path.clone());
-        assert!(call(&s2, &st, "write_file", Category::Write, false).is_err());
-        assert!(call(&s2, &lg, "write_file", Category::Write, false).is_ok());
+        assert!(call(&s2, &st, "write_file", Category::Write).is_err());
+        assert!(call(&s2, &lg, "write_file", Category::Write).is_ok());
         let h = s2.list()["sessions"][0]["handle"]
             .as_str()
             .unwrap()
             .to_owned();
         assert!(s2.end(&h));
-        assert!(call(&s2, &st, "write_file", Category::Write, false).is_ok());
+        assert!(call(&s2, &st, "write_file", Category::Write).is_ok());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

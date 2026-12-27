@@ -278,7 +278,7 @@ fn workflow_graphs_are_bounded_acyclic_and_read_only_dependencies() {
     assert_eq!(workflow_state(json!([])).0, State::Invalid);
     let twice = json!([step("a", &[], json!({})), step("a", &[], json!({}))]);
     assert_eq!(workflow_state(twice).0, State::Invalid);
-    for target in ["workflow__w", "custom__t", "agent_spawn", "eval"] {
+    for target in ["workflow__w", "custom__t", "subagent_start", "execute"] {
         let steps = json!([{"id": "a", "tool": target, "arguments": {}}]);
         assert_eq!(workflow_state(steps).0, State::Invalid, "{target}");
     }

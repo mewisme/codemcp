@@ -1,7 +1,6 @@
-//! Controls beyond stopping work: release the workspace, test or close the browser, verify or disconnect a
-//! provider. Each one needs its own capability, which is read again when the button is pressed. The ones that
-//! cannot be taken back (release, close, disconnect) show what will happen first and need a second tap; the
-//! harmless ones (a browser test, a provider check) run on the first.
+//! Controls beyond stopping work: release or switch the workspace, test or close the browser. Each one needs its own
+//! capability, which is read again when the button is pressed. The ones that cannot be taken back (release, close)
+//! show what will happen first and need a second tap; the harmless one (a browser test) runs on the first.
 
 use super::ui::screens::Ctx;
 use super::ui::{L, Screen, View, esc};
@@ -12,7 +11,6 @@ fn back(op: &Control) -> Screen {
     match op {
         Control::Release { .. } | Control::Activate { .. } => Screen::Workspace,
         Control::BrowserTest | Control::BrowserClose => Screen::Browser,
-        Control::ProviderVerify(_) | Control::ProviderDisconnect(_) => Screen::Providers,
     }
 }
 
@@ -22,23 +20,10 @@ fn name_of(op: &Control) -> &'static str {
         Control::Activate { .. } => "workspace switch",
         Control::BrowserTest => "browser test",
         Control::BrowserClose => "browser close",
-        Control::ProviderVerify(_) => "provider verify",
-        Control::ProviderDisconnect(_) => "provider disconnect",
     }
 }
 
-async fn provider_name(ctx: &Ctx<'_>, id: &str) -> String {
-    let list = ctx.hub.telegram_accounts().await;
-    list["providers"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|p| p["id"].as_str() == Some(id))
-        .and_then(|p| p["name"].as_str().map(str::to_owned))
-        .unwrap_or_else(|| id.to_owned())
-}
-
-async fn confirm_view(ctx: &Ctx<'_>, op: &Control) -> View {
+fn confirm_view(ctx: &Ctx<'_>, op: &Control) -> View {
     let l = ctx.l;
     let (title, body) = match op {
         Control::Release { stop: false } => (
@@ -68,15 +53,7 @@ async fn confirm_view(ctx: &Ctx<'_>, op: &Control) -> View {
             l.m("control.close_every_browser_session").to_owned(),
             l.m("control.open_pages_are_closed_sign_ins").to_owned(),
         ),
-        Control::ProviderDisconnect(id) => (
-            format!(
-                "{} {}?",
-                l.m("control.disconnect"),
-                esc(&provider_name(ctx, id).await, 40)
-            ),
-            l.m("control.the_stored_sign_in_record_is").to_owned(),
-        ),
-        Control::BrowserTest | Control::ProviderVerify(_) => (String::new(), String::new()),
+        Control::BrowserTest => (String::new(), String::new()),
     };
     let mut v = View::new(format!("<b>⚠️ {title}</b>\n{body}"));
     let mut row = vec![InlineButton::callback(
@@ -135,7 +112,7 @@ impl TelegramManager {
             return;
         }
         if !confirmed {
-            let view = confirm_view(ctx, &op).await;
+            let view = confirm_view(ctx, &op);
             let _ = self.edit_view(chat, message_id, &view).await;
             self.answer_callback(callback_id, None, false).await;
             return;
@@ -158,16 +135,6 @@ impl TelegramManager {
             Control::BrowserTest => ctx.hub.telegram_browser_test().await.map(|adapter| {
                 format!("{}: {adapter}", l.m("control.the_browser_backend_answered"))
             }),
-            Control::ProviderVerify(id) => ctx
-                .hub
-                .telegram_provider_verify(id)
-                .await
-                .map(|s| format!("{}: {s}", l.m("control.status"))),
-            Control::ProviderDisconnect(id) => ctx
-                .hub
-                .telegram_provider_disconnect(id)
-                .await
-                .map(|s| format!("{}: {s}", l.m("control.status"))),
         };
         let ok = result.is_ok();
         let _ = ctx.store.record_activity(

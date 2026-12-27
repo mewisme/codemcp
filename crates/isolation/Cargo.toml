@@ -1,0 +1,11 @@
+[package]
+name = "codemcp-isolation"
+description = "Isolated Git working copies for CodeMCP experiments"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true

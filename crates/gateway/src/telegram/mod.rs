@@ -115,7 +115,8 @@ fn say(lang: Option<&str>, key: &str) -> &'static str {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Target {
     Operation(String),
-    Agent(String),
+    /// A subagent run.
+    Run(String),
 }
 
 /// A change the bot can make beyond stopping work, each behind its own capability and a confirmation.
@@ -129,10 +130,6 @@ pub(crate) enum Control {
     BrowserTest,
     /// Close every browser session.
     BrowserClose,
-    /// Check that a provider is signed in.
-    ProviderVerify(String),
-    /// End a provider's sign-in.
-    ProviderDisconnect(String),
 }
 
 impl Control {
@@ -142,7 +139,6 @@ impl Control {
             Self::Release { .. } => "workspace.release",
             Self::Activate { .. } => "workspace.activate",
             Self::BrowserTest | Self::BrowserClose => "browser.control",
-            Self::ProviderVerify(_) | Self::ProviderDisconnect(_) => "providers.control",
         }
     }
 }
@@ -923,21 +919,21 @@ impl Hub {
         self.telegram.get()
     }
 
-    /// Managed agents for `/agents`: ids and states only.
-    pub(crate) fn telegram_agents(&self) -> Option<Value> {
-        self.managed()?.owner_list(&json!({"limit": 50})).ok()
+    /// Every subagent run, newest first. A run view holds neither its task nor its result; its `progress` is written
+    /// by the model and is not shown in a chat.
+    pub(crate) fn telegram_runs(&self) -> Vec<Value> {
+        self.subagents.views()
     }
 
-    /// Cancels one managed agent through the owner authority and returns the state it reached.
-    pub(crate) async fn telegram_agent_cancel(
-        self: &Arc<Self>,
-        id: &str,
-    ) -> Result<String, String> {
-        let m = self
-            .managed()
-            .ok_or_else(|| "managed agents are not available".to_owned())?;
-        let v = m.owner_cancel(id).await.map_err(|e| e.message)?;
-        Ok(v["state"].as_str().unwrap_or("cancelling").to_owned())
+    /// Cancels one subagent run for the owner and returns the state it reached. An unknown run is an error without a
+    /// message.
+    pub(crate) fn telegram_run_cancel(&self, id: &str) -> Result<String, String> {
+        let v = self.subagents.cancel_run(id).ok_or_else(String::new)?;
+        Ok(match v["state"].as_str() {
+            // It was asked to stop and ends when the step in flight does.
+            None | Some("running") => "cancelling".to_owned(),
+            Some(s) => s.to_owned(),
+        })
     }
 
     /// One sample of the gateway for the notification watcher.
@@ -985,22 +981,15 @@ impl Hub {
                 )
             })
             .collect();
-        let agents = self
-            .telegram_agents()
-            .map(|v| {
-                v["agents"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(|a| {
-                        (
-                            a["id"].as_str().unwrap_or("").to_owned(),
-                            a["state"].as_str().unwrap_or("").to_owned(),
-                        )
-                    })
-                    .collect()
+        let runs = self
+            .telegram_runs()
+            .iter()
+            .map(|r| events::RunSeen {
+                id: r["runId"].as_str().unwrap_or("").to_owned(),
+                title: r["title"].as_str().map(str::to_owned),
+                state: r["state"].as_str().unwrap_or("").to_owned(),
             })
-            .unwrap_or_default();
+            .collect();
         events::Probe {
             lease_active: active,
             workspace,
@@ -1009,7 +998,7 @@ impl Hub {
             approvals,
             failures,
             audit_seq,
-            agents,
+            runs,
         }
     }
 }

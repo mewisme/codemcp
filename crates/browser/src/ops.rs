@@ -12,7 +12,7 @@ use crate::page::{
     CONSENT_JS, ElementRef, images_js, links_js, ref_names_js, scroll_js, select_js, snapshot_js,
     table_rows_js, valid_ref,
 };
-use crate::policy::{check_url, origin_of, within_origins};
+use crate::policy::{check_url, origin_of};
 use codemcp_camoufox::keys::parse_key;
 use serde_json::{Map, Value, json};
 use std::path::PathBuf;
@@ -244,13 +244,6 @@ impl Manager {
             check_url(u)?;
         }
         let s = self.session(t.owner, t.generation, t.session).await?;
-        if let (Some(u), Some(allowed)) = (url, &s.allowed_origins)
-            && !within_origins(u, allowed)
-        {
-            return Err(BrowserError::Denied(
-                "that address is outside the origins this session may use".to_owned(),
-            ));
-        }
         let _g = self.lock_op(&s).await?;
         let c = &s.conn;
         if c.tab_list().len() >= MAX_TABS {
@@ -1016,15 +1009,6 @@ impl Manager {
             }
         }
         let s = self.session(t.owner, t.generation, t.session).await?;
-        if let Some(allowed) = &s.allowed_origins
-            && origins
-                .iter()
-                .any(|(o, _)| !within_origins(&format!("{o}/"), allowed))
-        {
-            return Err(BrowserError::Denied(
-                "an origin is outside the origins this session may use".to_owned(),
-            ));
-        }
         let _g = self.lock_op(&s).await?;
         let c = &s.conn;
         if c.tab_list().len() >= MAX_TABS {

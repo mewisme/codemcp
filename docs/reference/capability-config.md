@@ -149,7 +149,7 @@ written file by its path relative to the configuration directory. It has no `def
 | --- | --- |
 | `rules/<name>.md` | instructions added to the context |
 | `prompts/<name>.md` | a prompt template |
-| `agents/<name>.json` | a managed agent |
+| `agents/<name>.json` | an agent definition for a [subagent](../guides/subagent.md) run |
 | `tools/<name>.json` | the custom tool `custom__<name>` |
 | `workflows/<name>.json` | the workflow `workflow__<name>` |
 | `profiles/<name>.json` | a filter over what a session sees |
@@ -205,10 +205,10 @@ may only use `{{name}}` of a declared argument. Substitution happens once: a val
 ```
 
 `scopes` (`read`, `write`, `execute`, `network`, `control`) is an upper bound, never a grant.
-`backend` is optional. `rules` names rules of the workspace; their text is added to the agent's prompt and no other
+`backend` is still accepted so that existing files load, and has no effect. `rules` names rules of the workspace; their text is added to the agent's prompt and no other
 definition rule reaches it. `skills` names skills (exact or `prefix*`); the agent is shown and may read only those.
 Leaving a member out filters nothing, an empty list removes all. A named rule or exact skill that does not exist
-refuses the spawn. Both apply to unattended agents, like the profile.
+refuses the start of the run.
 
 ### Custom tools and workflows
 
@@ -238,7 +238,7 @@ A workflow has 1 to 32 `steps` of `{id, tool, arguments, dependsOn, onError}` (`
 the default, or `continue`), `maxConcurrency` 1 to 4 (default 1) and `timeoutMs` up to 600000.
 `{"$step": "id", "pointer": "/json/pointer"}` reads the result of a step it depends on, directly or
 indirectly. Cycles are rejected. Neither kind may call `custom__*` or `workflow__*`, and a workflow
-step may not call `agent_*` or `eval`.
+step may not call `subagent_*` or `execute`.
 
 ### Profiles
 
@@ -251,8 +251,7 @@ step may not call `agent_*` or `eval`.
 A selector is an exact name or `prefix*`. `include` and `exclude` filter tools. `skills`, `prompts`
 and `rules` filter those only when present; an empty list removes all.
 
-A profile never takes away `search`, `execute`, `approval_wait`, `workspace_info` or the lifecycle tools of a managed
-agent. Leaving `execute` out keeps the tool listed, so that it can still call other tools, but it no longer runs code.
+A profile never takes away `search`, `execute`, `approval_wait` or `workspace_info`. Leaving `execute` out keeps the tool listed, so that it can still call other tools, but it no longer runs code.
 After a gateway restart, a caller that a saved choice or a default profile may narrow is answered "capabilities not
 synced yet" until the window has sent its files again.
 

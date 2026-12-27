@@ -165,7 +165,7 @@ fn templated(root: &Path, dir: &str) -> Vec<Templated> {
 }
 
 /// The files of `instructions/`, without extension.
-const INSTRUCTIONS: &[&str] = &["code", "code_note", "common", "direct", "fanout"];
+const INSTRUCTIONS: &[&str] = &["code", "code_note", "common", "direct"];
 
 fn main() {
     let root =

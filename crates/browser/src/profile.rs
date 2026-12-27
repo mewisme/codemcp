@@ -4,7 +4,7 @@
 //!
 //! | kind | data | reachable by |
 //! | --- | --- | --- |
-//! | `managed-agent` | durable, ONE shared by every provider account (`<root>/auth/managed-agents`) | provider and managed-agent code only |
+//! | `managed-agent` | sign-ins an earlier version kept (`<root>/auth/...`); never created any more | nobody: the user can only see and delete it |
 //! | `tool-persisted` | durable, created by the user (`<root>/profiles/persisted/<id>`) | `browser_*` of a principal the user granted |
 //! | `tool-private` | disposable, one per session (`<root>/profiles/private/<id>`) | the session that owns it |
 //!
@@ -24,7 +24,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// What a profile is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ProfileKind {
-    /// Sign-in of a provider account; reachable by provider and managed-agent code only.
+    /// Sign-ins an earlier version kept for its website agents. Nothing opens it or removes it by itself: its record
+    /// and its data stay until the user deletes them.
     ManagedAgent,
     /// Durable profile the user created; reachable by `browser_*` with an explicit grant.
     ToolPersisted,
@@ -77,7 +78,7 @@ pub struct ProfileRecord {
     pub id: String,
     /// `ManagedAgent` or `ToolPersisted`.
     pub kind: ProfileKind,
-    /// Human name (the account name for a managed profile).
+    /// Human name.
     pub label: String,
     /// Directory relative to the profile root, chosen by the host.
     pub dir: String,
@@ -191,17 +192,6 @@ fn fresh_id(prefix: &str) -> String {
     let a = h.finish();
     let b = s.hash_one(a);
     format!("{prefix}_{a:016x}{b:016x}")
-}
-
-/// Label of the one shared `managed-agent` profile (its directory is `auth/<label>`).
-pub const MANAGED_LABEL: &str = "managed-agents";
-
-/// A plain name that is safe as a single path component (provider/account names).
-pub fn valid_name(s: &str) -> bool {
-    !s.is_empty()
-        && s.len() <= 40
-        && s.bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
 fn store_err(e: impl std::fmt::Display) -> ProfileError {
@@ -353,64 +343,6 @@ impl ProfileManager {
         })
     }
 
-    /// The one `managed-agent` profile every provider account signs in to, created on first use. There is no account
-    /// pool, so the accounts share one browser and each agent works in its own tab.
-    pub fn managed(&self) -> Result<ProfileRecord, ProfileError> {
-        self.with_store(|records| {
-            if let Some(p) = records
-                .iter_mut()
-                .find(|p| p.kind == ProfileKind::ManagedAgent && p.label == MANAGED_LABEL)
-            {
-                // Records written before provider profiles ran in the background say visible; nothing can change that mode.
-                p.headless = true;
-                return Ok(p.clone());
-            }
-            let rec = ProfileRecord {
-                id: fresh_id("pm"),
-                kind: ProfileKind::ManagedAgent,
-                label: MANAGED_LABEL.to_owned(),
-                dir: format!("auth/{MANAGED_LABEL}"),
-                // A provider profile works in the background; a person's sign-in asks for a visible window by itself.
-                headless: true,
-                allow_mode_override: false,
-                created_ms: now_ms(),
-                grants: Vec::new(),
-            };
-            records.push(rec.clone());
-            Ok(rec)
-        })
-    }
-
-    /// The per-account `managed-agent` profiles of the time before the profile was shared (`auth/<account>`), which
-    /// are not used any more.
-    pub fn legacy_managed(&self) -> Result<Vec<ProfileRecord>, ProfileError> {
-        Ok(self
-            .list_all()?
-            .into_iter()
-            .filter(|p| p.kind == ProfileKind::ManagedAgent && p.label != MANAGED_LABEL)
-            .collect())
-    }
-
-    /// Deletes a per-account profile of the time before the profile was shared, with its data. Refused while a
-    /// browser owns it.
-    pub fn delete_legacy(&self, id: &str) -> Result<(), ProfileError> {
-        let rec = self.get(id)?;
-        if rec.kind != ProfileKind::ManagedAgent || rec.label == MANAGED_LABEL {
-            return Err(ProfileError::Invalid(
-                "only a profile that is no longer used can be deleted".to_owned(),
-            ));
-        }
-        let lease = self.acquire(&rec.id)?;
-        remove_dir_sync(&self.dir_of(&rec)).map_err(store_err)?;
-        self.with_store(|records| {
-            records.retain(|p| p.id != rec.id);
-            Ok(())
-        })?;
-        drop(lease);
-        let _ = std::fs::remove_file(self.base().join("locks").join(format!("{}.lock", rec.id)));
-        Ok(())
-    }
-
     /// The directory of a durable profile, chosen by the host.
     pub fn dir_of(&self, rec: &ProfileRecord) -> PathBuf {
         let mut p = self.root.clone();
@@ -488,14 +420,9 @@ impl ProfileManager {
         })
     }
 
-    /// Deletes a `tool-persisted` profile with its data. Refused while a browser owns it.
-    pub fn delete_persisted(&self, id: &str) -> Result<(), ProfileError> {
+    /// Deletes a durable profile of either kind with its data (the user's action). Refused while a browser owns it.
+    pub fn delete(&self, id: &str) -> Result<(), ProfileError> {
         let rec = self.get(id)?;
-        if rec.kind != ProfileKind::ToolPersisted {
-            return Err(ProfileError::Invalid(
-                "a managed-agent profile is removed by forgetting its account".to_owned(),
-            ));
-        }
         let lease = self.acquire(&rec.id)?;
         let dir = self.dir_of(&rec);
         remove_dir_sync(&dir).map_err(store_err)?;
@@ -617,23 +544,14 @@ fn remove_dir_sync(dir: &Path) -> std::io::Result<()> {
 
 /// Whether a session may run headless or headed, given what was asked.
 ///
-/// `login` is a person signing in by hand: always a visible window. `host_headless` is a host with no display (tests,
-/// servers): it forces headless and refuses a login. A per-session `requested` mode needs a profile that allows it.
+/// `host_headless` is a host with no display (tests, servers): it forces headless. A per-session `requested` mode needs
+/// a profile that allows it.
 pub fn effective_headless(
     default: bool,
     allow_override: bool,
     requested: Option<bool>,
-    login: bool,
     host_headless: bool,
 ) -> Result<bool, ProfileError> {
-    if login {
-        if host_headless {
-            return Err(ProfileError::Invalid(
-                "this host has no display, so a visible sign-in window cannot be opened".to_owned(),
-            ));
-        }
-        return Ok(false);
-    }
     let wanted = match requested {
         Some(r) if r == default => r,
         Some(r) if allow_override => r,
@@ -657,36 +575,79 @@ mod tests {
         p
     }
 
-    #[test]
-    fn a_provider_profile_runs_in_the_background_and_a_record_that_says_visible_is_corrected() {
-        let r = root("managed-mode");
-        let pm = ProfileManager::new(r.clone());
-        assert!(pm.managed().unwrap().headless);
-        // A record written before provider profiles ran in the background.
-        let index = r.join("profiles").join("index.json");
-        let text = std::fs::read_to_string(&index).unwrap();
-        assert!(
-            text.contains("\"headless\":true") || text.contains("\"headless\": true"),
-            "{text}"
-        );
+    /// What an earlier version stored: the shared `managed-agent` profile and one of the older per-account layout, each
+    /// with sign-in cookies.
+    fn seed_former(root: &Path) {
+        let mut profiles = Vec::new();
+        for (id, label) in [("pm_shared", "managed-agents"), ("pm_old", "chatgpt-web")] {
+            let dir = root.join("auth").join(label);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("cookies.sqlite"), b"x").unwrap();
+            profiles.push(json!({
+                "id": id, "kind": "managed-agent", "label": label, "dir": format!("auth/{label}"),
+                "headless": true, "allowModeOverride": false, "createdMs": 1, "grants": [],
+            }));
+        }
+        std::fs::create_dir_all(root.join("profiles")).unwrap();
         std::fs::write(
-            &index,
-            text.replace("\"headless\":true", "\"headless\":false")
-                .replace("\"headless\": true", "\"headless\": false"),
+            root.join("profiles").join("index.json"),
+            json!({"version": 1, "profiles": profiles}).to_string(),
         )
         .unwrap();
-        assert!(pm.managed().unwrap().headless);
-        // A person's sign-in still gets a visible window: it does not look at the profile's mode.
-        assert!(!effective_headless(true, false, None, true, false).unwrap());
+    }
+
+    fn former_cookies(root: &Path, label: &str) -> bool {
+        root.join("auth")
+            .join(label)
+            .join("cookies.sqlite")
+            .exists()
+    }
+
+    #[test]
+    fn a_profile_of_an_earlier_version_survives_every_rewrite_and_sweep() {
+        let r = root("former-kept");
+        seed_former(&r);
+        let pm = ProfileManager::new(r.clone());
+        let before = pm.list_all().unwrap();
+        assert_eq!(before.len(), 2);
+        assert!(before.iter().all(|p| p.kind == ProfileKind::ManagedAgent));
+        // Creating, granting and deleting another profile rewrites the store.
+        let work = pm.create_persisted("work", true).unwrap();
+        pm.grant(&work.id, "client-a").unwrap();
+        pm.delete(&work.id).unwrap();
+        pm.sweep_private();
+        let again = ProfileManager::new(r.clone()).list_all().unwrap();
+        assert_eq!(again, before);
+        assert!(former_cookies(&r, "managed-agents") && former_cookies(&r, "chatgpt-web"));
+        let _ = std::fs::remove_dir_all(r);
+    }
+
+    #[test]
+    fn the_user_deletes_a_profile_of_an_earlier_version_once_no_browser_owns_it() {
+        let r = root("former-delete");
+        seed_former(&r);
+        let pm = ProfileManager::new(r.clone());
+        let lease = ProfileManager::new(r.clone()).acquire("pm_shared").unwrap();
+        assert!(matches!(pm.delete("pm_shared"), Err(ProfileError::InUse)));
+        assert!(former_cookies(&r, "managed-agents"), "nothing was removed");
+        drop(lease);
+        pm.delete("pm_shared").unwrap();
+        assert!(!r.join("auth").join("managed-agents").exists());
+        // Only the named profile goes.
+        let left = pm.list_all().unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].id, "pm_old");
+        assert!(former_cookies(&r, "chatgpt-web"));
+        let _ = std::fs::remove_dir_all(r);
     }
 
     #[test]
     fn kinds_stay_apart_and_grants_gate_tool_access() {
         let r = root("kinds");
+        seed_former(&r);
         let pm = ProfileManager::new(r.clone());
-        let managed = pm.managed().unwrap();
+        let managed = pm.get("pm_shared").unwrap();
         let persisted = pm.create_persisted("work", true).unwrap();
-        assert_eq!(pm.dir_of(&managed), r.join("auth").join("managed-agents"));
         assert!(
             pm.dir_of(&persisted)
                 .starts_with(r.join("profiles").join("persisted"))
@@ -724,44 +685,6 @@ mod tests {
             pm.authorize_tool(&persisted.id, "client-a"),
             Err(ProfileError::Unknown)
         ));
-        // `managed` is idempotent.
-        assert_eq!(pm.managed().unwrap().id, managed.id);
-        let _ = std::fs::remove_dir_all(r);
-    }
-
-    #[test]
-    fn a_profile_of_the_old_per_account_layout_is_listed_and_deleted_but_the_shared_one_is_not() {
-        let r = root("legacy");
-        let pm = ProfileManager::new(r.clone());
-        let shared = pm.managed().unwrap();
-        // What an earlier version stored: one record and one directory per account.
-        let dir = r.join("auth").join("chatgpt-web");
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("cookies.sqlite"), b"x").unwrap();
-        let index = r.join("profiles").join("index.json");
-        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&index).unwrap()).unwrap();
-        v["profiles"].as_array_mut().unwrap().push(json!({
-            "id": "pm_old", "kind": "managed-agent", "label": "chatgpt-web", "dir": "auth/chatgpt-web",
-            "headless": true, "allowModeOverride": false, "createdMs": 1, "grants": [],
-        }));
-        std::fs::write(&index, v.to_string()).unwrap();
-        let legacy = pm.legacy_managed().unwrap();
-        assert_eq!(legacy.len(), 1);
-        assert_eq!(legacy[0].id, "pm_old");
-        assert!(
-            pm.delete_legacy(&shared.id).is_err(),
-            "the shared profile stays"
-        );
-        let lease = pm.acquire("pm_old").unwrap();
-        assert!(matches!(
-            pm.delete_legacy("pm_old"),
-            Err(ProfileError::InUse)
-        ));
-        drop(lease);
-        pm.delete_legacy("pm_old").unwrap();
-        assert!(!dir.exists());
-        assert!(pm.legacy_managed().unwrap().is_empty());
-        assert_eq!(pm.managed().unwrap().id, shared.id);
         let _ = std::fs::remove_dir_all(r);
     }
 
@@ -776,14 +699,11 @@ mod tests {
         let other = ProfileManager::new(r.clone());
         assert!(matches!(other.acquire(&p.id), Err(ProfileError::InUse)));
         assert!(other.is_open(&p.id));
-        assert!(matches!(
-            pm.delete_persisted(&p.id),
-            Err(ProfileError::InUse)
-        ));
+        assert!(matches!(pm.delete(&p.id), Err(ProfileError::InUse)));
         drop(lease);
         assert!(!other.is_open(&p.id));
         drop(other.acquire(&p.id).unwrap());
-        pm.delete_persisted(&p.id).unwrap();
+        pm.delete(&p.id).unwrap();
         assert!(matches!(pm.get(&p.id), Err(ProfileError::Unknown)));
         let _ = std::fs::remove_dir_all(r);
     }
@@ -817,15 +737,12 @@ mod tests {
     #[test]
     fn mode_rules() {
         // Defaults and overrides.
-        assert!(effective_headless(true, false, None, false, false).unwrap());
-        assert!(!effective_headless(false, false, None, false, false).unwrap());
-        assert!(effective_headless(true, false, Some(false), false, false).is_err());
-        assert!(!effective_headless(true, true, Some(false), false, false).unwrap());
-        // A manual login is always visible, and impossible on a host without a display.
-        assert!(!effective_headless(true, false, None, true, false).unwrap());
-        assert!(effective_headless(true, false, None, true, true).is_err());
+        assert!(effective_headless(true, false, None, false).unwrap());
+        assert!(!effective_headless(false, false, None, false).unwrap());
+        assert!(effective_headless(true, false, Some(false), false).is_err());
+        assert!(!effective_headless(true, true, Some(false), false).unwrap());
         // A display-less host forces headless.
-        assert!(effective_headless(false, true, Some(false), false, true).unwrap());
+        assert!(effective_headless(false, true, Some(false), true).unwrap());
     }
 
     #[test]
