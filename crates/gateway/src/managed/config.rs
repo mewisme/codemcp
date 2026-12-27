@@ -179,15 +179,7 @@ pub fn read_object(path: &Path) -> Option<Map<String, Value>> {
     }
 }
 
-/// Writes a JSON file atomically (temporary file, then rename), creating its folder.
-pub fn write_json_atomic(path: &Path, value: &Value) -> std::io::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_string_pretty(value)?)?;
-    std::fs::rename(&tmp, path)
-}
+pub use crate::model_api::store::write_json_atomic;
 
 /// One-time, forward-only migration of the single-backend layout: everything except the fan-out mode moves to the
 /// settings file of `legacy_backend` (when that file does not exist yet), the original is kept as `config.json.v1`

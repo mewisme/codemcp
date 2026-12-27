@@ -1,9 +1,9 @@
-//! What a spawn asks of the backend (`model`, `effort`, `workload`, `budget`), the candidates it resolves to, and the
+//! What a request asks for (`model`, `effort`, `workload`, `budget`), the candidates it resolves to, and the
 //! lines the owner reads before approving it.
 
 use super::config::{BudgetDefaults, HARD};
-use super::endpoints::parse_workload;
-use super::state::ModelEndpoints;
+use crate::model_api::endpoints::parse_workload;
+use crate::model_api::state::ModelEndpoints;
 use codemcp_agent_runtime::{Budget, ModelRef, RouteRequest, Workload};
 use serde_json::Value;
 

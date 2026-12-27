@@ -1,7 +1,7 @@
-//! The non-secret description of model endpoints and of the owner's routing policy (`managed/endpoints.json`).
+//! The non-secret description of model endpoints and of the owner's routing policy (`model-api/endpoints.json`).
 //! Everything is validated strictly: unknown keys are refused, counts and lengths are capped.
 
-use crate::managed::config::write_json_atomic;
+use super::store::{StoreFault, read_json, write_json_atomic};
 use codemcp_agent_runtime::{ModelPolicy, ModelRef, Workload};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -506,33 +506,42 @@ pub struct EndpointsDoc {
 }
 
 impl EndpointsDoc {
-    /// Reads and validates the file; a missing, damaged or invalid file is an empty document (nothing is routed).
-    pub fn load(path: &Path) -> Self {
-        let Ok(text) = std::fs::read_to_string(path) else {
-            return Self::default();
-        };
-        let Ok(doc) = serde_json::from_str::<EndpointsDoc>(&text) else {
-            return Self::default();
-        };
+    /// Reads and validates the file. A missing file is an empty document; anything that cannot be kept whole is a
+    /// fault, so a change never drops what the owner had.
+    pub fn read(path: &Path) -> Result<Self, StoreFault> {
+        read_json(path, u64::from(FILE_VERSION))?.map_or_else(|| Ok(Self::default()), Self::parse)
+    }
+
+    /// Validates the document of a file.
+    pub fn parse(v: serde_json::Value) -> Result<Self, StoreFault> {
+        let bad = |why: &str| StoreFault::Malformed(why.to_owned());
+        let doc: EndpointsDoc =
+            serde_json::from_value(v).map_err(|_| bad("it does not have the expected fields"))?;
+        if doc.endpoints.len() > MAX_ENDPOINTS || doc.templates.len() > MAX_TEMPLATES {
+            return Err(bad("it holds too many entries"));
+        }
         let mut out = EndpointsDoc {
             version: FILE_VERSION,
             ..Self::default()
         };
-        for e in doc.endpoints.into_iter().take(MAX_ENDPOINTS) {
-            if let Ok(e) = e.validated()
-                && !out.endpoints.iter().any(|o| o.id == e.id)
-            {
-                out.endpoints.push(e);
+        for e in doc.endpoints {
+            let e = e.validated().map_err(StoreFault::Malformed)?;
+            if out.endpoints.iter().any(|o| o.id == e.id) {
+                return Err(bad("two profiles have the same id"));
             }
+            out.endpoints.push(e);
         }
         out.revision = doc.revision;
-        for t in doc.templates.into_iter().take(MAX_TEMPLATES) {
-            if let Ok(t) = t.validated()
-                && TemplateDef::builtin(&t.id).is_none()
-                && !out.templates.iter().any(|o| o.id == t.id)
-            {
-                out.templates.push(t);
+        for t in doc.templates {
+            let t = t.validated().map_err(StoreFault::Malformed)?;
+            // An id that became a built-in provider since: profiles keep their own copy of the address.
+            if TemplateDef::builtin(&t.id).is_some() {
+                continue;
             }
+            if out.templates.iter().any(|o| o.id == t.id) {
+                return Err(bad("two gateways have the same id"));
+            }
+            out.templates.push(t);
         }
         let ids: Vec<String> = out.endpoints.iter().map(|e| e.id.clone()).collect();
         let mut policy = doc.policy;
@@ -548,10 +557,10 @@ impl EndpointsDoc {
                 new
             });
         }
-        if let Ok(p) = policy.validated(|id| ids.iter().any(|i| i == id)) {
-            out.policy = p;
-        }
-        out
+        out.policy = policy
+            .validated(|id| ids.iter().any(|i| i == id))
+            .map_err(StoreFault::Malformed)?;
+        Ok(out)
     }
 
     /// Writes the file atomically.
@@ -657,7 +666,7 @@ mod tests {
     }
 
     #[test]
-    fn the_file_round_trips_and_a_damaged_file_is_empty() {
+    fn the_file_round_trips_and_one_that_cannot_be_kept_whole_is_a_fault() {
         let dir = std::env::temp_dir().join(format!("codemcp-endpoints-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("endpoints.json");
@@ -666,10 +675,23 @@ mod tests {
             ..EndpointsDoc::default()
         };
         doc.save(&path).unwrap();
-        let back = EndpointsDoc::load(&path);
+        let back = EndpointsDoc::read(&path).unwrap();
         assert_eq!(back.endpoints, doc.endpoints);
-        std::fs::write(&path, "{not json").unwrap();
-        assert!(EndpointsDoc::load(&path).endpoints.is_empty());
+        let mut broken = base();
+        broken["baseUrl"] = json!("ftp://x");
+        for bad in [
+            json!({"version": 1, "endpoints": [base(), base()]}),
+            json!({"version": 1, "endpoints": [base(), broken]}),
+            json!({"version": 1, "surprise": true}),
+            json!({"version": 1, "policy": {"workloads": {"coding": [{"endpoint": "gone", "model": "m"}]}}}),
+        ] {
+            std::fs::write(&path, bad.to_string()).unwrap();
+            assert_eq!(
+                EndpointsDoc::read(&path).unwrap_err().code(),
+                "malformed",
+                "{bad}"
+            );
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -4,27 +4,18 @@
 //! ready until an endpoint has a credential and a model is routable. Credentials live in memory only.
 
 mod attempt;
-mod cache;
-mod config;
-mod endpoints;
-mod ipc;
-mod route;
-mod secrets;
-mod state;
-#[cfg(test)]
-mod tests;
-mod views;
 
 use super::{
     AttemptSpec, BackendHost, BoxFut, Descriptor, Kind, LiveAttempt, ManagedBackend, Progress,
     Readiness, SettingsError, Terms, TermsGrade, item,
 };
-use crate::managed::config::backend_config_path;
+use crate::model_api::ModelApiService;
+use crate::model_api::state::ModelEndpoints;
+use crate::subagent::config::{self, SubagentConfig};
+use crate::subagent::request as route;
 use codemcp_agents::managed::{BackendInfo, BackendKind, ExitInfo};
 use codemcp_protocol::ProtocolError;
-use config::NativeConfig;
 use serde_json::{Value, json};
-use state::ModelEndpoints;
 use std::path::Path;
 use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 use std::time::Duration;
@@ -60,8 +51,11 @@ pub struct Seams {
 
 /// The backend.
 pub struct NativeBackend {
-    cfg: RwLock<NativeConfig>,
+    cfg: RwLock<SubagentConfig>,
+    /// The stored settings could not be used: the backend stays off and nothing is written over them.
+    damaged: bool,
     path: std::path::PathBuf,
+    api: Arc<ModelApiService>,
     endpoints: Arc<ModelEndpoints>,
     host: OnceLock<BackendHost>,
     seams: Seams,
@@ -70,17 +64,21 @@ pub struct NativeBackend {
 impl NativeBackend {
     /// Loads the settings and the endpoint file under `managed_dir`. Nothing is contacted.
     pub fn open(managed_dir: &Path, seams: Seams) -> Arc<Self> {
-        let path = backend_config_path(managed_dir, BACKEND_ID);
+        let state_dir = managed_dir.parent().unwrap_or(managed_dir);
+        let api = ModelApiService::open(state_dir);
+        let loaded = config::open(state_dir);
         Arc::new(Self {
-            cfg: RwLock::new(NativeConfig::load(&path)),
-            path,
-            endpoints: Arc::new(ModelEndpoints::open(managed_dir)),
+            damaged: loaded.is_err(),
+            cfg: RwLock::new(loaded.unwrap_or_default()),
+            path: config::file(state_dir),
+            endpoints: Arc::clone(api.endpoints()),
+            api,
             host: OnceLock::new(),
             seams,
         })
     }
 
-    fn settings(&self) -> NativeConfig {
+    fn settings(&self) -> SubagentConfig {
         self.cfg
             .read()
             .unwrap_or_else(PoisonError::into_inner)
@@ -125,6 +123,9 @@ impl ManagedBackend for NativeBackend {
     }
 
     fn settings_patch(&self, patch: &Value) -> Result<Value, SettingsError> {
+        if self.damaged {
+            return Err(SettingsError::Storage);
+        }
         let next = self
             .settings()
             .apply(patch)
@@ -297,8 +298,19 @@ impl ManagedBackend for NativeBackend {
         method: &'a str,
         payload: &'a Value,
     ) -> Option<BoxFut<'a, Result<Value, ProtocolError>>> {
-        ipc::METHODS
-            .contains(&method)
-            .then(|| Box::pin(self.owner(method, payload)) as BoxFut<'a, _>)
+        // The editor still asks for these under the prefix of the managed runtime.
+        let name = format!("model.{}", method.strip_prefix("managed.")?);
+        ModelApiService::answers(&name).then(|| {
+            Box::pin(async move {
+                let mut v = self.api.owner(&name, payload).await?;
+                if v.get("policy").is_some() {
+                    let cfg = self.settings().to_json();
+                    for k in ["scopeCeiling", "enabled", "budget"] {
+                        v[k] = cfg[k].clone();
+                    }
+                }
+                Ok(v)
+            }) as BoxFut<'a, _>
+        })
     }
 }

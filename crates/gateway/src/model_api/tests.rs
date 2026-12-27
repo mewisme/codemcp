@@ -588,6 +588,77 @@ fn templates_are_keyless_normalized_and_profiles_keep_their_copy() {
     assert!(f.s.templates_view().iter().any(|t| t["id"] == "lab"));
 }
 
+/// A state directory with the endpoint file of an earlier release.
+fn earlier_release(name: &str, text: &str) -> PathBuf {
+    let state = std::env::temp_dir().join(format!("codemcp-adopt-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&state);
+    std::fs::create_dir_all(state.join("managed")).unwrap();
+    std::fs::write(state.join("managed").join("endpoints.json"), text).unwrap();
+    state
+}
+
+#[tokio::test]
+async fn the_endpoints_of_an_earlier_release_keep_their_ids_and_accept_the_stored_keys() {
+    use super::ModelApiService;
+    let old = json!({
+        "version": 1, "revision": 5,
+        "endpoints": [
+            {"id": "one", "label": "One", "family": "openai-chat", "baseUrl": "https://a.example.com/v1",
+             "headers": [{"name": "x-org"}], "accounts": [{"label": "a"}, {"label": "b"}]},
+            {"id": "two", "label": "Two", "family": "anthropic", "baseUrl": "https://b.example.com/v1",
+             "accounts": [{"label": "a"}]},
+        ],
+        "policy": {"workloads": {"coding": [{"endpoint": "two", "model": "m"}]}},
+    })
+    .to_string();
+    let state = earlier_release("keep", &old);
+    for start in 0..2 {
+        let s = ModelApiService::open(&state);
+        assert_eq!(s.endpoints().fault(), None, "start {start}");
+        let doc = s.endpoints().doc();
+        assert_eq!(doc.revision, 5);
+        assert_eq!(doc.policy.workloads["coding"][0].endpoint, "two");
+        let ids: Vec<&str> = doc.endpoints.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(ids, ["one", "two"]);
+        // The editor sends the keys it holds for the same ids and destinations again after every start.
+        let sent = |base: &str| json!({"endpoint": "one", "account": "b", "secret": "k", "family": "openai-chat", "baseUrl": base});
+        let method = "model.endpoint.setCredential";
+        assert!(
+            s.owner(method, &sent("https://evil.example.com/v1"))
+                .await
+                .is_err()
+        );
+        let view = s
+            .owner(method, &sent("https://a.example.com/v1"))
+            .await
+            .unwrap();
+        assert_eq!(view["endpoints"][0]["accounts"][1]["hasKey"], true);
+    }
+    let kept = std::fs::read_to_string(state.join("managed").join("endpoints.json")).unwrap();
+    assert_eq!(kept, old, "the old file is untouched");
+    let _ = std::fs::remove_dir_all(&state);
+}
+
+#[tokio::test]
+async fn unusable_settings_are_reported_and_never_overwritten() {
+    use super::ModelApiService;
+    for (name, text, code) in [
+        ("damaged", "{", "malformed"),
+        ("newer", r#"{"version": 9, "endpoints": []}"#, "newer"),
+    ] {
+        let state = earlier_release(name, text);
+        let s = ModelApiService::open(&state);
+        let list = s.owner("model.endpoint.list", &json!({})).await.unwrap();
+        assert_eq!(list["fault"], code);
+        let add = json!({"create": true, "endpoint": def("main", "https://a.example.com/v1", &["a"], json!([]))});
+        assert!(s.owner("model.endpoint.upsert", &add).await.is_err());
+        assert!(!state.join("model-api").join("endpoints.json").exists());
+        let kept = std::fs::read_to_string(state.join("managed").join("endpoints.json")).unwrap();
+        assert_eq!(kept, text);
+        let _ = std::fs::remove_dir_all(&state);
+    }
+}
+
 #[test]
 fn a_file_from_before_templates_keeps_profiles_overrides_limits_and_routing() {
     let f = fx("migration");
@@ -641,7 +712,8 @@ fn a_file_from_before_templates_keeps_profiles_overrides_limits_and_routing() {
         Err(EndpointError::Conflict)
     );
     assert!(
-        EndpointsDoc::load(&g.dir.join("endpoints.json"))
+        EndpointsDoc::read(&g.dir.join("endpoints.json"))
+            .unwrap()
             .policy
             .workloads
             .is_empty()

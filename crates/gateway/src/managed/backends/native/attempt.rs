@@ -3,14 +3,14 @@
 //! pipeline (`Backend::call_tool` of the MCP server), exactly like a call from a connected child: delegation table,
 //! scopes, policy, review, approvals, audit, fencing. The transcript stays in memory.
 
-use super::config::BudgetDefaults;
-use super::route::{self, Candidate, Options};
-use super::state::{ModelEndpoints, class_name};
 use crate::managed::ManagedRuntime;
 use crate::managed::backends::{
     AttemptSpec, BackendHost, BoxFut, LiveAttempt, Progress, TurnFailure, TurnOutput,
 };
 use crate::managed_authority::{Delegation, PathClass, classify, is_child_tool, path_class};
+use crate::model_api::state::{ModelEndpoints, class_name};
+use crate::subagent::config::BudgetDefaults;
+use crate::subagent::request::{self as route, Candidate, Options};
 use async_trait::async_trait;
 use codemcp_agent_runtime::{
     AgentLoop, BudgetKind, RouteLabel, RunInput, RunOutcome, RunSink, Stop, SystemClock, ToolCall,

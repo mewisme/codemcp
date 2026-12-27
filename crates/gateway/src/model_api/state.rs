@@ -8,6 +8,7 @@ use super::endpoints::{
     ManualModel, PolicyDef, RefDef, TemplateDef, creation_id, revision,
 };
 use super::secrets::{Destination, SecretStore};
+use super::store::StoreFault;
 use codemcp_agent_runtime::{
     Access, AccountSpec, Clock, Endpoint, Health, KeyPool, PoolConfig, RouteRequest, Router,
     SystemClock, Workload,
@@ -47,6 +48,8 @@ pub enum EndpointError {
     Moved,
     /// The definition was changed since the writer read it.
     Stale,
+    /// The stored settings could not be used; nothing may be written over them.
+    Unavailable(StoreFault),
 }
 
 /// How a definition is written: as a new one, or over the one with the revision the writer read. A replacement never
@@ -123,6 +126,8 @@ struct PoolEntry {
 /// Endpoints, credentials and their live state.
 pub struct ModelEndpoints {
     path: PathBuf,
+    /// Why the stored settings are not used. There are no endpoints then, and no change is accepted.
+    fault: Option<StoreFault>,
     doc: RwLock<EndpointsDoc>,
     /// In-memory credentials.
     pub secrets: SecretStore,
@@ -190,14 +195,30 @@ pub fn merge_models(def: &EndpointDef, discovered: &[ModelInfo]) -> Vec<(ModelIn
 
 impl ModelEndpoints {
     /// Opens the endpoint file in `dir`.
+    #[cfg(test)]
     pub fn open(dir: &Path) -> Self {
-        Self::with_clock(dir, Arc::new(SystemClock))
+        Self::open_after(dir, Ok(()))
     }
 
+    /// Opens the endpoint file in `dir` after `adopted`, the outcome of taking over the file of an earlier release.
+    pub fn open_after(dir: &Path, adopted: Result<(), StoreFault>) -> Self {
+        Self::build(dir, adopted, Arc::new(SystemClock))
+    }
+
+    #[cfg(test)]
     pub(super) fn with_clock(dir: &Path, clock: Arc<dyn Clock>) -> Self {
+        Self::build(dir, Ok(()), clock)
+    }
+
+    fn build(dir: &Path, adopted: Result<(), StoreFault>, clock: Arc<dyn Clock>) -> Self {
         let path = dir.join("endpoints.json");
+        let (doc, fault) = match adopted.and_then(|()| EndpointsDoc::read(&path)) {
+            Ok(doc) => (doc, None),
+            Err(f) => (EndpointsDoc::default(), Some(f)),
+        };
         Self {
-            doc: RwLock::new(EndpointsDoc::load(&path)),
+            doc: RwLock::new(doc),
+            fault,
             path,
             secrets: SecretStore::default(),
             pools: Mutex::default(),
@@ -205,6 +226,11 @@ impl ModelEndpoints {
             edit: Mutex::default(),
             clock,
         }
+    }
+
+    /// Why the stored settings are not used, when they are not.
+    pub fn fault(&self) -> Option<&StoreFault> {
+        self.fault.as_ref()
     }
 
     /// A copy of the document.
@@ -217,6 +243,9 @@ impl ModelEndpoints {
 
     /// Stores and adopts the document; the caller holds `edit`.
     fn commit(&self, mut next: EndpointsDoc) -> Result<(), EndpointError> {
+        if let Some(f) = &self.fault {
+            return Err(EndpointError::Unavailable(f.clone()));
+        }
         {
             let now = self.doc.read().unwrap_or_else(PoisonError::into_inner);
             next.revision = now.revision + u64::from(now.policy != next.policy);
@@ -918,7 +947,7 @@ mod tests {
 
     /// The document as it is on disk.
     fn stored(dir: &Path) -> EndpointsDoc {
-        EndpointsDoc::load(&dir.join("endpoints.json"))
+        EndpointsDoc::read(&dir.join("endpoints.json")).unwrap()
     }
 
     fn main_revision(s: &ModelEndpoints) -> String {
@@ -1263,7 +1292,8 @@ mod tests {
         );
         // The change was stored.
         assert!(
-            EndpointsDoc::load(&dir.join("endpoints.json"))
+            EndpointsDoc::read(&dir.join("endpoints.json"))
+                .unwrap()
                 .endpoints
                 .is_empty()
         );
