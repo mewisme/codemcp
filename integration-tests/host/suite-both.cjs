@@ -341,8 +341,9 @@ exports.run = async function run() {
       assert.ok(audit.some((e) => e.tool === "run_command" && e.approval === "auto" && e.mode === "full_control"), "the audit says it was automatic and under which mode");
       assert.ok(!JSON.stringify(audit).includes("full-mode"), "no command text in the audit");
       // The durable call history (window-only `trace.*`): the same call, with the exact result as returned and the approval path.
-      const hist = await until(async () => { const l = await gw("trace.list", { scope: "all", limit: 50 }); return l.calls.find((c) => c.tool === "run_command" && c.approval === "auto" && c.status === "completed"); }, "the full-control command in the call history");
-      assert.equal(hist.mode, "full_control");
+      // The history is written behind the reply, and the auto-execute command above is also an automatic run_command, so wait
+      // for the full-control one by its mode.
+      const hist = await until(async () => { const l = await gw("trace.list", { scope: "all", limit: 50 }); return l.calls.find((c) => c.tool === "run_command" && c.approval === "auto" && c.mode === "full_control" && c.status === "completed"); }, "the full-control command in the call history");
       assert.equal(hist.ingress.length > 0, true);
       const out = await gw("trace.payload", { spanId: hist.spanId, kind: "output", maxBytes: 8192 });
       assert.ok(out.text.includes("full-mode"), "the stored result is what the call returned");
