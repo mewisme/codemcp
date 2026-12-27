@@ -251,7 +251,7 @@ step may not call `subagent_*` or `execute`.
 A selector is an exact name or `prefix*`. `include` and `exclude` filter tools. `skills`, `prompts`
 and `rules` filter those only when present; an empty list removes all.
 
-A profile never takes away `search`, `execute`, `approval_wait` or `workspace_info`. Leaving `execute` out keeps the tool listed, so that it can still call other tools, but it no longer runs code.
+A profile never takes away `search`, `execute`, `wait` or `workspace_info`. Leaving `execute` out keeps the tool listed, so that it can still call other tools, but it no longer runs code.
 After a gateway restart, a caller that a saved choice or a default profile may narrow is answered "capabilities not
 synced yet" until the window has sent its files again.
 

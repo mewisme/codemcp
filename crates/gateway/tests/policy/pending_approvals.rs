@@ -1,4 +1,4 @@
-//! Calls that wait for a person through the real gateway: the ticket a slow approval turns into, `approval_wait`, and
+//! Calls that wait for a person through the real gateway: the ticket a slow approval turns into, `wait`, and
 //! that an approved action runs exactly once whatever the client does meanwhile.
 #![allow(missing_docs)]
 
@@ -119,7 +119,7 @@ impl Rig {
             Some(v["token"].as_str().unwrap().to_owned()),
         )
     }
-    /// A client that fetched the current tool list, so it knows `approval_wait`.
+    /// A client that fetched the current tool list, so it knows `wait`.
     async fn listed(&self) -> Mcp {
         let m = self.mcp();
         m.request("tools/list", json!({})).await;
@@ -136,8 +136,11 @@ fn write(path: &str) -> Value {
 }
 
 async fn wait(m: &Mcp, id: &Value, ms: u64) -> Value {
-    m.call("approval_wait", json!({"approvalId": id, "timeoutMs": ms}))
-        .await
+    m.call(
+        "wait",
+        json!({"action": "approval", "approvalId": id, "timeoutMs": ms}),
+    )
+    .await
 }
 
 /// Makes a call nobody answers yet and returns its ticket id.
@@ -146,7 +149,7 @@ async fn ticket(m: &Mcp, path: &str) -> Value {
     assert!(!is_error(&r), "{}", text(&r));
     let s = structured(&r);
     assert_eq!(s["status"], "pending_approval", "{r}");
-    assert_eq!(s["next"]["tool"], "approval_wait");
+    assert_eq!(s["next"]["tool"], "wait");
     assert!(text(&r).contains(s["approvalId"].as_str().unwrap()));
     s["approvalId"].clone()
 }
@@ -159,7 +162,7 @@ async fn a_quick_answer_is_the_ordinary_result() {
     let r = m.call("write_file", write("a.txt")).await;
     assert_eq!(text(&r), "ran write_file");
     assert_eq!(structured(&r), &json!({"path": "a.txt"}));
-    let list = m.call("approval_wait", json!({})).await;
+    let list = m.call("wait", json!({"action": "approval"})).await;
     assert_eq!(structured(&list)["approvals"], json!([]));
     h.end().await;
 }
@@ -177,7 +180,7 @@ async fn a_slow_answer_becomes_a_ticket_that_runs_once() {
     // Another call is another ticket; both are listed.
     let other = ticket(&m, "b.txt").await;
     assert_ne!(other, id);
-    let list = m.call("approval_wait", json!({})).await;
+    let list = m.call("wait", json!({"action": "approval"})).await;
     assert_eq!(structured(&list)["approvals"].as_array().unwrap().len(), 2);
 
     h.person.decide("allowOnce");
@@ -224,7 +227,7 @@ async fn another_principal_cannot_see_a_ticket() {
     let unknown = wait(&app, &json!("ask-0-0"), 10).await;
     assert!(is_error(&r));
     assert_eq!(text(&r), text(&unknown));
-    let list = app.call("approval_wait", json!({})).await;
+    let list = app.call("wait", json!({"action": "approval"})).await;
     assert_eq!(structured(&list)["approvals"], json!([]));
     h.end().await;
 }
@@ -366,7 +369,7 @@ async fn in_code_mode_the_ticket_is_made_and_collected_through_execute() {
     let next = structured(&r)["next"].clone();
     assert_eq!(
         next,
-        json!({"tool": "execute", "arguments": {"action": "call", "tool": "approval_wait", "args": {"approvalId": id}}})
+        json!({"tool": "execute", "arguments": {"action": "call", "tool": "wait", "args": {"action": "approval", "approvalId": id}}})
     );
     assert!(text(&r).contains(&format!("call execute with {}", next["arguments"])));
 
@@ -408,7 +411,7 @@ async fn a_run_waits_inside_its_call_and_never_gets_or_sees_a_ticket() {
     // Longer than a call waits before it turns into a ticket.
     tokio::time::sleep(Duration::from_millis(800)).await;
     assert_eq!(api.chats().len(), 1, "the model still waits for its call");
-    let list = m.call("approval_wait", json!({})).await;
+    let list = m.call("wait", json!({"action": "approval"})).await;
     let open = structured(&list)["approvals"].as_array().unwrap().clone();
     assert_eq!(open.len(), 1, "{list}");
     assert_eq!(open[0]["approvalId"], own);
@@ -429,7 +432,11 @@ async fn a_run_waits_inside_its_call_and_never_gets_or_sees_a_ticket() {
         .running
         .hub
         .subagents
-        .call_as(&id, "approval_wait", json!({"approvalId": own}))
+        .call_as(
+            &id,
+            "wait",
+            json!({"action": "approval", "approvalId": own}),
+        )
         .await;
     assert!(e.unwrap_err().contains("not available to a subagent"));
 

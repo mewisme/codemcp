@@ -59,7 +59,7 @@ to copy.
 
 Tools and workflows from a project run only after you trust them. Choose the active profile with **Select profile**, or name
 a `defaultProfile` under `settings` in `capabilities.json`. A choice is remembered per workspace. An `include` list without
-`execute` also stops code runs, and a `capabilities.json` that cannot be read leaves only the fixed tools (`search`, `execute`, `approval_wait` and `workspace_info`). Rule texts are data from files: they cannot change tool policy
+`execute` also stops code runs, and a `capabilities.json` that cannot be read leaves only the fixed tools (`search`, `execute`, `wait` and `workspace_info`). Rule texts are data from files: they cannot change tool policy
 or permissions. Skills follow [Skills, context and memory](memory-and-skills.md); `.cm/skills` and `~/.cm/skills` are read too.
 
 ## Finding tools, and turning Capabilities off

@@ -83,11 +83,11 @@ Các điều khiển runtime là công cụ bình thường, trong code mode g�
 
 `execute_sessions` và `execute_reset` cũng vậy.
 
-`approval_wait`, công cụ [chờ phê duyệt](../guides/permissions-and-operations.md#chờ-phê-duyệt), cũng gọi như thế. Câu trả lời
+`wait`, công cụ dùng để [chờ phê duyệt](../guides/permissions-and-operations.md#chờ-phê-duyệt), cũng gọi như thế. Câu trả lời
 `pending_approval` ghi sẵn lời gọi cần thực hiện trong `next`, đúng theo chế độ của request:
 
 ```json
-{ "action": "call", "tool": "approval_wait", "args": { "approvalId": "ask-..." } }
+{ "action": "call", "tool": "wait", "args": { "action": "approval", "approvalId": "ask-..." } }
 ```
 
 ### Lỗi

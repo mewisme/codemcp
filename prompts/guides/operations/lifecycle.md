@@ -11,7 +11,7 @@ tools:
   - test_cancel
   - debug_launch
   - artifact_read
-  - approval_wait
+  - wait
 guides:
   - processes/commands
   - processes/tests
@@ -36,13 +36,15 @@ Every call has a deadline: 30 seconds for ordinary tools, the command timeout pl
 
 A call that needs the owner's approval waits for it inside the request for about 20 seconds. After that it returns `status` `pending_approval` with an `approvalId`: the call is kept by CodeMCP, stays open for 10 minutes and runs once, by itself, when the owner approves it.
 
-1. Call `approval_wait` with that `approvalId` (in code mode through `execute` with action `call`; `next` in the answer is the exact call), and again while `status` is `pending` or `running`. Do not end your turn: the owner may just be away.
+1. Call `wait` with `action` `approval` and that `approvalId` (in code mode through `execute` with action `call`; `next` in the answer is the exact call), and again while `status` is `pending` or `running`. Do not end your turn: the owner may just be away.
 2. `done` carries the original result in `result`. `denied` is final. `expired` means nobody answered: say so, and ask before trying again. `cancelled` and `failed` say why in `error`.
 3. Do not make the original call again while it is open. If you do, or if your client lost the answer, you get the same ticket back and nothing runs twice.
 
 A ticket of `kind` `workspace` is different: your connection belongs to a workspace the owner left, and the owner is asked to let it follow. Nothing runs by itself after `done`: read again what you rely on, then make your call again.
 
 A tool call made by code inside `execute` never outlives its cell, so its prompt stays open only as long as the cell's `timeoutMs`. For an action that needs approval, use `execute` with action `call`, or give the cell more time.
+
+`NotActive` because the workspace is being handed over or is blocked: call `wait` with `action` `workspace` and the `generation` of your last `workspace_info`. It returns `changed` once another workspace is active; read again what you rely on.
 
 An unknown `approvalId` was collected long ago, belongs to someone else, or the gateway restarted. Check whether the action took effect before repeating it.
 

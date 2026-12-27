@@ -25,7 +25,7 @@ pub struct Config {
     pub approval_timeout: Duration,
     /// How long a request waits for the person before it is answered with a ticket (see [`crate::pending`]).
     pub approval_inline: Duration,
-    /// How long a prompt stays open for a caller that can wait for it with `approval_wait`.
+    /// How long a prompt stays open for a caller that can wait for it with `wait`.
     pub approval_ticket_ttl: Duration,
     /// OpenAI API origin used by the tunnel (override only for tests).
     pub openai_base_url: String,

@@ -22,7 +22,7 @@ pub(crate) const AGENT_BOUND: &str = "agent:";
 const EXECUTE: &str = "execute";
 
 /// Tools no profile takes away: finding tools, the `execute` facade, waiting for a decision and knowing the workspace.
-const ALWAYS: [&str; 4] = ["search", "execute", "approval_wait", "workspace_info"];
+const ALWAYS: [&str; 4] = ["search", "execute", "wait", "workspace_info"];
 
 /// Whether the default profiles and `active` keep the tool `name`, or the upstream prompt or resource behind the
 /// synthetic `name` of its definition.

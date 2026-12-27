@@ -250,7 +250,7 @@ step của workflow không được gọi `subagent_*` hay `execute`.
 Bộ chọn là tên chính xác hoặc `prefix*`. `include` và `exclude` lọc công cụ. `skills`, `prompts` và
 `rules` chỉ lọc các loại đó khi có mặt; danh sách rỗng loại bỏ tất cả.
 
-Profile không bao giờ lấy đi `search`, `execute`, `approval_wait` hay `workspace_info`. Loại `execute` ra thì công cụ vẫn được liệt kê để còn gọi được công cụ khác, nhưng không chạy mã nữa.
+Profile không bao giờ lấy đi `search`, `execute`, `wait` hay `workspace_info`. Loại `execute` ra thì công cụ vẫn được liệt kê để còn gọi được công cụ khác, nhưng không chạy mã nữa.
 Sau khi gateway khởi động lại, caller có thể bị thu hẹp bởi lựa chọn đã lưu hoặc profile mặc định sẽ nhận
 "capabilities not synced yet" cho tới khi cửa sổ gửi lại các file.
 

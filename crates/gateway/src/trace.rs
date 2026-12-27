@@ -507,7 +507,7 @@ pub const COVERAGE: &[(&str, Family)] = &[
     ("subagent_wait", Family::Agent),
     ("subagent_cancel", Family::Agent),
     ("subagent_capacity", Family::Agent),
-    ("approval_wait", Family::Context),
+    ("wait", Family::Context),
     ("resource_read", Family::Context),
     ("resource_list", Family::Context),
     ("review_diff", Family::Review),

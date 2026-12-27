@@ -3,7 +3,7 @@
 //! MCP clients give up on a tool call after a time of their own (often a minute), which is shorter than a person needs
 //! to answer a prompt. So a call that waits for a decision is not tied to the request that made it: after a short wait
 //! the request is answered with a **ticket**, the call stays with the gateway, runs once when it is approved, and its
-//! caller collects the result with `approval_wait` (in code mode through `execute`, like every native tool).
+//! caller collects the result with `wait` (in code mode through `execute`, like every native tool).
 //!
 //! * A ticket belongs to its principal (and, for a subagent, to that run). Another caller's id looks unknown.
 //! * Repeating the same call while its ticket is open, or before its result was collected, returns the same ticket: the
@@ -11,7 +11,8 @@
 //! * Tickets live in memory only. After a restart an id is unknown and its caller is told to check the effect.
 
 use crate::hub::now_ms;
-use codemcp_mcp::{EXECUTE_TOOL, McpMode};
+use crate::wait::approval_call;
+use codemcp_mcp::McpMode;
 use codemcp_protocol::{ErrorCode, ProtocolError};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -20,29 +21,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
 
-/// The tool that waits for a ticket.
-pub const WAIT_TOOL: &str = "approval_wait";
-/// Longest one `approval_wait` call waits.
-pub const WAIT_MAX_MS: u64 = 25_000;
-const WAIT_DEFAULT_MS: u64 = 20_000;
 /// Open tickets of one owner; the calls beyond it wait inside their request, as if there were no tickets.
 const MAX_OPEN: usize = 8;
 /// How long a finished ticket can still be collected.
 const RETAIN: Duration = Duration::from_secs(600);
 /// Bytes of finished results kept over all tickets; the oldest go first.
 const MAX_RESULT_BYTES: usize = 16 * 1024 * 1024;
-
-/// The call that waits for ticket `id`, as a client of `mode` has to make it.
-fn wait_call(mode: McpMode, id: &str) -> Value {
-    let args = json!({"approvalId": id});
-    match mode {
-        McpMode::Direct => json!({"tool": WAIT_TOOL, "arguments": args}),
-        McpMode::Code => json!({
-            "tool": EXECUTE_TOOL,
-            "arguments": {"action": "call", "tool": WAIT_TOOL, "args": args},
-        }),
-    }
-}
 
 /// Who may see a ticket.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,7 +62,7 @@ struct St {
     since: Option<Instant>,
     /// Time spent waiting in earlier prompts of the same call.
     waited: Duration,
-    /// The caller was given the id, or its request is gone: only `approval_wait` can deliver the result now.
+    /// The caller was given the id, or its request is gone: only `wait` can deliver the result now.
     detached: bool,
     expired: bool,
     collected: bool,
@@ -236,7 +220,7 @@ impl Ticket {
 
     /// The answer to the request that made the call: it is not finished, and this is how to get its result.
     pub fn pending_answer(&self, mode: McpMode) -> Value {
-        let next = wait_call(mode, &self.id);
+        let next = approval_call(mode, &self.id);
         let call = format!(
             "call {} with {}",
             next["tool"].as_str().unwrap_or_default(),
@@ -257,7 +241,7 @@ impl Ticket {
         json!({"content": [{"type": "text", "text": text}], "structuredContent": v})
     }
 
-    /// The answer of `approval_wait`; a result that is handed out counts as collected.
+    /// The answer of `wait`; a result that is handed out counts as collected.
     fn answer(&self, mode: McpMode) -> Value {
         let mut view = self.view();
         let status = view["status"].as_str().unwrap_or_default().to_owned();
@@ -267,7 +251,7 @@ impl Ticket {
         let line = |t: String| json!({"type": "text", "text": t});
         let content = match &s.outcome {
             None => {
-                view["next"] = wait_call(mode, &self.id);
+                view["next"] = approval_call(mode, &self.id);
                 vec![line(if status == "pending" {
                     "Still waiting for the owner. Make this same call again.".to_owned()
                 } else {
@@ -452,15 +436,16 @@ impl Tickets {
         }
     }
 
-    /// `approval_wait {approvalId?, timeoutMs?}`: waits for one ticket, or lists the caller's.
+    /// Waits for ticket `id`, at most `limit`; without an id lists the caller's.
     pub async fn wait(
         &self,
         owner: &Owner,
-        args: &Value,
+        id: Option<&str>,
+        limit: Duration,
         mode: McpMode,
     ) -> Result<Value, ProtocolError> {
         self.prune();
-        let Some(id) = args.get("approvalId").and_then(Value::as_str) else {
+        let Some(id) = id else {
             let mut list: Vec<Arc<Ticket>> = self
                 .map()
                 .values()
@@ -501,12 +486,7 @@ impl Tickets {
                     "unknown approval: it was collected long ago, the gateway restarted, or it is not yours. Check whether the action took effect before repeating it",
                 )
             })?;
-        let ms = args
-            .get("timeoutMs")
-            .and_then(Value::as_u64)
-            .unwrap_or(WAIT_DEFAULT_MS)
-            .min(WAIT_MAX_MS);
-        ticket.settled(Duration::from_millis(ms)).await;
+        ticket.settled(limit).await;
         Ok(ticket.answer(mode))
     }
 }
@@ -602,10 +582,13 @@ mod tests {
         let all = Tickets::default();
         let t = ticket(&all, "a");
         all.detach(&t, false);
-        let args = json!({"approvalId": t.id, "timeoutMs": 1});
-        let mode = McpMode::Direct;
-        assert!(all.wait(&owner("b"), &args, mode).await.is_err());
-        let v = all.wait(&owner("a"), &args, mode).await.unwrap();
+        let (id, limit, mode) = (
+            Some(t.id.as_str()),
+            Duration::from_millis(1),
+            McpMode::Direct,
+        );
+        assert!(all.wait(&owner("b"), id, limit, mode).await.is_err());
+        let v = all.wait(&owner("a"), id, limit, mode).await.unwrap();
         assert_eq!(v["structuredContent"]["status"], "running");
         all.cancel_request("a", "other", "7");
         assert!(!*t.cancel.borrow());

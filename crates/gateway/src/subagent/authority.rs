@@ -136,7 +136,7 @@ pub const TABLE: &[(&str, Delegation)] = &[
     ("subagent_cancel", Delegation::Denied),
     ("subagent_capacity", Delegation::Denied),
     // A run never gets a ticket; under its caller's name it could collect an answer that belongs to the caller.
-    ("approval_wait", Delegation::Denied),
+    ("wait", Delegation::Denied),
     ("resource_read", Delegation::Allowed),
     ("resource_list", Delegation::Allowed),
     ("review_diff", Delegation::Allowed),
@@ -215,7 +215,7 @@ pub const PATH_CLASSES: &[(&str, PathClass)] = &[
     ("subagent_list", PathClass::Pure),
     ("subagent_start", PathClass::Pure),
     ("subagent_wait", PathClass::Pure),
-    ("approval_wait", PathClass::Pure),
+    ("wait", PathClass::Pure),
     ("browser_actionables", PathClass::Unconfinable),
     ("browser_activate", PathClass::Unconfinable),
     ("browser_ax", PathClass::Unconfinable),

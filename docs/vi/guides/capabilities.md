@@ -57,7 +57,7 @@ bạn (giữ trong bộ nhớ). Chi tiết máy chủ hiện prompt, tài nguyê
 
 Công cụ và quy trình của dự án chỉ chạy sau khi bạn tin cậy. Chọn hồ sơ đang dùng bằng **Chọn hồ sơ**, hoặc đặt
 `defaultProfile` trong `settings` của `capabilities.json`. Lựa chọn được nhớ theo từng workspace. Danh sách `include` không có
-`execute` sẽ chặn cả việc chạy code, còn `capabilities.json` không đọc được thì chỉ còn các công cụ cố định (`search`, `execute`, `approval_wait` và `workspace_info`). Nội dung rule là dữ liệu từ tệp: không đổi được chính sách công cụ
+`execute` sẽ chặn cả việc chạy code, còn `capabilities.json` không đọc được thì chỉ còn các công cụ cố định (`search`, `execute`, `wait` và `workspace_info`). Nội dung rule là dữ liệu từ tệp: không đổi được chính sách công cụ
 hay quyền. Skill theo [Memory và skill](memory-and-skills.md); `.cm/skills` và `~/.cm/skills` cũng được đọc.
 
 ## Tìm công cụ, và khi tắt Capabilities

@@ -123,17 +123,17 @@ MCP clients give up on a tool call after a time of their own, often sooner than 
 for about 20 seconds only. After that:
 
 1. The client gets `status: pending_approval` with an `approvalId`. The prompt stays open in VS Code (and on Telegram, if you use it) for 10 minutes.
-2. The client calls `approval_wait` (in [code mode](../reference/mcp-modes.md) through `execute`) until you decided. When you allow the call, the gateway runs it once and the client collects the result.
+2. The client calls `wait` with `action: "approval"` (in [code mode](../reference/mcp-modes.md) through `execute`) until you decided. When you allow the call, the gateway runs it once and the client collects the result.
 3. A client that repeats the call instead gets the same ticket: one prompt, one run. A client that disconnects does not take the prompt down;
    a client that cancels the request does. When the workspace changes or the connection is revoked, the ticket ends and nothing runs.
 
 A ticket belongs to the client that made the call; at most 8 are open per client, further calls wait
 inside their request. Tickets are kept in memory: after a gateway restart an id is unknown and the client is told to check the effect first.
-A client that has not fetched the current tool list does not know `approval_wait`, so its calls wait up to 2 minutes as before: refresh its tool list.
+A client that has not fetched the current tool list does not know `wait`, so its calls wait inside the request for the time set in `codemcp.timeouts.waitSeconds`: refresh its tool list.
 A call made by code inside `execute` cannot outlive its cell, so its prompt closes with the cell's `timeoutMs`.
 
 **Moving a connection.** An OAuth connection belongs to the workspace it was approved for. When its client calls a tool after you activated
-another workspace, the call is refused and you are asked, in VS Code and on Telegram, whether the connection may follow. The client waits with `approval_wait`;
+another workspace, the call is refused and you are asked, in VS Code and on Telegram, whether the connection may follow. The client waits with `wait`;
 the refused call is never run for it, because its paths belong to the old workspace.
 
 **Switching from Telegram.** An owner with *Switch to another open workspace* can activate any open VS Code window from `/workspace`. All

@@ -111,6 +111,10 @@ pub struct Hub {
     pub(crate) capabilities: crate::capabilities::Capabilities,
     /// Calls that wait for a person outside their request.
     pub(crate) tickets: crate::pending::Tickets,
+    /// Requests that wait in `wait`.
+    pub(crate) waits: crate::wait::Waits,
+    /// Bumped at every broadcast, which every lease change ends with.
+    lease_moves: tokio::sync::watch::Sender<()>,
     /// Workspace switches made outside the editor.
     pub(crate) switches: crate::switch::Switches,
     /// Folder list of every registered window, as it last reported it.
@@ -215,6 +219,8 @@ impl Hub {
             ops: crate::operations::Operations::default(),
             capabilities: crate::capabilities::Capabilities::open(&capability_state),
             tickets: crate::pending::Tickets::default(),
+            waits: crate::wait::Waits::default(),
+            lease_moves: tokio::sync::watch::Sender::new(()),
             switches,
             roots: Mutex::default(),
             nested: Arc::new(crate::nested::LiveEvals::default()),
@@ -312,6 +318,7 @@ impl Hub {
 
     /// Sends the current snapshot to every connected window.
     pub fn broadcast(&self) {
+        self.lease_moves.send_replace(());
         let mut g = self.lock();
         let Ok(snap) = g.coord.snapshot() else { return };
         let snap = serde_json::to_value(&snap).unwrap_or(Value::Null);
@@ -1335,7 +1342,12 @@ impl Hub {
         self.lock().coord.audit().map_err(|e| e.to_string())?
     }
 
-    /// Current lease (diagnostics and tests).
+    /// Wakes after every change of the lease; read [`Self::lease`] for what it is now.
+    pub(crate) fn lease_moves(&self) -> tokio::sync::watch::Receiver<()> {
+        self.lease_moves.subscribe()
+    }
+
+    /// Current lease.
     pub fn lease(&self) -> Result<Lease, String> {
         self.lock().coord.lease().map_err(|e| e.to_string())
     }

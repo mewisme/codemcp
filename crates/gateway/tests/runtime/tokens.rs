@@ -458,7 +458,7 @@ async fn revocation_withdraws_a_detached_approval() {
         .token(json!({"name": "a", "scopes": ["read", "write"]}))
         .await;
     let session = open_session(&s.url, &secret).await;
-    // A client that knows `approval_wait` gets a ticket; the prompt outlives its request.
+    // A client that knows `wait` gets a ticket; the prompt outlives its request.
     rpc(
         &s.url,
         Some(&secret),

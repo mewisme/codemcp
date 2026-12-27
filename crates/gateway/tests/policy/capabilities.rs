@@ -1515,7 +1515,7 @@ async fn a_profile_narrows_native_and_upstream_tools_for_the_caller_it_is_chosen
     )
     .await;
     let listed = r.listed().await;
-    for kept in ["read_file", "execute", "workspace_info", "approval_wait"] {
+    for kept in ["read_file", "execute", "workspace_info", "wait"] {
         assert!(listed.iter().any(|t| t == kept), "{kept}: {listed:?}");
     }
     for dropped in ["write_file", name] {
@@ -1753,7 +1753,7 @@ async fn unreadable_settings_keep_only_the_fixed_tools() {
     for gone in ["read_file", "write_file", "run_command"] {
         assert!(!listed.iter().any(|t| t == gone), "{gone}: {listed:?}");
     }
-    for kept in ["execute", "workspace_info", "approval_wait"] {
+    for kept in ["execute", "workspace_info", "wait"] {
         assert!(listed.iter().any(|t| t == kept), "{kept}: {listed:?}");
     }
     let refused = run_code(&r).await;

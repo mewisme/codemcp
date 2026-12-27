@@ -201,7 +201,7 @@ async fn an_agent_definition_instructs_and_only_narrows_the_run() {
 
     let mut tools = offered(&seen);
     tools.sort();
-    // A profile never hides `workspace_info`; no run is offered `approval_wait`.
+    // A profile never hides `workspace_info`; no run is offered `wait`.
     assert_eq!(
         tools,
         [

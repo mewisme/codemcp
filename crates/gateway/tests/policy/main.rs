@@ -11,4 +11,5 @@ mod capabilities_agents;
 mod governance;
 mod pending_approvals;
 mod plan_mode;
+mod waits;
 mod workflows;

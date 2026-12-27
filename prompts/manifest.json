@@ -1,12 +1,7 @@
 {
   "schema": 1,
-  "digest": "66bc418df7494ea719ab6a6e93471d42bcc7900fb29c6fb5be0a8436d14e75e9",
+  "digest": "122cb77ae5a8e20ca2531780aa785229a6a4af69d9de60120dbbd7f9c21eee35",
   "tools": [
-    {
-      "name": "approval_wait",
-      "revision": "ee429b1dde9bf1fe4f125137f7771afc88f8bc9d359da9ebbe7e3d9d5692574a",
-      "bytes": 518
-    },
     {
       "name": "artifact_read",
       "revision": "1cc5b97b43de3f41bc61e871deb5b20443f13f85565f752169f522e7ca92272e",
@@ -738,6 +733,11 @@
       "bytes": 127
     },
     {
+      "name": "wait",
+      "revision": "66425cf1b5e9a1771e2d93b87601b075bb2ba1579926789d5b1d08e497abcd53",
+      "bytes": 735
+    },
+    {
       "name": "workspace_info",
       "revision": "016b5052f0e92e97ba3a5cf13c3277423f25af61f2b569ea091598280c839ad5",
       "bytes": 193
@@ -1172,7 +1172,7 @@
         "test_cancel",
         "debug_launch",
         "artifact_read",
-        "approval_wait"
+        "wait"
       ],
       "guides": [
         "processes/commands",
@@ -1180,8 +1180,8 @@
         "debug/overview"
       ],
       "template": false,
-      "revision": "72f8e9cf79b75b85a346d3329d48802c2b6f7d0f01f6dcab51d9de33be460ccd",
-      "bytes": 8760
+      "revision": "db279d8adc43db1e0a21ab2194ddd86a381eaac375cb47050bae2dc1660fc5ed",
+      "bytes": 9020
     },
     {
       "id": "plans/workflow",
@@ -1648,8 +1648,8 @@
   "instructions": [
     {
       "name": "code",
-      "revision": "0775eab7650b230ce9d35767e26976edd98623d0e61510e76da299f2ad6399cc",
-      "bytes": 884
+      "revision": "0a58dba8ef47552c70177bf8530f1e7fd99e8e5f5a2105bc691c408d3749e794",
+      "bytes": 875
     },
     {
       "name": "code_note",
@@ -1658,8 +1658,8 @@
     },
     {
       "name": "common",
-      "revision": "8fdf16d0c2d8bd7a4b5f8e36c6e7bfe958cc6344acc98ea046138cb2fd4e0728",
-      "bytes": 776
+      "revision": "0d186dc1962eb3d39077730d7661cb798598339239d95721e4273a61c93f25b1",
+      "bytes": 767
     },
     {
       "name": "direct",

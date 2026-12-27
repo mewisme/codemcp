@@ -414,9 +414,9 @@ async fn a_resource_is_refused_when_the_tool_behind_it_is() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_run_is_not_offered_approval_wait_and_may_not_call_it() {
+async fn a_run_is_not_offered_wait_and_may_not_call_it() {
     let api = Double::start(vec![
-        tool_turn("c1", "approval_wait", &json!({}), None),
+        tool_turn("c1", "wait", &json!({"action": "approval"}), None),
         Reply::Hang,
     ])
     .await;
@@ -426,16 +426,20 @@ async fn a_run_is_not_offered_approval_wait_and_may_not_call_it() {
     let id = started(&mcp, json!({})).await;
     eventually(|| api.chats().len() == 2, "the refusal").await;
     let chats = api.chats();
-    assert!(!offered(&chats[0]).contains(&"approval_wait".to_owned()));
+    assert!(!offered(&chats[0]).contains(&"wait".to_owned()));
     let messages = chats[1].body["messages"].as_array().unwrap().clone();
     let answer = messages.last().unwrap().to_string();
     assert!(answer.contains("unknown tool"), "{answer}");
-    for args in [json!({}), json!({"approvalId": "ask-0-0"})] {
+    for args in [
+        json!({"action": "approval"}),
+        json!({"action": "approval", "approvalId": "ask-0-0"}),
+        json!({"action": "workspace", "generation": 1}),
+    ] {
         let e = h
             .running
             .hub
             .subagents
-            .call_as(&id, "approval_wait", args)
+            .call_as(&id, "wait", args)
             .await
             .unwrap_err();
         assert!(e.contains("not available to a subagent"), "{e}");

@@ -1238,8 +1238,8 @@ async fn a_client_waits_for_the_owner_to_move_it_and_learns_the_answer() {
     let v = sc(
         &e,
         &t.access,
-        "approval_wait",
-        json!({"approvalId": v["approvalId"]}),
+        "wait",
+        json!({"action": "approval", "approvalId": v["approvalId"]}),
     )
     .await;
     assert_eq!(v["status"], "denied", "{v}");
@@ -1416,6 +1416,11 @@ async fn the_owner_moves_a_connection_and_switches_the_workspace_from_telegram()
     let b_script = Script::new(Act::Approve(scopes.to_vec()));
     b_script.rebind_ignored.store(true, Ordering::SeqCst);
     let wb = switch_to_b(&e, b_script.clone()).await;
+    // Waiting for the workspace tells a connection of the earlier one that it changed, and nothing about the new one.
+    let change = json!({"action": "workspace", "generation": 1});
+    let v = sc(&e, &t.access, "wait", change.clone()).await;
+    assert_eq!(v["status"], "changed", "{v}");
+    assert!(v.get("generation").is_none(), "{v}");
     let v = sc(&e, &t.access, "read_file", read.clone()).await;
     assert_eq!(v["kind"], "workspace", "{v}");
     let id = v["approvalId"].clone();
@@ -1423,9 +1428,16 @@ async fn the_owner_moves_a_connection_and_switches_the_workspace_from_telegram()
     phone
         .press("Move a connection to the active workspace", "Move it")
         .await;
-    let v = sc(&e, &t.access, "approval_wait", json!({"approvalId": id})).await;
+    let v = sc(
+        &e,
+        &t.access,
+        "wait",
+        json!({"action": "approval", "approvalId": id}),
+    )
+    .await;
     assert_eq!(v["status"], "done", "{v}");
     assert_eq!(v["result"]["workspace"], "wb");
+    assert!(sc(&e, &t.access, "wait", change).await["generation"].is_i64());
     assert_eq!(
         sc(&e, &t.access, "read_file", read.clone()).await["tool"],
         "read_file"

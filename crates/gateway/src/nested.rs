@@ -27,8 +27,8 @@ use tokio::sync::watch;
 /// deadlock) and the tools that manage eval sessions (a cell could end its own kernel, or inspect its siblings).
 pub const BRIDGE_REFUSED: [&str; 6] = [
     "execute",
-    // A cell could wait for the ticket of its own call.
-    crate::pending::WAIT_TOOL,
+    // A cell could wait for the ticket of its own call, or for a handoff that waits for the cell.
+    crate::wait::WAIT_TOOL,
     "execute_sessions",
     "execute_status",
     "execute_interrupt",

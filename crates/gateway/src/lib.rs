@@ -46,6 +46,7 @@ pub mod trace;
 pub mod tunnel;
 pub mod tunnel_http;
 pub mod viewer;
+pub mod wait;
 #[cfg(windows)]
 pub mod winsec;
 

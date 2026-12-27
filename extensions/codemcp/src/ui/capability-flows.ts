@@ -21,7 +21,7 @@ import { scopeWord } from "./presentation/capabilities-page.js";
 import { plain } from "./presentation/copy.js";
 
 /** Tools every profile keeps. */
-const FIXED_TOOLS: ReadonlySet<string> = new Set(["search", "execute", "approval_wait", "workspace_info", "agent_checkpoint", "agent_reasoning", "agent_complete"]);
+const FIXED_TOOLS: ReadonlySet<string> = new Set(["search", "execute", "wait", "workspace_info", "agent_checkpoint", "agent_reasoning", "agent_complete"]);
 
 /** Every definition of that profile name, so a change to one of them shows. */
 const profileDigests = (snapshot: CapSnapshot, name: string): string =>

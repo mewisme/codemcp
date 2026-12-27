@@ -8,8 +8,9 @@ use crate::governance::{
 };
 use crate::hub::Hub;
 use crate::nested::{LiveEval, is_bridge_refused, parent_gone};
-use crate::pending::{Key, Kind, NewTicket, Owner, Ticket, WAIT_TOOL};
+use crate::pending::{Key, Kind, NewTicket, Owner, Ticket};
 use crate::tools::WORKSPACE_RESOURCE;
+use crate::wait::WAIT_TOOL;
 use codemcp_coordinator::State;
 use codemcp_mcp::{
     Backend, BoxFuture, CallCtx, PromptOutput, RegisteredTool, RegistryHandle, Surface, TaskOp,
@@ -503,7 +504,7 @@ impl HubBackend {
         })
     }
 
-    /// Whether the caller can wait for a ticket: it may use `approval_wait`, and the tool list it holds has it. A client
+    /// Whether the caller can wait for a ticket: it may use `wait`, and the tool list it holds has it. A client
     /// with an older list would not know what to do with a ticket, so its calls wait inside the request.
     fn can_poll(&self, ctx: &CallCtx) -> bool {
         ctx.allows(codemcp_protocol::Category::Read)
@@ -639,7 +640,7 @@ impl HubBackend {
         let started = Instant::now();
         let parent_id = parent.map(|p| p.operation_id.clone());
         let fp = audit_args_fingerprint(&args);
-        // What `approval_wait` returns is the result of another call, whose own record already has (or withholds) it.
+        // What `wait` returns for an approval is the result of another call: that call's record has (or withholds) it.
         let sensitive = withholds(&tool.name, &args)
             || (tool.is_dynamic() && self.hub.capabilities.sensitive(&tool.name));
         // Looked up before any gate, so that a call refused by one is still traced as what it was bound to.
@@ -756,20 +757,9 @@ impl HubBackend {
             if let Some(start) = &start_definition {
                 self.require_skills(ctx, start).await?;
             }
-            // Tickets are the gateway's own: waiting for one must work while the workspace is the thing decided on.
+            // What is waited for is the gateway's own: it must work while the workspace is the thing decided on.
             if tool.name == WAIT_TOOL {
-                return self
-                    .hub
-                    .tickets
-                    .wait(
-                        &Owner {
-                            principal: ctx.caller.clone(),
-                            agent: agent.clone(),
-                        },
-                        &args,
-                        ctx.mode,
-                    )
-                    .await;
+                return crate::wait::run(&self.hub, ctx, &args).await;
             }
             // The tool catalogue is the gateway's own data: it needs no workspace and goes through no host.
             if tool.name == "resource_read"
@@ -1217,7 +1207,7 @@ impl HubBackend {
 
 /// Whether nothing of a call's content may be stored.
 pub(crate) fn withholds(tool: &str, args: &Value) -> bool {
-    tool == WAIT_TOOL
+    (tool == WAIT_TOOL && crate::wait::withholds(args))
         || codemcp_trace::redact::touches_sensitive_path(args)
         || crate::browser_tools::carries_secrets(tool)
 }
@@ -1679,6 +1669,7 @@ impl Backend for HubBackend {
 
     fn request_cancelled(&self, caller: &str, session: &str, request_id: &str) {
         self.hub.tickets.cancel_request(caller, session, request_id);
+        self.hub.waits.cancel_request(caller, session, request_id);
     }
 
     fn tools_listed(&self, ctx: &CallCtx, fingerprint: &str, mode: codemcp_mcp::McpMode) {

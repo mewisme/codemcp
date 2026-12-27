@@ -804,7 +804,7 @@ export function gatewayLocalPathClasses(): [string, PathClass][] {
     ["subagent_list", "pure"],
     ["subagent_start", "pure"],
     ["subagent_wait", "pure"],
-    ["approval_wait", "pure"],
+    ["wait", "pure"],
     ["plan_mode_enter", "pure"],
     ["browser_actionables", "unconfinable"],
     ["browser_activate", "unconfinable"],

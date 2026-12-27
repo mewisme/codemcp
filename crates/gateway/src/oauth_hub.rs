@@ -174,6 +174,7 @@ impl Hub {
         self.subagents.end_access_prefix(principal_prefix);
         self.catalogs.forget(principal_prefix);
         self.tickets.revoke(principal_prefix);
+        self.waits.revoke(principal_prefix);
     }
 
     /// A grant is valid for the workspace it was approved for only; the call must be bound to that workspace.
