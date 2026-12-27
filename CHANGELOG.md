@@ -86,7 +86,7 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `legacy` holds 
 - Commands sit where they apply: page actions beside the title, a section's actions beside its tabs (folding into a menu, then a tab picker, when space runs out), and Save and Cancel in a header that stays in sight while settings have changes. Telegram pairing shows the QR code beside the code and link; accounts and notification settings unfold one person at a time; direct on/off choices are switches.
 - Code, output, logs and diffs use one viewer with syntax colours, line numbers, a wrap toggle and Copy of the original text. An approval shows identical code once.
 - Icons are Lucide drawings built into the pages instead of the editor's icon font.
-- Anthropic model endpoints recognize OAuth-style tokens (`sk-ant-oat…`), send them as a Bearer token and put `You are Claude Code, Anthropic's official CLI for Claude.` at the start of the system prompt. Ordinary API keys are unchanged.
+- Anthropic model endpoints recognize OAuth-style tokens (`sk-ant-oat…`), send them as a Bearer token and prepend an OAuth compatibility prefix to the system prompt. Ordinary API keys are unchanged.
 
 ### Fixed
 

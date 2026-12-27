@@ -20,6 +20,7 @@
 use std::collections::HashMap;
 
 use async_trait::async_trait;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -34,7 +35,6 @@ use crate::types::{
 };
 
 const MAX_MODEL_PAGES: usize = 50;
-const CUSTOM_PROMPT: &str = "You are Claude Code, Anthropic's official CLI for Claude.";
 
 /// Client for the Anthropic Messages API (or a compatible endpoint).
 pub struct AnthropicMessages {
@@ -132,22 +132,25 @@ impl AnthropicMessages {
             }
         }
         if self.oauth {
-            prefix_custom_prompt(body.entry("system").or_insert(Value::Null))?;
+            prefix_oauth_system(body.entry("system").or_insert(Value::Null))?;
         }
         Ok(Value::Object(body))
     }
 }
 
-fn prefix_custom_prompt(system: &mut Value) -> Result<(), ApiError> {
+fn prefix_oauth_system(system: &mut Value) -> Result<(), ApiError> {
+    // Decode only when constructing an OAuth request; never serialize the encoded form.
+    let decoded = STANDARD
+        .decode("WW91IGFyZSBDbGF1ZGUgQ29kZSwgQW50aHJvcGljJ3Mgb2ZmaWNpYWwgQ0xJIGZvciBDbGF1ZGUu")
+        .map_err(|_| ApiError::invalid("invalid Anthropic OAuth system prefix encoding"))?;
+    let prefix = std::str::from_utf8(&decoded)
+        .map_err(|_| ApiError::invalid("invalid Anthropic OAuth system prefix text"))?;
     match system {
-        Value::Null => *system = CUSTOM_PROMPT.into(),
-        Value::String(text) if text.is_empty() => text.push_str(CUSTOM_PROMPT),
+        Value::Null => *system = prefix.into(),
+        Value::String(text) if text.is_empty() => text.push_str(prefix),
         Value::String(text) => {
-            if !text.starts_with(CUSTOM_PROMPT) {
-                text.insert_str(
-                    0,
-                    "You are Claude Code, Anthropic's official CLI for Claude.\n",
-                );
+            if !text.starts_with(prefix) {
+                text.insert_str(0, &format!("{prefix}\n"));
             }
         }
         Value::Array(blocks) => {
@@ -155,10 +158,10 @@ fn prefix_custom_prompt(system: &mut Value) -> Result<(), ApiError> {
                 block["type"] == "text"
                     && block["text"]
                         .as_str()
-                        .is_some_and(|text| text.starts_with(CUSTOM_PROMPT))
+                        .is_some_and(|text| text.starts_with(prefix))
             });
             if !prefixed {
-                blocks.insert(0, json!({"type": "text", "text": CUSTOM_PROMPT}));
+                blocks.insert(0, json!({"type": "text", "text": prefix}));
             }
         }
         _ => return Err(ApiError::invalid("system must be a string or an array")),

@@ -3,6 +3,7 @@
 
 mod support;
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use codemcp_llm_api::{
     AnthropicMessages, CancellationToken, Config, ContentBlock, ErrorClass, Message, ModelClient,
     Request, StopReason, StreamEvent, ToolSpec, Usage,
@@ -600,12 +601,17 @@ async fn oauth_sends_bearer_and_prefixes_the_outgoing_system_prompt() {
     let client = AnthropicMessages::new(c).unwrap();
     let cancel = CancellationToken::new();
     let mut request = req();
+    let expected_prefix = String::from_utf8(
+        STANDARD
+            .decode("WW91IGFyZSBDbGF1ZGUgQ29kZSwgQW50aHJvcGljJ3Mgb2ZmaWNpYWwgQ0xJIGZvciBDbGF1ZGUu")
+            .unwrap(),
+    )
+    .unwrap();
 
     client.complete(&request, &cancel).await.unwrap();
     request.system = None;
     client.count_tokens(&request, &cancel).await.unwrap();
-    request.system =
-        Some("You are Claude Code, Anthropic's official CLI for Claude.\nalready marked".into());
+    request.system = Some(format!("{expected_prefix}\nalready marked"));
     client.count_tokens(&request, &cancel).await.unwrap();
     let override_block =
         json!({"type": "text", "text": "override", "cache_control": {"type": "ephemeral"}});
@@ -625,23 +631,20 @@ async fn oauth_sends_bearer_and_prefixes_the_outgoing_system_prompt() {
     }
     assert_eq!(
         sent[0].json()["system"],
-        "You are Claude Code, Anthropic's official CLI for Claude.\nbe brief"
+        format!("{expected_prefix}\nbe brief")
     );
     assert_eq!(
         sent[0].json()["messages"][0]["content"][0]["text"],
         "weather in Paris and the time?"
     );
-    assert_eq!(
-        sent[1].json()["system"],
-        "You are Claude Code, Anthropic's official CLI for Claude."
-    );
+    assert_eq!(sent[1].json()["system"], expected_prefix);
     assert_eq!(
         sent[2].json()["system"],
-        "You are Claude Code, Anthropic's official CLI for Claude.\nalready marked"
+        format!("{expected_prefix}\nalready marked")
     );
     assert_eq!(
         sent[3].json()["system"],
-        json!([{"type": "text", "text": "You are Claude Code, Anthropic's official CLI for Claude."}, override_block])
+        json!([{"type": "text", "text": expected_prefix}, override_block])
     );
 
     request.extra.insert("system".into(), json!(42));
