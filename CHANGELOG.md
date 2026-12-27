@@ -4,6 +4,10 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 
 ## Unreleased
 
+### Fixed
+
+- The Visual Studio Marketplace page no longer shows the header image markup as text.
+
 ## 0.5.0 - 2026-12-27
 
 ### Added

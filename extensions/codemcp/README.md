@@ -1,8 +1,5 @@
 <h1 align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/mewisme/codemcp/vscode/assets/branding/png/dark/codemcp-wordmark-dark-1024.png">
-    <img src="https://raw.githubusercontent.com/mewisme/codemcp/vscode/assets/branding/png/light/codemcp-wordmark-light-1024.png" width="360" alt="CodeMCP for Visual Studio Code">
-  </picture>
+  <img src="https://raw.githubusercontent.com/mewisme/codemcp/vscode/assets/branding/png/light/codemcp-wordmark-light-1024.png" width="360" alt="CodeMCP for Visual Studio Code">
 </h1>
 
 <p align="center">
