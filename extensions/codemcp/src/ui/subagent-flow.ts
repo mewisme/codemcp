@@ -73,6 +73,8 @@ async function configure(d: SubagentFlowDeps, patch: Record<string, unknown>): P
   }
 }
 
+const unfinished = (s: SubagentStatus): number => s.running + s.queued;
+
 export async function enableSubagent(d: SubagentFlowDeps): Promise<void> {
   const s = await current(d);
   if (!s) return;
@@ -84,15 +86,15 @@ export async function disableSubagent(d: SubagentFlowDeps): Promise<void> {
   const s = await current(d);
   if (!s) return;
   if (!s.config.enabled) { d.ui.info(t("ui.subagent_flow.already_off")); return; }
-  const busy = s.running + s.queued;
-  if (!(await d.ui.confirm(t("ui.subagent_flow.turn_off_question"), [t("ui.subagent_flow.no_new_run_can_start"), ...(busy > 0 ? [t("ui.subagent_flow.runs_not_finished", { count: busy })] : [])].join(" "), t("common.turn_off")))) return;
+  const busy = unfinished(s);
+  if (!(await d.ui.confirm(t("ui.subagent_flow.turn_off_question"), [t("ui.subagent_flow.no_new_run_can_start"), ...(busy > 0 ? [t("ui.subagent_flow.runs_will_be_cancelled", { count: busy })] : [])].join(" "), t("common.turn_off")))) return;
   if (await configure(d, { enabled: false })) d.ui.info(t("ui.subagent_flow.is_off"));
 }
 
 const CEILINGS: readonly string[][] = RUN_SCOPES.map((_, i) => RUN_SCOPES.slice(0, i + 1));
 const same = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((x) => b.includes(x));
 
-/** Sets the most a run may be granted. Widening it to commands or the network asks first. */
+/** Sets the most a run may be granted. Widening it to commands or the network asks first, and so does taking a scope away while runs work: the gateway cancels those that hold it. */
 export async function setScopeCeiling(d: SubagentFlowDeps): Promise<void> {
   const s = await current(d);
   if (!s) return;
@@ -101,6 +103,8 @@ export async function setScopeCeiling(d: SubagentFlowDeps): Promise<void> {
   if (picked === undefined || same(picked, now)) return;
   const widening = picked.some((x) => (x === "execute" || x === "network") && !now.includes(x));
   if (widening && !(await d.ui.confirm(t("ui.subagent_flow.let_runs_do_more_question"), t("ui.subagent_flow.runs_may_be_granted", { scopes: picked.join(", ") }), t("ui.model_api_flow.allow_this")))) return;
+  const narrowing = now.some((x) => !picked.includes(x));
+  if (narrowing && unfinished(s) > 0 && !(await d.ui.confirm(t("ui.subagent_flow.let_runs_do_less_question"), t("ui.subagent_flow.runs_that_hold_more_are_cancelled", { scopes: picked.join(", ") }), t("ui.subagent_flow.change_and_cancel_runs")))) return;
   if (await configure(d, { scopeCeiling: picked })) d.ui.info(t("ui.subagent_flow.scope_ceiling_is_now", { scopes: picked.join(", ") }));
 }
 
@@ -131,6 +135,8 @@ export async function addPathDeny(d: SubagentFlowDeps): Promise<void> {
   if (list.length >= MAX_PATH_DENY) { d.ui.warn(t("ui.model_api_flow.the_list_is_full")); return; }
   const raw = await d.ui.input({ title: t("ui.subagent_flow.deny_a_path"), prompt: t("ui.model_api_flow.a_pattern_relative_to_the_workspace_root"), validate: (v) => validatePathPattern(v) ?? (list.includes(v.trim()) ? t("ui.model_api_flow.that_pattern_is_already_listed") : undefined) });
   if (raw === undefined) return;
+  const busy = unfinished(s);
+  if (busy > 0 && !(await d.ui.confirm(t("ui.subagent_flow.deny_the_path_question", { path: shown(raw.trim(), 120) }), t("ui.subagent_flow.runs_will_be_cancelled", { count: busy }), t("ui.subagent_flow.change_and_cancel_runs")))) return;
   await changePaths(d, (now) => (now.includes(raw.trim()) ? now : [...now, raw.trim()]));
 }
 

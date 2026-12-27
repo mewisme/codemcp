@@ -26,6 +26,7 @@ const dangerous = (): Set<string> => new Set([
   t("ui.browser_hub_flow.delete_profile"),
   t("ui.browser_hub_flow.take_access_away"),
   t("ui.subagent_flow.cancel_run"),
+  t("ui.subagent_flow.change_and_cancel_runs"),
   t("ui.oauth_flow.change_url"),
   t("ui.oauth_flow.revoke_all_clients"),
   t("ui.oauth_flow.revoke_client"),

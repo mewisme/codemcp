@@ -305,7 +305,7 @@ export async function removeProfile(d: ModelApiFlowDeps, id: string | undefined)
   let shownImpact: { preview: RemovePreview; text: string };
   try { shownImpact = await removalImpact(d, e); } catch (err) { d.ui.warn(t("common.failure_detail", { failure, detail: reasonOf(err) })); return false; }
   const name = shown(e.label !== "" ? e.label : e.id, 60);
-  if (!(await d.ui.confirm(t("ui.model_api_flow.remove_the_endpoint_question", { endpoint: name }), shownImpact.text, t("ui.model_api_flow.remove_endpoint")))) return false;
+  if (!(await d.ui.confirm(t("ui.model_api_flow.remove_the_endpoint_question", { endpoint: name }), `${shownImpact.text} ${t("ui.model_api_flow.running_subagents_that_may_use_it_are_cancelled")}`, t("ui.model_api_flow.remove_endpoint")))) return false;
   // Only what the confirmation described is removed: it is read again in this write's turn, and the gateway refuses a profile or routing changed since.
   const left = await withResource(endpointKey(e.id), async (): Promise<number | "changed" | undefined> => {
     try {

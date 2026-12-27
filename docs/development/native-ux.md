@@ -189,9 +189,10 @@ Reached from the Subagent page and the Command Palette; it has no editor calls o
 | Purpose | Kind | Destructive | User is told | Decision |
 | --- | --- | --- | --- | --- |
 | Cancel a run (`choose` a run from the Command Palette, then `confirm`) | Quick Pick, dialog | yes (the run stops asking the model and calling tools) | that what it already changed stays; afterwards only the state the gateway reported | QP |
-| Turn subagents off (`confirm`) | dialog | no (no new run can start) | how many runs have not finished and that they must be cancelled separately | QP |
-| Set the scope ceiling (`choose`; `confirm` when it adds `execute` or `network`) | Quick Pick, dialog | no | what a run may then be granted, and that the permission mode still applies to every call | QP |
-| Set the budget, runs at once, deny a path (`choose`, `input`) | Quick Pick, Input Box | no | the allowed range | Native |
+| Turn subagents off (`confirm`) | dialog | yes (cancels unfinished runs; no new run can start) | how many unfinished runs it cancels | QP |
+| Set the scope ceiling (`choose`; `confirm` when it adds `execute` or `network`, or takes a scope away while runs work) | Quick Pick, dialog | yes, when it cancels runs that hold more | what a run may then be granted, and that the permission mode still applies to every call; or which runs are cancelled | QP |
+| Set the budget, runs at once (`choose`, `input`) | Quick Pick, Input Box | no | the allowed range | Native |
+| Deny a path (`input`, then `confirm` while runs work) | Input Box, dialog | yes, when it cancels unfinished runs | how many unfinished runs it cancels | Native, QP |
 | Stop denying a path (`choose`, then `confirm`) | Quick Pick, dialog | no | that runs may reach it again within their other limits | QP |
 | Outcome and refusal messages (`ui.info` / `ui.warn`) | notification | no | outcome; settings that could not be read are never written over | Kept |
 

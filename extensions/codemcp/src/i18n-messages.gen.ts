@@ -2885,6 +2885,7 @@ export interface Messages {
   "ui.model_api_flow.remove_the_model_question": { model: Arg };
   "ui.model_api_flow.remove_the_path": undefined;
   "ui.model_api_flow.requests_at_once": undefined;
+  "ui.model_api_flow.running_subagents_that_may_use_it_are_cancelled": undefined;
   "ui.model_api_flow.set_the_key_of_an_account": undefined;
   "ui.model_api_flow.stop_denying_the_path": { path: Arg };
   "ui.model_api_flow.test_an_endpoint": undefined;
@@ -3628,11 +3629,14 @@ export interface Messages {
   "ui.subagent_flow.cancel_the_run_question": { title: Arg };
   "ui.subagent_flow.cancel_was_sent_but_the_answer_could_not_be_read": undefined;
   "ui.subagent_flow.cancelled_but_the_outcome_is_unknown": undefined;
+  "ui.subagent_flow.change_and_cancel_runs": undefined;
   "ui.subagent_flow.choose_a_run": undefined;
   "ui.subagent_flow.deny_a_path": undefined;
+  "ui.subagent_flow.deny_the_path_question": { path: Arg };
   "ui.subagent_flow.how_many_runs_may_work_at_the_same_time": { max: Arg };
   "ui.subagent_flow.is_off": undefined;
   "ui.subagent_flow.is_on": undefined;
+  "ui.subagent_flow.let_runs_do_less_question": undefined;
   "ui.subagent_flow.let_runs_do_more_question": undefined;
   "ui.subagent_flow.no_new_run_can_start": undefined;
   "ui.subagent_flow.no_path_is_denied": undefined;
@@ -3640,7 +3644,8 @@ export interface Messages {
   "ui.subagent_flow.runs_at_once": undefined;
   "ui.subagent_flow.runs_may_be_granted": { scopes: Arg };
   "ui.subagent_flow.runs_may_reach_it_again": undefined;
-  "ui.subagent_flow.runs_not_finished": { count: number };
+  "ui.subagent_flow.runs_that_hold_more_are_cancelled": { scopes: Arg };
+  "ui.subagent_flow.runs_will_be_cancelled": { count: number };
   "ui.subagent_flow.scope_ceiling": undefined;
   "ui.subagent_flow.scope_ceiling_is_now": { scopes: Arg };
   "ui.subagent_flow.that_run_has_already_ended": { state: Arg };

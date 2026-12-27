@@ -9,11 +9,12 @@ import { state } from "./support/ui-state.js";
 
 type Json = Record<string, unknown>;
 
-function rig(over: { config?: Json; fault?: string; unread?: boolean; runs?: Json[]; after?: Json; confirm?: boolean; choose?: string; input?: string; refuse?: boolean } = {}) {
+function rig(over: { config?: Json; fault?: string; unread?: boolean; runs?: Json[]; after?: Json; confirm?: boolean; choose?: string; input?: string; refuse?: boolean; idle?: boolean } = {}) {
   const calls: [string, Json][] = [];
   const said: string[] = [];
   const asked: string[] = [];
-  const gw: Json = { ...STATUS, config: { ...STATUS.config, ...over.config }, fault: over.fault ?? null };
+  const told: string[] = [];
+  const gw: Json = { ...STATUS, config: { ...STATUS.config, ...over.config }, fault: over.fault ?? null, ...(over.idle ? { running: 0, queued: 0 } : { running: 1, queued: 1 }) };
   const d: SubagentFlowDeps = {
     gateway: async (method, payload) => {
       if (method !== "subagent.runs") calls.push([method, payload]);
@@ -25,7 +26,7 @@ function rig(over: { config?: Json; fault?: string; unread?: boolean; runs?: Jso
     },
     ui: {
       choose: async (_t, _p, items) => items.find((i) => i.label.includes(over.choose ?? "\0"))?.value,
-      confirm: async (_t, _d, button) => { asked.push(button); return over.confirm ?? true; },
+      confirm: async (_t, detail, button) => { asked.push(button); told.push(detail); return over.confirm ?? true; },
       input: async (o) => (over.input === undefined || o.validate(over.input) ? undefined : over.input),
       info: (m) => said.push(`info: ${m}`),
       warn: (m) => said.push(`warn: ${m}`),
@@ -33,7 +34,7 @@ function rig(over: { config?: Json; fault?: string; unread?: boolean; runs?: Jso
     state: () => state(over.unread ? {} : { subagent: parseSubagentStatus(gw)! }),
     refresh: async () => undefined,
   };
-  return { d, calls, said, asked };
+  return { d, calls, said, asked, told };
 }
 const patches = (r: ReturnType<typeof rig>): unknown[] => r.calls.map(([m, p]) => (m === "subagent.configure" ? p["patch"] : m));
 
@@ -82,18 +83,28 @@ describe("the limits", () => {
     const off = rig({ confirm: false });
     await disableSubagent(off.d);
     expect([off.calls, off.asked.length]).toEqual([[], 1]);
+    expect(off.told[0]).toContain("2 unfinished runs will be cancelled");
+    const quiet = rig({ confirm: false, idle: true });
+    await disableSubagent(quiet.d);
+    expect(quiet.told[0]).not.toContain("cancelled");
     const on = rig({ config: { enabled: false } });
     await enableSubagent(on.d);
     expect([patches(on), on.asked]).toEqual([[{ enabled: true }], []]);
   });
-  it("asks before runs may run commands, not before narrowing", async () => {
+  it("asks before runs may run commands, and before narrowing only while runs would be cancelled", async () => {
     const no = rig({ choose: "read, write, execute", confirm: false });
     await setScopeCeiling(no.d);
     expect(no.calls).toEqual([]);
     const yes = rig({ choose: "read, write, execute" });
     await setScopeCeiling(yes.d);
     expect(patches(yes)).toEqual([{ scopeCeiling: ["read", "write", "execute"] }]);
-    const narrow = rig({ config: { scopeCeiling: ["read", "write", "execute"] }, choose: "read" });
+    const less = { config: { scopeCeiling: ["read", "write", "execute"] }, choose: "read" };
+    const kept = rig({ ...less, confirm: false });
+    await setScopeCeiling(kept.d);
+    expect(kept.calls).toEqual([]);
+    expect(kept.told[0]).toContain("are cancelled");
+    expect(isDangerButton(kept.asked[0]!)).toBe(true);
+    const narrow = rig({ idle: true, config: { scopeCeiling: ["read", "write", "execute"] }, choose: "read" });
     await setScopeCeiling(narrow.d);
     expect([patches(narrow), narrow.asked]).toEqual([[{ scopeCeiling: ["read"] }], []]);
   });
@@ -111,9 +122,13 @@ describe("the limits", () => {
     expect(many.calls).toEqual([]);
   });
   it("adds and removes a denied path, asking before a path is reachable again", async () => {
-    const add = rig({ input: "**/*.pem" });
+    const kept = rig({ input: "**/*.pem", confirm: false });
+    await addPathDeny(kept.d);
+    expect(kept.calls).toEqual([]);
+    expect(kept.told[0]).toContain("2 unfinished runs will be cancelled");
+    const add = rig({ idle: true, input: "**/*.pem" });
     await addPathDeny(add.d);
-    expect(patches(add)).toEqual([{ pathDeny: ["secrets/**", "**/*.pem"] }]);
+    expect([patches(add), add.asked]).toEqual([[{ pathDeny: ["secrets/**", "**/*.pem"] }], []]);
     const twice = rig({ input: "secrets/**" });
     await addPathDeny(twice.d);
     expect(twice.calls).toEqual([]);
