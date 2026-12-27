@@ -30,12 +30,15 @@ export function staleClientRows(s: Snapshot): Row[] {
   }));
 }
 
+/** An ordinary first word; an identifier such as `rootId` or a setting name keeps its casing. */
+const PLAIN_WORD = /^\p{Ll}+(?=[\s,;]|$)/u;
+
 /** A highlight is one sentence or two: the first clause titles the row and the rest describes it. */
 function split(text: string): { title: string; text?: string } {
   const m = /(?::|\.) /.exec(text);
   if (!m) return { title: text };
   const rest = text.slice(m.index + 2);
-  return { title: text.slice(0, m.index), text: rest.charAt(0).toUpperCase() + rest.slice(1) };
+  return { title: text.slice(0, m.index), text: PLAIN_WORD.test(rest) ? rest.charAt(0).toUpperCase() + rest.slice(1) : rest };
 }
 
 function openButton(version: string, action: ReleaseAction): Button | undefined {
