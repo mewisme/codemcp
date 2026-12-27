@@ -16,7 +16,7 @@ tools:
   - agent_complete
   - execute
 guides:
-  - eval/tools
+  - execute/tools
 ---
 # Chat tasks and managed agents
 
@@ -105,7 +105,7 @@ A hard audit of a Rust workspace with crates `agents`, `browser`, `gateway`, `mc
 
 ## Starting agents from a cell
 
-A cell can use `agent(...)`, `wait([...])` and `workpool(...)`. `agent()` calls `agent_spawn` with `automation: "unattended"` (the owner's routing order picks the backend unless the cell names one): the same opt-in, readiness, approval and scope ceiling as a direct call. A cell starts at most 8 agents and has at most 4 working at once (`RateLimited`); `scopes` asking for more than yours is `InvalidRequest`; the code of a managed agent cannot start agents. An agent a cell started is cancelled when its `execute` call ends, so waits are bounded by `timeoutMs` of `execute` (at most 10 minutes); use `agent_spawn` directly for longer work. A background cell cannot use agents. With the backend off or not ready, `agent()` raises `ToolError` `UnsupportedCapability`. `wait` returns one row per handle (`{id, label, ok, state, ...}`) and records failures (`AgentFailed`, `DeadlineExceeded`, `Cancelled`) as `ok: false` rows instead of raising; at most 64 handles. See `codemcp://help/eval/tools`.
+A cell can use `agent(...)`, `wait([...])` and `workpool(...)`. `agent()` calls `agent_spawn` with `automation: "unattended"` (the owner's routing order picks the backend unless the cell names one): the same opt-in, readiness, approval and scope ceiling as a direct call. A cell starts at most 8 agents and has at most 4 working at once (`RateLimited`); `scopes` asking for more than yours is `InvalidRequest`; the code of a managed agent cannot start agents. An agent a cell started is cancelled when its `execute` call ends, so waits are bounded by `timeoutMs` of `execute` (at most 10 minutes); use `agent_spawn` directly for longer work. A background cell cannot use agents. With the backend off or not ready, `agent()` raises `ToolError` `UnsupportedCapability`. `wait` returns one row per handle (`{id, label, ok, state, ...}`) and records failures (`AgentFailed`, `DeadlineExceeded`, `Cancelled`) as `ok: false` rows instead of raising; at most 64 handles. See `codemcp://help/execute/tools`.
 
 ## Troubleshooting
 

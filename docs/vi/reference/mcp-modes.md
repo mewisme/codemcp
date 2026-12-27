@@ -142,6 +142,8 @@ mô tả cả hai.
 
 - Công cụ runtime `eval` nay là `execute`; `eval_sessions`, `eval_status`, `eval_interrupt`, `eval_reset` là `execute_sessions`,
   `execute_status`, `execute_interrupt`, `execute_reset`. Không có alias: gọi tên cũ sẽ lỗi.
-- Setting `codemcp.eval.*` và URI resource `codemcp://`, kể cả `codemcp://help/eval/...`, không đổi.
+- Resource đổi tên theo công cụ: `codemcp://eval/kernels` nay là `codemcp://execute/kernels`, các guide `codemcp://help/eval/...` là
+  `codemcp://help/execute/...`. Địa chỉ cũ lỗi như mọi địa chỉ không tồn tại.
+- Setting `codemcp.eval.*` không đổi.
 - Policy công cụ đã lưu của agent nêu công cụ `eval` vẫn áp dụng cho công cụ `execute` tương ứng.
 - Code mode là mặc định. Nếu client cần thấy mọi công cụ, đặt `codemcp.mcp.mode` thành `direct` và kết nối lại.

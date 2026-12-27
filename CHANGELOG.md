@@ -7,6 +7,7 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `legacy` holds 
 ### Changed
 
 - **Code mode lists two tools**: `approval_wait` is no longer public beside `search` and `execute`. Like every other native tool it is called with `execute` and `action: "call"`, and a `pending_approval` answer names that exact call in `next`. Direct mode is unchanged. Refresh the tool list of your client: until then its calls wait for your decision inside the request.
+- **Resources of the code runner are named after `execute`**: `codemcp://eval/kernels` is now `codemcp://execute/kernels`, and the guides `codemcp://help/eval/...` are `codemcp://help/execute/...`. The old addresses no longer work; the `codemcp.eval.*` settings are unchanged.
 
 ### Fixed
 

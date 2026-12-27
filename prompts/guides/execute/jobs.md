@@ -6,8 +6,8 @@ tools:
   - execute_status
   - execute_interrupt
 guides:
-  - eval/overview
-  - eval/tools
+  - execute/overview
+  - execute/tools
 ---
 # Execute background jobs
 

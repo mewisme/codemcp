@@ -318,11 +318,11 @@ describe("a reference is only a name", () => {
     };
     const { resourceRead } = await import("../src/workspace/resources.js");
     const withEval = { ...ctx(), eval: {} as never };
-    await expect(resourceRead({ uri: "codemcp://eval/kernels" }, ctx(), env("resource_read"), run)).rejects.toMatchObject({ code: "UnsupportedCapability" });
-    expect(JSON.parse(String((await resourceRead({ uri: "codemcp://eval/kernels" }, withEval, env("resource_read"), run)).content[0]!["text"]))).toMatchObject({ count: 1 });
-    expect(JSON.parse(String((await resourceRead({ uri: "codemcp://eval/kernels/k-1" }, withEval, env("resource_read"), run)).content[0]!["text"]))).toMatchObject({ kernelId: "k-1" });
-    await expect(resourceRead({ uri: "codemcp://eval/kernels/k-2" }, withEval, env("resource_read"), run)).rejects.toMatchObject({ code: "InvalidRequest" });
-    await expect(resourceRead({ uri: "codemcp://eval/kernels/k-1/reset" }, withEval, env("resource_read"), run)).rejects.toMatchObject({ code: "InvalidRequest" });
+    await expect(resourceRead({ uri: "codemcp://execute/kernels" }, ctx(), env("resource_read"), run)).rejects.toMatchObject({ code: "UnsupportedCapability" });
+    expect(JSON.parse(String((await resourceRead({ uri: "codemcp://execute/kernels" }, withEval, env("resource_read"), run)).content[0]!["text"]))).toMatchObject({ count: 1 });
+    expect(JSON.parse(String((await resourceRead({ uri: "codemcp://execute/kernels/k-1" }, withEval, env("resource_read"), run)).content[0]!["text"]))).toMatchObject({ kernelId: "k-1" });
+    await expect(resourceRead({ uri: "codemcp://execute/kernels/k-2" }, withEval, env("resource_read"), run)).rejects.toMatchObject({ code: "InvalidRequest" });
+    await expect(resourceRead({ uri: "codemcp://execute/kernels/k-1/reset" }, withEval, env("resource_read"), run)).rejects.toMatchObject({ code: "InvalidRequest" });
   });
 
   it("rejects ambiguous or duplicate registrations", async () => {

@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "digest": "0b1168f6f37cc5a51372d77f50db647e3554cfaf400677fc62c88e496e3f151b",
+  "digest": "f36a352061f366b95fe78658bf6e8eaa92089f4ec948b4b291dc96073a6abccc",
   "tools": [
     {
       "name": "agent_cancel",
@@ -374,8 +374,8 @@
     },
     {
       "name": "execute",
-      "revision": "b0092a4a2d29b4df5d8d6eae02a07cf5fe82797f5677897ae718e9a79a956163",
-      "bytes": 822
+      "revision": "a46a3cbd52c039059e4ce6ad5b887bc5bdac203248ee3f31eae39311aeedee2a",
+      "bytes": 825
     },
     {
       "name": "execute_interrupt",
@@ -394,8 +394,8 @@
     },
     {
       "name": "execute_status",
-      "revision": "6cc41e9781da12920ae2de14460fad6dd8761a5efcec4ff6349dad5b7ae7d827",
-      "bytes": 344
+      "revision": "089cf4b4cc9636a05b6a355e80d79e3624491068e91e34391ae92c950ede6e59",
+      "bytes": 347
     },
     {
       "name": "experiment_cancel",
@@ -805,11 +805,11 @@
         "execute"
       ],
       "guides": [
-        "eval/tools"
+        "execute/tools"
       ],
       "template": false,
-      "revision": "10a1f23bc09a17a4b76e1959ac0c24e4a404731f0508594cb5572ad7008fa351",
-      "bytes": 15764
+      "revision": "c8d1faeb2d65ea0f4d7bbd010c6ac0355cfa5c1a1c4a9d18b70b72514983c6df",
+      "bytes": 15767
     },
     {
       "id": "agents/model-api",
@@ -966,8 +966,8 @@
         "memory/provenance"
       ],
       "template": false,
-      "revision": "01c652748e41797b6279ce899e526e6752a6b564592f40831e2bec1843ae2aca",
-      "bytes": 6735
+      "revision": "e4ff11fd9622c351899cc1825dbe9027fecca3e6a427a21092663887a4016310",
+      "bytes": 6741
     },
     {
       "id": "context/skills",
@@ -1011,25 +1011,25 @@
       "bytes": 5014
     },
     {
-      "id": "eval/bun",
-      "uri": "codemcp://help/eval/bun",
+      "id": "execute/bun",
+      "uri": "codemcp://help/execute/bun",
       "title": "Execute JavaScript and TypeScript kernel",
       "summary": "What js and ts cells can do on Bun, built-in helpers, packages and interrupt behavior",
       "tools": [
         "execute"
       ],
       "guides": [
-        "eval/overview",
-        "eval/tools",
-        "eval/jobs"
+        "execute/overview",
+        "execute/tools",
+        "execute/jobs"
       ],
       "template": false,
-      "revision": "cd4e21931d7ad03fb3785a9e4d316b77d955f291f817de1918a7371821c31ac3",
-      "bytes": 4167
+      "revision": "f8d60d4dcb4cf6619384a01e7233b17359f50644e39ea865dae71287a37f80b8",
+      "bytes": 4176
     },
     {
-      "id": "eval/jobs",
-      "uri": "codemcp://help/eval/jobs",
+      "id": "execute/jobs",
+      "uri": "codemcp://help/execute/jobs",
       "title": "Execute background jobs",
       "summary": "Running long cells in the background with background and foregroundMs, reading them with execute_status and stopping them",
       "tools": [
@@ -1038,16 +1038,16 @@
         "execute_interrupt"
       ],
       "guides": [
-        "eval/overview",
-        "eval/tools"
+        "execute/overview",
+        "execute/tools"
       ],
       "template": false,
-      "revision": "d1b3f09b3765c45c7b82006d72d252be16553a9b5fda1c4f0b07905b2537f4ee",
+      "revision": "da07569f9d53c2ef476ad647439c366811c460b679d3f1c6fb5db6879439d73e",
       "bytes": 2515
     },
     {
-      "id": "eval/overview",
-      "uri": "codemcp://help/eval/overview",
+      "id": "execute/overview",
+      "uri": "codemcp://help/execute/overview",
       "title": "Execute overview",
       "summary": "Languages, runtime states, sessions, limits, interrupt, reset and what happens when a kernel dies",
       "tools": [
@@ -1058,49 +1058,49 @@
         "execute_reset"
       ],
       "guides": [
-        "eval/python",
-        "eval/bun",
-        "eval/tools",
-        "eval/jobs"
+        "execute/python",
+        "execute/bun",
+        "execute/tools",
+        "execute/jobs"
       ],
       "template": false,
-      "revision": "915cdfc08ef9989c7fd5333043f6f3e72f1a1a5622609f7419b6565544312075",
-      "bytes": 6882
+      "revision": "5bc6c1222ac6168438c92510743a5f88e27f24687577a0f4b7ef4062c73bbe0b",
+      "bytes": 6885
     },
     {
-      "id": "eval/python",
-      "uri": "codemcp://help/eval/python",
+      "id": "execute/python",
+      "uri": "codemcp://help/execute/python",
       "title": "Execute Python kernel",
       "summary": "What a py cell can do, its magics, built-in helpers, rich output and interrupt behavior",
       "tools": [
         "execute"
       ],
       "guides": [
-        "eval/overview",
-        "eval/tools",
-        "eval/jobs"
+        "execute/overview",
+        "execute/tools",
+        "execute/jobs"
       ],
       "template": false,
-      "revision": "1901e0b69bd522ca71afa089b75b00d93fc76bad555e1a0da43680164edd574e",
-      "bytes": 5257
+      "revision": "bf03149e3c932aa9632e4aba714b5e7b03d458c4bbbc0e8e81f057f9bcb67f5c",
+      "bytes": 5263
     },
     {
-      "id": "eval/tools",
-      "uri": "codemcp://help/eval/tools",
+      "id": "execute/tools",
+      "uri": "codemcp://help/execute/tools",
       "title": "Calling CodeMCP tools from an execute cell",
       "summary": "tool, read, write and sh helpers, how nested calls are approved, ToolError codes and which tools a cell cannot call",
       "tools": [
         "execute"
       ],
       "guides": [
-        "eval/overview",
-        "eval/python",
-        "eval/bun",
-        "eval/jobs"
+        "execute/overview",
+        "execute/python",
+        "execute/bun",
+        "execute/jobs"
       ],
       "template": false,
-      "revision": "e6a0eaabb98a49c02d6068caccad08ab849547838d581afa7d589f1aaf794934",
-      "bytes": 4112
+      "revision": "52139f76a2353c7ed03b0deab7b9ea2c03a49c2f95301e529361a11178587bc0",
+      "bytes": 4115
     },
     {
       "id": "experiments/overview",
@@ -1214,8 +1214,8 @@
         "status"
       ],
       "template": false,
-      "revision": "f11284fa1ab19f664564a57fcbb6391aa208bc0b4f2604c7d8f63d85f39e85b9",
-      "bytes": 4061
+      "revision": "230a5c5945164cd63ddccc9b7f2be14ad31124294fdaec1957968d53d0dabac2",
+      "bytes": 4076
     },
     {
       "id": "memory/provenance",
@@ -1615,8 +1615,8 @@
         "execute_reset",
         "read_file"
       ],
-      "revision": "72d5f011f18fd12daaabe72f2ba4c65944750154a2fd12d1732e7823f8ccad02",
-      "bytes": 1901
+      "revision": "94576a757fc18a8bc61f8663a19b39a074d7f22ed0af57ea6c2864dc63ecc553",
+      "bytes": 1913
     },
     {
       "name": "selective_commit",
@@ -1695,8 +1695,8 @@
   "instructions": [
     {
       "name": "code",
-      "revision": "bd5aa677439e01973d0809ce1b8e265c7e89bb3fefa71bd596b9f683fabe9c21",
-      "bytes": 881
+      "revision": "0775eab7650b230ce9d35767e26976edd98623d0e61510e76da299f2ad6399cc",
+      "bytes": 884
     },
     {
       "name": "code_note",

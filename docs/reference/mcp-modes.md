@@ -147,6 +147,8 @@ direct mode and as `execute` calls in code mode; when the window does not know t
 
 - The runtime tool `eval` is now `execute`, and `eval_sessions`, `eval_status`, `eval_interrupt` and `eval_reset` are
   `execute_sessions`, `execute_status`, `execute_interrupt` and `execute_reset`. There is no alias: a call to an old name fails.
-- The settings `codemcp.eval.*` and the `codemcp://` resource URIs, including `codemcp://help/eval/...`, are unchanged.
+- The resources follow the tool: `codemcp://eval/kernels` is now `codemcp://execute/kernels`, and the guides `codemcp://help/eval/...` are
+  `codemcp://help/execute/...`. The old addresses fail like any unknown one.
+- The settings `codemcp.eval.*` are unchanged.
 - Stored agent tool policies that name an `eval` tool still apply to the matching `execute` tool.
 - Code mode is the default. If your client depends on seeing every tool, set `codemcp.mcp.mode` to `direct` and reconnect it.

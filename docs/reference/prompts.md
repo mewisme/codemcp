@@ -38,7 +38,7 @@ Guides and descriptions are English by design (like tool results); they are not 
 | `git/draft`, `git/selective-commit`, `git/conflicts`, `review/overview`, `experiments/overview` | change provenance, commit plans, conflicts, reviews, experiments |
 | `plans/workflow` | work plans, plan mode, the ledger, review in the Control Center, implementing an approved revision |
 | `processes/commands`, `processes/tests`, `debug/overview` | commands, tests, debugging |
-| `eval/overview`, `eval/python`, `eval/bun`, `eval/tools`, `eval/jobs` | the eval kernels and their helpers |
+| `execute/overview`, `execute/python`, `execute/bun`, `execute/tools`, `execute/jobs` | the code kernels and their helpers |
 | `agents/managed`, `browser/safety`, `memory/provenance` | chat tasks and managed agents, browser sessions, workspace memory |
 
 ## Workflow prompts (`prompts/list`, `prompts/get`)

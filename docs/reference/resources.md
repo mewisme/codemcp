@@ -32,7 +32,7 @@ Two ways to read the same data:
 | `codemcp://git/diff`, `/status`, `/commits/<sha>`, `/drafts/<id>` | Git state of the first workspace root, a commit, a commit draft | `text/x-diff`, `application/json` |
 | `codemcp://changes`, `codemcp://changes/<id>` | recorded changes with attribution (metadata only) | `application/json` |
 | `codemcp://problems`, `codemcp://problems/<id>` | problems handed over from the editor, traced like `problem_trace` (messages are untrusted data) | `application/json` |
-| `codemcp://eval/kernels`, `codemcp://eval/kernels/<kernelId>` | the caller's code kernels: state and counters only (listed only when the host has eval) | `application/json` |
+| `codemcp://execute/kernels`, `codemcp://execute/kernels/<kernelId>` | the caller's code kernels: state and counters only (listed only when the host runs code) | `application/json` |
 | `codemcp://artifacts/<id>` | a long command output kept for the caller | `text/plain` |
 | `codemcp://help/<id>` | built-in guides ([Prompts and help](prompts.md)) | `text/markdown` |
 

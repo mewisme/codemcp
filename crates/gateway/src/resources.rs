@@ -285,16 +285,16 @@ pub const FAMILIES: &[Family] = &[
         "application/json"
     ),
     family!(
-        "eval.kernels",
-        "codemcp://eval/kernels",
-        "Eval kernels",
+        "execute.kernels",
+        "codemcp://execute/kernels",
+        "Code kernels",
         "The code kernels (Python, Bun) of the caller: state and counters only, never code, variables or paths.",
         "application/json"
     ),
     family!(
-        "eval.kernel",
-        "codemcp://eval/kernels/{kernelId}",
-        "Eval kernel",
+        "execute.kernel",
+        "codemcp://execute/kernels/{kernelId}",
+        "Code kernel",
         "One kernel of the caller (state, queue, age); stopping it stays with execute_interrupt and execute_reset.",
         "application/json"
     ),
@@ -369,7 +369,7 @@ pub fn need(family_id: &str) -> Option<Need> {
         "processes.item" => Need::Tool("process_status"),
         "processes.output" => Need::Tool("process_output"),
         "artifacts.item" => Need::Tool("artifact_read"),
-        "eval.kernels" | "eval.kernel" => Need::Tool("execute_sessions"),
+        "execute.kernels" | "execute.kernel" => Need::Tool("execute_sessions"),
         "memory.item" => Need::Tool("memory_list"),
         "skills.skill" | "skills.file" => Need::Tool("skill_read"),
         _ => return None,

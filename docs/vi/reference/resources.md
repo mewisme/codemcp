@@ -27,7 +27,7 @@ CodeMCP công bố dữ liệu read-only bằng URI `codemcp://`. URI chỉ là 
 | `codemcp://git/diff`, `/status`, `/commits/<sha>`, `/drafts/<id>` | Git root đầu tiên, commit và draft | `text/x-diff`, `application/json` |
 | `codemcp://changes`, `codemcp://changes/<id>` | Change metadata và attribution | `application/json` |
 | `codemcp://problems`, `codemcp://problems/<id>` | Lỗi người dùng gửi từ editor, nội dung như `problem_trace` (message là dữ liệu không đáng tin) | `application/json` |
-| `codemcp://eval/kernels`, `codemcp://eval/kernels/<kernelId>` | Kernel của caller, chỉ state/counter, chỉ xuất hiện khi eval sẵn sàng | `application/json` |
+| `codemcp://execute/kernels`, `codemcp://execute/kernels/<kernelId>` | Kernel của caller, chỉ state/counter, chỉ xuất hiện khi host chạy được code | `application/json` |
 | `codemcp://artifacts/<id>` | Output command dài của caller | `text/plain` |
 | `codemcp://help/<id>` | Help guide embed ([Prompts](prompts.md)) | `text/markdown` |
 

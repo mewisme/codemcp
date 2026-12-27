@@ -4,13 +4,13 @@ summary: What js and ts cells can do on Bun, built-in helpers, packages and inte
 tools:
   - execute
 guides:
-  - eval/overview
-  - eval/tools
-  - eval/jobs
+  - execute/overview
+  - execute/tools
+  - execute/jobs
 ---
 # Execute: JavaScript and TypeScript on Bun
 
-`js` and `ts` cells run in one retained Bun worker per session (they share the kernel; `ts` just erases types, JSX is unsupported). The Bun binary is the one the editor downloaded and verified; no global `node` or `bun` is used. A cell is arbitrary code with the editor user's rights (see `codemcp://help/eval/overview`). `execute_status` shows whether Bun is `ready`, `provisioning`, `unavailable` or `unsupported`.
+`js` and `ts` cells run in one retained Bun worker per session (they share the kernel; `ts` just erases types, JSX is unsupported). The Bun binary is the one the editor downloaded and verified; no global `node` or `bun` is used. A cell is arbitrary code with the editor user's rights (see `codemcp://help/execute/overview`). `execute_status` shows whether Bun is `ready`, `provisioning`, `unavailable` or `unsupported`.
 
 ## Cells
 
@@ -23,9 +23,9 @@ guides:
 
 ## Helpers that exist (globals)
 
-`print`, `log(message, data?)`, `phase(title)` (progress notes shown with the result), `env(key?, value?)`, `output(x)`, `display.text(x)`, `display.markdown(x)`, `display.json(x)`, `display.table(rows)` (a non-empty array of flat objects), `display.image(bytes | base64, mime)`, `runtime()` (kernel facts; `completion.available` is false), `bun.version`, `bun.install(specs, { scripts? })`, `tool`, `ToolError`, `read(path)`, `write(path, content, { overwrite })`, `sh(command)`, `agent`, `wait`, `workpool`, `Agent`, `WorkPool`. The tool helpers (`tool`, `read`, `write`, `sh`) are async: always `await` them. See `codemcp://help/eval/tools` and `codemcp://help/agents/managed`.
+`print`, `log(message, data?)`, `phase(title)` (progress notes shown with the result), `env(key?, value?)`, `output(x)`, `display.text(x)`, `display.markdown(x)`, `display.json(x)`, `display.table(rows)` (a non-empty array of flat objects), `display.image(bytes | base64, mime)`, `runtime()` (kernel facts; `completion.available` is false), `bun.version`, `bun.install(specs, { scripts? })`, `tool`, `ToolError`, `read(path)`, `write(path, content, { overwrite })`, `sh(command)`, `agent`, `wait`, `workpool`, `Agent`, `WorkPool`. The tool helpers (`tool`, `read`, `write`, `sh`) are async: always `await` them. See `codemcp://help/execute/tools` and `codemcp://help/agents/managed`.
 
-`completion()` and `judge()` do not exist (no model-completion capability). `await tool(fn, { name, parameters })` defines a tool that lives only in this kernel's `tool` namespace and never becomes an MCP tool; names, schema dialect and limits are as in the Python kernel (see `codemcp://help/eval/python`).
+`completion()` and `judge()` do not exist (no model-completion capability). `await tool(fn, { name, parameters })` defines a tool that lives only in this kernel's `tool` namespace and never becomes an MCP tool; names, schema dialect and limits are as in the Python kernel (see `codemcp://help/execute/python`).
 
 ## Packages
 

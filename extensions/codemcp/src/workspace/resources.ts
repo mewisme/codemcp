@@ -508,9 +508,9 @@ const HANDLERS: ResourceHandler[] = [
     resolve: ({ artifactId }, x) => wholeArtifact(artifactId!, x.call),
   },
   {
-    id: "eval.kernels",
-    template: "codemcp://eval/kernels",
-    name: "Eval kernels",
+    id: "execute.kernels",
+    template: "codemcp://execute/kernels",
+    name: "Code kernels",
     description: "The code kernels (Python, Bun) of this caller: state and counters only, never code, variables or paths.",
     mimeType: "application/json",
     privacy: "principal",
@@ -519,9 +519,9 @@ const HANDLERS: ResourceHandler[] = [
     resolve: async (_p, x) => text(json((await x.call("execute_sessions", {})).structuredContent), "execute_sessions"),
   },
   {
-    id: "eval.kernel",
-    template: "codemcp://eval/kernels/{kernelId}",
-    name: "Eval kernel",
+    id: "execute.kernel",
+    template: "codemcp://execute/kernels/{kernelId}",
+    name: "Code kernel",
     description: "One kernel of this caller (state, queue, age); stopping it stays with execute_interrupt and execute_reset.",
     mimeType: "application/json",
     privacy: "principal",
@@ -530,7 +530,7 @@ const HANDLERS: ResourceHandler[] = [
     resolve: async ({ kernelId }, x) => {
       const sessions = (await x.call("execute_sessions", {})).structuredContent["sessions"];
       const found = Array.isArray(sessions) ? (sessions as Record<string, unknown>[]).find((s) => s["kernelId"] === kernelId) : undefined;
-      if (found === undefined) throw bad("no such eval kernel (it may have ended, or belong to another caller or workspace activation)");
+      if (found === undefined) throw bad("no such code kernel (it may have ended, or belong to another caller or workspace activation)");
       return text(json(found), "execute_sessions");
     },
   },

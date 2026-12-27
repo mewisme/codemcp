@@ -44,11 +44,11 @@ A guide never grants access. Which tools you may call is decided by the credenti
 
 ## Code kernels
 
-- `codemcp://help/eval/overview`: languages, runtime states, sessions, limits, kernel death.
-- `codemcp://help/eval/python`: the Python kernel and its helpers.
-- `codemcp://help/eval/bun`: the JavaScript and TypeScript kernel and its helpers.
-- `codemcp://help/eval/tools`: calling CodeMCP tools from a cell and how those calls are approved.
-- `codemcp://help/eval/jobs`: background cells and jobs.
+- `codemcp://help/execute/overview`: languages, runtime states, sessions, limits, kernel death.
+- `codemcp://help/execute/python`: the Python kernel and its helpers.
+- `codemcp://help/execute/bun`: the JavaScript and TypeScript kernel and its helpers.
+- `codemcp://help/execute/tools`: calling CodeMCP tools from a cell and how those calls are approved.
+- `codemcp://help/execute/jobs`: background cells and jobs.
 
 ## Agents, browser, memory
 

@@ -28,7 +28,7 @@ Descriptions và guide trả cho AI **bằng tiếng Anh theo thiết kế**; ch
 | `code/navigation`, `ast/search`, `files/editing` | Search, symbol, AST pattern, lựa chọn edit tool |
 | `git/draft`, `git/selective-commit`, `git/conflicts`, `review/overview`, `experiments/overview` | Provenance, selective commit, conflict, review, experiment |
 | `processes/commands`, `processes/tests`, `debug/overview` | Command, test, debug |
-| `eval/overview`, `eval/python`, `eval/bun`, `eval/tools`, `eval/jobs` | Kernel và helper |
+| `execute/overview`, `execute/python`, `execute/bun`, `execute/tools`, `execute/jobs` | Kernel và helper |
 | `agents/managed`, `browser/safety`, `memory/provenance` | Managed agents, browser, memory |
 
 ## Workflow prompts (`prompts/list`, `prompts/get`)

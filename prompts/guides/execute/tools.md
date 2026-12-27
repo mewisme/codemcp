@@ -4,10 +4,10 @@ summary: tool, read, write and sh helpers, how nested calls are approved, ToolEr
 tools:
   - execute
 guides:
-  - eval/overview
-  - eval/python
-  - eval/bun
-  - eval/jobs
+  - execute/overview
+  - execute/python
+  - execute/bun
+  - execute/jobs
 ---
 # Calling CodeMCP tools from a cell
 
@@ -32,7 +32,7 @@ Each call goes through the same pipeline as a direct MCP call: rate limit, manag
 - Allowing an `execute` call, once or for the session, allows nothing its code calls. Reads need no prompt; writes, commands, network and control tools ask as they do directly, subject to the permission mode. Read-only mode refuses what it refuses. A prompt that finds no window denies.
 - `execute`, `execute_sessions`, `execute_status`, `execute_interrupt` and `execute_reset` are refused from a cell (`InvalidRequest`), so nesting depth is one.
 - A managed agent's cell keeps that agent's identity and scopes; tools a managed child may never call stay refused.
-- A nested call never outlives its `execute` call: after the call returned (for example in a background job, see `codemcp://help/eval/jobs`) it fails with `ToolError` `UnsupportedCapability`; calls in flight are cancelled. It is also cancelled when the cell is stopped or times out.
+- A nested call never outlives its `execute` call: after the call returned (for example in a background job, see `codemcp://help/execute/jobs`) it fails with `ToolError` `UnsupportedCapability`; calls in flight are cancelled. It is also cancelled when the cell is stopped or times out.
 
 ## Errors
 

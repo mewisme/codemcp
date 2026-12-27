@@ -4,13 +4,13 @@ summary: What a py cell can do, its magics, built-in helpers, rich output and in
 tools:
   - execute
 guides:
-  - eval/overview
-  - eval/tools
-  - eval/jobs
+  - execute/overview
+  - execute/tools
+  - execute/jobs
 ---
 # Execute: the Python kernel
 
-`execute {language: "py"}` runs cells in one retained CPython process per session (3.9 to 3.14; PyPy is unavailable). The interpreter is chosen from: an explicitly configured one, the active `VIRTUAL_ENV`/`CONDA_PREFIX`, the project's `.venv` or `venv`, then `python3`, `python`, the Windows `py -3` launcher. CodeMCP never installs Python. A cell is arbitrary code with the editor user's rights (see `codemcp://help/eval/overview`).
+`execute {language: "py"}` runs cells in one retained CPython process per session (3.9 to 3.14; PyPy is unavailable). The interpreter is chosen from: an explicitly configured one, the active `VIRTUAL_ENV`/`CONDA_PREFIX`, the project's `.venv` or `venv`, then `python3`, `python`, the Windows `py -3` launcher. CodeMCP never installs Python. A cell is arbitrary code with the editor user's rights (see `codemcp://help/execute/overview`).
 
 ## Cells
 
@@ -21,7 +21,7 @@ guides:
 
 ## Helpers that exist (builtins)
 
-`display(obj)`, `display_markdown(text)`, `display_json(obj)`, `display_table(obj, title=None)` (a DataFrame or a list of dicts), `display_image(bytes_or_path, mime="image/png")`, `output` (same as `display`), `log(message, data=None)` and `phase(title)` (progress notes shown with the result), `runtime()` (kernel facts: version, cwd, bridge limits, defined tools; `completion.available` is false), `tool`, `ToolError`, `read(path)`, `write(path, content, overwrite=True)`, `sh(command)`, `agent`, `wait`, `workpool`, `Abort`, `Agent`, `WorkPool`. `tool`, `read`, `write`, `sh` call CodeMCP tools: see `codemcp://help/eval/tools`. `agent`/`wait`/`workpool` start managed agents: see `codemcp://help/agents/managed`. A global of the same name in your own code hides a helper.
+`display(obj)`, `display_markdown(text)`, `display_json(obj)`, `display_table(obj, title=None)` (a DataFrame or a list of dicts), `display_image(bytes_or_path, mime="image/png")`, `output` (same as `display`), `log(message, data=None)` and `phase(title)` (progress notes shown with the result), `runtime()` (kernel facts: version, cwd, bridge limits, defined tools; `completion.available` is false), `tool`, `ToolError`, `read(path)`, `write(path, content, overwrite=True)`, `sh(command)`, `agent`, `wait`, `workpool`, `Abort`, `Agent`, `WorkPool`. `tool`, `read`, `write`, `sh` call CodeMCP tools: see `codemcp://help/execute/tools`. `agent`/`wait`/`workpool` start managed agents: see `codemcp://help/agents/managed`. A global of the same name in your own code hides a helper.
 
 `completion()` and `judge()` do not exist; CodeMCP has no model-completion capability and nothing simulates them.
 
