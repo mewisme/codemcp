@@ -4,7 +4,7 @@
 
 use std::{
 	ffi::OsString,
-	io::{self, ErrorKind, Read, Write},
+	io::{self, ErrorKind, Read, Seek, SeekFrom, Write},
 	path::Path,
 };
 
@@ -13,9 +13,12 @@ use memchr::memchr2;
 use thiserror::Error;
 use uucore::{display::Quotable, fast_inc::fast_inc_one};
 
-use codemcp_shell_vfs::BlockingFs;
+use codemcp_shell_vfs::{BlockingFs, Metadata};
 
-use crate::host::{Host, Utility, format_usage, matches_parser, strip_errno};
+use crate::{
+	host::{Host, Utility, format_usage, matches_parser, strip_errno},
+	openfile::OpenFile,
+};
 
 const LINE_NUMBER_BUF_SIZE: usize = 32;
 
@@ -76,6 +79,8 @@ enum CatError {
 	NoSuchDeviceOrAddress,
 	#[error("Too many levels of symbolic links")]
 	TooManySymlinks,
+	#[error("input file is output file")]
+	OutputIsInput,
 }
 
 type CatResult<T> = Result<T, CatError>;
@@ -172,6 +177,7 @@ matches_parser!(Cat, app);
 
 impl Utility for Cat {
 	const NAME: &'static str = "cat";
+	const CHECKS_STDOUT_PATH: bool = true;
 
 	fn run(self, host: &mut Host) -> i32 {
 		let number_mode = if self.matches.get_flag(options::NUMBER_NONBLANK) {
@@ -313,6 +319,32 @@ fn cat_handle<R: Read>(
 	}
 }
 
+/// Whether an open input is the regular file behind stdout with bytes left to
+/// read: copying it would read back what it writes and never end.
+///
+/// The check of GNU cat, which the uutils port had lost. It compares the open
+/// handles, so every spelling, link and redirection of the file is caught, and
+/// lets an input at its end through: there is nothing to copy.
+fn reads_output(
+	host: &Host,
+	input: io::Result<Metadata>,
+	position: impl FnOnce() -> io::Result<u64>,
+) -> bool {
+	input.is_ok_and(|input| {
+		host.opened_is_stdout(&input) && position().unwrap_or(0) < input.len()
+	})
+}
+
+fn stdin_reads_output(host: &Host) -> bool {
+	let stdin = host.stdin.file();
+	let metadata = match stdin {
+		OpenFile::File(file) => Metadata::from_file(file),
+		OpenFile::Vfs(file) => file.metadata(),
+		OpenFile::Stream(_) => return false,
+	};
+	reads_output(host, metadata, || stdin.seek(SeekFrom::Current(0)))
+}
+
 fn cat_path(
 	path: &OsString,
 	options: &OutputOptions,
@@ -324,6 +356,9 @@ fn cat_path(
 	let resolved = host.resolve(path);
 	match get_input_type(host.fs(), path, &resolved)? {
 		InputType::StdIn => {
+			if stdin_reads_output(host) {
+				return Err(CatError::OutputIsInput);
+			}
 			let mut handle = InputHandle { reader: &mut host.stdin, is_interactive: false };
 			cat_handle(&mut handle, options, state, stdout)
 		},
@@ -331,7 +366,10 @@ fn cat_path(
 		#[cfg(unix)]
 		InputType::Socket => Err(CatError::NoSuchDeviceOrAddress),
 		_ => {
-			let file = host.fs().open(resolved)?;
+			let mut file = host.fs().open(resolved)?;
+			if reads_output(host, file.metadata(), || file.stream_position()) {
+				return Err(CatError::OutputIsInput);
+			}
 			let mut handle = InputHandle { reader: file, is_interactive: false };
 			cat_handle(&mut handle, options, state, stdout)
 		},

@@ -84,8 +84,6 @@ pub struct ProcessingContext {
 	pub input_name:           PathBuf,
 	/// Current input line number
 	pub line_number:          usize,
-	/// True if this is the last address of a range
-	pub last_address:         bool,
 	/// True if the line read is the last line
 	pub last_line:            bool,
 	/// True if the file is the last file of the ones specified
@@ -8408,52 +8406,33 @@ fn applies(
 	} else if let Some(addr2) = &command.addr2 {
 		// Two addresses
 		if let Some(start) = command.start_line {
-			// Range is already latched active.
-			match addr2 {
-				Address::RelLine(n) => {
-					if linenum - start > *n {
-						command.start_line = None;
-						Ok(false)
-					} else {
-						Ok(true)
-					}
-				},
-				Address::Line(n) => {
-					// Special case: already ended
-					if linenum > *n {
-						command.start_line = None;
-						Ok(false)
-					} else {
-						Ok(true)
-					}
-				},
-				Address::StepMatch(step) => Ok((linenum - start).is_multiple_of(*step)),
-				Address::StepEnd(step) => {
-					// Inclusive end on multiple of step
-					if linenum.is_multiple_of(*step) {
-						command.start_line = None;
-					}
-					Ok(true)
-				},
-				_ => {
-					if match_address(addr2, reader, pattern, context)? {
-						command.start_line = None;
-						context.last_address = true;
-					}
-					Ok(true)
-				},
+			// Range is already latched active. Unlike upstream, every kind of
+			// range is unlatched on its last line, not on the line after it:
+			// `c` writes its text there, and the next line can start the range
+			// again. The end may also be passed unseen, on lines `n` or `N` read
+			// or a branch skipped; as in GNU sed, the first line checked after
+			// it then still belongs to a `+N` or `~N` range, but not to one
+			// that ends at a line number.
+			let (selected, ended) = match addr2 {
+				Address::RelLine(n) => (true, linenum - start >= *n),
+				Address::Line(n) => (linenum <= *n, linenum >= *n),
+				Address::StepMatch(step) => ((linenum - start).is_multiple_of(*step), false),
+				// Inclusive end on the first multiple of step after the start.
+				Address::StepEnd(step) => (true, linenum / *step > start / *step),
+				_ => (true, match_address(addr2, reader, pattern, context)?),
+			};
+			if ended {
+				command.start_line = None;
 			}
+			Ok(selected)
 		} else if let Some(addr1) = &command.addr1 {
 			// See if latch must start.
 			if match_address(addr1, reader, pattern, context)? {
 				match addr2 {
-					Address::Line(n) if linenum >= *n => {
-						context.last_address = true;
-					},
+					// The first line is the last one too.
+					Address::Line(n) if linenum >= *n => {},
 					// `addr1,+0` and GNU's `addr1,~0` select the first line only.
-					Address::RelLine(0) | Address::StepEnd(0) => {
-						context.last_address = true;
-					},
+					Address::RelLine(0) | Address::StepEnd(0) => {},
 					_ => {
 						command.start_line = Some(linenum);
 					},
@@ -8858,11 +8837,15 @@ fn process_file(
 					// At range end replace pattern space with text and
 					// start the next cycle. As in GNU sed, a negated `c` and
 					// a `first~step` one write it on each line they run on.
+					// Only this command's own range counts, and it has ended when
+					// it is no longer latched (a negated `c` runs outside it). A
+					// range still open when the input ends, and not merely one of
+					// several files read as one, ends there.
 					pattern.clear();
-					let range_end = matches!(command.addr2, None | Some(Address::StepMatch(_)))
-						|| command.non_select
-						|| context.last_address
-						|| reader.last_line().map_err(|e| read_error(&context.input_name, &e))?;
+					let range_end = command.start_line.is_none()
+						|| matches!(command.addr2, Some(Address::StepMatch(_)))
+						|| ((context.last_file || context.separate)
+							&& reader.last_line().map_err(|e| read_error(&context.input_name, &e))?);
 					if range_end {
 						let text = extract_variant!(command, Text);
 						output.write_script_text(text)?;
@@ -9201,8 +9184,6 @@ pub fn process_all_files(
 			first = false;
 			context.line_number = 0;
 			reset_latched_address_ranges(&mut context.range_commands);
-			// A range that ended in the file before ended there.
-			context.last_address = false;
 
 			// Reset hold space for separate file processing
 			context.hold.content.clear();
@@ -10066,7 +10047,6 @@ fn build_context(matches: &ArgMatches, paths: &ShellPaths) -> ProcessingContext 
 		script_end:           String::new(),
 		input_name:           PathBuf::from("-"),
 		line_number:          0,
-		last_address:         false,
 		last_line:            false,
 		last_file:            false,
 		stop_processing:      false,
