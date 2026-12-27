@@ -2,7 +2,7 @@
 
 **Language:** English · [Tiếng Việt](../vi/development/releasing.md).
 
-CodeMCP for Microsoft Visual Studio Code uses one extension identity: `mewisme.codemcp`. The `vscode` branch is independent of the unrelated `main` product. **Never use unsuffixed tags or change `main` when releasing this extension.**
+CodeMCP for Microsoft Visual Studio Code uses one extension identity: `mewisme.codemcp`. The `vscode` branch is independent of the unrelated `legacy` product. **Never use unsuffixed tags or change `legacy` when releasing this extension.**
 
 ## Version and tag policy
 
@@ -90,7 +90,7 @@ node scripts/verify-release-set.mjs dist-vsix win32-x64
 
 `verify-release-set` defaults to requiring BOTH Windows and Linux VSIX artifacts for real release consolidation. The Windows-only invocation above is for local validation, not a publish approval. Linux and all non-Windows tests run in GitHub CI only; do not rely on local WSL. `CHANGELOG.md` currently marks `0.1.0` unreleased, so the release workflow will correctly refuse `v0.1.0-vsc` until release notes are finalized.
 
-**Important:** because this repository's default branch is unrelated `main`, a `workflow_dispatch` trigger would require the workflow to exist on the default branch. To avoid modifying the other product, `release.yml` is tag-triggered only. Dry validation is through local commands and the existing branch CI.
+`release.yml` is tag-triggered only. Dry validation is through local commands and the existing branch CI.
 
 ## References
 

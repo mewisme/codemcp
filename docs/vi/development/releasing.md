@@ -2,7 +2,7 @@
 
 **Ngôn ngữ:** [English](../../development/releasing.md) · **Tiếng Việt**.
 
-Extension CodeMCP cho Microsoft Visual Studio Code dùng một ID: `mewisme.codemcp`. Nhánh `vscode` có lịch sử Git **độc lập** với sản phẩm khác ở nhánh `main`. **Không tạo tag không có hậu tố và không sửa nhánh `main` để phát hành extension.**
+Extension CodeMCP cho Microsoft Visual Studio Code dùng một ID: `mewisme.codemcp`. Nhánh `vscode` có lịch sử Git **độc lập** với sản phẩm khác ở nhánh `legacy`. **Không tạo tag không có hậu tố và không sửa nhánh `legacy` để phát hành extension.**
 
 Extension đã có trang phát hành trên [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=mewisme.codemcp) và [Open VSX](https://open-vsx.org/extension/mewisme/codemcp). Các phần bootstrap dưới đây giải thích điều kiện của lần phát hành đầu; dùng chính sách OIDC cho các bản tiếp theo.
 
@@ -95,7 +95,7 @@ node scripts/verify-release-set.mjs dist-vsix win32-x64
 
 `verify-release-set` mặc định đòi **cả Windows và Linux VSIX** trong bộ release thật. Ví dụ Windows-only chỉ để kiểm tra local, không tương đương approval publish. Test Linux/cross-OS thực hiện bằng CI; không dựa vào WSL local. Cần đảm bảo changelog hiện tại đã được đánh dấu release trước khi tag.
 
-**Lưu ý nhánh mặc định:** repository mặc định có `main` không liên quan. `workflow_dispatch` thường cần workflow tồn tại trên default branch; để không sửa sản phẩm khác, `release.yml` chỉ trigger bởi tag. Validate bằng lệnh local và branch CI.
+`release.yml` chỉ trigger bởi tag. Validate bằng lệnh local và branch CI.
 
 ## Liên kết tham khảo
 
