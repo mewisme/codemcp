@@ -141,6 +141,18 @@ Recovery: everything removed is build output, so the next `cargo build` or `carg
 prune is interrupted (or a file is in use), run the dry run again: the leftover `*.codemcp-trash` directory is listed and
 finished by the next prune.
 
+### Debug info in test builds
+
+Dev and test builds keep line tables (`debug = "line-tables-only"` in `.cargo/config.toml`), so backtraces name files
+and lines. Both alternatives are per command, with an environment variable; nothing needs editing:
+
+- Full symbols for a debugger: `CARGO_PROFILE_TEST_DEBUG=2 cargo test -p codemcp-gateway --test runtime` (for the
+  gateway and the native module, `CARGO_PROFILE_DEV_DEBUG=2`). Expect much larger `.pdb` files.
+- No debug info: `CARGO_PROFILE_TEST_DEBUG=0`. On Windows this relinked the gateway test binaries about 15% faster
+  and made a cold test build about 0.9 GiB smaller, but backtraces lose file and line, so it is not the default.
+
+Changing the value rebuilds the workspace crates once, and again when you switch back.
+
 ## Versions and protocol
 
 The extension, the protocol packages, the integration tests and the Cargo workspace share one version

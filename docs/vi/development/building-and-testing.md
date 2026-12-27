@@ -127,6 +127,19 @@ Khôi phục: mọi thứ bị xóa đều là output build, nên `cargo build` 
 Nếu prune bị gián đoạn (hoặc file đang được dùng), chạy lại dry run: thư mục `*.codemcp-trash` còn sót sẽ được liệt kê và
 lần prune tiếp theo hoàn tất việc xóa.
 
+### Debug info trong bản build test
+
+Bản build dev và test giữ line table (`debug = "line-tables-only"` trong `.cargo/config.toml`), nên backtrace có tên
+file và dòng. Hai lựa chọn khác được bật theo từng lệnh bằng biến môi trường, không cần sửa file:
+
+- Đầy đủ symbol cho debugger: `CARGO_PROFILE_TEST_DEBUG=2 cargo test -p codemcp-gateway --test runtime` (với gateway
+  và native module là `CARGO_PROFILE_DEV_DEBUG=2`). File `.pdb` sẽ lớn hơn nhiều.
+- Không có debug info: `CARGO_PROFILE_TEST_DEBUG=0`. Trên Windows, cách này link lại các binary test của gateway nhanh
+  hơn khoảng 15% và bản build test từ đầu nhỏ hơn khoảng 0,9 GiB, nhưng backtrace mất file và dòng nên không đặt làm
+  mặc định.
+
+Đổi giá trị sẽ build lại các crate của workspace một lần, và thêm một lần khi đổi về.
+
 ## Version và giao thức
 
 Extension, protocol package, integration tests và Cargo workspace cùng một version (`pnpm versions:check`, `pnpm versions:set <x.y.z>`). Các component khác version sẽ từ chối liên lạc. Thêm field envelope mới phải cập nhật **cả** `crates/protocol` và `packages/protocol`. Native module cũng validate frame nên phải chạy host suite, không chỉ Vitest.
