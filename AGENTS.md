@@ -104,9 +104,19 @@ One row in `gateway/src/resources.rs` `FAMILIES` + one `ResourceHandler` in `wor
 
 ### Changelog, releases, commits
 - New entries go under `## Unreleased` (Added/Changed/Fixed/Removed). A `## <ver> - <date>` section is created from it only when the release is cut. A section whose tag `v<ver>-vsc` exists is immutable, even for wording.
-- A release needs that dated CHANGELOG section, `extensions/codemcp/releases/<version>.json` (en + vi) statically imported in `src/releases.ts`; see `docs/development/releasing.md`.
+- A request to release or prepare the next version includes every step of **Cutting a release** below; see also `docs/development/releasing.md`.
 - Conventional Commits with component scope (`gateway`, `mcp`, `workspace`, `ui`, `agents`, `browser`, …); describe the diff; no phases/plans/roadmap; tests ship with code; never commit secrets, local paths, logs, `.local/`, `dist-vsix/`. The worktree is shared: commit only your own paths. Push/tag/release only when asked.
 - With JS `String.replace`, use a replacer function when the replacement contains `$`. rustfmt reflows lines: re-read before patching.
+
+#### Cutting a release
+CHANGELOG is the source; What's New is derived from it. Do all steps in the same change, even if the user only mentions the version or the changelog.
+1. Pick the version. If it changes, run `pnpm versions:set <ver>`.
+2. CHANGELOG: move everything under `## Unreleased` into `## <ver> - <date>`; leave `## Unreleased` empty above it.
+3. `extensions/codemcp/releases/<ver>.json`: create it, or rewrite an untagged one, from **that whole CHANGELOG section**. `highlights` are the user-visible Added/Changed/Removed/Fixed items in user terms (breaking changes and renames always; internal work never), each in `en` and `vi` (`docs/development/vietnamese-glossary.md`). No highlight may claim something the section does not contain.
+4. `actions`: add or update for anything the user should set, open or read (`openSetting`, `openRoute`, `openDoc`, `note`; optional `when.connection`). Each setting, route and `docs/` path must exist.
+5. `extensions/codemcp/src/releases.ts`: statically import the new file and add it to `RELEASES`. Never edit the file of a tagged version.
+6. Entries added to CHANGELOG after the JSON was written: repeat steps 2–4 before tagging.
+7. Verify: `pnpm versions:check`, `pnpm exec vitest run extensions/codemcp/test/whats-new.test.ts`, `node scripts/release-notes.mjs <ver>`.
 
 ## Approvals, Consent, Authentication
 - Approval and OAuth consent are **direct Webview pages**, never toasts or Quick Picks (`ui/approval-detail.ts` + `approval-vscode.ts`; `oauth-consent.ts`/`oauth-vscode.ts`). A page posts one exact shape, once, from the bound panel; close, expiry, lease loss, host disconnect or unopenable page = Deny. One page at a time.
