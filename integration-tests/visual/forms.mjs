@@ -74,8 +74,9 @@ try {
     return (async () => {
       const active = r.ids.filter((i) => !r.legacy.some((l) => l.id === i));
       const distinct = new Set(active);
-      // The Named Tunnel is only a row with an Edit button here; its fields are edited in their own tab.
-      assert(distinct.size >= 30, `expected active fields across categories, got ${distinct.size}: ${[...distinct].join(", ")}`);
+      // The connections are only rows with an Edit button here; their fields are edited on their own tab or editor.
+      assert(distinct.size >= 25, `expected active fields across categories, got ${distinct.size}: ${[...distinct].join(", ")}`);
+      assert(!active.some((i) => /^(openai|localHttp)\./.test(i)), `no second copy of a connection field: ${active.join(", ")}`);
       assert(r.legacy.length === 3 && r.legacy.every((l) => l.controls === 0 && /No longer used/.test(l.text)), JSON.stringify(r.legacy));
       await withPage((p) => p.eval(`document.querySelector('[data-key="settings:settings.connections"]').click()`));
       assert(await withPage((p) => p.eval(`!!document.querySelector('[data-key="ui.named.edit:"]')`)), "the Named Tunnel row has an Edit button");

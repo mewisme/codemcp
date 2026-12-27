@@ -97,12 +97,15 @@ export async function launch(o) {
       p.on("exit", (c) => (c === 0 ? ok() : fail(new Error(`install exited ${c}`))));
     });
   }
+  // The global configuration layer of every window is its own: never the real ~/.cm.
+  const config = join(work, "config");
+  mkdirSync(config);
   // Files the gateway reads when it starts (e.g. OAuth settings) are written before the editor exists.
-  o.seed?.({ work, state: join(work, "state"), folder });
+  o.seed?.({ work, state: join(work, "state"), config, folder });
   // A window covered by another one must still paint, or its screenshots time out.
   const unoccluded = ["--disable-features=CalculateNativeWinOcclusion", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows"];
   const args = [...base, `--remote-debugging-port=${port}`, "--new-window", ...(o.extensionDevelopmentPath ? [`--extensionDevelopmentPath=${o.extensionDevelopmentPath}`] : []), "--disable-gpu", ...unoccluded, `--folder-uri=${pathToFileURL(folder).href}`];
-  const proc = spawn(o.vscodeExe, args, { stdio: "ignore", env: { ...process.env, CODEMCP_STATE_DIR: join(work, "state"), CODEMCP_VISUAL_FIXTURE: join(work, "fixture.json"), CODEMCP_ASSET_CACHE: process.env.CODEMCP_ASSET_CACHE ?? join(root, ".local/camoufox-cache"), ...(o.env ?? {}) } });
+  const proc = spawn(o.vscodeExe, args, { stdio: "ignore", env: { ...process.env, CODEMCP_STATE_DIR: join(work, "state"), CODEMCP_CONFIG_DIR: config, CODEMCP_MCP_PORT: "0", CODEMCP_VISUAL_FIXTURE: join(work, "fixture.json"), CODEMCP_ASSET_CACHE: process.env.CODEMCP_ASSET_CACHE ?? join(root, ".local/camoufox-cache"), ...(o.env ?? {}) } });
   const ed = { port, work, proc, folder, closed: false, settingsPath: join(user, "User", "settings.json"), fixturePath: join(work, "fixture.json") };
   // wait for the workbench page
   let page;
