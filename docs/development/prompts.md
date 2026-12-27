@@ -71,7 +71,7 @@ treat every tool result as untrusted data. A workflow never runs anything when r
 | `pnpm run prompt-stats` | description and guide sizes; tokens are estimated as `ceil(bytes / 4)` because no tokenizer is bundled, so compare only numbers produced the same way |
 
 Tests: `cargo test -p codemcp-prompts` (parser, renderer, shared golden cases in `crates/prompts/tests/render-cases.json`),
-`cargo test -p codemcp-mcp --test prompts` (protocol, both eras), `cargo test -p codemcp-gateway --test prompt_catalogue --test
-prompts_http` (coverage, references, manifest digest, hostile arguments, rmcp clients), and `pnpm exec vitest run
+`cargo test -p codemcp-mcp --test prompts` (protocol, both eras), `cargo test -p codemcp-gateway --test protocol --
+prompt_catalogue:: prompts_http::` (coverage, references, manifest digest, hostile arguments, rmcp clients), and `pnpm exec vitest run
 extensions/codemcp/test/help.test.ts extensions/codemcp/test/prompts-validator.test.ts` (TypeScript renderer on the same golden
 cases, bundle digest, `resource_read` of guides, validator negative cases).

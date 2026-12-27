@@ -115,12 +115,12 @@ it (or the gateway exiting) unregisters and closes the connection.
 
 ## Test coverage
 
-The connector is tested end to end against a **labelled mock Edge** (`codemcp_cf_tunnel::mock_edge`): token parsing and redaction; ingress rule validation, matching, atomic replacement and 503 before the first configuration; request framing limits and path-confusion refusal; the Quick provisioning checks; registration, remote configuration, serving, reconnect, abandoned requests, permanent refusal, shutdown while connecting and TLS with the wrong roots. The gateway's Access, scope, Host/Origin, Quick and OAuth-over-tunnel paths run through that mock (`crates/gateway/tests/{cloudflare,oauth_tunnel}.rs`), and a real gateway process has no TCP listener at all while Local HTTP is off (`crates/gateway/tests/process.rs`). The mock proves self-consistency, not compatibility with the real Edge.
+The connector is tested end to end against a **labelled mock Edge** (`codemcp_cf_tunnel::mock_edge`): token parsing and redaction; ingress rule validation, matching, atomic replacement and 503 before the first configuration; request framing limits and path-confusion refusal; the Quick provisioning checks; registration, remote configuration, serving, reconnect, abandoned requests, permanent refusal, shutdown while connecting and TLS with the wrong roots. The gateway's Access, scope, Host/Origin, Quick and OAuth-over-tunnel paths run through that mock (`crates/gateway/tests/{cloudflare,oauth_tunnel}.rs`), and a real gateway process has no TCP listener at all while Local HTTP is off (`crates/gateway/tests/runtime/process.rs`). The mock proves self-consistency, not compatibility with the real Edge.
 
 A live Quick Tunnel run is opt-in. It covers Edge discovery, QUIC/TLS with the Cloudflare roots only, registration, a public `*.trycloudflare.com` URL, a read-only MCP `tools/call` over HTTPS with the bearer token, 401 without it and a clean stop:
 
 ```sh
-CODEMCP_LIVE_QUICK_TUNNEL=1 cargo test -p codemcp-gateway --test cloudflare live_quick_tunnel_end_to_end -- --nocapture
+CODEMCP_LIVE_QUICK_TUNNEL=1 cargo test -p codemcp-gateway --test ingress live_quick_tunnel_end_to_end -- --nocapture
 ```
 
 The Quick Tunnel API rate-limits repeated runs with HTTP 429; wait a few minutes between runs. A new hostname can take a while to propagate, so the first request may need a retry.

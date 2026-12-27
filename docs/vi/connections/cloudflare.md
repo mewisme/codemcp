@@ -72,12 +72,12 @@ Giới hạn: không cam kết uptime, không hỗ trợ SSE, hostname thay đ�
 
 ## Phạm vi kiểm thử
 
-Connector được kiểm thử end-to-end với **mock Edge có gắn nhãn** (`codemcp_cf_tunnel::mock_edge`): parse/redact token, validate ingress rules và atomic replacement, `503` trước cấu hình đầu tiên, request framing/path confusion, Quick provisioning, registration, remote config, phục vụ request, reconnect, request bị bỏ, từ chối vĩnh viễn, shutdown khi đang connecting, TLS với trust roots sai. Các flow Access/scope/Host/Origin/Quick/OAuth qua gateway dùng mock tại `crates/gateway/tests/{cloudflare,oauth_tunnel}.rs`; gateway thật không có TCP listener khi Local HTTP tắt (`crates/gateway/tests/process.rs`).
+Connector được kiểm thử end-to-end với **mock Edge có gắn nhãn** (`codemcp_cf_tunnel::mock_edge`): parse/redact token, validate ingress rules và atomic replacement, `503` trước cấu hình đầu tiên, request framing/path confusion, Quick provisioning, registration, remote config, phục vụ request, reconnect, request bị bỏ, từ chối vĩnh viễn, shutdown khi đang connecting, TLS với trust roots sai. Các flow Access/scope/Host/Origin/Quick/OAuth qua gateway dùng mock tại `crates/gateway/tests/{cloudflare,oauth_tunnel}.rs`; gateway thật không có TCP listener khi Local HTTP tắt (`crates/gateway/tests/runtime/process.rs`).
 
 Test Quick Tunnel trực tiếp với Edge có thể bật thủ công:
 
 ```sh
-CODEMCP_LIVE_QUICK_TUNNEL=1 cargo test -p codemcp-gateway --test cloudflare live_quick_tunnel_end_to_end -- --nocapture
+CODEMCP_LIVE_QUICK_TUNNEL=1 cargo test -p codemcp-gateway --test ingress live_quick_tunnel_end_to_end -- --nocapture
 ```
 
 Bài test này kiểm tra Edge discovery, QUIC/TLS, đăng ký, public `*.trycloudflare.com`, MCP read-only qua HTTPS với bearer, `401` nếu thiếu bearer và dừng sạch. Quick Tunnel API có rate limit `429` khi chạy liên tục; hostname mới có thể cần thời gian DNS lan truyền.

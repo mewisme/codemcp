@@ -40,7 +40,7 @@ const SUMMARIES = [
   "git status",
   "commit: fix(ui): keep the selected row when the table reloads",
   "list docs/development",
-  "cargo test -p codemcp-gateway --test telegram -- --nocapture",
+  "cargo test -p codemcp-gateway --test ingress telegram:: -- --nocapture",
   "navigate https://example.com/docs/getting-started",
   "fetch https://example.org/changelog.json",
   "tính tổng số dòng trong thư mục tests/",

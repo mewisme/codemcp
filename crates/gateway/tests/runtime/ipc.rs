@@ -1,0 +1,720 @@
+//! Gateway behaviour over the real IPC transport: authentication, exclusive activation, fencing, handoff.
+#![allow(missing_docs)]
+
+use crate::common::*;
+use codemcp_gateway::run::StartError;
+use codemcp_protocol::{Category, ErrorCode, ExecutionEnvelope};
+use rand::RngExt;
+use serde_json::json;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+fn exec_env(
+    window: &str,
+    ws: &str,
+    generation: u64,
+    op: &str,
+    category: Category,
+) -> ExecutionEnvelope {
+    ExecutionEnvelope {
+        request_id: format!("req-{op}"),
+        operation_id: op.to_owned(),
+        caller_id: "test-caller".into(),
+        window_instance_id: window.to_owned(),
+        workspace_identity: ws.to_owned(),
+        activation_generation: generation,
+        task_id: None,
+        tool: "t".into(),
+        category,
+        args: json!({}),
+        deadline_unix_ms: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64
+            + 20_000,
+        cancellation_id: None,
+        agent_id: None,
+        attempt_generation: None,
+        execution_workspace_id: None,
+        source_revision: None,
+        intent: None,
+        idempotency_key: None,
+        parent_operation_id: None,
+        path_policy: None,
+        context_filter: None,
+        roots: None,
+    }
+}
+
+fn gen_of(r: &codemcp_protocol::Envelope) -> u64 {
+    assert!(r.error.is_none(), "{:?}", r.error);
+    r.payload["generation"].as_u64().expect("generation")
+}
+
+async fn gateway(name: &str) -> (codemcp_gateway::run::Running, std::path::PathBuf) {
+    let dir = temp_state_dir(name);
+    (start(cfg(&dir)).await.expect("start"), dir)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn unauthenticated_forged_and_mismatched_clients_are_rejected() {
+    let (g, dir) = gateway("auth").await;
+    // wrong token
+    assert_eq!(
+        Client::connect_with(&dir, "w1", ok_responder(), Some("not-the-token"), None)
+            .await
+            .err(),
+        Some(ErrorCode::InvalidRequest)
+    );
+    // another build of the extension
+    assert_eq!(
+        Client::connect_with(&dir, "w1", ok_responder(), None, Some("9.9.9"))
+            .await
+            .err(),
+        Some(ErrorCode::ProtocolMismatch)
+    );
+    // first frame is not `auth`: refused and closed, no state change
+    let (tx, mut rx, _t) = Client::raw(&dir).await;
+    tx.send(
+        codemcp_protocol::Envelope::request("x", "coordinator.activate", json!({}))
+            .encode()
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(rx.recv().await.unwrap().error.is_some());
+    assert!(
+        rx.recv().await.is_none(),
+        "connection is closed after a failed authentication"
+    );
+    // garbage
+    let (tx, mut rx, _t) = Client::raw(&dir).await;
+    tx.send("not json at all".into()).unwrap();
+    assert_eq!(
+        rx.recv().await.unwrap().error.unwrap().code,
+        ErrorCode::InvalidRequest
+    );
+    assert_eq!(
+        g.hub.lease().unwrap().state,
+        codemcp_coordinator::State::None
+    );
+    g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_window_cannot_act_as_another_window_and_oversize_frames_are_survivable() {
+    let (g, dir) = gateway("forge").await;
+    let a = Client::connect(&dir, "wa", ok_responder()).await;
+    let (tx, mut rx, _t) = {
+        // authenticated raw connection for crafting frames
+        let c = Client::raw(&dir).await;
+        let ep = endpoint(&dir);
+        let mut auth = codemcp_protocol::Envelope::request(
+            "a1",
+            "auth",
+            json!({"token": ep.token, "componentVersion": ep.version, "protocolVersion": 1}),
+        );
+        auth.window_instance_id = Some("wb".into());
+        c.0.send(auth.encode().unwrap()).unwrap();
+        let (tx, mut rx, t) = c;
+        assert!(rx.recv().await.unwrap().error.is_none());
+        (tx, rx, t)
+    };
+    let mut forged = codemcp_protocol::Envelope::request("f1", "coordinator.activate", json!({}));
+    forged.window_instance_id = Some("wa".into()); // names window A on B's connection
+    tx.send(forged.encode().unwrap()).unwrap();
+    let r = loop {
+        let e = rx.recv().await.unwrap();
+        if e.correlation_id.as_deref() == Some("f1") {
+            break e;
+        }
+    };
+    assert_eq!(r.error.unwrap().code, ErrorCode::InvalidRequest);
+    // oversize frame: typed error, connection keeps working
+    tx.send("x".repeat(codemcp_protocol::MAX_FRAME_BYTES + 100))
+        .unwrap();
+    let mut saw = false;
+    while let Ok(Some(e)) = tokio::time::timeout(Duration::from_secs(3), rx.recv()).await {
+        if e.error
+            .as_ref()
+            .is_some_and(|x| x.code == ErrorCode::PayloadTooLarge)
+        {
+            saw = true;
+            break;
+        }
+    }
+    assert!(saw);
+    let mut ok = codemcp_protocol::Envelope::request("ok1", "coordinator.getState", json!({}));
+    ok.window_instance_id = Some("wb".into());
+    tx.send(ok.encode().unwrap()).unwrap();
+    loop {
+        let e = rx.recv().await.unwrap();
+        if e.correlation_id.as_deref() == Some("ok1") {
+            assert!(e.error.is_none());
+            break;
+        }
+    }
+    a.close();
+    g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn exclusive_activation_handoff_and_state_events() {
+    let (g, dir) = gateway("handoff").await;
+    let a = Client::connect(&dir, "wa", ok_responder()).await;
+    let b = Client::connect(&dir, "wb", ok_responder()).await;
+    assert_eq!(
+        a.register("/proj/a").await["workspaceIdentity"]
+            .as_str()
+            .map(|s| s.starts_with("ws1:")),
+        Some(true)
+    );
+    b.register("/proj/b").await;
+    assert_eq!(
+        a.request("coordinator.getState", json!({})).await.payload["lease"]["state"],
+        "none"
+    );
+    let g1 = gen_of(&a.activate().await);
+    let g2 = gen_of(&b.activate().await); // handoff, nothing in flight
+    assert!(g2 > g1);
+    eventually(
+        || {
+            a.last_state()
+                .is_some_and(|s| s["snapshot"]["lease"]["windowId"] == "wb")
+        },
+        "A to learn that B is active",
+    )
+    .await;
+    assert_eq!(g.hub.audit().unwrap(), 2);
+    // A can no longer deactivate or run anything as the holder
+    assert!(
+        a.request("coordinator.deactivate", json!({"generation": g1}))
+            .await
+            .error
+            .is_some()
+    );
+    a.close();
+    b.close();
+    g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn racing_windows_never_hold_two_leases() {
+    let (g, dir) = gateway("race").await;
+    let mut clients = Vec::new();
+    for i in 0..8 {
+        let c = Client::connect(&dir, &format!("w{i}"), ok_responder()).await;
+        c.register(&format!("/proj/{i}")).await;
+        clients.push(Arc::new(c));
+    }
+    // 14 rounds x 8 concurrent attempts, in random order = 112 randomized activation attempts
+    for round in 0..14 {
+        let handles: Vec<_> = clients
+            .iter()
+            .map(|c| {
+                let c = c.clone();
+                tokio::spawn(async move {
+                    let jitter = rand::rng().random_range(0..15);
+                    tokio::time::sleep(Duration::from_millis(jitter)).await;
+                    c.activate().await
+                })
+            })
+            .collect();
+        for h in handles {
+            let _ = h.await.unwrap();
+        }
+        let lease = g.hub.lease().unwrap();
+        assert_eq!(
+            lease.state,
+            codemcp_coordinator::State::Active,
+            "round {round}"
+        );
+        let holder = lease.window_id.clone().unwrap();
+        g.hub
+            .audit()
+            .unwrap_or_else(|e| panic!("round {round}: {e}"));
+        // exactly one window believes it is the holder
+        let snap = clients[0]
+            .request("coordinator.getState", json!({}))
+            .await
+            .payload;
+        let holders: Vec<_> = snap["windows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|w| w["isHolder"] == true)
+            .collect();
+        assert_eq!(holders.len(), 1);
+        assert_eq!(holders[0]["windowId"], holder.as_str());
+        // release so the next round races again from `none`
+        let c = clients.iter().find(|c| c.window == holder).unwrap();
+        let r = c
+            .request(
+                "coordinator.deactivate",
+                json!({"generation": lease.generation}),
+            )
+            .await;
+        assert!(r.error.is_none(), "{:?}", r.error);
+    }
+    assert!(g.hub.audit().unwrap() >= 14);
+    g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stale_calls_fail_and_never_reach_the_newly_active_workspace() {
+    let (g, dir) = gateway("stale").await;
+    let a = Client::connect(&dir, "wa", ok_responder()).await;
+    let b = Client::connect(&dir, "wb", ok_responder()).await;
+    let ws_a = a.register("/proj/a").await["workspaceIdentity"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let ws_b = b.register("/proj/b").await["workspaceIdentity"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let g1 = gen_of(&a.activate().await);
+    // a call authorized for A@g1 succeeds while A is active ...
+    let before = g
+        .hub
+        .execute(exec_env("wa", &ws_a, g1, "op-ok", Category::Read))
+        .await;
+    assert!(before.is_ok(), "{before:?}");
+    // ... the activation moves to B ...
+    let g2 = gen_of(&b.activate().await);
+    // ... then the *delayed* call created earlier arrives: refused, B's host is never contacted
+    for (i, (w, ws, g_)) in [("wa", &ws_a, g1), ("wb", &ws_a, g1), ("wb", &ws_b, g1)]
+        .into_iter()
+        .enumerate()
+    {
+        let r = g
+            .hub
+            .execute(exec_env(
+                w,
+                ws,
+                g_,
+                &format!("op-stale-{i}"),
+                Category::Write,
+            ))
+            .await;
+        assert!(
+            matches!(
+                r.as_ref().err().map(|e| e.code),
+                Some(ErrorCode::NotActive | ErrorCode::WorkspaceChanged)
+            ),
+            "{w} {r:?}"
+        );
+    }
+    assert_eq!(
+        b.exec_seen.load(Ordering::Relaxed),
+        0,
+        "stale work must never execute in the new workspace"
+    );
+    // the same operation id can never be used twice
+    let dup = g
+        .hub
+        .execute(exec_env("wb", &ws_b, g2, "op-ok", Category::Read))
+        .await;
+    assert!(dup.is_err());
+    // a current call works
+    assert!(
+        g.hub
+            .execute(exec_env("wb", &ws_b, g2, "op-new", Category::Read))
+            .await
+            .is_ok()
+    );
+    assert_eq!(b.exec_seen.load(Ordering::Relaxed), 1);
+    g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn no_active_workspace_rejects_tool_routing() {
+    let (g, dir) = gateway("none").await;
+    let a = Client::connect(&dir, "wa", ok_responder()).await;
+    a.register("/proj/a").await;
+    let r = a.request("internal.workspaceInfo", json!({})).await;
+    assert_eq!(r.error.unwrap().code, ErrorCode::NotActive);
+    g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn workspace_info_is_routed_to_the_active_window_only() {
+    let (g, dir) = gateway("info").await;
+    let responder = |name: &'static str| -> Responder {
+        Arc::new(move |_| {
+            Some(Ok(
+                json!({"content": [], "structuredContent": {"answeredBy": name}}),
+            ))
+        })
+    };
+    let a = Client::connect(&dir, "wa", responder("A")).await;
+    let b = Client::connect(&dir, "wb", responder("B")).await;
+    a.register("/proj/a").await;
+    b.register("/proj/b").await;
+    a.activate().await;
+    assert_eq!(
+        b.request("internal.workspaceInfo", json!({})).await.payload["answeredBy"],
+        "A"
+    );
+    b.activate().await;
+    assert_eq!(
+        a.request("internal.workspaceInfo", json!({})).await.payload["answeredBy"],
+        "B"
+    );
+    g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn handoff_waits_for_an_effectful_call_and_blocks_when_its_fate_is_unknown() {
+    let (g, dir) = gateway("inflight").await;
+    // A hangs on every call (a remote command whose outcome we never learn)
+    let hang: Responder = Arc::new(|_| None);
+    let a = Client::connect(&dir, "wa", hang).await;
+    let b = Client::connect(&dir, "wb", ok_responder()).await;
+    let ws_a = a.register("/proj/a").await["workspaceIdentity"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    b.register("/proj/b").await;
+    let g1 = gen_of(&a.activate().await);
+    let hub = g.hub.clone();
+    let running = tokio::spawn(async move {
+        hub.execute(exec_env("wa", &ws_a, g1, "op-hang", Category::Execute))
+            .await
+    });
+    eventually(
+        || g.hub.open_effectful(g1 as i64) == 1,
+        "the command to be in flight",
+    )
+    .await;
+    // B asks to take over: it must wait, not steal
+    let r = b.activate().await;
+    assert_eq!(r.payload["result"], "waiting");
+    assert_eq!(
+        g.hub.lease().unwrap().state,
+        codemcp_coordinator::State::Transferring
+    );
+    // deadline passes: blocked, not a silent takeover
+    eventually(
+        || g.hub.lease().unwrap().state == codemcp_coordinator::State::Blocked,
+        "the lease to block after the deadline",
+    )
+    .await;
+    assert_eq!(b.activate().await.error.unwrap().code, ErrorCode::NotActive);
+    // reconciliation is explicit and informed: without the acknowledgement nothing is cleared
+    assert_eq!(
+        b.request("coordinator.reconcile", json!({}))
+            .await
+            .error
+            .unwrap()
+            .code,
+        ErrorCode::InvalidRequest
+    );
+    assert_eq!(b.activate().await.error.unwrap().code, ErrorCode::NotActive);
+    // explicit operator reconciliation frees the slot
+    assert_eq!(
+        b.request("coordinator.reconcile", json!({"acknowledged": true}))
+            .await
+            .payload["reconciled"],
+        true
+    );
+    assert!(gen_of(&b.activate().await) > g1);
+    running.abort();
+    g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_finishing_call_lets_the_waiting_handoff_complete() {
+    let (g, dir) = gateway("finish").await;
+    let slow: Responder = Arc::new(|_| {
+        std::thread::sleep(Duration::from_millis(250));
+        Some(Ok(json!({"done": true})))
+    });
+    let a = Client::connect(&dir, "wa", slow).await;
+    let b = Client::connect(&dir, "wb", ok_responder()).await;
+    let ws_a = a.register("/proj/a").await["workspaceIdentity"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    b.register("/proj/b").await;
+    let g1 = gen_of(&a.activate().await);
+    let hub = g.hub.clone();
+    let call = tokio::spawn(async move {
+        hub.execute(exec_env("wa", &ws_a, g1, "op-slow", Category::Write))
+            .await
+    });
+    eventually(
+        || g.hub.open_effectful(g1 as i64) == 1,
+        "the write to be in flight",
+    )
+    .await;
+    assert_eq!(b.activate().await.payload["result"], "waiting");
+    assert!(call.await.unwrap().is_ok());
+    eventually(
+        || g.hub.lease().unwrap().window_id.as_deref() == Some("wb"),
+        "the handoff to complete",
+    )
+    .await;
+    assert_eq!(
+        g.hub.lease().unwrap().state,
+        codemcp_coordinator::State::Active
+    );
+    g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_dropped_connection_with_an_unfinished_write_blocks_instead_of_freeing_the_slot() {
+    let (g, dir) = gateway("crash").await;
+    let hang: Responder = Arc::new(|_| None);
+    let a = Client::connect(&dir, "wa", hang).await;
+    let ws_a = a.register("/proj/a").await["workspaceIdentity"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let g1 = gen_of(&a.activate().await);
+    let hub = g.hub.clone();
+    let call = tokio::spawn(async move {
+        hub.execute(exec_env("wa", &ws_a, g1, "op-w", Category::Execute))
+            .await
+    });
+    eventually(
+        || g.hub.open_effectful(g1 as i64) == 1,
+        "the command to start",
+    )
+    .await;
+    a.close(); // window crashes / SSH drops with the command in flight
+    let r = call.await.unwrap();
+    assert!(
+        matches!(
+            r.as_ref().err().map(|e| e.code),
+            Some(ErrorCode::RemoteDisconnected)
+        ),
+        "{r:?}"
+    );
+    eventually(
+        || g.hub.lease().unwrap().state == codemcp_coordinator::State::Blocked,
+        "block after the crash",
+    )
+    .await;
+    assert_eq!(
+        g.hub.lease().unwrap().blocked_reason,
+        Some(codemcp_coordinator::BlockReason::HolderLost)
+    );
+    g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_clean_close_by_an_idle_holder_frees_the_slot() {
+    let (g, dir) = gateway("idle").await;
+    let a = Client::connect(&dir, "wa", ok_responder()).await;
+    a.register("/proj/a").await;
+    a.activate().await;
+    a.close();
+    eventually(
+        || g.hub.lease().unwrap().state == codemcp_coordinator::State::None,
+        "slot to be freed",
+    )
+    .await;
+    g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn only_one_gateway_can_own_a_state_directory_and_restart_preserves_generations() {
+    let dir = temp_state_dir("owner");
+    let first = start(cfg(&dir)).await.expect("first owner");
+    assert!(
+        matches!(start(cfg(&dir)).await, Err(StartError::Busy)),
+        "dual owner attempt must be refused"
+    );
+    let a = Client::connect(&dir, "wa", ok_responder()).await;
+    a.register("/proj/a").await;
+    let g1 = gen_of(&a.activate().await);
+    a.close();
+    eventually(
+        || first.hub.lease().unwrap().state == codemcp_coordinator::State::None,
+        "close",
+    )
+    .await;
+    first.shutdown().await; // lock released with the Running value
+    let second = start(cfg(&dir))
+        .await
+        .expect("owner after the first stopped");
+    let a2 = Client::connect(&dir, "wa2", ok_responder()).await;
+    a2.register("/proj/a").await;
+    assert!(
+        gen_of(&a2.activate().await) > g1,
+        "generations are never reused across restarts"
+    );
+    second.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_holder_that_never_returns_after_a_restart_is_released_or_blocked() {
+    let dir = temp_state_dir("grace");
+    let first = start(cfg(&dir)).await.unwrap();
+    let a = Client::connect(&dir, "wa", ok_responder()).await;
+    a.register("/proj/a").await;
+    a.activate().await;
+    // gateway dies abruptly (simulated by dropping everything without clean window close ordering)
+    first.shutdown().await;
+    a.close();
+    let second = start(cfg(&dir)).await.unwrap();
+    // persisted lease is still held by "wa" until the grace period expires
+    let l = second.hub.lease().unwrap();
+    assert!(matches!(
+        l.state,
+        codemcp_coordinator::State::Active | codemcp_coordinator::State::None
+    ));
+    eventually(
+        || second.hub.lease().unwrap().state == codemcp_coordinator::State::None,
+        "grace to expire",
+    )
+    .await;
+    second.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_corrupt_database_is_quarantined_and_generations_stay_ahead() {
+    let dir = temp_state_dir("corrupt");
+    std::fs::write(
+        dir.join("coordinator.db"),
+        b"this is certainly not a sqlite database file at all",
+    )
+    .unwrap();
+    let g = start(cfg(&dir)).await.expect("starts despite corruption");
+    assert!(g.hub.recovered);
+    assert!(
+        g.hub.lease().unwrap().generation > 1_000_000_000,
+        "seeded above any earlier generation"
+    );
+    assert!(std::fs::read_dir(&dir).unwrap().any(|e| {
+        e.unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with("coordinator.db.corrupt-")
+    }));
+    g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_connected_window_cannot_be_taken_over_by_a_connection_that_only_knows_its_id() {
+    let (g, dir) = gateway("takeover").await;
+    let w = Client::connect(&dir, "victim", ok_responder()).await;
+    w.register("/proj/a").await;
+    w.activate().await;
+    // An attacker with the token (same user) learns every window id from state broadcasts and tries to attach as the holder.
+    let rejected = Client::connect_with(&dir, "victim", ok_responder(), None, None).await;
+    assert!(
+        matches!(rejected, Err(codemcp_protocol::ErrorCode::InvalidRequest)),
+        "second connection with the same window id is refused"
+    );
+    // the real window keeps its connection and its lease
+    assert!(
+        w.request("coordinator.getState", json!({}))
+            .await
+            .error
+            .is_none()
+    );
+    assert_eq!(g.hub.lease().unwrap().window_id.as_deref(), Some("victim"));
+    // once the real window is gone, the id can reconnect normally
+    w.close();
+    eventually(
+        || {
+            g.hub
+                .lease()
+                .map(|l| l.window_id.is_none())
+                .unwrap_or(false)
+                || g.hub
+                    .lease()
+                    .map(|l| l.state != codemcp_coordinator::State::Active)
+                    .unwrap_or(false)
+        },
+        "the lease to notice the disconnect",
+    )
+    .await;
+    let again = Client::connect_with(&dir, "victim", ok_responder(), None, None).await;
+    assert!(
+        again.is_ok(),
+        "a reconnect after the old connection ended works"
+    );
+    g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_gateway_local_operation_is_journalled_like_a_workspace_one() {
+    let (g, dir) = gateway("local-op").await;
+    let a = Client::connect(&dir, "wa", ok_responder()).await;
+    let b = Client::connect(&dir, "wb", ok_responder()).await;
+    let ws_a = a.register("/proj/a").await["workspaceIdentity"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    b.register("/proj/b").await;
+    let g1 = gen_of(&a.activate().await);
+    // while it runs, a takeover must wait for it, exactly as for a command on the host
+    let hub = g.hub.clone();
+    let ws = ws_a.clone();
+    let running = tokio::spawn(async move {
+        hub.execute_local(
+            exec_env("wa", &ws, g1, "op-local-slow", Category::Network),
+            |_| async {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                Ok(json!({"done": true}))
+            },
+        )
+        .await
+    });
+    eventually(
+        || g.hub.open_effectful(g1 as i64) == 1,
+        "the local operation to be journalled as in flight",
+    )
+    .await;
+    assert_eq!(b.activate().await.payload["result"], "waiting");
+    assert!(running.await.unwrap().is_ok());
+    eventually(
+        || g.hub.lease().unwrap().window_id.as_deref() == Some("wb"),
+        "the handoff to complete once the local operation finished",
+    )
+    .await;
+    // the old generation is refused at admission: nothing starts under a lease that moved
+    let late = g
+        .hub
+        .execute_local(
+            exec_env("wa", &ws_a, g1, "op-local-late", Category::Network),
+            |_| async { panic!("must not run") },
+        )
+        .await;
+    assert!(late.is_err());
+    g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_abandoned_local_operation_is_settled_and_does_not_block_the_workspace() {
+    let (g, dir) = gateway("local-abandon").await;
+    let a = Client::connect(&dir, "wa", ok_responder()).await;
+    let b = Client::connect(&dir, "wb", ok_responder()).await;
+    let ws_a = a.register("/proj/a").await["workspaceIdentity"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    b.register("/proj/b").await;
+    let g1 = gen_of(&a.activate().await);
+    let mut env = exec_env("wa", &ws_a, g1, "op-local-hang", Category::Control);
+    env.deadline_unix_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64
+        + 400;
+    let r = g
+        .hub
+        .execute_local(env, |_| async {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            Ok(json!({}))
+        })
+        .await;
+    assert_eq!(r.unwrap_err().code, ErrorCode::DeadlineExceeded);
+    // the journal entry was finished: an effect in a browser is not an unknown write to the project
+    assert_eq!(g.hub.open_effectful(g1 as i64), 0);
+    assert_eq!(b.activate().await.payload["result"], "completed");
+    g.shutdown().await;
+}

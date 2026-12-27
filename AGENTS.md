@@ -176,7 +176,7 @@ Sign-in is human-only in a headed Camoufox profile; agents never script password
 ## Testing & QA
 - **Frameworks/layers:** `cargo test --workspace` · vitest (`packages/*/test`, `extensions/*/test`, `integration-tests/test`; no coverage config) · host suites (`integration-tests/host/suite-*.cjs`) · smoke and WSL runs.
 - `cargo test --workspace` skips the inline tests of `shell-*` and `native-workspace` (`test = false`).
-- **Narrow runs:** `pnpm exec vitest run extensions/codemcp/test/<file>.test.ts`, `cargo test -p codemcp-gateway --test <name>`.
+- **Narrow runs:** `pnpm exec vitest run extensions/codemcp/test/<file>.test.ts`, `cargo test -p codemcp-gateway --test <suite> <module>::` (suites are `crates/gateway/tests/<suite>/main.rs`; `managed_flow` is its own target).
 - **Prerequisites:** staged gateway + `.node` and `build:ts`, else "native module missing" / "missing build output". Leftover Remote-WSL gateways make `gateway.test.ts` fail with `busy`.
 - **Drift tests (change both sides):** `catalog`, `resources-parity`, `pathclass-parity`, `l10n`, `manifest`, `layout-contract`, `webview-css-contract` tests; `gateway/tests/fixtures/eval-args.json`; `prompts/tests/render-cases.json`; `gateway/tests/prompt_catalogue.rs`; `bridge-contract.test.ts`.
 - `exclusions.test.ts` bans, among others: spawning codex/claude, naming other editors, direct model API calls from the agent engine, proposed/private VS Code APIs, browser-runtime downloads, a second extension.

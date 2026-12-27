@@ -166,8 +166,8 @@ and torn down at every launch.
 * Not supported: client secrets for self-registered clients (only owner-created clients have one), the implicit and password
   grants, OpenID Connect ID tokens, per-client scope policies.
 * Verification status: the server, the consent path and the ingress rules are tested end to end against a real gateway with
-  a test window double (`crates/gateway/tests/oauth_http.rs`), and the same flow through the embedded tunnel against a mock
-  Edge (`crates/gateway/tests/oauth_tunnel.rs`). **Not verified**: a real public HTTPS origin, a real Cloudflare route, and the
+  a test window double (`crates/gateway/tests/ingress/oauth_http.rs`), and the same flow through the embedded tunnel against a mock
+  Edge (`crates/gateway/tests/ingress/oauth_tunnel.rs`). **Not verified**: a real public HTTPS origin, a real Cloudflare route, and the
   real ChatGPT or Claude connectors (no public hostname or accounts were available here).
 
 ## In the editor

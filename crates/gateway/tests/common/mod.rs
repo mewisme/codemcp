@@ -4,6 +4,7 @@
 use codemcp_gateway::config::Config;
 use codemcp_gateway::endpoint::EndpointFile;
 use codemcp_gateway::frames::read_bounded_line;
+use codemcp_gateway::run::{Running, StartError, StartOptions};
 use codemcp_protocol::{Envelope, Kind, PROTOCOL_VERSION, parse_envelope};
 use interprocess::local_socket::tokio::{Stream, prelude::*};
 use serde_json::{Value, json};
@@ -48,6 +49,27 @@ pub fn cfg(dir: &std::path::Path) -> Config {
         account_ttl: Duration::from_secs(3600),
         account_origins: std::collections::HashMap::new(),
         tunnel_redial: codemcp_gateway::redial::Redial::default(),
+    }
+}
+
+pub async fn start(cfg: Config) -> Result<Running, StartError> {
+    start_with(cfg, StartOptions::default()).await
+}
+
+/// The gateway's own start, retried while Windows still holds the pipe name of a gateway that was just stopped in this
+/// process: its aborted accept and connection tasks, and its clients, drop their handles only when next scheduled.
+pub async fn start_with(cfg: Config, options: StartOptions) -> Result<Running, StartError> {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        match codemcp_gateway::run::start_with(cfg.clone(), options.clone()).await {
+            Err(StartError::Io(e))
+                if e.kind() == std::io::ErrorKind::PermissionDenied
+                    && tokio::time::Instant::now() < deadline =>
+            {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            done => return done,
+        }
     }
 }
 
@@ -280,4 +302,18 @@ pub async fn eventually<F: FnMut() -> bool>(mut f: F, what: &str) {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     panic!("timed out waiting for {what}");
+}
+
+/// `trace.payload` of a finished call. Payloads live in an attached database and a WAL commit is not atomic across
+/// the two, so the call can be visible a moment before its payload is.
+pub async fn stored_payload(w: &Client, args: Value) -> Envelope {
+    let mut r = w.request("trace.payload", args.clone()).await;
+    for _ in 0..100 {
+        if r.error.is_none() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        r = w.request("trace.payload", args.clone()).await;
+    }
+    r
 }

@@ -8,7 +8,7 @@ use codemcp_browser::BoxFut;
 use codemcp_gateway::http::Principal;
 use codemcp_gateway::managed::Seams;
 use codemcp_gateway::managed::backends::web::{self, AttemptDriver, AttemptSeam};
-use codemcp_gateway::run::{Running, StartOptions, start_with};
+use codemcp_gateway::run::{Running, StartOptions};
 use codemcp_web_agent::{
     ConnectorStatus, DriverError, ErrorCode as DriverCode, Phase, PhaseFn, PreflightReport,
     TurnRequest, TurnResult, TurnState,
@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use super::common::{Client, Responder, cfg, eventually, temp_state_dir};
+use super::common::{Client, Responder, cfg, eventually, start_with, temp_state_dir};
 
 /// What the window double saw.
 #[derive(Default)]

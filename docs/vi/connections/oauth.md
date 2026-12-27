@@ -107,7 +107,7 @@ Named Tunnel ở `access` **không thể** vận chuyển OAuth. Khi đó OAuth 
 - **Port busy:** port OAuth loopback được cố định; chọn port khác trong cấu hình, chỉnh route nếu dùng proxy thủ công.
 - `devLoopback` chỉ dành cho phát triển: cho phép issuer `http://127.0.0.1:<port>` hoặc `http://localhost:<port>` và Host local, không bật production.
 - Chưa hỗ trợ: client secret cho client tự đăng ký (chỉ client do chủ máy tạo mới có), implicit/password grant, OpenID Connect ID token, chính sách scope riêng cho từng client.
-- **Kiểm thử:** server, consent và ingress được test end-to-end với gateway thật + test window double (`crates/gateway/tests/oauth_http.rs`), qua tunnel giả lập (`oauth_tunnel.rs`). **Chưa xác minh** với HTTPS public host, Cloudflare route thật hoặc connector ChatGPT/Claude thật do môi trường test không có tài khoản/domain.
+- **Kiểm thử:** server, consent và ingress được test end-to-end với gateway thật + test window double (`crates/gateway/tests/ingress/oauth_http.rs`), qua tunnel giả lập (`oauth_tunnel.rs`). **Chưa xác minh** với HTTPS public host, Cloudflare route thật hoặc connector ChatGPT/Claude thật do môi trường test không có tài khoản/domain.
 
 ## Thao tác trong editor
 

@@ -69,6 +69,6 @@ access to anything but the page and the credentials of this use.
 
 ## Tests
 
-`crates/gateway/tests/accounts_auto_login.rs` runs the real gateway and the real Camoufox browser against a scripted fake provider with a window double
+`crates/gateway/tests/browsing/accounts_auto_login.rs` runs the real gateway and the real Camoufox browser against a scripted fake provider with a window double
 that answers `accounts.credentials.get`: success, second factor, CAPTCHA, rejected password, missing and declined credentials, no credential in any
 file the gateway wrote, and no browser opened for a refused request. The fake proves the machinery; it proves nothing about a real provider.

@@ -68,6 +68,6 @@ thông tin đăng nhập của lần dùng này.
 
 ## Kiểm thử
 
-`crates/gateway/tests/accounts_auto_login.rs` chạy gateway thật và Camoufox thật với provider giả có kịch bản cùng cửa sổ giả trả lời `accounts.credentials.get`: thành công, second factor,
+`crates/gateway/tests/browsing/accounts_auto_login.rs` chạy gateway thật và Camoufox thật với provider giả có kịch bản cùng cửa sổ giả trả lời `accounts.credentials.get`: thành công, second factor,
 CAPTCHA, mật khẩu bị từ chối, thông tin thiếu hoặc bị từ chối, không có thông tin đăng nhập trong bất kỳ file nào gateway ghi, và không mở trình duyệt cho request bị từ chối. Provider giả chứng minh phần máy móc; không chứng minh
 gì về provider thật.
