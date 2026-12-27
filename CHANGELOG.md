@@ -72,6 +72,7 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 
 ### Fixed
 
+- Browser click and submit now wait for the page a slow navigation leads to, instead of reporting the previous page.
 - A Telegram notice about a failed call no longer leaves out the reason when it is sent before the call is stored.
 - **Multi-root: a reorder or replacement of folders could move a call to another project**: calls, approvals and session grants are bound to the folders they were admitted against and fail when those change; shell and eval sessions, processes, test reports, commit plans, drafts, recorded changes and diffs keep their folder instead of its index; a commit plan or draft cannot apply to another checkout.
 - **Multi-root: nested folders** are reported consistently relative to the folder asked about, and a path policy applies through every folder containing a file.

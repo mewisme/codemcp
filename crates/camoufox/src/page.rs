@@ -25,6 +25,8 @@ pub(crate) struct State {
     pub(crate) url: String,
     /// `(frame id, execution context id)` of default contexts.
     pub(crate) contexts: Vec<(String, String)>,
+    /// `(seq, frame id, navigation id)` of navigations the browser began, whether or not they commit.
+    pub(crate) starts: Vec<(u64, String, String)>,
     pub(crate) commits: Vec<(u64, String, String)>,
     /// `(seq, frame id, navigation id, error)` of navigations the browser gave up on (refused by a guard, unreachable).
     pub(crate) aborts: Vec<(u64, String, String, String)>,
@@ -155,6 +157,55 @@ impl Page {
             if tokio::time::timeout_at(deadline, notified).await.is_err() {
                 return Err(Error::Timeout(what.to_owned()));
             }
+        }
+    }
+
+    /// A mark to take before pointer or key input, for [`Self::settle_after_input`].
+    pub fn input_mark(&self) -> u64 {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).seq
+    }
+
+    /// After input dispatched since `mark`: gives the page `grace` to begin a navigation of the main frame, then waits
+    /// (at most `timeout` per step) for the document it leads to. Without a navigation this is just the `grace` pause.
+    /// Never fails: the input already happened, and the caller reports whatever page is there.
+    pub async fn settle_after_input(&self, mark: u64, grace: Duration, timeout: Duration) {
+        tokio::time::sleep(grace).await;
+        let started = {
+            let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            s.starts
+                .iter()
+                .rev()
+                .find(|(seq, f, _)| *seq > mark && Some(f) == s.main_frame.as_ref())
+                .map(|(_, f, n)| (f.clone(), n.clone()))
+        };
+        let Some((frame, navigation)) = started else {
+            return;
+        };
+        let outcome = self
+            .wait_for("navigation commit", timeout, |s| {
+                if let Some((seq, _, _)) = s
+                    .commits
+                    .iter()
+                    .find(|(seq, f, n)| *seq > mark && f == &frame && n == &navigation)
+                {
+                    return Some(Some(*seq));
+                }
+                // Given up on (a download, a refused address): the old document stays.
+                s.aborts
+                    .iter()
+                    .any(|(_, f, n, _)| f == &frame && n == &navigation)
+                    .then_some(None)
+            })
+            .await;
+        if let Ok(Some(commit)) = outcome {
+            let _ = self
+                .wait_for("load event", timeout, |s| {
+                    s.lifecycle
+                        .iter()
+                        .any(|(seq, f, n)| *seq > commit && f == &frame && n == "load")
+                        .then_some(())
+                })
+                .await;
         }
     }
 
@@ -373,6 +424,13 @@ fn apply(state: &Mutex<State>, event: &Event) -> Option<DialogInfo> {
             ));
             if s.aborts.len() > 64 {
                 s.aborts.remove(0);
+            }
+        }
+        "Page.navigationStarted" => {
+            s.starts
+                .push((seq, str_field(p, "frameId"), str_field(p, "navigationId")));
+            if s.starts.len() > 64 {
+                s.starts.remove(0);
             }
         }
         "Page.navigationCommitted" => {

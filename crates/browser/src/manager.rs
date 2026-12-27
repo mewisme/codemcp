@@ -131,6 +131,11 @@ pub struct OpenExtras<'a> {
     pub main_world: bool,
 }
 
+/// How long a click or a submit may take to begin a navigation.
+const INPUT_GRACE: Duration = Duration::from_millis(400);
+/// How long the document such a navigation leads to is waited for.
+const INPUT_LOAD_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// Names what an operation acts on: the caller's session and, optionally, one of its tabs (the active tab otherwise).
 #[derive(Debug, Clone, Copy)]
 pub struct Tgt<'a> {
@@ -1262,10 +1267,14 @@ impl Manager {
                 at["y"].as_f64().unwrap_or(0.0),
             )
         };
+        let tab = s.conn.active_tab();
+        let mark = tab.page.input_mark();
         self.mouse(&s, "mouseMoved", x, y).await?;
         self.mouse(&s, "mousePressed", x, y).await?;
         self.mouse(&s, "mouseReleased", x, y).await?;
-        tokio::time::sleep(Duration::from_millis(400)).await;
+        tab.page
+            .settle_after_input(mark, INPUT_GRACE, INPUT_LOAD_TIMEOUT)
+            .await;
         self.describe(&s).await
     }
 
@@ -1355,6 +1364,8 @@ impl Manager {
             .await
             .map_err(|e| self.failed(&s, &e, true))?;
         if submit {
+            let tab = s.conn.active_tab();
+            let mark = tab.page.input_mark();
             for down in [true, false] {
                 self.fence_effect(&s).await?;
                 s.conn
@@ -1362,7 +1373,9 @@ impl Manager {
                     .await
                     .map_err(|e| self.failed(&s, &e, true))?;
             }
-            tokio::time::sleep(Duration::from_millis(400)).await;
+            tab.page
+                .settle_after_input(mark, INPUT_GRACE, INPUT_LOAD_TIMEOUT)
+                .await;
         }
         self.describe(&s).await
     }

@@ -56,10 +56,21 @@ async fn site() -> u16 {
                     tokio::time::sleep(Duration::from_secs(60)).await;
                     return;
                 }
-                let (ctype, body): (&str, Vec<u8>) = if path.starts_with("/two") {
+                // Answers well after the pause a click gives a navigation to begin.
+                if path.starts_with("/slow") && !path.starts_with("/slowlink") {
+                    tokio::time::sleep(Duration::from_millis(1500)).await;
+                }
+                let (ctype, body): (&str, Vec<u8>) = if path.starts_with("/two")
+                    || (path.starts_with("/slow") && !path.starts_with("/slowlink"))
+                {
                     (
                         "text/html",
                         b"<title>two</title><p>second page</p><button>Only</button>".to_vec(),
+                    )
+                } else if path.starts_with("/slowlink") {
+                    (
+                        "text/html",
+                        b"<title>slowlink</title><a href=\"/slow\">next</a>".to_vec(),
                     )
                 } else if path.starts_with("/pixel.png") {
                     ("image/png", PNG.to_vec())
@@ -156,6 +167,20 @@ fn find(snap: &Value, f: impl Fn(&Value) -> bool) -> &str {
 
 fn msg(e: BrowserError) -> String {
     e.to_string()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn click_reports_the_page_a_slow_link_leads_to() {
+    let Some(e) = env("slow-click", 1).await else {
+        return;
+    };
+    let s = open(&e, "/slowlink", false).await;
+    let snap = e.m.snapshot_in(&tgt(&s.id, None), 0, false).await.unwrap();
+    let link = find(&snap, |x| x["tag"] == "a").to_owned();
+    let after = e.m.click("o", Some(1), &s.id, &link).await.unwrap();
+    assert_eq!(after.title, "two");
+    e.m.close("o", &s.id).await;
+    let _ = std::fs::remove_dir_all(&e.root);
 }
 
 #[tokio::test(flavor = "multi_thread")]
