@@ -1,7 +1,9 @@
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { BUN, createAssetManager, type AssetStatus } from "../src/workspace/assets/index.js";
+import { readJson, writeJsonAtomic } from "../src/workspace/assets/store.js";
 import { variantsFor, type HostFacts } from "../src/workspace/assets/target.js";
 import type { AssetDefinition } from "../src/workspace/assets/types.js";
 import { LINUX_GLIBC, setupEnv, type Env } from "./support/assets-env.js";
@@ -596,6 +598,29 @@ describe("leases, cleanup, repair and storage", () => {
     const again = await m.ensure("bun", { channel: "installed" });
     expect(again.path).toBe(h.path);
     expect(readdirSync(bunDir()).some((n) => n.startsWith("state.json.corrupt-"))).toBe(true);
+  });
+
+  it("does not set aside a state file it merely could not read", async () => {
+    env.gh.add(rel("1.4.5", 1));
+    await env.mgr.ensure("bun");
+    const state = join(bunDir(), "state.json");
+    rmSync(state);
+    mkdirSync(state); // exists, and no read of it succeeds
+    const m = env.make({ transport: () => { throw new Error("offline"); } });
+    expect((await m.status("bun")).active?.version).toBe("1.4.5");
+    expect(readdirSync(bunDir()).filter((n) => n.includes(".corrupt-"))).toEqual([]);
+  });
+
+  it("writes the state while someone else is reading it", async () => {
+    const file = join(env.dir, "state.json");
+    await writeJsonAtomic(file, { n: 0 });
+    // On Windows a file that is open cannot be replaced; the reader is gone a moment later.
+    const reader = await open(file, "r");
+    const closed = new Promise<void>((r) => setTimeout(() => void reader.close().then(r), 60));
+    await writeJsonAtomic(file, { n: 1 });
+    await closed;
+    expect(await readJson(file)).toEqual({ n: 1 });
+    expect(readdirSync(env.dir).filter((n) => n.endsWith(".tmp"))).toEqual([]);
   });
 
   it.skipIf(process.platform === "win32")("creates private directories (0700) and files (0600) and refuses a symlinked or foreign storage root", async () => {

@@ -7,7 +7,7 @@ import { chooseAsset, compareVersions, digestsEqual, lookupRelease, requireDiges
 import { acquireLock, defaultLockDeps, type LockDeps } from "./lock.js";
 import { downloadToFile, GITHUB_API_HOSTS, GITHUB_DOWNLOAD_HOSTS, nodeTransport, sleepMs, withRetry, type NetPolicy, type RetryOptions, type Transport } from "./net.js";
 import { smokeTestFor, SMOKE_TESTS, type SmokeTest } from "./smoke.js";
-import { AssetPaths, dirSize, emptyState, ensurePrivateDir, hostName, INSTALL_MARKER, parseRef, parseState, readJson, readLeases, writeJsonAtomic, writeLease, type StoredState } from "./store.js";
+import { AssetPaths, dirSize, emptyState, ensurePrivateDir, hostName, INSTALL_MARKER, parseRef, parseState, readJson, readLeases, UNREADABLE, whileBusy, writeJsonAtomic, writeLease, type StoredState } from "./store.js";
 import { detectHost, targetKey, variantsFor, type HostFacts } from "./target.js";
 import type { AssetChannel, AssetDefinition, AssetHandle, AssetInstallInfo, AssetLease, AssetOperation, AssetProgress, AssetProvenance, AssetState, AssetStatus, AssetStatusEvent, AssetVariant, CleanupReport, EnsureOptions, InstallRef } from "./types.js";
 import { extractTarGz } from "./tar.js";
@@ -185,17 +185,9 @@ export class AssetManager {
    */
   async installedPath(id: string): Promise<string | undefined> {
     const paths = this.paths(this.def(id).id);
-    // No lock is taken, so a writer may be replacing state.json right now (Windows refuses to read it for a moment): look again a few
-    // times, and never repair or rename anything from here.
-    for (let attempt = 0; attempt < 5; attempt++) {
-      const raw = await readJson(paths.state);
-      if (raw === undefined) return undefined;
-      const active = raw === null ? undefined : parseState(raw)?.active;
-      if (active !== undefined) return (await this.quickOk(paths, active)) ? paths.executable(active) : undefined;
-      if (raw !== null) return undefined;
-      await this.retry.sleep(20 * (attempt + 1), new AbortController().signal);
-    }
-    return undefined;
+    // No lock is taken: never repair or rename anything from here.
+    const active = parseState(await readJson(paths.state))?.active;
+    return active !== undefined && (await this.quickOk(paths, active)) ? paths.executable(active) : undefined;
   }
 
   async status(id: string): Promise<AssetStatus> {
@@ -611,7 +603,7 @@ export class AssetManager {
         await this.removeDir(paths, dir);
       }
       await ensurePrivateDir(path.dirname(final));
-      await rename(tree, final);
+      await whileBusy(() => rename(tree, final));
       this.set(id, { state: "installed", progress: { phase: "smokeTesting", receivedBytes: 0 } });
       return ref;
     } finally {
@@ -678,9 +670,10 @@ export class AssetManager {
 
   private async loadState(paths: AssetPaths): Promise<StoredState> {
     const raw = await readJson(paths.state);
-    const parsed = raw === undefined || raw === null ? undefined : parseState(raw);
+    const parsed = parseState(raw);
     if (parsed) return parsed;
-    if (raw !== undefined) await rename(paths.state, `${paths.state}.corrupt-${this.now()}`).catch(() => undefined);
+    // only content that was read and makes no sense is damaged; a file that cannot be read right now may be fine
+    if (raw !== undefined && raw !== UNREADABLE) await rename(paths.state, `${paths.state}.corrupt-${this.now()}`).catch(() => undefined);
     // state lost: adopt complete installs found on disk (each carries its own marker), newest becomes active
     const found = await this.scan(paths);
     const st = emptyState();
@@ -719,17 +712,7 @@ export class AssetManager {
   private async removeDir(paths: AssetPaths, dir: string): Promise<void> {
     await ensurePrivateDir(paths.trash);
     const aside = path.join(paths.trash, randomBytes(6).toString("hex"));
-    // Windows reports a directory that was just used (an antivirus scan, an exiting program) as busy for a moment: a few bounded retries.
-    for (let attempt = 0; ; attempt++) {
-      try {
-        await rename(paths.install({ dir }), aside);
-        break;
-      } catch (e) {
-        const code = (e as NodeJS.ErrnoException).code;
-        if (attempt >= 4 || (code !== "EPERM" && code !== "EBUSY" && code !== "EACCES")) throw e;
-        await this.retry.sleep(50 * (attempt + 1), new AbortController().signal);
-      }
-    }
+    await whileBusy(() => rename(paths.install({ dir }), aside));
     // The version is out of the install path now; what cannot be deleted yet is left in the trash and swept with the next cleanup.
     await rm(aside, { recursive: true, force: true, maxRetries: 4, retryDelay: 50 }).catch(() => undefined);
     // the `<version>/<target>` directories above it, when that was their last install (`rmdir` refuses a directory that is not empty)

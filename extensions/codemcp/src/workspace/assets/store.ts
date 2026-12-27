@@ -72,6 +72,26 @@ export async function ensurePrivateDir(dir: string): Promise<void> {
   }
 }
 
+/** What `readJson` answers for a file that exists but could not be read; its content is unknown, so nobody may treat it as damaged. */
+export const UNREADABLE = Symbol("unreadable");
+
+const BUSY = new Set(["EPERM", "EBUSY", "EACCES"]);
+
+/**
+ * Runs one file operation again while Windows refuses it because someone else has the file or directory open for a moment (a window
+ * reading the state, an antivirus scan, an exiting program). Gives up after about 0.8 s; elsewhere these codes are final.
+ */
+export async function whileBusy<T>(fn: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await fn();
+    } catch (e) {
+      if (process.platform !== "win32" || attempt > 12 || !BUSY.has((e as NodeJS.ErrnoException).code ?? "")) throw e;
+      await new Promise((r) => setTimeout(r, 10 * attempt));
+    }
+  }
+}
+
 /** Write-then-rename so a reader (or a crash) never sees half a file. */
 export async function writeJsonAtomic(file: string, value: unknown): Promise<void> {
   const tmp = `${file}.${randomBytes(6).toString("hex")}.tmp`;
@@ -83,18 +103,24 @@ export async function writeJsonAtomic(file: string, value: unknown): Promise<voi
     await fh.close();
   }
   try {
-    await rename(tmp, file);
+    await whileBusy(() => rename(tmp, file));
   } catch (e) {
     await rm(tmp, { force: true });
     throw e;
   }
 }
 
+/** The parsed file, `undefined` when there is none, `null` when its content is not JSON, `UNREADABLE` when it cannot be read. */
 export async function readJson(file: string): Promise<unknown> {
+  let text: string;
   try {
-    return JSON.parse(await readFile(file, "utf8")) as unknown;
+    text = await whileBusy(() => readFile(file, "utf8"));
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    return (e as NodeJS.ErrnoException).code === "ENOENT" ? undefined : UNREADABLE;
+  }
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
     return null;
   }
 }
@@ -159,7 +185,7 @@ export async function readLeases(paths: AssetPaths, isLive: (r: LeaseRecord) => 
       const rec: LeaseRecord = { pid: v["pid"], host: v["host"], dir: v["dir"] };
       if (isLive(rec)) live.add(rec.dir);
       else await rm(file, { force: true });
-    } else if (Date.now() - ((await stat(file).catch(() => undefined))?.mtimeMs ?? 0) > 10_000) {
+    } else if (v !== UNREADABLE && Date.now() - ((await stat(file).catch(() => undefined))?.mtimeMs ?? 0) > 10_000) {
       // not a lease record and not being written right now
       await rm(file, { force: true });
     }

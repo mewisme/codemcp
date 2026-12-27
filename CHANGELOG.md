@@ -39,6 +39,7 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `legacy` holds 
 - **Edited Access rules take effect at once**: a change of allowed callers, audience, team domain or allowed origins is sent to a running Named Tunnel.
 - **Embedded shell, deleting and overwriting commands**: on Windows `rm -rf ./`, `../` and `dir/..` are refused. `find` with `-delete` and `-prune` stops unless `-depth` is given, as in GNU find. An empty operand, such as an unset variable in `find "$DIR" -delete`, names nothing instead of the working directory. `ln -f` keeps the target when the source is missing. `cat` refuses an input that is also its output instead of filling the disk.
 - **Embedded shell, wrong results**: output of `>(...)` is complete in pipelines, subshells and nested scripts. `$_` holds the last argument of the previous command. `sed` writes the text of `c` for ranges that end at a line, `+N` or `~N`.
+- **Installing Camoufox, Bun or Python on Windows no longer fails at the last step** with "the installation failed unexpectedly" when a page or another window reads the install state at that moment. A state file that cannot be read for a moment is no longer set aside as damaged.
 - The Visual Studio Marketplace page no longer shows the header image markup as text.
 
 ## 0.5.0 - 2026-12-27
