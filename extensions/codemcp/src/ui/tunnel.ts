@@ -73,6 +73,8 @@ export class OpenAiTunnel {
   private current: TunnelView = { enabled: false, tunnelId: "", hasCredential: false };
   private listeners = new Set<() => void>();
   private chain: Promise<unknown> = Promise.resolve();
+  /** Why the gateway refused the last configuration; kept in the view until the next attempt. */
+  private refused: string | undefined;
 
   constructor(private readonly d: TunnelDeps) {}
 
@@ -101,12 +103,13 @@ export class OpenAiTunnel {
     return { enabled: this.d.settings.enabled(), tunnelId: this.d.settings.tunnelId().trim() };
   }
 
-  /** Brings the gateway in line with the settings. `force` replaces a running or failed tunnel. */
-  sync(force = false): Promise<void> {
+  /** Brings the gateway in line with the settings; resolves with whether the gateway answered. `force` replaces a running or failed tunnel. */
+  sync(force = false): Promise<boolean> {
     return this.serial(() => this.doSync(force));
   }
 
-  private async doSync(force: boolean): Promise<void> {
+  private async doSync(force: boolean): Promise<boolean> {
+    this.refused = undefined;
     const b = this.base();
     const key = await this.d.secrets.get();
     const hasCredential = key !== undefined && key.length > 0;
@@ -116,7 +119,7 @@ export class OpenAiTunnel {
     } catch (e) {
       this.set({ ...b, hasCredential, blocker: t("common.not_attached_to_the_gateway") });
       this.d.log(`tunnel status unavailable: ${sanitizeDiagnostic(e instanceof Error ? e.message : "error")}`);
-      return;
+      return false;
     }
     const configured = status["configured"] === true;
     const want = b.enabled && hasCredential && validateTunnelId(b.tunnelId) === undefined;
@@ -124,21 +127,23 @@ export class OpenAiTunnel {
       if (configured) status = await this.d.request("tunnel.openai.clear", {});
       const blocker = !b.enabled ? undefined : b.tunnelId === "" ? t("ui.tunnel.set_the_tunnel_id") : validateTunnelId(b.tunnelId) ?? (!hasCredential ? t("ui.tunnel.store_the_tunnel_api_key") : undefined);
       this.set({ ...b, hasCredential, ...fromStatus(status), blocker });
-      return;
+      return true;
     }
     const same = configured && status["tunnelId"] === b.tunnelId;
-    const failed = status["state"] === "authFailed";
-    if (!force && same && !failed) {
-      this.set({ ...b, hasCredential, ...fromStatus(status) });
-      return;
+    // The same tunnel is left alone also when its credentials were rejected: that needs user action, not a retry on every attach.
+    if (force || !same) {
+      try {
+        // Other windows push the same settings at the same moment: the gateway keeps a tunnel that already runs them.
+        status = await this.d.request("tunnel.openai.configure", { tunnelId: b.tunnelId, apiKey: key, ...(force ? {} : { onlyIfChanged: true }) });
+      } catch (e) {
+        const why = sanitizeDiagnostic((e instanceof Error ? e.message : "error").replaceAll(key, "[redacted]"));
+        this.refused = t("ui.cloudflare.the_gateway_refused_the_configuration", { why });
+        this.set({ ...b, hasCredential, ...fromStatus(status), blocker: this.refused });
+        throw e;
+      }
     }
-    if (!force && failed && same) {
-      // Rejected credentials need user action; never retry on every attach.
-      this.set({ ...b, hasCredential, ...fromStatus(status) });
-      return;
-    }
-    status = await this.d.request("tunnel.openai.configure", { tunnelId: b.tunnelId, apiKey: key });
     this.set({ ...b, hasCredential, ...fromStatus(status) });
+    return true;
   }
 
   /** Refreshes the cached status without changing anything. */
@@ -147,7 +152,7 @@ export class OpenAiTunnel {
       const b = this.base();
       const hasCredential = ((await this.d.secrets.get()) ?? "").length > 0;
       try {
-        this.set({ ...b, hasCredential, ...fromStatus(await this.d.request("tunnel.openai.status", {})) });
+        this.set({ ...b, hasCredential, ...fromStatus(await this.d.request("tunnel.openai.status", {})), blocker: this.refused });
       } catch {
         this.set({ ...b, hasCredential, blocker: t("common.not_attached_to_the_gateway") });
       }

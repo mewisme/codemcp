@@ -937,7 +937,12 @@ impl Hub {
                 "tunnelId and apiKey are required",
             ));
         };
-        self.tunnels()?.configure(id, key)
+        let tunnels = self.tunnels()?;
+        if p.get("onlyIfChanged").and_then(Value::as_bool) == Some(true) {
+            tunnels.configure_if_changed(id, key)
+        } else {
+            tunnels.configure(id, key)
+        }
     }
 
     fn workspace_update(&self, window: &str, p: &Value) -> Result<Value, ProtocolError> {

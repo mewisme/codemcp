@@ -9,6 +9,7 @@ use codemcp_openai_tunnel::{
 };
 use codemcp_protocol::{ErrorCode, ProtocolError};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Instant;
@@ -67,6 +68,8 @@ impl CommandHandler for McpHandler {
 /// memory only, like the key).
 struct Active {
     tunnel_id: String,
+    /// SHA-256 of the key, to recognise the same configuration. Never part of status.
+    key_digest: [u8; 32],
     cfg: TunnelConfig,
     handler: Arc<dyn CommandHandler>,
     handle: TunnelHandle,
@@ -124,6 +127,7 @@ impl TunnelManager {
         let generation = self.shared.next_generation.fetch_add(1, Ordering::Relaxed);
         let previous = lock(&self.shared.active).replace(Active {
             tunnel_id: tunnel_id.to_owned(),
+            key_digest: Sha256::digest(api_key.as_bytes()).into(),
             cfg,
             handler,
             handle,
@@ -136,6 +140,24 @@ impl TunnelManager {
         }
         tokio::spawn(watch(Arc::downgrade(&self.shared), generation, self.redial));
         Ok(self.status())
+    }
+
+    /// Like [`Self::configure`], but keeps a tunnel that already runs with this id and key: every window pushes its
+    /// settings when it attaches, and the first push is enough.
+    pub fn configure_if_changed(
+        &self,
+        tunnel_id: &str,
+        api_key: &str,
+    ) -> Result<Value, ProtocolError> {
+        let key_digest: [u8; 32] = Sha256::digest(api_key.as_bytes()).into();
+        let same = lock(&self.shared.active)
+            .as_ref()
+            .is_some_and(|a| a.tunnel_id == tunnel_id && a.key_digest == key_digest);
+        if same {
+            Ok(self.status())
+        } else {
+            self.configure(tunnel_id, api_key)
+        }
     }
 
     /// Stops the tunnel and forgets the key.

@@ -12,13 +12,14 @@ use crate::redial::{Attempts, Redial};
 use crate::tunnel_http::{HostRoutes, RouteSource};
 use codemcp_cf_tunnel::{
     EdgeOverride, RouteService, SecretString, TunnelClient, TunnelConfig, TunnelHandle,
-    TunnelHttpHandler, TunnelState, TunnelStatus, WaitError, parse_token,
+    TunnelHttpHandler, TunnelMode, TunnelState, TunnelStatus, WaitError, parse_token,
 };
 use codemcp_cloudflare::{AccessConfig, AccessVerifier, JwksSource};
 use codemcp_mcp::{MAX_REQUEST_BYTES, McpServer};
 use codemcp_protocol::{Category, ErrorCode, ProtocolError};
 use serde_json::{Value, json};
-use std::sync::atomic::{AtomicU64, Ordering};
+use sha2::{Digest, Sha256};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
@@ -69,6 +70,8 @@ pub struct CloudflareManager {
     next_generation: AtomicU64,
     named: Arc<Mutex<Option<Slot>>>,
     quick: Mutex<Option<Slot>>,
+    /// The owner's Quick Tunnel was started or stopped in this process, so there is nothing left to resume.
+    quick_settled: AtomicBool,
     /// The Quick Tunnel that publishes the OAuth origin when no Named Tunnel is set up (started on demand).
     oauth_quick: Mutex<Option<Slot>>,
 }
@@ -114,6 +117,43 @@ fn scopes(p: &Value) -> Result<Vec<Category>, ProtocolError> {
             "control" => Ok(Category::Control),
             _ => Err(bad("unknown scope")),
         })
+        .collect()
+}
+
+fn flag(p: &Value, k: &str) -> bool {
+    p.get(k).and_then(Value::as_bool) == Some(true)
+}
+
+/// Identifies a Named Tunnel configuration in status, without the token and without naming a caller, so that a window
+/// can tell whether the settings it wants are the ones in effect. Two configurations that decide every request alike
+/// have one digest: the lists are sets and callers compare without ASCII case. `namedDigest` in the extension's
+/// `cloudflare.ts` computes the same value; both sides test the same vector.
+fn config_digest(
+    mode: &str,
+    hostname: &str,
+    team: &str,
+    audience: &str,
+    [callers, scopes, origins]: [Vec<String>; 3],
+) -> String {
+    let set = |mut v: Vec<String>| {
+        v.sort_unstable();
+        v.dedup();
+        v
+    };
+    let callers = callers.iter().map(|c| c.to_ascii_lowercase()).collect();
+    let canonical = json!([
+        "codemcp.cloudflare.named.v1",
+        mode,
+        hostname,
+        team,
+        audience,
+        set(callers),
+        set(scopes),
+        set(origins),
+    ]);
+    Sha256::digest(canonical.to_string().as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
         .collect()
 }
 
@@ -226,6 +266,7 @@ impl CloudflareManager {
             next_generation: AtomicU64::new(0),
             named: Arc::new(Mutex::new(None)),
             quick: Mutex::new(None),
+            quick_settled: AtomicBool::new(false),
             oauth_quick: Mutex::new(None),
         }
     }
@@ -253,6 +294,9 @@ impl CloudflareManager {
     /// `authMode` selects who may call through it: `access` (default; a Cloudflare Access assertion, the allow-list
     /// and scopes below) or `oauth` (the gateway's OAuth origin is published on `hostname`, which must be its https
     /// public host; OAuth keeps its own consent, tokens and scopes). The two never fall back to each other.
+    ///
+    /// With `onlyIfChanged` a tunnel that already runs exactly this configuration is kept: every window pushes its
+    /// settings when it attaches, and the first push is enough.
     pub async fn configure_named(&self, p: &Value) -> Result<Value, ProtocolError> {
         let token = text(p, "token", 16 * 1024).ok_or_else(|| bad("tunnel token is required"))?;
         let info = parse_token(token).map_err(|e| bad(&e.to_string()))?;
@@ -279,6 +323,9 @@ impl CloudflareManager {
                     ));
                 }
                 let scopes = scopes(p)?;
+                let scope_names: Vec<String> =
+                    scopes.iter().map(|c| c.as_str().to_owned()).collect();
+                let allowed_origins = list(p, "allowedOrigins")?;
                 let verifier = self.access_verifier(team, audience, allowed.clone())?;
                 let r = router(
                     Arc::clone(&self.mcp),
@@ -287,14 +334,15 @@ impl CloudflareManager {
                             verifier: Arc::new(verifier),
                             hostname: hostname.clone(),
                         },
-                        scopes: scopes.clone(),
-                        allowed_origins: list(p, "allowedOrigins")?,
+                        scopes,
+                        allowed_origins: allowed_origins.clone(),
                         transport: "cloudflare-named",
                     },
                 );
                 (
                     RouteSource::Fixed(r),
-                    json!({"hostname": hostname, "authMode": "access", "scopes": scopes.iter().map(|c| c.as_str()).collect::<Vec<_>>(), "allowedCallers": allowed.len()}),
+                    json!({"hostname": hostname, "authMode": "access", "scopes": scope_names, "allowedCallers": allowed.len(),
+                        "configDigest": config_digest("access", &hostname, team, audience, [allowed, scope_names.clone(), allowed_origins])}),
                 )
             }
             "oauth" => {
@@ -333,11 +381,15 @@ impl CloudflareManager {
                         tokens,
                         bearer,
                     },
-                    json!({"hostname": hostname, "authMode": "oauth"}),
+                    json!({"hostname": hostname, "authMode": "oauth",
+                        "configDigest": config_digest("oauth", &hostname, "", "", Default::default())}),
                 )
             }
             _ => return Err(bad("authMode must be access or oauth")),
         };
+        if flag(p, "onlyIfChanged") && self.named_runs(&detail["configDigest"], token).await {
+            return Ok(self.status().await);
+        }
         let handler: Arc<dyn TunnelHttpHandler> =
             Arc::new(HostRoutes::new(vec![(hostname, source)]));
         let config = tunnel_config(TunnelConfig::managed(SecretString::new(token)), &self.seams);
@@ -371,9 +423,21 @@ impl CloudflareManager {
         Ok(self.status().await)
     }
 
+    async fn named_runs(&self, digest: &Value, token: &str) -> bool {
+        self.named.lock().await.as_ref().is_some_and(|s| {
+            s.detail["configDigest"] == *digest
+                && s.redo.as_ref().is_some_and(|r| {
+                    matches!(&r.config.mode, TunnelMode::Managed { token: t } if t.expose() == token)
+                })
+        })
+    }
+
     /// Starts a Quick Tunnel after explicit acknowledgement. Returns the bearer token once (never part of status).
+    ///
+    /// `resume` brings back the one the owner had on in a gateway that is gone. Several windows may ask, so it starts
+    /// nothing (`resumed` is false) once a Quick Tunnel was started or stopped in this process.
     pub async fn start_quick(&self, p: &Value) -> Result<Value, ProtocolError> {
-        if p.get("acknowledge").and_then(Value::as_bool) != Some(true) {
+        if !flag(p, "acknowledge") {
             return Err(bad(
                 "Quick Tunnels are public to anyone with the URL; acknowledge is required",
             ));
@@ -403,6 +467,12 @@ impl CloudflareManager {
         let config = tunnel_config(TunnelConfig::quick(), &self.seams);
         // One Quick Tunnel at a time: the previous one ends before a new URL is requested.
         let mut slot = self.quick.lock().await;
+        if flag(p, "resume") && self.quick_settled.load(Ordering::Relaxed) {
+            drop(slot);
+            let mut s = self.status().await;
+            s["resumed"] = json!(false);
+            return Ok(s);
+        }
         if let Some(old) = slot.take() {
             old.handle.shutdown().await;
         }
@@ -428,6 +498,7 @@ impl CloudflareManager {
             detail: json!({"scopes": ["read"], "development": true}),
             redo: None,
         });
+        self.quick_settled.store(true, Ordering::Relaxed);
         drop(slot);
         let mut s = self.status().await;
         if tokens.legacy_accepted() {
@@ -489,7 +560,11 @@ impl CloudflareManager {
     pub async fn stop(&self, which: &str) -> Result<Value, ProtocolError> {
         let slot = match which {
             "named" => &*self.named,
-            "quick" => &self.quick,
+            "quick" => {
+                // Before the lock: a resume that is waiting for it, or comes later, must not undo this stop.
+                self.quick_settled.store(true, Ordering::Relaxed);
+                &self.quick
+            }
             _ => return Err(bad("mode must be named or quick")),
         };
         let old = slot.lock().await.take();
@@ -640,5 +715,61 @@ async fn watch_named(slot: Weak<Mutex<Option<Slot>>>, generation: u64, redial: R
         if let Some(old) = old {
             old.shutdown().await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::config_digest;
+
+    fn list(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    /// The same vector as in `cloudflare.test.ts`: the extension computes this digest on its own.
+    #[test]
+    fn the_configuration_digest_matches_the_extension_and_ignores_what_decides_nothing() {
+        let digest = |callers: &[&str], scopes: &[&str], origins: &[&str]| {
+            config_digest(
+                "access",
+                "mcp.example.com",
+                "acme.cloudflareaccess.com",
+                "aud-xyz",
+                [list(callers), list(scopes), list(origins)],
+            )
+        };
+        let odd = "é\"\\\u{7f}\u{2028}\u{1}";
+        let a = "https://a.example.com";
+        let b = "https://b.example.com";
+        let wanted = "f5b5a4c93b5ef9c2aab6fa8ef93cde1f52a894b2b38ceb2a5ef0c22693137154";
+        assert_eq!(
+            digest(
+                &[
+                    "Bob@example.com",
+                    "alice@example.com",
+                    "bob@example.com",
+                    odd
+                ],
+                &["write", "read"],
+                &[b, a]
+            ),
+            wanted
+        );
+        assert_eq!(
+            digest(
+                &[odd, "alice@example.com", "bob@example.com"],
+                &["read", "write", "read"],
+                &[a, b, a]
+            ),
+            wanted
+        );
+        assert_ne!(
+            digest(
+                &[odd, "alice@example.com", "carol@example.com"],
+                &["read", "write"],
+                &[a, b]
+            ),
+            wanted
+        );
     }
 }

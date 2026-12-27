@@ -1015,3 +1015,115 @@ async fn stopping_a_named_tunnel_while_a_redial_is_pending_is_never_undone() {
     assert_eq!(named_status(&w).await, json!({"configured": false}));
     g.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn status_tells_access_configurations_apart_and_an_unchanged_push_keeps_the_connector() {
+    let dir = temp_state_dir("cf-digest");
+    let (g, edge, w) = named_tunnel(&dir, vec![Category::Read]).await;
+    let digest = |s: &Value| {
+        let d = s["named"]["detail"]["configDigest"].as_str().unwrap();
+        assert_eq!(d.len(), 64, "{s}");
+        d.to_owned()
+    };
+    let push = |over: Value| {
+        let mut p = named_params(over);
+        p["onlyIfChanged"] = json!(true);
+        w.request("tunnel.cloudflare.configure", p)
+    };
+    let base = digest(
+        &w.request("tunnel.cloudflare.status", json!({}))
+            .await
+            .payload,
+    );
+
+    // The same rules, written differently: the running connector stays.
+    let r = push(json!({"allowed": ["ALICE@example.com", "alice@example.com"]})).await;
+    assert!(r.error.is_none(), "{r:?}");
+    assert_eq!(digest(&r.payload), base);
+    assert!(
+        !r.payload.to_string().contains("alice"),
+        "callers stay out of status"
+    );
+    assert_eq!(edge.registrations(), 1);
+
+    // Each rule alone makes another configuration, also when the number of callers stays the same.
+    let mut seen = vec![base];
+    for change in [
+        json!({"allowed": ["bob@example.com"]}),
+        json!({"audience": "other-aud"}),
+        json!({"teamDomain": "other.cloudflareaccess.com"}),
+        json!({"allowedOrigins": ["https://other.example.com"]}),
+        json!({"scopes": ["read", "write"]}),
+    ] {
+        let r = push(change.clone()).await;
+        assert!(r.error.is_none(), "{change}: {r:?}");
+        let d = digest(&r.payload);
+        assert!(!seen.contains(&d), "{change} is not told apart");
+        seen.push(d);
+        assert_eq!(edge.registrations(), seen.len(), "{change} is applied");
+    }
+
+    // The same windows' settings again, at the same moment: still one connector.
+    let again = json!({"scopes": ["read", "write"]});
+    let (a, b) = tokio::join!(push(again.clone()), push(again));
+    assert!(a.error.is_none() && b.error.is_none());
+    assert_eq!(edge.registrations(), seen.len());
+
+    // Without the flag (Reconnect, a new token) the connector is replaced.
+    let r = w
+        .request(
+            "tunnel.cloudflare.configure",
+            named_params(json!({"scopes": ["read", "write"]})),
+        )
+        .await;
+    assert!(r.error.is_none(), "{r:?}");
+    assert_eq!(edge.registrations(), seen.len() + 1);
+    g.shutdown().await;
+    edge.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_quick_tunnel_is_resumed_once_and_never_after_the_owner_stopped_it() {
+    let dir = temp_state_dir("cf-resume");
+    let mut o = edge_options();
+    o.remotely_managed = false;
+    let edge = MockEdge::start(o).await;
+    let (api, api_task) = fake_quick_api("resumed-fake.trycloudflare.com").await;
+    let g = start_gateway(&dir, &edge, Some(api)).await;
+    let a = Client::connect(&dir, "wa", echo()).await;
+    let b = Client::connect(&dir, "wb", echo()).await;
+    let resume = json!({"acknowledge": true, "resume": true});
+    let (ra, rb) = tokio::join!(
+        a.request("tunnel.cloudflare.quick.start", resume.clone()),
+        b.request("tunnel.cloudflare.quick.start", resume.clone())
+    );
+    assert!(ra.error.is_none() && rb.error.is_none(), "{ra:?} {rb:?}");
+    let (first, second) = if rb.payload["resumed"] == false {
+        (ra.payload, rb.payload)
+    } else {
+        (rb.payload, ra.payload)
+    };
+    assert!(first["quick"]["token"].is_string(), "{first}");
+    assert!(first.get("resumed").is_none());
+    assert_eq!(second["resumed"], false);
+    assert_eq!(second["quick"]["configured"], true);
+    assert!(second["quick"].get("token").is_none());
+    assert_eq!(edge.registrations(), 1);
+
+    a.request("tunnel.cloudflare.stop", json!({"mode": "quick"}))
+        .await;
+    let late = b.request("tunnel.cloudflare.quick.start", resume).await;
+    assert_eq!(late.payload["resumed"], false);
+    assert_eq!(late.payload["quick"], json!({"configured": false}));
+    // The owner can still start one.
+    let own = a
+        .request(
+            "tunnel.cloudflare.quick.start",
+            json!({"acknowledge": true}),
+        )
+        .await;
+    assert_eq!(own.payload["quick"]["configured"], true, "{own:?}");
+    g.shutdown().await;
+    api_task.abort();
+    edge.shutdown();
+}

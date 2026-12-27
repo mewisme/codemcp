@@ -473,3 +473,40 @@ async fn malformed_configuration_is_refused_and_clear_stops_polling() {
     );
     g.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_unchanged_push_from_another_window_keeps_the_running_tunnel() {
+    let (url, _plane) = serve().await;
+    let (g, dir) = running("oai-same", &url).await;
+    let a = Client::connect(&dir, "wa", ok_responder()).await;
+    let b = Client::connect(&dir, "wb", ok_responder()).await;
+    async fn push(w: &Client, key: &str, only: bool) -> Value {
+        let mut p = json!({"tunnelId": "tun_1", "apiKey": key});
+        if only {
+            p["onlyIfChanged"] = json!(true);
+        }
+        let r = w.request("tunnel.openai.configure", p).await;
+        assert!(r.error.is_none(), "{r:?}");
+        r.payload
+    }
+    push(&a, KEY, true).await;
+    wait_state(&a, "connected").await;
+    let same = push(&b, KEY, true).await;
+    assert_eq!(
+        same["state"], "connected",
+        "kept, not started again: {same}"
+    );
+    assert!(!same.to_string().contains(KEY));
+    let other = push(&b, "sk-another-key", true).await;
+    assert_eq!(
+        other["state"], "connecting",
+        "another key is another tunnel: {other}"
+    );
+    wait_state(&a, "connected").await;
+    let forced = push(&a, "sk-another-key", false).await;
+    assert_eq!(
+        forced["state"], "connecting",
+        "Reconnect always replaces: {forced}"
+    );
+    g.shutdown().await;
+}

@@ -450,7 +450,7 @@ export function cloudflareNamedHealth(c: NonNullable<Snapshot["cloudflare"]>): {
 
 export function cloudflareQuickHealth(c: NonNullable<Snapshot["cloudflare"]>): { health: Health; detail: string } {
   const q = c.quick;
-  if (!q.configured) return { health: "inactive", detail: t("ui.models.not_running") };
+  if (!q.configured) return c.quickBlocker ? { health: "blocked", detail: c.quickBlocker } : { health: "inactive", detail: t("ui.models.not_running") };
   const stale = c.stale === true ? staleNote() : "";
   switch (q.state) {
     case "ready": return q.routesReady === false

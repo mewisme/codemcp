@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { GatewayFollower } from "../src/ui/runtime.js";
 import { OpenAiTunnel, setupOpenAi, validateKey, validateTunnelId, type TunnelDeps } from "../src/ui/tunnel.js";
 
 // The gateway is replaced by a recording fake whose answers follow the real tunnel.openai.* contract.
 function harness(opts: { enabled?: boolean; tunnelId?: string; key?: string | undefined } = {}) {
-  const state = { enabled: opts.enabled ?? true, tunnelId: opts.tunnelId ?? "tun_1", key: opts.key as string | undefined, gw: { configured: false } as Record<string, unknown>, calls: [] as { method: string; payload: Record<string, unknown> }[], logs: [] as string[], attached: true };
+  const state = { enabled: opts.enabled ?? true, tunnelId: opts.tunnelId ?? "tun_1", key: opts.key as string | undefined, gw: { configured: false } as Record<string, unknown>, calls: [] as { method: string; payload: Record<string, unknown> }[], logs: [] as string[], attached: true, refuse: undefined as string | undefined };
   const deps: TunnelDeps = {
     secrets: { get: async () => state.key, store: async (v) => void (state.key = v), delete: async () => void (state.key = undefined) },
     settings: { tunnelId: () => state.tunnelId, enabled: () => state.enabled },
@@ -12,6 +13,7 @@ function harness(opts: { enabled?: boolean; tunnelId?: string; key?: string | un
       if (!state.attached) throw new Error("not attached");
       if (method === "tunnel.openai.status") return state.gw;
       if (method === "tunnel.openai.clear") return (state.gw = { configured: false });
+      if (method === "tunnel.openai.configure" && state.refuse !== undefined) throw new Error(state.refuse);
       if (method === "tunnel.openai.configure") return (state.gw = { configured: true, tunnelId: payload["tunnelId"], state: "connected", failures: 0, inFlight: 0, completed: 0 });
       throw new Error("unexpected");
     },
@@ -41,7 +43,7 @@ describe("OpenAiTunnel", () => {
     const h = harness({ key: "sk-verysecretkey-123" });
     await h.tunnel.sync();
     const cfg = h.state.calls.find((c) => c.method === "tunnel.openai.configure")!;
-    expect(cfg.payload).toEqual({ tunnelId: "tun_1", apiKey: "sk-verysecretkey-123" });
+    expect(cfg.payload).toEqual({ tunnelId: "tun_1", apiKey: "sk-verysecretkey-123", onlyIfChanged: true });
     expect(JSON.stringify(h.tunnel.view())).not.toContain("verysecret");
     expect(h.state.logs.join("\n")).not.toContain("verysecret");
     expect(h.tunnel.view()).toMatchObject({ state: "connected", hasCredential: true, enabled: true });
@@ -85,6 +87,36 @@ describe("OpenAiTunnel", () => {
     h.state.attached = false;
     await h.tunnel.sync();
     expect(h.tunnel.view().blocker).toBe("not attached to the gateway");
+  });
+
+  it("configures a replaced gateway exactly once although no request failed in between", async () => {
+    const h = harness({ key: "sk-verysecretkey-123" });
+    let pid = "1";
+    const f = new GatewayFollower(() => pid, () => h.tunnel.sync());
+    const configures = () => methods(h.state).filter((c) => c === "configure").length;
+    await f.follow();
+    await f.follow();
+    expect(configures()).toBe(1);
+    pid = "2";
+    h.state.gw = { configured: false };
+    await h.tunnel.refresh();
+    await Promise.all([f.follow(), f.follow()]);
+    await f.follow();
+    expect(configures()).toBe(2);
+    expect(h.tunnel.view().state).toBe("connected");
+  });
+
+  it("keeps a refused configuration visible, without the key, until the next attempt", async () => {
+    const h = harness({ key: "sk-verysecretkey-123" });
+    h.state.refuse = "refused sk-verysecretkey-123";
+    await expect(h.tunnel.sync()).rejects.toThrow();
+    await h.tunnel.refresh();
+    expect(h.tunnel.view().blocker).toContain("the gateway refused the configuration");
+    expect(h.tunnel.view().blocker).not.toContain("verysecret");
+    h.state.refuse = undefined;
+    await h.tunnel.sync();
+    expect(h.tunnel.view()).toMatchObject({ state: "connected" });
+    expect(h.tunnel.view().blocker).toBeUndefined();
   });
 
   it("serialises overlapping operations", async () => {

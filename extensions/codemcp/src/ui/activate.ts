@@ -31,7 +31,7 @@ import { Coordination } from "./coordination.js";
 import { TraceFeed } from "./trace-feed.js";
 import { registerTrace } from "./trace-vscode.js";
 import { resolveStateDir } from "./endpoint.js";
-import { Runtime } from "./runtime.js";
+import { GatewayFollower, Runtime } from "./runtime.js";
 import { computeOverall, type Snapshot } from "./status.js";
 import { GatewaySupervisor } from "./supervisor.js";
 import { CloudflareTunnels, deleteTokenWithConfirm, setTokenFromDialog, type NamedSettings } from "./cloudflare.js";
@@ -284,6 +284,8 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     scopes: cfg().get<string[]>("cloudflare.named.scopes", ["read"]),
     allowedOrigins: cfg().get<string[]>("cloudflare.named.allowedOrigins", []),
   });
+  /** The pid of the attached gateway: everything it holds in memory is gone when this changes. */
+  const attachment = (): string | undefined => { const l = rt.snapshot().link; return l.state === "attached" ? String(l.pid) : undefined; };
   const cloudflare = new CloudflareTunnels({
     secrets: {
       get: async () => context.secrets.get(CF_TOKEN_SECRET),
@@ -291,7 +293,8 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       delete: async () => context.secrets.delete(CF_TOKEN_SECRET),
     },
     settings: namedSettings,
-    request: (method, payload) => coordination.request(method, payload),
+    attachment,
+    request: (method, payload, timeoutMs) => coordination.request(method, payload, timeoutMs),
     log,
   });
   /** The private descriptor the gateway publishes only while Local MCP HTTP is on. */
@@ -306,7 +309,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
   const localHttp = new LocalHttp({
     setting: () => cfg().get<boolean>("localHttp.enabled", false),
     update: async (enabled) => cfg().update("localHttp.enabled", enabled, vscode.ConfigurationTarget.Global),
-    attachment: () => { const l = rt.snapshot().link; return l.state === "attached" ? String(l.pid) : undefined; },
+    attachment,
     request: (method, payload) => coordination.request(method, payload),
     descriptor: readDescriptor,
     log,
@@ -315,7 +318,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
   const mcpMode = new McpMode({
     requested: mcpModeSetting,
     explicit: () => cfg().inspect<string>("mcp.mode")?.globalValue !== undefined,
-    attachment: () => { const l = rt.snapshot().link; return l.state === "attached" ? String(l.pid) : undefined; },
+    attachment,
     request: (method, payload) => coordination.request(method, payload),
     log,
   });
@@ -324,15 +327,24 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
   const manifest = context.extension.packageJSON as { version: string; repository: { url: string } };
   const whatsNew = new WhatsNew({ store: context.globalState, version: manifest.version, hadStorage, releases: RELEASES });
   const snapshot = (): Snapshot => ({ ...rt.snapshot(), openai: tunnel.view(), cloudflare: cloudflare.view(), localHttp: localHttp.view(), mcp: mcpMode.view(), whatsNew: whatsNew.view(), pendingApprovals: approvals.current?.pending ?? 0 });
-  const syncTunnel = (): void => {
-    void tunnel.sync().catch((err: unknown) => log(`tunnel sync failed: ${problem(err)}`));
-    // OAuth waits for the Named Tunnel settings: it uses the Named Tunnel when one is set up in OAuth mode and starts a Quick Tunnel
-    // only otherwise, so it is asked to start (idempotent) after the Named Tunnel sync, never before.
-    void cloudflare.sync()
-      .catch((err: unknown) => log(`cloudflare sync failed: ${problem(err)}`))
-      .then(() => coordination.request("oauth.ensure", {}))
-      .catch((err: unknown) => log(`oauth start failed: ${problem(err)}`));
-  };
+  const answered = (what: string, sync: Promise<boolean>): Promise<boolean> => sync.catch((err: unknown) => { log(`${what} failed: ${problem(err)}`); return true; });
+  const tunnelFollowers = [
+    new GatewayFollower(attachment, () => answered("tunnel sync", tunnel.sync())),
+    new GatewayFollower(attachment, async () => {
+      if (!(await answered("cloudflare sync", cloudflare.sync()))) return false;
+      // OAuth waits for the Named Tunnel settings: it uses the Named Tunnel when one is set up in OAuth mode and starts a Quick Tunnel
+      // only otherwise, so it is asked to start (idempotent) after the Named Tunnel sync, never before.
+      await coordination.request("oauth.ensure", {}).catch((err: unknown) => log(`oauth start failed: ${problem(err)}`));
+      void run(t("ui.activate.start_the_quick_tunnel"), async () => {
+        const started = await cloudflare.resumeQuick();
+        if (started) void announceQuick(started);
+        return {};
+      });
+      return true;
+    }),
+  ];
+  const syncTunnel = (): void => { for (const f of tunnelFollowers) void f.sync(); };
+  const followTunnel = (): void => { for (const f of tunnelFollowers) void f.follow(); };
 
   const browserSettings: BrowserSettingsDeps = {
     gateway: (method, payload) => coordination.request(method, payload),
@@ -551,6 +563,15 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     }
   };
 
+  /** Shows a started Quick Tunnel's address and offers its token, which the gateway returns only once. */
+  const announceQuick = async (r: { url: string | undefined; token: string }): Promise<void> => {
+    // Without the system token the gateway returns none: the client signs in with its own remote token.
+    const copyToken = r.token === "" ? [] : [t("ui.activate.copy_token")];
+    const started = r.url ? t("ui.activate.codemcp_quick_tunnel_is_starting_at", { url: r.url }) : t("ui.activate.codemcp_quick_tunnel_is_starting_send");
+    const pick = await vscode.window.showInformationMessage(r.token === "" ? `${started} ${t("ui.activate.use_a_remote_bearer_token")}` : started, ...copyToken);
+    if (pick !== undefined) await vscode.env.clipboard.writeText(r.token);
+  };
+
   const attempt = async (what: string, fn: () => Promise<unknown>): Promise<void> => {
     try {
       await fn();
@@ -616,7 +637,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     ...registerWhatsNew({ whatsNew, version: manifest.version, repository: manifest.repository.url, dismissClient: (principal) => mcpMode.dismissClient(principal), log }),
     // The gateway owns the connection; poll its sanitized status so the UI reflects reconnects and rejections.
     ((): { dispose(): void } => {
-      const h = setInterval(() => { if (rt.snapshot().link.state !== "attached") return; if (tunnel.view().enabled) void tunnel.refresh().catch(() => undefined); void cloudflare.refresh(); void localHttp.refresh(); void mcpMode.refresh(); }, 2000);
+      const h = setInterval(() => { if (rt.snapshot().link.state !== "attached") return; followTunnel(); if (tunnel.view().enabled) void tunnel.refresh().catch(() => undefined); void cloudflare.refresh(); void localHttp.refresh(); void mcpMode.refresh(); }, 2000);
       return { dispose: () => clearInterval(h) };
     })(),
     context.secrets.onDidChange((ev) => {
@@ -636,7 +657,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     }),
     vscode.window.onDidChangeWindowState(() => syncAttention()),
     rt.onDidChange(() => { syncBrowser(); syncLocalHttp(); syncMcpMode(); syncAttention(); telemetry.sync(); telemetry.observe(); }),
-    rt.onDidChange(() => { if (rt.snapshot().link.state === "attached" && (tunnel.view().blocker === t("common.not_attached_to_the_gateway") || cloudflare.view().blocker === t("common.not_attached_to_the_gateway"))) syncTunnel(); }),
+    rt.onDidChange(followTunnel),
     vscode.commands.registerCommand("codemcp.cloudflare.setNamedToken", async () => {
       // A blank masked box every time: the stored token is never read back into it.
       await setTokenFromDialog(
@@ -659,12 +680,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       );
       if (!ok) return;
       await run(t("ui.activate.start_the_quick_tunnel"), async () => {
-        const r = await cloudflare.startQuick();
-        // Without the system token the gateway returns none: the client signs in with its own remote token.
-        const copyToken = r.token === "" ? [] : [t("ui.activate.copy_token")];
-        const started = r.url ? t("ui.activate.codemcp_quick_tunnel_is_starting_at", { url: r.url }) : t("ui.activate.codemcp_quick_tunnel_is_starting_send");
-        const pick = await vscode.window.showInformationMessage(r.token === "" ? `${started} ${t("ui.activate.use_a_remote_bearer_token")}` : started, ...copyToken);
-        if (pick !== undefined) await vscode.env.clipboard.writeText(r.token);
+        await announceQuick(await cloudflare.startQuick());
         return {};
       });
     }),
@@ -736,7 +752,12 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     { dispose: () => void rt.dispose() },
   );
   // Never block activation on the (bounded) companion wait and the gateway election.
-  void rt.start().then(refresh).then(() => { syncLocalHttp(); syncMcpMode(); syncTunnel(); });
+  void rt.start().then(refresh).then(() => {
+    syncLocalHttp();
+    syncMcpMode();
+    // Attaching already pushed the tunnels; without a gateway the sync makes the views say so.
+    if (attachment() === undefined) syncTunnel();
+  });
 }
 
 export async function deactivateUi(): Promise<void> {

@@ -20,6 +20,35 @@ export interface RuntimeDeps {
 }
 
 /**
+ * Applies settings the gateway keeps only in memory: `push` runs once for every gateway process this window attaches to, whether or not a
+ * request failed in between and whoever owned the previous process. A push that did not reach the gateway (it resolves with false) is
+ * due again at the next look; one the gateway refused is not.
+ */
+export class GatewayFollower {
+  private pushedTo: string | undefined;
+
+  constructor(
+    /** Identifies the attached gateway (its pid), or undefined while not attached. */
+    private readonly attachment: () => string | undefined,
+    private readonly push: () => Promise<boolean>,
+  ) {}
+
+  /** Pushes now, for a changed setting. */
+  async sync(): Promise<void> {
+    const to = this.attachment();
+    this.pushedTo = to;
+    if (!(await this.push()) && this.pushedTo === to) this.pushedTo = undefined;
+  }
+
+  /** Pushes when the attached gateway has not been given the settings by this window. */
+  async follow(): Promise<void> {
+    const to = this.attachment();
+    if (to === undefined) this.pushedTo = undefined;
+    else if (to !== this.pushedTo) await this.sync();
+  }
+}
+
+/**
  * Aggregates the bridge, the gateway link and the coordination state into one observable snapshot, keeps the
  * bridge healthy (detects a dropped workspace host, tells the gateway, reconnects when it returns) and owns teardown.
  */
