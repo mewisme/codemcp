@@ -132,7 +132,7 @@ describe("rich output of a Python cell when the libraries are installed", () => 
     expect(pngMagic(all)).toBe(true);
     await expect(r.artifacts.read(envelope({ callerId: "mallory" }), d.artifactId!, 0, 100)).rejects.toThrow(/no such artifact/);
     await expect(r.artifacts.read(envelope({ activationGeneration: 2 }), d.artifactId!, 0, 100)).rejects.toThrow(/no such artifact/);
-    await expect(r.artifacts.read({ ...e, agentId: "magent-1", attemptGeneration: 1 }, d.artifactId!, 0, 100)).rejects.toThrow(/no such artifact/);
+    await expect(r.artifacts.read({ ...e, agentId: "run-1", attemptGeneration: 1 }, d.artifactId!, 0, 100)).rejects.toThrow(/no such artifact/);
     expect(narrate(out)).toContain(`[artifact ${d.artifactId} (image/png`);
   }, T);
 

@@ -17,14 +17,14 @@ export interface Owner {
   workspaceIdentity: string;
   generation: number;
   principal: string;
-  /** Managed agent and attempt on whose behalf the call runs (both or neither). */
+  /** Subagent run and attempt on whose behalf the call runs (both or neither). */
   agentId: string | undefined;
   attempt: number | undefined;
 }
 
 export const ownerOf = (env: ExecutionEnvelope): Owner => ({ workspaceIdentity: env.workspaceIdentity, generation: env.activationGeneration, principal: env.callerId, agentId: env.agentId, attempt: env.attemptGeneration });
 
-/** The owner without the attempt: attempts of one agent replace each other. */
+/** The owner without the attempt: attempts of one subagent replace each other. */
 export const lineageKey = (o: Owner): string => [o.workspaceIdentity, o.generation, o.principal, o.agentId ?? ""].join("\u0000");
 export const ownerKey = (o: Owner): string => `${lineageKey(o)}\u0000${o.attempt ?? ""}`;
 

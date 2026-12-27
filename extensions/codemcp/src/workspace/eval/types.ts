@@ -87,7 +87,7 @@ export interface BridgeLimits {
   /** Deepest nesting of a request's arguments (below the control channel's own limit, so a cell gets an error, never a violation). */
   maxArgsDepth: number;
   maxResultBytes: number;
-  /** How deep the caller of this kernel is in a managed-agent tree (0: an ordinary caller); an agent's own code cannot start agents. */
+  /** How deep the caller of this kernel is in a subagent tree (0: an ordinary caller); a subagent's own code cannot start subagents. */
   agentDepth?: number;
 }
 

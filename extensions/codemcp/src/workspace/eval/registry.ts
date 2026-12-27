@@ -104,7 +104,7 @@ export class KernelRegistry {
     return [...this.byId.values()];
   }
 
-  /** Kernels of the same principal (and managed agent) in the same workspace activation, whatever the attempt. */
+  /** Kernels of the same principal (and subagent) in the same workspace activation, whatever the attempt. */
   lineage(owner: Owner): Kernel[] {
     const lk = lineageKey(owner);
     return [...this.byId.values()].filter((k) => lineageKey(k.owner) === lk);

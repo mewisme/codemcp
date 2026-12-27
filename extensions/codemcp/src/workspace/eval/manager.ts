@@ -225,7 +225,7 @@ export class EvalManager {
   private baseDir: Promise<string> | undefined;
   private disposed = false;
   private bridge: ToolBridge | undefined;
-  /** Highest attempt seen per (principal, agent) lineage: an older attempt never gets a kernel again. */
+  /** Highest attempt seen per (principal, subagent) lineage: an older attempt never gets a kernel again. */
   private readonly attempts = new Map<string, number>();
   /** Background jobs by id (live and recently finished). Owner-checked on every access; emptied with the activation. */
   private readonly jobs = new Map<string, Job>();
@@ -379,7 +379,7 @@ export class EvalManager {
     if (owner.agentId === undefined || owner.attempt === undefined) return;
     const line = [owner.workspaceIdentity, owner.generation, owner.principal, owner.agentId].join("\u0000");
     const seen = this.attempts.get(line) ?? -1;
-    if (owner.attempt < seen) throw new ProtocolError("Conflict", "a newer attempt of this managed agent is running; this one's eval kernels ended");
+    if (owner.attempt < seen) throw new ProtocolError("Conflict", "a newer attempt of this subagent is running; this one's eval kernels ended");
     this.attempts.set(line, owner.attempt);
     for (const k of this.registry.lineage(owner)) if ((k.owner.attempt ?? -1) < owner.attempt) await this.disposeKernel(k, false);
   }

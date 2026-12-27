@@ -87,14 +87,14 @@ for (const L of LANGS) {
       expect((await r.m.jobStatus(e, out.jobId!, 0, new AbortController().signal))?.result?.state).toBe("completed");
     }, T);
 
-    it("hides a job from every other caller, managed-agent attempt and activation", async () => {
+    it("hides a job from every other caller, subagent attempt and activation", async () => {
       const r = rig();
       const e = envelope();
       const out = await r.run(L.language, L.sleepThenDone(2500), { env: e, background: true, foregroundMs: 200 });
       const id = out.jobId!;
       const sig = new AbortController().signal;
       expect(await r.m.jobStatus(envelope({ callerId: "mallory" }), id, 0, sig)).toBeUndefined();
-      expect(await r.m.jobStatus(envelope({ agentId: "magent-x", attemptGeneration: 1 }), id, 0, sig)).toBeUndefined();
+      expect(await r.m.jobStatus(envelope({ agentId: "run-x", attemptGeneration: 1 }), id, 0, sig)).toBeUndefined();
       expect(await r.m.jobStatus(envelope({ activationGeneration: 2 }), id, 0, sig)).toBeUndefined();
       expect(await r.m.interruptJob(envelope({ callerId: "mallory" }), id)).toEqual({ found: false });
       // still the owner's job: queued while a slow runner starts the kernel, running afterwards

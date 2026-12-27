@@ -1,6 +1,6 @@
 // The host side of the capability bridge: what a cell's `tool.*` helpers reach. A cell can call CodeMCP tools only by asking this
 // broker; the broker asks the gateway, over this window's own authenticated connection, to run the call as a CHILD of the running
-// `execute` operation (eval.toolCall). The gateway decides it exactly like a direct call (rate limit, managed-agent authority,
+// `execute` operation (eval.toolCall). The gateway decides it exactly like a direct call (rate limit, subagent authority,
 // permission mode, review, the person's own approval, session grants, audit); an approval of the eval call itself is never a
 // grant for what its code calls. Nothing here runs a tool: `CATALOG[tool].run` is not reachable from this module, and nothing here
 // can allow, deny or widen anything.
@@ -57,7 +57,7 @@ export interface ToolBridge {
   forCell(call: BridgeCall): CellBridge;
   /** The kernel is gone or was reset: its pending calls are cancelled and the tools it defined are revoked. */
   revoke(kernelId: string): void;
-  /** Tools a kernel defined (for the owner's future agent jobs and for diagnostics); never advertised to anyone else. */
+  /** Tools a kernel defined (for the owner's subagent jobs and for diagnostics); never advertised to anyone else. */
   definedTools(kernelId: string): readonly DefinedTool[];
 }
 

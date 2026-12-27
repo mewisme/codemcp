@@ -207,7 +207,7 @@ describe("owners and sessions", () => {
     expect(py.kernels.every((k) => !k.disposed)).toBe(true);
   });
 
-  it("managed-agent attempts, activations and roots are separate owners; a newer attempt ends the older one's kernels", async () => {
+  it("subagent attempts, activations and roots are separate owners; a newer attempt ends the older one's kernels", async () => {
     const m = manager();
     const a1 = env({ agentId: "ag", attemptGeneration: 1 });
     const a2 = env({ agentId: "ag", attemptGeneration: 2 });

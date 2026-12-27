@@ -1,6 +1,6 @@
 // Long output through the Eval manager on REAL kernels: a 100 MiB-class stream from Python and from Bun stays bounded in memory, is
 // kept in a private paged artifact under per-artifact and total quotas, and every shortfall is said truthfully (the kernel's own limit,
-// the stored copy cut, storage unavailable, expired or evicted artifacts). Ownership is by caller, managed agent and activation.
+// the stored copy cut, storage unavailable, expired or evicted artifacts). Ownership is by caller, subagent and activation.
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -116,16 +116,16 @@ describe("quotas, expiry, ownership and cleanup of kept output", () => {
     await expect(r.artifacts.read(e, out.artifactId!, 0, 10)).rejects.toThrow(/no such artifact \(it may have expired/);
   }, T);
 
-  it("is readable only by the caller, managed agent and activation that produced it, and ends with the activation", async () => {
+  it("is readable only by the caller, subagent and activation that produced it, and ends with the activation", async () => {
     const r = rig({ runtimes: ["python"] });
     const e = envelope();
     const out = await r.run("py", big, { env: e });
     const id = out.artifactId!;
-    for (const other of [envelope({ callerId: "mallory" }), envelope({ activationGeneration: 2 }), { ...e, agentId: "magent-2", attemptGeneration: 1 }]) {
+    for (const other of [envelope({ callerId: "mallory" }), envelope({ activationGeneration: 2 }), { ...e, agentId: "run-2", attemptGeneration: 1 }]) {
       await expect(r.artifacts.read(other, id, 0, 10)).rejects.toThrow(/no such artifact/);
     }
-    // A managed agent's own artifact is not its parent's, and the other way round.
-    const agentEnv = envelope({ callerId: "tunnel:child", agentId: "magent-2", attemptGeneration: 1 });
+    // A subagent's own artifact is not its parent's, and the other way round.
+    const agentEnv = envelope({ callerId: "tunnel:child", agentId: "run-2", attemptGeneration: 1 });
     const agentOut = await r.run("py", big, { env: agentEnv });
     const parentEnv = envelope({ callerId: agentEnv.callerId });
     await expect(r.artifacts.read(parentEnv, agentOut.artifactId!, 0, 10)).rejects.toThrow(/no such artifact/);

@@ -70,7 +70,7 @@ beforeAll(async () => {
       ...(bunPath ? { bun: createBunBackend({ resolveBun: () => Promise.resolve({ ok: true, path: bunPath, version: "test" }), workerPath: WORKER_PATH, graceMs: 800 }) } : {}),
     },
   });
-  host = new WorkspaceHost({ identity: ID, native, facts: { remoteName: null, platform: process.platform, arch: process.arch, isTrusted: () => true, workspaceFolderCount: () => 1, workspaceRoots: () => roots }, files: nodeFileAccess(open), editor: fakeEditor(open), memory: () => undefined, agents: { open: () => undefined, fenceAll: () => undefined }, home: undefined, scratch: join(base, "scratch"), now: () => Date.now(), eval: manager });
+  host = new WorkspaceHost({ identity: ID, native, facts: { remoteName: null, platform: process.platform, arch: process.arch, isTrusted: () => true, workspaceFolderCount: () => 1, workspaceRoots: () => roots }, files: nodeFileAccess(open), editor: fakeEditor(open), memory: () => undefined, home: undefined, scratch: join(base, "scratch"), now: () => Date.now(), eval: manager });
   host.attachGateway({
     async request(method, payload) {
       if (method === "eval.toolList") return { tools: [{ name: "read_file", category: "read", description: "Read" }, { name: "write_file", category: "write", description: "Write" }] };
