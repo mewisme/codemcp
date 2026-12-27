@@ -4,10 +4,27 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `legacy` holds 
 
 ## Unreleased
 
+### Added
+
+- **Subagent**: MCP clients can give one bounded job to a model you configured, with `subagent_start`, `subagent_get`, `subagent_list`, `subagent_wait`, `subagent_cancel` and `subagent_capacity`. A run works with the rights of the client that started it, narrowed by the scopes it asked for, your ceiling and the paths you deny. Every start and every tool call that needs approval still asks you. A run has a budget of requests, tool calls, tokens and time, and is not kept after the gateway restarts. Subagents are off until you turn them on. See [Subagent](docs/guides/subagent.md).
+- **`subagent()` in `execute`**: Python and JavaScript cells can start runs and wait for their results. Runs a cell started end with its call.
+- **One Subagent page** in the Control Center, with **Runs**, **Models & Providers** and **Routing & Limits**.
+- **Delete the old sign-in profile**: the Browser page lists the browser profile that earlier versions used for ChatGPT and Gemini sign-ins, and can delete it.
+
 ### Changed
 
+- **Breaking: `agent_*` tools are replaced by `subagent_*`**, without aliases. A run takes one task and returns one result: there are no follow-ups, fan-out, claims or child agents. Clients that keep the tool list must fetch it again.
+- **Model endpoints are kept on their own**: endpoints, saved providers, routing and limits are taken over once when the gateway starts. API keys stay in VS Code's secret storage under the same ids, and nothing has to be entered again. The old files are left unchanged. If the old and new settings contradict each other or cannot be read, the page says so and nothing is overwritten.
+- **Commands renamed**: `codemcp.managed.*` and `codemcp.backends.*` are now `codemcp.subagent.*` and `codemcp.models.*`.
 - **Code mode lists two tools**: `approval_wait` is no longer public beside `search` and `execute`. Like every other native tool it is called with `execute` and `action: "call"`, and a `pending_approval` answer names that exact call in `next`. Direct mode is unchanged. Refresh the tool list of your client: until then its calls wait for your decision inside the request.
 - **Resources of the code runner are named after `execute`**: `codemcp://eval/kernels` is now `codemcp://execute/kernels`, and the guides `codemcp://help/eval/...` are `codemcp://help/execute/...`. The old addresses no longer work; the `codemcp.eval.*` settings are unchanged.
+
+### Removed
+
+- **Website agents and account sign-in** for ChatGPT Web and Gemini Web, with the account pages and commands. Sign-ins saved by earlier versions stay on disk until you delete the profile on the Browser page.
+- **Chat tasks**, with the tool `review_assist`, the **Agents** page and the `codemcp://agents` resources, and joining a plan session as a managed agent.
+- Settings `codemcp.browser.agentMode` and `codemcp.providers.verifyInContext`, which only served these features.
+- Telegram commands `/agents` and `/providers`. Runs are under `/subagents`.
 
 ### Fixed
 

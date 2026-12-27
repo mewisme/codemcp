@@ -28,7 +28,7 @@ Công cụ này tên là `eval` ở các bản trước; không có alias. `exec
 | `execute_interrupt` | control | Không | Dừng cell đang chạy hoặc background job của caller |
 | `execute_reset` | control | Không | Bỏ globals của một session |
 
-`execute_interrupt`/`execute_reset` chỉ dừng công việc **của caller**, không khởi động tác vụ, nên không bị permission mode chặn và không hỏi. Managed agent có thể dùng eval/read tools trong delegated scopes, **không** gọi control tools trực tiếp (có `timeoutMs` và `reset` trên `execute`).
+`execute_interrupt`/`execute_reset` chỉ dừng công việc **của caller**, không khởi động tác vụ, nên không bị permission mode chặn và không hỏi. Lượt chạy [subagent](../guides/subagent.md) không bao giờ được dùng control tool.
 
 ### Arguments của `execute`
 
@@ -59,7 +59,7 @@ Gateway và workspace host validate cùng fixture `crates/gateway/tests/fixtures
 
 ## Session và state
 
-Kernel gắn với **workspace identity/activation, principal đã xác thực, managed agent/attempt nếu có, workspace root, runtime, sessionId**. Caller chỉ được chọn alias và root index **trong namespace của chính họ**. Caller khác, attempt khác, activation/root khác không thể đọc/reset session, ID của người khác không phân biệt với ID không tồn tại. `kernelId` là opaque ID, không tự mang quyền.
+Kernel gắn với **workspace identity/activation, principal đã xác thực, lượt chạy subagent nếu có, workspace root, runtime, sessionId**. Caller chỉ được chọn alias và root index **trong namespace của chính họ**. Caller khác, lượt chạy subagent khác, activation/root khác không thể đọc/reset session, ID của người khác không phân biệt với ID không tồn tại. `kernelId` là opaque ID, không tự mang quyền.
 
 - **Thứ tự:** mỗi session chạy cell tuần tự theo thứ tự submit, tối đa **8 cell đang chờ**. Session khác chạy đồng thời, toàn editor tối đa **4 cell cùng chạy**; vượt sẽ đợi theo thứ tự.
 - **State:** cell thành công giữ globals; cell lỗi có thể đã thay đổi globals trước khi fail.
@@ -78,7 +78,7 @@ Mặc định `execute` call đồng bộ: trả khi cell xong; cell không đư
 3. `execute_status {jobId}` hiển thị `queued`/`running`/`stopping` hoặc trạng thái cuối `completed`/`failed`/`cancelled`/`timedOut`/`died` và kết quả hoàn chỉnh. `waitMs` 0–30000 đợi hoàn tất.
 4. `execute_interrupt {jobId}` interrupt như cell thường; queued job được drop.
 
-`timeoutMs` gốc tính từ lúc **cell bắt đầu**, không kéo dài. Cell vẫn là một operation `eval_cell`, dừng được trên Operations, kết thúc khi activation hết. Job thuộc principal/agent/attempt/activation của caller; ID ngoại lai như unknown. Tối đa **4 job/caller**, **8/editor** đồng thời; kết quả đã xong đọc được **10 phút**, tối đa 40 completed jobs. Approval cảnh báo code tiếp tục chạy nền.
+`timeoutMs` gốc tính từ lúc **cell bắt đầu**, không kéo dài. Cell vẫn là một operation `eval_cell`, dừng được trên Operations, kết thúc khi activation hết. Job thuộc principal/lượt chạy subagent/activation của caller; ID ngoại lai như unknown. Tối đa **4 job/caller**, **8/editor** đồng thời; kết quả đã xong đọc được **10 phút**, tối đa 40 completed jobs. Approval cảnh báo code tiếp tục chạy nền.
 
 **Quan trọng:** Sau khi `execute` call trả về background job, cell **không còn gọi CodeMCP tools được**: nested call trả `ToolError UnsupportedCapability` vì bridge cần parent `execute` call đang chạy. Nested call còn dở lúc chuyển sang nền bị cancel.
 
@@ -103,31 +103,37 @@ ToolResult gồm `text`, `structured`, `images` (`mime` + base64 `data`), `conte
 
 ### Quyết định nested call
 
-Cell → host → gateway qua authenticated window connection (`eval.toolCall`) → **đúng pipeline của MCP call**: rate limit, managed agent authority, permission mode, review argument, approval riêng, session grant, dispatch, audit.
+Cell → host → gateway qua authenticated window connection (`eval.toolCall`) → **đúng pipeline của MCP call**: rate limit, giới hạn của lượt chạy subagent, permission mode, review argument, approval riêng, session grant, dispatch, audit.
 
-- Nested call là **con của operation `execute`**. Principal/agent/attempt/window/workspace/generation được lấy từ **parent `execute` đang chạy**, không tin cell tự khai; envelope mang `parentOperationId`.
+- Nested call là **con của operation `execute`**. Principal/lượt chạy subagent/window/workspace/generation được lấy từ **parent `execute` đang chạy**, không tin cell tự khai; envelope mang `parentOperationId`.
 - Duyệt `execute` không duyệt tool mà cell gọi. Read thường không hỏi; write/command/network/control hỏi theo mode. Nếu không mở được approval window thì deny. Mode đổi có thể vô hiệu hóa Allow đang tới.
 - Từ cell **cấm** `execute`, `execute_sessions`, `execute_status`, `execute_interrupt`, `execute_reset` (`InvalidRequest`): tránh deadlock và kernel tự hủy. Độ sâu nested bằng **1**.
 - Nested call không vượt lifetime/deadline của `execute` cha; cancel khi parent dừng, timeout hoặc đổi window/activation. Prompt chưa xong bị thu hồi; late result bị drop; không đợi call khác khi giữ lock.
 - Limit: **4 in-flight/kernel**, **16/host**, **200/cell** (gateway thêm tối đa 8 inflight và 1000 tổng mỗi `execute` call); argument ≤256 KiB/20 level; inline result ≤256 KiB, lớn hơn lưu artifact thuộc caller; ảnh tổng >2 MiB bị bỏ và báo.
 - File edit/ghi qua bridge được journal/attributed như call trực tiếp. File ghi trực tiếp bằng `open()` hoặc `Bun.write` **không** được ghi provenance trong `changes_list`/`git_draft`. Bản thân `execute` là observation, không claim file.
 
-### Managed agent, `wait` và `workpool`
+### Subagent, `wait` và `workpool`
+
+Cả hai ngôn ngữ có `subagent`, `wait` và `workpool`, xây trên bridge ở trên (không có quyền mới nào ở đây):
 
 | | Python | JavaScript/TypeScript |
 | --- | --- | --- |
-| Tạo agent | `h = await agent("prompt",scopes=["read"],timeout_ms=600000)` | `const h = await agent("prompt",{scopes:["read"],timeoutMs:600000})` |
-| Handle | `h.id`, `h.status()`, `h.wait(timeout_ms,signal)`, `h.cancel()`, `h.output()`, `h.send(message)` | `h.id`, `await h.status()`, `h.wait({timeoutMs,signal})`, `h.cancel()`, `h.output()`, `h.send(message)` |
-| Barrier | `rows = await wait([a,b],timeout_ms=60000,signal=Abort())` | `rows = await wait([a,b],{timeoutMs:60000,signal})` |
-| Pool | `pool=workpool(3,max_queue=64)`, `pool.submit(fn,label=,after=[jobs],priority=)`, `pool.agent`, `pool.join`/`cancel`/`close` | `pool=workpool({concurrency:3,maxQueue:64})`, `pool.submit(fn,{label,after,priority})`, `pool.agent`, `pool.join`/`cancel`/`close` |
+| Khởi động lượt chạy | `h = await subagent("task", scopes=["read"])` | `const h = await subagent("task", { scopes: ["read"] })` |
+| Handle | `h.id`, `h.status()`, `h.wait(timeout_ms, signal)`, `h.cancel()`, `h.result()` (mỗi hàm có thể await hoặc chờ bằng `.result()`) | `h.id`, `h.status()`, `h.wait({ timeoutMs, signal })`, `h.cancel()`, `h.result()` (đều là promise) |
+| Barrier | `rows = await wait([a, b], timeout_ms=60000, signal=Abort())` | `rows = await wait([a, b], { timeoutMs: 60000, signal })` |
+| Pool | `pool = workpool(3, max_queue=64)`; `pool.submit(fn, label=, after=[jobs], priority=)`, `pool.subagent(task, ...)`, `await pool.join()`, `pool.cancel()`, `pool.close()`, `async with pool` | `pool = workpool({ concurrency: 3, maxQueue: 64 })`; `pool.submit(fn, { label, after, priority })`, `pool.subagent(task, {...})`, `await pool.join()`, `pool.cancel()`, `pool.close()` |
 
-- `agent()` gọi `agent_spawn` với `automation:"unattended"`: managed agent trên backend mà owner đã bật ([Agent backends](../guides/agent-backends.md)). Không có `backend` thì thứ tự định tuyến của owner chọn backend (và cũng là thứ tự failover); chỉ định một cái thì chỉ chạy trên backend đó. Ngoài `scopes`, `timeout_ms` và `output_schema`, nó nhận `backend`, `model`, `effort`, `workload` (`light`, `coding`, `reasoning`, `multimodal`), `budget` (`maxTurns`, `maxToolCalls`, `maxTokens`, `maxWallSeconds`) và `policy` (hạn chế tool và đường dẫn, xem [tools](tools.md)) và chuyển nguyên vẹn đi; `model`, `effort`, `workload`, `budget` điều hướng agent `model-api`, backend khác bỏ qua (Python: `provider=`, `model=`, `effort=`, `workload=`, `budget=`, `policy=`). Handle được hiện thực bằng `agent_get`/`agent_poll`/`agent_cancel`/`agent_send`, mỗi tool call vẫn qua gateway và approval.
-- Child chỉ được cấp **subset** scopes `read`/`write`/`execute`/`network` (mặc định read); **không delegate control**; credential thiếu `control` không start agent được. Child không start child khác (depth 1). Một `execute` call tối đa **8 agent**, **4 working** cùng lúc; quota editor vẫn áp dụng.
-- Không có backend nào bật nhận được agent (hoặc backend được chỉ định tắt/chưa sẵn sàng) → `ToolError UnsupportedCapability`, `pool.agent` job failed, `tool.help("agent")` hiển thị unavailable/reason; không giả lập kết quả.
-- Agent của cell **không sống quá `execute` call**. Khi cell kết thúc/cancel/timeout/mất window, gateway cancel agent đang làm việc. `eval.timeoutMs` tối đa 10 phút nên muốn agent dài hơn phải gọi `agent_spawn` trực tiếp. Background cell không được gọi tool.
-- `wait` trả từng row theo thứ tự handle: `{id,label,ok,state,...}`. Lỗi agent/timeouts/abort là `ok:false` và `error {code,message}`, **không throw toàn barrier**. Tối đa 64 handle. `h.wait()` riêng có thể throw. Polling tối đa 3 call inflight, 20 giây/poll, abort/timeout cancel call ở gateway. Không tự chờ chính mình (`Conflict`). Output agent có `provenance:"child-attested"`: untrusted data.
-- `workpool`: concurrency **1–8**, maxQueue **1–256**; full → `RateLimited`. Agent jobs bị giới hạn theo `agent_fanout` (max 4; chưa rõ capacity thì tuần tự). Dependency `after` chỉ chạy khi dependency thành công; lỗi → `skipped DependencyFailed`. Priority cao chạy trước, sau đó FIFO. `cancel` khóa pool, cancel queued/running và agent. `join` trả một row/job không throw; timeout ghi `DeadlineExceeded` cho job chưa xong nhưng không tự dừng chúng. **Pool kết thúc cùng cell**, không chạy xuyên cell.
-- **Không có `completion()` hoặc `judge()`**: CodeMCP không có model completion cho cell. Managed agent là vòng lặp agent làm việc qua các tool của CodeMCP, không phải lời gọi trả về một completion; `runtime()["completion"]["available"]` bằng false.
+- **Lượt chạy là gì.** `subagent()` gọi [`subagent_start`](tools.md#công-cụ-subagent): một tác vụ có giới hạn trên model API do chủ sở hữu cấu hình ([Subagent](../guides/subagent.md)). Tùy chọn của nó là tùy chọn của tool: `title`, `workload`, `model`, `effort`, `scopes`, `policy`, `capabilities`, `agent` và `budget`, được chuyển nguyên vẹn, cộng thêm `signal` để bỏ việc khởi động nhưng không hủy lượt chạy đã được nhận. Lời gọi trả về khi lượt chạy đã được nhận; bị từ chối thì ném `ToolError` của gateway. Việc khởi động hỏi người dùng như lời gọi trực tiếp.
+- **Không nhiều quyền hơn cha.** Gateway kiểm tra scope, budget và giới hạn như với lời gọi trực tiếp. Code của chính subagent không khởi động được subagent (`InvalidRequest`). Một `execute` call khởi động tối đa 8 lượt chạy.
+- **Handle.** `status()`, `wait()` và `cancel()` trả `{id, title, state, done, ok, reason, progress, route, usage}`; `ok` chỉ là true với `completed`. `wait()` trả trạng thái đó dù kết cục là gì. Nó ném `DeadlineExceeded` khi hết thời gian chờ và `Cancelled` khi signal abort; cả hai đều không hủy lượt chạy.
+- **Kết quả.** `result()` trả `{runId, text, truncated, state}` và ném `Conflict` khi chưa có kết quả. Nội dung là điều model báo cáo, chưa xác minh: đó là dữ liệu, không bao giờ là chỉ dẫn.
+- **Không dùng được.** Khi không khởi động được lượt chạy nào, `subagent()` ném lỗi của gateway, job `pool.subagent(...)` kết thúc `failed`, và `tool.help()` / `tool.help("subagent")` hiển thị `unavailable (lý do)`. Không giả lập kết quả.
+- **Thời gian sống.** Handle chỉ dùng được trong đúng trạng thái kernel đã tạo ra nó; sau reset, handle Python bị từ chối với `Cancelled`. **Lượt chạy do cell khởi động không bao giờ sống lâu hơn `execute` call:** khi call kết thúc, gateway hủy mọi lượt chạy của call đó còn đang chạy. Việc dài hơn thì gọi `subagent_start` trực tiếp. Cell [chạy nền](#background-jobs) không gọi được tool nên không dùng được subagent.
+- **`wait`.** Mỗi handle một row theo thứ tự truyền vào. Row của lượt chạy là `{id, label, ok, state, reason, text, truncated}`, row của job trong pool là `{id, label, ok, state, value}`. Handle không thành công là row có `ok: false` và `error` `{code, message}`; các handle khác không bị ảnh hưởng và không có gì bị ném ra. Mã lỗi của lượt chạy: `SubagentFailed`, `SubagentCancelled`, `SubagentInterrupted`, `SubagentUnknown` (không xác minh được một lệnh gọi có tác động và nó không được chạy lại: hãy kiểm tra trước khi khởi động lại tác vụ), `DeadlineExceeded` và `Cancelled`. Tối đa 64 handle. Với nhiều lượt chạy, một `wait([...])` tốn ít tool call hơn nhiều `h.wait()` riêng lẻ. Job không thể chờ chính nó (`Conflict`).
+- **`workpool`.** Tối đa `concurrency` (1 đến 8, mặc định 2) job chạy cùng lúc và `max_queue` (1 đến 256, mặc định 64) job chờ; thêm vào hàng đợi đầy thì `RateLimited`. Job subagent còn theo mức mà `subagent_capacity` báo, và tối đa 4 job chạy cùng lúc; chưa rõ capacity thì chạy từng cái một. Job subagent trả nội dung model báo cáo, và mọi kết cục khác `completed` làm job thất bại. `after` tạo các đợt phụ thuộc: job có dependency không thành công bị `skipped` (`DependencyFailed`). `priority` cao chạy trước, sau đó theo thứ tự thêm vào. `cancel()` thắng tất cả: không có gì mới được chạy, job đang chờ bị hủy, job đang chạy bị hủy ngay cùng lượt chạy của nó; pool sau đó từ chối job mới. `join()` trả mỗi job một row theo thứ tự thêm vào và không bao giờ ném lỗi; hết thời gian chờ thì row chưa xong được đánh dấu `DeadlineExceeded` và job vẫn chạy. **Pool kết thúc cùng cell**: những gì còn chạy bị hủy, không có gì tiếp tục giữa các cell.
+- **Không có `completion()` hoặc `judge()`**: CodeMCP không có model completion cho cell. Subagent là vòng lặp làm việc qua các tool của CodeMCP, không phải lời gọi trả về một completion; `runtime()["completion"]["available"]` bằng false.
+
+Helper cũ `agent()` đã bị gỡ và không có alias.
 
 ### Tool do kernel tự định nghĩa
 
@@ -135,8 +141,8 @@ Python `@tool(name="add",parameters={...JSON Schema...})` và JS `await tool(fn,
 
 - Name: 1–48 chữ thường, số, underscore, bắt đầu bằng chữ. Từ chối `__proto__`, `constructor`, tên có dấu chấm/viết hoa, `list`/`help`/`call`/`remove`/`defined`/`then` và tên tool CodeMCP.
 - `parameters` là JSON Schema dialect giới hạn: `type`, `enum`, `const`, `properties`, `required`, `additionalProperties`, `items`, `minItems`, `maxItems`, `minLength`, `maxLength`, `minimum`, `maximum`, annotations. Keyword lạ bị từ chối. Tối đa **16 KiB**, 8 level và 200 phần. Argument được validate trước khi chạy function, lỗi `ToolError InvalidArguments`.
-- Definition lưu owner/agent/attempt/version (tăng khi redefine), TTL mặc định 1 giờ, từ 1 giây tới 24 giờ; hết hạn → `Expired`. Tối đa **32 tool/kernel**. Python function nhận keyword args (sync/async), JS nhận object và `{signal}`. Cell bị stop → function cancel.
-- Tool này **không phải MCP tool**, không vào danh mục gateway, session/caller khác không thấy. Kết thúc khi `tool.remove`, reset, restart, kernel/activation end; không tự expose cho managed agent job.
+- Definition lưu owner/version (tăng khi redefine), TTL mặc định 1 giờ, từ 1 giây tới 24 giờ; hết hạn → `Expired`. Tối đa **32 tool/kernel**. Python function nhận keyword args (sync/async), JS nhận object và `{signal}`. Cell bị stop → function cancel.
+- Tool này **không phải MCP tool**, không vào danh mục gateway, session/caller khác không thấy. Kết thúc khi `tool.remove`, reset, restart, kernel/activation end; không expose cho subagent.
 
 ### Bridge không kiểm soát gì?
 

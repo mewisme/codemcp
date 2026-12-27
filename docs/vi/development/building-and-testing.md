@@ -18,7 +18,7 @@
 
 | Đường dẫn | Thành phần |
 | --- | --- |
-| `crates/` | Rust workspace: `protocol`, `mcp`, `coordinator` (lease/journal), `gateway`, `native-workspace` (NAPI), `openai-tunnel`, `cf-tunnel` (connector nhúng, có `mock-edge`), `cloudflare` (Access JWT), `oauth`, `browser`, `agents`, `memory`, `ast`, `edit`, `diff`, `vcs`… |
+| `crates/` | Rust workspace: `protocol`, `mcp`, `coordinator` (lease/journal), `gateway`, `native-workspace` (NAPI), `openai-tunnel`, `cf-tunnel` (connector nhúng, có `mock-edge`), `cloudflare` (Access JWT), `oauth`, `browser`, `llm-api` (giao thức model), `agent-runtime` (vòng lặp của subagent), `memory`, `ast`, `edit`, `diff`, `vcs`… |
 | `extensions/codemcp` | Một VS Code extension; `src/ui`, `src/workspace`, `webview/`, `l10n/` |
 | `packages/protocol` | Giao thức TypeScript tương ứng Rust |
 | `integration-tests` | Test end-to-end Vitest, host VS Code thật, smoke, remote runner, visual capture |
@@ -75,7 +75,7 @@ là của bạn. Cần extension phụ `integration-tests/dev-control` (`codemcp
 node scripts/dev-ctl.mjs install-helper      # một lần: đóng gói + cài helper, tạo cờ `enabled`; reload cửa sổ một lần
 node scripts/dev-ctl.mjs windows             # các cửa sổ đang sống và thư mục của chúng
 node scripts/dev-ctl.mjs activate --open     # activate cửa sổ của --folder (mặc định: cwd); chưa có cửa sổ thì mở mới
-node scripts/dev-ctl.mjs reload [--force]    # từ chối khi còn eval session hoặc agent đang chạy, trừ khi có --force
+node scripts/dev-ctl.mjs reload [--force]    # từ chối khi còn eval session hoặc subagent đang chạy, trừ khi có --force
 node scripts/dev-ctl.mjs cycle [--skip-build] # build debug + package, dừng gateway, cài VSIX, reload, activate, kiểm chứng
 node scripts/dev-ctl.mjs disable             # helper trở lại trạng thái im lặng (xóa cờ)
 ```
@@ -89,13 +89,13 @@ approval. Việc kiểm chứng đi qua loopback MCP của gateway nên endpoint
 
 ## Browser dành cho phát triển
 
-Camoufox là engine trình duyệt duy nhất, cho phát triển lẫn live test. Test thủ công với ChatGPT/Gemini dùng lại một profile Camoufox có giao diện mà **người dùng tự đăng nhập** một lần (Browser hub hoặc Agent backends). Không script đăng nhập, không đọc, in hoặc commit cookies/token. `<repo>/.local/chrome/` chỉ là phần còn lại của đường Chrome đã bị gỡ; không gì đọc hay xóa nó.
+Camoufox là engine trình duyệt duy nhất, cho phát triển lẫn live test. Không script đăng nhập, không đọc, in hoặc commit cookies/token. `<repo>/.local/chrome/` chỉ là phần còn lại của đường Chrome đã bị gỡ; không gì đọc hay xóa nó.
 
 Các harness cần Camoufox (`integration-tests/visual/*.mjs`, `integration-tests/run.mjs`, test live của Asset Manager) giữ archive đã xác minh tại `<repo>/.local/camoufox-cache/` (gitignored; đổi bằng `CODEMCP_ASSET_CACHE`), nên chỉ lần chạy đầu phải tải. Asset Manager băm archive trong cache và so với digest GitHub công bố trước khi cài. Biến này không được đặt trong production.
 
 ### Kiểm tra live thủ công
 
-`scripts/live-oauth.mjs <https-origin>` chạy OAuth client với dynamic registration và PKCE đến HTTPS MCP origin thật, chỉ in output đã làm sạch; bạn phải duyệt consent trong editor. `scripts/live-managed.mjs` kết nối local endpoint của gateway đang chạy để test managed agent. Không chạy các script này trong CI.
+`scripts/live-oauth.mjs <https-origin>` chạy OAuth client với dynamic registration và PKCE đến HTTPS MCP origin thật, chỉ in output đã làm sạch; bạn phải duyệt consent trong editor. Không chạy script này trong CI.
 
 ## Cache build của Cargo
 

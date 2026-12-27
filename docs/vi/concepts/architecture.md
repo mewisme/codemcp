@@ -11,7 +11,7 @@ flowchart TB
     GW["Rust gateway<br/>MCP, policy, approval, trace, tunnels"]
     UI["Extension UI<br/>IPC client, approval, Control Center"]
     WS["Extension workspace<br/>tool catalogue, file access, editor API"]
-    NM["Native module NAPI<br/>edit, AST, Git, memory, agent"]
+    NM["Native module NAPI<br/>edit, AST, Git, memory"]
     GW <-->|"IPC named pipe / 0600 socket, token, window id"| UI
     UI -->|"typed envelope trong process"| WS
     WS --- NM
@@ -22,11 +22,11 @@ flowchart TB
 
 | Thành phần | Trách nhiệm | Source |
 | --- | --- | --- |
-| Gateway | Xác thực caller, giao thức MCP, bind request với workspace lease, review, permission mode, approval, rate limit, audit; điều phối extension; quản lý tunnel, browser session và provider profiles | `crates/gateway`, `crates/mcp`, `crates/coordinator` |
+| Gateway | Xác thực caller, giao thức MCP, bind request với workspace lease, review, permission mode, approval, rate limit, audit; điều phối extension; quản lý tunnel, browser session và profile, model endpoint và lượt chạy [subagent](../guides/subagent.md) | `crates/gateway`, `crates/mcp`, `crates/coordinator` |
 | Tunnel và OAuth | OpenAI Secure MCP Tunnel, Cloudflare connector nhúng, xác minh Access JWT, OAuth 2.1 authorization/resource server | `crates/openai-tunnel`, `crates/cf-tunnel`, `crates/cloudflare`, `crates/oauth` |
 | UI side | IPC client của gateway, trang approval/consent, giám sát gateway, sidebar và Control Center | `extensions/codemcp/src/ui` |
 | Workspace side | Thực thi tool call đã duyệt qua VS Code API/native module, kiểm tra generation | `extensions/codemcp/src/workspace` |
-| Native module | Verified edit, anchor, AST search, Git commit plan, SQLite memory, chat-task engine | `crates/native-workspace` và `edit`, `ast`, `diff`, `vcs`, `memory`, `agents` |
+| Native module | Verified edit, anchor, AST search, Git commit plan, SQLite memory | `crates/native-workspace` và `edit`, `ast`, `diff`, `vcs`, `memory` |
 
 ## Luồng tool call
 

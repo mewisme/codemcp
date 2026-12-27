@@ -18,7 +18,7 @@
 
 | Path | Contents |
 | --- | --- |
-| `crates/` | Rust workspace: `protocol`, `mcp` (dispatcher), `coordinator` (lease and journal), `gateway`, `native-workspace` (NAPI module), `openai-tunnel`, `cf-tunnel` (embedded Cloudflare connector, `mock-edge` feature for tests), `cloudflare` (Access JWT verification), `oauth`, `browser`, `agents`, `memory`, `ast`, `edit`, `diff`, `vcs` and more |
+| `crates/` | Rust workspace: `protocol`, `mcp` (dispatcher), `coordinator` (lease and journal), `gateway`, `native-workspace` (NAPI module), `openai-tunnel`, `cf-tunnel` (embedded Cloudflare connector, `mock-edge` feature for tests), `cloudflare` (Access JWT verification), `oauth`, `browser`, `llm-api` (model protocols), `agent-runtime` (the loop of a subagent), `memory`, `ast`, `edit`, `diff`, `vcs` and more |
 | `extensions/codemcp` | The VS Code extension: `src/ui` (UI side), `src/workspace` (workspace side and tool catalogue), `webview/`, `l10n/` |
 | `packages/protocol` | TypeScript twin of the protocol crate |
 | `integration-tests` | End-to-end vitest suites, real VS Code host suites, smoke and remote runners, visual capture |
@@ -76,15 +76,15 @@ Rules for tests:
 ## Dev loop in your own Stable (agent-driven reload)
 
 `scripts/dev-ctl.mjs` lets a script (or the coding agent) build, install, reload a real VS Code window and make its
-workspace the active CodeMCP workspace without anybody clicking. It uses your real Stable, so settings, SecretStorage and
-provider sign-ins are the real ones. It needs a helper extension, `integration-tests/dev-control` (`codemcp-dev.dev-control`),
+workspace the active CodeMCP workspace without anybody clicking. It uses your real Stable, so settings and SecretStorage
+are the real ones. It needs a helper extension, `integration-tests/dev-control` (`codemcp-dev.dev-control`),
 that is **never packaged** (`scripts/vsix-policy.mjs` fails `verify:vsix` on it).
 
 ```sh
 node scripts/dev-ctl.mjs install-helper      # once: packages + installs the helper, creates the `enabled` flag; reload the window once
 node scripts/dev-ctl.mjs windows             # live windows and their folders
 node scripts/dev-ctl.mjs activate --open     # activate the window of --folder (default: cwd); opens one when none has that folder
-node scripts/dev-ctl.mjs reload [--force]    # refused while eval sessions or agents run, unless --force
+node scripts/dev-ctl.mjs reload [--force]    # refused while eval sessions or subagents run, unless --force
 node scripts/dev-ctl.mjs cycle [--skip-build] # build debug + package, stop the gateway, install the VSIX, reload, activate, verify
 node scripts/dev-ctl.mjs disable             # helper goes inert (removes the flag)
 ```
@@ -99,9 +99,8 @@ over Remote are not covered.
 
 ## Development browser
 
-Camoufox is the only browser engine, for development and for live tests. Live work against ChatGPT or Gemini reuses one headed
-Camoufox profile that a person signs in to by hand once (Browser hub or Agent backends). Never script a login, and never read, print or commit
-cookies or tokens from that profile. `<repo>/.local/chrome/` is a leftover of the removed Chrome path; nothing reads or deletes it.
+Camoufox is the only browser engine, for development and for live tests. Never script a login, and never read, print or commit
+cookies or tokens from a profile. `<repo>/.local/chrome/` is a leftover of the removed Chrome path; nothing reads or deletes it.
 
 Harnesses that provision Camoufox (`integration-tests/visual/*.mjs`, `integration-tests/run.mjs`, the live Asset Manager test) keep the verified
 archive in `<repo>/.local/camoufox-cache/` (gitignored; override with `CODEMCP_ASSET_CACHE`), so only the first run downloads it. The Asset
@@ -109,7 +108,7 @@ Manager hashes a cached archive against the digest GitHub published before it in
 
 ### Manual live checks
 
-`scripts/live-oauth.mjs <https-origin>` runs a generic OAuth client (dynamic registration and PKCE) against a real HTTPS MCP origin and prints sanitized results only; you approve the consent in the editor. `scripts/live-managed.mjs` talks to a running gateway's local endpoint to exercise a managed agent. Neither runs in CI.
+`scripts/live-oauth.mjs <https-origin>` runs a generic OAuth client (dynamic registration and PKCE) against a real HTTPS MCP origin and prints sanitized results only; you approve the consent in the editor. It does not run in CI.
 
 ## Cargo build cache
 

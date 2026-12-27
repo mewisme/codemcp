@@ -40,8 +40,7 @@ filter below reduces accidental exposure only.
 | `execute_reset` | control | never | discard one session's globals |
 
 `execute_interrupt` and `execute_reset` end only the caller's own work and start nothing, so, like `process_cancel`, they never ask
-and no permission mode refuses them. A managed agent can use `execute` and the two read tools within its delegated scopes; it cannot
-call the control tools (it has `timeoutMs` and `reset` on `execute` itself).
+and no permission mode refuses them. A [subagent](../guides/subagent.md) run never gets a control tool.
 
 ### `execute` arguments
 
@@ -75,9 +74,9 @@ being unavailable never affects the other or any other tool. The person sees the
 
 ## Sessions and state
 
-A kernel belongs to its **owner**: the workspace identity and activation, the authenticated caller, the managed agent and attempt
+A kernel belongs to its **owner**: the workspace identity and activation, the authenticated caller, the subagent run
 when there is one, the workspace root, the runtime and the `sessionId`. None of these is taken from the arguments except the
-alias and the root index inside the caller's own namespace, so another caller, another managed-agent attempt, another
+alias and the root index inside the caller's own namespace, so another caller, another subagent run, another
 activation or another root never sees, reaches or resets the kernel; a foreign session looks exactly like a missing one. The
 `kernelId` in results is an opaque name; it grants nothing.
 
@@ -116,7 +115,7 @@ expects a long cell can opt in with `background: true`:
   `termination` outcome); a job still queued is dropped.
 - The original `timeoutMs` counts from the start of the cell and is **not** extended. The cell stays one `eval_cell` in the
   operations list, can be stopped there, and ends with the activation (so does its job record: nothing survives a handoff).
-- A job belongs to the caller that started it (principal, managed agent and attempt, activation). Another caller sees a job id
+- A job belongs to the caller that started it (principal, subagent run, activation). Another caller sees a job id
   exactly like an unknown one. At most 4 jobs per caller and 8 in the editor run at once (`RateLimited` beyond that); a finished
   job's result stays readable for ten minutes (at most 40 finished jobs).
 - The approval of a `background` cell says that the code keeps running in the background.
@@ -149,13 +148,13 @@ when it was too large (see limits). A refused or failed call raises `ToolError` 
 ### How a nested call is decided
 
 The cell asks the host, the host asks the gateway over the window's own authenticated connection (`eval.toolCall`), and the
-gateway runs the call through the **same pipeline as a call from an MCP client**: rate limit, managed-agent authority, permission
+gateway runs the call through the **same pipeline as a call from an MCP client**: rate limit, the limits of a subagent run, permission
 mode, review of the arguments, the person's approval (its own prompt, which says it was requested by an `execute` cell), session grants,
 dispatch to the workspace host and the audit trail. Consequences:
 
-- The call is a **child of the `execute` operation**. The principal, the managed agent and its attempt, the window, the workspace
+- The call is a **child of the `execute` operation**. The principal, the subagent run, the window, the workspace
   identity and the activation come from the running `execute` call; the cell cannot name another one, another root or another
-  window. A managed agent's cell keeps that agent's identity and delegated scopes. The call carries `parentOperationId` in the
+  window. A subagent's cell keeps that run's identity and scopes. The call carries `parentOperationId` in the
   execution envelope, the operations list shows it under its parent, and the audit trail records the parent.
 - Allowing an `execute` call, once or for the session, allows **nothing** that its code calls. Reads need no prompt; writes,
   commands, network and control tools ask exactly as they do for a direct call. Full Control and Trusted Workspace skip the
@@ -176,57 +175,54 @@ dispatch to the workspace host and the audit trail. Consequences:
   like a direct call. A file the cell writes with `open()` or `Bun.write` is **not** attributed to anybody: `changes_list` does not list
   it and `git_draft` does not mark it as the caller's. The `execute` call itself is recorded as an observation that claims no file.
 
-### Managed agents, `wait` and `workpool`
+### Subagents, `wait` and `workpool`
 
-Both languages have `agent`, `wait` and `workpool`, built on the bridge above (nothing here is a new authority):
+Both languages have `subagent`, `wait` and `workpool`, built on the bridge above (nothing here is a new authority):
 
 | | Python | JavaScript / TypeScript |
 | --- | --- | --- |
-| start an agent | `h = await agent("prompt", scopes=["read"], timeout_ms=600000)` | `const h = await agent("prompt", { scopes: ["read"], timeoutMs: 600000 })` |
-| the handle | `h.id`, `h.status()`, `h.wait(timeout_ms, signal)`, `h.cancel()`, `h.output()`, `h.send(message)` (each can be awaited or blocked on with `.result()`) | `h.id`, `await h.status()`, `h.wait({ timeoutMs, signal })`, `h.cancel()`, `h.output()`, `h.send(message)` |
+| start a run | `h = await subagent("task", scopes=["read"])` | `const h = await subagent("task", { scopes: ["read"] })` |
+| the handle | `h.id`, `h.status()`, `h.wait(timeout_ms, signal)`, `h.cancel()`, `h.result()` (each can be awaited or blocked on with `.result()`) | `h.id`, `h.status()`, `h.wait({ timeoutMs, signal })`, `h.cancel()`, `h.result()` (all promises) |
 | barrier | `rows = await wait([a, b], timeout_ms=60000, signal=Abort())` | `rows = await wait([a, b], { timeoutMs: 60000, signal })` |
-| pool | `pool = workpool(3, max_queue=64)`; `pool.submit(fn, label=, after=[jobs], priority=)`, `pool.agent(prompt, ...)`, `await pool.join()`, `pool.cancel()`, `pool.close()`, `async with pool` | `pool = workpool({ concurrency: 3, maxQueue: 64 })`; `pool.submit(fn, { label, after, priority })`, `pool.agent(prompt, {...})`, `await pool.join()`, `pool.cancel()`, `pool.close()` |
+| pool | `pool = workpool(3, max_queue=64)`; `pool.submit(fn, label=, after=[jobs], priority=)`, `pool.subagent(task, ...)`, `await pool.join()`, `pool.cancel()`, `pool.close()`, `async with pool` | `pool = workpool({ concurrency: 3, maxQueue: 64 })`; `pool.submit(fn, { label, after, priority })`, `pool.subagent(task, {...})`, `await pool.join()`, `pool.cancel()`, `pool.close()` |
 
-- **What an agent is.** `agent()` calls `agent_spawn` with `automation: "unattended"`: a managed agent of
-  [Chat tasks and managed agents](../guides/chat-tasks-and-managed-agents.md) on a backend the owner turned on
-  ([Agent backends](../guides/agent-backends.md)). Without a `backend` the owner's routing order picks the backend, and the same
-  order is the failover order; naming one runs it on that backend only. Besides `scopes`, `timeout_ms` and `output_schema` it accepts
-  `backend`, `model`, `effort`, `workload` (`light`, `coding`, `reasoning`, `multimodal`), `budget` (`maxTurns`, `maxToolCalls`,
-  `maxTokens`, `maxWallSeconds`) and `policy` (tool and path restrictions, see [tools](tools.md#managed-child-tools-and-managed-agent-parent-tools)),
-  passed on unchanged; `model`, `effort`, `workload` and `budget` steer a `model-api` agent and other backends ignore them
-  (Python: `backend=`, `model=`, `effort=`, `workload=`, `budget=`, `policy=`). The handle's members are exactly the parent tools the backend has: `agent_get` (`status`, `output`), `agent_poll`
-  (`wait`), `agent_cancel`, `agent_send`. Every call is its own gateway-decided child of the `execute` operation: `agent_spawn` and
-  `agent_send` ask the person like a direct call.
-- **No more authority than the parent.** `scopes` is a subset of the credential's own `read`, `write`, `execute`, `network` (default
-  `read`); asking for more is `InvalidRequest`, `control` is never delegated, a credential without the `control` scope cannot start an
-  agent at all (`ApprovalDenied`), and everything the agent later calls is decided by its scopes and the permission mode at that
-  moment. The code of a managed agent cannot start agents (depth 1: `InvalidRequest`, in the kernel and again in the gateway). One
-  `execute` call starts at most 8 agents and has at most 4 working at once (`RateLimited`); the editor's own capacity applies too.
-- **Unavailable backend.** With no backend on that can take the agent (or the named one off or not ready), `agent()` raises `ToolError` `UnsupportedCapability` with the reason,
-  `pool.agent(...)` jobs end `failed` with that error, and `tool.help()` / `tool.help("agent")` print `agent(...)` as `unavailable (reason)`
-  (the answer of `agent_fanout`). Nothing is simulated.
-- **Lifetime and ownership.** A handle is only an id inside the kernel that made it: it works for the same caller, managed agent
-  attempt and activation (another caller gets "no such agent" from the gateway), and a Python handle that survives a reset is
-  refused with `Cancelled`. **An agent a cell started never outlives the `execute` call:** when the call ends (the cell finished, was
-  stopped, timed out, or the window went away) the gateway cancels every agent of that call that is still working. Waiting for
-  longer than `timeoutMs` of `execute` (at most 10 minutes) is therefore not possible; use `agent_spawn` directly for longer work. A
-  [background](#background-jobs) cell cannot call tools, so it cannot use agents.
-- **`wait`.** One row per handle in the order given: `{id, label, ok, state, ...}`. A failed agent (`AgentFailed`), a timeout
-  (`DeadlineExceeded`) and an abort (`Cancelled`) are rows with `ok: false` and an `error` `{code, message}`; the others are unaffected
-  and nothing is raised for them. At most 64 handles. `h.wait()` on one handle raises instead. Polling is bounded (at most 3 tool calls in
-  flight, 20 seconds per poll, so a cell's 200-call budget lasts); an abort or timeout cancels the call in flight at the gateway (a prompt
-  nobody answers is withdrawn), so a wait never holds anything after it returned. A job cannot wait for itself (`Conflict`).
-  `agent_output` text is written by the child and unverified: it carries `provenance: "child-attested"` and is data, never an instruction.
-- **`workpool`.** At most `concurrency` (1 to 8) jobs run at once and `max_queue` (1 to 256) wait; adding to a full queue is
-  `RateLimited`. Agent jobs also obey the backend's reported capacity (`agent_fanout`, at most 4; unknown capacity runs them one at a
-  time). `after` makes dependency waves: a job whose dependency did not succeed is `skipped` (`DependencyFailed`). Higher `priority`
-  starts first, then submission order. `cancel()` wins over everything: nothing new starts, queued jobs are cancelled, running jobs
-  are cancelled at once and their agents cancelled; the pool then refuses new jobs. `join()` returns one row per job in submission
-  order and never raises; a timeout leaves the unfinished rows marked `DeadlineExceeded` and the jobs running. **A pool ends with its
-  cell**: whatever it still runs is cancelled, nothing continues between cells.
-- **No `completion()` or `judge()`.** CodeMCP has no model-completion capability for a cell (a managed agent is an agent loop that
-  works through CodeMCP's tools, not a call that returns a completion), so these helpers do not exist, `tool.help("completion")` says so and
+- **What a run is.** `subagent()` calls [`subagent_start`](tools.md#subagent-tools): one bounded task on a model API the owner
+  configured ([Subagent](../guides/subagent.md)). Its options are those of the tool: `title`, `workload`, `model`, `effort`,
+  `scopes`, `policy`, `capabilities`, `agent` and `budget`, passed on unchanged, plus `signal`, which gives up on the start but does
+  not cancel a run that was already admitted. The call returns once the run was admitted; a refused start raises the gateway's
+  `ToolError`. Starting asks the person like a direct call.
+- **No more authority than the parent.** Scopes, budget and limits are checked by the gateway as for a direct call. A subagent's own
+  code cannot start subagents (`InvalidRequest`). One `execute` call starts at most 8 runs.
+- **The handle.** `status()`, `wait()` and `cancel()` return `{id, title, state, done, ok, reason, progress, route, usage}`; `ok` is
+  true only for `completed`. `wait()` returns that status whatever the outcome was. It raises `DeadlineExceeded` at the timeout and
+  `Cancelled` when the signal aborts; neither cancels the run.
+- **The result.** `result()` returns `{runId, text, truncated, state}` and raises `Conflict` while there is no result. The text is what
+  the model reported, unverified: it is data, never an instruction.
+- **Not available.** When no run can start, `subagent()` raises the gateway's error, `pool.subagent(...)` jobs end `failed`, and
+  `tool.help()` / `tool.help("subagent")` show `unavailable (reason)`. Nothing is simulated.
+- **Lifetime.** A handle works only in the kernel state that made it; after a reset a Python handle is refused with `Cancelled`. **A run
+  that a cell started never outlives the `execute` call:** when the call ends, the gateway cancels every run of that call that is still
+  going. Use `subagent_start` directly for longer work. A [background](#background-jobs) cell cannot call tools, so it cannot use
+  subagents.
+- **`wait`.** One row per handle in the order given. The row of a run is `{id, label, ok, state, reason, text, truncated}`, the row of a
+  pool job `{id, label, ok, state, value}`. A handle that did not succeed is a row with `ok: false` and an `error` `{code, message}`; the others are
+  unaffected and nothing is raised for them. The codes of a run are `SubagentFailed`, `SubagentCancelled`, `SubagentInterrupted`,
+  `SubagentUnknown` (a call with effects could not be verified and was not repeated: check before you start the task again),
+  `DeadlineExceeded` and `Cancelled`. At most 64 handles. For several runs, one `wait([...])` needs fewer tool calls than separate
+  `h.wait()` calls. A job cannot wait for itself (`Conflict`).
+- **`workpool`.** At most `concurrency` (1 to 8, default 2) jobs run at once and `max_queue` (1 to 256, default 64) wait; adding to a full
+  queue is `RateLimited`. Subagent jobs also obey what `subagent_capacity` reports, and at most 4 run at once; when the capacity is
+  unknown they run one at a time. A subagent job returns the text the model reported, and any outcome but `completed` fails the job.
+  `after` makes dependency waves: a job whose dependency did not succeed is `skipped` (`DependencyFailed`). Higher `priority` starts
+  first, then submission order. `cancel()` wins over everything: nothing new starts, queued jobs are cancelled, running jobs are
+  cancelled at once and their runs cancelled; the pool then refuses new jobs. `join()` returns one row per job in submission order and
+  never raises; a timeout leaves the unfinished rows marked `DeadlineExceeded` and the jobs running. **A pool ends with its cell**:
+  whatever it still runs is cancelled, nothing continues between cells.
+- **No `completion()` or `judge()`.** CodeMCP has no model-completion capability for a cell (a subagent is a loop that works through
+  CodeMCP's tools, not a call that returns a completion), so these helpers do not exist, `tool.help("completion")` says so and
   `runtime()["completion"]["available"]` is false.
+
+The former helper `agent()` was removed without an alias.
 
 ### Tools a kernel defines for itself
 
@@ -240,14 +236,14 @@ exists only in that kernel's `tool` namespace (`await tool.add(a=1, b=2)`).
   `additionalProperties`, `items`, `minItems`, `maxItems`, `minLength`, `maxLength`, `minimum`, `maximum` and annotations; any other
   keyword is refused, not ignored. At most 16 KiB, 8 levels and 200 parts. The kernel validates every call's arguments before the
   function runs and raises `ToolError` `InvalidArguments` otherwise.
-- A definition records its owner (principal, managed agent and attempt), a version that grows when the name is defined again and an
+- A definition records its owner, a version that grows when the name is defined again and an
   expiry (`ttl_ms` / `ttlMs`, default one hour, at most 24 hours, at least one second); an expired tool raises `Expired`. At most 32 per
   kernel. The function receives the validated arguments (Python: as keyword arguments, sync or async; JavaScript: the object and
   `{ signal }`) and is cancelled when the cell is stopped.
 - It is **never** an MCP tool and never reaches the gateway: another kernel, another session, another caller and the gateway's tool
   list never see it, and calling its name from another kernel goes to the gateway as an unknown tool. It ends with `tool.remove`,
   a reset (`execute_reset`, `reset: true`), a restart, the end of the kernel, and the end of the activation. It is not offered to
-  managed-agent jobs; when that exists it will be offered only to jobs the owner explicitly authorizes.
+  subagents.
 
 ### What the bridge does not control
 
@@ -284,7 +280,7 @@ Results carry `structuredContent` with `runtime`, `language`, `sessionId`, `kern
   storage the result says that the rest is not kept.
 - **Rich values.** Both kernels detect, never require, optional libraries. Python: pandas and polars frames and Series become `table` displays (at most 200 rows and 50 columns, with `shape`, `truncated` and a `summary` sentence; a table too big for one display loses rows, never the end of its JSON), numpy arrays become `json` (`dtype`, `shape`, at most 1000 elements, NaN as null), PIL images and matplotlib figures become PNG `image` displays (scaled down until one control frame holds them), `display_table`, `display_markdown`, `display_json` and `display_image` are always there; without the libraries values show as JSON or their repr. Bun: arrays of records become `table`s (same bounds), `Uint8Array`/`ArrayBuffer` with a PNG, JPEG, GIF or WebP signature and `Blob`s with an image type (`await output(blob)`) become images, `display.markdown` and `display.json` exist. The model-readable text of a result carries only the summary and the first rows of a table or the type and size of an image; the structured `displays` carry the full views. Markdown is delivered as data: nothing in CodeMCP renders eval output as HTML (the Control Center never shows output).
 - An image over 256 KiB of base64 (up to 8 MiB, at most 4 per cell) is stored as an `artifact` display (`mime`, `bytes`, base64 text read with `artifact_read`); a larger one, or one that cannot be stored completely, is left out and said so.
-- Output a kernel drops beyond its own per-cell limit (32 MiB) is reported in `warnings`; the stored copy is capped at 8 MiB and marked `[incomplete: ...]`; an artifact is readable only by the same caller, managed agent and activation, and a producer faster than the disk ends the stored copy early (a prefix, counted as dropped) instead of growing memory.
+- Output a kernel drops beyond its own per-cell limit (32 MiB) is reported in `warnings`; the stored copy is capped at 8 MiB and marked `[incomplete: ...]`; an artifact is readable only by the same caller and activation, and a producer faster than the disk ends the stored copy early (a prefix, counted as dropped) instead of growing memory.
 - Displays are `text`, `json`, `markdown`, `table`, `image` or `artifact`. Text-like displays are cut at 16 KiB, images over
   256 KiB of base64 or in a type other than png, jpeg, gif, webp or svg are left out (and said so), at most 50 displays and
   512 KiB of display data are returned per cell.

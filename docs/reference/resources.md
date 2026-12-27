@@ -5,7 +5,7 @@
 CodeMCP exposes read-only data as `codemcp://` references. A reference **names** something; it never grants access. Reading one is
 the same call, with the same checks, as the `resource_read` tool: Read scope, the active workspace and its activation, Workspace
 Trust, and the owner of the object behind it. Nothing in this namespace starts, stops, sends or writes: those stay with the
-tools (`process_cancel`, `agent_send`, `git_commit_apply`, ...), each with its own approval.
+tools (`process_cancel`, `subagent_cancel`, `git_commit_apply`, ...), each with its own approval.
 
 Two ways to read the same data:
 
@@ -24,7 +24,6 @@ Two ways to read the same data:
 | `codemcp://capabilities`, `codemcp://capabilities/<id>` | what the host can and cannot do now, with reasons | `application/json` |
 | `codemcp://skills/<name>[/<path>]` | a skill and its files | `text/markdown`, by file extension |
 | `codemcp://memory/<id>` | one memory of the caller | `application/json` |
-| `codemcp://agents`, `/<agentId>`, `/<agentId>/result` | the caller's agents; reply text is marked untrusted | `application/json`, `text/plain` |
 | `codemcp://processes`, `/<processId>`, `/<processId>/output` | the caller's background processes and their retained output | `application/json`, `text/plain` |
 | `codemcp://proposals/<id>`, `codemcp://git/plans/<id>` | edit proposals (diffs) and commit plans | `text/plain`, `application/json` |
 | `codemcp://plans`, `codemcp://plans/<planId>`, `/approved`, `/revisions/<n>`, `/comments`, `/ledger` | work plans of the active workspace: list, latest, approved or one immutable revision (exact Markdown bytes, no injected header), review comments, ledger. Plans belong to the workspace, not to one caller | `application/json`, `text/markdown` |
@@ -36,7 +35,7 @@ Two ways to read the same data:
 | `codemcp://artifacts/<id>` | a long command output kept for the caller | `text/plain` |
 | `codemcp://help/<id>` | built-in guides ([Prompts and help](prompts.md)) | `text/markdown` |
 
-Ids of agents, processes, commit plans, drafts, changes and artifacts belong to the caller that created them (work plans belong to the workspace; an id of another workspace looks unknown). Another caller's id, an
+Ids of processes, commit plans, drafts, changes and artifacts belong to the caller that created them (work plans belong to the workspace; an id of another workspace looks unknown). Another caller's id, an
 unknown id and an expired id are refused identically, and no listing or completion offers ids.
 
 ## Grammar
@@ -64,14 +63,12 @@ suggests ids of objects. Resource subscriptions and list-changed notifications a
 `subscribe: false` and `listChanged: false`, and `resources/subscribe` and `subscriptions/listen` are refused. Re-read, or compare
 `checksum`, to see a change.
 
-## Delegated managed agents
+## Access rules
 
 One table in the gateway (`crates/gateway/src/resources.rs` `need`, next to `FAMILIES`) maps every family to what reading it
 requires, and the same check runs for the `resource_read` tool and the native `resources/read` (including the embedded help
-guides). A managed child may read a family only when it could call the family's backing tool itself, so a resource is never a
-wider alias of a tool: `codemcp://agents`, `agents/<id>`, `agents/<id>/result`, `git/drafts/<id>` and `git/plans/<id>` are refused to a child
-because `agent_list`, `agent_get`, `git_draft` and `git_commit_plan` are. The work plan families read through `plan_list` and `plan_read`, which a child may call within its Read scope. A reference that
-matches no family is refused (fail closed). The lists (`resource_list`, `resources/list`, `resources/templates/list`) and the
+guides). A [subagent](../guides/subagent.md) run may read a family only when it could call the family's backing tool itself, so a
+resource is never a wider alias of a tool. A reference that matches no family is refused (fail closed). The lists (`resource_list`, `resources/list`, `resources/templates/list`) and the
 only completion (`help` guide ids) contain fixed shapes and guide ids, never object ids, so they reveal nothing private.
 
 ## Not available

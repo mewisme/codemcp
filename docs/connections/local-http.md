@@ -63,7 +63,7 @@ Upgrading keeps the system token accepted, so no client is locked out. To retire
 CodeMCP 0.4.0 has no managed Bearer tokens: the tokens you created stop working, and it accepts its own system token again,
 even if you disabled it. It also cannot use two other files that 0.5.0 upgrades: Telegram is unavailable because its database
 has a newer version, and model endpoints saved by 0.5.0 are not loaded. Back up `telegram.db` and `managed/endpoints.json`
-from the CodeMCP state folder before updating.
+from the CodeMCP state folder before updating from 0.4.0.
 
 While disabled, requests with the system token get 401 and its sessions end, `mcp-endpoint.json` holds only the URL (no
 `token`), and a Quick Tunnel started in bearer mode has no token of its own: use a managed token that allows the Quick
@@ -79,8 +79,8 @@ Tunnel connection. **Accept the system token again** restores it at any time.
 Unsupported versions answer `-32022`; header/body mismatches answer `-32020`. Resource subscriptions
 and completion are not advertised and answer method-not-found. Prompts (`prompts/list`, `prompts/get`) and help guides
 (`codemcp://help/...`) are served in both eras ([Prompts and help](../reference/prompts.md)). The Tasks extension (`io.modelcontextprotocol/tasks`) is not a server
-capability: a modern-era client that declares it gets a task handle from `agent_spawn` and `agent_send`; task methods without the
-declaration fail with `-32021` ([agents.md](../guides/chat-tasks-and-managed-agents.md#tasks-mcp-extension-iomodelcontextprotocoltasks)).
+capability: a modern-era client that declares it gets a task handle from `subagent_start`, whose task id is the
+[subagent](../guides/subagent.md) run id. No other tool creates a task, and task methods without the declaration fail with `-32021`.
 
 ## Local listener security (when enabled)
 

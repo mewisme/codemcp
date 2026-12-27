@@ -33,9 +33,9 @@ Thêm hoặc bớt thư mục vẫn đổi workspace identity và kết thúc ac
 
 ## Thư mục lồng nhau
 
-Khi thư mục này chứa thư mục kia, kết quả được tính tương đối theo thư mục bạn hỏi. Khi CodeMCP phải tự chọn (ví dụ vị trí từ LSP), thư mục trong cùng được chọn. Path policy của managed agent phải cho phép file ở mọi thư mục chứa nó.
+Khi thư mục này chứa thư mục kia, kết quả được tính tương đối theo thư mục bạn hỏi. Khi CodeMCP phải tự chọn (ví dụ vị trí từ LSP), thư mục trong cùng được chọn. Path policy của subagent phải cho phép file ở mọi thư mục chứa nó.
 
-## Managed agent: đường dẫn theo từng thư mục
+## Subagent: đường dẫn theo từng thư mục
 
 `policy.paths` nhận thêm `roots`, khóa là root id hoặc tên thư mục chỉ có một thư mục mang:
 
@@ -62,4 +62,4 @@ Danh sách ở cấp trên cùng áp dụng cho mọi thư mục. Khi có `roots
 
 Mặc định memory và plan thuộc về workspace, tức tập thư mục đang mở. Mở riêng `A` rồi mở `A` cùng `B` là hai workspace với store tách biệt, không copy hay gộp dữ liệu.
 
-Các tool `memory_*` và `plan_*` (trừ `plan_mode_enter`) nhận `project` là một root id. Khi đó chúng dùng store mà thư mục ấy có khi được mở một mình. Managed agent, quyền và credential vẫn thuộc workspace.
+Các tool `memory_*` và `plan_*` (trừ `plan_mode_enter`) nhận `project` là một root id. Khi đó chúng dùng store mà thư mục ấy có khi được mở một mình. Subagent, quyền và credential vẫn thuộc workspace.

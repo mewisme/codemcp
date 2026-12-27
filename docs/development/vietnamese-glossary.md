@@ -12,7 +12,8 @@ Write these in English, with the capitalisation their position in the sentence c
 | endpoint | endpoint | điểm cuối |
 | profile (access, model, browser) | profile | hồ sơ |
 | token, Bearer token | token, Bearer token | mã thông báo, mã truy cập |
-| agent, managed agent | agent, agent được quản lý | tác nhân, tác tử |
+| agent | agent | tác nhân, tác tử |
+| Subagent, subagent | Subagent (the feature and its page), subagent (one of them) | tác nhân con, agent con |
 | editor | editor | trình soạn thảo, trình chỉnh sửa |
 | runtime | runtime | môi trường chạy, môi trường thực thi |
 | API key | API key | khóa API |
@@ -36,6 +37,8 @@ Also keep product, service and protocol names as they are: CodeMCP, VS Code, Cha
 | trust | tin cậy |
 | skill | kỹ năng |
 | caller | bên gọi |
+| run (of a subagent) | lượt chạy |
+| task (given to a subagent) | tác vụ |
 | tool, tool call | công cụ, lệnh gọi công cụ |
 | secret | bí mật |
 | draft | bản nháp |

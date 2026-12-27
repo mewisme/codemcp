@@ -12,7 +12,7 @@ Telegram không phải là một transport MCP. Nó không chạy công cụ, kh
 | --- | --- |
 | Cuộc trò chuyện riêng giữa một tài khoản Telegram và bot của bạn | Nhóm, kênh, supergroup, chat business hay inline bot (các cập nhật này bị bỏ qua, không trả lời) |
 | Thông báo dựa trên sự kiện thật của gateway | Hook CI hay release (CodeMCP không có nguồn sự kiện như vậy) |
-| Bảng điều khiển bằng nút: `/menu` mở một tin nhắn mà bạn điều hướng bằng cách chạm, cùng giám sát (`/status`, `/workspace`, `/agents`, `/operations`, `/recent`, `/logs`, `/usage`, `/connections`, `/permissions`, `/browser`, `/providers`) và, với tài khoản bạn cho phép, quyết định và điều khiển (duyệt hoặc từ chối lệnh gọi công cụ, dừng việc, giải phóng workspace, kiểm tra hoặc đóng trình duyệt, xác minh hoặc ngắt nhà cung cấp) | Shell từ xa, cách chạy một công cụ, nơi đổi chế độ quyền, cài đặt, vai trò hay token, hay nơi đăng nhập |
+| Bảng điều khiển bằng nút: `/menu` mở một tin nhắn mà bạn điều hướng bằng cách chạm, cùng giám sát (`/status`, `/workspace`, `/subagents`, `/operations`, `/recent`, `/logs`, `/usage`, `/connections`, `/permissions`, `/browser`) và, với tài khoản bạn cho phép, quyết định và điều khiển (duyệt hoặc từ chối lệnh gọi công cụ, dừng việc, giải phóng workspace, kiểm tra hoặc đóng trình duyệt, xác minh hoặc ngắt nhà cung cấp) | Shell từ xa, cách chạy một công cụ, nơi đổi chế độ quyền, cài đặt, vai trò hay token, hay nơi đăng nhập |
 | Ghép đôi do bạn thực hiện trong VS Code, bằng một mã | Ghép đôi chỉ bằng cách quét mã QR |
 
 Chat với bot Telegram **không được mã hóa đầu cuối**: máy chủ Telegram đọc được nội dung bot gửi. Mặc định CodeMCP chỉ gửi tóm tắt metadata ngắn (tên công cụ, trạng thái, số lượng). Hai quyền tùy chọn gửi nhiều hơn, và chỉ tới tài khoản bạn trao quyền: **Quyết định phê duyệt** gửi đúng yêu cầu đang được duyệt (lệnh, đường dẫn và văn bản sẽ được ghi, như trang phê duyệt hiển thị), và **Lịch sử lệnh gọi** gửi đầu vào, đầu ra và lỗi của các lệnh gọi đã ghi, với bí mật đã được che lúc ghi. Không bao giờ gửi mã ghép đôi, token của bot, bearer token, địa chỉ hay cookie.
@@ -49,19 +49,19 @@ Telegram không cho CodeMCP biết: mẫu thiết bị, hệ điều hành, đ�
 
 | Vai trò | Quyền cao nhất |
 | --- | --- |
-| `viewer` | help, status, workspace, agents, operations |
-| `operator` | thêm danh sách phê duyệt, lệnh gọi gần đây, mức sử dụng, trạng thái kết nối, chế độ quyền, trình duyệt, nhà cung cấp, dừng và hủy agent (cần bật riêng) |
-| `owner` | thêm chẩn đoán (`/health`), danh sách tài khoản đã ghép (`/accounts`), lịch sử lệnh gọi (`/logs`), quyết định phê duyệt, giải phóng workspace và điều khiển nhà cung cấp |
+| `viewer` | help, status, workspace, subagents, operations |
+| `operator` | thêm danh sách phê duyệt, lệnh gọi gần đây, mức sử dụng, trạng thái kết nối, chế độ quyền, trình duyệt, nhà cung cấp, dừng việc và hủy lượt chạy subagent (cần bật riêng) |
+| `owner` | thêm chẩn đoán (`/health`), danh sách tài khoản đã ghép (`/accounts`), lịch sử lệnh gọi (`/logs`), quyết định phê duyệt, và giải phóng workspace |
 
-Một lệnh chỉ chạy khi **tất cả** điều kiện sau đúng: Telegram được bật và bot đã xác minh, chat là riêng tư và người gửi chính là người dùng của chat, tài khoản đã ghép và đang bật cho bot này, tính năng được bật toàn cục, vai trò cho phép và quyền riêng của tài khoản cho phép. Không thể bật thứ nằm ngoài danh sách: **Features** hiển thị các mục chưa hỗ trợ (`/execute`, khởi động agent) là không khả dụng kèm lý do.
+Một lệnh chỉ chạy khi **tất cả** điều kiện sau đúng: Telegram được bật và bot đã xác minh, chat là riêng tư và người gửi chính là người dùng của chat, tài khoản đã ghép và đang bật cho bot này, tính năng được bật toàn cục, vai trò cho phép và quyền riêng của tài khoản cho phép. Không thể bật thứ nằm ngoài danh sách: **Features** hiển thị các mục chưa hỗ trợ (`/execute`, bắt đầu một lượt chạy subagent) là không khả dụng kèm lý do.
 
 | Lệnh | Hiển thị | Mặc định |
 | --- | --- | --- |
 | `/menu` (và `/start`) | Màn hình chính: tóm tắt một dòng và một nút cho mọi thứ bạn được dùng | bật |
 | `/help`, `/help <lệnh>` | Các lệnh bạn được dùng và cách mỗi lệnh hoạt động | bật |
-| `/status` | Phiên bản gateway, có workspace đang hoạt động không, số cửa sổ, thao tác đang chạy, agent, phê duyệt đang chờ | bật |
+| `/status` | Phiên bản gateway, có workspace đang hoạt động không, số cửa sổ, thao tác đang chạy, lượt chạy subagent, phê duyệt đang chờ | bật |
 | `/workspace` | Tên workspace ngắn, không chứa đường dẫn, số lần kích hoạt và cửa sổ editor | bật |
-| `/agents`, `/tasks` | Managed agent (có phân trang); chạm vào một agent để xem trạng thái, tuổi và lần thử | bật |
+| `/subagents` | Lượt chạy subagent (có phân trang); chạm vào một lượt chạy để xem trạng thái và tuổi | bật |
 | `/operations` | Số lượng và các dòng ngắn của việc đang chạy | bật |
 | `/me` | Vai trò của bạn và chính xác những gì cuộc trò chuyện này được làm; một nút sao chép ID Telegram của bạn | bật |
 | `/notify`, `/mute` | Bạn đang đăng ký những gì; tạm dừng 1 giờ hoặc 8 giờ, hoặc bật lại. Thông báo bảo mật luôn được gửi | bật |
@@ -70,13 +70,12 @@ Một lệnh chỉ chạy khi **tất cả** điều kiện sau đúng: Telegram
 | `/logs`, `/activity` | Lịch sử lệnh gọi, mới nhất trước. Mở một lệnh để xem metadata, rồi đọc đầu vào, đầu ra hoặc lỗi từng trang, bí mật đã được che và mã màu đã bỏ | tắt, owner |
 | `/permissions` | Chế độ quyền và tác dụng theo từng loại việc, cùng số quyền cấp theo phiên. **Không bao giờ** đổi từ Telegram | tắt, operator |
 | `/browser` | Backend trình duyệt, các phiên, và với *Kiểm tra và đóng trình duyệt*: kiểm tra backend, đóng mọi phiên (có hỏi trước) | tắt, operator |
-| `/providers` | Từng nhà cung cấp đã đăng nhập chưa, và với *Xác minh hoặc ngắt nhà cung cấp*: xác minh hoặc ngắt một nhà cung cấp (ngắt có hỏi trước). Việc đăng nhập do người dùng làm trong trình duyệt | tắt, operator |
 | `/recent` | Các lệnh gọi công cụ gần nhất: tên, kết quả, thời gian. Không bao giờ có tham số, đường dẫn hay đầu ra | tắt, operator |
 | `/usage` | Số lượt gọi trong giờ và ngày qua, số lỗi, công cụ dùng nhiều | tắt, operator |
-| `/connections` | Trạng thái HTTP cục bộ, tunnel, OAuth và managed agent. Không bao giờ có địa chỉ hay khóa | tắt, operator |
+| `/connections` | Trạng thái HTTP cục bộ, tunnel, OAuth và subagent. Không bao giờ có địa chỉ hay khóa | tắt, operator |
 | `/health` | Kết nối bot, hàng đợi tin nhắn, yêu cầu ghép đôi, lỗi gọi công cụ | tắt, owner |
 | `/accounts` | Ai đã ghép đôi và với vai trò nào (chỉ đọc) | tắt, owner |
-| `/stop` | Liệt kê thao tác có thể dừng (và, khi bật *Hủy agent*, các agent đang hoạt động) sau các nút dùng một lần; chạm vào một mục sẽ hỏi xác nhận và chỉ bước xác nhận mới dừng | tắt, operator, cần xác nhận |
+| `/stop` | Liệt kê thao tác có thể dừng (và, khi bật *Hủy một lượt chạy subagent*, các lượt chạy subagent đang hoạt động) sau các nút dùng một lần; chạm vào một mục sẽ hỏi xác nhận và chỉ bước xác nhận mới dừng | tắt, operator, cần xác nhận |
 
 Lệnh Telegram không bao giờ sửa cài đặt, vai trò, chế độ quyền, thứ bạn đăng ký nhận, hay token. Những gì một người có thể đổi từ cuộc trò chuyện là **tạm dừng** thông báo không phải bảo mật của chính mình và các điều khiển ở trên, mỗi cái nằm sau một quyền riêng được đọc lại khi nút được chạm. `/settings` chỉ giải thích rằng phần còn lại nằm trong VS Code.
 
@@ -109,7 +108,7 @@ Với quyền tùy chọn **Quyết định phê duyệt** (chỉ owner, mặc �
 
 **Notifications** chọn, theo từng tài khoản, sự kiện nào được gửi, mức chi tiết (minimal, standard, detailed), gửi ngay, gom nhóm hay tắt tiếng, và giờ yên lặng tùy chọn. Giờ yên lặng hiển thị theo giờ địa phương của bạn; gateway lưu theo UTC. Thông báo bảo mật có thể đặt để bỏ qua giờ yên lặng.
 
-Sự kiện đến từ trạng thái của chính gateway: có phê duyệt đang chờ, một lệnh gọi công cụ thất bại, workspace đang hoạt động thay đổi, một cửa sổ editor kết nối hoặc cửa sổ cuối cùng rời đi, một managed agent đổi trạng thái, và thông báo bảo mật (yêu cầu ghép đôi mới, token bị bot từ chối). Các nguồn khác được liệt kê là không khả dụng.
+Sự kiện đến từ trạng thái của chính gateway: có phê duyệt đang chờ, một lệnh gọi công cụ thất bại, workspace đang hoạt động thay đổi, một cửa sổ editor kết nối hoặc cửa sổ cuối cùng rời đi, một lượt chạy subagent đổi trạng thái, và thông báo bảo mật (yêu cầu ghép đôi mới, token bị bot từ chối). Các nguồn khác được liệt kê là không khả dụng.
 
 Lệnh gọi công cụ thất bại luôn nêu tên công cụ và mã lỗi. Ở mức **Standard** và **Detailed**, thông báo còn có một dòng an toàn về việc đã chạy (tên chương trình với lệnh, không bao giờ có tham số) và phần đầu thông báo lỗi, đã được che khi ghi. Tài khoản mới bắt đầu ở mức **Standard**.
 

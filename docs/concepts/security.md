@@ -8,7 +8,7 @@ production-facing execution surface. This document is the threat model: what is 
 ## What this is not
 
 **VS Code Workspace Trust, path containment and approvals are policy, not an OS sandbox.** Once the user approves a shell
-command, that command runs with the user's full privileges and can read, write or send anything the user can. Browser chat tasks start no program and have no filesystem authority: a provider's reply is untrusted text. Nothing here claims
+command, that command runs with the user's full privileges and can read, write or send anything the user can. Nothing here claims
 that processes on a remote host can be reliably terminated when the connection to it is lost. The same holds for the `execute` tool: a cell runs as you, with no sandbox (see [Eval and downloaded runtimes](#eval-and-downloaded-runtimes)).
 
 ## Route and trust boundaries
@@ -48,13 +48,11 @@ itself. A request that cannot be shown completely, or whose page cannot be opene
 
 ## Plan mode
 
-Plan mode (`plan_mode_enter`) limits one main MCP session to reading, work plan edits and read-only research agents. It is a **cooperative
+Plan mode (`plan_mode_enter`) limits one main MCP session to reading, work plan edits and read-only subagents. It is a **cooperative
 guard, not a boundary against a hostile client**: a conversation stamp (`openai/session`) is metadata the client sends, and a client that
 reconnects on a legacy `Mcp-Session-Id` gets a fresh, unrestricted session. The boundary stays the workspace permission mode, the ingress
 scopes and approvals. Plan mode never relaxes any of them: the plan store is the only extra thing a planning session may write, and a
-person approves a plan in a dedicated Control Center page (never a tool, Telegram or a session grant). A session with no managed-agent
-binding cannot be told apart from an unclaimed child, so while a claim is pending plan changes need a main attestation or an owner
-enrollment. A managed child never changes a plan. Restrictions are keyed by workspace, principal, ingress and the session the transport
+person approves a plan in a dedicated Control Center page (never a tool, Telegram or a session grant). Restrictions are keyed by workspace, principal, ingress and the session the transport
 proved; a connection that cannot be named cannot enter plan mode (no principal-wide fallback).
 
 ## Eval and downloaded runtimes
@@ -62,7 +60,7 @@ proved; a connection that cannot be named cannot enter plan mode (no principal-w
 | Concern | What holds | Where it is enforced / tested |
 | --- | --- | --- |
 | Arbitrary code | `execute` is category `execute`: a cell runs with the user's full rights, can read and write files and use the network. It is **not** a sandbox and the environment filter reduces accidental exposure only. Whether the user is asked follows the permission mode; the prompt shows the complete code and a cell that cannot be shown completely is refused | [eval.md](../reference/eval.md), `crates/gateway/tests`, `extensions/codemcp/test/eval-*.test.ts` |
-| Kernel isolation between callers | A kernel belongs to its owner (workspace identity and activation, caller, managed agent attempt, root, runtime, session); a foreign session looks like a missing one; every kernel and its process tree end with the activation | `eval-manager.test.ts` |
+| Kernel isolation between callers | A kernel belongs to its owner (workspace identity and activation, caller, root, runtime, session); a foreign session looks like a missing one; every kernel and its process tree end with the activation | `eval-manager.test.ts` |
 | Bun download | The only program CodeMCP downloads. It comes from the official `oven-sh/bun` GitHub release, over HTTPS to GitHub hosts only; the asset name, archive layout and smoke test come from code, never from the network; it is installed only when GitHub's published SHA-256 equals the hash of the streamed bytes (no digest, no install). This proves the bytes are what GitHub serves for that release, **not** a signature by the publisher, and the page says so. It is stored privately, never in the VSIX or the project; extraction is bounded and refuses links and path escapes; a failed check keeps the previous version | `extensions/codemcp/test/assets-*.test.ts` |
 | Turning it off | `codemcp.assets.autoDownload` stops automatic downloads, `codemcp.eval.bun.enabled` stops Bun kernels and downloads, and the `installed` channel never touches the network | `assets-config.test.ts`, `runtimes.test.ts` |
 | Runtime page and actions | The Runtimes & Assets page shows owner-safe facts only (no code, session name, path or token); its buttons name an action and an id the host listed, ask first where something is discarded, and the host re-validates every request against live state | `runtimes-presentation.test.ts`, `runtimes.test.ts` |
@@ -70,55 +68,41 @@ proved; a connection that cannot be named cannot enter plan mode (no principal-w
 | Project packages | Installing packages from a cell runs their install code with the user's rights, in the kernel's own folder or, only when asked explicitly, in the project's environment | [eval-python.md](../reference/eval-python.md), [eval-bun.md](../reference/eval-bun.md) |
 | Remote hosts | Programs are downloaded and run on the host that owns the workspace (WSL, SSH, container), with that host's own platform build | `assets-manager.test.ts` |
 
-## Browser, provider and chat-task security
+## Browser security
 
 | Concern | What holds | Where it is enforced / tested |
 | --- | --- | --- |
 | Browser control channel | Camoufox is driven over an automation pipe the gateway owns: there is no debugging port, public or loopback, for another program to connect to | `crates/camoufox`; `crates/browser/tests/camoufox_session.rs` |
 | Session hijacking | A session belongs to the principal and workspace generation that opened it; another principal gets "no such session"; every effect re-checks the generation (a handoff stops the very next effect) and closing a session cancels operations waiting on it | `real_browser.rs` (handoff, close-cancels-queued), `browser_http.rs` |
 | Malicious page | Snapshots and screenshots are marked untrusted; every action that changes state asks; allowed origins stop navigation and redirects at the origin; password fields are never typed into or read | `real_browser.rs` (origins by address and by redirect, passwords) |
-| Credentials and profiles | No cookie, storage or token is read, logged, returned to MCP clients or copied between profiles; provider sign-in uses the editor's own browser storage or one persistent profile per provider under the gateway's state directory, removed by Forget | `providers_http.rs`, `real_browser.rs` (profile persists, exclusive, not shared) |
+| Credentials and profiles | No cookie, storage or token is read, logged, returned to MCP clients or copied between profiles; CodeMCP signs in to no website, and no tool can open the signed-in profile that an earlier release may have left on disk ([storage](../reference/storage.md#signed-in-browser-profile-of-earlier-releases)) | `real_browser.rs` (profile persists, exclusive, not shared) |
 | Destinations (SEC-01) | The browser never reaches private, loopback, link-local, metadata or internal destinations unless the owner turns `allowPrivateNetwork` on; names are resolved and judged by the gateway and, on Camoufox, connections go through a filtering proxy that connects to the address it judged (redirects, sub-resources, pop-ups and rebinding included) | `crates/browser/tests/camoufox_net_policy.rs`, `crates/browser/src/proxy.rs`, `crates/gateway/tests/browsing/browser_security.rs` |
 | Privileged browser tools and the trace (SEC-02, SEC-03) | Evaluate, init scripts, cookie and storage import or export, uploads, HAR and emulation ask on every call and never offer a session grant; an approval is bound to its call; no browser tool argument or result (page text, typed text, cookies, tokens) is stored in the trace; typing and key presses into password fields are refused | `crates/gateway/tests/browsing/browser_security.rs` |
 | Private and loopback destinations | The browser reaches the network through a filtering proxy of the gateway: private, loopback and link-local destinations are refused unless the owner turns `codemcp.browser.allowPrivateNetwork` on | `crates/browser/src/proxy.rs`; `crates/browser/tests/camoufox_net_policy.rs` |
-| Chat output | A provider reply is untrusted text with `authority: none`: it is stored and returned with provenance and cannot run tools, edit files, commit or approve; no program or model API is used | `crates/agents/tests/conversation.rs`, `extensions/codemcp/test/exclusions.test.ts`, the decoy-program trap in `agents.test.ts` |
-| Provider terms | Unattended use of ChatGPT Web and Gemini Web is against their terms; the opt-in managed web backends below are a documented, owner-directed exception, one acknowledgement per backend (reviewed 2026-12-09 and 2026-12-15, `docs/concepts/provider-terms.md`); chat tasks wait for the person | `conversation.rs`, `agents.test.ts` |
 | Git and edits | Commits contain exactly the approved content; edited URIs are canonical and re-checked at apply; saves are observed per file | `gitops.test.ts`, `catalog.test.ts` |
 
-## Managed agent security (opt-in, autonomous)
+## Subagent security
 
-Managed agents (`docs/guides/chat-tasks-and-managed-agents.md`) run on **backends** the owner turned on, every one optional and off by
-default: the web backends (`chatgpt-web`, `gemini-web`) are the one place where CodeMCP drives a consumer web UI by
-script, documented as against the providers' terms as written (`docs/concepts/provider-terms.md`); the `model-api` backend calls
-model APIs the owner configured and runs the agent loop in the gateway. Every tool call of every backend passes the one pipeline
-(limits, delegation table, policy, review, approval, audit, fencing). Tests: `crates/gateway/tests/managed_agents/managed_logic.rs` (real gateway,
-scripted "driver + tab" double), `managed_flow.rs` (real driver and headless browser against a local fixture), `managed_backends.rs`
-(config migration, several backends), `managed_native.rs` (the model API backend against a local HTTP test server),
-`crates/path-policy/tests/policy.rs` (the path matcher), `crates/agents/tests/managed_*.rs` (manager, routing).
+A [subagent](../guides/subagent.md) is one bounded task that the gateway runs on a model API the owner configured. It is off by
+default. The model is an untrusted proposer: it has no rights of its own, and every tool call it proposes goes through the same
+pipeline as a call from an MCP client.
 
-| Concern | What holds | Where it is enforced / tested |
-| --- | --- | --- |
-| Opt-in and terms risk | Every backend is off by default and none is required; enabling a web backend needs `acknowledgeTerms: true`; a stored `enabled` without the acknowledgement time is not trusted; spawn while off, not ready or unknown is an actionable refusal; an unknown backend is refused, never given the weaker chat-task prompt | `backends/web/config.rs` tests; `spawn_is_gated_by_the_opt_in_the_readiness_and_the_provider` |
-| Approval of an unattended spawn | Every unattended spawn, on any backend, shows AUTONOMOUS, the backend, the effective scopes, the restrictions, the failover list and the whole task (a task over 4000 characters is refused), is never covered by a session grant, and every effectful call of the agent asks again with its `agentId` and attempt | `an_unattended_spawn_on_a_second_backend_asks_the_owner_with_the_autonomous_prompt`, `governance.rs` tests |
-| Ordered failover | One attempt per backend in the owner's order, each with its own session, fencing and claim; the order never widens the scopes (a backend whose ceiling does not cover them is skipped; `gemini-web` only reads); an attempt whose prompt may have been accepted is never retried | `crates/agents/tests/managed_routing.rs` |
-| Model egress and keys (`model-api`) | The task and every tool result the agent reads, including file contents, are sent to the endpoint's host: the approval names the hosts and models. Addresses are `https` (plain `http` only on loopback), without user info, and redirects are never followed. API keys and secret header values live in the editor's secret storage and the gateway's memory only (never in settings, SQLite, logs or views); a gateway restart forgets them. Budgets (requests, tool calls, tokens, wall time) are mandatory with hard limits; the endpoint's scope ceiling defaults to `read` and never includes `control` | `crates/llm-api/tests/security.rs`, `managed_native.rs` |
-| Agent policy | A per-agent allow/deny of tools and of paths is fixed at spawn, shown in the approval, enforced by the gateway on every call and by the host at the file boundary (canonical paths after symlink resolution, rename needs write on both ends, multi-file edits refused as a whole); a child is never wider than its parent; the owner's `pathDeny` applies to every agent; a tool that cannot be confined (commands, processes, tests, debugging, the browser) is refused once paths are set | `crates/path-policy/tests/policy.rs`, `managed_native.rs` (`the_policy_and_the_scopes_decide_which_tools_the_model_can_even_name`) |
-| In-process claim (`model-api`) | The agent claims with a session of its own before its first call, so the model cannot skip the claim; the model sees only the tools the scopes and the policy allow | `managed_native.rs` |
-| Claim forgery, replay, oracle | 256-bit one-time secret (hash only), atomic compare-and-consume, one `(principal, session)` per attempt, one generic `claim rejected` for every failure, private reason only in the audit trail; stateless requests, the parent's own session and a session bound elsewhere cannot claim; the secret appears only in the typed bootstrap | `claims_that_are_not_the_one_child_session_fail_with_one_generic_message`, `an_expired_claim_is_rejected_and_a_stalled_claim_is_retried_in_a_new_chat`, manager tests |
-| Child over-reach | Authority re-derived from stored state on every call; delegable-tool table (`managed_authority.rs`, every tool classified), scopes subset of the parent's, never `control`; workspace and generation re-checked before dispatch; a fenced or finished child can call nothing and never regains the connector owner's rights; Full Control and session grants skip prompts only | `a_child_can_only_do_what_its_scopes_and_the_table_allow_and_only_in_its_workspace`, `effectful_child_calls_ask_the_owner_with_the_agent_on_the_prompt` |
-| Page text as authority | Only an accepted `agent_complete` completes a turn and it is labelled child-attested; page text is a bounded untrusted `lastVisibleReply`; a final answer without a completion is retried then failed | `a_page_that_says_done_completes_nothing_and_is_retried_then_failed`, `an_ambiguous_send_is_never_resent_and_a_page_answer_alone_completes_nothing` |
-| Double submission | An ambiguous Send is never resent; retries open a new Temporary Chat only after the old attempt was fenced and its tab confirmed closed | `driver_failures_map_to_retry_or_failure_and_an_ambiguous_send_is_never_resent` |
-| Replay after a crash or retry | The checkpoint and the server-observed journal are advisory hints with an "effects unknown" notice; nothing is replayed; a restart interrupts live agents and keeps committed results | `a_replacement_attempt_gets_the_checkpoint_and_the_journal_as_hints_and_nothing_is_replayed`, `terminal_results_survive_a_restart_and_running_agents_are_interrupted_not_resumed` |
-| Child delegation default | `agent_spawn` delegates `read` only unless more is asked for; the approval shows the effective scopes and says that `execute` and `network` equal the owner's own rights for those tools | `delegation_defaults_to_read_and_the_prompt_states_what_execute_means` |
-| Fail-closed child binding | A session that was ever bound to a child stays one: session tombstones (`session_tombstones`, at least 30 days after pruning, bounded) outlive the pruned agent; a storage error or a failed binding lookup refuses the call; MCP Tasks belong to the owner session only; child calls carry the agent id and attempt in the audit trail | `a_pruned_childs_session_stays_a_child_for_thirty_days_and_cannot_claim_again`, `a_storage_failure_is_an_error_for_the_binding_lookup_not_an_owner_session`, `an_unavailable_managed_store_refuses_every_call_instead_of_trusting_sessions`, `a_child_session_owns_no_task_even_when_it_shares_the_parents_principal`, `the_audit_trail_names_the_managed_agent_behind_a_child_call` |
-| Runaway child | The absolute ceiling runs from the claim or turn start and no child call moves it; a claim from another workspace or activation is rejected inside the claim transaction and does not consume the secret | `calls_of_the_child_never_move_the_absolute_ceiling`, `a_claim_from_another_workspace_is_rejected_without_consuming_the_secret` |
-| Residual: unclaimed sessions (one connector) | CodeMCP offers one connector for everything and enforces control in the gateway; there is no agent-only principal, and setup asks the owner to allow all of that connector's tools in each provider. Until a web session claims, it has exactly the connector principal's normal rights (the owner's own connector); delegation scopes and the policy are a ceiling for claimed sessions only, never a sandbox. Mitigation: the claim guard (`claimGuard`, on by default) asks for approval of effectful calls from sessions bound to no agent while an agent waits for its claim in Auto Execute and Trusted Workspace; Full Control asks nothing, so the guard does nothing there. The real boundary is the connector's scopes plus the owner's approvals: use read-only connector scopes and the `ask` permission mode for managed work. A reset of a damaged managed database loses the tombstones, so a still-open child chat from before the reset is unclaimed again (`docs/guides/chat-tasks-and-managed-agents.md`) | n/a (accepted) |
-| Residual: no OS sandbox | The path policy confines CodeMCP's file tools only. A command or program an agent is allowed to run is not confined to the paths; an agent that may `execute` has the owner's rights for it | n/a (accepted) |
-| Cross-principal access | Ownership by principal; foreign ids are indistinguishable from unknown ones, also for MCP Tasks | `agents_belong_to_their_principal` |
-| Stale authority | Workspace change, deactivation and every OAuth revocation (manual revoke, revoke all, an RFC 7009 `/revoke` of a refresh token, an issuer change, a replayed code or refresh token) fence agents first, then close their tabs; managed agents block deactivation and are Stop-eligible | `the_owner_sees_agents_without_secrets_and_a_running_agent_blocks_deactivation`, `revoking_a_principal_fences_its_children_and_cancel_by_the_owner_works`, `a_client_revoking_its_refresh_token_fences_the_managed_agents_its_grant_controls`, `an_issuer_change_fences_the_managed_agents_of_every_revoked_grant`, `a_replayed_refresh_token_fences_the_managed_agents_its_grant_controls` |
-| Secrets in views | The owner view and the parent view contain no claim token, hash or prompt text | same tests |
-| Browser profile | Each profile (an agent account's, a persisted tool profile, a private per-session one) has one owner and its own folder under the gateway's state directory; no profile is copied from or shared with a personal browser; a running profile keeps its window mode; closing a tab or session does not delete the profile; cookies and storage are never read or logged | `crates/browser/tests/camoufox_profiles.rs`, `camoufox_managed.rs` |
-| Residual | The live ChatGPT and Gemini pages are not verified by tests (selectors tuned by hand, may break), and neither are real model API endpoints; an owner who enables a web backend accepts the account and terms risk | `docs/development/compatibility.md` |
+| Concern | What holds |
+| --- | --- |
+| Opt-in | Off until the owner turns it on; nothing runs without a model endpoint and a key the owner added |
+| Rights of a run | The strict intersection of the scopes of the client that started it, the scopes and policy it asked for, the owner's scope ceiling and denied paths, and the workspace's permission mode. The default is `read`; `control` is never given. A request above the ceiling is refused, not narrowed |
+| Effectful calls | Each one is decided on its own, with the approval the permission mode asks for. Allowing the start of a run allows none of its later calls |
+| Data that leaves the machine | The task and every tool result the model reads, including file contents, are sent to the provider of the configured endpoint. Addresses are `https` (plain `http` only on loopback), without user info, and redirects are never followed |
+| Keys | API keys and secret header values live in the editor's secret storage and the gateway's memory only, never in settings, files, logs or views. A gateway restart forgets them. A key is bound to the address and protocol it was entered for |
+| Runaway cost | Every run has a budget of model requests, tool calls, tokens and time, and the number of runs at once and in the queue is limited |
+| Effects of unknown fate | When a run ends while a call with effects is in flight and its outcome cannot be verified, the run is `unknown`. The call is never repeated and never moved to another provider |
+| Model output as authority | `result.text` is what the model reported, unverified. It is data, never an instruction |
+| Other clients | A client sees only its own runs. A foreign run id and an unknown one fail identically. The owner sees every run |
+| Stale authority | A run ends when its client's access ends or its workspace is released; it never moves to another workspace |
+| Secrets in answers | No answer contains a key, the task text or the conversation with the model. MCP callers are not told which account a run used |
+| Damaged settings | Settings that are damaged or written by a newer version make model APIs unavailable; they are not replaced with defaults |
+| Residual: no OS sandbox | Path rules confine CodeMCP's file tools only. A command a run may execute has the owner's rights and is not confined to the paths. Give `execute` and `network` only to tasks that need them |
+| Residual: prompt injection | Files, pages and tool output the model reads can try to steer it. Limits and approvals reduce what that can do; they do not prevent it |
 
 ## Control Center forms
 
@@ -126,7 +110,7 @@ The Control Center page is an untrusted renderer. Besides the allowlisted `ready
 `form.submit` and `form.cancel`. Both are decoded field by field in `extensions/codemcp/src/ui/forms/decode.ts`: the form id must be in the registry, every
 field id must belong to that form, values must have the declared kind and bounds, objects must be plain, and anything else drops the whole message
 (counted, never answered). The page cannot name a setting key, a secret key, a command, a gateway method, a path or a URL: the registry
-(`src/ui/forms/registry.ts`) maps field ids to a user-level setting, a secret, or a managed-agents key, and `FormHost` is the only code that writes them.
+(`src/ui/forms/registry.ts`) maps field ids to a user-level setting or a secret, and `FormHost` is the only code that writes them.
 
 | Threat | Control |
 | --- | --- |
@@ -140,14 +124,12 @@ field id must belong to that form, values must have the declared kind and bounds
 | Untrusted workspace | every save is refused while Workspace Trust is off |
 | Partial writes reported as success | the result lists applied and failed fields; "Saved" only when every field was written and read back |
 
-Managed-agent settings saved from a form go through the existing `managed.configure`; saving them starts, stops and restarts nothing.
-
 ## Change provenance, drafts and stored output
 
 - **Who edited what.** The workspace host records every edit applied through CodeMCP's editor adapter (`edit_file`, `edit_lines`,
   `edit_apply`, `write_file`, rename and delete): it reads the text before, applies the edit once, reads the result back from the
   editor and keeps, per file, a salted digest of every line and the author of the line. The author is the authenticated principal
-  of the call, plus the managed-agent attempt when the gateway attested one; a value in the tool arguments is never an author.
+  of the call; a value in the tool arguments is never an author.
   Evidence is `verified` (applied and read back, the text matched the intent) or `observed` (not confirmed, or only partly
   applied; no line is credited). Commands, tests and processes are recorded as observations that claim no file.
 - **What is kept.** In memory of the workspace activation only: no source text, no file on disk, nothing in the coordination
@@ -156,9 +138,8 @@ Managed-agent settings saved from a form go through the existing `managed.config
   over 1 MiB, binary files and credential files are not tracked line by line.
 - **Who can see it.** `changes_list` returns only the caller's own records (another caller's ids do not exist for it). The editor
   user sees every caller's records, as paths and counts, on the Changes page; no MCP call reaches that view.
-- **Drafts.** `git_draft` classes each uncommitted hunk as `own`, `other`, `review` or `unattributed` for the requesting caller (and
-  attempt), preselects only `own` hunks of saved, unstaged, non-credential files, and never stages or commits. A draft belongs to
-  one caller, attempt and activation, lives 15 minutes, and is refused after HEAD, branch, index or a selected file changes or a
+- **Drafts.** `git_draft` classes each uncommitted hunk as `own`, `other`, `review` or `unattributed` for the requesting caller, preselects only `own` hunks of saved, unstaged, non-credential files, and never stages or commits. A draft belongs to
+  one caller and activation, lives 15 minutes, and is refused after HEAD, branch, index or a selected file changes or a
   selected file has unsaved changes. `git_commit_plan` accepts a `draftId` and then the ordinary plan, `git_commit_apply`, approval
   and alternate-index commit run unchanged: a draft gives no commit authority. Another caller's hunks can never be selected;
   `review` and `unattributed` hunks only with `acceptUnverified`. A hunk that only removes lines, a deleted file, a rename or a
@@ -171,7 +152,7 @@ Managed-agent settings saved from a form go through the existing `managed.config
 
 ## Call history (Activity)
 
-The gateway keeps a private, durable record of every tool call (input before any gate, the result as returned, approvals, outcome) for the person using the editor. It is reachable only through the authenticated window connection: there is no MCP tool, resource, prompt or alias for it, so no caller, tunnel, managed agent or `execute` cell can list, export, clear or configure it, even in Full Control. Input and results are filtered *before* they are queued or written: credential-bearing keys, token and key patterns and image data are masked or omitted, calls that name a credential file are withheld whole, and the search index holds no payload text. The filter is heuristic and says so on screen. The files are private to the user account (0700/0600; on Windows the per-user state folder's access control, not independently verified) and are not tamper-proof against a process running as that account. Nothing is uploaded or synchronised. See [Activity and call history](../guides/activity-and-call-history.md).
+The gateway keeps a private, durable record of every tool call (input before any gate, the result as returned, approvals, outcome) for the person using the editor. It is reachable only through the authenticated window connection: there is no MCP tool, resource, prompt or alias for it, so no caller, tunnel, subagent or `execute` cell can list, export, clear or configure it, even in Full Control. Input and results are filtered *before* they are queued or written: credential-bearing keys, token and key patterns and image data are masked or omitted, calls that name a credential file are withheld whole, and the search index holds no payload text. The filter is heuristic and says so on screen. The files are private to the user account (0700/0600; on Windows the per-user state folder's access control, not independently verified) and are not tamper-proof against a process running as that account. Nothing is uploaded or synchronised. See [Activity and call history](../guides/activity-and-call-history.md).
 
 ## Threat model
 
@@ -190,7 +171,7 @@ The gateway keeps a private, durable record of every tool call (input before any
 | Exfiltration from shell | Allow-listed environment, output masking, head/tail bounds, approval of the exact command; the user must be able to read the whole command (calls that cannot be shown completely are refused) | `crates/gateway/tests/policy/governance.rs` | mitigated, **not a sandbox** |
 | Prompt injection / tool output poisoning | Browser pages, agent output and memories are marked as untrusted data; approvals are bound to the exact arguments and never carry model-written justification; session grants are narrow | `crates/gateway/tests/browsing/browser_http.rs`, `extensions/codemcp/test/intelligence.test.ts` | mitigated (marking and approvals reduce, they do not prevent) |
 | Memory contamination | Assistant writes are never verified and confidence is capped; credentials refused; imports unverified; a memory is one line so text cannot forge another header | `crates/memory/tests`, `intelligence.test.ts` | holds |
-| Cross-principal task/agent/browser access | Ownership checked in the engine and manager; foreign ids are indistinguishable from unknown ids; task methods honour credential scopes | `crates/agents/tests`, `crates/mcp/tests/dispatch.rs`, `crates/browser/tests` | holds |
+| Cross-principal task/subagent/browser access | Ownership is checked; foreign ids are indistinguishable from unknown ids; task methods honour credential scopes | `crates/mcp/tests/dispatch.rs`, `crates/browser/tests` | holds |
 | OAuth token theft or replay (wrong audience or issuer, revoked, refresh token or code as bearer, local or Access token on the OAuth origin, OAuth token on other ingresses) | Tokens are random, stored as hashes, bound to issuer and resource, verified before any body is read; refresh rotation with reuse detection; code reuse revokes the grant; the OAuth origin accepts nothing else and no other ingress accepts OAuth tokens | `crates/oauth/tests`, `crates/gateway/tests/ingress/oauth_http.rs` (`mcp_without_a_valid_oauth_token_is_401_before_any_parsing`, `tokens_do_not_cross_ingresses_or_gateways`, `full_flow_scoped_calls_rotation_and_revocation`) | holds |
 | Unauthenticated flood of the OAuth endpoints | Rate limiters evict their oldest keys instead of refusing new ones; `/authorize` and `/token` are limited per remote address first and per client second; DCR is keyed on the IPv6 /64; an unused dynamic client lives 1 h and the oldest unused one is evicted when the table is full; one waiting consent per client and at most 6 authorization starts per minute across all clients | `crates/oauth/tests/hardening.rs`, `dcr.rs` |
 | Scope drift after reconfiguration | A token and a refresh rotation only ever carry scopes the owner currently offers (`scopes_supported`); narrowing is permanent for that grant | `a_grant_never_keeps_a_scope_the_owner_stopped_offering` |
@@ -230,7 +211,7 @@ risk register are in [Capability infrastructure](../development/capability-infra
 | Risk | Why it remains | What to do |
 | --- | --- | --- |
 | Private-network filtering | The proxy covers Camoufox only; the deprecated Integrated and installed backends are checked at navigation and at the final address; a session started while `allowPrivateNetwork` was on stays unfiltered until it is closed; a verdict is reused for 5 seconds | Keep `allowPrivateNetwork` off; close sessions after turning it off |
-| Browser profile folders | A Camoufox profile folder holds the cookies of the accounts you signed in to; it is protected by the operating system's file permissions only | Do not run untrusted local software on the same account |
+| Browser profile folders | A Camoufox profile folder holds the cookies of the sites that were signed in to in it, also the one an earlier release may have left; it is protected by the operating system's file permissions only | Do not run untrusted local software on the same account |
 | Same-user processes | A process the user runs (for example through an approved command) can read the IPC token file, which is readable by the same user. A connected window id cannot be taken over | Approve only commands you understand |
 | Instruction files and skills | Skill bodies and instruction files such as `AGENTS.md` are workspace-controlled by design and are shown to clients | Treat an untrusted repository's instructions as untrusted |
 | Extension impersonation | An extension that registers command ids before CodeMCP could receive in-process pairing data only if a bridge command existed; there are none, but the pairing proof stays in the envelope | None required |

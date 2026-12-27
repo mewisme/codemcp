@@ -38,7 +38,7 @@ whether clients still have to reconnect.
   **Mark as done**. A remote connector that was already in use before an update is named too; local clients are named only
   once they have listed tools. ChatGPT keeps the list it fetched: refresh the connector there, then enable and save any new
   actions, which CodeMCP cannot see.
-- Nothing that is running is cancelled. Plan mode, permission mode, scopes, approvals and managed-agent restrictions are not
+- Nothing that is running is cancelled. Plan mode, permission mode, scopes, approvals and the limits of subagents are not
   affected.
 
 ## `search`
@@ -136,11 +136,10 @@ const sizes = await Promise.all(paths.map(async (p) => ({ path: p, length: (awai
 console.log(sizes);
 ```
 
-## Managed agents and problem prompts
+## Subagents and problem prompts
 
-A managed agent started while the gateway is in code mode is told to call its tools, `agent_claim` first, as
-`execute {"action":"call",...}`; its role limits what it may discover and call. The copied
-[problem prompt](../guides/editor-ui.md#problem-prompts) likewise names `problem_trace` and `get_diagnostics` as direct calls in
+The [subagent tools](tools.md#subagent-tools) are ordinary native tools: in code mode they are found with `search` and called with
+`execute {"action":"call",...}`. The copied [problem prompt](../guides/editor-ui.md#problem-prompts) names `problem_trace` and `get_diagnostics` as direct calls in
 direct mode and as `execute` calls in code mode; when the window does not know the mode, it describes both.
 
 ## Migrating from `eval`

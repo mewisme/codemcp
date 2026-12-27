@@ -29,11 +29,12 @@ Descriptions và guide trả cho AI **bằng tiếng Anh theo thiết kế**; ch
 | `git/draft`, `git/selective-commit`, `git/conflicts`, `review/overview`, `experiments/overview` | Provenance, selective commit, conflict, review, experiment |
 | `processes/commands`, `processes/tests`, `debug/overview` | Command, test, debug |
 | `execute/overview`, `execute/python`, `execute/bun`, `execute/tools`, `execute/jobs` | Kernel và helper |
-| `agents/managed`, `browser/safety`, `memory/provenance` | Managed agents, browser, memory |
+| `subagent/overview`, `subagent/model` | Subagent: khởi động và theo dõi lượt chạy, chọn model |
+| `browser/safety`, `memory/provenance` | Browser, memory |
 
 ## Workflow prompts (`prompts/list`, `prompts/get`)
 
-MCP prompt là template **do người dùng lựa chọn**, thường xuất hiện dưới dạng slash command ở client. Chọn prompt chỉ gửi text cho model: **không chạy tool, không đọc workspace, không tạo agent, không cấp quyền**.
+MCP prompt là template **do người dùng lựa chọn**, thường xuất hiện dưới dạng slash command ở client. Chọn prompt chỉ gửi text cho model: **không chạy tool, không đọc workspace, không khởi động subagent, không cấp quyền**.
 
 | Prompt | Arguments | Yêu cầu model |
 | --- | --- | --- |

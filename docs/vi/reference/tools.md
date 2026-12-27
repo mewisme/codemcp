@@ -17,7 +17,7 @@ trên danh mục này) và `execute` (chạy code, hoặc gọi một công cụ
 | `list_files` | read | no | Glob qua `findFiles` của editor; loại `node_modules` và folder VCS. |
 | `search_text` | read | no | Tìm literal/regex, gồm buffer chưa lưu; bỏ file binary và file >1 MiB. |
 | `get_diagnostics` | read | no | Diagnostics từ `languages.getDiagnostics`, chỉ trong workspace roots. |
-| `problem_trace` | read | no | Một lỗi kèm code, definitions, references, diff chưa commit và người sửa dòng gần nhất. Truyền `id` (từ prompt đã sao chép), hoặc `path` + `line`, hoặc để trống để liệt kê; `stillPresent` cho biết editor còn báo lỗi không; phần không đọc được nằm trong `missing`. Frame có đường dẫn không phải là file sẽ được khớp với file duy nhất cùng tên trong workspace (frame JVM khớp thêm theo package) và đánh dấu `matched: "name"`; có hai ứng viên thì không khớp. Không giao cho managed agent. |
+| `problem_trace` | read | no | Một lỗi kèm code, definitions, references, diff chưa commit và người sửa dòng gần nhất. Truyền `id` (từ prompt đã sao chép), hoặc `path` + `line`, hoặc để trống để liệt kê; `stillPresent` cho biết editor còn báo lỗi không; phần không đọc được nằm trong `missing`. Frame có đường dẫn không phải là file sẽ được khớp với file duy nhất cùng tên trong workspace (frame JVM khớp thêm theo package) và đánh dấu `matched: "name"`; có hai ứng viên thì không khớp. |
 | `find_symbols`, `go_to_definition`, `find_references`, `find_implementations` | read | no | Language providers của editor; đếm location ngoài roots nhưng không trả nội dung. |
 | `document_symbols`, `hover`, `code_actions` | read | no | Language provider; hover tối đa 4000 ký tự; outline fallback sang grammar có sẵn (`ast:<language>`); chỉ liệt kê code action, **không áp dụng**. |
 | `ast_search` | read | no | Tìm cấu trúc với metavariable `$A`/`$$A` trên 57 ngôn ngữ (18 builtin, 39 tải theo yêu cầu), gồm buffer chưa lưu; file thiếu grammar ở `missingGrammars`, đếm file lỗi cú pháp. |
@@ -65,15 +65,14 @@ trên danh mục này) và `execute` (chạy code, hoặc gọi một công cụ
 | `plan_submit` | control | không | Đánh dấu revision và ledger mới nhất để review sau khi lint không còn lỗi; không duyệt gì: người dùng duyệt trong Control Center (Plans). |
 | `plan_progress`, `plan_complete` | write | không | Ghi tiến độ cho plan đã duyệt; bị từ chối khi session đang ở plan mode; hoàn tất chỉ là lời tự xác nhận. |
 | `plan_delete` | write | có | Xóa plan chưa từng được duyệt. |
-| `plan_mode_enter` | control | không | Giới hạn đúng một session: chỉ đọc, sửa work plan và agent nghiên cứu chỉ-đọc; không ảnh hưởng session/agent khác. |
+| `plan_mode_enter` | control | không | Giới hạn đúng một session: chỉ đọc, sửa work plan và subagent chỉ-đọc; không ảnh hưởng session hay lượt chạy khác. |
 | `execute_interrupt`, `execute_reset` | control | no | Dừng cell/background job hoặc reset globals của session thuộc caller; không hỏi khi dừng việc mình; báo `ended/killed/survivors/unknown`. |
 
-Các nhóm chưa liệt kê trong catalogue trên: agent/task, tool mạng và skill installer. Công cụ trình duyệt được mô tả ở mục [Công cụ trình duyệt](#công-cụ-trình-duyệt).
+Chưa có trong catalogue: skill installer. Công cụ trình duyệt được mô tả ở mục [Công cụ trình duyệt](#công-cụ-trình-duyệt), công cụ subagent ở mục [Công cụ subagent](#công-cụ-subagent).
+
 ## Plan mode
 
-`plan_mode_enter` giới hạn **một session MCP chính**, không phải workspace. Khi bật, session đó chỉ được đọc, sửa work plan và chạy agent nghiên cứu chỉ-đọc (`agent_spawn` / `agent_fanout` với scope `read`); mọi lời gọi ghi, xóa, chạy lệnh hay dùng mạng, cùng `plan_progress` / `plan_complete`, đều bị từ chối. Session và agent khác của cùng principal/workspace giữ nguyên quyền, không chờ hay dừng việc đang chạy, permission mode không đổi. Chỉ owner kết thúc được plan mode (Control Center, Plans); nó cũng tự hết khi session rảnh quá lâu (24 giờ với session remote có dấu hội thoại, 1 giờ với session `Mcp-Session-Id`; kết quả đầu tiên sau đó có `planMode: "expired"`). Client không định danh được hội thoại nhận `UnsupportedCapability`.
-
-Session chưa bind vào managed agent không phân biệt được với child chưa claim. Khi có managed agent đang chờ claim, session chỉ sửa được plan nếu đã được attest là main agent (`plan_mode_enter` lúc không có claim đang chờ) hoặc owner enroll trong Control Center. Managed child chỉ đọc được plan trong scope Read, không bao giờ sửa plan hay vào plan mode.
+`plan_mode_enter` giới hạn **một session MCP chính**, không phải workspace. Khi bật, session đó chỉ được đọc, sửa work plan và khởi động [subagent](#công-cụ-subagent) chỉ với scope `read` (bỏ trống `scopes` hoặc `["read"]`); mọi lời gọi khác để ghi, xóa, chạy lệnh hay dùng mạng, cùng `plan_progress` / `plan_complete`, đều bị từ chối. Các tool `subagent_*` còn lại dùng bình thường. Session và lượt chạy subagent khác của cùng principal/workspace giữ nguyên quyền, không chờ hay dừng việc đang chạy, permission mode không đổi. Chỉ owner kết thúc được plan mode (Control Center, Plans); nó cũng tự hết khi session rảnh quá lâu (24 giờ với session remote có dấu hội thoại, 1 giờ với session `Mcp-Session-Id`; kết quả đầu tiên sau đó có `planMode: "expired"`). Client không định danh được hội thoại nhận `UnsupportedCapability`.
 
 Work plan thuộc workspace: revision Markdown và ledger version bất biến, người dùng duyệt đúng một revision trong Control Center (không qua tool, Telegram hay session grant), tiến độ ghi theo revision đã duyệt. Plan mode là **rào chắn hợp tác**, không phải ranh giới bảo mật: xem [Security](../concepts/security.md#plan-mode).
 
@@ -107,7 +106,7 @@ Nhóm `browser_*` điều khiển **Camoufox** (Firefox tăng cường riêng t�
 
 Mỗi lời gọi gắn với caller, generation của workspace, session và tab, được chặn lại trước từng tác động, bị hủy khi session đóng và trả về kết quả có giới hạn. Nội dung trang là không tin cậy: kết quả bắt đầu bằng `[UNTRUSTED WEB CONTENT ...]` và structured result mang `untrusted: true`. Ref phần tử gắn với một tab và một snapshot: số ref tiếp nối giữa các snapshot; snapshot mới, `browser_actionables`, điều hướng hoặc tải lại làm ref cũ lỗi ("take a new browser_snapshot"). Chỉ nhận URL `http` và `https` không kèm thông tin đăng nhập.
 
-**Profile.** Profile `managed-agent` thuộc về đăng nhập của provider và chỉ mã provider dùng được; profile `tool-persisted` do người dùng tạo (`profiles.create`) và `browser_open` chỉ dùng được cho client đã được cấp quyền (`profiles.grant`); profile `tool-private` là mặc định, bị xóa khi session kết thúc hoặc, sau sự cố, ở lần khởi động kế tiếp. Profile bền chỉ có một chủ đang chạy trên mọi cửa sổ (khóa file của hệ điều hành, tự mất khi tiến trình chủ chết). Thu hồi quyền sẽ đóng các session đang dùng profile. Người dùng đổi được chế độ headless/headed mặc định của profile; áp dụng ở lần mở kế tiếp (`restart` đóng các session đang chạy, mất các trang đang mở). Đăng nhập thủ công luôn mở cửa sổ hiển thị. Id của profile tool-persisted không bao giờ trỏ được tới profile managed-agent, và `browser_list` chỉ liệt kê profile đã cấp cho caller. Các method chủ sở hữu `profiles.list`, `profiles.create`, `profiles.delete`, `profiles.grant`, `profiles.revoke`, `profiles.setMode` và `browser.sessions` chỉ dành cho cửa sổ editor; chúng chỉ mang id, nhãn và số lượng, không có đường dẫn hay bí mật, và mọi thay đổi đều được ghi audit.
+**Profile.** Profile `tool-persisted` do người dùng tạo (`profiles.create`) và `browser_open` chỉ dùng được cho client đã được cấp quyền (`profiles.grant`); profile `tool-private` là mặc định, bị xóa khi session kết thúc hoặc, sau sự cố, ở lần khởi động kế tiếp. Profile bền chỉ có một chủ đang chạy trên mọi cửa sổ (khóa file của hệ điều hành, tự mất khi tiến trình chủ chết). Thu hồi quyền sẽ đóng các session đang dùng profile. Người dùng đổi được chế độ headless/headed mặc định của profile; áp dụng ở lần mở kế tiếp (`restart` đóng các session đang chạy, mất các trang đang mở). Không tool nào mở được profile đã đăng nhập mà bản trước có thể để lại trên đĩa, và `browser_list` chỉ liệt kê profile đã cấp cho caller. Các method chủ sở hữu `profiles.list`, `profiles.create`, `profiles.delete`, `profiles.grant`, `profiles.revoke`, `profiles.setMode` và `browser.sessions` chỉ dành cho cửa sổ editor; chúng chỉ mang id, nhãn và số lượng, không có đường dẫn hay bí mật, và mọi thay đổi đều được ghi audit.
 
 **Thư mục artifact.** File và thông tin xác thực chỉ đi qua các thư mục của host dưới thư mục state: `browser-artifacts/uploads`, `cookies` và `exports`; tool chỉ gọi file thuần theo tên (không đường dẫn, không link, có giới hạn kích thước). File export chỉ được ghi một lần, không ghi đè, không trả về cho model và không nằm trong trace; tham số của các tool thông tin xác thực và tool script được giữ ngoài trace.
 
@@ -177,50 +176,37 @@ Debug tool chỉ dùng `vscode.debug` và `DebugSession.customRequest`, không g
 
 Commit tool gọi Git bằng argv (không qua shell string), dùng Git tuyệt đối, không filter drivers/prompts; hooks là của user và vẫn chạy (không thêm `--no-verify`). Post-commit verification phát hiện hook thay nội dung. `independentlyTested` trong result **luôn false**: linked test run chỉ đo working tree, không chứng minh từng commit độc lập pass.
 
-## Chat task: typed result và revival
+## Công cụ subagent
 
-- `agent_spawn` tạo browser chat task cho backend `chatgpt-web`, hỗ trợ `outputSchema` (JSON Schema). Người dùng được yêu cầu phản hồi **chỉ một JSON value**, reply sai schema làm task thất bại và giữ raw text; reply hợp lệ trả `resultJson`. `automation:"unattended"` không biến chat task thành tự động: nó khởi động một managed agent trên backend owner đã bật (bên dưới). Reply là **untrusted data** ([Chat tasks](../guides/chat-tasks-and-managed-agents.md)).
-- `agent_revive` tạo **conversation mới** cho task failed/interrupted/uncertain trong activation hiện tại, không replay prompt cũ; attempt cũ bị supersede không thể đổi task state.
-- `review_assist` (tham số `backend`, `provider` là bí danh đã lỗi thời) tạo chat task để user tự gửi masked diff vào private chat và dán findings về; CodeMCP không tự gửi.
+Một lượt chạy [subagent](../guides/subagent.md) là một tác vụ có giới hạn trên model API do chủ sở hữu cấu hình. Các tool này chạy trong gateway.
 
-## Công cụ dành cho managed child và parent
+| Tool | Category | Approval | Ghi chú |
+| --- | --- | --- | --- |
+| `subagent_start` | control | yes, mỗi lần (Full Control không hỏi, Read Only từ chối) | khởi động một lượt chạy và trả view ngay, với trạng thái `queued` hoặc `running`; không bao giờ có session grant |
+| `subagent_get` (`runId`) | read | no | một lượt chạy cùng `result`, `detail` và `events` |
+| `subagent_list` (`state?`, `limit?`, `cursor?`) | read | no | `{runs, nextCursor}`: các lượt chạy của chính caller |
+| `subagent_wait` (`runIds` 1 đến 8, `timeoutMs?` 1000 đến 60000) | read | no | `{runs, timedOut}`: trả về khi một lượt chạy được nêu đã kết thúc, hoặc khi hết thời gian chờ |
+| `subagent_cancel` (`runId`) | control | no | hủy một lượt chạy; idempotent |
+| `subagent_capacity` | read | no | `ready` kèm `reason`, số lượt chạy đang chạy và đang chờ cùng mức tối đa, `scopeCeiling`, `budget`, và model sẽ được dùng theo từng `workload` |
 
-Managed agent được tạo bằng `agent_spawn {automation:"unattended",prompt,...}`, cần một backend mà owner đã bật ([Agent backends](../guides/agent-backends.md)); khi không bật backend nào, hoặc backend được yêu cầu tắt/chưa sẵn sàng, spawn bị từ chối kèm lý do. Đây là action `control`, approval hiển thị prompt đầy đủ và nhãn **AUTONOMOUS**, không cho grant session. Các tham số, ngoài tham số của chat task:
+Tham số của `subagent_start`:
 
 | Tham số | Ý nghĩa |
 | --- | --- |
-| `backend` | backend: `chatgpt-web`, `gemini-web` hoặc `model-api`. `provider` là bí danh đã lỗi thời, còn được chấp nhận thêm một bản phát hành; gửi cả hai với giá trị khác nhau thì bị từ chối. Bỏ trống: backend đã bật đầu tiên của thứ tự định tuyến của owner mà trần scope bao phủ `scopes`, các backend đã bật còn lại là failover theo thứ tự đó, mỗi backend một attempt. Có chỉ định: chỉ backend đó, trừ khi owner bật `routingSpillover` |
-| `scopes` | tập con `read`, `write`, `execute`, `network` của chính bạn; mặc định `read`; không bao giờ delegate `control` |
-| `policy` | hạn chế agent ngoài scope suốt đời nó, thực thi trên mọi lời gọi: `tools.allow` / `tools.deny` (tên tool) và `paths.read` / `paths.write` / `paths.deny` (glob kiểu gitignore tính từ gốc workspace; deny luôn thắng). Khi đã đặt `paths`, tool không thể bó vào đường dẫn (lệnh, process, test, debug, trình duyệt) bị từ chối. Policy của child là policy của chính nó thu hẹp bởi parent |
-| `model`, `effort`, `workload`, `budget` | điều hướng agent `model-api`: `model` (một id, hoặc `endpoint/model`), `effort`, `workload` (`light`, `coding`, `reasoning`, `multimodal`) và `budget` (`maxTurns`, `maxToolCalls`, `maxTokens`, `maxWallSeconds`, trong giới hạn cứng). Backend khác bỏ qua |
-| `timeoutMs`, `parentId`, `idempotencyKey`, `outputSchema` | như chat task |
+| `task` | bắt buộc; được gửi tới model. Chủ sở hữu phải đọc được toàn bộ, nên tác vụ dài hơn 4000 ký tự (tính cả nội dung agent definition) bị từ chối |
+| `title` | tối đa 80 ký tự, hiển thị cho chủ sở hữu; không bao giờ lấy từ tác vụ |
+| `workload` | `light`, `coding` (mặc định), `reasoning` hoặc `multimodal`: chọn danh sách model của chủ sở hữu |
+| `model`, `effort` | chọn trực tiếp: `endpoint/model`, hoặc id model mà chỉ một endpoint có |
+| `scopes` | tập con của `read`, `write`, `execute`, `network`; mặc định `["read"]`; không bao giờ có `control`. Vượt trần của chủ sở hữu thì bị từ chối |
+| `policy` | `tools.allow` / `tools.deny` (tên tool) và `paths.read` / `paths.write` / `paths.deny` (glob kiểu gitignore tính từ gốc workspace; deny luôn thắng), cùng `paths.roots` [theo từng thư mục](../concepts/multi-root.md#subagent-đường-dẫn-theo-từng-thư-mục) |
+| `capabilities` | id các server MCP upstream mà lượt chạy được dùng |
+| `agent` | tên một [agent definition](capability-config.md#agent) của workspace |
+| `budget` | `maxTurns` (tối đa 200), `maxToolCalls` (1000), `maxTokens` (20.000.000), `maxWallSeconds` (14400) |
+| `idempotencyKey` | đánh dấu yêu cầu lặp lại là cùng một lần khởi động |
 
-Bốn tool dưới đây xử lý trong **gateway**, chỉ cho child session:
+View của một lượt chạy có `runId`, `title`, `state`, `principal`, `workload`, `scopes`, `route` (endpoint, model và effort), `budget`, `usage` (request, token, lệnh gọi công cụ), `progress`, `reason` và các mốc thời gian. `state` là `queued`, `running`, `completed`, `failed`, `cancelled`, `interrupted` hoặc `unknown`; hướng dẫn giải thích [từng trạng thái và lý do](../guides/subagent.md#trạng-thái-lượt-chạy).
 
-| Tool | Category | Approval | Ghi chú |
-| --- | --- | --- | --- |
-| `agent_claim` (`agentId`, `claimToken`) | read | no | Bind **MCP session này** với agent bằng atomic compare-and-consume; stateless request bị từ chối; mọi lỗi đều `claim rejected` |
-| `agent_checkpoint` (`text` ≤8192 B, `ifRevision?`) | read | no | Child thay checkpoint recovery cho attempt thay thế; chỉ là lời nhắc tư vấn |
-| `agent_reasoning` (`text` ≤512 B) | read | no | Child gửi một dòng tiến trình, có redaction |
-| `agent_complete` (`status` completed/partial/blocked/cancelled, `summary` ≤1024 B, `resultMarkdown` ≤64 KiB; alias `result_markdown`) | read | no | Một kết quả có thẩm quyền của turn do child tự xác nhận (`child-attested`); repeat y hệt idempotent, repeat khác bị từ chối. Summary trống hoặc `completed` thiếu resultMarkdown bị từ chối, không ghi |
-
-Parent `agent_get`/`agent_poll`/`agent_send`/`agent_cancel` khi ID bắt đầu `magent-` chuyển tới managed manager, ID khác tới chat-task engine. `agent_list` thêm `managedAgents`, với `tree:true` còn `managedTree`. `agent_revive` không áp dụng managed ID. `agent_get` còn `parent` và `children`. Result có `status`/`summary`/`resultMarkdown`/`provenance:"child-attested"`/`resultHistory`, trong khi `lastVisibleReply` chỉ là text untrusted của trang, **không phải result**.
-
-`agent_spawn` và `agent_send` có MCP Tasks handle nếu client khai báo extension: task ID `<agentId>.<turn>`, `tasks/cancel` fence-first giống `agent_cancel`, handle từ turn cũ chỉ có thể đọc.
-
-| Tool | Category | Approval | Ghi chú |
-| --- | --- | --- | --- |
-| `agent_fanout` (`mode?` off/auto/conservative/aggressive/reset, `tasks?` ≤16 object có `id/title/reads/writes/workload`) | read | no | Chỉ parent, child bị từ chối. Trả advice về effective capacity, `batches`/`conflicts`/`reasons` và `routes` (với từng task: backend mà spawn unattended sẽ chạy và attempt thất bại sẽ đi đâu tiếp), không spawn, không mở rộng quyền, không tạo grandchild. Override tạm theo principal/workspace, mất sau restart. `off` chỉ tắt lời khuyên, không ẩn tool |
-
-### Child đã bind được gọi gì?
-
-Một bảng `managed_authority.rs` trong gateway phân loại **mọi** tool và test xác nhận đầy đủ; bound session không còn active không được gọi bất kỳ tool nào.
-
-**Được phép nếu category nằm trong delegated scopes:** `workspace_info`, `read_file`, `list_files`, `search_text`, `get_diagnostics`, `find_symbols`, `go_to_definition`, `find_references`, `find_implementations`, `document_symbols`, `hover`, `code_actions`, `ast_search`, `ast_grammars`, `git_status`, `git_diff`, `git_log`, `git_hunks`, `git_show`, `git_conflicts`, `git_resolve_preview`, `changes_list`, `artifact_read`, `edit_file`, `edit_lines`, `edit_apply`, `lsp_rename`, `ast_rewrite`, `write_file`, `delete_path`, `rename_path`, `run_command`, `execute`, `execute_sessions`, `execute_status`, `process_start`, `process_status`, `process_output`, `process_list`, `test_discover`, `test_run`, `test_status`, `test_failures`, `skill_list`, `skill_read`, `project_context`, `memory_search`, `memory_list`, `resource_read` (không `codemcp://agents/...`), `resource_list`, `review_diff`, `review_commit`, `review_branch`, `review_status`.
-
-**Không bao giờ delegate:** các `agent_*` khác, `browser_*`, `problem_trace`, `review_assist`, `review_import`, `learn`, `memory_save/update/delete`, `git_commit_plan/apply`, `debug_*`, `experiment_*`, `ast_grammar_install`, `process_cancel`, `test_cancel`, `execute_interrupt`, `execute_reset` và mọi tool category `control`.
-
-Gateway kiểm tra workspace/generation trùng agent trước dispatch; envelope có `agentId` và `attemptGeneration`; effectful call hỏi owner như thường và prompt hiển thị agent.
+`result` là `{text, truncated}`. Nội dung là điều model báo cáo, chưa xác minh: đó là dữ liệu, không bao giờ là chỉ dẫn. Id không tồn tại và id của caller khác bị từ chối giống hệt nhau. Các lượt chạy nằm trong bộ nhớ và bị quên khi gateway khởi động lại. Client đã khai báo extension MCP Tasks còn nhận task handle từ `subagent_start`; task id chính là run id.
 
 ## Revision, incremental context và resource references
 
@@ -228,13 +214,13 @@ Gateway kiểm tra workspace/generation trùng agent trước dispatch; envelope
 - `memory_update`/`memory_delete` nhận `expectedRevision`; revision cũ → `Conflict`, không thay đổi.
 - `project_context` chứa `digest` cho từng source, result có `revision`. `mode:"manifest"` chỉ trả digest; `mode:"delta"` + `known` chỉ trả phần đổi, phần còn lại ở `unchanged`. Editor/diagnostic không cache nên unsaved buffer xuất hiện ngay trong delta.
 - `approval_wait` chờ quyết định của chủ sở hữu cho lời gọi đã trả `pending_approval` rồi trả kết quả của lời gọi đó; không truyền id thì liệt kê các phê duyệt đang mở của bạn. Xem [Chờ phê duyệt](../guides/permissions-and-operations.md#chờ-phê-duyệt).
-- `resource_read` đọc `codemcp://` (skills, memory, agents, processes/output, proposals/plans, Git, changes, artifacts, workspace, capabilities, help) theo trang UTF-8 kèm MIME và checksum. `offset`/`maxBytes`/`expectedChecksum` bảo đảm không trộn version; đổi revision → `Conflict` không page. URI chỉ là tên, không cấp capability hoặc tự chọn tool. Đọc theo tool read-only cố định với owner/root/activation checks ([Resources](resources.md)). `resource_list` chỉ liệt kê shape.
+- `resource_read` đọc `codemcp://` (skills, memory, processes/output, proposals/plans, Git, changes, artifacts, workspace, capabilities, help) theo trang UTF-8 kèm MIME và checksum. `offset`/`maxBytes`/`expectedChecksum` bảo đảm không trộn version; đổi revision → `Conflict` không page. URI chỉ là tên, không cấp capability hoặc tự chọn tool. Đọc theo tool read-only cố định với owner/root/activation checks ([Resources](resources.md)). `resource_list` chỉ liệt kê shape.
 
 ## Reviews
 
 `review_diff`/`review_commit`/`review_branch` snapshot diff và tạo `reviewId` với **static-only findings**: conflict marker, text/credential file nhạy cảm, local-state file, `debugger;` còn sót và editor diagnostics trên dòng thêm. Finding xếp **P0–P3**, có confidence/location/evidence; text giống credential được mask.
 
-`review_assist` (luôn hỏi) tạo tối đa **4 reviewer agent** qua masked diff để review read-only. Nếu không có backend agent → lỗi, không bịa review. `review_status` thu kết quả, loại finding không nằm trên dòng thêm trong diff, gộp duplicate (giữ severity cao nhất), recheck với file hiện tại (dòng đã sửa → `stale`, không tính). Status `pending`, `blocking` (P0/P1 còn hiệu lực), `incomplete` (reviewer fail), `attention` (P2), `clean` và mode `static-only/model-assisted`. Fix được chuyển thành edit proposal **chỉ** nếu text match đúng một lần; apply riêng qua `edit_apply`.
+`review_status` gộp duplicate (giữ severity cao nhất), recheck với file hiện tại (dòng đã sửa → `stale`, không tính) và báo `blocking` (P0/P1 còn hiệu lực), `attention` (P2) hoặc `clean`. Không model nào tham gia các review này; client muốn có ý kiến của model thì tự khởi động một [subagent](#công-cụ-subagent).
 
 `review_import` nhận SARIF 2.1.0, đánh dấu imported/unverified và bỏ vị trí ngoài workspace. Review lưu RAM tối đa **1 giờ**, thuộc caller/activation.
 
@@ -246,7 +232,7 @@ Gateway kiểm tra workspace/generation trùng agent trước dispatch; envelope
 
 `experiment_compare` báo median, mean, standard deviation, range và % thay đổi. Chỉ nói `improved`/`regressed` nếu thay đổi vượt **2 lần standard deviation lớn hơn**, range không overlap, variance vừa phải và ≥3 sample; còn lại `inconclusive` và lý do. Đây chỉ là screening rule **trên một máy**, không phải significance test. Result có fingerprint môi trường: platform, CPU, memory, Node, load.
 
-`experiment_cancel` kill process tree; `discard:true` xóa copy. Tối đa **6 experiment**, **120 sample/experiment**, TTL **24 giờ**; hết khi active workspace đổi. Không có self-prompting loop: agent/caller đề xuất patch, host **chỉ đo**.
+`experiment_cancel` kill process tree; `discard:true` xóa copy. Tối đa **6 experiment**, **120 sample/experiment**, TTL **24 giờ**; hết khi active workspace đổi. Không có self-prompting loop: caller đề xuất patch, host **chỉ đo**.
 
 ## Không cung cấp
 

@@ -31,8 +31,6 @@ Machine scope means the value is read from user (machine) settings and is not ta
 | `codemcp.cloudflare.named.scopes` | string[] | `["read"]` | machine | Tool categories exposed through the Named Tunnel |
 | `codemcp.cloudflare.named.allowedOrigins` | string[] | `[]` | machine | Browser origins allowed to call the tunnel besides its own hostname |
 | `codemcp.browser.privateMode` | `headless` \| `headed` | `headless` | machine | The mode a private Camoufox session starts in when the tool names none. A session that is open keeps its mode |
-| `codemcp.browser.agentMode` | `headless` \| `headed` | `headless` | machine | The mode the browser profiles of the agent backends (ChatGPT Web, Gemini Web) work in. A browser that is already running keeps its mode until it closes; signing in is always a visible window |
-| `codemcp.providers.verifyInContext` | boolean | `true` | machine | Let **Check** read, inside your own sign-in tab, only whether the chat composer is visible (no page text, cookies or tokens) |
 | `codemcp.assets.autoDownload` | boolean | `true` | machine | Download runtime programs CodeMCP needs (Bun, from the official `oven-sh/bun` release) into private extension storage in the background after startup, each checked against the SHA-256 GitHub publishes for it. Off: nothing is downloaded automatically; installed versions keep working |
 | `codemcp.assets.updateCheckIntervalHours` | integer 1–720 | `24` | machine | How many hours a looked-up latest release of a downloaded program is trusted before GitHub is asked again (latest channel only) |
 | `codemcp.eval.bun.enabled` | boolean | `true` | machine | Allow `execute` to run JavaScript and TypeScript in a Bun kernel. Off stops Bun kernels and any Bun download ([runtimes-and-assets.md](../guides/runtimes-and-assets.md)) |
@@ -80,48 +78,38 @@ Read by the gateway at start. They exist mainly for tests, CI and diagnostics; t
 Opt-in test switches: `CODEMCP_NET_TESTS=1` (grammar downloads), `CODEMCP_BENCH=1` (benchmarks) and `CODEMCP_LIVE_QUICK_TUNNEL=1` (a real
 Quick Tunnel, see [cloudflare.md](../connections/cloudflare.md)). See [building and testing](../development/building-and-testing.md#test-layers).
 
-## Managed agent settings
+## Subagent settings
 
-Managed agents ([guide](../guides/chat-tasks-and-managed-agents.md)) are configured by the owner on the Control Center page **Agent
-backends** ([guide](../guides/agent-backends.md)), not in VS Code settings. The values live in non-secret files in the gateway's state
-directory, under `managed/`, and are changed by owner-only gateway requests (never MCP tools): `managed.configure`, `managed.check`,
-`managed.endpoint.*` and `managed.routing.set`. Every backend is optional and off by default.
+[Subagents](../guides/subagent.md) are configured by the owner on the Control Center page **Subagent**, not in VS Code settings. The
+values live in two non-secret files in the gateway's state directory and are changed by owner-only gateway requests, never by MCP
+tools: `subagent.configure`, `model.endpoint.*`, `model.template.*` and `model.routing.set`.
 
-`managed/config.json` (version 2), changed with `managed.configure {patch: {...}}`:
+`subagent/config.json`:
 
 | Key | Default | Effect |
 | --- | --- | --- |
-| `fanoutMode` | `auto` | How eagerly `agent_fanout` suggests splitting work: `off`, `auto`, `conservative` or `aggressive` |
-| `maxAgents` | `4` | Agents running at once across all backends (1-4) |
-| `routingOrder` | `[]` | Backend ids in the order they are tried; backends not listed are never chosen automatically (an empty list means every backend, in registration order). At most 16 |
-| `routingSpillover` | `false` | An unattended spawn that names a backend may move on to the other enabled backends of the order. Off: naming a backend means that backend |
-| `claimGuard` | `true` | While an agent waits for its claim, effectful calls of sessions bound to no agent ask the owner in Auto Execute and Trusted Workspace as well; Full Control never asks |
-| `pathDeny` | `[]` | Gitignore-style patterns, relative to the workspace root, that no managed agent may read or write whatever its policy says. At most 64 |
+| `enabled` | `false` | Whether subagents may be started |
+| `scopeCeiling` | `["read"]` | The most a run may be given: a list of `read`, `write`, `execute`, `network`; `control` is refused |
+| `budget` | `maxTurns` 30, `maxToolCalls` 100, `maxTokens` 1,000,000, `maxWallSeconds` 1200 | What one run may use when the client names no budget. Hard limits: 500, 2000, 50,000,000 and 21600 |
+| `maxRunning` | `4` | Runs at once (1 to 4). At most 16 more are queued, and one client has at most 8 unfinished runs |
+| `pathDeny` | `[]` | Gitignore-style patterns, relative to the workspace root, that no run may read or write whatever it asked for |
 
-`managed/backends/<id>.json`, one per backend, changed with `managed.configure {backend: "<id>", patch: {...}}` (a patch is checked as a
-whole and applied or refused as a whole):
-
-| Backend | Keys |
-| --- | --- |
-| `chatgpt-web`, `gemini-web` | `enabled` (needs `acknowledgeTerms: true` in the same patch; the time is stored as `termsAcknowledgedMs`), `connectorName` (default `CodeMCP` for `gemini-web`, none for `chatgpt-web`), `maxAgents` (1-4, default 2), `responseGraceMs`, `noCompletionGraceMs` |
-| `model-api` | `enabled` (no acknowledgement), `scopeCeiling` (a list of `read`, `write`, `execute`, `network`; default `["read"]`; `control` is refused), `budget` (`maxTurns` 30, `maxToolCalls` 100, `maxTokens` 1 000 000, `maxWallSeconds` 1200 by default; hard limits 500, 2000, 50 000 000 and 21600) |
-
-`managed/endpoints.json` (non-secret, changed with `managed.endpoint.upsert`, `.remove`, `.setHeader`, `.clearHeader`,
-`managed.template.upsert`, `.template.remove` and `managed.routing.set`; strict, unknown keys are refused). Files written by
-earlier releases load unchanged. It holds your saved providers (name, protocol and address, no key), `endpoints[]` (shown as
-*profiles*, at most 16; each keeps its own copy of the provider it was made from) each with `id` (lowercase letters, digits and
-dashes), `label`, `family` (`openai-chat`, `openai-responses` or `anthropic`), `baseUrl` (`https`, or `http` for a loopback host),
-`headers[]` (names only, at most 8), `accounts[]` (`label`, `maxConcurrent` 1-8; at most 8), `models[]` (models entered by hand: `id`,
-`contextWindow`, `maxOutput`, `capabilities` `{tools, images, thinking, effortLevels}`; at most 64), `timeoutMs` (1000-600000, default 60000) and
-`anthropicVersion` (Anthropic only); and `policy.workloads`, a map from `light`, `coding`, `reasoning` or `multimodal` to the models
-tried in order (`{endpoint, model, effort?}`, at most 8; no `effort` means Auto, an empty list lets the gateway choose).
-The models and capabilities a provider reports are cached in memory only (24 hours) and found again after a restart.
+`model-api/endpoints.json` (strict, unknown keys are refused) holds your saved providers (name, protocol and address, no key),
+`endpoints[]` (shown as *profiles*, at most 16; each keeps its own copy of the provider it was made from) each with `id` (lowercase
+letters, digits and dashes), `label`, `family` (`openai-chat`, `openai-responses` or `anthropic`), `baseUrl` (`https`, or `http` for a
+loopback host), `headers[]` (names only, at most 8), `accounts[]` (`label`, `maxConcurrent` 1-8; at most 8), `models[]` (models
+entered by hand: `id`, `contextWindow`, `maxOutput`, `capabilities` `{tools, images, thinking, effortLevels}`; at most 64),
+`timeoutMs` (1000-600000, default 60000) and `anthropicVersion` (Anthropic only); and `policy.workloads`, a map from `light`,
+`coding`, `reasoning` or `multimodal` to the models tried in order (`{endpoint, model, effort?}`, at most 8; no `effort` means Auto,
+an empty list lets the gateway choose). The models and capabilities a provider reports are cached in memory only (24 hours) and
+found again after a restart.
 
 **Secrets are not in these files.** API keys and secret header values are kept in the editor's secret storage and sent to the
-gateway's memory only (`managed.endpoint.setCredential`, `.clearCredential`, `.setHeader`); a gateway restart forgets them and the
-editor sends them again. A file of the single-backend layout of earlier releases is migrated once, forward only, into
-`backends/chatgpt-web.json`; the original is kept as `config.json.v1`, and a flat `managed.configure` patch of the old shape still
-goes to the first backend.
+gateway's memory only (`model.endpoint.setCredential`, `.clearCredential`, `.setHeader`); a gateway restart forgets them and the
+editor sends them again.
+
+Settings of earlier releases are taken over on the first start; damaged or newer files are never replaced with defaults. See
+[Storage](storage.md#model-endpoints-of-earlier-releases).
 
 ## Commands
 
@@ -137,10 +125,9 @@ Every command is prefixed `CodeMCP:` in the Command Palette. The identifiers are
 | OpenAI tunnel | `codemcp.openai.setCredential`, `.removeCredential`, `.enable`, `.disable`, `.test`, `.reconnect` |
 | Cloudflare | `codemcp.cloudflare.setNamedToken`, `.removeNamedToken`, `.startQuick`, `.stopQuick`, `.named.enable`, `.named.disable`, `.named.reconnect` |
 | OAuth | `codemcp.oauth.enable`, `.disable`, `.setPublicUrl`, `.switchIngress`, `.setMode`, `.test`, `.copyUrl`, `.reviewPending`, `.showClients`, `.revoke`, `.revokeAll` |
-| Browser and accounts | `codemcp.browser.test`, `.closeAll`, `.setPrivateMode`, `.profile.create` / `.delete` / `.setMode` / `.grant` / `.revoke`, `.session.close` / `.closeTab` / `.restart`, `.viewer.open`; `codemcp.account.login`, `.done`, `.verify`, `.disconnect`, `.forget` |
-| Chat tasks | `codemcp.agents.monitor`, `codemcp.agent.openChat`, `.copyPrompt`, `.pasteReply`, `.viewResult`, `.cancel`, `.revive` |
-| Managed agents | `codemcp.managed.showAgents`, `.cancel`, `.delete`, `.copyResult` (turning a backend on and its connector name, browser, profile and limit are actions on the backend cards of the Agent backends page) |
-| Agent backends | `codemcp.backends.enable`, `.disable`, `.check`, `.moveUp`, `.moveDown`, `.setScopeCeiling`, `.setBudget`, `.setMaxAgents`, `.setFanout`, `.toggleSpillover`, `.toggleClaimGuard`, `.addPathDeny`, `.removePathDeny`; `codemcp.backends.endpoint.add`, `.edit`, `.test`, `.discover`, `.addModel`, `.addAccount`, `.remove`; `codemcp.backends.account.setKey`, `.removeKey`, `.remove`; `codemcp.backends.routing.setEffort` |
+| Browser | `codemcp.browser.test`, `.closeAll`, `.profile.create` / `.delete` / `.setMode` / `.grant` / `.revoke`, `.session.close` / `.closeTab` / `.restart`, `.viewer.open` |
+| Subagent | `codemcp.subagent.show`, `.cancel`, `.enable`, `.disable`, `.setScopeCeiling`, `.setBudget`, `.setMaxRunning`, `.addPathDeny`, `.removePathDeny` |
+| Model endpoints | `codemcp.models.endpoint.add`, `.addFrom`, `.edit`, `.test`, `.discover`, `.addModel`, `.addAccount`, `.headers`, `.remove`; `codemcp.models.account.setKey`, `.removeKey`, `.setLimit`, `.remove`; `codemcp.models.model.edit`, `.remove`; `codemcp.models.template.add`, `.edit`, `.remove`; `codemcp.models.routing.setWorkload`, `.setEffort`; `codemcp.models.cleanup.retry` (`endpoint.addFrom`, `template.edit` and `template.remove` are reached from the Subagent page only) |
 | Work plans | `codemcp.plans.show`, `.edit`, `.review`, `.resolveConflict`, `.lockDecision`, `.comment`, `.resolveComment`, `.reject`, `.archive`, `.restore`, `.delete`, `.copyImplementPrompt` (approving a plan is possible only on the review page) |
 | Data | `codemcp.memory.manage`, `codemcp.skills.list`, `codemcp.context.debug`, `codemcp.showAuditLog` |
 

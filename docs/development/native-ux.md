@@ -18,9 +18,9 @@ the question and settles it; the page answers once with the dialog id (`dialog.c
 `src/ui/dialog-types.ts`). A hidden, reloaded or closed page refuses every open dialog. The same command run from the Command
 Palette, a status bar item or a hidden page uses the editor's own modal dialog and Input Box.
 
-Short lists of one-of-N choices (workspace, browser backend, capture mode, retention, export, clear scope, task and provider
-pickers) go through `pickItem` in `src/ui/flow-vscode.ts`: a Quick Pick, or the page's list dialog when the page started the
-command. Long, searchable or browse-only lists stay Quick Picks: the memory, skills and chat-task managers (`manage.ts`) and the
+Short lists of one-of-N choices (workspace, browser backend, capture mode, retention, export, clear scope)
+go through `pickItem` in `src/ui/flow-vscode.ts`: a Quick Pick, or the page's list dialog when the page started the
+command. Long, searchable or browse-only lists stay Quick Picks: the memory and skills managers (`manage.ts`) and the
 help guides. Input Boxes of the Cloudflare and OpenAI tunnels and "start again" use `askInput` like the others.
 
 Legend: **Kept** = non-modal notification; **QP** = confirmation dialog (`confirmPick`, formerly a Quick Pick); **Input** = typed value (`askInput`: Input Box, or the page's dialog when the page asked); **Native** = a Quick Pick.
@@ -53,14 +53,7 @@ Legend: **Kept** = non-modal notification; **QP** = confirmation dialog (`confir
 | Purpose | Kind | Destructive | User is told | Decision |
 | --- | --- | --- | --- | --- |
 | Command failure (`guard`) | notification | no | `could not <verb>: reason` | Kept |
-| Provider flows `ui.confirm` (open sign-in tab, Disconnect, Forget, copy prompt, paste reply, start again, ordinary chat) | was modal | Disconnect/Forget delete data | each flow's reviewed text (Forget names what is deleted) | QP (`confirmPick`) |
-| Provider flows `ui.choose` (Re-check / use ordinary chat) | was modal | no | what to do next | QP (`choosePick`, Cancel last) |
-| Provider flows `ui.paste` (`showInputBox`) | Input Box | no | what to paste | Input |
-| Provider flows `info` / `warn` | notification | no | outcome | Kept |
-| Pick a task / provider (`showQuickPick`) | Quick Pick | no | list | Native |
-| "no chat task needs that" / diagnostics copied / no stored reply / provider status / no stoppable operation | notification | no | outcome | Kept |
-| Cancel a chat task | was modal | yes (stops the task) | tab closed, nothing was sent, nothing undone in the provider | QP |
-| Start again message (`showInputBox`) | Input Box | no | a new chat is opened, old one cannot be resumed | Input |
+| Diagnostics copied / no stoppable operation | notification | no | outcome | Kept |
 | Close all browser sessions | was modal | pages discarded | open pages are discarded | QP |
 | Open operation terminal, Clean up completed terminals | notification | no (a terminal only shows a run; cleanup closes finished, verified, unpinned terminals that are not in view and never stops a run) | how many were closed and kept, or that the terminal is gone | Kept |
 
@@ -110,12 +103,11 @@ calls of its own, it uses the same `confirmPick` and notification helpers.
 | Purpose | Kind | Destructive | User is told | Decision |
 | --- | --- | --- | --- | --- |
 | Command failure | notification | no | reason | Kept |
-| Memory list / actions / skills list / task list | Quick Pick | delete is a chosen action | list | Native |
+| Memory list / actions / skills list | Quick Pick | delete is a chosen action | list | Native |
 | Add / edit memory (`showInputBox`) | Input Box | no | credentials refused / edit verifies | Input |
 | Import memories | was modal | adds entries | re-checked, unverified, nothing existing changes | QP |
 | Adopt memories | was modal | adds entries | other database only read | QP |
 | Import / adopt result | notification | no | counts | Kept |
-| Cancel task from the task list | was modal | yes | stops waiting, nothing was sent | QP |
 
 ## `src/ui/capability-vscode.ts`
 
@@ -177,7 +169,7 @@ Reuses the confirmation dialog, input box, Quick Pick and themed-page helpers of
 | Purpose | Kind | Destructive | User is told | Decision |
 | --- | --- | --- | --- | --- |
 | Work plan review (`createWebviewPanel`, opened only by the Review button or `codemcp.plans.review`; the one place a plan is approved) | themed page | approves a plan | the whole Markdown (preview and exact source), the whole ledger, lint, changes since the approved revision, both hashes and the workspace; Close is focused, Escape and closing decide nothing; no gateway approval, Telegram button or session grant can reach it | Page |
-| Lock a decision, delete a plan, end Plan Mode, enroll a session (`confirmPick`) | dialog | lock marks a decision as yours; delete is permanent; end and enroll change what a session may do | what changes and what does not; Cancel is the default | QP |
+| Lock a decision, delete a plan, end Plan Mode (`confirmPick`) | dialog | lock marks a decision as yours; delete is permanent; end changes what a session may do | what changes and what does not; Cancel is the default | QP |
 | Comment, send back to draft (`showInputBox`) | Input Box | no | the text goes to the agent with the plan | Input |
 | Choose a plan for a Command Palette run, Compare / Reload after a refused save (`showQuickPick`) | Quick Pick | reload discards the edit (after a `confirmPick`) | one line per plan or choice | Native |
 | Outcome, refusal and failure messages (`showInformationMessage`, `showWarningMessage`, `showErrorMessage`) | notification | no | outcome; a refused save says the edits are kept and offers Compare or reload | Kept |
@@ -190,18 +182,18 @@ Copies the prompt that hands a diagnostic or a stack trace to the agent. It open
 
 One notification after an update, shown once per version with a single **See what is new** button that opens the Control Center page; ignoring or closing it changes nothing. A fresh install and a downgrade show nothing. Rules: `src/ui/whats-new.ts`.
 
-## `src/ui/managed-vscode.ts`
+## Subagent (`src/ui/subagent-flow.ts`, commands in `src/ui/subagent-vscode.ts`)
 
-Reuses the OAuth Input Box, Quick Pick and notification helpers and adds one progress notification; it has no webview of its own.
+Reached from the Subagent page and the Command Palette; it has no editor calls of its own and uses the same helpers as the other flows. None of the commands starts a run.
 
 | Purpose | Kind | Destructive | User is told | Decision |
 | --- | --- | --- | --- | --- |
-| Turn on managed agents (`confirmPick`, the terms) | dialog | yes (automates chatgpt.com against OpenAI's terms) | the exact terms text; Cancel is the default; only "I understand, enable" sends the acknowledgement | QP |
-| Turn off managed agents, Cancel a managed agent (`confirmPick`) | dialog | yes (running agents are not stopped by turning off; cancel closes the tab) | what stops and what does not; the outcome afterwards is the gateway's, never "stopped" unless confirmed | QP |
-| Connector name (`showInputBox`) | Input Box | no | what the value is for | Input |
-| Browser, agents at once, agent lists (`flow.choose`) | Quick Pick | no | one line per choice or agent with state and attempt | Native |
-| Check readiness (`withProgress`) | notification with progress | no (opens a Temporary Chat, sends nothing) | that no message is sent and it takes about 30 seconds | Native |
-| Managed agent outcome and refusal messages (`flow.info` / `flow.warn`) | notification | no | outcome | Kept |
+| Cancel a run (`choose` a run from the Command Palette, then `confirm`) | Quick Pick, dialog | yes (the run stops asking the model and calling tools) | that what it already changed stays; afterwards only the state the gateway reported | QP |
+| Turn subagents off (`confirm`) | dialog | no (no new run can start) | how many runs have not finished and that they must be cancelled separately | QP |
+| Set the scope ceiling (`choose`; `confirm` when it adds `execute` or `network`) | Quick Pick, dialog | no | what a run may then be granted, and that the permission mode still applies to every call | QP |
+| Set the budget, runs at once, deny a path (`choose`, `input`) | Quick Pick, Input Box | no | the allowed range | Native |
+| Stop denying a path (`choose`, then `confirm`) | Quick Pick, dialog | no | that runs may reach it again within their other limits | QP |
+| Outcome and refusal messages (`ui.info` / `ui.warn`) | notification | no | outcome; settings that could not be read are never written over | Kept |
 
 ## Control Center forms: what is on the page and what stays native
 
@@ -209,15 +201,12 @@ Routine configuration is now edited in Control Center forms (`docs/guides/editor
 
 | Native prompt | Why it stays |
 | --- | --- |
-| Confirmation Quick Picks (Named Tunnel on, allowed private-network browsing, secret removal, Full Control, Quick Tunnel, copy connection, revoke, restart, forget sign-in, managed agents on/off) | an action that exposes or removes something is confirmed in the editor's own UI with Cancel as the default, not by a control inside the page the page could script |
-| Managed agents: Enable / Disable (terms), Check readiness | the terms are accepted natively; the readiness check runs for about 30 seconds behind a progress notification |
+| Confirmation Quick Picks (Named Tunnel on, allowed private-network browsing, secret removal, Full Control, Quick Tunnel, copy connection, revoke, restart) | an action that exposes or removes something is confirmed in the editor's own UI with Cancel as the default, not by a control inside the page the page could script |
 | Permission modes | each preset is a deliberate choice with its own confirmation where it widens access |
 | Set HTTPS URL (OAuth) | OAuth backend semantics are unchanged; the existing validated Input Box is kept |
 | Named token / OpenAI key / Telegram bot token | secrets are asked in a masked dialog (on the page, or an Input Box), never a form field |
-| Old commands `managed.configureConnector`, `managed.chooseBrowser`, `managed.setProfile`, `managed.setMaxAgents` | removed; the same settings are per-backend actions on the cards of the Agent backends page |
 
-Inline page forms: OpenAI tunnel ID and enabled; Local MCP; every browser and sign-in-check setting; the managed
-agents connector name and agents at once; all other `codemcp.*` settings (Settings page). Objects edited as a whole, including
+Inline page forms: OpenAI tunnel ID and enabled; Local MCP; every browser setting; all other `codemcp.*` settings (Settings page). Objects edited as a whole, including
 the Named Tunnel configuration, open [form editor tabs](webview-components.md#form-editors), whose confirmations and secret
 prompts are dialogs on that tab.
 

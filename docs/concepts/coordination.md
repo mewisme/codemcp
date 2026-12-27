@@ -44,7 +44,7 @@ coordination database is renamed `coordinator.db.corrupt-<time>` and a new one s
 ## Deactivation and stopping work
 
 Releasing a workspace does not kill work behind your back. `coordinator.deactivate` is refused while MCP-owned processes,
-tests, debug sessions, browser sessions, chat tasks or effectful calls are running; the Operations page (and the Deactivate
+tests, debug sessions, browser sessions or effectful calls are running; the Operations page (and the Deactivate
 command) lists them with caller, age, state and whether each can be stopped. **Stop eligible & Deactivate** stops what can
 be stopped, stops admitting new effectful calls while it does, waits for the owners to confirm and releases the lease only
 when nothing effectful is open. An outcome that is unknown is never cleared by this. Details, failure matrix and state

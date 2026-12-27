@@ -83,7 +83,7 @@ listed in `scripts/conformance-upstream.mjs`.
 | Unknown outcome after a timeout or disconnect | Medium | Reported as `unknown`, never retried | The owner must check the upstream system |
 | Credential sent to the wrong server | High | Secrets bound to server and reference; OAuth bound to issuer, resource and definition digest | A trusted server receives its own credential |
 | SSRF through a server or OAuth URL | High | Address pinned at connect, private and metadata ranges refused, redirects checked | Loopback servers are allowed by design |
-| Callers of one window share upstream connections | Medium | Every call is governed per caller; managed agents are denied unless delegated | Server-side session state is shared |
+| Callers of one window share upstream connections | Medium | Every call is governed per caller; subagents are denied unless the run names the server | Server-side session state is shared |
 | Large or hostile responses | Medium | Transport, result, schema, server and concurrency limits | An oversized result is lost after the call took effect |
 | SDK or protocol churn | Medium | One wrapper crate, exact pin, fake-server tests, pinned conformance suite | Upgrades are deliberate work |
 | Multi round-trip servers do not work | Low | Listed as expected conformance failures | Unsupported until implemented |

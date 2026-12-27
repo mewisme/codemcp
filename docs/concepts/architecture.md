@@ -9,10 +9,10 @@ host that owns the workspace (local, WSL, SSH or Dev Container) and starts the g
 flowchart TB
   Clients["MCP clients"] -->|"loopback HTTP, tunnels, OAuth"| GW
   subgraph Host["Extension host that owns the project"]
-    GW["Rust gateway<br/>MCP dispatcher, policy, approvals, audit, tunnels, browser, accounts"]
+    GW["Rust gateway<br/>MCP dispatcher, policy, approvals, audit, tunnels, browser, subagents"]
     UI["Extension, UI side<br/>IPC client, approval prompts, views"]
     WS["Extension, workspace side<br/>tool catalogue, file access, editor APIs"]
-    NM["Native module (NAPI)<br/>edit, AST, Git, memory, agent engine"]
+    NM["Native module (NAPI)<br/>edit, AST, Git, memory"]
     GW <-->|"IPC: named pipe or 0600 socket, token, window id"| UI
     UI -->|"in-process typed envelope"| WS
     WS --- NM
@@ -23,11 +23,11 @@ flowchart TB
 
 | Component | Responsibility | Source |
 | --- | --- | --- |
-| Gateway | Authenticates callers, speaks MCP, binds each call to the current workspace lease, applies review, permission mode, approval, rate limits and audit, dispatches to the extension, owns tunnels, browser sessions and provider profiles | `crates/gateway`, `crates/mcp`, `crates/coordinator` |
+| Gateway | Authenticates callers, speaks MCP, binds each call to the current workspace lease, applies review, permission mode, approval, rate limits and audit, dispatches to the extension, owns tunnels, browser sessions and profiles, model endpoints and [subagent](../guides/subagent.md) runs | `crates/gateway`, `crates/mcp`, `crates/coordinator` |
 | Tunnels and OAuth | OpenAI Secure MCP Tunnel client, embedded Cloudflare connector, Access JWT verification, embedded OAuth 2.1 authorization server and resource server | `crates/openai-tunnel`, `crates/cf-tunnel`, `crates/cloudflare`, `crates/oauth` |
 | UI side | IPC client of the gateway, approval modal, supervisor of the gateway process, sidebar view and Control Center | `extensions/codemcp/src/ui` |
 | Workspace side | Executes approved tool calls through public VS Code APIs and the native module; fences each call to the activation | `extensions/codemcp/src/workspace` |
-| Native module | Verified edits and anchors, structural search, Git planning and commits, SQLite memory, chat-task engine | `crates/native-workspace` and the crates it links (`edit`, `ast`, `diff`, `vcs`, `memory`, `agents`) |
+| Native module | Verified edits and anchors, structural search, Git planning and commits, SQLite memory | `crates/native-workspace` and the crates it links (`edit`, `ast`, `diff`, `vcs`, `memory`) |
 
 ## Call flow
 

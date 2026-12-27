@@ -39,7 +39,7 @@ Works with **Microsoft Visual Studio Code** (Stable and Insiders), on your machi
 | OAuth for hosted clients | OAuth 2.1 with consent in the editor, scoped grants and revocation | [OAuth](docs/connections/oauth.md) |
 | Telegram (opt-in) | A private 1:1 bot chat that works as a control center: notifications, monitoring, approving or denying tool calls and stopping work, each opt-in per account, paired with one code that you approve in VS Code | [Telegram](docs/integrations/telegram.md) |
 | Browser tools | Camoufox, CodeMCP's own privacy-hardened Firefox, installed from Runtimes & Assets; no other browser engine exists | [Browser](docs/guides/browser.md) |
-| Chat tasks and managed agents | Conversations in ChatGPT Web that you carry out by hand; opt-in autonomous managed agents on the backends you turn on (ChatGPT Web, Gemini Web or a model API), ordered by you, with per-agent tool and path policies | [Chat tasks and managed agents](docs/guides/chat-tasks-and-managed-agents.md), [Agent backends](docs/guides/agent-backends.md) |
+| Subagent (opt-in) | A client hands one bounded task to a model API you configured. Each run has its own scopes, tool and path limits and budget, and every effectful call it makes is approved like any other | [Subagent](docs/guides/subagent.md) |
 | Skills, context and memory | Read-only skills and project context, plus SQLite/FTS5 memory in private extension storage | [Memory and skills](docs/guides/memory-and-skills.md) |
 | Operations view | Running calls, processes, tests, debug and browser sessions, with stop and release-blocker reporting | [Permissions and operations](docs/guides/permissions-and-operations.md) |
 
@@ -80,12 +80,13 @@ flowchart LR
   C2[OpenAI, Cloudflare and OAuth clients] -->|tunnel| G
   subgraph Host["Host where the project lives: local, WSL, SSH, container"]
     E["CodeMCP extension<br/>UI side + workspace side"]
-    G["Rust gateway<br/>MCP, policy, tunnels, browser, accounts"]
-    N["Native module<br/>edit, AST, Git, memory, chat tasks"]
+    G["Rust gateway<br/>MCP, policy, tunnels, browser, subagents"]
+    N["Native module<br/>edit, AST, Git, memory"]
     E <-->|IPC| G
     E --- N
   end
   G -->|automation pipe| B[Camoufox]
+  G -->|HTTPS| M[Model APIs you configured]
 ```
 
 Every call passes through the gateway (rate limit, binding to the current workspace lease, review, permission mode,
@@ -109,8 +110,7 @@ The documentation index is [English](docs/README.md) · [Tiếng Việt](docs/vi
 
 ## Known limitations
 
-- Chat tasks are person-mediated: ChatGPT forbids unattended use of its consumer chat, so CodeMCP never
-  sends a prompt or reads a reply itself ([provider terms](docs/concepts/provider-terms.md)).
+- Subagent runs are kept in memory: a gateway restart forgets them and their results ([Subagent](docs/guides/subagent.md)).
 - The gateway and the single active workspace are per host machine: a local window and a WSL window each have their own.
 - Packages are unsigned. macOS, ARM64, Remote - SSH and Dev Containers were not tested.
 - The OpenAI tunnel was verified against a local control-plane double, and a Named Tunnel against a mock Cloudflare Edge

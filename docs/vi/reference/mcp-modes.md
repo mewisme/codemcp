@@ -35,7 +35,7 @@ cần kết nối lại hay không.
   nêu tên client chưa lấy danh sách hiện tại, cho đến khi client lấy lại hoặc bạn chọn **Đánh dấu đã xong**. Connector từ
   xa đã dùng trước khi cập nhật cũng được nêu; client cục bộ chỉ được nêu sau khi đã lấy danh sách. ChatGPT giữ danh sách
   đã lấy: hãy làm mới connector ở đó, rồi bật và lưu các action mới (CodeMCP không nhìn thấy bước này).
-- Không thứ gì đang chạy bị huỷ. Plan mode, permission mode, scope, approval và giới hạn managed agent không đổi.
+- Không thứ gì đang chạy bị huỷ. Plan mode, permission mode, scope, approval và giới hạn của subagent không đổi.
 
 ## `search`
 
@@ -131,10 +131,10 @@ const sizes = await Promise.all(paths.map(async (p) => ({ path: p, length: (awai
 console.log(sizes);
 ```
 
-## Managed agent và prompt lỗi
+## Subagent và prompt lỗi
 
-Managed agent khởi động khi gateway ở code mode được chỉ dẫn gọi công cụ, bắt đầu bằng `agent_claim`, qua
-`execute {"action":"call",...}`; vai trò của nó giới hạn thứ được khám phá và gọi. Prompt lỗi được copy cũng nêu `problem_trace`
+Các [công cụ subagent](tools.md#công-cụ-subagent) là native tool bình thường: ở code mode, chúng được tìm bằng `search` và gọi bằng
+`execute {"action":"call",...}`. Prompt lỗi được copy nêu `problem_trace`
 và `get_diagnostics` là lời gọi trực tiếp ở direct mode và là lời gọi `execute` ở code mode; khi cửa sổ chưa biết chế độ, prompt
 mô tả cả hai.
 

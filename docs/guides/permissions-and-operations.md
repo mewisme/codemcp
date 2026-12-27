@@ -10,8 +10,8 @@ permission mode does and does not change.
 | | call | resource |
 | --- | --- | --- |
 | What | one MCP tool request | something a call created that outlives it |
-| Examples | `edit_file`, `run_command` while it runs | process, test run, debug session, browser session, chat task, code kernel and cell, program download |
-| Lives in | the coordinator's SQLite journal (`operations` table) | its owner: the workspace host (process, test, debug, chat task) or the gateway (browser) |
+| Examples | `edit_file`, `run_command` while it runs | process, test run, debug session, browser session, subagent run, code kernel and cell, program download |
+| Lives in | the coordinator's SQLite journal (`operations` table) | its owner: the workspace host (process, test, debug) or the gateway (browser, subagent run) |
 | Ends | with the call's deadline or result | when the owner observes the end |
 | Link | none | `parentId` = the operation id of the call that created it |
 
@@ -31,8 +31,8 @@ flowchart LR
   A -->|deny / expiry| X
   D -->|host.exec| H[workspace host]
   H -->|result| F[journal row: completed / failed / cancelled / unknown]
-  H -.creates.-> R[(process / test / debug / chat task)]
-  G -.creates.-> B[(browser session)]
+  H -.creates.-> R[(process / test / debug)]
+  G -.creates.-> B[(browser session / subagent run)]
   U[Operations page] -->|operations.stop| G
   G -->|host.cancel| H
   G -->|operations_stop| H
@@ -51,8 +51,8 @@ States on the wire: `pending`, `running`, `cancel_requested`, `terminating`, `co
 | call | `host.cancel` to the host (aborts that call only), or the stop signal of a gateway-local call | the call settles `cancelled` | stop another activation's call |
 | process, test | abort and kill the process tree | the whole tree is verified gone (Unix: the process group no longer exists; Windows: the tree listed before the kill, matched by pid and creation time, is no longer running, survivors are retried); `confirmed` in the stop answer is true only with that proof (`proof: gone`), not merely because the process stopped running; survivors or an uninspectable tree are `unknown` and stay on record, also after deactivation | |
 | debug | `stop` of a session CodeMCP started | the session disappears (else `terminating`) | stop a session the user started or adopted: it is listed as yours, not stoppable |
-| browser | close the session | the session is gone | touch a sign-in tab (that belongs to the person) |
-| chat task | the task's own cancel | the task reaches a final state | |
+| browser | close the session | the session is gone | |
+| subagent run | cancels the run while it is queued or running | the run has ended | block Deactivate: a run ends with the workspace. A call it dispatched is a row of its own and blocks like any other call |
 | code kernel, code cell | the cell is interrupted; a kernel is ended with its whole process tree | the tree is verified gone, else `unknown` | |
 | program download (Bun) | cancels the install; what was installed before is untouched | the install is no longer running (checked for up to three seconds, else `terminating`) | block Deactivate: it is CodeMCP's own work, not a workspace's, so it is listed and stoppable but never a blocker |
 
@@ -127,7 +127,7 @@ for about 20 seconds only. After that:
 3. A client that repeats the call instead gets the same ticket: one prompt, one run. A client that disconnects does not take the prompt down;
    a client that cancels the request does. When the workspace changes or the connection is revoked, the ticket ends and nothing runs.
 
-A ticket belongs to the client that made the call (and to the managed agent, if it was one); at most 8 are open per client, further calls wait
+A ticket belongs to the client that made the call; at most 8 are open per client, further calls wait
 inside their request. Tickets are kept in memory: after a gateway restart an id is unknown and the client is told to check the effect first.
 A client that has not fetched the current tool list does not know `approval_wait`, so its calls wait up to 2 minutes as before: refresh its tool list.
 A call made by code inside `execute` cannot outlive its cell, so its prompt closes with the cell's `timeoutMs`.
@@ -144,7 +144,7 @@ connection count as one client, so only the first of them is stopped.
 ### Plan mode and work plans
 
 Plan mode is not a permission mode and changes none of the table above. `plan_mode_enter` restricts one main MCP session (to reading,
-work plan edits and read-only research agents); the workspace mode, other sessions and running work are untouched. Work plan tools
+work plan edits and read-only subagents); the workspace mode, other sessions and running work are untouched. Work plan tools
 (`plan_*`) only write the private plan store, so they never ask, and they work in Read Only mode with a Write scope; `plan_delete`
 asks like any write. A person approves a plan on a dedicated Control Center page. Details: [Plan mode](../reference/tools.md#plan-mode)
 and [Security](../concepts/security.md#plan-mode).
@@ -199,15 +199,15 @@ log never touches a run or a terminal.
 | Control Center | `extensions/codemcp/src/ui/presentation/*`, `control-center.ts`, `panels.ts` |
 | execution logs | `extensions/codemcp/src/workspace/exec-log.ts` (store), `src/ui/log-viewer.ts` and `src/ui/logs.ts` (read-only viewer and commands), `src/ui/presentation/logs-blocks.ts` (Operations page) |
 
-## Managed agents
+## Subagent runs
 
-A managed agent ([agents.md](chat-tasks-and-managed-agents.md)) is MCP-owned work on a backend the owner turned on (a managed browser tab, or a model API loop in the gateway). In `operations.list` it
-is a row of kind `managed_agent` (filterable with `kind`); its tab is not listed separately. While it is `starting`,
-`working`, `completion_pending`, `fencing` or `backoff` (and while an `unknown` end is unconfirmed) it **blocks
-deactivation**; an `idle` or `queued` agent does not, but ends with the workspace anyway. **Stop eligible & Deactivate**
-and `operations.stop` cancel it like the owner would: the attempt is fenced first, generation and claim authority end,
-then the chat's generation is stopped and the tab closed, and the answer says whether that was confirmed (`confirmed`). A workspace
-change or deactivation (the 500 ms sweeper) interrupts every managed agent with reason `workspace_changed`; a gateway
-restart marks live ones `interrupted` and never resumes them. Revoking an OAuth grant cancels the agents of that
-principal and those whose child connected through it. Owner IPC: `managed.status`, `managed.configure`, `managed.check`,
-`agents.managed.list|get|cancel` (never an MCP tool).
+A [subagent run](subagent.md) is work of the client that started it, inside the workspace activation it was started in. In
+`operations.list` it is a row of kind `subagent` with the tool `subagent_start`, and it can be cancelled while it is queued or
+running.
+
+A run never blocks Deactivate. It ends as `interrupted` when the workspace is really released, or as `unknown` when a call with
+effects was in flight and its outcome could not be verified; a handoff that only waits does not end it. It is never moved to
+another workspace, resumed or repeated. A tool call that a run dispatched is a row of its own and blocks like any other call.
+
+When the access of the client that started a run ends (for example, its OAuth grant is revoked), the run ends too. Each
+effectful call of a run asks as the permission mode says.

@@ -49,7 +49,7 @@ bạn (giữ trong bộ nhớ). Chi tiết máy chủ hiện prompt, tài nguyê
 | --- | --- | --- |
 | Rule | `rules/<tên>.md` | thêm vào chỉ dẫn dự án mà `project_context` trả về, ghi rõ nguồn |
 | Prompt | `prompts/<tên>.md` | prompt MCP, thay `{{tham_số}}` |
-| Agent | `agents/<tên>.json` | `agent_spawn` với `agent: "<tên>"`: prompt của định nghĩa đứng trước task và chọn backend mặc định; scope và profile của nó chỉ thu hẹp agent unattended, còn chat agent chỉ nhận prompt và backend |
+| Agent | `agents/<tên>.json` | `subagent_start` với `agent: "<tên>"`: prompt của định nghĩa đứng trước task; scope và profile của nó chỉ thu hẹp lượt chạy ([Subagent](subagent.md)) |
 | Công cụ | `tools/<tên>.json` | `custom__<tên>`: một lệnh gọi công cụ có sẵn, vẫn qua kiểm soát |
 | Quy trình | `workflows/<tên>.json` | `workflow__<tên>`: vài lệnh gọi theo thứ tự, vẫn qua kiểm soát |
 | Hồ sơ | `profiles/<tên>.json` | thu hẹp công cụ, skill, prompt, rule đang dùng; không bao giờ thêm hay cho phép gì |
@@ -57,7 +57,7 @@ bạn (giữ trong bộ nhớ). Chi tiết máy chủ hiện prompt, tài nguyê
 
 Công cụ và quy trình của dự án chỉ chạy sau khi bạn tin cậy. Chọn hồ sơ đang dùng bằng **Chọn hồ sơ**, hoặc đặt
 `defaultProfile` trong `settings` của `capabilities.json`. Lựa chọn được nhớ theo từng workspace. Danh sách `include` không có
-`execute` sẽ chặn cả việc chạy code, còn `capabilities.json` không đọc được thì chỉ còn các công cụ cố định (`search`, `execute`, `approval_wait`, `workspace_info` và các công cụ vòng đời của managed agent). Nội dung rule là dữ liệu từ tệp: không đổi được chính sách công cụ
+`execute` sẽ chặn cả việc chạy code, còn `capabilities.json` không đọc được thì chỉ còn các công cụ cố định (`search`, `execute`, `approval_wait` và `workspace_info`). Nội dung rule là dữ liệu từ tệp: không đổi được chính sách công cụ
 hay quyền. Skill theo [Memory và skill](memory-and-skills.md); `.cm/skills` và `~/.cm/skills` cũng được đọc.
 
 ## Tìm công cụ, và khi tắt Capabilities

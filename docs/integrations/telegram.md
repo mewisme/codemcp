@@ -12,7 +12,7 @@ Telegram is not an MCP transport. It does not run tools, it cannot change any se
 | --- | --- |
 | A private chat between one Telegram account and your bot | A group, channel, supergroup, business chat or inline bot (these are ignored without a reply) |
 | Notifications built from real gateway events | A CI or release hook (CodeMCP has no such event source) |
-| A button-driven control center: `/menu` opens one message that you navigate by tapping, with monitoring (`/status`, `/workspace`, `/agents`, `/operations`, `/recent`, `/logs`, `/usage`, `/connections`, `/permissions`, `/browser`, `/providers`) and, for accounts you allow, decisions and controls (approve or deny tool calls, stop work, release the workspace, test or close the browser, verify or disconnect a provider) | A remote shell, a way to run a tool, a place to change the permission mode, settings, roles or the token, or a place to sign in |
+| A button-driven control center: `/menu` opens one message that you navigate by tapping, with monitoring (`/status`, `/workspace`, `/subagents`, `/operations`, `/recent`, `/logs`, `/usage`, `/connections`, `/permissions`, `/browser`) and, for accounts you allow, decisions and controls (approve or deny tool calls, stop work, release the workspace, test or close the browser, verify or disconnect a provider) | A remote shell, a way to run a tool, a place to change the permission mode, settings, roles or the token, or a place to sign in |
 | Paired by you, in VS Code, with one code | Paired by scanning a QR code alone |
 
 Telegram bot chats are **not end-to-end encrypted**: Telegram's servers can read what the bot sends. By default CodeMCP sends short metadata summaries only (a tool name, a state, a count). Two opt-in capabilities send more, and only to accounts you give them to: **Decide approvals** sends the exact request being approved (the command, the path and the text that would be written, as the approval page shows it), and **Call history** sends the input, output and error of recorded calls with secrets masked when they were recorded. Nothing ever sends the pairing code, the bot token, a bearer token, an address or a cookie.
@@ -49,19 +49,19 @@ What Telegram does not tell CodeMCP: the device model, operating system, IP addr
 
 | Role | Highest it can reach |
 | --- | --- |
-| `viewer` | help, status, workspace, agents, operations |
-| `operator` | plus the opt-in approvals list, recent calls, usage, connection states, stop and cancel agent |
-| `owner` | plus diagnostics (`/health`), the paired-accounts list (`/accounts`), call history (`/logs`), deciding approvals, releasing the workspace and provider controls |
+| `viewer` | help, status, workspace, subagents, operations |
+| `operator` | plus the opt-in approvals list, recent calls, usage, connection states, stop and cancel a subagent run |
+| `owner` | plus diagnostics (`/health`), the paired-accounts list (`/accounts`), call history (`/logs`), deciding approvals, and releasing the workspace |
 
-A command runs only if **all** of these hold: Telegram is enabled and the bot is verified, the chat is private and the sender is the chat's user, the account is paired and enabled for this bot, the feature is switched on globally, the role allows it, and the account's own permission allows it. Nothing outside the list can be enabled: **Features** shows unsupported items (`/execute`, starting agents) as unavailable with the reason.
+A command runs only if **all** of these hold: Telegram is enabled and the bot is verified, the chat is private and the sender is the chat's user, the account is paired and enabled for this bot, the feature is switched on globally, the role allows it, and the account's own permission allows it. Nothing outside the list can be enabled: **Features** shows unsupported items (`/execute`, starting a subagent run) as unavailable with the reason.
 
 | Command | What it shows | Default |
 | --- | --- | --- |
 | `/menu` (and `/start`) | The home screen: a one-line summary and a button for everything you may use | on |
 | `/help`, `/help <command>` | The commands you may use, and how each one works | on |
-| `/status` | Gateway version, whether a workspace is active, window count, running operations, agents, waiting approvals | on |
+| `/status` | Gateway version, whether a workspace is active, window count, running operations, subagent runs, waiting approvals | on |
 | `/workspace` | Short, path-free workspace name, activation number and editor windows | on |
-| `/agents`, `/tasks` | Managed agents (paged); tap one for its state, age and attempt | on |
+| `/subagents` | Subagent runs (paged); tap one for its state and age | on |
 | `/operations` | Counts and one-line rows of running work | on |
 | `/me` | Your role and exactly what this chat may do; a button copies your Telegram ID | on |
 | `/notify`, `/mute` | What you are subscribed to; pause for 1 h or 8 h, or resume. Security notices always arrive | on |
@@ -70,13 +70,12 @@ A command runs only if **all** of these hold: Telegram is enabled and the bot is
 | `/logs`, `/activity` | Call history, newest first. Open a call for its metadata, then read its input, output or error a page at a time, with secrets masked and colour codes removed | off, owner |
 | `/permissions` | The permission mode and what it does per kind of work, plus the number of session grants. It is **never** changed from Telegram | off, operator |
 | `/browser` | Browser backends, sessions, and with *Test and close browser*: test the backend, close every session (asks first) | off, operator |
-| `/providers` | Whether each provider is signed in, and with *Verify or disconnect providers*: verify or disconnect one (disconnect asks first). Signing in is done by a person in the browser | off, operator |
 | `/recent` | The latest tool calls: name, outcome, duration. Never arguments, paths or output | off, operator |
 | `/usage` | Calls in the last hour and day, failures, top tools | off, operator |
-| `/connections` | State of local HTTP, tunnels, OAuth and managed agents. Never addresses or keys | off, operator |
+| `/connections` | State of local HTTP, tunnels, OAuth and subagents. Never addresses or keys | off, operator |
 | `/health` | Bot connection, message queue, pairing requests, tool-call failures | off, owner |
 | `/accounts` | Who is paired and with which role (read only) | off, owner |
-| `/stop` | Lists stoppable operations (and, with *Cancel an agent*, active agents) behind single-use buttons; tapping one asks for confirmation, and only the confirmation stops it | off, operator, needs confirmation |
+| `/stop` | Lists stoppable operations (and, with *Cancel a subagent run*, active subagent runs) behind single-use buttons; tapping one asks for confirmation, and only the confirmation stops it | off, operator, needs confirmation |
 
 On `/workspace`, an owner with *Release the active workspace* also sees **Release** and **Stop work and release**; both ask first, and a workspace with work that cannot be stopped refuses the release.
 
@@ -109,7 +108,7 @@ With the opt-in **Decide approvals** capability (owner only, off by default), an
 
 **Notifications** chooses, per account, which events are sent, how much detail (minimal, standard, detailed), whether they are immediate, batched or muted, and optional quiet hours. Quiet hours are shown in your local time; the gateway stores them in UTC. Security notices can be set to ignore quiet hours.
 
-Events come from the gateway's own state: an approval is waiting, a tool call failed, the active workspace changed, an editor window connected or the last one left, a managed agent changed state, and security notices (a new pairing request, a token the bot rejected). Other sources are listed as unavailable.
+Events come from the gateway's own state: an approval is waiting, a tool call failed, the active workspace changed, an editor window connected or the last one left, a subagent run changed state, and security notices (a new pairing request, a token the bot rejected). Other sources are listed as unavailable.
 
 A failed tool call names the tool and its error code at every level. At **Standard** and **Detailed** it also gives one safe line about what ran (the program name for a command, never its arguments) and the start of the error message, masked when it was recorded. New accounts start at **Standard**.
 

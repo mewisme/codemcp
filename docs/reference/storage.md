@@ -8,12 +8,13 @@ CodeMCP never writes its own state into your project. Everything lives in per-us
 | --- | --- | --- |
 | Coordination database, gateway endpoint files | per-user state directory: Windows `%LOCALAPPDATA%\CodeMCP\coordination`, macOS `~/Library/Application Support/CodeMCP/coordination`, Linux `$XDG_STATE_HOME/codemcp` (or `~/.local/state/codemcp`) | local disk only; owner-only permissions; `endpoint.json` (IPC token) and `mcp-endpoint.json` (local MCP URL and system bearer token; URL only once you [disable the system token](../connections/local-http.md#moving-off-the-system-token)) are rewritten on every gateway start |
 | Memory | workspace extension storage (`globalStorage/.../memory/<workspace identity>.sqlite`) on the host where the project lives | one database per workspace identity |
-| Chat tasks | extension storage on the workspace host (`.../agents/<workspace identity>.sqlite`) | history of chat tasks (prompt preview, state, untrusted reply text, privacy mode, attempts) |
-| Managed agents | `managed-agents.db` in the state directory (agents, attempts, events, usage, checkpoints, session tombstones) and, under `managed/`, `config.json`, `backends/<id>.json` and `endpoints.json` ([configuration](configuration.md#managed-agent-settings)) | no model transcript is stored (a model API agent's conversation lives in memory only); API keys are never stored here (editor secret storage and gateway memory only) |
-| Permission mode, account status | `permissions.json`, `accounts.json` in the state directory | the mode per workspace identity (default Ask for Approval); the sign-in status of each web backend's account, without any credential |
+| Model endpoints and routing | `model-api/endpoints.json` in the state directory ([configuration](configuration.md#subagent-settings)) | no secret: API keys and header values are in the editor's secret storage and the gateway's memory only |
+| Subagent settings | `subagent/config.json` in the state directory | on or off, scope ceiling, budget, runs at once, denied paths |
+| Subagent runs | memory of the gateway, never on disk | forgotten when the gateway restarts, results included |
+| Permission mode | `permissions.json` in the state directory | the mode per workspace identity (default Ask for Approval) |
 | Bearer tokens | `tokens.json` in the state directory: name, permissions, connections, expiry, revocation and last use of each [managed token](../connections/local-http.md#bearer-tokens), a hash of its secret (never the secret), whether the system token is still accepted and whether Bearer tokens are accepted at all | a damaged file refuses every token until you reset it |
 | OAuth | `oauth/` under the state directory: `config.json` (settings, no secret) and `oauth.db` (clients, hashed tokens, grants) | present only when OAuth was enabled |
-| Browser profiles | `browser-profiles/` under the state directory | Camoufox profiles: throw-away ones per private session (deleted when it closes), durable `tool-persisted` ones and the one shared `managed-agent` profile every provider signs in to (**Forget** removes only that account's sign-in cookies) |
+| Browser profiles | `browser-profiles/` under the state directory | Camoufox profiles: throw-away ones per private session (deleted when it closes) and durable `tool-persisted` ones |
 | Change journal | memory of the workspace host, never on disk | per-line salted digests and authors of edits made through CodeMCP; dropped with the activation (see Security) |
 | Stored command output | `globalStorage/.../scratch/artifacts/host-<random>/` on the workspace host, files `0600` in a `0700` directory | masked output of long runs; 8 MiB each, 64 MiB total, one hour, removed when the activation ends or the host closes; a directory of a crashed host is removed after 24 hours |
 | Syntax parse cache | memory of the workspace host | at most 64 parses and about 64 MiB (estimate); reset with the activation |
@@ -26,15 +27,47 @@ CodeMCP never writes its own state into your project. Everything lives in per-us
 - Every SQLite database carries `PRAGMA user_version`. Opening is idempotent: a fresh file is created, an up-to-date file is
   used as is (the tests reopen repeatedly).
 - A database written by a **newer** version is refused with a clear error and **never rewritten or downgraded** (memory and
-  agents; the coordination database likewise). Install the newer version or move the file aside.
+  the coordination database). Install the newer version or move the file aside.
 - A database that belongs to another workspace identity is refused.
 - A coordination database that is damaged is quarantined as `coordinator.db.corrupt-*` and replaced; activation generations
   are re-seeded far above any earlier value so stale requests can never match a new lease.
-- An agent database that is damaged is reported as an error and left untouched (tested), so you decide what to do with the
-  file; the memory database follows the same open path but a damaged file is not covered by a test. Backward compatibility within a schema version is kept; there is no automatic rollback of a migrated database, so
+- A memory database that is damaged is reported as an error and left untouched, so you decide what to do with the file (this
+  case is not covered by a test). Backward compatibility within a schema version is kept; there is no automatic rollback of a migrated database, so
   back the file up before downgrading the extension.
 - Extension components refuse to talk across versions or protocol revisions (a clear "incompatible" state in the UI and
   Diagnostics), and the gateway refuses clients of another version.
+
+### Model endpoints of earlier releases
+
+Earlier releases kept model endpoints and agent settings under `managed/` in the state directory, and the history of their
+agents in `managed-agents.db`. On its first start, this version takes over the model endpoints, the routing and the settings that
+still apply, and writes them to `model-api/endpoints.json` and `subagent/config.json`. Your keys stay in the editor's secret
+storage under the same names.
+
+The old files are left on disk unchanged and are not used after that first start. You may delete `managed/` and
+`managed-agents.db` by hand once the new version works.
+
+> [!WARNING]
+> Do not delete `managed/endpoints.json` before the first start of the new version: your endpoints and routing would be lost.
+
+### Chat task databases of earlier releases
+
+Earlier releases kept one chat task database per workspace, `agents/<workspace identity>.sqlite` in the extension's global storage on
+the workspace host. These files stay on disk and are not opened any more. You may delete them by hand.
+
+### Signed-in browser profile of earlier releases
+
+Earlier releases could sign in to ChatGPT and Gemini in one shared browser profile, `browser-profiles/auth/managed-agents` in the
+state directory, and kept the status of those accounts in `accounts.json`. Both are left on disk and are not used any more, and no
+tool can open that profile. **The profile still holds sign-in cookies.** CodeMCP does not delete it on its own. To remove it, open
+**Control Center → Browser → Profiles** and delete the **Sign-in profile of an earlier version**. It asks first, is refused while a
+browser has the profile open, and removes the folder with the saved ChatGPT and Gemini sign-ins. `accounts.json` may be deleted by hand.
+
+### Damaged or newer settings
+
+If the model endpoint or subagent settings are damaged, or were written by a newer version, CodeMCP does not replace them with
+defaults. Model APIs are unavailable and the Subagent page says why, until you repair or restore the file, or install the
+newer version.
 
 ## Backup, export and import
 
@@ -43,7 +76,7 @@ CodeMCP never writes its own state into your project. Everything lives in per-us
   workspace's `memory.sqlite` (read-only access to the other file).
 - **Skills** live in your repository or personal skill folders; they are ordinary files and are never modified by CodeMCP
   (no installer exists).
-- **Agents** history is disposable; copy the SQLite file while the editor is closed if you want to keep it.
+- **Model endpoints:** copy `model-api/endpoints.json` while the editor is closed. It holds no keys.
 - A plain file copy of a database is consistent only while the editor is closed (SQLite WAL mode).
 
 ## New installation and recovery
@@ -52,8 +85,9 @@ CodeMCP never writes its own state into your project. Everything lives in per-us
 2. Tunnels: run `OpenAI Tunnel: Set ID and API Key…` or `Cloudflare: Set Named Tunnel Token…` (nothing else to install:
    the Cloudflare connector is built in). The local MCP HTTP endpoint is off until `codemcp.localHttp.enabled` is set. On a
    new machine these secrets must be entered again; they are not synced.
-3. Lost or stale state: delete the state directory while the editor is closed. You lose nothing but the activation
-   history. Deleting memory or agents files loses those entries only.
+3. Lost or stale state: delete the state directory while the editor is closed. You lose the activation
+   history, your model endpoints and routing, and the other settings listed above for that directory. Deleting memory files loses
+   those entries only.
 4. Revoking access: remove a credential with its `Remove…` command, disable the tunnel, or close all browser sessions;
    revoke a managed bearer token on the Bearer tokens tab. The system token is regenerated every time the gateway restarts
    (`Restart Gateway`); managed tokens survive restarts.

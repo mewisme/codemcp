@@ -62,7 +62,7 @@ Not supported (fail with an explicit message): all other magics and cell magics,
 
 ## Helpers
 
-The kernel installs `tool`, `ToolError`, `read`, `write`, `sh`, `output`, `display`, `log`, `phase`, `runtime`, `agent`, `wait`, `workpool`, `Abort`, `Agent` and `WorkPool` as builtins (the last four are described in [Managed agents, `wait` and `workpool`](eval.md#managed-agents-wait-and-workpool); `wait` shadows nothing in the language, but a global of the same name in your own code hides it).
+The kernel installs `tool`, `ToolError`, `read`, `write`, `sh`, `output`, `display`, `log`, `phase`, `runtime`, `subagent`, `wait`, `workpool`, `Abort`, `Subagent` and `WorkPool` as builtins (the last six are described in [Subagents, `wait` and `workpool`](eval.md#subagents-wait-and-workpool); `wait` shadows nothing in the language, but a global of the same name in your own code hides it).
 `await tool.<name>(...)` returns an awaitable that can also be waited for with `.result()`; `read`, `write` and `sh` block until
 the call answers (a stop request ends the wait). They are described, with the approval semantics of every call, in
 [Eval: calling CodeMCP tools from a cell](eval.md#calling-codemcp-tools-from-a-cell). The kernel reaches the host through the

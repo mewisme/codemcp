@@ -33,9 +33,9 @@ Adding or removing folders still changes the workspace identity and ends the act
 
 ## Nested folders
 
-When one folder contains another, results are relative to the folder you asked about. Where CodeMCP has to choose (for example an LSP location), the innermost folder wins. A path policy of a managed agent must allow a file through every folder that contains it.
+When one folder contains another, results are relative to the folder you asked about. Where CodeMCP has to choose (for example an LSP location), the innermost folder wins. A path policy of a subagent must allow a file through every folder that contains it.
 
-## Managed agents: per-folder paths
+## Subagents: per-folder paths
 
 `policy.paths` accepts `roots`, keyed by root id or by a folder name that only one folder has:
 
@@ -62,4 +62,4 @@ The top-level lists apply to every folder. When `roots` is present, a folder mus
 
 Memory and plans belong to the workspace by default: the set of folders. Opening `A` alone and then `A` with `B` are two workspaces with separate stores, and nothing is copied or merged between them.
 
-The `memory_*` and `plan_*` tools (except `plan_mode_enter`) accept `project`, a root id. It uses the store that folder has when it is opened alone. Managed agents, permissions and credentials stay with the workspace.
+The `memory_*` and `plan_*` tools (except `plan_mode_enter`) accept `project`, a root id. It uses the store that folder has when it is opened alone. Subagents, permissions and credentials stay with the workspace.

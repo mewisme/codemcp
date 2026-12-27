@@ -70,10 +70,10 @@ Hoạt động với **Microsoft Visual Studio Code** (từ 1.82, Stable/Insider
 - **Eval:** Python và Bun (JS/TS) kernel giữ trạng thái, cell gọi CodeMCP tool qua bridge và mỗi nested call vẫn cần approval.
 - **Embedded shell:** Bash-compatible engine nhúng tùy chọn, nhất quán nhiều platform; native shell vẫn mặc định.
 
-## Trình duyệt, chat task, memory và skills
+## Trình duyệt, subagent, memory và skills
 
 - **Browser:** mở/điều hướng/click/type/snapshot/screenshot trong Camoufox, trình duyệt do CodeMCP cài từ Runtimes & Assets. Không có engine trình duyệt nào khác; web content đánh dấu untrusted.
-- **Chat tasks:** hội thoại ChatGPT từ trang **Chat Tasks** do user thực hiện; managed agent là tính năng **opt-in riêng** trên các backend bạn bật ở **Agent backends** (ChatGPT Web, Gemini Web hoặc model API endpoint bạn cấu hình); mọi backend đều tùy chọn và tắt mặc định.
+- **Subagent:** client có thể giao một tác vụ có giới hạn cho model API bạn đã cấu hình, với scope, giới hạn đường dẫn và budget riêng. Tắt mặc định. Tác vụ và kết quả công cụ mà model đọc được gửi tới nhà cung cấp đó.
 - **Memory:** memory per-workspace riêng (SQLite full-text) có provenance; nội dung MCP caller ghi là **unverified claim**.
 - **Skills/context:** skill read-only và project guidance có nguồn, budget và che dữ liệu nhạy cảm.
 - **Operations:** theo dõi call/process/test/debug/browser, dừng và nguyên nhân chặn Deactivate.
@@ -117,7 +117,7 @@ Mỗi MCP client có principal riêng: task/browser session/memory của caller 
 Cài từ [VS Marketplace](https://marketplace.visualstudio.com/items?itemName=mewisme.codemcp) hoặc [Open VSX](https://open-vsx.org/extension/mewisme/codemcp), sau đó:
 
 1. Mở folder và chọn Trust workspace.
-2. Mở **CodeMCP** từ Activity Bar (Workspace, Chat Tasks, Accounts), chọn **Activate Here**.
+2. Mở **CodeMCP** từ Activity Bar, chọn **Activate Here**.
 3. Mở **Control Center → Overview**, kiểm tra gateway `Ready`.
 4. Trong **Connections**, bật **Local MCP HTTP** và **Copy connection**; hoặc cấu hình tunnel và sao chép endpoint phù hợp vào MCP client.
 
@@ -137,7 +137,7 @@ Mở Command Palette và nhập **CodeMCP**.
 | `codemcp.localHttp.enabled` | Endpoint HTTP loopback, mặc định off |
 | `codemcp.approvals.timeoutSeconds` | Thời gian chờ trước khi phê duyệt thành Deny, với client không dùng được `approval_wait` (client khác có 10 phút) |
 | `codemcp.approvals.notifyWhenUnfocused` | **Thông báo ngoài VS Code**: thông báo hệ thống khi có quyết định đang chờ và cửa sổ ở nền |
-| `codemcp.browser.privateMode`, `codemcp.browser.agentMode`, `codemcp.browser.allowPrivateNetwork` | Phiên Camoufox riêng tư và trình duyệt của các backend agent bắt đầu thế nào, và phiên riêng tư có được vào mạng private hay không |
+| `codemcp.browser.privateMode`, `codemcp.browser.allowPrivateNetwork` | Phiên Camoufox riêng tư bắt đầu thế nào, và trình duyệt có được vào mạng private hay không |
 | `codemcp.eval.python.enabled`, `codemcp.eval.bun.enabled` | Bật các eval runtime |
 | `codemcp.assets.autoDownload` | Cho phép tự tải và cập nhật Bun, Camoufox và Python (khi máy chưa có) |
 | `codemcp.ast.downloadGrammars` | Cho tải structural-search grammar |

@@ -16,7 +16,7 @@ their own.
 
 | Environment | Coverage |
 | --- | --- |
-| VS Code 1.82.0, Stable and Insiders on Windows x64, local window | host suites (tools, chat tasks, browser (Camoufox), views), clean-install smoke |
+| VS Code 1.82.0, Stable and Insiders on Windows x64, local window | host suites (tools, browser (Camoufox), views), clean-install smoke |
 | Remote - WSL (Debian, linux-x64 workspace host), Stable and Insiders | `integration-tests/run-remote.mjs`: the Linux package installed on the remote side; one extension, gateway and native module answer. Browser tools through a remote host are not tested |
 | Linux x64 as a local editor | Rust and TypeScript suites pass; the CI Linux job runs the host suites under a virtual display |
 | Remote - SSH, Dev Containers, Codespaces | not tested (the Remote - WSL runs show the UI and workspace split, not SSH network behavior) |
@@ -48,11 +48,7 @@ Packages are unsigned. Integrity is by SHA-256 (`SHA256SUMS.txt`) and the Cyclon
 | MCP `2026-07-28` and legacy revisions, Tasks extension | own conformance tests plus the official TypeScript SDK and `rmcp` as independent clients |
 | Editor-native tools, approvals, `run_command` terminal | real editors |
 | Permission modes, operations list and stop, Stop eligible & Deactivate | host suite with a real gateway and child process (Windows local, 1.82.0, Stable, Insiders); not run on SSH, Dev Containers or macOS |
-| Chat tasks (ChatGPT Web) | engine, gateway and host suites with a mock provider page; the real provider sites are not driven by automated tests |
-| Provider sign-in | a real browser against a mock provider; a status check never opens a browser |
-| Managed ChatGPT Web agents | gateway end to end with the real driver and Camoufox against a local fixture page that imitates the ChatGPT DOM; the live site is not part of automated tests and its page structure can change |
-| Managed Gemini Web agents | added without a live run; not verified against the real site or a real connector setup |
-| Managed model API agents | the gateway against a local HTTP test server that replays the documented shapes of OpenAI Chat Completions, OpenAI Responses and Anthropic Messages; real endpoints are not part of automated tests |
+| Subagents on model APIs | the gateway against a local HTTP test server that replays the documented shapes of OpenAI Chat Completions, OpenAI Responses and Anthropic Messages; real endpoints are not part of automated tests |
 | Browser tools | see the backend table above |
 | OpenAI Secure MCP Tunnel | wire protocol and client against a local control-plane double; the real OpenAI service is not part of automated tests |
 | Cloudflare Quick Tunnel (embedded connector) | mock-Edge suite and an opt-in live run through the real Edge (`CODEMCP_LIVE_QUICK_TUNNEL=1`, Windows x64) |

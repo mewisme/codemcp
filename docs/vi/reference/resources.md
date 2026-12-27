@@ -2,7 +2,7 @@
 
 **Ngôn ngữ:** [English](../../reference/resources.md) · **Tiếng Việt**.
 
-CodeMCP công bố dữ liệu read-only bằng URI `codemcp://`. URI chỉ là **tên tham chiếu**, **không tự cấp quyền**. Đọc resource áp dụng cùng kiểm tra như tool `resource_read`: scope Read, active workspace/activation, Workspace Trust và quyền owner của object. Namespace này **không thể** start, stop, send hoặc write; các hành động đó ở tool như `process_cancel`, `agent_send`, `git_commit_apply`, phải qua approval riêng.
+CodeMCP công bố dữ liệu read-only bằng URI `codemcp://`. URI chỉ là **tên tham chiếu**, **không tự cấp quyền**. Đọc resource áp dụng cùng kiểm tra như tool `resource_read`: scope Read, active workspace/activation, Workspace Trust và quyền owner của object. Namespace này **không thể** start, stop, send hoặc write; các hành động đó ở tool như `process_cancel`, `subagent_cancel`, `git_commit_apply`, phải qua approval riêng.
 
 | Cách đọc | Kết quả |
 | --- | --- |
@@ -19,7 +19,6 @@ CodeMCP công bố dữ liệu read-only bằng URI `codemcp://`. URI chỉ là 
 | `codemcp://capabilities`, `codemcp://capabilities/<id>` | Khả năng hiện có và lý do unavailable | `application/json` |
 | `codemcp://skills/<name>[/<path>]` | Skill và resources | `text/markdown` hoặc media type theo file |
 | `codemcp://memory/<id>` | Memory của caller | `application/json` |
-| `codemcp://agents`, `/<agentId>`, `/<agentId>/result` | Agent của caller, reply là dữ liệu untrusted | `application/json`, `text/plain` |
 | `codemcp://processes`, `/<processId>`, `/<processId>/output` | Process của caller và output giữ lại | `application/json`, `text/plain` |
 | `codemcp://proposals/<id>`, `codemcp://git/plans/<id>` | Edit proposal/diff/commit plan | `text/plain`, `application/json` |
 | `codemcp://plans`, `codemcp://plans/<planId>`, `/approved`, `/revisions/<n>`, `/comments`, `/ledger` | Work plan của workspace đang hoạt động: danh sách, bản mới nhất, bản đã duyệt hoặc một revision bất biến (đúng byte Markdown), comment review, ledger. Plan thuộc về workspace, không thuộc một caller | `application/json`, `text/markdown` |
@@ -50,9 +49,9 @@ Tối đa 256 ký tự; segment thường gồm chữ, số, `.`, `_`, `:`, `-`,
 
 `completion/complete` chỉ có cho `codemcp://help/{+topic}` và trả ID của help guide có sẵn, như nhau cho mọi caller. Không suggest object ID. Chưa có resource subscription hay list-changed notification: quảng bá `subscribe:false` và `listChanged:false`; `resources/subscribe` và `subscriptions/listen` bị từ chối. Muốn biết thay đổi thì đọc lại hoặc so `checksum`.
 
-## Managed agent được ủy quyền
+## Quy tắc truy cập
 
-Bảng kiểm tra ở `crates/gateway/src/resources.rs` (hàm `need` và `FAMILIES`) ánh xạ từng family tới yêu cầu quyền; áp dụng cho cả tool `resource_read` và native `resources/read`. Managed child chỉ đọc được family nếu cũng có thể gọi tool tương ứng, tránh resource trở thành alias quyền rộng hơn. Ví dụ `codemcp://agents`, `agents/<id>`, `agents/<id>/result`, `git/drafts/<id>`, `git/plans/<id>` và `plans/<id>` đều bị từ chối cho child vì child không có `agent_list`, `agent_get`, `git_draft`, `git_commit_plan`. Family không nhận diện bị từ chối (**fail closed**). Danh sách và completion chỉ hiện shape/guide ID cố định, không bao giờ lộ object IDs.
+Bảng kiểm tra ở `crates/gateway/src/resources.rs` (hàm `need` và `FAMILIES`) ánh xạ từng family tới yêu cầu quyền; áp dụng cho cả tool `resource_read` và native `resources/read`. Lượt chạy [subagent](../guides/subagent.md) chỉ đọc được family nếu cũng có thể gọi tool tương ứng, tránh resource trở thành alias quyền rộng hơn. Family không nhận diện bị từ chối (**fail closed**). Danh sách và completion chỉ hiện shape/guide ID cố định, không bao giờ lộ object IDs.
 
 ## Không hỗ trợ
 

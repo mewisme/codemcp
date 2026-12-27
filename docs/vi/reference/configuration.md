@@ -28,8 +28,6 @@ Cấu hình CodeMCP ngay trong VS Code: **Control Center → Settings** sửa m�
 | `codemcp.cloudflare.named.scopes` | string[] | `["read"]` | machine | Những nhóm tool được công bố qua Named Tunnel. |
 | `codemcp.cloudflare.named.allowedOrigins` | string[] | `[]` | machine | Các browser origin được phép truy cập ngoài hostname tunnel. |
 | `codemcp.browser.privateMode` | `headless` \| `headed` | `headless` | machine | Chế độ mà phiên Camoufox riêng tư bắt đầu khi công cụ không yêu cầu chế độ nào. Phiên đang mở giữ nguyên chế độ. |
-| `codemcp.browser.agentMode` | `headless` \| `headed` | `headless` | machine | Chế độ mà profile trình duyệt của các backend agent (ChatGPT Web, Gemini Web) làm việc. Trình duyệt đang chạy giữ chế độ của nó cho tới khi đóng; đăng nhập luôn là cửa sổ hiển thị. |
-| `codemcp.providers.verifyInContext` | boolean | `true` | machine | Cho phép **Check** xác minh composer có hiện trong tab đăng nhập của bạn; không đọc nội dung trang/cookie/token. |
 | `codemcp.assets.autoDownload` | boolean | `true` | machine | Tự tải Bun từ release `oven-sh/bun` chính thức vào private storage, xác minh SHA-256 GitHub. Tắt thì không tự tải, bản đã cài vẫn chạy. |
 | `codemcp.assets.updateCheckIntervalHours` | integer 1–720 | `24` | machine | Số giờ tin kết quả truy vấn latest release trước khi hỏi lại GitHub (latest channel). |
 | `codemcp.eval.bun.enabled` | boolean | `true` | machine | Cho phép JS/TS eval; tắt dừng Bun kernel và Bun download. |
@@ -73,31 +71,25 @@ Gateway đọc khi khởi động. Chủ yếu phục vụ test/CI/diagnostics; 
 Biến bật test tùy chọn: `CODEMCP_NET_TESTS=1` (grammar downloads), `CODEMCP_BENCH=1` (benchmarks) and `CODEMCP_LIVE_QUICK_TUNNEL=1` (a real
 Quick Tunnel, see [cloudflare.md](../connections/cloudflare.md)). See [building and testing](../development/building-and-testing.md#các-lớp-test).
 
-## Thiết lập managed agent
+## Cài đặt subagent
 
-Managed agent ([hướng dẫn](../guides/chat-tasks-and-managed-agents.md)) được owner cấu hình trên trang Control Center **Agent backends** ([hướng dẫn](../guides/agent-backends.md)), không phải trong settings của VS Code. Giá trị nằm trong các file không bí mật ở thư mục state của gateway, mục `managed/`, và được đổi bằng request owner-only của gateway (không bao giờ là MCP tool): `managed.configure`, `managed.check`, `managed.endpoint.*` và `managed.routing.set`. Mọi backend đều tùy chọn và tắt mặc định.
+[Subagent](../guides/subagent.md) được chủ sở hữu cấu hình trên trang **Subagent** của Control Center, không phải trong settings của VS Code. Giá trị nằm trong hai file không bí mật ở thư mục state của gateway và được đổi bằng request owner-only của gateway, không bao giờ bằng MCP tool: `subagent.configure`, `model.endpoint.*`, `model.template.*` và `model.routing.set`.
 
-`managed/config.json` (version 2), đổi bằng `managed.configure {patch:{...}}`:
+`subagent/config.json`:
 
 | Khóa | Mặc định | Tác dụng |
 | --- | --- | --- |
-| `fanoutMode` | `auto` | Mức độ `agent_fanout` đề xuất chia việc: `off`, `auto`, `conservative` hoặc `aggressive` |
-| `maxAgents` | `4` | Số agent chạy cùng lúc trên mọi backend (1–4) |
-| `routingOrder` | `[]` | Id backend theo thứ tự được thử; backend không có trong danh sách thì không bao giờ được chọn tự động (danh sách trống nghĩa là mọi backend, theo thứ tự đăng ký). Tối đa 16 |
-| `routingSpillover` | `false` | Spawn unattended có chỉ định backend được phép chuyển sang các backend đã bật khác của thứ tự. Tắt: chỉ định backend nghĩa là backend đó |
-| `claimGuard` | `true` | Khi agent đang chờ claim, lời gọi có tác động của session không gắn với agent nào vẫn hỏi owner ở Auto Execute và Trusted Workspace; Full Control không bao giờ hỏi |
-| `pathDeny` | `[]` | Mẫu kiểu gitignore, tính từ gốc workspace, mà không managed agent nào được đọc hay ghi bất kể policy. Tối đa 64 |
+| `enabled` | `false` | Có được khởi động subagent hay không |
+| `scopeCeiling` | `["read"]` | Nhiều nhất một lượt chạy được cấp: danh sách `read`, `write`, `execute`, `network`; `control` bị từ chối |
+| `budget` | `maxTurns` 30, `maxToolCalls` 100, `maxTokens` 1.000.000, `maxWallSeconds` 1200 | Những gì một lượt chạy được dùng khi client không nêu budget. Giới hạn cứng: 500, 2000, 50.000.000 và 21600 |
+| `maxRunning` | `4` | Số lượt chạy cùng lúc (1 đến 4). Tối đa 16 lượt chạy nữa xếp hàng, và một client có tối đa 8 lượt chạy chưa kết thúc |
+| `pathDeny` | `[]` | Mẫu kiểu gitignore, tính từ gốc workspace, mà không lượt chạy nào được đọc hay ghi dù nó xin gì |
 
-`managed/backends/<id>.json`, mỗi backend một file, đổi bằng `managed.configure {backend:"<id>", patch:{...}}` (một patch được kiểm tra toàn bộ rồi áp dụng hoặc từ chối toàn bộ):
+`model-api/endpoints.json` (nghiêm ngặt, khóa lạ bị từ chối) chứa các provider đã lưu (tên, giao thức, địa chỉ, không có key), `endpoints[]` (giao diện gọi là *profile*, tối đa 16; mỗi profile giữ bản sao riêng của provider đã tạo ra nó) mỗi cái có `id` (chữ thường, chữ số và dấu gạch ngang), `label`, `family` (`openai-chat`, `openai-responses` hoặc `anthropic`), `baseUrl` (`https`, hoặc `http` cho host loopback), `headers[]` (chỉ tên, tối đa 8), `accounts[]` (`label`, `maxConcurrent` 1–8; tối đa 8), `models[]` (model nhập tay: `id`, `contextWindow`, `maxOutput`, `capabilities` `{tools, images, thinking, effortLevels}`; tối đa 64), `timeoutMs` (1000–600000, mặc định 60000) và `anthropicVersion` (chỉ Anthropic); và `policy.workloads`, ánh xạ từ `light`, `coding`, `reasoning` hoặc `multimodal` tới các model được thử theo thứ tự (`{endpoint, model, effort?}`, tối đa 8; không có `effort` nghĩa là Auto, danh sách rỗng để gateway chọn). Model và khả năng do provider báo chỉ được cache trong bộ nhớ (24 giờ) và tìm lại sau khi khởi động lại.
 
-| Backend | Khóa |
-| --- | --- |
-| `chatgpt-web`, `gemini-web` | `enabled` (cần `acknowledgeTerms: true` trong cùng patch; thời điểm lưu thành `termsAcknowledgedMs`), `connectorName` (mặc định `CodeMCP` với `gemini-web`, không có với `chatgpt-web`), `maxAgents` (1–4, mặc định 2), `responseGraceMs`, `noCompletionGraceMs` |
-| `model-api` | `enabled` (không cần xác nhận), `scopeCeiling` (danh sách `read`, `write`, `execute`, `network`; mặc định `["read"]`; `control` bị từ chối), `budget` (`maxTurns` 30, `maxToolCalls` 100, `maxTokens` 1 000 000, `maxWallSeconds` 1200 mặc định; giới hạn cứng 500, 2000, 50 000 000 và 21600) |
+**Bí mật không nằm trong các file này.** API key và giá trị header bí mật nằm trong secret storage của editor và chỉ gửi vào bộ nhớ gateway (`model.endpoint.setCredential`, `.clearCredential`, `.setHeader`); gateway khởi động lại thì quên và editor gửi lại.
 
-`managed/endpoints.json` (không bí mật, đổi bằng `managed.endpoint.upsert`, `.remove`, `.setHeader`, `.clearHeader`, `managed.template.upsert`, `.template.remove` và `managed.routing.set`; nghiêm ngặt, khóa lạ bị từ chối). File do bản trước ghi vẫn được đọc nguyên vẹn. File chứa các provider đã lưu (tên, giao thức, địa chỉ, không có key), `endpoints[]` (giao diện gọi là *profile*, tối đa 16; mỗi profile giữ bản sao riêng của provider đã tạo ra nó) mỗi cái có `id` (chữ thường, chữ số và dấu gạch ngang), `label`, `family` (`openai-chat`, `openai-responses` hoặc `anthropic`), `baseUrl` (`https`, hoặc `http` cho host loopback), `headers[]` (chỉ tên, tối đa 8), `accounts[]` (`label`, `maxConcurrent` 1–8; tối đa 8), `models[]` (model nhập tay: `id`, `contextWindow`, `maxOutput`, `capabilities` `{tools, images, thinking, effortLevels}`; tối đa 64), `timeoutMs` (1000–600000, mặc định 60000) và `anthropicVersion` (chỉ Anthropic); và `policy.workloads`, ánh xạ từ `light`, `coding`, `reasoning` hoặc `multimodal` tới các model được thử theo thứ tự (`{endpoint, model, effort?}`, tối đa 8; không có `effort` nghĩa là Auto, danh sách rỗng để gateway chọn). Model và khả năng do provider báo chỉ được cache trong bộ nhớ (24 giờ) và tìm lại sau khi khởi động lại.
-
-**Bí mật không nằm trong các file này.** API key và giá trị header bí mật nằm trong secret storage của editor và chỉ gửi vào bộ nhớ gateway (`managed.endpoint.setCredential`, `.clearCredential`, `.setHeader`); gateway restart thì quên và editor gửi lại. File layout một-backend của các bản trước được migrate một lần, chỉ tiến, sang `backends/chatgpt-web.json`; bản gốc giữ thành `config.json.v1`, và patch `managed.configure` phẳng kiểu cũ vẫn đi vào backend đầu tiên.
+Cài đặt của các bản trước được tiếp nhận ở lần khởi động đầu tiên; file bị hỏng hoặc mới hơn không bao giờ bị thay bằng giá trị mặc định. Xem [Lưu trữ](storage.md#model-endpoint-của-các-bản-trước).
 
 ## Lệnh
 
@@ -113,10 +105,9 @@ Trong Command Palette, lệnh có tiền tố `CodeMCP:`. Các identifier đư�
 | OpenAI Tunnel | `codemcp.openai.setCredential`, `.removeCredential`, `.enable`, `.disable`, `.test`, `.reconnect` |
 | Cloudflare | `codemcp.cloudflare.setNamedToken`, `.removeNamedToken`, `.startQuick`, `.stopQuick`, `.named.enable`, `.named.disable`, `.named.reconnect` |
 | OAuth | `codemcp.oauth.enable`, `.disable`, `.setPublicUrl`, `.switchIngress`, `.setMode`, `.test`, `.copyUrl`, `.reviewPending`, `.showClients`, `.revoke`, `.revokeAll` |
-| Browser và accounts | `codemcp.browser.test`, `.closeAll`, `.setPrivateMode`, `.profile.create` / `.delete` / `.setMode` / `.grant` / `.revoke`, `.session.close` / `.closeTab` / `.restart`, `.viewer.open`; `codemcp.account.login`, `.done`, `.verify`, `.disconnect`, `.forget` |
-| Chat tasks | `codemcp.agents.monitor`, `codemcp.agent.openChat`, `.copyPrompt`, `.pasteReply`, `.viewResult`, `.cancel`, `.revive` |
-| Managed agents | `codemcp.managed.showAgents`, `.cancel`, `.delete`, `.copyResult` (bật backend và đặt connector name, browser, profile, giới hạn là các action trên thẻ backend ở trang Agent backends) |
-| Agent backends | `codemcp.backends.enable`, `.disable`, `.check`, `.moveUp`, `.moveDown`, `.setScopeCeiling`, `.setBudget`, `.setMaxAgents`, `.setFanout`, `.toggleSpillover`, `.toggleClaimGuard`, `.addPathDeny`, `.removePathDeny`; `codemcp.backends.endpoint.add`, `.edit`, `.test`, `.discover`, `.addModel`, `.addAccount`, `.remove`; `codemcp.backends.account.setKey`, `.removeKey`, `.remove`; `codemcp.backends.routing.setEffort` |
+| Browser | `codemcp.browser.test`, `.closeAll`, `.profile.create` / `.delete` / `.setMode` / `.grant` / `.revoke`, `.session.close` / `.closeTab` / `.restart`, `.viewer.open` |
+| Subagent | `codemcp.subagent.show`, `.cancel`, `.enable`, `.disable`, `.setScopeCeiling`, `.setBudget`, `.setMaxRunning`, `.addPathDeny`, `.removePathDeny` |
+| Model endpoint | `codemcp.models.endpoint.add`, `.addFrom`, `.edit`, `.test`, `.discover`, `.addModel`, `.addAccount`, `.headers`, `.remove`; `codemcp.models.account.setKey`, `.removeKey`, `.setLimit`, `.remove`; `codemcp.models.model.edit`, `.remove`; `codemcp.models.template.add`, `.edit`, `.remove`; `codemcp.models.routing.setWorkload`, `.setEffort`; `codemcp.models.cleanup.retry` (`endpoint.addFrom`, `template.edit` và `template.remove` chỉ dùng được từ trang Subagent) |
 | Work plan | `codemcp.plans.show`, `.edit`, `.review`, `.resolveConflict`, `.lockDecision`, `.comment`, `.resolveComment`, `.reject`, `.archive`, `.restore`, `.delete`, `.copyImplementPrompt` (chỉ duyệt plan được trên trang review) |
 | Dữ liệu | `codemcp.memory.manage`, `codemcp.skills.list`, `codemcp.context.debug`, `codemcp.showAuditLog` |
 

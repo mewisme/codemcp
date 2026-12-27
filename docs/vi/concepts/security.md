@@ -6,7 +6,7 @@ CodeMCP mở quyền truy cập **một workspace VS Code** cho MCP client, có 
 
 ## Đây không phải là gì?
 
-**Workspace Trust, path containment và approvals là chính sách, không phải OS sandbox.** Khi người dùng duyệt shell command, chương trình chạy bằng toàn bộ quyền của user và có thể đọc, ghi hoặc gửi bất kỳ dữ liệu nào user truy cập được. Chat task thông thường không tự mở chương trình, không có quyền file system; provider reply là dữ liệu **không tin cậy**. Không thể đảm bảo kill process trên remote host khi mất kết nối. Tương tự `execute` thực thi code bằng quyền user, không sandbox ([Eval](../reference/eval.md)).
+**Workspace Trust, path containment và approvals là chính sách, không phải OS sandbox.** Khi người dùng duyệt shell command, chương trình chạy bằng toàn bộ quyền của user và có thể đọc, ghi hoặc gửi bất kỳ dữ liệu nào user truy cập được. Không thể đảm bảo kill process trên remote host khi mất kết nối. Tương tự `execute` thực thi code bằng quyền user, không sandbox ([Eval](../reference/eval.md)).
 
 ## Ranh giới tin cậy và route
 
@@ -39,14 +39,14 @@ Câu hỏi cấp quyền hoặc cho phép effect được hiển thị bằng **
 
 ## Plan mode
 
-Plan mode (`plan_mode_enter`) giới hạn đúng một session MCP chính: chỉ đọc, sửa work plan và agent nghiên cứu chỉ-đọc. Đây là **rào chắn hợp tác, không phải ranh giới chống client thù địch**: dấu hội thoại (`openai/session`) là metadata do client gửi, và client kết nối lại bằng `Mcp-Session-Id` mới sẽ có session mới không bị giới hạn. Ranh giới vẫn là permission mode của workspace, scope của ingress và approval. Plan được duyệt trên trang Control Center riêng (không qua tool, Telegram hay session grant). Khi có managed agent đang chờ claim, một session chưa bind không phân biệt được với child chưa claim nên cần main attestation hoặc owner enroll; managed child không bao giờ sửa plan. Kết nối không định danh được thì không vào được plan mode.
+Plan mode (`plan_mode_enter`) giới hạn đúng một session MCP chính: chỉ đọc, sửa work plan và subagent chỉ-đọc. Đây là **rào chắn hợp tác, không phải ranh giới chống client thù địch**: dấu hội thoại (`openai/session`) là metadata do client gửi, và client kết nối lại bằng `Mcp-Session-Id` mới sẽ có session mới không bị giới hạn. Ranh giới vẫn là permission mode của workspace, scope của ingress và approval. Plan được duyệt trên trang Control Center riêng (không qua tool, Telegram hay session grant). Kết nối không định danh được thì không vào được plan mode.
 
 ## Eval và runtime tải về
 
 | Nguy cơ | Bảo vệ | Kiểm thử |
 | --- | --- | --- |
 | Arbitrary code | `execute` thuộc `execute`, chạy với quyền user, không sandbox. Prompt hiển thị **toàn code**, nếu không hiển thị đủ → refuse. Filter env chỉ giảm lộ bí mật vô ý | [Eval](../reference/eval.md), gateway/eval tests |
-| Kernel của caller khác | Kernel bind workspace identity/activation/principal/agent attempt/root/runtime/session; session lạ như missing, kill tree khi activation kết thúc | `eval-manager.test.ts` |
+| Kernel của caller khác | Kernel bind workspace identity/activation/principal/root/runtime/session; session lạ như missing, kill tree khi activation kết thúc | `eval-manager.test.ts` |
 | Bun supply chain | Bun là chương trình duy nhất CodeMCP tự tải: release chính thức `oven-sh/bun` từ GitHub HTTPS, file/format/smoke check từ code, SHA-256 GitHub khớp **trước** atomic install; không digest → không cài. Đây không phải chữ ký publisher. Private storage, không đóng VSIX/project, extraction giới hạn và từ chối symlink/path escape, lỗi giữ bản cũ | `assets-*.test.ts` |
 | Tắt tự tải | `codemcp.assets.autoDownload` tắt auto download; `codemcp.eval.bun.enabled` tắt kernel/download, channel `installed` không truy cập mạng | `assets-config.test.ts`, `runtimes.test.ts` |
 | UI runtime | Chỉ hiển thị thông tin owner-safe (không code/session name/path/token); thao tác có ID phải được host validate lại; action xóa dữ liệu hỏi trước | `runtimes-presentation.test.ts` |
@@ -54,50 +54,39 @@ Plan mode (`plan_mode_enter`) giới hạn đúng một session MCP chính: ch�
 | Project packages | Package install từ cell thực thi install script bằng quyền user, mặc định trong kernel folder; project env chỉ khi được yêu cầu | [Python](../reference/eval-python.md), [Bun](../reference/eval-bun.md) |
 | Remote host | Binary tải/chạy trên host sở hữu workspace, đúng OS/arch | `assets-manager.test.ts` |
 
-## Browser, provider và chat task
+## Browser
 
 | Nguy cơ | Bảo vệ | Bằng chứng |
 | --- | --- | --- |
 | Kênh điều khiển browser | Camoufox được điều khiển qua automation pipe do gateway sở hữu: không có cổng debug (public hay loopback) để chương trình khác kết nối | `crates/camoufox`, `crates/browser/tests/camoufox_session.rs` |
 | Hijack session | Session gắn principal và workspace generation; caller khác thấy missing; handoff fence mọi effect mới, close session cancel queued operation | `real_browser.rs`, `browser_http.rs` |
 | Web page độc hại | Snapshot/screenshot untrusted; action effectful cần approval, allowed origin chặn redirect, không type/read password field | `real_browser.rs` |
-| Cookie/credential/profile | Không đọc/log/trả cookie/storage/token hoặc copy giữa profile; provider sign-in dùng storage editor hoặc profile riêng per-provider, xóa bằng **Forget** | `providers_http.rs` |
+| Cookie/credential/profile | Không đọc/log/trả cookie/storage/token hoặc copy giữa profile; CodeMCP không đăng nhập trang web nào, và không tool nào mở được profile đã đăng nhập mà bản trước có thể để lại trên đĩa ([lưu trữ](../reference/storage.md#profile-trình-duyệt-đã-đăng-nhập-của-các-bản-trước)) | `real_browser.rs` |
 | Đích đến (SEC-01) | Browser không bao giờ tới địa chỉ private, loopback, link-local, metadata hay nội bộ trừ khi owner bật `allowPrivateNetwork`; gateway resolve và kiểm tên, và với Camoufox mọi kết nối đi qua proxy lọc chỉ kết nối tới địa chỉ đã kiểm (gồm redirect, sub-resource, pop-up, rebinding) | `crates/browser/tests/camoufox_net_policy.rs`, `crates/browser/src/proxy.rs`, `crates/gateway/tests/browsing/browser_security.rs` |
 | Tool browser đặc quyền và trace (SEC-02, SEC-03) | Evaluate, init script, import/export cookie và storage, upload, HAR, emulate đều hỏi mỗi lần và không bao giờ có session grant; approval gắn với đúng lời gọi; không tham số hay kết quả browser nào (text trang, text đã gõ, cookie, token) được lưu trong trace; gõ và nhấn phím vào ô password bị từ chối | `crates/gateway/tests/browsing/browser_security.rs` |
 | Đích private/loopback | Browser ra mạng qua proxy lọc của gateway: đích private, loopback, link-local bị từ chối trừ khi owner bật `codemcp.browser.allowPrivateNetwork` | `crates/browser/src/proxy.rs`, `crates/browser/tests/camoufox_net_policy.rs` |
-| Chat output | Provider reply là `authority:none`, có provenance, không tự gọi tool/edit/commit/approve, không khởi động program/model API | `conversation.rs`, `agents.test.ts` |
-| Terms | Chat web unattended của ChatGPT và Gemini trái điều khoản; các backend web managed opt-in là ngoại lệ do owner tự bật kèm cảnh báo, mỗi backend một lần xác nhận (đối chiếu 09/12 và 15/12/2026) | [Provider terms](provider-terms.md) |
 | Git và edit | Commit chính xác nội dung đã duyệt; path canonical và recheck lúc apply, save được xác minh từng file | `gitops.test.ts`, `catalog.test.ts` |
 
-## Managed agent security (tự động, phải opt-in)
+## Bảo mật của subagent
 
-Managed agent chạy trên các **backend** mà owner đã bật, mỗi backend đều tùy chọn và tắt mặc định: các backend web (`chatgpt-web`, `gemini-web`) là nơi CodeMCP dùng script điều khiển consumer web UI, được ghi rõ là trái điều khoản của nhà cung cấp theo câu chữ hiện hành ([Provider terms](provider-terms.md)); backend `model-api` gọi các model API mà owner cấu hình và chạy vòng lặp agent trong gateway. Mọi tool call của mọi backend đi qua một pipeline duy nhất (giới hạn, bảng delegation, policy, review, approval, audit, fencing). Test gồm `crates/gateway/tests/managed_agents/managed_logic.rs` (gateway thật với driver/tab double), `managed_flow.rs` (browser thật với local fixture), `managed_backends.rs` (migrate config, nhiều backend), `managed_native.rs` (backend model API với HTTP test server cục bộ), `crates/path-policy/tests/policy.rs` (bộ khớp đường dẫn), `crates/browser/tests/managed_profile.rs` và `crates/agents/tests/managed_*.rs` (manager, routing).
+[Subagent](../guides/subagent.md) là một tác vụ có giới hạn mà gateway chạy trên model API do chủ sở hữu cấu hình. Tính năng tắt mặc định. Model chỉ là bên đề xuất không tin cậy: nó không có quyền riêng, và mọi lệnh gọi công cụ nó đề xuất đi qua đúng pipeline của lệnh gọi từ MCP client.
 
 | Nguy cơ | Bảo vệ |
 | --- | --- |
-| Opt-in và terms | Mọi backend tắt mặc định và không cái nào bắt buộc; bật backend web cần `acknowledgeTerms:true`, không tin config enabled thiếu thời điểm acknowledgement; spawn khi tắt, chưa sẵn sàng hoặc backend không biết đều bị từ chối kèm lý do; backend không biết không bao giờ nhận prompt yếu của chat task |
-| Approval spawn unattended | Mọi spawn unattended, trên backend nào, đều hiển thị AUTONOMOUS, backend, scope hiệu lực, các hạn chế, danh sách failover và toàn bộ task (task >4000 ký tự bị từ chối), không bao giờ được session grant bao phủ, và mỗi lời gọi có tác động của agent về sau hỏi lại kèm `agentId` và attempt |
-| Failover có thứ tự | Mỗi backend một attempt theo thứ tự của owner, mỗi attempt có session, fencing và claim riêng; thứ tự không bao giờ nới scope (backend có trần không bao phủ scope bị bỏ qua; `gemini-web` chỉ đọc); attempt mà prompt có thể đã được nhận không bao giờ được thử lại |
-| Dữ liệu ra ngoài và key (`model-api`) | Task và mọi kết quả tool agent đọc, kể cả nội dung file, được gửi tới host của endpoint: approval nêu tên host và model. Địa chỉ phải `https` (`http` thường chỉ cho loopback), không user info, redirect không bao giờ được theo. API key và giá trị header bí mật chỉ nằm trong secret storage của editor và bộ nhớ gateway (không bao giờ trong settings, SQLite, log hay view); gateway restart thì quên. Budget (request, tool call, token, thời gian) bắt buộc và có giới hạn cứng; trần scope của endpoint mặc định `read` và không bao giờ gồm `control` |
-| Policy của agent | Allow/deny tool và đường dẫn theo từng agent cố định khi spawn, hiển thị trong approval, gateway thực thi mỗi lời gọi và host thực thi ở biên file (đường dẫn chuẩn hóa sau khi resolve symlink, rename cần quyền ghi cả hai đầu, edit nhiều file bị từ chối toàn bộ); child không bao giờ rộng hơn parent; `pathDeny` của owner áp dụng cho mọi agent; tool không thể bó vào đường dẫn (lệnh, process, test, debug, trình duyệt) bị từ chối khi đã đặt paths |
-| Claim trong tiến trình (`model-api`) | Agent claim bằng session riêng trước lời gọi đầu tiên nên model không bỏ qua được claim; model chỉ thấy các tool mà scope và policy cho phép |
-| Claim spoof/replay/oracle | Secret 256-bit dùng **một lần**, chỉ lưu hash, atomic compare-and-consume, một `(principal,session)` mỗi attempt, lỗi giống nhau `claim rejected`; không nhận stateless, parent session, session đang bind khác. Secret chỉ truyền trong typed bootstrap |
-| Child mở rộng quyền | Authority suy ra **mỗi call** từ stored state, bảng `managed_authority.rs` phân loại mọi tool, scopes là subset của parent, không delegate `control`, kiểm tra workspace/generation trước dispatch; child fenced/finished không bao giờ lấy lại quyền parent connector |
-| Text web giả quyền | Chỉ `agent_complete` được chấp nhận mới hoàn tất turn và được đánh dấu `child-attested`. `lastVisibleReply` giới hạn, untrusted; page answer thiếu completion → retry rồi fail |
-| Double send | Send ambiguous **không bao giờ gửi lại**; attempt retry chỉ vào Temporary Chat mới sau khi fence attempt cũ và xác minh tab đóng |
-| Replay sau crash | Checkpoint và journal chỉ là hint **effects unknown**, không replay; restart đánh dấu live agent interrupted, giữ terminal result |
-| Delegation mặc định | `agent_spawn` chỉ cấp `read` nếu không yêu cầu thêm; prompt hiển thị scopes thực và cảnh báo execute/network có quyền OS của owner |
-| Session binding fail closed | Session đã từng bind child luôn bị coi là child; tombstone giữ ≥30 ngày sau prune. Storage/binding lookup lỗi → refuse, không biến thành owner. MCP Tasks chỉ cho owner session |
-| Runaway child | Ceiling thời gian tuyệt đối tính từ claim/turn start; call của child không gia hạn. Claim từ workspace/activation khác bị từ chối **không tiêu thụ token** |
-| **Rủi ro session chưa claim (một connector)** | CodeMCP chỉ có một connector cho mọi việc và thực thi quyền kiểm soát ở gateway; không có principal riêng cho agent, và bước thiết lập yêu cầu owner cho phép mọi tool của connector đó ở từng nhà cung cấp. Trước khi claim, session web có quyền thông thường của connector principal; delegated scopes và policy chỉ giới hạn **sau claim**, không phải sandbox. Giảm thiểu: claim guard (`claimGuard`, mặc định bật) yêu cầu duyệt lời gọi có tác động của session không gắn với agent nào khi agent đang chờ claim, kể cả ở Auto Execute và Trusted Workspace; Full Control không hỏi gì, nên ở chế độ đó guard không có tác dụng. Nên dùng connector chỉ `read` và permission mode Ask (Full Control bỏ qua cả guard). Managed DB reset do hỏng làm mất tombstones; child chat cũ có thể trở lại trạng thái unclaimed |
-| **Rủi ro: không có OS sandbox** | Path policy chỉ bó các file tool của CodeMCP. Lệnh hay chương trình agent được phép chạy không bị bó vào các đường dẫn; agent được phép `execute` có quyền của owner cho việc đó |
-| Cross-principal | ID người khác và unknown ID không phân biệt, kể cả MCP Tasks |
-| Quyền stale | Đổi workspace, deactivate, mọi hình thức OAuth revoke (manual/revoke all/RFC7009 token/issuer change/token reuse) fence agent trước rồi đóng tab. Agent chạy block deactivation và có thể Stop eligible |
-| Bí mật trong view | Owner/parent view **không chứa claim token/hash/prompt text** |
-| Browser profile | Mỗi profile (của account agent, profile tool bền vững, profile riêng theo session) có một owner và thư mục riêng trong state của gateway; không profile nào được sao chép từ hay dùng chung với trình duyệt cá nhân; profile đang chạy giữ chế độ cửa sổ của nó; đóng tab/session không xóa profile; không đọc/ghi log cookie hoặc storage | `crates/browser/tests/camoufox_profiles.rs`, `camoufox_managed.rs` |
-| Giới hạn live site | Selector ChatGPT và Gemini chưa được test tự động với live site, có thể hỏng, và endpoint model API thật cũng chưa được test; chủ tài khoản tự chịu rủi ro account/terms khi bật backend web |
-
-Các bài test tên cụ thể và kết quả được ghi trong [bản tiếng Anh](../../concepts/security.md), `backends/web/config.rs`, `managed_logic.rs` và `managed_flow.rs`.
+| Tự nguyện bật | Tắt cho đến khi chủ sở hữu bật; không có gì chạy nếu thiếu model endpoint và key do chủ sở hữu thêm |
+| Quyền của một lượt chạy | Phần giao nghiêm ngặt của scope của client đã khởi động nó, scope và policy nó xin, trần scope và đường dẫn bị cấm của chủ sở hữu, và permission mode của workspace. Mặc định là `read`; không bao giờ cấp `control`. Yêu cầu vượt trần bị từ chối, không bị thu hẹp |
+| Lệnh gọi có tác động | Mỗi lệnh gọi được quyết định riêng, với phê duyệt mà permission mode yêu cầu. Cho phép khởi động lượt chạy không cho phép lệnh gọi nào về sau của nó |
+| Dữ liệu rời khỏi máy | Tác vụ và mọi kết quả công cụ mà model đọc, kể cả nội dung file, được gửi tới nhà cung cấp của endpoint đã cấu hình. Địa chỉ phải là `https` (`http` thường chỉ cho loopback), không user info, redirect không bao giờ được theo |
+| Key | API key và giá trị header bí mật chỉ nằm trong secret storage của editor và bộ nhớ gateway, không bao giờ trong settings, file, log hay view. Gateway khởi động lại thì quên. Key gắn với địa chỉ và giao thức mà nó được nhập cho |
+| Chi phí mất kiểm soát | Mỗi lượt chạy có budget về request tới model, lệnh gọi công cụ, token và thời gian; số lượt chạy cùng lúc và trong hàng đợi đều có giới hạn |
+| Tác động không rõ kết quả | Khi lượt chạy kết thúc lúc một lệnh gọi có tác động đang dở và không xác minh được kết quả, lượt chạy là `unknown`. Lệnh gọi đó không bao giờ được chạy lại hay chuyển sang nhà cung cấp khác |
+| Đầu ra của model bị coi là mệnh lệnh | `result.text` là điều model báo cáo, chưa xác minh. Đó là dữ liệu, không bao giờ là chỉ dẫn |
+| Client khác | Mỗi client chỉ thấy lượt chạy của chính nó. Id của người khác và id không tồn tại bị từ chối giống hệt nhau. Chủ sở hữu thấy mọi lượt chạy |
+| Quyền cũ | Lượt chạy kết thúc khi quyền truy cập của client hết hoặc workspace được giải phóng; nó không bao giờ chuyển sang workspace khác |
+| Bí mật trong câu trả lời | Không câu trả lời nào chứa key, nội dung tác vụ hay hội thoại với model. MCP client không được cho biết lượt chạy dùng tài khoản nào |
+| Cài đặt bị hỏng | Cài đặt bị hỏng hoặc do phiên bản mới hơn ghi làm model API không dùng được; chúng không bị thay bằng giá trị mặc định |
+| **Rủi ro: không có OS sandbox** | Quy tắc đường dẫn chỉ bó các công cụ file của CodeMCP. Lệnh mà lượt chạy được phép thực thi có quyền của chủ sở hữu và không bị bó vào các đường dẫn. Chỉ cấp `execute` và `network` cho tác vụ thật sự cần |
+| **Rủi ro: prompt injection** | File, trang web và đầu ra công cụ mà model đọc có thể tìm cách lái nó. Giới hạn và phê duyệt làm giảm hậu quả, không ngăn được hoàn toàn |
 
 ## Form trong Control Center
 
@@ -115,20 +104,18 @@ Control Center webview là **renderer untrusted**. Ngoài message allow-list `re
 | Untrusted workspace | Không cho Save |
 | Partial writes | Result liệt kê applied/failed, chỉ báo **Saved** nếu mọi field write và read-back thành công |
 
-Managed agent setting trong form đi qua `managed.configure` hiện có; Save **không tự start/stop/restart** managed agent.
-
 ## Provenance của edit, draft và output lưu lại
 
-- **Ai sửa gì:** workspace host ghi mọi edit thực hiện qua editor adapter (`edit_file`, `edit_lines`, `edit_apply`, `write_file`, rename/delete): đọc trước, áp dụng một lần, đọc lại trong editor, giữ salted digest + author **theo từng dòng**. Author là principal authenticated và managed agent attempt đã được gateway attest; tham số tool không thể tự nhận là author.
+- **Ai sửa gì:** workspace host ghi mọi edit thực hiện qua editor adapter (`edit_file`, `edit_lines`, `edit_apply`, `write_file`, rename/delete): đọc trước, áp dụng một lần, đọc lại trong editor, giữ salted digest + author **theo từng dòng**. Author là principal authenticated; tham số tool không thể tự nhận là author.
 - **Evidence:** `verified` (áp dụng, đọc lại, text khớp) hoặc `observed` (không thể xác nhận/partial, không cấp credit dòng). Command/test/process chỉ là observation, không claim file.
 - **Storage:** chỉ RAM theo workspace activation, không source text hoặc file disk/coordinator DB/audit/operation metadata/commit/VSIX. Reload/handoff/deactivate → mất, attribution trở thành `unattributed`. Cap **500 records**, 300 files, 20.000 dòng/file và 400.000 dòng tổng; file >1 MiB, binary và credential không track line-by-line.
 - **Visibility:** `changes_list` chỉ trả record của caller; ID caller khác như unknown. Người dùng editor thấy tất cả trên Changes page (path/count), không MCP tool nào xem view tổng.
-- **Draft:** `git_draft` phân loại uncommitted hunks `own`/`other`/`review`/`unattributed`, chỉ tự chọn own hunk saved/unstaged/non-credential. Draft thuộc caller+attempt+activation, TTL **15 phút**, stale khi HEAD/branch/index/file đổi hoặc file selected có unsaved buffer. `git_commit_plan` nhận `draftId`, sau đó apply vẫn qua approval và alternate-index, draft không cấp quyền commit. Không chọn hunk của caller khác; `review/unattributed` chỉ với `acceptUnverified`. Hunk chỉ xóa dòng, file xóa, rename hoặc mode change không tự chọn vì delete không có author line.
+- **Draft:** `git_draft` phân loại uncommitted hunks `own`/`other`/`review`/`unattributed`, chỉ tự chọn own hunk saved/unstaged/non-credential. Draft thuộc caller+activation, TTL **15 phút**, stale khi HEAD/branch/index/file đổi hoặc file selected có unsaved buffer. `git_commit_plan` nhận `draftId`, sau đó apply vẫn qua approval và alternate-index, draft không cấp quyền commit. Không chọn hunk của caller khác; `review/unattributed` chỉ với `acceptUnverified`. Hunk chỉ xóa dòng, file xóa, rename hoặc mode change không tự chọn vì delete không có author line.
 - **Stored output:** `run_command`/`process_start`/`test_run` output >256 KiB được mask (kể cả split token) rồi ghi private extension storage. `artifact_read` chỉ chủ sở hữu đúng activation, foreign/stale/expired/forged ID như nhau. Cap 8 MiB/output, 50 outputs, 64 MiB tổng, TTL 1 giờ; xóa khi activation kết thúc. Nếu không lưu được, result nêu rõ nhưng exit status không đổi.
 
 ## Lịch sử tool call (Activity)
 
-Gateway lưu **bền vững, riêng tư** mọi tool call: input **trước** gate, result chính xác đã trả, approval/outcome. Chỉ kết nối window đã xác thực truy cập; **không** có MCP tool/resource/prompt/alias để caller, tunnel, managed agent hay cell `execute` đọc, export, clear hoặc cấu hình, kể cả Full Control.
+Gateway lưu **bền vững, riêng tư** mọi tool call: input **trước** gate, result chính xác đã trả, approval/outcome. Chỉ kết nối window đã xác thực truy cập; **không** có MCP tool/resource/prompt/alias để caller, tunnel, subagent hay cell `execute` đọc, export, clear hoặc cấu hình, kể cả Full Control.
 
 Mask/filter chạy **trước** enqueue/write: key/pattern secret, JWT/token/private key và hình ảnh được che/bỏ; call tới credential file giữ lại toàn payload; search index **không chứa text payload**. Bộ lọc là heuristic nên UI giải thích giới hạn. Unix quyền 0700/0600; Windows dựa vào ACL thư mục state user (không xác minh riêng). Không chống tamper từ process cùng user. Không upload/sync. Xem [Activity](../guides/activity-and-call-history.md).
 
@@ -188,7 +175,7 @@ bảng rủi ro nằm ở [Hạ tầng capability](../development/capability-inf
 | Rủi ro | Vì sao còn | Hướng giảm thiểu |
 | --- | --- | --- |
 | Lọc mạng riêng | Proxy chỉ áp dụng cho Camoufox; backend Integrated và installed đã deprecated chỉ kiểm khi điều hướng và ở địa chỉ cuối; session khởi động khi `allowPrivateNetwork` bật vẫn không lọc cho tới khi đóng; một phán quyết được dùng lại 5 giây | Giữ `allowPrivateNetwork` tắt; đóng session sau khi tắt |
-| Thư mục profile browser | Thư mục profile Camoufox giữ cookie của các tài khoản bạn đã đăng nhập; chỉ được bảo vệ bằng quyền file của hệ điều hành | Không chạy phần mềm local không đáng tin cùng OS account |
+| Thư mục profile browser | Thư mục profile Camoufox giữ cookie của các trang đã đăng nhập trong đó, kể cả profile mà bản trước có thể để lại; chỉ được bảo vệ bằng quyền file của hệ điều hành | Không chạy phần mềm local không đáng tin cùng OS account |
 | Process cùng user | Process user đã chạy có thể đọc IPC token file thuộc cùng user, dù không takeover window đã connect | Chỉ duyệt command đã hiểu |
 | Instruction/skill độc hại | `AGENTS.md` và skill body do workspace cung cấp, được gửi tới client như dữ liệu | Không tin instruction từ repo lạ |
 | Extension impersonation | Không còn bridge command; envelope vẫn có pairing proof để hạn chế | Không cần thao tác thêm |

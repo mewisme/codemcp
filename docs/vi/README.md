@@ -38,7 +38,7 @@ CodeMCP là **một extension duy nhất** (`mewisme.codemcp`). Extension hoạt
 | OAuth cho client từ xa | OAuth 2.1, duyệt consent trong editor, grant theo scope và có thể thu hồi | [OAuth](connections/oauth.md) |
 | Telegram (tùy chọn) | Chat riêng 1:1 với bot để nhận thông báo và giám sát chỉ-đọc, ghép đôi bằng một mã do bạn duyệt trong VS Code | [Telegram](integrations/telegram.md) |
 | Công cụ trình duyệt | Camoufox, Firefox tăng cường quyền riêng tư của CodeMCP, cài từ Runtimes & Assets; không còn engine trình duyệt nào khác | [Trình duyệt](guides/browser.md) |
-| Chat task và managed agent | Nhiệm vụ hội thoại ChatGPT Web do người dùng thực hiện; managed agent tự động opt-in trên các backend bạn bật (ChatGPT Web, Gemini Web hoặc model API), theo thứ tự bạn đặt, với policy tool và đường dẫn theo từng agent | [Chat task](guides/chat-tasks-and-managed-agents.md), [Agent backends](guides/agent-backends.md) |
+| Subagent (tự nguyện bật) | Client giao một tác vụ có giới hạn cho model API bạn đã cấu hình. Mỗi lượt chạy có scope, giới hạn công cụ, đường dẫn và budget riêng, và mọi lệnh gọi có tác động của nó được phê duyệt như lệnh gọi khác | [Subagent](guides/subagent.md) |
 | Skill, context và memory | Skill và project context chỉ đọc; memory lưu riêng bằng SQLite/FTS5 | [Memory và skills](guides/memory-and-skills.md) |
 | Operations | Theo dõi cuộc gọi, process, test, phiên debug và browser đang chạy; có cơ chế dừng và báo nguyên nhân không thể deactivate | [Operations](guides/permissions-and-operations.md) |
 
@@ -105,7 +105,7 @@ Mọi cuộc gọi đều đi qua gateway để kiểm tra rate limit, ràng bu�
 
 ## Giới hạn đã biết
 
-- Chat task thường do người dùng điều khiển: CodeMCP không tự gửi prompt hay đọc phản hồi trong hội thoại consumer ChatGPT; managed agent là tính năng riêng, chỉ hoạt động khi người dùng bật ([điều khoản nhà cung cấp](concepts/provider-terms.md)).
+- Lượt chạy subagent nằm trong bộ nhớ: gateway khởi động lại thì quên chúng cùng kết quả ([Subagent](guides/subagent.md)).
 - Gateway và workspace active có phạm vi **mỗi host**: cửa sổ local và cửa sổ WSL có thể thuộc hai host khác nhau.
 - Các gói VSIX chưa được ký mã. macOS, ARM64, Remote - SSH và Dev Container chưa được kiểm chứng đầy đủ trong môi trường thực.
 - OpenAI Tunnel đã được kiểm thử với control-plane giả lập; Named Tunnel với Cloudflare Edge giả lập ([khả năng tương thích](development/compatibility.md)).

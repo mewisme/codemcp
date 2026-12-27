@@ -29,9 +29,8 @@
 | [Năng lực](guides/capabilities.md) | Máy chủ MCP upstream, tin cậy, thông tin xác thực, và các định nghĩa bằng tệp |
 | [Quyền và thao tác](guides/permissions-and-operations.md) | Năm permission mode, approval, dừng tác vụ |
 | [Runtimes & Assets](guides/runtimes-and-assets.md) | Tải Bun, Python, kernel và quản lý runtime |
-| [Trình duyệt](guides/browser.md) | Trình duyệt Camoufox, profile, viewer trực tiếp, đăng nhập provider |
-| [Chat task và managed agent](guides/chat-tasks-and-managed-agents.md) | Hội thoại do người dùng thao tác, managed agent opt-in trên backend bạn bật, định tuyến và failover, policy theo từng agent, MCP Tasks |
-| [Agent backends](guides/agent-backends.md) | Trang Control Center để thiết lập managed agent: ChatGPT Web, Gemini Web và model API endpoint, thứ tự failover, key, budget |
+| [Trình duyệt](guides/browser.md) | Trình duyệt Camoufox, profile, viewer trực tiếp |
+| [Subagent](guides/subagent.md) | Một tác vụ có giới hạn trên model API bạn đã cấu hình: model endpoint và key, định tuyến, giới hạn, công cụ, quyền, trạng thái lượt chạy |
 | [Memory và skill](guides/memory-and-skills.md) | Skill, project context, memory |
 | [Telemetry và báo cáo hỗ trợ](guides/telemetry-and-support-reports.md) | Số liệu ẩn danh opt-in, các sự kiện và mã được gửi, báo cáo hỗ trợ đọc trước khi gửi |
 | [Activity và lịch sử cuộc gọi](guides/activity-and-call-history.md) | Input, output, approval, lưu giữ, export và xóa trace |
@@ -60,7 +59,6 @@
 | [Kiến trúc](concepts/architecture.md) | Thành phần, luồng xử lý, giao thức và quyết định thiết kế |
 | [Điều phối](concepts/coordination.md) | Một workspace active, lease, chuyển giao, phục hồi |
 | [Bảo mật](concepts/security.md) | Threat model, trust boundary và rủi ro còn lại |
-| [Điều khoản nhà cung cấp](concepts/provider-terms.md) | Nguyên tắc chat task do người dùng điều khiển |
 
 ## Tham khảo
 

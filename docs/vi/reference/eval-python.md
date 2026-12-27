@@ -65,7 +65,7 @@ Không hỗ trợ và trả lỗi rõ: magic khác, `%load_ext`, `%%writefile`, 
 
 ## Helper và bridge
 
-Builtins: `tool`, `ToolError`, `read`, `write`, `sh`, `output`, `display`, `log`, `phase`, `runtime`, `agent`, `wait`, `workpool`, `Abort`, `Agent`, `WorkPool`. Nhóm cuối xem [Eval — managed agents](eval.md). `await tool.<name>(...)` trả awaitable cũng có `.result()`; `read`/`write`/`sh` block đến khi trả lời hoặc stop. Mọi nested tool call vẫn qua gateway/approval.
+Builtins: `tool`, `ToolError`, `read`, `write`, `sh`, `output`, `display`, `log`, `phase`, `runtime`, `subagent`, `wait`, `workpool`, `Abort`, `Subagent`, `WorkPool`. Nhóm cuối xem [Eval — subagent](eval.md#subagent-wait-và-workpool). `await tool.<name>(...)` trả awaitable cũng có `.result()`; `read`/`write`/`sh` block đến khi trả lời hoặc stop. Mọi nested tool call vẫn qua gateway/approval.
 
 Kernel gửi `tool_request` và nhận `tool_reply` qua kênh control riêng; frame có nonce và cell ID. Wait bị abandon do abort/KeyboardInterrupt gửi `tool_request` kind `cancel` để host cancel nested call; workpool được đợi/cancel trước khi kết thúc cell.
 

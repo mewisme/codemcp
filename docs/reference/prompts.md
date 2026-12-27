@@ -39,19 +39,20 @@ Guides and descriptions are English by design (like tool results); they are not 
 | `plans/workflow` | work plans, plan mode, the ledger, review in the Control Center, implementing an approved revision |
 | `processes/commands`, `processes/tests`, `debug/overview` | commands, tests, debugging |
 | `execute/overview`, `execute/python`, `execute/bun`, `execute/tools`, `execute/jobs` | the code kernels and their helpers |
-| `agents/managed`, `browser/safety`, `memory/provenance` | chat tasks and managed agents, browser sessions, workspace memory |
+| `subagent/overview`, `subagent/model` | subagents: starting and following runs, choosing a model |
+| `browser/safety`, `memory/provenance` | browser sessions, workspace memory |
 
 ## Workflow prompts (`prompts/list`, `prompts/get`)
 
 MCP prompts are **user-selected** templates: many clients show them as slash commands. Selecting one hands a text message to
-the model; it **runs nothing**, reads nothing from the workspace, starts no agent and grants no permission. The text asks the
+the model; it **runs nothing**, reads nothing from the workspace, starts no subagent and grants no permission. The text asks the
 model to use the existing tools, with the same approvals as any other call.
 
 | Prompt | Arguments | Asks the model to |
 | --- | --- | --- |
 | `analyze_workspace` | `question` | orient with `project_context` and targeted reads |
 | `audit_security` | `focus` | review for common vulnerability classes, read-only, report with file and line |
-| `coordinate_review` | `scope` | plan independent read-only agent reviews and verify their findings |
+| `coordinate_review` | `scope` | plan independent read-only subagent reviews and verify their findings |
 | `debug_issue` | `problem` (required), `entry` | reproduce under the debugger and report the cause |
 | `investigate_failure` | `failure` (required), `area` | reproduce a failing command or test and find the cause |
 | `investigate_symbol` | `symbol` (required), `area` | find the definition, uses and dependents of a symbol |

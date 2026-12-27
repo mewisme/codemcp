@@ -51,7 +51,7 @@ to copy.
 | --- | --- | --- |
 | Rule | `rules/<name>.md` | added to the project instructions that `project_context` returns, labelled with where it came from |
 | Prompt | `prompts/<name>.md` | an MCP prompt with `{{argument}}` substitution |
-| Agent | `agents/<name>.json` | `agent_spawn` with `agent: "<name>"`: its prompt goes before the task and it picks the default backend; its scopes and profile only narrow an unattended agent, and a chat agent gets the prompt and backend alone |
+| Agent | `agents/<name>.json` | `subagent_start` with `agent: "<name>"`: its prompt goes before the task; its scopes and profile only narrow the run ([Subagent](subagent.md)) |
 | Tool | `tools/<name>.json` | `custom__<name>`: one governed call of an existing tool |
 | Workflow | `workflows/<name>.json` | `workflow__<name>`: a few governed calls in order |
 | Profile | `profiles/<name>.json` | narrows the tools, skills, prompts and rules in use; it never adds or permits anything |
@@ -59,7 +59,7 @@ to copy.
 
 Tools and workflows from a project run only after you trust them. Choose the active profile with **Select profile**, or name
 a `defaultProfile` under `settings` in `capabilities.json`. A choice is remembered per workspace. An `include` list without
-`execute` also stops code runs, and a `capabilities.json` that cannot be read leaves only the fixed tools (`search`, `execute`, `approval_wait`, `workspace_info` and the lifecycle tools of a managed agent). Rule texts are data from files: they cannot change tool policy
+`execute` also stops code runs, and a `capabilities.json` that cannot be read leaves only the fixed tools (`search`, `execute`, `approval_wait` and `workspace_info`). Rule texts are data from files: they cannot change tool policy
 or permissions. Skills follow [Skills, context and memory](memory-and-skills.md); `.cm/skills` and `~/.cm/skills` are read too.
 
 ## Finding tools, and turning Capabilities off

@@ -19,7 +19,7 @@ mode every tool below is public. Either way the approval, category and scope rul
 | `list_files` | read | no | glob via the editor's `findFiles`; `node_modules` and VCS folders excluded |
 | `search_text` | read | no | literal/regex; unsaved buffers searched; binaries and files over 1 MiB skipped |
 | `get_diagnostics` | read | no | `languages.getDiagnostics`, roots only |
-| `problem_trace` | read | no | one problem with its code, definitions, references, uncommitted diff and last editor. `id` (from a copied prompt), or `path` + `line`, or nothing to list; `stillPresent` says whether the editor still reports it; unreadable parts are named in `missing`. A stack frame whose path is not a file is matched to the one workspace file of that name (JVM frames also by package), marked `matched: "name"`; two candidates match nothing. Not delegated to managed agents. See [Problem prompts](../guides/editor-ui.md#problem-prompts) |
+| `problem_trace` | read | no | one problem with its code, definitions, references, uncommitted diff and last editor. `id` (from a copied prompt), or `path` + `line`, or nothing to list; `stillPresent` says whether the editor still reports it; unreadable parts are named in `missing`. A stack frame whose path is not a file is matched to the one workspace file of that name (JVM frames also by package), marked `matched: "name"`; two candidates match nothing. See [Problem prompts](../guides/editor-ui.md#problem-prompts) |
 | `find_symbols`, `go_to_definition`, `find_references`, `find_implementations` | read | no | the editor's language providers; locations outside the roots are counted, never returned |
 | `document_symbols`, `hover`, `code_actions` | read | no | provider output (hover text capped at 4000 characters); `document_symbols` and `read_file` outlines fall back to the bundled grammar (`ast:<language>`); code actions are listed, never applied |
 | `ast_search` | read | no | structural search with `$A`/`$$A` metavariables over 57 languages (18 built in, 39 on demand); unsaved buffers searched; files whose grammar is missing are listed in `missingGrammars`, syntax-error files are counted |
@@ -29,7 +29,7 @@ mode every tool below is public. Either way the approval, category and scope rul
 | `git_hunks` | read | no | changed files and hunks with stable ids (against HEAD, the index or the staged set), untracked files, the paths the user staged and the repository snapshot; renames appear as delete plus add |
 | `git_show` | read | no | one commit with a bounded patch; revision arguments that look like options are refused |
 | `git_conflicts`, `git_resolve_preview` | read | no | unmerged files, which sides exist and every conflict region with its three texts; a resolution of one region becomes an edit proposal that `edit_apply` applies, so the other regions and files stay untouched |
-| `git_draft` | read | no | a short-lived draft of the uncommitted changes CodeMCP verifiably made for this caller (and managed-agent attempt). Each hunk is `own`, `other` (another caller), `review` (mixed authors or another attempt) or `unattributed` (no verified record: user, command or earlier-session edits). Only `own` hunks of saved, unstaged, non-credential files are preselected; `select` can add `review` or `unattributed` hunks only with `acceptUnverified`, and never another caller's. Stale after any change of HEAD, branch, index or the selected files. Stages and commits nothing |
+| `git_draft` | read | no | a short-lived draft of the uncommitted changes CodeMCP verifiably made for this caller. Each hunk is `own`, `other` (another caller), `review` (mixed authors) or `unattributed` (no verified record: user, command or earlier-session edits). Only `own` hunks of saved, unstaged, non-credential files are preselected; `select` can add `review` or `unattributed` hunks only with `acceptUnverified`, and never another caller's. Stale after any change of HEAD, branch, index or the selected files. Stages and commits nothing |
 | `artifact_read` | read | no | a page (at most 64 KiB, `nextOffset` until `eof`) of the complete masked output of one of your long `run_command`, `process_start` or `test_run` runs, when the result said the output was truncated and named an `artifactId`. Output that fits inline (256 KiB) is never stored. Stored under the extension's private storage, capped at 8 MiB per output, 50 outputs and 64 MiB in total, kept for an hour and dropped when the workspace activation ends; unknown, foreign and expired ids answer identically |
 | `changes_list` | read | no | the edits CodeMCP applied for this caller in this workspace activation: operation, tool, files with before and after revisions, added and removed line counts, unsaved state and evidence (`verified` = applied and read back from the editor, `observed` = not confirmed). No source text; other callers' edits are not visible |
 | `git_commit_plan` | read | no | validates proposed commits against the repository: message form and fit to the changed files, no plan or progress wording, existing hunks, no file claimed twice, no credential, build-output or local-state file, nothing the user staged unless `includeStaged`, dependency order, no detached HEAD or merge in progress; stages nothing. With `draftId` and `message` it plans one commit from a `git_draft` selection instead of a group list |
@@ -68,23 +68,19 @@ mode every tool below is public. Either way the approval, category and scope rul
 | `plan_submit` | control | no | marks the latest revision and ledger for review after lint finds no errors; it approves nothing: a person approves in the Control Center (Plans) |
 | `plan_progress`, `plan_complete` | write | no | record progress on an approved plan; refused while the session is in plan mode; completion is an attestation |
 | `plan_delete` | write | yes | deletes a never-approved plan |
-| `plan_mode_enter` | control | no | limits this one session to reads, work plan tools and read-only research agents; see [Plan mode](#plan-mode) |
+| `plan_mode_enter` | control | no | limits this one session to reads, work plan tools and read-only subagents; see [Plan mode](#plan-mode) |
 
-Deferred (not in the catalogue): task/agent tools, network-category tools, skill installer. The browser tools are described in [Browser tools](#browser-tools).
+Deferred (not in the catalogue): skill installer. The browser tools are described in [Browser tools](#browser-tools) and the subagent tools in [Subagent tools](#subagent-tools).
 
 ## Plan mode
 
 `plan_mode_enter` restricts **one main MCP session**, not the workspace. While it is on, that session may read, edit work plans
-and start read-only research agents (`agent_spawn` / `agent_fanout` with `read` scope only); every call that writes, deletes,
-executes or uses the network, and `plan_progress` / `plan_complete`, is refused. Other sessions and agents of the same principal and
+and start [subagents](#subagent-tools) with the `read` scope only (`scopes` omitted or `["read"]`); every other call that writes, deletes,
+executes or uses the network, and `plan_progress` / `plan_complete`, is refused. The other `subagent_*` tools work as usual. Other sessions and subagent runs of the same principal and
 workspace keep their rights, nothing running is waited for or stopped, and the workspace permission mode is unchanged. Only the owner
 ends plan mode (Control Center, Plans); it also ends when the session has been idle too long (24 hours for a conversation-stamped
 remote session, 1 hour for an `Mcp-Session-Id` session; the first result afterwards carries `planMode: "expired"`). A client that
 does not identify its conversation gets `UnsupportedCapability`.
-
-A session bound to no managed agent is indistinguishable from a child that has not claimed yet. While a managed agent waits to claim,
-a session may therefore change plans only when it was attested as a main agent (`plan_mode_enter` while no claim was pending) or the
-owner enrolled it in the Control Center. A managed child can read plans within its Read scope but never changes them or enters plan mode.
 
 A work plan is workspace-owned: Markdown revisions and ledger versions are immutable, a person approves one exact revision in the
 Control Center (never through a tool, Telegram or a session grant), and progress is recorded against that approved revision.
@@ -120,7 +116,7 @@ The `browser_*` tools drive **Camoufox** (a privacy-hardened Firefox) over its J
 
 Every call is bound to the caller, the workspace generation, the session and the tab, is fenced again before each side effect, is cancelled when the session closes and returns bounded output. Page content is untrusted: results start with an `[UNTRUSTED WEB CONTENT ...]` notice and structured results carry `untrusted: true`. Element references are bound to one tab and one snapshot: reference numbers continue across snapshots, a snapshot, `browser_actionables`, a navigation or a reload makes older references fail with "take a new browser_snapshot". Only `http` and `https` URLs without credentials are accepted.
 
-**Profiles.** `managed-agent` profiles belong to provider sign-ins and are reachable only by provider code; `tool-persisted` profiles are created by the user (`profiles.create`) and usable by `browser_open` only for a client the user granted (`profiles.grant`); `tool-private` profiles are the default and are deleted when the session ends or, after a crash, at the next start. A durable profile has one live owner across all windows (an operating-system file lock that dies with its holder). Revoking a grant closes the sessions that used it. A profile's headless or headed default can be changed by the user; it applies at the next launch (`restart` closes live sessions, losing their open pages). Manual sign-in always opens a visible window. A tool-persisted profile id can never address a managed-agent profile, and `browser_list` lists only profiles granted to the caller. The owner methods `profiles.list`, `profiles.create`, `profiles.delete`, `profiles.grant`, `profiles.revoke`, `profiles.setMode` and `browser.sessions` are window-only; they carry ids, labels and counts, never paths or secrets, and every change is audited.
+**Profiles.** `tool-persisted` profiles are created by the user (`profiles.create`) and usable by `browser_open` only for a client the user granted (`profiles.grant`); `tool-private` profiles are the default and are deleted when the session ends or, after a crash, at the next start. A durable profile has one live owner across all windows (an operating-system file lock that dies with its holder). Revoking a grant closes the sessions that used it. A profile's headless or headed default can be changed by the user; it applies at the next launch (`restart` closes live sessions, losing their open pages). No tool can open the signed-in profile that an earlier release may have left on disk, and `browser_list` lists only profiles granted to the caller. The owner methods `profiles.list`, `profiles.create`, `profiles.delete`, `profiles.grant`, `profiles.revoke`, `profiles.setMode` and `browser.sessions` are window-only; they carry ids, labels and counts, never paths or secrets, and every change is audited.
 
 **Artifact folders.** Files and credentials cross only through host folders under the state directory, `browser-artifacts/uploads`, `cookies` and `exports`, in which the tools name plain files (no paths, no links, size limits). Exports are written once, never overwritten, and are not returned to the model or recorded in traces; the arguments of the credential tools and of the script tools are kept out of traces.
 
@@ -206,61 +202,41 @@ Debug tools use only `vscode.debug` and `DebugSession.customRequest`; there is n
 
 Commit tools use the repository's own `git` with argument vectors (never a shell string) and the same safeguards as the read-only tools (absolute git, no filter drivers, no prompts). Hooks are the user's: `git commit` runs them as configured, `--no-verify` is never passed, and a hook that changes the commit or the files is detected by the post-commit verification. `independentlyTested` is always false in results: a linked test run is evidence about the working tree, not proof that each commit passes alone.
 
-## Chat tasks: typed results and revival
+## Subagent tools
 
-- `agent_spawn` creates a browser chat task for a backend (`chatgpt-web`). It accepts `outputSchema` (a JSON Schema; the person is shown that the reply must be only a JSON value, a wrong reply fails the task and keeps the raw text, a valid one is returned as `resultJson`). `automation: "unattended"` does not make a chat task autonomous: it starts a managed agent on a backend the owner enabled (below). Replies are untrusted text with no authority. See [agents.md](../guides/chat-tasks-and-managed-agents.md).
-- `agent_revive` starts a failed, interrupted or uncertain task again as a NEW conversation in the current activation; the original prompt is never replayed, and a superseded attempt can no longer change the task's state.
-- `review_assist` takes a `backend` (`chatgpt-web`) and creates chat tasks whose prompt is the masked diff: the person sends it in a private chat and hands the findings back; nothing is sent by CodeMCP.
+A [subagent](../guides/subagent.md) run is one bounded task on a model API the owner configured. These tools run in the gateway.
 
-## Managed child tools and managed agent parent tools
+| Tool | Category | Approval | Notes |
+| --- | --- | --- | --- |
+| `subagent_start` | control | yes, every time (Full Control does not ask, Read Only refuses) | starts a run and returns its view at once, with the state `queued` or `running`; never offers a session grant |
+| `subagent_get` (`runId`) | read | no | one run with `result`, `detail` and `events` |
+| `subagent_list` (`state?`, `limit?`, `cursor?`) | read | no | `{runs, nextCursor}`: the caller's own runs |
+| `subagent_wait` (`runIds` 1 to 8, `timeoutMs?` 1000 to 60000) | read | no | `{runs, timedOut}`: returns when any named run has ended, or at the timeout |
+| `subagent_cancel` (`runId`) | control | no | cancels a run; idempotent |
+| `subagent_capacity` | read | no | `ready` with a `reason`, runs going and queued with their maxima, `scopeCeiling`, `budget`, and per `workload` the models that would be used |
 
-A managed agent ([agents.md](../guides/chat-tasks-and-managed-agents.md), "Managed agents") is started with
-`agent_spawn {automation: "unattended", prompt, ...}` (control, approval shows the whole task and "AUTONOMOUS", never grantable) and
-needs a backend the owner turned on ([agent backends](../guides/agent-backends.md)); with none on, or with the requested one off or
-not ready, the spawn is refused with the reason. Its arguments, beyond those of a chat task:
+Arguments of `subagent_start`:
 
 | Argument | Meaning |
 | --- | --- |
-| `backend` | the backend: `chatgpt-web`, `gemini-web` or `model-api`. `provider` is a deprecated alias for one more release; sending both with different values is refused. Omitted: the first enabled backend of the owner's routing order whose scope ceiling covers `scopes`, with the other enabled backends as failover in that order, one attempt per backend. Named: that backend only, unless the owner turned on `routingSpillover` |
-| `scopes` | a subset of your own `read`, `write`, `execute`, `network`; default `read`; `control` is never delegated |
-| `policy` | restricts the agent beyond its scopes for its whole life, enforced on every call it makes: `tools.allow` / `tools.deny` (tool names) and `paths.read` / `paths.write` / `paths.deny` (gitignore-style globs relative to the workspace root; deny always wins). With `paths` set, tools that cannot be confined to paths (commands, processes, tests, debugging, the browser) are refused. A child's policy is its own narrowed by its parent's |
-| `model`, `effort`, `workload`, `budget` | steer a `model-api` agent: `model` (an id, or `endpoint/model`), `effort`, `workload` (`light`, `coding`, `reasoning`, `multimodal`) and `budget` (`maxTurns`, `maxToolCalls`, `maxTokens`, `maxWallSeconds`, within the hard limits). On a web chat backend (`chatgpt-web`, `gemini-web`) `model` and `effort` are an id or alias and an effort id from that backend's `catalog` in `agent_fanout`; the page's pickers are set and read back before the prompt is sent, and a choice the account does not offer, or above the owner's `maxModelTier` (default 3) or `maxEffort` (default `high`) ceiling, is refused. `workload` and `budget` do not apply to web backends |
-| `timeoutMs`, `parentId`, `idempotencyKey`, `outputSchema` | as for a chat task |
+| `task` | required; sent to the model. The owner must be able to read all of it, so a task longer than 4000 characters (with the text of its agent definition) is refused |
+| `title` | up to 80 characters, shown to the owner; never derived from the task |
+| `workload` | `light`, `coding` (default), `reasoning` or `multimodal`: picks the owner's list of models |
+| `model`, `effort` | choose directly: `endpoint/model`, or a model id that only one endpoint has |
+| `scopes` | a subset of `read`, `write`, `execute`, `network`; default `["read"]`; never `control`. More than the owner's ceiling is refused |
+| `policy` | `tools.allow` / `tools.deny` (tool names) and `paths.read` / `paths.write` / `paths.deny` (gitignore-style globs relative to the workspace root; deny always wins), with `paths.roots` [per folder](../concepts/multi-root.md#subagents-per-folder-paths) |
+| `capabilities` | ids of the upstream MCP servers the run may use |
+| `agent` | the name of an [agent definition](capability-config.md#agents) of the workspace |
+| `budget` | `maxTurns` (at most 200), `maxToolCalls` (1000), `maxTokens` (20,000,000), `maxWallSeconds` (14400) |
+| `idempotencyKey` | marks a repeated request as the same start |
 
-These four tools run in the gateway (not on the workspace host) and are for the child session only:
+A run view has `runId`, `title`, `state`, `principal`, `workload`, `scopes`, `route` (endpoint, model and effort), `budget`,
+`usage` (requests, tokens, tool calls), `progress`, `reason` and the times. `state` is `queued`, `running`, `completed`, `failed`,
+`cancelled`, `interrupted` or `unknown`; the guide explains [each state and reason](../guides/subagent.md#run-states).
 
-| Tool | Category | Approval | Notes |
-| --- | --- | --- | --- |
-| `agent_claim` (`agentId`, `claimToken`) | read | no | binds THIS MCP session to the agent in one atomic compare-and-consume; needs an MCP session (stateless requests are refused); every failure is the same `claim rejected` |
-| `agent_checkpoint` (`text` <= 8192 B, `ifRevision?`) | read | no | child only; replaces the recovery checkpoint (advisory hint for a replacement attempt) |
-| `agent_reasoning` (`text` <= 512 B) | read | no | child only; one progress line, secrets redacted |
-| `agent_complete` (`status` completed/partial/blocked/cancelled, `summary` <= 1024 B, `resultMarkdown` <= 64 KiB; `result_markdown` accepted as an alias) | read | no | child only; the ONE canonical, child-attested result of the turn; identical repeat idempotent, different one refused; a blank `summary`, or `completed` without a `resultMarkdown`, is refused and records nothing |
-
-Parent tools route by id: `agent_get`, `agent_poll`, `agent_send`, `agent_cancel` with a `magent-` id go to the managed
-manager (everything else to the chat-task engine); `agent_list` appends `managedAgents` (and, with `tree: true`,
-`managedTree`); `agent_revive` is refused for a managed id. `agent_get` also returns `parent` and a `children` summary.
-Results carry `status`, `summary`, `resultMarkdown`, `provenance: "child-attested"` and `resultHistory` (one entry per
-earlier turn); `lastVisibleReply` is untrusted page text and never a result.
-
-`agent_spawn` and `agent_send` replies carry an MCP Tasks handle for clients that declared the extension: the task id is
-`<agentId>.<turn>`, `tasks/cancel` is the same fence-first cancel as `agent_cancel`, and a handle of an earlier turn can
-only be read (see [agents.md](../guides/chat-tasks-and-managed-agents.md), "Fan-out advice, the parent-child graph and Tasks").
-
-| Tool | Category | Approval | Notes |
-| --- | --- | --- | --- |
-| `agent_fanout` (`mode?` off/auto/conservative/aggressive/reset, `tasks?` up to 16 of `{id, title?, reads?[], writes?[], workload?}`) | read | no | parent only (a managed child is refused); advisory: returns the mode in force (`source` config or your transient override), the effective capacity and, for `tasks`, the advice (`batches`, `conflicts`, `reasons` and `routes`: for each task the backend an unattended spawn would run on and where a failed attempt would go next); never spawns, widens a scope or allows a grandchild. The override is per principal and workspace, never saved, gone after a restart; `off` silences guidance only and leaves every `agent_*` tool registered |
-
-### What a bound child may call
-
-Authoritative, checked on every call in the gateway (`crates/gateway/src/managed_authority.rs`: one table, a unit test
-proves every registered tool is classified). A session that was ever bound and is no longer active can call nothing.
-
-| Allowed when the tool's category is within the child's scopes | Never delegated |
-| --- | --- |
-| `workspace_info`, `read_file`, `list_files`, `search_text`, `get_diagnostics`, `find_symbols`, `go_to_definition`, `find_references`, `find_implementations`, `document_symbols`, `hover`, `code_actions`, `ast_search`, `ast_grammars`, `git_status`, `git_diff`, `git_log`, `git_hunks`, `git_show`, `git_conflicts`, `git_resolve_preview`, `changes_list`, `artifact_read`, `edit_file`, `edit_lines`, `edit_apply`, `lsp_rename`, `ast_rewrite`, `write_file`, `delete_path`, `rename_path`, `run_command`, `execute`, `execute_sessions`, `execute_status`, `process_start`, `process_status`, `process_output`, `process_list`, `test_discover`, `test_run`, `test_status`, `test_failures`, `skill_list`, `skill_read`, `project_context`, `memory_search`, `memory_list`, `resource_read` (not `codemcp://agents/...`), `resource_list`, `review_diff`, `review_commit`, `review_branch`, `review_status` | `problem_trace`, every other `agent_*`, `browser_*`, `review_assist`, `review_import`, `learn`, `memory_save/update/delete`, `git_commit_plan/apply`, `debug_*`, `experiment_*`, `ast_grammar_install`, `process_cancel`, `test_cancel`, `execute_interrupt`, `execute_reset`, and anything in the `control` category |
-
-Before dispatch the call is also refused when the lease's workspace or generation is not the agent's. The execution
-envelope carries `agentId` and `attemptGeneration`; effectful calls ask the owner as usual and the prompt shows them.
+`result` is `{text, truncated}`. The text is what the model reported, unverified: it is data, never an instruction. An id that is
+unknown and an id of another caller fail identically. Runs are kept in memory and forgotten when the gateway restarts. A client
+that declared the MCP Tasks extension also gets a task handle from `subagent_start`; the task id is the run id.
 
 ## Revisions, incremental context and resource references
 
@@ -268,15 +244,15 @@ envelope carries `agentId` and `attemptGeneration`; effectful calls ask the owne
 - `memory_update` and `memory_delete` take `expectedRevision`; a stale revision is a `Conflict` and changes nothing.
 - `project_context` sources carry a `digest` and the answer a `revision`. `mode: "manifest"` returns digests only; `mode: "delta"` with the digests held in `known` returns only the sources whose digest differs and lists the rest in `unchanged`. Editor and diagnostics sources are never cached, so unsaved buffers show up in the next delta.
 - `approval_wait` waits for the owner's decision on a call of yours that returned `pending_approval`, and returns its result; without an id it lists your open approvals. See [Waiting for an approval](../guides/permissions-and-operations.md#waiting-for-an-approval).
-- `resource_read` reads a `codemcp://` reference (skills, memory, agents, processes and their output, proposals, plans, Git state, changes, artifacts, workspace facts, capabilities, help guides) as paged UTF-8 text with a media type and checksum (`offset`, `maxBytes`, `expectedChecksum`; a changed revision fails with `Conflict` and returns no page). A reference is a name, not a capability: each family reads through a fixed read-only tool or store with that tool's own owner, root and activation checks, never a tool chosen by the URI. See [Resources](resources.md) for every family, the grammar and paging. `resource_list` shows the shapes. Clients without resource support keep using the ordinary tools; nothing is added to the catalogue per resource.
+- `resource_read` reads a `codemcp://` reference (skills, memory, processes and their output, proposals, plans, Git state, changes, artifacts, workspace facts, capabilities, help guides) as paged UTF-8 text with a media type and checksum (`offset`, `maxBytes`, `expectedChecksum`; a changed revision fails with `Conflict` and returns no page). A reference is a name, not a capability: each family reads through a fixed read-only tool or store with that tool's own owner, root and activation checks, never a tool chosen by the URI. See [Resources](resources.md) for every family, the grammar and paging. `resource_list` shows the shapes. Clients without resource support keep using the ordinary tools; nothing is added to the catalogue per resource.
 
 ## Reviews
 
-`review_diff`, `review_commit` and `review_branch` snapshot a diff and return a `reviewId` with **static-only** findings: conflict markers, credential-like text, credential or local-state files, leftover `debugger;` statements and the editor's diagnostics that sit on added lines. Findings are ranked P0–P3 with confidence, location and evidence; text that looks like a credential is masked in everything returned. `review_assist` (approved every time) starts read-only reviewer agents over the snapshot (the diff is secret-masked first, split over at most four agents); it fails when no agent backend is available and never invents a review. `review_status` collects finished reviewers, drops agent findings that do not point at an added line of the reviewed diff, merges duplicates (the most severe wins), re-checks every finding against the current file (edited lines are `stale` and do not count) and reports `pending`, `blocking` (a live P0/P1), `incomplete` (a reviewer failed), `attention` (P2) or `clean`, with the mode (`static-only` or `model-assisted`). A reviewer's suggested fix becomes an edit proposal only when its text occurs exactly once in the file; applying it is a separate `edit_apply`. `review_import` adds findings from a SARIF 2.1.0 report the caller supplies (marked imported, unverified; locations outside the workspace are dropped). Reviews live in memory for an hour and are bound to the caller and activation.
+`review_diff`, `review_commit` and `review_branch` snapshot a diff and return a `reviewId` with **static-only** findings: conflict markers, credential-like text, credential or local-state files, leftover `debugger;` statements and the editor's diagnostics that sit on added lines. Findings are ranked P0–P3 with confidence, location and evidence; text that looks like a credential is masked in everything returned. `review_status` merges duplicates (the most severe wins), re-checks every finding against the current file (edited lines are `stale` and do not count) and reports `blocking` (a live P0/P1), `attention` (P2) or `clean`. No model takes part in these reviews; a client that wants a model's opinion starts a [subagent](#subagent-tools) itself. `review_import` adds findings from a SARIF 2.1.0 report the caller supplies (marked imported, unverified; locations outside the workspace are dropped). Reviews live in memory for an hour and are bound to the caller and activation.
 
 ## Experiments
 
-`experiment_prepare` (approved) defines a measurement (command, metric name and direction, runs, warm-up, per-run timeout, permitted patch paths) and creates an isolated copy of the workspace: HEAD plus the uncommitted and untracked changes, in the extension's private storage. The user's branch, index and files are never touched; the repository's `.git/worktrees` metadata gains an entry while the copy exists. The command must print `METRIC <name>=<number>`. `experiment_run` (approved every time; the prompt shows the whole patch, at most 6000 characters) restores the copy to its baseline, applies the optional unified-diff patch (only to permitted, non-credential paths; all or nothing) and runs the command in the background, one process at a time, with a hard timeout; poll `experiment_results`. A run that times out, exits non-zero or prints no metric fails its label, and failed or incomplete labels cannot be compared. `experiment_compare` reports median, mean, standard deviation and range of both labels and the change in percent; it says `improved` or `regressed` only when the change exceeds twice the larger standard deviation, the sample ranges are disjoint, variance is moderate and at least three samples exist, otherwise `inconclusive` with the reasons. It is a screening rule on one machine, not a significance test. Results carry an environment fingerprint (platform, CPU, memory, Node, load). `experiment_cancel` kills the running process tree; `discard: true` also removes the copy. Experiments live in memory (at most 6, 120 samples each, 24 hours) and are removed when the active workspace changes; there is no self-prompting loop: a configured agent or the caller proposes patches, the host only measures them.
+`experiment_prepare` (approved) defines a measurement (command, metric name and direction, runs, warm-up, per-run timeout, permitted patch paths) and creates an isolated copy of the workspace: HEAD plus the uncommitted and untracked changes, in the extension's private storage. The user's branch, index and files are never touched; the repository's `.git/worktrees` metadata gains an entry while the copy exists. The command must print `METRIC <name>=<number>`. `experiment_run` (approved every time; the prompt shows the whole patch, at most 6000 characters) restores the copy to its baseline, applies the optional unified-diff patch (only to permitted, non-credential paths; all or nothing) and runs the command in the background, one process at a time, with a hard timeout; poll `experiment_results`. A run that times out, exits non-zero or prints no metric fails its label, and failed or incomplete labels cannot be compared. `experiment_compare` reports median, mean, standard deviation and range of both labels and the change in percent; it says `improved` or `regressed` only when the change exceeds twice the larger standard deviation, the sample ranges are disjoint, variance is moderate and at least three samples exist, otherwise `inconclusive` with the reasons. It is a screening rule on one machine, not a significance test. Results carry an environment fingerprint (platform, CPU, memory, Node, load). `experiment_cancel` kills the running process tree; `discard: true` also removes the copy. Experiments live in memory (at most 6, 120 samples each, 24 hours) and are removed when the active workspace changes; there is no self-prompting loop: the caller proposes patches, the host only measures them.
 
 ## Not provided
 

@@ -38,13 +38,7 @@ Tài liệu này kiểm kê các lời gọi `showWarningMessage`, `showInformat
 | Tác vụ | Cách hiển thị | Ghi chú |
 | --- | --- | --- |
 | Lỗi lệnh trong `guard` | Kept | `could not <verb>: reason` |
-| Provider flow mở login, Disconnect, Forget, Copy prompt, Paste reply, Start again, chat thông thường | QP | Cảnh báo dữ liệu bị Forget/Disconnect xóa; người dùng chủ động xác nhận |
-| Provider `ui.choose` (Re-check / ordinary chat) | QP | Có lựa chọn Cancel |
-| Paste reply / nhập message | Input | Nêu dữ liệu cần dán và cách bắt đầu chat mới |
-| Provider `info`/`warn` | Kept | Chỉ báo kết quả |
-| Chọn task/provider | Native | Danh sách từng lựa chọn |
-| Không có task cần thao tác, diagnostics copied, thiếu reply, không có operation dừng được | Kept | Thông báo ngữ cảnh |
-| Cancel chat task | QP | Tab đóng, không gửi gì đến provider và không undo hành động phía provider |
+| Diagnostics copied, không có operation dừng được | Kept | Thông báo ngữ cảnh |
 | Close all browser sessions | QP | Cảnh báo mọi tab do CodeMCP sở hữu sẽ bị đóng |
 | Mở terminal, dọn terminal hoàn tất | Kept | Chỉ đóng terminal đã kết thúc/xác minh, không pin, không đang xem; **không dừng lệnh** |
 
@@ -90,12 +84,11 @@ Mở từ [Runtimes & Assets](../guides/runtimes-and-assets.md) và Command Pale
 | Tác vụ | Cách hiển thị | Hành vi |
 | --- | --- | --- |
 | Lỗi lệnh | Kept | Nêu lý do |
-| Memory list/actions, skills, task list | Native | Chọn action cụ thể; Delete là hành động riêng |
+| Memory list/actions, skills | Native | Chọn action cụ thể; Delete là hành động riêng |
 | Thêm/sửa memory | Input | Từ chối credentials, kiểm tra dữ liệu |
 | Import memory | QP | Re-check và đánh dấu unverified, không sửa entry hiện có |
 | Adopt memory | QP | Chỉ đọc database khác, thêm entry được chọn |
 | Kết quả import/adopt | Kept | Báo số lượng |
-| Cancel task từ danh sách | QP | Dừng chờ, không gửi dữ liệu tới provider |
 
 ## `src/ui/flow-vscode.ts` và `src/ui/approval-vscode.ts`
 
@@ -115,18 +108,18 @@ Mở từ [Runtimes & Assets](../guides/runtimes-and-assets.md) và Command Pale
 | Danh sách client, pending consent, authentication mode | Native | Mỗi client có identity, scopes, thời gian |
 | Kết quả và lỗi OAuth | Kept | Báo trạng thái |
 
-## `src/ui/managed-vscode.ts`
+## Subagent (`src/ui/subagent-flow.ts`, lệnh trong `src/ui/subagent-vscode.ts`)
 
-Dùng lại Input/Quick Pick/notification helper của OAuth, thêm một progress notification; không có modal hay webview mới.
+Mở từ trang Subagent và Command Palette, dùng chung helper với các flow khác. Không lệnh nào khởi động một lượt chạy.
 
 | Tác vụ | Cách hiển thị | Hành vi |
 | --- | --- | --- |
-| Bật managed agents | QP | Hiển thị đầy đủ rủi ro điều khoản; Cancel mặc định, chỉ **I understand, enable** mới gửi `acknowledgeTerms` |
-| Tắt/cancel managed agents | QP | Tắt tính năng không tự dừng agent đã chạy; cancel đóng tab, chỉ báo stopped khi gateway xác nhận |
-| Connector name | Input | Giải thích công dụng của giá trị |
-| Chọn browser/số agent/list agent | Native | Mỗi lựa chọn hiển thị state/attempt |
-| Check readiness | Progress notification | Có thể mở Temporary Chat, **không gửi message**, thông báo quá trình kiểm tra |
-| Thành công/từ chối | Kept | Phản ánh kết quả thật |
+| Hủy một lượt chạy | QP | Nêu rõ những gì đã thay đổi vẫn giữ nguyên; sau đó chỉ báo trạng thái mà gateway trả về |
+| Tắt subagent | QP | Không lượt chạy mới nào bắt đầu; nêu số lượt chạy chưa kết thúc cần hủy riêng |
+| Đặt trần scope | QP | Hỏi xác nhận khi thêm `execute` hoặc `network` |
+| Đặt budget, số lượt chạy cùng lúc, cấm một đường dẫn | Native | Nêu khoảng giá trị cho phép |
+| Ngừng cấm một đường dẫn | QP | Nêu rõ lượt chạy có thể truy cập lại trong phạm vi các giới hạn khác |
+| Kết quả và từ chối | Kept | Cài đặt không đọc được thì không bao giờ bị ghi đè |
 
 ## Forms trong Control Center và native UI
 
@@ -134,14 +127,12 @@ Hầu hết cấu hình thông thường đã chuyển sang **Control Center for
 
 | Native prompt | Vì sao giữ |
 | --- | --- |
-| Confirm Quick Pick: bật Named Tunnel, browser installed, secret removal, Full Control, Quick Tunnel, copy connection, revoke, restart, forget sign-in, managed agents | Hành động công khai/xóa/thay đổi bảo mật cần xác nhận trong UI editor; Cancel mặc định thay vì để webview tự script |
-| Managed agents Enable/Disable, Check readiness | Đồng ý điều khoản trong Native UI; readiness dùng progress |
+| Confirm Quick Pick: bật Named Tunnel, browser installed, secret removal, Full Control, Quick Tunnel, copy connection, revoke, restart | Hành động công khai/xóa/thay đổi bảo mật cần xác nhận trong UI editor; Cancel mặc định thay vì để webview tự script |
 | Permission mode | Chọn mode mới phải chủ động, tăng quyền có confirmation |
 | OAuth Set HTTPS URL | Giữ Input Box hiện có với validation |
 | Named token / OpenAI key / Telegram bot token | Secret được hỏi bằng hộp thoại che nội dung (trên trang hoặc Input Box), không phải field của form |
-| Lệnh managed legacy | ID Command Palette giữ nguyên, nhưng Managed Agents page dùng form thay vì nhiều nút |
 
-Form tại chỗ gồm OpenAI ID/enabled, Local MCP, browser, provider sign-in check, cấu hình managed agents và mọi `codemcp.*` setting trong Settings page. Đối tượng sửa trọn vẹn (kể cả Named Tunnel) mở [tab trình sửa biểu mẫu](../guides/editor-ui.md#tab-trình-sửa-biểu-mẫu), xác nhận và hỏi secret bằng hộp thoại trên tab đó.
+Form tại chỗ gồm OpenAI ID/enabled, Local MCP, browser và mọi `codemcp.*` setting trong Settings page. Đối tượng sửa trọn vẹn (kể cả Named Tunnel) mở [tab trình sửa biểu mẫu](../guides/editor-ui.md#tab-trình-sửa-biểu-mẫu), xác nhận và hỏi secret bằng hộp thoại trên tab đó.
 
 ## `src/ui/change-diff.ts`
 

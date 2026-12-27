@@ -9,7 +9,7 @@ Tài liệu giải thích CodeMCP đang chạy công việc nào, cách dừng, 
 | | **Call** | **Resource** |
 | --- | --- | --- |
 | Bản chất | Một MCP tool request | Thứ do call tạo nhưng tồn tại lâu hơn call |
-| Ví dụ | `edit_file`, `run_command` trong lúc thực thi | Process, test run, debug session, browser session, chat task, kernel/cell `execute`, program download |
+| Ví dụ | `edit_file`, `run_command` trong lúc thực thi | Process, test run, debug session, browser session, lượt chạy subagent, kernel/cell `execute`, program download |
 | Nơi quản lý | SQLite journal của coordinator (bảng `operations`) | Owner thực sự: workspace host hoặc gateway |
 | Kết thúc | Khi call trả result hoặc hết deadline | Khi owner quan sát resource đã kết thúc |
 | Liên kết | Không | `parentId` của operation đã tạo ra resource |
@@ -29,8 +29,8 @@ flowchart LR
   A -->|deny/timeout| X
   D --> H[Workspace host]
   H --> F[completed/failed/cancelled/unknown]
-  H -.-> R[(process, test, debug, task)]
-  G -.-> B[(browser session)]
+  H -.-> R[(process, test, debug)]
+  G -.-> B[(browser session, lượt chạy subagent)]
   U[Operations] -->|stop| G
 ```
 
@@ -45,8 +45,8 @@ Các state: `pending`, `running`, `cancel_requested`, `terminating`, `completed`
 | Call | `host.cancel` hoặc signal cancel gateway-local call | Call `cancelled`; không đụng call thuộc activation khác |
 | Process/test | Abort và kill cả **process tree** | Xác minh tree đã biến mất: Unix process group không tồn tại; Windows kiểm tra PID + creation time của descendants trước kill, retry survivor. `confirmed:true` **chỉ** với `proof:gone`; survivor/không inspect được → `unknown` |
 | Debug | Stop debug session **CodeMCP khởi chạy** | Session biến mất, nếu chưa thì `terminating`. Session user tự start/adopt không được dừng tự động |
-| Browser | Close session | Session không còn; **không** chạm tab đăng nhập của user |
-| Chat task | Cancel qua chính task | Task đạt final state |
+| Browser | Close session | Session không còn |
+| Lượt chạy subagent | Hủy khi đang chờ hoặc đang chạy | Lượt chạy đã kết thúc; **không block Deactivate** vì nó kết thúc cùng workspace. Lệnh gọi nó đã gửi đi là một row riêng và block như mọi lệnh gọi khác |
 | Eval kernel/cell | Interrupt cell; kill process tree khi kết thúc kernel | Tree xác minh gone, nếu không thì unknown |
 | Bun download | Cancel install | Install hết chạy (kiểm tra tối đa 3 giây, chưa xong → terminating); **không block Deactivate** vì thuộc CodeMCP chứ không phải workspace |
 
@@ -104,7 +104,7 @@ Client MCP tự bỏ một lời gọi sau một thời gian, thường nhanh h�
 2. Client gọi `approval_wait` (ở [code mode](../reference/mcp-modes.md) thì qua `execute`) cho đến khi bạn quyết định. Khi bạn cho phép, gateway chạy lời gọi đúng một lần và client lấy kết quả.
 3. Client gọi lại lời gọi cũ thì nhận đúng ticket đó: một prompt, một lần chạy. Client mất kết nối không làm prompt biến mất; client hủy request thì có. Khi workspace đổi hoặc kết nối bị thu hồi, ticket kết thúc và không có gì chạy.
 
-Ticket thuộc về client đã gọi (và managed agent nếu có); mỗi client có tối đa 8 ticket đang mở, lời gọi thêm sẽ chờ trong request. Ticket chỉ nằm trong bộ nhớ: gateway khởi động lại thì id không còn được nhận ra và client được nhắc kiểm tra kết quả trước. Client chưa lấy danh sách tool hiện tại không biết `approval_wait`, nên lời gọi của nó chờ tối đa 2 phút như trước: hãy làm mới danh sách tool. Lời gọi do code trong `execute` thực hiện không sống lâu hơn cell, nên prompt đóng theo `timeoutMs` của cell.
+Ticket thuộc về client đã gọi; mỗi client có tối đa 8 ticket đang mở, lời gọi thêm sẽ chờ trong request. Ticket chỉ nằm trong bộ nhớ: gateway khởi động lại thì id không còn được nhận ra và client được nhắc kiểm tra kết quả trước. Client chưa lấy danh sách tool hiện tại không biết `approval_wait`, nên lời gọi của nó chờ tối đa 2 phút như trước: hãy làm mới danh sách tool. Lời gọi do code trong `execute` thực hiện không sống lâu hơn cell, nên prompt đóng theo `timeoutMs` của cell.
 
 **Chuyển kết nối.** Kết nối OAuth thuộc workspace đã được duyệt. Khi client gọi tool sau khi bạn kích hoạt workspace khác, lời gọi bị từ chối và bạn được hỏi, trong VS Code và trên Telegram, kết nối có được chuyển theo không. Client chờ bằng `approval_wait`; lời gọi bị từ chối không bao giờ được chạy hộ, vì đường dẫn của nó thuộc workspace cũ.
 
@@ -112,7 +112,7 @@ Ticket thuộc về client đã gọi (và managed agent nếu có); mỗi clien
 
 ### Plan mode và work plan
 
-Plan mode không phải permission mode và không đổi bảng trên. `plan_mode_enter` chỉ giới hạn một session MCP chính (đọc, sửa work plan, agent nghiên cứu chỉ-đọc); mode của workspace, các session khác và việc đang chạy không bị ảnh hưởng. Tool `plan_*` chỉ ghi plan store riêng nên không hỏi, và dùng được ở Read Only với scope Write; `plan_delete` hỏi như mọi thao tác ghi. Plan được duyệt trên trang Control Center riêng. Chi tiết: [Plan mode](../reference/tools.md#plan-mode), [Security](../concepts/security.md#plan-mode).
+Plan mode không phải permission mode và không đổi bảng trên. `plan_mode_enter` chỉ giới hạn một session MCP chính (đọc, sửa work plan, subagent chỉ-đọc); mode của workspace, các session khác và việc đang chạy không bị ảnh hưởng. Tool `plan_*` chỉ ghi plan store riêng nên không hỏi, và dùng được ở Read Only với scope Write; `plan_delete` hỏi như mọi thao tác ghi. Plan được duyệt trên trang Control Center riêng. Chi tiết: [Plan mode](../reference/tools.md#plan-mode), [Security](../concepts/security.md#plan-mode).
 
 ## Execution logs
 
@@ -151,8 +151,10 @@ Log chỉ chứa text đã mask secrets (kể cả secret băng qua nhiều chun
 | Control Center | `extensions/codemcp/src/ui/presentation/*`, `control-center.ts`, `panels.ts` |
 | Execution logs | `extensions/codemcp/src/workspace/exec-log.ts`, `src/ui/log-viewer.ts`, `src/ui/logs.ts`, `src/ui/presentation/logs-blocks.ts` |
 
-## Managed agents trong Operations
+## Lượt chạy subagent
 
-Managed agent là resource thuộc MCP chạy trên backend mà owner đã bật (managed browser tab, hoặc vòng lặp model API trong gateway). `operations.list` có row loại `managed_agent` (filter bằng `kind`); tab không liệt kê riêng. Khi `starting`, `working`, `completion_pending`, `fencing`, `backoff` hoặc kết thúc `unknown` chưa xác nhận, nó **block Deactivate**. `idle`/`queued` không block nhưng kết thúc cùng workspace.
+[Lượt chạy subagent](subagent.md) là công việc của client đã khởi động nó, trong đúng activation của workspace mà nó bắt đầu. Trong `operations.list` nó là một row loại `subagent` với công cụ `subagent_start`, và hủy được khi đang chờ hoặc đang chạy.
 
-**Stop eligible & Deactivate** và `operations.stop` hủy managed agent qua owner: fence attempt trước, chấm dứt generation/claim authority, sau đó stop chat generation và đóng tab; `confirmed` chỉ true khi đã xác minh. Workspace đổi hoặc deactivate (sweeper 500 ms) interrupt mọi managed agent với `workspace_changed`; gateway restart đánh dấu live agent `interrupted` và **không resume**. Revoke OAuth grant cũng cancel agent thuộc principal đó và các child dùng grant ấy. Owner-only IPC: `managed.status`, `managed.configure`, `managed.check`, `agents.managed.list|get|cancel`, **không** phải MCP tools.
+Lượt chạy không bao giờ block Deactivate. Nó kết thúc là `interrupted` khi workspace thật sự được giải phóng, hoặc `unknown` khi một lệnh gọi có tác động đang dở và không xác minh được kết quả; handoff mới chỉ đang chờ thì không kết thúc nó. Nó không bao giờ chuyển sang workspace khác, tiếp tục lại hay chạy lại. Lệnh gọi công cụ mà lượt chạy đã gửi đi là một row riêng và block như mọi lệnh gọi khác.
+
+Khi quyền truy cập của client đã khởi động lượt chạy kết thúc (ví dụ OAuth grant bị thu hồi), lượt chạy cũng kết thúc. Mỗi lệnh gọi có tác động của lượt chạy hỏi theo permission mode.

@@ -36,6 +36,6 @@ source maps or secret-looking files.
 - Annotate every fenced code block with a language (`sh`, `json`, `ts`, `rust`, `mermaid`, `text`). Use placeholders such as
   `<port>` and `<token>`; never real credentials, hostnames, usernames or absolute local paths.
 - Terminology: *CodeMCP* is the extension and its runtime; the *gateway* is the Rust process; an *MCP client* is a caller; a
-  *chat task* is the workflow the person carries out by hand; a *managed agent* is the opt-in autonomous ChatGPT Web agent; the *owner* is the person who runs CodeMCP and approves its prompts.
+  *subagent* is one bounded task that a client runs on a model API the owner configured; the *owner* is the person who runs CodeMCP and approves its prompts.
 - Screenshots live in `docs/images/`, are named `subject-theme.png`, and need meaningful alt text.
 - User-visible changes go into [CHANGELOG.md](CHANGELOG.md).

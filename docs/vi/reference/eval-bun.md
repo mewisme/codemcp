@@ -68,7 +68,7 @@ const { z } = await import("zod");
 
 ## Helpers
 
-Globals: `tool`, `ToolError`, `read`, `write`, `sh`, `output`, `display`, `log`, `phase`, `runtime`, `print`, `env`, `bun.install`, `agent`, `wait`, `workpool`, `Agent`, `WorkPool`. Ví dụ `await tool.read_file({path})` gọi tool CodeMCP; `await tool(fn,{name,parameters})` đăng ký tool của kernel. Bridge sử dụng `tool_request` có `bridge:true`, kinds `call`/`list`/`register`/`unregister` và `tool_reply` typed. Xem [Eval: nested tool calls](eval.md). Việc cell trực tiếp dùng `Bun.spawn` hoặc `node:fs` **không đi qua bridge**.
+Globals: `tool`, `ToolError`, `read`, `write`, `sh`, `output`, `display`, `log`, `phase`, `runtime`, `print`, `env`, `bun.install`, `subagent`, `wait`, `workpool`, `Subagent`, `WorkPool`. Ví dụ `await tool.read_file({path})` gọi tool CodeMCP; `await tool(fn,{name,parameters})` đăng ký tool của kernel. Bridge sử dụng `tool_request` có `bridge:true`, kinds `call`/`list`/`register`/`unregister` và `tool_reply` typed. Xem [Eval: nested tool calls](eval.md). Việc cell trực tiếp dùng `Bun.spawn` hoặc `node:fs` **không đi qua bridge**.
 
 Wait bị abort gửi `tool_request` kind `cancel`; workpool job nhận `AbortSignal` và cancel khi pool/cell kết thúc (function bỏ qua signal có thể tiếp tục như promise JS thường nhưng không còn được pool tính).
 

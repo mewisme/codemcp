@@ -83,7 +83,7 @@ trong `scripts/conformance-upstream.mjs`.
 | Kết quả không rõ sau timeout hoặc mất kết nối | Trung bình | Báo `unknown`, không bao giờ thử lại | Chủ sở hữu phải kiểm tra hệ thống upstream |
 | Credential gửi nhầm máy chủ | Cao | Secret gắn với máy chủ và reference; OAuth gắn với issuer, resource và digest định nghĩa | Máy chủ đã trust nhận credential của chính nó |
 | SSRF qua URL máy chủ hoặc OAuth | Cao | Ghim địa chỉ khi kết nối, từ chối dải riêng và metadata, kiểm tra redirect | Cố ý cho phép máy chủ loopback |
-| Các caller của một cửa sổ dùng chung kết nối upstream | Trung bình | Mỗi lời gọi được quản trị theo caller; managed agent bị từ chối trừ khi được ủy quyền | State phía máy chủ dùng chung |
+| Các caller của một cửa sổ dùng chung kết nối upstream | Trung bình | Mỗi lời gọi được quản trị theo caller; subagent bị từ chối trừ khi lượt chạy nêu tên máy chủ đó | State phía máy chủ dùng chung |
 | Phản hồi lớn hoặc độc hại | Trung bình | Giới hạn transport, kết quả, schema, máy chủ và đồng thời | Kết quả quá cỡ bị mất sau khi lời gọi đã có hiệu lực |
 | SDK hoặc giao thức thay đổi | Trung bình | Một crate bọc, ghim phiên bản, test với máy chủ giả, conformance ghim | Nâng cấp là việc có chủ đích |
 | Máy chủ multi round-trip không hoạt động | Thấp | Liệt kê là lỗi conformance dự kiến | Chưa hỗ trợ cho tới khi triển khai |

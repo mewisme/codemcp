@@ -119,7 +119,7 @@ const { z } = await import("zod");
 
 ## Helpers
 
-The worker defines `tool`, `ToolError`, `read`, `write`, `sh`, `output`, `display`, `log`, `phase`, `runtime`, `print`, `env`, `bun.install`, `agent`, `wait`, `workpool`, `Agent` and `WorkPool` as globals (see [Managed agents, `wait` and `workpool`](eval.md#managed-agents-wait-and-workpool)). `tool` is a
+The worker defines `tool`, `ToolError`, `read`, `write`, `sh`, `output`, `display`, `log`, `phase`, `runtime`, `print`, `env`, `bun.install`, `subagent`, `wait`, `workpool`, `Subagent` and `WorkPool` as globals (see [Subagents, `wait` and `workpool`](eval.md#subagents-wait-and-workpool)). `tool` is a
 read-only proxy: `await tool.read_file({ path })` calls a CodeMCP tool, `await tool(fn, { name, parameters })` defines a tool of the
 kernel. Calls are `tool_request` frames with `bridge: true` and the kind `call`, `list`, `register` or `unregister`; the host's
 `tool_reply` carries the typed answer. The semantics are those of

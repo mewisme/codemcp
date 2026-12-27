@@ -68,7 +68,7 @@ Khi đã tắt, request dùng system token nhận 401 và phiên của nó bị 
 | Hiện đại | `2026-07-28` | Stateless, `server/discover`; header `MCP-Protocol-Version`, `Mcp-Method` và `Mcp-Name` phải khớp body |
 | Legacy | `2024-11-05` … `2025-11-25` | `initialize` → `notifications/initialized` → `Mcp-Session-Id` gắn với caller |
 
-Version không hỗ trợ trả `-32022`, header/body lệch trả `-32020`. Resource subscriptions và completion không được quảng bá và trả method-not-found. `prompts/list`, `prompts/get` và help `codemcp://help/...` có trong cả hai thế hệ ([Prompts và help](../reference/prompts.md)). MCP Tasks extension `io.modelcontextprotocol/tasks` không phải capability của server: client hiện đại phải khai báo extension để `agent_spawn` và `agent_send` trả task handle; gọi Tasks mà không khai báo nhận `-32021` ([Chat tasks](../guides/chat-tasks-and-managed-agents.md)).
+Version không hỗ trợ trả `-32022`, header/body lệch trả `-32020`. Resource subscriptions và completion không được quảng bá và trả method-not-found. `prompts/list`, `prompts/get` và help `codemcp://help/...` có trong cả hai thế hệ ([Prompts và help](../reference/prompts.md)). MCP Tasks extension `io.modelcontextprotocol/tasks` không phải capability của server: client hiện đại khai báo extension thì `subagent_start` trả task handle, với task id chính là run id của [subagent](../guides/subagent.md). Không tool nào khác tạo task; gọi Tasks mà không khai báo nhận `-32021`.
 
 ## Bảo mật listener local
 
@@ -84,7 +84,7 @@ Version không hỗ trợ trả `-32022`, header/body lệch trả `-32020`. Res
 | `workspace_info` | read | Workspace root, Trust, thông tin editor/remote và lease generation |
 | `read_file` | read | Đọc file trong root; ưu tiên buffer chưa lưu (`source: editorBuffer`) |
 | `codemcp://workspace/info` | resource | Cùng dữ liệu như `workspace_info` |
-| `codemcp://...` | resource | Tài nguyên read-only cho workspace, Git, agent, process, changes, artifact, help ([Resources](../reference/resources.md)) |
+| `codemcp://...` | resource | Tài nguyên read-only cho workspace, Git, process, changes, artifact, help ([Resources](../reference/resources.md)) |
 
 `read_file` nhận `path` (tương đối, dấu `/`), `root` (index multi-root, mặc định 0), `offset` **hoặc** `startLine`/`endLine`, `maxBytes` (mặc định 256 KiB, tối đa 1 MiB) và `outline`. Result chứa `revision` (`sha256:` của nội dung thực đọc) và `lineCount`; nếu bị cắt có `nextOffset` hoặc `nextStartLine`. Đọc theo dòng trả toàn bộ dòng trong budget; `outline` trả symbol tree từ language server hoặc `outlineSource: unavailable`.
 

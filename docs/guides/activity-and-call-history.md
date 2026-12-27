@@ -4,11 +4,11 @@
 
 ![Activity & Approvals in the Control Center: capture settings, filters and the live call list](../images/activity-call-history-dark.png)
 
-**Control Center → Work → Tools & data → Activity & Approvals** is the record of what AI clients did through CodeMCP: who called which tool, with what input, what CodeMCP returned, what approval was involved and when. It is a *local, private* record for you. No MCP client, remote caller, managed agent or `execute` cell can read, change, export or clear it, in any permission mode including Full Control (the `trace.*` requests exist only on the authenticated window connection; they are not tools, resources or prompts).
+**Control Center → Work → Tools & data → Activity & Approvals** is the record of what AI clients did through CodeMCP: who called which tool, with what input, what CodeMCP returned, what approval was involved and when. It is a *local, private* record for you. No MCP client, remote caller, subagent or `execute` cell can read, change, export or clear it, in any permission mode including Full Control (the `trace.*` requests exist only on the authenticated window connection; they are not tools, resources or prompts).
 
 ## What is recorded
 
-For every tool call that reaches the gateway, from any ingress (local HTTP, OpenAI tunnel, Cloudflare tunnels) and from `execute` code and managed agents:
+For every tool call that reaches the gateway, from any ingress (local HTTP, OpenAI tunnel, Cloudflare tunnels) and from `execute` code and subagents:
 
 | Part | What you see |
 | --- | --- |
@@ -16,7 +16,7 @@ For every tool call that reaches the gateway, from any ingress (local HTTP, Open
 | Policy | Permission mode, the approval step (waiting / allowed once / for the session / by the mode / denied) |
 | Result | The result **as the gateway returned it to the MCP layer** (content and structured content), or the error. It is recorded when it is returned and is never rebuilt by reading your files again |
 | Outcome | `completed`, `failed`, `refused`, `cancelled` or `unknown`; the duration |
-| Links | Calls made by an `execute` cell are children of that call; a managed agent's calls name the agent and attempt; the change records of an edit and the execution log of a command are linked by operation id; a call that starts a process, test run, debug or browser session names it, and that call ending says nothing about the resource ending (Operations tracks it) |
+| Links | Calls made by an `execute` cell are children of that call; the change records of an edit and the execution log of a command are linked by operation id; a call that starts a process, test run, debug or browser session names it, and that call ending says nothing about the resource ending (Operations tracks it) |
 | Timeline | Request received, bound to the workspace, approval requested, dispatched, finished (and "recovered after a restart: outcome unknown") |
 
 Each of input and output carries a **capture state**, shown in words: *Captured*, *Captured, secrets masked*, *Cut at the size limit*, *Withheld: credential content*, *Not captured: capture is metadata only*, *Not available*, *Lost: the recorder was busy / storage failed*. A state is never silently upgraded: "no data" and "not captured" are different things on screen.
