@@ -97,6 +97,36 @@ Các harness cần Camoufox (`integration-tests/visual/*.mjs`, `integration-test
 
 `scripts/live-oauth.mjs <https-origin>` chạy OAuth client với dynamic registration và PKCE đến HTTPS MCP origin thật, chỉ in output đã làm sạch; bạn phải duyệt consent trong editor. `scripts/live-managed.mjs` kết nối local endpoint của gateway đang chạy để test managed agent. Không chạy các script này trong CI.
 
+## Cache build của Cargo
+
+```sh
+pnpm cache:stats [--json]                    # chỉ đọc: dung lượng, chỗ trống, profile và crate lớn nhất
+pnpm cache:prune:dry-run [--json]            # liệt kê những gì sẽ xóa, lý do và mã kế hoạch (plan id)
+pnpm cache:prune --plan <id> [--json]        # xóa đúng kế hoạch đã xem lại
+pnpm cache:clean -p <package> [--profile <name>]   # cargo clean cho package và/hoặc profile đã chọn
+```
+
+Ngưỡng dung lượng chỉ là khuyến nghị: dưới 30 GiB thì giữ nguyên, 30–50 GiB thì báo cáo, trên 50 GiB thì đề xuất dọn
+chọn lọc, trên 80 GiB thì nên xem lại trước khi build lớn. Không có gì tự chạy (không hook, không tác vụ định kỳ) nên
+cũng không cần tắt gì.
+
+`cache:prune` chỉ xóa những gì `cargo metadata` chứng minh là đã lỗi thời: build unit của package trong workspace có
+target không còn tồn tại (ví dụ integration test đã gộp), và thư mục incremental của crate mà không target hiện tại nào
+có. Các bản build cũ của target vẫn còn thì không phân biệt được một cách an toàn nên chỉ được báo cáo và giữ lại, cũng
+như registry, cache dùng chung, incremental đang dùng và artifact release. Lệnh từ chối khi `cargo` hoặc `rustc` đang
+chạy (kể cả check của rust-analyzer), khi thư mục target không phải `<repo>/target` (thư mục chuyển hướng hoặc dùng chung
+không rõ chủ sở hữu), khi gặp cấu trúc thư mục lạ, và với đường dẫn là symlink hay junction, chứa file lạ hoặc file được
+git theo dõi. Nếu có gì thay đổi sau dry run, mã kế hoạch không còn khớp và không gì bị xóa.
+
+`cache:clean` yêu cầu chọn rõ đối tượng, hiện dry run của chính Cargo cùng thư mục sẽ bị dọn và bắt bạn gõ lại lệnh;
+lệnh này không bao giờ chạy `cargo clean` toàn bộ. Giống prune, lệnh từ chối thư mục target không phải `<repo>/target`
+(ví dụ được đặt bằng `CARGO_TARGET_DIR` hoặc `build.target-dir`); với thư mục như vậy, hãy tự chạy
+`cargo clean -p <package>`.
+
+Khôi phục: mọi thứ bị xóa đều là output build, nên `cargo build` hoặc `cargo test` lần sau sẽ tạo lại phần cần thiết.
+Nếu prune bị gián đoạn (hoặc file đang được dùng), chạy lại dry run: thư mục `*.codemcp-trash` còn sót sẽ được liệt kê và
+lần prune tiếp theo hoàn tất việc xóa.
+
 ## Version và giao thức
 
 Extension, protocol package, integration tests và Cargo workspace cùng một version (`pnpm versions:check`, `pnpm versions:set <x.y.z>`). Các component khác version sẽ từ chối liên lạc. Thêm field envelope mới phải cập nhật **cả** `crates/protocol` và `packages/protocol`. Native module cũng validate frame nên phải chạy host suite, không chỉ Vitest.

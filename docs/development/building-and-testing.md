@@ -111,6 +111,36 @@ Manager hashes a cached archive against the digest GitHub published before it in
 
 `scripts/live-oauth.mjs <https-origin>` runs a generic OAuth client (dynamic registration and PKCE) against a real HTTPS MCP origin and prints sanitized results only; you approve the consent in the editor. `scripts/live-managed.mjs` talks to a running gateway's local endpoint to exercise a managed agent. Neither runs in CI.
 
+## Cargo build cache
+
+```sh
+pnpm cache:stats [--json]                    # read-only: size, free space, largest profiles and crates
+pnpm cache:prune:dry-run [--json]            # lists what would be removed, why, and a plan id
+pnpm cache:prune --plan <id> [--json]        # removes exactly the reviewed plan
+pnpm cache:clean -p <package> [--profile <name>]   # cargo clean for a chosen package and/or profile
+```
+
+Sizes are advice only: below 30 GiB keep the cache, 30–50 GiB is reported, above 50 GiB selective pruning is proposed,
+above 80 GiB review it before large builds. Nothing runs automatically (no hook or scheduled job), so there is nothing
+to switch off.
+
+`cache:prune` removes only what `cargo metadata` proves obsolete: build units of workspace packages whose target (for
+example a merged integration test) no longer exists, and incremental directories of crates that no current target has.
+Older builds of targets that still exist cannot be told apart safely, so they are reported and kept, as are registries,
+shared caches, hot incremental state and release artifacts. It refuses while `cargo` or `rustc` is running (close
+rust-analyzer checks too), when the target directory is not `<repo>/target` (a redirected or shared directory has unclear
+ownership), on an unknown directory layout, and for paths that are links or junctions, hold unexpected files or files
+tracked by git. If anything changed since the dry run, the plan id no longer matches and nothing is removed.
+
+`cache:clean` needs an explicit selection, shows Cargo's own dry run and the directory it will clean, and asks you to
+type the command back; it never runs a full `cargo clean`. Like prune, it refuses a target directory other than
+`<repo>/target` (for example one set by `CARGO_TARGET_DIR` or `build.target-dir`); for such a directory run
+`cargo clean -p <package>` yourself.
+
+Recovery: everything removed is build output, so the next `cargo build` or `cargo test` recreates what it needs. If a
+prune is interrupted (or a file is in use), run the dry run again: the leftover `*.codemcp-trash` directory is listed and
+finished by the next prune.
+
 ## Versions and protocol
 
 The extension, the protocol packages, the integration tests and the Cargo workspace share one version

@@ -35,7 +35,11 @@
     "generate:prompts": "node scripts/prompts.mjs generate",
     "prompt-stats": "node scripts/prompts.mjs stats",
     "release:manifest": "node scripts/release.mjs",
-    "dev:ctl": "node scripts/dev-ctl.mjs"
+    "dev:ctl": "node scripts/dev-ctl.mjs",
+    "cache:stats": "node scripts/cargo-cache.mjs stats",
+    "cache:prune:dry-run": "node scripts/cargo-cache.mjs prune --dry-run",
+    "cache:prune": "node scripts/cargo-cache.mjs prune",
+    "cache:clean": "node scripts/cargo-cache.mjs clean"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.0",
