@@ -86,7 +86,7 @@ async function window(env: NodeJS.ProcessEnv): Promise<Win> {
   await host.handle(encodeEnvelope(makeRequest("hello", "hello", {}, { proof: PAIR, windowInstanceId: id })));
   const w: Win = { co: undefined as unknown as Coordination, dir, prompts: [], withdrawn: [], decide: { current: () => Promise.resolve("allowOnce") } };
   w.co = new Coordination({
-    windowInstanceId: id, editor: "test", environment: () => "local", label: () => "bridge", folders: () => [{ scheme: "file", authority: "", path: pathToFileURL(dir).pathname }], bridgeCall: (m, p) => callHost(m, p),
+    windowInstanceId: id, editor: "test", environment: () => "local", label: () => "bridge", folders: () => [{ scheme: "file", authority: "", path: decodeURIComponent(pathToFileURL(dir).pathname) }], bridgeCall: (m, p) => callHost(m, p),
     approve: async (p: any) => {
       w.prompts.push(p);
       const decision = await w.decide.current(p);

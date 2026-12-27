@@ -74,7 +74,7 @@ async function window(name: string, env: NodeJS.ProcessEnv) {
   await host.handle(encodeEnvelope(makeRequest("hello", "hello", {}, { proof: PAIR, windowInstanceId: id })));
   const co = new Coordination({
     windowInstanceId: id, editor: "test", environment: () => "local", label: () => name,
-    folders: () => [{ scheme: "file", authority: "", path: pathToFileURL(dir).pathname }], bridgeCall: (m, p) => callHost(m, p),
+    folders: () => [{ scheme: "file", authority: "", path: decodeURIComponent(pathToFileURL(dir).pathname) }], bridgeCall: (m, p) => callHost(m, p),
     approve: (p: any) => Promise.resolve({ approvalId: p.approvalId, fingerprint: p.fingerprint, decision: "allowOnce" }), log: () => undefined,
   });
   const sup = new GatewaySupervisor({ stateDir: () => resolveStateDir(BIN, env), gatewayBinary: BIN, identity: ID, windowInstanceId: id, editor: "test", env, sleep: (ms) => sleep(Math.min(ms, 60)) });

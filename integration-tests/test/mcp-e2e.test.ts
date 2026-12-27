@@ -68,7 +68,7 @@ async function window(name: string, env: NodeJS.ProcessEnv, files: Record<string
   await host.handle(encodeEnvelope(makeRequest("hello", "hello", {}, { proof: PAIR, windowInstanceId: id })));
   const co = new Coordination({
     windowInstanceId: id, editor: "test", environment: () => "local", label: () => name,
-    folders: () => [{ scheme: "file", authority: "", path: pathToFileURL(dir).pathname }], bridgeCall: (m, p) => callHost(m, p), approve: () => Promise.reject(new Error("no approval UI in this test window")), log: () => undefined,
+    folders: () => [{ scheme: "file", authority: "", path: decodeURIComponent(pathToFileURL(dir).pathname) }], bridgeCall: (m, p) => callHost(m, p), approve: () => Promise.reject(new Error("no approval UI in this test window")), log: () => undefined,
   });
   const sup = new GatewaySupervisor({ stateDir: () => resolveStateDir(BIN, env), gatewayBinary: BIN, identity: ID, windowInstanceId: id, editor: "test", env, sleep: (ms) => sleep(Math.min(ms, 60)) });
   sup.onAttached((c) => void co.attach(c, c.helloInfo.snapshot));
