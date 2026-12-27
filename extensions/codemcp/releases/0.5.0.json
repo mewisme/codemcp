@@ -2,16 +2,16 @@
   "version": "0.5.0",
   "highlights": [
     {
+      "en": "Code mode is the default: MCP clients see only search, execute and approval_wait, so reconnect your clients. Set codemcp.mcp.mode to direct to list every tool.",
+      "vi": "Code mode là mặc định: client MCP chỉ thấy search, execute và approval_wait, nên hãy kết nối lại client. Đặt codemcp.mcp.mode thành direct để liệt kê mọi tool."
+    },
+    {
       "en": "With several folders open, tools that take a folder must be told which one before they write, run commands or control a session: rootId from workspace_info, or root with rootTopology. A bare index is refused; most reads without a selector still use the first folder.",
       "vi": "Khi mở nhiều thư mục, các tool có nhận thư mục phải được chỉ rõ thư mục trước khi ghi, chạy command hoặc điều khiển session: rootId lấy từ workspace_info, hoặc root kèm rootTopology. Chỉ truyền số thứ tự sẽ bị từ chối; phần lớn lời gọi đọc không chọn thư mục vẫn dùng thư mục đầu tiên."
     },
     {
       "en": "In multi-root workspaces, MCP servers that share an id each get an alias derived from the folder path, the first folder included. Multi-root is not yet tested on macOS or in real Remote-SSH and WSL windows.",
       "vi": "Trong workspace nhiều thư mục, các MCP server trùng id đều có alias suy ra từ đường dẫn thư mục, kể cả thư mục đầu tiên. Multi-root chưa được thử trên macOS và trên cửa sổ Remote-SSH, WSL thật."
-    },
-    {
-      "en": "Code mode is the default: MCP clients see only search, execute and approval_wait, so reconnect your clients. Set codemcp.mcp.mode to direct to list every tool.",
-      "vi": "Code mode là mặc định: client MCP chỉ thấy search, execute và approval_wait, nên hãy kết nối lại client. Đặt codemcp.mcp.mode thành direct để liệt kê mọi tool."
     },
     {
       "en": "The eval tools are now execute (execute, execute_sessions, execute_status, execute_interrupt, execute_reset). The old names no longer work.",
