@@ -685,7 +685,10 @@ async fn a_session_grant_decided_before_a_mode_change_is_not_recorded_after_it()
         async move { call(&Mcp { url, token }, "edit_file", EDIT()).await }
     });
     let other = Client::connect(&dir, "wb", ok_responder()).await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    // The mode must change while the prompt is open, however long the call takes to reach it.
+    while count.load(Relaxed) == 0 {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
     assert_eq!(set_mode(&other, "auto_execute").await.error, None);
     let first = pending.await.unwrap();
     assert_eq!(
