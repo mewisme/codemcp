@@ -31,7 +31,19 @@ Hoạt động với **Microsoft Visual Studio Code** (từ 1.82, Stable/Insider
 - **Git không bất ngờ:** review thay đổi, chia commits mà không đụng nội dung user đã stage; không tự push.
 - **Kết nối linh hoạt:** ChatGPT, Claude hoặc MCP client local, Cloudflare Tunnel, OpenAI Tunnel và OAuth.
 - **Browser và memory:** browser tools, project skills và memory riêng có thể dùng giữa các session.
+- **Dùng MCP server của bạn:** server khai báo trong `mcp.json` chỉ chạy sau khi bạn tin cậy, và qua cùng cơ chế phê duyệt như tool có sẵn.
+- **Token riêng cho từng ứng dụng:** đặt quyền, kết nối và hạn dùng riêng cho mỗi client.
+- **Nhiều thư mục trong một cửa sổ:** lời gọi ghi hoặc chạy command phải chỉ rõ thư mục đích, hoặc thao tác trên thứ đã gắn với một thư mục.
 - **Tắt mặc định:** không mở port, tunnel hoặc sign-in cho tới khi bạn bật, không cần cài gateway riêng.
+
+## Chế độ công cụ MCP
+
+- **Code mode** (mặc định): client chỉ thấy ba tool. `search` tìm tool, `execute` gọi một tool
+  (`{"action":"call","tool":"read_file","args":{"path":"a.ts"}}`) hoặc chạy code gọi nhiều tool, `approval_wait` chờ bạn
+  quyết định một phê duyệt. Nhờ vậy định nghĩa tool không chiếm ngữ cảnh của model.
+- **Direct mode:** mọi tool gốc được liệt kê riêng, dành cho client cần như vậy.
+
+Đặt `codemcp.mcp.mode` rồi kết nối lại client. Quyền và phê duyệt giống nhau ở cả hai chế độ.
 
 ## Code tools
 
@@ -123,11 +135,11 @@ Mở Command Palette và nhập **CodeMCP**.
 | Setting | Ý nghĩa |
 | --- | --- |
 | `codemcp.localHttp.enabled` | Endpoint HTTP loopback, mặc định off |
-| `codemcp.approvals.timeoutSeconds` | Thời gian chờ trước khi approval thành Deny |
+| `codemcp.approvals.timeoutSeconds` | Thời gian chờ trước khi phê duyệt thành Deny, với client không dùng được `approval_wait` (client khác có 10 phút) |
 | `codemcp.approvals.notifyWhenUnfocused` | **Thông báo ngoài VS Code**: thông báo hệ thống khi có quyết định đang chờ và cửa sổ ở nền |
 | `codemcp.browser.privateMode`, `codemcp.browser.agentMode`, `codemcp.browser.allowPrivateNetwork` | Phiên Camoufox riêng tư và trình duyệt của các backend agent bắt đầu thế nào, và phiên riêng tư có được vào mạng private hay không |
 | `codemcp.eval.python.enabled`, `codemcp.eval.bun.enabled` | Bật các eval runtime |
-| `codemcp.assets.autoDownload` | Cho Bun download tự động |
+| `codemcp.assets.autoDownload` | Cho phép tự tải và cập nhật Bun, Camoufox và Python (khi máy chưa có) |
 | `codemcp.ast.downloadGrammars` | Cho tải structural-search grammar |
 | `codemcp.language` | `auto`, `en` hoặc `vi` |
 
@@ -139,14 +151,14 @@ Các cấu hình khác ở Control Center và VS Code Settings → CodeMCP.
 - **Chỉ hiện “reporting”:** workspace chưa trusted; Trust rồi **Activate Here**.
 - **`NotActive`/`WorkspaceChanged`:** window khác đã chiếm lease hoặc workspace đã đổi; Activate Here workspace mong muốn và thử lại.
 - **Cloudflare không kết nối:** kiểm tra published hostname route và OAuth mode. Connector Named nhúng **không có origin port**. Quick Tunnel restart sẽ đổi URL và client phải cập nhật.
-- **`execute` thiếu runtime:** Control Center → Runtimes & Assets để cài Bun hoặc chọn Python interpreter.
+- **`execute` thiếu runtime:** Control Center → Runtimes & Assets để cài Bun hoặc Python, hoặc chọn Python interpreter.
 - **Copy diagnostics** trong Control Center → About khi báo lỗi. Các trường hợp khác: [Troubleshooting](../../troubleshooting.md).
 
 ## Yêu cầu
 
 - VS Code 1.82+ (Stable/Insiders).
 - Gói `win32-x64`, `linux-x64`, `darwin-arm64`. Remote window cần gói cho nền tảng remote; WSL có kiểm thử.
-- Python và Bun tùy chọn cho `execute` (Bun tải on demand vào extension storage).
+- Python và Bun tùy chọn cho `execute` (Bun, và Python khi máy chưa có, được tải vào extension storage).
 - Hỗ trợ giao diện English/Tiếng Việt; setting `codemcp.language` có thể ghi đè ngôn ngữ editor.
 
 ## Đọc thêm

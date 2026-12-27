@@ -2,40 +2,64 @@
   "version": "0.5.0",
   "highlights": [
     {
-      "en": "Code mode is the default: MCP clients see only search, execute and approval_wait, so the tool list uses much less context.",
-      "vi": "Code mode là mặc định: client MCP chỉ thấy search, execute và approval_wait, nên danh sách tool tốn ít ngữ cảnh hơn nhiều."
+      "en": "With several folders open, tools that take a folder must be told which one before they write, run commands or control a session: rootId from workspace_info, or root with rootTopology. A bare index is refused; most reads without a selector still use the first folder.",
+      "vi": "Khi mở nhiều thư mục, các tool có nhận thư mục phải được chỉ rõ thư mục trước khi ghi, chạy command hoặc điều khiển session: rootId lấy từ workspace_info, hoặc root kèm rootTopology. Chỉ truyền số thứ tự sẽ bị từ chối; phần lớn lời gọi đọc không chọn thư mục vẫn dùng thư mục đầu tiên."
     },
     {
-      "en": "A new Control Center: status, connections and pending work in one place, with every item one click from its settings.",
-      "vi": "Control Center mới: trạng thái, kết nối và việc đang chờ ở cùng một nơi, mỗi mục chỉ cách cài đặt của nó một lần bấm."
+      "en": "In multi-root workspaces, MCP servers that share an id each get an alias derived from the folder path, the first folder included. Multi-root is not yet tested on macOS or in real Remote-SSH and WSL windows.",
+      "vi": "Trong workspace nhiều thư mục, các MCP server trùng id đều có alias suy ra từ đường dẫn thư mục, kể cả thư mục đầu tiên. Multi-root chưa được thử trên macOS và trên cửa sổ Remote-SSH, WSL thật."
     },
     {
-      "en": "A token for each app: give it its own permissions, connections and expiry, and revoke it without touching the others.",
-      "vi": "Token riêng cho từng ứng dụng: đặt quyền, kết nối và hạn dùng riêng, thu hồi mà không ảnh hưởng token khác."
+      "en": "Code mode is the default: MCP clients see only search, execute and approval_wait, so reconnect your clients. Set codemcp.mcp.mode to direct to list every tool.",
+      "vi": "Code mode là mặc định: client MCP chỉ thấy search, execute và approval_wait, nên hãy kết nối lại client. Đặt codemcp.mcp.mode thành direct để liệt kê mọi tool."
     },
     {
-      "en": "OAuth and bearer tokens can be on at the same time, and each connection shows which methods it accepts.",
-      "vi": "OAuth và bearer token có thể bật cùng lúc, mỗi kết nối cho biết nó nhận phương thức nào."
+      "en": "The eval tools are now execute (execute, execute_sessions, execute_status, execute_interrupt, execute_reset). The old names no longer work.",
+      "vi": "Các tool eval đổi tên thành execute (execute, execute_sessions, execute_status, execute_interrupt, execute_reset). Tên cũ không còn dùng được."
     },
     {
-      "en": "Copy the URL of a connection straight from the Connections page.",
-      "vi": "Sao chép URL của một kết nối ngay trên trang Kết nối."
+      "en": "Use your own MCP servers (protocol 2026-07-28) from mcp.json: nothing runs until you trust a server, and its tools go through the same approvals and history. A new Capabilities page adds, imports, trusts and signs in to them.",
+      "vi": "Dùng MCP server của bạn (protocol 2026-07-28) khai báo trong mcp.json: không gì chạy trước khi bạn tin cậy server, và tool của nó qua cùng cơ chế phê duyệt và lịch sử. Trang Capabilities mới giúp thêm, import, tin cậy và đăng nhập server."
     },
     {
-      "en": "Model endpoints: add your own provider from a preset and route the agents' work to its models.",
-      "vi": "Model endpoint: thêm nhà cung cấp của bạn từ mẫu có sẵn và điều hướng công việc của agent sang model của họ."
+      "en": "Rules, prompts, custom tools, workflows and profiles can live in files under .agents, .cm and ~/.cm. Skill folders linked outside the workspace are no longer followed.",
+      "vi": "Rule, prompt, custom tool, workflow và profile có thể đặt trong file dưới .agents, .cm và ~/.cm. Thư mục skill liên kết ra ngoài workspace không còn được đọc."
+    },
+    {
+      "en": "Settings that need several fields open in their own tab: nothing is saved until you apply it, and an unapplied draft is kept for 30 minutes after the tab closes. A window reload discards drafts.",
+      "vi": "Cài đặt có nhiều trường được mở trong tab riêng: không gì được lưu cho đến khi bạn áp dụng, và bản nháp chưa áp dụng được giữ 30 phút sau khi đóng tab. Tải lại cửa sổ sẽ xoá bản nháp."
+    },
+    {
+      "en": "OAuth and Bearer token are separate switches that can both be on. Create a token per application with its own permissions, connections and expiry.",
+      "vi": "OAuth và Bearer token là hai công tắc riêng, có thể bật cùng lúc. Mỗi ứng dụng một token với quyền, kết nối và hạn dùng riêng."
+    },
+    {
+      "en": "Going back to 0.4.0: tokens you created stop working, Telegram is unavailable, and model endpoints saved by 0.5.0 are not loaded. Back up the CodeMCP state folder before updating.",
+      "vi": "Quay lại 0.4.0: token bạn đã tạo không dùng được, Telegram không hoạt động và model endpoint do 0.5.0 lưu không được nạp. Hãy sao lưu thư mục state của CodeMCP trước khi cập nhật."
     },
     {
       "en": "Approvals no longer time out with the client: the agent waits with approval_wait and the call runs once when you allow it, for up to 10 minutes.",
       "vi": "Phê duyệt không còn hết hạn theo client: agent chờ bằng approval_wait và lời gọi chạy đúng một lần khi bạn cho phép, trong tối đa 10 phút."
     },
     {
-      "en": "From Telegram you can switch to another open workspace and let a connection follow you there.",
-      "vi": "Từ Telegram, bạn có thể chuyển sang workspace khác đang mở và cho kết nối chuyển theo."
+      "en": "A redesigned Control Center with a page search and a live Activity panel, one compact sidebar view, a new logo, and rewritten Vietnamese text.",
+      "vi": "Control Center được thiết kế lại với ô tìm trang và bảng Activity trực tiếp, sidebar gộp thành một view gọn, logo mới và bản tiếng Việt viết lại."
     },
     {
-      "en": "The eval tool is now execute. Old names no longer work.",
-      "vi": "Tool eval đổi tên thành execute. Tên cũ không còn dùng được."
+      "en": "Copy the MCP URL of any connection, and set the Named Tunnel token in its own masked dialog.",
+      "vi": "Sao chép URL MCP của từng kết nối, và đặt token của Named Tunnel trong hộp thoại riêng có che ký tự."
+    },
+    {
+      "en": "Model endpoints: pick a known provider or save your own, find its models automatically and choose models and effort for each kind of work.",
+      "vi": "Model endpoint: chọn nhà cung cấp có sẵn hoặc tự lưu của bạn, tự động tìm model và chọn model cùng mức effort cho từng loại công việc."
+    },
+    {
+      "en": "Anthropic model endpoints with an OAuth-style token now start the system prompt with a Claude Code identity line. Ordinary API keys are unchanged.",
+      "vi": "Model endpoint Anthropic dùng token kiểu OAuth nay đặt một dòng tự nhận là Claude Code ở đầu system prompt. API key thông thường không đổi."
+    },
+    {
+      "en": "From Telegram you can switch to another open workspace and let a connection follow you there.",
+      "vi": "Từ Telegram, bạn có thể chuyển sang workspace khác đang mở và cho kết nối chuyển theo."
     },
     {
       "en": "Copy a ready prompt for your agent from any error, warning or stack trace.",
@@ -46,11 +70,26 @@
       "vi": "Tuỳ chọn, mặc định tắt: telemetry ẩn danh và báo cáo hỗ trợ."
     },
     {
-      "en": "Camoufox, Bun and Python update themselves to the latest version and old versions are deleted; Python is downloaded when the machine has none.",
-      "vi": "Camoufox, Bun và Python tự cập nhật lên bản mới nhất và xoá bản cũ; Python được tải khi máy chưa có."
+      "en": "Camoufox, Bun and Python follow their latest releases and old versions are deleted (the Camoufox download is about 1.3 GB). Python is downloaded when the machine has none, and Roll Back is gone.",
+      "vi": "Camoufox, Bun và Python tự cập nhật lên bản mới nhất và xoá bản cũ (Camoufox tải về khoảng 1,3 GB). Python được tải khi máy chưa có, và không còn Roll Back."
+    },
+    {
+      "en": "Fixes: folder reorders in multi-root can no longer move a call to another project, saving from two places no longer overwrites a model endpoint, and Camoufox installs cleanly on Windows.",
+      "vi": "Sửa lỗi: đổi thứ tự thư mục trong multi-root không còn đẩy lời gọi sang project khác, lưu từ hai nơi không còn ghi đè model endpoint, và Camoufox cài đặt trên Windows không còn lỗi."
     }
   ],
   "actions": [
+    {
+      "id": "multi-root-guide",
+      "type": "openDoc",
+      "params": {
+        "path": "docs/concepts/multi-root.md"
+      },
+      "title": {
+        "en": "Using several folders: read how calls name their folder",
+        "vi": "Đang dùng nhiều thư mục: đọc cách lời gọi chỉ định thư mục"
+      }
+    },
     {
       "id": "mcp-mode",
       "type": "openSetting",
@@ -71,6 +110,39 @@
       "title": {
         "en": "Read how code mode works",
         "vi": "Đọc cách code mode hoạt động"
+      }
+    },
+    {
+      "id": "authentication",
+      "type": "openRoute",
+      "params": {
+        "route": "authentication"
+      },
+      "title": {
+        "en": "Review sign-in methods and Bearer tokens",
+        "vi": "Xem lại phương thức đăng nhập và Bearer token"
+      }
+    },
+    {
+      "id": "capabilities",
+      "type": "openRoute",
+      "params": {
+        "route": "capabilities"
+      },
+      "title": {
+        "en": "Optional: add and trust your own MCP servers",
+        "vi": "Tuỳ chọn: thêm và tin cậy MCP server của bạn"
+      }
+    },
+    {
+      "id": "capabilities-guide",
+      "type": "openDoc",
+      "params": {
+        "path": "docs/guides/capabilities.md"
+      },
+      "title": {
+        "en": "Read about MCP servers and capability files",
+        "vi": "Đọc về MCP server và file capability"
       }
     },
     {

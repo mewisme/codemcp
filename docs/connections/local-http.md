@@ -58,12 +58,12 @@ Upgrading keeps the system token accepted, so no client is locked out. To retire
 4. On the Bearer tokens tab, choose **Disable system token** and confirm. If no active token allows the local connection you
    are warned that local clients will be locked out.
 
-### Going back to an earlier version
+### Going back to 0.4.0
 
-An earlier CodeMCP treats the token file as damaged, and so refuses every managed and system token, if the **Bearer token**
-switch is off or any token has **Cloudflare Named Tunnel** access (including expired and revoked records). Before you
-downgrade, turn Bearer on, remove that connection from every token that can still be edited and delete the revoked records
-that have it (revoking alone is not enough). If you already downgraded, **Reset token store** starts an empty list and the tokens must be created again.
+CodeMCP 0.4.0 has no managed Bearer tokens: the tokens you created stop working, and it accepts its own system token again,
+even if you disabled it. It also cannot use two other files that 0.5.0 upgrades: Telegram is unavailable because its database
+has a newer version, and model endpoints saved by 0.5.0 are not loaded. Back up `telegram.db` and `managed/endpoints.json`
+from the CodeMCP state folder before updating.
 
 While disabled, requests with the system token get 401 and its sessions end, `mcp-endpoint.json` holds only the URL (no
 `token`), and a Quick Tunnel started in bearer mode has no token of its own: use a managed token that allows the Quick

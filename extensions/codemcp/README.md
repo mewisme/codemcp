@@ -32,13 +32,17 @@ Works with **Microsoft Visual Studio Code** (1.82 or newer, Stable or Insiders),
 - **Git without surprises:** it can review changes and split your work into commits without touching what you staged, and never pushes.
 - **Connect the way you like:** use it with ChatGPT, Claude or any MCP client, locally or through a Cloudflare or OpenAI tunnel with sign-in.
 - **Browse and remember:** browser tools, project skills and a private memory the AI can use between sessions.
+- **Bring your own MCP servers:** servers defined in `mcp.json` stay off until you trust them, then run under the same
+  approvals as the built-in tools.
+- **A token per app:** give each client its own permissions, connections and expiry.
+- **Several folders in one window:** writes and commands name the folder they target, or act on something already tied to one.
 - **Off until you turn it on:** no port, tunnel or login is opened by default, and nothing is installed separately.
 
 ## MCP tool modes
 
-- **Code mode** (default): the client sees two tools. `search` finds capabilities and `execute` calls one
-  (`{"action":"call","tool":"read_file","args":{"path":"a.ts"}}`) or runs code that calls several. This keeps tool definitions
-  out of the model's context.
+- **Code mode** (default): the client sees three tools. `search` finds capabilities, `execute` calls one
+  (`{"action":"call","tool":"read_file","args":{"path":"a.ts"}}`) or runs code that calls several, and `approval_wait`
+  waits for your decision on a prompt. This keeps tool definitions out of the model's context.
 - **Direct mode:** every native tool is advertised individually, for clients that prefer that.
 
 Set `codemcp.mcp.mode`, then reconnect your client. Permissions and approvals are the same in both. The tool names below are
@@ -149,11 +153,11 @@ Open the Command Palette and type **CodeMCP**.
 | --- | --- |
 | `codemcp.mcp.mode` | `code` (default) or `direct` tool surface; clients reconnect to apply |
 | `codemcp.localHttp.enabled` | Loopback HTTP endpoint (off by default) |
-| `codemcp.approvals.timeoutSeconds` | How long an approval waits before it answers Deny |
+| `codemcp.approvals.timeoutSeconds` | How long an approval waits before it answers Deny, for clients that cannot use `approval_wait` (others get 10 minutes) |
 | `codemcp.approvals.notifyWhenUnfocused` | System notification when a decision waits and the window is in the background |
 | `codemcp.browser.privateMode`, `codemcp.browser.agentMode`, `codemcp.browser.allowPrivateNetwork` | How private Camoufox sessions and the agent backends' browsers start, and whether private sessions may reach private networks |
 | `codemcp.eval.python.enabled`, `codemcp.eval.bun.enabled` | Enable the `execute` runtimes |
-| `codemcp.assets.autoDownload` | Allow background download of Bun |
+| `codemcp.assets.autoDownload` | Allow background download and updates of Bun, Camoufox and, when the machine has none, Python |
 | `codemcp.ast.downloadGrammars` | Allow downloading structural-search grammars |
 | `codemcp.language` | `auto`, `en` or `vi` |
 
@@ -168,7 +172,7 @@ Everything else is in the Control Center and the Settings editor under **CodeMCP
   workspace you want and retry.
 - **Cloudflare tunnel cannot connect:** check the published hostname route and OAuth mode. The embedded Named connector has no origin port; a restarted Quick Tunnel has a new
   address you must give the client again.
-- **`execute` says a runtime is missing:** open Control Center → Runtimes and Assets to install Bun or choose a Python interpreter.
+- **`execute` says a runtime is missing:** open Control Center → Runtimes and Assets to install Bun or Python, or choose a Python interpreter.
 - Copy diagnostics from the Control Center About page when you report an issue. More cases: [Troubleshooting](https://github.com/mewisme/codemcp/blob/vscode/docs/troubleshooting.md).
 
 ## Requirements
@@ -176,7 +180,7 @@ Everything else is in the Control Center and the Settings editor under **CodeMCP
 - Visual Studio Code 1.82.0 or newer (Stable or Insiders).
 - Platform packages: `win32-x64`, `linux-x64` and `darwin-arm64` (Apple silicon). For remote windows the package for the remote platform is installed on the
   remote host. Remote - WSL is tested.
-- Optional: Python and Bun for `execute` (Bun is downloaded on demand into extension storage).
+- Optional: Python and Bun for `execute` (Bun, and Python when the machine has none, are downloaded into extension storage).
 - Available in English and Vietnamese; the `codemcp.language` setting overrides the editor language.
 
 ## Learn more

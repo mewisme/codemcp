@@ -155,7 +155,7 @@ describe("What's New actions through the page protocol", () => {
     await vi.waitFor(() => expect(release1.length).toBeGreaterThan(0));
     release1.shift()!();
     await Promise.all(running);
-    expect(data.get(DONE)).toEqual(["0.5.0/mcp-mode", "0.5.0/mcp-modes-guide"]);
+    expect(data.get(DONE)).toEqual(release.actions.slice(0, 2).map((a) => `0.5.0/${a.id}`));
     expect(gate.writes).toBe(2);
   });
 

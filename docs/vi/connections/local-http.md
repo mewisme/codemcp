@@ -50,12 +50,12 @@ Nâng cấp vẫn chấp nhận system token nên không client nào bị khóa 
 4. Ở tab Bearer tokens, chọn **Disable system token** và xác nhận. Nếu không có token nào đang hoạt động cho phép kết nối
    cục bộ, bạn được cảnh báo là client cục bộ sẽ bị khóa ngoài.
 
-### Quay lại phiên bản cũ
+### Quay lại 0.4.0
 
-CodeMCP bản cũ coi file token là bị hỏng, và từ chối mọi token được quản lý lẫn system token, nếu công tắc **Bearer
-token** đang tắt hoặc có token mang quyền **Cloudflare Named Tunnel** (kể cả bản ghi đã hết hạn hay thu hồi). Trước khi
-hạ phiên bản, hãy bật Bearer, bỏ kết nối đó khỏi mọi token còn sửa được và xóa các bản ghi đã thu hồi còn giữ nó (chỉ
-thu hồi là chưa đủ). Nếu đã hạ phiên bản, **Reset token store** bắt đầu danh sách trống và phải tạo lại token.
+CodeMCP 0.4.0 không có Bearer token được quản lý: các token bạn đã tạo không dùng được, và bản đó lại nhận system token
+của riêng nó, kể cả khi bạn đã tắt. Nó cũng không dùng được hai file mà 0.5.0 đã nâng cấp: Telegram không hoạt động vì
+database có phiên bản mới hơn, và model endpoint do 0.5.0 lưu không được nạp. Hãy sao lưu `telegram.db` và
+`managed/endpoints.json` trong thư mục state của CodeMCP trước khi cập nhật.
 
 Khi đã tắt, request dùng system token nhận 401 và phiên của nó bị đóng, `mcp-endpoint.json` chỉ còn URL (không có
 `token`), và Quick Tunnel khởi động ở chế độ bearer không có token riêng: dùng token được quản lý cho phép kết nối Quick Tunnel.
