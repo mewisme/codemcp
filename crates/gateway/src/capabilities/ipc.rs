@@ -299,34 +299,28 @@ fn seen(workspace: &str, snap: &WindowSnapshot) -> BTreeMap<String, Seen> {
         format!("{:?}\n{root}", p.scope)
     };
     let mut out: BTreeMap<String, Seen> = BTreeMap::new();
-    let mut note = |definition: String, source: &Provenance, key, shadowed: &[Provenance]| {
-        let seen = out.entry(definition).or_default();
-        seen.in_force.insert(at(source), key);
-        seen.shadowed.extend(shadowed.iter().map(at));
-    };
-    // A rejected definition puts nothing in force, so a broken file never looks like a removal.
+    // A rejected definition puts nothing in force, but what it hides stays recorded: a broken file never looks
+    // like a removal, and removing it later still uncovers something.
+    let mut note =
+        |definition: String, in_force: Option<(&Provenance, _)>, shadowed: &[Provenance]| {
+            let seen = out.entry(definition).or_default();
+            if let Some((source, key)) = in_force {
+                seen.in_force.insert(at(source), key);
+            }
+            seen.shadowed.extend(shadowed.iter().map(at));
+        };
     for server in &snap.resolution.servers {
-        if server.state == ServerState::Invalid {
-            continue;
-        }
-        note(
-            format!("server\n{}", server.id),
-            &server.source,
-            trust_key(snap, workspace, server),
-            &server.shadowed,
-        );
+        let in_force = (server.state != ServerState::Invalid)
+            .then(|| (&server.source, trust_key(snap, workspace, server)));
+        note(format!("server\n{}", server.id), in_force, &server.shadowed);
     }
     for e in definitions(snap) {
         let Some(exposed) = &e.exposed else { continue };
-        if e.state == ServerState::Invalid {
-            continue;
-        }
-        note(
-            format!("{}\n{}", e.kind, e.name),
-            e.source,
-            entry_key(snap, workspace, e.source.scope, e.root, exposed),
-            e.shadowed,
-        );
+        let in_force = (e.state != ServerState::Invalid).then(|| {
+            let key = entry_key(snap, workspace, e.source.scope, e.root, exposed);
+            (e.source, key)
+        });
+        note(format!("{}\n{}", e.kind, e.name), in_force, e.shadowed);
     }
     out
 }

@@ -1777,9 +1777,44 @@ async fn a_revealed_definition_is_reviewed_again_after_the_switch_and_after_a_re
         ".agents/mcp.json",
         &json!({"schemaVersion": 1, "servers": {"bad": {"transport": "none"}}}),
     );
-    r.sync(vec![global.clone(), mistaken]).await;
+    r.sync(vec![global.clone(), mistaken.clone()]).await;
     assert_eq!(r.server("shadcn").await["trust"], "untrusted");
     r.trust("shadcn").await;
+    // The answer holds while the mistake is still there.
+    r.sync(vec![global.clone(), mistaken]).await;
+    assert_eq!(r.server("shadcn").await["trust"], "trusted");
+
+    // A tool whose project definition breaks before it is removed.
+    let tool = |description: &str| {
+        json!({"schemaVersion": 1, "description": description, "inputSchema": {"type": "object"},
+            "tool": "read_file", "arguments": {"path": "a"}})
+    };
+    let shared = file("global", "tools/peek.json", &tool("shared"));
+    let own_tool = file("project", ".agents/tools/peek.json", &tool("own"));
+    let broken_tool = file("project", ".agents/tools/peek.json", &json!({}));
+    let state = async || {
+        let snap = ok(&r.w, "capabilities.snapshot", json!({})).await;
+        snap["definitions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["exposed"] == "custom__peek")
+            .unwrap_or_else(|| panic!("no custom__peek: {snap}"))
+            .clone()
+    };
+    r.sync(vec![shared.clone()]).await;
+    let digest = state().await["digest"].clone();
+    ok(
+        &r.w,
+        "capabilities.trust",
+        json!({"alias": "custom__peek", "digest": digest, "trust": true}),
+    )
+    .await;
+    r.sync(vec![shared.clone(), own_tool]).await;
+    r.sync(vec![shared.clone(), broken_tool]).await;
+    r.sync(vec![shared]).await;
+    let view = state().await;
+    assert_eq!(view["trust"], "untrusted", "{view}");
 
     // Removed while the capabilities are switched off.
     r.sync(vec![global.clone(), project.clone()]).await;

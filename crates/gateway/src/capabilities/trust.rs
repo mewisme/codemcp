@@ -130,9 +130,11 @@ impl TrustStore {
             let mut records = BTreeMap::new();
             for (definition, now) in seen {
                 let slot = format!("{prefix}{definition}");
-                if let Some(hidden) = file.shadowed.get(&slot) {
+                // Uncovering is flagged once: what is in force is no longer hidden, so a later look keeps the
+                // owner's answer.
+                if let Some(hidden) = file.shadowed.get_mut(&slot) {
                     for (source, key) in &now.in_force {
-                        if hidden.contains(source) {
+                        if hidden.remove(source) {
                             file.review.insert(key.review.clone());
                         }
                     }
