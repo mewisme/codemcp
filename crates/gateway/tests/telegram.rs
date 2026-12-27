@@ -932,7 +932,7 @@ async fn the_bot_speaks_the_configured_language_not_the_telegram_users() {
     assert_eq!(s["language"], "vi");
     r.pair(111).await;
     r.fake.push_private_message(111, "/nonsense");
-    r.says(111, "Mình chỉ hiểu lệnh").await;
+    r.says(111, "Bot chỉ hiểu lệnh").await;
     // An explicit choice wins, and only English and Vietnamese exist.
     let s = ok(&r.w1, "telegram.configure", json!({"language": "en"})).await;
     assert_eq!(s["language"], "en");
