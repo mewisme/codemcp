@@ -173,7 +173,7 @@ function kernelItems(f: RuntimesFacts): Item[] {
     const resetBtn: Button = { label: t("presentation.runtimes_page.reset"), icon: "discard", action: "runtimes.resetKernel", target: k.kernelId };
     // A running cell keeps Stop in reach; otherwise Reset is the everyday command and Stop waits in the menu.
     const commands = k.cellRunning ? { actions: [stopBtn], menu: [resetBtn] } : { actions: [{ ...resetBtn, iconOnly: true }], menu: [stopBtn] };
-    const state: Badge = k.cellRunning ? { label: t("presentation.runtimes_page.a_cell_is_running"), tone: "warn", icon: "sync" } : k.state === "starting" ? { label: t("common.starting"), tone: "neutral", icon: "sync" } : { label: t("ui.managed.idle"), tone: "ok", icon: "pass" };
+    const state: Badge = k.cellRunning ? { label: t("presentation.runtimes_page.a_cell_is_running"), tone: "warn", icon: "sync" } : k.state === "starting" ? { label: t("common.starting"), tone: "neutral", icon: "sync" } : { label: t("common.idle"), tone: "ok", icon: "pass" };
     return {
       id: `kernel.${k.kernelId}`,
       title: t("presentation.runtimes_page.value_kernel", { value: runtimeName(k.runtime) }),

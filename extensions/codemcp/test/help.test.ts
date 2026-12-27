@@ -76,7 +76,7 @@ const host = (over: Partial<HostStatus> = {}): HostStatus => ({
   ...over,
 });
 const ctx = (h: HostStatus | undefined, runtimes?: { runtime: string; state: string; version?: string; reason?: string }[]): ToolCtx => ({
-  files: nodeFileAccess(new Map()), editor, roots, signal: new AbortController().signal, memory: () => undefined, agents: () => undefined, context: new ContextCache(), proposals: new ProposalStore(() => 0), changes: new ChangeJournal(), drafts: new GitDraftStore(), commitPlans: new CommitPlanStore(() => 0), reviews: new ReviewStore(), experiments: new ExperimentStore(), processes: new ProcessSupervisor(), debug: new DebugRegistry(editor.debug), home: undefined,
+  files: nodeFileAccess(new Map()), editor, roots, signal: new AbortController().signal, memory: () => undefined, context: new ContextCache(), proposals: new ProposalStore(() => 0), changes: new ChangeJournal(), drafts: new GitDraftStore(), commitPlans: new CommitPlanStore(() => 0), reviews: new ReviewStore(), experiments: new ExperimentStore(), processes: new ProcessSupervisor(), debug: new DebugRegistry(editor.debug), home: undefined,
   ...(h === undefined ? {} : { hostStatus: () => h }),
   ...(runtimes === undefined ? {} : { eval: { runtimes: () => Promise.resolve(runtimes) } as unknown as NonNullable<ToolCtx["eval"]> }),
 });

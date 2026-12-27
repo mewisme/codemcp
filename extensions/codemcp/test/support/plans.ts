@@ -48,7 +48,7 @@ export const detail = (over: Parameters<typeof readJson>[0] = {}, extra: Partial
 };
 
 export const session = (over: Partial<PlanSession> = {}): PlanSession => ({
-  handle: "h-0123456789abcdef", principal: "chatgpt", transport: "openai-tunnel", workspace: "ws1:0123456789abcdef0123456789abcdef", state: "planning", main: true, stamped: true,
+  handle: "h-0123456789abcdef", principal: "chatgpt", transport: "openai-tunnel", workspace: "ws1:0123456789abcdef0123456789abcdef", state: "planning", stamped: true,
   enteredAtUnixMs: NOW - 120_000, lastSeenUnixMs: NOW - 10_000, idleExpiresAtUnixMs: NOW + 3_600_000, ...over,
 });
 

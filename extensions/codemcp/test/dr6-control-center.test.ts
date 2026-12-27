@@ -210,8 +210,30 @@ describe("the saved row (11)", () => {
 
   it("maps a saved model to its row and opens its profile", () => {
     const st = state({ endpoints: { endpoints: [{ id: "e1", models: [{ id: "m1" }] }] } } as never);
-    const found = savedRow({ route: "backends", tab: "endpoints", id: modelWire("e1", "m1") }, st, freshView());
-    expect(found).toMatchObject({ row: "model.m1", view: { backendsTab: "endpoints", endpointsView: { id: "e1" } } });
-    expect(savedRow({ route: "backends", tab: "endpoints", id: "gone" }, st, freshView())).toBeUndefined();
+    const found = savedRow({ route: "subagent", tab: "models", id: modelWire("e1", "m1") }, st, freshView());
+    expect(found).toMatchObject({ row: "model.m1", view: { subagentTab: "models", endpointsView: { id: "e1" } } });
+    expect(savedRow({ route: "subagent", tab: "models", id: "gone" }, st, freshView())).toBeUndefined();
+  });
+});
+
+describe("a route an earlier version stored", () => {
+  it("opens a page that exists", async () => {
+    for (const route of ["agents", "managed", "managed.detail", "backends"]) {
+      host.posted.length = 0;
+      let receive: ((m: unknown) => void) | undefined;
+      const nothing = { dispose() {} };
+      const center = new ControlCenter({
+        store: { watch: () => ({ set() {}, dispose() {} }), onDidChange: () => nothing, fetch: async () => undefined, state: () => state() },
+        extensionUri: {}, log: () => undefined, forms: { resolve: async () => undefined },
+        editors: { draftsFor: () => [], allDrafts: () => [] }, telegram: { pairing: () => undefined, watchPairing: () => nothing },
+      } as never);
+      await center.deserializeWebviewPanel({
+        visible: true, title: "", onDidDispose: () => nothing, onDidChangeViewState: () => nothing,
+        webview: { cspSource: "x", html: "", asWebviewUri: (u: unknown) => u, postMessage: async (m: unknown) => { host.posted.push(m); return true; }, onDidReceiveMessage: (f: (m: unknown) => void) => { receive = f; return nothing; } },
+      } as never, { route });
+      receive!({ type: "ready" });
+      await tick();
+      expect(JSON.stringify(host.posted), route).toContain('"route":"overview","title"');
+    }
   });
 });

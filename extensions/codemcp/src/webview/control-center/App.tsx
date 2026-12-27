@@ -116,7 +116,7 @@ export function App() {
   }
 
   const { shell, page } = snap;
-  // The tab of one item (a managed agent, a tool call): the page alone, with nothing of the Control Center around it.
+  // The tab of one item (a tool call): the page alone, with nothing of the Control Center around it.
   if (shell.detail === true) {
     return (
       <TooltipProvider delayDuration={400}>

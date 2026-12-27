@@ -103,8 +103,6 @@ export class EditorService {
       record = { id: this.d.newId(), kind, target: { ...target }, identity, title: t("editor.shell.untitled"), seq: 0, pending: false, ...(from ? { origin: from.origin } : {}) };
       this.drafts.add(record);
     }
-    // A resumed draft returns to where it was asked for this time.
-    if (target.backend !== undefined) record.target = { ...record.target, backend: target.backend };
     if (target.field !== undefined) {
       record.target = { ...record.target, field: target.field };
       this.sessions.get(record.id)?.reveal(target.field);

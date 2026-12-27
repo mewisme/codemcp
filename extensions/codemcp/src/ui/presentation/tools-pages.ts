@@ -7,6 +7,7 @@ import { type Badge, type Block, type Item, type Row, type Tone } from "./blocks
 import { operationsView } from "./selectors.js";
 import { traceExplorer } from "./activity-page.js";
 import { MAX_ROWS } from "./common.js";
+import { readinessBadge } from "./subagent-page.js";
 import { titleOf } from "./titles.js";
 import { changeWire } from "./wire-ids.js";
 
@@ -34,7 +35,7 @@ export function reviews(st: UiState): Block[] {
   const items: Item[] = [];
   for (const r of w.reviews) {
     const blocking = (r.counts["P0"] ?? 0) + (r.counts["P1"] ?? 0) > 0;
-    items.push({ id: `review.${r.id}`, title: t("presentation.pages.review_review", { review: plain(r.id, 30) }), subtitle: plain(r.description, 120), status: { label: blocking ? t("presentation.pages.has_blocking_findings") : t("presentation.pages.no_blocking_findings"), tone: blocking ? "error" : "ok", icon: blocking ? "error" : "pass" }, meta: [r.mode === "static-only" ? t("presentation.pages.static_checks_only_no_model_reviewed") : t("presentation.pages.reviewer_agents_started_collected_failed", { started: r.reviewers.started, collected: r.reviewers.collected, failed: r.reviewers.failed }), ["P0", "P1", "P2", "P3"].map((s) => `${s}: ${r.counts[s] ?? 0}`).join("  ")] });
+    items.push({ id: `review.${r.id}`, title: t("presentation.pages.review_review", { review: plain(r.id, 30) }), subtitle: plain(r.description, 120), status: { label: blocking ? t("presentation.pages.has_blocking_findings") : t("presentation.pages.no_blocking_findings"), tone: blocking ? "error" : "ok", icon: blocking ? "error" : "pass" }, meta: [t("presentation.pages.static_checks_only_no_model_reviewed"), ["P0", "P1", "P2", "P3"].map((s) => `${s}: ${r.counts[s] ?? 0}`).join("  ")] });
   }
   for (const e of w.experiments) {
     items.push({ id: `experiment.${e.id}`, title: `${plain(e.name, 40)} (${plain(e.id, 20)})`, subtitle: e.metric.direction === "min" ? t("presentation.pages.lower_is_better", { value: plain(e.metric.name, 40) }) : t("presentation.pages.higher_is_better", { value: plain(e.metric.name, 40) }), status: { label: t("presentation.pages.experiment"), tone: "neutral", icon: "beaker" }, meta: e.labels.map((l) => (l.median !== null ? t("presentation.pages.measured_median", { value: plain(l.label, 30), state: l.state, measured: l.measured, expected: l.expected, median: Number(l.median.toPrecision(4)) }) : t("presentation.pages.measured", { value: plain(l.label, 30), state: l.state, measured: l.measured, expected: l.expected }))) });
@@ -61,7 +62,7 @@ export function changes(st: UiState): Block[] {
   blocks.push({ t: "heading", text: t("presentation.pages.recent_edits"), level: 2 });
   // One row per changed file, so every listed file keeps its own comparison.
   const recent: Row[] = c.recent.slice(0, MAX_ROWS).flatMap((r): Row[] => {
-    const who = r.agentId !== undefined ? t("presentation.pages.managed_agent", { value: plain(r.caller, 40), agent: plain(r.agentId, 30) }) : plain(r.caller, 40);
+    const who = r.agentId !== undefined ? t("presentation.pages.caller_run", { value: plain(r.caller, 40), agent: plain(r.agentId, 40) }) : plain(r.caller, 40);
     const evidence = r.state === "partial"
       ? { label: t("presentation.pages.partly_applied"), tone: "error" as const, icon: "error" }
       : (EVIDENCE[r.evidence] ?? EVIDENCE["observed"]!);
@@ -87,7 +88,7 @@ export function changes(st: UiState): Block[] {
       id: `draft.${d.id}`,
       icon: "git-commit",
       title: t("presentation.pages.draft_draft", { draft: plain(d.id, 40) }),
-      text: [...folderFact(c.roots, d.root), d.agent ? t("presentation.pages.managed_agent", { value: plain(d.caller, 40), agent: plain(d.agent.agentId, 30) }) : plain(d.caller, 40), `${t("presentation.pages.expires_in")} ${elapsed(d.expiresInMs)}`, t("presentation.pages.hunks_own_another_caller_s_to", { own: d.own, other: d.other, review: d.review, unattributed: d.unattributed })].join(" · "),
+      text: [...folderFact(c.roots, d.root), d.agent ? t("presentation.pages.caller_run", { value: plain(d.caller, 40), agent: plain(d.agent.agentId, 40) }) : plain(d.caller, 40), `${t("presentation.pages.expires_in")} ${elapsed(d.expiresInMs)}`, t("presentation.pages.hunks_own_another_caller_s_to", { own: d.own, other: d.other, review: d.review, unattributed: d.unattributed })].join(" · "),
       status: { label: t("presentation.pages.of_file_s_selected", { selectedFiles: d.selectedFiles, files: d.files }), tone: d.selectedFiles > 0 ? "ok" : "neutral", icon: d.selectedFiles > 0 ? "checklist" : "circle-outline" },
     })),
     empty: { title: t("presentation.pages.no_drafts"), text: t("presentation.pages.a_caller_makes_a_draft_to") },
@@ -125,10 +126,10 @@ export function capabilities(st: UiState): Block[] {
   const cap = st.capabilities;
   if (cap) for (const r of cap.rows) add(t("presentation.pages.runtime_features"), r.id, plain(r.label, 80), r.state,
     r.source === "native-module" ? t("presentation.pages.native_module") : r.source === "editor" ? t("presentation.pages.editor") : t("presentation.pages.workspace_host"), r.reason);
-  const m = st.managed;
-  if (m) add(t("presentation.managed_page.agents"), "agents.managed", t("common.managed_agents"),
-    m.enabled ? (m.ready ? "available" : "degraded") : "disabled", t("presentation.pages.gateway"),
-    m.enabled ? (m.ready ? undefined : t("presentation.pages.not_ready_see_the_managed_agents")) : t("presentation.pages.off"));
+  const sub = st.subagent;
+  if (sub) add(t("ui.nav.work"), "work.subagent", t("presentation.pages.subagent"),
+    sub.readiness === "ready" ? "available" : sub.readiness === "off" ? "disabled" : "degraded", t("presentation.pages.gateway"),
+    sub.readiness === "ready" ? undefined : readinessBadge(st).label);
   const o = operationsView(st);
   if (o.state === "ready") add(t("common.operations"), "ops.registry", t("presentation.pages.operations_registry"),
     "available", t("presentation.pages.gateway"), t("common.running_running", { running: o.running }));

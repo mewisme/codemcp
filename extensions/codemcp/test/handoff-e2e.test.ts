@@ -46,7 +46,7 @@ async function openWindow(id: string): Promise<Coordination> {
   const identity = { componentVersion: ep.version, protocolVersion: PROTOCOL_VERSION };
   const host = new WorkspaceHost({
     identity, native: { state: { state: "unavailable", reason: "r" } }, facts: { remoteName: null, platform: "linux", arch: "x64", isTrusted: () => true, workspaceFolderCount: () => 1, workspaceRoots: () => [{ name: id, uri: `file:///proj/${id}`, scheme: "file", authority: "", path: `/proj/${id}`, index: 0 }] },
-    files: nodeFileAccess(), editor: fakeEditor(new Map()), memory: () => undefined, agents: { open: () => undefined, fenceAll: () => undefined }, home: undefined, now: () => Date.now(),
+    files: nodeFileAccess(), editor: fakeEditor(new Map()), memory: () => undefined, home: undefined, now: () => Date.now(),
   });
   let seq = 0;
   const bridge = async (method: string, payload: Record<string, unknown>): Promise<Record<string, unknown>> => {

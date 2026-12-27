@@ -61,8 +61,8 @@ describe("find entries", () => {
   it("name their menu and page as a breadcrumb", () => {
     const find = shellOf(state(), "overview").find;
     expect(find.find((e) => e.id === "permissions")).toMatchObject({ trail: ["Access"] });
-    const tab = find.find((e) => e.id.startsWith("backends."))!;
-    expect(tab.trail).toEqual(["Integrations", "Agent backends"]);
+    const tab = find.find((e) => e.id.startsWith("subagent."))!;
+    expect(tab.trail).toEqual(["Work", "Subagent"]);
     expect(tab.title).not.toContain("/");
   });
 });

@@ -268,7 +268,7 @@ describe("the actions the page offers are allowlisted, validated, and never carr
     const gone = state();
     expect(knownTarget("asset", "codemcp.runtimes.retry", "bun", gone)).toBe(false);
     expect(knownTarget("kernel", "codemcp.runtimes.stopKernel", "ek-0123456789abcdef", gone)).toBe(false);
-    expect(applyUi("select-agent", "bun", st, freshView())).toBeUndefined();
+    expect(applyUi("subagent-run", "bun", st, freshView())).toBeUndefined();
   });
 });
 

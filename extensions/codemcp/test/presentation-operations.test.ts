@@ -5,9 +5,9 @@ import { freshView, pageOf, topicsFor, type ViewState } from "../src/ui/presenta
 import { shellOf } from "../src/ui/presentation/shell.js";
 import { decodeWebviewMessage } from "../src/ui/presentation/protocol.js";
 import { approvalsWaiting, nextAction, operationRow, operationsView, policyView, readiness } from "../src/ui/presentation/selectors.js";
-import { inspectSection, sidebarModel } from "../src/ui/presentation/sidebar.js";
+import { inspectSidebar, sidebarModel } from "../src/ui/presentation/sidebar.js";
 import { applyUi, knownTarget } from "../src/ui/presentation/targets.js";
-import { NOW, coord, operation, operations, policy, snap, state, task } from "./support/ui-state.js";
+import { NOW, coord, operation, operations, policy, snap, state } from "./support/ui-state.js";
 
 const banners = (blocks: Block[]): string[] => blocks.flatMap((b) => (b.t === "banner" || b.t === "card" ? [b.title] : []));
 const allButtons = (blocks: Block[]): Button[] => blocks.flatMap((b): Button[] => {
@@ -101,11 +101,11 @@ describe("the Operations page", () => {
   });
 
   it("a running operation is a card with its facts, Stop apart from opening it, and a word for what it blocks", () => {
-    const b = page(state({ operations: operations([operation({ id: "p1" }), operation({ id: "c1", kind: "chat_task", principal: "bob" })]) }));
+    const b = page(state({ operations: operations([operation({ id: "p1" }), operation({ id: "c1", kind: "subagent", principal: "bob" })]) }));
     const [p1, c1] = cards(b);
     expect(p1).toMatchObject({ title: "run_command: npm test", text: "Running · alice" });
     expect(p1!.buttons?.map((x) => x.action)).toEqual(["terminal.open"]);
-    expect(c1!.buttons?.map((x) => x.route)).toEqual(["agents"]);
+    expect(c1!.buttons?.map((x) => x.route)).toEqual(["subagent"]);
     const bar = p1!.body!.find((x) => x.t === "toolbar");
     expect(bar).toMatchObject({ lead: { label: "Blocks workspace deactivation", tone: "warn" }, buttons: [{ label: "Stop", action: "operation.stop", target: "p1", danger: true }] });
     expect(b.find((x) => x.t === "toolbar")).toMatchObject({ status: { tone: "warn", label: "2 operations block Deactivate." } });
@@ -294,10 +294,6 @@ describe("the Overview and the sidebar share one set of summaries", () => {
     expect(menu(st)).toEqual(["workspace.pick"]);
     expect(nextAction(st)).toMatchObject({ action: "workspace.activate" });
   });
-  it("Review tasks opens the chat tasks narrowed to what needs the person", () => {
-    const blocks = pageOf("overview", state({ agents: [task()] }), freshView()).blocks;
-    expect(cards(blocks)[0]?.button).toMatchObject({ action: "ui.agent.filter", target: "needs" });
-  });
   it("a failed gateway opens the page with its cause and the way back", () => {
     const blocks = pageOf("overview", state({ snapshot: snap({ link: { state: "failed", reason: "cannot start" } }) }), freshView()).blocks;
     const first = blocks[0];
@@ -325,7 +321,7 @@ describe("the Overview and the sidebar share one set of summaries", () => {
     expect(rows(blocks).find((r) => r.id === "operations-unknown")?.button).toMatchObject({ route: "operations" });
     expect(cards(blocks)).toHaveLength(1);
   });
-  const workspaceRows = (st: ReturnType<typeof state>) => inspectSection(sidebarModel(st), "workspace");
+  const workspaceRows = (st: ReturnType<typeof state>) => inspectSidebar(sidebarModel(st));
   it("sidebar rows and the header read the same numbers", () => {
     const st = state({ policy: policy("full_control"), operations: operations([operation(), operation({ id: "x", state: "unknown", blocking: false })]), gatewayApprovals: [] });
     const rows = workspaceRows(st);
@@ -388,7 +384,7 @@ describe("the new actions pass the same strict gate", () => {
     expect(decodeWebviewMessage({ type: "action", action: "permissions.setMode", target: "full_control", confirmed: true })).toBeUndefined();
   });
   it("a target is acted on only while it still exists in live state", () => {
-    const st = state({ operations: operations([operation({ id: "p1" })], { blockers: [operation({ id: "b1" })] }), agents: [], policy: policy("ask") });
+    const st = state({ operations: operations([operation({ id: "p1" })], { blockers: [operation({ id: "b1" })] }), policy: policy("ask") });
     expect(knownTarget("operation", "codemcp.operations.stop", "p1", st)).toBe(true);
     expect(knownTarget("operation", "codemcp.operations.stop", "b1", st)).toBe(true);
     expect(knownTarget("operation", "codemcp.operations.stop", "gone", st)).toBe(false);

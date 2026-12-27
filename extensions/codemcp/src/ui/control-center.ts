@@ -10,7 +10,7 @@ import { displayLanguage } from "./language.js";
 import { escapeHtml } from "./approval-detail.js";
 import { brandTabIcon } from "./branding.js";
 import { devPageHtml, webviewDevOrigin } from "./webview-dev.js";
-import { isManagedAgentId } from "./managed.js";
+import { isRunId } from "./subagent.js";
 import { ACTIONS, isDetailRoute, isRoute, type ActionId, type DetailRoute, type Route } from "./presentation/actions.js";
 import type { HostMessage } from "./presentation/blocks.js";
 import { applyEndpointsNav } from "./presentation/endpoints-page.js";
@@ -28,8 +28,8 @@ import type { TokensView } from "./presentation/tokens-page.js";
 import { tokenErrorText, type TokensActionId, type TokensFlow } from "./tokens-flow.js";
 import { saveAuthPolicy, type AuthPolicyDeps, type AuthSaveOutcome } from "./auth-policy-flow.js";
 import type { AuthSave } from "./auth-policy-messages.js";
-import { isBackendsTab } from "./presentation/backends-page.js";
-import { WORKLOADS, type Workload } from "./backends.js";
+import { isSubagentTab } from "./presentation/subagent-page.js";
+import { WORKLOADS, type Workload } from "./model-api.js";
 import { isBrowserTab } from "./presentation/browser-page.js";
 import { isCapTab } from "./presentation/capabilities-page.js";
 import { isTelegramTab } from "./presentation/telegram-page.js";
@@ -49,7 +49,7 @@ import { askEach, currentSurface, PageDialogs, runWithSurface, type DialogSurfac
 const isWorkload = (v: string | undefined): v is Workload => (WORKLOADS as readonly (string | undefined)[]).includes(v);
 
 export const CONTROL_CENTER_TYPE = "codemcp.controlCenter";
-/** The tab that shows the details of one item (a managed agent, a tool call) opened from a table row. Never restored on reload. */
+/** The tab that shows the details of one item (a tool call) opened from a table row. Never restored on reload. */
 export const DETAIL_TYPE = "codemcp.detail";
 const TARGET = /^[A-Za-z0-9._:-]{1,80}$/;
 
@@ -124,7 +124,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
 
   /** `main` is the Control Center; `detail` is the tab of one item, which shows one detail route and nothing else. */
   constructor(private readonly d: ControlCenterDeps, private readonly kind: "main" | "detail" = "main") {
-    if (kind === "detail") this.route = "managed.detail";
+    if (kind === "detail") this.route = "tools.call";
   }
 
   private savingAuth = false;
@@ -163,14 +163,8 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
   open(route?: unknown, target?: unknown): void {
     if (this.kind === "detail") {
       if (!isDetailRoute(route) || typeof target !== "string") return;
-      if (route === "managed.detail") {
-        if (!isManagedAgentId(target)) return;
-        this.view = { ...this.view, selectedManaged: target };
-        this.d.store.setManagedSelected(target);
-      } else {
-        if (!TARGET.test(target)) return;
-        this.d.trace.open(target);
-      }
+      if (!TARGET.test(target)) return;
+      this.d.trace.open(target);
       this.route = route;
     } else {
       // A detail route is only ever shown by the details tab.
@@ -179,13 +173,12 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
         this.route = route;
       }
     }
-    if (this.route === "agents" && typeof target === "string") this.selectAgent(target);
-    if (this.route === "managed" && typeof target === "string") this.selectManaged(target);
     if (this.route === "connections" && isConnTab(target)) this.view = { ...this.view, connTab: target };
     if (this.route === "operations" && isOpTab(target)) this.view = { ...this.view, opTab: target };
-    if (this.route === "backends" && isBackendsTab(target)) this.view = { ...this.view, backendsTab: target };
+    if (this.route === "subagent" && isSubagentTab(target)) this.view = { ...this.view, subagentTab: target };
+    else if (this.route === "subagent" && isRunId(target)) this.selectRun(target);
     // What a form editor just saved (a profile or a saved gateway), in the same words as the page's own links.
-    else if (this.route === "backends" && typeof target === "string") this.view = { ...this.view, ...applyEndpointsNav(target, this.d.store.state(), this.view.endpointsView ?? {}) };
+    else if (this.route === "subagent" && typeof target === "string") this.view = { ...this.view, ...applyEndpointsNav(target, this.d.store.state()) };
     if (this.route === "browser" && isBrowserTab(target)) this.view = { ...this.view, browserTab: target };
     if (this.route === "authentication" && isAuthTab(target)) this.view = { ...this.view, authTab: target };
     if (this.route === "telegram" && isTelegramTab(target)) this.view = { ...this.view, telegramTab: target };
@@ -311,7 +304,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
 
   /** The forms the current page shows, resolved now (values, origins, whether a secret is stored; never a secret value). */
   private async formsFor(route: Route, view: ViewState): Promise<Map<string, ResolvedForm>> {
-    const ids: string[] = route === "connections" ? [FORM_OF_TAB[view.connTab]].flatMap((x) => (x ? [x] : [])) : route === "settings" ? [...SETTINGS_FORMS] : route === "runtimes" ? ["settings.runtimes"] : route === "browser" ? (view.browserTab === "settings" ? ["settings.camoufox"] : []) : route === "backends" ? (view.backendsTab === "settings" ? ["settings.providers"] : []) : [];
+    const ids: string[] = route === "connections" ? [FORM_OF_TAB[view.connTab]].flatMap((x) => (x ? [x] : [])) : route === "settings" ? [...SETTINGS_FORMS] : route === "runtimes" ? ["settings.runtimes"] : route === "browser" ? (view.browserTab === "settings" ? ["settings.camoufox"] : []) : [];
     const out = new Map<string, ResolvedForm>();
     // Settings summarises the Named Tunnel from its saved values, whatever is searched for.
     if (route === "settings") ids.push("connection.named");
@@ -330,7 +323,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     const st = this.d.store.state();
     const shell = this.kind === "detail" ? detailShell() : shellOf(st, route);
     const page = pageOf(route, st, view, forms, route === "telegram" && view.telegramTab === "pairing" ? { pairing: this.d.telegram.pairing() } : {});
-    const tab = route === "connections" ? view.connTab : route === "authentication" ? view.authTab : route === "backends" ? view.backendsTab : route === "capabilities" ? view.capTab : undefined;
+    const tab = route === "connections" ? view.connTab : route === "authentication" ? view.authTab : route === "subagent" ? view.subagentTab : route === "capabilities" ? view.capTab : undefined;
     if (this.kind === "main") placeDrafts(page.blocks, draftBlocks(this.d.editors.draftsFor(route, tab), this.d.editors.allDrafts(), Date.now(), view.draftsPage));
     if (focus) page.focus = focus;
     const sig = JSON.stringify([shell, page]);
@@ -360,18 +353,9 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     this.show();
   }
 
-  private selectAgent(id: string): void {
-    if (!TARGET.test(id)) return;
-    this.route = "agents";
-    // A deep link to a task outside the chosen group must not land on another task.
-    this.view = { ...this.view, selectedAgent: id, agentFilter: "all" };
-  }
-
-  private selectManaged(id: string): void {
-    if (!isManagedAgentId(id)) return;
-    this.route = "managed";
-    this.view = { ...this.view, selectedManaged: id };
-    this.d.store.setManagedSelected(id);
+  private selectRun(id: string | undefined): void {
+    this.view = { ...this.view, selectedRun: id, ...(id !== undefined ? { subagentTab: "runs" as const } : {}) };
+    this.d.store.setRunSelected(id);
   }
 
   private selectPlan(id: string | undefined): void {
@@ -400,7 +384,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
       case "navigate": this.navigate(m.route); return;
       case "filter":
         if (this.route === "tools.activity") { this.d.trace.setFilter({ text: m.value }); return; }
-        this.view = this.route === "settings" ? { ...this.view, settingsQuery: m.value } : this.route === "capabilities" ? { ...this.view, capQuery: m.value } : { ...this.view, activityFilter: m.value };
+        this.view = this.route === "settings" ? { ...this.view, settingsQuery: m.value } : this.route === "capabilities" ? { ...this.view, capQuery: m.value } : this.route === "subagent" ? { ...this.view, runQuery: m.value } : { ...this.view, activityFilter: m.value };
         this.post(false);
         return;
       case "form.submit": await this.submit(m); return;
@@ -497,11 +481,6 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     const spec = ACTIONS[action];
     const st = this.d.store.state();
     if (spec.kind === "ui") {
-      if (this.kind === "main" && spec.ui === "select-managed") {
-        if (target !== undefined && isManagedAgentId(target) && st.managedAgents?.agents.some((a) => a.id === target) === true) this.d.openDetail?.("managed.detail", target);
-        else this.notice("error", t("ui.control_center.that_item_is_no_longer_available"));
-        return;
-      }
       if (this.traceUi(spec.ui, target)) return;
       if (spec.ui === "copy-mcp-url") { if (isMcpChannel(target)) await this.copyUrl(target); return; }
       if (spec.ui === "editor") {
@@ -528,14 +507,13 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
         const leftAuthTab = next.authTab !== this.view.authTab;
         this.view = next;
         if (leftAuthTab) this.forgetSavedToken();
-        if (spec.ui === "select-agent" || spec.ui === "filter-agents") this.route = "agents";
         // Choosing a tab from elsewhere (a diagnostics row, the activity panel) also opens its page.
-        const tabRoute = spec.ui === "operation-tab" ? "operations" : spec.ui === "connections-tab" ? "connections" : undefined;
+        const tabRoute = spec.ui === "operation-tab" ? "operations" : spec.ui === "subagent-tab" ? "subagent" : spec.ui === "connections-tab" ? "connections" : undefined;
         if (tabRoute !== undefined && this.route !== tabRoute) { this.route = tabRoute; this.show(); return; }
-        if (spec.ui === "select-managed") { this.d.store.setManagedSelected(next.selectedManaged); await this.d.store.fetch(["managedDetail"]).catch(() => undefined); }
+        if (spec.ui === "subagent-run") { this.route = "subagent"; this.d.store.setRunSelected(next.selectedRun); this.show(); return; }
         if (spec.ui === "select-plan") { this.d.store.setPlanSelected(next.selectedPlan); this.show(); return; }
         if (spec.ui === "oauth-page") { this.d.store.setOAuthOffset(next.oauthOffset); await this.d.store.fetch(["oauthGrants"]).catch(() => undefined); }
-        if (spec.ui === "telegram-tab" || spec.ui === "backends-tab" || spec.ui === "browser-tab" || spec.ui === "capabilities-tab") { this.show(); return; }
+        if (spec.ui === "telegram-tab" || spec.ui === "subagent-tab" || spec.ui === "endpoints-nav" || spec.ui === "browser-tab" || spec.ui === "capabilities-tab") { this.show(); return; }
         if (spec.ui === "telegram-activity-page") {
           const page = st.telegramActivity;
           this.d.store.setTelegramBefore(target === "older" ? page?.nextBefore : undefined);

@@ -9,7 +9,7 @@ export const PROFILE_KINDS = ["managed-agent", "tool-persisted", "tool-private"]
 export type ProfileKind = (typeof PROFILE_KINDS)[number];
 export const isProfileKind = (v: unknown): v is ProfileKind => typeof v === "string" && (PROFILE_KINDS as readonly string[]).includes(v);
 
-/** `pt_` plus the id of a tool profile, `pm_` of a managed agent's; the page never builds one, it only echoes what the gateway listed. */
+/** `pt_` plus the id of a tool profile, `pm_` of a retired agent feature's; the page never builds one, it only echoes what the gateway listed. */
 export const PROFILE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 export const SESSION_ID = /^[A-Za-z0-9_-]{1,64}$/;
 export const TAB_ID = /^[A-Za-z0-9_-]{1,32}$/;
@@ -33,7 +33,6 @@ export interface ProfileRow {
 export interface SessionRow {
   sessionId: string;
   owner: string;
-  provider: string | null;
   workspace: string;
   activeTabId: string;
   tabIds: string[];
@@ -98,7 +97,6 @@ export function parseSession(v: unknown): SessionRow | undefined {
   const profileId = text(o["profileId"], 64);
   return {
     sessionId, owner, activeTabId, tabIds,
-    provider: text(o["provider"], 64) ?? null,
     workspace: text(o["workspace"], 300) ?? "",
     profileId: profileId !== undefined && PROFILE_ID.test(profileId) ? profileId : null,
     profileKind: isProfileKind(kind) ? kind : null,
@@ -130,7 +128,7 @@ export function parseHub(profiles: unknown, sessions: unknown, status: BrowserSt
   };
 }
 
-/** The profiles the browser tools may use: tool profiles only. A managed agent's profile is never offered to a tool. */
+/** The profiles the browser tools may use: tool profiles only. A profile an earlier version made for an agent (`managed-agent`) is never offered to a tool. */
 export const toolProfiles = (hub: BrowserHub): ProfileRow[] => hub.profiles.filter((p) => p.kind === "tool-persisted");
 
 /** The id a page button carries for a caller that has access to a profile: callers are free text, buttons carry only plain identifiers. */

@@ -4,33 +4,6 @@
 // translated once the language is known.
 import { t } from "../../i18n.js";
 
-export function providerName(id: string): string {
-  if (id === "chatgpt-web") return t("presentation.copy.chatgpt_web");
-  if (id === "gemini-web") return t("presentation.copy.gemini_web");
-  if (id === "model-api") return t("presentation.backends_page.model_api");
-  return plain(id, 40);
-}
-
-/** The private-mode wording, or undefined for a mode this table does not know. */
-export function modeWord(id: string): string | undefined {
-  switch (id) {
-    case "temporary-chat-unpersonalized": return t("presentation.copy.temporary_chat");
-    case "regular": return t("presentation.copy.ordinary_chat_the_provider_keeps_its");
-    case "none": return t("presentation.copy.private_mode_not_confirmed");
-    default: return undefined;
-  }
-}
-
-/** The suffix the development-only connection title carries; stripped where the title is shown in a short list. */
-
-export const manualChatNote = (): string => t("presentation.copy.codemcp_does_not_send_messages_for");
-export const manualChatSteps = (): string[] => [
-  t("presentation.copy.open_chat_codemcp_opens_a_new"),
-  t("presentation.copy.copy_prompt_the_task_s_prompt"),
-  t("presentation.copy.you_send_the_prompt_in_the"),
-  t("presentation.copy.paste_reply_you_hand_the_reply"),
-];
-
 export function plainFull(text: string): string {
   // eslint-disable-next-line no-control-regex
   return text.replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, " ").replace(/\s+/g, " ").trim();
@@ -86,12 +59,10 @@ export function span(ms: number, running: boolean): string {
   return t("presentation.copy.value_h_value2_min", { value: Math.floor(s / 3600), value2: Math.floor((s % 3600) / 60) });
 }
 
-/** The words every page uses for the five things people confuse. */
+/** The words every page uses for the things people confuse. */
 export const vocabulary = (): { term: string; text: string }[] => [
   { term: t("ui.models.codemcp"), text: t("presentation.copy.this_extension_and_its_runtime_the") },
   { term: t("presentation.copy.mcp_client"), text: t("presentation.copy.the_program_that_calls_codemcp_s") },
-  { term: t("presentation.copy.account"), text: t("presentation.copy.an_external_chat_service_you_sign") },
-  { term: t("presentation.copy.chat_task"), text: t("presentation.copy.a_workflow_where_a_person_sends") },
   { term: t("common.browser"), text: t("presentation.copy.a_runtime_adapter_codemcp_drives_for") },
 ];
 
@@ -130,11 +101,10 @@ function knownKind(k: string): string | undefined {
     case "test": return t("presentation.copy.test_run");
     case "debug": return t("presentation.copy.debug_session");
     case "browser": return t("presentation.copy.browser_session");
-    case "chat_task": return t("presentation.copy.chat_task");
     case "eval_kernel": return t("presentation.copy.code_kernel");
     case "eval_cell": return t("presentation.copy.code_cell");
     case "asset": return t("presentation.copy.program_download");
-    case "managed_agent": return t("common.managed_agent");
+    case "subagent": return t("presentation.pages.subagent");
     default: return undefined;
   }
 }

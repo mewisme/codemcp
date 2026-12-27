@@ -10,7 +10,7 @@ import type { AssetOperation } from "./assets/index.js";
 export const OPERATIONS_CALLER = "ui-operations";
 
 type Args = Record<string, unknown>;
-type ResourceKind = "process" | "test" | "debug" | "chat_task" | "eval_kernel" | "eval_cell" | "asset";
+type ResourceKind = "process" | "test" | "debug" | "eval_kernel" | "eval_cell" | "asset";
 type CancelWire = "none" | "requested" | "signal_sent" | "confirmed" | "unknown";
 
 /** One long-lived thing a call created, as the gateway's operations registry consumes it. */
@@ -106,72 +106,6 @@ function processResource(r: ProcessRecord): HostResource {
   };
 }
 
-const AGENT_PENDING = new Set(["queued"]);
-const AGENT_RUNNING = new Set(["starting", "working", "awaiting_login", "needs_user_action"]);
-
-interface AgentRow {
-  agentId: string;
-  provider: string;
-  state: string;
-  controller: string;
-  generation: number;
-  createdAtUnixMs: number;
-  updatedAtUnixMs: number;
-}
-
-const rowOf = (v: unknown): AgentRow | undefined => {
-  if (typeof v !== "object" || v === null) return undefined;
-  const g = (k: string): unknown => Reflect.get(v, k);
-  const [agentId, provider, state, controller, generation] = [g("agentId"), g("provider"), g("state"), g("controller"), g("generation")];
-  if (typeof agentId !== "string" || typeof provider !== "string" || typeof state !== "string" || typeof controller !== "string" || typeof generation !== "number") return undefined;
-  const created = g("createdAtUnixMs");
-  const updated = g("updatedAtUnixMs");
-  return { agentId, provider, state, controller, generation, createdAtUnixMs: typeof created === "number" ? created : 0, updatedAtUnixMs: typeof updated === "number" ? updated : 0 };
-};
-
-/** Every agent of the workspace (all principals) through the engine's editor-user listing. */
-function allAgents(c: ToolCtx, env: ExecutionEnvelope): AgentRow[] | undefined {
-  const h = c.agents(env.workspaceIdentity);
-  if (!h) return undefined;
-  try {
-    h.bind(env.activationGeneration);
-    const out = JSON.parse(h.call("monitor", "{}", "editor-user")) as unknown;
-    const list = typeof out === "object" && out !== null ? Reflect.get(out, "agents") : undefined;
-    return (Array.isArray(list) ? list : []).map(rowOf).filter((a): a is AgentRow => a !== undefined);
-  } catch {
-    throw new ProtocolError("Internal", "listing chat tasks failed");
-  }
-}
-
-const chatState = (state: string): string => {
-  if (AGENT_PENDING.has(state)) return "pending";
-  if (AGENT_RUNNING.has(state)) return "running";
-  if (state === "cancelled") return "cancelled";
-  if (state === "uncertain") return "unknown";
-  if (state === "completed" || state === "idle") return "completed";
-  return "failed";
-};
-
-function chatResource(a: AgentRow): HostResource {
-  return {
-    kind: "chat_task",
-    id: a.agentId,
-    tool: "agent_spawn",
-    principal: a.controller,
-    generation: a.generation,
-    state: chatState(a.state),
-    startedAt: a.createdAtUnixMs,
-    updatedAt: a.updatedAtUnixMs,
-    cancel: a.state === "uncertain" ? "unknown" : "none",
-    ...(a.state === "uncertain" ? { proof: "unknown" as const } : {}),
-    // Provider and state only: the prompt is never part of the summary.
-    summary: summarize(`${a.provider} ${a.state}`),
-    owner: "mcp",
-    cancellable: true,
-    terminable: true,
-  };
-}
-
 const guard = (env: ExecutionEnvelope): void => {
   if (env.callerId !== OPERATIONS_CALLER) throw new ProtocolError("InvalidRequest", "this tool is internal");
 };
@@ -201,10 +135,6 @@ export async function operationsSnapshot(_a: Args, c: ToolCtx, env: ExecutionEnv
       terminable: s.terminable,
       ...(s.stopDisabledReason !== undefined ? { stopDisabledReason: s.stopDisabledReason } : {}),
     });
-  }
-  for (const a of allAgents(c, env) ?? []) {
-    // Uncertain agents are listed too: an agent that may still be working is a blocker, never an omission.
-    if (a.generation === g && (AGENT_PENDING.has(a.state) || AGENT_RUNNING.has(a.state) || a.state === "uncertain")) resources.push(chatResource(a));
   }
   if (c.eval) resources.push(...c.eval.resources(g));
   if (c.assets) resources.push(...c.assets.operations().map((o) => assetResource(o, g)));
@@ -238,24 +168,6 @@ export async function operationsStop(a: Args, c: ToolCtx, env: ExecutionEnvelope
       const { confirmed } = await c.debug.stopOwned(g, id);
       return done({ state: confirmed ? "cancelled" : "terminating", cancel: confirmed ? "confirmed" : "requested", confirmed, proof: confirmed ? "gone" : "unknown" });
     }
-    case "chat_task": {
-      const h = c.agents(env.workspaceIdentity);
-      if (!h) throw new ProtocolError("UnsupportedCapability", "agents need the native module, which is unavailable");
-      const find = (): AgentRow | undefined => allAgents(c, env)?.find((x) => x.agentId === id && x.generation === g);
-      const before = find();
-      if (!before) throw new ProtocolError("InvalidRequest", "no such chat task");
-      if (AGENT_PENDING.has(before.state) || AGENT_RUNNING.has(before.state)) {
-        try {
-          h.call("cancel", JSON.stringify({ agentId: id }), before.controller);
-        } catch {
-          throw new ProtocolError("Internal", "cancelling the chat task failed");
-        }
-      }
-      const after = find() ?? before;
-      // An agent that ended `uncertain` is not proven stopped.
-      const terminal = !(AGENT_PENDING.has(after.state) || AGENT_RUNNING.has(after.state)) && chatState(after.state) !== "unknown";
-      return done({ state: terminal ? chatState(after.state) : after.state === "uncertain" ? "unknown" : "terminating", cancel: terminal ? "confirmed" : after.state === "uncertain" ? "unknown" : "requested", confirmed: terminal, proof: terminal ? "gone" : "unknown" });
-    }
     case "eval_kernel":
     case "eval_cell": {
       if (!c.eval) throw new ProtocolError("InvalidRequest", "no such eval resource");
@@ -274,6 +186,6 @@ export async function operationsStop(a: Args, c: ToolCtx, env: ExecutionEnvelope
       return done({ state: gone ? "cancelled" : "terminating", cancel: gone ? "confirmed" : "requested", confirmed: gone, proof: gone ? "gone" : "unknown" });
     }
     default:
-      throw new ProtocolError("InvalidRequest", "kind must be process, test, debug, chat_task, eval_kernel, eval_cell or asset");
+      throw new ProtocolError("InvalidRequest", "kind must be process, test, debug, eval_kernel, eval_cell or asset");
   }
 }

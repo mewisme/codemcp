@@ -5,13 +5,12 @@ import { terminalManager } from "../workspace/editor.js";
 import { sanitizeDiagnostic } from "@codemcp/protocol";
 import { t } from "../i18n.js";
 import type { Approvals } from "./approvals.js";
-import { cancelAgent, deleteAgent, copyResult, showAgents, type ManagedFlowDeps } from "./managed-flow.js";
-import { isManagedAgentId } from "./managed.js";
-import { vscodeManagedFlowUi } from "./managed-vscode.js";
-import { registerBackendsCommands, vscodeBackendsFlowUi } from "./backends-vscode.js";
+import { registerSubagentCommands } from "./subagent-vscode.js";
+import type { SubagentFlowDeps } from "./subagent-flow.js";
+import { registerModelApiCommands, vscodeModelApiFlowUi } from "./model-api-vscode.js";
 import { registerBrowserHubCommands, vscodeBrowserHubUi } from "./browser-hub-vscode.js";
 import type { BrowserHubDeps } from "./browser-hub-flow.js";
-import type { BackendsFlowDeps } from "./backends-flow.js";
+import type { ModelApiFlowDeps } from "./model-api-flow.js";
 import type { EndpointCredentials } from "./endpoint-credentials.js";
 import type { CapabilitySecretFacts } from "./capability-vscode.js";
 import { copyUrl, deleteClient, deleteRevokedGrant, disableOAuth, enableOAuth, reviewPending, revokeAll, revokeGrant, setPublicUrl, showClients, switchIngress, testConnection, type OAuthFlowDeps } from "./oauth-flow.js";
@@ -31,13 +30,12 @@ import { TokensFlow } from "./tokens-flow.js";
 import { createBearerAdapter } from "./editors/kinds/bearer.js";
 import type { TraceFeed } from "./trace-feed.js";
 import type { FormHost } from "./forms/host.js";
-import { aboutText, diagnosticsText, type AgentRow, type Features, type OperationView, type AccountRow } from "./models.js";
+import { aboutText, diagnosticsText, type Features, type OperationView } from "./models.js";
 import { pageOf, freshView, topicsFor } from "./presentation/pages.js";
 import { isModeId, ROUTES, type ModeId } from "./presentation/actions.js";
-import { agentSummary, approvalsWaiting, modeWords, operationRow, operationsView, policyView, taskTitle } from "./presentation/selectors.js";
-import { inspectSection, sidebarModel, type SidebarSection } from "./presentation/sidebar.js";
+import { approvalsWaiting, modeWords, operationRow, operationsView, policyView } from "./presentation/selectors.js";
+import { inspectSidebar, sidebarModel } from "./presentation/sidebar.js";
 import { SidebarView, SIDEBAR_VIEW_ID } from "./sidebar-view.js";
-import { providerName } from "./presentation/copy.js";
 import { PresentationStore, TELEGRAM_TOPICS, TOPICS, type Topic } from "./presentation/store.js";
 import type { TelegramClient } from "./telegram.js";
 import type { TelegramCredential } from "./telegram-credential.js";
@@ -48,10 +46,9 @@ import type { LocalAssetFacts } from "./camoufox-assets.js";
 import { runtimeAction, type LocalAssets, type RuntimesFlowDeps } from "./runtimes-flow.js";
 import type { RuntimeAction } from "../workspace/runtimes-facts.js";
 import { chooseMode, setMode, stopOperation, type FlowDeps as OpsFlowDeps } from "./operations-flow.js";
-import { choosePick, confirmPick, pickItem, vscodeFlowUi } from "./flow-vscode.js";
+import { confirmPick, vscodeFlowUi } from "./flow-vscode.js";
 import { registerLogs } from "./logs.js";
 import type { Snapshot } from "./status.js";
-import { closeFinishedChats, copyPrompt, openPrivateChat, pasteReply, accountDisconnect, accountDone, accountForget, accountLogin, accountVerify, type FlowDeps, type AccountRef, type TaskRef } from "./task-flow.js";
 
 export interface PanelDeps {
   snapshot(): Snapshot;
@@ -84,9 +81,6 @@ export interface PanelDeps {
   onFacts?(): void;
 }
 
-
-/** Tasks whose chat tab was already closed after they ended. */
-const closedChats = new Set<string>();
 
 const err = (e: unknown): string => sanitizeDiagnostic(e instanceof Error ? e.message : t("common.request_failed"));
 
@@ -121,8 +115,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
     log: d.log,
   });
-  const SHOWS: Record<SidebarSection, Topic[]> = { workspace: ["operations", "policy", "approvals", "info", "oauth", "authPolicy", "managed"], agents: ["agents"], accounts: ["accounts"] };
-  const sidebarTopics = Object.values(SHOWS).flat();
+  const sidebarTopics: readonly Topic[] = ["operations", "policy", "approvals", "info", "oauth", "authPolicy", "subagent", "browserHub"];
   const watch = store.watch([]);
   const sidebar = new SidebarView({
     extensionUri: d.extensionUri,
@@ -149,7 +142,6 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
   const center = new ControlCenter({ ...centerDeps, openDetail: (route, target) => detail.open(route, target) });
   const redraw = (changed: ReadonlySet<Topic | "snapshot">): void => {
     if (changed.has("snapshot") || sidebarTopics.some((item) => changed.has(item))) sidebar.refresh();
-    if (changed.has("agents")) { const rows = store.state().agents; if (rows) void closeFinishedChats({ gateway: d.gateway }, rows, closedChats); }
     if (changed.has("snapshot") || changed.has("policy") || changed.has("operations") || changed.has("approvals")) d.onFacts?.();
   };
   const ops: OpsFlowDeps = {
@@ -164,50 +156,6 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
   const guard = (what: string, fn: () => Promise<void>) => async (): Promise<void> => {
     try { await fn(); } catch (e) { void vscode.window.showErrorMessage(t("common.codemcp_could_not", { what, detail: err(e) })); }
   };
-  const flow: FlowDeps = {
-    gateway: d.gateway,
-    host: d.host,
-    identity: d.identity,
-    ui: {
-      confirm: (message, detail, button) => confirmPick(message, detail, button),
-      choose: (message, detail, buttons) => choosePick(message, detail, buttons),
-      paste: (title, prompt) => center.askText({ title, prompt, multiline: true, submit: t("ui.panels.send_reply") }),
-      copy: (text) => Promise.resolve(vscode.env.clipboard.writeText(text)),
-      info: (m) => { void vscode.window.showInformationMessage(m); },
-      warn: (m) => { void vscode.window.showWarningMessage(m); },
-    },
-  };
-
-  /** The task a command is about: the argument, or (from the Command Palette) the one that fits, or the user's pick. */
-  const pickTask = async (arg: unknown, fits: (r: AgentRow) => boolean, title: string): Promise<AgentRow | undefined> => {
-    await store.fetch(["agents"]);
-    const rows = store.state().agents ?? [];
-    const id = idOf(arg);
-    if (id !== undefined) {
-      const row = rows.find((r) => r.agentId === id);
-      if (!row) throw new Error(t("ui.panels.that_chat_task_no_longer_exists"));
-      return row;
-    }
-    const eligible = rows.filter(fits);
-    if (eligible.length === 0) { void vscode.window.showInformationMessage(t("ui.panels.codemcp_no_chat_task_needs_that")); return undefined; }
-    if (eligible.length === 1) return eligible[0];
-    const now = Date.now();
-    const pick = await pickItem(eligible.map((r) => { const s = agentSummary(r, now); return { label: s.purpose, description: `${s.status} · ${s.providerName}`, row: r }; }), { title, placeHolder: t("ui.panels.choose_a_chat_task") });
-    return pick?.row;
-  };
-  const taskRef = (r: AgentRow): TaskRef => ({ agentId: r.agentId, provider: r.provider, attempt: r.attempt ?? 1 });
-  const pickAccount = async (arg: unknown, title: string): Promise<AccountRef | undefined> => {
-    await store.fetch(["accounts"]);
-    const rows: AccountRow[] = store.state().accounts ?? [];
-    const id = idOf(arg);
-    if (id !== undefined) {
-      const row = rows.find((r) => r.id === id);
-      return row ? { id: row.id, name: row.name } : undefined;
-    }
-    if (rows.length === 0) throw new Error(t("ui.panels.the_gateway_has_not_reported_any"));
-    const pick = await pickItem(rows.map((r) => ({ label: providerName(r.id), description: r.status.replace(/_/g, " "), ref: { id: r.id, name: r.name } })), { title, placeHolder: t("ui.panels.choose_an_account") });
-    return pick?.ref;
-  };
   const oauthFlow: OAuthFlowDeps = {
     gateway: d.gateway,
     ui: vscodeOAuthFlowUi(),
@@ -218,17 +166,17 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     now: () => Date.now(),
   };
   editors.service.register(createOAuthClientAdapter({ ...oauthFlow, openSetup: () => center.open("authentication", "methods") }));
-  const backendsFlow: BackendsFlowDeps = {
+  const modelApiFlow: ModelApiFlowDeps = {
     gateway: d.gateway,
-    ui: { ...vscodeBackendsFlowUi(), fields: (o) => center.askFields(o) },
+    ui: { ...vscodeModelApiFlowUi(), fields: (o) => center.askFields(o) },
     state: () => store.state(),
-    refresh: () => store.fetch(["managed", "endpoints"]),
+    refresh: () => store.fetch(["endpoints"]),
     credentials: d.endpointCredentials,
     openEditor: (kind, target) => editors.service.open(kind, target),
   };
-  editors.service.register(createModelAdapter({ ...backendsFlow, watch: watchEndpoints }));
-  editors.service.register(createProfileAdapter({ ...backendsFlow, watch: watchEndpoints, openGateway: (origin) => editors.service.open("gateway", {}, { origin }) }));
-  editors.service.register(createGatewayAdapter({ ...backendsFlow, watch: watchEndpoints }));
+  editors.service.register(createModelAdapter({ ...modelApiFlow, watch: watchEndpoints }));
+  editors.service.register(createProfileAdapter({ ...modelApiFlow, watch: watchEndpoints, openGateway: (origin) => editors.service.open("gateway", {}, { origin }) }));
+  editors.service.register(createGatewayAdapter({ ...modelApiFlow, watch: watchEndpoints }));
   const browserHubFlow: BrowserHubDeps = {
     gateway: d.gateway,
     ui: vscodeBrowserHubUi(),
@@ -245,16 +193,12 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     update: (key, value) => Promise.resolve(vscode.workspace.getConfiguration("codemcp").update(key, value, vscode.ConfigurationTarget.Global)),
     openViewer: (sessionId) => { d.viewer.show(sessionId); return Promise.resolve(); },
   };
-  const managedFlow: ManagedFlowDeps = {
+  const subagentFlow: SubagentFlowDeps = {
     gateway: d.gateway,
-    ui: vscodeManagedFlowUi(),
+    ui: modelApiFlow.ui,
     state: () => store.state(),
-    refresh: () => store.fetch(["managed", "managedDetail"]),
-    openAgent: (id) => detail.open("managed.detail", id),
-    now: () => Date.now(),
+    refresh: () => store.fetch(["subagent", "subagentRuns", "subagentRun"]),
   };
-  /** The agent id a command was run with: a Control Center button's target, a sidebar row's ref, or nothing (a Command Palette run). */
-  const managedId = (arg: unknown): string | undefined => { const id = idOf(arg); return id !== undefined && isManagedAgentId(id) ? id : undefined; };
   const runtimesFlow: RuntimesFlowDeps = {
     host: d.host,
     local: d.camoufox,
@@ -270,16 +214,6 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
   })();
   const after = (item: Topic[]) => async (): Promise<void> => { await store.fetch(item); };
 
-  const confirmCancel = async (row: AgentRow): Promise<void> => {
-    const ok = await confirmPick(t("ui.panels.cancel_the_chat_task_2", { value: taskTitle(row) }), t("ui.panels.it_stops_waiting_for_you_and"), t("common.cancel_task"));
-    const identity = d.identity();
-    if (ok && identity) {
-      await d.host("agents.monitor", { identity, cancel: row.agentId });
-      await after(["agents"])();
-    }
-  };
-  const active = (r: AgentRow): boolean => ["queued", "starting", "working", "awaiting_login", "needs_user_action"].includes(r.state);
-
   registerLogs(context, { host: d.host, ui: ops.ui, refresh: () => store.fetch(["logs"]) });
   context.subscriptions.push(
     store,
@@ -291,7 +225,8 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     { dispose: () => { pageHold?.dispose(); pageHold = undefined; } },
     editors.disposable,
     vscode.window.registerWebviewPanelSerializer(CONTROL_CENTER_TYPE, center),
-    ...registerBackendsCommands(backendsFlow, guard),
+    ...registerModelApiCommands(modelApiFlow, guard),
+    ...registerSubagentCommands(subagentFlow, () => center.open("subagent"), guard),
     ...registerBrowserHubCommands(browserHubFlow, guard),
     ...registerTelegramCommands({
       client: d.telegram.client,
@@ -309,7 +244,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     vscode.commands.registerCommand("codemcp.controlCenter.open", (route?: unknown, target?: unknown) => center.open(route, target)),
     vscode.commands.registerCommand("codemcp.views.refresh", guard(t("ui.panels.refresh"), async () => { await store.fetch([...store.watchedTopics()]); sidebar.refresh(); })),
     vscode.commands.registerCommand("codemcp.diagnostics.copy", guard(t("ui.panels.copy_diagnostics"), async () => {
-      await store.fetch(["info", "accounts"]);
+      await store.fetch(["info"]);
       await vscode.env.clipboard.writeText(diagnosticsText(store.state()));
       void vscode.window.showInformationMessage(t("ui.panels.codemcp_diagnostics_copied_no_tokens_keys"));
     })),
@@ -321,38 +256,9 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
       void vscode.window.showInformationMessage(t("ui.panels.codemcp_about_info_copied_version_commit"));
     })),
     vscode.commands.registerCommand("codemcp.settings.open", () => vscode.commands.executeCommand("workbench.action.openSettings", "@ext:mewisme.codemcp")),
-    vscode.commands.registerCommand("codemcp.agent.cancel", (arg?: unknown) => guard(t("ui.panels.cancel_the_chat_task"), async () => { const r = await pickTask(arg, active, t("ui.panels.cancel_a_chat_task")); if (r) await confirmCancel(r); })()),
-    vscode.commands.registerCommand("codemcp.agent.revive", (arg?: unknown) => guard(t("ui.panels.start_the_chat_task_again"), async () => {
-      const identity = d.identity();
-      const r = await pickTask(arg, (x) => x.resumable === true, t("ui.panels.start_a_chat_task_again"));
-      if (!r || !identity) return;
-      const message = await center.askText({ title: t("ui.panels.start_again_as_a_new_conversation", { value: taskTitle(r) }), prompt: t("ui.panels.a_new_attempt_opens_a_new"), multiline: true, submit: t("ui.panels.start_attempt") });
-      if (message === undefined || message.trim() === "") return;
-      await d.host("agents.monitor", { identity, revive: r.agentId, message });
-      await after(["agents"])();
-    })()),
-    vscode.commands.registerCommand("codemcp.agent.openChat", (arg?: unknown) => guard(t("ui.panels.open_the_chat"), async () => {
-      const r = await pickTask(arg, (x) => x.state === "needs_user_action" || x.state === "awaiting_login", t("ui.panels.open_the_chat_of_a_task"));
-      if (r) { const item = taskRef(r); if (await openPrivateChat(flow, item)) await copyPrompt(flow, item); await after(["agents"])(); }
-    })()),
-    vscode.commands.registerCommand("codemcp.agent.copyPrompt", (arg?: unknown) => guard(t("ui.panels.copy_the_prompt"), async () => { const r = await pickTask(arg, (x) => x.state === "needs_user_action", t("ui.panels.copy_the_prompt_of_a_task")); if (r) await copyPrompt(flow, taskRef(r)); })()),
-    vscode.commands.registerCommand("codemcp.agent.pasteReply", (arg?: unknown) => guard(t("ui.panels.hand_back_the_reply"), async () => { const r = await pickTask(arg, (x) => x.state === "needs_user_action" || x.state === "idle", t("ui.panels.hand_back_the_reply_of_a")); if (r) { await pasteReply(flow, taskRef(r)); await after(["agents"])(); } })()),
-    vscode.commands.registerCommand("codemcp.agent.viewResult", (arg?: unknown) => guard(t("ui.panels.show_the_reply"), async () => {
-      const r = await pickTask(arg, (x) => x.result !== undefined && x.result !== null, t("ui.panels.show_the_reply_of_a_task"));
-      if (!r) return;
-      const body = r.resultJson !== undefined && r.resultJson !== null ? JSON.stringify(r.resultJson, null, 2) : (r.result ?? "");
-      if (body === "") { void vscode.window.showInformationMessage(t("ui.panels.codemcp_this_task_has_no_stored")); return; }
-      const doc = await vscode.workspace.openTextDocument({ content: `<!-- ${t("ui.panels.reply_you_handed_back_for_untrusted", { value: taskTitle(r) })} -->\n\n${body}`, language: "markdown" });
-      await vscode.window.showTextDocument(doc, { preview: true });
-    })()),
-    vscode.commands.registerCommand("codemcp.account.login", (arg?: unknown) => guard(t("ui.panels.open_the_sign_in_tab"), async () => { const r = await pickAccount(arg, t("ui.panels.sign_in_to_an_account")); if (r) { await accountLogin(flow, r); await after(["accounts"])(); } })()),
-    vscode.commands.registerCommand("codemcp.account.done", (arg?: unknown) => guard(t("ui.panels.finish_signing_in"), async () => { const r = await pickAccount(arg, t("ui.panels.finish_signing_in_2")); if (r) { const s = await accountDone(flow, r); void vscode.window.showInformationMessage(t("ui.panels.codemcp_name_detail", { name: r.name, detail: s })); await after(["accounts"])(); } })()),
-    vscode.commands.registerCommand("codemcp.account.verify", (arg?: unknown) => guard(t("ui.panels.check_the_sign_in"), async () => { const r = await pickAccount(arg, t("ui.panels.check_a_sign_in")); if (r) { const s = await accountVerify(flow, r); void vscode.window.showInformationMessage(t("ui.panels.codemcp_name_detail", { name: r.name, detail: s })); await after(["accounts"])(); } })()),
-    vscode.commands.registerCommand("codemcp.account.disconnect", (arg?: unknown) => guard(t("ui.panels.disconnect"), async () => { const r = await pickAccount(arg, t("ui.panels.disconnect_an_account")); if (r) { await accountDisconnect(flow, r); await after(["accounts"])(); } })()),
-    vscode.commands.registerCommand("codemcp.account.forget", (arg?: unknown) => guard(t("ui.panels.forget_the_sign_in_data"), async () => { const r = await pickAccount(arg, t("ui.panels.forget_an_account_s_sign_in")); if (r) { await accountForget(flow, r); await after(["accounts"])(); } })()),
     vscode.commands.registerCommand("codemcp.browser.closeAll", guard(t("ui.panels.close_browser_sessions"), async () => {
       const ok = await confirmPick(t("ui.panels.close_every_codemcp_browser_session"), t("ui.panels.open_pages_are_discarded_nothing_is"), t("ui.panels.close_sessions"));
-      if (ok) { await d.gateway("browser.closeAll", {}); await after(["accounts"])(); }
+      if (ok) { await d.gateway("browser.closeAll", {}); await after(["browserHub"])(); }
     })),
     // Operations: the Stop button, the sidebar and the Command Palette all end up here; the gateway is asked only after the confirmation dialog.
     vscode.commands.registerCommand("codemcp.operations.stop", (arg?: unknown) => guard(t("ui.panels.stop_the_operation"), async () => {
@@ -432,11 +338,6 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
       warn: (message) => { void vscode.window.showWarningMessage(message); },
     }))),
     vscode.commands.registerCommand("codemcp.oauth.client.delete", (arg?: unknown) => guard(t("ui.panels.delete_the_connector_client"), () => deleteClient(oauthFlow, typeof arg === "string" && CLIENT_ID.test(arg) ? arg : undefined))()),
-    // Managed agents: native Quick Picks and Input Boxes; the gateway is called only after an explicit answer (see managed-flow.ts).
-    vscode.commands.registerCommand("codemcp.managed.showAgents", guard(t("ui.panels.list_the_managed_agents"), () => showAgents(managedFlow))),
-    vscode.commands.registerCommand("codemcp.managed.cancel", (arg?: unknown) => guard(t("ui.panels.cancel_the_managed_agent"), () => cancelAgent(managedFlow, managedId(arg)))()),
-    vscode.commands.registerCommand("codemcp.managed.delete", (arg?: unknown) => guard(t("ui.panels.delete_the_managed_agent"), () => deleteAgent(managedFlow, managedId(arg)))()),
-    vscode.commands.registerCommand("codemcp.managed.copyResult", (arg?: unknown) => guard(t("ui.panels.copy_the_managed_agent_s_result"), () => copyResult(managedFlow, managedId(arg)))()),
   );
   return {
     refresh: () => {
@@ -448,7 +349,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     },
     // Test hooks (non-production only): what a view or page would show, after asking for exactly the facts it needs.
     model: async (name: string): Promise<unknown> => {
-      if (name in SHOWS) { await store.fetch(SHOWS[name as SidebarSection]); return inspectSection(sidebarModel(store.state()), name as SidebarSection); }
+      if (name === "sidebar") { await store.fetch(sidebarTopics); return inspectSidebar(sidebarModel(store.state())); }
       const route = (ROUTES as readonly string[]).includes(name) ? (name as (typeof ROUTES)[number]) : undefined;
       if (!route) return [];
       await store.fetch(topicsFor(route));

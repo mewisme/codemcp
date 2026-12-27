@@ -6,26 +6,26 @@ import { parseHub, type BrowserHub } from "../browser-hub.js";
 import { t } from "../../i18n.js";
 import { sanitizeDiagnostic } from "@codemcp/protocol";
 import { redactReport } from "../models.js";
-import { parseEndpoints } from "../backends.js";
+import { parseEndpoints } from "../model-api.js";
 import type { CredentialIssue } from "../endpoint-credentials.js";
-import { PAGE_LIMIT, parseManagedAgent, parseManagedAgentPage, parseManagedStatus } from "../managed.js";
+import { parseRunDetail, parseRuns, parseSubagentStatus } from "../subagent.js";
 import { parseClientList, parseGrantPage, parseOAuthStatus, PAGE_SIZE, type OAuthTestResult } from "../oauth.js";
 import { parseAuthSnapshot } from "../auth-policy.js";
 import { parseTokenList } from "../tokens.js";
 import { ACTIVITY_PAGE, TelegramClient } from "../telegram.js";
 import { loadPlanDetail, parsePlanList, parseSessions } from "../plans.js";
 import { parseSnapshot, readTools, parseItems, type CapItems, type CapSnapshot, type CapToolList } from "../capabilities-model.js";
-import type { AgentRow, BrowserStatus, Features, GatewayApproval, GatewayInfo, CapabilitiesFacts, ChangesFacts, LogsFacts, MemoryRow, OperationView, OperationsFacts, PolicyFacts, AccountRow, SkillRow, UiState, WorkOverview, ApprovalRecord, Pending } from "../models.js";
+import type { BrowserStatus, Features, GatewayApproval, GatewayInfo, CapabilitiesFacts, ChangesFacts, LogsFacts, MemoryRow, OperationView, OperationsFacts, PolicyFacts, SkillRow, UiState, WorkOverview, ApprovalRecord, Pending } from "../models.js";
 import type { Snapshot } from "../status.js";
 import type { TraceView } from "../trace-feed.js";
 import type { RuntimesFacts } from "../../workspace/runtimes-facts.js";
 
-export type Topic = "info" | "accounts" | "agents" | "work" | "changes" | "capabilities" | "trace" | "skills" | "memory" | "operations" | "policy" | "approvals" | "oauth" | "oauthGrants" | "oauthClients" | "tokens" | "authPolicy" | "managed" | "managedDetail" | "endpoints" | "runtimes" | "browserHub" | "logs" | "telegram" | "telegramAccounts" | "telegramFeatures" | "telegramNotifications" | "telegramActivity" | "plans" | "planDetail" | "planSessions" | "capSnapshot" | "capTools" | "capItems";
-export const TOPICS: readonly Topic[] = ["info", "accounts", "agents", "work", "changes", "capabilities", "trace", "skills", "memory", "operations", "policy", "approvals", "oauth", "oauthGrants", "oauthClients", "tokens", "authPolicy", "managed", "managedDetail", "endpoints", "runtimes", "browserHub", "logs", "telegram", "telegramAccounts", "telegramFeatures", "telegramNotifications", "telegramActivity", "plans", "planDetail", "planSessions", "capSnapshot", "capTools", "capItems"];
+export type Topic = "info" | "work" | "changes" | "capabilities" | "trace" | "skills" | "memory" | "operations" | "policy" | "approvals" | "oauth" | "oauthGrants" | "oauthClients" | "tokens" | "authPolicy" | "subagent" | "subagentRuns" | "subagentRun" | "endpoints" | "runtimes" | "browserHub" | "logs" | "telegram" | "telegramAccounts" | "telegramFeatures" | "telegramNotifications" | "telegramActivity" | "plans" | "planDetail" | "planSessions" | "capSnapshot" | "capTools" | "capItems";
+export const TOPICS: readonly Topic[] = ["info", "work", "changes", "capabilities", "trace", "skills", "memory", "operations", "policy", "approvals", "oauth", "oauthGrants", "oauthClients", "tokens", "authPolicy", "subagent", "subagentRuns", "subagentRun", "endpoints", "runtimes", "browserHub", "logs", "telegram", "telegramAccounts", "telegramFeatures", "telegramNotifications", "telegramActivity", "plans", "planDetail", "planSessions", "capSnapshot", "capTools", "capItems"];
 /** The topics that ask the gateway for Telegram facts (the gateway pushes `telegram.changed` when they may have changed). */
 export const TELEGRAM_TOPICS: readonly Topic[] = ["telegram", "telegramAccounts", "telegramFeatures", "telegramNotifications", "telegramActivity"];
 /** How often a visible topic is asked again (milliseconds). Nothing is polled while nothing shows it. */
-export const CADENCE: Record<Topic, number> = { agents: 3000, accounts: 5000, info: 5000, work: 5000, changes: 3000, capabilities: 15000, trace: 60000, skills: 15000, memory: 15000, operations: 3000, policy: 15000, approvals: 5000, oauth: 5000, oauthGrants: 5000, oauthClients: 5000, tokens: 5000, authPolicy: 5000, managed: 5000, managedDetail: 3000, endpoints: 2000, runtimes: 3000, browserHub: 3000, logs: 3000, telegram: 5000, telegramAccounts: 5000, telegramFeatures: 15000, telegramNotifications: 15000, telegramActivity: 5000, plans: 4000, planDetail: 3000, planSessions: 4000, capSnapshot: 5000, capTools: 15000, capItems: 15000 };
+export const CADENCE: Record<Topic, number> = { info: 5000, work: 5000, changes: 3000, capabilities: 15000, trace: 60000, skills: 15000, memory: 15000, operations: 3000, policy: 15000, approvals: 5000, oauth: 5000, oauthGrants: 5000, oauthClients: 5000, tokens: 5000, authPolicy: 5000, subagent: 5000, subagentRuns: 3000, subagentRun: 3000, endpoints: 2000, runtimes: 3000, browserHub: 3000, logs: 3000, telegram: 5000, telegramAccounts: 5000, telegramFeatures: 15000, telegramNotifications: 15000, telegramActivity: 5000, plans: 4000, planDetail: 3000, planSessions: 4000, capSnapshot: 5000, capTools: 15000, capItems: 15000 };
 
 export interface StoreDeps {
   snapshot(): Snapshot;
@@ -54,9 +54,7 @@ const err = (e: unknown): string => redactReport(sanitizeDiagnostic(e instanceof
 
 type Data = {
   info?: GatewayInfo; infoError?: string;
-  accounts?: AccountRow[]; accountsError?: string;
   browserHub?: BrowserHub; browserHubError?: string;
-  agents?: AgentRow[]; agentsError?: string;
   work?: WorkOverview; workError?: string;
   changes?: ChangesFacts; changesError?: string;
   capSnapshot?: CapSnapshot; capSnapshotError?: string; capTools?: CapToolList; capToolsError?: string; capItems?: CapItems; capItemsError?: string;
@@ -72,9 +70,9 @@ type Data = {
   tokens?: UiState["tokens"]; tokensError?: string;
   authPolicy?: UiState["authPolicy"]; authPolicyError?: string;
   oauthTest?: OAuthTestResult;
-  managed?: UiState["managed"]; managedError?: string;
-  managedAgents?: UiState["managedAgents"]; managedAgentsError?: string;
-  managedDetail?: UiState["managedDetail"]; managedDetailError?: string;
+  subagent?: UiState["subagent"]; subagentError?: string;
+  subagentRuns?: UiState["subagentRuns"]; subagentRunsError?: string;
+  subagentRun?: UiState["subagentRun"]; subagentRunError?: string;
   endpoints?: UiState["endpoints"]; endpointsError?: string;
   runtimes?: UiState["runtimes"]; runtimesError?: string;
   logs?: LogsFacts; logsError?: string;
@@ -103,7 +101,7 @@ export class PresentationStore {
   private tracing = false;
   private epoch = "";
   private oauthOffset = 0;
-  private managedSelected: string | undefined;
+  private runSelected: string | undefined;
   private telegramBefore: number | undefined;
   private planSelected: string | undefined;
   private forced: (Partial<Omit<UiState, "snapshot">> & { snapshot?: Partial<Snapshot> }) | undefined;
@@ -180,9 +178,9 @@ export class PresentationStore {
     this.oauthOffset = Math.max(0, Math.trunc(offset));
   }
 
-  /** The managed agent whose details are open; the next fetch of `managedDetail` asks for it. */
-  setManagedSelected(id: string | undefined): void {
-    this.managedSelected = id;
+  /** The run whose details are open; the next fetch of `subagentRun` asks for it. */
+  setRunSelected(id: string | undefined): void {
+    this.runSelected = id;
   }
 
   /** The plan whose details are open; the next fetch of `planDetail` reads it. */
@@ -260,7 +258,7 @@ export class PresentationStore {
     this.ticket.set(topic, ticket);
     this.lastAsked.set(topic, this.d.now());
     const epoch = this.key();
-    const needsGateway = topic === "info" || topic === "accounts" || topic === "operations" || topic === "policy" || topic === "approvals" || topic === "oauth" || topic === "oauthGrants" || topic === "oauthClients" || topic === "tokens" || topic === "authPolicy" || topic === "managed" || topic === "managedDetail" || topic === "endpoints" || topic === "planSessions" || topic === "capSnapshot" || topic === "capTools" || topic === "capItems" || TELEGRAM_TOPICS.includes(topic);
+    const needsGateway = topic === "info" || topic === "operations" || topic === "policy" || topic === "approvals" || topic === "oauth" || topic === "oauthGrants" || topic === "oauthClients" || topic === "tokens" || topic === "authPolicy" || topic === "subagent" || topic === "subagentRuns" || topic === "subagentRun" || topic === "endpoints" || topic === "planSessions" || topic === "capSnapshot" || topic === "capTools" || topic === "capItems" || TELEGRAM_TOPICS.includes(topic);
     if ((needsGateway && !attached) || (!needsGateway && !identity)) return;
     this.stats.fetches++;
     this.stats.byTopic[topic] = (this.stats.byTopic[topic] ?? 0) + 1;
@@ -284,8 +282,6 @@ export class PresentationStore {
   private keys(topic: Topic): (keyof Data)[] {
     switch (topic) {
       case "info": return ["info", "infoError"];
-      case "accounts": return ["accounts", "accountsError"];
-      case "agents": return ["agents", "agentsError"];
       case "work": return ["work", "workError"];
       case "changes": return ["changes", "changesError"];
       case "capabilities": return ["capabilities", "capabilitiesError"];
@@ -300,8 +296,9 @@ export class PresentationStore {
       case "oauthClients": return ["oauthClients", "oauthClientsError"];
       case "tokens": return ["tokens", "tokensError"];
       case "authPolicy": return ["authPolicy", "authPolicyError"];
-      case "managed": return ["managed", "managedError", "managedAgents", "managedAgentsError"];
-      case "managedDetail": return ["managedDetail", "managedDetailError"];
+      case "subagent": return ["subagent", "subagentError"];
+      case "subagentRuns": return ["subagentRuns", "subagentRunsError"];
+      case "subagentRun": return ["subagentRun", "subagentRunError"];
       case "endpoints": return ["endpoints", "endpointsError"];
       case "runtimes": return ["runtimes", "runtimesError"];
       case "browserHub": return ["browserHub", "browserHubError"];
@@ -323,8 +320,6 @@ export class PresentationStore {
   private failure(topic: Topic, why: string): Data {
     switch (topic) {
       case "info": return { infoError: why };
-      case "accounts": return { accountsError: why };
-      case "agents": return { agentsError: why };
       case "work": return { workError: why };
       case "changes": return { changesError: why };
       case "capabilities": return { capabilitiesError: why };
@@ -339,8 +334,9 @@ export class PresentationStore {
       case "oauthClients": return { oauthClientsError: why };
       case "tokens": return { tokensError: why };
       case "authPolicy": return { authPolicyError: why };
-      case "managed": return { managedError: why };
-      case "managedDetail": return { managedDetailError: why };
+      case "subagent": return { subagentError: why };
+      case "subagentRuns": return { subagentRunsError: why };
+      case "subagentRun": return { subagentRunError: why };
       case "endpoints": return { endpointsError: why };
       case "runtimes": return { runtimesError: why };
       case "browserHub": return { browserHubError: why };
@@ -366,11 +362,6 @@ export class PresentationStore {
         if (info.localAuth !== "bearer" && info.localAuth !== "none") delete info.localAuth;
         return { info };
       }
-      case "accounts": {
-        const l = await this.d.gateway("accounts.list", {});
-        return { accounts: (l["providers"] as AccountRow[] | undefined) ?? [] };
-      }
-      case "agents": return { agents: ((await this.d.host("agents.monitor", { identity }))["agents"] as AgentRow[] | undefined) ?? [] };
       case "work": return { work: (await this.d.host("inspect.work", {})) as unknown as WorkOverview };
       case "changes": return { changes: (await this.d.host("inspect.changes", {})) as unknown as ChangesFacts };
       case "capabilities": return { capabilities: (await this.d.host("inspect.capabilities", {})) as unknown as CapabilitiesFacts };
@@ -433,17 +424,13 @@ export class PresentationStore {
         const policy = parseAuthSnapshot(await this.d.gateway("auth.status", {}));
         return policy ? { authPolicy: policy } : { authPolicyError: "the gateway sent an authentication policy this editor could not read" };
       }
-      case "managed": {
-        const status = parseManagedStatus(await this.d.gateway("managed.status", {}));
-        if (!status) return { managedError: "the gateway sent a managed agents state this editor could not read" };
-        // The list is only asked while managed agents are on; a list that fails does not hide the setup.
-        if (!status.enabled) return { managed: status };
-        try {
-          const page = parseManagedAgentPage(await this.d.gateway("agents.managed.list", { offset: 0, limit: PAGE_LIMIT }));
-          return page ? { managed: status, managedAgents: page } : { managed: status, managedAgentsError: "the gateway sent a list of managed agents this editor could not read" };
-        } catch (e) {
-          return { managed: status, managedAgentsError: err(e) };
-        }
+      case "subagent": {
+        const status = parseSubagentStatus(await this.d.gateway("subagent.status", {}));
+        return status ? { subagent: status } : { subagentError: "the gateway sent a subagent status this editor could not read" };
+      }
+      case "subagentRuns": {
+        const runs = parseRuns(await this.d.gateway("subagent.runs", {}));
+        return runs ? { subagentRuns: runs } : { subagentRunsError: "the gateway sent a list of runs this editor could not read" };
       }
       case "runtimes": {
         const host = (await this.d.host("inspect.runtimes", {})) as unknown as RuntimesFacts;
@@ -500,14 +487,14 @@ export class PresentationStore {
         return items ? { capItems: items } : { capItemsError: "the gateway sent a list of prompts and resources this editor could not read" };
       }
       case "endpoints": {
-        const list = parseEndpoints(await this.d.gateway("managed.endpoint.list", {}));
+        const list = parseEndpoints(await this.d.gateway("model.endpoint.list", {}));
         return list ? { endpoints: list } : { endpointsError: "the gateway sent a list of model endpoints this editor could not read" };
       }
-      case "managedDetail": {
-        const id = this.managedSelected;
+      case "subagentRun": {
+        const id = this.runSelected;
         if (id === undefined) return {};
-        const agent = parseManagedAgent(await this.d.gateway("agents.managed.get", { agentId: id }));
-        return agent ? { managedDetail: agent } : { managedDetailError: "the gateway sent a managed agent this editor could not read" };
+        const run = parseRunDetail(await this.d.gateway("subagent.run", { runId: id }));
+        return run ? { subagentRun: run } : { subagentRunError: "the gateway sent a run this editor could not read" };
       }
     }
   }

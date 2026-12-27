@@ -2,22 +2,22 @@
 // the host maps the id to an extension command here. The page can never name a command, a gateway method or a path, and every
 // command it reaches asks for the same confirmations as when started from the sidebar or the Command Palette.
 
-export const ROUTES = ["overview", "operations", "permissions", "connections", "authentication", "agents", "managed", "backends", "browser", "telegram", "diagnostics", "about", "settings", "runtimes", "tools.activity", "tools.reviews", "tools.changes", "tools.capabilities", "tools.skills", "tools.memory", "plans", "capabilities", "whatsNew", "managed.detail", "tools.call"] as const;
+export const ROUTES = ["overview", "operations", "permissions", "connections", "authentication", "subagent", "browser", "telegram", "diagnostics", "about", "settings", "runtimes", "tools.activity", "tools.reviews", "tools.changes", "tools.capabilities", "tools.skills", "tools.memory", "plans", "capabilities", "whatsNew", "tools.call"] as const;
 export type Route = (typeof ROUTES)[number];
 export const isRoute = (v: unknown): v is Route => typeof v === "string" && (ROUTES as readonly string[]).includes(v);
 /** Pages that are the details of one item and open in their own tab, never in the Control Center. */
-export const DETAIL_ROUTES = ["managed.detail", "tools.call"] as const;
+export const DETAIL_ROUTES = ["tools.call"] as const;
 export type DetailRoute = (typeof DETAIL_ROUTES)[number];
 export const isDetailRoute = (v: unknown): v is DetailRoute => typeof v === "string" && (DETAIL_ROUTES as readonly string[]).includes(v);
 
-export type TargetKind = "agent" | "account" | "operation" | "mode" | "grant" | "oauthClient" | "managedAgent" | "backend" | "endpoint" | "endpointTemplate" | "endpointAccount" | "endpointModel" | "change" | "asset" | "kernel" | "log" | "tracePayload" | "tgRequest" | "tgAccount" | "tgAccountRole" | "tgAccountCap" | "tgFeature" | "tgLanguage" | "tgNotifyEvent" | "tgNotifyLevel" | "tgNotifyMode" | "browserProfile" | "browserGrant" | "browserSession" | "browserTab" | "plan" | "planDecision" | "planComment" | "planSession" | "releaseAction" | "mcpClient" | "capServer" | "capDefinition" | "capBundle" | "capCaller";
+export type TargetKind = "operation" | "mode" | "grant" | "oauthClient" | "subagentRun" | "endpoint" | "endpointTemplate" | "endpointAccount" | "endpointModel" | "change" | "asset" | "kernel" | "log" | "tracePayload" | "tgRequest" | "tgAccount" | "tgAccountRole" | "tgAccountCap" | "tgFeature" | "tgLanguage" | "tgNotifyEvent" | "tgNotifyLevel" | "tgNotifyMode" | "browserProfile" | "browserGrant" | "browserSession" | "browserTab" | "plan" | "planDecision" | "planComment" | "planSession" | "releaseAction" | "mcpClient" | "capServer" | "capDefinition" | "capBundle" | "capCaller";
 /** The permission presets the gateway knows (`policy.get` lists the same ids); a button may name only one of these. */
 export const MODE_IDS = ["read_only", "ask", "auto_execute", "trusted_workspace", "full_control"] as const;
 export type ModeId = (typeof MODE_IDS)[number];
 export const isModeId = (v: unknown): v is ModeId => typeof v === "string" && (MODE_IDS as readonly string[]).includes(v);
 export type ActionSpec =
   | { kind: "command"; command: string; target?: TargetKind }
-  | { kind: "ui"; ui: "copy-mcp-url" | "select-agent" | "filter-agents" | "filter-activity" | "select-trace" | "trace-tab" | "trace-status" | "trace-scope" | "trace-live" | "trace-more" | "select-operation" | "filter-operation-kind" | "filter-operation-state" | "filter-operation-caller" | "operation-tab" | "runtimes-tab" | "oauth-page" | "select-managed" | "auth-tab" | "backends-tab" | "connections-tab" | "telegram-tab" | "browser-tab" | "telegram-activity-filter" | "telegram-activity-page" | "select-plan" | "plans-tab" | "permissions-preview" | "permissions-compare" | "tokens" | "endpoints-nav" | "capabilities-tab" | "capabilities-select" | "capabilities-definition" | "capabilities-filter" | "capabilities-page" | "editor" };
+  | { kind: "ui"; ui: "copy-mcp-url" | "filter-activity" | "select-trace" | "trace-tab" | "trace-status" | "trace-scope" | "trace-live" | "trace-more" | "select-operation" | "filter-operation-kind" | "filter-operation-state" | "filter-operation-caller" | "operation-tab" | "runtimes-tab" | "oauth-page" | "subagent-run" | "subagent-tab" | "subagent-filter" | "auth-tab" | "connections-tab" | "telegram-tab" | "browser-tab" | "telegram-activity-filter" | "telegram-activity-page" | "select-plan" | "plans-tab" | "permissions-preview" | "permissions-compare" | "tokens" | "endpoints-nav" | "capabilities-tab" | "capabilities-select" | "capabilities-definition" | "capabilities-filter" | "capabilities-page" | "editor" };
 
 const cmd = (command: string, target?: TargetKind): ActionSpec => (target ? { kind: "command", command, target } : { kind: "command", command });
 
@@ -44,17 +44,6 @@ export const ACTIONS = {
   "about.copy": cmd("codemcp.about.copy"),
   "settings.open": cmd("codemcp.settings.open"),
   "data.refresh": cmd("codemcp.views.refresh"),
-  "account.login": cmd("codemcp.account.login", "account"),
-  "account.done": cmd("codemcp.account.done", "account"),
-  "account.verify": cmd("codemcp.account.verify", "account"),
-  "account.disconnect": cmd("codemcp.account.disconnect", "account"),
-  "account.forget": cmd("codemcp.account.forget", "account"),
-  "agent.openChat": cmd("codemcp.agent.openChat", "agent"),
-  "agent.copyPrompt": cmd("codemcp.agent.copyPrompt", "agent"),
-  "agent.pasteReply": cmd("codemcp.agent.pasteReply", "agent"),
-  "agent.cancel": cmd("codemcp.agent.cancel", "agent"),
-  "agent.revive": cmd("codemcp.agent.revive", "agent"),
-  "agent.viewResult": cmd("codemcp.agent.viewResult", "agent"),
   "browser.test": cmd("codemcp.browser.test"),
   "browser.closeAll": cmd("codemcp.browser.closeAll"),
   "browser.profile.create": cmd("codemcp.browser.profile.create"),
@@ -115,47 +104,34 @@ export const ACTIONS = {
   "telegram.notify.setLevel": cmd("codemcp.telegram.notify.setLevel", "tgNotifyLevel"),
   "telegram.notify.setMode": cmd("codemcp.telegram.notify.setMode", "tgNotifyMode"),
   "telegram.notify.quietHours": cmd("codemcp.telegram.notify.quietHours", "tgAccount"),
-  "managed.cancel": cmd("codemcp.managed.cancel", "managedAgent"),
-  "managed.copyResult": cmd("codemcp.managed.copyResult", "managedAgent"),
-  "managed.delete": cmd("codemcp.managed.delete", "managedAgent"),
-  "backends.enable": cmd("codemcp.backends.enable", "backend"),
-  "backends.disable": cmd("codemcp.backends.disable", "backend"),
-  "backends.check": cmd("codemcp.backends.check", "backend"),
-  "backends.moveUp": cmd("codemcp.backends.moveUp", "backend"),
-  "backends.moveDown": cmd("codemcp.backends.moveDown", "backend"),
-  "backends.setScopeCeiling": cmd("codemcp.backends.setScopeCeiling", "backend"),
-  "backends.setBudget": cmd("codemcp.backends.setBudget", "backend"),
-  "backends.setConnector": cmd("codemcp.backends.setConnector", "backend"),
-  "backends.setConcurrency": cmd("codemcp.backends.setConcurrency", "backend"),
-  "backends.setModelCeiling": cmd("codemcp.backends.setModelCeiling", "backend"),
-  "backends.setEffortCeiling": cmd("codemcp.backends.setEffortCeiling", "backend"),
-  "backends.setMaxAgents": cmd("codemcp.backends.setMaxAgents"),
-  "backends.setFanout": cmd("codemcp.backends.setFanout"),
-  "backends.toggleSpillover": cmd("codemcp.backends.toggleSpillover"),
-  "backends.toggleClaimGuard": cmd("codemcp.backends.toggleClaimGuard"),
-  "backends.addPathDeny": cmd("codemcp.backends.addPathDeny"),
-  "backends.removePathDeny": cmd("codemcp.backends.removePathDeny"),
-  "backends.endpoint.add": cmd("codemcp.backends.endpoint.add"),
-  "backends.endpoint.addForBackend": cmd("codemcp.backends.endpoint.addForBackend", "backend"),
-  "backends.endpoint.addFrom": cmd("codemcp.backends.endpoint.addFrom", "endpointTemplate"),
-  "backends.endpoint.headers": cmd("codemcp.backends.endpoint.headers", "endpoint"),
-  "backends.account.setLimit": cmd("codemcp.backends.account.setLimit", "endpointAccount"),
-  "backends.template.add": cmd("codemcp.backends.template.add"),
-  "backends.template.edit": cmd("codemcp.backends.template.edit", "endpointTemplate"),
-  "backends.endpoint.edit": cmd("codemcp.backends.endpoint.edit", "endpoint"),
-  "backends.endpoint.test": cmd("codemcp.backends.endpoint.test", "endpoint"),
-  "backends.endpoint.discover": cmd("codemcp.backends.endpoint.discover", "endpoint"),
-  "backends.endpoint.addModel": cmd("codemcp.backends.endpoint.addModel", "endpoint"),
-  "backends.model.edit": cmd("codemcp.backends.model.edit", "endpointModel"),
-  "backends.model.remove": cmd("codemcp.backends.model.remove", "endpointModel"),
-  "backends.endpoint.addAccount": cmd("codemcp.backends.endpoint.addAccount", "endpoint"),
-  "backends.endpoint.remove": cmd("codemcp.backends.endpoint.remove", "endpoint"),
-  "backends.account.setKey": cmd("codemcp.backends.account.setKey", "endpointAccount"),
-  "backends.account.removeKey": cmd("codemcp.backends.account.removeKey", "endpointAccount"),
-  "backends.account.remove": cmd("codemcp.backends.account.remove", "endpointAccount"),
-  "backends.routing.setEffort": cmd("codemcp.backends.routing.setEffort"),
-  "backends.template.remove": cmd("codemcp.backends.template.remove", "endpointTemplate"),
-  "backends.cleanup.retry": cmd("codemcp.backends.cleanup.retry"),
+  "subagent.cancel": cmd("codemcp.subagent.cancel", "subagentRun"),
+  "subagent.enable": cmd("codemcp.subagent.enable"),
+  "subagent.disable": cmd("codemcp.subagent.disable"),
+  "subagent.setScopeCeiling": cmd("codemcp.subagent.setScopeCeiling"),
+  "subagent.setBudget": cmd("codemcp.subagent.setBudget"),
+  "subagent.setMaxRunning": cmd("codemcp.subagent.setMaxRunning"),
+  "subagent.addPathDeny": cmd("codemcp.subagent.addPathDeny"),
+  "subagent.removePathDeny": cmd("codemcp.subagent.removePathDeny"),
+  "models.endpoint.add": cmd("codemcp.models.endpoint.add"),
+  "models.endpoint.addFrom": cmd("codemcp.models.endpoint.addFrom", "endpointTemplate"),
+  "models.endpoint.headers": cmd("codemcp.models.endpoint.headers", "endpoint"),
+  "models.account.setLimit": cmd("codemcp.models.account.setLimit", "endpointAccount"),
+  "models.template.add": cmd("codemcp.models.template.add"),
+  "models.template.edit": cmd("codemcp.models.template.edit", "endpointTemplate"),
+  "models.endpoint.edit": cmd("codemcp.models.endpoint.edit", "endpoint"),
+  "models.endpoint.test": cmd("codemcp.models.endpoint.test", "endpoint"),
+  "models.endpoint.discover": cmd("codemcp.models.endpoint.discover", "endpoint"),
+  "models.endpoint.addModel": cmd("codemcp.models.endpoint.addModel", "endpoint"),
+  "models.model.edit": cmd("codemcp.models.model.edit", "endpointModel"),
+  "models.model.remove": cmd("codemcp.models.model.remove", "endpointModel"),
+  "models.endpoint.addAccount": cmd("codemcp.models.endpoint.addAccount", "endpoint"),
+  "models.endpoint.remove": cmd("codemcp.models.endpoint.remove", "endpoint"),
+  "models.account.setKey": cmd("codemcp.models.account.setKey", "endpointAccount"),
+  "models.account.removeKey": cmd("codemcp.models.account.removeKey", "endpointAccount"),
+  "models.account.remove": cmd("codemcp.models.account.remove", "endpointAccount"),
+  "models.routing.setEffort": cmd("codemcp.models.routing.setEffort"),
+  "models.template.remove": cmd("codemcp.models.template.remove", "endpointTemplate"),
+  "models.cleanup.retry": cmd("codemcp.models.cleanup.retry"),
   "runtimes.retry": cmd("codemcp.runtimes.retry", "asset"),
   "runtimes.reinstall": cmd("codemcp.runtimes.reinstall", "asset"),
   "runtimes.cleanup": cmd("codemcp.runtimes.cleanup", "asset"),
@@ -175,7 +151,6 @@ export const ACTIONS = {
   "trace.clear": cmd("codemcp.trace.clear"),
   "trace.configure": cmd("codemcp.trace.configure"),
   "help.openGuide": cmd("codemcp.help.openGuide"),
-  "agents.list": cmd("codemcp.agents.monitor"),
   "plans.review": cmd("codemcp.plans.review", "plan"),
   "plans.edit": cmd("codemcp.plans.edit", "plan"),
   "plans.lockDecision": cmd("codemcp.plans.lockDecision", "planDecision"),
@@ -187,7 +162,6 @@ export const ACTIONS = {
   "plans.delete": cmd("codemcp.plans.delete", "plan"),
   "plans.copyImplementPrompt": cmd("codemcp.plans.copyImplementPrompt", "plan"),
   "plans.session.end": cmd("codemcp.plans.session.end", "planSession"),
-  "plans.session.enroll": cmd("codemcp.plans.session.enroll", "planSession"),
   "capabilities.server.add": cmd("codemcp.capabilities.addServer"),
   "capabilities.server.import": cmd("codemcp.capabilities.importServers"),
   "capabilities.server.edit": cmd("codemcp.capabilities.editServer", "capServer"),
@@ -223,8 +197,6 @@ export const ACTIONS = {
   "ui.capabilities.definition": { kind: "ui", ui: "capabilities-definition" },
   "ui.capabilities.filter": { kind: "ui", ui: "capabilities-filter" },
   "ui.capabilities.page": { kind: "ui", ui: "capabilities-page" },
-  "ui.agent.select": { kind: "ui", ui: "select-agent" },
-  "ui.agent.filter": { kind: "ui", ui: "filter-agents" },
   "ui.activity.filter": { kind: "ui", ui: "filter-activity" },
   "ui.trace.select": { kind: "ui", ui: "select-trace" },
   "ui.trace.tab": { kind: "ui", ui: "trace-tab" },
@@ -239,7 +211,6 @@ export const ACTIONS = {
   "ui.operation.tab": { kind: "ui", ui: "operation-tab" },
   "ui.runtimes.tab": { kind: "ui", ui: "runtimes-tab" },
   "ui.oauth.page": { kind: "ui", ui: "oauth-page" },
-  "ui.managed.select": { kind: "ui", ui: "select-managed" },
   "ui.auth.tab": { kind: "ui", ui: "auth-tab" },
   "ui.tokens.new": { kind: "ui", ui: "tokens" },
   "ui.tokens.edit": { kind: "ui", ui: "tokens" },
@@ -257,7 +228,9 @@ export const ACTIONS = {
   "ui.permissions.preview": { kind: "ui", ui: "permissions-preview" },
   "ui.connections.tab": { kind: "ui", ui: "connections-tab" },
   "connections.copyUrl": { kind: "ui", ui: "copy-mcp-url" },
-  "ui.backends.tab": { kind: "ui", ui: "backends-tab" },
+  "ui.subagent.tab": { kind: "ui", ui: "subagent-tab" },
+  "ui.subagent.filter": { kind: "ui", ui: "subagent-filter" },
+  "ui.subagent.run": { kind: "ui", ui: "subagent-run" },
   "ui.endpoints.nav": { kind: "ui", ui: "endpoints-nav" },
   "ui.telegram.tab": { kind: "ui", ui: "telegram-tab" },
   "ui.browser.tab": { kind: "ui", ui: "browser-tab" },
@@ -280,7 +253,7 @@ export interface Button {
   iconOnly?: boolean;
   route?: Route;
   action?: ActionId;
-  /** Agent or provider id for actions that need one; checked against live state before anything runs. */
+  /** The id of the thing the action is about, for actions that need one; checked against live state before anything runs. */
   target?: string;
   primary?: boolean;
   /** An effect that is hard to undo; styled apart and always behind the command's own confirmation. */

@@ -139,7 +139,7 @@ export function addedLinesByHunk(diff: string): Map<string, number[][]> {
 
 /**
  * Who wrote the lines `lines` (1-based) of a file, from the requester's point of view. `own` needs every line to be a verified
- * edit of exactly this caller (and, when the call is a managed attempt, exactly this attempt); anything that mixes authors,
+ * edit of exactly this caller (and, when the call belongs to a subagent run, exactly this run); anything that mixes authors,
  * involves another attempt of the same caller or has a line with no known author is not silently decided.
  */
 export function classify(owners: number[], lines: number[], who: (i: number) => Owner | undefined, me: Owner, touch?: { foreignDeletion: boolean }): { attribution: Attribution; reason?: string } {

@@ -260,12 +260,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .cc-alert { border-c
 /* Room for stacked diacritics (Vietnamese): a line box of exactly 1 clips them. */
 .cc-item-title [data-slot="badge"] > span { line-height: 1.4; }
 
-/* A part of a row with its own state and buttons (the account of a web backend): a full row under the row's text. */
-.cc-item-section { flex: 1 1 100%; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0; padding-top: 10px; border-top: 1px solid var(--ds-line); }
-.cc-item-section [data-slot="collapsible-content"] { grid-template-columns: minmax(0, 1fr); }
-.cc-item-section > *, .cc-item-section [data-slot="collapsible-content"] > * { min-width: 0; }
-.cc-item-section-actions .cc-action-group { container-type: normal; width: max-content; max-width: 100%; }
-
 /* ---------- Actions ---------- */
 .cc-action-group { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; min-width: 0; }
 .cc-action-group [data-slot="button"], .cc-action-group [data-slot="button"] span { white-space: nowrap; }
@@ -516,7 +510,7 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) :is(.cc-nav-link[ari
   .cc-feature-card, .cc-nav-link, .cc-header-chip, .cc-form-segmented [data-slot="toggle-group-item"] { transition: none; }
 }
 
-/* Disclosure drawn as a list row (one line per backend). */
+/* Disclosure drawn as a list row (one line per part). */
 .cc-disclosure-row { width: 100%; min-height: 54px; padding: 8px 14px; gap: 12px; color: var(--ds-text); border-bottom: 1px solid var(--ds-line); }
 .cc-disclosure-line:has(> .cc-disclosure-row) { flex-wrap: nowrap; }
 

@@ -51,7 +51,7 @@ const items = (...list: DiagnosticItem[]) => ({ kind: "diagnostics", items: list
 beforeEach(async () => {
   open.clear();
   editor = fakeEditor(open);
-  host = new WorkspaceHost({ identity: { componentVersion: "0.1.0", protocolVersion: PROTOCOL_VERSION }, native: { state: { state: "unavailable", reason: "r" } }, facts: { remoteName: null, platform: "win32", arch: "x64", isTrusted: () => true, workspaceFolderCount: () => 1, workspaceRoots: () => roots }, files: nodeFileAccess(open), editor, memory: () => undefined, agents: { open: () => undefined, fenceAll: () => undefined }, home: undefined, scratch: join(base, "scratch"), now: () => Date.now() });
+  host = new WorkspaceHost({ identity: { componentVersion: "0.1.0", protocolVersion: PROTOCOL_VERSION }, native: { state: { state: "unavailable", reason: "r" } }, facts: { remoteName: null, platform: "win32", arch: "x64", isTrusted: () => true, workspaceFolderCount: () => 1, workspaceRoots: () => roots }, files: nodeFileAccess(open), editor, memory: () => undefined, home: undefined, scratch: join(base, "scratch"), now: () => Date.now() });
   await call("hello", {});
 });
 

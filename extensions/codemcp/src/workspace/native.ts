@@ -36,7 +36,6 @@ export interface NativeApi {
   /** Bounded parse cache (absent in an older native module, which then parses every request afresh). */
   AstCache?: new (maxEntries: number, maxBytes: number) => AstCacheHandle;
   RegexSearch: new (pattern: string, caseInsensitive: boolean) => { scan(text: string, max: number): string };
-  AgentEngine: new (path: string, identity: string) => AgentEngineHandle;
   /** Matcher of an agent's path policy (absent in an older native module: a call that carries a policy is refused). */
   PathPolicy?: PathMatcherFactory;
   MemoryStore: new (path: string, identity: string) => { call(method: string, argsJson: string, principal: string): string; close(): void };
@@ -51,15 +50,6 @@ export interface AstCacheHandle {
   rewrite(language: string, source: string, pattern: string, replacement: string, maxResults: number, path?: string): string;
   stats(): string;
   reset(): void;
-}
-
-/** One workspace's conversation-task engine (the NAPI AgentEngine). */
-export interface AgentEngineHandle {
-  call(method: string, argsJson: string, principal: string): string;
-  bind(generation: number): void;
-  fenceAll(): void;
-  readiness(): string;
-  close(): void;
 }
 
 export interface NativeLoadResult {

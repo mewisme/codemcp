@@ -10,7 +10,6 @@ import { ProposalStore } from "../src/workspace/edit.js";
 import { ExperimentStore } from "../src/workspace/experiment.js";
 import { nodeFileAccess } from "../src/workspace/files-node.js";
 import { CommitPlanStore } from "../src/workspace/gitops.js";
-import type { AgentEngineHandle } from "../src/workspace/native.js";
 import { ProcessSupervisor } from "../src/workspace/processes.js";
 import type { Termination, retryTermination } from "../src/workspace/proctree.js";
 import { ReviewStore } from "../src/workspace/review.js";
@@ -22,7 +21,7 @@ type Res = { kind: string; id: string; state: string; cancel: string; proof?: st
 
 const editor = fakeEditor(new Map());
 const env = (tool: string, args: Record<string, unknown>, generation = 1): ExecutionEnvelope => ({ requestId: "r", operationId: "op", callerId: "ui-operations", windowInstanceId: "w", workspaceIdentity: "ws", activationGeneration: generation, tool, category: CATALOG[tool]!.category, args, deadlineUnixMs: Date.now() + 60_000 });
-const ctxOf = (processes: ProcessSupervisor, agents: () => AgentEngineHandle | undefined = () => undefined): ToolCtx => ({ files: nodeFileAccess(new Map()), editor, roots: [], signal: new AbortController().signal, memory: () => undefined, context: new ContextCache(), agents, home: undefined, proposals: new ProposalStore(), changes: new ChangeJournal(), drafts: new GitDraftStore(), commitPlans: new CommitPlanStore(), reviews: new ReviewStore(), experiments: new ExperimentStore(), processes, debug: new DebugRegistry(editor.debug) });
+const ctxOf = (processes: ProcessSupervisor): ToolCtx => ({ files: nodeFileAccess(new Map()), editor, roots: [], signal: new AbortController().signal, memory: () => undefined, context: new ContextCache(), home: undefined, proposals: new ProposalStore(), changes: new ChangeJournal(), drafts: new GitDraftStore(), commitPlans: new CommitPlanStore(), reviews: new ReviewStore(), experiments: new ExperimentStore(), processes, debug: new DebugRegistry(editor.debug) });
 const call = async (ctx: ToolCtx, tool: string, args: Record<string, unknown>, generation = 1): Promise<Record<string, unknown>> => (await CATALOG[tool]!.run(args, ctx, env(tool, args, generation))).structuredContent as Record<string, unknown>;
 const callerEnv: ExecutionEnvelope = { ...env("process_start", {}), callerId: "agent-1" };
 const opts = { kind: "process" as const, command: "x", cwd: ".", timeoutMs: 60_000, terminal: undefined };
@@ -72,17 +71,5 @@ describe("operations: unproven process ends", () => {
     expect(await call(ctx, "operations_stop", { kind: "process", id: r.id, acknowledged: true })).toMatchObject({ confirmed: false, proof: "unknown", reconciled: true });
     expect(((await call(ctx, "operations_snapshot", {}))["resources"] as Res[]).some((x) => x.id === r.id)).toBe(false);
     await expect(call(ctx, "operations_stop", { kind: "process", id: r.id, acknowledged: true })).rejects.toMatchObject({ code: "InvalidRequest" });
-  });
-});
-
-describe("operations: uncertain chat tasks", () => {
-  const agent = { agentId: "a1", provider: "p", state: "uncertain", controller: "alice", generation: 1, createdAtUnixMs: 1, updatedAtUnixMs: 2 };
-  const engine: AgentEngineHandle = { call: (method) => (method === "monitor" ? JSON.stringify({ agents: [agent] }) : "{}"), bind() {}, fenceAll() {}, readiness: () => "ready", close() {} };
-
-  it("are listed as unknown blockers and a stop does not confirm them", async () => {
-    const ctx = ctxOf(new ProcessSupervisor(), () => engine);
-    const listed = ((await call(ctx, "operations_snapshot", {}))["resources"] as Res[]).find((x) => x.id === "a1");
-    expect(listed).toMatchObject({ kind: "chat_task", state: "unknown", cancel: "unknown", proof: "unknown" });
-    expect(await call(ctx, "operations_stop", { kind: "chat_task", id: "a1" })).toMatchObject({ state: "unknown", confirmed: false, proof: "unknown" });
   });
 });

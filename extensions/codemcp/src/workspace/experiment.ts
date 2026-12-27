@@ -16,7 +16,7 @@ import type { ProcessRecord } from "./processes.js";
 type Args = Record<string, unknown>;
 const result = (structured: Record<string, unknown>, summary: string): ToolResult => ({ content: [{ type: "text", text: summary }], structuredContent: structured });
 
-/** The isolated-copy primitives of the native module (shared with isolated agents). */
+/** The isolated-copy primitives of the native module. */
 export interface IsolationApi {
   create(root: string, scratch: string, id: string): { path: string; baseSha: string; baselineTree: string; notes: string[] };
   reset(path: string, scratch: string, baselineTree: string): void;

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { SETTINGS_FORMS, settingsBlocks } from "../src/ui/presentation/settings-page.js";
 import { freshView, pageOf } from "../src/ui/presentation/pages.js";
 import type { ResolvedForm } from "../src/ui/forms/types.js";
-import { snap, state, task } from "./support/ui-state.js";
+import { snap, state } from "./support/ui-state.js";
 
 const form = (formId: string, title: string): ResolvedForm => ({
   formId, title, schemaVersion: 1, revision: "0".repeat(16), canSave: true,
@@ -58,7 +58,6 @@ describe("Unified Webview layouts", () => {
     const rows = blocks.flatMap((b) => (b.t === "rows" ? b.items : [])).filter((r) => r.go?.action === "ui.connections.tab");
     const cards = blocks.filter((b) => b.t === "card");
     expect(rows.length + cards.length).toBe(4);
-    expect(blocks.some((b) => b.t === "buttons" && b.items.some((x) => x.route === "backends"))).toBe(true);
   });
   it("opens a refused credential in place, with updating it as the one primary action and the tunnels kept apart", () => {
     const st = state({ snapshot: snap({ openai: { enabled: true, hasCredential: true, tunnelId: "tunnel_demo", state: "authFailed" } }) });
@@ -69,17 +68,6 @@ describe("Unified Webview layouts", () => {
     expect(JSON.stringify(blocks)).toContain("1 remote connection needs attention.");
     expect(blocks.filter((b) => b.t === "card")).toHaveLength(1);
   });
-  it("preserves long task titles in list and selected detail", () => {
-    const title = "Task: " + "review the complete workspace context ".repeat(16);
-    const blocks = pageOf("agents", state({ agents: [task({ promptPreview: title })] }), freshView()).blocks;
-    const split = blocks.find((b) => b.t === "split");
-    expect(split?.t).toBe("split");
-    if (split?.t !== "split") return;
-    const list = split.primary.find((b) => b.t === "rows");
-    // The list row may shorten a very long title; the selected detail carries it in full.
-    expect(title.startsWith((list?.t === "rows" ? list.items[0]?.title ?? "" : "").replace(/…$/, ""))).toBe(true);
-    expect(split.detail.find((b) => b.t === "heading")).toMatchObject({ text: expect.stringContaining("review the complete workspace context") });
-  });
   it("lists Diagnostics checks as status rows that unfold, and never counts an unconfigured service as a failure", () => {
     const blocks = pageOf("diagnostics", state(), freshView()).blocks;
     const rows = blocks.flatMap((b) => (b.t === "rows" ? b.items : []));
@@ -89,13 +77,5 @@ describe("Unified Webview layouts", () => {
     expect(unconfigured.length).toBeGreaterThan(0);
     expect(unconfigured.every((r) => r.status?.tone === "neutral")).toBe(true);
     expect(rows.some((r) => r.id.startsWith("failure."))).toBe(false);
-  });
-  it("keeps chat tasks and selected details together in a responsive split model", () => {
-    const page = pageOf("agents", state({ agents: [task({ agentId: "a" })] }), freshView());
-    const split = page.blocks.find((b) => b.t === "split");
-    expect(split?.t).toBe("split");
-    if (split?.t !== "split") return;
-    expect(split.primary.some((b) => b.t === "rows")).toBe(true);
-    expect(split.detail.some((b) => b.t === "card")).toBe(true);
   });
 });

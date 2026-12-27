@@ -3,16 +3,14 @@
 // row only navigates, it never changes anything. The page receives `view`; the commands behind its action keys stay here.
 import { t } from "../../i18n.js";
 import type { UiState } from "../models.js";
-import { agentSummaries, agentsAvailability, approvalsWaiting, browserSummary, gatewaySummary, modeWords, operationsView, policyView, accountSummaries, workspaceSummary, type AgentSummary, type Summary } from "./selectors.js";
+import { approvalsWaiting, browserSummary, gatewaySummary, modeWords, operationsView, policyView, workspaceSummary } from "./selectors.js";
 import type { Route } from "./actions.js";
-import { plain, truncate } from "./copy.js";
-import { managedView } from "./managed-page.js";
+import { plain } from "./copy.js";
+import { readinessBadge, subagentHead } from "./subagent-page.js";
 import { noAuthRisk } from "../oauth.js";
-import { decodeSidebarMessage, type SidebarAction, type SidebarGroup, type SidebarRow, type SidebarView } from "./sidebar-protocol.js";
+import { decodeSidebarMessage, type SidebarAction, type SidebarRow, type SidebarView } from "./sidebar-protocol.js";
 
 export const OPEN_CC = "codemcp.controlCenter.open";
-/** Task rows shown before the rest is left to the Control Center. */
-export const MAX_TASK_ROWS = 25;
 
 export interface SidebarCommand { command: string; args: unknown[] }
 export interface SidebarModel {
@@ -27,7 +25,7 @@ type Act = (owner: string, slug: string, command: string, label: string, icon: s
 
 const at = (show: NonNullable<SidebarAction["show"]>, a: SidebarAction): SidebarAction => ({ ...a, show });
 
-function row(act: Act, base: Pick<SidebarRow, "id" | "kind" | "ref" | "title" | "status" | "meta" | "tooltip" | "icon" | "tone" | "lead" | "quiet">, route: Route, target?: string, buttons: SidebarAction[] = [], menu: SidebarAction[] = []): SidebarRow {
+function row(act: Act, base: Pick<SidebarRow, "id" | "kind" | "title" | "status" | "tooltip" | "icon" | "tone" | "lead" | "quiet">, route: Route, target?: string, buttons: SidebarAction[] = [], menu: SidebarAction[] = []): SidebarRow {
   const openAction = act(base.id, "open", OPEN_CC, t("ui.sidebar.open_in_control_center"), "go-to-file", { args: target ? [route, target] : [route] });
   return { ...base, open: openAction.key, buttons, menu: [...menu, openAction], menuLabel: t("ui.sidebar.more_actions_for", { name: base.title }) };
 }
@@ -69,10 +67,10 @@ function workspaceRows(st: UiState, act: Act): SidebarRow[] {
     act("ws.connections", "copyUrl", "codemcp.oauth.copyUrl", t("ui.sidebar.copy_oauth_url"), "link"),
   ]));
 
-  const backends = backendsFact(st);
-  if (backends) rows.push(row(act, { id: "ws.managed", kind: "fact", title: t("presentation.sidebar.backends"), ...backends }, "managed", undefined, [], [
-    act("ws.managed", "show", "codemcp.managed.showAgents", t("ui.sidebar.show_managed_agents"), "robot"),
-  ]));
+  const sub = readinessBadge(st);
+  const busy = subagentHead(st).note;
+  const subagentTitle = t("presentation.pages.subagent");
+  rows.push(row(act, { id: "ws.subagent", kind: "fact", title: subagentTitle, status: (st.subagent?.running ?? 0) > 0 ? t("common.running_running", { running: st.subagent!.running }) : sub.label, tooltip: tip(subagentTitle, sub.label, busy), icon: sub.icon, tone: sub.tone }, "subagent"));
 
   const pv = policyView(st);
   const full = pv.state === "ready" && pv.fullControl;
@@ -100,6 +98,12 @@ function workspaceRows(st: UiState, act: Act): SidebarRow[] {
     const base = ops.state === "loading" ? t("common.checking") : t("common.not_available");
     rows.push(row(act, { id: "ws.operations", kind: "fact", title: t("common.operations"), status: waiting > 0 ? `${base} · ${t("common.approvals_waiting", { count: waiting })}` : base, tooltip: why, icon: waiting > 0 ? "bell" : "pulse", tone: waiting > 0 ? "warn" : "neutral" }, "operations", waiting > 0 ? "approvals" : undefined));
   }
+
+  const b = browserSummary(st);
+  rows.push(row(act, { id: "browser", kind: "fact", title: b.title, status: b.status, tooltip: tip(b.title, b.status, b.detail), icon: b.tone === "ok" ? "pass" : b.tone === "neutral" ? "circle-outline" : "warning", tone: b.tone }, "browser", undefined, [], [
+    act("browser", "test", "codemcp.browser.test", t("ui.sidebar.test_browser"), "beaker"),
+    act("browser", "closeAll", "codemcp.browser.closeAll", t("ui.sidebar.close_all_sessions"), "close-all", { danger: true }),
+  ]));
   return rows;
 }
 
@@ -120,99 +124,6 @@ function authFact(st: UiState): Fact {
   const status = waiting > 0 ? `${value} · ${t("common.approvals_waiting", { count: waiting })}` : value;
   const detail = [!p.requireAuth ? noAuthRisk() : "", waiting > 0 ? t("presentation.oauth_page.oauth_connections_are_waiting_for_your", { count: waiting }) : ""].filter(Boolean).join(" ");
   return { status, tooltip: tip(title, value, detail || undefined), icon: waiting > 0 ? "bell" : "warning", tone: open || waiting > 0 ? "warn" : "neutral" };
-}
-
-/** Ready backends among the enabled ones, as one value; no row before the gateway reported them. */
-function backendsFact(st: UiState): Fact | undefined {
-  const v = managedView(st);
-  const s = v.status;
-  if (!s || s.backends.length === 0) return undefined;
-  const on = s.backends.filter((b) => b.enabled);
-  const ready = on.filter((b) => b.ready).length;
-  const status = on.length === 0 ? t("common.off") : t("presentation.sidebar.backends_ready", { ready, total: on.length });
-  const tooltip = [t("presentation.managed_page.managed_agents_2", { label: v.badge.label }), on.length > 0 ? t("presentation.managed_page.running_queued_in_total_2", { running: s.agents.running, queued: s.agents.queued, total: s.agents.total }) : ""].filter(Boolean).join("\n");
-  if (on.length === 0) return { status, tooltip, icon: "circle-outline", tone: "neutral" };
-  return ready < on.length ? { status, tooltip, icon: "warning", tone: "warn" } : { status, tooltip, icon: "pass", tone: "ok" };
-}
-
-function taskRow(a: AgentSummary, act: Act): SidebarRow {
-  const id = `agent.${a.agentId}`;
-  const agent = (command: string, label: string, icon: string, danger?: boolean): SidebarAction => act(id, command, `codemcp.agent.${command}`, label, icon, { args: [a.agentId], ...(danger ? { danger } : {}) });
-  const can = (action: string): boolean => a.actions.some((x) => x.action === action);
-  const openChat = can("agent.openChat") ? agent("openChat", t("presentation.selectors.open_chat"), "comment-discussion") : undefined;
-  const paste = can("agent.pasteReply") ? agent("pasteReply", t("presentation.selectors.paste_reply"), "arrow-down") : undefined;
-  const revive = can("agent.revive") ? agent("revive", t("presentation.selectors.start_again"), "debug-restart") : undefined;
-  const copy = a.group === "needs" ? agent("copyPrompt", t("presentation.selectors.copy_prompt"), "copy") : undefined;
-  const result = a.hasResult ? agent("viewResult", t("presentation.selectors.view_result"), "eye") : undefined;
-  const cancel = can("agent.cancel") ? agent("cancel", t("common.cancel_task"), "stop-circle", true) : undefined;
-  // The primary next step: what the task waits for, else starting it again, else reading what came back.
-  const first = a.actions[0];
-  const login = a.group === "needs" && first?.action === "account.login" ? act(id, "login", "codemcp.account.login", first.label, "sign-in", { args: [a.provider] }) : undefined;
-  const primary = login ?? (a.group === "needs" ? (first?.action === "agent.pasteReply" ? paste : openChat) : (revive ?? result));
-  const attempt = a.attempt > 1 ? t("presentation.sidebar.attempt_attempt", { attempt: a.attempt }) : "";
-  const meta = [a.providerName, attempt].filter(Boolean).join(" · ");
-  const menu = [login, openChat, paste, revive, copy, result, cancel].filter((x): x is SidebarAction => x !== undefined);
-  return row(act, {
-    id, kind: "item", ref: a.agentId, title: truncate(a.purpose, 120), status: a.status, meta,
-    tooltip: `${a.purpose}\n${a.status} · ${meta}${a.mode ? ` · ${a.mode}` : ""}${a.detail ? `\n${a.detail}` : ""}`,
-    icon: a.icon, tone: a.tone,
-  }, "agents", a.agentId, primary ? [at(a.group === "needs" || a.group === "blocked" ? "inline" : "hover", primary)] : [], menu);
-}
-
-function taskSection(st: UiState, act: Act): SidebarView["tasks"] {
-  const title = t("ui.sidebar.chat_tasks");
-  const av = agentsAvailability(st);
-  if (av.state === "unavailable") {
-    return { title, groups: [], notice: { title: t("presentation.sidebar.chat_tasks_unavailable"), text: plain(av.reason ?? "", 160), icon: "warning", tone: "warn", action: act("ag.unavailable", "open", OPEN_CC, t("common.open_diagnostics"), "pulse", { args: ["agents"] }) } };
-  }
-  if (av.state === "empty" || !st.agents) {
-    return { title, groups: [], help: act("ag.how", "open", OPEN_CC, t("presentation.sidebar.how_chat_tasks_work"), "question", { args: ["agents"] }), notice: { title: t("common.no_chat_tasks_yet"), text: "", icon: "comment-discussion", tone: "neutral" } };
-  }
-  const all = agentSummaries(st.agents, st.now);
-  const shown = all.slice(0, MAX_TASK_ROWS);
-  const group = (id: SidebarGroup["id"], name: string, fits: (a: AgentSummary) => boolean): SidebarGroup => ({ id, title: name, rows: shown.filter(fits).map((a) => taskRow(a, act)) });
-  const groups = [
-    group("attention", t("ui.sidebar.needs_attention"), (a) => a.group === "needs" || a.group === "blocked"),
-    group("active", t("ui.sidebar.active"), (a) => a.group === "active"),
-    group("recent", t("ui.sidebar.recent"), (a) => a.group === "finished"),
-  ].filter((g) => g.rows.length > 0);
-  if (all.length <= MAX_TASK_ROWS) return { title, groups };
-  return { title, groups, more: act("ag.more", "open", OPEN_CC, t("presentation.sidebar.more_in_the_control_center", { value: all.length - MAX_TASK_ROWS }), "ellipsis", { args: ["agents"] }) };
-}
-
-function accountRow(p: Summary, act: Act): SidebarRow {
-  const ref = p.id.slice("account.".length);
-  const account = (slug: "login" | "done" | "verify" | "disconnect" | "forget", label: string, icon: string, danger?: boolean): SidebarAction => act(p.id, slug, `codemcp.account.${slug}`, label, icon, { args: [ref], ...(danger ? { danger } : {}) });
-  const tab = p.actions.some((a) => a.action === "account.done");
-  // An account is "known" once the gateway reported it: not merely absent, and not a placeholder for an unreachable gateway.
-  const known = p.health !== "notConfigured" && !(p.health === "degraded" && p.status === t("presentation.selectors.gateway_unavailable"));
-  const menu = [
-    ...(p.health === "notConfigured" ? [account("login", t("presentation.copy.sign_in"), "sign-in")] : []),
-    ...(tab ? [account("done", t("presentation.copy.done_signing_in"), "check")] : []),
-    ...(known ? [
-      account("verify", t("presentation.copy.check_sign_in"), "verified"),
-      account("login", t("presentation.selectors.sign_in_again"), "sign-in"),
-      account("disconnect", t("ui.sidebar.disconnect"), "debug-disconnect", true),
-      account("forget", t("ui.sidebar.forget_sign_in_data"), "trash", true),
-    ] : []),
-  ];
-  const first = p.actions[0];
-  const step = first?.primary === true && (first.action === "account.login" || first.action === "account.done" || first.action === "account.verify")
-    ? account(first.action.slice("account.".length) as "login" | "done" | "verify", first.label, first.icon ?? "arrow-right")
-    : undefined;
-  // "Check sign-in" already says the sign-in needs checking; only a failure is also worded.
-  return row(act, { id: p.id, kind: "fact", ref, title: p.title, status: p.status, ...(step && p.tone !== "error" ? { quiet: true as const } : {}), lead: "globe", tooltip: tip(p.title, p.status, p.detail), icon: p.icon, tone: p.tone }, "backends", ref, step ? [at("inline", step)] : [], menu);
-}
-
-function accountRows(st: UiState, act: Act): SidebarRow[] {
-  const rows = accountSummaries(st).map((p) => accountRow(p, act));
-  const b = browserSummary(st);
-  const closeAll = act("browser", "closeAll", "codemcp.browser.closeAll", t("ui.sidebar.close_all_sessions"), "close-all", { danger: true });
-  rows.push(row(act, { id: "browser", kind: "fact", title: b.title, status: b.status, lead: "monitor", tooltip: tip(b.title, b.status, b.detail), icon: b.tone === "ok" ? "pass" : b.tone === "neutral" ? "circle-outline" : "warning", tone: b.tone }, "browser", undefined, [], [
-    act("browser", "test", "codemcp.browser.test", t("ui.sidebar.test_browser"), "beaker"),
-    closeAll,
-  ]));
-  return rows;
 }
 
 export function sidebarModel(st: UiState): SidebarModel {
@@ -240,13 +151,10 @@ export function sidebarModel(st: UiState): SidebarModel {
     menuLabel: t("ui.sidebar.more_actions"),
   };
   const workspace = { title: t("ui.sidebar.workspace"), rows: workspaceRows(st, act) };
-  const tasks = taskSection(st, act);
-  const accounts = { title: t("ui.sidebar.accounts"), rows: accountRows(st, act) };
   const current = workspace.rows[0]!;
-  const needs = st.agents ? agentSummaries(st.agents, st.now).filter((a) => a.group === "needs").length : 0;
   const waiting = approvalsWaiting(st);
-  const announcement = [`${current.title}: ${current.status}`, ...(needs > 0 ? [t("presentation.selectors.chat_tasks_need_you", { count: needs })] : []), ...(waiting > 0 ? [t("common.approvals_waiting", { count: waiting })] : [])].join(". ");
-  return { view: { header, workspace, tasks, accounts, announcement }, commands };
+  const announcement = [`${current.title}: ${current.status}`, ...(waiting > 0 ? [t("common.approvals_waiting", { count: waiting })] : [])].join(". ");
+  return { view: { header, workspace, announcement }, commands };
 }
 
 /** What a message from the page runs, or nothing: only an action key of the model posted last is honoured. */
@@ -255,16 +163,8 @@ export function resolveSidebarAction(model: SidebarModel | undefined, raw: unkno
   return m?.type === "action" ? model?.commands.get(m.key) : undefined;
 }
 
-export type SidebarSection = "workspace" | "agents" | "accounts";
-
-/** One section with its keys resolved to commands: what the test hooks report. */
-export function inspectSection(model: SidebarModel, section: SidebarSection) {
+/** The rows with their keys resolved to commands: what the test hooks report. */
+export function inspectSidebar(model: SidebarModel) {
   const run = (a: SidebarAction) => ({ label: a.label, ...model.commands.get(a.key)! });
-  const inspect = (r: SidebarRow) => ({ id: r.id, ...(r.ref !== undefined ? { ref: r.ref } : {}), label: r.title, description: r.status, icon: r.icon, command: model.commands.get(r.open)!, buttons: r.buttons.map(run), menu: r.menu.map(run) });
-  const v = model.view;
-  if (section === "workspace") return v.workspace.rows.map(inspect);
-  if (section === "accounts") return v.accounts.rows.map(inspect);
-  const notice = v.tasks.notice;
-  if (notice) return [{ id: "ag.notice", label: notice.title, description: notice.text, buttons: notice.action ? [run(notice.action)] : [], menu: [] }];
-  return v.tasks.groups.flatMap((g) => g.rows.map(inspect));
+  return model.view.workspace.rows.map((r) => ({ id: r.id, label: r.title, description: r.status, icon: r.icon, command: model.commands.get(r.open)!, buttons: r.buttons.map(run), menu: r.menu.map(run) }));
 }

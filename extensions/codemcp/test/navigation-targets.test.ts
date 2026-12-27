@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { activityOf } from "../src/ui/presentation/activity-status.js";
 import type { Row } from "../src/ui/presentation/blocks.js";
 import { freshView, pageOf } from "../src/ui/presentation/pages.js";
-import { sidebarModel, inspectSection } from "../src/ui/presentation/sidebar.js";
+import { sidebarModel, inspectSidebar } from "../src/ui/presentation/sidebar.js";
 import { diagnostics } from "../src/ui/presentation/system-pages.js";
 import type { UiState } from "../src/ui/models.js";
 import { snap, state } from "./support/ui-state.js";
@@ -35,8 +35,8 @@ describe("deep links", () => {
   it("opens the sidebar Authentication row on the requests when one waits", () => {
     const openArgs = (pendingConsents: number) => {
       const model = sidebarModel(state({ oauth: { pendingConsents } as never }));
-      const row = inspectSection(model, "workspace").find((r) => r.id === "ws.connections")!;
-      return (row as Extract<typeof row, { command: unknown }>).command.args;
+      const row = inspectSidebar(model).find((r) => r.id === "ws.connections")!;
+      return row.command.args;
     };
     expect(openArgs(1)).toEqual(["authentication", "requests"]);
     expect(openArgs(0)).toEqual(["authentication"]);

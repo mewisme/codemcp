@@ -1,12 +1,12 @@
 // The real endpoint adapters follow the endpoint list: a draft of something deleted is dropped, so it cannot be written to a later
 // object that takes the same id. A failed read's banner leaves only with a good read, and takes no other banner with it.
 import { describe, expect, it, vi } from "vitest";
-import { parseEndpoints } from "../src/ui/backends.js";
-import type { BackendsFlowDeps } from "../src/ui/backends-flow.js";
+import { parseEndpoints } from "../src/ui/model-api.js";
+import type { ModelApiFlowDeps } from "../src/ui/model-api-flow.js";
 import { createModelAdapter } from "../src/ui/editors/kinds/model.js";
 import { createProfileAdapter } from "../src/ui/editors/kinds/profile.js";
 import type { EditorState, EditorTarget } from "../src/ui/editors/protocol.js";
-import { ENDPOINT, ENDPOINTS } from "./support/backends.js";
+import { ENDPOINT, ENDPOINTS } from "./support/model-api.js";
 import { edit, rig as fakeRig, tab } from "./support/editors.js";
 import { state } from "./support/ui-state.js";
 
@@ -21,7 +21,7 @@ function rig() {
     state: () => state({ endpoints: parseEndpoints({ ...ENDPOINTS, endpoints }) }),
     credentials: { saved: () => new Set<string>() },
     watch: (listener: () => void) => { listeners.add(listener); return { dispose: () => { listeners.delete(listener); } }; },
-  } as unknown as BackendsFlowDeps & { watch(listener: () => void): { dispose(): void } };
+  } as unknown as ModelApiFlowDeps & { watch(listener: () => void): { dispose(): void } };
   const base = fakeRig();
   base.service.register(createModelAdapter(deps));
   base.service.register(createProfileAdapter({ ...deps, openGateway: async () => undefined }));

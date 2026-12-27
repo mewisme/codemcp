@@ -47,11 +47,11 @@ describe("the header's status chip", () => {
 describe("find a page matching", () => {
   const entries: FindEntry[] = [
     { id: "permissions", group: "access", trail: ["Truy cập"], title: "Quyền", text: "", route: "permissions" },
-    { id: "backends.endpoints", group: "integrations", trail: ["Integrations", "Agent backends"], title: "Models", text: "", route: "backends" },
+    { id: "subagent.models", group: "work", trail: ["Work", "Subagent"], title: "Models", text: "", route: "subagent" },
   ];
   it("ignores case and marks, and matches the breadcrumb", () => {
     expect(searchPages(entries, "quyen").map((e) => e.id)).toEqual(["permissions"]);
-    expect(searchPages(entries, "agent back").map((e) => e.id)).toEqual(["backends.endpoints"]);
+    expect(searchPages(entries, "work sub").map((e) => e.id)).toEqual(["subagent.models"]);
     expect(searchPages(entries, "  ")).toEqual([]);
   });
 });

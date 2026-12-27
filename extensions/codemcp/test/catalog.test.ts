@@ -42,7 +42,7 @@ const proposals = new ProposalStore();
 let fetchGrammar: GrammarFetch | undefined;
 const processes = new ProcessSupervisor();
 const debug = new DebugRegistry(editor.debug);
-const ctx = (): ToolCtx => ({ files, editor, roots, signal: ac.signal, memory: () => undefined, context: new ContextCache(), proposals, changes: new ChangeJournal(), drafts: new GitDraftStore(), commitPlans: new CommitPlanStore(), reviews: new ReviewStore(), experiments: new ExperimentStore(), processes, debug, agents: () => undefined, home: undefined, regex: nativeApi ? (p, ci) => new nativeApi.RegexSearch(p, ci) : undefined, ast: astOf(nativeApi), edit: editOf(nativeApi), grammarFetch: () => fetchGrammar });
+const ctx = (): ToolCtx => ({ files, editor, roots, signal: ac.signal, memory: () => undefined, context: new ContextCache(), proposals, changes: new ChangeJournal(), drafts: new GitDraftStore(), commitPlans: new CommitPlanStore(), reviews: new ReviewStore(), experiments: new ExperimentStore(), processes, debug, home: undefined, regex: nativeApi ? (p, ci) => new nativeApi.RegexSearch(p, ci) : undefined, ast: astOf(nativeApi), edit: editOf(nativeApi), grammarFetch: () => fetchGrammar });
 const env = (tool: string, category: ExecutionEnvelope["category"], args: Record<string, unknown>): ExecutionEnvelope => ({ requestId: "r", operationId: "o", callerId: "c", windowInstanceId: "w", workspaceIdentity: "ws", activationGeneration: 1, tool, category, args, deadlineUnixMs: Date.now() + 60_000 });
 const run = (tool: string, args: Record<string, unknown>) => CATALOG[tool]!.run(args, ctx(), env(tool, CATALOG[tool]!.category, args));
 const sc = (r: Awaited<ReturnType<typeof run>>) => r.structuredContent;
@@ -673,15 +673,14 @@ describe("catalogue parity", () => {
   it("the host implements exactly the tools the gateway advertises (and vice versa)", () => {
     const rs = readFileSync(join(__dirname, "../../../crates/gateway/src/tools.rs"), "utf8");
     // browser_* tools run inside the gateway (the browser is on the local desktop), so the workspace host never implements them
-    // agent_claim, agent_checkpoint, agent_reasoning and agent_complete are the managed child lifecycle tools, and agent_fanout is the advisory
-    // capacity tool: they run inside the gateway too
-    const gatewayLocal = (n: string): boolean => n.startsWith("browser_") || ["agent_claim", "agent_checkpoint", "agent_reasoning", "agent_complete", "agent_fanout", "plan_mode_enter"].includes(n);
+    // subagent runs live in the gateway too
+    const gatewayLocal = (n: string): boolean => n.startsWith("browser_") || n.startsWith("subagent_") || n === "plan_mode_enter";
     // The work plan tools are defined in plan_tools.rs (plan_mode_enter is answered by the gateway itself)
     const planRs = readFileSync(join(__dirname, "../../../crates/gateway/src/plan_tools.rs"), "utf8");
     const planDefs = [...planRs.matchAll(/def\(\s*"(plan_[a-z_]+)",\s*"[^"]*",\s*Category::(\w+),/g)].map((m) => [m[1]!, m[2]!.toLowerCase()] as const);
     const advertised = [...rs.matchAll(/^\s+name: "([a-z_]+)"\.into\(\),/gm)].map((m) => m[1]!).concat(planDefs.map(([n]) => n)).filter((n) => !gatewayLocal(n));
-    // agent_task_* are internal operations the gateway routes for the Tasks extension; they are not advertised tools
-    const internal = ["agent_task_get", "agent_task_update", "agent_task_cancel", "operations_snapshot", "operations_stop"];
+    // the trusted UI's own operations; they are not advertised tools
+    const internal = ["operations_snapshot", "operations_stop"];
     const implemented = ["workspace_info", ...Object.keys(CATALOG).filter((n) => !internal.includes(n))];
     expect(implemented.sort()).toEqual(advertised.sort());
     const categories = [...rs.matchAll(/name: "([a-z_]+)"\.into\(\),[\s\S]*?category: Category::(\w+),/g)].map((m) => [m[1]!, m[2]!.toLowerCase()] as const).concat(planDefs);

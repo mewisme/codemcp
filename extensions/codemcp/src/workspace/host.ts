@@ -8,7 +8,6 @@ import { CATALOG, type MemoryHandle, type ToolCtx } from "./catalog.js";
 import { callPlan, requirePlans, type PlanHandle } from "./plans.js";
 import { assertPathClass, confineToolCtx } from "./pathpolicy.js";
 import { assertRootBinding, rootIndexOf } from "./roots.js";
-import type { AgentEngineHandle } from "./native.js";
 import { ContextCache, buildContext, scanMemoryRules, type SourceId } from "./context.js";
 import { discoverSkills } from "./skills.js";
 import { narrowed, parseEffective, type EffectiveContext } from "./capabilities/effective.js";
@@ -91,8 +90,6 @@ export interface HostDeps {
   memory(identity: string): MemoryHandle | undefined;
   /** Opens a workspace's plan database; undefined when the native module is unavailable. */
   plans?(identity: string): PlanHandle | undefined;
-  /** Agent engines per workspace identity. `fenceAll` stops every running agent (lease change or deactivation). */
-  agents: { open(identity: string): AgentEngineHandle | undefined; fenceAll(): void };
   /** Private directory for isolated copies (experiments); undefined disables them. */
   scratch?: string | undefined;
   /** Home directory of this host (personal skills). */
@@ -228,8 +225,6 @@ export class WorkspaceHost {
           return this.reply(okResponse(req, this.id(), this.memoryCall(req.payload)));
         case "plans.call":
           return this.reply(okResponse(req, this.id(), this.plansCall(req.payload)));
-        case "agents.monitor":
-          return this.reply(okResponse(req, this.id(), this.agentsMonitor(req.payload)));
         case "inspect.subject":
           return this.reply(okResponse(req, this.id(), await this.inspectSubject(req.payload)));
         case "inspect.approvalPreview":
@@ -314,42 +309,6 @@ export class WorkspaceHost {
     const handle = requirePlans((id) => this.deps.plans?.(id), identity);
     const args = typeof p["args"] === "object" && p["args"] !== null ? (p["args"] as Record<string, unknown>) : {};
     return callPlan(handle, method, args, "editor-user", "user");
-  }
-
-  /**
-   * The editor user's view of every task (all controllers) and the user-only operations on them: cancel, revive as a new
-   * conversation, read what has to be sent, hand back the reply, report where the person is. None of these is an MCP path.
-   */
-  private agentsMonitor(p: Record<string, unknown>): Record<string, unknown> {
-    const identity = p["identity"];
-    if (typeof identity !== "string") throw new ProtocolError("InvalidRequest", "invalid agents request");
-    const h = this.deps.agents.open(identity);
-    if (!h) throw new ProtocolError("UnsupportedCapability", "agents need the native module, which is unavailable");
-    const user = "editor-user";
-    const str = (k: string): string | undefined => (typeof p[k] === "string" ? p[k] : undefined);
-    try {
-      if (typeof p["generation"] === "number") h.bind(p["generation"]);
-      const cancel = str("cancel");
-      if (cancel) h.call("monitor_cancel", JSON.stringify({ agentId: cancel }), user);
-      const revive = str("revive");
-      if (revive) h.call("monitor_revive", JSON.stringify({ agentId: revive, message: p["message"] }), user);
-      const report = str("report");
-      if (report) h.call("monitor_report", JSON.stringify({ agentId: report, kind: p["kind"], chatMode: p["chatMode"] }), user);
-      const deliver = str("deliver");
-      if (deliver) h.call("monitor_deliver", JSON.stringify({ agentId: deliver, text: p["text"], chatMode: p["chatMode"] }), user);
-      const out = JSON.parse(h.call("monitor", "{}", user)) as Record<string, unknown>;
-      const prompt = str("prompt");
-      if (prompt) out["prompt"] = JSON.parse(h.call("monitor_prompt", JSON.stringify({ agentId: prompt }), user));
-      return out;
-    } catch (e) {
-      try {
-        const parsed = JSON.parse(e instanceof Error ? e.message : "") as { code?: string; message?: string };
-        if (typeof parsed.code === "string" && typeof parsed.message === "string") throw new ProtocolError(parsed.code as ProtocolError["code"], parsed.message);
-      } catch (inner) {
-        if (inner instanceof ProtocolError) throw inner;
-      }
-      throw new ProtocolError("Internal", "agent operation failed");
-    }
   }
 
   /**
@@ -582,7 +541,7 @@ export class WorkspaceHost {
     // Declared capability: only workspace_info works in an untrusted workspace.
     if (env.tool !== "workspace_info" && !this.deps.facts.isTrusted()) throw new ProtocolError("UntrustedWorkspace", "this workspace is not trusted; file, search, Git and command tools are disabled");
     // A call made by the code of an eval cell: its parent must be an eval call that runs here for the same window, workspace,
-    // activation and principal (and managed agent). It ends when its parent ends.
+    // activation and principal (and subagent run). It ends when its parent ends.
     let parentSignal: AbortSignal | undefined;
     if (env.parentOperationId !== undefined) {
       const parent = this.runningEnvs.get(env.parentOperationId);
@@ -619,7 +578,7 @@ export class WorkspaceHost {
   private toolCtx(signal: AbortSignal, env?: ExecutionEnvelope): ToolCtx {
     const roots = this.deps.facts.workspaceRoots();
     const editor = env === undefined ? this.deps.editor : journalled(this.deps.editor, this.deps.files, roots, this.changes, env, () => this.leaseIs(env));
-    const ctx: ToolCtx = { artifacts: this.artifacts, execLog: this.execLog, problems: this.problems, changes: this.changes, drafts: this.drafts, files: this.deps.files, editor, roots, signal, memory: (id) => this.deps.memory(id), plans: (id) => this.deps.plans?.(id), agents: (id) => this.deps.agents.open(id), context: env?.contextFilter ? new ContextCache() : this.cache, home: this.deps.home, capabilities: narrowed(this.capabilities, env?.contextFilter), capabilitiesEnabled: this.deps.capabilitiesEnabled?.(), regex: this.deps.native.api ? (p, ci) => new this.deps.native.api!.RegexSearch(p, ci) : undefined, ast: astOf(this.deps.native.api, this.parseCache()), edit: editOf(this.deps.native.api), minimize: minimizeOf(this.deps.native.api), proposals: this.proposals, processes: this.processes, shellWorker: this.deps.shellWorker, shellSessions: this.shellSessions, commitPlans: this.commitPlans, reviews: this.reviews, experiments: this.experiments, isolation: isolationOf(this.deps.native.api), scratch: this.deps.scratch, vcs: vcsOf(this.deps.native.api), grammarFetch: this.deps.grammarFetch, debug: this.debug, eval: this.deps.eval, assets: this.deps.assets, leaseIs: (e) => this.leaseIs(e), workspaceInfo: (e) => this.workspaceInfo(e), hostStatus: () => ({ trusted: this.deps.facts.isTrusted(), remoteName: this.deps.facts.remoteName, rows: hostCapabilities({ native: this.deps.native, trusted: this.deps.facts.isTrusted(), remoteName: this.deps.facts.remoteName, artifactsEnabled: this.deps.scratch !== undefined }) }) };
+    const ctx: ToolCtx = { artifacts: this.artifacts, execLog: this.execLog, problems: this.problems, changes: this.changes, drafts: this.drafts, files: this.deps.files, editor, roots, signal, memory: (id) => this.deps.memory(id), plans: (id) => this.deps.plans?.(id), context: env?.contextFilter ? new ContextCache() : this.cache, home: this.deps.home, capabilities: narrowed(this.capabilities, env?.contextFilter), capabilitiesEnabled: this.deps.capabilitiesEnabled?.(), regex: this.deps.native.api ? (p, ci) => new this.deps.native.api!.RegexSearch(p, ci) : undefined, ast: astOf(this.deps.native.api, this.parseCache()), edit: editOf(this.deps.native.api), minimize: minimizeOf(this.deps.native.api), proposals: this.proposals, processes: this.processes, shellWorker: this.deps.shellWorker, shellSessions: this.shellSessions, commitPlans: this.commitPlans, reviews: this.reviews, experiments: this.experiments, isolation: isolationOf(this.deps.native.api), scratch: this.deps.scratch, vcs: vcsOf(this.deps.native.api), grammarFetch: this.deps.grammarFetch, debug: this.debug, eval: this.deps.eval, assets: this.deps.assets, leaseIs: (e) => this.leaseIs(e), workspaceInfo: (e) => this.workspaceInfo(e), hostStatus: () => ({ trusted: this.deps.facts.isTrusted(), remoteName: this.deps.facts.remoteName, rows: hostCapabilities({ native: this.deps.native, trusted: this.deps.facts.isTrusted(), remoteName: this.deps.facts.remoteName, artifactsEnabled: this.deps.scratch !== undefined }) }) };
     return env === undefined ? ctx : confineToolCtx(ctx, env, this.deps.native.api?.PathPolicy, this.deps.facts.platform);
   }
 
@@ -741,7 +700,7 @@ export class WorkspaceHost {
 
   /**
    * The activation ended: aborts every running call, drops everything that belongs to it and stops what it started (processes,
-   * shell sessions, debug sessions, kernels, agents), then waits, within one bound, until all of it is demonstrably gone.
+   * shell sessions, debug sessions, kernels), then waits, within one bound, until all of it is demonstrably gone.
    * Never rejects: what is still there after the bound is reported as blockers and stays on record in its own store, so the
    * next drain looks at it again. One drain at a time; concurrent callers share it.
    */
@@ -785,7 +744,6 @@ export class WorkspaceHost {
     this.astCache?.reset(); // parses of the previous workspace are never reachable from the next one
     this.reviews.clear();
     this.experiments.clear();
-    this.deps.agents.fenceAll(); // agents belong to the generation that created them
     const [processes, debug] = await Promise.all([
       this.processes.clear(left()), // processes belong to the activation that started them
       this.debug.clear(left()), // debug sessions CodeMCP started end with the activation; the user's own are left alone

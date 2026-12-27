@@ -1,6 +1,6 @@
 // The fields of a custom gateway template: name, protocol and base URL. It holds no key.
 import type { GatewayDraft, GatewayPageData } from "@/ui/editors/kinds/gateway";
-import type { Family } from "@/ui/backends";
+import type { Family } from "@/ui/model-api";
 import { t } from "@/lib/i18n";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";

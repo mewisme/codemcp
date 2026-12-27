@@ -38,7 +38,7 @@ const editor = fakeEditor(open);
 const plans = new CommitPlanStore();
 const proposals = new ProposalStore();
 const processes = new ProcessSupervisor();
-const ctx = (): ToolCtx => ({ files: nodeFileAccess(open), editor, roots, signal: new AbortController().signal, memory: () => undefined, context: new ContextCache(), agents: () => undefined, home: undefined, proposals, changes: new ChangeJournal(), drafts: new GitDraftStore(), commitPlans: plans, reviews: new ReviewStore(), experiments: new ExperimentStore(), processes, debug: new DebugRegistry(editor.debug), vcs: vcsOf(native), edit: editOf(native) });
+const ctx = (): ToolCtx => ({ files: nodeFileAccess(open), editor, roots, signal: new AbortController().signal, memory: () => undefined, context: new ContextCache(), home: undefined, proposals, changes: new ChangeJournal(), drafts: new GitDraftStore(), commitPlans: plans, reviews: new ReviewStore(), experiments: new ExperimentStore(), processes, debug: new DebugRegistry(editor.debug), vcs: vcsOf(native), edit: editOf(native) });
 const env = (tool: string, caller = "alice", generation = 1): ExecutionEnvelope => ({ requestId: "r", operationId: "o", callerId: caller, windowInstanceId: "w", workspaceIdentity: "ws", activationGeneration: generation, tool, category: CATALOG[tool]!.category, args: {}, deadlineUnixMs: Date.now() + 120_000 });
 const run = (tool: string, args: Record<string, unknown>, caller = "alice", generation = 1) => CATALOG[tool]!.run(args, ctx(), { ...env(tool, caller, generation), args });
 const sc = (r: Awaited<ReturnType<typeof run>>) => r.structuredContent;

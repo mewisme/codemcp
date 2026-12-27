@@ -200,7 +200,6 @@ function overview(st: UiState): Block[] {
       { id: "connection-status", icon: "pulse", title: t("presentation.connections_page.connection_status"), text: t("presentation.connections_page.see_the_details_of_each_channel"), button: { label: t("presentation.connections_page.diagnose"), route: "diagnostics", link: true } },
     ] },
     ...mcpExposureBlocks(st.snapshot),
-    { t: "buttons", label: t("presentation.connections_page.related"), layout: "related", items: [{ label: t("presentation.connections_page.accounts"), icon: "account", route: "backends", link: true }] },
   ];
 }
 

@@ -1,6 +1,6 @@
 // The routing editor's facts, taken from the model endpoint list. Free of `vscode`.
 import { t } from "../../i18n.js";
-import { WORKLOADS, WORKLOAD_LABEL, type EndpointsState, type ModelEffort, type RefStatus, type Workload } from "../backends.js";
+import { WORKLOADS, WORKLOAD_LABEL, type EndpointsState, type ModelEffort, type RefStatus, type Workload } from "../model-api.js";
 import { sanitizeDiagnostic } from "@codemcp/protocol";
 import { routeKey, type EffortSupport, type RouteModel, type RouteRef } from "./draft.js";
 import type { RoutingView } from "./types.js";

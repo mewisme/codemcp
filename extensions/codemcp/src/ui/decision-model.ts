@@ -15,7 +15,7 @@ export type SectionView =
   | { kind: "facts"; facts: FactView[] }
   /** One paragraph; line breaks are kept. */
   | { kind: "text"; text: string }
-  | { kind: "managed"; heading: string; warning: string; facts: FactView[] }
+  | { kind: "subagent"; heading: string; warning: string; facts: FactView[] }
   /** Text the user must read in full: an exact command, arguments, or a diff (`+`/`-` lines are marked). */
   /** `label` names the block (heading then names the subject inside its card); `open` are previews linked beside the heading. */
   | { kind: "code"; heading: string; text: string; diff: boolean; /** Words that name the code's language, for highlighting only. */ language?: string; alert?: string; label?: string; open?: { previewId: string; label: string; title: string }[] }

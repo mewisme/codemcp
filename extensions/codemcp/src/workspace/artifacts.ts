@@ -13,7 +13,7 @@ import type { ToolResult } from "./files.js";
  * What is stored is exactly what the live output path produced: secrets were already masked by the stream masker, which
  * also covers a secret split across chunks. A page is never masked again from raw data because raw data is never kept.
  * Nothing is stored for output that fits inline. An artifact id is unguessable but is only a name: every read checks the
- * principal, the managed agent (when there is one) and the workspace activation, and every unknown, foreign, expired or stale id answers identically.
+ * principal, the subagent run (when there is one) and the workspace activation, and every unknown, foreign, expired or stale id answers identically.
  */
 
 /** Output up to this many bytes is returned inline and never creates a file. */

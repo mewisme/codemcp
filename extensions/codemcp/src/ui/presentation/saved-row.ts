@@ -18,13 +18,11 @@ export function savedRow(saved: SavedObject, st: UiState, view: ViewState): Save
     if (tab === "ids") return st.oauthClients?.clients.some((c) => c.clientId === id) ? { row: `client.${id}`, view: { authTab: "ids" } } : undefined;
     return undefined;
   }
-  if (route === "backends") {
+  if (route === "subagent") {
     const s = st.endpoints;
     if (!s) return undefined;
-    // The profile editor opened from a backend returns to that backend's list, which names profiles the same way.
-    if (tab?.startsWith("from:") === true) return s.endpoints.some((e) => e.id === id) ? { row: `profile.${id}` } : undefined;
     if (tab?.startsWith("templates") === true) return providersOf(s).some((p) => p.id === id && !p.builtIn) ? { row: `provider.${id}` } : undefined;
-    const open = (endpoint: string): Partial<ViewState> => ({ backendsTab: "endpoints", endpointsView: { ...(view.endpointsView?.from !== undefined ? { from: view.endpointsView.from } : {}), id: endpoint } });
+    const open = (endpoint: string): Partial<ViewState> => ({ subagentTab: "models", endpointsView: { id: endpoint } });
     if (s.endpoints.some((e) => e.id === id)) return { row: `profile.${id}`, view: open(id) };
     for (const e of s.endpoints) {
       const model = e.models.find((m) => modelWire(e.id, m.id) === id);

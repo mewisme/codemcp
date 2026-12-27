@@ -72,7 +72,7 @@ export function clientSetupOf(s: OAuthStatus | undefined): ClientSetup | undefin
 }
 
 export function oauthView(st: UiState): OAuthView {
-  if (!attached(st)) return { state: "unknown", badge: fixed(t("presentation.managed_page.unknown_gateway_not_attached"), "neutral", "question"), copyBlocked: t("presentation.oauth_page.the_gateway_is_not_attached"), pending: 0 };
+  if (!attached(st)) return { state: "unknown", badge: fixed(t("common.unknown_gateway_not_attached"), "neutral", "question"), copyBlocked: t("presentation.oauth_page.the_gateway_is_not_attached"), pending: 0 };
   const s = st.oauth;
   if (!s) return { state: "unknown", badge: st.oauthError ? fixed(t("common.unavailable"), "warn", "warning") : fixed(t("common.checking"), "neutral", "sync"), copyBlocked: copyBlockedReason(undefined) ?? t("presentation.oauth_page.unavailable"), pending: 0 };
   const blocked = copyBlockedReason(s);
@@ -108,8 +108,8 @@ function grantRow(g: OAuthGrant, st: UiState): Row {
     : g.status === "active" ? fixed(t("common.active"), "ok", "pass-filled")
     : g.status === "revoked" ? fixed(t("presentation.oauth_page.revoked"), "neutral", "circle-slash")
     : fixed(t("presentation.oauth_page.expired_2"), "neutral", "clock");
-  const scopes = g.scopes.length === 0 ? t("presentation.managed_page.no_permissions")
-    : g.scopes.map((s) => `${scopeInfo(s).word}${scopeInfo(s).high ? ` ${t("presentation.managed_page.high_risk")}` : ""}`).join(", ");
+  const scopes = g.scopes.length === 0 ? t("common.no_permissions")
+    : g.scopes.map((s) => `${scopeInfo(s).word}${scopeInfo(s).high ? ` ${t("common.high_risk")}` : ""}`).join(", ");
   const button: Button | undefined = g.status === "active"
     ? { label: t("presentation.oauth_page.revoke"), icon: "circle-slash", action: "oauth.revoke", target: g.id, danger: true }
     : g.status === "revoked"
@@ -142,7 +142,7 @@ export function authorizedClients(st: UiState): Block[] {
   const from = page.total === 0 ? 0 : page.offset + 1;
   const to = page.offset + page.grants.length;
   // Said only when the list is cut: another page exists or some rows could not be read.
-  if (page.total > PAGE_SIZE || page.dropped > 0) blocks.push({ t: "text", small: true, text: `${t("presentation.oauth_page.showing_of", { from, value: to, total: page.total })}${page.dropped > 0 ? ` ${t("presentation.managed_page.could_not_be_read_and_are", { dropped: page.dropped })}` : ""}` });
+  if (page.total > PAGE_SIZE || page.dropped > 0) blocks.push({ t: "text", small: true, text: `${t("presentation.oauth_page.showing_of", { from, value: to, total: page.total })}${page.dropped > 0 ? ` ${t("common.could_not_be_read_and_are", { dropped: page.dropped })}` : ""}` });
   if (page.total > PAGE_SIZE) {
     blocks.push({ t: "buttons", label: t("presentation.oauth_page.authorized_clients_pages"), items: [
       { label: t("presentation.oauth_page.previous"), icon: "chevron-left", action: "ui.oauth.page", target: "prev", ...(page.offset <= 0 ? { disabledReason: t("presentation.oauth_page.this_is_the_first_page") } : {}) },
@@ -186,7 +186,7 @@ export function connectorClients(st: UiState): Block[] {
       })),
       empty: { title: t("presentation.oauth_page.no_connector_client"), text: t("presentation.oauth_page.create_one_when_a_connector_asks") },
     });
-    if (list.dropped > 0) blocks.push({ t: "text", small: true, text: t("presentation.managed_page.could_not_be_read_and_are", { dropped: list.dropped }) });
+    if (list.dropped > 0) blocks.push({ t: "text", small: true, text: t("common.could_not_be_read_and_are", { dropped: list.dropped }) });
   }
   return blocks;
 }
@@ -240,7 +240,7 @@ function tabs(tab: AuthTab, v: OAuthView): Block {
 const goTab = (label: string, target: AuthTab): Button => ({ label, action: "ui.auth.tab", target });
 
 const scopeList = (s: OAuthStatus): string =>
-  s.scopesOffered.length > 0 ? s.scopesOffered.map((x) => `${scopeInfo(x).word}${scopeInfo(x).high ? ` ${t("presentation.managed_page.high_risk")}` : ""}`).join(", ") : t("common.not_reported");
+  s.scopesOffered.length > 0 ? s.scopesOffered.map((x) => `${scopeInfo(x).word}${scopeInfo(x).high ? ` ${t("common.high_risk")}` : ""}`).join(", ") : t("common.not_reported");
 
 const discoveryCheck = (): Button => ({ label: t("presentation.oauth_page.run_discovery_check"), icon: "beaker", action: "oauth.test" });
 
@@ -347,7 +347,6 @@ function methodsTab(st: UiState, v: OAuthView, form: AuthFormView | undefined): 
     // The tunnel and the own-URL choice can be prepared before OAuth is turned on.
     blocks.push({ t: "buttons", label: t("presentation.oauth_page.oauth_configuration"), items: [{ ...settings, icon: "gear" }] });
   }
-  blocks.push({ t: "text", small: true, text: t("presentation.oauth_page.provider_sign_in_is_managed_separately") });
   return blocks;
 }
 
@@ -381,14 +380,14 @@ function diagnosticsTab(st: UiState, v: OAuthView): Block[] {
   ];
   blocks.push(...gatewayProblem(s));
   blocks.push({ t: "facts", items: [
-    { k: t("presentation.oauth_page.last_discovery_check"), v: s?.lastSelfTest ? t("presentation.oauth_page.value_value2", { value: s.lastSelfTest.ok ? t("presentation.managed_page.passed") : t("common.failed"), value2: ago(st.now - s.lastSelfTest.at) }) : t("presentation.oauth_page.not_run_yet") },
+    { k: t("presentation.oauth_page.last_discovery_check"), v: s?.lastSelfTest ? t("presentation.oauth_page.value_value2", { value: s.lastSelfTest.ok ? t("common.passed") : t("common.failed"), value2: ago(st.now - s.lastSelfTest.at) }) : t("presentation.oauth_page.not_run_yet") },
     { k: t("common.state"), v: s ? `${s.state}${s.error ? `, ${plain(s.error.code, 60)}` : ""}` : t("presentation.oauth_page.no_oauth_state_from_the_gateway") },
     { k: t("presentation.oauth_page.local_port"), v: s !== undefined && s.port !== null ? String(s.port) : t("presentation.oauth_page.chosen_by_the_gateway") },
     { k: t("presentation.oauth_page.local_development_origin_http_127_0"), v: s ? (s.devLoopback ? t("presentation.oauth_page.on_for_local_clients_and_tests") : t("common.off")) : t("common.not_reported") },
   ] });
   if (s?.enabled === true) blocks.push({ t: "buttons", label: t("presentation.oauth_page.oauth_actions"), items: [discoveryCheck()] });
   if (st.oauthTest) {
-    blocks.push({ t: "list", label: t("presentation.oauth_page.discovery_checks"), items: st.oauthTest.checks.map((c): Item => ({ id: `check.${c.id}`, title: plain(c.id.replace(/[._:-]+/g, " "), 60), ...(codedText(c) !== "" ? { subtitle: plain(codedText(c), 200) } : {}), status: c.ok ? fixed(t("presentation.managed_page.passed"), "ok", "pass") : fixed(t("common.failed"), "error", "error") })), empty: { title: t("presentation.oauth_page.no_checks"), text: t("presentation.oauth_page.the_gateway_reported_no_checks") } });
+    blocks.push({ t: "list", label: t("presentation.oauth_page.discovery_checks"), items: st.oauthTest.checks.map((c): Item => ({ id: `check.${c.id}`, title: plain(c.id.replace(/[._:-]+/g, " "), 60), ...(codedText(c) !== "" ? { subtitle: plain(codedText(c), 200) } : {}), status: c.ok ? fixed(t("common.passed"), "ok", "pass") : fixed(t("common.failed"), "error", "error") })), empty: { title: t("presentation.oauth_page.no_checks"), text: t("presentation.oauth_page.the_gateway_reported_no_checks") } });
   }
   blocks.push({ t: "disclosure", summary: t("presentation.oauth_page.troubleshooting"), blocks: [{ t: "steps", label: t("presentation.oauth_page.troubleshooting"), items: oauthTroubleshooting(), bullets: true }] });
   return blocks;

@@ -52,20 +52,14 @@ function reviewButton(p: PlanSummary, primary: boolean): Button {
 // ------------------------------------------------------------------------------------------------ the list
 
 function sessionItem(st: UiState, s: PlanSession): Item {
-  const state: Item["status"] = s.state === "awaiting-enrollment"
-    ? { label: t("presentation.plans_page.waiting_to_be_enrolled"), icon: "question", tone: "warn" }
-    : s.state === "enrolled" ? { label: t("presentation.plans_page.enrolled"), icon: "pass", tone: "ok" } : { label: t("presentation.plans_page.planning"), icon: "pass", tone: "ok" };
   const left = s.idleExpiresAtUnixMs - st.now;
-  const actions: Button[] = [];
-  if (s.state === "awaiting-enrollment") actions.push({ label: t("presentation.plans_page.enroll_as_main_agent"), icon: "account", action: "plans.session.enroll", target: s.handle });
-  actions.push({ label: t("presentation.plans_page.end_plan_mode"), icon: "debug-stop", action: "plans.session.end", target: s.handle });
   return {
     id: `plansession.${s.handle}`,
     title: maskHandle(s.handle),
     subtitle: `${plain(s.principal, 40)} (${plain(s.transport, 30)}) · ${plain(shortWorkspace(s.workspace), 12)}`,
     meta: [`${t("presentation.plans_page.idle_expiry")}: ${left > 0 ? t("presentation.plans_page.in_value", { value: agoBare(left) }) : t("presentation.plans_page.expired")}`],
-    status: state,
-    actions,
+    status: { label: t("presentation.plans_page.planning"), icon: "pass", tone: "ok" },
+    actions: [{ label: t("presentation.plans_page.end_plan_mode"), icon: "debug-stop", action: "plans.session.end", target: s.handle }],
   };
 }
 

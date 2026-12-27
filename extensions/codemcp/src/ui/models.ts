@@ -3,8 +3,8 @@
 import type { Snapshot } from "./status.js";
 import type { PendingConsent } from "./oauth-consent.js";
 import { computeOverall } from "./status.js";
-import type { ManagedAgent, ManagedAgentPage, ManagedStatus } from "./managed.js";
-import type { EndpointsState } from "./backends.js";
+import type { RunDetail, RunList, SubagentStatus } from "./subagent.js";
+import type { EndpointsState } from "./model-api.js";
 import type { CredentialIssue } from "./endpoint-credentials.js";
 import type { ClientList, GrantPage, LocalAuth, OAuthStatus, OAuthTestResult } from "./oauth.js";
 import type { TokenList } from "./tokens.js";
@@ -42,57 +42,15 @@ export interface GatewayInfo {
   localAuth?: LocalAuth;
 }
 
-export interface AgentRow {
-  agentId: string;
-  state: string;
-  /** chatgpt-web: the provider's web chat the task is a conversation in. */
-  provider: string;
-  parentId?: string | null;
-  controller?: string;
-  statusMessage?: string;
-  /** Which attempt (conversation) of this task is current (1 for the first). */
-  attempt?: number;
-  /** The task can be restarted as a NEW conversation: it ended interrupted, failed or uncertain. */
-  resumable?: boolean;
-  /** The privacy mode of the chat the person used (recorded when the chat was opened). */
-  chatMode?: string | null;
-  automation?: string;
-  /** The start of the task's prompt as the engine stored it (the person sends the full prompt themselves). */
-  promptPreview?: string;
-  error?: string | null;
-  resultJson?: unknown;
-  /** The reply the person handed back (untrusted text). */
-  result?: string | null;
-  createdAtUnixMs?: number;
-  updatedAtUnixMs?: number;
-}
-
-/** The sign-in of a web backend (its account) as the gateway reports it (no secrets: states and times only). The id is the backend id. */
-export interface AccountRow {
-  id: string;
-  /** An interactive chat task can be started on this account (chatgpt-web; not gemini-web). */
-  chat: boolean;
-  name: string;
-  status: string;
-  lastVerifiedAt?: number | null;
-  loginTabOpen?: boolean;
-  grade?: string;
-  unattendedGrade?: string;
-  privacyMode?: string;
-  ttlMs?: number;
-  lastErrorCode?: string | null;
-}
-
 /** What `browser.status` reports: the mode private sessions start in and the open sessions. */
 export interface BrowserStatus {
   /** The mode a private Camoufox session starts in when the caller names none. */
   privateHeadless?: boolean;
-  agentHeadless?: boolean;
-  sessions: { id: string; provider?: string | null; taskId?: string | null }[];
+  sessions: { id: string }[];
 }
 
 export interface WorkOverview {
-  reviews: { id: string; description: string; head: string | null; mode: string; counts: Record<string, number>; reviewers: { started: number; collected: number; failed: number } }[];
+  reviews: { id: string; description: string; head: string | null; counts: Record<string, number> }[];
   experiments: { id: string; name: string; metric: { name: string; direction: string }; baseSha: string; environment: { platform?: string; cpus?: number }; labels: { label: string; state: string; reason?: string; measured: number; expected: number; median: number | null; cv: number | null; patchFiles: number }[] }[];
 }
 /** One recorded edit, as the workspace host reports it to the editor user (paths and counts, never source text). */
@@ -160,6 +118,8 @@ export interface Pending {
   tool: string;
   principal: string;
   sinceUnixMs: number;
+  /** The subagent run that asks. */
+  runId?: string;
 }
 
 /** What the About page shows about the installed extension; assembled by the host, never from a gateway answer. */
@@ -217,7 +177,7 @@ export interface OperationsFacts {
   items: OperationView[];
   counts: { running: number; blocking: number; unknown: number; total: number };
   quiescing: boolean;
-  /** False when the workspace host did not answer, so its processes, tests, debug sessions and chat tasks may be missing. */
+  /** False when the workspace host did not answer, so its processes, tests and debug sessions may be missing. */
   hostAnswered: boolean;
   /** What would block Deactivate right now (`operations.blockers`); absent when that request failed. */
   blockers?: OperationView[] | undefined;
@@ -244,20 +204,18 @@ export interface GatewayApproval {
   ingress: string;
   createdAt: number;
   expiresAt: number;
+  /** The subagent run that asks, when the gateway says so. */
+  agentId?: string | null;
 }
 
 export interface UiState {
   snapshot: Snapshot;
   info?: GatewayInfo | undefined;
   infoError?: string | undefined;
-  agents?: AgentRow[] | undefined;
-  agentsError?: string | undefined;
   trace?: TraceView | undefined;
   /** The Browser hub: profiles, sessions and the Camoufox program (`profiles.list`, `browser.sessions`); the error is why it could not be read. */
   browserHub?: BrowserHub | undefined;
   browserHubError?: string | undefined;
-  accounts?: AccountRow[] | undefined;
-  accountsError?: string | undefined;
   work?: WorkOverview | undefined;
   workError?: string | undefined;
   changes?: ChangesFacts | undefined;
@@ -292,16 +250,16 @@ export interface UiState {
   /** `auth.status`: the authentication policy and what each route accepts; the error is why it could not be read. */
   authPolicy?: AuthSnapshot | undefined;
   authPolicyError?: string | undefined;
-  /** `managed.status`; the error is why it could not be read. */
-  managed?: ManagedStatus | undefined;
-  managedError?: string | undefined;
-  /** `agents.managed.list`, asked only while managed agents are on. */
-  managedAgents?: ManagedAgentPage | undefined;
-  managedAgentsError?: string | undefined;
-  /** `agents.managed.get` of the agent whose details are open. */
-  managedDetail?: ManagedAgent | undefined;
-  managedDetailError?: string | undefined;
-  /** `managed.endpoint.list`: the model endpoints and the routing defaults; never holds a key or a header value. */
+  /** `subagent.status`; the error is why it could not be read. */
+  subagent?: SubagentStatus | undefined;
+  subagentError?: string | undefined;
+  /** `subagent.runs`, newest first. */
+  subagentRuns?: RunList | undefined;
+  subagentRunsError?: string | undefined;
+  /** `subagent.run` of the run whose details are open. */
+  subagentRun?: RunDetail | undefined;
+  subagentRunError?: string | undefined;
+  /** `model.endpoint.list`: the model endpoints and the routing defaults; never holds a key or a header value. */
   endpoints?: EndpointsState | undefined;
   endpointsError?: string | undefined;
   /** What this editor knows of the secrets of the endpoints (secret storage keys it holds a value for, and what the last pushes could not do); never a value. */

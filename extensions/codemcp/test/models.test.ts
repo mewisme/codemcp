@@ -82,7 +82,7 @@ describe("diagnostics", () => {
   it("explains fallbacks only for what is actually degraded", () => {
     const bad = state({ snapshot: snap({ companion: { state: "connected", hello: hello({ state: "unavailable", reason: "x" }) } }) });
     const fb = fallbacks(diagnosticsChecks(bad));
-    expect(fb.join(" ")).toContain("memory and chat tasks");
+    expect(fb.join(" ")).toContain("memory");
     expect(fallbacks(diagnosticsChecks(state({ features: { remoteName: undefined, appName: "Visual Studio Code", uiKind: "desktop", trusted: true } })))).toEqual([]);
     expect(fallbacks(diagnosticsChecks(state()))).toEqual([]);
   });

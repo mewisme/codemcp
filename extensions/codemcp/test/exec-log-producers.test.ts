@@ -67,7 +67,7 @@ function spy(inner: LogHandle): LogHandle & { ends: string[]; refs: string[] } {
   return { ends, refs, get id() { return inner.id; }, write: (s, t) => inner.write(s, t), setRef: (r) => { refs.push(r); inner.setRef(r); }, end: (s) => { ends.push(s); inner.end(s); } };
 }
 
-const ctxWith = (over: Partial<ToolCtx> & { execLog?: ExecLogStore | undefined }): ToolCtx => ({ files, editor, roots, signal: new AbortController().signal, memory: () => undefined, context: new ContextCache(), proposals: new ProposalStore(), changes: new ChangeJournal(), drafts: new GitDraftStore(), commitPlans: new CommitPlanStore(), reviews: new ReviewStore(), experiments: new ExperimentStore(), processes: new ProcessSupervisor(), debug: new DebugRegistry(editor.debug), agents: () => undefined, home: undefined, ...over });
+const ctxWith = (over: Partial<ToolCtx> & { execLog?: ExecLogStore | undefined }): ToolCtx => ({ files, editor, roots, signal: new AbortController().signal, memory: () => undefined, context: new ContextCache(), proposals: new ProposalStore(), changes: new ChangeJournal(), drafts: new GitDraftStore(), commitPlans: new CommitPlanStore(), reviews: new ReviewStore(), experiments: new ExperimentStore(), processes: new ProcessSupervisor(), debug: new DebugRegistry(editor.debug), home: undefined, ...over });
 
 describe("runner reports the stream of every piece of output", () => {
   it("tags a real child's stdout and stderr, and the end-of-stream flush keeps its stream", async () => {

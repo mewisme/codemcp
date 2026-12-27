@@ -218,7 +218,7 @@ describe("Approve and end that session's Plan Mode", () => {
     const yes = rig({ handle: H, sessions: [session({ handle: H })] });
     await yes.reviews.review(PLAN_A);
     expect(view(yes).actions.approveEnd).toBeDefined();
-    for (const o of [{ handle: null, sessions: [session({ handle: H })] }, { handle: H, sessions: [] }, { handle: H, sessions: [session({ handle: H, state: "enrolled" as const })] }, { handle: H, sessions: [session({ handle: "other-handle-12345" })] }]) {
+    for (const o of [{ handle: null, sessions: [session({ handle: H })] }, { handle: H, sessions: [] }, { handle: H, sessions: [{ ...session({ handle: H }), state: "enrolled" as never }] }, { handle: H, sessions: [session({ handle: "other-handle-12345" })] }]) {
       const r = rig(o);
       await r.reviews.review(PLAN_A);
       expect(view(r).actions.approveEnd, JSON.stringify(o)).toBeUndefined();

@@ -3,14 +3,15 @@ import { ACTIONS, ACTION_IDS, ROUTES } from "../src/ui/presentation/actions.js";
 import { decodeWebviewMessage } from "../src/ui/presentation/protocol.js";
 import { CADENCE, PresentationStore, type StoreDeps } from "../src/ui/presentation/store.js";
 import type { Snapshot } from "../src/ui/status.js";
-import { NOW, operation, policy, provider, snap, task } from "./support/ui-state.js";
+import { RUN, STATUS as SUBAGENT } from "./support/subagent.js";
+import { NOW, operation, policy, snap } from "./support/ui-state.js";
 
 describe("webview messages are decoded strictly", () => {
   it("accepts exactly the four message kinds in their exact shape", () => {
     expect(decodeWebviewMessage({ type: "ready" })).toEqual({ type: "ready" });
     for (const route of ROUTES) expect(decodeWebviewMessage({ type: "navigate", route })).toEqual({ type: "navigate", route });
     expect(decodeWebviewMessage({ type: "filter", value: "alice" })).toEqual({ type: "filter", value: "alice" });
-    expect(decodeWebviewMessage({ type: "action", action: "account.login", target: "chatgpt-web" })).toEqual({ type: "action", action: "account.login", target: "chatgpt-web" });
+    expect(decodeWebviewMessage({ type: "action", action: "subagent.cancel", target: RUN.runId })).toEqual({ type: "action", action: "subagent.cancel", target: RUN.runId });
     expect(decodeWebviewMessage({ type: "action", action: "workspace.activate" })).toEqual({ type: "action", action: "workspace.activate" });
   });
   it("rejects arbitrary commands, methods, unknown types, extra fields and wrong shapes", () => {
@@ -23,12 +24,12 @@ describe("webview messages are decoded strictly", () => {
       { type: "action", action: "gateway.restart", extra: 1 },
       { type: "action", action: "__proto__" },
       { type: "action", action: "toString" },
-      { type: "action", action: "account.login" },
-      { type: "action", action: "agent.cancel" },
-      { type: "action", action: "account.login", target: "../../etc/passwd" },
-      { type: "action", action: "account.login", target: "a b" },
-      { type: "action", action: "account.login", target: "x".repeat(81) },
-      { type: "action", action: "account.login", target: 5 },
+      { type: "action", action: "subagent.cancel" },
+      { type: "action", action: "agent.cancel", target: "agent-1" },
+      { type: "action", action: "subagent.cancel", target: "../../etc/passwd" },
+      { type: "action", action: "subagent.cancel", target: "a b" },
+      { type: "action", action: "subagent.cancel", target: "x".repeat(81) },
+      { type: "action", action: "subagent.cancel", target: 5 },
       { type: "navigate", route: "https://evil.example" },
       { type: "navigate", route: "tools" },
       { type: "navigate", route: "overview", extra: true },
@@ -52,8 +53,8 @@ describe("webview messages are decoded strictly", () => {
 function fixture(over: { snapshot?: () => Snapshot; gateway?: StoreDeps["gateway"]; host?: StoreDeps["host"] } = {}) {
   let now = NOW;
   let link: Snapshot = snap();
-  const gateway = vi.fn(over.gateway ?? (async (m: string) => (m === "accounts.list" ? { providers: [provider()] } : m === "browser.status" ? { backend: "integrated", externalEnabled: false, adapters: [], sessions: [] } : m === "gateway.info" ? { version: "0.1.0" } : { events: [] })));
-  const host = vi.fn(over.host ?? (async (m: string) => (m === "agents.monitor" ? { agents: [task()] } : {})));
+  const gateway = vi.fn(over.gateway ?? (async (m: string) => (m === "subagent.runs" ? { runs: [RUN] } : m === "subagent.status" ? SUBAGENT : m === "gateway.info" ? { version: "0.1.0" } : { events: [] })));
+  const host = vi.fn(over.host ?? (async (m: string) => (m === "skills.list" ? { skills: [{ name: "a" }] } : {})));
   const timers: { fn: () => void; at: number; id: number }[] = [];
   let nextId = 1;
   const d: StoreDeps = {
@@ -99,10 +100,10 @@ describe("the presentation store", () => {
   it("polls only what is watched, at each topic's own cadence, and stops when the watcher goes away", async () => {
     const f = fixture();
     f.store.noteSnapshot();
-    const w = f.store.watch(["agents"]);
+    const w = f.store.watch(["skills"]);
     await settle();
     expect(f.host).toHaveBeenCalledTimes(1);
-    await f.advance(CADENCE.agents * 3 + 500);
+    await f.advance(CADENCE.skills * 3 + 500);
     expect(f.host.mock.calls.length).toBeGreaterThanOrEqual(3);
     expect(f.gateway).not.toHaveBeenCalled();
     const before = f.host.mock.calls.length;
@@ -116,7 +117,7 @@ describe("the presentation store", () => {
     f.store.noteSnapshot();
     const heard: string[][] = [];
     f.store.onDidChange((c) => heard.push([...c]));
-    f.store.watch(["agents", "accounts"]);
+    f.store.watch(["skills", "subagentRuns"]);
     await settle();
     const first = heard.length;
     expect(first).toBeGreaterThan(0);
@@ -127,72 +128,72 @@ describe("the presentation store", () => {
   it("a slow older answer cannot overwrite a newer one", async () => {
     let release: (v: Record<string, unknown>) => void = () => undefined;
     let calls = 0;
-    const f = fixture({ host: async () => { calls++; return calls === 1 ? new Promise((r) => { release = r; }) : { agents: [task({ state: "completed" })] }; } });
+    const f = fixture({ host: async () => { calls++; return calls === 1 ? new Promise((r) => { release = r; }) : { skills: [{ name: "new" }] }; } });
     f.store.noteSnapshot();
-    const slow = f.store.fetch(["agents"]);
-    await f.store.fetch(["agents"]);
-    expect(f.store.state().agents?.[0]?.state).toBe("completed");
-    release({ agents: [task({ state: "needs_user_action" })] });
+    const slow = f.store.fetch(["skills"]);
+    await f.store.fetch(["skills"]);
+    expect(f.store.state().skills?.list[0]?.name).toBe("new");
+    release({ skills: [{ name: "old" }] });
     await slow;
-    expect(f.store.state().agents?.[0]?.state, "the stale answer was dropped").toBe("completed");
+    expect(f.store.state().skills?.list[0]?.name, "the stale answer was dropped").toBe("new");
   });
   it("detaching the gateway drops everything fetched from it at once, and an answer that arrives later is discarded", async () => {
     let release: (v: Record<string, unknown>) => void = () => undefined;
     let first = true;
-    const f = fixture({ gateway: async (m) => { if (m === "accounts.list" && first) { first = false; return new Promise((r) => { release = r; }); } return m === "accounts.list" ? { providers: [provider({ status: "connected_verified", lastVerifiedAt: NOW })] } : { backend: "integrated", externalEnabled: false, adapters: [], sessions: [] }; } });
+    const f = fixture({ gateway: async (m) => { if (m === "subagent.runs" && first) { first = false; return new Promise((r) => { release = r; }); } return { runs: [RUN] }; } });
     f.store.noteSnapshot();
-    await f.store.fetch(["agents"]);
-    expect(f.store.state().agents).toBeDefined();
-    const pending = f.store.fetch(["accounts"]);
+    await f.store.fetch(["skills"]);
+    expect(f.store.state().skills).toBeDefined();
+    const pending = f.store.fetch(["subagentRuns"]);
     await settle();
     f.setLink(snap({ link: { state: "failed", reason: "gone" } }));
     f.store.noteSnapshot();
-    expect(f.store.state().agents, "remote facts are gone with the gateway").toBeUndefined();
-    release({ providers: [provider({ status: "connected_verified", lastVerifiedAt: NOW })] });
+    expect(f.store.state().skills, "remote facts are gone with the gateway").toBeUndefined();
+    release({ runs: [RUN] });
     await pending;
-    expect(f.store.state().accounts, "a late answer from the old gateway is not shown").toBeUndefined();
+    expect(f.store.state().subagentRuns, "a late answer from the old gateway is not shown").toBeUndefined();
   });
   it("a new gateway process invalidates the old facts too", async () => {
     const f = fixture();
     f.store.noteSnapshot();
-    await f.store.fetch(["accounts"]);
-    expect(f.store.state().accounts).toBeDefined();
+    await f.store.fetch(["subagentRuns"]);
+    expect(f.store.state().subagentRuns).toBeDefined();
     f.setLink(snap({ link: { state: "attached", owner: true, gatewayVersion: "0.1.0", pid: 99 } }));
     f.store.noteSnapshot();
-    expect(f.store.state().accounts).toBeUndefined();
+    expect(f.store.state().subagentRuns).toBeUndefined();
   });
   it("a failing request is reported as unavailable with a sanitized reason, never as stale data", async () => {
     const f = fixture({ host: async () => { throw new Error("cannot reach C:\\Users\\mew\\secret\\host token=abcdefghijklmnopqrstuvwxyz0123456789"); } });
     f.store.noteSnapshot();
-    await f.store.fetch(["agents"]);
+    await f.store.fetch(["skills"]);
     const st = f.store.state();
-    expect(st.agents).toBeUndefined();
-    expect(st.agentsError).toBeDefined();
-    expect(st.agentsError).not.toMatch(/mew|abcdefghijklmnopqrstuvwxyz/);
+    expect(st.skills).toBeUndefined();
+    expect(st.skillsError).toBeDefined();
+    expect(st.skillsError).not.toMatch(/mew|abcdefghijklmnopqrstuvwxyz/);
   });
   it("a visual fixture replaces what it names, null clears a fact, and undefined restores the real state", async () => {
     const f = fixture();
     f.store.noteSnapshot();
-    await f.store.fetch(["agents", "accounts"]);
+    await f.store.fetch(["skills", "subagentRuns"]);
     const heard = vi.fn();
     f.store.onDidChange(heard);
-    f.store.force({ agents: [task({ state: "completed" })], accounts: null as never, snapshot: { link: { state: "failed", reason: "x" } } });
+    f.store.force({ skills: { list: [], problems: [] }, subagentRuns: null as never, snapshot: { link: { state: "failed", reason: "x" } } });
     expect(heard).toHaveBeenCalled();
     const st = f.store.state();
-    expect(st.agents?.[0]?.state).toBe("completed");
-    expect(st.accounts).toBeUndefined();
+    expect(st.skills?.list).toEqual([]);
+    expect(st.subagentRuns).toBeUndefined();
     expect(st.snapshot.link.state).toBe("failed");
     expect(st.snapshot.companion.state, "unnamed parts of the snapshot stay real").toBe("connected");
     f.store.force(undefined);
-    expect(f.store.state().agents?.[0]?.state).toBe("needs_user_action");
-    expect(f.store.state().accounts).toBeDefined();
+    expect(f.store.state().skills?.list).toHaveLength(1);
+    expect(f.store.state().subagentRuns).toBeDefined();
   });
   it("disposing releases the timer and the listeners", async () => {
     const f = fixture();
     f.store.noteSnapshot();
     const heard = vi.fn();
     f.store.onDidChange(heard);
-    f.store.watch(["agents"]);
+    f.store.watch(["skills"]);
     await settle();
     heard.mockClear();
     f.store.dispose();
@@ -217,7 +218,7 @@ describe("the operations, policy and approvals topics", () => {
   it("asks nothing and polls nothing while no view that shows them is visible", async () => {
     const f = fixture({ gateway: answers() });
     f.store.noteSnapshot();
-    const hidden = f.store.watch(["agents"]);
+    const hidden = f.store.watch(["skills"]);
     await settle();
     await f.advance(60_000);
     expect(f.gateway.mock.calls.filter(([m]) => /^(operations|policy|approvals)\./.test(m as string))).toHaveLength(0);

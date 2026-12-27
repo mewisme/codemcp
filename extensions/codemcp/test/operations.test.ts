@@ -1,4 +1,4 @@
-// The internal operations tools: real child processes in a real ProcessSupervisor, a fake editor debug API, a fake agent engine.
+// The internal operations tools: real child processes in a real ProcessSupervisor, a fake editor debug API.
 import { ChangeJournal } from "../src/workspace/changes.js";
 import { GitDraftStore } from "../src/workspace/drafts.js";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
@@ -15,7 +15,6 @@ import { CommitPlanStore } from "../src/workspace/gitops.js";
 import { ReviewStore } from "../src/workspace/review.js";
 import { ExperimentStore } from "../src/workspace/experiment.js";
 import { nodeFileAccess } from "../src/workspace/files-node.js";
-import type { AgentEngineHandle } from "../src/workspace/native.js";
 import { ProcessSupervisor } from "../src/workspace/processes.js";
 import { fakeEditor } from "./support/fake-editor.js";
 
@@ -30,27 +29,7 @@ const stubborn = new Set<string>();
 const api: DebugApi = { ...editor.debug, sessions: () => sessions, stop: async (id) => { if (!stubborn.has(id)) sessions.splice(0, sessions.length, ...sessions.filter((s) => s.id !== id)); } };
 const debug = new DebugRegistry(api, 150);
 
-interface FakeAgent { agentId: string; provider: string; state: string; controller: string; generation: number; createdAtUnixMs: number; updatedAtUnixMs: number; promptPreview: string }
-let agents: FakeAgent[] = [];
-const cancelled: { id: string; principal: string }[] = [];
-const engine: AgentEngineHandle = {
-  call(method, argsJson, principal) {
-    const a = JSON.parse(argsJson) as { agentId?: string };
-    if (method === "monitor") return JSON.stringify({ agents });
-    if (method === "cancel") {
-      cancelled.push({ id: a.agentId ?? "", principal });
-      const t = agents.find((x) => x.agentId === a.agentId);
-      if (t) t.state = "cancelled";
-      return "{}";
-    }
-    throw new Error("unexpected");
-  },
-  bind() {},
-  fenceAll() {},
-  readiness: () => "ready",
-  close() {},
-};
-const ctx = (): ToolCtx => ({ files: nodeFileAccess(open), editor, roots: [], signal: new AbortController().signal, memory: () => undefined, context: new ContextCache(), agents: () => engine, home: undefined, proposals: new ProposalStore(), changes: new ChangeJournal(), drafts: new GitDraftStore(), commitPlans: new CommitPlanStore(), reviews: new ReviewStore(), experiments: new ExperimentStore(), processes, debug });
+const ctx = (): ToolCtx => ({ files: nodeFileAccess(open), editor, roots: [], signal: new AbortController().signal, memory: () => undefined, context: new ContextCache(), home: undefined, proposals: new ProposalStore(), changes: new ChangeJournal(), drafts: new GitDraftStore(), commitPlans: new CommitPlanStore(), reviews: new ReviewStore(), experiments: new ExperimentStore(), processes, debug });
 const env = (tool: string, args: Record<string, unknown>, caller = "ui-operations", generation = 1, operationId = "op-1"): ExecutionEnvelope => ({ requestId: "r", operationId, callerId: caller, windowInstanceId: "w", workspaceIdentity: "ws", activationGeneration: generation, tool, category: CATALOG[tool]!.category, args, deadlineUnixMs: Date.now() + 60_000 });
 const run = (tool: string, args: Record<string, unknown>, caller = "ui-operations", generation = 1) => CATALOG[tool]!.run(args, ctx(), env(tool, args, caller, generation));
 const snapshot = async (generation = 1): Promise<Res[]> => (await run("operations_snapshot", {}, "ui-operations", generation)).structuredContent["resources"] as Res[];
@@ -176,25 +155,7 @@ describe("operations: debug sessions", () => {
   });
 });
 
-describe("operations: chat tasks", () => {
-  it("lists active tasks of all principals without prompt text and cancels as the owner", async () => {
-    agents = [
-      { agentId: "a1", provider: "chatgpt", state: "working", controller: "alice", generation: 1, createdAtUnixMs: 10, updatedAtUnixMs: 20, promptPreview: "SECRET PROMPT" },
-      { agentId: "a2", provider: "gemini-web", state: "completed", controller: "bob", generation: 1, createdAtUnixMs: 10, updatedAtUnixMs: 20, promptPreview: "x" },
-      { agentId: "a3", provider: "gemini-web", state: "queued", controller: "bob", generation: 0, createdAtUnixMs: 10, updatedAtUnixMs: 20, promptPreview: "x" },
-    ];
-    const snap = await snapshot();
-    const chats = snap.filter((r) => r.kind === "chat_task");
-    expect(chats.map((r) => r.id)).toEqual(["a1"]);
-    expect(chats[0]).toMatchObject({ principal: "alice", state: "running", summary: "chatgpt working", terminable: true });
-    expect(JSON.stringify(snap)).not.toContain("SECRET PROMPT");
-    expect(await stop("chat_task", "a1")).toMatchObject({ state: "cancelled", confirmed: true });
-    expect(cancelled).toEqual([{ id: "a1", principal: "alice" }]);
-    expect(await stop("chat_task", "a1")).toMatchObject({ state: "cancelled", confirmed: true });
-    expect(cancelled).toHaveLength(1);
-    await expect(stop("chat_task", "a3")).rejects.toMatchObject({ code: "InvalidRequest" });
-  });
-
+describe("operations: stored output", () => {
   it("links a process to the size and state of its stored output, never to its id or content", async () => {
     const { ArtifactStore } = await import("../src/workspace/artifacts.js");
     const store = new ArtifactStore(join(base, "art"), { inlineBytes: 1024 });

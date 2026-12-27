@@ -7,7 +7,7 @@ import { state } from "./support/ui-state.js";
 
 type Json = Record<string, unknown>;
 const profile = (over: Partial<ProfileRow> = {}): ProfileRow => ({ profileId: "pt_a", kind: "tool-persisted", label: "Shop", headless: true, allowModeOverride: false, createdMs: 1, grants: [], liveSessions: [], open: false, ...over });
-const session = (over: Partial<SessionRow> = {}): SessionRow => ({ sessionId: "br-1", owner: "oauth:abc", provider: null, workspace: "w1", activeTabId: "t1", tabIds: ["t1", "t2"], profileId: "pt_a", profileKind: "tool-persisted", headless: true, createdMs: 1, lastUsedMs: 2, status: "ready", viewers: 0, controlled: false, ...over });
+const session = (over: Partial<SessionRow> = {}): SessionRow => ({ sessionId: "br-1", owner: "oauth:abc", workspace: "w1", activeTabId: "t1", tabIds: ["t1", "t2"], profileId: "pt_a", profileKind: "tool-persisted", headless: true, createdMs: 1, lastUsedMs: 2, status: "ready", viewers: 0, controlled: false, ...over });
 
 function rig(hub: Partial<BrowserHub> = {}, script: { confirm?: boolean; inputs?: (string | undefined)[]; choices?: ((items: { label: string; value?: unknown }[]) => unknown)[]; failGateway?: boolean; settings?: Record<string, unknown> } = {}) {
   const calls: [string, Json][] = [];
@@ -60,13 +60,16 @@ describe("creating and deleting profiles", () => {
     expect(yes.calls).toEqual([["profiles.delete", { profileId: "pt_a", confirm: true }]]);
     expect(yes.asked[0]?.detail).toContain("cannot be undone");
   });
-  it("never deletes a managed agent's profile or one that is gone", async () => {
+  it("deletes a profile an earlier version left, after asking, and nothing that is gone", async () => {
     const r = rig({ profiles: [profile({ profileId: "pm_x", kind: "managed-agent" })] }, { confirm: true });
-    await deleteProfile(r.d, "pm_x");
     await deleteProfile(r.d, "pt_gone");
     await deleteProfile(r.d, "../../x");
+    await setProfileMode(r.d, "pm_x");
     expect(r.calls).toEqual([]);
     expect(r.asked).toEqual([]);
+    await deleteProfile(r.d, "pm_x");
+    expect(r.asked).toHaveLength(1);
+    expect(r.calls).toEqual([["profiles.delete", { profileId: "pm_x", confirm: true }]]);
   });
   it("shows what the gateway said when a refusal happens, and nothing else changes", async () => {
     const r = rig({ profiles: [profile()] }, { confirm: true, failGateway: true });

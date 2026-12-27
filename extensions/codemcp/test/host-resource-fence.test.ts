@@ -28,7 +28,7 @@ const settle = () => new Promise((r) => setTimeout(r, 20));
 
 beforeEach(async () => {
   releaseStatus = undefined;
-  host = new WorkspaceHost({ identity: ID, native: { state: { state: "unavailable", reason: "r" } }, facts: FACTS, files: nodeFileAccess(), editor: fakeEditor(new Map()), memory: () => undefined, agents: { open: () => undefined, fenceAll: () => undefined }, home: undefined, now: () => Date.now() });
+  host = new WorkspaceHost({ identity: ID, native: { state: { state: "unavailable", reason: "r" } }, facts: FACTS, files: nodeFileAccess(), editor: fakeEditor(new Map()), memory: () => undefined, home: undefined, now: () => Date.now() });
   await call("hello", {});
   await call("lease.set", { generation: 1, workspaceIdentity: "ws" });
 });

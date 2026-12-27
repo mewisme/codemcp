@@ -114,22 +114,20 @@ const CAPABILITY_WORDS: Record<string, () => string> = {
   "monitoring.recent": () => t("presentation.telegram_page.recent_tool_calls_names_and_outcomes"),
   "monitoring.usage": () => t("presentation.telegram_page.usage_counts"),
   "monitoring.health": () => t("common.diagnostics"),
-  "agents.cancel": () => t("presentation.telegram_page.cancel_an_agent"),
+  "agents.cancel": () => t("presentation.telegram_page.cancel_a_subagent_run"),
   "monitoring.status": () => t("presentation.telegram_page.codemcp_status"),
   "monitoring.workspace": () => t("common.active_workspace"),
-  "monitoring.agents": () => t("presentation.telegram_page.agents_and_tasks"),
+  "monitoring.agents": () => t("presentation.telegram_page.subagent_runs"),
   "monitoring.operations": () => t("common.operations"),
   "monitoring.logs": () => t("presentation.telegram_page.call_history_with_masked_input_and"),
   "monitoring.permissions": () => t("presentation.telegram_page.permission_mode_read_only"),
   "monitoring.browser": () => t("presentation.telegram_page.browser_backends_and_sessions"),
-  "monitoring.providers": () => t("presentation.telegram_page.provider_sign_in_states"),
   "approvals.list": () => t("presentation.telegram_page.pending_approvals_names_only"),
   "operations.stop": () => t("ui.panels.stop_an_operation"),
   "browser.control": () => t("presentation.telegram_page.test_the_browser_and_close_its"),
-  "providers.control": () => t("presentation.telegram_page.verify_or_disconnect_a_provider_sign"),
   "workspace.release": () => t("presentation.telegram_page.release_the_active_workspace"),
   "workspace.activate": () => t("presentation.telegram_page.switch_the_active_workspace"),
-  "agents.start": () => t("presentation.telegram_page.start_an_agent"),
+  "agents.start": () => t("presentation.telegram_page.start_a_subagent_run"),
   "tools.execute": () => t("presentation.telegram_page.run_a_tool"),
   "approvals.decide": () => t("presentation.telegram_page.decide_approvals_allowed_only_for_requests"),
 };
@@ -140,7 +138,7 @@ const EVENT_WORDS: Record<string, () => string> = {
   "operation.failed": () => t("presentation.telegram_page.an_operation_failed"),
   "workspace.changed": () => t("presentation.telegram_page.the_active_workspace_changed"),
   "gateway.connection": () => t("presentation.telegram_page.the_gateway_connected_or_disconnected"),
-  "agent.task": () => t("presentation.telegram_page.a_managed_agent_task_changed_state"),
+  "agent.task": () => t("presentation.telegram_page.a_subagent_run_changed_state"),
   "security.notice": () => t("presentation.telegram_page.security_notices"),
   "ci.result": () => t("presentation.telegram_page.a_ci_run_finished"),
 };
@@ -148,7 +146,7 @@ export const eventLabel = (id: string): string => EVENT_WORDS[id]?.() ?? plain(i
 
 // The gateway's reasons are English; the ones it is known to send are shown in the editor's language.
 const REASON_WORDS: Record<string, () => string> = {
-  "agents.start": () => t("presentation.telegram_page.starting_an_agent_from_a_chat"),
+  "agents.start": () => t("presentation.telegram_page.a_run_is_started_by_a_client"),
   "tools.execute": () => t("presentation.telegram_page.remote_tool_execution_needs_a_full"),
   "ci.result": () => t("presentation.telegram_page.codemcp_has_no_ci_event_source"),
 };
@@ -194,7 +192,7 @@ const ACTIVITY_RESULTS: Record<string, () => { label: string; tone: Tone; icon: 
   cancelled: () => ({ label: t("common.cancelled"), tone: "neutral", icon: "close" }),
   updated: () => ({ label: t("common.updated"), tone: "neutral", icon: "edit" }),
   revoked: () => ({ label: t("presentation.oauth_page.revoked"), tone: "warn", icon: "trash" }),
-  blocked: () => ({ label: t("ui.managed.blocked"), tone: "warn", icon: "circle-slash" }),
+  blocked: () => ({ label: t("common.blocked"), tone: "warn", icon: "circle-slash" }),
   changed: () => ({ label: t("presentation.telegram_page.changed"), tone: "warn", icon: "warning" }),
   webhook_removed: () => ({ label: t("presentation.telegram_page.webhook_removed"), tone: "neutral", icon: "trash" }),
   auth_failed: () => ({ label: t("presentation.telegram_page.token_rejected"), tone: "error", icon: "error" }),

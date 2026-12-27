@@ -1,9 +1,11 @@
 /**
- * Persistent embedded shell sessions: one worker process per (caller, workspace activation, root folder, session name) that
- * keeps its bash state (variables, functions, working directory) across `run_command` calls.
+ * Persistent embedded shell sessions: one worker process per (caller, subagent run, workspace activation, root folder,
+ * session name) that keeps its bash state (variables, functions, working directory) across `run_command` calls.
  *
  * A session belongs to the caller that created it and to the activation it was created in; a different caller or a later
  * activation never sees it (ids of others are indistinguishable from unknown ones, which simply start a new session).
+ * A subagent run acts under its caller's id, so the run is part of the owner: neither can define what the other's next
+ * command runs, or read its variables. The sessions of a run that ended go with the idle limit or the activation.
  * Cells of one session run strictly one after the other. A cell that cannot be stopped within the grace period kills the
  * session, and the next call starts a fresh one: state is never silently carried across a worker that was killed.
  */
@@ -21,6 +23,8 @@ const DEFAULT_IDLE_MS = 15 * 60_000;
 
 export interface SessionKey {
   caller: string;
+  /** The subagent run the call belongs to; undefined for the caller's own calls. */
+  agentId: string | undefined;
   generation: number;
   /** URI of the workspace folder the session was opened in: never its index, which another folder may take over. */
   rootUri: string;
@@ -43,9 +47,9 @@ interface Cell {
   end(reason: Error | undefined): void;
 }
 
-const keyOf = (k: SessionKey): string => JSON.stringify([k.caller, k.generation, k.rootUri, k.name]);
-/** The structured owner of a session: its caller and activation, never a prefix of the serialised key. */
-const ownerOf = (k: SessionKey): string => JSON.stringify([k.caller, k.generation]);
+const keyOf = (k: SessionKey): string => JSON.stringify([k.caller, k.agentId, k.generation, k.rootUri, k.name]);
+/** The structured owner of a session: its caller, subagent run and activation, never a prefix of the serialised key. */
+const ownerOf = (k: SessionKey): string => JSON.stringify([k.caller, k.agentId, k.generation]);
 const noop = (): void => undefined;
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms).unref());
 

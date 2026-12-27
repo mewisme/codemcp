@@ -81,9 +81,9 @@ describe("form registry covers the manifest", () => {
     expect(props["codemcp.capabilities.enabled"]!.scope).toBe("machine");
   });
 
-  it("counts 40 active and 3 deprecated keys against the current manifest", () => {
+  it("counts 38 active and 3 deprecated keys against the current manifest", () => {
     const all = Object.values(props);
-    expect([all.length, all.filter((p) => p.deprecationMessage === undefined).length, all.filter((p) => p.deprecationMessage !== undefined).length]).toEqual([43, 40, 3]);
+    expect([all.length, all.filter((p) => p.deprecationMessage === undefined).length, all.filter((p) => p.deprecationMessage !== undefined).length]).toEqual([41, 38, 3]);
   });
   it("holds no secret: keys and tokens are never a form field", () => {
     expect(FIELDS.map((f) => f.id).filter((id) => /apiKey|botToken/.test(id))).toEqual([]);

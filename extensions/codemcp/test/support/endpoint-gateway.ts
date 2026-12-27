@@ -35,10 +35,10 @@ export function endpointGateway(seed: { endpoints: Json[]; templates?: Json[] },
 
   async function gateway(method: string, payload: Json): Promise<Json> {
     await Promise.resolve();
-    if (method === "managed.endpoint.list") return list();
+    if (method === "model.endpoint.list") return list();
     calls.push([method, structuredClone(payload)]);
     hooks.shift()?.();
-    if (method === "managed.endpoint.upsert") {
+    if (method === "model.endpoint.upsert") {
       const next = structuredClone(payload["endpoint"] as Json);
       const id = next["id"] as string;
       const create = payload["create"] === true;
@@ -55,17 +55,17 @@ export function endpointGateway(seed: { endpoints: Json[]; templates?: Json[] },
           ...(next["models"] as Json[]).map((m) => ({ source: "manual", accounts: [], effort: { support: "unknown", levels: [], from: null }, ...m })),
         ],
       });
-    } else if (method === "managed.endpoint.remove") {
+    } else if (method === "model.endpoint.remove") {
       const id = payload["id"] as string;
       if (payload["expectedRevision"] !== undefined) check(endpoints.get(id), payload["expectedRevision"], definition, "endpoint");
       endpoints.delete(id);
-    } else if (method === "managed.template.upsert") {
+    } else if (method === "model.template.upsert") {
       const next = structuredClone(payload["template"] as Json);
       const id = next["id"] as string;
       const create = payload["create"] === true;
       if (!create) check(templates.get(id), payload["expectedRevision"], templateDefinition, "gateway template");
       templates.set(id, { profiles: [], builtIn: false, ...templates.get(id), ...next, creationId: create ? randomUUID() : templates.get(id)?.["creationId"] });
-    } else if (method === "managed.endpoint.setCredential") {
+    } else if (method === "model.endpoint.setCredential") {
       const account = (endpoints.get(payload["endpoint"] as string)?.["accounts"] as Json[] | undefined)?.find((a) => a["label"] === payload["account"]);
       if (!account) missing("account");
       account!["hasKey"] = true;

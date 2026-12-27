@@ -19,7 +19,7 @@ const asset = (over: Partial<AssetFact> & { gone?: true } = {}): AssetFact => {
   return base;
 };
 const profile = (over: Partial<ProfileRow> = {}): ProfileRow => ({ profileId: "pt_a", kind: "tool-persisted", label: "Shop", headless: true, allowModeOverride: false, createdMs: 1, grants: [], liveSessions: [], open: false, ...over });
-const session = (over: Partial<SessionRow> = {}): SessionRow => ({ sessionId: "br-1", owner: "oauth:abc", provider: null, workspace: "w1", activeTabId: "t1", tabIds: ["t1"], profileId: null, profileKind: null, headless: true, createdMs: 1, lastUsedMs: 2, status: "ready", viewers: 0, controlled: false, ...over });
+const session = (over: Partial<SessionRow> = {}): SessionRow => ({ sessionId: "br-1", owner: "oauth:abc", workspace: "w1", activeTabId: "t1", tabIds: ["t1"], profileId: null, profileKind: null, headless: true, createdMs: 1, lastUsedMs: 2, status: "ready", viewers: 0, controlled: false, ...over });
 const hub = (over: Partial<BrowserHub> = {}): BrowserHub => ({ profiles: [], sessions: [], limits: { maxSessions: 8, maxPerOwner: 2, maxTabs: 10 }, status: { privateHeadless: true, sessions: [] }, camoufox: asset(), ...over });
 const st = (h: BrowserHub | undefined, over = {}) => state({ browserHub: h, ...over });
 const page = (s: ReturnType<typeof state>, tab: BrowserTab) => JSON.stringify(pageOf("browser", s, { ...freshView(), browserTab: tab }));
@@ -94,18 +94,13 @@ describe("Overview says honestly whether Camoufox can run", () => {
     expect(page(st(undefined), "overview")).toContain("Checking");
     expect(page(st(undefined, { browserHubError: "the gateway said no" }), "profiles")).toContain("the gateway said no");
   });
-  it("links provider sign-in to Agent backends instead of doing it", () => {
-    const blocks = browserBlocks(st(hub()), "overview");
-    expect(buttons(blocks).some((b) => b.route === "backends")).toBe(true);
-    expect(buttons(blocks).some((b) => b.action === "account.login")).toBe(false);
-  });
   it("offers Close all sessions only while a session exists", () => {
     expect(buttons(browserBlocks(st(hub()), "overview")).some((b) => b.action === "browser.closeAll")).toBe(false);
     expect(buttons(browserBlocks(st(hub({ sessions: [session()] })), "overview")).find((b) => b.action === "browser.closeAll")?.danger).toBe(true);
   });
 });
 
-describe("Profiles lists tool profiles with their actions and agent profiles read-only", () => {
+describe("Profiles lists tool profiles with their actions and profiles of earlier versions with Delete only", () => {
   const managed = profile({ profileId: "pm_x", kind: "managed-agent", label: "chatgpt-web" });
   const mine = profile({ grants: ["oauth:abc", "local"], liveSessions: ["br-1"] });
   it("gives a tool profile create, grant, mode and delete, delete being the dangerous one", () => {
@@ -114,11 +109,15 @@ describe("Profiles lists tool profiles with their actions and agent profiles rea
     expect(list?.t === "list" && list.items[0]?.actions?.map((a) => [a.action, a.target, a.danger ?? false])).toEqual([["browser.profile.grant", "pt_a", false], ["browser.profile.setMode", "pt_a", false], ["browser.profile.delete", "pt_a", true]]);
     expect(buttons(blocks).find((b) => b.action === "browser.profile.create")).toMatchObject({ primary: true });
   });
-  it("lists a managed agent's profile apart, with no button that names it", () => {
+  it("lists a profile of an earlier version apart, and it can only be deleted", () => {
     const blocks = browserBlocks(st(hub({ profiles: [mine, managed] })), "profiles");
     const j = JSON.stringify(blocks);
     expect(j).toContain("pm_x");
-    expect(buttons(blocks).some((b) => b.target === "pm_x")).toBe(false);
+    expect(j).toContain("Sign-in profile of an earlier version");
+    expect(buttons(blocks).filter((b) => b.target === "pm_x").map((b) => [b.action, b.danger])).toEqual([["browser.profile.delete", true]]);
+    const now = st(hub({ profiles: [mine, managed] }));
+    expect(knownTarget("browserProfile", "codemcp.browser.profile.delete", "pm_x", now)).toBe(true);
+    for (const c of ["grant", "setMode"]) expect(knownTarget("browserProfile", `codemcp.browser.profile.${c}`, "pm_x", now), c).toBe(false);
     expect(j).toContain("browser tools cannot use it");
   });
   it("shows one revoke button per grant that carries a hashed reference, not the caller text", () => {

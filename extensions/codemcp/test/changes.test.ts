@@ -49,7 +49,7 @@ const envFor = (tool: string, w: Who, args: Record<string, unknown>): ExecutionE
 const run = (tool: string, w: Who, args: Record<string, unknown> = {}, live: () => boolean = () => true) => {
   const env = envFor(tool, w, args);
   const files = nodeFileAccess(open);
-  const c: ToolCtx = { files, editor: journalled(ed, files, roots, journal, env, live), roots, signal: new AbortController().signal, memory: () => undefined, context: new ContextCache(), agents: () => undefined, home: undefined, proposals, changes: journal, drafts, commitPlans: plans, reviews: new ReviewStore(), experiments: new ExperimentStore(), processes, debug: new DebugRegistry(ed.debug), vcs: vcsOf(native), edit: editOf(native) };
+  const c: ToolCtx = { files, editor: journalled(ed, files, roots, journal, env, live), roots, signal: new AbortController().signal, memory: () => undefined, context: new ContextCache(), home: undefined, proposals, changes: journal, drafts, commitPlans: plans, reviews: new ReviewStore(), experiments: new ExperimentStore(), processes, debug: new DebugRegistry(ed.debug), vcs: vcsOf(native), edit: editOf(native) };
   return CATALOG[tool]!.run(args, c, env);
 };
 const sc = (r: Awaited<ReturnType<typeof run>>) => r.structuredContent;

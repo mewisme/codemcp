@@ -110,24 +110,6 @@ export function registerManagement(context: vscode.ExtensionContext, d: ManageDe
     await vscode.window.showQuickPick(items, { title: t("ui.manage.codemcp_skills_project_overrides_personal_the"), placeHolder: items.length ? t("ui.manage.skills_found") : t("ui.manage.no_skills_found_in_github_skills") });
   };
 
-  type Agent = { agentId: string; state: string; provider: string; statusMessage?: string; parentId?: string; controller?: string; turnCount?: number; attempt?: number };
-  const agents = async (): Promise<void> => {
-    const identity = d.identity();
-    if (!identity) throw new Error(t("ui.manage.this_window_is_not_attached_to"));
-    const list = (await d.call("agents.monitor", { identity }))["agents"] as Agent[];
-    const active = (a: Agent): boolean => ["queued", "starting", "working", "awaiting_login", "needs_user_action"].includes(a.state);
-    const items = list.map((a) => ({
-      label: `${active(a) ? "$(sync~spin)" : a.state === "failed" || a.state === "interrupted" || a.state === "provider_blocked" ? "$(error)" : "$(check)"} ${a.agentId}`,
-      description: `${a.state} · ${a.provider}${a.parentId ? ` · ${t("ui.manage.child_of", { parentId: a.parentId })}` : ""}`,
-      detail: `${a.statusMessage ?? ""} · ${t("ui.manage.started_by", { value: a.controller ?? t("common.unknown") })}`,
-      a,
-    }));
-    const pick = await vscode.window.showQuickPick(items, { title: t("ui.manage.codemcp_chat_tasks_every_task_of"), placeHolder: items.length ? t("ui.manage.select_an_unfinished_task_to_cancel") : t("common.no_chat_tasks_yet") });
-    if (!pick || !active(pick.a)) return;
-    const ok = await confirmPick(t("ui.manage.cancel_task", { agentId: pick.a.agentId }), t("ui.manage.it_stops_waiting_for_you_nothing"), t("common.cancel_task"));
-    if (ok) await d.call("agents.monitor", { identity, cancel: pick.a.agentId });
-  };
-
   let channel: vscode.OutputChannel | undefined;
   const debugContext = async (): Promise<void> => {
     const r = await d.call("context.build", {});
@@ -143,7 +125,6 @@ export function registerManagement(context: vscode.ExtensionContext, d: ManageDe
 
   context.subscriptions.push(
     vscode.commands.registerCommand("codemcp.memory.manage", () => guarded(t("ui.manage.manage_memory"), manage)),
-    vscode.commands.registerCommand("codemcp.agents.monitor", () => guarded(t("ui.manage.show_agents"), agents)),
     vscode.commands.registerCommand("codemcp.skills.list", () => guarded(t("ui.manage.list_skills"), skills)),
     vscode.commands.registerCommand("codemcp.context.debug", () => guarded(t("ui.manage.build_the_context_preview"), debugContext)),
   );

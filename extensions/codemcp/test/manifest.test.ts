@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { ACTIONS } from "../src/ui/presentation/actions.js";
 import { sidebarModel } from "../src/ui/presentation/sidebar.js";
-import { state, task } from "./support/ui-state.js";
+import { state } from "./support/ui-state.js";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const nls = JSON.parse(readFileSync(join(root, "package.nls.json"), "utf8")) as Record<string, string>;
@@ -41,18 +41,18 @@ describe("manifest contract", () => {
     for (const [id, spec] of Object.entries(ACTIONS)) if (spec.kind === "command") expect(commands.has(spec.command), `${id} -> ${spec.command}`).toBe(true);
   });
   it("every command a sidebar action can run is contributed", () => {
-    const st = state({ agents: [task(), task({ agentId: "a2", state: "awaiting_login" }), task({ agentId: "a3", state: "failed", resumable: true })] });
+    const st = state();
     const used = [...sidebarModel(st).commands.values()].map((c) => c.command);
     expect(used.length).toBeGreaterThan(8);
     for (const c of used) expect(commands.has(c), c).toBe(true);
   });
   it("keeps the retired commands retired and every other command that existed before the redesign", () => {
-    for (const gone of ["codemcp.activity.filter", "codemcp.activity.clearFilter", "codemcp.agent.cancelItem"]) expect(commands.has(gone), gone).toBe(false);
-    for (const kept of ["codemcp.activateHere", "codemcp.restartGateway", "codemcp.mcp.copyConnection", "codemcp.diagnostics.copy", "codemcp.memory.manage", "codemcp.skills.list", "codemcp.openai.setCredential", "codemcp.cloudflare.startQuick", "codemcp.browser.test", "codemcp.account.forget", "codemcp.agent.revive", "codemcp.showAuditLog"]) expect(commands.has(kept), kept).toBe(true);
+    for (const gone of ["codemcp.activity.filter", "codemcp.activity.clearFilter", "codemcp.agent.cancelItem", "codemcp.agents.monitor", "codemcp.agent.openChat", "codemcp.managed.showAgents", "codemcp.backends.enable", "codemcp.backends.endpoint.add", "codemcp.account.login"]) expect(commands.has(gone), gone).toBe(false);
+    for (const kept of ["codemcp.activateHere", "codemcp.restartGateway", "codemcp.mcp.copyConnection", "codemcp.diagnostics.copy", "codemcp.memory.manage", "codemcp.skills.list", "codemcp.openai.setCredential", "codemcp.cloudflare.startQuick", "codemcp.browser.test", "codemcp.subagent.show", "codemcp.models.endpoint.add", "codemcp.showAuditLog"]) expect(commands.has(kept), kept).toBe(true);
   });
   it("does not offer Restart Gateway from a row click or a button, only from the gateway row's menu", () => {
     const m = sidebarModel(state());
-    const all = [m.view.workspace.rows, m.view.accounts.rows].flat();
+    const all = m.view.workspace.rows;
     const offers = (keys: string[]) => keys.some((k) => m.commands.get(k)!.command === "codemcp.restartGateway");
     expect(offers([...all.flatMap((r) => [r.open, ...r.buttons.map((b) => b.key)]), ...m.view.header.menu.map((a) => a.key)])).toBe(false);
     expect(all.filter((r) => offers(r.menu.map((a) => a.key))).map((r) => r.id)).toEqual(["ws.gateway"]);

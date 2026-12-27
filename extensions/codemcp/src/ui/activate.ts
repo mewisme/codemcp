@@ -5,16 +5,15 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import * as vscode from "vscode";
 import { ProtocolError, sanitizeDiagnostic, type FolderUri } from "@codemcp/protocol";
-import { askInput, choosePick, confirmPick, pickItem } from "./flow-vscode.js";
+import { askInput, confirmPick, pickItem } from "./flow-vscode.js";
 import { mayActivateHere } from "./switch-confirm.js";
-import { migrateProfiles } from "./profile-migration.js";
 import { Approvals } from "./approvals.js";
 import { createApprovalPrompt } from "./approval-detail.js";
 import { vscodeApprovalUi } from "./approval-vscode.js";
 import { SnapshotRegistry } from "./approval-preview.js";
 import { registerApprovalPreviews } from "./approval-preview-vscode.js";
 import { registerHelpGuides } from "./help-guides.js";
-import { approvalInfo, parseManagedAgent } from "./managed.js";
+import { approvalInfo, parseRunDetail } from "./subagent.js";
 import { OAuthConsent } from "./oauth-consent.js";
 import { OAuthRebind } from "./oauth-rebind.js";
 import { parseChanged, TelegramClient } from "./telegram.js";
@@ -240,8 +239,8 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       fetchSubject: (kind, id) => bridge.call("inspect.subject", { kind, id }, 8000),
       // The shell commands run in and a proposal's before/after files are known only to the host that will run the call.
       inspectPreview: (payload) => bridge.call("inspect.approvalPreview", payload, 8000),
-      // A bound managed child asks through the same prompt: the page says who it is from what the gateway knows of it.
-      managedAgent: async (agentId) => approvalInfo(parseManagedAgent(await coordination.request("agents.managed.get", { agentId }))),
+      // A subagent run asks through the same prompt: the page says which run it is from what the gateway knows of it.
+      subagentRun: async (runId) => approvalInfo(parseRunDetail(await coordination.request("subagent.run", { runId }))),
       current: (req) => { const l = coordination.heldLease(); return l !== undefined && l.generation === req.generation && l.workspaceIdentity === req.workspaceIdentity; },
       where: () => ({ workspace: vscode.workspace.name ?? t("ui.activate.no_folder"), remote: vscode.env.remoteName ? t("ui.activate.remote_remotename", { remoteName: vscode.env.remoteName }) : t("common.local") }),
       testDecision: () => testDecision,
@@ -362,15 +361,12 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     const c = cfg();
     const payload = {
       privateHeadless: c.get<string>("browser.privateMode", "headless") !== "headed",
-      agentHeadless: c.get<string>("browser.agentMode", "headless") !== "headed",
       allowPrivateNetwork: c.get<boolean>("browser.allowPrivateNetwork", false),
-      verifyInContext: c.get<boolean>("providers.verifyInContext", true),
     };
     const key = `${link.pid}:${JSON.stringify(payload)}`;
     if (!force && key === browserSyncedFor) return;
     browserSyncedFor = key;
-    void coordination.request("accounts.configure", { verifyInContext: payload.verifyInContext }).catch((err: unknown) => { browserSyncedFor = ""; log(`provider settings were not applied: ${problem(err)}`); });
-    void coordination.request("browser.configure", { privateHeadless: payload.privateHeadless, agentHeadless: payload.agentHeadless, allowPrivateNetwork: payload.allowPrivateNetwork }).catch((err: unknown) => { browserSyncedFor = ""; log(`browser settings were not applied: ${problem(err)}`); });
+    void coordination.request("browser.configure", payload).catch((err: unknown) => { browserSyncedFor = ""; log(`browser settings were not applied: ${problem(err)}`); });
   };
 
   const telemetry = registerTelemetry({ context, request: (method, payload) => coordination.request(method, payload), snapshot: () => rt.snapshot(), log });
@@ -403,16 +399,6 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     gatewayLink: () => { const l = rt.snapshot().link; return l.state === "attached" ? String(l.pid) : undefined; },
     configureGateway: async (executable) => {
       await coordination.request("browser.configure", { camoufoxExecutable: executable });
-      // With a browser program the old per-account profiles can be moved into the shared agent profile (the gateway decides whether there is anything to move).
-      if (executable !== null) {
-        void migrateProfiles({
-          // Two browsers start and each account is probed: far longer than an ordinary request.
-          gateway: (method, payload) => coordination.request(method, payload, 240_000),
-          choose: (message, detail, buttons) => choosePick(message, detail, buttons),
-          info: (m) => void vscode.window.showInformationMessage(t("common.codemcp_codemcp", { codemcp: m })),
-          log,
-        }).catch((err: unknown) => log(`the browser profiles were not migrated: ${problem(err)}`));
-      }
     },
     log,
   });

@@ -1,7 +1,7 @@
 // The routing editor: one document per kind of work, all writing the one routing policy. The revision covers the whole
 // policy, so a save of any other kind of work makes this draft stale; only this kind of work is ever replaced. Free of `vscode`.
 import { t } from "../../../i18n.js";
-import { ENDPOINT_ID, MAX_WORKLOAD_MODELS, WORKLOADS, WORKLOAD_LABEL, type Workload } from "../../backends.js";
+import { ENDPOINT_ID, MAX_WORKLOAD_MODELS, WORKLOADS, WORKLOAD_LABEL, type Workload } from "../../model-api.js";
 import { refsToSave, routeKey, sameRefs, type RouteRef } from "../../routing/draft.js";
 import { readEndpoints, saveRouting, syncModels, type RoutingGateway } from "../../routing/host.js";
 import type { RoutingData, RoutingDraft } from "../../routing/types.js";
@@ -47,7 +47,7 @@ export function createRoutingAdapter(deps: RoutingAdapterDeps): EditorAdapter<Ro
   const refresh = async (): Promise<void> => { await deps.refresh?.()?.catch(() => undefined); };
   return {
     kind: "routing",
-    home: { route: "backends", tab: "routing" },
+    home: { route: "subagent", tab: "routing" },
     identity: (target) => target.scope ?? "",
     // Every workload writes the same policy.
     resourceKey: () => "routing:policy",
@@ -97,7 +97,7 @@ export function createRoutingAdapter(deps: RoutingAdapterDeps): EditorAdapter<Ro
       const result = await saveRouting(deps.gateway, { workload: dataOf(loaded).workload, revision: Number(loaded.revision), refs: draft.refs });
       if (result.outcome === "saved") {
         await refresh();
-        return { type: "done", focus: { route: "backends", tab: "routing" } };
+        return { type: "done", focus: { route: "subagent", tab: "routing" } };
       }
       // A conflict here landed between the read and the write: saving again shows the comparison.
       return { type: "errors", banner: { tone: result.outcome === "conflict" ? "warn" : "error", title: result.text } };

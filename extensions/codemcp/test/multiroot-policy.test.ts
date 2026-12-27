@@ -54,7 +54,6 @@ async function open(folders: [name: string, path: string][]): Promise<void> {
     files: nodeFileAccess(docs),
     editor,
     memory: () => undefined,
-    agents: { open: () => undefined, fenceAll: () => undefined },
     home: undefined,
     now: () => Date.now(),
   });

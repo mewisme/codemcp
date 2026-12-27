@@ -1,21 +1,18 @@
-// The agent backends and model endpoints contract with the gateway as the editor sees it: types, strict readers for what the
-// gateway answers, the checks of what a person types, and the words used for both. Free of `vscode`. An API key or a header value
-// never appears in any answer (the gateway only says that one is held) and never in any type here.
+// The model endpoints contract with the gateway as the editor sees it: types, strict readers for what the gateway answers, the
+// checks of what a person types, and the words used for both. Free of `vscode`. An API key or a header value never appears in
+// any answer (the gateway only says that one is held) and never in any type here.
+import { ProtocolError } from "@codemcp/protocol";
 import { bad, bool, count, field, list, oneOf, optStr, optTime, parseOr, record, str } from "./wire.js";
-import { parseCode, type Coded } from "./wire-text.js";
 import { t } from "../i18n.js";
 
-export const BACKEND_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 /** An endpoint id never holds a colon: `endpoint:account` is the target of an account button. */
 export const ENDPOINT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,47}$/;
 export const ACCOUNT_LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
 export const HEADER_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 /** What the gateway accepts for a NEW endpoint id: lowercase letters, digits and dashes. */
-export const ENDPOINT_SLUG = /^[a-z0-9][a-z0-9-]{0,31}$/;
 export const MAX_ENDPOINTS = 16;
 export const MAX_WORKLOAD_MODELS = 8;
 export const MAX_ACCOUNT_REQUESTS = 8;
-export const isBackendId = (v: unknown): v is string => typeof v === "string" && BACKEND_ID.test(v);
 export const isEndpointId = (v: unknown): v is string => typeof v === "string" && ENDPOINT_ID.test(v);
 
 export const FAMILIES = ["openai-chat", "openai-responses", "anthropic"] as const;
@@ -36,55 +33,14 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
 ];
 export const WORKLOADS = ["light", "coding", "reasoning", "multimodal"] as const;
 export type Workload = (typeof WORKLOADS)[number];
-export const FANOUT_MODES = ["off", "auto", "conservative", "aggressive"] as const;
 export const BUDGET_KEYS = ["maxTurns", "maxToolCalls", "maxTokens", "maxWallSeconds"] as const;
 export type BudgetKey = (typeof BUDGET_KEYS)[number];
 export type Budget = Partial<Record<BudgetKey, number>>;
-export const MAX_PATH_DENY = 64;
 
-export interface BackendReadiness extends Coded { id: string; ok: boolean }
-/** The settings of a browser backend as the gateway reports them (`backends[].config`); a value the gateway did not send is the empty default. */
-export interface WebConfig {
-  /** The name of the owner's CodeMCP connector as the site lists it. */
-  connectorName: string;
-  /** How many agents this backend runs at once; `null` when the gateway did not say. */
-  maxAgents: number | null;
-  /** The most capable model tier a spawn may pick (1 small .. 4 flagship); `null` when the gateway did not say. */
-  maxModelTier: number | null;
-  /** The highest reasoning effort a spawn may pick, by its common name; empty when the gateway did not say. */
-  maxEffort: string;
-}
-
-/** Reasoning-effort names an owner may set as the ceiling, lowest first (the gateway checks the same ladder). */
-export const EFFORT_CEILINGS = ["low", "medium", "high", "extra-high", "max", "ultra"] as const;
-/** The model tiers an owner may set as the ceiling. */
-export const MODEL_TIERS = [1, 2, 3, 4] as const;
-export interface BackendInfo {
-  id: string;
-  /** The site or protocol family (`chatgpt-web`, `openai-chat`, ...); display only. */
-  family: string;
-  kind: "web" | "native";
-  terms: { grade: string; needsAcknowledge: boolean };
-  /** The categories an agent on this backend may be given at most. */
-  scopeCeiling: string[];
-  enabled: boolean;
-  ready: boolean;
-  readiness: BackendReadiness[];
-  lastCheckedMs: number | null;
-  capacity: number;
-  running: number;
-  queued: number;
-  /** The settings of a browser backend; `null` for a model API or a gateway that did not send them. */
-  config: WebConfig | null;
-}
-
-export interface Core {
-  routingOrder: string[];
-  routingSpillover: boolean;
-  claimGuard: boolean;
-  pathDeny: string[];
-  fanoutMode: string;
-}
+/** Why the gateway could not read its stored settings; everything it would change is refused until that is repaired. */
+export const FAULTS = ["io", "malformed", "newer", "conflict", "missing"] as const;
+/** `other` is a code this editor does not know: still a fault, never read as "fine". */
+export type Fault = (typeof FAULTS)[number] | "other";
 
 export interface EndpointAccount {
   label: string;
@@ -169,9 +125,8 @@ export interface EndpointsState {
   routing: RoutingInfo;
   workloads: Record<Workload, ModelRef[]>;
   defaultEffort: string | null;
-  scopeCeiling: string[];
-  enabled: boolean;
-  budget: Budget;
+  /** Set while the stored endpoints could not be read: `endpoints` then says nothing about what exists, so nothing is changed or cleaned up. */
+  fault: Fault | null;
 }
 export interface EndpointTest { ok: boolean; errorClass: string; message: string; modelCount: number | null }
 
@@ -184,64 +139,7 @@ const optCount = (v: unknown, what: string): number | null => opt(v, (x) => coun
 const name = (v: unknown, re: RegExp, what: string): string => { const s = str(v, 80, what); return re.test(s) ? s : bad(what); };
 /** A text the gateway stores as given (a label); read leniently so one odd label never hides the whole list. */
 const oneLine = (v: unknown, max: number, what: string): string => { const s = str(v, max, what); return s === "" || hasControl(s) ? bad(what) : s; };
-const scopes = (v: unknown): string[] => list(v, 16, "scopeCeiling", (s) => str(s, 32, "scopeCeiling"));
-
-function parseWebConfig(raw: unknown): WebConfig | null {
-  if (raw === undefined || raw === null) return null;
-  const o = record(raw, "backend.config");
-  const max = field(o, "maxAgents");
-  const maxAgents = max === undefined || max === null ? null : count(max, "config.maxAgents");
-  if (maxAgents !== null && (maxAgents < 1 || maxAgents > 64)) return bad("config.maxAgents");
-  const tier = field(o, "maxModelTier");
-  const maxModelTier = tier === undefined || tier === null ? null : count(tier, "config.maxModelTier");
-  if (maxModelTier !== null && (maxModelTier < 1 || maxModelTier > 4)) return bad("config.maxModelTier");
-  return {
-    connectorName: optStr(field(o, "connectorName"), 256, "config.connectorName"),
-    maxAgents,
-    maxModelTier,
-    maxEffort: optStr(field(o, "maxEffort"), 32, "config.maxEffort"),
-  };
-}
-
-export function parseBackend(raw: unknown): BackendInfo {
-  const o = record(raw, "backend");
-  const terms = record(field(o, "terms"), "terms");
-  const kind = oneOf(field(o, "kind"), ["web", "native"] as const, "backend.kind");
-  return {
-    id: name(field(o, "id"), BACKEND_ID, "backend.id"),
-    family: str(field(o, "family"), 64, "backend.family"),
-    kind,
-    terms: { grade: optStr(field(terms, "grade"), 32, "terms.grade"), needsAcknowledge: bool(field(terms, "needsAcknowledge"), "terms.needsAcknowledge") },
-    scopeCeiling: scopes(field(o, "scopeCeiling")),
-    enabled: bool(field(o, "enabled"), "backend.enabled"),
-    ready: bool(field(o, "ready"), "backend.ready"),
-    readiness: list(field(o, "readiness"), 32, "backend.readiness", (c): BackendReadiness => { const x = record(c, "readiness item"); return { id: str(field(x, "id"), 64, "readiness.id"), ok: bool(field(x, "ok"), "readiness.ok"), detail: optStr(field(x, "detail"), 1000, "readiness.detail"), ...parseCode(x) }; }),
-    lastCheckedMs: optTime(field(o, "lastCheckedMs"), "backend.lastCheckedMs"),
-    capacity: count(field(o, "capacity"), "backend.capacity"),
-    running: count(field(o, "running"), "backend.running"),
-    queued: count(field(o, "queued"), "backend.queued"),
-    config: kind === "web" ? parseWebConfig(field(o, "config")) : null,
-  };
-}
-
-/** A gateway that has no backends yet says nothing; that is an empty list, not an error. */
-export const parseBackends = (v: unknown): BackendInfo[] => {
-  const seen = new Set<string>();
-  return list(v, 32, "backends", parseBackend).filter((b) => (seen.has(b.id) ? false : (seen.add(b.id), true)));
-};
-
-export function parseCore(o: object): Core {
-  const order = field(o, "routingOrder");
-  const deny = field(o, "pathDeny");
-  const mode = field(o, "fanoutMode");
-  return {
-    routingOrder: list(order, 32, "routingOrder", (s) => name(s, BACKEND_ID, "routingOrder")),
-    routingSpillover: field(o, "routingSpillover") === true,
-    claimGuard: field(o, "claimGuard") !== false,
-    pathDeny: list(deny, MAX_PATH_DENY, "pathDeny", (s) => str(s, 256, "pathDeny")),
-    fanoutMode: mode === undefined || mode === null ? "auto" : oneOf(mode, FANOUT_MODES, "fanoutMode"),
-  };
-}
+export const parseFault = (v: unknown): Fault | null => (v === undefined || v === null ? null : FAULTS.find((f) => f === v) ?? "other");
 
 function parseModel(raw: unknown): EndpointModel {
   const o = record(raw, "model");
@@ -368,7 +266,6 @@ export function parseEndpoints(raw: unknown): EndpointsState | undefined {
     const o = record(r, "endpoints");
     const policy = field(o, "policy") === undefined || field(o, "policy") === null ? {} : record(field(o, "policy"), "policy");
     const w = field(policy, "workloads") === undefined || field(policy, "workloads") === null ? {} : record(field(policy, "workloads"), "workloads");
-    const ceiling = field(o, "scopeCeiling");
     const seen = new Set<string>();
     return {
       endpoints: list(field(o, "endpoints"), 64, "endpoints", parseEndpoint).filter((e) => (seen.has(e.id) ? false : (seen.add(e.id), true))),
@@ -376,14 +273,12 @@ export function parseEndpoints(raw: unknown): EndpointsState | undefined {
       routing: parseRouting(field(o, "routing")),
       workloads: { light: parseRefs(field(w, "light")), coding: parseRefs(field(w, "coding")), reasoning: parseRefs(field(w, "reasoning")), multimodal: parseRefs(field(w, "multimodal")) },
       defaultEffort: opt(field(policy, "defaultEffort"), (e) => str(e, 32, "defaultEffort")),
-      scopeCeiling: typeof ceiling === "string" ? [str(ceiling, 32, "scopeCeiling")] : scopes(ceiling),
-      enabled: bool(field(o, "enabled"), "enabled"),
-      budget: parseBudget(field(o, "budget")),
+      fault: parseFault(field(o, "fault")),
     };
   });
 }
 
-/** What removing a profile affects (`managed.endpoint.removePreview`). */
+/** What removing a profile affects (`model.endpoint.removePreview`). */
 export interface RemovePreview {
   accounts: { label: string; hasKey: boolean }[];
   headers: { name: string; hasSecret: boolean }[];
@@ -440,60 +335,54 @@ const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 /** The base URL a key is sent to: HTTPS (plain HTTP only for this machine), no credentials, query or fragment in it. */
 export function validateBaseUrl(input: string): string | undefined {
   const v = input.trim();
-  if (v === "" || v.length > 2048 || hasControl(v)) return t("ui.backends.enter_the_address_of_the_api_for");
+  if (v === "" || v.length > 2048 || hasControl(v)) return t("ui.model_api.enter_the_address_of_the_api_for");
   let u: URL;
-  try { u = new URL(v); } catch { return t("ui.backends.that_is_not_a_web_address"); }
-  if (u.protocol !== "https:" && !(u.protocol === "http:" && LOOPBACK.has(u.hostname))) return t("ui.backends.use_an_https_address_plain_http_is");
-  if (u.username !== "" || u.password !== "") return t("ui.backends.leave_the_user_name_and_password_out_of");
-  if (u.search !== "" || u.hash !== "") return t("ui.backends.leave_the_query_and_fragment_out_of_the");
+  try { u = new URL(v); } catch { return t("ui.model_api.that_is_not_a_web_address"); }
+  if (u.protocol !== "https:" && !(u.protocol === "http:" && LOOPBACK.has(u.hostname))) return t("ui.model_api.use_an_https_address_plain_http_is");
+  if (u.username !== "" || u.password !== "") return t("ui.model_api.leave_the_user_name_and_password_out_of");
+  if (u.search !== "" || u.hash !== "") return t("ui.model_api.leave_the_query_and_fragment_out_of_the");
   return undefined;
 }
-export const validateEndpointId = (input: string): string | undefined => (ENDPOINT_SLUG.test(input.trim()) ? undefined : t("ui.backends.use_lowercase_letters_digits_and_dashes_up_to_32"));
-export const validateAccountLabel = (input: string): string | undefined => (ACCOUNT_LABEL.test(input.trim()) ? undefined : t("ui.backends.use_letters_digits_dots_dashes_and_underscores_up_to_32"));
-export const validateHeaderName = (input: string): string | undefined => (HEADER_NAME.test(input.trim()) ? undefined : t("ui.backends.use_letters_digits_dashes_and_underscores_only"));
+export const validateAccountLabel = (input: string): string | undefined => (ACCOUNT_LABEL.test(input.trim()) ? undefined : t("ui.model_api.use_letters_digits_dots_dashes_and_underscores_up_to_32"));
+export const validateHeaderName = (input: string): string | undefined => (HEADER_NAME.test(input.trim()) ? undefined : t("ui.model_api.use_letters_digits_dashes_and_underscores_only"));
 export function validateWholeNumber(min: number, max: number): (input: string) => string | undefined {
-  return (input) => { const n = Number(input.trim()); return input.trim() !== "" && Number.isSafeInteger(n) && n >= min && n <= max ? undefined : t("ui.backends.enter_a_whole_number_from_to", { min, max }); };
+  return (input) => { const n = Number(input.trim()); return input.trim() !== "" && Number.isSafeInteger(n) && n >= min && n <= max ? undefined : t("ui.model_api.enter_a_whole_number_from_to", { min, max }); };
 }
 export function validateModelId(input: string): string | undefined {
   const v = input.trim();
-  return v === "" || v.length > 128 || hasControl(v) || /\s/.test(v) ? t("ui.backends.enter_the_model_id_exactly_as_the_provider_names_it") : undefined;
+  return v === "" || v.length > 128 || hasControl(v) || /\s/.test(v) ? t("ui.model_api.enter_the_model_id_exactly_as_the_provider_names_it") : undefined;
 }
 /** An API key or a header value: one line, no surrounding space. Nothing about its shape is guessed (providers differ). */
 export function validateSecret(input: string): string | undefined {
   const v = input.trim();
-  return v === "" || v.length > 4096 || hasControl(v) ? t("ui.backends.enter_the_value_on_one_line") : undefined;
+  return v === "" || v.length > 4096 || hasControl(v) ? t("ui.model_api.enter_the_value_on_one_line") : undefined;
 }
 export function validatePathPattern(input: string): string | undefined {
   const v = input.trim();
-  return v === "" || v.length > 256 || hasControl(v) ? t("ui.backends.enter_a_path_pattern_such_as_secrets") : undefined;
+  return v === "" || v.length > 256 || hasControl(v) ? t("ui.model_api.enter_a_path_pattern_such_as_secrets") : undefined;
 }
 
 // ------------------------------------------------------------------------------------------------ words
 
-export const FAMILY_LABEL = (f: Family): string => f === "openai-chat" ? t("ui.backends.openai_compatible_chat_completions") : f === "openai-responses" ? t("ui.backends.openai_compatible_responses") : t("ui.backends.anthropic_compatible");
-export const WORKLOAD_LABEL = (w: Workload): string => w === "light" ? t("ui.backends.light_work") : w === "coding" ? t("ui.backends.coding") : w === "reasoning" ? t("ui.backends.reasoning") : t("ui.backends.images_and_multimodal");
-export const FANOUT_LABEL = (m: string): string => m === "off" ? t("ui.backends.off_no_agent_starts_helpers") : m === "conservative" ? t("ui.backends.conservative") : m === "aggressive" ? t("ui.backends.aggressive") : t("ui.backends.automatic");
-export const BUDGET_LABEL = (k: BudgetKey): string => k === "maxTurns" ? t("ui.backends.model_requests") : k === "maxToolCalls" ? t("ui.backends.tool_calls") : k === "maxTokens" ? t("ui.backends.tokens") : t("ui.backends.seconds_of_run_time");
-export const spilloverExplainer = (): string => t("ui.backends.when_every_backend_before_one_that_can_take_a_task_is_busy");
-export const routingExplainer = (): string => t("ui.backends.the_order_is_the_failover_order");
-export const claimGuardExplainer = (): string => t("ui.backends.while_an_agent_is_still_connecting");
-export const secretNote = (): string => t("ui.backends.keys_and_header_values_are_kept_in_the_editor_s_secret_storage");
-export const modelsNote = (): string => t("ui.backends.models_come_from_the_provider_or_from_you");
-export const termsFor = (b: BackendInfo): string => (b.family === "chatgpt-web" ? t("ui.managed.managed_agents_automate_chatgpt_com_in") : t("ui.backends.this_backend_automates_a_website", { family: b.family }));
+export const FAMILY_LABEL = (f: Family): string => f === "openai-chat" ? t("ui.model_api.openai_compatible_chat_completions") : f === "openai-responses" ? t("ui.model_api.openai_compatible_responses") : t("ui.model_api.anthropic_compatible");
+export const WORKLOAD_LABEL = (w: Workload): string => w === "light" ? t("ui.model_api.light_work") : w === "coding" ? t("ui.model_api.coding") : w === "reasoning" ? t("ui.model_api.reasoning") : t("ui.model_api.images_and_multimodal");
+export const BUDGET_LABEL = (k: BudgetKey): string => k === "maxTurns" ? t("ui.model_api.model_requests") : k === "maxToolCalls" ? t("ui.model_api.tool_calls") : k === "maxTokens" ? t("ui.model_api.tokens") : t("ui.model_api.seconds_of_run_time");
+export const secretNote = (): string => t("ui.model_api.keys_and_header_values_are_kept_in_the_editor_s_secret_storage");
+export const modelsNote = (): string => t("ui.model_api.models_come_from_the_provider_or_from_you");
 export const health = (a: EndpointAccount): { label: string; tone: "ok" | "warn" | "error" | "neutral" } =>
-  !a.hasKey ? { label: t("ui.backends.no_key"), tone: "warn" } : a.health.state === "healthy" ? { label: t("ui.backends.healthy"), tone: "ok" } : a.health.state === "cooling" ? { label: t("ui.backends.cooling_down"), tone: "warn" } : { label: t("ui.backends.disabled"), tone: "error" };
+  !a.hasKey ? { label: t("ui.model_api.no_key"), tone: "warn" } : a.health.state === "healthy" ? { label: t("ui.model_api.healthy"), tone: "ok" } : a.health.state === "cooling" ? { label: t("ui.model_api.cooling_down"), tone: "warn" } : { label: t("ui.model_api.disabled"), tone: "error" };
 
-/** The scopes a ceiling or an agent may name, in words; unknown ones are shown as they are. */
-export const scopeWords = (xs: readonly string[]): string => (xs.length === 0 ? t("presentation.managed_page.no_permissions") : xs.join(", "));
-
-// ------------------------------------------------------------------------------------------------ what a person types for a browser backend
-
-/** The connector name rule of the gateway: at most 64 characters, no control characters. */
-export function validateConnectorName(input: string): string | undefined {
-  const s = input.trim();
-  if (s === "") return t("ui.managed_flow.enter_the_name_of_your_connector");
-  if (s.length > 64) return t("ui.managed_flow.use_at_most_64_characters");
-  if (hasControl(s)) return t("ui.managed_flow.use_plain_text_on_one_line");
-  return undefined;
+/** What a fault means for the reader; the stored files and the keys in the editor are untouched in every case. */
+export function faultText(f: Fault): string {
+  switch (f) {
+    case "io": return t("ui.model_api.fault_io");
+    case "malformed": return t("ui.model_api.fault_malformed");
+    case "newer": return t("ui.model_api.fault_newer");
+    case "conflict": return t("ui.model_api.fault_conflict");
+    case "missing": return t("ui.model_api.fault_missing");
+    case "other": return t("ui.model_api.fault_unspecified");
+  }
 }
 
+/** The error the flows and the store report when an answer was unreadable. */
+export const unreadable = (what: string): ProtocolError => new ProtocolError("InvalidRequest", t("common.the_gateway_sent_this_editor_could", { what }));

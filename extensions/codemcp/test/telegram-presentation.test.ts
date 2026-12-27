@@ -322,8 +322,8 @@ describe("the store keeps Telegram facts out of the shared state", () => {
     const r = storeRig();
     r.store.noteSnapshot();
     expect(r.g.calls).toHaveLength(0);
-    r.store.watch(["agents"]);
-    expect(r.g.calls).toHaveLength(0);
+    r.store.watch(["policy"]);
+    expect(r.g.calls.filter((c) => c.method.startsWith("telegram."))).toEqual([]);
   });
 });
 

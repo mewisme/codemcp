@@ -18,7 +18,7 @@ function walk(dir: string, out: string[] = []): string[] {
 }
 
 const sources = [...walk(join(root, "crates")), ...walk(join(root, "extensions")), ...walk(join(root, "scripts")), ...walk(join(root, "packages")), ...walk(join(root, "integration-tests")), join(root, "package.json")]
-  .filter((p) => !/(crates[\\/]agents[\\/]tests[\\/]conversation\.rs|extensions[\\/]codemcp[\\/]test[\\/]agents\.test\.ts|scripts[\\/]verify-vsix\.mjs)$/.test(p)); // these name the excluded things on purpose: one scans for them, one plants decoys, one is the packaging check that fails on them
+  .filter((p) => !/scripts[\\/]verify-vsix\.mjs$/.test(p)); // the packaging check names the excluded things on purpose: it fails on them
 const grep = (re: RegExp): string[] => sources.filter((p) => re.test(readFileSync(p, "utf8"))).map((p) => relative(root, p).replace(/\\/g, "/"));
 
 describe("excluded designs stay excluded", () => {
@@ -35,12 +35,6 @@ describe("excluded designs stay excluded", () => {
 
   it("starts no agent CLI: no codex or claude program is ever spawned, and the settings and tools that named one are gone", () => {
     expect(grep(/(?:Command::new|spawn|spawnSync|execFile|execFileSync)\s*\(\s*["'`](?:codex|claude)["'`]|codex exec|claude -p|fake-codex|codexPath|CODEMCP_REAL_CODEX/)).toEqual([]);
-  });
-
-  it("makes no direct call to a model API from the agent engine", () => {
-    const engine = sources.filter((p) => /crates[\\/]agents[\\/]src[\\/](backend|engine|lib)\.rs$/.test(p));
-    expect(engine.length).toBeGreaterThan(0);
-    for (const p of engine) expect(readFileSync(p, "utf8"), p).not.toMatch(/api\.openai\.com|api\.anthropic\.com|reqwest|hyper_util|Command::new/);
   });
 
   it("registers no second CodeMCP extension and no extension pack", () => {

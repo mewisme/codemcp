@@ -80,7 +80,6 @@ beforeEach(async () => {
     files: nodeFileAccess(open),
     editor,
     memory: () => undefined,
-    agents: { open: () => undefined, fenceAll: () => undefined },
     home: undefined,
     now: () => Date.now(),
   });

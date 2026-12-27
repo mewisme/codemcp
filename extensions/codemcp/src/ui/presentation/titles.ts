@@ -11,9 +11,7 @@ export function titleOf(route: Route): string {
     case "authentication": return t("presentation.pages.authentication");
     case "settings": return t("presentation.pages.settings");
     case "runtimes": return t("presentation.pages.runtimes_assets");
-    case "agents": return t("presentation.pages.agents");
-    case "managed": return t("presentation.pages.managed_agents");
-    case "backends": return t("presentation.pages.agent_backends");
+    case "subagent": return t("presentation.pages.subagent");
     case "browser": return t("common.browser");
     case "telegram": return t("presentation.pages.telegram");
     case "diagnostics": return t("common.diagnostics");
@@ -27,7 +25,6 @@ export function titleOf(route: Route): string {
     case "tools.skills": return t("presentation.pages.skills");
     case "tools.memory": return t("presentation.pages.memory");
     case "plans": return t("presentation.plans_page.plans");
-    case "managed.detail": return t("presentation.pages.managed_agents");
     case "tools.call": return t("presentation.activity_page.tool_calls");
   }
 }

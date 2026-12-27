@@ -1,11 +1,11 @@
 // Checks of what a page asked for, against live state, before anything runs. A button carries an id; the host acts on it only
 // if that thing still exists right now, so a stale page can never reach something that is gone or something it never listed.
 import type { UiState } from "../models.js";
-import { isBackendId, isEndpointId } from "../backends.js";
-import { isManagedAgentId } from "../managed.js";
+import { isEndpointId } from "../model-api.js";
+import { isRunId } from "../subagent.js";
 import { CLIENT_ID, GRANT_ID, PAGE_SIZE } from "../oauth.js";
 import { isModeId, type ActionSpec, type TargetKind } from "./actions.js";
-import { isBackendsTab } from "./backends-page.js";
+import { isRunFilter, isSubagentTab } from "./subagent-page.js";
 import { applyEndpointsNav } from "./endpoints-page.js";
 import { isBrowserTab } from "./browser-page.js";
 import { grantRef, PROFILE_ID, SESSION_ID, TAB_ID } from "../browser-hub.js";
@@ -27,8 +27,6 @@ import { changeKey, changeWire, clientWire, modelWire } from "./wire-ids.js";
 const pair = (t: string): [string, string] | undefined => { const i = t.indexOf(":"); return i > 0 ? [t.slice(0, i), t.slice(i + 1)] : undefined; };
 const hasAccount = (st: UiState, id: string): boolean => USER_ID.test(id) && st.telegramAccounts?.some((a) => a.userId === id) === true;
 const notifies = (st: UiState, id: string): boolean => USER_ID.test(id) && st.telegramNotifications?.accounts.some((a) => a.userId === id) === true;
-
-export const AGENT_FILTERS = ["all", "needs", "active", "blocked", "finished"] as const;
 
 /** The argument the command of a button gets, or undefined when `target` names nothing that exists now. */
 export function targetArg(kind: TargetKind, command: string, target: string, st: UiState): string | undefined {
@@ -55,8 +53,7 @@ export function targetArg(kind: TargetKind, command: string, target: string, st:
 /** Whether `target` names a thing of this kind that exists in the current state. */
 export function knownTarget(kind: TargetKind, command: string, target: string, st: UiState): boolean {
   switch (kind) {
-    case "agent": return st.agents?.some((a) => a.agentId === target) === true;
-    case "account": return st.accounts?.some((p) => p.id === target) === true || (command === "codemcp.account.login" && st.agents?.some((a) => a.provider === target) === true);
+    case "subagentRun": return isRunId(target) && (st.subagentRuns?.runs.some((r) => r.runId === target) === true || st.subagentRun?.runId === target);
     case "operation": return [...(st.operations?.items ?? []), ...(st.operations?.blockers ?? [])].some((o) => o.id === target);
     case "change":
     case "mcpClient":
@@ -81,11 +78,10 @@ export function knownTarget(kind: TargetKind, command: string, target: string, s
     case "tgNotifyEvent": { const p = pair(target); return p !== undefined && notifies(st, p[0]) && st.telegramNotifications?.catalog.some((c) => c.id === p[1] && c.supported) === true; }
     case "tgNotifyLevel": { const p = pair(target); return p !== undefined && isLevel(p[1]) && notifies(st, p[0]); }
     case "tgNotifyMode": { const p = pair(target); return p !== undefined && isMode(p[1]) && notifies(st, p[0]); }
-    case "browserProfile": return PROFILE_ID.test(target) && st.browserHub?.profiles.some((p) => p.profileId === target && p.kind === "tool-persisted") === true;
+    case "browserProfile": return PROFILE_ID.test(target) && st.browserHub?.profiles.some((p) => p.profileId === target && (p.kind === "tool-persisted" || (p.kind === "managed-agent" && command === "codemcp.browser.profile.delete"))) === true;
     case "browserGrant": { const p = pair(target); return p !== undefined && PROFILE_ID.test(p[0]) && st.browserHub?.profiles.some((x) => x.profileId === p[0] && x.kind === "tool-persisted" && x.grants.some((g) => grantRef(g) === p[1])) === true; }
     case "browserSession": return SESSION_ID.test(target) && st.browserHub?.sessions.some((s) => s.sessionId === target) === true;
     case "browserTab": { const p = pair(target); return p !== undefined && SESSION_ID.test(p[0]) && TAB_ID.test(p[1]) && st.browserHub?.sessions.some((s) => s.sessionId === p[0] && s.tabIds.includes(p[1])) === true; }
-    case "backend": return isBackendId(target) && st.managed?.backends.some((b) => b.id === target) === true;
     case "endpoint": return isEndpointId(target) && st.endpoints?.endpoints.some((e) => e.id === target) === true;
     case "endpointTemplate": return isEndpointId(target) && st.endpoints?.templates.some((p) => p.id === target && !p.builtIn) === true;
     case "endpointAccount": { const p = pair(target); return p !== undefined && st.endpoints?.endpoints.some((e) => e.id === p[0] && e.accounts.some((a) => a.label === p[1])) === true; }
@@ -94,7 +90,6 @@ export function knownTarget(kind: TargetKind, command: string, target: string, s
     case "planComment": { const p = pair(target); return p !== undefined && isPlanId(p[0]) && COMMENT_ID.test(p[1]) && st.planDetail?.read.plan.planId === p[0] && st.planDetail.comments.some((c) => c.commentId === p[1] && !c.resolved); }
     case "planSession": return SESSION_HANDLE.test(target) && st.planSessions?.some((s) => s.handle === target) === true;
     case "releaseAction": return st.snapshot.whatsNew?.releases.some((r) => r.actions.some((a) => actionWire(r.version, a) === target)) === true;
-    case "managedAgent": return isManagedAgentId(target) && (st.managedAgents?.agents.some((a) => a.id === target) === true || st.managedDetail?.id === target);
     case "capServer": return findServer(st.capSnapshot, target) !== undefined;
     case "capDefinition": return findDefinition(st.capSnapshot, target) !== undefined;
     case "capBundle": return st.capSecrets?.bundles?.some((b) => bundleKey(b) === target) === true;
@@ -109,8 +104,6 @@ export function knownTarget(kind: TargetKind, command: string, target: string, s
 export function applyUi(ui: Extract<ActionSpec, { kind: "ui" }>["ui"], target: string | undefined, st: UiState, view: ViewState): ViewState | undefined {
   if (!target) return undefined;
   switch (ui) {
-    case "select-agent": return st.agents?.some((a) => a.agentId === target) ? { ...view, selectedAgent: target } : undefined;
-    case "filter-agents": return (AGENT_FILTERS as readonly string[]).includes(target) ? { ...view, agentFilter: target as ViewState["agentFilter"] } : undefined;
     case "select-operation": return st.operations?.items.some((o) => o.id === target) ? { ...view, selectedOperation: view.selectedOperation === target ? undefined : target } : undefined;
     case "filter-operation-kind": return (OP_KIND_FILTERS as readonly string[]).includes(target) ? { ...view, opKind: target } : undefined;
     case "filter-operation-state": return (OP_STATE_FILTERS as readonly string[]).includes(target) ? { ...view, opState: target as ViewState["opState"] } : undefined;
@@ -124,7 +117,6 @@ export function applyUi(ui: Extract<ActionSpec, { kind: "ui" }>["ui"], target: s
       const offset = target === "next" ? page.offset + PAGE_SIZE : Math.max(0, page.offset - PAGE_SIZE);
       return (target === "next" ? offset < page.total : page.offset > 0) ? { ...view, oauthOffset: offset } : undefined;
     }
-    case "select-managed": return isManagedAgentId(target) && st.managedAgents?.agents.some((a) => a.id === target) === true ? { ...view, selectedManaged: view.selectedManaged === target ? undefined : target } : undefined;
     case "permissions-preview": return st.policy?.modes.some((m) => m.id === target) === true ? { ...view, permissionPreview: target } : undefined;
     case "auth-tab": return isAuthTab(target) ? { ...view, authTab: target } : undefined;
     // The tokens tab's own buttons are run by the Control Center through tokens-flow.ts.
@@ -132,8 +124,11 @@ export function applyUi(ui: Extract<ActionSpec, { kind: "ui" }>["ui"], target: s
     // Drafts are resumed and discarded by the editor service.
     case "editor": return undefined;
     case "connections-tab": return isConnTab(target) ? { ...view, connTab: target } : undefined;
-    case "backends-tab": return isBackendsTab(target) ? { ...view, backendsTab: target } : undefined;
-    case "endpoints-nav": { const next = applyEndpointsNav(target, st, view.endpointsView ?? {}); return next ? { ...view, ...next } : undefined; }
+    case "subagent-tab": return isSubagentTab(target) ? { ...view, subagentTab: target } : undefined;
+    case "subagent-filter": return isRunFilter(target) ? { ...view, runFilter: target } : undefined;
+    // `list` closes the run that is open.
+    case "subagent-run": return target === "list" ? { ...view, selectedRun: undefined } : isRunId(target) && st.subagentRuns?.runs.some((r) => r.runId === target) === true ? { ...view, subagentTab: "runs", selectedRun: target } : undefined;
+    case "endpoints-nav": { const next = applyEndpointsNav(target, st); return next ? { ...view, ...next } : undefined; }
     case "telegram-tab": return isTelegramTab(target) ? { ...view, telegramTab: target } : undefined;
     case "browser-tab": return isBrowserTab(target) ? { ...view, browserTab: target } : undefined;
     // Selecting the plan that is already open closes it (the Back button of the details).

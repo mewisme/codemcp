@@ -27,8 +27,6 @@ body {
 .sb-section { padding: 8px 0; border-top: 1px solid var(--ds-line); }
 .sb-head { display: flex; align-items: center; justify-content: space-between; min-height: 22px; padding: 0 2px 2px 6px; }
 .sb-head h2 { color: var(--ds-text-3); font-size: var(--ds-text-xs); font-weight: 600; }
-.sb-group { display: flex; gap: 6px; padding: 6px 6px 2px; color: var(--ds-text-3); font-size: var(--ds-text-xs); font-weight: 400; }
-.sb-group span { font-variant-numeric: tabular-nums; }
 
 /* ---------- Rows ---------- */
 .sb-row {
@@ -43,25 +41,19 @@ body {
 }
 .sb-row:hover { background: var(--ds-hover); }
 
-.sb-glyph, .sb-lead { flex: none; width: 16px; margin-top: 2px; font-size: 14px; color: var(--ds-text-3); }
-.sb-row[data-tone="ok"] .sb-glyph { color: var(--ds-success); }
-.sb-row[data-tone="warn"] .sb-glyph { color: var(--ds-warning); }
-.sb-row[data-tone="error"] .sb-glyph { color: var(--ds-danger); }
+.sb-lead { flex: none; width: 16px; margin-top: 2px; font-size: 14px; color: var(--ds-text-3); }
 
 .sb-text { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; }
 /* The title button's hit area and focus ring cover the whole row. */
 .sb-title { overflow: hidden; padding: 0; border: 0; background: transparent; color: var(--ds-text); line-height: 18px; text-align: start; text-overflow: ellipsis; white-space: nowrap; outline: none; }
 .sb-title::after { content: ""; position: absolute; inset: 0; border-radius: var(--ds-radius-m); }
 .sb-title:focus-visible::after { outline: 2px solid var(--ds-focus); outline-offset: -2px; }
-/* The second line: state and provider cut off together (status first), with the next step at its end. */
+/* The state of the row. */
 .sb-line { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; min-width: 0; font-size: var(--ds-text-s); line-height: 17px; }
 .sb-sub { display: flex; column-gap: 4px; flex: 1 1 0; max-width: 100%; color: var(--ds-text-3); white-space: nowrap; }
-/* The state is kept whole (the next step wraps below before it is cut); the provider gives way first. */
 .sb-status { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-.sb-meta { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; contain: inline-size; }
-.sb-meta::before { content: "\00B7"; margin-inline: 1px 5px; }
-/* With no next step beside it, a long state (Vietnamese runs longer) wraps instead of being cut. */
-.sb-line:not(:has(.sb-inline)) .sb-status { white-space: normal; }
+/* A long state (Vietnamese runs longer) wraps instead of being cut. */
+.sb-line .sb-status { white-space: normal; }
 .sb-row[data-tone="warn"] .sb-status, .sb-row[data-tone="warn"] .sb-state { color: var(--ds-warning); }
 .sb-row[data-tone="error"] .sb-status, .sb-row[data-tone="error"] .sb-state { color: var(--ds-danger); }
 
@@ -94,10 +86,6 @@ body {
 .sb-identity .sb-title { font-size: var(--ds-text-l); font-weight: 600; line-height: 20px; white-space: normal; overflow-wrap: anywhere; }
 .sb-identity .sb-status { flex: 0 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 
-/* The next step of an entry, on its second line: text, not a button-shaped block. */
-.sb-inline { position: relative; flex: none; margin-inline-start: auto; padding: 0; border: 0; background: transparent; color: var(--ds-accent-text); font-size: var(--ds-text-s); line-height: 17px; }
-.sb-inline:hover { text-decoration: underline; }
-.sb-inline:focus-visible { outline: 2px solid var(--ds-focus); outline-offset: 1px; }
 
 /* The one action that the whole view is waiting for (activate, reconcile). */
 .sb-block { position: relative; display: flex; flex: 0 0 auto; flex-wrap: wrap; gap: 6px; max-width: 100%; margin-inline-start: auto; }
@@ -108,15 +96,7 @@ body {
 .sb-btn-primary:hover { background: var(--ds-accent-fill-hover); }
 .sb-btn:focus-visible { outline: 2px solid var(--ds-focus); outline-offset: 1px; }
 
-/* ---------- Empty and unavailable ---------- */
-.sb-notice { display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: 6px; padding: 4px; }
-.sb-notice .cm-icon { justify-self: center; margin-top: 2px; font-size: 14px; color: var(--ds-text-3); }
-.sb-notice p { color: var(--ds-text-3); font-size: var(--ds-text-s); line-height: 16px; overflow-wrap: anywhere; }
-.sb-notice .sb-notice-title { color: var(--ds-text-2); font-size: var(--ds-text-m); line-height: 18px; }
-.sb-link { padding: 2px 0; border: 0; background: transparent; color: var(--ds-accent-text); font-size: var(--ds-text-s); text-align: start; }
-.sb > section > .sb-link { margin-inline-start: 26px; }
-.sb-link:hover { text-decoration: underline; }
-.sb-link:focus-visible, .sb-icon:focus-visible { outline: 2px solid var(--ds-focus); outline-offset: -2px; }
+.sb-icon:focus-visible { outline: 2px solid var(--ds-focus); outline-offset: -2px; }
 
 /* ---------- Loading ---------- */
 .sb-skeleton { display: flex; flex-direction: column; gap: 8px; padding: 10px; }
@@ -130,6 +110,3 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .sb-skeleton i { bor
 @media (prefers-reduced-motion: reduce) { .sb-row, .sb-skeleton i { transition: none; animation: none; } }
 body.vscode-reduce-motion .sb-row { transition: none; }
 body.vscode-reduce-motion .sb-skeleton i { animation: none; }
-
-/* Beside a next step there is no room for the provider in a narrow view; it stays in the row tooltip. */
-@container (max-width: 359px) { .sb-line:has(.sb-inline) .sb-meta { display: none; } }

@@ -4,7 +4,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import type { SidebarAction, SidebarRow } from "@/ui/presentation/sidebar-protocol";
 import { press } from "./bridge";
 
-// `data-focus` names a control across updates: a row that moves to another group is a new element and gets the focus back by it.
+// `data-focus` names a control across updates: a row drawn again is a new element and gets the focus back by it.
 
 export function IconButton({ action, focus, className }: { action: SidebarAction; focus: string; className?: string }) {
   return (
@@ -44,28 +44,23 @@ export function Row({ row }: { row: SidebarRow }) {
   const [menu, setMenu] = useState(false);
   const subId = useId();
   const block = row.buttons.filter((b) => b.show === "block");
-  const inline = row.buttons.filter((b) => b.show === "inline");
-  const icons = row.buttons.filter((b) => b.show === "icon" || b.show === "hover");
+  const icons = row.buttons.filter((b) => b.show === "icon");
   // A menu that only repeats what clicking the row does is left out (right-click has nothing more to offer either).
   const actions = row.menu.length > 1 ? row.menu : [];
   return (
     <li className={`sb-row sb-${row.kind}`} data-tone={row.tone} onContextMenu={(e) => { e.preventDefault(); if (actions.length > 0) setMenu(true); }}>
-      {row.kind === "item" ? <Icon name={row.icon} className="sb-glyph" /> : row.lead !== undefined ? <Icon name={row.lead} className="sb-lead" /> : null}
+      {row.lead !== undefined ? <Icon name={row.lead} className="sb-lead" /> : null}
       <div className="sb-text">
         <button type="button" className="sb-title" data-focus={`${row.id}/open`} title={row.tooltip} aria-describedby={subId} onClick={() => press(row.open)}>{row.title}</button>
         <div className="sb-line">
           <span id={subId} className={row.quiet ? "sr-only" : "sb-sub"}>
-            {row.kind !== "item" && !row.quiet && row.tone !== "neutral" ? <Icon name={row.icon} className="sb-state" /> : null}
+            {!row.quiet && row.tone !== "neutral" ? <Icon name={row.icon} className="sb-state" /> : null}
             <span className="sb-status">{row.status}</span>
-            {row.meta ? <span className="sb-meta">{row.meta}</span> : null}
           </span>
-          {inline.map((b, i) => (
-            <button key={b.key} type="button" className="sb-inline" data-focus={`${row.id}/inline${i}`} title={b.label} onClick={() => press(b.key)}>{b.label}</button>
-          ))}
         </div>
       </div>
       <div className="sb-trail">
-        {icons.map((b, i) => <IconButton key={b.key} action={b} focus={`${row.id}/button${i}`} {...(b.show === "hover" ? { className: "sb-quiet" } : {})} />)}
+        {icons.map((b, i) => <IconButton key={b.key} action={b} focus={`${row.id}/button${i}`} />)}
         {actions.length > 0 ? <Menu actions={actions} label={row.menuLabel} focus={`${row.id}/menu`} className="sb-quiet" open={menu} onOpenChange={setMenu} /> : null}
       </div>
       {block.length > 0 ? (

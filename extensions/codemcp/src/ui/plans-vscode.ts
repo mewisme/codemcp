@@ -8,7 +8,7 @@ import { decisionHtml } from "./decision-page.js";
 import { openThemedPage } from "./approval-vscode.js";
 import { PLAN_LATEST_SCHEME, PlanFileSystem, PlanLatestContent, planUri } from "./plan-fs.js";
 import { PLAN_SCHEME, PlanDocuments, planIdOfPath } from "./plan-documents.js";
-import { archivePlan, choosePlan, commentPlan, copyImplementPrompt, deletePlan, endSession, enrollSession, lockDecision, rejectPlan, resolveComment, type PlansFlowDeps, type PlansFlowUi } from "./plans-flow.js";
+import { archivePlan, choosePlan, commentPlan, copyImplementPrompt, deletePlan, endSession, lockDecision, rejectPlan, resolveComment, type PlansFlowDeps, type PlansFlowUi } from "./plans-flow.js";
 import { PlanReviews, reviewView, type ReviewUi } from "./plans-review.js";
 import type { PlanSummary } from "./plans.js";
 import { t } from "../i18n.js";
@@ -126,6 +126,5 @@ export function registerPlans(context: vscode.ExtensionContext, d: PlansDeps): v
     cmd("delete", t("ui.plans_vscode.delete_the_plan"), (arg) => deletePlan(flow, word(arg))),
     cmd("copyImplementPrompt", t("ui.plans_vscode.copy_the_implement_prompt"), (arg) => copyImplementPrompt(flow, word(arg))),
     cmd("session.end", t("ui.plans_vscode.end_plan_mode"), (arg) => endSession(flow, word(arg))),
-    cmd("session.enroll", t("ui.plans_vscode.enroll_the_session"), (arg) => enrollSession(flow, word(arg))),
   );
 }

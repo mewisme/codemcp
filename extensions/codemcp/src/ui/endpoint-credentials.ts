@@ -1,12 +1,12 @@
 // Where the API keys and header values of model endpoints live and how they reach the gateway. Free of `vscode`.
 //   - each lives only in the editor's SecretStorage under a key derived from the endpoint id and the account label or header name
 //     (a page can never name a secret key);
-//   - each travels only out of the editor, in `managed.endpoint.setCredential` / `setHeader` over this window's own gateway link;
+//   - each travels only out of the editor, in `model.endpoint.setCredential` / `setHeader` over this window's own gateway link;
 //     the gateway keeps it in memory, so a gateway restart forgets it and the next link sends it again;
 //   - none is read into a page model, a setting, a log line or an error text; a failed push is reported (and remembered for the
 //     page), never silent. What the page may say is only "saved" (the editor holds it) and "sent" (the gateway reported it).
 import { t } from "../i18n.js";
-import { ACCOUNT_LABEL, ENDPOINT_ID, HEADER_NAME, parseEndpoints, validateSecret, type Endpoint } from "./backends.js";
+import { ACCOUNT_LABEL, ENDPOINT_ID, HEADER_NAME, parseEndpoints, validateSecret, type Endpoint } from "./model-api.js";
 
 export const keyOfAccount = (endpoint: string, account: string): string => `codemcp.endpoint.${endpoint}.account.${account}`;
 export const keyOfHeader = (endpoint: string, header: string): string => `codemcp.endpoint.${endpoint}.header.${header}`;
@@ -149,7 +149,7 @@ export class EndpointCredentials {
       const what = t("ui.endpoint_credentials.the_api_key_of_account_on_endpoint", { account, endpoint });
       const bound = await this.d.secrets.get(bindingKey(key));
       if (bound === undefined || bound === REBINDING) throw new Error(t("common.failure_detail", { failure: what, detail: t("ui.endpoint_credentials.the_address_changed_enter_it_again") }));
-      return this.push(key, what, "managed.endpoint.setCredential", { endpoint, account }, "secret", secret, bound);
+      return this.push(key, what, "model.endpoint.setCredential", { endpoint, account }, "secret", secret, bound);
     });
   }
 
@@ -161,7 +161,7 @@ export class EndpointCredentials {
       if (bad !== undefined) throw new Error(bad);
       const key = keyOfHeader(endpoint, name);
       await this.keep(key, secret, destination);
-      return this.push(key, t("ui.endpoint_credentials.the_value_of_header_on_endpoint", { name, endpoint }), "managed.endpoint.setHeader", { endpoint, name }, "value", secret, destination);
+      return this.push(key, t("ui.endpoint_credentials.the_value_of_header_on_endpoint", { name, endpoint }), "model.endpoint.setHeader", { endpoint, name }, "value", secret, destination);
     });
   }
 
@@ -183,7 +183,7 @@ export class EndpointCredentials {
 
   /** Removes an API key everywhere: storage first, then the gateway (when linked). */
   removeKey(endpoint: string, account: string): Promise<void> {
-    return this.serial(() => this.forget(keyOfAccount(endpoint, account), () => this.d.gateway("managed.endpoint.clearCredential", { endpoint, account }), t("ui.endpoint_credentials.an_api_key")));
+    return this.serial(() => this.forget(keyOfAccount(endpoint, account), () => this.d.gateway("model.endpoint.clearCredential", { endpoint, account }), t("ui.endpoint_credentials.an_api_key")));
   }
 
   /**
@@ -234,8 +234,10 @@ export class EndpointCredentials {
     const replaced = changed?.replace(/\.destination$/, "");
     return this.serial(async () => {
       if (!this.d.attached()) return 0;
-      const list = parseEndpoints(await this.d.gateway("managed.endpoint.list", {}));
+      const list = parseEndpoints(await this.d.gateway("model.endpoint.list", {}));
       if (list === undefined) throw new Error(t("ui.endpoint_credentials.the_gateway_sent_a_list_of_endpoints"));
+      // The stored profiles could not be read: what is listed says nothing about which secrets are still needed. All stay.
+      if (list.fault !== null) return 0;
       let sent = 0;
       const before = this.held.size;
       for (const e of list.endpoints) {
@@ -245,14 +247,14 @@ export class EndpointCredentials {
           const what = t("ui.endpoint_credentials.the_api_key_of_account_on_endpoint", { account: a.label, endpoint: e.id });
           const secret = await this.sendable(key, what, to);
           if (secret === "" || (a.hasKey && !force && key !== replaced && !this.pending.has(key))) continue;
-          try { await this.push(key, what, "managed.endpoint.setCredential", { endpoint: e.id, account: a.label }, "secret", secret, to); sent++; } catch { /* remembered in `problems` */ }
+          try { await this.push(key, what, "model.endpoint.setCredential", { endpoint: e.id, account: a.label }, "secret", secret, to); sent++; } catch { /* remembered in `problems` */ }
         }
         for (const h of e.headers) {
           const key = keyOfHeader(e.id, h.name);
           const what = t("ui.endpoint_credentials.the_value_of_header_on_endpoint", { name: h.name, endpoint: e.id });
           const secret = await this.sendable(key, what, to);
           if (secret === "" || (h.hasSecret && !force && key !== replaced && !this.pending.has(key))) continue;
-          try { await this.push(key, what, "managed.endpoint.setHeader", { endpoint: e.id, name: h.name }, "value", secret, to); sent++; } catch { /* remembered in `problems` */ }
+          try { await this.push(key, what, "model.endpoint.setHeader", { endpoint: e.id, name: h.name }, "value", secret, to); sent++; } catch { /* remembered in `problems` */ }
         }
       }
       if (this.held.size !== before) this.d.changed();

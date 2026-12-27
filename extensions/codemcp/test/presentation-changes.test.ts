@@ -34,7 +34,7 @@ describe("Changes page", () => {
     expect(a!.text).toContain("unsaved in the editor");
     expect(x).toMatchObject({ title: "docs/deep/x y@2.md", status: { label: "Not confirmed", tone: "warn" } });
     expect(x!.text).toContain("lines not tracked");
-    expect(x!.text).toContain("managed agent ag-1");
+    expect(x!.text).toContain("subagent run ag-1");
     expect(blocks.some((b) => b.t === "grid")).toBe(false);
   });
 

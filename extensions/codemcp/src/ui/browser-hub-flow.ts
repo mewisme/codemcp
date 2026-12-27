@@ -2,9 +2,9 @@
 // are testable. Every question goes through the dialog helpers (the Control Center page when the page asked, otherwise the editor's
 // own), the gateway is called only after an explicit answer, and anything that deletes browser data or ends a running session asks
 // first with a destructive button that says what is lost. A text that came from the gateway is neutralised before it is shown. A
-// managed agent's profile is never offered to any of these: the browser tools cannot use it and neither can this page.
+// profile an earlier version made for an agent can only be deleted: no browser tool can use it.
 import { t } from "../i18n.js";
-import { grantRef, PROFILE_ID, SESSION_ID, TAB_ID, toolProfiles, type ProfileRow, type SessionRow } from "./browser-hub.js";
+import { grantRef, PROFILE_ID, SESSION_ID, TAB_ID, toolProfiles, type BrowserHub, type ProfileRow, type SessionRow } from "./browser-hub.js";
 import type { UiState } from "./models.js";
 import { shown } from "./oauth-consent.js";
 import type { Choice } from "./operations-flow.js";
@@ -34,7 +34,7 @@ export interface BrowserHubDeps {
   openViewer(sessionId: string): Promise<void>;
 }
 
-const reasonOf = (e: unknown): string => shown(e instanceof Error ? e.message : t("ui.managed_flow.the_request_failed"), 240);
+const reasonOf = (e: unknown): string => shown(e instanceof Error ? e.message : t("common.the_request_failed"), 240);
 const MAX_LABEL = 80;
 const MAX_PRINCIPAL = 120;
 
@@ -73,17 +73,17 @@ async function call(d: BrowserHubDeps, method: string, payload: Record<string, u
 
 const labelOf = (p: ProfileRow): string => shown(p.label, 60);
 
-/** The tool profile a command is about: the one the page named, or (from the Command Palette) the person's pick. `undefined` after saying why. */
-async function profileOf(d: BrowserHubDeps, id: string | undefined, title: string): Promise<ProfileRow | undefined> {
+/** The profile a command is about, out of those `fits` allows: the one the page named, or (from the Command Palette) the person's pick. `undefined` after saying why. */
+async function profileOf(d: BrowserHubDeps, id: string | undefined, title: string, fits: (hub: BrowserHub) => ProfileRow[] = toolProfiles): Promise<ProfileRow | undefined> {
   await d.refresh().catch(() => undefined);
   const hub = d.state().browserHub;
   if (!hub) { d.ui.warn(t("ui.browser_hub_flow.the_browser_profiles_could_not_be_read")); return undefined; }
   if (id !== undefined) {
-    const known = PROFILE_ID.test(id) ? toolProfiles(hub).find((p) => p.profileId === id) : undefined;
+    const known = PROFILE_ID.test(id) ? fits(hub).find((p) => p.profileId === id) : undefined;
     if (!known) d.ui.warn(t("ui.browser_hub_flow.that_profile_no_longer_exists_or_is_not_one_you_manage"));
     return known;
   }
-  const list = toolProfiles(hub);
+  const list = fits(hub);
   if (list.length === 0) { d.ui.info(t("ui.browser_hub_flow.there_is_no_browser_profile_yet_create_one_first")); return undefined; }
   return d.ui.choose<ProfileRow>(title, t("ui.browser_hub_flow.choose_a_browser_profile"), list.map((p) => ({ label: labelOf(p), description: modeWord(p.headless), value: p })));
 }
@@ -117,7 +117,7 @@ export async function createProfile(d: BrowserHubDeps): Promise<void> {
 
 /** Deleting a profile deletes its cookies and sign-ins: it names that and the sessions it ends, and asks first. */
 export async function deleteProfile(d: BrowserHubDeps, id: string | undefined): Promise<void> {
-  const p = await profileOf(d, id, t("ui.browser_hub_flow.delete_a_browser_profile"));
+  const p = await profileOf(d, id, t("ui.browser_hub_flow.delete_a_browser_profile"), (hub) => hub.profiles.filter((x) => x.kind !== "tool-private"));
   if (!p) return;
   const live = p.liveSessions.length;
   const detail = live > 0 ? t("ui.browser_hub_flow.it_deletes_the_cookies_and_sign_ins_and_closes_open_sessions", { count: live }) : t("ui.browser_hub_flow.it_deletes_the_cookies_and_sign_ins_saved_in_it_this_cannot_be_undone");

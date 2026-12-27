@@ -10,7 +10,7 @@ import { freshView, pageOf, topicsFor } from "../src/ui/presentation/pages.js";
 import { shellOf } from "../src/ui/presentation/shell.js";
 import type { AuthSnapshot } from "../src/ui/auth-policy.js";
 import { decodeWebviewMessage } from "../src/ui/presentation/protocol.js";
-import { inspectSection, sidebarModel } from "../src/ui/presentation/sidebar.js";
+import { inspectSidebar, sidebarModel } from "../src/ui/presentation/sidebar.js";
 import { applyUi, knownTarget } from "../src/ui/presentation/targets.js";
 import { GRANT, STATUS } from "./support/oauth.js";
 import { coord, info, snap, state } from "./support/ui-state.js";
@@ -314,7 +314,7 @@ describe("what a page button can reach", () => {
 const auth = (over: Partial<AuthSnapshot> = {}): AuthSnapshot => ({ revision: 1, requireAuth: true, methods: { oauth: true, bearer: true }, routes: [], offBlockers: [], storageError: null, ...over });
 
 describe("sidebar", () => {
-  const workspaceRows = (st: ReturnType<typeof state>) => inspectSection(sidebarModel(st), "workspace");
+  const workspaceRows = (st: ReturnType<typeof state>) => inspectSidebar(sidebarModel(st));
   const row = (st: ReturnType<typeof state>) => workspaceRows(st).find((r) => r.id === "ws.connections");
   it("states which methods the gateway accepts as one value, and only navigates", () => {
     const value = (over: Partial<AuthSnapshot> = {}, more: Parameters<typeof state>[0] = {}) => row(state({ authPolicy: auth(over), ...more }))?.description;
@@ -327,6 +327,6 @@ describe("sidebar", () => {
     expect(row(state({ authPolicyError: "unreadable" }))?.description).toBe("Not available");
   });
   it("leaves the default sidebar as it was", () => {
-    expect(workspaceRows(state()).map((n) => n.label)).toEqual(["demo", "Gateway", "Authentication", "Permissions", "Operations"]);
+    expect(workspaceRows(state()).map((n) => n.label)).toEqual(["demo", "Gateway", "Authentication", "Subagent", "Permissions", "Operations", "Camoufox"]);
   });
 });

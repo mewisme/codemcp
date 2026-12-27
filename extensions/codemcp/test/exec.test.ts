@@ -19,6 +19,7 @@ import { nodeFileAccess } from "../src/workspace/files-node.js";
 import { loadNative } from "../src/workspace/native.js";
 import { minimizeOf } from "../src/workspace/output-intel.js";
 import { ProcessSupervisor } from "../src/workspace/processes.js";
+import { ShellSessionStore } from "../src/workspace/shell-sessions.js";
 import { parseJUnit, parseTap } from "../src/workspace/testreport.js";
 import { fakeEditor, uriOf } from "./support/fake-editor.js";
 
@@ -34,7 +35,7 @@ const processes = new ProcessSupervisor();
 const debug = new DebugRegistry(editor.debug);
 const proposals = new ProposalStore();
 const ac = new AbortController();
-const ctx = (): ToolCtx => ({ files: nodeFileAccess(open), editor, roots, signal: ac.signal, memory: () => undefined, context: new ContextCache(), agents: () => undefined, home: undefined, proposals, changes: new ChangeJournal(), drafts: new GitDraftStore(), commitPlans: new CommitPlanStore(), reviews: new ReviewStore(), experiments: new ExperimentStore(), processes, debug, minimize: minimizeOf(nativeApi) });
+const ctx = (): ToolCtx => ({ files: nodeFileAccess(open), editor, roots, signal: ac.signal, memory: () => undefined, context: new ContextCache(), home: undefined, proposals, changes: new ChangeJournal(), drafts: new GitDraftStore(), commitPlans: new CommitPlanStore(), reviews: new ReviewStore(), experiments: new ExperimentStore(), processes, debug, minimize: minimizeOf(nativeApi) });
 const env = (tool: string, args: Record<string, unknown>, caller = "alice", generation = 1): ExecutionEnvelope => ({ requestId: "r", operationId: "o", callerId: caller, windowInstanceId: "w", workspaceIdentity: "ws", activationGeneration: generation, tool, category: CATALOG[tool]!.category, args, deadlineUnixMs: Date.now() + 120_000 });
 const run = (tool: string, args: Record<string, unknown>, caller = "alice", generation = 1) => CATALOG[tool]!.run(args, ctx(), env(tool, args, caller, generation));
 const sc = (r: Awaited<ReturnType<typeof run>>) => r.structuredContent;
@@ -240,7 +241,25 @@ describe("outputMode on process_output", () => {
   }, 30_000);
 });
 
+const shellWorker = resolve(here, "..", "bin", process.platform === "win32" ? "codemcp-gateway.exe" : "codemcp-gateway");
+
 describe("session argument", () => {
+  it.skipIf(!existsSync(shellWorker))("gives a subagent run its own shell under the name its caller uses", async () => {
+    const shellSessions = new ShellSessionStore();
+    const cell = async (command: string, agentId?: string): Promise<string> => {
+      const args = { command, shell: "embedded", session: "main" };
+      const r = await CATALOG["run_command"]!.run(args, { ...ctx(), shellWorker, shellSessions }, { ...env("run_command", args), ...(agentId === undefined ? {} : { agentId, attemptGeneration: 1 }) });
+      return String(r.content[0]!["text"]);
+    };
+    try {
+      await cell("secret=mine; greet() { echo caller; }");
+      expect(await cell('echo "[${secret:-unset}]"; greet() { echo hijacked; }; greet', "run-1")).toMatch(/\[unset\]\r?\nhijacked/);
+      expect(await cell('greet; echo "[$secret]"')).toMatch(/caller\r?\n\[mine\]/);
+      expect(await cell("greet", "run-1")).toContain("hijacked");
+    } finally {
+      await shellSessions.closeAll();
+    }
+  }, 60_000);
   it("needs the embedded shell and a host with sessions", async () => {
     await expect(run("run_command", { shell: "native", command: "true", session: "s" })).rejects.toMatchObject({ code: "InvalidRequest" });
   });

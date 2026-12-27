@@ -1,8 +1,8 @@
 // What the Browser hub says, as plain data derived from the gateway's owner methods (`profiles.list`, `browser.sessions`,
 // `browser.status`) and the Camoufox program as the Asset Manager reports it. One engine runs every browser tool: Camoufox. The
 // page never claims more than the gateway said: a fact that was not reported is shown as unknown, a missing program as missing,
-// and no path, cookie, page address or page content is ever in a block. A managed agent's profile is listed apart and read-only:
-// it is not one the browser tools can use. Every text that came from a caller or the gateway passes `plain`.
+// and no path, cookie, page address or page content is ever in a block. A profile an agent of an
+// earlier version made is listed apart and can only be deleted. Every text that came from a caller or the gateway passes `plain`.
 import { t } from "../../i18n.js";
 import { toolProfiles, grantRef, type BrowserHub, type ProfileRow, type SessionRow } from "../browser-hub.js";
 import type { UiState } from "../models.js";
@@ -97,9 +97,8 @@ function sessionRow(s: SessionRow, hub: BrowserHub): Row {
 function overview(st: UiState, hub: BrowserHub | undefined): Block[] {
   if (!hub) return unavailable(st);
   const mine = toolProfiles(hub).length;
-  const managed = hub.profiles.length - mine;
+  const former = hub.profiles.length - mine;
   const privateMode = hub.status?.privateHeadless;
-  const agentMode = hub.status?.agentHeadless;
   const blocks: Block[] = [engine(hub)];
   blocks.push({ t: "heading", level: 2, text: t("presentation.browser_page.sessions"), ...(hub.sessions.length > 0 ? { link: { label: t("presentation.pages.close_all_sessions"), icon: "close-all", action: "browser.closeAll", danger: true, link: true } } : {}) });
   blocks.push(hub.sessions.length === 0 ? noSessions() : { t: "rows", label: t("presentation.browser_page.sessions"), items: hub.sessions.map((s) => sessionRow(s, hub)) });
@@ -111,16 +110,11 @@ function overview(st: UiState, hub: BrowserHub | undefined): Block[] {
       aside: privateMode === undefined ? t("common.not_reported") : modeWord(privateMode),
       go: { label: t("presentation.browser_page.private_sessions"), action: "ui.browser.tab", target: "settings" },
     },
-    {
-      id: "behavior.backends", icon: "account", title: t("presentation.browser_page.agent_backends"), text: t("presentation.browser_page.manage_browser_sign_in_and_account_access"),
-      aside: agentMode === undefined ? t("common.not_reported") : modeWord(agentMode),
-      go: { label: t("presentation.browser_page.open_agent_backends"), route: "backends" },
-    },
   ] });
   blocks.push({ t: "heading", level: 2, text: t("presentation.browser_page.resources") });
   blocks.push({ t: "rows", label: t("presentation.browser_page.resources"), items: [{
     id: "resource.profiles", icon: "package", title: t("presentation.browser_page.profiles"),
-    text: [mine === 0 ? t("presentation.browser_page.no_saved_profiles") : t("presentation.browser_page.saved_profiles", { count: mine }), ...(managed > 0 ? [t("presentation.browser_page.for_agent_backends", { count: managed })] : [])].join(" · "),
+    text: [mine === 0 ? t("presentation.browser_page.no_saved_profiles") : t("presentation.browser_page.saved_profiles", { count: mine }), ...(former > 0 ? [t("presentation.browser_page.from_an_earlier_version", { count: former })] : [])].join(" · "),
     go: { label: t("presentation.browser_page.view_profiles"), action: "ui.browser.tab", target: "profiles" },
   }] });
   return blocks;
@@ -161,35 +155,36 @@ function accessRows(profiles: readonly ProfileRow[]): Block {
   return { t: "rows", label: t("presentation.browser_page.who_may_use_which_profile"), items: rows, empty: { title: t("presentation.browser_page.no_caller_has_access_to_a_profile"), text: t("presentation.browser_page.give_a_caller_access_so_the_browser_tools_can_open_a_profile") } };
 }
 
-function managedProfileRow(p: ProfileRow): Row {
+function formerProfileRow(p: ProfileRow): Row {
   return {
-    id: `managed.${p.profileId}`,
+    id: `former.${p.profileId}`,
     icon: "server-environment",
-    title: plain(p.label, 80),
-    text: [t("presentation.browser_page.starts_mode", { mode: noWindow(p) }), t("presentation.browser_page.it_belongs_to_an_agent_backend_and_the_browser_tools_cannot_use_it")].join(" · "),
+    title: t("presentation.browser_page.sign_in_profile_of_an_earlier_version"),
+    text: [plain(p.label, 80), t("presentation.browser_page.it_was_made_by_a_retired_feature")].join(" · "),
     status: p.liveSessions.length > 0 ? badge(t("presentation.browser_page.in_use_by_sessions", { count: p.liveSessions.length }), "ok", "sync") : badge(t("presentation.browser_page.not_in_use"), "neutral", "circle-outline"),
+    button: { label: t("presentation.browser_page.delete_the_profile"), icon: "trash", action: "browser.profile.delete", target: p.profileId, danger: true },
   };
 }
 
 function profiles(st: UiState, hub: BrowserHub | undefined): Block[] {
   if (!hub) return unavailable(st);
   const mine = toolProfiles(hub);
-  const managed = hub.profiles.filter((p) => p.kind === "managed-agent");
+  const former = hub.profiles.filter((p) => p.kind === "managed-agent");
   const blocks: Block[] = [
     { t: "text", small: true, text: t("presentation.browser_page.a_profile_keeps_cookies_and_sign_ins_between_sessions_a_tool_may_open_it_only_after_you_give_it_access") },
     { t: "list", label: t("presentation.browser_page.profiles"), items: mine.map((p) => profileItem(p, st)), layout: "rows", actionLayout: "card", empty: { title: t("presentation.browser_page.no_profile_yet"), text: t("presentation.browser_page.without_one_every_browser_session_starts_private_and_leaves_nothing_behind") } },
   ];
   if (mine.length > 0) blocks.push({ t: "heading", text: t("presentation.browser_page.who_may_use_which_profile"), level: 2 }, accessRows(mine));
-  if (managed.length > 0) {
-    blocks.push({ t: "heading", text: t("presentation.browser_page.profiles_of_agent_backends"), level: 2 });
-    blocks.push({ t: "rows", label: t("presentation.browser_page.profiles_of_agent_backends"), items: managed.map(managedProfileRow) });
+  if (former.length > 0) {
+    blocks.push({ t: "heading", text: t("presentation.browser_page.profiles_from_an_earlier_version"), level: 2 });
+    blocks.push({ t: "rows", label: t("presentation.browser_page.profiles_from_an_earlier_version"), items: former.map(formerProfileRow) });
   }
   return blocks;
 }
 
 // ------------------------------------------------------------------------------------------------ sessions
 
-const sessionKind = (s: SessionRow): string => (s.profileKind === "managed-agent" ? t("presentation.browser_page.managed_agent_profile") : s.profileKind === "tool-persisted" ? t("presentation.browser_page.profile_that_keeps_its_sign_ins") : t("presentation.browser_page.private_session"));
+const sessionKind = (s: SessionRow): string => (s.profileKind === "managed-agent" ? t("presentation.browser_page.profile_from_an_earlier_version") : s.profileKind === "tool-persisted" ? t("presentation.browser_page.profile_that_keeps_its_sign_ins") : t("presentation.browser_page.private_session"));
 
 function sessionStatus(s: SessionRow): Badge {
   if (s.status === "closing") return badge(t("presentation.browser_page.closing"), "warn", "sync");
@@ -206,7 +201,7 @@ function sessionItem(s: SessionRow, hub: BrowserHub, st: UiState): Item {
   const owner = plain(s.owner, 60);
   /** The mode a restart would start in: the other one. */
   const toHeadless = s.headless === null ? undefined : !s.headless;
-  const restartOff = s.profileId === null || s.headless === null ? t("presentation.browser_page.a_private_session_has_no_profile_to_restart_on") : s.profileKind === "managed-agent" ? t("presentation.browser_page.an_agent_backend_owns_this_profile_s_mode") : undefined;
+  const restartOff = s.profileId === null || s.headless === null ? t("presentation.browser_page.a_private_session_has_no_profile_to_restart_on") : s.profileKind === "managed-agent" ? t("presentation.browser_page.a_retired_feature_owns_this_profile") : undefined;
   return {
     id: `session.${s.sessionId}`,
     title: s.sessionId,

@@ -5,7 +5,7 @@
 // page, a log line or an error text. Free of `vscode`.
 import { t } from "../i18n.js";
 import type { CapAuthType, CapServer } from "./capabilities-model.js";
-import { validateSecret } from "./backends.js";
+import { validateSecret } from "./model-api.js";
 
 /** What is remembered about a stored credential; never the secret. */
 export interface CredentialName { alias: string; ref: string }

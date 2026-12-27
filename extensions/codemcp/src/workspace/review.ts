@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { ProtocolError, type ExecutionEnvelope } from "@codemcp/protocol";
 import type { ToolCtx } from "./catalog.js";
 import { rootFsPath } from "./cwd.js";
-import { proposalFromEdits, snapshot } from "./edit.js";
+import { snapshot } from "./edit.js";
 import { resolveTarget, type ToolResult } from "./files.js";
 import { isSensitivePath, splitRelative } from "./fsguard.js";
 import { requireRootIndex } from "./roots.js";
@@ -10,7 +10,6 @@ import { diffOf, type DiffSource } from "./gitops.js";
 import { maskSecrets } from "./redact.js";
 
 type Args = Record<string, unknown>;
-export type CallTool = (tool: string, args: Args) => Promise<ToolResult>;
 
 export type Severity = "P0" | "P1" | "P2" | "P3";
 const ORDER: Severity[] = ["P0", "P1", "P2", "P3"];
@@ -23,12 +22,10 @@ export interface Finding {
   line: number;
   confidence: number;
   evidence: string;
-  /** How the finding came to be: this host's static checks, a reviewer agent or an imported report. */
-  source: "static" | "agent" | "imported";
+  /** How the finding came to be: this host's static checks or an imported report. */
+  source: "static" | "imported";
   /** The text of the line at the time of the review; used to notice later edits. */
   lineText: string | null;
-  suggestion?: string | undefined;
-  fix?: { oldText: string; newText: string } | undefined;
 }
 
 interface Review {
@@ -41,21 +38,15 @@ interface Review {
   description: string;
   head: string | null;
   diffDigest: string;
-  /** The reviewed diff itself: reviewers get exactly this text. */
-  diffText: string;
   /** Added lines of the reviewed diff: path → line number → text. */
   added: Map<string, Map<number, string>>;
   files: { path: string; status: "added" | "deleted" | "modified"; binary: boolean }[];
   findings: Finding[];
-  assist: { agentId: string; collected: boolean; error?: string }[];
-  problems: string[];
 }
 
 const TTL_MS = 60 * 60_000;
 const MAX_REVIEWS = 20;
 const MAX_FINDINGS = 200;
-const CHUNK_BYTES = 60_000;
-const MAX_REVIEWERS = 4;
 
 export class ReviewStore {
   private readonly items = new Map<string, Review>();
@@ -181,10 +172,10 @@ const sourceOf = (a: Args, kind: "diff" | "commit" | "branch"): DiffSource => {
 
 const sortFindings = (f: Finding[]): Finding[] => [...f].sort((x, y) => ORDER.indexOf(x.severity) - ORDER.indexOf(y.severity) || y.confidence - x.confidence || x.path.localeCompare(y.path) || x.line - y.line);
 
-/** Counts and mode of a review, without checking staleness or collecting reviewers (cheap, for overviews). */
+/** Counts and mode of a review, without checking staleness (cheap, for overviews). */
 export function reviewOverview(r: Review): Record<string, unknown> {
   const counts = Object.fromEntries(ORDER.map((s) => [s, r.findings.filter((f) => f.severity === s).length]));
-  return { id: r.id, description: r.description, head: r.head?.slice(0, 10) ?? null, mode: r.assist.length === 0 ? "static-only" : "model-assisted", counts, reviewers: { started: r.assist.length, collected: r.assist.filter((a) => a.collected).length, failed: r.assist.filter((a) => a.error !== undefined).length }, createdAt: r.createdAt };
+  return { id: r.id, description: r.description, head: r.head?.slice(0, 10) ?? null, mode: "static-only", counts, createdAt: r.createdAt };
 }
 
 /** `review_diff`, `review_commit`, `review_branch`: an immutable snapshot of the diff plus the static-only findings. */
@@ -195,97 +186,10 @@ export const reviewStart = (kind: "diff" | "commit" | "branch") => async (a: Arg
   const d = await diffOf(c, cwd, sourceOf(a, kind));
   if (d.text.trim() === "") throw new ProtocolError("InvalidRequest", "there is nothing to review: the diff is empty");
   const { added, files } = parseAdded(d.text);
-  const base = { rootUri, description: d.description, head: d.head, diffDigest: createHash("sha256").update(d.text).digest("hex").slice(0, 16), diffText: d.text, added, files, assist: [], problems: [] as string[] };
+  const base = { rootUri, description: d.description, head: d.head, diffDigest: createHash("sha256").update(d.text).digest("hex").slice(0, 16), added, files };
   const findings = sortFindings([...staticFindings({ added, files }), ...diagnosticFindings(c, { added, rootUri })]).slice(0, MAX_FINDINGS);
   const review = c.reviews.create(env, { ...base, findings });
-  return summarize(review, env, c, false);
-};
-
-const FINDING_SCHEMA = {
-  type: "object",
-  required: ["findings"],
-  additionalProperties: false,
-  properties: {
-    findings: {
-      type: "array",
-      maxItems: 50,
-      items: {
-        type: "object",
-        required: ["severity", "title", "path", "line", "confidence", "evidence"],
-        additionalProperties: false,
-        properties: {
-          severity: { enum: ORDER },
-          title: { type: "string", minLength: 1, maxLength: 200 },
-          path: { type: "string", minLength: 1, maxLength: 512 },
-          line: { type: "integer", minimum: 1 },
-          confidence: { type: "number", minimum: 0, maximum: 1 },
-          evidence: { type: "string", minLength: 1, maxLength: 1000 },
-          suggestion: { type: "string", maxLength: 1000 },
-          fix: { type: "object", required: ["oldText", "newText"], additionalProperties: false, properties: { oldText: { type: "string", minLength: 1, maxLength: 2000 }, newText: { type: "string", maxLength: 2000 } } },
-        },
-      },
-    },
-  },
-};
-
-const INSTRUCTIONS = "You review a code change. Report only real problems in the ADDED lines of the diff below: bugs, security issues, data loss, broken contracts. Rank each P0 (must fix before merge: data loss, security, crash), P1 (likely bug), P2 (should fix), P3 (minor). Give the file path and the new-side line number of an added line, your confidence and the evidence from the diff. Do not report style, and do not invent problems: an empty list is a valid answer. A fix is optional and must quote the exact existing text (oldText) that appears once in the file.";
-
-function chunks(diff: string): string[] {
-  const parts = diff.split(/^(?=diff --git )/m).filter(Boolean);
-  const out: string[] = [];
-  let cur = "";
-  for (const p of parts) {
-    if (cur !== "" && cur.length + p.length > CHUNK_BYTES) {
-      out.push(cur);
-      cur = "";
-    }
-    cur += p.length > CHUNK_BYTES ? `${p.slice(0, CHUNK_BYTES)}\n[file diff truncated for review]\n` : p;
-  }
-  if (cur !== "") out.push(cur);
-  return out.slice(0, MAX_REVIEWERS);
-}
-
-/**
- * `review_assist`: creates browser chat tasks that ask a chat backend to review the snapshot. The masked diff is the text the
- * PERSON sends in a private chat and the person hands the reply back; nothing is sent by this code. Never invents a review.
- */
-export async function reviewAssist(a: Args, c: ToolCtx, env: ExecutionEnvelope, call: CallTool): Promise<ToolResult> {
-  const r = c.reviews.get(env, typeof a["reviewId"] === "string" ? a["reviewId"] : "");
-  if (r.assist.length > 0) throw new ProtocolError("Conflict", "reviewer agents were already started for this review");
-  requireRootIndex(c.roots, r.rootUri); // refused before a reviewer is created, not after
-  const backend = typeof a["backend"] === "string" ? a["backend"] : "";
-  if (backend === "") throw new ProtocolError("InvalidRequest", "backend is required (chatgpt-web)");
-  const focus = typeof a["focus"] === "string" ? a["focus"].trim().slice(0, 500) : "";
-  for (const part of chunks(maskSecrets(r.diffText, []))) {
-    // The focus (the caller's own words) is the last paragraph; everything before it is fixed instructions and data.
-    const prompt = `${INSTRUCTIONS}\n\n${part}\n\n${focus !== "" ? focus : "Answer with the findings JSON only."}`;
-    try {
-      const spawned = (await call("agent_spawn", { backend, prompt, outputSchema: FINDING_SCHEMA })).structuredContent;
-      r.assist.push({ agentId: String(spawned["agentId"]), collected: false });
-    } catch (e) {
-      if (r.assist.length === 0) throw e;
-      r.problems.push(`a reviewer task could not be created: ${e instanceof Error ? e.message.slice(0, 160) : "error"}`);
-      break;
-    }
-  }
-  return summarize(r, env, c, false);
-}
-
-interface AgentFinding {
-  severity: Severity;
-  title: string;
-  path: string;
-  line: number;
-  confidence: number;
-  evidence: string;
-  suggestion?: string;
-  fix?: { oldText: string; newText: string };
-}
-
-const isAgentFinding = (v: unknown): v is AgentFinding => {
-  if (typeof v !== "object" || v === null) return false;
-  const o = v as Record<string, unknown>;
-  return ORDER.includes(o["severity"] as Severity) && typeof o["title"] === "string" && typeof o["path"] === "string" && Number.isInteger(o["line"]) && typeof o["confidence"] === "number" && typeof o["evidence"] === "string";
+  return summarize(review, c);
 };
 
 /** `review_import`: findings from a SARIF 2.1.0 report the caller supplies. Paths outside the workspace are dropped. */
@@ -325,43 +229,8 @@ export async function reviewImport(a: Args, c: ToolCtx, env: ExecutionEnvelope):
     }
   }
   r.findings = sortFindings(r.findings);
-  const s = await summarize(r, env, c, false);
+  const s = await summarize(r, c);
   return { ...s, structuredContent: { ...s.structuredContent, imported, droppedLocations: dropped } };
-}
-
-async function collect(r: Review, call: CallTool): Promise<void> {
-  for (const ag of r.assist) {
-    if (ag.collected) continue;
-    let a: Args;
-    try {
-      a = (await call("agent_get", { agentId: ag.agentId })).structuredContent;
-    } catch {
-      ag.collected = true;
-      ag.error = "the reviewer agent is no longer available";
-      continue;
-    }
-    const state = String(a["state"]);
-    if (["queued", "starting", "working", "awaiting_login", "needs_user_action"].includes(state)) continue;
-    ag.collected = true;
-    const parsed = typeof a["resultJson"] === "object" && a["resultJson"] !== null ? (a["resultJson"] as { findings?: unknown[] }).findings : undefined;
-    if (!Array.isArray(parsed)) {
-      ag.error = `the reviewer ended ${state} without a valid findings document`;
-      continue;
-    }
-    for (const f of parsed) {
-      if (!isAgentFinding(f)) continue;
-      const lines = r.added.get(f.path);
-      const text = lines?.get(f.line);
-      if (text === undefined) {
-        r.problems.push(`dropped an agent finding at ${f.path}:${f.line}: not an added line of the reviewed diff`);
-        continue;
-      }
-      if (r.findings.length >= MAX_FINDINGS) break;
-      r.findings.push({ id: fid("agent", f.path, f.line, f.title), severity: f.severity, title: f.title, path: f.path, line: f.line, confidence: f.confidence, evidence: f.evidence, source: "agent", lineText: text, suggestion: f.suggestion, fix: f.fix });
-    }
-    // an idle reviewer holds a session; it has delivered, so close it
-    if (state === "idle") await call("agent_cancel", { agentId: ag.agentId }).catch(() => undefined);
-  }
 }
 
 /** Merges duplicates (same place and title) and contradictory severities (the more severe wins). */
@@ -374,8 +243,6 @@ export function mergeFindings(list: Finding[]): { findings: Finding[]; merged: n
     if (prior) {
       merged++;
       prior.confidence = Math.max(prior.confidence, f.confidence);
-      prior.fix ??= f.fix;
-      prior.suggestion ??= f.suggestion;
       continue;
     }
     byPlace.set(key, { ...f });
@@ -383,11 +250,10 @@ export function mergeFindings(list: Finding[]): { findings: Finding[]; merged: n
   return { findings: sortFindings([...byPlace.values()]), merged };
 }
 
-async function summarize(r: Review, env: ExecutionEnvelope, c: ToolCtx, withAgents: boolean, call?: CallTool): Promise<ToolResult> {
-  if (withAgents && call) await collect(r, call);
+async function summarize(r: Review, c: ToolCtx): Promise<ToolResult> {
   const root = requireRootIndex(c.roots, r.rootUri);
   const { findings, merged } = mergeFindings(r.findings);
-  const out: (Finding & { stale: boolean; fixProposalId?: string; fixStatus?: string })[] = [];
+  const out: (Finding & { stale: boolean })[] = [];
   for (const f of findings) {
     let stale = false;
     if (f.lineText !== null) {
@@ -399,42 +265,22 @@ async function summarize(r: Review, env: ExecutionEnvelope, c: ToolCtx, withAgen
         stale = true;
       }
     }
-    const item: (typeof out)[number] = { ...f, stale };
-    if (f.fix && !stale) {
-      try {
-        const t = await resolveTarget(c.files, c.roots, f.path, root, false);
-        const text = (await snapshot(c, t.uri)).text;
-        const at = text.indexOf(f.fix.oldText);
-        if (at < 0 || text.indexOf(f.fix.oldText, at + 1) >= 0) item.fixStatus = at < 0 ? "unverified: the text to replace is not in the file" : "unverified: the text to replace is ambiguous";
-        else {
-          const p = await proposalFromEdits(c, env, "review-fix", [{ uri: t.uri, edits: [{ start: at, end: at + f.fix.oldText.length, newText: f.fix.newText }], baseText: text }]);
-          item.fixProposalId = String(p.structuredContent["proposalId"]);
-          item.fixStatus = "proposal created; apply with edit_apply";
-        }
-      } catch {
-        item.fixStatus = "unverified: the proposal could not be built";
-      }
-    }
-    delete (item as { fix?: unknown }).fix;
     // What leaves this host is masked: a review must not become a way to read a credential back out of the diff.
     const m = (t: string): string => maskSecrets(t, []);
-    out.push({ ...item, title: m(item.title), evidence: m(item.evidence), lineText: item.lineText === null ? null : m(item.lineText), ...(item.suggestion !== undefined ? { suggestion: m(item.suggestion) } : {}) });
+    out.push({ ...f, stale, title: m(f.title), evidence: m(f.evidence), lineText: f.lineText === null ? null : m(f.lineText) });
   }
   const live = out.filter((f) => !f.stale);
-  const running = r.assist.some((x) => !x.collected);
-  const mode = r.assist.length === 0 ? "static-only" : "model-assisted";
-  const incomplete = r.assist.some((x) => x.error !== undefined);
-  const verdict = running ? "pending" : live.some((f) => f.severity === "P0" || f.severity === "P1") ? "blocking" : incomplete ? "incomplete" : live.some((f) => f.severity === "P2") ? "attention" : "clean";
-  const note = mode === "static-only" ? "Static-only: deterministic checks over added lines and editor diagnostics. No model reviewed this change; 'clean' means these checks found nothing." : "Model-assisted: reviewer agents ran over the snapshot; their findings are checked against the added lines before being shown.";
+  const verdict = live.some((f) => f.severity === "P0" || f.severity === "P1") ? "blocking" : live.some((f) => f.severity === "P2") ? "attention" : "clean";
+  const note = "Static-only: deterministic checks over added lines and editor diagnostics. No model reviewed this change; 'clean' means these checks found nothing.";
   const counts = Object.fromEntries(ORDER.map((s) => [s, live.filter((f) => f.severity === s).length]));
   return {
     content: [{ type: "text", text: `Review ${r.id} (${r.description}): ${verdict}. ${ORDER.map((s) => `${s}:${String(counts[s])}`).join(" ")}${out.length - live.length > 0 ? `, ${out.length - live.length} stale` : ""}. ${note}\n\n${out.map((f) => `${f.severity} ${f.path}:${f.line}${f.stale ? " (stale)" : ""} ${f.title} [${f.source}, confidence ${f.confidence}]`).join("\n")}` }],
-    structuredContent: { reviewId: r.id, verdict, mode, note, snapshot: { description: r.description, head: r.head, diffDigest: r.diffDigest, files: r.files }, counts, findings: out, mergedDuplicates: merged, reviewers: r.assist.map((x) => ({ agentId: x.agentId, collected: x.collected, error: x.error })), problems: r.problems },
+    structuredContent: { reviewId: r.id, verdict, mode: "static-only", note, snapshot: { description: r.description, head: r.head, diffDigest: r.diffDigest, files: r.files }, counts, findings: out, mergedDuplicates: merged },
   };
 }
 
-/** `review_status`: the current findings (collecting finished reviewers), checked again against the files as they are now. */
-export async function reviewStatus(a: Args, c: ToolCtx, env: ExecutionEnvelope, call: CallTool): Promise<ToolResult> {
+/** `review_status`: the current findings, checked again against the files as they are now. */
+export async function reviewStatus(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
   const r = c.reviews.get(env, typeof a["reviewId"] === "string" ? a["reviewId"] : "");
-  return summarize(r, env, c, true, call);
+  return summarize(r, c);
 }

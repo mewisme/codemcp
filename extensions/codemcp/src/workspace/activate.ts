@@ -6,7 +6,6 @@ import * as vscode from "vscode";
 import { IDENTITY } from "./build.js";
 import type { MemoryHandle } from "./catalog.js";
 import type { PlanHandle } from "./plans.js";
-import type { AgentEngineHandle } from "./native.js";
 import { WorkspaceHost } from "./host.js";
 import { openDocumentFinder, vscodeEditor } from "./editor.js";
 import { nodeGrammarFetch } from "./grammars.js";
@@ -83,25 +82,6 @@ export function createWorkspaceRuntime(context: vscode.ExtensionContext): Worksp
     }
     return h;
   };
-  // One conversation-task engine per workspace identity (its own database and background runtime).
-  const engines = new Map<string, AgentEngineHandle>();
-  const agents = {
-    open: (identity: string): AgentEngineHandle | undefined => {
-      const api = native.api;
-      if (!api || !/^[A-Za-z0-9:_-]{1,128}$/.test(identity)) return undefined;
-      let h = engines.get(identity);
-      if (!h) {
-        const dir = path.join(context.globalStorageUri.fsPath, "agents");
-        mkdirSync(dir, { recursive: true });
-        h = new api.AgentEngine(path.join(dir, `${identity.replace(/:/g, "_")}.sqlite`), identity);
-        engines.set(identity, h);
-      }
-      return h;
-    },
-    fenceAll: (): void => {
-      for (const h of engines.values()) h.fenceAll();
-    },
-  };
   // Runtime programs (Bun, and Python for a machine without one) are downloaded on this host into private storage, never bundled and never in the project.
   const read = (): RuntimeSettingsReading => readRuntimeSettings((key, fallback) => vscode.workspace.getConfiguration("codemcp").get(key, fallback));
   let reading = read();
@@ -166,7 +146,6 @@ export function createWorkspaceRuntime(context: vscode.ExtensionContext): Worksp
     home: os.homedir(),
     capabilitiesEnabled: () => vscode.workspace.getConfiguration("codemcp").get<boolean>("capabilities.enabled", true),
     scratch: path.join(context.globalStorageUri.fsPath, "scratch"),
-    agents,
     memory: (identity) => openMemory(identity),
     plans: (identity) => openPlans(identity),
     facts: {
@@ -183,7 +162,7 @@ export function createWorkspaceRuntime(context: vscode.ExtensionContext): Worksp
     settingsWatch,
     trustWatch,
     vscode.workspace.onDidChangeWorkspaceFolders(() => host.foldersChanged()),
-    { dispose: () => { provisioning.abort(); assets.dispose(); setActiveAssetManager(undefined); void host.unbind(); host.dispose(); for (const h of memoryHandles.values()) h.close(); memoryHandles.clear(); for (const h of planHandles.values()) h.close(); planHandles.clear(); for (const h of engines.values()) h.close(); engines.clear(); } },
+    { dispose: () => { provisioning.abort(); assets.dispose(); setActiveAssetManager(undefined); void host.unbind(); host.dispose(); for (const h of memoryHandles.values()) h.close(); memoryHandles.clear(); for (const h of planHandles.values()) h.close(); planHandles.clear(); } },
   );
   return host;
 }

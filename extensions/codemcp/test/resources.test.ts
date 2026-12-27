@@ -44,7 +44,7 @@ const memory = (identity: string): MemoryHandle | undefined => {
   }
   return h;
 };
-const ctx = (): ToolCtx => ({ files: nodeFileAccess(open), editor, roots, signal: new AbortController().signal, memory, agents: () => undefined, context: new ContextCache(), proposals, changes: new ChangeJournal(), drafts: new GitDraftStore(), commitPlans: plans, reviews: new ReviewStore(), experiments: new ExperimentStore(), processes, debug: new DebugRegistry(editor.debug), home: undefined, edit: editOf(native) });
+const ctx = (): ToolCtx => ({ files: nodeFileAccess(open), editor, roots, signal: new AbortController().signal, memory, context: new ContextCache(), proposals, changes: new ChangeJournal(), drafts: new GitDraftStore(), commitPlans: plans, reviews: new ReviewStore(), experiments: new ExperimentStore(), processes, debug: new DebugRegistry(editor.debug), home: undefined, edit: editOf(native) });
 const env = (tool: string, caller = "alice", generation = 1): ExecutionEnvelope => ({ requestId: "r", operationId: "o", callerId: caller, windowInstanceId: "w", workspaceIdentity: "ws1:AAA", activationGeneration: generation, tool, category: CATALOG[tool]?.category ?? "read", args: {}, deadlineUnixMs: Date.now() + 60_000 });
 const read = (uri: string, extra: Record<string, unknown> = {}, caller = "alice", generation = 1) => CATALOG["resource_read"]!.run({ uri, ...extra }, ctx(), env("resource_read", caller, generation));
 const text = (r: Awaited<ReturnType<typeof read>>): string => String(r.content[0]!["text"]);
@@ -149,6 +149,24 @@ describe("resolution", () => {
     clock += 20 * 60_000;
     await expect(read(`codemcp://proposals/${pid}`)).rejects.toMatchObject({ code: "InvalidRequest", message: expect.stringContaining("expired") });
     await expect(read(`codemcp://git/plans/${plan.id}`)).rejects.toMatchObject({ code: "InvalidRequest" });
+  });
+
+  it("keeps the edit proposals of a caller and of its subagent runs apart: neither reads or applies the other's", async () => {
+    const file = join(work, "run.txt");
+    const uri = `${uriOf(work)}/run.txt`;
+    writeFileSync(file, "hello\n");
+    const as = (tool: string, agentId?: string): ExecutionEnvelope => ({ ...env(tool), ...(agentId === undefined ? {} : { agentId, attemptGeneration: 1 }) });
+    const propose = async (agentId?: string): Promise<string> => (await proposalFromEdits(ctx(), as("lsp_rename", agentId), "test", [{ uri, edits: [{ start: 0, end: 5, newText: "HOWDY" }], baseText: "hello\n" }])).structuredContent["proposalId"] as string;
+    const show = (id: string, agentId?: string) => CATALOG["resource_read"]!.run({ uri: `codemcp://proposals/${id}` }, ctx(), as("resource_read", agentId));
+    const apply = (id: string, agentId?: string) => CATALOG["edit_apply"]!.run({ proposalId: id }, ctx(), as("edit_apply", agentId));
+    const refusal = (p: Promise<unknown>): Promise<unknown> => p.then(() => "allowed", (e: { code: string; message: string }) => [e.code, e.message]);
+    for (const [owner, other] of [[undefined, "run-1"], ["run-1", undefined], ["run-1", "run-2"]]) {
+      const id = await propose(owner);
+      expect(await refusal(show(id, other))).toEqual(await refusal(show("prop-none", other)));
+      expect(await refusal(apply(id, other))).toEqual(await refusal(apply("prop-none", other)));
+      expect(await refusal(apply(id, other))).toEqual(["InvalidRequest", expect.stringContaining("no such edit proposal")]);
+      expect(text(await show(id, owner)), "still there for its owner").toContain("+HOWDY");
+    }
   });
 
   it("keeps process output private to the process's owner", async () => {
@@ -273,14 +291,15 @@ describe("a reference is only a name", () => {
     "codemcp://git/diff?url=http://127.0.0.1/",
     "codemcp://git/http://example.com/x",
     "codemcp://processes/p1/output?offset=1",
-    "codemcp://agents/a1/result#x",
+    "codemcp://processes/p1/output#x",
     "CODEMCP://git/diff",
     "codemcp://Git/diff",
     "codemcp://git/status/",
     "codemcp://tools/write_file",
     "codemcp://processes/p1/kill",
     "codemcp://processes/p1/stdin",
-    "codemcp://agents/a1/send",
+    "codemcp://agents",
+    "codemcp://agents/a1/result",
   ])("refuses %s without reaching any tool", async (uri) => {
     await expect(read(uri)).rejects.toMatchObject({ code: "InvalidRequest" });
   });
@@ -305,7 +324,7 @@ describe("a reference is only a name", () => {
       return Promise.resolve({ content: [{ type: "text", text: "x" }], structuredContent: { processes: [] } });
     };
     const { resourceRead, READ_DELEGATES } = await import("../src/workspace/resources.js");
-    for (const uri of ["codemcp://git/diff", "codemcp://git/status", "codemcp://processes", "codemcp://agents", "codemcp://changes", "codemcp://skills/release", "codemcp://workspace/active"]) await resourceRead({ uri }, ctx(), env("resource_read"), run).catch(() => undefined);
+    for (const uri of ["codemcp://git/diff", "codemcp://git/status", "codemcp://processes", "codemcp://changes", "codemcp://skills/release", "codemcp://workspace/active"]) await resourceRead({ uri }, ctx(), env("resource_read"), run).catch(() => undefined);
     expect(seen.length).toBeGreaterThan(5);
     for (const t of seen) expect(READ_DELEGATES as readonly string[]).toContain(t);
     for (const t of READ_DELEGATES) expect(CATALOG[t]!.category, t).toBe("read");

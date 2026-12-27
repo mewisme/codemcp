@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { t } from "../src/i18n.js";
-import { parseEndpoints } from "../src/ui/backends.js";
+import { parseEndpoints } from "../src/ui/model-api.js";
 import { createModelAdapter, type ModelDraft } from "../src/ui/editors/kinds/model.js";
 import type { EditorTarget } from "../src/ui/editors/protocol.js";
 import type { Loaded } from "../src/ui/editors/adapter.js";
-import { ENDPOINT, ENDPOINTS } from "./support/backends.js";
+import { ENDPOINT, ENDPOINTS } from "./support/model-api.js";
 import { state } from "./support/ui-state.js";
 
 type Json = Record<string, unknown>;

@@ -45,7 +45,7 @@ beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "cm-prev-"));
   host = new WorkspaceHost({
     identity: ID, native: { state: { state: "unavailable", reason: "r" } }, facts: { ...FACTS, workspaceRoots: () => [{ index: 0, name: "w", uri: pathToFileURL(dir).href, scheme: "file", authority: "" }] },
-    files: nodeFileAccess(), editor: fakeEditor(new Map()), memory: () => undefined, agents: { open: () => undefined, fenceAll: () => undefined }, home: undefined, now: () => Date.now(),
+    files: nodeFileAccess(), editor: fakeEditor(new Map()), memory: () => undefined, home: undefined, now: () => Date.now(),
   });
   await call("hello", {});
   await call("lease.set", { generation: 1, workspaceIdentity: "ws" });

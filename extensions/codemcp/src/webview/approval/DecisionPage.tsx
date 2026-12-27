@@ -4,7 +4,7 @@ import { cn } from "cn";
 import { Icon } from "@/components/app/icon";
 import { t } from "@/lib/i18n";
 import { Textarea } from "@/components/ui/textarea";
-import { Code, Facts, Managed, Markdown, Notice, PermissionList, Pick, Previews } from "./blocks";
+import { Code, Facts, Markdown, Notice, PermissionList, Pick, Previews, Subagent } from "./blocks";
 import { secondsLeft, type DecisionController } from "@/ui/decision-controller";
 import type { DecisionView, SectionView } from "@/ui/decision-model";
 
@@ -13,7 +13,7 @@ function Section({ s, c, labels }: { s: SectionView; c: DecisionController; labe
     case "alert": return <Notice role={s.role}>{s.text}</Notice>;
     case "facts": return <Facts facts={s.facts} />;
     case "text": return <p className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{s.text}</p>;
-    case "managed": return <Managed s={s} />;
+    case "subagent": return <Subagent s={s} />;
     case "code": return <Code s={s} c={c} />;
     case "markdown": return <Markdown s={s} />;
     case "previews": return <Previews s={s} c={c} />;

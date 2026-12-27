@@ -76,13 +76,12 @@ the native ones in either mode.
   nested call needs its own approval.
 - **Embedded shell:** optional bash engine for the same behaviour on every platform; native shell stays the default.
 
-## Browser, chat tasks, memory and skills
+## Browser, subagents, memory and skills
 
 - **Browser:** open, navigate, click, type, snapshot and screenshot pages in Camoufox, CodeMCP's own browser installed
   from Runtimes & Assets. There is no other browser engine, and page content is marked as untrusted.
-- **Chat tasks:** carry out conversations from ChatGPT Web from the **Chat Tasks** view. Opt-in managed agents are
-  also available on the backends you turn on in **Agent backends** (ChatGPT Web, Gemini Web or a model API endpoint
-  you configure); every backend is optional and off by default.
+- **Subagents:** a client can hand one bounded task to a model API you configured, with its own scopes, path limits and budget.
+  Off by default. The task and the tool results the model reads are sent to that provider.
 - **Memory:** private per-workspace memory (SQLite full-text search) with provenance. Anything an MCP client writes is marked as
   an unverified claim.
 - **Skills and project context:** read-only skills and attributed, budgeted, secret-masked project guidance.
@@ -130,7 +129,7 @@ Each client is its own principal: its tasks, browser sessions and memories are i
 Install CodeMCP from [VS Marketplace](https://marketplace.visualstudio.com/items?itemName=mewisme.codemcp) or [Open VSX](https://open-vsx.org/extension/mewisme/codemcp), then:
 
 1. Open a folder and trust the workspace.
-2. Open **CodeMCP** in the Activity Bar (Workspace, Chat Tasks, Accounts) and run **Activate Here**.
+2. Open **CodeMCP** in the Activity Bar and run **Activate Here**.
 3. Open the **Control Center** and check **Overview**: the gateway should be `Ready`.
 4. Under **Connections**, turn on **Local MCP HTTP** and choose **Copy connection**, or set up a tunnel, then paste it into
    your MCP client.
@@ -152,7 +151,7 @@ Open the Command Palette and type **CodeMCP**.
 | `codemcp.localHttp.enabled` | Loopback HTTP endpoint (off by default) |
 | `codemcp.approvals.timeoutSeconds` | How long an approval waits before it answers Deny, for clients that cannot use `approval_wait` (others get 10 minutes) |
 | `codemcp.approvals.notifyWhenUnfocused` | System notification when a decision waits and the window is in the background |
-| `codemcp.browser.privateMode`, `codemcp.browser.agentMode`, `codemcp.browser.allowPrivateNetwork` | How private Camoufox sessions and the agent backends' browsers start, and whether private sessions may reach private networks |
+| `codemcp.browser.privateMode`, `codemcp.browser.allowPrivateNetwork` | How private Camoufox sessions start, and whether the browser may reach private networks |
 | `codemcp.eval.python.enabled`, `codemcp.eval.bun.enabled` | Enable the `execute` runtimes |
 | `codemcp.assets.autoDownload` | Allow background download and updates of Bun, Camoufox and, when the machine has none, Python |
 | `codemcp.ast.downloadGrammars` | Allow downloading structural-search grammars |

@@ -91,15 +91,13 @@ export interface PlanDetail {
   progress?: PlanProgress;
 }
 
-export const SESSION_STATES = ["planning", "enrolled", "awaiting-enrollment"] as const;
-export type SessionState = (typeof SESSION_STATES)[number];
+/** A session that is in Plan Mode now. */
 export interface PlanSession {
   handle: string;
   principal: string;
   transport: string;
   workspace: string;
-  state: SessionState;
-  main: boolean;
+  state: "planning";
   stamped: boolean;
   enteredAtUnixMs: number;
   lastSeenUnixMs: number;
@@ -221,10 +219,9 @@ export function parseSessions(v: unknown): PlanSession[] | undefined {
   const r = rec(v);
   if (!r || !Array.isArray(r["sessions"])) return undefined;
   return each(r["sessions"], (s) => {
-    const state = (SESSION_STATES as readonly unknown[]).includes(s["state"]) ? (s["state"] as SessionState) : undefined;
-    if (typeof s["handle"] !== "string" || !SESSION_HANDLE.test(s["handle"]) || state === undefined) return undefined;
+    if (typeof s["handle"] !== "string" || !SESSION_HANDLE.test(s["handle"]) || s["state"] !== "planning") return undefined;
     return {
-      handle: s["handle"], principal: str(s["principal"]), transport: str(s["transport"]), workspace: str(s["workspace"]), state, main: s["main"] === true, stamped: s["stamped"] === true,
+      handle: s["handle"], principal: str(s["principal"]), transport: str(s["transport"]), workspace: str(s["workspace"]), state: "planning", stamped: s["stamped"] === true,
       enteredAtUnixMs: num(s["enteredAtUnixMs"]), lastSeenUnixMs: num(s["lastSeenUnixMs"]), idleExpiresAtUnixMs: num(s["idleExpiresAtUnixMs"]),
     };
   });

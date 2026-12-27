@@ -112,7 +112,7 @@ function MdNode({ b }: { b: MdBlock }) {
   }
 }
 
-export function Managed({ s }: { s: Of<"managed"> }) {
+export function Subagent({ s }: { s: Of<"subagent"> }) {
   return (
     <Card className="gap-3 px-4 text-[length:1em]" role="group" aria-label={s.heading}>
       <h2 className="cc-decision-label">{s.heading}</h2>

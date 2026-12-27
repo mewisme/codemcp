@@ -4,12 +4,13 @@ import type { Block } from "../src/ui/presentation/blocks.js";
 import { ago, plain, truncate } from "../src/ui/presentation/copy.js";
 import { freshView, pageOf, topicsFor } from "../src/ui/presentation/pages.js";
 import { shellOf } from "../src/ui/presentation/shell.js";
-import { agentSummaries, agentSummary, browserSummary, connectionSummaries, gatewaySummary, accountSummary, accountSummaries, readiness, workspaceSummary } from "../src/ui/presentation/selectors.js";
-import { inspectSection, sidebarModel } from "../src/ui/presentation/sidebar.js";
-import { NOW, coord, hello, info, operations, provider, snap, state, task } from "./support/ui-state.js";
+import { browserSummary, connectionSummaries, gatewaySummary, readiness, workspaceSummary } from "../src/ui/presentation/selectors.js";
+import { inspectSidebar, sidebarModel } from "../src/ui/presentation/sidebar.js";
+import { NOW, coord, hello, info, operations, snap, state } from "./support/ui-state.js";
+import { detail, run, status } from "./support/subagent.js";
 import { traceCall, traceView } from "./support/trace.js";
 
-const workspaceRows = (st: ReturnType<typeof state>) => inspectSection(sidebarModel(st), "workspace");
+const workspaceRows = (st: ReturnType<typeof state>) => inspectSidebar(sidebarModel(st));
 const buttonsIn = (blocks: Block[]): Button[] => blocks.flatMap((b): Button[] => {
   switch (b.t) {
     case "banner": return b.actions ?? [];
@@ -45,30 +46,7 @@ describe("workspace and gateway summaries say only what is true", () => {
   });
 });
 
-describe("provider state is never greener than the evidence", () => {
-  it("maps the gateway's states to the wording and the next step the person needs", () => {
-    const by = (over: object) => accountSummary(provider(over as never), NOW);
-    expect(by({})).toMatchObject({ status: "Not connected", actions: [{ action: "account.login", primary: true }] });
-    expect(by({ status: "login_in_progress", loginTabOpen: true })).toMatchObject({ status: "Finish signing in", actions: [{ action: "account.done" }] });
-    expect(by({ status: "login_in_progress", loginTabOpen: false })).toMatchObject({ status: "Sign-in not finished", actions: [{ label: "Sign in again" }] });
-    expect(by({ status: "verifying" })).toMatchObject({ status: "Checking sign-in…", actions: [] });
-    expect(by({ status: "unknown_stale" })).toMatchObject({ status: "Sign-in needs checking", actions: [{ action: "account.verify", primary: true }, { action: "account.login" }] });
-    expect(by({ status: "expired" })).toMatchObject({ status: "Signed out", health: "blocked", actions: [{ label: "Sign in again" }] });
-    expect(by({ status: "connected_verified", lastVerifiedAt: NOW - 60_000 })).toMatchObject({ status: "Connected", health: "connected" });
-  });
-  it("a cached verified state older than its lifetime is shown as needing a check", () => {
-    const s = accountSummary(provider({ status: "connected_verified", lastVerifiedAt: NOW - 2 * 3_600_000, ttlMs: 3_600_000 }), NOW);
-    expect(s.status).toBe("Sign-in needs checking");
-    expect(s.health).toBe("degraded");
-  });
-  it("without an attached gateway nothing is claimed about sign-in; with no answer yet it is only 'Checking'", () => {
-    const down = accountSummaries(state({ snapshot: snap({ link: { state: "failed", reason: "x" } }) }));
-    expect(down.map((p) => p.status)).toEqual(["Gateway unavailable", "Gateway unavailable"]);
-    expect(down.every((p) => p.health !== "connected")).toBe(true);
-    const waiting = accountSummaries(state({ accounts: undefined }));
-    expect(waiting.map((p) => p.status)).toEqual(["Checking…", "Checking…"]);
-    expect(accountSummaries(state({ accounts: undefined, accountsError: "timed out" })).map((p) => p.status)).toEqual(["Unavailable", "Unavailable"]);
-  });
+describe("browser state is never greener than the evidence", () => {
   it("browser: Camoufox is the only engine, its state comes from the Asset Manager", () => {
     const fact = (state: string, extra = {}) => ({ id: "camoufox", state, ...extra }) as never;
     expect(browserSummary(state())).toMatchObject({ title: "Camoufox", status: "Not tested in this window" });
@@ -81,30 +59,10 @@ describe("provider state is never greener than the evidence", () => {
   });
 });
 
-describe("chat tasks are work items with one clear next step", () => {
-  it("who must act, in plain words, never as automatic progress", () => {
-    const at = (over: object) => agentSummary(task(over as never), NOW);
-    expect(at({})).toMatchObject({ group: "needs", status: "Waiting for your action", actions: [{ action: "agent.openChat", primary: true }, { action: "agent.cancel", danger: true }] });
-    expect(at({ chatMode: "temporary-chat-unpersonalized" })).toMatchObject({ group: "needs", status: "Paste the reply to continue", actions: [{ action: "agent.pasteReply" }, { action: "agent.copyPrompt" }, { action: "agent.cancel" }] });
-    expect(at({ state: "awaiting_login" })).toMatchObject({ group: "needs", status: "Sign in to ChatGPT Web first", actions: [{ action: "account.login", target: "chatgpt-web" }, { action: "agent.cancel" }] });
-    expect(at({ state: "working" })).toMatchObject({ group: "active", status: "In progress" });
-    expect(at({ state: "completed", resultJson: { a: 1 } })).toMatchObject({ group: "finished", status: "Completed", hasResult: true });
-    expect(at({ state: "failed", resumable: true }).actions[0]).toMatchObject({ action: "agent.revive" });
-    expect(at({ state: "uncertain" })).toMatchObject({ group: "blocked", status: "Outcome unknown" });
-    expect(at({ state: "provider_blocked" })).toMatchObject({ group: "blocked", status: "Unavailable for this provider" });
-    for (const s of ["queued", "starting", "working", "needs_user_action", "idle", "provider_blocked"]) expect(at({ state: s }).status, s).not.toMatch(/automatic|running automatically|AI is working/i);
-  });
-  it("the title is the sanitized, bounded purpose, never the id alone; control characters and bidi marks are removed", () => {
-    expect(agentSummary(task({ promptPreview: "  Fix\u0000 the\n\n bug\u202e evil " }), NOW).purpose).toBe("Fix the bug evil");
-    expect(agentSummary(task({ promptPreview: "x".repeat(500) }), NOW).purpose).toBe("x".repeat(500));
-    expect(agentSummary(task({ promptPreview: "y".repeat(5000) }), NOW).purpose.length).toBeLessThanOrEqual(4096);
-    expect(agentSummary(task({ promptPreview: "", agentId: "agent-abcdef123456789" }), NOW).purpose).toBe("Chat task agent-abcdef123456789");
+describe("labels", () => {
+  it("are flat and bounded, never cut a character, and lose control and bidi marks", () => {
     expect(truncate("👩‍👩‍👧‍👦".repeat(10), 4)).toBe("👩‍👩‍👧‍👦👩‍👩‍👧‍👦👩‍👩‍👧‍👦…");
     expect(plain("a\u200fb", 10)).toBe("a b");
-  });
-  it("orders needs-you first, then in progress, blocked and finished, keeping the engine's recency inside each group", () => {
-    const rows = [task({ agentId: "d", state: "completed" }), task({ agentId: "b", state: "working" }), task({ agentId: "a" }), task({ agentId: "c", state: "failed" }), task({ agentId: "a2", state: "awaiting_login" })];
-    expect(agentSummaries(rows, NOW).map((s) => s.agentId)).toEqual(["a", "a2", "b", "c", "d"]);
   });
   it("relative time stays coarse so labels do not change every second", () => {
     expect(ago(1000)).toBe("just now");
@@ -159,19 +117,18 @@ describe("connections tell absent, off, retrying and rejected apart", () => {
 
 describe("the sidebar and the Control Center", () => {
   it("sidebar and Control Center read the same summaries", () => {
-    const st = state({ snapshot: snap({ coordination: coord({ state: "none", role: "nobody" }) }), agents: [task()] });
+    const st = state({ snapshot: snap({ coordination: coord({ state: "none", role: "nobody" }) }) });
     const shell = shellOf(st, "overview");
     expect(shell.workspace.status).toBe(workspaceRows(st)[0]!.description);
     expect(shell.activity.rows.find((r) => r.id === "gateway")!.value).toBe(workspaceRows(st)[1]!.description);
-    expect(shell.nav.flatMap((g) => g.items).find((n) => n.route === "agents")!.badge).toBe(1);
-    expect(readiness(st).attention.map((a) => a.id)).toEqual(["workspace", "tasks-need-you"]);
+    expect(readiness(st).attention.map((a) => a.id)).toEqual(["workspace"]);
   });
 });
 
 describe("every Control Center page is built from state, never from demo content", () => {
   it("renders all routes in a healthy and in a broken state, and is JSON-safe", () => {
-    const healthy = state({ agents: [task(), task({ agentId: "b", state: "completed", resultJson: { ok: true } })], trace: traceView({ rows: [traceCall()], total: 1 }), memory: [{ id: "m", scope: "workspace", kind: "fact", text: "uses pnpm", source: "user", principal: "u", confidence: 1, verified: true, createdAtUnixMs: NOW - 1000 }], skills: { list: [{ name: "deploy", description: "d", scope: "project", location: "C:\\Users\\x\\.github\\skills\\deploy", shadows: [], userInvocable: true, disableModelInvocation: false }], problems: [] } });
-    const broken = state({ snapshot: snap({ link: { state: "failed", reason: "cannot start" } }), info: undefined, infoError: "down", accounts: undefined, agents: undefined, agentsError: "no host", trace: undefined, work: undefined, workError: "no host", skills: undefined, skillsError: "no host", memory: undefined, memoryError: "no native" });
+    const healthy = state({ subagent: status(), subagentRuns: { runs: [run()], dropped: 0 }, trace: traceView({ rows: [traceCall()], total: 1 }), memory: [{ id: "m", scope: "workspace", kind: "fact", text: "uses pnpm", source: "user", principal: "u", confidence: 1, verified: true, createdAtUnixMs: NOW - 1000 }], skills: { list: [{ name: "deploy", description: "d", scope: "project", location: "C:\\Users\\x\\.github\\skills\\deploy", shadows: [], userInvocable: true, disableModelInvocation: false }], problems: [] } });
+    const broken = state({ snapshot: snap({ link: { state: "failed", reason: "cannot start" } }), info: undefined, infoError: "down", subagentError: "no gateway", subagentRunsError: "no gateway", trace: undefined, work: undefined, workError: "no host", skills: undefined, skillsError: "no host", memory: undefined, memoryError: "no native" });
     for (const route of ROUTES) for (const st of [healthy, broken]) {
       const p = pageOf(route, st, freshView());
       expect(p.route).toBe(route);
@@ -181,10 +138,9 @@ describe("every Control Center page is built from state, never from demo content
       if (route !== "whatsNew") expect(topicsFor(route).length, route).toBeGreaterThan(0);
     }
     // Nothing needs the reader: no attention panel, the page starts with what is running.
-    const quiet = state({ agents: [task({ state: "completed", resultJson: { ok: true } })] });
+    const quiet = state();
     expect(pageOf("overview", quiet, freshView()).blocks.some((b) => b.t === "card")).toBe(false);
     expect(JSON.stringify(pageOf("overview", broken, freshView()))).toContain("CodeMCP needs attention");
-    expect(JSON.stringify(pageOf("agents", broken, freshView()))).toContain("Chat tasks are unavailable");
   });
   it("the overview offers activation once, without a state badge, and tells idle from healthy", () => {
     const st = state({ snapshot: snap({ coordination: coord({ state: "none", role: "nobody", holderLabel: null }) }), operations: operations([]) });
@@ -197,9 +153,9 @@ describe("every Control Center page is built from state, never from demo content
     expect(items.find((r) => r.id === "operations")?.status).toMatchObject({ label: "Nothing running", tone: "neutral", icon: "circle-outline" });
   });
   it("every button is a route or an allowlisted action, and actions that need a target carry one", () => {
-    const st = state({ agents: [task(), task({ agentId: "b", state: "failed", resumable: true }), task({ agentId: "c", state: "completed", resultJson: 1 })], snapshot: snap({ openai: { enabled: true, tunnelId: "t", hasCredential: true, state: "connected" } }) });
+    const st = state({ subagent: status(), subagentRuns: { runs: [run()], dropped: 0 }, subagentRun: detail(), snapshot: snap({ openai: { enabled: true, tunnelId: "t", hasCredential: true, state: "connected" } }) });
     for (const route of ROUTES) {
-      for (const b of buttonsIn(pageOf(route, st, { ...freshView(), selectedAgent: "agent-1" }).blocks)) {
+      for (const b of buttonsIn(pageOf(route, st, { ...freshView(), selectedRun: run().runId }).blocks)) {
         expect(b.action !== undefined || b.route !== undefined, `${route}: ${b.label}`).toBe(true);
         if (b.action) {
           expect(ACTION_IDS, b.label).toContain(b.action);
@@ -208,27 +164,6 @@ describe("every Control Center page is built from state, never from demo content
         }
       }
     }
-  });
-  it("agents page: the manual workflow is explained, filters count, the selected task has one primary step and never prints the reply", () => {
-    const st = state({ agents: [task({ result: "SECRET-REPLY-TEXT", resultJson: { a: "SECRET-JSON" }, state: "completed" }), task({ agentId: "b" })] });
-    const p = pageOf("agents", st, { ...freshView(), selectedAgent: "agent-1" });
-    const json = JSON.stringify(p);
-    expect(json).toContain("How chat tasks work");
-    expect(json).toContain("does not send messages for you");
-    expect(json).not.toContain("SECRET-REPLY-TEXT");
-    expect(json).not.toContain("SECRET-JSON");
-    const split = p.blocks.find((b) => b.t === "split");
-    const toolbar = split?.t === "split" ? split.primary.find((b) => b.t === "toolbar") : undefined;
-    expect(toolbar?.t === "toolbar" && toolbar.pickers?.[0]?.options.map((o) => o.label)).toEqual(["All tasks (2)", "Needs you (1)", "In progress (0)", "Blocked or failed (0)", "Finished (1)"]);
-    const filtered = pageOf("agents", st, { ...freshView(), agentFilter: "needs" }).blocks.find((b) => b.t === "split");
-    const needs = filtered?.t === "split" ? filtered.primary.flatMap((b) => (b.t === "rows" ? b.items : [])) : [];
-    expect(needs.map((i) => i.id)).toEqual(["agent.b"]);
-    const card = filtered?.t === "split" ? filtered.detail.find((b) => b.t === "card") : undefined;
-    expect(card?.t === "card" && card.button).toMatchObject({ action: "agent.openChat", target: "b" });
-    expect(card?.t === "card" && card.buttons?.map((b) => [b.action, b.primary])).toEqual([["agent.copyPrompt", undefined]]);
-    const state_ = filtered?.t === "split" ? filtered.detail.find((b) => b.t === "status") : undefined;
-    expect(state_?.t === "status" && state_.menu?.[0]).toMatchObject({ action: "agent.cancel", target: "b", danger: true });
-    expect(split?.t === "split" && split.detailKey).toBe("agent-1");
   });
   it("no page carries a token, key, URL query, bearer string or local path", () => {
     const st = state({
@@ -239,15 +174,6 @@ describe("every Control Center page is built from state, never from demo content
       const json = JSON.stringify(pageOf(route, st, freshView()));
       expect(json, route).not.toMatch(/mew|AppData|secret=|abcdefghijklmnopqrstuvwxyz|Bearer [A-Za-z0-9._~+/=-]{16,}|sk-[A-Za-z0-9]/);
     }
-  });
-  it("hostile task and provider text stays text: it is plain, bounded and carries no markup the page could run", () => {
-    const evil = `<img src=x onerror=alert(1)>${"A".repeat(300)}`;
-    const st = state({ agents: [task({ promptPreview: evil, statusMessage: evil, agentId: "a-1" })], accounts: [provider({ name: evil })] });
-    const p = pageOf("agents", st, { ...freshView(), selectedAgent: "a-1" });
-    const json = JSON.stringify(p);
-    expect(json.length).toBeLessThan(12_000);
-    // The page renders every string with textContent; the host side only has to keep strings bounded and flat.
-    for (const m of json.matchAll(/"(?:title|text|subtitle)":"([^"]*)"/g)) expect((m[1] ?? "").length, m[1]).toBeLessThanOrEqual(400);
   });
   it("tools pages are unavailable-honest, bounded and filterable", () => {
     const rows = Array.from({ length: 250 }, (_, i) => traceCall({ firstSeq: 1000 - i, spanId: `sp-${String(i).padStart(32, "0")}`, tool: i % 2 ? "read_file" : "run_command", principal: i % 2 ? "alice" : "bob" }));
@@ -265,14 +191,14 @@ describe("every Control Center page is built from state, never from demo content
       const shell = shellOf(state(), route);
       expect(shell.nav.map((g) => [g.label, g.items.map((n) => n.route)])).toEqual([
         ["Overview", ["overview"]],
-        ["Work", ["operations", "agents", "plans", "tools.activity"]],
+        ["Work", ["operations", "subagent", "plans", "tools.activity"]],
         ["Access", ["connections", "authentication", "permissions"]],
-        ["Integrations", ["capabilities", "backends", "browser", "telegram"]],
+        ["Integrations", ["capabilities", "browser", "telegram"]],
         ["System", ["runtimes", "diagnostics", "settings", "whatsNew", "about"]],
       ]);
       const current = shell.nav.flatMap((g) => g.items).filter((n) => n.active);
       expect(current, route).toHaveLength(1);
-      expect(current[0]!.route).toBe(route.startsWith("tools.") ? "tools.activity" : route === "managed" ? "agents" : route);
+      expect(current[0]!.route).toBe(route.startsWith("tools.") ? "tools.activity" : route);
     }
   });
 });

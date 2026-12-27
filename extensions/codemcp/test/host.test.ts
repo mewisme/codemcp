@@ -12,7 +12,7 @@ const FACTS = { remoteName: null, platform: "win32", arch: "x64", isTrusted: () 
 describe("WorkspaceHost", () => {
   it("only the caller that paired first can use the bridge: everyone else is refused, whatever they claim", async () => {
     const sent: string[] = [];
-    const host = new WorkspaceHost({ identity: ID, native: { state: { state: "unavailable", reason: "r" } }, facts: { ...FACTS, isTrusted: () => true }, files: nodeFileAccess(), editor: fakeEditor(new Map()), memory: () => undefined, agents: { open: () => undefined, fenceAll: () => sent.push("fence") }, home: undefined, now: () => 0 });
+    const host = new WorkspaceHost({ identity: ID, native: { state: { state: "unavailable", reason: "r" } }, facts: { ...FACTS, isTrusted: () => true }, files: nodeFileAccess(), editor: fakeEditor(new Map()), memory: () => void sent.push("memory"), home: undefined, now: () => 0 });
     const call = async (id: string, method: string, payload: Record<string, unknown>, opts: { proof?: string; windowInstanceId?: string }) => parseEnvelope((await host.handle(encodeEnvelope(makeRequest(id, method, payload, opts)))).frame);
     // nothing works before pairing, and a hello without a proof (or a short one) does not pair
     expect((await call("a", "hello", {}, { windowInstanceId: "w" })).error?.message).toContain("not paired");
@@ -20,21 +20,21 @@ describe("WorkspaceHost", () => {
     expect((await call("c", "status", {}, { windowInstanceId: "w", proof: PAIR })).error?.message).toContain("not paired");
     // the UI pairs
     expect((await call("d", "hello", {}, { windowInstanceId: "w", proof: PAIR })).error).toBeUndefined();
-    // an impostor extension: no proof, a wrong proof, a copied window id, a replayed hello to steal the binding, memory and agent monitor access
+    // an impostor extension: no proof, a wrong proof, a copied window id, a replayed hello to steal the binding, memory access
     const other = "f".repeat(64);
-    for (const [method, payload] of [["hello", {}], ["status", {}], ["lease.set", { generation: 1, workspaceIdentity: "ws1:x" }], ["exec", {}], ["memory.call", { identity: "ws1:x", method: "list", args: {} }], ["agents.monitor", { identity: "ws1:x", cancel: "agent-1" }], ["agents.monitor", { identity: "ws1:x", revive: "agent-1", message: "x" }], ["agents.worktree", { identity: "ws1:x", agentId: "agent-1", path: "a.txt" }], ["inspect.subject", { kind: "plan", id: "plan-1" }], ["inspect.work", {}], ["inspect.changes", {}], ["inspect.capabilities", {}], ["inspect.runtimes", {}], ["runtimes.act", { action: "retry", target: "bun" }]] as const) {
+    for (const [method, payload] of [["hello", {}], ["status", {}], ["lease.set", { generation: 1, workspaceIdentity: "ws1:x" }], ["exec", {}], ["memory.call", { identity: "ws1:x", method: "list", args: {} }], ["inspect.subject", { kind: "plan", id: "plan-1" }], ["inspect.work", {}], ["inspect.changes", {}], ["inspect.capabilities", {}], ["inspect.runtimes", {}], ["runtimes.act", { action: "retry", target: "bun" }]] as const) {
       for (const proof of [undefined, other]) {
         const r = await call("x", method, payload, { windowInstanceId: "w", ...(proof ? { proof } : {}) });
         expect(r.error?.message, `${method} with ${proof ? "wrong" : "no"} proof`).toContain("claimed by another caller");
       }
     }
-    expect(sent, "a refused caller never reaches the agent engine").toEqual([]);
+    expect(sent, "a refused caller never reaches the memory store").toEqual([]);
     // the legitimate caller is unaffected
     expect((await call("e", "status", {}, { windowInstanceId: "w", proof: PAIR })).payload).toMatchObject({ trusted: true });
   });
 
   it("serves status in an untrusted workspace with zero folders and says so", async () => {
-    const host = new WorkspaceHost({ identity: ID, native: { state: { state: "unavailable", reason: "r" } }, facts: FACTS, files: nodeFileAccess(), editor: fakeEditor(new Map()), memory: () => undefined, agents: { open: () => undefined, fenceAll: () => undefined }, home: undefined, now: () => 0 });
+    const host = new WorkspaceHost({ identity: ID, native: { state: { state: "unavailable", reason: "r" } }, facts: FACTS, files: nodeFileAccess(), editor: fakeEditor(new Map()), memory: () => undefined, home: undefined, now: () => 0 });
     await host.handle(encodeEnvelope(makeRequest("h", "hello", {}, { proof: PAIR, windowInstanceId: "w" })));
     const r = parseEnvelope((await host.handle(encodeEnvelope(makeRequest("s", "status", {}, { proof: PAIR, windowInstanceId: "w" })))).frame);
     expect(r.payload).toMatchObject({ trusted: false, workspaceFolders: 0, native: { state: "unavailable" } });
@@ -46,7 +46,6 @@ describe("WorkspaceHost", () => {
       validateEnvelope: () => { throw new Error('{"code":"PayloadTooLarge","message":"frame exceeds the size limit"}'); },
       echoAsync: async (v) => v,
       MemoryStore: class { call(): string { return "{}"; } close(): void {} } as unknown as NativeApi["MemoryStore"],
-      AgentEngine: class {} as unknown as NativeApi["AgentEngine"],
       RegexSearch: class {} as unknown as NativeApi["RegexSearch"],
       astLanguageForPath: () => null,
       astSearch: () => { throw new Error("unused"); },
@@ -70,7 +69,7 @@ describe("WorkspaceHost", () => {
       editDiff: () => "",
       editApplyAnchored: () => { throw new Error("unused"); },
     };
-    const host = new WorkspaceHost({ identity: ID, native: { state: { state: "loaded", version: "0.1.0" }, api: native }, facts: FACTS, files: nodeFileAccess(), editor: fakeEditor(new Map()), memory: () => undefined, agents: { open: () => undefined, fenceAll: () => undefined }, home: undefined, now: () => 0 });
+    const host = new WorkspaceHost({ identity: ID, native: { state: { state: "loaded", version: "0.1.0" }, api: native }, facts: FACTS, files: nodeFileAccess(), editor: fakeEditor(new Map()), memory: () => undefined, home: undefined, now: () => 0 });
     expect(parseEnvelope((await host.handle("anything")).frame).error).toMatchObject({ code: "PayloadTooLarge" });
   });
 
@@ -80,7 +79,6 @@ describe("WorkspaceHost", () => {
       validateEnvelope: () => { throw new Error("C:\\Users\\someone\\secret.txt exploded"); },
       echoAsync: async (v) => v,
       MemoryStore: class { call(): string { return "{}"; } close(): void {} } as unknown as NativeApi["MemoryStore"],
-      AgentEngine: class {} as unknown as NativeApi["AgentEngine"],
       RegexSearch: class {} as unknown as NativeApi["RegexSearch"],
       astLanguageForPath: () => null,
       astSearch: () => { throw new Error("unused"); },
@@ -104,14 +102,14 @@ describe("WorkspaceHost", () => {
       editDiff: () => "",
       editApplyAnchored: () => { throw new Error("unused"); },
     };
-    const host = new WorkspaceHost({ identity: ID, native: { state: { state: "loaded" }, api: native }, facts: FACTS, files: nodeFileAccess(), editor: fakeEditor(new Map()), memory: () => undefined, agents: { open: () => undefined, fenceAll: () => undefined }, home: undefined, now: () => 0 });
+    const host = new WorkspaceHost({ identity: ID, native: { state: { state: "loaded" }, api: native }, facts: FACTS, files: nodeFileAccess(), editor: fakeEditor(new Map()), memory: () => undefined, home: undefined, now: () => 0 });
     const e = parseEnvelope((await host.handle("x")).frame).error;
     expect(e?.code).toBe("Internal");
     expect(e?.message).not.toMatch(/someone|secret/);
   });
 
   it("unbind refuses later requests until a new hello", async () => {
-    const host = new WorkspaceHost({ identity: ID, native: { state: { state: "loaded" } }, facts: FACTS, files: nodeFileAccess(), editor: fakeEditor(new Map()), memory: () => undefined, agents: { open: () => undefined, fenceAll: () => undefined }, home: undefined, now: () => 0 });
+    const host = new WorkspaceHost({ identity: ID, native: { state: { state: "loaded" } }, facts: FACTS, files: nodeFileAccess(), editor: fakeEditor(new Map()), memory: () => undefined, home: undefined, now: () => 0 });
     await host.handle(encodeEnvelope(makeRequest("h", "hello", {}, { proof: PAIR, windowInstanceId: "w" })));
     host.unbind();
     const r = parseEnvelope((await host.handle(encodeEnvelope(makeRequest("p", "ping", {}, { proof: PAIR, windowInstanceId: "w" })))).frame);
@@ -123,7 +121,7 @@ describe("WorkspaceHost final-execution fence", () => {
   const roots = [{ name: "proj", uri: "file:///work/proj", scheme: "file", authority: "", index: 0 }];
   const mk = () => new WorkspaceHost({
     identity: ID, native: { state: { state: "loaded", version: "0.1.0" } },
-    facts: { ...FACTS, isTrusted: () => true, workspaceFolderCount: () => 1, workspaceRoots: () => roots }, now: () => Date.now(), files: nodeFileAccess(), editor: fakeEditor(new Map()), memory: () => undefined, agents: { open: () => undefined, fenceAll: () => undefined }, home: undefined,
+    facts: { ...FACTS, isTrusted: () => true, workspaceFolderCount: () => 1, workspaceRoots: () => roots }, now: () => Date.now(), files: nodeFileAccess(), editor: fakeEditor(new Map()), memory: () => undefined, home: undefined,
   });
   const send = async (h: WorkspaceHost, id: string, method: string, payload: Record<string, unknown>) =>
     parseEnvelope((await h.handle(encodeEnvelope(makeRequest(id, method, payload, { proof: PAIR, windowInstanceId: "w1" })))).frame);

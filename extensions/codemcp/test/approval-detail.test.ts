@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { RUN_ID_A } from "./support/subagent.js";
 import { modelOf, offered, pageCtx, said, shellOf } from "./support/decision.js";
 import { createHash } from "node:crypto";
 import { ProtocolError } from "@codemcp/protocol";
@@ -68,7 +69,7 @@ describe("every request opens the page directly", () => {
     ["a request with no executable subject", REQ({ tool: "browser_click", category: "network", summary: ["Click"], preview: null })],
     ["long arguments", CMD("x".repeat(500), { summary: ["Command:", "x".repeat(500)] })],
     ["a stored proposal", EDIT()],
-    ["a managed child", CMD("ls", { principal: "child:magent-0001", managed: { agentId: "magent-0001", attempt: 1 } })],
+    ["a subagent run", CMD("ls", { principal: "alice", runId: RUN_ID_A })],
   ])("%s: one page, no notification", async (_n, req) => {
     const { a, p, panel } = await openPanel(req);
     expect(a.st.panels).toHaveLength(1);
@@ -546,65 +547,46 @@ describe("validateSubject", () => {
   });
 });
 
-describe("a request from a managed child agent", () => {
-  const MANAGED = (over: Partial<ApprovalRequest> = {}): ApprovalRequest => CMD("ls", { principal: "child:magent-0001", managed: { agentId: "magent-0001", attempt: 2 }, ...over });
-  const INFO = { summary: "Audit the <b>build</b> scripts", claimedVia: "OpenAI tunnel", scopes: ["read", "execute"] };
+describe("a request from a subagent run", () => {
+  const ASKS = (over: Partial<ApprovalRequest> = {}): ApprovalRequest => CMD("ls", { runId: RUN_ID_A, ...over });
+  const INFO = { title: "Audit the <b>build</b> scripts", model: "openai / gpt-x", scopes: ["read", "execute"] };
   const ctx = pageCtx({ nonce: "abc" });
 
-  it("parses the agent id and attempt only when the id is a managed id, and ignores everything else", () => {
-    const wire = (extra: Record<string, unknown>): unknown => ({ ...REQ(), ...extra });
-    expect(parseRequest(wire({ agentId: "magent-0001", attempt: 3 })).managed).toEqual({ agentId: "magent-0001", attempt: 3 });
-    expect(parseRequest(wire({ agentId: "magent-0001" })).managed).toEqual({ agentId: "magent-0001", attempt: null });
-    expect(parseRequest(wire({ agentId: "magent-0001", attempt: -1 })).managed).toEqual({ agentId: "magent-0001", attempt: null });
-    for (const agentId of ["agent-1", "", null, 5, "magent-", "magent-a b", "magent-<script>"]) expect(parseRequest(wire({ agentId, attempt: 1 })).managed, String(agentId)).toBeUndefined();
-    expect(parseRequest(wire({})).managed).toBeUndefined();
+  it("takes the agent id for a run only in the exact shape the gateway mints", () => {
+    const parse = (agentId: unknown): string | undefined => parseRequest({ ...REQ(), agentId }).runId;
+    expect(parse(RUN_ID_A)).toBe(RUN_ID_A);
+    for (const id of ["agent-1", "", null, 5, "magent-0001", "sub-", `${RUN_ID_A}0`, RUN_ID_A.toUpperCase(), `${RUN_ID_A}\n`]) expect(parse(id), String(id)).toBeUndefined();
   });
 
-  it("says who is asking from what the gateway knows of the agent", async () => {
-    const { p, panel } = await openPanel(MANAGED(), { managedAgent: async () => INFO });
-    expect(panel.model.managed).toEqual({ agentId: "magent-0001", attempt: 2, known: true, summary: INFO.summary, claimedVia: "OpenAI tunnel", scopes: ["read", "execute"] });
-    panel.close();
-    expect(await p).toBe("deny");
-  });
-
-  it("renders the Managed agent block and escapes everything the gateway or the child supplied", () => {
-    const m = detailModel(MANAGED({ principal: "child:<script>x</script>" }), { workspace: "p", remote: "local" }, undefined, INFO);
-    const html = detailHtml(ctx, m);
-    const v = modelOf(html);
-    const managed = v.sections.find((x) => x.kind === "managed");
-    expect(managed).toMatchObject({ heading: "Managed agent", warning: "This was requested by an autonomous managed child agent, not by you or a connected client directly." });
-    const facts = managed?.kind === "managed" ? managed.facts : [];
-    expect(facts).toEqual([
-      { label: "Agent", value: "magent-0001" },
-      { label: "Attempt", value: "2" },
-      { label: "Task", value: "Audit the <b>build</b> scripts" },
-      { label: "Connected through", value: "OpenAI tunnel" },
-      { label: "Permissions", value: "read, execute" },
-    ]);
-    expect(html).not.toContain("<b>build</b>");
-    expect(html).not.toContain("<script>x</script>");
-    expect(shellOf(html)).not.toContain("magent-0001");
-  });
-
-  it("still says who asks when the gateway cannot describe the agent", async () => {
-    const { p, panel } = await openPanel(MANAGED(), { managedAgent: async () => { throw new Error("gateway busy"); } });
-    expect(panel.model.managed).toMatchObject({ agentId: "magent-0001", known: false });
+  it("says which run is asking and escapes everything the gateway supplied", async () => {
+    const { p, panel } = await openPanel(ASKS(), { subagentRun: async () => INFO });
     const html = detailHtml(ctx, panel.model);
-    expect(said(html)).toContain("not known to the gateway");
-    expect(said(html)).toContain('{"label":"Permissions","value":"not known"}');
+    expect(modelOf(html).sections.find((x) => x.kind === "subagent")).toMatchObject({ heading: "Subagent", facts: [
+      { label: "Run id", value: RUN_ID_A }, { label: "Title", value: INFO.title }, { label: "Model", value: "openai / gpt-x" }, { label: "Permissions", value: "read, execute" },
+    ] });
+    expect(html).not.toContain("<b>build</b>");
+    expect(shellOf(html)).not.toContain(RUN_ID_A);
     panel.close();
     expect(await p).toBe("deny");
   });
 
-  it("has no managed block for an ordinary request", () => {
-    expect(detailHtml(ctx, detailModel(REQ(), { workspace: "p", remote: "local" }, undefined))).not.toContain("Managed agent");
+  it("still says which run asks when the gateway cannot describe it", async () => {
+    const { p, panel } = await openPanel(ASKS(), { subagentRun: async () => { throw new Error("gateway busy"); } });
+    expect(panel.model.run).toMatchObject({ runId: RUN_ID_A, known: false });
+    expect(said(detailHtml(ctx, panel.model))).toContain('{"label":"Permissions","value":"not known to the gateway"}');
+    panel.close();
+    expect(await p).toBe("deny");
   });
 
-  it("denies a managed request that is stale without looking the agent up", async () => {
+  it("has no such block for an ordinary request", () => {
+    expect(modelOf(detailHtml(ctx, detailModel(REQ(), { workspace: "p", remote: "local" }, undefined))).sections.some((x) => x.kind === "subagent")).toBe(false);
+  });
+
+  it("denies a stale request without looking the run up", async () => {
     let asked = 0;
-    const a = fake({ managedAgent: async () => { asked++; return INFO; } });
+    const a = fake({ subagentRun: async () => { asked++; return INFO; } });
     a.st.current = false;
-    expect(await a.prompt(MANAGED(), signal())).toBe("deny");
+    expect(await a.prompt(ASKS(), signal())).toBe("deny");
     expect(asked).toBe(0);
   });
 });

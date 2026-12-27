@@ -2,8 +2,8 @@
 // window, answer limit, tools, images, thinking, effort levels) is offered. "Not stated" is not "not supported": nothing is sent
 // for it, so what the provider reports stays. No vscode import.
 import { t } from "../../../i18n.js";
-import { validateModelId, validateWholeNumber, type Endpoint, type EndpointModel, type ModelEffort } from "../../backends.js";
-import { freshEndpoint, putEndpoint, wireEndpoint } from "../../backends-flow.js";
+import { faultText, validateModelId, validateWholeNumber, type Endpoint, type EndpointModel, type ModelEffort } from "../../model-api.js";
+import { freshEndpoint, putEndpoint, wireEndpoint } from "../../model-api-flow.js";
 import { endpointKey, withResource } from "../../resource-lock.js";
 import type { UiState } from "../../models.js";
 import { shown } from "../../oauth-consent.js";
@@ -74,7 +74,7 @@ function draftOf(m: EndpointModel): ModelDraft {
   };
 }
 
-/** The model as `managed.endpoint.upsert` takes it. `saved` is set for a model only the provider lists: then only what the
+/** The model as `model.endpoint.upsert` takes it. `saved` is set for a model only the provider lists: then only what the
  * draft changed is stated, so the rest keeps following the provider. */
 function wireDraft(id: string, d: ModelDraft, saved: ModelDraft | undefined): Record<string, unknown> {
   const stated = (k: keyof ModelDraft): boolean => saved === undefined || d[k] !== saved[k];
@@ -100,7 +100,7 @@ export function createModelAdapter(deps: ModelAdapterDeps): EditorAdapter<ModelD
 
   return {
     kind: "model",
-    home: { route: "backends", tab: "endpoints" },
+    home: { route: "subagent", tab: "models" },
     ...(deps.watch ? { watch: deps.watch } : {}),
     identity: (target) => `${target.scope ?? ""}/${target.id ?? ""}`,
     // The whole profile is written, so nothing else of this endpoint is written at the same time.
@@ -108,9 +108,11 @@ export function createModelAdapter(deps: ModelAdapterDeps): EditorAdapter<ModelD
 
     async load(target): Promise<LoadResult<ModelDraft>> {
       await deps.refresh();
-      if (!deps.state().endpoints) throw new Error(t("ui.backends_flow.the_gateway_has_not_reported_the_model_endpoints"));
+      const state = deps.state().endpoints;
+      if (!state) throw new Error(t("ui.model_api_flow.the_gateway_has_not_reported_the_model_endpoints"));
+      if (state.fault !== null) throw new Error(faultText(state.fault));
       const e = endpointOf(target);
-      if (!e) return { gone: t("ui.backends_flow.that_endpoint_no_longer_exists") };
+      if (!e) return { gone: t("ui.model_api_flow.that_endpoint_no_longer_exists") };
       const m = target.id === undefined ? undefined : e.models.find((x) => x.id === target.id);
       if (target.id !== undefined && !m) {
         // Models the provider lists live in the gateway's memory: a missing one is deleted only when every list is current.
@@ -171,7 +173,7 @@ export function createModelAdapter(deps: ModelAdapterDeps): EditorAdapter<ModelD
     compare(current, mine) {
       const label: Record<keyof ModelDraft, string> = {
         id: t("ui.model_editor.model_id"), contextWindow: t("ui.model_editor.context_window"), maxOutput: t("ui.model_editor.largest_answer"),
-        tools: t("presentation.backends_page.tools"), images: t("presentation.backends_page.images"), thinking: t("presentation.backends_page.thinking"),
+        tools: t("presentation.model_api_page.tools"), images: t("presentation.model_api_page.images"), thinking: t("presentation.model_api_page.thinking"),
         effort: t("presentation.endpoints_page.effort"), levels: t("ui.model_editor.effort_levels"),
       };
       const word = (v: string): string => v === "" ? "-" : v === "yes" ? t("ui.model_editor.supported") : v === "no" ? t("ui.model_editor.not_supported") : v === "unknown" ? t("ui.model_editor.not_stated") : v === "auto" ? t("ui.model_editor.effort_auto") : v === "none" ? t("ui.model_editor.effort_none") : v === "levels" ? t("ui.model_editor.effort_manual") : shown(v, 120);
@@ -179,8 +181,8 @@ export function createModelAdapter(deps: ModelAdapterDeps): EditorAdapter<ModelD
     },
 
     submit: ({ target, draft, loaded }) => withResource(endpointKey(target.scope ?? ""), async () => {
-      const gone = { type: "errors", banner: { tone: "error", title: t("ui.backends_flow.that_endpoint_no_longer_exists") } } as const;
-      const changed = { type: "errors", banner: { tone: "warn", title: t("ui.backends_flow.changed_elsewhere") } } as const;
+      const gone = { type: "errors", banner: { tone: "error", title: t("ui.model_api_flow.that_endpoint_no_longer_exists") } } as const;
+      const changed = { type: "errors", banner: { tone: "warn", title: t("ui.model_api_flow.changed_elsewhere") } } as const;
       // Read again now that it is this write's turn: only this model is changed, on what is stored now.
       const e = await freshEndpoint(deps, target.scope ?? "");
       if (!e) return gone;
@@ -192,7 +194,7 @@ export function createModelAdapter(deps: ModelAdapterDeps): EditorAdapter<ModelD
         if (revisionOf(e, existing) !== loaded.revision) return changed;
       } else {
         if (revisionOf(e, undefined) !== loaded.revision) return changed;
-        const problem = validateModelId(id) ?? (existing ? t("ui.backends_flow.that_model_is_already_listed") : undefined);
+        const problem = validateModelId(id) ?? (existing ? t("ui.model_api_flow.that_model_is_already_listed") : undefined);
         if (problem !== undefined) return { type: "errors", errors: { id: problem } };
       }
       const wire = wireEndpoint(e);
@@ -201,7 +203,7 @@ export function createModelAdapter(deps: ModelAdapterDeps): EditorAdapter<ModelD
       const models = at < 0 ? [...wire.models, entry] : wire.models.map((m, i) => (i === at ? entry : m));
       const outcome = await putEndpoint(deps, e, { ...wire, models });
       if (outcome !== "saved") return outcome === "gone" ? gone : changed;
-      return { type: "done", focus: { route: "backends", tab: "endpoints", id: modelWire(e.id, id) } };
+      return { type: "done", focus: { route: "subagent", tab: "models", id: modelWire(e.id, id) } };
     }),
   };
 }

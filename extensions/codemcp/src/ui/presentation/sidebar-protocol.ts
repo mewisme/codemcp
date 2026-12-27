@@ -9,25 +9,21 @@ export interface SidebarAction {
   /** Icon name. */
   icon: string;
   danger?: boolean;
-  /** Where a row's button sits: under the row (the one thing to do), beside its second line, as an icon, or only on hover and focus. */
-  show?: "block" | "inline" | "icon" | "hover";
+  /** Where a row's button sits: under the row (the one thing to do) or as an icon. */
+  show?: "block" | "icon";
 }
 
 export interface SidebarRow {
   /** Stable across updates: the page keys rows and keeps focus by it. */
   id: string;
-  /** A one-line fact, the workspace's own identity, or a two-line chat task. */
-  kind: "fact" | "identity" | "item";
+  /** A one-line fact, or the workspace's own identity. */
+  kind: "fact" | "identity";
   /** Icon naming what the row is; the state has its own glyph. */
   lead?: string;
   /** The row's button already says the state: it is read out, not shown. */
   quiet?: true;
-  /** The agent or provider id the row stands for. */
-  ref?: string;
   title: string;
   status: string;
-  /** Second line: who, which attempt. */
-  meta?: string;
   tooltip: string;
   icon: string;
   tone: Tone;
@@ -41,13 +37,9 @@ export interface SidebarRow {
   menuLabel: string;
 }
 
-export interface SidebarGroup { id: "attention" | "active" | "recent"; title: string; rows: SidebarRow[] }
-
 export interface SidebarView {
   header: { title: string; open: SidebarAction; menu: SidebarAction[]; menuLabel: string };
   workspace: { title: string; rows: SidebarRow[] };
-  tasks: { title: string; help?: SidebarAction; notice?: { title: string; text: string; icon: string; tone: Tone; action?: SidebarAction }; groups: SidebarGroup[]; more?: SidebarAction };
-  accounts: { title: string; rows: SidebarRow[] };
   /** Read politely by screen readers when it changes. */
   announcement: string;
 }

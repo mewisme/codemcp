@@ -144,15 +144,3 @@ export async function endSession(d: PlansFlowDeps, handle: string | undefined): 
   d.ui.info(t("ui.plans_flow.plan_mode_ended"));
   await d.refresh().catch(() => undefined);
 }
-
-/** Lets the owner declare one waiting session the main agent, so it can write plans. */
-export async function enrollSession(d: PlansFlowDeps, handle: string | undefined): Promise<void> {
-  const s = await liveSession(d, handle);
-  if (s.state !== "awaiting-enrollment") { d.ui.info(t("ui.plans_flow.that_session_does_not_need_enrolling")); return; }
-  const ok = await d.ui.confirm(t("ui.plans_flow.enroll_this_session_as_the_main_agent"), t("ui.plans_flow.only_do_this_if_you_know_the_client_is_the_chat_you_are_talking_to", { principal: s.principal, transport: s.transport }), t("ui.plans_flow.enroll_session"));
-  if (!ok) return;
-  const r = await d.gateway("plansession.enroll", { handle: s.handle });
-  if (r["done"] === true) d.ui.info(t("ui.plans_flow.session_enrolled"));
-  else d.ui.warn(t("ui.plans_flow.the_session_could_not_be_enrolled_it_may_have_ended_or_changed"));
-  await d.refresh().catch(() => undefined);
-}

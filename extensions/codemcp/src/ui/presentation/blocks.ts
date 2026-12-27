@@ -14,16 +14,6 @@ export interface Badge { label: string; tone: Tone; icon: string }
 
 export interface Card { title: string; status: string; tone: Tone; icon: string; text?: string; route: Route }
 
-export interface ItemSection {
-  title: string;
-  status?: Badge;
-  text?: string;
-  meta?: string[];
-  actions?: Button[];
-  /** Settings that matter less: shown folded under the section, as facts with their own buttons. */
-  more?: { summary: string; facts: { k: string; v: string }[]; actions: Button[] };
-}
-
 /** One line of a list of things: what it is, how it is, and the one thing that can be done with it. */
 export interface Row {
   id: string;
@@ -70,8 +60,6 @@ export interface Item {
   selected?: boolean;
   /** A transfer the host is measuring: `value` is 0..100 of bytes really received; `text` says it in words. */
   progress?: { value: number; text: string };
-  /** Parts of the card, each with its own heading, state and buttons (the account of a web backend, its connector), drawn under the item's text in order. */
-  sections?: ItemSection[];
 }
 
 /** A table cell: words always, an icon and a tone only as extra cues. */
@@ -123,9 +111,9 @@ export type Block =
   /**
    * A list (`primary`, whose chosen row is `selected`) and that row's `detail`: side by side when the region is wide, else
    * expanded right under the row. `detailKey` is the explicit selection (absent: the narrow layout starts collapsed),
-   * `reveal` counts deep links, `head` (tabs) sits above the split, or atop the expanded details.
+   * `reveal` counts deep links, `back` lets the details take the place of the list when narrow, under this button; `head` (tabs) sits above the split, or atop the expanded details.
    */
-  | { t: "split"; label: string; primary: Block[]; detail: Block[]; detailKey?: string; reveal?: number; head?: Block[] }
+  | { t: "split"; label: string; primary: Block[]; detail: Block[]; detailKey?: string; reveal?: number; back?: Button; head?: Block[] }
   | { t: "settingsGroups"; query: string; /** The search box: drawn in the same card as the category list. */ head: Block[]; groups: { id: string; title: string; forms: ResolvedForm[]; /** Shown under the group's forms while it is the open category. */ blocks?: Block[] }[] }
   | { t: "facts"; items: { k: string; v: string }[] }
   | { t: "buttons"; label: string; items: Button[]; layout?: "equal" | "related" | "fluid"; /** Maintenance actions, folded at the end. */ menu?: Button[] }

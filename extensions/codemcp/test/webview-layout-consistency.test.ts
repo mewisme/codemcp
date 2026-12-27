@@ -14,7 +14,7 @@ describe("shared Webview layout across every host route", () => {
     const app = source("webview/control-center/App.tsx");
     for (const route of [
       "overview", "operations", "permissions", "connections", "authentication",
-      "settings", "runtimes", "agents", "managed", "backends", "browser",
+      "settings", "runtimes", "subagent", "browser",
       "telegram", "diagnostics", "about", "tools.activity", "tools.reviews",
       "tools.changes", "tools.capabilities", "tools.skills", "tools.memory", "plans",
     ]) {
@@ -24,10 +24,10 @@ describe("shared Webview layout across every host route", () => {
     expect(app).toContain("<Blocks blocks={page.blocks} />");
   });
 
-  it("keeps the selected managed-agent row in view instead of focusing the page heading", () => {
+  it("keeps the selected run in view instead of focusing the page heading", () => {
     const press = source("components/app/press.ts");
     const app = source("webview/control-center/App.tsx");
-    expect(press).toContain('b.action === "ui.managed.select" ? undefined');
+    expect(press).toContain('b.action === "ui.subagent.run" ? undefined');
     expect(app).toContain('const el = req === "detail" ? target : title.current');
     expect(app).toContain('el.focus({ preventScroll: req === "detail" })');
   });

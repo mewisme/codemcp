@@ -38,7 +38,7 @@ beforeEach(() => {
 });
 
 const env = (tool: string, caller: string, args: Record<string, unknown>): ExecutionEnvelope => ({ requestId: "r", operationId: `o-${Math.random().toString(36).slice(2)}`, callerId: caller, windowInstanceId: "w", workspaceIdentity: "ws", activationGeneration: generation, tool, category: CATALOG[tool]!.category, args, deadlineUnixMs: Date.now() + 120_000 });
-const ctx = (): ToolCtx => ({ artifacts: store, files: nodeFileAccess(open), editor, roots, signal: new AbortController().signal, memory: () => undefined, context: new ContextCache(), agents: () => undefined, home: undefined, proposals: new ProposalStore(), changes: new ChangeJournal(), drafts: new GitDraftStore(), commitPlans: new CommitPlanStore(), reviews: new ReviewStore(), experiments: new ExperimentStore(), processes, debug: new DebugRegistry(editor.debug) });
+const ctx = (): ToolCtx => ({ artifacts: store, files: nodeFileAccess(open), editor, roots, signal: new AbortController().signal, memory: () => undefined, context: new ContextCache(), home: undefined, proposals: new ProposalStore(), changes: new ChangeJournal(), drafts: new GitDraftStore(), commitPlans: new CommitPlanStore(), reviews: new ReviewStore(), experiments: new ExperimentStore(), processes, debug: new DebugRegistry(editor.debug) });
 const run = (tool: string, caller: string, args: Record<string, unknown>) => CATALOG[tool]!.run(args, ctx(), env(tool, caller, args));
 const node = (script: string): string => `node -e ${JSON.stringify(script)}`;
 

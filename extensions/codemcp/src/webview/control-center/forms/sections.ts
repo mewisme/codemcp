@@ -40,7 +40,7 @@ const sections: Record<string, readonly SectionSpec[]> = {
     { id: "tools", label: () => t("web.forms.sections.developer_tools"), fields: ["ast.downloadGrammars", "capabilities.enabled", "problems.hover"] },
   ],
   "settings.camoufox": [
-    { id: "sessions", label: () => t("web.forms.sections.browser_sessions"), fields: ["browser.privateMode", "browser.agentMode"] },
+    { id: "sessions", label: () => t("web.forms.sections.browser_sessions"), fields: ["browser.privateMode"] },
     { id: "network", label: () => t("web.forms.sections.browser_network"), fields: ["browser.allowPrivateNetwork"] },
   ],
 };

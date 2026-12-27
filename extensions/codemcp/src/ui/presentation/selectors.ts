@@ -2,12 +2,12 @@
 // they cannot disagree. Nothing here is assumed healthy: a missing answer is "unknown", and cached facts are dropped as soon as
 // the gateway is no longer attached.
 import { t } from "../../i18n.js";
-import type { AgentRow, Health, OperationView, PolicyFacts, AccountRow, UiState } from "../models.js";
+import type { Health, OperationView, PolicyFacts, UiState } from "../models.js";
 import { cloudflareNamedHealth, cloudflareQuickHealth, nativeHealth, openaiHealth, redactReport } from "../models.js";
 import { computeOverall, type Snapshot } from "../status.js";
 import type { Button } from "./actions.js";
 import type { Tone } from "./blocks.js";
-import { ago, ingressLabel, kindLabel, modeFallbacks, modeWord, plain, providerName, span, stateLabel } from "./copy.js";
+import { ingressLabel, kindLabel, modeFallbacks, plain, span, stateLabel } from "./copy.js";
 
 
 export interface Summary {
@@ -81,48 +81,7 @@ export function gatewaySummary(s: Snapshot): Summary {
   }
 }
 
-// ------------------------------------------------------------------------------------------------ accounts and browser
-
-const ORDER = ["chatgpt-web", "gemini-web"];
-
-export function accountSummary(p: AccountRow, now: number): Summary {
-  const name = providerName(p.id);
-  const verifiedAt = typeof p.lastVerifiedAt === "number" && p.lastVerifiedAt > 0 ? p.lastVerifiedAt : undefined;
-  const last = verifiedAt === undefined ? t("presentation.selectors.not_verified_yet") : t("presentation.selectors.verified", { verified: ago(now - verifiedAt) });
-  // A verified state older than its lifetime is not verified any more, whatever the cached row says.
-  const status = p.status === "connected_verified" && verifiedAt !== undefined && typeof p.ttlMs === "number" && now - verifiedAt > p.ttlMs ? "unknown_stale" : p.status;
-  const login = (label = t("presentation.copy.sign_in"), primary = true): Button => ({ label, icon: "sign-in", action: "account.login", target: p.id, primary });
-  const check = (primary: boolean): Button => ({ label: t("presentation.copy.check_sign_in"), icon: "verified", action: "account.verify", target: p.id, primary });
-  const base = { id: `account.${p.id}`, title: name };
-  switch (status) {
-    case "connected_verified":
-      return { ...base, status: t("common.connected"), detail: t("presentation.selectors.only_a_check_inside_your_own", { last }), tone: "ok", health: "connected", icon: "verified-filled", actions: [check(false)] };
-    case "login_in_progress":
-      return p.loginTabOpen === true
-        ? { ...base, status: t("ui.panels.finish_signing_in_2"), detail: t("presentation.selectors.sign_in_in_the_browser_tab"), tone: "warn", health: "degraded", icon: "account", actions: [{ label: t("presentation.copy.done_signing_in"), icon: "check", action: "account.done", target: p.id, primary: true }] }
-        : { ...base, status: t("presentation.selectors.sign_in_not_finished"), detail: t("presentation.selectors.the_sign_in_tab_was_closed"), tone: "warn", health: "degraded", icon: "account", actions: [login(t("presentation.selectors.sign_in_again"))] };
-    case "verifying":
-      return { ...base, status: t("presentation.selectors.checking_sign_in"), detail: t("presentation.selectors.a_check_is_running_no_second"), tone: "warn", health: "degraded", icon: "sync", actions: [] };
-    case "unknown_stale":
-      return { ...base, status: t("presentation.selectors.sign_in_needs_checking"), detail: t("presentation.selectors.check_again_before_relying_on_it", { last }), tone: "warn", health: "degraded", icon: "question", actions: [check(true), login(t("presentation.selectors.sign_in_again"), false)] };
-    case "expired":
-      return { ...base, status: t("presentation.selectors.signed_out"), detail: t("presentation.selectors.the_provider_no_longer_accepts_the"), tone: "error", health: "blocked", icon: "account", actions: [login(t("presentation.selectors.sign_in_again"))] };
-    default:
-      return { ...base, status: t("common.not_connected"), detail: t("presentation.selectors.you_have_not_signed_in_to"), tone: "neutral", health: "notConfigured", icon: "account", actions: [login()] };
-  }
-}
-
-export function accountSummaries(st: UiState): Summary[] {
-  const s = st.snapshot;
-  if (!attached(s)) {
-    return ORDER.map((id) => ({ id: `account.${id}`, title: providerName(id), status: t("presentation.selectors.gateway_unavailable"), detail: t("presentation.selectors.sign_in_states_come_from_the"), tone: "neutral" as Tone, health: "degraded" as Health, icon: "account", actions: [{ label: t("common.open_diagnostics"), icon: "pulse", route: "diagnostics" as const }] }));
-  }
-  if (!st.accounts) {
-    return ORDER.map((id) => ({ id: `account.${id}`, title: providerName(id), status: st.accountsError ? t("common.unavailable") : t("common.checking"), detail: st.accountsError ? safe(st.accountsError, 200) : t("presentation.selectors.waiting_for_the_gateway"), tone: (st.accountsError ? "warn" : "neutral") as Tone, health: "degraded" as Health, icon: "account", actions: [] }));
-  }
-  const known = [...st.accounts].sort((a, b) => (ORDER.indexOf(a.id) + 1 || 99) - (ORDER.indexOf(b.id) + 1 || 99));
-  return known.map((p) => accountSummary(p, st.now));
-}
+// ------------------------------------------------------------------------------------------------ browser
 
 export function browserSummary(st: UiState): Summary {
   const s = st.snapshot;
@@ -140,82 +99,6 @@ export function browserSummary(st: UiState): Summary {
     case "disabled": return { ...base, title: label, status: t("common.off"), ...detail, tone: "neutral", health: "inactive", icon: "browser", actions: [to] };
     default: return { ...base, title: label, status: t("presentation.copy.needs_your_action"), ...detail, tone: "warn", health: "degraded", icon: "browser", actions: [{ ...to, primary: true }] };
   }
-}
-
-// ------------------------------------------------------------------------------------------------ chat tasks
-
-export type AgentGroup = "needs" | "active" | "blocked" | "finished";
-export function groupLabel(g: AgentGroup): string {
-  switch (g) {
-    case "needs": return t("presentation.selectors.needs_you");
-    case "active": return t("presentation.selectors.in_progress");
-    case "blocked": return t("presentation.selectors.blocked_or_failed");
-    case "finished": return t("presentation.activity_page.finished");
-  }
-}
-
-export interface AgentSummary extends Summary {
-  agentId: string;
-  provider: string;
-  providerName: string;
-  group: AgentGroup;
-  /** Sanitized, truncated purpose of the task. */
-  purpose: string;
-  updated: string;
-  mode?: string;
-  attempt: number;
-  parentId?: string;
-  hasResult: boolean;
-}
-
-const QUIET = new Set(["queued", "starting", "working"]);
-
-export function taskTitle(r: AgentRow): string {
-  const p = typeof r.promptPreview === "string" ? plain(r.promptPreview, 4096) : "";
-  return p === "" ? t("presentation.selectors.chat_task", { task: plain(r.agentId, 24) }) : p;
-}
-
-export function agentSummary(r: AgentRow, now: number): AgentSummary {
-  const opened = r.chatMode !== undefined && r.chatMode !== null;
-  const mode = r.chatMode ? (modeWord(r.chatMode) ?? plain(r.chatMode, 40)) : undefined;
-  const ticket = typeof r.updatedAtUnixMs === "number" ? ago(now - r.updatedAtUnixMs) : "";
-  const open: Button = { label: t("presentation.selectors.open_chat"), icon: "comment-discussion", action: "agent.openChat", target: r.agentId, primary: true };
-  const paste: Button = { label: t("presentation.selectors.paste_reply"), icon: "arrow-down", action: "agent.pasteReply", target: r.agentId, primary: true };
-  const view: Button = { label: t("presentation.selectors.view_result"), icon: "eye", action: "ui.agent.select", target: r.agentId };
-  const cancel: Button = { label: t("common.cancel_task"), icon: "stop-circle", action: "agent.cancel", target: r.agentId, danger: true };
-  const again: Button = { label: t("presentation.selectors.start_again"), icon: "debug-restart", action: "agent.revive", target: r.agentId };
-  const pName = providerName(r.provider);
-  const base = { id: `agent.${r.agentId}`, title: taskTitle(r), agentId: r.agentId, provider: r.provider, providerName: pName, purpose: taskTitle(r), updated: ticket, attempt: r.attempt ?? 1, hasResult: r.resultJson !== undefined && r.resultJson !== null, ...(mode ? { mode } : {}), ...(r.parentId ? { parentId: r.parentId } : {}) };
-  const msg = r.statusMessage ? safe(r.statusMessage, 200) : undefined;
-  switch (r.state) {
-    case "awaiting_login":
-      return { ...base, group: "needs", status: t("presentation.selectors.sign_in_to_first", { pName }), detail: msg ?? "The chat cannot open until you are signed in.", tone: "warn", health: "degraded", icon: "account", actions: [{ label: t("presentation.copy.sign_in"), icon: "sign-in", action: "account.login", target: r.provider, primary: true }, cancel] };
-    case "needs_user_action":
-      return opened
-        ? { ...base, group: "needs", status: t("presentation.selectors.paste_the_reply_to_continue"), detail: t("presentation.selectors.send_the_prompt_in_the_chat"), tone: "warn", health: "degraded", icon: "account", actions: [paste, { label: t("presentation.selectors.copy_prompt"), icon: "copy", action: "agent.copyPrompt", target: r.agentId }, cancel] }
-        : { ...base, group: "needs", status: t("presentation.selectors.waiting_for_your_action"), detail: t("presentation.selectors.open_the_private_chat_codemcp_then"), tone: "warn", health: "degraded", icon: "account", actions: [open, cancel] };
-    case "idle": return { ...base, group: "finished", status: t("presentation.selectors.reply_received"), detail: t("presentation.selectors.the_reply_is_stored_as_untrusted"), tone: "ok", health: "inactive", icon: "pass", actions: [view, { ...paste, primary: false, label: t("presentation.selectors.paste_another_reply") }] };
-    case "completed": return { ...base, group: "finished", status: t("common.completed"), detail: t("presentation.selectors.the_reply_is_stored_as_untrusted"), tone: "ok", health: "inactive", icon: "pass", actions: [view] };
-    case "cancelled": return { ...base, group: "finished", status: t("common.cancelled"), tone: "neutral", health: "inactive", icon: "circle-slash", actions: [] };
-    case "failed": return { ...base, group: "blocked", status: t("common.failed"), ...(msg || r.error ? { detail: safe(msg ?? r.error ?? "", 200) } : {}), tone: "error", health: "blocked", icon: "error", actions: r.resumable === true ? [again] : [] };
-    case "interrupted": return { ...base, group: "blocked", status: t("ui.managed.interrupted"), ...(msg ? { detail: msg } : {}), tone: "error", health: "blocked", icon: "error", actions: r.resumable === true ? [again] : [] };
-    case "uncertain": return { ...base, group: "blocked", status: t("common.outcome_unknown"), detail: msg ?? "CodeMCP cannot tell whether the last step happened. Nothing was marked complete.", tone: "error", health: "blocked", icon: "question", actions: r.resumable === true ? [again] : [] };
-    case "provider_blocked": return { ...base, group: "blocked", status: t("presentation.selectors.unavailable_for_this_provider"), detail: t("presentation.selectors.the_provider_s_terms_do_not"), tone: "error", health: "blocked", icon: "shield", actions: [view] };
-    default:
-      return { ...base, group: "active", status: QUIET.has(r.state) ? (r.state === "queued" ? t("common.queued") : r.state === "starting" ? t("common.starting_2") : t("presentation.selectors.in_progress")) : plain(r.state, 30), ...(msg ? { detail: msg } : {}), tone: "neutral", health: "inactive", icon: "circle-filled", actions: [cancel] };
-  }
-}
-
-const GROUP_RANK: Record<AgentGroup, number> = { needs: 0, active: 1, blocked: 2, finished: 3 };
-
-export function agentSummaries(rows: AgentRow[], now: number): AgentSummary[] {
-  return rows.map((r) => agentSummary(r, now)).map((s, i) => ({ s, i })).sort((a, b) => GROUP_RANK[a.s.group] - GROUP_RANK[b.s.group] || a.i - b.i).map((x) => x.s);
-}
-
-/** What the tasks view says when it has no list to show. */
-export function agentsAvailability(st: UiState): { state: "unavailable" | "empty" | "list"; reason?: string } {
-  if (!st.agents) return { state: "unavailable", reason: st.agentsError ? safe(st.agentsError, 200) : (attached(st.snapshot) ? t("presentation.pages.the_workspace_host_has_not_answered") : t("presentation.selectors.this_window_is_not_attached_to")) };
-  return st.agents.length === 0 ? { state: "empty" } : { state: "list" };
 }
 
 // ------------------------------------------------------------------------------------------------ connections
@@ -304,10 +187,6 @@ export function readiness(st: UiState): Readiness {
   if (waiting > 0) attention.push({ id: "approvals-waiting", title: t("presentation.selectors.approvals_are_waiting_for_you", { count: waiting }), status: t("common.waiting_for_you"), detail: t("presentation.selectors.answer_the_prompt_in_the_editor"), tone: "warn", health: "degraded", icon: "bell", actions: [{ label: t("presentation.selectors.review_operations"), icon: "pulse", action: "ui.operation.tab", target: "approvals", primary: true }] });
   const ops = operationsView(st);
   if (ops.state === "ready" && ops.unknown > 0) attention.push({ id: "operations-unknown", title: t("presentation.pages_core.operations_have_an_unknown_outcome", { count: ops.unknown }), status: t("presentation.selectors.needs_your_check"), detail: t("presentation.selectors.codemcp_lost_track_of_how_these"), tone: "error", health: "blocked", icon: "question", actions: [{ label: t("presentation.selectors.review_operations"), icon: "pulse", route: "operations", primary: true }] });
-  const tasks = st.agents ? agentSummaries(st.agents, st.now).filter((a) => a.group === "needs") : [];
-  if (tasks.length > 0) {
-    attention.push({ id: "tasks-need-you", title: t("presentation.selectors.chat_tasks_need_you", { count: tasks.length }), status: t("common.waiting_for_you"), detail: t("presentation.selectors.codemcp_never_sends_a_message_for"), tone: "warn", health: "degraded", icon: "account", actions: [{ label: t("presentation.selectors.open_chat_tasks"), icon: "comment-discussion", route: "agents", primary: true }] });
-  }
   const tone: Tone = o.severity === "error" ? "error" : o.severity === "ok" ? (attention.length === 0 ? "ok" : "warn") : "warn";
   let headline: string;
   let detail: string;

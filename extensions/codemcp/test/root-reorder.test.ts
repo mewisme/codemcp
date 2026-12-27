@@ -71,7 +71,7 @@ const list = (...folders: WorkspaceRoot[]): void => {
 const run = (tool: string, args: Record<string, unknown> = {}) => {
   const env: ExecutionEnvelope = { requestId: "r", operationId: `op-${++n}`, callerId: "alice", windowInstanceId: "w", workspaceIdentity: "ws", activationGeneration: 1, tool, category: CATALOG[tool]!.category, args, deadlineUnixMs: Date.now() + 60_000 };
   const files = nodeFileAccess(open);
-  const c: ToolCtx = { files, editor: journalled(ed, files, roots, journal, env, () => true), roots, signal: new AbortController().signal, memory: () => undefined, context: new ContextCache(), agents: () => undefined, home: undefined, proposals: new ProposalStore(), changes: journal, drafts, commitPlans: plans, reviews, experiments: new ExperimentStore(), processes, debug: new DebugRegistry(ed.debug), vcs: vcsOf(native), edit: editOf(native), ...(existsSync(worker) ? { shellWorker: worker, shellSessions } : {}) };
+  const c: ToolCtx = { files, editor: journalled(ed, files, roots, journal, env, () => true), roots, signal: new AbortController().signal, memory: () => undefined, context: new ContextCache(), home: undefined, proposals: new ProposalStore(), changes: journal, drafts, commitPlans: plans, reviews, experiments: new ExperimentStore(), processes, debug: new DebugRegistry(ed.debug), vcs: vcsOf(native), edit: editOf(native), ...(existsSync(worker) ? { shellWorker: worker, shellSessions } : {}) };
   return CATALOG[tool]!.run(args, c, env);
 };
 const sc = async (tool: string, args: Record<string, unknown> = {}) => (await run(tool, args)).structuredContent;

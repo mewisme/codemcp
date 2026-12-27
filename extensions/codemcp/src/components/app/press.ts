@@ -14,10 +14,8 @@ export function press(b: Button): void {
   lastClick = now;
   if (b.disabledReason !== undefined) return;
   if (b.action !== undefined) {
-    const detail = b.action === "ui.agent.select" || b.action === "ui.managed.select" || b.action === "ui.trace.select";
-    // Selecting a managed agent updates inline details; keep the list item focused
-    // and preserve the current scroll position instead of jumping to the page top.
-    focusRequest = b.action === "ui.managed.select" ? undefined : detail ? "detail" : "title";
+    // Choosing a run only opens it beside the list; the split block moves the focus where it takes the list's place.
+    focusRequest = b.action === "ui.trace.select" ? "detail" : b.action === "ui.subagent.run" ? undefined : "title";
     send(b.target !== undefined ? { type: "action", action: b.action, target: b.target } : { type: "action", action: b.action });
   } else if (b.route !== undefined) {
     focusRequest = "title";

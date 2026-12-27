@@ -35,7 +35,7 @@ const plans = [
 ];
 
 describe("the Plans route", () => {
-  it("is a route of the Control Center under Work, asks for the plans (and the sessions) and badges plans waiting for review", () => {
+  it("is a route of the Control Center under Work, asks for the plans (and the sessions) and badges plans idle for review", () => {
     expect(ROUTES).toContain("plans");
     expect(topicsFor("plans")).toEqual(["plans", "planSessions"]);
     expect(topicsFor("plans", { telegramTab: "overview", selectedPlan: PLAN_A })).toEqual(["plans", "planDetail", "planSessions"]);
@@ -46,7 +46,7 @@ describe("the Plans route", () => {
     expect(shellOf(state({ plans: [] }), "overview").nav.flatMap((g) => g.items).find((n) => n.route === "plans")!.badge).toBeUndefined();
   });
 
-  it("groups the plans by state, keeps revision, approval, progress and age, and puts the waiting one forward", () => {
+  it("groups the plans by state, keeps revision, approval, progress and age, and puts the idle one forward", () => {
     const p = pageOf("plans", state({ plans }), freshView());
     expect(flat(p.blocks).flatMap((b) => (b.t === "heading" && b.level === 2 ? [b.text] : [])).slice(0, 2)).toEqual(["Awaiting review · 1", "Active · 1"]);
     const rows = listed(p.blocks);
@@ -65,19 +65,18 @@ describe("the Plans route", () => {
     expect(buttonsIn(p.blocks)).toEqual([expect.objectContaining({ route: "diagnostics" })]);
   });
 
-  it("the sessions list masks the handle and offers End, and Enroll only for a session waiting to be enrolled", () => {
+  it("the sessions list masks the handle and offers End", () => {
     const planning = session();
-    const waiting = session({ handle: "w-fedcba9876543210", state: "awaiting-enrollment", main: false, transport: "oauth", idleExpiresAtUnixMs: NOW - 1 });
-    const items = sessions(pageOf("plans", state({ plans, planSessions: [planning, waiting] }), freshView()).blocks);
+    const idle = session({ handle: "w-fedcba9876543210", transport: "oauth", idleExpiresAtUnixMs: NOW - 1 });
+    const items = sessions(pageOf("plans", state({ plans, planSessions: [planning, idle] }), freshView()).blocks);
     expect(items).toHaveLength(2);
     expect(items[0]!.title).toBe(maskHandle(planning.handle));
     expect(items[0]!.title).not.toContain(planning.handle.slice(4, -4));
     expect(items[0]!.subtitle).toBe(`chatgpt (openai-tunnel) · ${"ws1:0123456789abcdef0123456789abcdef".slice(-12)}`);
     expect(items[0]!.status?.label).toBe("Planning");
     expect(items[0]!.actions!.map((a) => a.action)).toEqual(["plans.session.end"]);
-    expect(items[1]!.status).toMatchObject({ label: "Needs enrolling", tone: "warn" });
     expect(items[1]!.meta?.[0]).toContain("Expired");
-    expect(items[1]!.actions!.map((a) => [a.action, a.target])).toEqual([["plans.session.enroll", waiting.handle], ["plans.session.end", waiting.handle]]);
+    expect(items[1]!.actions!.map((a) => [a.action, a.target])).toEqual([["plans.session.end", idle.handle]]);
     const none = pageOf("plans", state({ plans, planSessions: [] }), freshView());
     expect(JSON.stringify(none)).toContain("No session is in Plan Mode");
     expect(JSON.stringify(pageOf("plans", state({ plans, planSessionsError: "old gateway" }), freshView()))).toContain("old gateway");
@@ -131,7 +130,7 @@ describe("one plan", () => {
     expect(steps[1]!.status).toMatchObject({ label: "None listed", tone: "warn" });
   });
 
-  it("a step waiting for an unfinished step is shown as blocked once the plan is approved, and done steps unblock it", () => {
+  it("a step idle for an unfinished step is shown as blocked once the plan is approved, and done steps unblock it", () => {
     const d = detail({ summary: { status: "approved", approved: { revision: 1, ledgerVersion: 1, bodyHash: SHA("a"), ledgerHash: SHA("b"), approvedAtUnixMs: 1, approvedBy: "user" } } }, { progress: { progressVersion: 1, steps: [{ id: "s1", state: "started" }], completion: null } });
     expect(blockedBy(d.read.ledger.steps[1]!, d.progress)).toEqual(["s1"]);
     expect(blockedBy(d.read.ledger.steps[1]!, { progressVersion: 2, steps: [{ id: "s1", state: "done" }], completion: null })).toEqual([]);
@@ -159,7 +158,7 @@ describe("one plan", () => {
   });
 
   it("every plan button is a known action with the target its command needs, and no label has an ellipsis", () => {
-    const withAll = state({ plans, planSessions: [session(), session({ handle: "w-1234567890abcdef", state: "awaiting-enrollment" })], planDetail: detail({ summary: { status: "in_review" } }) });
+    const withAll = state({ plans, planSessions: [session(), session({ handle: "w-1234567890abcdef" })], planDetail: detail({ summary: { status: "in_review" } }) });
     for (const tab of ["draft", "ledger", "history", "implement"] as const) {
       for (const b of buttonsIn(open(tab, withAll).blocks)) {
         expect(ACTION_IDS, b.label).toContain(b.action);

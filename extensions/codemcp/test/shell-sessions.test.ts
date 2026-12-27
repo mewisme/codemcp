@@ -6,11 +6,11 @@ import { join } from "node:path";
 import { ShellSessionStore, type SessionKey } from "../src/workspace/shell-sessions.js";
 
 const bin = join(__dirname, "..", "bin", process.platform === "win32" ? "codemcp-gateway.exe" : "codemcp-gateway");
-const key = (over: Partial<SessionKey> = {}): SessionKey => ({ caller: "alice", generation: 1, rootUri: "file:///a", name: "main", ...over });
+const key = (over: Partial<SessionKey> = {}): SessionKey => ({ caller: "alice", agentId: undefined, generation: 1, rootUri: "file:///a", name: "main", ...over });
 const cell = (command: string, dir: string, signal = new AbortController().signal) => ({ command, cwd: dir, timeoutMs: 30_000, signal, workerBinary: bin });
 
 describe.skipIf(!existsSync(bin))("persistent embedded shell sessions", () => {
-  it("keep variables, functions and the directory between calls, and are private to caller, generation and root", async () => {
+  it("keep variables, functions and the directory between calls, and are private to caller, subagent run, generation and root", async () => {
     const dir = mkdtempSync(join(tmpdir(), "cm-sess-"));
     const store = new ShellSessionStore();
     try {
@@ -18,11 +18,11 @@ describe.skipIf(!existsSync(bin))("persistent embedded shell sessions", () => {
       const r = await store.run(key(), cell("echo $((x+1)); f hi; basename \"$PWD\"", dir));
       expect(r.backend).toBe("embedded");
       expect(r.output.replace(/\r\n/g, "\n")).toMatch(/42\nf:hi\nsub\n/);
-      for (const other of [key({ caller: "mallory" }), key({ generation: 2 }), key({ rootUri: "file:///b" }), key({ name: "other" })]) {
+      for (const other of [key({ caller: "mallory" }), key({ agentId: "run-1" }), key({ agentId: "run-2" }), key({ generation: 2 }), key({ rootUri: "file:///b" }), key({ name: "other" })]) {
         const o = await store.run(other, cell("echo \"[${x:-unset}]\"", dir));
         expect(o.output).toContain("[unset]");
       }
-      expect(store.size).toBe(5);
+      expect(store.size).toBe(7);
       const reset = await store.run(key(), cell("echo \"[${x:-unset}]\"", dir), { reset: true });
       expect(reset.output).toContain("[unset]");
     } finally {
@@ -63,12 +63,14 @@ describe.skipIf(!existsSync(bin))("persistent embedded shell sessions", () => {
     }
   }, 60_000);
 
-  it("limits the sessions of one caller", async () => {
+  it("limits the sessions of one caller, and of a subagent run of it on its own", async () => {
     const dir = mkdtempSync(join(tmpdir(), "cm-sess-"));
     const store = new ShellSessionStore();
     try {
       for (let i = 0; i < 4; i++) await store.run(key({ name: `s${i}` }), cell("true", dir));
       await expect(store.run(key({ name: "s4" }), cell("true", dir))).rejects.toMatchObject({ code: "RateLimited" });
+      for (let i = 0; i < 4; i++) await store.run(key({ agentId: "run-1", name: `s${i}` }), cell("true", dir));
+      await expect(store.run(key({ agentId: "run-1", name: "s4" }), cell("true", dir))).rejects.toMatchObject({ code: "RateLimited" });
     } finally {
       await store.closeAll();
       rmSync(dir, { recursive: true, force: true });

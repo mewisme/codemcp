@@ -20,14 +20,14 @@ export const OP_TABS = ["running", "approvals", "logs", "history"] as const;
 export type OpTab = (typeof OP_TABS)[number];
 export const isOpTab = (v: unknown): v is OpTab => typeof v === "string" && (OP_TABS as readonly string[]).includes(v);
 
-export const OP_KIND_FILTERS = ["all", "call", "process", "test", "debug", "browser", "chat_task", "managed_agent", "eval_kernel", "eval_cell", "asset"] as const;
+export const OP_KIND_FILTERS = ["all", "call", "process", "test", "debug", "browser", "subagent", "eval_kernel", "eval_cell", "asset"] as const;
 export const OP_STATE_FILTERS = ["all", "active", "ended", "unknown"] as const;
 const hasTerminal = (r: OperationRow): boolean => r.kind === "process" || r.kind === "test" || (r.kind === "call" && r.title.startsWith("run_command"));
 const groupOf = (r: OperationRow): "active" | "ended" | "unknown" => (r.unknown ? "unknown" : r.terminal ? "ended" : "active");
 /** A caller's name as a picker value: the page protocol only accepts short plain targets. */
 const callerKey = (caller: string): string => caller.replace(/[^A-Za-z0-9._:-]/g, "_").slice(0, 80) || "_";
 
-const KIND_ICON: Record<string, string> = { call: "tools", process: "terminal", test: "beaker", debug: "debug", browser: "globe", chat_task: "comment-discussion", managed_agent: "hubot", eval_kernel: "server-process", eval_cell: "code", asset: "cloud-download" };
+const KIND_ICON: Record<string, string> = { call: "tools", process: "terminal", test: "beaker", debug: "debug", browser: "globe", subagent: "hubot", eval_kernel: "server-process", eval_cell: "code", asset: "cloud-download" };
 
 function stopButton(r: OperationRow): Button {
   const b: Button = { label: t("common.stop"), icon: "stop-circle", action: "operation.stop", target: r.id, danger: true };
@@ -35,10 +35,10 @@ function stopButton(r: OperationRow): Button {
   return b;
 }
 
-/** Where to look at what an operation is doing: its task page, its terminal and its log. Never changes the run. */
+/** Where to look at what an operation is doing: the Subagent page, its terminal and its log. Never changes the run. */
 function openButtons(r: OperationRow, st: UiState): Button[] {
   const out: Button[] = [];
-  if (r.kind === "chat_task" || r.kind === "managed_agent") out.push({ label: t("presentation.pages_core.open_task"), icon: "chevron-right", route: r.kind === "chat_task" ? "agents" : "managed" });
+  if (r.kind === "subagent") out.push({ label: t("presentation.pages_core.open_subagent"), icon: "chevron-right", route: "subagent" });
   if (hasTerminal(r)) out.push({ label: t("presentation.pages_core.open_terminal"), icon: "terminal", action: "terminal.open", target: r.id });
   const log = logOf(st.logs?.logs, r);
   if (log) out.push(openLogButton(log));
@@ -202,7 +202,7 @@ export function operationsPage(st: UiState, v: ViewState): Block[] {
     blocks.push({ t: "banner", tone: "neutral", icon: "sync", title: t("presentation.pages_core.checking_operations"), text: t("presentation.pages_core.waiting_for_the_gateway_to_say") });
   } else {
     if (view.quiescing) blocks.push({ t: "banner", tone: "warn", icon: "watch", title: t("presentation.pages_core.codemcp_is_winding_down"), text: t("presentation.pages_core.it_accepts_no_new_changes_or") });
-    if (!view.hostAnswered) blocks.push({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.pages_core.the_workspace_host_did_not_answer"), text: t("presentation.pages_core.processes_tests_debug_sessions_and_chat") });
+    if (!view.hostAnswered) blocks.push({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.pages_core.the_workspace_host_did_not_answer"), text: t("presentation.pages_core.processes_tests_and_debug_sessions") });
     if (view.total > view.rows.length) blocks.push({ t: "text", small: true, tone: "warn", text: t("presentation.pages_core.of_operations_are_listed_counts_and", { count: view.rows.length, total: view.total }) });
     if (view.unknown > 0) blocks.push({ t: "card", tone: "error", icon: "question", title: t("presentation.pages_core.operations_have_an_unknown_outcome", { count: view.unknown }), buttons: [{ label: t("presentation.pages_core.reconcile_workspace"), icon: "debug-restart", action: "workspace.reconcile", danger: true }], body: [{ t: "disclosure", summary: t("common.details"), blocks: [{ t: "text", small: true, text: t("presentation.pages_core.codemcp_lost_track_of_how_these") }] }] });
   }

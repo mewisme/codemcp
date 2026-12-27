@@ -6,9 +6,7 @@ import type { Route } from "./actions.js";
 import type { Block, Forms, Page } from "./blocks.js";
 import { operationsHead, operationsPage, type OpTab } from "./pages-core.js";
 import { permissionsHead, permissionsPage } from "./permissions-page.js";
-import { managedBlocks, managedDetailPage } from "./managed-page.js";
-import { backendsBlocks, type BackendsTab } from "./backends-page.js";
-import type { EndpointsView } from "./endpoints-page.js";
+import { subagentBlocks, subagentHead, subagentTopics, type SubagentView } from "./subagent-page.js";
 import { browserBlocks, browserHead, type BrowserTab } from "./browser-page.js";
 import { activityHead, traceCallPage } from "./activity-page.js";
 import { authenticationBlocks, type AuthFormView, type AuthTab } from "./oauth-page.js";
@@ -22,17 +20,12 @@ import { runtimesBlocks, runtimesHead, type RuntimeTab } from "./runtimes-page.j
 import { plansBlocks, plansHead, type PlanTab } from "./plans-page.js";
 import { capabilitiesBlocks, capabilitiesHead, capabilitiesTopics, type CapTab, type CapToolFilter } from "./capabilities-page.js";
 import { overview, overviewHead } from "./overview-page.js";
-import { agents } from "./agents-page.js";
 import { about, aboutHead, diagnostics, diagnosticsHead } from "./system-pages.js";
 import { activity, capabilities, changes, memory, reviews, skills } from "./tools-pages.js";
-import { agentTabs } from "./tabs.js";
 import { titleOf } from "./titles.js";
-import type { AgentGroup } from "./selectors.js";
 import type { Topic } from "./store.js";
 
-export interface ViewState {
-  agentFilter: AgentGroup | "all";
-  selectedAgent?: string;
+export interface ViewState extends SubagentView {
   activityFilter: string;
   /** Operations page: kind filter (`all` or an operation kind), state filter and the row whose details are open. */
   opKind: string;
@@ -45,8 +38,6 @@ export interface ViewState {
   runtimeTab: RuntimeTab;
   /** Connections page: the first row of the authorized-clients page being shown. */
   oauthOffset: number;
-  /** Managed agents page: the agent whose details are open. */
-  selectedManaged?: string | undefined;
   /** Plans page: the plan whose details are open and the section being shown. */
   selectedPlan?: string | undefined;
   planTab: PlanTab;
@@ -62,9 +53,6 @@ export interface ViewState {
   permissionPreview?: string | undefined;
   /** Counts deep links to a selected item, so its details expand again even when the selection did not change. */
   reveal?: number | undefined;
-  backendsTab: BackendsTab;
-  /** Model endpoints: which profile, form or list is open, and the backend the reader came from. */
-  endpointsView?: EndpointsView | undefined;
   /** Browser page: the section being shown. */
   browserTab: BrowserTab;
   /** Settings page: the search words. */
@@ -81,7 +69,7 @@ export interface ViewState {
   /** Set while the window-wide list of drafts is open: its page, from 0. */
   draftsPage?: number | undefined;
 }
-export const freshView = (): ViewState => ({ planTab: "draft", agentFilter: "all", activityFilter: "", opKind: "all", opState: "all", opTab: "running", opCaller: "all", runtimeTab: "runtimes", oauthOffset: 0, authTab: "methods", tokens: freshTokensView(), connTab: "overview", backendsTab: "backends", browserTab: "overview", settingsQuery: "", telegramTab: "overview", telegramActivityType: "all", capTab: "overview", capQuery: "" });
+export const freshView = (): ViewState => ({ planTab: "draft", activityFilter: "", opKind: "all", opState: "all", opTab: "running", opCaller: "all", runtimeTab: "runtimes", oauthOffset: 0, authTab: "methods", tokens: freshTokensView(), connTab: "overview", subagentTab: "runs", runFilter: "all", runQuery: "", browserTab: "overview", settingsQuery: "", telegramTab: "overview", telegramActivityType: "all", capTab: "overview", capQuery: "" });
 
 /** `eph` is what a page may show that never lives in the shared state (the Telegram pairing code): given only while that page is on screen. */
 export function pageOf(route: Route, st: UiState, v: ViewState, forms: Forms = new Map(), eph: TelegramEphemeral = {}): Page {
@@ -90,9 +78,7 @@ export function pageOf(route: Route, st: UiState, v: ViewState, forms: Forms = n
       case "overview": return overview(st);
       case "operations": return operationsPage(st, v);
       case "permissions": return permissionsPage(st, v.permissionPreview);
-      case "agents": return agents(st, v);
-      case "managed": return [agentTabs("managed", st.agents?.length), ...managedBlocks(st)];
-      case "backends": return backendsBlocks(st, v.backendsTab, forms, v.endpointsView);
+      case "subagent": return subagentBlocks(st, v);
       case "browser": return browserBlocks(st, v.browserTab, forms);
       case "telegram": return telegramBlocks(st, v.telegramTab, eph, v.telegramActivityType);
       case "connections": return connectionsBlocks(st, v.connTab, forms);
@@ -110,36 +96,32 @@ export function pageOf(route: Route, st: UiState, v: ViewState, forms: Forms = n
       case "tools.memory": return memory(st);
       case "plans": return plansBlocks(st, v);
       case "capabilities": return capabilitiesBlocks(st, v);
-      case "managed.detail": return managedDetailPage(st, v.selectedManaged).blocks;
       case "tools.call": return traceCallPage(st).blocks;
     }
   })();
-  const title = route === "managed.detail" ? managedDetailPage(st, v.selectedManaged).title : route === "tools.call" ? traceCallPage(st).title : titleOf(route);
+  const title = route === "tools.call" ? traceCallPage(st).title : titleOf(route);
   const accessHead = route === "permissions" ? permissionsHead(st) : route === "connections" ? connectionsHead() : undefined;
-  const workHead = route === "operations" ? operationsHead(st) : route === "runtimes" ? runtimesHead() : route === "tools.activity" ? activityHead() : route === "plans" ? plansHead(st, v) : route === "capabilities" ? capabilitiesHead(v.capTab) : undefined;
+  const workHead = route === "operations" ? operationsHead(st) : route === "subagent" ? subagentHead(st) : route === "runtimes" ? runtimesHead() : route === "tools.activity" ? activityHead() : route === "plans" ? plansHead(st, v) : route === "capabilities" ? capabilitiesHead(v.capTab) : undefined;
   const head = workHead ?? accessHead ?? (route === "browser" ? browserHead(st) : route === "telegram" ? telegramHead(st)
     : route === "overview" ? overviewHead(st) : route === "diagnostics" ? diagnosticsHead() : route === "about" ? aboutHead() : route === "whatsNew" ? whatsNewHead(st.snapshot) : undefined);
   return { route, title, blocks, ...(head ? { head } : {}) };
 }
 
 /** Which remote facts a page needs: the host fetches only these while it is shown. */
-export function topicsFor(route: Route, v?: Pick<ViewState, "telegramTab" | "selectedPlan"> & Partial<Pick<ViewState, "capTab">>): Topic[] {
+export function topicsFor(route: Route, v?: Pick<ViewState, "telegramTab" | "selectedPlan"> & Partial<Pick<ViewState, "capTab" | "subagentTab" | "selectedRun">>): Topic[] {
   switch (route) {
-    case "overview": return ["agents", "accounts", "info", "operations", "policy", "approvals", "plans", "runtimes", "browserHub"];
+    case "overview": return ["subagent", "subagentRuns", "info", "operations", "policy", "approvals", "plans", "runtimes", "browserHub"];
     case "operations": return ["operations", "approvals", "logs"];
     case "permissions": return ["policy"];
-    case "agents": return ["agents", "accounts"];
-    case "managed": return ["managed"];
-    case "backends": return ["managed", "endpoints", "accounts", "browserHub"];
-    case "managed.detail": return ["managed", "managedDetail"];
+    case "subagent": return subagentTopics({ subagentTab: v?.subagentTab ?? "runs", selectedRun: v?.selectedRun });
     case "tools.call": return ["trace", "changes", "logs"];
-    case "browser": return ["accounts", "browserHub"];
+    case "browser": return ["browserHub"];
     case "telegram": return telegramTopics(v?.telegramTab ?? "overview");
     case "connections": return ["info", "authPolicy"];
     case "authentication": return ["info", "oauth", "oauthGrants", "oauthClients", "tokens", "authPolicy"];
     case "settings": return ["policy"];
     case "runtimes": return ["runtimes"];
-    case "diagnostics": return ["info", "accounts"];
+    case "diagnostics": return ["info"];
     case "about": return ["info"];
     case "whatsNew": return [];
     case "capabilities": return capabilitiesTopics(v?.capTab ?? "overview");

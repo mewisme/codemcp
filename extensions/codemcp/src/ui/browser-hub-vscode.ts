@@ -1,12 +1,12 @@
-// The editor side of the Browser hub commands (rules in browser-hub-flow.ts): the same dialogs as the agent backends commands (the
+// The editor side of the Browser hub commands (rules in browser-hub-flow.ts): the same dialogs as the model endpoint commands (the
 // Control Center page's own when the page asked, the editor's otherwise) and one command per button of the Browser page. A command
 // takes at most one target, checked here against its shape and by the flow against live facts.
 import * as vscode from "vscode";
 import { t } from "../i18n.js";
 import { closeSession, closeTab, createProfile, deleteProfile, grantProfile, openSessionViewer, restartSession, revokeProfile, setProfileMode, type BrowserHubDeps } from "./browser-hub-flow.js";
-import { vscodeBackendsFlowUi } from "./backends-vscode.js";
+import { vscodeModelApiFlowUi } from "./model-api-vscode.js";
 
-export const vscodeBrowserHubUi = vscodeBackendsFlowUi;
+export const vscodeBrowserHubUi = vscodeModelApiFlowUi;
 
 const word = (arg: unknown): string | undefined => (typeof arg === "string" ? arg : undefined);
 

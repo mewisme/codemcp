@@ -16,7 +16,7 @@ interface Pending {
 const MAX_PENDING = 64;
 
 /** Requests the gateway answers only after the model provider did: they outlast the longest profile timeout (600 s). */
-const WAITS_FOR_PROVIDER: ReadonlySet<string> = new Set(["managed.endpoint.discover", "managed.endpoint.test"]);
+const WAITS_FOR_PROVIDER: ReadonlySet<string> = new Set(["model.endpoint.discover", "model.endpoint.test"]);
 const PROVIDER_TIMEOUT_MS = 610_000;
 
 /**

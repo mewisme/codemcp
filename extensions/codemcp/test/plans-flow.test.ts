@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ProtocolError } from "@codemcp/protocol";
-import { archivePlan, commentPlan, copyImplementPrompt, deletePlan, endSession, enrollSession, lockDecision, rejectPlan, resolveComment, type PlansFlowDeps } from "../src/ui/plans-flow.js";
+import { archivePlan, commentPlan, copyImplementPrompt, deletePlan, endSession, lockDecision, rejectPlan, resolveComment, type PlansFlowDeps } from "../src/ui/plans-flow.js";
 import { workspaceIdentityHash } from "../src/workspace/plans.js";
 import { parseMarkdown, parseInline } from "../src/ui/markdown-lite.js";
 import { PLAN_A, PLAN_B, SHA, readJson, session, summary } from "./support/plans.js";
@@ -23,8 +23,7 @@ function rig(over: { approved?: boolean; conflict?: boolean; answers?: { confirm
     },
     gateway: (method, payload) => {
       calls.push({ target: "gateway", method, args: payload });
-      if (method === "plansession.list") return Promise.resolve({ sessions: [session(), session({ handle: "w-1234567890abcdef", state: "awaiting-enrollment" })] });
-      if (method === "plansession.enroll") return Promise.resolve({ done: true });
+      if (method === "plansession.list") return Promise.resolve({ sessions: [session()] });
       return Promise.resolve({});
     },
     identity: () => "ws1:abc",
@@ -144,18 +143,6 @@ describe("plan mode sessions", () => {
     const no = rig({ answers: { confirm: false } });
     await endSession(no.d, session().handle);
     expect(no.calls.some((c) => c.method === "plansession.end")).toBe(false);
-  });
-
-  it("Enroll is for a session that is waiting to be enrolled and needs a confirmation", async () => {
-    const r = rig();
-    await enrollSession(r.d, "w-1234567890abcdef");
-    expect(r.calls.find((c) => c.method === "plansession.enroll")?.args).toEqual({ handle: "w-1234567890abcdef" });
-    const planning = rig();
-    await enrollSession(planning.d, session().handle);
-    expect(planning.calls.some((c) => c.method === "plansession.enroll")).toBe(false);
-    const no = rig({ answers: { confirm: false } });
-    await enrollSession(no.d, "w-1234567890abcdef");
-    expect(no.calls.some((c) => c.method === "plansession.enroll")).toBe(false);
   });
 });
 

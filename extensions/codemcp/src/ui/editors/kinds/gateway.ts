@@ -1,7 +1,7 @@
 // The custom gateway template editor: a name, a protocol and a base URL, saved without any key. No vscode import.
 import { t } from "../../../i18n.js";
-import { FAMILIES, FAMILY_LABEL, validateBaseUrl, type Family, type Template } from "../../backends.js";
-import type { BackendsFlowDeps } from "../../backends-flow.js";
+import { FAMILIES, FAMILY_LABEL, faultText, validateBaseUrl, type Family, type Template } from "../../model-api.js";
+import type { ModelApiFlowDeps } from "../../model-api-flow.js";
 import { normalizedUrl, providersOf, saveTemplate } from "../../profile-flow.js";
 import { shown } from "../../oauth-consent.js";
 import { templateKey } from "../../resource-lock.js";
@@ -39,12 +39,12 @@ export function textFields<K extends string>(raw: unknown, limits: Record<K, num
   return out;
 }
 
-const customOf = (d: BackendsFlowDeps, id: string): Template | undefined => d.state().endpoints?.templates.find((p) => p.id === id && !p.builtIn);
+const customOf = (d: ModelApiFlowDeps, id: string): Template | undefined => d.state().endpoints?.templates.find((p) => p.id === id && !p.builtIn);
 const moved = (saved: GatewayDraft, draft: GatewayDraft): boolean => saved.family !== draft.family || normalizedUrl(saved.baseUrl) !== normalizedUrl(draft.baseUrl);
 const rows = (saved: GatewayDraft, draft: GatewayDraft): ReviewRow[] => [
   { label: t("editor.gateway.name"), current: saved.label, proposed: draft.label, changed: saved.label !== draft.label },
-  { label: t("presentation.backends_page.protocol"), current: FAMILY_LABEL(saved.family), proposed: FAMILY_LABEL(draft.family), changed: saved.family !== draft.family },
-  { label: t("presentation.backends_page.address"), current: saved.baseUrl, proposed: draft.baseUrl, changed: saved.baseUrl !== draft.baseUrl },
+  { label: t("presentation.model_api_page.protocol"), current: FAMILY_LABEL(saved.family), proposed: FAMILY_LABEL(draft.family), changed: saved.family !== draft.family },
+  { label: t("presentation.model_api_page.address"), current: saved.baseUrl, proposed: draft.baseUrl, changed: saved.baseUrl !== draft.baseUrl },
 ];
 
 /** What saving a moved gateway leaves behind; `undefined` when nothing needs a confirmation. */
@@ -62,18 +62,19 @@ function consent(draft: GatewayDraft, loaded: Loaded<GatewayDraft>): { impact: s
   return { impact: JSON.stringify(review), review };
 }
 
-export function createGatewayAdapter(d: BackendsFlowDeps & Pick<EditorAdapter, "watch">): EditorAdapter<GatewayDraft> {
+export function createGatewayAdapter(d: ModelApiFlowDeps & Pick<EditorAdapter, "watch">): EditorAdapter<GatewayDraft> {
   return {
     kind: "gateway",
     consent,
     ...(d.watch ? { watch: d.watch } : {}),
-    home: { route: "backends", tab: "endpoints" },
+    home: { route: "subagent", tab: "models" },
     identity: (target) => target.id ?? "new",
     resourceKey: (target) => (target.id === undefined ? "gateway:new" : templateKey(target.id)),
     async load(target) {
       await d.refresh();
       const state = d.state().endpoints;
-      if (!state) throw new Error(t("ui.backends_flow.the_gateway_has_not_reported_the_model_endpoints"));
+      if (!state) throw new Error(t("ui.model_api_flow.the_gateway_has_not_reported_the_model_endpoints"));
+      if (state.fault !== null) throw new Error(faultText(state.fault));
       const saved = target.id === undefined ? undefined : customOf(d, target.id);
       if (target.id !== undefined && !saved) return { gone: t("ui.profile_flow.that_provider_no_longer_exists") };
       const draft: GatewayDraft = saved ? { label: saved.label, family: saved.family, baseUrl: saved.baseUrl } : { label: "", family: "openai-chat", baseUrl: "" };
@@ -110,7 +111,7 @@ export function createGatewayAdapter(d: BackendsFlowDeps & Pick<EditorAdapter, "
       if (asked) return { type: "review", review: asked.review };
       const saved = await saveTemplate(d, { id: target.id ?? "", ...next }, target.id === undefined ? undefined : data.revision);
       if (!saved || !providersOf(d.state().endpoints ?? { templates: [] }).some((p) => p.id === saved.id)) return { type: "errors", banner: { tone: "error", title: t("ui.profile_flow.the_provider_was_not_saved") } };
-      return { type: "done", created: saved.id, focus: { route: "backends", tab: `templates:${saved.id}`, id: saved.id } };
+      return { type: "done", created: saved.id, focus: { route: "subagent", tab: `templates:${saved.id}`, id: saved.id } };
     },
   };
 }

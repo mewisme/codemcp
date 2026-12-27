@@ -277,7 +277,7 @@ export class PlanReviews {
     const detail = await loadPlanDetail((method, args) => this.d.host("plans.call", { identity, method, args }), planId);
     // The submitting session is offered only while the gateway still lists it as planning; a failed lookup just means no such button.
     const handle = detail.read.plan.submittedSessionHandle;
-    const live = handle === null ? undefined : (parseSessions(await this.d.gateway("plansession.list", {}).catch(() => ({}))) ?? []).find((s) => s.handle === handle && s.state === "planning");
+    const live = handle === null ? undefined : (parseSessions(await this.d.gateway("plansession.list", {}).catch(() => ({}))) ?? []).find((s) => s.handle === handle);
     const model = reviewModel(detail, identity, this.d.workspaceLabel(), notice, live?.handle);
     const gate = new ReviewGate(model.status === "in_review", model.endSession !== undefined);
     const ac = new AbortController();

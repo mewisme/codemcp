@@ -18,8 +18,6 @@ export interface EditorTarget {
   root?: string;
   /** The field to focus when the tab opens (a deep link from search). */
   field?: string;
-  /** The backend whose card a create editor was opened from; saving returns there. */
-  backend?: string;
 }
 
 export type EditorTone = "ok" | "warn" | "error" | "neutral";

@@ -106,8 +106,9 @@ interface ProposalFile extends Omit<FileEdit, "baseText"> {
 
 interface Proposal {
   id: string;
-  /** Who created it: only that caller, in that activation, may apply it. */
+  /** Who created it: only that caller (or that subagent run of it), in that activation, may read or apply it. */
   caller: string;
+  agentId: string | undefined;
   generation: number;
   kind: string;
   createdAt: number;
@@ -141,16 +142,16 @@ export class ProposalStore {
     this.prune();
     while (this.items.size >= MAX_PROPOSALS) this.items.delete(this.items.keys().next().value as string);
     const id = `prop-${this.now().toString(36)}-${(++this.seq).toString(36)}`;
-    const p: Proposal = { id, caller: env.callerId, generation: env.activationGeneration, kind, createdAt: this.now(), files, onApplied };
+    const p: Proposal = { id, caller: env.callerId, agentId: env.agentId, generation: env.activationGeneration, kind, createdAt: this.now(), files, onApplied };
     this.items.set(id, p);
     return p;
   }
 
-  /** The proposal for `env`'s caller and activation; anything else looks like it does not exist. */
+  /** The proposal for `env`'s caller, subagent run and activation; anything else looks like it does not exist. */
   get(env: ExecutionEnvelope, id: string): Proposal {
     this.prune();
     const p = this.items.get(id);
-    if (!p || p.caller !== env.callerId || p.generation !== env.activationGeneration) throw new ProtocolError("InvalidRequest", "no such edit proposal (it may have expired, or belong to another caller or workspace activation)");
+    if (!p || p.caller !== env.callerId || p.agentId !== env.agentId || p.generation !== env.activationGeneration) throw new ProtocolError("InvalidRequest", "no such edit proposal (it may have expired, or belong to another caller or workspace activation)");
     return p;
   }
 

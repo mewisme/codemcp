@@ -10,7 +10,7 @@ import type { Button } from "./actions.js";
 import type { Block, PageHead, Row, Tone } from "./blocks.js";
 import { plain, folderFact } from "./copy.js";
 import { logOf, openLogButton } from "./logs-blocks.js";
-import { clip } from "./managed-page.js";
+import { clip } from "./subagent-page.js";
 import { codeCell, foldLiterals } from "./code-mode.js";
 import { changeWire } from "./wire-ids.js";
 
@@ -256,7 +256,7 @@ function overview(st: UiState, trace: TraceView, d: NonNullable<TraceView["detai
     { k: t("presentation.activity_page.duration"), v: durationWord(c) },
     ...(c.operationId ? [{ k: t("presentation.activity_page.operation"), v: plain(c.operationId, 60) }] : [{ k: t("presentation.activity_page.operation"), v: t("presentation.activity_page.none_the_call_was_refused_before") }]),
     ...(c.workspace ? [{ k: t("presentation.activity_page.workspace_generation"), v: c.generation === null ? t("common.unknown_2") : String(c.generation) }] : []),
-    ...(c.agentId ? [{ k: t("common.managed_agent"), v: t("presentation.activity_page.value_attempt_attempt", { value: plain(c.agentId, 40), attempt: c.attempt ?? "?" }) }] : []),
+    ...(c.agentId ? [{ k: t("presentation.pages.subagent"), v: plain(c.agentId, 40) }] : []),
     ...(c.parentOperationId ? [{ k: t("presentation.activity_page.made_by_eval_operation"), v: plain(c.parentOperationId, 60) }] : []),
     ...(c.resourceId ? [{ k: t("common.started"), v: t("presentation.activity_page.this_call_has_ended_what_it", { value: plain(c.resourceId, 60) }) }] : []),
     { k: t("presentation.activity_page.input"), v: captureWord(c.input.state) },

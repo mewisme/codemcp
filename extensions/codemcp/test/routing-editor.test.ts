@@ -66,7 +66,7 @@ function gateway(revision: number, set: () => Record<string, unknown> = () => ({
   return {
     writes,
     call: (method: string, payload: Record<string, unknown>) => {
-      if (method === "managed.endpoint.list") return Promise.resolve(list(revision));
+      if (method === "model.endpoint.list") return Promise.resolve(list(revision));
       writes.push(payload);
       return Promise.resolve().then(set);
     },
@@ -105,7 +105,7 @@ describe("saving the routing", () => {
 function policy(initial: Record<string, { endpoint: string; model: string }[]>, listed = ["a", "b"]) {
   const state = { revision: 1, workloads: initial, writes: 0 };
   const call = (method: string, payload: Record<string, unknown>): Promise<Record<string, unknown>> => {
-    if (method === "managed.routing.set") {
+    if (method === "model.routing.set") {
       state.writes++;
       state.workloads = payload["workloads"] as typeof initial;
       state.revision++;

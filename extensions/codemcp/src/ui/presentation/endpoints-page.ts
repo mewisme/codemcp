@@ -1,13 +1,13 @@
-// The Model endpoints section and the Model API rows that lead to it: profiles (runnable), saved providers (addresses without a
+// The Models & Providers section of the Subagent page: profiles (runnable), saved providers (addresses without a
 // key), accounts (keys) and models. Free of `vscode`; the page only shows these blocks and sends back an id the host checks.
 import { t } from "../../i18n.js";
-import { FAMILY_LABEL, ENDPOINT_ID, modelsNote, secretNote, type BackendInfo, type Endpoint, type EndpointAccount, type EndpointModel, type EndpointsState } from "../backends.js";
+import { FAMILY_LABEL, ENDPOINT_ID, modelsNote, secretNote, type Endpoint, type EndpointAccount, type EndpointModel, type EndpointsState } from "../model-api.js";
 import { keyOfAccount, keyOfHeader } from "../endpoint-credentials.js";
 import type { UiState } from "../models.js";
 import { providersOf } from "../profile-flow.js";
 import type { Button } from "./actions.js";
 import type { Badge, Block, GridRow, Row, Tone } from "./blocks.js";
-import { agoBare, plain, providerName } from "./copy.js";
+import { agoBare, plain } from "./copy.js";
 import { modelWire } from "./wire-ids.js";
 
 const badge = (label: string, tone: Tone, icon: string): Badge => ({ label, tone, icon });
@@ -15,43 +15,31 @@ const count = (n: number): string => n.toLocaleString("en-US");
 
 // ------------------------------------------------------------------------------------------------ where the page is
 
-/** Which part of the Model endpoints section is open. `from` is the backend the reader came from, so they can go back. */
+/** Which part of the section is open. */
 export interface EndpointsView {
   panel?: "templates" | undefined;
   /** The open profile. */
   id?: string | undefined;
   /** The saved provider whose details are open. */
   template?: string | undefined;
-  from?: string | undefined;
 }
 
 const nav = (label: string, icon: string, target: string): Button => ({ label, icon, action: "ui.endpoints.nav", target });
 
 /**
- * The page state after a press on a link of this section, or undefined when the target names something that is not there.
- * `list`, `templates[:provider]`, `open:profile`, `routing`, `back`, each optionally after `from:backend:`.
+ * The page state after a press on a link of this section, or undefined when the target names something that is not there:
+ * `list`, `templates[:provider]`, `open:profile` or `routing`.
  */
-export function applyEndpointsNav(target: string, st: UiState, view: EndpointsView): { backendsTab: "endpoints" | "routing" | "backends"; endpointsView: EndpointsView } | undefined {
-  let from = view.from;
-  let rest = target;
-  if (rest.startsWith("from:")) {
-    const [, backend = "", ...tail] = rest.split(":");
-    if (!st.managed?.backends.some((b) => b.id === backend)) return undefined;
-    from = backend;
-    rest = tail.join(":");
-  }
-  const at = rest.indexOf(":");
-  const word = at < 0 ? rest : rest.slice(0, at);
-  const id = at < 0 ? undefined : rest.slice(at + 1);
+export function applyEndpointsNav(target: string, st: UiState): { subagentTab: "models" | "routing"; endpointsView: EndpointsView } | undefined {
+  const at = target.indexOf(":");
+  const word = at < 0 ? target : target.slice(0, at);
+  const id = at < 0 ? undefined : target.slice(at + 1);
   if (id !== undefined && !ENDPOINT_ID.test(id)) return undefined;
-  const providers = st.endpoints ? providersOf(st.endpoints) : [];
-  const keep = from === undefined ? {} : { from };
   switch (word) {
-    case "list": return { backendsTab: "endpoints", endpointsView: { ...keep } };
-    case "templates": return id === undefined || providers.some((p) => p.id === id && !p.builtIn) ? { backendsTab: "endpoints", endpointsView: { ...keep, panel: "templates", template: id } } : undefined;
-    case "open": return id !== undefined && st.endpoints?.endpoints.some((e) => e.id === id) ? { backendsTab: "endpoints", endpointsView: { ...keep, id } } : undefined;
-    case "routing": return { backendsTab: "routing", endpointsView: { ...keep } };
-    case "back": return { backendsTab: "backends", endpointsView: { ...keep } };
+    case "list": return { subagentTab: "models", endpointsView: {} };
+    case "templates": return id === undefined || (st.endpoints && providersOf(st.endpoints).some((p) => p.id === id && !p.builtIn)) ? { subagentTab: "models", endpointsView: { panel: "templates", template: id } } : undefined;
+    case "open": return id !== undefined && st.endpoints?.endpoints.some((e) => e.id === id) ? { subagentTab: "models", endpointsView: { id } } : undefined;
+    case "routing": return { subagentTab: "routing", endpointsView: {} };
     default: return undefined;
   }
 }
@@ -60,7 +48,6 @@ export function applyEndpointsNav(target: string, st: UiState, view: EndpointsVi
 
 const isSaved = (st: UiState, key: string): boolean => st.endpointSecrets?.saved.includes(key) === true;
 const nameOf = (e: Endpoint): string => plain(e.label !== "" ? e.label : e.id, 80);
-const modelTotal = (endpoints: readonly Endpoint[]): number => endpoints.reduce((n, e) => n + e.models.length, 0);
 
 /** Where a profile is between "made" and "can run": saved, delivered, discovered, ready (or out of date). */
 export function profileBadge(st: UiState, e: Endpoint): Badge {
@@ -91,45 +78,45 @@ function discoveryText(st: UiState, a: EndpointAccount): string {
 /** What the model is known to support; "Unknown" when the provider said nothing and the owner did not either. */
 function capabilityText(m: EndpointModel): string {
   const c = m.capabilities;
-  if (c.tools === null && c.images === null && c.thinking === null) return t("presentation.backends_page.unknown");
-  const on = [c.tools === true ? t("presentation.backends_page.tools") : "", c.images === true ? t("presentation.backends_page.images") : "", c.thinking === true ? t("presentation.backends_page.thinking") : ""].filter(Boolean);
-  return on.length === 0 ? t("presentation.backends_page.text_only") : on.join(", ");
+  if (c.tools === null && c.images === null && c.thinking === null) return t("presentation.model_api_page.unknown");
+  const on = [c.tools === true ? t("presentation.model_api_page.tools") : "", c.images === true ? t("presentation.model_api_page.images") : "", c.thinking === true ? t("presentation.model_api_page.thinking") : ""].filter(Boolean);
+  return on.length === 0 ? t("presentation.model_api_page.text_only") : on.join(", ");
 }
 
 const effortText = (m: EndpointModel): string => m.effort.support === "levels" ? t("presentation.endpoints_page.effort_levels", { levels: m.effort.levels.map((l) => plain(l, 32)).join(", ") })
   : m.effort.support === "unsupported" ? t("presentation.endpoints_page.no_effort") : t("presentation.endpoints_page.provider_default_effort");
 
-const sourceText = (m: EndpointModel): string => m.source === "manual" ? t("presentation.backends_page.source_added") : m.source === "override" ? t("presentation.backends_page.source_changed") : t("presentation.backends_page.source_provider");
+const sourceText = (m: EndpointModel): string => m.source === "manual" ? t("presentation.model_api_page.source_added") : m.source === "override" ? t("presentation.model_api_page.source_changed") : t("presentation.model_api_page.source_provider");
 
 // ------------------------------------------------------------------------------------------------ one profile
 
 /** What the editor and the gateway say about one secret: saved here, sent there. Never the value. */
 function keyState(st: UiState, hasOnGateway: boolean, storageKey: string): { label: string; tone: Tone } {
-  if (hasOnGateway) return { label: t("presentation.backends_page.saved_and_sent"), tone: "ok" };
-  return isSaved(st, storageKey) ? { label: t("presentation.backends_page.saved_not_sent_yet"), tone: "warn" } : { label: t("presentation.backends_page.no_key"), tone: "warn" };
+  if (hasOnGateway) return { label: t("presentation.model_api_page.saved_and_sent"), tone: "ok" };
+  return isSaved(st, storageKey) ? { label: t("presentation.model_api_page.saved_not_sent_yet"), tone: "warn" } : { label: t("presentation.model_api_page.no_key"), tone: "warn" };
 }
 
 function accountRow(st: UiState, e: Endpoint, a: EndpointAccount): GridRow {
   const k = keyState(st, a.hasKey, keyOfAccount(e.id, a.label));
   const h = a.health;
-  const health = !a.hasKey || h.state === "nokey" ? { text: t("presentation.backends_page.unusable_without_a_key"), tone: "warn" as const }
-    : h.state === "healthy" ? { text: t("presentation.backends_page.healthy"), tone: "ok" as const, icon: "pass" }
-    : h.state === "cooling" ? { text: h.untilMs === null ? t("presentation.backends_page.cooling_down") : t("presentation.backends_page.cooling_down_for", { time: agoBare(Math.max(0, h.untilMs - st.now)) }), tone: "warn" as const, icon: "watch" }
-    : { text: h.reason !== "" ? t("presentation.backends_page.disabled_by_the_gateway_because", { reason: plain(h.reason, 120) }) : t("presentation.backends_page.disabled_by_the_gateway"), tone: "error" as const, icon: "error" };
+  const health = !a.hasKey || h.state === "nokey" ? { text: t("presentation.model_api_page.unusable_without_a_key"), tone: "warn" as const }
+    : h.state === "healthy" ? { text: t("presentation.model_api_page.healthy"), tone: "ok" as const, icon: "pass" }
+    : h.state === "cooling" ? { text: h.untilMs === null ? t("presentation.model_api_page.cooling_down") : t("presentation.model_api_page.cooling_down_for", { time: agoBare(Math.max(0, h.untilMs - st.now)) }), tone: "warn" as const, icon: "watch" }
+    : { text: h.reason !== "" ? t("presentation.model_api_page.disabled_by_the_gateway_because", { reason: plain(h.reason, 120) }) : t("presentation.model_api_page.disabled_by_the_gateway"), tone: "error" as const, icon: "error" };
   const target = `${e.id}:${a.label}`;
   return {
     id: `account.${e.id}.${a.label}`,
     cells: [
-      { text: t("presentation.backends_page.account_up_to", { label: plain(a.label, 40), max: a.maxConcurrent }), strong: true },
+      { text: t("presentation.model_api_page.account_up_to", { label: plain(a.label, 40), max: a.maxConcurrent }), strong: true },
       { text: k.label, tone: k.tone },
-      { ...health, text: h.inFlight > 0 && a.hasKey ? `${health.text} · ${t("presentation.backends_page.in_flight_of_max", { inFlight: h.inFlight })}` : health.text },
+      { ...health, text: h.inFlight > 0 && a.hasKey ? `${health.text} · ${t("presentation.model_api_page.in_flight_of_max", { inFlight: h.inFlight })}` : health.text },
       { text: a.hasKey ? discoveryText(st, a) : "", ...(a.discovery.state === "failed" ? { tone: "error" as const } : a.discovery.state === "stale" ? { tone: "warn" as const } : {}) },
     ],
     actions: [
-      { label: a.hasKey ? t("presentation.backends_page.replace_key") : t("presentation.backends_page.set_key"), icon: "key", action: "backends.account.setKey", target },
-      { label: t("presentation.backends_page.remove_key"), icon: "trash", action: "backends.account.removeKey", target, danger: true, ...(!a.hasKey && !isSaved(st, keyOfAccount(e.id, a.label)) ? { disabledReason: t("presentation.backends_page.there_is_no_key_to_remove") } : {}) },
-      { label: t("presentation.endpoints_page.change_limit"), icon: "dashboard", action: "backends.account.setLimit", target },
-      { label: t("presentation.backends_page.remove_account"), icon: "close", action: "backends.account.remove", target, danger: true },
+      { label: a.hasKey ? t("presentation.model_api_page.replace_key") : t("presentation.model_api_page.set_key"), icon: "key", action: "models.account.setKey", target },
+      { label: t("presentation.model_api_page.remove_key"), icon: "trash", action: "models.account.removeKey", target, danger: true, ...(!a.hasKey && !isSaved(st, keyOfAccount(e.id, a.label)) ? { disabledReason: t("presentation.model_api_page.there_is_no_key_to_remove") } : {}) },
+      { label: t("presentation.endpoints_page.change_limit"), icon: "dashboard", action: "models.account.setLimit", target },
+      { label: t("presentation.model_api_page.remove_account"), icon: "close", action: "models.account.remove", target, danger: true },
     ],
   };
 }
@@ -146,8 +133,8 @@ function modelRow(e: Endpoint, m: EndpointModel): GridRow {
       { text: capabilityText(m) },
     ],
     actions: [
-      { label: t("presentation.endpoints_page.edit_model"), icon: "edit", action: "backends.model.edit", target },
-      { label: t("presentation.endpoints_page.remove_model"), icon: "trash", action: "backends.model.remove", target, danger: true },
+      { label: t("presentation.endpoints_page.edit_model"), icon: "edit", action: "models.model.edit", target },
+      { label: t("presentation.endpoints_page.remove_model"), icon: "trash", action: "models.model.remove", target, danger: true },
     ],
   };
 }
@@ -169,32 +156,32 @@ function profileBlocks(st: UiState, e: Endpoint): Block[] {
     { t: "status", status: profileBadge(st, e) },
     { t: "facts", items: [
       { k: t("presentation.endpoints_page.provider"), v: template ? plain(template.label, 80) : t("presentation.endpoints_page.no_saved_provider") },
-      { k: t("presentation.backends_page.protocol"), v: FAMILY_LABEL(e.family) },
-      { k: t("presentation.backends_page.address"), v: plain(e.baseUrl, 300) },
-      { k: t("presentation.backends_page.timeout"), v: t("presentation.backends_page.seconds", { seconds: Math.round(e.timeoutMs / 1000) }) },
-      { k: t("presentation.backends_page.extra_headers"), v: e.headers.length === 0 ? t("common.none_2") : e.headers.map((h) => `${plain(h.name, 64)} (${keyState(st, h.hasSecret, keyOfHeader(e.id, h.name)).label})`).join(", ") },
+      { k: t("presentation.model_api_page.protocol"), v: FAMILY_LABEL(e.family) },
+      { k: t("presentation.model_api_page.address"), v: plain(e.baseUrl, 300) },
+      { k: t("presentation.model_api_page.timeout"), v: t("presentation.model_api_page.seconds", { seconds: Math.round(e.timeoutMs / 1000) }) },
+      { k: t("presentation.model_api_page.extra_headers"), v: e.headers.length === 0 ? t("common.none_2") : e.headers.map((h) => `${plain(h.name, 64)} (${keyState(st, h.hasSecret, keyOfHeader(e.id, h.name)).label})`).join(", ") },
     ] },
-    { t: "buttons", label: t("presentation.backends_page.endpoint_actions_of", { endpoint: plain(e.id, 48) }), items: [
-      { label: t("presentation.endpoints_page.edit_profile"), icon: "edit", action: "backends.endpoint.edit", target: e.id },
-      { label: t("presentation.backends_page.test_the_endpoint"), icon: "beaker", action: "backends.endpoint.test", target: e.id },
-      { label: t("presentation.endpoints_page.extra_headers_button"), icon: "settings", action: "backends.endpoint.headers", target: e.id },
-      { label: t("presentation.endpoints_page.remove_profile"), icon: "trash", action: "backends.endpoint.remove", target: e.id, danger: true },
+    { t: "buttons", label: t("presentation.model_api_page.endpoint_actions_of", { endpoint: plain(e.id, 48) }), items: [
+      { label: t("presentation.endpoints_page.edit_profile"), icon: "edit", action: "models.endpoint.edit", target: e.id },
+      { label: t("presentation.model_api_page.test_the_endpoint"), icon: "beaker", action: "models.endpoint.test", target: e.id },
+      { label: t("presentation.endpoints_page.extra_headers_button"), icon: "settings", action: "models.endpoint.headers", target: e.id },
+      { label: t("presentation.endpoints_page.remove_profile"), icon: "trash", action: "models.endpoint.remove", target: e.id, danger: true },
     ] },
-    { t: "heading", text: t("presentation.endpoints_page.accounts_count", { count: e.accounts.length }), level: 2, link: { label: t("presentation.backends_page.add_an_account"), icon: "account", action: "backends.endpoint.addAccount", target: e.id } },
-    { t: "grid", label: t("presentation.backends_page.accounts_of", { endpoint: plain(e.id, 48) }), pagination: false, compact: true,
-      head: [t("presentation.backends_page.account"), t("presentation.backends_page.api_key"), t("presentation.backends_page.health"), t("presentation.endpoints_page.models_synced")],
+    { t: "heading", text: t("presentation.endpoints_page.accounts_count", { count: e.accounts.length }), level: 2, link: { label: t("presentation.model_api_page.add_an_account"), icon: "account", action: "models.endpoint.addAccount", target: e.id } },
+    { t: "grid", label: t("presentation.model_api_page.accounts_of", { endpoint: plain(e.id, 48) }), pagination: false, compact: true,
+      head: [t("presentation.model_api_page.account"), t("presentation.model_api_page.api_key"), t("presentation.model_api_page.health"), t("presentation.endpoints_page.models_synced")],
       rows: e.accounts.map((a) => accountRow(st, e, a)),
-      empty: { title: t("presentation.backends_page.no_account_yet"), text: t("presentation.backends_page.add_an_account_to_give_this_endpoint_a_key") } },
+      empty: { title: t("presentation.model_api_page.no_account_yet"), text: t("presentation.model_api_page.add_an_account_to_give_this_endpoint_a_key") } },
     { t: "heading", text: t("presentation.endpoints_page.models_count", { count: e.models.length }), level: 2, link: nav(t("presentation.endpoints_page.configure_routing"), "arrow-swap", "routing") },
     { t: "text", small: true, text: modelSummary(st, e) },
     { t: "buttons", label: t("presentation.endpoints_page.model_actions"), items: [
-      { label: t("presentation.endpoints_page.refresh_models"), icon: "sync", action: "backends.endpoint.discover", target: e.id, ...(e.accounts.some((a) => a.hasKey) ? {} : { disabledReason: t("presentation.endpoints_page.add_a_key_first") }) },
-      { label: t("presentation.backends_page.add_a_model"), icon: "add", action: "backends.endpoint.addModel", target: e.id },
+      { label: t("presentation.endpoints_page.refresh_models"), icon: "sync", action: "models.endpoint.discover", target: e.id, ...(e.accounts.some((a) => a.hasKey) ? {} : { disabledReason: t("presentation.endpoints_page.add_a_key_first") }) },
+      { label: t("presentation.model_api_page.add_a_model"), icon: "add", action: "models.endpoint.addModel", target: e.id },
     ] },
-    { t: "grid", label: t("presentation.backends_page.models_of", { endpoint: plain(e.id, 48) }),
-      head: [t("presentation.backends_page.model"), t("presentation.backends_page.source"), t("presentation.endpoints_page.effort"), t("presentation.backends_page.context_and_answer"), t("presentation.backends_page.capabilities")],
+    { t: "grid", label: t("presentation.model_api_page.models_of", { endpoint: plain(e.id, 48) }),
+      head: [t("presentation.model_api_page.model"), t("presentation.model_api_page.source"), t("presentation.endpoints_page.effort"), t("presentation.model_api_page.context_and_answer"), t("presentation.model_api_page.capabilities")],
       rows: e.models.map((m) => modelRow(e, m)),
-      empty: { title: t("presentation.backends_page.no_model_yet"), text: modelsNote() } },
+      empty: { title: t("presentation.model_api_page.no_model_yet"), text: modelsNote() } },
   ];
   // A profile made from a provider that was changed or removed since keeps its own copy of the address.
   const live = template ? providersOf(s).find((p) => p.id === template.id) : undefined;
@@ -204,22 +191,22 @@ function profileBlocks(st: UiState, e: Endpoint): Block[] {
 
 // ------------------------------------------------------------------------------------------------ the section
 
-const profileRow = (st: UiState, e: Endpoint, target: string, selected: boolean): Row => ({
+const profileRow = (st: UiState, e: Endpoint, selected: boolean): Row => ({
   id: `profile.${e.id}`,
   icon: "server-environment",
   title: nameOf(e),
   text: t("presentation.endpoints_page.models_and_accounts", { models: e.models.length, accounts: e.accounts.length }),
   status: profileBadge(st, e),
-  go: nav(nameOf(e), "chevron-right", target),
+  go: nav(nameOf(e), "chevron-right", `open:${e.id}`),
   ...(selected ? { selected: true } : {}),
 });
 
 function notices(st: UiState): Block[] {
   const blocks: Block[] = [];
   const issues = st.endpointSecrets?.issues ?? [];
-  if (issues.length > 0) blocks.push({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.backends_page.a_key_or_header_value_was_not_sent"), text: issues.map((i) => `${plain(i.what, 120)}: ${plain(i.why, 200)}`).join("\n") });
+  if (issues.length > 0) blocks.push({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.model_api_page.a_key_or_header_value_was_not_sent"), text: issues.map((i) => `${plain(i.what, 120)}: ${plain(i.why, 200)}`).join("\n") });
   const left = st.endpointSecrets?.orphans?.length ?? 0;
-  if (left > 0) blocks.push({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.endpoints_page.leftover_secrets", { count: left }), text: t("presentation.endpoints_page.a_removed_profile_left_secrets"), actions: [{ label: t("presentation.endpoints_page.delete_them_again"), icon: "sync", action: "backends.cleanup.retry" }] });
+  if (left > 0) blocks.push({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.endpoints_page.leftover_secrets", { count: left }), text: t("presentation.endpoints_page.a_removed_profile_left_secrets"), actions: [{ label: t("presentation.endpoints_page.delete_them_again"), icon: "sync", action: "models.cleanup.retry" }] });
   return blocks;
 }
 
@@ -232,18 +219,18 @@ function providerPanel(s: EndpointsState, view: EndpointsView): Block[] {
       text: p.profiles.length === 0 ? t("presentation.endpoints_page.no_profile_yet") : t("presentation.endpoints_page.profiles_using_it", { count: p.profiles.length }),
       go: nav(plain(p.label, 80), "chevron-right", `templates:${p.id}`), ...(p.id === picked?.id ? { selected: true } : {}),
     })), empty: { title: t("presentation.endpoints_page.no_saved_provider_yet"), text: t("presentation.endpoints_page.built_in_providers_are_always_offered") } },
-    { t: "buttons", label: t("presentation.endpoints_page.provider_actions"), items: [{ label: t("presentation.endpoints_page.add_gateway"), icon: "add", action: "backends.template.add" }] },
+    { t: "buttons", label: t("presentation.endpoints_page.provider_actions"), items: [{ label: t("presentation.endpoints_page.add_gateway"), icon: "add", action: "models.template.add" }] },
   ];
   const detail: Block[] = !picked ? [] : [
     { t: "heading", text: plain(picked.label, 80), level: 3 },
     { t: "facts", items: [
-      { k: t("presentation.backends_page.protocol"), v: FAMILY_LABEL(picked.family) },
-      { k: t("presentation.backends_page.address"), v: plain(picked.baseUrl, 300) },
+      { k: t("presentation.model_api_page.protocol"), v: FAMILY_LABEL(picked.family) },
+      { k: t("presentation.model_api_page.address"), v: plain(picked.baseUrl, 300) },
     ] },
     { t: "buttons", label: t("presentation.endpoints_page.provider_actions"), items: [
-      { label: t("presentation.endpoints_page.edit_gateway"), icon: "edit", action: "backends.template.edit", target: picked.id },
-      { label: t("presentation.endpoints_page.create_a_profile_from_it"), icon: "add", action: "backends.endpoint.addFrom", target: picked.id },
-      { label: t("presentation.endpoints_page.remove_provider"), icon: "trash", action: "backends.template.remove", target: picked.id, danger: true },
+      { label: t("presentation.endpoints_page.edit_gateway"), icon: "edit", action: "models.template.edit", target: picked.id },
+      { label: t("presentation.endpoints_page.create_a_profile_from_it"), icon: "add", action: "models.endpoint.addFrom", target: picked.id },
+      { label: t("presentation.endpoints_page.remove_provider"), icon: "trash", action: "models.template.remove", target: picked.id, danger: true },
     ] },
   ];
   return [
@@ -254,11 +241,10 @@ function providerPanel(s: EndpointsState, view: EndpointsView): Block[] {
 
 export function endpointsBlocks(st: UiState, view: EndpointsView): Block[] {
   const blocks: Block[] = [];
-  if (view.from !== undefined) blocks.push({ t: "buttons", label: t("presentation.endpoints_page.where_you_came_from"), items: [nav(t("presentation.endpoints_page.back_to_backend", { backend: providerName(view.from) }), "arrow-left", "back")] });
   blocks.push(...notices(st));
   const s = st.endpoints;
   if (!s) {
-    blocks.push({ t: "banner", tone: "neutral", icon: st.endpointsError ? "warning" : "sync", title: st.endpointsError ? t("presentation.backends_page.model_endpoints_unavailable") : t("common.checking"), ...(st.endpointsError ? { text: plain(st.endpointsError, 240) } : {}) });
+    blocks.push({ t: "banner", tone: "neutral", icon: st.endpointsError ? "warning" : "sync", title: st.endpointsError ? t("presentation.model_api_page.model_endpoints_unavailable") : t("common.checking"), ...(st.endpointsError ? { text: plain(st.endpointsError, 240) } : {}) });
     return blocks;
   }
   if (st.endpointsError) blocks.push({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.endpoints_page.disconnected_showing_last_known"), text: plain(st.endpointsError, 240) });
@@ -266,56 +252,22 @@ export function endpointsBlocks(st: UiState, view: EndpointsView): Block[] {
   const selected = s.endpoints.find((e) => e.id === view.id);
   blocks.push({ t: "text", small: true, text: secretNote() });
   blocks.push({ t: "buttons", label: t("presentation.endpoints_page.profile_actions"), items: [
-    { label: t("presentation.endpoints_page.add_profile"), icon: "add", action: "backends.endpoint.add", primary: true },
+    { label: t("presentation.endpoints_page.add_profile"), icon: "add", action: "models.endpoint.add", primary: true },
     nav(t("presentation.endpoints_page.manage_providers"), "gear", "templates"),
     nav(t("presentation.endpoints_page.configure_routing"), "arrow-swap", "routing"),
   ] });
+  // A list the gateway could not read is not an empty one.
+  if (s.endpoints.length === 0 && s.fault !== null) return blocks;
   if (s.endpoints.length === 0) {
-    blocks.push({ t: "banner", tone: "neutral", icon: "server-environment", title: t("presentation.backends_page.no_model_endpoint_yet"), text: t("presentation.backends_page.an_endpoint_is_an_api_address_with_one_or_more_accounts_and_the_models_it_serves") });
+    blocks.push({ t: "banner", tone: "neutral", icon: "server-environment", title: t("presentation.model_api_page.no_model_endpoint_yet"), text: t("presentation.model_api_page.an_endpoint_is_an_api_address_with_one_or_more_accounts_and_the_models_it_serves") });
     return blocks;
   }
   blocks.push({
     t: "split",
     label: t("presentation.endpoints_page.profiles"),
-    primary: [{ t: "rows", label: t("presentation.endpoints_page.profiles"), items: s.endpoints.map((e) => profileRow(st, e, `open:${e.id}`, e.id === selected?.id)) }],
+    primary: [{ t: "rows", label: t("presentation.endpoints_page.profiles"), items: s.endpoints.map((e) => profileRow(st, e, e.id === selected?.id)) }],
     detail: selected ? profileBlocks(st, selected) : [],
     ...(selected ? { detailKey: selected.id } : {}),
   });
   return blocks;
-}
-
-// ------------------------------------------------------------------------------------------------ the Model API row on the Backends tab
-
-/** The second line of the Model API row: how much is configured, or what is wrong with knowing. */
-export function modelApiSummary(st: UiState): string {
-  const s = st.endpoints;
-  if (!s) return st.endpointsError ? t("presentation.backends_page.model_endpoints_unavailable") : t("common.checking");
-  if (s.endpoints.length === 0) return t("presentation.endpoints_page.no_profile_yet");
-  const stale = s.endpoints.some((e) => e.accounts.some((a) => a.discovery.state === "stale"));
-  return [
-    t("presentation.endpoints_page.profiles_and_models", { profiles: s.endpoints.length, models: modelTotal(s.endpoints) }),
-    ...(st.endpointsError ? [t("presentation.endpoints_page.disconnected")] : []),
-    ...(stale ? [t("presentation.endpoints_page.out_of_date")] : []),
-  ].join(" · ");
-}
-
-/** The link at the end of the Model API row: the endpoints, or the way to make the first profile. */
-export function modelApiLink(st: UiState, b: BackendInfo): Button {
-  return st.endpoints && st.endpoints.endpoints.length === 0
-    ? { label: t("presentation.endpoints_page.add_profile"), icon: "add", action: "backends.endpoint.addForBackend", target: b.id }
-    : nav(t("presentation.endpoints_page.model_endpoints"), "link-external", `from:${b.id}:list`);
-}
-
-/** Inside the opened Model API row: its profiles, and the ways to the profile, the providers and the routing. */
-export function modelApiProfiles(st: UiState, b: BackendInfo): Block[] {
-  const s = st.endpoints;
-  if (!s) return [];
-  return [
-    { t: "rows", label: t("presentation.endpoints_page.profiles"), items: s.endpoints.map((e) => profileRow(st, e, `from:${b.id}:open:${e.id}`, false)), empty: { title: t("presentation.endpoints_page.no_profile_yet"), text: t("presentation.backends_page.an_endpoint_is_an_api_address_with_one_or_more_accounts_and_the_models_it_serves") } },
-    { t: "buttons", label: t("presentation.endpoints_page.profile_actions"), items: [
-      { label: t("presentation.endpoints_page.add_profile"), icon: "add", action: "backends.endpoint.addForBackend", target: b.id },
-      nav(t("presentation.endpoints_page.manage_providers"), "gear", `from:${b.id}:templates`),
-      nav(t("presentation.endpoints_page.configure_routing"), "arrow-swap", `from:${b.id}:routing`),
-    ] },
-  ];
 }

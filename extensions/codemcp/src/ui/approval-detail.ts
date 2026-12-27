@@ -10,7 +10,7 @@
 //   - dismissing, closing, Escape, expiry, a handoff and a host disconnect are all Deny.
 import { sanitizeDiagnostic } from "@codemcp/protocol";
 import type { ApprovalRequest, Decision } from "./approvals.js";
-import type { ManagedApprovalInfo } from "./managed.js";
+import type { RunApprovalInfo } from "./subagent.js";
 import { t } from "../i18n.js";
 import { parseHostPreview, planPreviews, PreviewGate, type HostPreview, type PreviewLink, type PreviewPlan, type PreviewTarget, type SnapshotRegistry } from "./approval-preview.js";
 import { randomBytes } from "node:crypto";
@@ -60,8 +60,8 @@ export interface Where {
   remote: string;
 }
 
-/** What the detail page says about a managed child that asks. `known` is false when the gateway could not describe the agent. */
-export interface ManagedDetail { agentId: string; attempt: number | null; known: boolean; summary: string; claimedVia: string; scopes: string[] }
+/** What the detail page says about the subagent run that asks. `known` is false when the gateway could not describe it. */
+export interface RunAsking extends RunApprovalInfo { runId: string; known: boolean }
 
 export interface DetailModel {
   title: string;
@@ -69,7 +69,7 @@ export interface DetailModel {
   sentence: string;
   workspaceName: string;
   facts: { label: string; value: string }[];
-  managed?: ManagedDetail;
+  run?: RunAsking;
   summary: string[];
   subject: SubjectDetail | undefined;
   sessionScope: string | null;
@@ -96,13 +96,13 @@ export function wording(req: ApprovalRequest): { title: string; sentence: string
   if (req.category === "execute") return { title: t("ui.approval_detail.review_command"), sentence: t("ui.approval_detail.a_client_wants_to_run_a_command") };
   if (req.category === "network") return { title: t("ui.approval_detail.review_network_access"), sentence: t("ui.approval_detail.a_client_wants_to_use_the_network") };
   if (req.category !== "control") return { title: t("ui.approval_detail.review_file_change"), sentence: t("ui.approval_detail.a_client_wants_to_change_files") };
-  if (req.tool === "agent_spawn") return { title: t("ui.approval_detail.review_agent_start"), sentence: t("ui.approval_detail.a_client_wants_to_start_an_agent") };
+  if (req.tool === "subagent_start") return { title: t("ui.approval_detail.review_subagent_start"), sentence: t("ui.approval_detail.a_client_wants_to_start_a_subagent") };
   return { title: t("ui.approval_detail.review_codemcp_change"), sentence: t("ui.approval_detail.a_client_wants_to_change_codemcp_state") };
 }
 
 export interface PreviewView { plan: PreviewPlan; links: PreviewLink[]; now: number }
 
-export function detailModel(req: ApprovalRequest, where: Where, subject: SubjectDetail | undefined, managed?: ManagedApprovalInfo, view?: PreviewView): DetailModel {
+export function detailModel(req: ApprovalRequest, where: Where, subject: SubjectDetail | undefined, run?: RunApprovalInfo, view?: PreviewView): DetailModel {
   return {
     previews: view?.links ?? [],
     notes: view?.plan.notes ?? [],
@@ -110,7 +110,7 @@ export function detailModel(req: ApprovalRequest, where: Where, subject: Subject
     ...(subject?.stale === true ? { blocked: t("ui.approval_detail.this_request_is_out_of_date") } : {}),
     expiresAtUnixMs: req.expiresAtUnixMs,
     remainingText: remaining(req.expiresAtUnixMs - (view?.now ?? Date.now())),
-    ...(req.managed !== undefined ? { managed: { agentId: req.managed.agentId, attempt: req.managed.attempt, known: managed !== undefined, summary: managed?.summary ?? "", claimedVia: managed?.claimedVia ?? "", scopes: managed?.scopes ?? [] } } : {}),
+    ...(req.runId !== undefined ? { run: { runId: req.runId, known: run !== undefined, title: run?.title ?? "", model: run?.model ?? "", scopes: run?.scopes ?? [] } } : {}),
     ...wording(req),
     workspaceName: where.workspace,
     facts: [
@@ -165,16 +165,15 @@ export function summarySections(lines: readonly string[]): DecisionView["section
 
 /** What the approval page shows, as the model the page renders. */
 export function detailView(m: DetailModel): DecisionView {
-  const mg = m.managed;
-  const managedFacts: FactView[] = mg === undefined ? [] : [
-    { label: t("ui.approval_detail.agent"), value: mg.agentId },
-    { label: t("ui.approval_detail.attempt"), value: mg.attempt === null ? t("ui.approval_detail.not_reported") : String(mg.attempt) },
-    { label: t("ui.approval_detail.task"), value: mg.summary !== "" ? mg.summary : t("ui.approval_detail.not_known_to_the_gateway") },
-    { label: t("ui.approval_detail.connected_through"), value: mg.claimedVia !== "" ? mg.claimedVia : t("ui.approval_detail.not_reported") },
-    { label: t("common.permissions"), value: mg.known ? (mg.scopes.length > 0 ? mg.scopes.join(", ") : t("common.none")) : t("ui.approval_detail.not_known") },
+  const unknown = t("ui.approval_detail.not_known_to_the_gateway");
+  const runFacts: FactView[] = m.run === undefined ? [] : [
+    { label: t("presentation.subagent_page.run_id"), value: m.run.runId },
+    { label: t("ui.approval_detail.run_title"), value: m.run.known ? m.run.title || t("common.none") : unknown },
+    { label: t("presentation.model_api_page.model"), value: m.run.known ? m.run.model || t("common.none") : unknown },
+    { label: t("common.permissions"), value: m.run.known ? m.run.scopes.join(", ") || t("common.none") : unknown },
   ];
   const sections: DecisionView["sections"] = [{ kind: "facts", facts: m.facts }];
-  if (mg !== undefined) sections.push({ kind: "managed", heading: t("common.managed_agent"), warning: t("ui.approval_detail.this_was_requested_by_an_autonomous"), facts: managedFacts });
+  if (m.run !== undefined) sections.push({ kind: "subagent", heading: t("presentation.pages.subagent"), warning: t("ui.approval_detail.a_subagent_run_asks_for_this"), facts: runFacts });
   // The language is only named in "Label: value" rows and the title, never guessed from the code itself.
   const named = [m.title, ...m.facts.map((f) => f.value), ...m.summary.filter((l) => !l.includes("\n"))].join(" ");
   if (m.exact !== undefined) sections.push({ kind: "code", heading: m.exact.heading, text: m.exact.text, diff: false, language: named });
@@ -282,8 +281,8 @@ export interface PromptDeps {
   inspectPreview(payload: { kind: "shell" } | { kind: "proposal"; id: string }): Promise<unknown>;
   /** Where the immutable preview documents of live requests are kept. */
   previews: SnapshotRegistry;
-  /** What the gateway knows about a managed child agent that asks (its task, how it connected, its permissions); undefined when it cannot say. */
-  managedAgent?(agentId: string): Promise<ManagedApprovalInfo | undefined>;
+  /** What the gateway knows about the subagent run that asks; undefined when it cannot say. */
+  subagentRun?(runId: string): Promise<RunApprovalInfo | undefined>;
   /** Whether the request still belongs to the lease this window holds. */
   current(req: Readonly<ApprovalRequest>): boolean;
   where(): Where;
@@ -326,10 +325,10 @@ export function createApprovalPrompt(d: PromptDeps): (req: ApprovalRequest, sign
     const plan = planPreviews(req, subject, host);
     if (plan.refusal !== undefined) return refuse(req, plan.refusal);
 
-    // A managed child is described by what the gateway knows of it; if it cannot say, the page still says who asks.
-    let managed: ManagedApprovalInfo | undefined;
-    if (req.managed !== undefined && d.managedAgent !== undefined) {
-      managed = await d.managedAgent(req.managed.agentId).catch(() => undefined);
+    // The run is described by what the gateway knows of it; if it cannot say, the page still says which run asks.
+    let run: RunApprovalInfo | undefined;
+    if (req.runId !== undefined && d.subagentRun !== undefined) {
+      run = await d.subagentRun(req.runId).catch(() => undefined);
       if (lapsed()) return "deny";
     }
 
@@ -347,7 +346,7 @@ export function createApprovalPrompt(d: PromptDeps): (req: ApprovalRequest, sign
       let decision: Decision = "deny";
       let session: DetailSession;
       try {
-        session = d.ui.openDetail(detailModel(req, d.where(), subject, managed, { plan, links, now: d.now() }), (from, raw) => {
+        session = d.ui.openDetail(detailModel(req, d.where(), subject, run, { plan, links, now: d.now() }), (from, raw) => {
           const target = previewGate.accept(from, raw);
           if (target !== undefined) { void session.openPreview(target).catch(() => undefined); return; }
           const c = gate.accept(from, raw);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { parseEndpoints } from "../src/ui/backends.js";
-import { addAccount, removeAccount, type BackendsFlowDeps } from "../src/ui/backends-flow.js";
+import { parseEndpoints } from "../src/ui/model-api.js";
+import { addAccount, removeAccount, type ModelApiFlowDeps } from "../src/ui/model-api-flow.js";
 import type { EditorAdapter } from "../src/ui/editors/adapter.js";
 import { DraftStore, type DraftRecord } from "../src/ui/editors/drafts.js";
 import { createGatewayAdapter } from "../src/ui/editors/kinds/gateway.js";
@@ -9,7 +9,7 @@ import { createProfileAdapter } from "../src/ui/editors/kinds/profile.js";
 import type { EditorState, EditorTarget } from "../src/ui/editors/protocol.js";
 import { EditorSession } from "../src/ui/editors/session.js";
 import { endpointGateway, type Json } from "./support/endpoint-gateway.js";
-import { ENDPOINT, ENDPOINTS } from "./support/backends.js";
+import { ENDPOINT, ENDPOINTS } from "./support/model-api.js";
 import { state } from "./support/ui-state.js";
 
 const PLAIN = { id: "plain", source: "manual", capabilities: {}, effort: { support: "unknown", levels: [], from: null } };
@@ -20,9 +20,9 @@ function world() {
   let endpoints = parseEndpoints(gw.list());
   const warnings: string[] = [];
   const answers: { fields?: string[]; inputs: (string | undefined)[] } = { inputs: [] };
-  const deps: BackendsFlowDeps = {
+  const deps: ModelApiFlowDeps = {
     gateway: gw.gateway,
-    refresh: async () => { endpoints = parseEndpoints(await gw.gateway("managed.endpoint.list", {})); },
+    refresh: async () => { endpoints = parseEndpoints(await gw.gateway("model.endpoint.list", {})); },
     state: () => state({ endpoints }),
     ui: {
       choose: async () => undefined,
