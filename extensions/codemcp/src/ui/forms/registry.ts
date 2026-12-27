@@ -82,7 +82,7 @@ export const FIELDS: readonly FieldDef[] = [
   { id: "language", kind: "select", get label() { return t("forms.registry.language"); }, get help() { return t("forms.registry.the_language_of_the_extension_s"); }, storage: config("language", "auto", false), impact: "live", options: [{ value: "auto", get label() { return t("forms.registry.automatic_follow_vs_code"); } }, { value: "en", label: "English" }, { value: "vi", label: "Tiếng Việt" }] },
   { id: "approvals.notifyWhenUnfocused", kind: "boolean", get label() { return t("forms.registry.notify_me_outside_the_editor_when_a"); }, get help() { return t("forms.registry.when_this_window_is_in_the"); }, storage: config("approvals.notifyWhenUnfocused", true), impact: "live" },
   { id: "telemetry.enabled", kind: "boolean", get label() { return t("forms.registry.share_anonymous_usage_and_failure_counts"); }, get help() { return t("forms.registry.sends_tool_names_categories_outcomes_and"); }, storage: config("telemetry.enabled", false), impact: "live" },
-  { id: "approvals.timeoutSeconds", kind: "number", get label() { return t("forms.registry.approval_timeout_seconds"); }, get help() { return t("forms.registry.how_long_an_approval_prompt_may"); }, storage: config("approvals.timeoutSeconds", 120), impact: "restart", min: 10, max: 600, integer: true, step: 10 },
+  { id: "timeouts.waitSeconds", kind: "number", get label() { return t("forms.registry.wait_seconds"); }, get help() { return t("forms.registry.wait_seconds_help"); }, storage: config("timeouts.waitSeconds", 120, false), impact: "restart", min: 10, max: 600, integer: true, step: 10 },
   { id: "problems.hover", kind: "boolean", get label() { return t("forms.registry.offer_a_prompt_when_hovering_a_problem"); }, get help() { return t("forms.registry.adds_a_link_to_the_hover_of"); }, storage: config("problems.hover", true), impact: "live" },
   { id: "ast.downloadGrammars", kind: "boolean", get label() { return t("forms.registry.allow_structural_search_grammar_downloads"); }, get help() { return t("forms.registry.let_less_common_language_grammars_be"); }, storage: config("ast.downloadGrammars", true), impact: "live" },
   { id: "capabilities.enabled", kind: "boolean", get label() { return t("forms.registry.capabilities_enabled"); }, get help() { return t("forms.registry.capabilities_enabled_help"); }, storage: config("capabilities.enabled", true), impact: "live" },
@@ -165,7 +165,7 @@ export const FORMS: readonly FormDef[] = [
     fields: ["logs.enabled", "logs.autoCleanup", "logs.retentionHours", "logs.logInput"],
   },
   {
-    id: "settings.general", get title() { return t("forms.registry.security_and_tools"); }, fields: ["language", "approvals.timeoutSeconds", "approvals.notifyWhenUnfocused", "telemetry.enabled", "ast.downloadGrammars", "capabilities.enabled", "problems.hover"], confirms: [],
+    id: "settings.general", get title() { return t("forms.registry.security_and_tools"); }, fields: ["language", "timeouts.waitSeconds", "approvals.notifyWhenUnfocused", "telemetry.enabled", "ast.downloadGrammars", "capabilities.enabled", "problems.hover"], confirms: [],
   },
   {
     id: "settings.camoufox", get title() { return t("forms.registry.browser_settings"); }, fields: ["browser.privateMode", "browser.allowPrivateNetwork"],

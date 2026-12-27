@@ -670,7 +670,6 @@ export interface Messages {
   "forms.registry.also_store_the_input_of_each": undefined;
   "forms.registry.an_outbound_connection_from_this_machine": undefined;
   "forms.registry.api_key": undefined;
-  "forms.registry.approval_timeout_seconds": undefined;
   "forms.registry.automatic_follow_vs_code": undefined;
   "forms.registry.browser_origins_https_allowed_to_call": undefined;
   "forms.registry.browser_settings": undefined;
@@ -701,7 +700,6 @@ export interface Messages {
   "forms.registry.hostname_and_who_may_call": undefined;
   "forms.registry.hours_the_log_of_a_finished": undefined;
   "forms.registry.how_long_a_looked_up_latest": undefined;
-  "forms.registry.how_long_an_approval_prompt_may": undefined;
   "forms.registry.how_many_terminals_of_finished_commands": undefined;
   "forms.registry.installed_only_never_download": undefined;
   "forms.registry.keep_a_failed_terminal_for_minutes": undefined;
@@ -773,6 +771,8 @@ export interface Messages {
   "forms.registry.use_a_version_such_as_1": undefined;
   "forms.registry.use_letters_digits_or_only": undefined;
   "forms.registry.use_team_cloudflareaccess_com": undefined;
+  "forms.registry.wait_seconds": undefined;
+  "forms.registry.wait_seconds_help": undefined;
   "forms.registry.what_every_command_process_test_run": undefined;
   "forms.registry.what_the_eval_tool_runs_on": undefined;
   "forms.registry.when_the_terminal_of_a_command": undefined;

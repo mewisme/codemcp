@@ -93,17 +93,17 @@ try {
   await check("typing a value and pressing Enter saves it to the real user settings, read back, with the field marked edited until then", async () => {
     await category("general");
     await withPage(async (p) => {
-      await focusAndType(p, sel("settings.general", "approvals.timeoutSeconds"), "200");
-      await waitUntil(p, `document.querySelector('[data-field="approvals.timeoutSeconds"]').getAttribute('data-dirty') === 'true'`, 5000, "the field is marked edited");
-      assert(userSettings()["codemcp.approvals.timeoutSeconds"] === undefined, "nothing is written while typing");
+      await focusAndType(p, sel("settings.general", "timeouts.waitSeconds"), "200");
+      await waitUntil(p, `document.querySelector('[data-field="timeouts.waitSeconds"]').getAttribute('data-dirty') === 'true'`, 5000, "the field is marked edited");
+      assert(userSettings()["codemcp.timeouts.waitSeconds"] === undefined, "nothing is written while typing");
       const save = await p.eval(`document.querySelector('[data-key="save:settings.general"]').getAttribute('aria-disabled')`);
       assert(save === null, "Save is available once something changed");
       await press(p, "Enter", "Enter", 13, "\r");
       // A saved field is no longer an edit, so the Save bar leaves the heading.
-      await waitUntil(p, `document.querySelector('[data-field="approvals.timeoutSeconds"]').getAttribute('data-dirty') !== 'true' && !document.querySelector('[data-key="save:settings.general"]')`, 10000, "Saved");
+      await waitUntil(p, `document.querySelector('[data-field="timeouts.waitSeconds"]').getAttribute('data-dirty') !== 'true' && !document.querySelector('[data-key="save:settings.general"]')`, 10000, "Saved");
     });
     await waitFor(ed, "true", 1000);
-    assert(userSettings()["codemcp.approvals.timeoutSeconds"] === 200, `settings.json has 200: ${JSON.stringify(userSettings()["codemcp.approvals.timeoutSeconds"])}`);
+    assert(userSettings()["codemcp.timeouts.waitSeconds"] === 200, `settings.json has 200: ${JSON.stringify(userSettings()["codemcp.timeouts.waitSeconds"])}`);
     return { saved: 200 };
   });
 
@@ -143,31 +143,31 @@ try {
   await check("a setting edited elsewhere while the form is open is flagged, never overwritten, and can be kept or discarded", async () => {
     await category("general");
     return withPage(async (p) => {
-      await focusAndType(p, sel("settings.general", "approvals.timeoutSeconds"), "300");
-      patchSettings({ "codemcp.approvals.timeoutSeconds": 400 });
-      await waitUntil(p, `!!document.querySelector('[data-field="approvals.timeoutSeconds"] [data-key^="conflict-keep:"]')`, 8000, "the conflict notice");
-      const mine = await p.eval(`document.querySelector('${sel("settings.general", "approvals.timeoutSeconds")}').value`);
+      await focusAndType(p, sel("settings.general", "timeouts.waitSeconds"), "300");
+      patchSettings({ "codemcp.timeouts.waitSeconds": 400 });
+      await waitUntil(p, `!!document.querySelector('[data-field="timeouts.waitSeconds"] [data-key^="conflict-keep:"]')`, 8000, "the conflict notice");
+      const mine = await p.eval(`document.querySelector('${sel("settings.general", "timeouts.waitSeconds")}').value`);
       assert(mine === "300", `my edit is still shown (${mine})`);
       await p.eval(`document.querySelector('[data-key="save:settings.general"]').click()`);
       await waitUntil(p, `/changed somewhere else|Nothing was saved/.test(document.querySelector('main').innerText)`, 8000, "the refusal");
-      assert(userSettings()["codemcp.approvals.timeoutSeconds"] === 400, "the external value was not overwritten");
-      await p.eval(`document.querySelector('[data-key="conflict-keep:settings.general:approvals.timeoutSeconds"]').click()`);
+      assert(userSettings()["codemcp.timeouts.waitSeconds"] === 400, "the external value was not overwritten");
+      await p.eval(`document.querySelector('[data-key="conflict-keep:settings.general:timeouts.waitSeconds"]').click()`);
       await sleep(800);
       await p.eval(`document.querySelector('[data-key="save:settings.general"]').click()`);
-      await waitUntil(p, `document.querySelector('[data-field="approvals.timeoutSeconds"]').getAttribute('data-dirty') !== 'true' && !document.querySelector('[data-key="save:settings.general"]')`, 8000, "Saved after keeping mine");
-      assert(userSettings()["codemcp.approvals.timeoutSeconds"] === 300, "keeping mine saved 300");
-      return { final: userSettings()["codemcp.approvals.timeoutSeconds"] };
+      await waitUntil(p, `document.querySelector('[data-field="timeouts.waitSeconds"]').getAttribute('data-dirty') !== 'true' && !document.querySelector('[data-key="save:settings.general"]')`, 8000, "Saved after keeping mine");
+      assert(userSettings()["codemcp.timeouts.waitSeconds"] === 300, "keeping mine saved 300");
+      return { final: userSettings()["codemcp.timeouts.waitSeconds"] };
     });
   });
 
   await check("a number that is out of range is refused with a message on the field and writes nothing", async () => {
     return withPage(async (p) => {
-      await focusAndType(p, sel("settings.general", "approvals.timeoutSeconds"), "5");
+      await focusAndType(p, sel("settings.general", "timeouts.waitSeconds"), "5");
       await p.eval(`document.querySelector('[data-key="save:settings.general"]').click()`);
-      await waitUntil(p, `!!document.querySelector('[data-field="approvals.timeoutSeconds"] [role=alert]')`, 8000, "the field error");
-      const msg = await p.eval(`document.querySelector('[data-field="approvals.timeoutSeconds"] [role=alert]').innerText`);
+      await waitUntil(p, `!!document.querySelector('[data-field="timeouts.waitSeconds"] [role=alert]')`, 8000, "the field error");
+      const msg = await p.eval(`document.querySelector('[data-field="timeouts.waitSeconds"] [role=alert]').innerText`);
       assert(/10/.test(msg), msg);
-      assert(userSettings()["codemcp.approvals.timeoutSeconds"] === 300, "nothing was written");
+      assert(userSettings()["codemcp.timeouts.waitSeconds"] === 300, "nothing was written");
       await p.eval(`document.querySelector('[data-key="cancel:settings.general"]').click()`);
       return { msg };
     });
@@ -292,17 +292,17 @@ try {
     await go("Settings");
     await category("general");
     await withPage(async (p) => {
-      await focusAndType(p, sel("settings.general", "approvals.timeoutSeconds"), "321");
-      await waitUntil(p, `document.querySelector('[data-field="approvals.timeoutSeconds"]').getAttribute('data-dirty') === 'true'`, 5000, "edited");
+      await focusAndType(p, sel("settings.general", "timeouts.waitSeconds"), "321");
+      await waitUntil(p, `document.querySelector('[data-field="timeouts.waitSeconds"]').getAttribute('data-dirty') === 'true'`, 5000, "edited");
       await sleep(600);
     });
     await runCommand(ed, "File: New Untitled Text File");
     await sleep(1500);
     await runCommand(ed, "CodeMCP: Open Control Center");
     await sleep(3000);
-    const r = await withPage((p) => p.eval(`({ value: document.querySelector('${sel("settings.general", "approvals.timeoutSeconds")}').value, dirty: document.querySelector('[data-field="approvals.timeoutSeconds"]').getAttribute('data-dirty') === 'true' })`));
+    const r = await withPage((p) => p.eval(`({ value: document.querySelector('${sel("settings.general", "timeouts.waitSeconds")}').value, dirty: document.querySelector('[data-field="timeouts.waitSeconds"]').getAttribute('data-dirty') === 'true' })`));
     assert(r.value === "321" && r.dirty, "the edit is still there: " + JSON.stringify(r));
-    assert(userSettings()["codemcp.approvals.timeoutSeconds"] === 300, "and nothing was saved");
+    assert(userSettings()["codemcp.timeouts.waitSeconds"] === 300, "and nothing was saved");
     await withPage((p) => p.eval(`document.querySelector('[data-key="cancel:settings.general"]').click()`));
     return r;
   });
@@ -322,7 +322,7 @@ try {
   await check("keyboard: Tab goes from the Save bar in the heading through the fields in order, with a visible focus ring", async () => {
     await go("Settings");
     return withPage(async (p) => {
-      await focusAndType(p, sel("settings.general", "approvals.timeoutSeconds"), "250");
+      await focusAndType(p, sel("settings.general", "timeouts.waitSeconds"), "250");
       const walk = async (steps) => {
         const seen = [];
         for (let i = 0; i < steps; i++) {
@@ -353,7 +353,7 @@ try {
       await go(label);
       if (route === "named") await tab("Cloudflare Named");
       // Save is offered once something changed.
-      else await withPage((p) => focusAndType(p, sel("settings.general", "approvals.timeoutSeconds"), "250"));
+      else await withPage((p) => focusAndType(p, sel("settings.general", "timeouts.waitSeconds"), "250"));
       for (const width of [1440, 640]) {
         await setPageWidth(ed, width);
         await sleep(800);

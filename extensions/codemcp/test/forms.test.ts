@@ -111,8 +111,8 @@ describe("what a form shows", () => {
   });
   it("marks a stored value of the wrong type as invalid and shows the default instead", async () => {
     const r = rig();
-    r.user.set("approvals.timeoutSeconds", "soon");
-    const f = (await r.host.resolve("settings.general"))!.fields.find((x) => x.id === "approvals.timeoutSeconds")!;
+    r.user.set("timeouts.waitSeconds", "soon");
+    const f = (await r.host.resolve("settings.general"))!.fields.find((x) => x.id === "timeouts.waitSeconds")!;
     expect(f.value).toBe(120);
     expect(f.invalid).toMatch(/not a number/);
   });
@@ -136,12 +136,12 @@ describe("what a form shows", () => {
 describe("saving", () => {
   it("writes at the user level, removes the user value when it equals the default, and reads the result back", async () => {
     const r = rig();
-    const a = await submit(r, "settings.general", { "approvals.timeoutSeconds": 200 });
-    expect(a).toMatchObject({ ok: true, applied: ["approvals.timeoutSeconds"] });
-    expect(r.user.get("approvals.timeoutSeconds")).toBe(200);
-    const b = await submit(r, "settings.general", { "approvals.timeoutSeconds": 120 });
+    const a = await submit(r, "settings.general", { "timeouts.waitSeconds": 200 });
+    expect(a).toMatchObject({ ok: true, applied: ["timeouts.waitSeconds"] });
+    expect(r.user.get("timeouts.waitSeconds")).toBe(200);
+    const b = await submit(r, "settings.general", { "timeouts.waitSeconds": 120 });
     expect(b.ok).toBe(true);
-    expect(r.user.has("approvals.timeoutSeconds")).toBe(false);
+    expect(r.user.has("timeouts.waitSeconds")).toBe(false);
   });
   it("reports a write that did not take effect (an override elsewhere) instead of saying Saved", async () => {
     const r = rig();
@@ -176,11 +176,11 @@ describe("saving", () => {
   });
   it("refuses wrong values with a message per field and writes nothing", async () => {
     const r = rig();
-    const res = await submit(r, "settings.general", { "approvals.timeoutSeconds": 5 });
+    const res = await submit(r, "settings.general", { "timeouts.waitSeconds": 5 });
     expect(res.ok).toBe(false);
-    expect(res.fieldErrors["approvals.timeoutSeconds"]).toMatch(/10/);
-    const frac = await submit(r, "settings.general", { "approvals.timeoutSeconds": 20.5 });
-    expect(frac.fieldErrors["approvals.timeoutSeconds"]).toMatch(/whole number/);
+    expect(res.fieldErrors["timeouts.waitSeconds"]).toMatch(/10/);
+    const frac = await submit(r, "settings.general", { "timeouts.waitSeconds": 20.5 });
+    expect(frac.fieldErrors["timeouts.waitSeconds"]).toMatch(/whole number/);
     const host = await submit(r, "connection.named", { "cloudflare.named.hostname": "https://mcp.example.com/x" });
     expect(host.fieldErrors["cloudflare.named.hostname"]).toMatch(/hostname only/);
     const origin = await submit(r, "connection.named", { "cloudflare.named.allowedOrigins": ["http://insecure.example"] });

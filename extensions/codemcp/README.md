@@ -149,7 +149,7 @@ Open the Command Palette and type **CodeMCP**.
 | --- | --- |
 | `codemcp.mcp.mode` | `code` (default) or `direct` tool surface; clients reconnect to apply |
 | `codemcp.localHttp.enabled` | Loopback HTTP endpoint (off by default) |
-| `codemcp.approvals.timeoutSeconds` | How long an approval waits before it answers Deny, for clients that cannot use `approval_wait` (others get 10 minutes) |
+| `codemcp.timeouts.waitSeconds` | How long CodeMCP waits for an approval (then Deny; clients that can use `wait` get 10 minutes) and for running calls when you switch the workspace (then it is blocked). Applies when the gateway next starts |
 | `codemcp.approvals.notifyWhenUnfocused` | System notification when a decision waits and the window is in the background |
 | `codemcp.browser.privateMode`, `codemcp.browser.allowPrivateNetwork` | How private Camoufox sessions start, and whether the browser may reach private networks |
 | `codemcp.eval.python.enabled`, `codemcp.eval.bun.enabled` | Enable the `execute` runtimes |

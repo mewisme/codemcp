@@ -122,7 +122,7 @@
   "config.telemetry.enabled.description": "Gửi số liệu sử dụng và lỗi ẩn danh cho nhà phát triển: tên công cụ, nhóm, kết quả và thời gian, kèm một mã cài đặt ngẫu nhiên. Không bao giờ gửi nội dung tệp, đường dẫn, tham số công cụ, URL hay tên. Tắt cho đến khi bạn bật; công tắc telemetry của chính VS Code cũng phải cho phép.",
   "command.telemetry.sendReport.title": "Gửi báo cáo hỗ trợ...",
   "config.approvals.notifyWhenUnfocused.description": "Hiện thông báo hệ thống khi cửa sổ VS Code này chạy nền và có yêu cầu phê duyệt hoặc truy cập đang chờ. Để bảo mật, thông báo không kèm nội dung yêu cầu.",
-  "config.approvals.timeoutSeconds.description": "Thời gian chờ bạn trả lời một yêu cầu phê duyệt; quá hạn, yêu cầu bị coi là từ chối. Áp dụng khi gateway khởi động lần tới.",
+  "config.timeouts.waitSeconds.description": "Thời gian CodeMCP chờ phê duyệt, và chờ các lời gọi đang chạy khi cửa sổ khác được kích hoạt. Phê duyệt không có câu trả lời bị coi là từ chối; việc chuyển workspace chờ quá lâu thì workspace bị chặn và các lời gọi vẫn chạy. Client gọi được `wait` có 10 phút cho một phê duyệt. Áp dụng khi gateway khởi động lần tới.",
   "config.section.1.title": "CodeMCP: Tunnel",
   "config.openai.enabled.description": "Kết nối gateway CodeMCP của máy này với OpenAI Secure MCP Tunnel của bạn. Cần tunnel ID và API key được lưu bằng 'CodeMCP: OpenAI Tunnel: Đặt ID và API key'.",
   "config.localHttp.enabled.description": "Endpoint MCP chỉ dùng loopback, được bảo vệ bằng Bearer token, cho client cục bộ. Khi tắt: không có socket lắng nghe và không có token. OpenAI Tunnel, Cloudflare Tunnel và OAuth không cần tùy chọn này.",

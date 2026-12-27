@@ -26,6 +26,11 @@ exports.run = async function run() {
   assert.equal(s.link.owner, true, "the only window owns the gateway");
   assert.equal(s.coordination.state, "none", "nothing is active until the user activates a window");
 
+  // The runner's settings.json holds the former key: its value was moved, and the key is gone from the file itself.
+  const waitSetting = (key) => vscode.workspace.getConfiguration("codemcp").inspect(key)?.globalValue;
+  assert.equal(waitSetting("timeouts.waitSeconds"), 300);
+  assert.equal(waitSetting("approvals.timeoutSeconds"), undefined);
+
   // This suite calls native tools over MCP, which only direct mode exposes: the user's setting selects it (re-applied after every gateway restart).
   await vscode.workspace.getConfiguration("codemcp").update("mcp.mode", "direct", vscode.ConfigurationTarget.Global);
 

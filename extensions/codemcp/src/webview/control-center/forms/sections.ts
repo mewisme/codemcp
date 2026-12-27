@@ -36,7 +36,7 @@ const sections: Record<string, readonly SectionSpec[]> = {
     { id: "retention", label: () => t("web.forms.sections.retention"), fields: ["logs.autoCleanup", "logs.retentionHours"] },
   ],
   "settings.general": [
-    { id: "general", label: () => t("web.forms.sections.general"), fields: ["language", "approvals.timeoutSeconds", "approvals.notifyWhenUnfocused", "telemetry.enabled"] },
+    { id: "general", label: () => t("web.forms.sections.general"), fields: ["language", "timeouts.waitSeconds", "approvals.notifyWhenUnfocused", "telemetry.enabled"] },
     { id: "tools", label: () => t("web.forms.sections.developer_tools"), fields: ["ast.downloadGrammars", "capabilities.enabled", "problems.hover"] },
   ],
   "settings.camoufox": [

@@ -1264,13 +1264,13 @@
             "scope": "application",
             "description": "%config.language.description%"
           },
-          "codemcp.approvals.timeoutSeconds": {
-            "type": "number",
+          "codemcp.timeouts.waitSeconds": {
+            "type": "integer",
             "default": 120,
             "minimum": 10,
             "maximum": 600,
-            "scope": "machine",
-            "description": "%config.approvals.timeoutSeconds.description%"
+            "scope": "application",
+            "description": "%config.timeouts.waitSeconds.description%"
           },
           "codemcp.approvals.notifyWhenUnfocused": {
             "type": "boolean",

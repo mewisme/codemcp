@@ -39,6 +39,7 @@ import { copyMcpUrl, isMcpChannel } from "./presentation/mcp-url.js";
 import { LocalHttp, type LocalDescriptor } from "./local-http.js";
 import { McpMode, type McpModeName } from "./mcp-mode.js";
 import { RELEASES } from "../releases.js";
+import { WaitSetting } from "./wait-setting.js";
 import { WhatsNew } from "./whats-new.js";
 import { registerWhatsNew } from "./whats-new-vscode.js";
 import { registerManagement } from "./manage.js";
@@ -120,6 +121,11 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
   if (process.platform !== "win32") {
     try { chmodSync(binary, 0o755); } catch { /* read-only install: starting it will report the failure */ }
   }
+  const waitSetting = new WaitSetting({
+    global: (key) => vscode.workspace.getConfiguration("codemcp").inspect(key)?.globalValue,
+    update: async (key, value) => vscode.workspace.getConfiguration("codemcp").update(key, value, vscode.ConfigurationTarget.Global),
+    log,
+  });
   const supervisor = new GatewaySupervisor({
     stateDir: () => resolveStateDir(binary),
     gatewayBinary: binary,
@@ -128,9 +134,9 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     editor: vscode.env.appName,
     log,
     env: () => {
-      const c = vscode.workspace.getConfiguration("codemcp");
-      const approvalMs = Math.round(Math.min(600, Math.max(10, c.get<number>("approvals.timeoutSeconds", 120))) * 1000);
-      return { ...process.env, CODEMCP_APPROVAL_TIMEOUT_MS: String(approvalMs) };
+      // Only the window that starts the gateway decides: it keeps these values until it ends, whatever other windows have set.
+      const ms = String(waitSetting.seconds() * 1000);
+      return { ...process.env, CODEMCP_APPROVAL_TIMEOUT_MS: ms, CODEMCP_TRANSFER_DEADLINE_MS: ms };
     },
   });
   const hooksTelegram: { changed?: () => void; pairing?: () => void } = {};
@@ -738,7 +744,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     { dispose: () => void rt.dispose() },
   );
   // Never block activation on the (bounded) companion wait and the gateway election.
-  void rt.start().then(refresh).then(() => {
+  void waitSetting.migrate().then(() => rt.start()).then(refresh).then(() => {
     syncLocalHttp();
     syncMcpMode();
     // Attaching already pushed the tunnels; without a gateway the sync makes the views say so.

@@ -27,7 +27,7 @@ for (const version of versions) {
     const work = mkdtempSync(join(tmpdir(), "codemcp-it-"));
     const userData = join(work, "user");
     mkdirSync(join(userData, "User"), { recursive: true });
-    writeFileSync(join(userData, "User", "settings.json"), JSON.stringify({ "codemcp.browser.privateMode": "headless", "codemcp.localHttp.enabled": true, "security.workspace.trust.enabled": false, "telemetry.telemetryLevel": "off", "update.mode": "none" }));
+    writeFileSync(join(userData, "User", "settings.json"), JSON.stringify({ "codemcp.browser.privateMode": "headless", "codemcp.approvals.timeoutSeconds": 300, "codemcp.localHttp.enabled": true, "security.workspace.trust.enabled": false, "telemetry.telemetryLevel": "off", "update.mode": "none" }));
     let folder = join(work, "workspace");
     if (scenario.roots) {
       // Identical folders, listed by a .code-workspace file.

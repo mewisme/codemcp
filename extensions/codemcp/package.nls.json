@@ -122,7 +122,7 @@
   "config.telemetry.enabled.description": "Send anonymous usage and failure counts to the maintainer: tool names, categories, outcomes and timings, with a random install id. Never file content, paths, tool arguments, URLs or names. Off until you turn it on; VS Code's own telemetry switch also has to allow it.",
   "command.telemetry.sendReport.title": "Send Support Report...",
   "config.approvals.notifyWhenUnfocused.description": "Shows a system notification while this VS Code window is in the background and an approval or access request is waiting. For privacy, it says only that something is waiting, never what.",
-  "config.approvals.timeoutSeconds.description": "How long an approval prompt may stay unanswered before it counts as a denial. Applies when the gateway next starts.",
+  "config.timeouts.waitSeconds.description": "How long CodeMCP waits for an approval, and for running calls when another window is activated. An approval without an answer is a denial; a handoff that waited that long leaves the workspace blocked and the calls running. Clients that can call `wait` get 10 minutes for an approval. Applies when the gateway next starts.",
   "config.section.1.title": "CodeMCP: Tunnels",
   "config.openai.enabled.description": "Connect this machine's CodeMCP gateway to your OpenAI Secure MCP Tunnel. Needs the tunnel ID and an API key stored with 'CodeMCP: OpenAI Tunnel: Set ID and API Key'.",
   "config.localHttp.enabled.description": "Loopback-only, bearer-protected MCP endpoint for local clients. Off means no listening socket and no token. The OpenAI tunnel, Cloudflare tunnels and OAuth do not need it.",

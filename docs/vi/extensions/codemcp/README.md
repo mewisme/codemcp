@@ -135,7 +135,7 @@ Mở Command Palette và nhập **CodeMCP**.
 | Setting | Ý nghĩa |
 | --- | --- |
 | `codemcp.localHttp.enabled` | Endpoint HTTP loopback, mặc định off |
-| `codemcp.approvals.timeoutSeconds` | Thời gian chờ trước khi phê duyệt thành Deny, với client không dùng được `approval_wait` (client khác có 10 phút) |
+| `codemcp.timeouts.waitSeconds` | Thời gian CodeMCP chờ phê duyệt (hết giờ là Deny; client dùng được `wait` có 10 phút) và chờ lời gọi đang chạy khi bạn chuyển workspace (hết giờ thì workspace bị chặn). Áp dụng khi gateway khởi động lần tới |
 | `codemcp.approvals.notifyWhenUnfocused` | **Thông báo ngoài VS Code**: thông báo hệ thống khi có quyết định đang chờ và cửa sổ ở nền |
 | `codemcp.browser.privateMode`, `codemcp.browser.allowPrivateNetwork` | Phiên Camoufox riêng tư bắt đầu thế nào, và trình duyệt có được vào mạng private hay không |
 | `codemcp.eval.python.enabled`, `codemcp.eval.bun.enabled` | Bật các eval runtime |
