@@ -52,7 +52,7 @@ body {
 /* The title button's hit area and focus ring cover the whole row. */
 .sb-title { overflow: hidden; padding: 0; border: 0; background: transparent; color: var(--ds-text); line-height: 18px; text-align: start; text-overflow: ellipsis; white-space: nowrap; outline: none; }
 .sb-title::after { content: ""; position: absolute; inset: 0; border-radius: var(--ds-radius-m); }
-.sb-title:focus-visible::after { outline: 1px solid var(--ds-focus); outline-offset: -1px; }
+.sb-title:focus-visible::after { outline: 2px solid var(--ds-focus); outline-offset: -2px; }
 /* The second line: state and provider cut off together (status first), with the next step at its end. */
 .sb-line { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; min-width: 0; font-size: var(--ds-text-s); line-height: 17px; }
 .sb-sub { display: flex; column-gap: 4px; flex: 1 1 0; max-width: 100%; color: var(--ds-text-3); white-space: nowrap; }
@@ -97,7 +97,7 @@ body {
 /* The next step of an entry, on its second line: text, not a button-shaped block. */
 .sb-inline { position: relative; flex: none; margin-inline-start: auto; padding: 0; border: 0; background: transparent; color: var(--ds-accent-text); font-size: var(--ds-text-s); line-height: 17px; }
 .sb-inline:hover { text-decoration: underline; }
-.sb-inline:focus-visible { outline: 1px solid var(--ds-focus); outline-offset: 1px; }
+.sb-inline:focus-visible { outline: 2px solid var(--ds-focus); outline-offset: 1px; }
 
 /* The one action that the whole view is waiting for (activate, reconcile). */
 .sb-block { position: relative; display: flex; flex: 0 0 auto; flex-wrap: wrap; gap: 6px; max-width: 100%; margin-inline-start: auto; }
@@ -106,7 +106,7 @@ body {
 .sb-btn:hover { background: var(--ds-active); }
 .sb-btn-primary { border-color: transparent; background: var(--ds-accent-fill); color: var(--ds-accent-contrast); }
 .sb-btn-primary:hover { background: var(--ds-accent-fill-hover); }
-.sb-btn:focus-visible { outline: 1px solid var(--ds-focus); outline-offset: 2px; }
+.sb-btn:focus-visible { outline: 2px solid var(--ds-focus); outline-offset: 1px; }
 
 /* ---------- Empty and unavailable ---------- */
 .sb-notice { display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: 6px; padding: 4px; }
@@ -116,7 +116,7 @@ body {
 .sb-link { padding: 2px 0; border: 0; background: transparent; color: var(--ds-accent-text); font-size: var(--ds-text-s); text-align: start; }
 .sb > section > .sb-link { margin-inline-start: 26px; }
 .sb-link:hover { text-decoration: underline; }
-.sb-link:focus-visible, .sb-icon:focus-visible { outline: 1px solid var(--ds-focus); outline-offset: -1px; }
+.sb-link:focus-visible, .sb-icon:focus-visible { outline: 2px solid var(--ds-focus); outline-offset: -2px; }
 
 /* ---------- Loading ---------- */
 .sb-skeleton { display: flex; flex-direction: column; gap: 8px; padding: 10px; }

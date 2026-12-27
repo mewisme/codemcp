@@ -10,7 +10,7 @@
 .cm-route-selected > li[data-missing] { padding-inline-start: 8px; border-inline-start: 3px solid var(--ds-warning); }
 .cm-route-add { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 4px; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
 .cm-route-add:hover { background: var(--ds-surface-2); }
-.cm-route-add:focus-visible { outline: 2px solid var(--vscode-focusBorder, currentColor); outline-offset: -2px; }
+.cm-route-add:focus-visible { outline-offset: -2px; }
 .cm-route-add[aria-disabled="true"] { cursor: default; color: var(--ds-text-3); }
 .cm-route-add[aria-disabled="true"]:hover { background: none; }
 .cm-route-name { display: grid; flex: 1 1 140px; min-width: 0; }

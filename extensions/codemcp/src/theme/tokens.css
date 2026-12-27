@@ -36,7 +36,8 @@ body {
   --ds-accent-contrast: #ffffff;
   --ds-accent-text: #9c4a2c;
   --ds-accent-soft: rgb(217 119 87 / 0.13);
-  --ds-focus: var(--vscode-focusBorder, #c6613f);
+  /* Focus ring: the CodeMCP accent (deep orange on light, peach on dark), never the editor's blue focusBorder. */
+  --ds-focus: var(--ds-accent-fill);
 
   /* State: always paired with a label or an icon, never colour alone */
   --ds-success: #2f7a46;
@@ -84,7 +85,6 @@ body.vscode-dark {
   --ds-accent-contrast: #1c1c1c;
   --ds-accent-text: #e2997c;
   --ds-accent-soft: rgb(217 119 87 / 0.17);
-  --ds-focus: var(--vscode-focusBorder, #d97757);
   --ds-success: #7bc08f;
   --ds-warning: #e0b25a;
   --ds-danger: #f08579;
@@ -118,4 +118,9 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) {
   --ds-danger: var(--vscode-errorForeground, var(--vscode-foreground));
   --ds-info: var(--vscode-editorInfo-foreground, var(--vscode-foreground));
   --ds-shadow-float: none;
+}
+
+/* Forced colours: the system's own focus colour. */
+@media (forced-colors: active) {
+  body:is(.vscode-light, .vscode-dark, .vscode-high-contrast, .vscode-high-contrast-light) { --ds-focus: Highlight; }
 }

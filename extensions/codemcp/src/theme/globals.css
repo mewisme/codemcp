@@ -123,7 +123,7 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) { --accent: transpar
   .cm-code-copied:empty { display: none; }
   .cm-code-tools [aria-pressed="true"] { background: var(--vscode-toolbar-activeBackground, var(--accent)); }
   .cm-code-body { margin: 0; max-height: min(58vh, 680px); overflow: auto; padding: 8px 12px; font-family: var(--vscode-editor-font-family, monospace); font-size: var(--vscode-editor-font-size, 13px); line-height: 1.55; color: var(--vscode-editor-foreground, inherit); white-space: pre; tab-size: 4; overscroll-behavior-inline: contain; }
-  .cm-code-body:focus-visible { outline: 2px solid var(--vscode-focusBorder, var(--ring)); outline-offset: -2px; }
+  .cm-code-body:focus-visible { outline-offset: -2px; }
   .cm-code-body::selection, .cm-code-body *::selection { background: var(--vscode-editor-selectionBackground, Highlight); }
   .cm-code[data-wrap="true"] .cm-code-body { white-space: pre-wrap; overflow-wrap: anywhere; }
   .cm-code-lines { display: block; font: inherit; counter-reset: cm-line; }
@@ -141,14 +141,19 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) { --accent: transpar
   body:is(.vscode-high-contrast, .vscode-high-contrast-light) .cm-code { border-color: var(--vscode-contrastBorder, var(--border)); }
   @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; } }
 }
-/* One outline per control. A composed field (icon, input, shortcut) is outlined as a whole, not its input. */
-[data-slot="input-group"]:has(> :is([data-slot="input-group-control"], [data-slot="command-input"]):focus-visible) { outline: 2px solid var(--ds-focus); outline-offset: 1px; }
-.cc-shell [data-slot="input-group"] > :is([data-slot="input-group-control"], [data-slot="command-input"]):focus-visible,
-[data-slot="input-group"] > :is([data-slot="input-group-control"], [data-slot="command-input"]):focus-visible { outline: none; }
+/* VS Code's webview default stylesheet rings a, input, select and textarea in the browser's blue on :focus. It is unlayered,
+   so it beats the layered rules above; rolling it back leaves the one token ring (and `outline-none`) in charge. */
+html :is(a, input, select, textarea):focus { outline: revert-layer; outline-offset: revert-layer; }
+/* One outline per control. A composed field (icon, input, shortcut) is outlined as a whole, not its input. The faceted
+   filter and command palette inputs carry their own slot names, so the group matches by element. */
+[data-slot="input-group"]:has(> :is(input, textarea):focus-visible) { outline: 2px solid var(--ds-focus); outline-offset: 1px; box-shadow: none; }
+[data-slot="input-group"] > :is(input, textarea):focus-visible { outline: none; }
+/* An invalid field keeps its red border; its ring gives way to the focus ring instead of doubling it. */
+[aria-invalid="true"]:focus-visible { box-shadow: none; }
 /* Menu and list options: the fill follows the pointer too, so the keyboard gets an outline, inset because the list scrolls.
    High contrast has no fill: the highlighted option is outlined however it was reached. */
 :is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"]):focus-visible { outline: 2px solid var(--ds-focus); outline-offset: -2px; }
-body:is(.vscode-high-contrast, .vscode-high-contrast-light) :is([role^="menuitem"], [role="option"])[data-highlighted] { outline: 1px solid var(--vscode-contrastActiveBorder, var(--ds-focus)); outline-offset: -1px; }
+body:is(.vscode-high-contrast, .vscode-high-contrast-light) :is([role^="menuitem"][data-highlighted], [role="option"][data-highlighted], [cmdk-item][data-selected="true"]) { outline: 1px solid var(--vscode-contrastActiveBorder, var(--ds-focus)); outline-offset: -1px; }
 :is(.vscode-dark, .vscode-high-contrast) { color-scheme: dark; }
 :is(.vscode-light, .vscode-high-contrast-light) { color-scheme: light; }
 
