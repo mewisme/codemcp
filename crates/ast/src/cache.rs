@@ -13,22 +13,23 @@
 //! - Entries and an estimate of retained memory are bounded; the least recently used entry goes first. The cache is an
 //!   ordinary value owned by the caller (one per workspace activation), never a process-wide static.
 //! - An optional path hint binds a path to its newest parse. The next parse of that path starts from the previous tree
-//!   (an incremental reparse over the single changed byte range) and is used only when the result has no syntax error and
-//!   reproduces the text exactly; otherwise the text is parsed from scratch. A hint with an older version never replaces a
-//!   newer binding, so a slow, superseded request cannot make a stale tree the current one.
+//!   (an incremental reparse over the single changed byte range) and is used only when the result has no syntax error;
+//!   otherwise the text is parsed from scratch. A hint with an older version never replaces a newer binding, so a slow,
+//!   superseded request cannot make a stale tree the current one.
 //! - A new grammar directory or an installed grammar changes the generation, which makes every older entry unreachable.
 
+use crate::language::parse_doc;
 use crate::{
     AstError, Limits, OutlineResult, RewriteResult, SearchResult, SupportLang, has_error,
     outline_with, rewrite_with, search_with,
 };
 use ast_grep_core::AstGrep;
-use ast_grep_core::source::Edit;
 use ast_grep_core::tree_sitter::StrDoc;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use tree_sitter::{InputEdit, Point, Tree};
 
 static GRAMMAR_GENERATION: AtomicU64 = AtomicU64::new(0);
 
@@ -52,11 +53,17 @@ pub struct Parsed {
 }
 
 impl Parsed {
-    pub(crate) fn new(grep: AstGrep<StrDoc<SupportLang>>) -> Self {
-        Self {
-            grep,
+    /// Parses `source`; `old_tree` must already carry the edit that leads to `source`. The grammar must be loaded.
+    pub(crate) fn parse(
+        lang: SupportLang,
+        source: &str,
+        old_tree: Option<&Tree>,
+    ) -> Result<Self, AstError> {
+        let doc = parse_doc(source, lang, old_tree).map_err(|_| AstError::ParseFailed)?;
+        Ok(Self {
+            grep: AstGrep::doc(doc),
             has_error: OnceLock::new(),
-        }
+        })
     }
 
     pub(crate) fn grep(&self) -> &AstGrep<StrDoc<SupportLang>> {
@@ -106,7 +113,7 @@ pub struct CacheStats {
     pub parses: u64,
     /// Of those, reparses that started from a previous tree.
     pub incremental: u64,
-    /// Incremental reparses discarded for a full parse (syntax error or text mismatch).
+    /// Incremental reparses discarded for a full parse (syntax error or not a local edit).
     pub incremental_fallbacks: u64,
     /// Entries dropped to stay inside the limits.
     pub evictions: u64,
@@ -184,6 +191,17 @@ fn changed_range(old: &str, new: &str) -> (usize, usize, usize) {
     (start, a.len() - tail, b.len() - tail)
 }
 
+/// Row and byte column of a byte offset, as tree-sitter counts them.
+fn point_at(text: &str, byte: usize) -> Point {
+    let before = &text.as_bytes()[..byte];
+    let line_start = before
+        .iter()
+        .rposition(|&b| b == b'\n')
+        .map_or(0, |i| i + 1);
+    let row = before[..line_start].iter().filter(|&&b| b == b'\n').count();
+    Point::new(row, byte - line_start)
+}
+
 impl ParseCache {
     /// An empty cache.
     pub fn new(limits: CacheLimits) -> Self {
@@ -213,11 +231,6 @@ impl ParseCache {
         g.entries.clear();
         g.paths.clear();
         g.bytes = 0;
-    }
-
-    fn parse_full(lang: SupportLang, source: &str) -> Result<Parsed, AstError> {
-        let doc = StrDoc::try_new(source, lang).map_err(|_| AstError::ParseFailed)?;
-        Ok(Parsed::new(AstGrep::doc(doc)))
     }
 
     /// The parse of `source`, from the cache or by parsing. The grammar must already be loaded.
@@ -258,11 +271,11 @@ impl ParseCache {
         }
         // No lock below: parsing and tree walking never block other requests.
         let (parsed, incremental, fell_back) = match base {
-            Some(prev) => match Self::reparse(&prev, source) {
+            Some(prev) => match Self::reparse(&prev, lang, source) {
                 Some(p) => (p, true, false),
-                None => (Self::parse_full(lang, source)?, false, true),
+                None => (Parsed::parse(lang, source, None)?, false, true),
             },
-            None => (Self::parse_full(lang, source)?, false, false),
+            None => (Parsed::parse(lang, source, None)?, false, false),
         };
         let parsed = Arc::new(parsed);
         let mut g = self.lock();
@@ -304,22 +317,24 @@ impl ParseCache {
     }
 
     /// Starts from the previous tree and re-parses only around the one changed range. `None` (use a full parse) unless the
-    /// result is error-free and holds exactly `source`: tree-sitter may recover from errors differently when it reuses a tree.
-    fn reparse(prev: &Parsed, source: &str) -> Option<Parsed> {
+    /// result is error-free: tree-sitter may recover from errors differently when it reuses a tree.
+    fn reparse(prev: &Parsed, lang: SupportLang, source: &str) -> Option<Parsed> {
         let old = prev.source();
         if old.len().abs_diff(source.len()) > source.len() / 2 + 64 {
             return None; // not a local edit
         }
         let (start, old_end, new_end) = changed_range(old, source);
-        let mut doc = prev.grep.clone();
-        let edit = Edit::<String> {
-            position: start,
-            deleted_length: old_end - start,
-            inserted_text: source.as_bytes()[start..new_end].to_vec(),
-        };
-        doc.edit(edit).ok()?;
-        let p = Parsed::new(doc);
-        (p.source() == source && !p.has_error()).then_some(p)
+        let mut tree = prev.grep.root().get_doc().tree.clone();
+        tree.edit(&InputEdit {
+            start_byte: start,
+            old_end_byte: old_end,
+            new_end_byte: new_end,
+            start_position: point_at(old, start),
+            old_end_position: point_at(old, old_end),
+            new_end_position: point_at(source, new_end),
+        });
+        let p = Parsed::parse(lang, source, Some(&tree)).ok()?;
+        (!p.has_error()).then_some(p)
     }
 
     fn bind(g: &mut Inner, hint: Option<PathHint<'_>>, key: &Key) {

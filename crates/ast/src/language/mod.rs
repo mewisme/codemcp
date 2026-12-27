@@ -22,6 +22,7 @@ use ast_grep_core::{
     tree_sitter::{LanguageExt, StrDoc, TSLanguage, TSRange},
 };
 use phf::phf_map;
+use tree_sitter::Tree;
 
 use self::grammar::{GrammarSource, LanguageGrammar, WasmGrammar};
 
@@ -36,11 +37,16 @@ macro_rules! grammar {
     };
 }
 
-/// Parses `src` into a [`StrDoc`]. ast-grep's own `StrDoc::try_new` uses a
-/// bare parser, which cannot run wasm grammars.
-fn parse_doc<L: LanguageExt + LanguageGrammar>(src: &str, lang: L) -> Result<StrDoc<L>, String> {
+/// Parses `src` into a [`StrDoc`], reusing `old_tree` as [`grammar::parse`]
+/// describes. ast-grep's own `StrDoc::try_new` and `Root::edit` use a bare
+/// parser, which cannot run wasm grammars.
+pub(crate) fn parse_doc<L: LanguageExt + LanguageGrammar>(
+    src: &str,
+    lang: L,
+    old_tree: Option<&Tree>,
+) -> Result<StrDoc<L>, String> {
     let language = lang.grammar().load().map_err(|err| err.to_string())?;
-    let tree = grammar::parse(&language, src, None)
+    let tree = grammar::parse(&language, src, old_tree)
         .map_err(|err| err.to_string())?
         .ok_or("tree-sitter produced no tree")?;
     Ok(StrDoc {
@@ -53,7 +59,7 @@ fn parse_doc<L: LanguageExt + LanguageGrammar>(src: &str, lang: L) -> Result<Str
 /// `LanguageExt::ast_grep` through [`parse_doc`]; panics when parsing fails,
 /// like ast-grep's default.
 fn ast_grep_doc<L: LanguageExt + LanguageGrammar>(src: &str, lang: L) -> AstGrep<StrDoc<L>> {
-    AstGrep::doc(parse_doc(src, lang).unwrap_or_else(|err| panic!("{err}")))
+    AstGrep::doc(parse_doc(src, lang, None).unwrap_or_else(|err| panic!("{err}")))
 }
 
 /// `LanguageExt::get_ts_language` for `lang`; panics when its wasm grammar is
@@ -86,7 +92,7 @@ macro_rules! impl_lang {
 			}
 
 			fn build_pattern(&self, builder: &PatternBuilder) -> Result<Pattern, PatternError> {
-				builder.build(|src| parse_doc(src, *self))
+				builder.build(|src| parse_doc(src, *self, None))
 			}
 		}
 		impl LanguageExt for $lang {
@@ -152,7 +158,7 @@ macro_rules! impl_lang_expando {
 			}
 
 			fn build_pattern(&self, builder: &PatternBuilder) -> Result<Pattern, PatternError> {
-				builder.build(|src| parse_doc(src, *self))
+				builder.build(|src| parse_doc(src, *self, None))
 			}
 		}
 		impl LanguageExt for $lang {
@@ -264,7 +270,7 @@ impl Language for Html {
     }
 
     fn build_pattern(&self, builder: &PatternBuilder) -> Result<Pattern, PatternError> {
-        builder.build(|src| parse_doc(src, *self))
+        builder.build(|src| parse_doc(src, *self, None))
     }
 }
 

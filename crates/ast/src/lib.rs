@@ -5,7 +5,6 @@
 //! matches a list of nodes.
 
 use ast_grep_core::Pattern;
-use ast_grep_core::tree_sitter::LanguageExt;
 use language::grammar::LanguageGrammar;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -224,7 +223,7 @@ pub fn search(
     limits: &Limits,
 ) -> Result<SearchResult, AstError> {
     search_with(lang, source, pattern, limits, || {
-        Ok(Arc::new(Parsed::new(lang.ast_grep(source))))
+        Parsed::parse(lang, source, None).map(Arc::new)
     })
 }
 
@@ -307,7 +306,7 @@ pub fn outline(
     limits: &Limits,
 ) -> Result<OutlineResult, AstError> {
     outline_with(lang, source, limits, || {
-        Ok(Arc::new(Parsed::new(lang.ast_grep(source))))
+        Parsed::parse(lang, source, None).map(Arc::new)
     })
 }
 
@@ -433,7 +432,7 @@ pub fn rewrite(
     limits: &Limits,
 ) -> Result<RewriteResult, AstError> {
     rewrite_with(lang, source, pattern, replacement, limits, || {
-        Ok(Arc::new(Parsed::new(lang.ast_grep(source))))
+        Parsed::parse(lang, source, None).map(Arc::new)
     })
 }
 
@@ -495,7 +494,7 @@ pub(crate) fn rewrite_with(
     new_text.push_str(&source[cursor..]);
     let had_errors = parsed.has_error();
     let introduces =
-        !edits.is_empty() && !had_errors && has_error(&lang.ast_grep(new_text.as_str()).root());
+        !edits.is_empty() && !had_errors && Parsed::parse(lang, &new_text, None)?.has_error();
     Ok(RewriteResult {
         edits,
         new_text,

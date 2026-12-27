@@ -147,9 +147,16 @@ export async function astSearch(a: Record<string, unknown>, c: ToolCtx): Promise
         missing.add(lang);
         continue;
       }
-      // A pattern that is invalid for one language is not invalid for the others: report it and go on when several languages are searched.
-      if (err.code === "InvalidRequest" && /pattern/.test(err.message) && only === undefined && typeof a["path"] !== "string") { unsupported.add(lang); continue; }
-      throw err;
+      if (err.code !== "InvalidRequest" || typeof a["path"] === "string") throw err;
+      if (/pattern/.test(err.message)) {
+        // A pattern that is invalid for one language is not invalid for the others: report it and go on when several languages are searched.
+        if (only !== undefined) throw err;
+        unsupported.add(lang);
+      } else {
+        // This file could not be parsed or is too large; the others still can.
+        skipped++;
+      }
+      continue;
     }
     scanned++;
     if (r.hasParseErrors) withErrors++;
