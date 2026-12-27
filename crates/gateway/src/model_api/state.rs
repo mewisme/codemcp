@@ -781,9 +781,8 @@ impl ModelEndpoints {
         policy
     }
 
-    /// A router over the endpoints that have a credential.
+    /// A router over the endpoints that have a credential, from what is known now (no network).
     pub fn router(&self) -> Router {
-        self.refresh_stale();
         let doc = self.doc();
         let mut router = Router::new(self.routing_policy(&doc).to_policy());
         for def in &doc.endpoints {

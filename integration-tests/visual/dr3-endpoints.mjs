@@ -62,7 +62,7 @@ async function refusedKeyDialog(ed, evidence, meta) {
   let words = "";
   for (let i = 0; i < 80 && !/invalid fixture key/.test(words); i++) { await sleep(250); words = (await dialogText(ed).catch(() => "")) ?? ""; }
   assert(/invalid fixture key/.test(words), "no refused-key dialog");
-  evidence.check("a refused key offers edit and retry", /edit key|sửa khóa/i.test(words) && /retry|thử lại/i.test(words) ? [] : [words.slice(0, 200)], meta);
+  evidence.check("a refused key offers edit and retry", /edit key|sửa key/i.test(words) && /retry|thử lại/i.test(words) ? [] : [words.slice(0, 200)], meta);
   await evidence.shot(ed, { ...meta, surface: "endpoint", state: "key-rejected-dialog", width: 1440 });
   await escape(ed);
 }
@@ -125,7 +125,7 @@ export async function populateEndpoints(ed, evidence, meta, provider) {
     await capture(ed, evidence, { ...meta, surface: "endpoint", state: "key-rejected" }, 1440);
     // The account's commands are in its row's Actions menu.
     assert(await pressText(ed, 'main button[aria-label^="Actions for"], main button[aria-label^="Thao tác"]', /./), "no Actions menu on the account row");
-    assert(await pressText(ed, '[role="menuitem"]', /replace key|thay khóa|đổi khóa/i), "no Replace key");
+    assert(await pressText(ed, '[role="menuitem"]', /replace key|thay key/i), "no Replace key");
     assert(await pageDialog(ed), "replacing the key opened no dialog");
     await fill(ed, '[role="dialog"] input', KEYS.other);
     await focus(ed, '[role="dialog"] input');

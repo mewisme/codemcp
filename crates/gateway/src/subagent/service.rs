@@ -249,6 +249,8 @@ impl SubagentService {
         if let Some(f) = self.api.endpoints().fault() {
             return Err(off(&format!("model APIs are not available: {f}")));
         }
+        // Only work that is asked for looks at old model lists again; reading the state never does.
+        self.api.endpoints().refresh_stale();
         if let Some(why) = request::unrouted_reason(self.api.endpoints(), cfg.budget, args) {
             return Err(off(&format!("no model can take this task: {why}")));
         }

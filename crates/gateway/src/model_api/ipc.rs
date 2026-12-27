@@ -109,9 +109,9 @@ fn failure_json(e: &ApiError) -> Value {
     json!({"ok": false, "errorClass": class_name(&e.class), "message": e.message})
 }
 
-/// `model.endpoint.list`'s answer, also the answer of every change.
+/// `model.endpoint.list`'s answer, also the answer of every change. Nobody is contacted: an open page asks for it again
+/// and again.
 fn list_view(e: &ModelEndpoints) -> Value {
-    e.refresh_stale();
     let doc = e.doc();
     json!({
         "endpoints": e.endpoints_view(),
@@ -145,6 +145,7 @@ pub(super) async fn owner(
             )
             .map_err(|err| invalid(format!("the endpoint is not valid: {err}")))?;
             e.upsert(def, write, template).map_err(changed)?;
+            e.refresh_stale();
             Ok(list_view(e))
         }
         "model.endpoint.removePreview" => {

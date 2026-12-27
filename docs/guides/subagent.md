@@ -49,7 +49,8 @@ written until you press the tab's main button.
    asks first, removes its keys and header values, and asks you to enter them again for the new address.
 4. **Models are found automatically** after a key is added or replaced, for each account with its own key. The page shows whether
    the key is saved but not sent, delivered, finding models, ready, or failed, and when the list was last synced. The list is
-   cached for 24 hours; **Refresh models** asks again. After a network or rate-limit failure the old list stays (marked out of
+   cached for 24 hours; **Refresh models** asks again, and so does starting a run or saving the endpoint once the list is older. Opening the page asks
+   nobody. After a network or rate-limit failure the old list stays (marked out of
    date); after a key or permission failure it is dropped. A model is not sent through an account that cannot use it. **Add a
    model** by hand with its context window, largest answer, what it supports (tools, images, thinking) and the effort levels you
    verified with the provider (empty: unknown; `none`: the model takes no effort).

@@ -225,6 +225,14 @@ async fn a_list_is_refreshed_after_a_day_and_kept_only_through_transient_failure
     assert_eq!(api.hits(), 1, "a current list is not asked for again");
 
     f.clock.advance(Duration::from_secs(2));
+    for _ in 0..3 {
+        super::ipc::owner(&f.s, "model.endpoint.list", &json!({}))
+            .await
+            .unwrap();
+        let _ = (f.s.router(), f.s.routable());
+    }
+    settle(&f.s).await;
+    assert_eq!(api.hits(), 1, "looking at the state asks nobody");
     api.answer("k1", 500, json!([]));
     f.s.refresh_stale();
     settle(&f.s).await;
