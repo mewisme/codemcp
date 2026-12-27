@@ -44,6 +44,12 @@ describe("the bearer token form", () => {
     expect(html.indexOf("pick one")).toBeLessThan(html.indexOf('data-field="scopes"'));
   });
 
+  it("does not open an untouched new form with a name error", () => {
+    const html = renderToStaticMarkup(React.createElement(BearerForm, { draft: { ...draft, name: "" }, data, errors: { name: "bad name" }, disabled: false, change: () => undefined, action: () => undefined }));
+    expect(html).not.toContain("bad name");
+    expect(html).toContain('aria-invalid="false"');
+  });
+
   it("writes list dates in the display language", () => {
     const at = Date.UTC(2027, 0, 15, 12);
     setLanguage("vi");

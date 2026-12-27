@@ -2,7 +2,7 @@
 import { sanitizeDiagnostic } from "@codemcp/protocol";
 import { t } from "../../i18n.js";
 import { runWithSurface, type DialogSurface } from "../page-dialogs.js";
-import type { EditorAdapter, Loaded, Outcome } from "./adapter.js";
+import type { EditorAdapter, Loaded, LoadResult, Outcome } from "./adapter.js";
 import type { DraftRecord, DraftStore } from "./drafts.js";
 import type { EditorBanner, EditorPageMessage, EditorState, EditorStatus, ReviewModel, ReviewRow } from "./protocol.js";
 
@@ -26,6 +26,7 @@ export interface SessionDeps {
 export const REVIEW_ARM_MS = 500;
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+const staleBanner = (): EditorBanner => ({ tone: "warn", title: t("editor.shell.review_stale"), text: t("editor.shell.review_stale_detail") });
 type SessionMessage = Exclude<EditorPageMessage, { type: `dialog.${string}` }>;
 
 export class EditorSession<D = unknown> {
@@ -47,6 +48,11 @@ export class EditorSession<D = unknown> {
   private refused = false;
   private gone = "";
   private focus: string | undefined;
+  private focusSeq = 0;
+  /** What the review on screen covers, when the adapter can tell (`consent`). */
+  private impact: string | undefined;
+  /** The banner of the last failed read: the next good one takes it down, unless something else replaced it. */
+  private unread: EditorBanner | undefined;
   private subs: { dispose(): void }[] = [];
   private closed = false;
   /** The draft was dropped under the tab: nothing can be written from it any more. */
@@ -96,6 +102,7 @@ export class EditorSession<D = unknown> {
   /** A search result or another entry point asked for one field of the already open tab. */
   reveal(field: string): void {
     this.focus = field;
+    this.focusSeq++;
     this.publish();
   }
 
@@ -120,10 +127,19 @@ export class EditorSession<D = unknown> {
     // Our own write changes the data too; it is read when the write has ended.
     if (this.busy) { this.stale = true; return; }
     const read = ++this.reads;
-    const result = await this.load();
+    let result: LoadResult<D>;
+    try {
+      result = await this.adapter.load(this.record.target);
+    } catch (e) {
+      if (this.closed || read !== this.reads || this.retired) return;
+      this.unreadable(e);
+      this.publish();
+      return;
+    }
     if (this.closed || read !== this.reads || this.retired) return;
-    if (result === undefined) { this.publish(); return; }
-    if ("gone" in result) { this.status = "gone"; this.gone = result.gone; this.publish(); return; }
+    if ("gone" in result) { this.lose(result.gone); this.publish(); return; }
+    if (this.banner === this.unread) this.banner = undefined;
+    this.unread = undefined;
     const clean = this.record.draft === undefined || !this.record.pending;
     const before = this.loaded?.revision;
     let replaced = false;
@@ -135,10 +151,49 @@ export class EditorSession<D = unknown> {
       this.record.revision = result.revision;
     }
     this.setPending(!same(this.record.draft, result.draft));
-    if (this.status === "loading" || this.status === "gone") this.status = "editing";
-    else if (this.status === "review" && (replaced || before !== result.revision)) this.leaveReview();
+    if (this.status === "loading" || this.status === "failed") this.status = "editing";
+    else if (this.status === "review" && (replaced || before !== result.revision)) { this.leaveReview(); this.banner = staleBanner(); }
+    else if (this.status === "review" && this.consentChanged(result)) this.renewReview(result);
     else if (this.status === "conflict") this.conflict = { current: result, rows: this.adapter.compare?.(result, this.record.draft as D) ?? [] };
     this.publish();
+  }
+
+  private consentChanged(current: Loaded<D>): boolean {
+    return this.impact !== undefined && this.adapter.consent?.(this.record.draft as D, current)?.impact !== this.impact;
+  }
+
+  /** The reviewed impact no longer holds: the old confirmation is void and nothing is written until a new one. */
+  private renewReview(current: Loaded<D>): void {
+    const draft = this.record.draft as D;
+    const fresh = this.adapter.consent?.(draft, current);
+    if (!fresh || this.adapter.describe(draft, current).disabled) {
+      this.leaveReview();
+      this.status = "editing";
+      this.leftAt = (this.d.now ?? Date.now)();
+      this.banner = staleBanner();
+      return;
+    }
+    this.status = "review";
+    this.impact = fresh.impact;
+    this.review = { ...fresh.review, warnings: [staleBanner(), ...(fresh.review.warnings ?? [])], token: ++this.tokens };
+    this.askedAt = undefined;
+  }
+
+  /** The target was deleted or revoked: the draft is dropped, so nothing written from it can reach a later object of the same name. */
+  private lose(reason: string): void {
+    this.retired = true;
+    this.gone = reason;
+    this.status = "gone";
+    this.review = undefined;
+    this.conflict = undefined;
+    this.record.pending = false;
+    this.d.drafts.remove(this.record.id);
+  }
+
+  private unreadable(e: unknown): void {
+    this.fail(e, t("editor.shell.load_failed"));
+    this.unread = this.banner;
+    if (this.status === "loading") this.status = "failed";
   }
 
   private leaveReview(): void {
@@ -164,10 +219,14 @@ export class EditorSession<D = unknown> {
         if (this.status === "review" || this.status === "conflict") { this.leaveReview(); this.publish(); }
         return;
       case "editor.resolve": return this.resolve(message.how);
-      case "editor.discard":
-        if (!this.justLeft()) this.discard();
-        return;
+      case "editor.discard": return this.justLeft() ? undefined : this.requestDiscard();
       case "editor.close": return this.requestClose();
+      case "editor.retry":
+        if (this.status !== "failed") return;
+        this.status = "loading";
+        this.banner = undefined;
+        this.publish();
+        return this.refresh();
       case "editor.action": return this.act(message.id, message.arg);
     }
   }
@@ -181,7 +240,7 @@ export class EditorSession<D = unknown> {
   }
 
   private take(seq: number, base: number, raw: unknown): void {
-    if (this.status === "loading" || this.status === "gone") return;
+    if (this.status === "loading" || this.status === "failed" || this.status === "gone") return;
     // A change that cannot be taken must not stay on screen: a new revision puts the host's draft back on the page.
     if (this.status === "busy" || base !== this.rev || seq <= this.record.seq) { this.rev++; this.publish(); return; }
     this.record.seq = seq;
@@ -215,7 +274,7 @@ export class EditorSession<D = unknown> {
     if (this.status !== (confirmed ? "review" : "editing") || this.refused || !this.loaded || this.record.draft === undefined) return;
     const draft = this.record.draft as D;
     if (this.adapter.describe(draft, this.loaded).disabled) return;
-    const key = `${this.adapter.kind}:${(this.adapter.lockKey ?? this.adapter.identity).call(this.adapter, this.record.target)}`;
+    const key = this.adapter.resourceKey?.(this.record.target) ?? `${this.adapter.kind}:${this.adapter.identity(this.record.target)}`;
     if (this.d.locks.has(key)) { this.banner = { tone: "warn", title: t("editor.shell.already_saving") }; this.publish(); return; }
     this.d.locks.add(key);
     // A read still under way started before this write.
@@ -226,7 +285,7 @@ export class EditorSession<D = unknown> {
     this.publish();
     try {
       const current = await this.adapter.load(this.record.target);
-      if ("gone" in current) { this.status = "gone"; this.gone = current.gone; return; }
+      if ("gone" in current) { this.lose(current.gone); return; }
       if (current.revision !== this.record.revision) {
         this.conflict = { current, rows: this.adapter.compare?.(current, draft) ?? [] };
         this.review = undefined;
@@ -234,6 +293,7 @@ export class EditorSession<D = unknown> {
         return;
       }
       this.loaded = current;
+      if (confirmed && this.consentChanged(current)) { this.renewReview(current); return; }
       const outcome = await runWithSurface(this.d.dialogs, () => this.adapter.submit({ target: this.record.target, draft, loaded: current, dialogs: this.d.dialogs, confirmed }));
       await this.apply(outcome);
     } catch (e) {
@@ -241,7 +301,7 @@ export class EditorSession<D = unknown> {
     } finally {
       this.d.locks.delete(key);
       if (this.retired) this.status = "gone";
-      else if (this.stale) await this.refresh();
+      else if (this.stale && this.d.drafts.has(this.record.id)) await this.refresh();
       this.stale = false;
       this.publish();
       this.d.settled?.();
@@ -258,6 +318,7 @@ export class EditorSession<D = unknown> {
       case "review":
         this.status = "review";
         this.review = { ...outcome.review, token: ++this.tokens };
+        this.impact = this.adapter.consent?.(this.record.draft as D, this.loaded as Loaded<D>)?.impact;
         return;
       case "errors":
         this.errors = outcome.errors ?? {};
@@ -266,9 +327,10 @@ export class EditorSession<D = unknown> {
       case "continue": {
         if (outcome.target) { this.record.target = outcome.target; this.record.identity = `${this.record.kind}|${this.adapter.identity(outcome.target)}`; }
         // Read the new baseline: what was written must not count as a conflict, and the rest stays in the draft.
-        const result = await this.load();
+        let result: LoadResult<D> | undefined;
+        try { result = await this.adapter.load(this.record.target); } catch (e) { this.unreadable(e); }
         this.status = "editing";
-        if (result !== undefined && "gone" in result) { this.status = "gone"; this.gone = result.gone; return; }
+        if (result !== undefined && "gone" in result) { this.lose(result.gone); return; }
         if (result) {
           this.loaded = result;
           this.record.title = result.title;
@@ -295,8 +357,14 @@ export class EditorSession<D = unknown> {
   }
 
   private async resolve(how: "reload" | "rebase"): Promise<void> {
-    if (this.status !== "conflict" || !this.conflict || !this.armed()) return;
+    if (this.status !== "conflict" || !this.conflict || !this.armed() || this.acting.has("resolve")) return;
     const { current } = this.conflict;
+    if (how === "reload" && !same(this.record.draft, current.draft)) {
+      this.acting.add("resolve");
+      const agreed = await this.d.dialogs.confirm(t("editor.shell.reload_title"), t("editor.shell.reload_note"), t("editor.shell.reload_confirm")).finally(() => this.acting.delete("resolve"));
+      // Saved values that moved while the question was open are compared again first.
+      if (!agreed || this.retired || this.status !== "conflict" || this.conflict?.current.revision !== current.revision) return;
+    }
     this.leaveReview();
     this.loaded = current;
     this.record.revision = current.revision;
@@ -305,7 +373,19 @@ export class EditorSession<D = unknown> {
     this.publish();
   }
 
-  private discard(): void {
+  /** The Discard button: an edited draft is lost only after saying so. */
+  private async requestDiscard(): Promise<void> {
+    if (this.status === "busy" || this.acting.has("discard")) return;
+    if (this.record.pending) {
+      this.acting.add("discard");
+      const agreed = await this.d.dialogs.confirm(t("editor.shell.discard_title", { title: this.record.title }), t("editor.shell.discard_note"), t("editor.shell.close_discard")).finally(() => this.acting.delete("discard"));
+      if (!agreed) return;
+    }
+    this.drop();
+  }
+
+  /** Discards without asking: the person has already answered. */
+  drop(): void {
     if (this.status === "busy") return;
     this.record.pending = false;
     this.d.drafts.remove(this.record.id);
@@ -319,9 +399,9 @@ export class EditorSession<D = unknown> {
     const choice = await this.d.dialogs.choose<"keep" | "discard">(t("editor.shell.close_title"), t("editor.shell.close_note"), [
       { label: t("editor.shell.close_keep"), description: t("editor.shell.close_keep_detail"), value: "keep" },
       { label: t("editor.shell.close_discard"), value: "discard" },
-    ], t("editor.shell.close_confirm"));
+    ], t("editor.shell.continue"));
     if (choice === "keep") this.d.close();
-    else if (choice === "discard") this.discard();
+    else if (choice === "discard") this.drop();
   }
 
   private async act(id: string, arg: string | undefined): Promise<void> {
@@ -337,7 +417,7 @@ export class EditorSession<D = unknown> {
       // An answer computed from a draft that has changed since would undo that change.
       if (result.draft !== undefined && this.record.draft === before && this.status === "editing") { this.setDraft(result.draft); this.refused = false; this.rev++; }
       if (result.reload) await this.refresh();
-      this.banner = result.banner ?? (result.reload ? this.banner : undefined);
+      this.banner = result.banner === null ? undefined : result.banner ?? (result.reload ? this.banner : undefined);
     } catch (e) {
       this.fail(e);
     } finally {
@@ -346,20 +426,11 @@ export class EditorSession<D = unknown> {
     this.publish();
   }
 
-  private async load(): Promise<Loaded<D> | { gone: string } | undefined> {
-    try {
-      return await this.adapter.load(this.record.target);
-    } catch (e) {
-      this.fail(e);
-      return undefined;
-    }
-  }
-
-  private fail(e: unknown): void {
+  private fail(e: unknown, title = t("editor.shell.failed")): void {
     const message = sanitizeDiagnostic(e instanceof Error ? e.message : t("common.request_failed"));
     this.d.log(`form editor ${this.adapter.kind}: ${message}`);
     if (this.status === "busy") this.status = "editing";
-    this.banner = { tone: "error", title: t("editor.shell.failed"), text: message };
+    this.banner = { tone: "error", title, text: message };
   }
 
   state(): EditorState {
@@ -380,7 +451,7 @@ export class EditorSession<D = unknown> {
       ...(this.conflict ? { conflict: { rows: this.conflict.rows } } : {}),
       primary: { label: description?.primary ?? t("editor.shell.save"), disabled: !description || description.disabled === true || this.refused || this.status !== "editing" },
       ...(description?.footnote !== undefined ? { footnote: description.footnote } : {}),
-      ...(this.focus !== undefined ? { focus: this.focus } : {}),
+      ...(this.focus !== undefined ? { focus: this.focus, focusSeq: this.focusSeq } : {}),
     };
   }
 

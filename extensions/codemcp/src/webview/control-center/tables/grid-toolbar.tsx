@@ -1,5 +1,5 @@
-// Search, filters, sort and column menu of a grid. Wide: search and filter chips in one row, the column menu at the end.
-// Narrow container (collapsed): search stays, everything else moves into one "Filters" disclosure.
+// Search, filters, sort and reset of a grid. Wide: search and filter chips in one row, reset at the end.
+// Narrow container (collapsed): search stays, filters and sort move into one "Filters" disclosure.
 import { type Column, type ReactTable, Subscribe } from "@tanstack/react-table";
 import { ListFilter, X } from "lucide-react";
 import * as React from "react";
@@ -13,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import type { DataTableFeatures } from "@/lib/data-table-features";
 import { t } from "@/lib/i18n";
 import type { GridRow } from "@/ui/presentation/blocks";
+import { FilterBar } from "../filter-bar";
 import type { GridPlan } from "./grid-model";
 
 type GridTable = ReactTable<DataTableFeatures, GridRow, unknown>;
@@ -81,22 +82,23 @@ export function GridToolbar({ table, plan, collapsed, label }: { table: GridTabl
 
   const reset = (): void => { table.resetColumnFilters(true); table.resetGlobalFilter(true); };
 
+  const search = plan.search ? (
+    <Subscribe source={table.atoms.globalFilter} selector={(g) => filterValueText(g)}>
+      {(value) => (
+        <Input
+          type="search"
+          aria-label={t("web.tables.grid_toolbar.search_the_loaded_rows_of", { label })}
+          placeholder={t("web.tables.grid_toolbar.search_loaded_rows")}
+          value={value}
+          onChange={(e) => table.setGlobalFilter(e.target.value)}
+        />
+      )}
+    </Subscribe>
+  ) : undefined;
+
   return (
-    <div data-slot="grid-toolbar" role="group" aria-label={t("web.tables.grid_toolbar.table_tools_for", { label })} className="flex w-full min-w-0 flex-wrap items-center gap-2">
-      {plan.search ? (
-        <Subscribe source={table.atoms.globalFilter} selector={(g) => filterValueText(g)}>
-          {(value) => (
-            <Input
-              type="search"
-              aria-label={t("web.tables.grid_toolbar.search_the_loaded_rows_of", { label })}
-              placeholder={t("web.tables.grid_toolbar.search_loaded_rows")}
-              value={value}
-              onChange={(e) => table.setGlobalFilter(e.target.value)}
-              className="min-w-0 flex-1 basis-40 @md:max-w-64"
-            />
-          )}
-        </Subscribe>
-      ) : null}
+    // Three or more filter chips beside the search and reset need the larger breakpoint.
+    <FilterBar slot="grid-toolbar" label={t("web.tables.grid_toolbar.table_tools_for", { label })} search={search} wide={!collapsed && selects.length >= 3}>
       {!collapsed ? selects.map((c) => <SelectFilter key={c.id} column={c} />) : null}
       {showDisclosure ? (
         <Popover>
@@ -118,12 +120,14 @@ export function GridToolbar({ table, plan, collapsed, label }: { table: GridTabl
       ) : null}
       <table.Subscribe selector={(s) => s.columnFilters.length > 0 || Boolean(s.globalFilter)}>
         {(filtered) => (filtered ? (
-          <Button type="button" variant="ghost" onClick={reset}>
-            <X aria-hidden="true" />
-            {t("web.tables.grid_toolbar.reset_filters")}
-          </Button>
+          <div className="cc-toolbar-end">
+            <Button type="button" variant="ghost" onClick={reset}>
+              <X aria-hidden="true" />
+              {t("web.tables.grid_toolbar.reset_filters")}
+            </Button>
+          </div>
         ) : null)}
       </table.Subscribe>
-    </div>
+    </FilterBar>
   );
 }

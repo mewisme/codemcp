@@ -5,7 +5,7 @@
 use super::cache::{CacheKey, Flight, MetaCache, Outcome, Snapshot};
 use super::endpoints::{
     AccountDef, EndpointDef, EndpointsDoc, FamilyId, MAX_ENDPOINTS, MAX_REFS, MAX_TEMPLATES,
-    ManualModel, PolicyDef, RefDef, TemplateDef,
+    ManualModel, PolicyDef, RefDef, TemplateDef, creation_id, revision,
 };
 use super::secrets::{Destination, SecretStore};
 use codemcp_agent_runtime::{
@@ -45,6 +45,18 @@ pub enum EndpointError {
     Conflict,
     /// A secret was typed for an address or protocol the profile no longer has.
     Moved,
+    /// The definition was changed since the writer read it.
+    Stale,
+}
+
+/// How a definition is written: as a new one, or over the one with the revision the writer read. A replacement never
+/// creates, so a deleted definition stays deleted.
+#[derive(Debug, Clone, Copy)]
+pub enum Write<'a> {
+    /// Refuses an id that exists.
+    Create,
+    /// Refuses a missing id and a definition that no longer has this revision.
+    Replace(&'a str),
 }
 
 fn invalid<T>(m: &str) -> Result<T, EndpointError> {
@@ -216,32 +228,48 @@ impl ModelEndpoints {
 
     /// Adds or replaces an endpoint. Credentials of accounts and headers that no longer exist are forgotten, and all
     /// of them when the destination or the protocol changes: a key is never sent somewhere it was not given for.
-    /// `create` refuses an existing id; `template` is recorded on a new profile as it is now.
+    /// `template` is recorded on a new profile as it is now.
     pub fn upsert(
         &self,
         def: EndpointDef,
-        create: bool,
+        write: Write<'_>,
         template: Option<&str>,
     ) -> Result<(), EndpointError> {
         let mut def = def.validated().map_err(EndpointError::Invalid)?;
         let _edit = lock(&self.edit);
         let mut doc = self.doc();
         let old = doc.endpoint(&def.id).cloned();
-        def.template = match (&old, template) {
-            (Some(_), _) if create => return invalid("a profile with this id already exists"),
-            (Some(o), _) => o.template.clone(),
-            (None, None) => None,
-            (None, Some(id)) => {
-                let Some(t) = TemplateDef::builtin(id)
-                    .or_else(|| doc.templates.iter().find(|t| t.id == id).cloned())
-                else {
-                    return invalid("no such gateway template");
-                };
-                if t.base_url != def.base_url || t.family != def.family {
-                    return invalid("the profile does not match its gateway template");
+        def.template = match (&old, write) {
+            (Some(_), Write::Create) => return invalid("a profile with this id already exists"),
+            (Some(o), Write::Replace(seen)) => {
+                if revision(o) != seen {
+                    return Err(EndpointError::Stale);
                 }
-                Some(t)
+                o.template.clone()
             }
+            (None, Write::Replace(_)) => return invalid("no such endpoint"),
+            (None, Write::Create) => match template {
+                None => None,
+                Some(id) => {
+                    let Some(t) = TemplateDef::builtin(id)
+                        .or_else(|| doc.templates.iter().find(|t| t.id == id).cloned())
+                    else {
+                        return invalid("no such gateway template");
+                    };
+                    if t.base_url != def.base_url || t.family != def.family {
+                        return invalid("the profile does not match its gateway template");
+                    }
+                    // A copy of the address, not the gateway template itself.
+                    Some(TemplateDef {
+                        creation_id: String::new(),
+                        ..t
+                    })
+                }
+            },
+        };
+        def.creation_id = match &old {
+            Some(o) => o.creation_id.clone(),
+            None => creation_id().ok_or(EndpointError::Storage)?,
         };
         match doc.endpoints.iter_mut().find(|e| e.id == def.id) {
             Some(slot) => *slot = def.clone(),
@@ -267,15 +295,26 @@ impl ModelEndpoints {
         Ok(())
     }
 
-    /// Removes an endpoint, its credentials and the routing entries that named it.
-    pub fn remove(&self, id: &str) -> Result<(), EndpointError> {
+    /// Removes an endpoint, its credentials and the routing entries that named it. `seen` is the revision the writer
+    /// read and `routing` the routing revision its removal preview showed, when it says.
+    pub fn remove(
+        &self,
+        id: &str,
+        seen: Option<&str>,
+        routing: Option<u64>,
+    ) -> Result<(), EndpointError> {
         let _edit = lock(&self.edit);
         let mut doc = self.doc();
-        let before = doc.endpoints.len();
-        doc.endpoints.retain(|e| e.id != id);
-        if doc.endpoints.len() == before {
-            return invalid("no such endpoint");
+        if routing.is_some_and(|r| r != doc.revision) {
+            return Err(EndpointError::Conflict);
         }
+        let Some(at) = doc.endpoints.iter().position(|e| e.id == id) else {
+            return invalid("no such endpoint");
+        };
+        if seen.is_some_and(|r| revision(&doc.endpoints[at]) != r) {
+            return Err(EndpointError::Stale);
+        }
+        doc.endpoints.remove(at);
         for refs in doc.policy.workloads.values_mut() {
             refs.retain(|r| r.endpoint != id);
         }
@@ -306,34 +345,48 @@ impl ModelEndpoints {
     }
 
     /// Adds or replaces a gateway template. Profiles made from it keep what they copied.
-    pub fn upsert_template(&self, t: TemplateDef, create: bool) -> Result<(), EndpointError> {
-        let t = t.validated().map_err(EndpointError::Invalid)?;
+    pub fn upsert_template(&self, t: TemplateDef, write: Write<'_>) -> Result<(), EndpointError> {
+        let mut t = t.validated().map_err(EndpointError::Invalid)?;
         if TemplateDef::builtin(&t.id).is_some() {
             return invalid("that id belongs to a built-in provider");
         }
         let _edit = lock(&self.edit);
         let mut doc = self.doc();
-        match doc.templates.iter().position(|o| o.id == t.id) {
-            Some(_) if create => return invalid("a gateway with this id already exists"),
-            Some(at) => doc.templates[at] = t,
-            None if doc.templates.len() >= MAX_TEMPLATES => return invalid("too many gateways"),
-            None => doc.templates.push(t),
+        match (doc.templates.iter().position(|o| o.id == t.id), write) {
+            (Some(_), Write::Create) => return invalid("a gateway with this id already exists"),
+            (Some(at), Write::Replace(seen)) => {
+                if revision(&doc.templates[at]) != seen {
+                    return Err(EndpointError::Stale);
+                }
+                t.creation_id.clone_from(&doc.templates[at].creation_id);
+                doc.templates[at] = t;
+            }
+            (None, Write::Replace(_)) => return invalid("no such gateway template"),
+            (None, Write::Create) if doc.templates.len() >= MAX_TEMPLATES => {
+                return invalid("too many gateways");
+            }
+            (None, Write::Create) => {
+                t.creation_id = creation_id().ok_or(EndpointError::Storage)?;
+                doc.templates.push(t);
+            }
         }
         self.commit(doc)
     }
 
-    /// Removes a saved gateway template.
-    pub fn remove_template(&self, id: &str) -> Result<(), EndpointError> {
+    /// Removes a saved gateway template. `seen` is the revision the writer read, when it says.
+    pub fn remove_template(&self, id: &str, seen: Option<&str>) -> Result<(), EndpointError> {
         if TemplateDef::builtin(id).is_some() {
             return invalid("a built-in provider cannot be removed");
         }
         let _edit = lock(&self.edit);
         let mut doc = self.doc();
-        let before = doc.templates.len();
-        doc.templates.retain(|t| t.id != id);
-        if doc.templates.len() == before {
+        let Some(at) = doc.templates.iter().position(|t| t.id == id) else {
             return invalid("no such gateway template");
+        };
+        if seen.is_some_and(|r| revision(&doc.templates[at]) != r) {
+            return Err(EndpointError::Stale);
         }
+        doc.templates.remove(at);
         self.commit(doc)
     }
 
@@ -825,6 +878,15 @@ impl ModelEndpoints {
         }
     }
 
+    /// Creates the endpoint, or replaces it as it is now (tests that are not about concurrent writers).
+    #[cfg(test)]
+    pub fn put(&self, def: EndpointDef) -> Result<(), EndpointError> {
+        match self.find(&def.id) {
+            Ok(old) => self.upsert(def, Write::Replace(&revision(&old)), None),
+            Err(_) => self.upsert(def, Write::Create, None),
+        }
+    }
+
     /// The pool of an endpoint (tests look at its health).
     #[cfg(test)]
     pub fn pool(&self, id: &str) -> Option<KeyPool> {
@@ -851,7 +913,229 @@ mod tests {
     }
 
     fn upsert(s: &ModelEndpoints, d: EndpointDef) -> Result<(), EndpointError> {
-        s.upsert(d, false, None)
+        s.put(d)
+    }
+
+    /// The document as it is on disk.
+    fn stored(dir: &Path) -> EndpointsDoc {
+        EndpointsDoc::load(&dir.join("endpoints.json"))
+    }
+
+    fn main_revision(s: &ModelEndpoints) -> String {
+        revision(&s.find("main").unwrap())
+    }
+
+    /// One writer's change to the definition it read: the profile editor renames, the model editor sets a context.
+    fn rename(mut d: EndpointDef) -> EndpointDef {
+        d.label = "Changed".to_owned();
+        d
+    }
+
+    fn set_context(mut d: EndpointDef) -> EndpointDef {
+        d.models[1].context_window = Some(64_000);
+        d
+    }
+
+    #[test]
+    fn a_stale_save_is_refused_in_both_orders_and_both_changes_survive_the_reread() {
+        type Change = fn(EndpointDef) -> EndpointDef;
+        let orders: [(&str, Change, Change); 2] = [
+            ("profile-first", rename, set_context),
+            ("model-first", set_context, rename),
+        ];
+        for (name, first, second) in orders {
+            let (s, dir) = state(name);
+            upsert(&s, def("Main")).unwrap();
+            let read = s.find("main").unwrap();
+            let seen = revision(&read);
+            s.upsert(first(read.clone()), Write::Replace(&seen), None)
+                .unwrap();
+            let after_first = stored(&dir);
+            assert_eq!(
+                s.upsert(second(read), Write::Replace(&seen), None),
+                Err(EndpointError::Stale)
+            );
+            assert_eq!(stored(&dir), after_first, "{name}: nothing was overwritten");
+            let fresh = s.find("main").unwrap();
+            let seen = revision(&fresh);
+            s.upsert(second(fresh), Write::Replace(&seen), None)
+                .unwrap();
+            let end = stored(&dir);
+            assert_eq!(end.endpoints[0].label, "Changed", "{name}");
+            assert_eq!(
+                end.endpoints[0].models[1].context_window,
+                Some(64_000),
+                "{name}"
+            );
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    #[test]
+    fn a_save_after_the_delete_does_not_bring_the_endpoint_back() {
+        let (s, dir) = state("deleted");
+        upsert(&s, def("Main")).unwrap();
+        let seen = main_revision(&s);
+        s.remove("main", None, None).unwrap();
+        assert_eq!(
+            s.upsert(def("Changed"), Write::Replace(&seen), None),
+            Err(EndpointError::Invalid("no such endpoint".to_owned()))
+        );
+        assert!(stored(&dir).endpoints.is_empty());
+        // Neither does a secret typed before the delete.
+        assert!(set_key(&s, "main", "a", "k").is_err());
+        assert!(set_header(&s, "x-org", "v").is_err());
+        assert!(s.clear_credential("main", "a").is_err());
+        assert!(s.clear_header("main", "x-org").is_err());
+        assert!(stored(&dir).endpoints.is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_delete_of_a_definition_changed_meanwhile_is_refused() {
+        let (s, dir) = state("stale-remove");
+        upsert(&s, def("Main")).unwrap();
+        let seen = main_revision(&s);
+        upsert(&s, def("Changed")).unwrap();
+        assert_eq!(
+            s.remove("main", Some(&seen), None),
+            Err(EndpointError::Stale)
+        );
+        assert_eq!(stored(&dir).endpoints[0].label, "Changed");
+        s.remove("main", Some(&main_revision(&s)), None).unwrap();
+        assert!(stored(&dir).endpoints.is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_definition_made_again_with_the_same_fields_is_not_the_one_that_was_read() {
+        let (s, dir) = state("recreated");
+        let template = TemplateDef {
+            id: "lab".to_owned(),
+            label: "Lab".to_owned(),
+            family: FamilyId::OpenAiChat,
+            base_url: "https://lab.example/v1".to_owned(),
+            creation_id: String::new(),
+        };
+        upsert(&s, def("Main")).unwrap();
+        s.upsert_template(template.clone(), Write::Create).unwrap();
+        let seen = main_revision(&s);
+        let seen_template = revision(&stored(&dir).templates[0]);
+        s.remove("main", None, None).unwrap();
+        s.remove_template("lab", None).unwrap();
+        upsert(&s, def("Main")).unwrap();
+        s.upsert_template(template.clone(), Write::Create).unwrap();
+        assert_eq!(
+            s.upsert(def("Changed"), Write::Replace(&seen), None),
+            Err(EndpointError::Stale)
+        );
+        assert_eq!(
+            s.remove("main", Some(&seen), None),
+            Err(EndpointError::Stale)
+        );
+        assert_eq!(
+            s.upsert_template(template.clone(), Write::Replace(&seen_template)),
+            Err(EndpointError::Stale)
+        );
+        assert_eq!(
+            s.remove_template("lab", Some(&seen_template)),
+            Err(EndpointError::Stale)
+        );
+        // A replacement keeps the id it was made with, whatever the writer sent, and so does a restart.
+        let made = stored(&dir);
+        assert!(!made.endpoints[0].creation_id.is_empty());
+        assert!(!made.templates[0].creation_id.is_empty());
+        upsert(&s, def("Changed")).unwrap();
+        s.upsert_template(template, Write::Replace(&revision(&made.templates[0])))
+            .unwrap();
+        let reopened = ModelEndpoints::open(&dir).doc();
+        assert_eq!(
+            reopened.endpoints[0].creation_id,
+            made.endpoints[0].creation_id
+        );
+        assert_eq!(
+            reopened.templates[0].creation_id,
+            made.templates[0].creation_id
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn templates_follow_the_same_rule() {
+        let (s, dir) = state("template-revision");
+        let template = |label: &str| TemplateDef {
+            id: "lab".to_owned(),
+            label: label.to_owned(),
+            family: FamilyId::OpenAiChat,
+            base_url: "https://lab.example/v1".to_owned(),
+            creation_id: String::new(),
+        };
+        s.upsert_template(template("Lab"), Write::Create).unwrap();
+        let seen = revision(&stored(&dir).templates[0]);
+        s.upsert_template(template("Second"), Write::Replace(&seen))
+            .unwrap();
+        assert_eq!(
+            s.upsert_template(template("Third"), Write::Replace(&seen)),
+            Err(EndpointError::Stale)
+        );
+        assert_eq!(
+            s.remove_template("lab", Some(&seen)),
+            Err(EndpointError::Stale)
+        );
+        assert_eq!(stored(&dir).templates[0].label, "Second");
+        s.remove_template("lab", None).unwrap();
+        assert!(
+            s.upsert_template(template("Third"), Write::Replace(&seen))
+                .is_err()
+        );
+        assert!(stored(&dir).templates.is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn of_concurrent_writers_of_one_revision_exactly_one_wins_and_retries_lose_nothing() {
+        const WRITERS: usize = 8;
+        let (s, dir) = state("concurrent");
+        upsert(&s, def("Main")).unwrap();
+        let read = s.find("main").unwrap();
+        let seen = revision(&read);
+        let start = std::sync::Barrier::new(WRITERS);
+        let add = |mut d: EndpointDef, i: usize| {
+            d.models
+                .push(serde_json::from_value(json!({"id": format!("added-{i}")})).unwrap());
+            d
+        };
+        let won: Vec<bool> = std::thread::scope(|scope| {
+            let writers: Vec<_> = (0..WRITERS)
+                .map(|i| {
+                    let (s, read, seen, start) = (&s, &read, &seen, &start);
+                    scope.spawn(move || {
+                        start.wait();
+                        let first = s.upsert(add(read.clone(), i), Write::Replace(seen), None);
+                        let won = first.is_ok();
+                        let mut result = first;
+                        while result == Err(EndpointError::Stale) {
+                            let fresh = s.find("main").unwrap();
+                            let seen = revision(&fresh);
+                            result = s.upsert(add(fresh, i), Write::Replace(&seen), None);
+                        }
+                        result.unwrap();
+                        won
+                    })
+                })
+                .collect();
+            // Credentials are written while the definitions change; the accounts stay, so none is refused.
+            set_key(&s, "main", "a", "k").unwrap();
+            set_header(&s, "x-org", "v").unwrap();
+            writers.into_iter().map(|w| w.join().unwrap()).collect()
+        });
+        assert_eq!(won.iter().filter(|w| **w).count(), 1);
+        let models = &stored(&dir).endpoints[0].models;
+        for i in 0..WRITERS {
+            assert!(models.iter().any(|m| m.id == format!("added-{i}")), "{i}");
+        }
+        assert!(s.secrets.has_key(&s.find("main").unwrap(), "a"));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     fn state(name: &str) -> (ModelEndpoints, PathBuf) {
@@ -969,12 +1253,12 @@ mod tests {
         )
         .unwrap();
         assert!(s.routable());
-        s.remove("main").unwrap();
+        s.remove("main", None, None).unwrap();
         assert!(s.doc().policy.workloads.is_empty());
         assert!(!s.secrets.has_key(&def("Main"), "a"));
         assert!(!s.routable());
         assert_eq!(
-            s.remove("main"),
+            s.remove("main", None, None),
             Err(EndpointError::Invalid("no such endpoint".to_owned()))
         );
         // The change was stored.

@@ -4,17 +4,21 @@ import { ProtocolError, sanitizeDiagnostic } from "@codemcp/protocol";
 import { t } from "../../../i18n.js";
 import { urlHasSecret } from "../../../workspace/capabilities/secrets.js";
 import { MAX_REDIRECT_LENGTH, MAX_REDIRECTS, parseRedirectUris } from "../../oauth-flow.js";
-import { parseClientList, parseCreatedClient, type CreatedClient, type OAuthClient } from "../../oauth.js";
+import { parseClientList, parseCreatedClient, parseOAuthStatus, type CreatedClient, type OAuthClient } from "../../oauth.js";
 import { shown } from "../../oauth-consent.js";
-import type { EditorAdapter, Loaded } from "../adapter.js";
+import { clientSetupOf, type ClientSetup } from "../../presentation/oauth-page.js";
+import type { EditorAdapter, Loaded, Outcome } from "../adapter.js";
+import type { EditorBanner } from "../protocol.js";
 
 export interface OAuthClientDraft { name: string; uris: string[] }
-export interface OAuthClientData { maxUris: number }
+export interface OAuthClientData { maxUris: number; setup?: ClientSetup }
 
 export interface OAuthClientEditorDeps {
   gateway(method: string, payload: Record<string, unknown>): Promise<Record<string, unknown>>;
   /** Fetches the client list the Control Center shows. */
   refresh(): Promise<void>;
+  /** Shows where OAuth is turned on; the editor tab and its draft stay. */
+  openSetup(): void;
 }
 
 const HOME = { route: "authentication", tab: "ids" } as const;
@@ -40,17 +44,32 @@ export function createOAuthClientAdapter(d: OAuthClientEditorDeps): EditorAdapte
     return list.clients;
   };
 
+  /** What the gateway says now; `undefined` when it cannot be read, which blocks nothing: the create itself answers. */
+  const setupNow = async (): Promise<{ setup: ClientSetup | undefined } | undefined> => {
+    try {
+      const status = parseOAuthStatus(await d.gateway("oauth.status", {}));
+      return status ? { setup: clientSetupOf(status) } : undefined;
+    } catch { return undefined; }
+  };
+  const notRunning = (): EditorBanner => ({ tone: "warn", title: t("editor.oauth_client.not_running_title"), text: t("editor.oauth_client.not_running_recovery") });
+  // `UnsupportedCapability` below: the gateway has no running OAuth server, so nothing was written. `continue` keeps the draft and
+  // reloads, which shows how to get it running.
+  /** The form's setup notice already says it when the status can be read; only otherwise does the banner have to. */
+  const refused = async (draft: OAuthClientDraft): Promise<Outcome<OAuthClientDraft>> =>
+    (await setupNow())?.setup !== undefined ? { type: "continue", draft } : { type: "continue", draft, banner: notRunning() };
+
   return {
     kind: "oauth-client",
     home: HOME,
     identity: () => "new",
 
     async load(): Promise<Loaded<OAuthClientDraft>> {
+      const setup = (await setupNow())?.setup;
       return {
         draft: { name: "", uris: [""] },
         // Nothing is overwritten by a create.
         revision: "new",
-        data: { maxUris: MAX_REDIRECTS } satisfies OAuthClientData,
+        data: { maxUris: MAX_REDIRECTS, ...(setup !== undefined ? { setup } : {}) } satisfies OAuthClientData,
         title: t("editor.oauth_client.title"),
         crumb: t("editor.oauth_client.crumb"),
       };
@@ -96,6 +115,7 @@ export function createOAuthClientAdapter(d: OAuthClientEditorDeps): EditorAdapte
         }
         before = new Set(existing.map((c) => c.clientId));
       } catch (e) {
+        if (e instanceof ProtocolError && e.code === "UnsupportedCapability") return refused(draft);
         return { type: "errors", banner: { tone: "error", title: t("editor.oauth_client.check_failed"), text: sanitizeDiagnostic(e instanceof Error ? e.message : t("common.request_failed")) } };
       }
       if (!confirmed) {
@@ -122,6 +142,7 @@ export function createOAuthClientAdapter(d: OAuthClientEditorDeps): EditorAdapte
         created = parseCreatedClient(await d.gateway("oauth.clientCreate", { name, redirectUris: uris }));
       } catch (e) {
         // The gateway's own refusal: nothing was created.
+        if (e instanceof ProtocolError && e.code === "UnsupportedCapability") return refused(draft);
         if (e instanceof ProtocolError && e.code === "InvalidRequest") throw e;
         unknown.push(attempt);
         return { type: "errors", banner: { tone: "warn", title: t("editor.oauth_client.unknown_outcome"), text: `${t("editor.oauth_client.unknown_outcome_detail")} ${sanitizeDiagnostic(e instanceof Error ? e.message : t("common.request_failed"))}` } };
@@ -137,7 +158,16 @@ export function createOAuthClientAdapter(d: OAuthClientEditorDeps): EditorAdapte
       );
       // The client exists whatever the list says.
       await d.refresh().catch(() => undefined);
-      return { type: "done", focus: HOME };
+      return { type: "done", focus: { ...HOME, id: created.client.clientId } };
+    },
+
+    async action(id) {
+      if (id === "setup") { d.openSetup(); return undefined; }
+      if (id !== "recheck") return undefined;
+      const now = await setupNow();
+      // No reload: it would drop the hint of a setup that may still be needed.
+      if (!now) return { banner: { tone: "warn", title: t("editor.oauth_client.status_unknown") } };
+      return { reload: true, banner: now.setup === undefined ? { tone: "ok", title: t("editor.oauth_client.running_now") } : null };
     },
   };
 }

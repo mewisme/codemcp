@@ -9,7 +9,7 @@ describe("wire text", () => {
     const c = { key: "web.signed_in_ok", params: { site: "ChatGPT" }, detail: "ChatGPT is signed in (server-proven)" };
     expect(codedText(c)).toBe("ChatGPT is signed in (server-proven)");
     setLanguage("vi");
-    expect(codedText(c)).toBe("ChatGPT đã đăng nhập (đã được máy chủ xác nhận)");
+    expect(codedText(c)).toBe("ChatGPT đã đăng nhập (đã được server xác nhận)");
     expect(codedText({ key: "web.from_the_future", params: {}, detail: "sent by a newer gateway" })).toBe("sent by a newer gateway");
     expect(codedText({ key: "", params: {}, detail: "an earlier gateway" })).toBe("an earlier gateway");
   });

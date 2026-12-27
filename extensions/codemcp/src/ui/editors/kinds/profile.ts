@@ -3,10 +3,11 @@
 import { t } from "../../../i18n.js";
 import { FAMILY_LABEL, MAX_ENDPOINTS, validateBaseUrl, validateSecret, validateWholeNumber, type Endpoint, type Family } from "../../backends.js";
 import type { BackendsFlowDeps } from "../../backends-flow.js";
-import { createProfile, keyedAccounts, normalizedUrl, providersOf, updateProfile } from "../../profile-flow.js";
+import { createProfile, keyedAccounts, keyedHeaders, normalizedUrl, providersOf, updateProfile } from "../../profile-flow.js";
 import { shown } from "../../oauth-consent.js";
-import type { EditorAdapter, SubmitContext, Outcome } from "../adapter.js";
-import type { ReviewRow } from "../protocol.js";
+import { endpointKey } from "../../resource-lock.js";
+import type { EditorAdapter, Loaded, SubmitContext, Outcome } from "../adapter.js";
+import type { ReviewModel, ReviewRow } from "../protocol.js";
 import { textFields } from "./gateway.js";
 
 /** `templateId` is the provider of a new profile; `baseUrl` and `timeoutSeconds` belong to an existing one. */
@@ -29,6 +30,8 @@ const rows = (saved: ProfileFormDraft, draft: ProfileFormDraft): ReviewRow[] => 
 export interface ProfileAdapterDeps extends BackendsFlowDeps {
   /** Opens a new gateway editor that hands what it saves back to the draft `origin`. */
   openGateway(origin: string): Promise<void>;
+  /** Calls `listener` when the endpoint list changed. */
+  watch?(listener: () => void): { dispose(): void };
 }
 
 export function createProfileAdapter(d: ProfileAdapterDeps): EditorAdapter<ProfileFormDraft> {
@@ -37,52 +40,69 @@ export function createProfileAdapter(d: ProfileAdapterDeps): EditorAdapter<Profi
     const provider = data.providers.find((p) => p.id === draft.templateId);
     if (!provider) return { type: "errors", errors: { templateId: t("ui.profile_flow.that_provider_no_longer_exists") } };
     if ((d.state().endpoints?.endpoints.length ?? 0) >= MAX_ENDPOINTS) return { type: "errors", banner: { tone: "error", title: t("ui.backends_flow.there_are_too_many_endpoints") } };
+    // A gateway of your own may work without a key; a preset provider never does.
+    const keyless = provider.builtIn ? false : await dialogs.choose<boolean>(t("editor.profile.key_choice_title", { provider: shown(provider.label, 60) }), t("editor.profile.key_choice_note", { address: shown(provider.baseUrl, 200) }), [
+      { label: t("editor.profile.create_with_key"), value: false },
+      { label: t("editor.profile.create_without_key"), description: t("editor.profile.create_without_key_detail"), value: true },
+    ], t("editor.profile.continue"));
+    if (keyless === undefined) return { type: "cancelled" };
     // The destination is part of the question: the key is typed for exactly what the dialog names.
-    const key = await dialogs.input({
+    const key = keyless ? "" : await dialogs.input({
       title: t("ui.profile_flow.api_key_of_provider", { provider: shown(provider.label, 60) }),
-      prompt: `${t("editor.profile.key_goes_to", { address: shown(provider.baseUrl, 200), protocol: provider.familyLabel })} ${provider.builtIn ? t("ui.backends_flow.it_is_kept_in_the_editor_s_secret_storage_and_never_shown_again") : t("ui.profile_flow.leave_empty_to_add_the_key_later")}`,
+      prompt: `${t("editor.profile.key_goes_to", { address: shown(provider.baseUrl, 200), protocol: provider.familyLabel })} ${t("ui.backends_flow.it_is_kept_in_the_editor_s_secret_storage_and_never_shown_again")}`,
       password: true,
-      validate: (v) => (v.trim() === "" && !provider.builtIn ? undefined : validateSecret(v)),
+      validate: validateSecret,
     });
     if (key === undefined) return { type: "cancelled" };
     const id = await createProfile(d, { templateId: provider.id, name: draft.name, key, family: provider.family, baseUrl: provider.baseUrl });
     if (id === undefined) return { type: "errors", banner: { tone: "error", title: t("editor.profile.not_created"), text: t("editor.profile.not_created_detail") } };
-    return { type: "done", created: id, focus: { route: "backends", tab: target.backend === undefined ? `open:${id}` : `from:${target.backend}:back` } };
+    return { type: "done", created: id, focus: { route: "backends", tab: target.backend === undefined ? `open:${id}` : `from:${target.backend}:back`, id } };
+  }
+
+  /** What moving a profile to another address takes with it; `undefined` when nothing needs a confirmation. */
+  function consent(draft: ProfileFormDraft, loaded: Loaded<ProfileFormDraft>): { impact: string; review: ReviewModel } | undefined {
+    const data = loaded.data as ProfilePageData;
+    const next = { ...draft, name: draft.name.trim(), baseUrl: draft.baseUrl.trim() };
+    if (data.mode !== "edit" || validateBaseUrl(next.baseUrl) !== undefined || normalizedUrl(next.baseUrl) === normalizedUrl(loaded.draft.baseUrl)) return undefined;
+    const lost = [
+      ...(data.keys.length > 0 ? [t("editor.profile.keys_asked_again", { names: data.keys.join(", ") })] : []),
+      ...(data.headers.length > 0 ? [t("editor.profile.header_values_removed", { names: data.headers.join(", ") })] : []),
+    ];
+    const review: ReviewModel = {
+      title: t("ui.profile_flow.move_the_profile_to_a_new_address_question"),
+      note: t("ui.profile_flow.its_keys_are_removed_and_you_enter_them_again", { address: shown(next.baseUrl, 200) }),
+      rows: rows(loaded.draft, next),
+      ...(lost.length > 0 ? { warnings: lost.map((title) => ({ tone: "warn" as const, title })) } : {}),
+      confirmLabel: t("ui.profile_flow.change_address_and_remove_keys"),
+    };
+    return { impact: JSON.stringify(review), review };
   }
 
   async function edit({ target, draft, loaded, confirmed }: SubmitContext<ProfileFormDraft>): Promise<Outcome<ProfileFormDraft>> {
     const e = d.state().endpoints?.endpoints.find((x) => x.id === target.id);
-    if (!e) return { type: "errors", banner: { tone: "error", title: t("ui.backends_flow.that_endpoint_no_longer_exists") } };
-    const data = loaded.data as Extract<ProfilePageData, { mode: "edit" }>;
+    const gone = { type: "errors", banner: { tone: "error", title: t("ui.backends_flow.that_endpoint_no_longer_exists") } } as const;
+    if (!e) return gone;
     const next = { ...draft, name: draft.name.trim(), baseUrl: draft.baseUrl.trim() };
     const moved = normalizedUrl(next.baseUrl) !== normalizedUrl(e.baseUrl);
     const timeoutMs = next.timeoutSeconds.trim() === secondsOf(e) ? e.timeoutMs : Number(next.timeoutSeconds.trim()) * 1000;
-    const done: Outcome<ProfileFormDraft> = { type: "done", focus: { route: "backends", tab: `open:${e.id}` } };
+    const done: Outcome<ProfileFormDraft> = { type: "done", focus: { route: "backends", tab: `open:${e.id}`, id: e.id } };
     if (!moved && next.name === e.label && timeoutMs === e.timeoutMs) return done;
-    if (moved && !confirmed) {
-      const lost = [
-        ...(data.keys.length > 0 ? [t("editor.profile.keys_asked_again", { names: data.keys.join(", ") })] : []),
-        ...(data.headers.length > 0 ? [t("editor.profile.header_values_removed", { names: data.headers.join(", ") })] : []),
-      ];
-      return {
-        type: "review",
-        review: {
-          title: t("ui.profile_flow.move_the_profile_to_a_new_address_question"),
-          note: t("ui.profile_flow.its_keys_are_removed_and_you_enter_them_again", { address: shown(next.baseUrl, 200) }),
-          rows: rows(loaded.draft, next),
-          ...(lost.length > 0 ? { warnings: lost.map((title) => ({ tone: "warn" as const, title })) } : {}),
-          confirmLabel: t("ui.profile_flow.change_address_and_remove_keys"),
-        },
-      };
-    }
-    if (!(await updateProfile(d, e.id, { label: next.name, baseUrl: moved ? next.baseUrl : e.baseUrl, timeoutMs }))) return { type: "errors", banner: { tone: "error", title: t("ui.profile_flow.the_profile_was_not_changed") } };
-    return done;
+    const asked = confirmed ? undefined : consent(draft, loaded);
+    if (asked) return { type: "review", review: asked.review };
+    const data = loaded.data as Extract<ProfilePageData, { mode: "edit" }>;
+    const outcome = await updateProfile(d, e.id, { label: next.name, baseUrl: moved ? next.baseUrl : e.baseUrl, timeoutMs }, { creationId: e.creationId, label: e.label, baseUrl: e.baseUrl, timeoutMs: e.timeoutMs, keys: data.keys, headers: data.headers });
+    if (outcome === "saved") return done;
+    if (outcome === "gone") return gone;
+    return { type: "errors", banner: outcome === "conflict" ? { tone: "warn", title: t("ui.backends_flow.changed_elsewhere") } : { tone: "error", title: t("ui.profile_flow.the_profile_was_not_changed") } };
   }
 
   return {
     kind: "profile",
+    consent,
+    ...(d.watch ? { watch: d.watch } : {}),
     home: { route: "backends", tab: "endpoints" },
     identity: (target) => target.id ?? "new",
+    resourceKey: (target) => (target.id === undefined ? "profile:new" : endpointKey(target.id)),
     async load(target) {
       await d.refresh();
       const state = d.state().endpoints;
@@ -101,12 +121,12 @@ export function createProfileAdapter(d: ProfileAdapterDeps): EditorAdapter<Profi
         provider: e.template?.label ?? t("presentation.endpoints_page.no_saved_provider"),
         familyLabel: FAMILY_LABEL(e.family),
         keys: keyedAccounts(d, e),
-        headers: e.headers.filter((h) => h.hasSecret).map((h) => h.name),
+        headers: keyedHeaders(d, e),
       };
       return {
         draft: { templateId: "", name: e.label, baseUrl: e.baseUrl, timeoutSeconds: secondsOf(e) },
         data,
-        revision: JSON.stringify([e.label, e.family, e.baseUrl, e.timeoutMs]),
+        revision: JSON.stringify([e.creationId, e.label, e.family, e.baseUrl, e.timeoutMs]),
         title: shown(e.label !== "" ? e.label : e.id, 80),
         crumb,
       };

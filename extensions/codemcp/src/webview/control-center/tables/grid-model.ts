@@ -214,6 +214,13 @@ export function summarizeRows(loaded: number, matching: number, pageIndex: numbe
 }
 
 /** The last page that exists, for a table whose rows shrank under the page the person was on. */
+/** Where a row the host asks for is: its page among the rows that pass the filters, hidden by them, or not in this table. */
+export function placeRow(all: readonly { id: string }[], shown: readonly { id: string }[], id: string, pageSize: number): { page: number } | "filtered" | undefined {
+  const at = shown.findIndex((r) => r.id === id);
+  if (at >= 0) return { page: Math.floor(at / pageSize) };
+  return all.some((r) => r.id === id) ? "filtered" : undefined;
+}
+
 export function clampPageIndex(pageIndex: number, matching: number, pageSize: number): number {
   const last = Math.max(0, Math.ceil(matching / pageSize) - 1);
   return Math.min(Math.max(0, pageIndex), last);

@@ -10,7 +10,8 @@ import type { Button } from "./actions.js";
 import { plain } from "./copy.js";
 
 export type TokenFilter = TokenStatus | "all";
-export type TokensView = { filter: TokenFilter };
+/** `saved` is the token a form editor just saved; `show` lists it once although the person's filter leaves it out. */
+export type TokensView = { filter: TokenFilter; saved?: { id: string; show?: true } | undefined };
 export const freshTokensView = (): TokensView => ({ filter: "all" });
 export const isTokenFilter = (v: unknown): v is TokenFilter => v === "all" || (TOKEN_STATUSES as readonly unknown[]).includes(v);
 
@@ -94,7 +95,8 @@ export function tokensBlocks(st: UiState, view: TokensView): Block[] {
   if (list.storageError !== null) {
     return [...failed, { t: "banner", tone: "error", icon: "error", title: t("presentation.tokens.token_store_is_damaged"), text: plain(`${t("presentation.tokens.every_token_is_refused")} ${list.storageError}`, 300), actions: [{ label: t("presentation.tokens.reset_token_store"), action: "ui.tokens.reset", danger: true }] }];
   }
-  const shown = view.filter === "all" ? list.tokens : list.tokens.filter((x) => x.status === view.filter);
+  const shown = view.filter === "all" ? list.tokens : list.tokens.filter((x) => x.status === view.filter || (view.saved?.show === true && x.id === view.saved.id));
+  const hidden = view.saved !== undefined && list.tokens.some((x) => x.id === view.saved?.id) && !shown.some((x) => x.id === view.saved?.id);
   const options = [{ value: "all", label: t("presentation.tokens.all_statuses") }, ...TOKEN_STATUSES.map((s) => ({ value: s, label: statusBadge(s).label }))];
   return [
     ...failed,
@@ -102,6 +104,7 @@ export function tokensBlocks(st: UiState, view: TokensView): Block[] {
     { t: "text", small: true, text: t("presentation.tokens.each_token_has_its_own_rights") },
     ...(list.localHttp.auth === "none" ? [{ t: "text", tone: "warn", small: true, text: t("presentation.tokens.local_auth_is_off") } as Block] : []),
     { t: "toolbar", label: t("presentation.tokens.token_list_controls"), pickers: [{ id: "token-status", label: t("presentation.tokens.status_filter"), value: view.filter, action: "ui.tokens.filter", options }], buttons: [{ label: t("presentation.tokens.create_token"), icon: "add", action: "ui.tokens.new", primary: true }] },
+    ...(hidden ? [{ t: "banner", tone: "neutral", icon: "info", title: t("presentation.tokens.saved_token_hidden"), actions: [{ label: t("presentation.tokens.show_it_once"), action: "ui.tokens.showSaved" }] } as Block] : []),
     { t: "list", label: t("presentation.tokens.tokens_by_application"), items: shown.map((x) => item(x, list.nowUnixMs)), empty: view.filter === "all"
       ? { title: t("presentation.tokens.no_tokens_yet"), text: t("presentation.tokens.create_one_per_application") }
       : { title: t("presentation.tokens.no_tokens_with_this_status"), text: t("presentation.tokens.choose_another_status") } },

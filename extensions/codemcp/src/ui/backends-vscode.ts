@@ -9,12 +9,12 @@ import {
 } from "./backends-flow.js";
 import { t } from "../i18n.js";
 import { removeProfile, removeTemplate, retryCleanup } from "./profile-flow.js";
-import { askInput } from "./flow-vscode.js";
+import { askFields, askInput } from "./flow-vscode.js";
 import { vscodeManagedFlowUi } from "./managed-vscode.js";
 
 export function vscodeBackendsFlowUi(): BackendsFlowUi {
   const base = vscodeManagedFlowUi();
-  return { choose: base.choose, confirm: base.confirm, info: base.info, warn: base.warn, progress: base.progress, input: (o) => askInput(o) };
+  return { choose: base.choose, confirm: base.confirm, info: base.info, warn: base.warn, progress: base.progress, input: (o) => askInput(o), fields: (o) => askFields(o) };
 }
 
 const word = (arg: unknown): string | undefined => (typeof arg === "string" ? arg : undefined);

@@ -4,7 +4,7 @@
 // environment value is ever in a block: of a credential the page says only its type and whether one is there.
 import { t } from "../../i18n.js";
 import { redactReport, type UiState } from "../models.js";
-import { bundleKey, callerKey, DEFINITION_KINDS, definitionKey, PROTOCOL_VERSION, safeArgs, TOOL_ORIGINS, type CapDefinition, type CapHealth, type CapKind, type CapServer, type CapSnapshot, type CapState, type CapTool } from "../capabilities-model.js";
+import { bundleKey, callerKey, DEFINITION_KINDS, definitionKey, PROTOCOL_VERSION, safeArgs, TOOL_ORIGINS, type CapDefinition, type CapHealth, type CapKind, type CapOrigin, type CapServer, type CapSnapshot, type CapState, type CapTool } from "../capabilities-model.js";
 import { visible } from "../escape.js";
 import type { ActionId, Button } from "./actions.js";
 import type { Badge, Block, PageHead, Row, Tone } from "./blocks.js";
@@ -15,9 +15,56 @@ export const CAP_TABS = ["overview", "servers", "tools", "definitions", "profile
 export type CapTab = (typeof CAP_TABS)[number];
 export const isCapTab = (v: unknown): v is CapTab => typeof v === "string" && (CAP_TABS as readonly string[]).includes(v);
 
-export interface CapView { capTab: CapTab; capSelected?: string | undefined; capQuery: string; reveal?: number | undefined }
+export interface CapView { capTab: CapTab; capSelected?: string | undefined; capQuery: string; capFilter?: CapToolFilter | undefined; capAttentionPage?: number | undefined; reveal?: number | undefined }
 
-const MAX_TOOL_ROWS = 100;
+const VISIBILITIES = ["all", "visible", "hidden"] as const;
+/** The Tools tab's filters and page. `query` is the search the page number belongs to: a new search starts at the first. */
+export interface CapToolFilter { origin: CapOrigin | "all"; visibility: (typeof VISIBILITIES)[number]; page: number; query: string }
+
+const TOOL_PAGE = 100;
+const ATTENTION_PAGE = 50;
+
+const toolFilter = (v: Pick<CapView, "capFilter" | "capQuery">): CapToolFilter => ({
+  origin: v.capFilter?.origin ?? "all",
+  visibility: v.capFilter?.visibility ?? "all",
+  page: v.capFilter?.query === v.capQuery ? v.capFilter.page : 0,
+  query: v.capQuery,
+});
+
+/** A filter chip or pager button of this page: the next view, or undefined when the target is none of its own. */
+export function applyCapControl<V extends Pick<CapView, "capFilter" | "capQuery" | "capAttentionPage">>(ui: "capabilities-filter" | "capabilities-page", target: string, view: V): V | undefined {
+  const [key, value] = target.split(":");
+  const filter = toolFilter(view);
+  if (ui === "capabilities-filter") {
+    if (key === "origin" && (value === "all" || (TOOL_ORIGINS as readonly string[]).includes(value!))) return { ...view, capFilter: { ...filter, origin: value as CapToolFilter["origin"], page: 0 } };
+    if (key === "visibility" && (VISIBILITIES as readonly string[]).includes(value!)) return { ...view, capFilter: { ...filter, visibility: value as CapToolFilter["visibility"], page: 0 } };
+    return undefined;
+  }
+  // The pager names the page it leads to, counted from the one shown: a stored page past the end of a shrunk list is not stepped from.
+  const page = Number(value);
+  if (!Number.isInteger(page) || page < 0) return undefined;
+  if (key === "tools") return { ...view, capFilter: { ...filter, page } };
+  return key === "attention" ? { ...view, capAttentionPage: page } : undefined;
+}
+
+/** One page of `all`, the asked one clamped to what exists, with the way to the others under it. */
+function paged<T>(all: readonly T[], asked: number, size: number, id: "tools" | "attention", label: string): { items: T[]; pager: Block[] } {
+  const pages = Math.max(1, Math.ceil(all.length / size));
+  const page = Math.min(Math.max(0, asked), pages - 1);
+  const from = page * size;
+  const items = all.slice(from, from + size);
+  if (pages === 1) return { items, pager: [] };
+  return {
+    items,
+    pager: [
+      { t: "text", small: true, text: t("presentation.oauth_page.showing_of", { from: from + 1, value: from + items.length, total: all.length }) },
+      { t: "buttons", label, items: [
+        { label: t("presentation.oauth_page.previous"), icon: "chevron-left", action: "ui.capabilities.page", target: `${id}:${Math.max(0, page - 1)}`, ...(page === 0 ? { disabledReason: t("presentation.oauth_page.this_is_the_first_page") } : {}) },
+        { label: t("presentation.oauth_page.next"), icon: "chevron-right", action: "ui.capabilities.page", target: `${id}:${page + 1}`, ...(page === pages - 1 ? { disabledReason: t("presentation.oauth_page.this_is_the_last_page") } : {}) },
+      ] },
+    ],
+  };
+}
 
 export function tabLabel(tab: CapTab): string {
   switch (tab) {
@@ -231,7 +278,8 @@ function serverDetail(st: UiState, s: CapServer): Block[] {
 
 function serversTab(st: UiState, snapshot: CapSnapshot, v: CapView): Block[] {
   if (snapshot.servers.length === 0) {
-    return [{ t: "card", tone: "neutral", icon: "server-environment", title: t("capabilities.servers.empty"), text: t("capabilities.servers.empty_text"), buttons: [button(t("capabilities.button.add"), "add", "capabilities.server.add", undefined, { primary: true }), button(t("capabilities.button.import"), "cloud-download", "capabilities.server.import")] }];
+    // While off, nothing saved is sent to the gateway: an empty list says nothing about the files.
+    return [{ t: "card", tone: "neutral", icon: "server-environment", title: t("capabilities.servers.empty"), text: st.capSecrets?.enabled === false ? t("capabilities.off.servers_text") : t("capabilities.servers.empty_text"), buttons: [button(t("capabilities.button.add"), "add", "capabilities.server.add", undefined, { primary: true }), button(t("capabilities.button.import"), "cloud-download", "capabilities.server.import")] }];
   }
   const open = snapshot.servers.find((s) => s.alias === v.capSelected);
   const shown = open ?? snapshot.servers[0]!;
@@ -258,7 +306,17 @@ const originWord = (origin: CapTool["origin"]): string =>
 const visibilityWord = (tool: CapTool): string =>
   tool.visible ? t("capabilities.visibility.visible") : tool.hiddenBy === "profile" ? t("capabilities.visibility.profile") : tool.hiddenBy === "sessionDisabled" ? t("capabilities.visibility.session") : t("capabilities.visibility.hidden");
 
-function toolRow(tool: CapTool, server: CapServer | undefined): Row {
+/** The way from "hidden by the profile" to that profile: the workspace default, or the Profiles tab when it cannot be named. */
+function profileLink(snapshot: CapSnapshot): Button {
+  const { active } = snapshot.profile;
+  const found = active === undefined ? undefined : snapshot.definitions.find((d) => d.kind === "profile" && d.name === active && d.state === "effective");
+  return found
+    ? button(t("capabilities.tools.open_profile", { name: found.name }), "filter", "ui.capabilities.definition", definitionKey(found))
+    : button(t("capabilities.tools.open_profiles"), "filter", "ui.capabilities.tab", "profiles");
+}
+
+function toolRow(tool: CapTool, snapshot: CapSnapshot): Row {
+  const server = tool.alias ? snapshot.servers.find((s) => s.alias === tool.alias) : undefined;
   const stdio = server?.transport === "stdio" ? server : undefined;
   return {
     id: `tool.${tool.exposed}`,
@@ -266,7 +324,8 @@ function toolRow(tool: CapTool, server: CapServer | undefined): Row {
     title: tool.exposed,
     text: clean(tool.description, 220),
     aside: `${originWord(tool.origin)} · ${tool.category}`,
-    ...(tool.visible ? {} : { status: badge(visibilityWord(tool), "neutral", "eye-closed") }),
+    status: tool.visible ? badge(visibilityWord(tool), "ok", "eye") : badge(visibilityWord(tool), "neutral", "eye-closed"),
+    ...(tool.hiddenBy === "profile" ? { buttons: [profileLink(snapshot)] } : {}),
     body: [
       { t: "facts", items: [
         { k: t("capabilities.tools.origin"), v: originWord(tool.origin) },
@@ -284,24 +343,42 @@ function toolRow(tool: CapTool, server: CapServer | undefined): Row {
   };
 }
 
+function toolFilters(filter: CapToolFilter): Block[] {
+  const chips = <T extends string>(label: string, key: "origin" | "visibility", all: readonly T[], chosen: T, word: (value: T) => string): Block =>
+    ({ t: "filters", label, items: all.map((value) => ({ label: word(value), action: "ui.capabilities.filter" as const, target: `${key}:${value}`, active: value === chosen })) });
+  return [
+    chips(t("capabilities.tools.origin"), "origin", ["all", ...TOOL_ORIGINS] as const, filter.origin, (o) => (o === "all" ? t("capabilities.tools.all_origins") : originWord(o))),
+    chips(t("capabilities.tools.visibility"), "visibility", VISIBILITIES, filter.visibility, (x) => (x === "all" ? t("capabilities.tools.all_visibility") : x === "visible" ? t("capabilities.visibility.visible") : t("capabilities.visibility.hidden"))),
+  ];
+}
+
 function toolsTab(st: UiState, snapshot: CapSnapshot, v: CapView): Block[] {
-  const blocks: Block[] = [{ t: "search", label: t("capabilities.tools.search"), value: v.capQuery }];
+  const filter = toolFilter(v);
+  const blocks: Block[] = [{ t: "toolbar", label: t("capabilities.tab.tools"), search: { label: t("capabilities.tools.search"), value: v.capQuery }, filters: toolFilters(filter) }];
   if (!st.capTools) return [...blocks, unavailable(t("capabilities.tab.tools"), st.capToolsError)];
   const query = v.capQuery.trim().toLowerCase();
-  const found = st.capTools.tools.filter((x) => matches(query, x.exposed, x.original, x.alias, x.description, x.category, originWord(x.origin), visibilityWord(x)));
-  const shown = found.slice(0, MAX_TOOL_ROWS);
+  // Grouped by origin before paging, so a page is one run of the whole list.
+  const found = TOOL_ORIGINS.filter((o) => filter.origin === "all" || filter.origin === o).flatMap((origin) => st.capTools!.tools.filter((x) => x.origin === origin
+    && (filter.visibility === "all" || x.visible === (filter.visibility === "visible"))
+    && matches(query, x.exposed, x.original, x.alias, x.description, x.category, originWord(x.origin), visibilityWord(x))));
+  const { items: shown, pager } = paged(found, filter.page, TOOL_PAGE, "tools", t("capabilities.tab.tools"));
   if (found.length === 0) {
     // An incomplete list cannot say there are no tools.
+    const filtered = st.capTools.tools.length > 0 && (query !== "" || filter.origin !== "all" || filter.visibility !== "all");
     blocks.push(st.capTools.partial ? { t: "text", text: t("capabilities.effective.incomplete") }
-      : { t: "rows", label: t("capabilities.tab.tools"), items: [], empty: { title: t("capabilities.tools.empty"), text: t("capabilities.tools.empty_text") } });
+      : { t: "rows", label: t("capabilities.tab.tools"), items: [], empty: filtered
+        ? { title: t("capabilities.tools.no_match"), text: t("capabilities.tools.no_match_text") }
+        : { title: t("capabilities.tools.empty"), text: t("capabilities.tools.empty_text") } });
   } else {
     blocks.push({ t: "heading", text: t("capabilities.tools.heading", { count: found.length }), level: 2 });
     for (const origin of TOOL_ORIGINS) {
-      const items = shown.filter((x) => x.origin === origin).map((x) => toolRow(x, x.alias ? snapshot.servers.find((s) => s.alias === x.alias) : undefined));
+      const items = shown.filter((x) => x.origin === origin).map((x) => toolRow(x, snapshot));
       if (items.length > 0) blocks.push({ t: "heading", text: originWord(origin), level: 3 }, { t: "rows", label: originWord(origin), items });
     }
+    blocks.push(...pager);
   }
-  if (found.length > MAX_TOOL_ROWS || st.capTools.partial) blocks.push({ t: "text", small: true, text: t("capabilities.tools.partial", { shown: shown.length }) });
+  // Only the gateway's own read bound leaves tools out.
+  if (st.capTools.partial) blocks.push({ t: "text", small: true, text: t("capabilities.tools.partial", { shown: st.capTools.tools.length }) });
   const offering = snapshot.servers.filter((s) => s.counts.resources > 0 || s.counts.prompts > 0);
   if (offering.length > 0) {
     blocks.push({ t: "heading", text: t("capabilities.tools.resources_heading"), level: 2 }, {
@@ -365,7 +442,7 @@ function profilesTab(snapshot: CapSnapshot, selected: string | undefined): Block
     buttons: [button(t("capabilities.profile.choose"), "filter", "capabilities.profile.forCaller", target, available.length === 0 && chosen === undefined ? { disabledReason: t("capabilities.no_definitions") } : {})],
   });
   return [
-    { t: "status", status: badge(active === undefined ? t("capabilities.profile.none") : t("capabilities.profile.active", { name: active }), "neutral", "filter"), aside: t("capabilities.profile.never_grants") },
+    { t: "text", small: true, text: t("capabilities.profile.never_grants") },
     { t: "rows", label: t("capabilities.profile.callers"), items: [
       row("default", "default", t("capabilities.profile.workspace_default"), active ?? t("capabilities.profile.none"), active),
       ...callers.map((id) => row(callerKey(id), callerKey(id), plain(id, 100), byPrincipal[id] ?? inherited, byPrincipal[id])),
@@ -392,7 +469,6 @@ function bundlesTab(st: UiState, snapshot: CapSnapshot, selected: string | undef
 }
 
 const OVERVIEW_SCOPES = ["global", "project", "projectLocal"] as const;
-const MAX_ATTENTION = 50;
 
 function kindWord(kind: CapKind): string {
   switch (kind) {
@@ -450,7 +526,7 @@ function attention(st: UiState, snapshot: CapSnapshot): Row[] {
   return rows;
 }
 
-function overviewTab(st: UiState, snapshot: CapSnapshot): Block[] {
+function overviewTab(st: UiState, snapshot: CapSnapshot, v: CapView): Block[] {
   const rows = [
     [t("capabilities.tab.servers"), snapshot.servers] as const,
     ...DEFINITION_KINDS.map((kind) => [kindWord(kind), snapshot.definitions.filter((d) => d.kind === kind)] as const),
@@ -460,11 +536,11 @@ function overviewTab(st: UiState, snapshot: CapSnapshot): Block[] {
     String(all.filter((x) => x.state === "disabled").length),
     String(all.filter((x) => x.state === "invalid").length),
   ]);
-  const needs = attention(st, snapshot);
+  const { items: needs, pager } = paged(attention(st, snapshot), v.capAttentionPage ?? 0, ATTENTION_PAGE, "attention", t("capabilities.overview.attention"));
   return [
     { t: "heading", text: t("capabilities.overview.attention"), level: 2 },
-    { t: "rows", label: t("capabilities.overview.attention"), items: needs.slice(0, MAX_ATTENTION), empty: { title: t("capabilities.overview.healthy"), text: t("capabilities.overview.healthy_text") } },
-    ...(needs.length > MAX_ATTENTION ? [{ t: "text", small: true, text: t("capabilities.overview.more", { count: needs.length - MAX_ATTENTION }) } satisfies Block] : []),
+    { t: "rows", label: t("capabilities.overview.attention"), items: needs, empty: { title: t("capabilities.overview.healthy"), text: t("capabilities.overview.healthy_text") } },
+    ...pager,
     { t: "heading", text: t("capabilities.overview.counts"), level: 2 },
     rows.length === 0 ? { t: "text", text: t("capabilities.definitions.empty") } : { t: "table", label: t("capabilities.overview.counts"), head: [t("capabilities.overview.type"), ...OVERVIEW_SCOPES.map(scopeWord), t("capabilities.state.disabled"), t("capabilities.state.invalid")], rows },
   ];
@@ -506,12 +582,12 @@ function diagnosticsTab(st: UiState, snapshot: CapSnapshot): Block[] {
 
 const unavailable = (what: string, why: string | undefined): Block => ({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.pages.unavailable", { what }), text: why ? clean(why, 200) : t("presentation.pages.the_host_has_not_answered_yet") });
 
-export function capabilitiesHead(st: UiState, tab: CapTab): PageHead | undefined {
+export function capabilitiesHead(tab: CapTab): PageHead | undefined {
   switch (tab) {
     case "overview": return undefined;
     case "servers": return { buttons: [button(t("capabilities.button.add"), "add", "capabilities.server.add", undefined, { primary: true }), button(t("capabilities.button.import"), "cloud-download", "capabilities.server.import")] };
-    case "profiles": return { buttons: [button(t("capabilities.button.select_profile"), "filter", "capabilities.profile.select", undefined, st.capSnapshot ? {} : { disabledReason: t("presentation.pages.the_host_has_not_answered_yet") })] };
     case "bundles": return { buttons: [button(t("capabilities.button.apply_file"), "package", "capabilities.bundle.applyFile")] };
+    case "profiles":
     case "tools":
     case "definitions":
     case "diagnostics": return undefined;
@@ -522,11 +598,11 @@ export function capabilitiesBlocks(st: UiState, v: CapView): Block[] {
   const snapshot = st.capSnapshot;
   const counts: Partial<Record<CapTab, number>> = snapshot ? { servers: snapshot.servers.length, diagnostics: snapshot.diagnostics.length } : {};
   const tabs: Block = { t: "filters", tabs: true, label: t("capabilities.sections"), items: CAP_TABS.map((id) => ({ label: tabLabel(id), action: "ui.capabilities.tab" as const, target: id, active: id === v.capTab, ...(counts[id] !== undefined ? { count: counts[id] } : {}) })) };
-  const off: Block[] = st.capSecrets?.enabled === false ? [{ t: "banner", tone: "warn", icon: "circle-slash", title: t("capabilities.off.title"), text: t("capabilities.off.text") }] : [];
+  const off: Block[] = st.capSecrets?.enabled === false ? [{ t: "banner", tone: "warn", icon: "circle-slash", title: t("capabilities.off.title"), text: t("capabilities.off.text"), actions: [button(t("capabilities.off.open_setting"), "gear", "capabilities.openSetting")] }] : [];
   if (!snapshot) return [tabs, ...off, unavailable(t("presentation.pages.capabilities"), st.capSnapshotError)];
   const body = ((): Block[] => {
     switch (v.capTab) {
-      case "overview": return overviewTab(st, snapshot);
+      case "overview": return overviewTab(st, snapshot, v);
       case "servers": return serversTab(st, snapshot, v);
       case "tools": return toolsTab(st, snapshot, v);
       case "definitions": return definitionsTab(st, snapshot, v.capSelected);

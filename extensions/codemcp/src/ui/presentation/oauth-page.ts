@@ -63,6 +63,14 @@ export function copyBlockedReason(s: OAuthStatus | undefined): string | undefine
   return undefined;
 }
 
+/** Why a connector client cannot be created now: the gateway creates one only while its OAuth server runs. */
+export type ClientSetup = "off" | "notRunning";
+export function clientSetupOf(s: OAuthStatus | undefined): ClientSetup | undefined {
+  if (!s) return undefined;
+  if (!s.enabled) return "off";
+  return s.state === "starting" || s.state === "not_configured" || s.state === "error" ? "notRunning" : undefined;
+}
+
 export function oauthView(st: UiState): OAuthView {
   if (!attached(st)) return { state: "unknown", badge: fixed(t("presentation.managed_page.unknown_gateway_not_attached"), "neutral", "question"), copyBlocked: t("presentation.oauth_page.the_gateway_is_not_attached"), pending: 0 };
   const s = st.oauth;
@@ -157,6 +165,11 @@ export function connectorClients(st: UiState): Block[] {
     { t: "text", small: true, text: t("presentation.oauth_page.some_connectors_such_as_gemini_cannot") },
   ];
   const list = st.oauthClients;
+  // Said before anything is typed; the list cannot be read either while OAuth is off.
+  if (clientSetupOf(st.oauth) === "off") {
+    blocks.push({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.oauth_page.client_needs_oauth"), actions: [{ label: t("presentation.oauth_page.open_authentication_settings"), icon: "gear", action: "ui.auth.tab", target: "methods", primary: true }] });
+    if (!list) return blocks;
+  }
   if (!list) {
     blocks.push({ t: "banner", tone: "neutral", icon: st.oauthClientsError ? "warning" : "sync", title: st.oauthClientsError ? t("presentation.oauth_page.connector_clients_unavailable") : t("common.checking"), ...(st.oauthClientsError ? { text: plain(st.oauthClientsError, 200) } : {}) });
   } else {
@@ -220,7 +233,7 @@ function tabs(tab: AuthTab, v: OAuthView): Block {
   return {
     t: "filters", tabs: true, label: t("presentation.oauth_page.authentication_sections"),
     items: (["methods", "tokens", "requests", "clients", "ids"] as const).map((id) => { const n = count(id); return { label: authTabLabel(id), ...(n !== undefined ? { count: n } : {}), action: "ui.auth.tab" as const, target: id, active: id === tab }; }),
-    ...(tab === "ids" ? { actions: [{ label: t("presentation.oauth_page.create_client"), icon: "add", action: "oauth.client.create" as const, primary: true }] } : {}),
+    ...(tab === "ids" ? { actions: [{ label: t("presentation.oauth_page.create_client"), icon: "add", action: "oauth.client.create" as const, primary: true, ...(clientSetupOf(v.status) === "off" ? { disabledReason: t("presentation.oauth_page.client_needs_oauth") } : {}) }] } : {}),
   };
 }
 

@@ -31,6 +31,7 @@ function harness(script: Script, snapshot: () => Record<string, unknown> = () =>
       warn: (m) => { warnings.push(m); },
     },
     trusted: () => true,
+    enabled: () => true,
     roots: () => [{ index: 0, name: "demo", path: dir }],
     globalDir: () => ({ dir: join(dir, "global"), label: "~/.cm" }),
     request: async (method, payload) => { requests.push({ method, payload }); return {}; },
@@ -58,6 +59,17 @@ const writeMcp = async (servers: Record<string, unknown>): Promise<void> => {
   await writeFile(mcpPath(), `${JSON.stringify({ schemaVersion: 1, servers }, null, 2)}\n`);
 };
 
+describe("Capabilities turned off while a question is open", () => {
+  it("trusts nothing", async () => {
+    let enabled = true;
+    const h = harness({ confirms: [async () => { enabled = false; return true; }] }, () => rawSnapshot({ servers: [rawServer({ trust: "untrusted", auth: { type: "none", credential: "none" } })] }));
+    h.deps.enabled = () => enabled;
+    await h.flows.trust("docs", true);
+    expect(h.requests.map((r) => r.method)).not.toContain("capabilities.trust");
+    expect(h.warnings.join()).toContain("turned off");
+  });
+});
+
 describe("writing a definition", () => {
   it("never overwrites a file that changed while the question was open, and asks again with the new text", async () => {
     await writeMcp({ old: { transport: "stdio", command: "a" } });
@@ -81,6 +93,44 @@ describe("writing a definition", () => {
     const h = harness({ confirms: [async () => { await writeMcp({ theirs: { transport: "stdio", command: "t" } }); return true; }, false] });
     expect(await h.flows.write({ scope: "project", base: dir }, { kind: "upsert", id: "mine", server: { transport: "stdio", command: "b" } }, "Write?", "impact")).toBe(false);
     expect(await readFile(mcpPath(), "utf8")).not.toContain("mine");
+  });
+
+  it("writes no project file when trust is withdrawn while the question is open", async () => {
+    await writeMcp({});
+    let trusted = true;
+    const h = harness({ confirms: [async () => { trusted = false; return true; }] });
+    h.deps.trusted = () => trusted;
+    expect(await h.flows.write({ scope: "project", base: dir }, { kind: "upsert", id: "mine", server: { transport: "stdio", command: "b" } }, "Write?", "impact")).toBe(false);
+    expect(await readFile(mcpPath(), "utf8")).not.toContain("mine");
+    expect(h.warnings).toHaveLength(1);
+  });
+
+  const bundleFile = async (h: { deps: CapabilityFlowDeps }): Promise<void> => {
+    const path = join(dir, "docs.json");
+    await writeFile(path, JSON.stringify({ schemaVersion: 1, description: "d", version: "1.0.0", license: "MIT", files: [{ path: "rules/style.md", content: "Be brief.\n" }], servers: { docs: { transport: "streamableHttp", url: "https://mcp.example.com/mcp" } } }));
+    h.deps.pickBundleFile = async () => path;
+  };
+
+  it("applies no bundle when trust is withdrawn during the review", async () => {
+    let trusted = true;
+    const h = harness({ picks: [(items) => items.find((i) => JSON.stringify(i.value).includes('"scope":"project"'))!.value], confirms: [async () => { trusted = false; return true; }] });
+    h.deps.trusted = () => trusted;
+    await bundleFile(h);
+    await h.flows.bundle(null);
+    await expect(readFile(mcpPath(), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+    expect(h.warnings).toHaveLength(1);
+  });
+
+  it("reviews a bundle again when Capabilities is turned off, saying its servers get no lock pin", async () => {
+    let enabled = true;
+    const h = harness({ picks: [(items) => items[0]!.value], confirms: [async () => { enabled = false; return true; }, false] });
+    h.deps.enabled = () => enabled;
+    await bundleFile(h);
+    await h.flows.bundle(null);
+    expect(h.documents).toHaveLength(2);
+    expect(h.documents[0]).not.toContain("lockfile pins");
+    expect(h.documents[1]).toContain("lockfile pins");
+    await expect(readFile(mcpPath(), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("does not show a secret of the existing file in the difference", () => {
@@ -366,6 +416,15 @@ describe("locking a definition", () => {
     h.deps.request = async () => answer();
     await h.flows.lock("docs");
     expect(Object.keys((JSON.parse(await readFile(lockPath(), "utf8")) as { entries: object }).entries)).toEqual(["mcpServer:docs", "mcpServer:other"]);
+  });
+
+  it("writes nothing when the server's trust is revoked while the lock is being reviewed", async () => {
+    let trust = "trusted";
+    const h = harness({ confirms: [async () => { trust = "untrusted"; return true; }] }, () => rawSnapshot({ servers: [rawServer({ trust })] }));
+    h.deps.request = async () => answer();
+    await h.flows.lock("docs");
+    expect(h.warnings).toHaveLength(1);
+    await expect(readFile(lockPath(), "utf8")).rejects.toThrow();
   });
 
   it("writes nothing for an answer about another server, digest or file", async () => {

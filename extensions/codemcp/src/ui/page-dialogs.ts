@@ -19,8 +19,28 @@ export interface InputRequest {
   validate?(v: string): string | undefined;
 }
 
+/** Several ordinary (never secret) fields asked as one question. */
+export interface FieldsRequest {
+  title: string;
+  prompt: string;
+  fields: { label: string; value: string; validate?(v: string): string | undefined }[];
+}
+
+/** A surface without a form asks one field after another; cancelling any of them cancels the question. */
+export async function askEach(surface: Pick<DialogSurface, "input">, o: FieldsRequest): Promise<string[] | undefined> {
+  const values: string[] = [];
+  for (const f of o.fields) {
+    const v = await surface.input({ title: f.label, prompt: o.prompt, value: f.value, ...(f.validate ? { validate: f.validate } : {}) });
+    if (v === undefined) return undefined;
+    values.push(v);
+  }
+  return values;
+}
+
 /** Where a question is asked. `confirm` is `true` only for an explicit yes; `input` and `choose` are `undefined` for Cancel. */
 export interface DialogSurface {
+  /** The values in the order of the fields. */
+  fields?(o: FieldsRequest): Promise<string[] | undefined>;
   confirm(title: string, detail: string, button: string): Promise<boolean>;
   input(o: InputRequest): Promise<string | undefined>;
   /** The value of the chosen line; an information line (no value) or Cancel is `undefined`. */
@@ -46,15 +66,18 @@ export function currentSurface(): DialogSurface | undefined {
 }
 
 type Open = Extract<DialogHostMessage, { type: "dialog.open" }>;
-type Value = boolean | string | number | undefined;
+type Value = boolean | string | string[] | number | undefined;
 interface Pending {
   kind: Open["kind"];
   settle(v: Value): void;
   validate?: (v: string) => string | undefined;
+  validateAll?: (values: string[]) => string | undefined;
   /** How many values of a choice or reveal the person can pick or copy; the longest text of an input. */
   size: number;
   /** A one-time value the person has not dismissed yet is asked again elsewhere when the page goes away. */
   fallback?: () => Promise<Value>;
+  /** Ordinary text being typed: it outlives a hidden page and is asked again with what was typed so far. */
+  kept?: Extract<Open, { kind: "input" | "fields" }>;
   copy?: (index: number) => void;
 }
 
@@ -66,6 +89,8 @@ export interface PageDialogDeps {
   native: DialogSurface;
   /** Writes the clipboard for a `reveal` dialog. */
   copy(text: string): Promise<void>;
+  /** The page can report what is typed (`dialog.edit`), so a non-secret input survives the page being hidden. */
+  keepText?: boolean;
 }
 
 /** The host side of the page's dialogs: one open at a time, each answered once, all closed as a refusal when the page goes away. */
@@ -80,6 +105,11 @@ export class PageDialogs {
   readonly surface: DialogSurface = {
     confirm: (title, detail, button) => this.ask({ kind: "confirm", size: 0 }, (id): Open => ({ type: "dialog.open", id, kind: "confirm", title, detail, button, danger: isDangerButton(button) }), () => this.d.native.confirm(title, detail, button)) as Promise<boolean>,
     input: (o) => this.ask({ kind: "input", size: o.multiline === true ? DIALOG_TEXT_LIMIT : DIALOG_INPUT_LIMIT, ...(o.validate ? { validate: o.validate } : {}) }, (id): Open => ({ type: "dialog.open", id, kind: "input", title: o.title, prompt: o.prompt, value: o.value ?? "", password: o.password === true, multiline: o.multiline === true, ...(o.submit !== undefined ? { submit: o.submit } : {}) }), () => this.d.native.input(o)) as Promise<string | undefined>,
+    fields: (o) => this.ask(
+      { kind: "fields", size: o.fields.length, validateAll: (values) => { for (const [i, f] of o.fields.entries()) { const problem = f.validate?.(values[i] ?? ""); if (problem !== undefined) return `${f.label}: ${problem}`; } return undefined; } },
+      (id): Open => ({ type: "dialog.open", id, kind: "fields", title: o.title, prompt: o.prompt, fields: o.fields.map((f) => ({ label: f.label, value: f.value })) }),
+      () => askEach(this.d.native, o),
+    ) as Promise<string[] | undefined>,
     choose: async <T>(title: string, note: string, items: Choice<T>[], button?: string): Promise<T | undefined> => {
       const lines = items.map((i): DialogLine => ({ label: i.label, ...(i.description !== undefined ? { description: i.description } : {}), ...(i.detail !== undefined ? { detail: i.detail } : {}), ...(i.separator === true || i.value === undefined ? { separator: true as const } : i.selected === true ? { selected: true as const } : {}) }));
       const at = await this.ask({ kind: "choose", size: items.length }, (id): Open => ({ type: "dialog.open", id, kind: "choose", title, note, items: lines, ...(button !== undefined ? { button } : {}) }), () => this.d.native.choose(title, note, items).then((v) => items.findIndex((i) => i.value !== undefined && i.value === v)));
@@ -98,8 +128,10 @@ export class PageDialogs {
       if (!this.d.visible()) return native();
       const id = `d${++this.seq}`;
       return new Promise((resolve) => {
-        this.pending.set(id, { ...p, settle: resolve, ...(p.kind === "reveal" ? { fallback: native } : {}) });
-        this.d.post(open(id));
+        const message = open(id);
+        const kept = this.d.keepText === true && (message.kind === "fields" || (message.kind === "input" && !message.password)) ? { ...message, keep: true as const } : undefined;
+        this.pending.set(id, { ...p, settle: resolve, ...(p.kind === "reveal" ? { fallback: native } : {}), ...(kept ? { kept } : {}) });
+        this.d.post(kept ?? message);
       });
     };
     const result = this.chain.then(run, run);
@@ -115,6 +147,10 @@ export class PageDialogs {
       case "dialog.confirm":
         if (p.kind === "confirm") this.finish(m.id, m.accepted);
         return;
+      case "dialog.edit":
+        if (p.kept?.kind === "input" && m.field === undefined && m.value.length <= p.size) p.kept = { ...p.kept, value: m.value };
+        else if (p.kept?.kind === "fields" && m.field !== undefined && m.field < p.size && m.value.length <= DIALOG_INPUT_LIMIT) p.kept = { ...p.kept, fields: p.kept.fields.map((f, at) => (at === m.field ? { ...f, value: m.value } : f)) };
+        return;
       case "dialog.input": {
         if (p.kind !== "input") return;
         if (m.value === null) { this.finish(m.id, undefined); return; }
@@ -122,6 +158,15 @@ export class PageDialogs {
         const problem = p.validate?.(m.value);
         if (problem !== undefined) { this.d.post({ type: "dialog.invalid", id: m.id, text: problem.slice(0, 300) }); return; }
         this.finish(m.id, m.value);
+        return;
+      }
+      case "dialog.fields": {
+        if (p.kind !== "fields") return;
+        if (m.values === null) { this.finish(m.id, undefined); return; }
+        if (m.values.length !== p.size) return;
+        const problem = p.validateAll?.(m.values);
+        if (problem !== undefined) { this.d.post({ type: "dialog.invalid", id: m.id, text: problem.slice(0, 300) }); return; }
+        this.finish(m.id, m.values);
         return;
       }
       case "dialog.pick":
@@ -134,10 +179,26 @@ export class PageDialogs {
     }
   }
 
-  /** The page is gone, hidden or reloaded: everything open or waiting is refused (a confirmation is a No, the rest is cancelled). */
+  /** The page is gone: everything open or waiting is refused (a confirmation is a No, the rest is cancelled). */
   closeAll(): void {
+    this.refuse(false);
+  }
+
+  /** The page was hidden: the same, except that ordinary text being typed stays open (secrets never do). */
+  hide(): void {
+    this.refuse(true);
+  }
+
+  /** The page (re)loaded: what survived is shown again, with the text typed so far. */
+  resume(): void {
+    this.hide();
+    for (const p of this.pending.values()) if (p.kept) this.d.post(p.kept);
+  }
+
+  private refuse(keepText: boolean): void {
     this.epoch++;
     for (const [id, p] of [...this.pending]) {
+      if (keepText && p.kept) continue;
       if (!p.fallback) { this.finish(id, undefined); continue; }
       this.pending.delete(id);
       this.d.post({ type: "dialog.close", id });

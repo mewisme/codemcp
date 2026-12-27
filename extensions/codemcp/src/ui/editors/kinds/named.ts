@@ -45,8 +45,8 @@ const ENABLED = "cloudflare.named.enabled";
 const SECRET_LIKE = /eyJ[A-Za-z0-9_+/=-]{40,}|\bsk-[A-Za-z0-9_-]{16,}|\b\d{6,}:[A-Za-z0-9_-]{30,}|\/\/[^/\s@]*:[^/\s@]*@/;
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
-const show = (v: FieldValue): string => {
-  const s = Array.isArray(v) ? v.join(", ") : String(v);
+const show = (id: NamedField, v: FieldValue): string => {
+  const s = !Array.isArray(v) ? String(v) : id === "cloudflare.named.scopes" ? scopeWords(v) : v.join(", ");
   return s === "" ? t("common.not_set") : s;
 };
 const labelOf = (id: string): string => FIELD_BY_ID.get(id)?.label ?? id;
@@ -86,7 +86,7 @@ function risks(draft: NamedDraft, saved: NamedDraft, changed: readonly NamedFiel
 }
 
 const rows = (current: NamedDraft, mine: NamedDraft, ids: readonly NamedField[]): ReviewRow[] =>
-  ids.map((id) => ({ label: labelOf(id), current: show(current[id]), proposed: show(mine[id]), changed: !same(current[id], mine[id]) }));
+  ids.map((id) => ({ label: labelOf(id), current: show(id, current[id]), proposed: show(id, mine[id]), changed: !same(current[id], mine[id]) }));
 
 /** Says what was written, what failed and what was never tried (FormHost stops at the first failure). */
 function partial(result: FormResult): string {

@@ -20,7 +20,7 @@ import { modeWords, policyView } from "./selectors.js";
 import { whatsNewBlocks, whatsNewHead } from "./whats-new-page.js";
 import { runtimesBlocks, runtimesHead, type RuntimeTab } from "./runtimes-page.js";
 import { plansBlocks, plansHead, type PlanTab } from "./plans-page.js";
-import { capabilitiesBlocks, capabilitiesHead, capabilitiesTopics, type CapTab } from "./capabilities-page.js";
+import { capabilitiesBlocks, capabilitiesHead, capabilitiesTopics, type CapTab, type CapToolFilter } from "./capabilities-page.js";
 import { overview, overviewHead } from "./overview-page.js";
 import { agents } from "./agents-page.js";
 import { about, aboutHead, diagnostics, diagnosticsHead } from "./system-pages.js";
@@ -76,6 +76,10 @@ export interface ViewState {
   capTab: CapTab;
   capSelected?: string | undefined;
   capQuery: string;
+  capFilter?: CapToolFilter | undefined;
+  capAttentionPage?: number | undefined;
+  /** Set while the window-wide list of drafts is open: its page, from 0. */
+  draftsPage?: number | undefined;
 }
 export const freshView = (): ViewState => ({ planTab: "draft", agentFilter: "all", activityFilter: "", opKind: "all", opState: "all", opTab: "running", opCaller: "all", runtimeTab: "runtimes", oauthOffset: 0, authTab: "methods", tokens: freshTokensView(), connTab: "overview", backendsTab: "backends", browserTab: "overview", settingsQuery: "", telegramTab: "overview", telegramActivityType: "all", capTab: "overview", capQuery: "" });
 
@@ -112,7 +116,7 @@ export function pageOf(route: Route, st: UiState, v: ViewState, forms: Forms = n
   })();
   const title = route === "managed.detail" ? managedDetailPage(st, v.selectedManaged).title : route === "tools.call" ? traceCallPage(st).title : titleOf(route);
   const accessHead = route === "permissions" ? permissionsHead(st) : route === "connections" ? connectionsHead() : undefined;
-  const workHead = route === "operations" ? operationsHead(st) : route === "runtimes" ? runtimesHead() : route === "tools.activity" ? activityHead() : route === "plans" ? plansHead(st, v) : route === "capabilities" ? capabilitiesHead(st, v.capTab) : undefined;
+  const workHead = route === "operations" ? operationsHead(st) : route === "runtimes" ? runtimesHead() : route === "tools.activity" ? activityHead() : route === "plans" ? plansHead(st, v) : route === "capabilities" ? capabilitiesHead(v.capTab) : undefined;
   const head = workHead ?? accessHead ?? (route === "browser" ? browserHead(st) : route === "telegram" ? telegramHead(st)
     : route === "overview" ? overviewHead(st) : route === "diagnostics" ? diagnosticsHead() : route === "about" ? aboutHead() : route === "whatsNew" ? whatsNewHead(st.snapshot) : undefined);
   return { route, title, blocks, ...(head ? { head } : {}) };

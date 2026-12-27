@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { applicable, detailBlocks, dialogReply, initialChoice, OpenerFocus, type Focusable } from "../src/ui/dialog-controller.js";
 import { decodeDialogAnswer, type DialogAnswer, type DialogHostMessage, type DialogLine } from "../src/ui/dialog-types.js";
 import { PageDialogs, type DialogSurface } from "../src/ui/page-dialogs.js";
@@ -109,5 +109,19 @@ describe("focus hand-back", () => {
     opener.remember(gone);
     expect(opener.restore()).toBe(false);
     expect(gone.focused).toBe(0);
+  });
+});
+
+describe("OpenerFocus with a row menu", () => {
+  it("gives the focus back to the menu's trigger, not to the menu item that is gone with the menu", () => {
+    let focused = "";
+    const el = (name: string, menu: unknown = null): Focusable => ({ isConnected: true, tagName: "BUTTON", focus: () => { focused = name; }, closest: (s) => (s.includes("menu") && !s.includes("dialog") ? menu : null) });
+    const trigger = el("trigger");
+    vi.stubGlobal("document", { getElementById: (id: string) => (id === "t1" ? trigger : null) });
+    const opener = new OpenerFocus();
+    opener.remember(el("item", { getAttribute: () => "t1" }));
+    expect(opener.restore()).toBe(true);
+    expect(focused).toBe("trigger");
+    vi.unstubAllGlobals();
   });
 });

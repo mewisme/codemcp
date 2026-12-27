@@ -175,6 +175,12 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .cc-card { border-co
 /* ---------- Toolbar and progress ---------- */
 .cc-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 8px; }
 .cc-toolbar-end { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-inline-start: auto; }
+/* A toolbar with a search box (filter-bar.tsx): search first and growing; too narrow, it takes a full row below. */
+.cc-filterbar { container: filterbar / inline-size; width: 100%; min-width: 0; }
+.cc-filterbar-search { flex: 1 1 12rem; min-width: 0; }
+.cc-filterbar .cc-segments { margin: 0; }
+@container filterbar (max-width: 480px) { .cc-filterbar-search { order: 1; flex-basis: 100%; } }
+@container filterbar (max-width: 940px) { .cc-filterbar[data-room="wide"] .cc-filterbar-search { order: 1; flex-basis: 100%; } }
 .cc-action-line .cc-action-group, .cc-toolbar > .cc-action-group, .cc-toolbar-end .cc-action-group { container-type: normal; width: max-content; max-width: 100%; }
 .cc-shell .cc-picker { min-height: 30px; max-width: 100%; background: var(--ds-surface-1); border-color: var(--ds-line); font-size: var(--ds-text-s); }
 .cc-progress { display: grid; gap: 6px; margin: 8px 0; }
@@ -497,14 +503,15 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .cc-alert { border-c
 
 /* ---------- Focus inside clipping boxes: the outline is drawn inward so it is never cut ---------- */
 .cc-shell :is(.cc-number-stepper [data-slot="button"], .cc-form-segmented [data-slot="toggle-group-item"], .cc-disclosure-row, .cc-tabs [data-slot="tabs-trigger"], .cm-code-body):focus-visible { outline-offset: -2px; }
+.cc-decision-content:focus-visible { outline-offset: -2px; }
 
 /* ---------- High contrast and forced colours: selection is an outline, never only a fill ---------- */
-body:is(.vscode-high-contrast, .vscode-high-contrast-light) :is(.cc-nav-link[aria-current="page"], .cc-settings-nav button[aria-current="page"], .cc-segments [data-state="on"], .cc-form-segmented [data-state="on"], .cc-list [data-slot="item"]:has([aria-current="true"])) {
+body:is(.vscode-high-contrast, .vscode-high-contrast-light) :is(.cc-nav-link[aria-current="page"], .cc-settings-nav button[aria-current="page"], .cc-segments [data-state="on"], .cc-form-segmented [data-state="on"], .cc-list [data-slot="item"]:has([aria-current="true"])):not(:focus-visible) {
   outline: 1px solid var(--vscode-contrastActiveBorder, var(--ds-focus));
   outline-offset: -1px;
 }
 @media (forced-colors: active) {
-  .cc-nav-link[aria-current="page"], .cc-shell [data-state="on"] { outline: 1px solid Highlight; outline-offset: -1px; }
+  :is(.cc-nav-link[aria-current="page"], .cc-shell [data-state="on"]):not(:focus-visible) { outline: 1px solid Highlight; outline-offset: -1px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .cc-feature-card, .cc-nav-link, .cc-header-chip, .cc-form-segmented [data-slot="toggle-group-item"] { transition: none; }
@@ -527,7 +534,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) :is(.cc-nav-link[ari
 /* Settings (p07): search first, category index beside flat hairline rows. */
 .cc-settings-layout { container: settings / inline-size; display: grid; gap: 12px; margin: 8px 0 16px; min-width: 0; }
 .cc-settings-search > div { max-width: none; margin-block: 0; }
-.cc-settings-search label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .cc-settings-search [data-slot="input"] { height: 40px; }
 .cc-settings-columns { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 8px 24px; min-width: 0; }
 .cc-settings-columns > .cc-settings-nav { display: none; }

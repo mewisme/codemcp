@@ -7,8 +7,10 @@ import {
   MAX_ENDPOINTS, PROVIDER_PRESETS, WORKLOADS, WORKLOAD_LABEL, parseDiscovered, parseRemovePreview, validateBaseUrl, validateSecret,
   type Endpoint, type EndpointsState, type Family, type RemovePreview, type Template, type Workload,
 } from "./backends.js";
-import { call, endpointsOf, pickEndpoint, reasonOf, upsert, type BackendsFlowDeps } from "./backends-flow.js";
-import { destinationOf, keyOfAccount } from "./endpoint-credentials.js";
+import { call, endpointsOf, freshEndpoint, pickEndpoint, putEndpoint, reasonOf, refusedText, wireEndpoint, type BackendsFlowDeps, type WriteOutcome } from "./backends-flow.js";
+import { endpointKey, templateKey, withResource } from "./resource-lock.js";
+import { ProtocolError } from "@codemcp/protocol";
+import { destinationOf, keyOfAccount, keyOfHeader } from "./endpoint-credentials.js";
 import { unreadable } from "./managed.js";
 import { shown } from "./oauth-consent.js";
 import type { Choice } from "./operations-flow.js";
@@ -22,7 +24,7 @@ export interface ProfileDraft { templateId: string; name: string; key: string; f
 
 /** The providers to pick from: what the gateway lists, else the built-in presets (a gateway that lists no templates). */
 export function providersOf(s: Pick<EndpointsState, "templates">): Template[] {
-  return s.templates.length > 0 ? s.templates : PROVIDER_PRESETS.map((p): Template => ({ ...p, builtIn: true, profiles: [] }));
+  return s.templates.length > 0 ? s.templates : PROVIDER_PRESETS.map((p): Template => ({ ...p, builtIn: true, profiles: [], revision: "", creationId: "" }));
 }
 
 const freeId = (base: string, taken: ReadonlySet<string>): { id: string; n: number } => {
@@ -81,13 +83,21 @@ export async function connectAccount(d: BackendsFlowDeps, endpoint: string, acco
 
 /** Asks for a key in a hidden field and stores it for the address the profile had when asked. False when dismissed or not stored. */
 async function askAndStoreKey(d: BackendsFlowDeps, endpoint: string, account: string): Promise<boolean> {
-  await d.refresh().catch(() => undefined);
-  const e = d.state().endpoints?.endpoints.find((x) => x.id === endpoint);
+  let e: Endpoint | undefined;
+  try { e = await freshEndpoint(d, endpoint); } catch (err) { d.ui.warn(reasonOf(err)); return false; }
   if (!e) { d.ui.warn(t("ui.backends_flow.that_endpoint_no_longer_exists")); return false; }
+  const to = destinationOf(e);
   const value = await d.ui.input(secretPrompt(keyTitle(endpoint, account)));
   if (value === undefined) return false;
-  try { await d.credentials.storeKey(endpoint, account, value, destinationOf(e)); } catch (err) { d.ui.warn(reasonOf(err)); await d.refresh().catch(() => undefined); return false; }
-  return true;
+  return withResource(endpointKey(endpoint), async () => {
+    try {
+      // Removed while the key was typed: nothing is stored for what no longer exists.
+      const now = await freshEndpoint(d, endpoint);
+      if (!now?.accounts.some((a) => a.label === account)) { d.ui.warn(now ? t("ui.backends_flow.that_account_no_longer_exists") : t("ui.backends_flow.that_endpoint_no_longer_exists")); return false; }
+      await d.credentials.storeKey(endpoint, account, value, to);
+    } catch (err) { d.ui.warn(reasonOf(err)); await d.refresh().catch(() => undefined); return false; }
+    return true;
+  });
 }
 
 /** Adds or replaces the key of an account, then delivers it and finds the models. */
@@ -112,27 +122,36 @@ export async function createProfile(d: BackendsFlowDeps, draft: ProfileDraft): P
   const { id, n } = freeId(template.id, taken);
   const label = draft.name.trim().slice(0, 120) || (n === 1 ? template.label : `${template.label} ${n}`);
   const endpoint = { id, label, family: template.family, baseUrl: template.baseUrl, timeoutMs: DEFAULT_TIMEOUT_MS, headers: [], accounts: [{ label: DEFAULT_ACCOUNT, maxConcurrent: DEFAULT_CONCURRENCY }], models: [] };
-  if ((await call(d, "managed.endpoint.upsert", { endpoint, create: true, templateId: template.id }, t("ui.backends_flow.the_endpoint_was_not_added"))) === undefined) {
+  const made = await withResource(endpointKey(id), async () => {
+    let refused = false;
+    const sent = await call(d, "managed.endpoint.upsert", { endpoint, create: true, templateId: template.id }, t("ui.backends_flow.the_endpoint_was_not_added"),
+      (e) => { refused = e instanceof ProtocolError && e.code === "InvalidRequest"; });
+    // A refusal made nothing here: a profile with this id is someone else's.
+    if (refused) return false;
+    const found = d.state().endpoints?.endpoints.find((e) => e.id === id);
     // An answer that never came does not mean nothing was made: adopt exactly the keyless profile just asked for, so a retry cannot make a second one.
-    const made = d.state().endpoints?.endpoints.find((e) => e.id === id);
-    if (!made || made.label !== label || made.family !== template.family || made.baseUrl !== template.baseUrl || made.accounts.some((a) => a.hasKey)) return undefined;
-  }
+    if (sent === undefined && (!found || found.label !== label || found.family !== template.family || found.baseUrl !== template.baseUrl || found.accounts.some((a) => a.hasKey))) return false;
+    if (key === "") return true;
+    try {
+      await d.credentials.storeKey(id, DEFAULT_ACCOUNT, key, destinationOf(template));
+    } catch (e) {
+      await rollbackCreate(d, id, found?.revision ?? "", reasonOf(e));
+      return false;
+    }
+    return true;
+  });
+  if (!made) return undefined;
   if (key === "") { d.ui.info(t("ui.profile_flow.profile_saved_pending_key", { profile: shown(label, 60) })); return id; }
-  try {
-    await d.credentials.storeKey(id, DEFAULT_ACCOUNT, key, destinationOf(template));
-  } catch (e) {
-    await rollbackCreate(d, id, reasonOf(e));
-    return undefined;
-  }
   d.ui.info(t("ui.backends_flow.endpoint_added", { endpoint: shown(label, 60) }));
   await connectAccount(d, id, DEFAULT_ACCOUNT);
   return id;
 }
 
 /** The key of a profile that was just made could not be stored: remove that profile and nothing else. */
-async function rollbackCreate(d: BackendsFlowDeps, id: string, why: string): Promise<void> {
-  await d.credentials.dropEndpoint({ id, accounts: [{ label: DEFAULT_ACCOUNT }], headers: [] }).catch(() => undefined);
-  const removed = (await call(d, "managed.endpoint.remove", { id }, t("ui.profile_flow.the_new_profile_could_not_be_removed"))) !== undefined;
+async function rollbackCreate(d: BackendsFlowDeps, id: string, revision: string, why: string): Promise<void> {
+  // Only the profile as it was made: one changed since is not this window's to remove, nor are its keys.
+  const removed = (await call(d, "managed.endpoint.remove", { id, ...(revision !== "" ? { expectedRevision: revision } : {}) }, t("ui.profile_flow.the_new_profile_could_not_be_removed"))) !== undefined;
+  if (removed) await d.credentials.dropEndpoint({ id, accounts: [{ label: DEFAULT_ACCOUNT }], headers: [] }).catch(() => undefined);
   d.ui.warn(removed ? t("ui.profile_flow.the_key_was_not_saved_so_no_profile_was_created", { detail: why }) : t("ui.profile_flow.the_key_was_not_saved_the_profile_remains_without_a_key", { detail: why }));
 }
 
@@ -144,22 +163,49 @@ export interface ProfileChange { label: string; baseUrl: string; timeoutMs: numb
 export const keyedAccounts = (d: BackendsFlowDeps, e: Endpoint): string[] =>
   e.accounts.filter((a) => a.hasKey || d.state().endpointSecrets?.saved.includes(keyOfAccount(e.id, a.label)) === true).map((a) => a.label);
 
+/** The headers of a profile that hold a value, here or at the gateway. */
+export const keyedHeaders = (d: BackendsFlowDeps, e: Endpoint): string[] =>
+  e.headers.filter((h) => h.hasSecret || d.state().endpointSecrets?.saved.includes(keyOfHeader(e.id, h.name)) === true).map((h) => h.name);
+
+/** What the person changed a profile from, with the secrets a move was said to delete. */
+export interface ProfileSeen extends ProfileChange { creationId: string; keys: readonly string[]; headers: readonly string[] }
+
+const sameNames = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((x) => b.includes(x));
+
 /**
- * Changes a profile's own properties in one write. A key never follows a profile to another address: after a move every stored
- * secret is deleted and the keys are asked for again. The caller has already had the move confirmed.
+ * Changes a profile's own properties in one write over what is stored now; everything else (models, accounts, headers) stays
+ * as it is stored. `seen` is what the person changed them from: when that is no longer stored, nothing is written. A key never
+ * follows a profile to another address: after a move every stored secret is deleted and the keys are asked for again. The
+ * caller has already had the move confirmed.
  */
-export async function updateProfile(d: BackendsFlowDeps, id: string, change: ProfileChange): Promise<boolean> {
-  const e = d.state().endpoints?.endpoints.find((x) => x.id === id);
-  if (!e) { d.ui.warn(t("ui.backends_flow.that_endpoint_no_longer_exists")); return false; }
-  const moved = normalizedUrl(change.baseUrl) !== normalizedUrl(e.baseUrl);
-  const keyed = moved ? keyedAccounts(d, e) : [];
-  if (!(await upsert(d, { ...e, ...change }, t("ui.profile_flow.the_profile_was_not_changed")))) return false;
-  if (!moved) { d.ui.info(t("ui.profile_flow.profile_saved", { profile: shown(change.label, 60) })); return true; }
-  const left = await d.credentials.dropEndpoint(e);
+export async function updateProfile(d: BackendsFlowDeps, id: string, change: ProfileChange, seen: ProfileSeen): Promise<WriteOutcome | "failed"> {
+  const failure = t("ui.profile_flow.the_profile_was_not_changed");
+  let keyed: string[] | undefined;
+  let left = 0;
+  let outcome: WriteOutcome;
+  try {
+    outcome = await withResource(endpointKey(id), async (): Promise<WriteOutcome> => {
+      const e = await freshEndpoint(d, id);
+      if (!e) return "gone";
+      if (e.creationId !== seen.creationId || e.label !== seen.label || e.baseUrl !== seen.baseUrl || e.timeoutMs !== seen.timeoutMs) return "conflict";
+      const moved = normalizedUrl(change.baseUrl) !== normalizedUrl(e.baseUrl);
+      const held = moved ? keyedAccounts(d, e) : undefined;
+      // A move deletes every stored secret: only those the review listed.
+      if (held && !(sameNames(held, seen.keys) && sameNames(keyedHeaders(d, e), seen.headers))) return "conflict";
+      const written = await putEndpoint(d, e, wireEndpoint({ ...e, ...change }));
+      if (written === "saved" && held) { keyed = held; left = await d.credentials.dropEndpoint(e); }
+      return written;
+    });
+  } catch (e) {
+    d.ui.warn(t("common.failure_detail", { failure, detail: reasonOf(e) }));
+    return "failed";
+  }
+  if (outcome !== "saved") { d.ui.warn(refusedText(outcome, failure)); return outcome; }
+  if (!keyed) { d.ui.info(t("ui.profile_flow.profile_saved", { profile: shown(change.label, 60) })); return outcome; }
   if (left > 0) d.ui.warn(t("ui.profile_flow.removed_but_secrets_remain", { count: left }));
   d.ui.info(t("ui.backends_flow.the_address_was_changed"));
   for (const account of keyed) await askKey(d, id, account);
-  return true;
+  return outcome;
 }
 
 // ------------------------------------------------------------------------------------------------ saved providers
@@ -169,8 +215,15 @@ export interface TemplateDraft { id: string; label: string; family: Family; base
 /** The address as the gateway keeps it (lowercase scheme and host, no default port, no trailing slash). `v` has passed `validateBaseUrl`. */
 export const normalizedUrl = (v: string): string => new URL(v.trim()).href.replace(/\/+$/, "");
 
-/** Saves a custom provider (no key). Returns it, or `undefined` when nothing was saved. */
-export async function saveTemplate(d: BackendsFlowDeps, draft: TemplateDraft): Promise<Template | undefined> {
+/**
+ * Saves a custom provider (no key). Returns it, or `undefined` when nothing was saved. `expected` is the revision the draft was
+ * made from; a provider changed or removed since is not written over or made again.
+ */
+export function saveTemplate(d: BackendsFlowDeps, draft: TemplateDraft, expected?: string): Promise<Template | undefined> {
+  return draft.id === "" ? writeTemplate(d, draft, expected) : withResource(templateKey(draft.id), () => writeTemplate(d, draft, expected));
+}
+
+async function writeTemplate(d: BackendsFlowDeps, draft: TemplateDraft, expected: string | undefined): Promise<Template | undefined> {
   const s = await endpointsOf(d);
   if (!s) return undefined;
   const label = draft.label.trim();
@@ -182,14 +235,15 @@ export async function saveTemplate(d: BackendsFlowDeps, draft: TemplateDraft): P
   if (draft.id !== "" && (!existing || existing.builtIn)) { d.ui.warn(t("ui.profile_flow.that_provider_no_longer_exists")); return undefined; }
   const id = existing?.id ?? freeId(slug(label), new Set([...providers.map((p) => p.id), ...PROVIDER_PRESETS.map((p) => p.id)])).id;
   const template = { id, label, family: draft.family, baseUrl: normalizedUrl(draft.baseUrl) };
-  if ((await call(d, "managed.template.upsert", { template, ...(existing ? {} : { create: true }) }, t("ui.profile_flow.the_provider_was_not_saved"))) === undefined) {
+  if ((await call(d, "managed.template.upsert", { template, ...(existing ? { create: false, expectedRevision: expected ?? existing.revision } : { create: true }) }, t("ui.profile_flow.the_provider_was_not_saved"))) === undefined) {
     // As for a profile: a lost answer must not lead to a second copy on retry.
     const now = d.state().endpoints?.templates.find((p) => p.id === id);
     if (!now || now.label !== template.label || now.family !== template.family || now.baseUrl !== template.baseUrl) return undefined;
   }
   if (existing && existing.profiles.length > 0 && (existing.baseUrl !== template.baseUrl || existing.family !== template.family)) d.ui.info(t("ui.profile_flow.profiles_keep_their_old_address", { count: existing.profiles.length }));
   else d.ui.info(t("ui.profile_flow.provider_saved", { provider: shown(label, 60) }));
-  return { ...template, builtIn: false, profiles: existing?.profiles ?? [] };
+  const saved = d.state().endpoints?.templates.find((p) => p.id === id);
+  return { ...template, builtIn: false, profiles: existing?.profiles ?? [], revision: saved?.revision ?? "", creationId: saved?.creationId ?? "" };
 }
 
 export async function removeTemplate(d: BackendsFlowDeps, id: string | undefined): Promise<boolean> {
@@ -202,7 +256,17 @@ export async function removeTemplate(d: BackendsFlowDeps, id: string | undefined
   if (!template) { d.ui.warn(t("ui.profile_flow.that_provider_no_longer_exists")); return false; }
   const detail = template.profiles.length === 0 ? t("ui.profile_flow.no_profile_uses_it") : t("ui.profile_flow.profiles_made_from_it_stay", { count: template.profiles.length, names: template.profiles.map((p) => shown(p, 48)).join(", ") });
   if (!(await d.ui.confirm(t("ui.profile_flow.remove_the_provider_question", { provider: shown(template.label, 60) }), detail, t("ui.profile_flow.remove_provider")))) return false;
-  return (await call(d, "managed.template.remove", { id: template.id }, t("ui.profile_flow.the_provider_was_not_removed"))) !== undefined;
+  const done = await withResource(templateKey(template.id), async (): Promise<boolean | "changed"> => {
+    const now = await endpointsOf(d);
+    if (!now) return false;
+    const stored = providersOf(now).find((p) => p.id === template.id && !p.builtIn);
+    // The profiles named in the question must still be the ones made from it.
+    if (stored && !sameNames(stored.profiles, template.profiles)) return "changed";
+    return (await call(d, "managed.template.remove", { id: template.id, ...(template.revision !== "" ? { expectedRevision: template.revision } : {}) }, t("ui.profile_flow.the_provider_was_not_removed"))) !== undefined;
+  });
+  if (done !== "changed") return done;
+  d.ui.warn(t("ui.profile_flow.what_removing_it_affects_changed"));
+  return removeTemplate(d, template.id);
 }
 
 // ------------------------------------------------------------------------------------------------ remove a profile
@@ -227,19 +291,44 @@ function impactText(d: BackendsFlowDeps, e: Endpoint, p: RemovePreview): string 
   return lines.join("\n");
 }
 
+/** What removing `e` affects now: the preview and the words of the confirmation. */
+async function removalImpact(d: BackendsFlowDeps, e: Endpoint): Promise<{ preview: RemovePreview; text: string }> {
+  const preview = parseRemovePreview(await d.gateway("managed.endpoint.removePreview", { id: e.id }));
+  if (!preview) throw unreadable(t("ui.profile_flow.what_removing_the_profile_affects"));
+  return { preview, text: impactText(d, e, preview) };
+}
+
 /** Removes a profile after showing what it affects. Returns true when it was removed. */
 export async function removeProfile(d: BackendsFlowDeps, id: string | undefined): Promise<boolean> {
   const e = await pickEndpoint(d, id, t("ui.backends_flow.remove_an_endpoint"));
   if (!e) return false;
-  let preview: RemovePreview | undefined;
-  try {
-    preview = parseRemovePreview(await d.gateway("managed.endpoint.removePreview", { id: e.id }));
-    if (!preview) throw unreadable(t("ui.profile_flow.what_removing_the_profile_affects"));
-  } catch (err) { d.ui.warn(t("common.failure_detail", { failure: t("ui.backends_flow.the_endpoint_was_not_removed"), detail: reasonOf(err) })); return false; }
+  const failure = t("ui.backends_flow.the_endpoint_was_not_removed");
+  let shownImpact: { preview: RemovePreview; text: string };
+  try { shownImpact = await removalImpact(d, e); } catch (err) { d.ui.warn(t("common.failure_detail", { failure, detail: reasonOf(err) })); return false; }
   const name = shown(e.label !== "" ? e.label : e.id, 60);
-  if (!(await d.ui.confirm(t("ui.backends_flow.remove_the_endpoint_question", { endpoint: name }), impactText(d, e, preview), t("ui.backends_flow.remove_endpoint")))) return false;
-  if ((await call(d, "managed.endpoint.remove", { id: e.id }, t("ui.backends_flow.the_endpoint_was_not_removed"))) === undefined) return false;
-  const left = await d.credentials.dropEndpoint(e);
+  if (!(await d.ui.confirm(t("ui.backends_flow.remove_the_endpoint_question", { endpoint: name }), shownImpact.text, t("ui.backends_flow.remove_endpoint")))) return false;
+  // Only what the confirmation described is removed: it is read again in this write's turn, and the gateway refuses a profile or routing changed since.
+  const left = await withResource(endpointKey(e.id), async (): Promise<number | "changed" | undefined> => {
+    try {
+      const now = await freshEndpoint(d, e.id);
+      if (!now) { d.ui.warn(t("ui.backends_flow.that_endpoint_no_longer_exists")); return undefined; }
+      const impact = await removalImpact(d, now);
+      if (JSON.stringify(impact) !== JSON.stringify(shownImpact)) return "changed";
+      await d.gateway("managed.endpoint.remove", { id: now.id, ...(now.revision !== "" ? { expectedRevision: now.revision } : {}), expectedRoutingRevision: impact.preview.revision });
+      await d.refresh().catch(() => undefined);
+      return await d.credentials.dropEndpoint(now);
+    } catch (err) {
+      await d.refresh().catch(() => undefined);
+      if (err instanceof ProtocolError && err.code === "Conflict") return "changed";
+      d.ui.warn(t("common.failure_detail", { failure, detail: reasonOf(err) }));
+      return undefined;
+    }
+  });
+  if (left === "changed") {
+    d.ui.warn(t("ui.profile_flow.what_removing_it_affects_changed"));
+    return removeProfile(d, e.id);
+  }
+  if (left === undefined) return false;
   if (left === 0) d.ui.info(t("ui.backends_flow.endpoint_removed", { endpoint: name }));
   else await offerCleanup(d, left);
   return true;

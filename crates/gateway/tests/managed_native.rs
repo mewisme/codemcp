@@ -7,6 +7,7 @@ mod common;
 mod managed_support;
 
 use codemcp_gateway::managed::Seams;
+use codemcp_protocol::ErrorCode;
 use common::eventually;
 use managed_support::*;
 use serde_json::{Value, json};
@@ -224,13 +225,91 @@ fn rate_limited() -> Reply {
 
 // ---- setup -------------------------------------------------------------------------------------------------------------
 
+/// Replaces an endpoint the way an editor does: with the revision it read.
+async fn replace_endpoint(h: &Harness, def: Value) {
+    let list = h.ipc("managed.endpoint.list", json!({})).await;
+    let seen = list["endpoints"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["id"] == def["id"])
+        .unwrap()["revision"]
+        .clone();
+    h.ipc(
+        "managed.endpoint.upsert",
+        json!({"endpoint": def, "expectedRevision": seen}),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_change_needs_the_revision_it_was_made_from() {
+    let api = Double::start(vec![]).await;
+    let h = harness(Opts::new("n-revision", Seams::default())).await;
+    let def = endpoint("alpha", &api.base);
+    let made = h
+        .ipc(
+            "managed.endpoint.upsert",
+            json!({"endpoint": def, "create": true}),
+        )
+        .await;
+    let seen = made["endpoints"][0]["revision"].clone();
+    assert!(made["templates"][0]["revision"].is_string(), "{made}");
+
+    let blind = h
+        .win
+        .request("managed.endpoint.upsert", json!({"endpoint": def}))
+        .await;
+    assert_eq!(blind.error.unwrap().code, ErrorCode::InvalidRequest);
+    let mut renamed = def.clone();
+    renamed["label"] = json!("Changed");
+    let changed = h
+        .ipc(
+            "managed.endpoint.upsert",
+            json!({"endpoint": renamed, "expectedRevision": seen}),
+        )
+        .await;
+    assert_ne!(changed["endpoints"][0]["revision"], seen);
+    for (method, params) in [
+        (
+            "managed.endpoint.upsert",
+            json!({"endpoint": def, "expectedRevision": seen}),
+        ),
+        (
+            "managed.endpoint.remove",
+            json!({"id": "alpha", "expectedRevision": seen}),
+        ),
+    ] {
+        let r = h.win.request(method, params).await;
+        assert_eq!(r.error.unwrap().code, ErrorCode::Conflict, "{method}");
+    }
+    let list = h.ipc("managed.endpoint.list", json!({})).await;
+    assert_eq!(list["endpoints"][0]["label"], "Changed");
+
+    h.ipc(
+        "managed.endpoint.remove",
+        json!({"id": "alpha", "expectedRevision": list["endpoints"][0]["revision"]}),
+    )
+    .await;
+    let r = h
+        .win
+        .request(
+            "managed.endpoint.upsert",
+            json!({"endpoint": def, "expectedRevision": seen}),
+        )
+        .await;
+    assert!(r.error.is_some(), "a deleted endpoint is not recreated");
+    let list = h.ipc("managed.endpoint.list", json!({})).await;
+    assert_eq!(list["endpoints"], json!([]));
+}
+
 #[tokio::test]
 async fn a_secret_typed_for_another_destination_is_a_conflict() {
     let api = Double::start(vec![]).await;
     let h = harness(Opts::new("n-moved", Seams::default())).await;
     h.ipc(
         "managed.endpoint.upsert",
-        json!({"endpoint": endpoint("alpha", &api.base)}),
+        json!({"endpoint": endpoint("alpha", &api.base), "create": true}),
     )
     .await;
     for (method, mut params) in [
@@ -267,7 +346,7 @@ fn endpoint(id: &str, base: &str) -> Value {
 async fn add_endpoint(h: &Harness, id: &str, double: &Double, key: &str) {
     h.ipc(
         "managed.endpoint.upsert",
-        json!({"endpoint": endpoint(id, &double.base)}),
+        json!({"endpoint": endpoint(id, &double.base), "create": true}),
     )
     .await;
     h.ipc(
@@ -737,8 +816,7 @@ async fn the_backend_is_optional_not_ready_without_a_credential_and_refused_when
     add_endpoint(&h, "alpha", &api, KEY_A).await;
     let mut bare = endpoint("alpha", &api.base);
     bare["models"] = json!([]);
-    h.ipc("managed.endpoint.upsert", json!({"endpoint": bare}))
-        .await;
+    replace_endpoint(&h, bare).await;
     let r = mcp
         .call(
             "agent_spawn",
@@ -756,11 +834,7 @@ async fn the_backend_is_optional_not_ready_without_a_credential_and_refused_when
         "nobody was asked about a spawn that cannot run"
     );
 
-    h.ipc(
-        "managed.endpoint.upsert",
-        json!({"endpoint": endpoint("alpha", &api.base)}),
-    )
-    .await;
+    replace_endpoint(&h, endpoint("alpha", &api.base)).await;
 
     // The endpoint's own test lists models with the key and never echoes it; discovery fills the model cache.
     let t = h
@@ -789,9 +863,9 @@ async fn the_backend_is_optional_not_ready_without_a_credential_and_refused_when
     );
 
     // A bad request never half-applies.
-    let r = h.win.request("managed.endpoint.upsert", json!({"endpoint": {"id": "Bad Id", "label": "x", "family": "openai-chat", "baseUrl": "https://h/v1", "accounts": [{"label": "a"}]}})).await;
+    let r = h.win.request("managed.endpoint.upsert", json!({"create": true, "endpoint": {"id": "Bad Id", "label": "x", "family": "openai-chat", "baseUrl": "https://h/v1", "accounts": [{"label": "a"}]}})).await;
     assert!(r.error.is_some());
-    let r = h.win.request("managed.endpoint.upsert", json!({"endpoint": {"id": "web", "label": "x", "family": "openai-chat", "baseUrl": "http://example.com/v1", "accounts": [{"label": "a"}]}})).await;
+    let r = h.win.request("managed.endpoint.upsert", json!({"create": true, "endpoint": {"id": "web", "label": "x", "family": "openai-chat", "baseUrl": "http://example.com/v1", "accounts": [{"label": "a"}]}})).await;
     assert!(r.error.is_some(), "plain http is only for loopback");
     let r = h
         .win

@@ -50,7 +50,7 @@ export function createRoutingAdapter(deps: RoutingAdapterDeps): EditorAdapter<Ro
     home: { route: "backends", tab: "routing" },
     identity: (target) => target.scope ?? "",
     // Every workload writes the same policy.
-    lockKey: () => "policy",
+    resourceKey: () => "routing:policy",
 
     async load(target) {
       const workload = target.scope;

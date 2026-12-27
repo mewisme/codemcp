@@ -41,6 +41,8 @@ export function decodeWebviewMessage(raw: unknown): WebviewMessage | undefined {
     case "form.pick": return decodeFormPick(raw);
     case "dialog.confirm":
     case "dialog.input":
+    case "dialog.fields":
+    case "dialog.edit":
     case "dialog.pick":
     case "dialog.copy": return decodeDialogAnswer(raw);
     default:

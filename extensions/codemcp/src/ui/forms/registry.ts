@@ -170,11 +170,6 @@ export const FORMS: readonly FormDef[] = [
     id: "settings.general", get title() { return t("forms.registry.security_and_tools"); }, fields: ["language", "approvals.timeoutSeconds", "approvals.notifyWhenUnfocused", "telemetry.enabled", "ast.downloadGrammars", "capabilities.enabled", "problems.hover"], confirms: [],
   },
   {
-    id: "settings.connections", get title() { return t("forms.registry.connection_settings"); }, confirms: [],
-    fields: ["openai.enabled", "openai.tunnelId", "localHttp.enabled"],
-    get description() { return t("forms.registry.the_tokens_and_keys_are_on"); },
-  },
-  {
     id: "settings.camoufox", get title() { return t("forms.registry.browser_settings"); }, fields: ["browser.privateMode", "browser.agentMode", "browser.allowPrivateNetwork"],
     confirms: [
       { field: "browser.allowPrivateNetwork", when: (from, to) => to === true && from !== true, get title() { return t("forms.registry.allow_the_browser_to_reach_your_network"); }, detail: () => t("forms.registry.a_page_the_browser_opens_could_then_reach_localhost_and_other_services_on_this_machine_and_network"), get button() { return t("forms.registry.allow_private_addresses"); } },

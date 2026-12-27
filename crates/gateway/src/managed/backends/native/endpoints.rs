@@ -4,7 +4,9 @@
 use crate::managed::config::write_json_atomic;
 use codemcp_agent_runtime::{ModelPolicy, ModelRef, Workload};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::path::Path;
 
 /// Most endpoints.
@@ -81,6 +83,29 @@ pub const BUILTIN_TEMPLATES: &[(&str, &str, FamilyId, &str)] = &[
     ),
 ];
 
+/// The digest of a stored definition. A writer sends back the one it read, so a change made meanwhile is not lost.
+pub fn revision<T: Serialize>(definition: &T) -> String {
+    let bytes = serde_json::to_vec(definition).expect("a stored definition serializes");
+    hex(&Sha256::digest(&bytes))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
+}
+
+/// A random id given to a definition when it is made. It is part of the revision, so a definition that is deleted and
+/// made again with the same fields is not taken for the one a writer read. Definitions stored before there were such
+/// ids have none, which keeps their revision as it was.
+pub fn creation_id() -> Option<String> {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).ok()?;
+    Some(hex(&bytes))
+}
+
 /// A reusable provider address and protocol. It never holds a credential.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -93,6 +118,9 @@ pub struct TemplateDef {
     pub family: FamilyId,
     /// Normalized base URL.
     pub base_url: String,
+    /// Set by the gateway when the gateway template is saved as new; empty for a built-in preset.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub creation_id: String,
 }
 
 impl TemplateDef {
@@ -106,6 +134,7 @@ impl TemplateDef {
                 label: label.to_owned(),
                 family,
                 base_url: base_url.to_owned(),
+                creation_id: String::new(),
             })
     }
 
@@ -236,6 +265,9 @@ pub struct EndpointDef {
     /// The template the profile was created from, as it was then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub template: Option<TemplateDef>,
+    /// Set by the gateway when the endpoint is made; what a writer sends is ignored.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub creation_id: String,
 }
 
 fn slug_ok(s: &str) -> bool {

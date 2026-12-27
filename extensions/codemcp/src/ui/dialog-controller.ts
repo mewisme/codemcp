@@ -14,7 +14,7 @@ export interface DialogReply {
   close(cause: CloseCause): void;
 }
 
-export function dialogReply(id: string, kind: "confirm" | "choose" | "input" | "reveal", send: (m: DialogAnswer) => void, dismiss: (id: string) => void): DialogReply {
+export function dialogReply(id: string, kind: "confirm" | "choose" | "input" | "fields" | "reveal", send: (m: DialogAnswer) => void, dismiss: (id: string) => void): DialogReply {
   let answered = false;
   const once = (m: DialogAnswer): void => {
     if (answered) return;
@@ -29,6 +29,7 @@ export function dialogReply(id: string, kind: "confirm" | "choose" | "input" | "
       if (cause === "outside") return;
       if (kind === "confirm") once({ type: "dialog.confirm", id, accepted: false });
       else if (kind === "input") once({ type: "dialog.input", id, value: null });
+      else if (kind === "fields") once({ type: "dialog.fields", id, values: null });
       else once({ type: "dialog.pick", id, index: null });
     },
   };
@@ -52,6 +53,9 @@ export interface Focusable {
   readonly tagName: string;
 }
 
+const menuTrigger = (id: string | null): Focusable | undefined =>
+  id === null ? undefined : ((globalThis as { document?: { getElementById(id: string): Focusable | null } }).document?.getElementById(id) ?? undefined);
+
 /** Remembers what had the focus before a dialog took it, across a chain of dialogs, and gives it back. */
 export class OpenerFocus {
   private opener: Focusable | undefined;
@@ -59,7 +63,9 @@ export class OpenerFocus {
   /** Call as a dialog appears. Focus that sits in another dialog, or nowhere, keeps the earlier opener. */
   remember(active: Focusable | null): void {
     if (!active || active.tagName === "BODY" || active.closest('[role="dialog"], [role="alertdialog"]') !== null) return;
-    this.opener = active;
+    // A menu item is gone once its menu closes: the button that opened the menu is what gets the focus back.
+    const menu = active.closest('[role="menu"]') as { getAttribute(name: string): string | null } | null;
+    this.opener = menu === null ? active : (menuTrigger(menu.getAttribute("aria-labelledby")) ?? this.opener);
   }
 
   /** `true` when the focus was given back. */

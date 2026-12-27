@@ -22,12 +22,13 @@ async function open(target: EditorTarget, o: { tokens?: unknown[]; fail?: (token
   const writes: [string, Record<string, unknown>][] = [];
   const revealed: string[] = [];
   const posted: EditorState[] = [];
+  const rules: { named: string[]; denied: string[]; ask: string[] } = { named: ["read"], denied: [], ask: [] };
   const adapter = createBearerAdapter({
     gateway: async (method, payload) => {
       if (method === "tokens.list") return {
         tokens, nowUnixMs: NOW, scopes: ["read", "write", "execute", "network", "control"],
-        limits: { local: ["read", "write", "execute", "network", "control"], remote: ["read"], named: ["read"] },
-        workspace: { active: true, mode: "ask", denied: [], ask: [] }, localHttp: { enabled: true, auth: "bearer" },
+        limits: { local: ["read", "write", "execute", "network", "control"], remote: ["read"], named: rules.named },
+        workspace: { active: true, mode: "ask", denied: rules.denied, ask: rules.ask }, localHttp: { enabled: true, auth: "bearer" },
         legacy: { accepted: true, lastUsedAtUnixMs: null }, storageError: null,
       };
       writes.push([method, payload]);
@@ -50,7 +51,7 @@ async function open(target: EditorTarget, o: { tokens?: unknown[]; fail?: (token
   const type = (patch: Partial<BearerDraft>) => session.handle({ type: "editor.draft", seq: ++seq, rev: posted.at(-1)!.rev, draft: { ...(record.draft as BearerDraft), ...patch } });
   const state = () => posted.at(-1)!;
   const confirm = () => session.handle({ type: "editor.confirm", token: state().review!.token });
-  return { session, adapter, record, tokens, writes, revealed, posted, close, type, state, confirm };
+  return { session, adapter, record, rules, tokens, writes, revealed, posted, close, type, state, confirm };
 }
 
 describe("creating a bearer token", () => {
@@ -139,5 +140,57 @@ describe("editing a bearer token", () => {
     await e.session.submit(false);
     expect(e.state().status).toBe("conflict");
     expect(e.writes).toEqual([]);
+  });
+});
+
+describe("a confirmation given for rights that have since changed", () => {
+  const changes: [string, (rules: { named: string[]; denied: string[]; ask: string[] }) => void][] = [
+    ["the connection allows more", (r) => { r.named = ["read", "write"]; }],
+    ["the workspace denies a permission", (r) => { r.denied = ["write"]; }],
+    ["a permission starts to need approval", (r) => { r.ask = ["write"]; }],
+  ];
+  const flows: [string, EditorTarget, Partial<BearerDraft>, string][] = [
+    ["creating", {}, { name: "CI", scopes: ["read", "write"], connections: ["local", "named"] }, "tokens.create"],
+    ["editing", { id: ID }, { scopes: ["read", "write"], connections: ["local", "named"] }, "tokens.update"],
+  ];
+
+  describe.each(flows)("%s", (_flow, target, patch, method) => {
+    it.each(changes)("writes nothing when %s before the answer, then asks again", async (_what, change) => {
+      const e = await open(target);
+      await e.type(patch);
+      await e.session.submit(false);
+      const first = e.state().review!;
+      change(e.rules);
+      await e.confirm();
+      expect(e.writes).toEqual([]);
+      expect(e.state().status).toBe("review");
+      expect(e.state().review!.token).not.toBe(first.token);
+      expect(e.state().review!.rows).not.toEqual(first.rows);
+      await e.session.handle({ type: "editor.confirm", token: first.token });
+      expect(e.writes).toEqual([]);
+      await e.confirm();
+      expect(e.writes.map(([m]) => m)).toEqual([method]);
+    });
+
+    it.each(changes)("voids the review on screen when %s", async (_what, change) => {
+      const e = await open(target);
+      await e.type(patch);
+      await e.session.submit(false);
+      const first = e.state().review!.token;
+      change(e.rules);
+      await e.session.refresh();
+      expect(e.state().review!.token).not.toBe(first);
+      await e.session.handle({ type: "editor.confirm", token: first });
+      expect(e.writes).toEqual([]);
+    });
+  });
+
+  it("keeps the review when nothing it shows changed", async () => {
+    const e = await open({ id: ID });
+    await e.type({ scopes: ["read", "write"] });
+    await e.session.submit(false);
+    const first = e.state().review!.token;
+    await e.session.refresh();
+    expect(e.state().review!.token).toBe(first);
   });
 });

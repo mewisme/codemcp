@@ -1,10 +1,16 @@
-import { describe, expect, it } from "vitest";
+import * as React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
 import type { DialogSurface } from "../src/ui/page-dialogs.js";
-import { createNamedAdapter, enableNamedTunnel, type NamedDraft } from "../src/ui/editors/kinds/named.js";
+import { NamedForm } from "../src/webview/editor/kinds/named.js";
+import { createNamedAdapter, enableNamedTunnel, type NamedDraft, type NamedView } from "../src/ui/editors/kinds/named.js";
 import type { Loaded, Outcome } from "../src/ui/editors/adapter.js";
 import { FormHost, type FormPorts } from "../src/ui/forms/host.js";
 import { FIELDS } from "../src/ui/forms/registry.js";
 import { settingsBlocks } from "../src/ui/presentation/settings-page.js";
+
+// The CSP nonce is read from the document as soon as the page modules load.
+vi.hoisted(() => { Object.assign(globalThis, { document: { querySelector: () => null, documentElement: { lang: "" } } }); });
 
 const K = "cloudflare.named.";
 
@@ -60,7 +66,7 @@ describe("the Cloudflare Named editor", () => {
     const draft = { ...loaded.draft, [`${K}scopes`]: ["read", "write"] };
     const out = await r.submit(loaded, draft);
     expect(out).toMatchObject({ type: "review" });
-    expect(out.type === "review" && out.review.rows.find((row) => row.changed)).toMatchObject({ current: "read", proposed: "read, write" });
+    expect(out.type === "review" && out.review.rows.find((row) => row.changed)).toMatchObject({ current: "Read", proposed: "Read, Write" });
     expect(r.writes).toEqual([]);
     expect((await r.submit(loaded, draft, true)).type).toBe("done");
     expect(r.writes).toEqual([`${K}scopes`]);
@@ -127,6 +133,23 @@ describe("the Cloudflare Named editor", () => {
     await enableNamedTunnel(r.forms, ui);
     expect(r.asked).toHaveLength(1);
     expect(r.writes).toEqual([`${K}enabled`]);
+  });
+
+  it("answers a request for a field hidden under OAuth with the method that shows it, chosen by nobody", async () => {
+    const r = rig({ ...configured, authMode: "oauth" });
+    const loaded = (await createNamedAdapter({ forms: r.forms, setToken: async () => undefined }).load({ id: "named" })) as Loaded<NamedDraft>;
+    const draw = (mode: string, focus?: string): string => renderToStaticMarkup(React.createElement(NamedForm, {
+      draft: { ...loaded.draft, "cloudflare.named.authMode": mode }, data: loaded.data as NamedView, errors: {}, disabled: false, change: () => undefined, action: () => undefined,
+      ...(focus === undefined ? {} : { focus }),
+    }));
+    const hidden = draw("oauth", `${K}audience`);
+    expect(hidden).not.toContain(`data-field="${K}audience"`);
+    expect(hidden).toMatch(new RegExp(`data-field="${K}authMode"[^>]*data-reveals="[^"]*${K}audience|data-reveals="[^"]*${K}audience[^"]*"[^>]*data-field="${K}authMode"`));
+    expect(hidden).toContain('id="named-shown-when"');
+    expect(draw("oauth")).not.toContain('id="named-shown-when"');
+    const shown = draw("access", `${K}audience`);
+    expect(shown).toContain(`data-field="${K}audience"`);
+    expect(shown).not.toContain("data-reveals");
   });
 
   it("is found by a settings search, leading to the field", async () => {

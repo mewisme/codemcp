@@ -47,7 +47,7 @@ import type { LocalAssetFacts } from "./camoufox-assets.js";
 import { runtimeAction, type LocalAssets, type RuntimesFlowDeps } from "./runtimes-flow.js";
 import type { RuntimeAction } from "../workspace/runtimes-facts.js";
 import { chooseMode, setMode, stopOperation, type FlowDeps as OpsFlowDeps } from "./operations-flow.js";
-import { askInput, choosePick, confirmPick, pickItem, vscodeFlowUi } from "./flow-vscode.js";
+import { choosePick, confirmPick, pickItem, vscodeFlowUi } from "./flow-vscode.js";
 import { registerLogs } from "./logs.js";
 import type { Snapshot } from "./status.js";
 import { closeFinishedChats, copyPrompt, openPrivateChat, pasteReply, accountDisconnect, accountDone, accountForget, accountLogin, accountVerify, type FlowDeps, type AccountRef, type TaskRef } from "./task-flow.js";
@@ -131,7 +131,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     log: d.log,
   });
 
-  const editors = registerFormEditors({ extensionUri: d.extensionUri, log: d.log, reveal: (route, tab) => center.open(route, tab), changed: () => center.formsChanged() });
+  const editors = registerFormEditors({ extensionUri: d.extensionUri, log: d.log, reveal: (route, tab, id) => center.reveal(route, tab, id), changed: () => center.formsChanged() });
   d.capabilities.registerForms(editors.service, (alias) => center?.selectCapServer(alias));
   editors.service.register(createRoutingAdapter({ gateway: d.gateway, refresh: () => store.fetch(["endpoints"]) }));
   const setNamedToken = async (): Promise<void> => { await vscode.commands.executeCommand("codemcp.cloudflare.setNamedToken"); };
@@ -141,6 +141,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     watch: (listener) => vscode.workspace.onDidChangeConfiguration((e) => { if (e.affectsConfiguration("codemcp.cloudflare.named")) listener(); }),
   }));
   editors.service.register(createBearerAdapter({ gateway: d.gateway, refresh: () => store.fetch(["tokens"]), now: () => Date.now(), watch: (listener) => store.onDidChange((changed) => { if (changed.has("tokens")) listener(); }) }));
+  const watchEndpoints = (listener: () => void): { dispose(): void } => store.onDidChange((changed) => { if (changed.has("endpoints")) listener(); });
   const tokens = new TokensFlow({ gateway: d.gateway, confirm: confirmPick, open: (id) => editors.service.open("bearer", id === undefined ? {} : { id }), list: () => store.state().tokens });
   const centerDeps: ControlCenterDeps = { editors: editors.service, store, extensionUri: d.extensionUri, log: d.log, forms: d.forms, trace: d.trace, tokens, authPolicy: { gateway: d.gateway, confirm: confirmPick, refresh: () => store.fetch(["authPolicy", "info", "oauth", "oauthGrants", "tokens"]) }, telegram: { pairing: () => d.telegram.pairing.current(), watchPairing: () => d.telegram.pairing.watch() }, run: (command, ...args) => vscode.commands.executeCommand(command, ...args) };
   const detail = new ControlCenter(centerDeps, "detail");
@@ -169,7 +170,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     ui: {
       confirm: (message, detail, button) => confirmPick(message, detail, button),
       choose: (message, detail, buttons) => choosePick(message, detail, buttons),
-      paste: (title, prompt) => askInput({ title, prompt, multiline: true, submit: t("ui.panels.send_reply") }),
+      paste: (title, prompt) => center.askText({ title, prompt, multiline: true, submit: t("ui.panels.send_reply") }),
       copy: (text) => Promise.resolve(vscode.env.clipboard.writeText(text)),
       info: (m) => { void vscode.window.showInformationMessage(m); },
       warn: (m) => { void vscode.window.showWarningMessage(m); },
@@ -215,18 +216,18 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     consents: d.oauthConsent,
     now: () => Date.now(),
   };
-  editors.service.register(createOAuthClientAdapter(oauthFlow));
+  editors.service.register(createOAuthClientAdapter({ ...oauthFlow, openSetup: () => center.open("authentication", "methods") }));
   const backendsFlow: BackendsFlowDeps = {
     gateway: d.gateway,
-    ui: vscodeBackendsFlowUi(),
+    ui: { ...vscodeBackendsFlowUi(), fields: (o) => center.askFields(o) },
     state: () => store.state(),
     refresh: () => store.fetch(["managed", "endpoints"]),
     credentials: d.endpointCredentials,
     openEditor: (kind, target) => editors.service.open(kind, target),
   };
-  editors.service.register(createModelAdapter(backendsFlow));
-  editors.service.register(createProfileAdapter({ ...backendsFlow, openGateway: (origin) => editors.service.open("gateway", {}, { origin }) }));
-  editors.service.register(createGatewayAdapter(backendsFlow));
+  editors.service.register(createModelAdapter({ ...backendsFlow, watch: watchEndpoints }));
+  editors.service.register(createProfileAdapter({ ...backendsFlow, watch: watchEndpoints, openGateway: (origin) => editors.service.open("gateway", {}, { origin }) }));
+  editors.service.register(createGatewayAdapter({ ...backendsFlow, watch: watchEndpoints }));
   const browserHubFlow: BrowserHubDeps = {
     gateway: d.gateway,
     ui: vscodeBrowserHubUi(),
@@ -324,7 +325,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
       const identity = d.identity();
       const r = await pickTask(arg, (x) => x.resumable === true, t("ui.panels.start_a_chat_task_again"));
       if (!r || !identity) return;
-      const message = await askInput({ title: t("ui.panels.start_again_as_a_new_conversation", { value: taskTitle(r) }), prompt: t("ui.panels.a_new_attempt_opens_a_new"), multiline: true, submit: t("ui.panels.start_attempt") });
+      const message = await center.askText({ title: t("ui.panels.start_again_as_a_new_conversation", { value: taskTitle(r) }), prompt: t("ui.panels.a_new_attempt_opens_a_new"), multiline: true, submit: t("ui.panels.start_attempt") });
       if (message === undefined || message.trim() === "") return;
       await d.host("agents.monitor", { identity, revive: r.agentId, message });
       await after(["agents"])();

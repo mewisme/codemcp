@@ -310,6 +310,11 @@
         "category": "%command.category%"
       },
       {
+        "command": "codemcp.capabilities.openSetting",
+        "title": "%command.capabilities.openSetting.title%",
+        "category": "%command.category%"
+      },
+      {
         "command": "codemcp.capabilities.addServer",
         "title": "%command.capabilities.addServer.title%",
         "category": "%command.category%"

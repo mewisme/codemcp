@@ -6,7 +6,10 @@ export interface DialogLine { label: string; description?: string; detail?: stri
 
 export type DialogOpen =
   | { type: "dialog.open"; id: string; kind: "confirm"; title: string; detail: string; button: string; danger: boolean }
-  | { type: "dialog.open"; id: string; kind: "input"; title: string; prompt: string; value: string; password: boolean; multiline: boolean; submit?: string }
+  /** `keep`: the page reports what is typed, so the host can show it again after the page was hidden. Never set for a secret. */
+  | { type: "dialog.open"; id: string; kind: "input"; title: string; prompt: string; value: string; password: boolean; multiline: boolean; submit?: string; keep?: true }
+  /** Several ordinary fields as one question; never used for a secret. */
+  | { type: "dialog.open"; id: string; kind: "fields"; title: string; prompt: string; fields: { label: string; value: string }[]; keep?: true }
   | { type: "dialog.open"; id: string; kind: "choose"; title: string; note: string; items: DialogLine[]; button?: string }
   /** Values to copy once (a client secret): the page shows the label and the text and asks the host to copy by index. */
   | { type: "dialog.open"; id: string; kind: "reveal"; title: string; note: string; items: { label: string; text: string }[] };
@@ -18,13 +21,17 @@ export interface DialogClose { type: "dialog.close"; id: string }
 export interface DialogConfirm { type: "dialog.confirm"; id: string; accepted: boolean }
 /** `value: null` is Cancel or Escape. */
 export interface DialogInput { type: "dialog.input"; id: string; value: string | null }
+/** The values of a `fields` dialog in order; `null` is Cancel or Escape. */
+export interface DialogFields { type: "dialog.fields"; id: string; values: string[] | null }
+/** What is in a `keep` input (or the `field` of a `keep` fields dialog) right now; it decides nothing. */
+export interface DialogEdit { type: "dialog.edit"; id: string; value: string; field?: number }
 /** A choice: the picked line's index, or `null` for Cancel, Escape or Close. */
 export interface DialogPick { type: "dialog.pick"; id: string; index: number | null }
 /** Copy one value of a `reveal` dialog; the host writes the clipboard, the page never does. */
 export interface DialogCopy { type: "dialog.copy"; id: string; index: number }
 
 export type DialogHostMessage = DialogOpen | DialogInvalid | DialogClose;
-export type DialogAnswer = DialogConfirm | DialogInput | DialogPick | DialogCopy;
+export type DialogAnswer = DialogConfirm | DialogInput | DialogFields | DialogEdit | DialogPick | DialogCopy;
 
 /** The longest text of a one-line input dialog. */
 export const DIALOG_INPUT_LIMIT = 4096;
@@ -43,11 +50,24 @@ export function decodeDialogAnswer(raw: object): DialogAnswer | undefined {
     const accepted: unknown = Reflect.get(raw, "accepted");
     return only(raw, ["type", "id", "accepted"]) && typeof accepted === "boolean" ? { type, id, accepted } : undefined;
   }
+  if (type === "dialog.edit") {
+    const value: unknown = Reflect.get(raw, "value");
+    const field: unknown = Reflect.get(raw, "field");
+    if (!only(raw, ["type", "id", "value", "field"]) || typeof value !== "string" || value.length > DIALOG_TEXT_LIMIT) return undefined;
+    if (field === undefined) return { type, id, value };
+    return index(field) ? { type, id, value, field } : undefined;
+  }
   if (type === "dialog.input") {
     const value: unknown = Reflect.get(raw, "value");
     if (!only(raw, ["type", "id", "value"])) return undefined;
     if (value === null) return { type, id, value: null };
     return typeof value === "string" && value.length <= DIALOG_TEXT_LIMIT ? { type, id, value } : undefined;
+  }
+  if (type === "dialog.fields") {
+    const values: unknown = Reflect.get(raw, "values");
+    if (!only(raw, ["type", "id", "values"])) return undefined;
+    if (values === null) return { type, id, values: null };
+    return Array.isArray(values) && values.length <= 8 && values.every((v): v is string => typeof v === "string" && v.length <= DIALOG_INPUT_LIMIT) ? { type, id, values } : undefined;
   }
   if (type === "dialog.pick") {
     const i: unknown = Reflect.get(raw, "index");

@@ -39,11 +39,12 @@ import { SETTINGS_FORMS } from "./presentation/settings-page.js";
 import type { FormHost } from "./forms/host.js";
 import { isStatusFilter, isTraceTab, type TraceFeed } from "./trace-feed.js";
 import type { FormPick, FormSubmit, ResolvedForm } from "./forms/types.js";
-import { draftBlocks } from "./editors/drafts-block.js";
+import { draftBlocks, placeDrafts } from "./editors/drafts-block.js";
+import { savedRow, type SavedObject } from "./presentation/saved-row.js";
 import type { EditorService } from "./editors/service.js";
 import { pickKindOf } from "./forms/decode.js";
 import { nativeDialogs } from "./flow-vscode.js";
-import { PageDialogs, runWithSurface } from "./page-dialogs.js";
+import { askEach, currentSurface, PageDialogs, runWithSurface, type DialogSurface, type FieldsRequest, type InputRequest } from "./page-dialogs.js";
 
 const isWorkload = (v: string | undefined): v is Workload => (WORKLOADS as readonly (string | undefined)[]).includes(v);
 
@@ -116,7 +117,10 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     visible: () => this.isVisible(),
     native: nativeDialogs,
     copy: (text) => Promise.resolve(vscode.env.clipboard.writeText(text)),
+    keepText: true,
   });
+  /** Settles when the page next reports ready (or the tab goes away). */
+  private waitingForPage: (() => void)[] = [];
 
   /** `main` is the Control Center; `detail` is the tab of one item, which shows one detail route and nothing else. */
   constructor(private readonly d: ControlCenterDeps, private readonly kind: "main" | "detail" = "main") {
@@ -124,6 +128,31 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
   }
 
   private savingAuth = false;
+
+  /** What a form editor just saved, until the person does something else here or leaves the tab that showed it. */
+  private saved: (SavedObject & { seq: number; row?: string; sent?: true }) | undefined;
+  private savedSeq = 0;
+
+  /** Shows what an editor saved and moves focus to its row. The person's filters are left as they are. */
+  reveal(route: Route, tab?: string, id?: string): void {
+    if (id !== undefined && this.kind === "main") this.saved = { route, ...(tab !== undefined ? { tab } : {}), id, seq: ++this.savedSeq };
+    this.view = { ...this.view, draftsPage: undefined };
+    this.open(route, tab);
+  }
+
+  /** Finds the saved object's row once the page's facts hold it, and opens what lists it. */
+  private locateSaved(): { row: string; seq: number } | undefined {
+    const saved = this.saved;
+    if (!saved || saved.route !== this.route) return undefined;
+    if (saved.row === undefined) {
+      const found = savedRow(saved, this.d.store.state(), this.view);
+      if (!found) return undefined;
+      saved.row = found.row;
+      if (found.view) this.view = { ...this.view, ...found.view };
+    }
+    saved.sent = true;
+    return { row: saved.row, seq: saved.seq };
+  }
 
   /** The server the Capabilities page shows open the next time it is drawn. */
   selectCapServer(alias: string): void {
@@ -145,7 +174,10 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
       this.route = route;
     } else {
       // A detail route is only ever shown by the details tab.
-      if (isRoute(route) && !isDetailRoute(route)) this.route = route;
+      if (isRoute(route) && !isDetailRoute(route)) {
+        if (route !== this.route || (isAuthTab(target) && target !== this.view.authTab)) this.forgetSavedToken();
+        this.route = route;
+      }
     }
     if (this.route === "agents" && typeof target === "string") this.selectAgent(target);
     if (this.route === "managed" && typeof target === "string") this.selectManaged(target);
@@ -193,9 +225,37 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     this.syncHold();
     this.subs.push(
       panel.webview.onDidReceiveMessage((raw: unknown) => { void this.onMessage(raw); }),
-      panel.onDidChangeViewState(() => { if (!panel.visible) this.dialogs.closeAll(); this.watch?.set(panel.visible ? this.watched() : []); this.syncHold(); if (panel.visible) { void this.d.store.fetch(topicsFor(this.route, this.view)); this.post(true); } }),
+      panel.onDidChangeViewState(() => { if (!panel.visible) { this.dialogs.hide(); if (this.saved?.sent) this.saved = undefined; } this.watch?.set(panel.visible ? this.watched() : []); this.syncHold(); if (panel.visible) { void this.d.store.fetch(topicsFor(this.route, this.view)); this.post(true); } }),
       this.d.store.onDidChange(() => this.schedule()),
     );
+  }
+
+  private pageArrived(): void {
+    for (const done of this.waitingForPage.splice(0)) done();
+  }
+
+  /**
+   * A question for text of several lines. The editor's own input box has a single line, so a command run from anywhere else
+   * (the Command Palette, the sidebar) opens this tab and asks on it; the typed text survives switching away and back.
+   */
+  async askText(o: InputRequest): Promise<string | undefined> {
+    return (currentSurface() ?? await this.pageSurface()).input(o);
+  }
+
+  /** Several ordinary fields of one question: one dialog here, wherever the command was run from. */
+  async askFields(o: FieldsRequest): Promise<string[] | undefined> {
+    const surface = currentSurface() ?? await this.pageSurface();
+    return surface.fields?.(o) ?? askEach(surface, o);
+  }
+
+  /** The dialogs of this tab, opened first when it is not on screen. */
+  private async pageSurface(): Promise<DialogSurface> {
+    if (!this.isVisible()) {
+      const arrived = new Promise<void>((resolve) => { this.waitingForPage.push(resolve); });
+      this.open();
+      await arrived;
+    }
+    return this.dialogs.surface;
   }
 
   /** Whether the tab is on screen. A tab disposed under a running task reads as not visible (the getter throws). */
@@ -211,6 +271,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     this.pairingHold?.dispose();
     this.pairingHold = undefined;
     this.dialogs.closeAll();
+    this.pageArrived();
     for (const s of this.subs) s.dispose();
     this.subs = [];
     if (this.kind === "detail" && this.route === "tools.call") this.d.trace.select(undefined);
@@ -261,6 +322,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
   private async send(force: boolean): Promise<void> {
     if (!this.isVisible()) return;
     const route = this.route;
+    const focus = this.locateSaved();
     const view = this.view;
     const forms = await this.formsFor(route, view);
     const panel = this.panel;
@@ -269,7 +331,8 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     const shell = this.kind === "detail" ? detailShell() : shellOf(st, route);
     const page = pageOf(route, st, view, forms, route === "telegram" && view.telegramTab === "pairing" ? { pairing: this.d.telegram.pairing() } : {});
     const tab = route === "connections" ? view.connTab : route === "authentication" ? view.authTab : route === "backends" ? view.backendsTab : route === "capabilities" ? view.capTab : undefined;
-    if (this.kind === "main") page.blocks.unshift(...draftBlocks(this.d.editors.draftsFor(route, tab), Date.now()));
+    if (this.kind === "main") placeDrafts(page.blocks, draftBlocks(this.d.editors.draftsFor(route, tab), this.d.editors.allDrafts(), Date.now(), view.draftsPage));
+    if (focus) page.focus = focus;
     const sig = JSON.stringify([shell, page]);
     if (!force && sig === this.lastSig) return;
     this.lastSig = sig;
@@ -284,9 +347,16 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     void this.panel?.webview.postMessage({ type: "notice", level, text: sanitizeDiagnostic(text).slice(0, 300) } satisfies HostMessage);
   }
 
+  /** A token an editor saved is listed past the filter only until its tab is left. */
+  private forgetSavedToken(): void {
+    if (this.view.tokens.saved) this.view = { ...this.view, tokens: { filter: this.view.tokens.filter } };
+  }
+
   private navigate(route: Route): void {
     if (this.kind === "detail" || isDetailRoute(route)) return;
     this.route = route;
+    this.forgetSavedToken();
+    this.view = { ...this.view, draftsPage: undefined };
     this.show();
   }
 
@@ -323,8 +393,10 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     const m = decodeWebviewMessage(raw);
     if (!m) { this.dropped++; this.d.log("control center: a malformed page message was dropped"); return; }
     this.handled++;
+    // Something the person did: the just-saved row is no longer what they are after.
+    if (m.type === "navigate" || m.type === "filter" || m.type === "action" || m.type === "form.submit") this.saved = undefined;
     switch (m.type) {
-      case "ready": this.dialogs.closeAll(); this.show(); return;
+      case "ready": this.dialogs.resume(); this.show(); this.pageArrived(); return;
       case "navigate": this.navigate(m.route); return;
       case "filter":
         if (this.route === "tools.activity") { this.d.trace.setFilter({ text: m.value }); return; }
@@ -338,6 +410,8 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
       case "action": await this.act(m.action, m.target); return;
       case "dialog.confirm":
       case "dialog.input":
+      case "dialog.fields":
+      case "dialog.edit":
       case "dialog.pick":
       case "dialog.copy": this.dialogs.answer(m); return;
     }
@@ -437,14 +511,23 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
         }
         if (target !== undefined && action === "ui.editor.resume") await runWithSurface(this.dialogs.surface, () => this.d.editors.resume(target));
         else if (action === "ui.editor.routing") { if (isWorkload(target)) await runWithSurface(this.dialogs.surface, () => this.d.editors.open("routing", { id: target, scope: target })); }
-        else if (target !== undefined) this.d.editors.discard(target);
+        else if (action === "ui.editor.drafts") this.view = { ...this.view, draftsPage: target === "here" ? undefined : Number(target) || 0 };
+        else if (target !== undefined) await runWithSurface(this.dialogs.surface, () => this.d.editors.discard(target));
         this.post(true);
         return;
       }
-      if (spec.ui === "tokens") { await this.runTokens(() => this.d.tokens.act(action as TokensActionId, target, this.view.tokens)); return; }
+      if (spec.ui === "tokens") {
+        // Listed once on request: ask the page to move to it again now that it can be.
+        const once = action === "ui.tokens.showSaved" ? this.view.tokens.saved?.id : undefined;
+        if (once !== undefined) this.saved = { route: "authentication", tab: "tokens", id: once, row: `token.${once}`, seq: ++this.savedSeq };
+        await this.runTokens(() => this.d.tokens.act(action as TokensActionId, target, this.view.tokens));
+        return;
+      }
       const next = applyUi(spec.ui, target, st, this.view);
       if (next) {
+        const leftAuthTab = next.authTab !== this.view.authTab;
         this.view = next;
+        if (leftAuthTab) this.forgetSavedToken();
         if (spec.ui === "select-agent" || spec.ui === "filter-agents") this.route = "agents";
         // Choosing a tab from elsewhere (a diagnostics row, the activity panel) also opens its page.
         const tabRoute = spec.ui === "operation-tab" ? "operations" : spec.ui === "connections-tab" ? "connections" : undefined;

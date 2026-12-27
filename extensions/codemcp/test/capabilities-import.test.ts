@@ -29,6 +29,7 @@ function harness(script: Script) {
       warn: (message) => { throw new Error(message); },
     },
     trusted: () => true,
+    enabled: () => true,
     roots: () => [{ index: 0, name: "demo", path: dir }],
     globalDir: () => ({ dir: join(dir, "global"), label: "~/.cm" }),
     request: async () => ({}),

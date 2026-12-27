@@ -38,7 +38,8 @@ export interface ReviewModel {
   confirmLabel: string;
 }
 
-export type EditorStatus = "loading" | "editing" | "review" | "busy" | "conflict" | "gone";
+/** `failed`: the first read did not succeed; nothing is shown to edit until a retry does. `gone`: the target will not come back. */
+export type EditorStatus = "loading" | "failed" | "editing" | "review" | "busy" | "conflict" | "gone";
 
 export interface EditorState {
   kind: EditorKind;
@@ -61,6 +62,8 @@ export interface EditorState {
   primary: { label: string; disabled: boolean };
   footnote?: string;
   focus?: string;
+  /** Counts the requests for `focus`, so asking for one field twice focuses it twice. */
+  focusSeq?: number;
 }
 
 export type EditorHostMessage = { type: "editor.state"; state: EditorState } | DialogHostMessage;
@@ -77,6 +80,8 @@ export type EditorPageMessage =
   | { type: "editor.resolve"; how: "reload" | "rebase" }
   | { type: "editor.discard" }
   | { type: "editor.close" }
+  /** Reads the target again after the first read failed. */
+  | { type: "editor.retry" }
   /** A command of one kind of editor (open a source, refresh a catalogue, pick a file); the adapter decides what it means. */
   | { type: "editor.action"; id: string; arg?: string }
   | DialogAnswer;
@@ -99,6 +104,7 @@ export function decodeEditorMessage(raw: unknown): EditorPageMessage | undefined
     case "editor.back":
     case "editor.discard":
     case "editor.close":
+    case "editor.retry":
       return only(raw, ["type"]) ? { type } : undefined;
     case "editor.draft": {
       const seq: unknown = Reflect.get(raw, "seq");

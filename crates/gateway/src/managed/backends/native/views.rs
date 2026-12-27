@@ -2,7 +2,7 @@
 //! saved choice really does, and what deleting a profile would take with it. Never a credential.
 
 use super::cache::{CACHE_TTL, Snapshot};
-use super::endpoints::{BUILTIN_TEMPLATES, EndpointDef, MAX_REFS, TemplateDef};
+use super::endpoints::{BUILTIN_TEMPLATES, EndpointDef, MAX_REFS, TemplateDef, revision};
 use super::state::{EndpointError, ModelEndpoints, WORKLOADS, class_name};
 use codemcp_agent_runtime::{Health, effective_effort};
 use codemcp_llm_api::ModelInfo;
@@ -145,6 +145,8 @@ impl ModelEndpoints {
         };
         json!({
             "id": def.id,
+            "revision": revision(def),
+            "creationId": def.creation_id,
             "label": def.label,
             "family": def.family,
             "baseUrl": def.base_url,
@@ -186,6 +188,8 @@ impl ModelEndpoints {
                     .collect();
                 json!({
                     "id": t.id,
+                    "revision": revision(&t),
+                    "creationId": t.creation_id,
                     "label": t.label,
                     "family": t.family,
                     "baseUrl": t.base_url,

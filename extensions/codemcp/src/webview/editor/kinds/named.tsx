@@ -13,12 +13,17 @@ import { splitEntries } from "@/webview/control-center/forms/logic";
 import type { EditorFormProps } from "@/webview/editor/types";
 
 const HIGH_RISK: readonly string[] = ["execute", "control"];
+/** The fields on screen only while Cloudflare Access verifies callers: under OAuth the method that brings them back stands in. */
+const ACCESS_ONLY = ["cloudflare.named.teamDomain", "cloudflare.named.audience", "cloudflare.named.allowedCallers", "cloudflare.named.scopes"] as const;
 type ListField = "cloudflare.named.allowedCallers" | "cloudflare.named.allowedOrigins";
 type TextField = "cloudflare.named.hostname" | "cloudflare.named.teamDomain" | "cloudflare.named.audience";
 
-export function NamedForm({ draft, data, errors, disabled, change, action }: EditorFormProps<NamedDraft, NamedView>) {
+export function NamedForm({ draft, data, errors, disabled, change, action, focus }: EditorFormProps<NamedDraft, NamedView>) {
   const off = disabled || data.blocked !== undefined;
   const access = draft["cloudflare.named.authMode"] === "access";
+  // A search result asked for a field that is not on screen: say what shows it, without choosing for the person.
+  const asked = access ? undefined : ACCESS_ONLY.find((id) => id === focus);
+  const method = data.fields["cloudflare.named.authMode"];
   // What is typed in a list box, kept while it still says the same as the draft (a new line must not vanish while typing).
   const [typed, setTyped] = React.useState<Partial<Record<ListField, string>>>({});
 
@@ -69,9 +74,15 @@ export function NamedForm({ draft, data, errors, disabled, change, action }: Edi
           <div className="cm-editor-field">
             <Label htmlFor="cloudflare.named.authMode">{data.fields["cloudflare.named.authMode"]?.label}</Label>
             <Select value={draft["cloudflare.named.authMode"]} disabled={off} onValueChange={(v) => change({ "cloudflare.named.authMode": v })}>
-              <SelectTrigger id="cloudflare.named.authMode" data-field="cloudflare.named.authMode" aria-describedby={described("cloudflare.named.authMode")}><SelectValue /></SelectTrigger>
+              <SelectTrigger id="cloudflare.named.authMode" data-field="cloudflare.named.authMode" {...(access ? {} : { "data-reveals": ACCESS_ONLY.join(" ") })}
+                aria-describedby={asked === undefined ? described("cloudflare.named.authMode") : `named-shown-when ${described("cloudflare.named.authMode")}`}><SelectValue /></SelectTrigger>
               <SelectContent>{data.fields["cloudflare.named.authMode"]?.options?.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}</SelectContent>
             </Select>
+            {asked === undefined ? null : (
+              <p id="named-shown-when" role="status" className="cm-editor-hint">
+                {t("web.editor.named.shown_when", { field: data.fields[asked]?.label ?? asked, method: method?.label ?? "", value: method?.options?.find((o) => o.value === "access")?.label ?? "" })}
+              </p>
+            )}
             {notes("cloudflare.named.authMode")}
           </div>
           {access ? text("cloudflare.named.teamDomain") : null}

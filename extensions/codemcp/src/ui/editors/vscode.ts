@@ -46,7 +46,7 @@ export function editorPageHtml(webview: Pick<vscode.Webview, "cspSource" | "asWe
 export interface FormEditorsDeps {
   extensionUri: vscode.Uri;
   log(line: string): void;
-  reveal(route: Route, tab?: string): void;
+  reveal(route: Route, tab?: string, id?: string): void;
   changed(): void;
 }
 
@@ -102,7 +102,7 @@ export function registerFormEditors(d: FormEditorsDeps): { service: EditorServic
         webview.onDidReceiveMessage((raw: unknown) => {
           const m = decodeEditorMessage(raw);
           if (!m) return;
-          if (m.type === "dialog.confirm" || m.type === "dialog.input" || m.type === "dialog.pick" || m.type === "dialog.copy") { dialogs.answer(m); return; }
+          if (m.type === "dialog.confirm" || m.type === "dialog.input" || m.type === "dialog.fields" || m.type === "dialog.edit" || m.type === "dialog.pick" || m.type === "dialog.copy") { dialogs.answer(m); return; }
           if (session) void session.handle(m);
           else if (m.type === "editor.ready") show(expired);
           else if (m.type === "editor.close" || m.type === "editor.discard") panel.dispose();

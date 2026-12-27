@@ -13,7 +13,7 @@ import { isConnTab } from "./connections-page.js";
 import { isAuthTab } from "./oauth-page.js";
 import { activityTypeFor, isTelegramTab } from "./telegram-page.js";
 import { isPlanTab } from "./plans-page.js";
-import { definitionTab, isCapTab } from "./capabilities-page.js";
+import { applyCapControl, definitionTab, isCapTab } from "./capabilities-page.js";
 import { bundleKey, callerKey, findDefinition, findServer } from "../capabilities-model.js";
 import { actionWire } from "../whats-new.js";
 import { COMMENT_ID, ITEM_ID, SESSION_HANDLE, isPlanId } from "../plans.js";
@@ -145,6 +145,8 @@ export function applyUi(ui: Extract<ActionSpec, { kind: "ui" }>["ui"], target: s
       return page !== undefined && ((target === "older" && page.nextBefore !== undefined) || (target === "newest" && page.before !== undefined)) ? view : undefined;
     }
     case "capabilities-tab": return isCapTab(target) ? { ...view, capTab: target } : undefined;
+    case "capabilities-filter":
+    case "capabilities-page": return applyCapControl(ui, target, view);
     // Selecting from another tab (the overview) goes to the server; selecting the open one again closes it.
     case "capabilities-select": return findServer(st.capSnapshot, target) ? { ...view, capTab: "servers", capSelected: view.capTab === "servers" && view.capSelected === target ? undefined : target } : undefined;
     case "capabilities-definition": {

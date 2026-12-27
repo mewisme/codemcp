@@ -19,6 +19,7 @@ import { loadState, saveState } from "@/lib/bridge";
 import { SaveSlot } from "@/webview/control-center/forms/save-slot";
 import { OverflowMenu } from "@/webview/control-center/tab-bar";
 import { PageDialog } from "@/webview/control-center/page-dialog";
+import { useRowFocus, WantedRow } from "@/webview/control-center/row-focus";
 import "@/theme/layout.css";
 
 /** The page title with what belongs beside it (a state, a version, the page's own actions). */
@@ -100,6 +101,8 @@ export function App() {
     const el = req === "detail" ? target : title.current;
     if (el) { el.setAttribute("tabindex", "-1"); el.focus({ preventScroll: req === "detail" }); }
   }, [snap]);
+  // After the title effect: a saved row is where the reader goes, not the page heading.
+  useRowFocus(snap?.page.focus);
 
   if (!snap) {
     return (
@@ -144,7 +147,7 @@ export function App() {
             {finding ? <FindPage nav={shell.nav} find={shell.find} onClose={closeFind} compact={compact} /> : null}
             <div className="contents" hidden={finding}>
               <PageHeading title={page.title} head={page.head} titleRef={title} onSaveSlot={setSaveSlot} />
-              <SaveSlot.Provider value={saveSlot}><Blocks blocks={page.blocks} /></SaveSlot.Provider>
+              <SaveSlot.Provider value={saveSlot}><WantedRow.Provider value={page.focus}><Blocks blocks={page.blocks} /></WantedRow.Provider></SaveSlot.Provider>
             </div>
           </div>
         </main>

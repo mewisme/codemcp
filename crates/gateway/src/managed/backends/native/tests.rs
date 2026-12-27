@@ -1,9 +1,9 @@
 //! Profiles, keys, model lists and routing against a local provider fixture.
 
 use super::cache::CACHE_TTL;
-use super::endpoints::{EndpointDef, EndpointsDoc, PolicyDef, TemplateDef};
+use super::endpoints::{EndpointDef, EndpointsDoc, PolicyDef, TemplateDef, revision};
 use super::secrets::Destination;
-use super::state::{EndpointError, ModelEndpoints};
+use super::state::{EndpointError, ModelEndpoints, Write};
 use codemcp_agent_runtime::{Health, ManualClock, RouteRequest, Workload};
 use codemcp_llm_api::{ApiError, ErrorClass, Secret};
 use serde_json::{Value, json};
@@ -209,8 +209,7 @@ async fn a_list_is_refreshed_after_a_day_and_kept_only_through_transient_failure
     let api = Provider::start().await;
     api.models("k1", &["m1"]);
     let f = fx("expiry");
-    f.s.upsert(def("p", &api.base, &["a"], json!([])), false, None)
-        .unwrap();
+    f.s.put(def("p", &api.base, &["a"], json!([]))).unwrap();
     key(&f.s, "p", "a", "k1");
     settle(&f.s).await;
     let first = view(&f.s, "p")["accounts"][0]["discovery"].clone();
@@ -250,7 +249,7 @@ async fn each_account_has_its_own_list_and_a_model_is_routed_only_where_it_is_li
     api.models("basic", &["small"]);
     api.models("pro", &["small", "big"]);
     let f = fx("isolation");
-    f.s.upsert(def("p", &api.base, &["a", "b"], json!([])), false, None)
+    f.s.put(def("p", &api.base, &["a", "b"], json!([])))
         .unwrap();
     key(&f.s, "p", "a", "basic");
     key(&f.s, "p", "b", "pro");
@@ -299,16 +298,12 @@ async fn each_account_has_its_own_list_and_a_model_is_routed_only_where_it_is_li
     );
 
     // Entering it by hand makes it routable again, and the entry survives a refresh.
-    f.s.upsert(
-        def(
-            "p",
-            &api.base,
-            &["a", "b"],
-            json!([{"id": "big", "contextWindow": 9000}]),
-        ),
-        false,
-        None,
-    )
+    f.s.put(def(
+        "p",
+        &api.base,
+        &["a", "b"],
+        json!([{"id": "big", "contextWindow": 9000}]),
+    ))
     .unwrap();
     assert_eq!(candidates(&f.s, Workload::Coding)[0].0, "p/big");
     assert_eq!(f.s.discover("p", None).await.unwrap().len(), 2);
@@ -326,8 +321,7 @@ async fn concurrent_requests_share_one_fetch_and_a_replaced_key_discards_the_old
     api.models("held-old", &["old"]);
     api.models("new", &["new"]);
     let f = fx("coalesce");
-    f.s.upsert(def("p", &api.base, &["a"], json!([])), false, None)
-        .unwrap();
+    f.s.put(def("p", &api.base, &["a"], json!([]))).unwrap();
     key(&f.s, "p", "a", "held-old");
     let (x, y, ()) = tokio::join!(f.s.discover("p", None), f.s.discover("p", None), async {
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -360,19 +354,17 @@ async fn edits_during_discovery_and_a_new_destination_never_reuse_keys_or_answer
     let other = Provider::start().await;
     api.models("held", &["from-old-place"]);
     let f = fx("edits");
-    f.s.upsert(def("p", &api.base, &["a"], json!([])), false, None)
-        .unwrap();
+    f.s.put(def("p", &api.base, &["a"], json!([]))).unwrap();
     key(&f.s, "p", "a", "held");
     // A label edit keeps the fetch; a new destination forgets the key and throws the answer away.
     let mut renamed = def("p", &api.base, &["a"], json!([]));
     renamed.label = "Renamed".into();
-    f.s.upsert(renamed, false, None).unwrap();
+    f.s.put(renamed).unwrap();
     assert_eq!(
         view(&f.s, "p")["accounts"][0]["discovery"]["state"],
         "loading"
     );
-    f.s.upsert(def("p", &other.base, &["a"], json!([])), false, None)
-        .unwrap();
+    f.s.put(def("p", &other.base, &["a"], json!([]))).unwrap();
     api.release();
     tokio::time::sleep(Duration::from_millis(100)).await;
     let v = view(&f.s, "p");
@@ -395,7 +387,7 @@ async fn the_removal_preview_names_what_goes_and_what_each_workload_keeps() {
     for id in ["gone", "kept"] {
         f.s.upsert(
             def(id, &api.base, &["a"], json!([{"id": "hand"}])),
-            true,
+            Write::Create,
             None,
         )
         .unwrap();
@@ -422,7 +414,13 @@ async fn the_removal_preview_names_what_goes_and_what_each_workload_keeps() {
         json!([{"endpoint": "kept", "model": "hand"}])
     );
     let before = p["revision"].as_u64().unwrap();
-    f.s.remove("gone").unwrap();
+    // A preview that the routing has since left behind removes nothing.
+    assert_eq!(
+        f.s.remove("gone", None, Some(before - 1)),
+        Err(EndpointError::Conflict)
+    );
+    assert!(f.s.endpoints_view().iter().any(|e| e["id"] == "gone"));
+    f.s.remove("gone", None, Some(before)).unwrap();
     assert!(f.s.endpoints_view().iter().all(|e| e["id"] != "gone"));
     let routing = f.s.routing_view();
     assert_eq!(routing["revision"], before + 1);
@@ -450,11 +448,10 @@ async fn effort_comes_from_each_providers_own_metadata_or_the_owners_override() 
             "low": {"supported": true}, "max": {"supported": false}}}}]),
     );
     let f = fx("effort");
-    f.s.upsert(def("p", &api.base, &["a"], json!([])), false, None)
-        .unwrap();
+    f.s.put(def("p", &api.base, &["a"], json!([]))).unwrap();
     let mut anthropic = def("an", &api.base, &["a"], json!([]));
     anthropic.family = super::endpoints::FamilyId::Anthropic;
-    f.s.upsert(anthropic, false, None).unwrap();
+    f.s.put(anthropic).unwrap();
     key(&f.s, "p", "a", "router");
     key(&f.s, "an", "a", "claude");
     settle(&f.s).await;
@@ -504,16 +501,12 @@ async fn effort_comes_from_each_providers_own_metadata_or_the_owners_override() 
         json!([{"endpoint": "an", "model": "c"}])
     );
 
-    f.s.upsert(
-        def(
-            "p",
-            &api.base,
-            &["a"],
-            json!([{"id": "flag-only", "capabilities": {"effortLevels": ["low"]}}]),
-        ),
-        false,
-        None,
-    )
+    f.s.put(def(
+        "p",
+        &api.base,
+        &["a"],
+        json!([{"id": "flag-only", "capabilities": {"effortLevels": ["low"]}}]),
+    ))
     .unwrap();
     assert_eq!(effort("p", "flag-only")["from"], "override");
     assert_eq!(
@@ -531,12 +524,8 @@ async fn an_empty_workload_is_chosen_by_the_gateway_from_models_it_can_vouch_for
         json!([{"id": "unknown"}, {"id": "tooled", "supported_parameters": ["tools"]}]),
     );
     let f = fx("selection");
-    f.s.upsert(
-        def("p", &api.base, &["a"], json!([{"id": "hand"}])),
-        false,
-        None,
-    )
-    .unwrap();
+    f.s.put(def("p", &api.base, &["a"], json!([{"id": "hand"}])))
+        .unwrap();
     key(&f.s, "p", "a", "k1");
     settle(&f.s).await;
     let names = |w| -> Vec<String> { candidates(&f.s, w).into_iter().map(|c| c.0).collect() };
@@ -564,29 +553,38 @@ fn templates_are_keyless_normalized_and_profiles_keep_their_copy() {
         "https://host/v1?api_key=abc",
         "http://host.example/v1",
     ] {
-        assert!(f.s.upsert_template(t(bad), true).is_err(), "{bad}");
+        assert!(f.s.upsert_template(t(bad), Write::Create).is_err(), "{bad}");
     }
-    f.s.upsert_template(t("HTTPS://Gate.Example:443/v1/"), true)
+    f.s.upsert_template(t("HTTPS://Gate.Example:443/v1/"), Write::Create)
         .unwrap();
     assert_eq!(f.s.doc().templates[0].base_url, "https://gate.example/v1");
-    assert!(f.s.upsert_template(t("https://x.example"), true).is_err());
+    assert!(
+        f.s.upsert_template(t("https://x.example"), Write::Create)
+            .is_err()
+    );
     let mut builtin = t("https://x.example");
     builtin.id = "openai".into();
-    assert!(f.s.upsert_template(builtin, false).is_err());
+    assert!(f.s.upsert_template(builtin, Write::Create).is_err());
 
     let profile = def("p", "https://gate.example/v1/", &["a"], json!([]));
-    assert!(f.s.upsert(profile.clone(), true, Some("openai")).is_err());
-    f.s.upsert(profile.clone(), true, Some("lab")).unwrap();
-    assert!(f.s.upsert(profile.clone(), true, None).is_err());
-    f.s.upsert_template(t("https://moved.example/v2"), false)
+    assert!(
+        f.s.upsert(profile.clone(), Write::Create, Some("openai"))
+            .is_err()
+    );
+    f.s.upsert(profile.clone(), Write::Create, Some("lab"))
         .unwrap();
-    f.s.upsert(profile, false, None).unwrap();
-    f.s.remove_template("lab").unwrap();
+    assert!(f.s.upsert(profile.clone(), Write::Create, None).is_err());
+    let seen = revision(&f.s.doc().templates[0]);
+    f.s.upsert_template(t("https://moved.example/v2"), Write::Replace(&seen))
+        .unwrap();
+    f.s.put(profile).unwrap();
+    f.s.remove_template("lab", None).unwrap();
     let v = view(&f.s, "p");
     assert_eq!(v["baseUrl"], "https://gate.example/v1");
     assert_eq!(v["template"]["baseUrl"], "https://gate.example/v1");
-    f.s.upsert_template(t("https://x.example"), true).unwrap();
-    f.s.remove("p").unwrap();
+    f.s.upsert_template(t("https://x.example"), Write::Create)
+        .unwrap();
+    f.s.remove("p", None, None).unwrap();
     assert!(f.s.templates_view().iter().any(|t| t["id"] == "lab"));
 }
 
@@ -620,6 +618,12 @@ fn a_file_from_before_templates_keeps_profiles_overrides_limits_and_routing() {
     assert_eq!(e.models[0].context_window, Some(1000));
     assert_eq!(e.timeout_ms, 30_000);
     assert_eq!(e.template, None);
+    // Stored before creation ids: none is made up, so the revision is the same after every restart.
+    assert_eq!(e.creation_id, "");
+    assert_eq!(
+        revision(e),
+        revision(ModelEndpoints::open(&f.dir).doc().endpoint("main").unwrap())
+    );
     let coding = &doc.policy.workloads["coding"];
     assert_eq!(coding.len(), 2, "the repeated pair is dropped");
     assert_eq!(coding[0].effort.as_deref(), Some("low"));
@@ -627,7 +631,7 @@ fn a_file_from_before_templates_keeps_profiles_overrides_limits_and_routing() {
 
     // Keys the editor sends again land on the same ids, and a normalized save does not count as a new destination.
     key(&g.s, "main", "a", "k");
-    g.s.upsert(e.clone(), false, None).unwrap();
+    g.s.put(e.clone()).unwrap();
     assert!(g.s.secrets.has_key(e, "a"));
 
     let stale = Some(doc.revision);
@@ -654,13 +658,13 @@ async fn a_secret_is_only_stored_for_and_sent_to_the_destination_it_was_typed_fo
     here.headers = serde_json::from_value(json!([{"name": "x-org"}])).unwrap();
     let mut there = here.clone();
     there.base_url = other.base.clone();
-    f.s.upsert(here.clone(), false, None).unwrap();
+    f.s.put(here.clone()).unwrap();
     let typed_for = Destination::of(&here);
     f.s.set_credential("p", "a", typed_for.clone(), Secret::new("k"))
         .unwrap();
     f.s.set_header("p", "x-org", typed_for.clone(), Secret::new("org"))
         .unwrap();
-    f.s.upsert(there.clone(), false, None).unwrap();
+    f.s.put(there.clone()).unwrap();
 
     // Another window still shows the old address: what was typed there is refused.
     assert_eq!(
@@ -696,7 +700,7 @@ async fn a_model_stays_with_its_listing_account_after_that_account_loses_its_key
     api.models("pro", &["small", "big"]);
     let f = fx("gone-lister");
     let both = def("p", &api.base, &["a", "b"], json!([]));
-    f.s.upsert(both.clone(), false, None).unwrap();
+    f.s.put(both.clone()).unwrap();
     key(&f.s, "p", "a", "pro");
     key(&f.s, "p", "b", "basic");
     settle(&f.s).await;
@@ -712,8 +716,7 @@ async fn a_model_stays_with_its_listing_account_after_that_account_loses_its_key
     assert!(candidates(&f.s, Workload::Coding).is_empty());
     assert_eq!(status(&f.s), "noAccess");
 
-    f.s.upsert(def("p", &api.base, &["b"], json!([])), false, None)
-        .unwrap();
+    f.s.put(def("p", &api.base, &["b"], json!([]))).unwrap();
     settle(&f.s).await;
     assert!(candidates(&f.s, Workload::Coding).is_empty());
     assert_eq!(status(&f.s), "noAccess");
@@ -725,12 +728,8 @@ async fn a_replacement_key_that_may_not_list_keeps_its_access() {
     api.models("full", &["m1"]);
     api.answer("restricted", 403, json!([]));
     let f = fx("restricted");
-    f.s.upsert(
-        def("p", &api.base, &["a"], json!([{"id": "hand"}])),
-        false,
-        None,
-    )
-    .unwrap();
+    f.s.put(def("p", &api.base, &["a"], json!([{"id": "hand"}])))
+        .unwrap();
     key(&f.s, "p", "a", "full");
     settle(&f.s).await;
     key(&f.s, "p", "a", "restricted");
@@ -754,8 +753,7 @@ async fn a_successful_discovery_the_owner_asks_for_brings_a_refused_account_back
     let api = Provider::start().await;
     api.models("k1", &["m1"]);
     let f = fx("revive");
-    f.s.upsert(def("p", &api.base, &["a"], json!([])), false, None)
-        .unwrap();
+    f.s.put(def("p", &api.base, &["a"], json!([]))).unwrap();
     key(&f.s, "p", "a", "k1");
     settle(&f.s).await;
     let health = |s: &ModelEndpoints| s.pool("p").unwrap().statuses()[0].health.clone();

@@ -39,10 +39,6 @@ const sections: Record<string, readonly SectionSpec[]> = {
     { id: "general", label: () => t("web.forms.sections.general"), fields: ["language", "approvals.timeoutSeconds", "approvals.notifyWhenUnfocused", "telemetry.enabled"] },
     { id: "tools", label: () => t("web.forms.sections.developer_tools"), fields: ["ast.downloadGrammars", "capabilities.enabled", "problems.hover"] },
   ],
-  "settings.connections": [
-    { id: "openai", label: () => t("web.forms.sections.openai"), fields: ["openai.enabled", "openai.tunnelId"] },
-    { id: "local", label: () => t("web.forms.sections.local_mcp"), fields: ["localHttp.enabled"] },
-  ],
   "settings.camoufox": [
     { id: "sessions", label: () => t("web.forms.sections.browser_sessions"), fields: ["browser.privateMode", "browser.agentMode"] },
     { id: "network", label: () => t("web.forms.sections.browser_network"), fields: ["browser.allowPrivateNetwork"] },

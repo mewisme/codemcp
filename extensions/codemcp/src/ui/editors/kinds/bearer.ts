@@ -83,6 +83,13 @@ const connectionWords = (connections: readonly TokenConnection[]): string => lis
 const effectiveWords = (scopes: readonly string[], connections: readonly TokenConnection[], rules: TokenLimits): string =>
   list(connections.map((c) => `${connectionLabel(c)}: ${list(scopeWords(effectiveScopes(scopes, c, rules)))}`).join("\n"));
 
+/** Of these scopes, the ones the workspace asks about before each use. */
+const asked = (data: BearerData, scopes: readonly string[]): TokenScope[] => data.scopeOptions.filter((o) => o.ask && scopes.includes(o.id)).map((o) => o.id);
+
+/** The rights a confirmation is about: what each connection gets now, and what still needs approval. */
+const impactOf = (data: BearerData, scopes: readonly string[], connections: readonly TokenConnection[]): unknown =>
+  [connections.map((c) => [c, effectiveScopes(scopes, c, data)]), asked(data, scopes)];
+
 /** The saved token next to what the draft would make of it. */
 function rows(data: BearerData, draft: BearerDraft, now: number): ReviewRow[] {
   const { current } = data;
@@ -93,6 +100,7 @@ function rows(data: BearerData, draft: BearerDraft, now: number): ReviewRow[] {
     row(t("editor.bearer.connections"), current && connectionWords(current.connections), connectionWords(draft.connections)),
     row(t("editor.bearer.permissions"), current && list(scopeWords(current.scopes)), list(scopeWords(draft.scopes))),
     row(t("editor.bearer.effective"), current && effectiveWords(current.scopes, current.connections, data), effectiveWords(draft.scopes, draft.connections, data)),
+    row(t("editor.bearer.approval"), current && list(scopeWords(asked(data, current.scopes))), list(scopeWords(asked(data, draft.scopes)))),
     row(t("editor.bearer.expires"), current && localTime(current.expiresAtUnixMs), expiry === undefined ? localTime(current?.expiresAtUnixMs ?? now) : localTime(expiryAt(expiry, now))),
   ];
 }
@@ -107,9 +115,32 @@ export function createBearerAdapter(d: BearerAdapterDeps): EditorAdapter<BearerD
     return tokens;
   };
 
-  const done = async (): Promise<Outcome<BearerDraft>> => {
+  const done = async (id: string): Promise<Outcome<BearerDraft>> => {
     await d.refresh().catch(() => undefined);
-    return { type: "done", focus: HOME };
+    return { type: "done", focus: { ...HOME, id } };
+  };
+
+  const consent = (draft: BearerDraft, data: BearerData): { impact: string; review: ReviewModel } => {
+    const { current } = data;
+    const impact = JSON.stringify([impactOf(data, draft.scopes, draft.connections), current ? impactOf(data, current.scopes, current.connections) : null]);
+    if (!current) return { impact, review: { title: t("editor.bearer.review_create_title"), note: t("editor.bearer.review_create_note"), rows: rows(data, draft, d.now()), confirmLabel: t("editor.bearer.create") } };
+    const expiry = expiryOf(draft);
+    const more = expansionOf(current, { scopes: draft.scopes, connections: draft.connections, ...(expiry ? { expiry } : {}) }, d.now());
+    const note = [
+      ...(more && more.scopes.length > 0 ? [t("ui.tokens_flow.adds_permissions", { scopes: scopeWords(more.scopes) })] : []),
+      ...(more && more.connections.length > 0 ? [t("ui.tokens_flow.adds_connections", { connections: connectionWords(more.connections) })] : []),
+      ...(more?.laterExpiry !== undefined ? [t("ui.tokens_flow.expires_later", { date: localTime(more.laterExpiry) })] : []),
+    ].join(" · ");
+    return {
+      impact,
+      review: {
+        title: t("ui.tokens_flow.expand_title", { name: plain(current.name, NAME_MAX) }),
+        ...(note !== "" ? { note } : {}),
+        rows: rows(data, draft, d.now()),
+        warnings: [{ tone: "warn", title: t("ui.tokens_flow.expansion_applies_to_clients") }],
+        confirmLabel: t("ui.tokens_flow.expand_button"),
+      },
+    };
   };
 
   /** A creation that was not confirmed: look before anything is made again. `undefined` means it did not happen. */
@@ -132,19 +163,20 @@ export function createBearerAdapter(d: BearerAdapterDeps): EditorAdapter<BearerD
     const { draft } = ctx;
     const name = draft.name.trim();
     const expiry = expiryOf(draft);
-    if (!ctx.confirmed) {
-      return { type: "review", review: { title: t("editor.bearer.review_create_title"), note: t("editor.bearer.review_create_note"), rows: rows(data, draft, d.now()), confirmLabel: t("editor.bearer.create") } };
-    }
+    if (!ctx.confirmed) return { type: "review", review: consent(draft, data).review };
     if (unsettled.has(name)) {
       const earlier = await reconcile(name);
       if (earlier) return earlier;
     }
     let secret: string;
+    let id: string;
     try {
       const answer = await d.gateway("tokens.create", { name, scopes: draft.scopes, connections: draft.connections, expiry });
       const value = answer["secret"];
-      if (typeof value !== "string" || value === "" || !parseToken(answer["token"])) throw new Error(t("ui.tokens_flow.unreadable_answer"));
+      const made = parseToken(answer["token"]);
+      if (typeof value !== "string" || value === "" || !made) throw new Error(t("ui.tokens_flow.unreadable_answer"));
       secret = value;
+      id = made.id;
     } catch (e) {
       // A slug is the gateway's own refusal: nothing was written. Anything else may have been.
       if (tokenErrorSlug(e) !== "") return { type: "errors", banner: { tone: "error", title: tokenErrorText(e) } };
@@ -152,29 +184,14 @@ export function createBearerAdapter(d: BearerAdapterDeps): EditorAdapter<BearerD
       return (await reconcile(name)) ?? { type: "errors", banner: { tone: "error", title: t("editor.bearer.not_created"), text: tokenErrorText(e) } };
     }
     await ctx.dialogs.reveal(t("editor.bearer.created_title", { name }), t("editor.bearer.shown_only_now"), [{ label: t("editor.bearer.secret_label"), text: secret }]);
-    return done();
+    return done(id);
   };
 
   const update = async (ctx: SubmitContext<BearerDraft>, id: string, data: BearerData, current: NonNullable<BearerData["current"]>): Promise<Outcome<BearerDraft>> => {
     const { draft, confirmed } = ctx;
     const expiry = expiryOf(draft);
     const next = { name: draft.name.trim(), scopes: draft.scopes, connections: draft.connections, ...(expiry ? { expiry } : {}) };
-    const review = (): Outcome<BearerDraft> => {
-      const more = expansionOf(current, next, d.now());
-      const note = [
-        ...(more && more.scopes.length > 0 ? [t("ui.tokens_flow.adds_permissions", { scopes: scopeWords(more.scopes) })] : []),
-        ...(more && more.connections.length > 0 ? [t("ui.tokens_flow.adds_connections", { connections: connectionWords(more.connections) })] : []),
-        ...(more?.laterExpiry !== undefined ? [t("ui.tokens_flow.expires_later", { date: localTime(more.laterExpiry) })] : []),
-      ].join(" · ");
-      const model: ReviewModel = {
-        title: t("ui.tokens_flow.expand_title", { name: plain(current.name, NAME_MAX) }),
-        ...(note !== "" ? { note } : {}),
-        rows: rows(data, draft, d.now()),
-        warnings: [{ tone: "warn", title: t("ui.tokens_flow.expansion_applies_to_clients") }],
-        confirmLabel: t("ui.tokens_flow.expand_button"),
-      };
-      return { type: "review", review: model };
-    };
+    const review = (): Outcome<BearerDraft> => ({ type: "review", review: consent(draft, data).review });
     if (!confirmed && expansionOf(current, next, d.now())) return review();
     try {
       await d.gateway("tokens.update", { id, ...next, ...(confirmed ? { confirmExpansion: true } : {}) });
@@ -184,7 +201,7 @@ export function createBearerAdapter(d: BearerAdapterDeps): EditorAdapter<BearerD
       if (tokenErrorSlug(e) === "") throw e;
       return { type: "errors", banner: { tone: "error", title: tokenErrorText(e) } };
     }
-    return done();
+    return done(id);
   };
 
   return {
@@ -217,6 +234,8 @@ export function createBearerAdapter(d: BearerAdapterDeps): EditorAdapter<BearerD
     },
 
     decode: decodeBearerDraft,
+
+    consent: (draft, loaded) => consent(draft, loaded.data as BearerData),
 
     describe(draft, loaded) {
       const data = loaded.data as BearerData;

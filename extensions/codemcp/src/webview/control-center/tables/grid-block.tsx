@@ -22,12 +22,14 @@ import { t } from "@/lib/i18n";
 import type { ReactTable, Row } from "@tanstack/react-table";
 import type { DataTableFeatures } from "@/lib/data-table-features";
 import type { Button } from "@/ui/presentation/actions";
+import { Button as UiButton } from "@/components/ui/button";
 import type { Block, GridRow } from "@/ui/presentation/blocks";
 import { press } from "@/components/app/press";
 import { GridCards } from "./grid-cards";
 import { buildColumns } from "./grid-columns";
-import { clampPageIndex, DEFAULT_PAGE_SIZE, PAGE_SIZES, planGrid, REMOTE_MAX_ROWS, summarizeRows, tableKey } from "./grid-model";
+import { clampPageIndex, DEFAULT_PAGE_SIZE, PAGE_SIZES, placeRow, planGrid, REMOTE_MAX_ROWS, summarizeRows, tableKey } from "./grid-model";
 import { GridToolbar } from "./grid-toolbar";
+import { focusRow, WantedRow } from "../row-focus";
 import { useWidthBand } from "./use-width-band";
 
 type GridBlockData = Extract<Block, { t: "grid" }>;
@@ -141,6 +143,27 @@ function GridTable({ b }: { b: GridBlockData }) {
     if (table.atoms.pagination.get().pageSize !== size) table.setPageSize(size);
   }, [table, b.pagination, b.rows.length]);
 
+  // The row the host asks for is brought onto the page being shown; filters stay as the person set them.
+  // A row the filters hide is announced, with one press that clears them.
+  const wanted = React.useContext(WantedRow);
+  const [hidden, setHidden] = React.useState<string>();
+  const place = (id: string) => placeRow(table.getCoreRowModel().rows, table.getPrePaginatedRowModel().rows, id, table.atoms.pagination.get().pageSize);
+  React.useEffect(() => {
+    if (wanted === undefined) return;
+    const at = place(wanted.row);
+    setHidden(at === "filtered" ? wanted.row : undefined);
+    if (typeof at === "object") table.setPageIndex(at.page);
+  }, [table, wanted?.seq]);
+  const reveal = (id: string): void => {
+    setHidden(undefined);
+    table.resetColumnFilters(true);
+    table.resetGlobalFilter(true);
+    const at = place(id);
+    if (typeof at !== "object") return;
+    table.setPageIndex(at.page);
+    requestAnimationFrame(() => focusRow(document, id));
+  };
+
   // Rows can shrink between snapshots: never stay on a page that no longer exists.
   const matching = table.getRowCount();
   React.useEffect(() => {
@@ -152,6 +175,12 @@ function GridTable({ b }: { b: GridBlockData }) {
   const summary = <RowsSummary table={table} loaded={b.rows.length} remote={remote !== undefined} />;
   return (
     <div ref={wrap} data-slot="grid-block" className={`cc-grid-block @container/grid flex w-full min-w-0 flex-col gap-2 ${b.compact === true ? "[&_td]:align-top" : ""}`}>
+      {hidden !== undefined && place(hidden) === "filtered" ? (
+        <div role="status" className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <span>{t("web.tables.grid_block.saved_row_hidden")}</span>
+          <UiButton type="button" size="sm" variant="outline" onClick={() => reveal(hidden)}>{t("web.tables.grid_block.show_saved_row")}</UiButton>
+        </div>
+      ) : null}
       {plan.toolbar ? <GridToolbar table={table} plan={plan} collapsed={collapsed || cards} label={b.label} /> : null}
       {remote !== undefined ? <LazyRows table={table} loaded={loaded} total={Math.min(remote.total, REMOTE_MAX_ROWS)} more={remote.more} /> : null}
       {cards ? (

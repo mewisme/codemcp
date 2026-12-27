@@ -61,6 +61,7 @@
   "command.capabilities.enableForSession.title": "Capabilities: Enable MCP Server for This Session",
   "config.capabilities.enabled.description": "Use MCP servers and capability definitions (.agents, .cm, ~/.cm). Off: CodeMCP offers only its built-in tools and skips .cm skills; files, trust and stored credentials are kept.",
   "command.capabilities.excludeLocalConfig.title": "Capabilities: Exclude .cm from Git",
+  "command.capabilities.openSetting.title": "Capabilities: Open the enabled setting",
   "command.cloudflare.startQuick.title": "Cloudflare: Start Quick Tunnel",
   "command.cloudflare.stopQuick.title": "Cloudflare: Stop Quick Tunnel",
   "command.showAuditLog.title": "Show Live Activity Log",

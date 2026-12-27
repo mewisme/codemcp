@@ -41,7 +41,7 @@ describe("a form editor's draft", () => {
     r.clock.now += DRAFT_TTL_MS - 1;
     const [summary] = r.service.draftsFor(HOME, undefined);
     expect(summary).toMatchObject({ id, open: false });
-    expect(draftBlocks([summary!], r.clock.now)).not.toEqual([]);
+    expect(draftBlocks([summary!], [summary!], r.clock.now)).not.toEqual([]);
     const again = tab();
     const back = r.service.attach(id, "bearer", again)!;
     await back.handle({ type: "editor.ready" });
@@ -59,7 +59,7 @@ describe("a form editor's draft", () => {
     expect(r.service.drafts.list()).toEqual([]);
     const dirty = await r.open();
     await edit(dirty.session, 1, "mine");
-    r.service.discard(dirty.id);
+    await r.service.discard(dirty.id);
     expect(dirty.tab.closed).toBe(1);
     expect(r.service.drafts.list()).toEqual([]);
     expect(r.adapter.writes).toEqual([]);
@@ -85,6 +85,8 @@ describe("a form editor's draft", () => {
     r.answers.push((items: { value?: unknown }[]) => items[0]!.value);
     await r.service.open("bearer", {});
     expect(r.shown.at(-1)).toBe(first.id);
+    // The chooser's button continues a draft; it applies nothing.
+    expect(r.choose.mock.calls.at(-1)![3]).toBe("Continue");
     r.answers.push("new");
     await r.service.open("bearer", {});
     expect(r.shown.at(-1)).not.toBe(first.id);
@@ -148,7 +150,7 @@ describe("review, conflict and submit", () => {
   it("stops at a changed target until the person reloads or keeps their draft", async () => {
     for (const how of ["reload", "rebase"] as const) {
       const r = rig();
-      const { session, tab: t } = await r.open();
+      const { session, tab: t } = await r.open({ id: "one" }, tab({ confirm: async () => true }));
       await edit(session, 1, "mine");
       r.adapter.saved = { name: "theirs", note: "" };
       r.adapter.revision++;
@@ -189,7 +191,7 @@ describe("review, conflict and submit", () => {
     for (const leave of ["back", "rebase"] as const) {
       const r = rig();
       reviewing(r);
-      const { session, tab: t } = await r.open();
+      const { session, tab: t } = await r.open({ id: "one" }, tab({ confirm: async () => true }));
       await edit(session, 1, "mine");
       if (leave === "rebase") {
         r.adapter.saved = { name: "theirs", note: "" };
@@ -272,7 +274,7 @@ describe("review, conflict and submit", () => {
 
   it("writes once however often it is asked, and never twice for one lock key", async () => {
     const adapter = new FakeAdapter();
-    Object.assign(adapter, { lockKey: () => "file" });
+    Object.assign(adapter, { resourceKey: () => "file" });
     const r = rig(adapter);
     const a = await r.open({ id: "one" });
     const b = await r.open({ id: "two" });
@@ -419,5 +421,142 @@ describe("review, conflict and submit", () => {
     hold.open();
     await acting;
     expect(t.last().draft).toEqual({ name: "typed", note: "" });
+  });
+});
+
+describe("a target that is gone", () => {
+  it("drops the draft, so nothing from it reaches a later object of the same id", async () => {
+    const r = rig();
+    const { id, session, tab: t } = await r.open();
+    await edit(session, 1, "mine");
+    r.adapter.missing = "Deleted";
+    await session.refresh();
+    expect(t.last()).toMatchObject({ status: "gone", pending: false });
+    expect(r.service.draftsFor(HOME, undefined)).toEqual([]);
+    r.adapter.missing = undefined;
+    await session.refresh();
+    await session.submit(false);
+    expect(t.last().status).toBe("gone");
+    expect(r.adapter.writes).toEqual([]);
+    await r.service.open("bearer", { id: "one" });
+    expect(r.shown.at(-1)).not.toBe(id);
+  });
+
+  it("drops a closed draft as soon as its object is deleted", async () => {
+    const r = rig();
+    const { id, session } = await r.open();
+    await edit(session, 1, "mine");
+    r.service.detach(id, session);
+    r.adapter.missing = "Deleted";
+    r.adapter.changed();
+    await flush();
+    expect(r.service.drafts.list()).toEqual([]);
+  });
+
+  it("keeps a closed draft when the read merely failed", async () => {
+    const r = rig();
+    const { id, session } = await r.open();
+    await edit(session, 1, "mine");
+    r.service.detach(id, session);
+    r.adapter.load = async () => { throw new Error("offline"); };
+    r.adapter.changed();
+    await flush();
+    expect(r.service.drafts.list().map((d) => d.id)).toEqual([id]);
+  });
+});
+
+describe("a first read that fails", () => {
+  it("says so, and Retry continues the same draft", async () => {
+    const r = rig();
+    const load = r.adapter.load.bind(r.adapter);
+    r.adapter.load = async () => { throw new Error("offline"); };
+    const { id, session, tab: t } = await r.open();
+    expect(t.last()).toMatchObject({ status: "failed", banner: { tone: "error", text: "offline" }, primary: { disabled: true } });
+    r.adapter.load = load;
+    await session.handle({ type: "editor.retry" });
+    expect(t.last()).toMatchObject({ status: "editing", draft: { name: "saved", note: "" } });
+    expect(t.last().banner).toBeUndefined();
+    expect(r.service.drafts.list().map((d) => d.id)).toEqual([id]);
+  });
+
+  it("keeps the edits of a resumed draft", async () => {
+    const r = rig();
+    const { id, session } = await r.open();
+    await edit(session, 1, "mine");
+    r.service.detach(id, session);
+    const load = r.adapter.load.bind(r.adapter);
+    r.adapter.load = async () => { throw new Error("offline"); };
+    const again = tab();
+    const back = r.service.attach(id, "bearer", again)!;
+    await back.handle({ type: "editor.ready" });
+    expect(again.last().status).toBe("failed");
+    r.adapter.load = load;
+    await back.handle({ type: "editor.retry" });
+    expect(again.last()).toMatchObject({ status: "editing", pending: true, draft: { name: "mine", note: "" } });
+  });
+});
+
+describe("losing a draft on purpose", () => {
+  it("asks before the Discard button drops edits, and keeps them on Cancel", async () => {
+    const r = rig();
+    const answers = [false, true];
+    const t = tab({ confirm: async () => answers.shift()! });
+    const { session } = await r.open({ id: "one" }, t);
+    await edit(session, 1, "mine");
+    await session.handle({ type: "editor.discard" });
+    expect([t.closed, r.service.drafts.list().length]).toEqual([0, 1]);
+    await session.handle({ type: "editor.discard" });
+    expect([t.closed, r.service.drafts.list().length]).toEqual([1, 0]);
+  });
+
+  it("asks before a draft is discarded from a list", async () => {
+    const r = rig();
+    const { id, session } = await r.open();
+    await edit(session, 1, "mine");
+    r.service.detach(id, session);
+    r.confirm.mockResolvedValueOnce(false);
+    await r.service.discard(id);
+    expect(r.service.drafts.list()).toHaveLength(1);
+    await r.service.discard(id);
+    expect(r.service.drafts.list()).toEqual([]);
+  });
+
+  it("asks before Load current replaces the edits", async () => {
+    const r = rig();
+    const answers = [false, true];
+    const t = tab({ confirm: async () => answers.shift()! });
+    const { session } = await r.open({ id: "one" }, t);
+    await edit(session, 1, "mine");
+    r.adapter.external({ name: "theirs", note: "" });
+    await session.submit(false);
+    expect(t.last().status).toBe("conflict");
+    r.clock.now += REVIEW_ARM_MS;
+    await session.handle({ type: "editor.resolve", how: "reload" });
+    expect(t.last()).toMatchObject({ status: "conflict", draft: { name: "mine", note: "" } });
+    await session.handle({ type: "editor.resolve", how: "reload" });
+    expect(t.last()).toMatchObject({ status: "editing", draft: { name: "theirs", note: "" } });
+  });
+});
+
+describe("writes of one resource", () => {
+  it("do not run at the same time across kinds that name it", async () => {
+    const held = gate();
+    const adapters = (["model", "profile"] as const).map((kind) => Object.assign(new FakeAdapter(kind), { resourceKey: () => "endpoint:e1" }));
+    const r = rig(adapters[0]);
+    r.service.register(adapters[1]!);
+    adapters[0]!.outcome = async (ctx) => { await held.wait; return adapters[0]!.write(ctx.draft); };
+    const first = await r.open();
+    await r.service.open("profile", { id: "one" });
+    const t = tab();
+    const second = r.service.attach(r.shown.at(-1)!, "profile", t)!;
+    await second.handle({ type: "editor.ready" });
+    await edit(first.session, 1, "a");
+    await edit(second, 1, "b");
+    const running = first.session.submit(false);
+    await second.submit(false);
+    expect(adapters[1]!.writes).toEqual([]);
+    expect(t.last()).toMatchObject({ pending: true, draft: { name: "b", note: "" }, banner: { tone: "warn" } });
+    held.open();
+    await running;
   });
 });

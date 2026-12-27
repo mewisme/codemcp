@@ -12,7 +12,7 @@ import { isConfigPath, PROJECT_LAYOUT, type ConfigScope, type GlobalDir } from "
 import { readContained } from "../workspace/capabilities/read.js";
 import { isSecretEnv, urlHasSecret } from "../workspace/capabilities/secrets.js";
 import { applyBundle, parseBundle, planBundle, planLock, planRemoval, removeBundle, writeLock, type BundlePlan } from "./capability-bundles.js";
-import { bundleKey, callerKey, definitionKey, findDefinition, findServer, isObject, LOCK_PATHS, parseInstalledBundles, readTools, SERVER_ID, type CapBundle, type CapReview, type CapDefinition, type CapServer, type CapSnapshot, type CapSource } from "./capabilities-model.js";
+import { bundleKey, callerKey, definitionKey, findDefinition, findServer, isObject, LOCK_PATHS, parseInstalledBundles, readTools, SERVER_ID, trustState, type CapBundle, type CapReview, type CapDefinition, type CapScope, type CapServer, type CapSnapshot, type CapSource } from "./capabilities-model.js";
 import { CREDENTIAL_REF, type CapabilityCredentials } from "./capability-credentials.js";
 import { searchRegistry, type RegistryEntry, type RegistryPage } from "./capability-registry.js";
 import type { FlowUi } from "./operations-flow.js";
@@ -30,6 +30,8 @@ const profileDigests = (snapshot: CapSnapshot, name: string): string =>
 export interface CapabilityFlowDeps {
   ui: FlowUi & { input(o: InputRequest): Promise<string | undefined> };
   trusted(): boolean;
+  /** `codemcp.capabilities.enabled`. */
+  enabled(): boolean;
   roots(): DiscoveryRoot[];
   globalDir(): GlobalDir;
   request(method: string, payload: Record<string, unknown>): Promise<unknown>;
@@ -187,6 +189,14 @@ export class CapabilityFlows {
     this.d.changed();
   }
 
+  /** After a yes: Capabilities still on, the workspace still trusted for this scope, and the same definition. */
+  private async stillHolds(scope: CapScope, same: () => Promise<boolean>): Promise<void> {
+    if (!this.d.enabled()) throw new ProtocolError("Conflict", t("capabilities.off.changed"));
+    if (scope !== "global" && !this.d.trusted()) throw new ProtocolError("Conflict", t("capabilities.trust.untrusted_workspace"));
+    await this.d.sync();
+    if (!(await same())) throw new ProtocolError("Conflict", t("capabilities.source_changed"));
+  }
+
   /** A question that must show all of `detail`: in the dialog when it fits, otherwise in a document beside it. */
   private askWhole(title: string, name: string, detail: string, confirm: string): Promise<boolean> {
     return detail.length <= DIALOG_CHARS && detail.split("\n").length <= DIALOG_LINES ? this.d.ui.confirm(title, detail, confirm) : this.d.review(title, name, detail, confirm);
@@ -246,6 +256,11 @@ export class CapabilityFlows {
     return { spec, target, text: file.text!, path: file.path };
   }
 
+  /** The trust of a server as the gateway has it now; null when it cannot be asked, which does not stop a file write. */
+  private trustOf(id: string): Promise<string | null> {
+    return this.d.snapshot().then((s) => trustState(s, id), () => null);
+  }
+
   /**
    * Previews one change of one `mcp.json` and writes it after a yes. A file that changed meanwhile is never overwritten:
    * the person is shown the new state and asked again.
@@ -258,7 +273,15 @@ export class CapabilityFlows {
         this.d.ui.info(t("capabilities.nothing_to_change"));
         return false;
       }
-      if (!(await this.d.ui.confirm(title, [impact, lineDiff(file.text, next)].join("\n\n"), t("capabilities.write")))) return false;
+      const enabled = this.d.enabled();
+      const trust = await this.trustOf(edit.id);
+      if (!(await this.d.ui.confirm(title, [enabled ? "" : t("capabilities.off.saved_only"), impact, lineDiff(file.text, next)].filter(Boolean).join("\n\n"), t("capabilities.write")))) return false;
+      // What was asked about no longer holds: ask again with what writing means now.
+      if (this.d.enabled() !== enabled || (await this.trustOf(edit.id)) !== trust) continue;
+      if (target.scope !== "global" && !this.d.trusted()) {
+        this.d.ui.warn(t("capabilities.trust.untrusted_workspace"));
+        return false;
+      }
       try {
         await applyServerEdit(target, edit, file.revision, { isDirty: (path) => this.d.isDirty(path) });
       } catch (e) {
@@ -289,10 +312,7 @@ export class CapabilityFlows {
       const detail = [...lines, t("capabilities.detail.source", { scope: scopeWord(server.source.scope), path: server.source.path, pointer: server.source.pointer }), t("capabilities.detail.digest", { digest: server.digest }), trust ? t("capabilities.trust.consequence") : t("capabilities.revoke.consequence")].join("\n");
       const yes = await this.askWhole(trust ? t("capabilities.trust.title", { name: server.alias }) : t("capabilities.revoke.title", { name: server.alias }), `${server.alias}.txt`, detail, trust ? t("capabilities.trust.confirm") : t("capabilities.revoke.confirm"));
       if (!yes) return;
-      if (trust) {
-        await this.d.sync();
-        if (findServer(await this.d.snapshot(), server.alias)?.digest !== server.digest) throw new ProtocolError("Conflict", t("capabilities.source_changed"));
-      }
+      if (trust) await this.stillHolds(server.scope, async () => findServer(await this.d.snapshot(), server.alias)?.digest === server.digest);
       await this.d.request("capabilities.trust", { alias: server.alias, digest: server.digest, trust });
     });
   }
@@ -313,11 +333,8 @@ export class CapabilityFlows {
         trust ? t("capabilities.trust.consequence_definition") : t("capabilities.revoke.consequence"),
       ].filter(Boolean).join("\n");
       if (!(await this.askWhole(trust ? t("capabilities.trust.title", { name: def.exposed }) : t("capabilities.revoke.title", { name: def.exposed }), `${def.exposed}.txt`, detail, trust ? t("capabilities.trust.confirm") : t("capabilities.revoke.confirm")))) return;
-      if (trust) {
-        // What was shown is what gets trusted: the file may have changed while the question was open.
-        await this.d.sync();
-        if (findDefinition(await this.d.snapshot(), definitionKey(def))?.digest !== def.digest) throw new ProtocolError("Conflict", t("capabilities.source_changed"));
-      }
+      // What was shown is what gets trusted: the file may have changed while the question was open.
+      if (trust) await this.stillHolds(def.scope, async () => findDefinition(await this.d.snapshot(), definitionKey(def))?.digest === def.digest);
       await this.d.request("capabilities.trust", { alias: def.exposed, digest: def.digest, trust });
     });
   }
@@ -650,7 +667,12 @@ export class CapabilityFlows {
       const plan = await planLock(target, (entries) => { entries[key] = entry; });
       if (plan.change === "same") return this.d.ui.info(t("capabilities.lock.already", { name: server.alias }));
       const detail = [t("capabilities.lock.impact", { path }), lineDiff(plan.before, plan.after)].join("\n\n");
-      if (!(await this.askWhole(t("capabilities.lock.title", { name: server.alias }), "capabilities.lock.json", detail, t("capabilities.write")))) return;
+      // Prose and a diff, so not named `.json`: the editor would report it as a broken lockfile.
+      if (!(await this.askWhole(t("capabilities.lock.title", { name: server.alias }), "capabilities.lock.txt", detail, t("capabilities.write")))) return;
+      await this.stillHolds(scope, async () => {
+        const now = findServer(await this.d.snapshot(), server.alias);
+        return now?.digest === server.digest && now.trust === server.trust;
+      });
       await writeLock(target, plan, { isDirty: (p) => this.d.isDirty(p) });
       await this.d.sync();
     });
@@ -735,7 +757,15 @@ export class CapabilityFlows {
       const servers = Object.keys(bundle.servers);
       // The lockfile records what the gateway resolves, so it must be reachable before anything is written.
       if (servers.length > 0) await this.d.snapshot();
-      if (!(await this.d.review(t("capabilities.bundle.confirm_title", { destination: where.label }), "bundle.txt", this.preview(plan), t("capabilities.bundle.apply")))) return;
+      for (let attempt = 0; ; attempt++) {
+        if (attempt === 3) return this.d.ui.warn(t("capabilities.conflict.gave_up"));
+        const enabled = this.d.enabled();
+        // While off the gateway resolves no server, so none gets a lock pin.
+        const off = enabled ? [] : [t("capabilities.off.saved_only"), ...(servers.length > 0 ? [t("capabilities.bundle.unpinned")] : [])];
+        if (!(await this.d.review(t("capabilities.bundle.confirm_title", { destination: where.label }), "bundle.txt", [...off, this.preview(plan)].join("\n\n"), t("capabilities.bundle.apply")))) return;
+        if (where.target.scope !== "global" && !this.d.trusted()) throw new ProtocolError("Conflict", t("capabilities.trust.untrusted_workspace"));
+        if (this.d.enabled() === enabled) break;
+      }
       await applyBundle(plan, {
         isDirty: (path) => this.d.isDirty(path),
         lockDigests: async () => {
@@ -782,6 +812,7 @@ export class CapabilityFlows {
         ...plan.shared.map((path) => t("capabilities.bundle.shared", { path })),
       ].join("\n");
       if (!(await this.askWhole(t("capabilities.bundle.remove_title", { name: plan.name }), `${plan.name}.txt`, detail, t("capabilities.bundle.remove_confirm")))) return;
+      if (found.target.scope !== "global" && !this.d.trusted()) throw new ProtocolError("Conflict", t("capabilities.trust.untrusted_workspace"));
       await removeBundle(plan, { isDirty: (path) => this.d.isDirty(path) });
       await this.d.sync();
     });

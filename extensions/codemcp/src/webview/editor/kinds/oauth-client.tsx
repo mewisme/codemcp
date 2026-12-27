@@ -9,11 +9,21 @@ import { Icon } from "@/components/app/icon";
 
 const LOOPBACK = /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])([:/?]|$)/i;
 
-export function OAuthClientForm({ draft, data, errors, disabled, change }: EditorFormProps<OAuthClientDraft, OAuthClientData>) {
+export function OAuthClientForm({ draft, data, errors, disabled, change, action }: EditorFormProps<OAuthClientDraft, OAuthClientData>) {
   /** The row the person just added takes the focus. */
   const added = React.useRef(-1);
   return (
     <>
+      {data.setup !== undefined ? (
+        <div className="cm-editor-banner mb-4" data-tone="warn" role="status">
+          <strong>{data.setup === "off" ? t("web.editor.oauth_client.needs_oauth") : t("web.editor.oauth_client.oauth_starting")}</strong>
+          <span>{t("web.editor.oauth_client.draft_kept")}</span>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" disabled={disabled} onClick={() => action("setup")}><Icon name="gear" />{t("web.editor.oauth_client.open_setup")}</Button>
+            <Button type="button" variant="outline" disabled={disabled} onClick={() => action("recheck")}><Icon name="refresh" />{t("web.editor.oauth_client.check_again")}</Button>
+          </div>
+        </div>
+      ) : null}
       <section className="cm-editor-group">
         <h2>{t("web.editor.oauth_client.application")}</h2>
         <div className="cm-editor-field">

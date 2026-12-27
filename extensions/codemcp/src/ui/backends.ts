@@ -122,9 +122,19 @@ export interface EndpointModel {
 /** `noKey`: no key at the gateway; `delivered`: keyed, nothing discovered; `discovered`: listed but nothing can be routed; `ready`: usable. */
 export type ProfileState = "noKey" | "delivered" | "discovered" | "ready";
 /** A reusable provider address; holds no key. A profile made from one keeps its own copy of it. */
-export interface Template { id: string; label: string; family: Family; baseUrl: string; builtIn: boolean; profiles: string[] }
+export interface Template {
+  id: string; label: string; family: Family; baseUrl: string; builtIn: boolean; profiles: string[];
+  /** Digest of the stored definition; a change or removal names the one it was made from. Empty for a built-in preset. */
+  revision: string;
+  /** Given by the gateway when it was saved as new; empty for a built-in preset and for one stored before there were ids. */
+  creationId: string;
+}
 export interface Endpoint {
   id: string;
+  /** Digest of the stored definition; a write names the one it was made from. */
+  revision: string;
+  /** Given by the gateway when the profile was made, so a profile made again with this id is another one. */
+  creationId: string;
   label: string;
   family: Family;
   baseUrl: string;
@@ -292,6 +302,8 @@ function parseTemplate(raw: unknown): Template {
     family: oneOf(field(o, "family"), FAMILIES, "template.family"),
     baseUrl: str(field(o, "baseUrl"), 2048, "template.baseUrl"),
     builtIn: field(o, "builtIn") === true,
+    revision: optStr(field(o, "revision"), 128, "template.revision"),
+    creationId: optStr(field(o, "creationId"), 64, "template.creationId"),
     profiles: field(o, "profiles") === undefined ? [] : list(field(o, "profiles"), 64, "template.profiles", (p) => name(p, ENDPOINT_ID, "template.profile")),
   };
 }
@@ -300,6 +312,8 @@ function parseEndpoint(raw: unknown): Endpoint {
   const o = record(raw, "endpoint");
   return {
     id: name(field(o, "id"), ENDPOINT_ID, "endpoint.id"),
+    revision: optStr(field(o, "revision"), 128, "endpoint.revision"),
+    creationId: optStr(field(o, "creationId"), 64, "endpoint.creationId"),
     label: optStr(field(o, "label"), 120, "endpoint.label"),
     family: oneOf(field(o, "family"), FAMILIES, "endpoint.family"),
     baseUrl: str(field(o, "baseUrl"), 2048, "endpoint.baseUrl"),
@@ -377,6 +391,8 @@ export interface RemovePreview {
   cachedModels: number;
   routing: { workload: string; position: number; model: string; remaining: { endpoint: string; model: string }[]; usesGatewaySelection: boolean }[];
   template: { id: string; label: string } | null;
+  /** The routing revision `routing` was read at. */
+  revision: number;
 }
 export function parseRemovePreview(raw: unknown): RemovePreview | undefined {
   return parseOr(raw, (r) => {
@@ -397,6 +413,7 @@ export function parseRemovePreview(raw: unknown): RemovePreview | undefined {
         };
       }),
       template: opt(field(o, "template"), (v) => { const x = record(v, "template"); return { id: str(field(x, "id"), 48, "template.id"), label: optStr(field(x, "label"), 120, "template.label") }; }),
+      revision: count(field(o, "revision"), "preview.revision"),
     };
   });
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { settingsBlocks } from "../src/ui/presentation/settings-page.js";
+import { SETTINGS_FORMS, settingsBlocks } from "../src/ui/presentation/settings-page.js";
 import { freshView, pageOf } from "../src/ui/presentation/pages.js";
 import type { ResolvedForm } from "../src/ui/forms/types.js";
 import { snap, state, task } from "./support/ui-state.js";
@@ -15,9 +15,24 @@ describe("Unified Webview layouts", () => {
     const page = settingsBlocks("", groups, state().snapshot);
     const layout = page.find((b) => b.t === "settingsGroups");
     expect(layout).toMatchObject({ t: "settingsGroups", query: "", head: [{ t: "search" }], groups: [
-      { id: "settings.general", title: "General" }, { id: "settings.runtimes", title: "Runtimes" },
+      { id: "settings.general", title: "General" }, { id: "settings.runtimes", title: "Runtimes" }, { id: "settings.connections", forms: [] },
     ] });
     expect(page.some((b) => b.t === "form")).toBe(false);
+  });
+  it("leads to each connection's own tab for its settings, never a second editable copy of them", () => {
+    const snapshot = snap({ openai: { enabled: true, tunnelId: "tun_1", hasCredential: true } });
+    const found = (query: string): { rows: (string | undefined)[][]; forms: number } => {
+      const page = settingsBlocks(query, new Map(), snapshot);
+      const groups = page.flatMap((b) => (b.t === "settingsGroups" ? b.groups : []));
+      return {
+        forms: groups.flatMap((g) => g.forms).length,
+        rows: groups.flatMap((g) => g.blocks ?? []).flatMap((b) => (b.t === "rows" ? b.items : [])).map((r) => [r.id, r.button!.action, r.button!.target!]),
+      };
+    };
+    expect(found("")).toEqual({ forms: 0, rows: [["openai", "ui.connections.tab", "openai"], ["local", "ui.connections.tab", "local"]] });
+    expect(found("openai.tunnelId").rows).toEqual([["openai.tunnelId", "ui.connections.tab", "openai"]]);
+    expect(found("localhttp").rows).toEqual([["localHttp.enabled", "ui.connections.tab", "local"]]);
+    expect(SETTINGS_FORMS).not.toContain("settings.connections");
   });
   it("does not display nonexistent categories when the host search has no matching fields", () => {
     const page = settingsBlocks("not-found", new Map(), state().snapshot);

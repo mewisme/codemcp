@@ -61,6 +61,7 @@
   "command.capabilities.enableForSession.title": "Capabilities: Bật lại server MCP trong phiên này",
   "config.capabilities.enabled.description": "Dùng server MCP và định nghĩa capability (.agents, .cm, ~/.cm). Khi tắt: CodeMCP chỉ cung cấp công cụ có sẵn và bỏ qua kỹ năng trong .cm; tệp, mức tin cậy và thông tin xác thực đã lưu vẫn được giữ.",
   "command.capabilities.excludeLocalConfig.title": "Capabilities: Loại .cm khỏi Git",
+  "command.capabilities.openSetting.title": "Capabilities: Mở cài đặt bật/tắt",
   "command.cloudflare.startQuick.title": "Cloudflare: Khởi chạy Quick Tunnel",
   "command.cloudflare.stopQuick.title": "Cloudflare: Dừng Quick Tunnel",
   "command.showAuditLog.title": "Hiện nhật ký hoạt động trực tiếp",

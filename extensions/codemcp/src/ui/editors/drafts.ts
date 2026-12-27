@@ -41,6 +41,11 @@ export class DraftStore {
     this.records.set(record.id, record);
   }
 
+  /** Without sweeping: safe to ask from the change notification. */
+  has(id: string): boolean {
+    return this.records.has(id);
+  }
+
   get(id: string): DraftRecord | undefined {
     this.sweep();
     return this.records.get(id);

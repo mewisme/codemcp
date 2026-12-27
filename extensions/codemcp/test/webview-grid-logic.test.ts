@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { GridRow } from "../src/ui/presentation/blocks";
-import { actionLayout, clampPageIndex, compareText, distinctValues, mixesUnits, planGrid, rowIds, summarizeRows, tableKey } from "../src/webview/control-center/tables/grid-model";
+import { actionLayout, clampPageIndex, compareText, distinctValues, mixesUnits, placeRow, planGrid, rowIds, summarizeRows, tableKey } from "../src/webview/control-center/tables/grid-model";
 
 const row = (id: string, ...texts: string[]): GridRow => ({ id, cells: texts.map((text) => ({ text })) });
 const many = (n: number, make: (i: number) => string[]): GridRow[] => Array.from({ length: n }, (_, i) => row(`r${i}`, ...make(i)));
@@ -137,6 +137,10 @@ describe("grid model: what the table says about its rows", () => {
   });
 
   it("moves back to the last page that exists when the rows shrink", () => {
+    const all = [{ id: "a" }, { id: "b" }, { id: "c" }];
+    expect(placeRow(all, [{ id: "a" }, { id: "c" }], "c", 1)).toEqual({ page: 1 });
+    expect(placeRow(all, [{ id: "a" }], "b", 1)).toBe("filtered");
+    expect(placeRow(all, all, "gone", 1)).toBeUndefined();
     expect(clampPageIndex(4, 30, 20)).toBe(1);
     expect(clampPageIndex(1, 30, 20)).toBe(1);
     expect(clampPageIndex(3, 0, 20)).toBe(0);

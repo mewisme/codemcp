@@ -1,13 +1,20 @@
 // The `mcp-server` form editor: what it refuses to hold, what it keeps in the file, and when it asks again.
+import { t } from "../src/i18n.js";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { EditorService } from "../src/ui/editors/service.js";
+import type { EditorState } from "../src/ui/editors/protocol.js";
+import { savedRow } from "../src/ui/presentation/saved-row.js";
+import type { UiState } from "../src/ui/models.js";
 import type { DialogSurface } from "../src/ui/page-dialogs.js";
 import type { Loaded, Outcome } from "../src/ui/editors/adapter.js";
 import { createMcpServerAdapter, mcpServerTarget, type McpRoot } from "../src/ui/editors/kinds/mcp-server.js";
 import type { McpServerDraft, McpServerView } from "../src/ui/editors/kinds/mcp-server-types.js";
 import type { EditorTarget } from "../src/ui/editors/protocol.js";
+import { parseSnapshot } from "../src/ui/capabilities-model.js";
+import { rawServer, rawSnapshot } from "./support/capabilities.js";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -17,7 +24,7 @@ afterEach(() => {
 const dialogs = {} as DialogSurface;
 const spec = { transport: "stdio", command: "npx", args: ["tool@1"], cwd: "sub", note: { mine: true }, auth: { type: "env", variable: "TOOL_HOME", credentialRef: "tool" } };
 
-function setup() {
+function setup(status = { enabled: true, trusted: true }, snapshot = () => parseSnapshot(rawSnapshot())!) {
   const roots: McpRoot[] = [0, 1].map((index) => {
     const path = mkdtempSync(join(tmpdir(), "cm-mcped-"));
     dirs.push(path);
@@ -26,9 +33,11 @@ function setup() {
     return { index, name: "app", path, uri: `file:///r${index}` };
   });
   const dirty = new Set<string>();
+  const listeners = new Set<() => void>();
   const adapter = createMcpServerAdapter({
-    trusted: () => true, roots: () => roots, globalDir: () => ({ dir: undefined, label: "~/.cm" }),
-    isDirty: (p) => dirty.has(p), sync: async () => {}, select: async () => {}, changed: () => {}, log: () => {},
+    trusted: () => status.trusted, enabled: () => status.enabled, roots: () => roots, globalDir: () => ({ dir: undefined, label: "~/.cm" }),
+    isDirty: (p) => dirty.has(p), snapshot: async () => snapshot(), sync: async () => {}, select: async () => "tool-alias", changed: () => {}, log: () => {},
+    watch: (listener) => { listeners.add(listener); return { dispose: () => { listeners.delete(listener); } }; },
   });
   const file = (i: number) => join(roots[i]!.path!, ".agents", "mcp.json");
   const read = (i: number) => JSON.parse(readFileSync(file(i), "utf8")) as { extra: number; servers: Record<string, Record<string, unknown>> };
@@ -37,12 +46,83 @@ function setup() {
     const submit = (draft: McpServerDraft, confirmed: boolean): Promise<Outcome<McpServerDraft>> => adapter.submit({ target, draft, loaded, dialogs, confirmed });
     return { loaded, submit };
   };
-  return { adapter, roots, dirty, file, read, open };
+  /** A definition file changed on disk. */
+  const changed = (): void => { for (const l of [...listeners]) l(); };
+  return { adapter, roots, dirty, file, read, open, changed };
 }
 
 const editTarget = (roots: McpRoot[], root: number): EditorTarget => mcpServerTarget({ id: "tool", source: { scope: "project", path: ".agents/mcp.json", pointer: "", root } }, roots)!;
 
 describe("mcp-server editor", () => {
+  it("keeps a draft while the file cannot be read or trust is away, and drops it once the server is gone", async () => {
+    const status = { enabled: true, trusted: true };
+    const s = setup(status);
+    const target = editTarget(s.roots, 0);
+    const service = new EditorService({ show: async () => {}, ask: () => dialogs, reveal: () => {}, changed: () => {}, newId: () => "d1", log: () => {} });
+    service.register(s.adapter);
+    await service.open("mcp-server", target);
+    const states: EditorState[] = [];
+    const session = service.attach("d1", "mcp-server", { post: (state) => { states.push(state); }, dialogs, close: () => {} })!;
+    await session.handle({ type: "editor.ready" });
+    const draft = { ...(states.at(-1)!.draft as McpServerDraft), command: "node" };
+    await session.handle({ type: "editor.draft", seq: 1, rev: states.at(-1)!.rev, draft });
+    const before = readFileSync(s.file(0), "utf8");
+
+    writeFileSync(s.file(0), `${before.slice(0, -1)},`);
+    await session.submit(false);
+    expect(states.at(-1)).toMatchObject({ status: "editing", draft, banner: { tone: "error" } });
+    status.trusted = false;
+    await expect(s.adapter.load(target)).rejects.toThrow("trust");
+    status.trusted = true;
+
+    service.detach("d1", session);
+    const reads = vi.spyOn(s.adapter, "load");
+    s.changed();
+    await expect(reads.mock.results.at(-1)!.value).rejects.toThrow("cannot be read");
+    expect(service.drafts.has("d1")).toBe(true);
+    writeFileSync(s.file(0), JSON.stringify({ schemaVersion: 1, servers: {} }));
+    s.changed();
+    await vi.waitFor(() => expect(service.drafts.has("d1")).toBe(false));
+    service.dispose();
+  });
+
+  it("names the saved row by the alias the server is listed under, and lists a new draft by its typed id", async () => {
+    const s = setup();
+    const { loaded, submit } = await s.open(editTarget(s.roots, 0));
+    const draft = { ...loaded.draft, command: "node" };
+    await submit(draft, false);
+    expect(await submit(draft, true)).toEqual({ type: "done", focus: { route: "capabilities", tab: "servers", id: "tool-alias" } });
+    const listed = { capSnapshot: { servers: [{ alias: "tool-alias" }] } } as unknown as UiState;
+    const saved = { route: "capabilities" as const, tab: "servers", id: "tool-alias" };
+    expect(savedRow(saved, {} as UiState, {} as never)).toBeUndefined();
+    expect(savedRow(saved, listed, {} as never)).toEqual({ row: "server.tool-alias" });
+
+    const service = new EditorService({ show: async () => {}, ask: () => dialogs, reveal: () => {}, changed: () => {}, newId: () => "n1", log: () => {} });
+    service.register(s.adapter);
+    await service.open("mcp-server", {});
+    const record = service.drafts.get("n1")!;
+    record.draft = { id: "weather" };
+    record.pending = true;
+    expect(service.allDrafts()).toMatchObject([{ name: "weather" }]);
+    // The title of an edit already names the server.
+    await service.open("mcp-server", editTarget(s.roots, 0));
+    service.drafts.list().find((r) => r.target.id === "tool")!.pending = true;
+    expect(service.allDrafts().find((d) => d.target === "tool")).toEqual(expect.not.objectContaining({ name: expect.anything() }));
+    service.dispose();
+  });
+
+  it("asks again, writing nothing, when the server's trust is revoked after the review", async () => {
+    let trust = "trusted";
+    const s = setup(undefined, () => parseSnapshot(rawSnapshot({ servers: [rawServer({ id: "tool", trust })] }))!);
+    const { loaded, submit } = await s.open(editTarget(s.roots, 0));
+    const draft = { ...loaded.draft, command: "node" };
+    expect((await submit(draft, false)).type).toBe("review");
+    const before = readFileSync(s.file(0), "utf8");
+    trust = "untrusted";
+    expect((await submit(draft, true)).type).toBe("review");
+    expect(readFileSync(s.file(0), "utf8")).toBe(before);
+    expect((await submit(draft, true)).type).toBe("done");
+  });
   it("keeps same-named servers of two roots apart and writes only the opened one", async () => {
     const s = setup();
     const targets = [editTarget(s.roots, 0), editTarget(s.roots, 1)] as const;
@@ -75,6 +155,39 @@ describe("mcp-server editor", () => {
     // The confirmation was for the old file: a new review, nothing written.
     expect((await submit(draft, true)).type).toBe("review");
     expect(s.read(0)).toEqual(changed);
+  });
+
+  it("asks again when Capabilities or the lock change under a review, and says that saving is not activating", async () => {
+    const status = { enabled: true, trusted: true };
+    const s = setup(status);
+    const { loaded, submit } = await s.open(editTarget(s.roots, 0));
+    const draft = { ...loaded.draft, command: "node" };
+    const note = async (confirmed: boolean): Promise<string> => {
+      const got = await submit(draft, confirmed);
+      if (got.type !== "review") throw new Error(got.type);
+      return got.review.note ?? "";
+    };
+    expect(await note(false)).not.toContain("writes the file only");
+    const before = readFileSync(s.file(0), "utf8");
+    status.enabled = false;
+    expect(await note(true)).toContain("writes the file only");
+    writeFileSync(join(s.roots[0]!.path!, ".agents", "capabilities.lock.json"), JSON.stringify({ entries: { "mcpServer:tool": { definitionDigest: `sha256:${"a".repeat(64)}` } } }));
+    expect(await note(true)).toContain("pins this server");
+    expect(readFileSync(s.file(0), "utf8")).toBe(before);
+    expect((await submit(draft, true)).type).toBe("done");
+    expect(s.read(0).servers["tool"]!["command"]).toBe("node");
+  });
+
+  it("writes nothing into a project once trust is withdrawn after the review", async () => {
+    const status = { enabled: true, trusted: true };
+    const s = setup(status);
+    const { loaded, submit } = await s.open(editTarget(s.roots, 0));
+    const draft = { ...loaded.draft, command: "node" };
+    expect((await submit(draft, false)).type).toBe("review");
+    const before = readFileSync(s.file(0), "utf8");
+    status.trusted = false;
+    expect(await submit(draft, true)).toMatchObject({ type: "errors", banner: { title: expect.stringContaining("trust") } });
+    expect(readFileSync(s.file(0), "utf8")).toBe(before);
   });
 
   it("adds a server to the chosen root only after a review and never over an existing one", async () => {
@@ -115,8 +228,17 @@ describe("mcp-server editor", () => {
     for (const patch of refused) expect(s.adapter.decode({ ...base, ...patch }), JSON.stringify(patch)).toBeUndefined();
     expect(s.adapter.decode({ ...base, args: ["--token", ""] })).toBeDefined();
     writeFileSync(s.file(0), JSON.stringify({ schemaVersion: 1, servers: { tool: { ...spec, args: ["--token", "hunter2"] } } }));
-    const loaded = await s.adapter.load(editTarget(s.roots, 0));
-    expect(loaded).toHaveProperty("gone");
-    expect(JSON.stringify(loaded)).not.toContain("hunter2");
+    // The entry exists, so this is an error that keeps a draft and not `gone`.
+    const failed = await s.adapter.load(editTarget(s.roots, 0)).then(() => undefined, (e: Error) => e.message);
+    expect(failed).toBe(t("editor.mcp.unsupported"));
+  });
+  it("answers an error for an entry the form cannot represent, and gone only once it is absent", async () => {
+    const s = setup();
+    for (const broken of [5, { ...spec, transport: "sse" }, { ...spec, args: "half" }]) {
+      writeFileSync(s.file(0), JSON.stringify({ schemaVersion: 1, servers: { tool: broken } }));
+      await expect(s.adapter.load(editTarget(s.roots, 0)), JSON.stringify(broken)).rejects.toThrow(t("editor.mcp.unsupported"));
+    }
+    writeFileSync(s.file(0), JSON.stringify({ schemaVersion: 1, servers: {} }));
+    expect(await s.adapter.load(editTarget(s.roots, 0))).toHaveProperty("gone");
   });
 });

@@ -95,7 +95,7 @@ describe("what a form shows", () => {
     const r = rig();
     r.state.namedToken = true;
     r.user.set("openai.tunnelId", "tun_1");
-    const forms = [await r.host.resolve("connection.openai"), await r.host.resolve("connection.named"), await r.host.resolve("settings.connections")];
+    const forms = [await r.host.resolve("connection.openai"), await r.host.resolve("connection.named")];
     const openai = forms[0]!;
     expect(openai.fields.find((f) => f.id === "openai.tunnelId")).toMatchObject({ value: "tun_1", origin: "User settings", defaultValue: "" });
     expect(openai.fields.find((f) => f.id === "openai.enabled")).toMatchObject({ value: false, origin: "Default" });

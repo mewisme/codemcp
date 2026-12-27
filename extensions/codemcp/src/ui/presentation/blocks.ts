@@ -99,14 +99,17 @@ export interface AuthPolicyModel {
   offBlockers: { key: string; text: string }[];
 }
 
+/** The page's one search box. `label` names it for assistive technology; `placeholder` (else the label) shows in the empty box. */
+export interface SearchField { label: string; placeholder?: string; value: string }
+
 export type Block =
   /** Level 2 is a small section label (with an optional link at its right end); level 3 is a title inside a section. */
   | { t: "heading"; text: string; level: 2 | 3; link?: Button }
   | { t: "rows"; label: string; items: Row[]; empty?: { title: string; text: string } }
   /** A raised panel: the one thing that needs the reader, or the details of one row opened in place. */
   | { t: "card"; tone: Tone; icon?: string; title: string; text?: string; status?: Badge; button?: Button; buttons?: Button[]; link?: Button; body?: Block[] }
-  /** `lead` and `leadButtons` sit at the left, after the pickers; `status` and `buttons` at the right. */
-  | { t: "toolbar"; label: string; pickers?: Picker[]; lead?: Badge; leadButtons?: Button[]; status?: Badge; buttons?: Button[] }
+  /** `search` comes first, then `filters` (chip groups) and `pickers`, then `lead` and `leadButtons`; `status` and `buttons` at the right. */
+  | { t: "toolbar"; label: string; search?: SearchField; filters?: Block[]; pickers?: Picker[]; lead?: Badge; leadButtons?: Button[]; status?: Badge; buttons?: Button[] }
   /** A state said in one line (icon and words); with `text`, a two-line summary: the words in bold and a line under them. */
   | { t: "status"; status: Badge; aside?: string; text?: string; /** Rarer actions of what the line describes, folded at its end. */ menu?: Button[] }
   /** Which workspace this is: drawn only in a narrow view, where the header has no room for it. */
@@ -137,7 +140,7 @@ export type Block =
   | { t: "table"; label: string; head: string[]; rows: (string | Cell)[][] }
   | { t: "grid"; label: string; head: string[]; rows: GridRow[]; /** Index of the column to emphasise (the current one). */ highlightCol?: number; /** Disable pagination for concise reference inventories; all rows are displayed. */ pagination?: boolean; empty?: { title: string; text: string }; /** Density hint for shorter grids; both compact and regular grids keep readable column minimums and horizontal scroll. */ compact?: boolean; /** Prefer roomier one-line columns for log-like data (all table cells remain on one line). */ nowrap?: boolean; /** The rows are only the newest part of a longer list the host keeps: `total` rows exist, and `more` is sent when the person pages past what is loaded. Filtering and sorting belong to the host then (the grid offers neither). */ remote?: { total: number; more: Button }; /** Rows whose cell in column `col` is one of `values` start hidden by that column's filter; the person can show them again. */ hideByDefault?: { col: number; values: string[] } }
   | { t: "authPolicy"; policy: AuthPolicyModel }
-  | { t: "search"; label: string; value: string }
+  | ({ t: "search" } & SearchField)
   /** An editable form the host described (values, constraints, where each value comes from); never carries a secret value. */
   /** `bare`: no heading or description over it (the page already says them); the title stays its accessible name. */
   | { t: "form"; form: ResolvedForm; bare?: boolean }
@@ -194,7 +197,8 @@ export interface PageHead {
   status?: Badge;
   note?: string;
 }
-export interface Page { route: Route; title: string; blocks: Block[]; head?: PageHead }
+/** `focus` asks the page to move to one listed row (`data-id`); a new `seq` asks again. */
+export interface Page { route: Route; title: string; blocks: Block[]; head?: PageHead; focus?: { row: string; seq: number } }
 
 export interface Shell {
   headline: string;

@@ -3,9 +3,11 @@
 // for it, so what the provider reports stays. No vscode import.
 import { t } from "../../../i18n.js";
 import { validateModelId, validateWholeNumber, type Endpoint, type EndpointModel, type ModelEffort } from "../../backends.js";
-import { wireEndpoint } from "../../backends-flow.js";
+import { freshEndpoint, putEndpoint, wireEndpoint } from "../../backends-flow.js";
+import { endpointKey, withResource } from "../../resource-lock.js";
 import type { UiState } from "../../models.js";
 import { shown } from "../../oauth-consent.js";
+import { modelWire } from "../../presentation/wire-ids.js";
 import type { EditorAdapter, LoadResult } from "../adapter.js";
 import type { EditorTarget } from "../protocol.js";
 
@@ -37,6 +39,8 @@ export interface ModelAdapterDeps {
   /** Fetches the endpoint list again. */
   refresh(): Promise<void>;
   state(): UiState;
+  /** Calls `listener` when the endpoint list changed. */
+  watch?(listener: () => void): { dispose(): void };
 }
 
 const MIN_WINDOW = 1000;
@@ -86,15 +90,21 @@ function wireDraft(id: string, d: ModelDraft, saved: ModelDraft | undefined): Re
   };
 }
 
+/** What of a model a save would write over, and which profile it is of: another model or the profile being edited does not
+ * touch it, a profile removed and added again does. `m` is absent for a model being added. */
+const revisionOf = (e: Endpoint, m: EndpointModel | undefined): string =>
+  JSON.stringify(m ? [e.creationId, m.source, m.contextWindow, m.maxOutput, m.capabilities, m.effort] : [e.creationId]);
+
 export function createModelAdapter(deps: ModelAdapterDeps): EditorAdapter<ModelDraft> {
   const endpointOf = (target: EditorTarget): Endpoint | undefined => deps.state().endpoints?.endpoints.find((e) => e.id === target.scope);
 
   return {
     kind: "model",
     home: { route: "backends", tab: "endpoints" },
+    ...(deps.watch ? { watch: deps.watch } : {}),
     identity: (target) => `${target.scope ?? ""}/${target.id ?? ""}`,
-    // The whole profile is written, so two models of one profile are never written at the same time.
-    lockKey: (target) => target.scope ?? "",
+    // The whole profile is written, so nothing else of this endpoint is written at the same time.
+    resourceKey: (target) => endpointKey(target.scope ?? ""),
 
     async load(target): Promise<LoadResult<ModelDraft>> {
       await deps.refresh();
@@ -102,11 +112,15 @@ export function createModelAdapter(deps: ModelAdapterDeps): EditorAdapter<ModelD
       const e = endpointOf(target);
       if (!e) return { gone: t("ui.backends_flow.that_endpoint_no_longer_exists") };
       const m = target.id === undefined ? undefined : e.models.find((x) => x.id === target.id);
-      if (target.id !== undefined && !m) return { gone: t("ui.model_editor.that_model_no_longer_exists") };
+      if (target.id !== undefined && !m) {
+        // Models the provider lists live in the gateway's memory: a missing one is deleted only when every list is current.
+        if (e.accounts.some((a) => a.discovery.state !== "fresh")) throw new Error(t("ui.model_editor.that_model_is_not_listed_right_now"));
+        return { gone: t("ui.model_editor.that_model_no_longer_exists") };
+      }
       const data: ModelView = { editing: m !== undefined, source: m?.source ?? "new", effort: m?.effort ?? { support: "unknown", levels: [], from: null } };
       return {
         draft: m ? draftOf(m) : { ...blank },
-        revision: m ? JSON.stringify([m.source, m.contextWindow, m.maxOutput, m.capabilities, m.effort]) : "new",
+        revision: revisionOf(e, m),
         data,
         title: m ? shown(m.id, 120) : t("ui.model_editor.add_a_model"),
         crumb: t("ui.model_editor.crumb", { profile: shown(e.label !== "" ? e.label : e.id, 60) }),
@@ -164,14 +178,20 @@ export function createModelAdapter(deps: ModelAdapterDeps): EditorAdapter<ModelD
       return KEYS.filter((k) => current.draft[k] !== mine[k]).map((k) => ({ label: label[k], current: word(current.draft[k]), proposed: word(mine[k]), changed: true }));
     },
 
-    async submit({ target, draft, loaded }) {
-      const e = endpointOf(target);
-      if (!e) return { type: "errors", banner: { tone: "error", title: t("ui.backends_flow.that_endpoint_no_longer_exists") } };
+    submit: ({ target, draft, loaded }) => withResource(endpointKey(target.scope ?? ""), async () => {
+      const gone = { type: "errors", banner: { tone: "error", title: t("ui.backends_flow.that_endpoint_no_longer_exists") } } as const;
+      const changed = { type: "errors", banner: { tone: "warn", title: t("ui.backends_flow.changed_elsewhere") } } as const;
+      // Read again now that it is this write's turn: only this model is changed, on what is stored now.
+      const e = await freshEndpoint(deps, target.scope ?? "");
+      if (!e) return gone;
       // The id of an existing model is the target's, whatever the page sent.
       const id = target.id ?? draft.id.trim();
       const existing = e.models.find((m) => m.id === id);
-      if (target.id !== undefined && !existing) return { type: "errors", banner: { tone: "error", title: t("ui.model_editor.that_model_no_longer_exists") } };
-      if (target.id === undefined) {
+      if (target.id !== undefined) {
+        if (!existing) return { type: "errors", banner: { tone: "error", title: t("ui.model_editor.that_model_no_longer_exists") } };
+        if (revisionOf(e, existing) !== loaded.revision) return changed;
+      } else {
+        if (revisionOf(e, undefined) !== loaded.revision) return changed;
         const problem = validateModelId(id) ?? (existing ? t("ui.backends_flow.that_model_is_already_listed") : undefined);
         if (problem !== undefined) return { type: "errors", errors: { id: problem } };
       }
@@ -179,9 +199,9 @@ export function createModelAdapter(deps: ModelAdapterDeps): EditorAdapter<ModelD
       const entry = wireDraft(id, draft, existing?.source === "discovered" ? loaded.draft : undefined);
       const at = wire.models.findIndex((m) => m["id"] === id);
       const models = at < 0 ? [...wire.models, entry] : wire.models.map((m, i) => (i === at ? entry : m));
-      await deps.gateway("managed.endpoint.upsert", { endpoint: { ...wire, models } });
-      await deps.refresh().catch(() => undefined);
-      return { type: "done", focus: { route: "backends", tab: "endpoints" } };
-    },
+      const outcome = await putEndpoint(deps, e, { ...wire, models });
+      if (outcome !== "saved") return outcome === "gone" ? gone : changed;
+      return { type: "done", focus: { route: "backends", tab: "endpoints", id: modelWire(e.id, id) } };
+    }),
   };
 }

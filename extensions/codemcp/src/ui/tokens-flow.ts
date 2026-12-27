@@ -15,7 +15,7 @@ export interface TokensFlowDeps {
   list(): TokenList | undefined;
 }
 
-export type TokensActionId = "ui.tokens.new" | "ui.tokens.edit" | "ui.tokens.filter" | "ui.tokens.revoke" | "ui.tokens.delete" | "ui.tokens.legacy" | "ui.tokens.reset";
+export type TokensActionId = "ui.tokens.new" | "ui.tokens.edit" | "ui.tokens.filter" | "ui.tokens.showSaved" | "ui.tokens.revoke" | "ui.tokens.delete" | "ui.tokens.legacy" | "ui.tokens.reset";
 
 /** A gateway refusal in the person's language; an unknown one keeps the gateway's own words. */
 export function tokenErrorText(e: unknown): string {
@@ -46,7 +46,8 @@ export class TokensFlow {
       case "ui.tokens.new":
         await this.d.open();
         return view;
-      case "ui.tokens.filter": return isTokenFilter(target) ? { ...view, filter: target } : undefined;
+      case "ui.tokens.filter": return isTokenFilter(target) ? { filter: target } : undefined;
+      case "ui.tokens.showSaved": return view.saved ? { ...view, saved: { id: view.saved.id, show: true } } : view;
       case "ui.tokens.edit": {
         const token = this.find(target);
         if (!token || token.status === "revoked") return undefined;

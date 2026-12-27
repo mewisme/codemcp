@@ -123,7 +123,7 @@ async function open(g: ReturnType<typeof policy>, workload: string) {
   const record: DraftRecord = { id: workload, kind: "routing", target: { id: workload, scope: workload }, identity: `routing|${workload}`, title: "", seq: 0, pending: false };
   // Every answer comes well after its comparison appeared.
   let time = 0;
-  const session = new EditorSession(createRoutingAdapter({ gateway: g.call }), record, { drafts: new DraftStore(), locks: new Set(), post: (s) => states.push(s), dialogs: {} as DialogSurface, close: () => undefined, done: () => undefined, log: () => undefined, now: () => (time += 1_000) });
+  const session = new EditorSession(createRoutingAdapter({ gateway: g.call }), record, { drafts: new DraftStore(), locks: new Set(), post: (s) => states.push(s), dialogs: { confirm: async () => true } as unknown as DialogSurface, close: () => undefined, done: () => undefined, log: () => undefined, now: () => (time += 1_000) });
   await session.start();
   let seq = 0;
   return {

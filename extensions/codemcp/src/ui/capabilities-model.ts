@@ -355,6 +355,11 @@ export async function readTools(request: (method: string, payload: Record<string
   return { tools: tools.slice(0, MAX_TOOLS), partial: dropped || cursor !== undefined || tools.length > MAX_TOOLS };
 }
 
+/** Where trust stands for the definitions of server `id`, to tell whether it moved while a write was being reviewed. */
+export function trustState(snapshot: Pick<CapSnapshot, "servers">, id: string): string {
+  return JSON.stringify(snapshot.servers.filter((s) => s.id === id).map((s) => [s.source.scope, s.source.root ?? 0, s.trust]));
+}
+
 /** One server entry of a `capabilities.lock.json`. */
 export interface CapLock { scope: CapScope; root?: number; id: string; definitionDigest: string; package?: string }
 

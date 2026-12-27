@@ -5,7 +5,7 @@ use super::NativeBackend;
 use super::cache::CACHE_TTL;
 use super::endpoints::{EndpointDef, FamilyId, PolicyDef, TemplateDef};
 use super::secrets::{Destination, check_secret};
-use super::state::{EndpointError, class_name};
+use super::state::{EndpointError, Write, class_name};
 use codemcp_llm_api::ApiError;
 use codemcp_protocol::{ErrorCode, ProtocolError};
 use serde_json::{Value, json};
@@ -62,6 +62,33 @@ fn changed(e: EndpointError) -> ProtocolError {
             ErrorCode::Conflict,
             "the address or protocol of the profile changed since the secret was entered",
         ),
+        EndpointError::Stale => ProtocolError::new(
+            ErrorCode::Conflict,
+            "the definition changed since it was loaded",
+        ),
+    }
+}
+
+fn expected_revision(p: &Value) -> Result<Option<&str>, ProtocolError> {
+    match p.get("expectedRevision") {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v
+            .as_str()
+            .map(Some)
+            .ok_or_else(|| invalid("expectedRevision must be a string")),
+    }
+}
+
+/// An upsert either creates, or replaces the definition with the revision it names.
+fn write_of(p: &Value) -> Result<Write<'_>, ProtocolError> {
+    let create = p.get("create").and_then(Value::as_bool).unwrap_or(false);
+    match (create, expected_revision(p)?) {
+        (true, None) => Ok(Write::Create),
+        (false, Some(seen)) => Ok(Write::Replace(seen)),
+        (true, Some(_)) => Err(invalid("a new definition has no expectedRevision")),
+        (false, None) => Err(invalid(
+            "expectedRevision is required to change an existing definition",
+        )),
     }
 }
 
@@ -106,8 +133,8 @@ impl NativeBackend {
                 Ok(self.list_view())
             }
             "managed.endpoint.upsert" => {
-                only(p, &["endpoint", "create", "templateId"])?;
-                let create = p.get("create").and_then(Value::as_bool).unwrap_or(false);
+                only(p, &["endpoint", "create", "templateId", "expectedRevision"])?;
+                let write = write_of(p)?;
                 let template = p.get("templateId").and_then(Value::as_str);
                 let def: EndpointDef = serde_json::from_value(
                     p.get("endpoint")
@@ -115,7 +142,7 @@ impl NativeBackend {
                         .ok_or_else(|| invalid("endpoint is required"))?,
                 )
                 .map_err(|err| invalid(format!("the endpoint is not valid: {err}")))?;
-                e.upsert(def, create, template).map_err(changed)?;
+                e.upsert(def, write, template).map_err(changed)?;
                 Ok(self.list_view())
             }
             "managed.endpoint.removePreview" => {
@@ -123,25 +150,34 @@ impl NativeBackend {
                 e.removal_preview(arg(p, "id")?).map_err(changed)
             }
             "managed.template.upsert" => {
-                only(p, &["template", "create"])?;
-                let create = p.get("create").and_then(Value::as_bool).unwrap_or(false);
+                only(p, &["template", "create", "expectedRevision"])?;
+                let write = write_of(p)?;
                 let template: TemplateDef = serde_json::from_value(
                     p.get("template")
                         .cloned()
                         .ok_or_else(|| invalid("template is required"))?,
                 )
                 .map_err(|err| invalid(format!("the gateway is not valid: {err}")))?;
-                e.upsert_template(template, create).map_err(changed)?;
+                e.upsert_template(template, write).map_err(changed)?;
                 Ok(self.list_view())
             }
             "managed.template.remove" => {
-                only(p, &["id"])?;
-                e.remove_template(arg(p, "id")?).map_err(changed)?;
+                only(p, &["id", "expectedRevision"])?;
+                e.remove_template(arg(p, "id")?, expected_revision(p)?)
+                    .map_err(changed)?;
                 Ok(self.list_view())
             }
             "managed.endpoint.remove" => {
-                only(p, &["id"])?;
-                e.remove(arg(p, "id")?).map_err(changed)?;
+                only(p, &["id", "expectedRevision", "expectedRoutingRevision"])?;
+                let routing = match p.get("expectedRoutingRevision") {
+                    None | Some(Value::Null) => None,
+                    Some(v) => Some(
+                        v.as_u64()
+                            .ok_or_else(|| invalid("expectedRoutingRevision must be a number"))?,
+                    ),
+                };
+                e.remove(arg(p, "id")?, expected_revision(p)?, routing)
+                    .map_err(changed)?;
                 Ok(self.list_view())
             }
             "managed.endpoint.setCredential" => {

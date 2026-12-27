@@ -137,6 +137,7 @@ export function registerCapabilities(context: vscode.ExtensionContext, coordinat
     review,
     ui: { ...vscodeFlowUi(), input: askInput },
     trusted: () => vscode.workspace.isTrusted,
+    enabled,
     roots,
     globalDir,
     request,
@@ -154,7 +155,10 @@ export function registerCapabilities(context: vscode.ExtensionContext, coordinat
     changed,
     log,
   });
-  const watch = (): Disposable => watchSources(watchHost, roots().flatMap((r) => r.path ?? []), globalDir().dir, () => sync.schedule());
+  /** Open and kept drafts of the server editor, which follow the definition files. */
+  const sourceListeners = new Set<() => void>();
+  const sourcesChanged = (): void => { for (const listener of [...sourceListeners]) listener(); };
+  const watch = (): Disposable => watchSources(watchHost, roots().flatMap((r) => r.path ?? []), globalDir().dir, () => { sync.schedule(); sourcesChanged(); });
   let watching = watch();
   let generation: number | undefined;
   const command = (name: string, run: (target: unknown) => Promise<void>): vscode.Disposable => vscode.commands.registerCommand(`codemcp.capabilities.${name}`, run);
@@ -196,8 +200,10 @@ export function registerCapabilities(context: vscode.ExtensionContext, coordinat
       watching.dispose();
       watching = watch();
       sync.schedule();
+      sourcesChanged();
     }),
     vscode.commands.registerCommand("codemcp.capabilities.excludeLocalConfig", () => excludeLocalConfig(log)),
+    command("openSetting", async () => { await vscode.commands.executeCommand("workbench.action.openSettings", "codemcp.capabilities.enabled"); }),
     command("addServer", async () => { await editors?.open("mcp-server", {}); }),
     command("importServers", () => flows.import()),
     command("editServer", (alias) => flows.edit(alias)),
@@ -233,16 +239,23 @@ export function registerCapabilities(context: vscode.ExtensionContext, coordinat
       editors = service;
       service.register(createMcpServerAdapter({
         trusted: () => vscode.workspace.isTrusted,
+        enabled,
         roots: mcpRoots,
         globalDir,
         isDirty,
+        snapshot,
         sync: () => sync.flush(),
         select: async ({ id, scope, root }) => {
           const server = (await snapshot()).servers.find((s) => s.id === id && s.source.scope === scope && (scope === "global" || (s.source.root ?? 0) === root));
           if (server) select(server.alias);
+          return server?.alias;
         },
         changed,
         log,
+        watch: (listener) => {
+          sourceListeners.add(listener);
+          return { dispose: () => { sourceListeners.delete(listener); } };
+        },
       }));
     },
   };

@@ -80,7 +80,7 @@ function setup(seed: Record<string, unknown> = {}) {
     extensionUri: {}, log: () => undefined,
     run: (command: string, ...args: unknown[]) => Promise.resolve(editor.commands.get(command)!(...args)),
     telegram: { pairing: () => undefined, watchPairing: () => ({ dispose: () => undefined }) },
-    forms: { resolve: async () => undefined }, trace: { view: () => undefined }, editors: { draftsFor: () => [] },
+    forms: { resolve: async () => undefined }, trace: { view: () => undefined }, editors: { draftsFor: () => [], allDrafts: () => [] },
   } as unknown as ControlCenterDeps);
   whatsNew.onDidChange(() => { for (const l of listeners) l(); });
   registerWhatsNew({ whatsNew, version: "0.5.0", repository: "https://example.invalid/repo", log: () => undefined, dismissClient: async (p) => { clients = clients.filter((c) => c.principal !== p); } });

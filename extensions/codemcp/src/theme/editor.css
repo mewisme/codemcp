@@ -39,3 +39,9 @@ body { padding: 0; overflow-x: auto; overflow-y: hidden; }
 .cm-editor-error { margin: 0; color: var(--ds-danger); font-size: var(--ds-text-s); }
 @container editor (min-width: 760px) { .cm-editor-groups[data-columns="2"], .cm-editor-groups[data-columns="3"] { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @container editor (min-width: 960px) { .cm-editor-groups[data-columns="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+/* `data-pair` (Bearer): the two short groups already share a row at the 640px page minimum, the permissions take the next one
+   until three columns fit. The bound is in em, so larger text stacks them. */
+@container editor (min-width: 40em) and (max-width: 959.98px) {
+  .cm-editor-groups[data-pair] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cm-editor-groups[data-pair] > :nth-child(3) { grid-column: 1 / -1; }
+}

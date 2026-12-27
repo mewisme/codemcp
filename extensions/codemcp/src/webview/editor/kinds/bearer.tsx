@@ -45,6 +45,9 @@ export const dateText = (typed: TypedDate | undefined, customAt: number | null):
 
 export function BearerForm({ draft, data, errors, disabled, change }: EditorFormProps<BearerDraft, BearerData>) {
   const [typed, setTyped] = React.useState<TypedDate>();
+  // An empty name is only a mistake once the person has been in the field: a new form does not open in red.
+  const [nameTouched, setNameTouched] = React.useState(false);
+  const nameError = draft.name === "" && !nameTouched ? undefined : errors["name"];
   const label = (s: TokenScope): string => data.scopeOptions.find((o) => o.id === s)?.label ?? s;
   const choices: ExpiryChoice[] = [...(data.current ? ["keep" as const] : []), ...EXPIRY_PRESETS, "custom"];
   const at = draft.expiry === "keep" ? data.current?.expiresAtUnixMs : draft.expiry === "custom" ? draft.customAt ?? undefined : expiryAt({ preset: draft.expiry }, Date.now());
@@ -53,14 +56,15 @@ export function BearerForm({ draft, data, errors, disabled, change }: EditorForm
 
   return (
     <>
-      <div className="cm-editor-groups" data-columns="3">
+      <div className="cm-editor-groups" data-columns="3" data-pair="">
         <section className="cm-editor-group">
           <h2>{t("web.tokens.details")}</h2>
           <div className="cm-editor-field">
             <Label htmlFor="bearer-name">{t("web.tokens.application_name")}</Label>
             <Input id="bearer-name" data-field="name" value={draft.name} maxLength={NAME_MAX} autoComplete="off" spellCheck={false} disabled={disabled}
-              required aria-invalid={draft.name !== "" && errors["name"] !== undefined} aria-describedby={described("name")} onChange={(e) => change({ name: e.target.value })} />
-            {problem("name")}
+              required aria-invalid={nameError !== undefined} aria-describedby={nameError === undefined ? undefined : "bearer-name-problem"}
+              onBlur={() => setNameTouched(true)} onKeyDown={(e) => { if (e.key === "Enter") setNameTouched(true); }} onChange={(e) => { setNameTouched(true); change({ name: e.target.value }); }} />
+            {nameError === undefined ? null : <p id="bearer-name-problem" className="cm-editor-error">{nameError}</p>}
           </div>
           <div className="cm-editor-field">
             <Label htmlFor="bearer-expiry">{t("web.tokens.expires_after")}</Label>

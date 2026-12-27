@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { t } from "../src/i18n.js";
 import { parseEndpoints } from "../src/ui/backends.js";
 import { createModelAdapter, type ModelDraft } from "../src/ui/editors/kinds/model.js";
 import type { EditorTarget } from "../src/ui/editors/protocol.js";
@@ -74,13 +75,23 @@ describe("model editor", () => {
     const r = rig();
     const target = { scope: "openai", id: "plain" };
     const loaded = await r.load(target);
-    r.set([{ ...ENDPOINT, models: [] }]);
+    const listed = ENDPOINT.accounts.map((a) => ({ ...a, discovery: { state: "fresh" } }));
+    r.set([{ ...ENDPOINT, accounts: listed, models: [] }]);
     expect(await r.adapter.load(target)).toHaveProperty("gone");
     expect(await r.adapter.submit({ target, draft: loaded.draft, loaded, confirmed: false, dialogs: {} as never })).toMatchObject({ type: "errors" });
     r.set([]);
     expect(await r.adapter.load(target)).toHaveProperty("gone");
     expect(await r.adapter.load({ scope: "openai" })).toHaveProperty("gone");
     expect(r.writes).toEqual([]);
+  });
+
+  it("does not call a model deleted while the provider's list is not current, and finds it again", async () => {
+    const r = rig();
+    const target = { scope: "openai", id: "gpt-x" };
+    r.set([{ ...ENDPOINT, models: [] }]);
+    await expect(r.adapter.load(target)).rejects.toThrow(t("ui.model_editor.that_model_is_not_listed_right_now"));
+    r.set([{ ...ENDPOINT, models: structuredClone(MODELS) }]);
+    expect(await r.adapter.load(target)).toHaveProperty("draft");
   });
 
   it("refuses a draft with extra keys or something that looks like a key", async () => {

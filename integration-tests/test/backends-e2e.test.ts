@@ -12,6 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PROTOCOL_VERSION, ProtocolError, encodeEnvelope, makeRequest, parseEnvelope, type BuildIdentity, type ErrorCode } from "@codemcp/protocol";
 import { parseDiscovered, parseEndpointTest, parseEndpoints } from "../../extensions/codemcp/src/ui/backends.js";
 import { addAccount, discoverModels, setAccountKey, testEndpoint, type BackendsFlowDeps, type BackendsFlowUi } from "../../extensions/codemcp/src/ui/backends-flow.js";
+import { askEach } from "../../extensions/codemcp/src/ui/page-dialogs.js";
 import { Coordination } from "../../extensions/codemcp/src/ui/coordination.js";
 import { createProfile, removeProfile, saveTemplate } from "../../extensions/codemcp/src/ui/profile-flow.js";
 import { EndpointCredentials, keyOfAccount, keyOfHeader } from "../../extensions/codemcp/src/ui/endpoint-credentials.js";
@@ -171,7 +172,7 @@ describe("model endpoints, accounts, headers, models and routing", () => {
   });
 
   it("upserts an endpoint exactly as the flows send it and shows no key yet", async () => {
-    const list = parseEndpoints(await call("managed.endpoint.upsert", { endpoint: endpoint() }))!;
+    const list = parseEndpoints(await call("managed.endpoint.upsert", { endpoint: endpoint(), create: true }))!;
     const e = list.endpoints.find((x) => x.id === "contract")!;
     expect(e).toMatchObject({ family: "openai-chat", baseUrl: base, timeoutMs: 20_000 });
     expect(e.accounts.map((a) => [a.label, a.maxConcurrent, a.hasKey])).toEqual([["main", 2, false], ["spare", 1, false]]);
@@ -182,10 +183,10 @@ describe("model endpoints, accounts, headers, models and routing", () => {
   });
 
   it("refuses what the UI validates first: an uppercase id, an http address that is not loopback, a duplicate account, an unknown field", async () => {
-    expect((await refused("managed.endpoint.upsert", { endpoint: endpoint({ id: "Bad_Id" }) })).code).toBe("InvalidRequest");
-    expect((await refused("managed.endpoint.upsert", { endpoint: endpoint({ id: "remote", baseUrl: "http://api.example.com/v1" }) })).code).toBe("InvalidRequest");
-    expect((await refused("managed.endpoint.upsert", { endpoint: endpoint({ accounts: [{ label: "a", maxConcurrent: 1 }, { label: "a", maxConcurrent: 1 }] }) })).code).toBe("InvalidRequest");
-    expect((await refused("managed.endpoint.upsert", { endpoint: endpoint({ models: [{ id: "m", source: "manual" }] }) })).code).toBe("InvalidRequest");
+    expect((await refused("managed.endpoint.upsert", { endpoint: endpoint({ id: "Bad_Id" }), create: true })).code).toBe("InvalidRequest");
+    expect((await refused("managed.endpoint.upsert", { endpoint: endpoint({ id: "remote", baseUrl: "http://api.example.com/v1" }), create: true })).code).toBe("InvalidRequest");
+    expect((await refused("managed.endpoint.upsert", { endpoint: endpoint({ accounts: [{ label: "a", maxConcurrent: 1 }, { label: "a", maxConcurrent: 1 }] }), create: true })).code).toBe("InvalidRequest");
+    expect((await refused("managed.endpoint.upsert", { endpoint: endpoint({ models: [{ id: "m", source: "manual" }] }), create: true })).code).toBe("InvalidRequest");
   });
 
   it("sets and clears a key and a header value, never echoing them, and the gateway uses them on the wire", async () => {
@@ -226,12 +227,12 @@ describe("model endpoints, accounts, headers, models and routing", () => {
     expect(models.find((m) => m.id === "contract-model-a")!.source).toBe("discovered");
     expect(models.find((m) => m.id === "manual-model")!.source).toBe("manual");
     // changing what is known about a listed model is an override: only manual and override entries are sent back
-    const override = parseEndpoints(await call("managed.endpoint.upsert", { endpoint: endpoint({ models: [{ id: "manual-model" }, { id: "contract-model-a", contextWindow: 64_000, capabilities: { tools: false } }] }) }))!;
+    const override = parseEndpoints(await call("managed.endpoint.upsert", { endpoint: endpoint({ models: [{ id: "manual-model" }, { id: "contract-model-a", contextWindow: 64_000, capabilities: { tools: false } }] }), expectedRevision: list.endpoints[0]!.revision }))!;
     const a = override.endpoints[0]!.models.find((m) => m.id === "contract-model-a")!;
     expect(a.source).toBe("override");
     expect(a.contextWindow).toBe(64_000);
     // a failed discovery is an `ok: false` answer with a class, not a list
-    await call("managed.endpoint.upsert", { endpoint: endpoint({ id: "dead", baseUrl: "http://127.0.0.1:1/v1", accounts: [{ label: "main", maxConcurrent: 1 }], headers: [], models: [] }) });
+    await call("managed.endpoint.upsert", { endpoint: endpoint({ id: "dead", baseUrl: "http://127.0.0.1:1/v1", accounts: [{ label: "main", maxConcurrent: 1 }], headers: [], models: [] }), create: true });
     await call("managed.endpoint.setCredential", { endpoint: "dead", account: "main", family: "openai-chat", baseUrl: "http://127.0.0.1:1/v1", secret: SECRET });
     const dead = await call("managed.endpoint.discover", { endpoint: "dead" });
     expect(dead["ok"]).toBe(false);
@@ -288,6 +289,7 @@ describe("the flows drive the real gateway", () => {
     confirm: async () => script.confirm,
     input: async (o) => { const v = script.inputs.shift(); return v === undefined || o.validate(v) ? undefined : v; },
     info: (m) => said.push(`info: ${m}`), warn: (m) => said.push(`warn: ${m}`), progress: async (_t, work) => work(),
+    fields: (o) => askEach(ui, o),
   };
   const credentials = new EndpointCredentials({ secrets: { get: async (k) => stored.get(k), store: async (k, v) => { stored.set(k, v); }, delete: async (k) => { stored.delete(k); } }, gateway: (m, p) => co.request(m, p), attached: () => true, changed: () => undefined, log: () => undefined });
   const d: BackendsFlowDeps = {

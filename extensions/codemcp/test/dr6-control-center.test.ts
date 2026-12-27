@@ -1,0 +1,210 @@
+// Design Review 06, Control Center side: drafts told apart and placed under the tabs (06), the saved row found and a
+// filtered token shown once (11), and multiline text that commands can type and keeps while the page is hidden (P3).
+import { describe, expect, it, vi } from "vitest";
+import type { DialogHostMessage } from "../src/ui/dialog-types.js";
+import { PageDialogs, type DialogSurface } from "../src/ui/page-dialogs.js";
+import { ControlCenter } from "../src/ui/control-center.js";
+import { draftBlocks, placeDrafts } from "../src/ui/editors/drafts-block.js";
+import type { DraftSummary } from "../src/ui/editors/service.js";
+import type { Block, Item } from "../src/ui/presentation/blocks.js";
+import { freshView, pageOf, type ViewState } from "../src/ui/presentation/pages.js";
+import { savedRow } from "../src/ui/presentation/saved-row.js";
+import { modelWire } from "../src/ui/presentation/wire-ids.js";
+import { parseTokenList } from "../src/ui/tokens.js";
+
+import { state } from "./support/ui-state.js";
+
+const host = vi.hoisted(() => ({
+  visible: true,
+  posted: [] as unknown[],
+  receive: undefined as undefined | ((m: unknown) => void),
+  viewState: undefined as undefined | (() => void),
+  inputBoxes: 0,
+}));
+vi.mock("vscode", () => {
+  const disposable = { dispose() {} };
+  const uri = (path: string) => ({ path, toString: () => path });
+  return {
+    Uri: { joinPath: (_: unknown, ...p: string[]) => uri(p.join("/")) },
+    ViewColumn: { Active: -1 },
+    workspace: { getConfiguration: () => ({ get: (_: string, d: unknown) => d }) },
+    ColorThemeKind: { HighContrast: 3, HighContrastLight: 4 },
+    env: { language: "en", clipboard: { writeText: async () => undefined } },
+    window: {
+      activeColorTheme: { kind: 2 },
+      onDidChangeActiveColorTheme: () => disposable,
+      showInputBox: async () => { host.inputBoxes++; return "one line"; },
+      createWebviewPanel: () => ({
+        get visible() { return host.visible; },
+        title: "",
+        reveal: () => { host.visible = true; },
+        dispose: () => undefined,
+        onDidDispose: () => disposable,
+        onDidChangeViewState: (f: () => void) => { host.viewState = f; return disposable; },
+        webview: {
+          cspSource: "x", html: "", asWebviewUri: (u: unknown) => u,
+          postMessage: async (m: unknown) => { host.posted.push(m); return true; },
+          onDidReceiveMessage: (f: (m: unknown) => void) => { host.receive = f; return disposable; },
+        },
+      }),
+    },
+  };
+});
+const tick = (): Promise<void> => new Promise((r) => { setImmediate(r); });
+type Open = Extract<DialogHostMessage, { type: "dialog.open" }>;
+const isOpen = (m: unknown): m is Open => (m as { type?: string }).type === "dialog.open";
+
+describe("multiline text from a command (P3)", () => {
+  it("is asked on the Control Center, keeps what was typed while hidden, and never uses the one-line input box", async () => {
+    const center = new ControlCenter({
+      store: { watch: () => ({ set() {}, dispose() {} }), onDidChange: () => ({ dispose() {} }), fetch: async () => undefined, state: () => state() },
+      extensionUri: {}, log: () => undefined, forms: { resolve: async () => undefined },
+      editors: { draftsFor: () => [], allDrafts: () => [] }, telegram: { pairing: () => undefined, watchPairing: () => ({ dispose() {} }) },
+    } as never);
+    const answer = center.askText({ title: "Reply", prompt: "Paste it", multiline: true });
+    await tick();
+    expect(host.posted.filter(isOpen)).toHaveLength(0);
+    host.receive!({ type: "ready" });
+    await tick();
+    const first = host.posted.find(isOpen)!;
+    expect(first).toMatchObject({ kind: "input", multiline: true, keep: true });
+
+    host.receive!({ type: "dialog.edit", id: first.id, value: "line one\nline two" });
+    host.visible = false; host.viewState!();
+    host.posted.length = 0;
+    host.visible = true; host.viewState!();
+    host.receive!({ type: "ready" });
+    await tick();
+    expect(host.posted.find(isOpen)).toMatchObject({ id: first.id, value: "line one\nline two" });
+    host.receive!({ type: "dialog.input", id: first.id, value: "line one\nline two" });
+    await expect(answer).resolves.toBe("line one\nline two");
+    expect(host.inputBoxes).toBe(0);
+  });
+
+  it("refuses a secret and a confirmation when the page is hidden, and never marks a secret as kept", async () => {
+    const posted: DialogHostMessage[] = [];
+    const dialogs = new PageDialogs({ post: (m) => { posted.push(m); }, visible: () => true, native: {} as DialogSurface, copy: async () => undefined, keepText: true });
+    const key = dialogs.surface.input({ title: "API key", prompt: "", password: true });
+    await tick();
+    expect(posted[0]).not.toHaveProperty("keep");
+    dialogs.hide();
+    await expect(key).resolves.toBeUndefined();
+    const yes = dialogs.surface.confirm("Remove?", "", "Remove");
+    await tick();
+    dialogs.hide();
+    await expect(yes).resolves.toBe(false);
+  });
+});
+
+describe("add account from the Command Palette", () => {
+  it("asks label and limit in one dialog on the Control Center, not in input boxes", async () => {
+    host.posted.length = 0;
+    host.visible = true;
+    const center = new ControlCenter({
+      store: { watch: () => ({ set() {}, dispose() {} }), onDidChange: () => ({ dispose() {} }), fetch: async () => undefined, state: () => state() },
+      extensionUri: {}, log: () => undefined, forms: { resolve: async () => undefined },
+      editors: { draftsFor: () => [], allDrafts: () => [] }, telegram: { pairing: () => undefined, watchPairing: () => ({ dispose() {} }) },
+    } as never);
+    const answer = center.askFields({ title: "Add account", prompt: "", fields: [{ label: "Label", value: "" }, { label: "Limit", value: "1" }] });
+    await tick();
+    host.receive!({ type: "ready" });
+    await tick();
+    const open = host.posted.find(isOpen)!;
+    expect(open).toMatchObject({ kind: "fields", fields: [{ label: "Label" }, { label: "Limit" }] });
+    host.receive!({ type: "dialog.fields", id: open.id, values: ["work", "2"] });
+    await expect(answer).resolves.toEqual(["work", "2"]);
+    expect(host.inputBoxes).toBe(0);
+  });
+});
+
+describe("a new account dialog on a hidden page", () => {
+  it("is asked again with what was typed", async () => {
+    const posted: DialogHostMessage[] = [];
+    const dialogs = new PageDialogs({ post: (m) => { posted.push(m); }, visible: () => true, native: {} as DialogSurface, copy: async () => undefined, keepText: true });
+    const answer = dialogs.surface.fields!({ title: "Add account", prompt: "", fields: [{ label: "Label", value: "" }, { label: "Limit", value: "1" }] });
+    await tick();
+    const id = (posted[0] as Open).id;
+    dialogs.answer({ type: "dialog.edit", id, field: 0, value: "work" });
+    dialogs.hide();
+    dialogs.resume();
+    expect(posted.at(-1)).toMatchObject({ id, kind: "fields", keep: true, fields: [{ label: "Label", value: "work" }, { label: "Limit", value: "1" }] });
+    dialogs.answer({ type: "dialog.fields", id, values: ["work", "1"] });
+    await expect(answer).resolves.toEqual(["work", "1"]);
+  });
+});
+
+describe("a token listed once", () => {
+  it("is forgotten when its tab is left", () => {
+    const center = new ControlCenter({
+      store: { watch: () => ({ set() {}, dispose() {} }), onDidChange: () => ({ dispose() {} }), fetch: async () => undefined, state: () => state() },
+      extensionUri: {}, log: () => undefined, forms: { resolve: async () => undefined },
+      editors: { draftsFor: () => [], allDrafts: () => [] }, telegram: { pairing: () => undefined, watchPairing: () => ({ dispose() {} }) },
+    } as never);
+    center.open("authentication", "tokens");
+    const once = (): void => { center["view"] = { ...center["view"], tokens: { filter: "revoked", saved: { id: "t1", show: true } } }; };
+    once();
+    void center.receive({ type: "navigate", route: "overview" });
+    expect(center["view"].tokens).toEqual({ filter: "revoked" });
+    once();
+    center.open("authentication", "ids");
+    expect(center["view"].tokens.saved).toBeUndefined();
+  });
+});
+
+describe("drafts on the page (06)", () => {
+  const draft = (over: Partial<DraftSummary>): DraftSummary => ({ id: "aaaa1111", kind: "bearer", title: "Add Bearer token", open: false, expiresAt: 600_000, route: "authentication", tab: "tokens", ...over });
+  const rowsOf = (blocks: Block[]) => blocks.flatMap((b) => (b.t === "rows" ? b.items : []));
+
+  it("tells two drafts of one kind apart by name, target and code", () => {
+    const rows = rowsOf(draftBlocks([draft({ name: "CI" }), draft({ id: "bbbb2222" })], [draft({}), draft({})], 0));
+    expect(rows.map((r) => r.title)).toEqual(["Add Bearer token: CI", "Add Bearer token"]);
+    expect(rows[0]!.text).toContain("#aaaa");
+    expect(rows[1]!.text).toContain("#bbbb");
+    expect(rows[0]!.text).toContain("10");
+  });
+
+  it("lists every draft of the window 15 at a time, and offers that list from a page holding none", () => {
+    const all = Array.from({ length: 17 }, (_, i) => draft({ id: `id${String(i).padStart(6, "0")}` }));
+    expect(draftBlocks([], all, 0)).toMatchObject([{ t: "heading", link: { action: "ui.editor.drafts", target: "0" } }]);
+    expect(rowsOf(draftBlocks([], all, 0, 0))).toHaveLength(15);
+    expect(rowsOf(draftBlocks([], all, 0, 1))).toHaveLength(2);
+    // The last page emptied by a discard falls back to the one before.
+    expect(rowsOf(draftBlocks([], all.slice(0, 15), 0, 1))).toHaveLength(15);
+  });
+
+  it("goes below the tab strip, which stays where it was", () => {
+    const blocks: Block[] = [{ t: "filters", label: "Sections", tabs: true, items: [] }, { t: "text", text: "body" }];
+    placeDrafts(blocks, draftBlocks([draft({})], [draft({})], 0));
+    expect(blocks.map((b) => b.t)).toEqual(["filters", "heading", "rows", "text"]);
+  });
+});
+
+describe("the saved row (11)", () => {
+  const NOW = 1_900_000_000_000;
+  const list = parseTokenList({
+    tokens: [{ id: "tkn_00000000000a7d2a", name: "New one", masked: "cmcp_00000000000a7d2a_••••", scopes: ["read"], connections: ["local"], createdAtUnixMs: NOW, expiresAtUnixMs: NOW + 86_400_000 * 14, revokedAtUnixMs: null, lastUsedAtUnixMs: null, status: "active", effective: { local: ["read"], remote: [], named: [] } }],
+    nowUnixMs: NOW, scopes: ["read", "write", "execute", "network", "control"], limits: { local: ["read"], remote: ["read"], named: ["read"] },
+    workspace: { active: true, mode: "ask", denied: [], ask: [] }, localHttp: { enabled: true, url: "http://127.0.0.1:1/mcp", auth: "bearer" },
+    legacy: { accepted: false, lastUsedAtUnixMs: null }, storageError: null,
+  })!;
+  const rowId = "token.tkn_00000000000a7d2a";
+  const listed = (view: ViewState) => pageOf("authentication", state({ tokens: list }), view).blocks.flatMap((b): Item[] => (b.t === "list" ? b.items : []));
+
+  it("announces a token the filter hides and lists it once without changing the filter", () => {
+    const view = freshView();
+    const found = savedRow({ route: "authentication", tab: "tokens", id: "tkn_00000000000a7d2a" }, state({ tokens: list }), { ...view, tokens: { filter: "revoked" } })!;
+    expect(found.row).toBe(rowId);
+    const filtered = { ...view, ...found.view };
+    expect(filtered.tokens.filter).toBe("revoked");
+    expect(listed(filtered)).toHaveLength(0);
+    expect(pageOf("authentication", state({ tokens: list }), filtered).blocks).toContainEqual(expect.objectContaining({ t: "banner", actions: [expect.objectContaining({ action: "ui.tokens.showSaved" })] }));
+    expect(listed({ ...filtered, tokens: { ...filtered.tokens, saved: { id: "tkn_00000000000a7d2a", show: true } } }).map((i) => i.id)).toEqual([rowId]);
+  });
+
+  it("maps a saved model to its row and opens its profile", () => {
+    const st = state({ endpoints: { endpoints: [{ id: "e1", models: [{ id: "m1" }] }] } } as never);
+    const found = savedRow({ route: "backends", tab: "endpoints", id: modelWire("e1", "m1") }, st, freshView());
+    expect(found).toMatchObject({ row: "model.m1", view: { backendsTab: "endpoints", endpointsView: { id: "e1" } } });
+    expect(savedRow({ route: "backends", tab: "endpoints", id: "gone" }, st, freshView())).toBeUndefined();
+  });
+});

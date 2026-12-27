@@ -17,7 +17,7 @@ export type ModeId = (typeof MODE_IDS)[number];
 export const isModeId = (v: unknown): v is ModeId => typeof v === "string" && (MODE_IDS as readonly string[]).includes(v);
 export type ActionSpec =
   | { kind: "command"; command: string; target?: TargetKind }
-  | { kind: "ui"; ui: "copy-mcp-url" | "select-agent" | "filter-agents" | "filter-activity" | "select-trace" | "trace-tab" | "trace-status" | "trace-scope" | "trace-live" | "trace-more" | "select-operation" | "filter-operation-kind" | "filter-operation-state" | "filter-operation-caller" | "operation-tab" | "runtimes-tab" | "oauth-page" | "select-managed" | "auth-tab" | "backends-tab" | "connections-tab" | "telegram-tab" | "browser-tab" | "telegram-activity-filter" | "telegram-activity-page" | "select-plan" | "plans-tab" | "permissions-preview" | "permissions-compare" | "tokens" | "endpoints-nav" | "capabilities-tab" | "capabilities-select" | "capabilities-definition" | "editor" };
+  | { kind: "ui"; ui: "copy-mcp-url" | "select-agent" | "filter-agents" | "filter-activity" | "select-trace" | "trace-tab" | "trace-status" | "trace-scope" | "trace-live" | "trace-more" | "select-operation" | "filter-operation-kind" | "filter-operation-state" | "filter-operation-caller" | "operation-tab" | "runtimes-tab" | "oauth-page" | "select-managed" | "auth-tab" | "backends-tab" | "connections-tab" | "telegram-tab" | "browser-tab" | "telegram-activity-filter" | "telegram-activity-page" | "select-plan" | "plans-tab" | "permissions-preview" | "permissions-compare" | "tokens" | "endpoints-nav" | "capabilities-tab" | "capabilities-select" | "capabilities-definition" | "capabilities-filter" | "capabilities-page" | "editor" };
 
 const cmd = (command: string, target?: TargetKind): ActionSpec => (target ? { kind: "command", command, target } : { kind: "command", command });
 
@@ -208,12 +208,12 @@ export const ACTIONS = {
   "capabilities.definition.trust": cmd("codemcp.capabilities.trustDefinition", "capDefinition"),
   "capabilities.definition.revoke": cmd("codemcp.capabilities.revokeDefinition", "capDefinition"),
   "capabilities.definition.open": cmd("codemcp.capabilities.openDefinition", "capDefinition"),
-  "capabilities.profile.select": cmd("codemcp.capabilities.selectProfile"),
   "capabilities.profile.forCaller": cmd("codemcp.capabilities.selectProfile", "capCaller"),
   "capabilities.catalog.search": cmd("codemcp.capabilities.searchCatalog"),
   "capabilities.bundle.apply": cmd("codemcp.capabilities.applyBundle", "capDefinition"),
   "capabilities.bundle.applyFile": cmd("codemcp.capabilities.applyBundleFile"),
   "capabilities.excludeLocal": cmd("codemcp.capabilities.excludeLocalConfig"),
+  "capabilities.openSetting": cmd("codemcp.capabilities.openSetting"),
   "capabilities.server.lock": cmd("codemcp.capabilities.lockServer", "capServer"),
   "capabilities.server.sessionDisable": cmd("codemcp.capabilities.disableForSession", "capServer"),
   "capabilities.server.sessionEnable": cmd("codemcp.capabilities.enableForSession", "capServer"),
@@ -221,6 +221,8 @@ export const ACTIONS = {
   "ui.capabilities.tab": { kind: "ui", ui: "capabilities-tab" },
   "ui.capabilities.select": { kind: "ui", ui: "capabilities-select" },
   "ui.capabilities.definition": { kind: "ui", ui: "capabilities-definition" },
+  "ui.capabilities.filter": { kind: "ui", ui: "capabilities-filter" },
+  "ui.capabilities.page": { kind: "ui", ui: "capabilities-page" },
   "ui.agent.select": { kind: "ui", ui: "select-agent" },
   "ui.agent.filter": { kind: "ui", ui: "filter-agents" },
   "ui.activity.filter": { kind: "ui", ui: "filter-activity" },
@@ -242,12 +244,14 @@ export const ACTIONS = {
   "ui.tokens.new": { kind: "ui", ui: "tokens" },
   "ui.tokens.edit": { kind: "ui", ui: "tokens" },
   "ui.tokens.filter": { kind: "ui", ui: "tokens" },
+  "ui.tokens.showSaved": { kind: "ui", ui: "tokens" },
   "ui.tokens.revoke": { kind: "ui", ui: "tokens" },
   "ui.tokens.delete": { kind: "ui", ui: "tokens" },
   "ui.tokens.legacy": { kind: "ui", ui: "tokens" },
   "ui.tokens.reset": { kind: "ui", ui: "tokens" },
   "ui.editor.resume": { kind: "ui", ui: "editor" },
   "ui.editor.discard": { kind: "ui", ui: "editor" },
+  "ui.editor.drafts": { kind: "ui", ui: "editor" },
   "ui.named.edit": { kind: "ui", ui: "editor" },
   "ui.editor.routing": { kind: "ui", ui: "editor" },
   "ui.permissions.preview": { kind: "ui", ui: "permissions-preview" },

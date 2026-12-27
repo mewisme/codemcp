@@ -186,10 +186,6 @@ export class EndpointCredentials {
     return this.serial(() => this.forget(keyOfAccount(endpoint, account), () => this.d.gateway("managed.endpoint.clearCredential", { endpoint, account }), t("ui.endpoint_credentials.an_api_key")));
   }
 
-  removeHeaderValue(endpoint: string, name: string): Promise<void> {
-    return this.serial(() => this.forget(keyOfHeader(endpoint, name), () => this.d.gateway("managed.endpoint.clearHeader", { endpoint, name }), t("ui.endpoint_credentials.a_header_value")));
-  }
-
   /**
    * Deletes every secret this editor holds for an endpoint (removed, or moved to another address). Each one is tried; those that
    * could not be deleted are remembered for `retryCleanup` and their number is returned.

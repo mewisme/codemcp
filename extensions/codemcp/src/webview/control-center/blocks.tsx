@@ -1,7 +1,8 @@
 // Draws the blocks the extension host sends. The host decides every word, status, permission and button; this file only
 // presents them (text nodes only: nothing the host sends is ever inserted as markup).
 import * as React from "react";
-import type { Badge, Block, Cell, Item as HostItem, Picker, Row } from "@/ui/presentation/blocks";
+import type { Badge, Block, Cell, Item as HostItem, Picker, Row, SearchField } from "@/ui/presentation/blocks";
+import { FilterBar } from "@/webview/control-center/filter-bar";
 import { send } from "@/lib/bridge";
 import { announce } from "@/lib/host-state";
 import { t } from "@/lib/i18n";
@@ -12,7 +13,6 @@ import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from "@/components/ui/item";
-import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
 import { AuthPolicyBlock } from "@/webview/control-center/auth-policy-editor";
 import { PayloadBlock, SourceBlock } from "@/webview/control-center/payload-blocks";
@@ -267,15 +267,11 @@ function Countdown({ b }: { b: Extract<Block, { t: "countdown" }> }) {
   return <p className="my-1"><span className="text-xs text-muted-foreground">{b.label}</span> <strong role="timer">{countdownText(b.expiresAtMs)}</strong></p>;
 }
 
-function SearchBox({ b }: { b: Extract<Block, { t: "search" }> }) {
-  const id = React.useId();
+function SearchBox({ s }: { s: SearchField }) {
   const timer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   return (
-    <div className="my-2 grid max-w-md gap-1">
-      <Label htmlFor={id}>{b.label}</Label>
-      <Input id={id} type="search" data-key="search" autoComplete="off" spellCheck={false} defaultValue={b.value} placeholder={b.label}
-        onChange={(e) => { const v = e.currentTarget.value; if (timer.current !== undefined) clearTimeout(timer.current); timer.current = setTimeout(() => send({ type: "filter", value: v.slice(0, 64) }), 250); }} />
-    </div>
+    <Input type="search" data-key="search" autoComplete="off" spellCheck={false} defaultValue={s.value} aria-label={s.label} placeholder={s.placeholder ?? s.label}
+      onChange={(e) => { const v = e.currentTarget.value; clearTimeout(timer.current); timer.current = setTimeout(() => send({ type: "filter", value: v.slice(0, 64) }), 250); }} />
   );
 }
 
@@ -327,15 +323,18 @@ export function BlockView({ b }: { b: Block }): React.ReactNode {
       );
     case "toolbar":
       return (
-        <div role="group" aria-label={b.label} className="cc-toolbar">
+        <FilterBar label={b.label} wide search={b.search ? <SearchBox s={b.search} /> : undefined}>
+          {b.filters?.map((f, k) => <BlockView key={k} b={f} />)}
           {b.pickers?.map((p) => <PickerView key={p.id} p={p} />)}
           {b.lead ? <StatusText s={b.lead} /> : null}
           {b.leadButtons?.length ? <ActionGroup items={b.leadButtons} /> : null}
-          <div className="cc-toolbar-end">
-            {b.status ? <StatusText s={b.status} /> : null}
-            {b.buttons?.length ? <ActionGroup items={b.buttons} /> : null}
-          </div>
-        </div>
+          {b.status || b.buttons?.length ? (
+            <div className="cc-toolbar-end">
+              {b.status ? <StatusText s={b.status} /> : null}
+              {b.buttons?.length ? <ActionGroup items={b.buttons} /> : null}
+            </div>
+          ) : null}
+        </FilterBar>
       );
     case "progress": {
       return (
@@ -470,7 +469,7 @@ export function BlockView({ b }: { b: Block }): React.ReactNode {
     case "pairing": return <PairingCard b={b} />;
     case "countdown": return <Countdown b={b} />;
     case "authPolicy": return <AuthPolicyBlock policy={b.policy} />;
-    case "search": return <SearchBox b={b} />;
+    case "search": return <div className="my-2 max-w-md"><SearchBox s={b} /></div>;
     case "tabs":
       return <TabBar label={b.label} actions={b.actions} menu={b.menu} tabs={b.items.map((x) => ({ value: x.route, key: `tab:${x.route}`, label: x.label, ...(x.count !== undefined ? { count: x.count } : {}), active: x.active, select: () => press({ label: x.label, route: x.route }) }))} />;
   }

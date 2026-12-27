@@ -94,17 +94,16 @@ function header(trace: TraceView): Block[] {
 
 const statusLabel = (f: StatusFilter): string => (f === "all" ? t("presentation.activity_page.all_events") : f === "running" ? t("common.running") : f === "failed" ? t("presentation.activity_page.failed_or_unknown") : f === "denied" ? t("presentation.activity_page.refused") : t("common.completed"));
 
-/** Scope, status, the live state and the two things done with the list on screen; then the search. */
+/** The search, then scope and status, the live state and the two things done with the list on screen. */
 function controls(trace: TraceView): Block[] {
   const s = streamLine(trace);
   const count = (f: StatusFilter): number | undefined => (f === "all" ? trace.counts.all : f === "running" ? trace.counts.running : f === "failed" ? trace.counts.failed : f === "denied" ? trace.counts.denied : undefined);
   const pause: Button = trace.paused ? { label: trace.newCount > 0 ? t("presentation.activity_page.resume_new", { newCount: trace.newCount }) : t("presentation.activity_page.resume"), icon: "debug-continue", action: "ui.trace.live", target: "resume", primary: true } : { label: t("presentation.activity_page.pause_display"), icon: "debug-pause", action: "ui.trace.live", target: "pause" };
   return [
-    { t: "toolbar", label: t("presentation.activity_page.activity_actions"), pickers: [
+    { t: "toolbar", label: t("presentation.activity_page.activity_actions"), search: { label: t("presentation.activity_page.search_calls_tool_caller_operation_agent"), placeholder: t("presentation.activity_page.search_placeholder"), value: trace.text }, pickers: [
       { id: "trace-scope", label: t("presentation.activity_page.scope"), value: trace.scope, action: "ui.trace.scope", options: [{ value: "workspace", label: t("common.this_workspace") }, { value: "all", label: t("presentation.activity_page.all_workspaces") }] },
       { id: "trace-status", label: t("common.status"), value: trace.status, action: "ui.trace.status", options: STATUS_FILTERS.map((f) => { const n = count(f); return { value: f, label: n === undefined ? statusLabel(f) : `${statusLabel(f)} (${n})` }; }) },
     ], status: { label: s.text, tone: s.tone, icon: "pulse" }, buttons: [pause, { label: t("common.export"), icon: "export", action: "trace.export" }] },
-    { t: "search", label: t("presentation.activity_page.search_calls_tool_caller_operation_agent"), value: trace.text },
   ];
 }
 

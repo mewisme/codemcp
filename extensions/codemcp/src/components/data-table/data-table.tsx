@@ -372,6 +372,7 @@ function DataTableRowImpl<TData extends RowData>({
 
         return (
           <TableRow
+            data-id={row.id}
             data-state={isSelected ? "selected" : undefined}
             className={cn("group/row", className)}
           >

@@ -56,11 +56,14 @@ export function EditorApp({ state }: { state: EditorState | undefined }) {
   const [draft, change] = useDraft(state);
   const body = React.useRef<HTMLDivElement>(null);
   const focus = state?.focus;
+  const focusSeq = state?.focusSeq;
   const ready = state !== undefined && state.data !== null;
   React.useEffect(() => {
     if (!ready || focus === undefined) return;
-    body.current?.querySelector<HTMLElement>(`[data-field="${CSS.escape(focus)}"]`)?.focus();
-  }, [ready, focus]);
+    // A control that reveals a hidden field stands in for it (`data-reveals`).
+    const name = CSS.escape(focus);
+    body.current?.querySelector<HTMLElement>(`[data-field="${name}"], [data-reveals~="${name}"]`)?.focus();
+  }, [ready, focus, focusSeq]);
   // A review or comparison replaces the fields: the reader starts at its heading, not on whatever button took the old one's place.
   const heading = React.useRef<HTMLHeadingElement>(null);
   const asked = state?.status === "review" || state?.status === "conflict" ? state.status : undefined;
@@ -97,9 +100,9 @@ export function EditorApp({ state }: { state: EditorState | undefined }) {
           </>
         ) : Form && ready && draft !== null ? (
           <form noValidate onSubmit={(e) => { e.preventDefault(); if (!state.primary.disabled) send({ type: "editor.submit" }); }}>
-            <Form draft={draft} data={state.data} errors={state.errors} disabled={busy} change={change} action={(id, arg) => send({ type: "editor.action", id, ...(arg === undefined ? {} : { arg }) })} />
+            <Form draft={draft} data={state.data} errors={state.errors} focus={focus} disabled={busy} change={change} action={(id, arg) => send({ type: "editor.action", id, ...(arg === undefined ? {} : { arg }) })} />
           </form>
-        ) : <p className="cm-editor-loading">{t("web.editor.loading")}</p>}
+        ) : state.status === "failed" ? null : <p className="cm-editor-loading">{t("web.editor.loading")}</p>}
       </div>
       {state.status === "gone" ? null : (
         <footer className="cm-editor-foot">
@@ -110,6 +113,8 @@ export function EditorApp({ state }: { state: EditorState | undefined }) {
                 <Button key="back" type="button" variant="outline" data-key="editor:back" onClick={() => send({ type: "editor.back" })}>{t("web.editor.back")}</Button>
                 <Button key="confirm" type="button" data-key="editor:confirm" onClick={() => send({ type: "editor.confirm", token: state.review?.token ?? 0 })}>{state.review.confirmLabel}</Button>
               </>
+            ) : state.status === "failed" ? (
+              <Button key="retry" type="button" data-key="editor:retry" onClick={() => send({ type: "editor.retry" })}>{t("web.editor.retry")}</Button>
             ) : state.status === "conflict" ? (
               <>
                 <Button key="reload" type="button" variant="outline" data-key="editor:reload" onClick={() => send({ type: "editor.resolve", how: "reload" })}>{t("web.editor.take_current")}</Button>

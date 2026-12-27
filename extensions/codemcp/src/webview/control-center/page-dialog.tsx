@@ -24,6 +24,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 type Confirm = Extract<OpenDialog, { kind: "confirm" }>;
 type Typed = Extract<OpenDialog, { kind: "input" }>;
 type Choose = Extract<OpenDialog, { kind: "choose" }>;
+type Fields = Extract<OpenDialog, { kind: "fields" }>;
 type Reveal = Extract<OpenDialog, { kind: "reveal" }>;
 
 // The Webview root font is about 13px, so the shadcn defaults (text-xs, max-w-sm) are small: bigger type, wider box.
@@ -109,6 +110,11 @@ function InputDialog({ d }: { d: Typed }) {
     setBusy(true);
     send({ type: "dialog.input", id: d.id, value });
   };
+  // Ordinary text is mirrored to the host: hiding the page destroys it, and the dialog comes back with what was typed.
+  const type = (next: string): void => {
+    setValue(next);
+    if (d.keep) send({ type: "dialog.edit", id: d.id, value: next });
+  };
   return (
     <Dialog open onOpenChange={(open) => { if (!open) reply.close("escape"); }}>
       {/* A click outside must not decide anything; only the buttons and Escape end it. Not a <form>: the page is created with forms disabled. */}
@@ -128,7 +134,7 @@ function InputDialog({ d }: { d: Typed }) {
                 aria-label={d.title}
                 aria-invalid={d.invalid !== undefined}
                 aria-describedby={d.invalid !== undefined ? errorId : undefined}
-                onChange={(e) => setValue(e.target.value)}
+                onChange={(e) => type(e.target.value)}
                 // Enter is a new line; only the button or Ctrl/Cmd+Enter sends.
                 onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !composing(e)) { e.preventDefault(); submit(); } }}
               />
@@ -144,7 +150,7 @@ function InputDialog({ d }: { d: Typed }) {
                 aria-label={d.title}
                 aria-invalid={d.invalid !== undefined}
                 aria-describedby={d.invalid !== undefined ? errorId : undefined}
-                onChange={(e) => setValue(e.target.value)}
+                onChange={(e) => type(e.target.value)}
                 onKeyDown={(e) => { if (e.key === "Enter" && !composing(e)) { e.preventDefault(); submit(); } }}
               />
             )}
@@ -159,6 +165,56 @@ function InputDialog({ d }: { d: Typed }) {
         <DialogFooter className="gap-3">
           <Button type="button" size="lg" variant="outline" className="min-w-24" onClick={() => reply.close("cancel")}>{t("web.control_center.dialog.cancel")}</Button>
           <Button type="button" size="lg" className={cn("min-w-24", EDGE)} disabled={busy} onClick={submit}>{d.submit ?? t("web.control_center.dialog.ok")}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Several ordinary fields as one question; the host checks them together and names the one it refuses. */
+function FieldsDialog({ d }: { d: Fields }) {
+  const [values, setValues] = React.useState(() => d.fields.map((f) => f.value));
+  const [busy, setBusy] = React.useState(false);
+  const { reply, onCloseAutoFocus } = useDialogReply(d.id, d.kind);
+  const errorId = `${d.id}-error`;
+  React.useEffect(() => { if (d.invalid !== undefined) setBusy(false); }, [d]);
+  const submit = (): void => {
+    if (busy) return;
+    setBusy(true);
+    send({ type: "dialog.fields", id: d.id, values });
+  };
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) reply.close("escape"); }}>
+      <DialogContent className={BOX} showCloseButton={false} onInteractOutside={outside(reply)} onCloseAutoFocus={onCloseAutoFocus}>
+        <DialogHeader className="gap-2">
+          <DialogTitle className={TITLE}>{d.title}</DialogTitle>
+          {d.prompt !== "" ? <DialogDescription asChild><Lines text={d.prompt} className={BODY} /></DialogDescription> : null}
+        </DialogHeader>
+        <div className="grid gap-3">
+          {d.fields.map((f, i) => (
+            <label key={i} className="grid gap-1.5 text-sm font-medium">
+              {f.label}
+              <Input
+                className="h-11 text-base"
+                autoFocus={i === 0}
+                autoComplete="off"
+                spellCheck={false}
+                maxLength={DIALOG_INPUT_LIMIT}
+                value={values[i]}
+                aria-describedby={d.invalid !== undefined ? errorId : undefined}
+                onChange={(e) => {
+                  setValues(values.map((v, at) => (at === i ? e.target.value : v)));
+                  if (d.keep) send({ type: "dialog.edit", id: d.id, field: i, value: e.target.value });
+                }}
+                onKeyDown={(e) => { if (e.key === "Enter" && !composing(e)) { e.preventDefault(); submit(); } }}
+              />
+            </label>
+          ))}
+          {d.invalid !== undefined ? <p id={errorId} role="alert" className="m-0 flex items-start gap-2 text-sm text-destructive [overflow-wrap:anywhere]"><CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />{d.invalid}</p> : null}
+        </div>
+        <DialogFooter className="gap-3">
+          <Button type="button" size="lg" variant="outline" className="min-w-24" onClick={() => reply.close("cancel")}>{t("web.control_center.dialog.cancel")}</Button>
+          <Button type="button" size="lg" className={cn("min-w-24", EDGE)} disabled={busy} onClick={submit}>{t("web.control_center.dialog.ok")}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -281,6 +337,7 @@ export function PageDialog() {
     case "confirm": return <ConfirmDialog key={d.id} d={d} />;
     case "input": return <InputDialog key={d.id} d={d} />;
     case "choose": return <ChooseDialog key={d.id} d={d} />;
+    case "fields": return <FieldsDialog key={d.id} d={d} />;
     case "reveal": return <RevealDialog key={d.id} d={d} />;
   }
 }

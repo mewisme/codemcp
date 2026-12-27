@@ -4,8 +4,9 @@ import { FAMILIES, FAMILY_LABEL, validateBaseUrl, type Family, type Template } f
 import type { BackendsFlowDeps } from "../../backends-flow.js";
 import { normalizedUrl, providersOf, saveTemplate } from "../../profile-flow.js";
 import { shown } from "../../oauth-consent.js";
-import type { EditorAdapter } from "../adapter.js";
-import type { ReviewRow } from "../protocol.js";
+import { templateKey } from "../../resource-lock.js";
+import type { EditorAdapter, Loaded } from "../adapter.js";
+import type { ReviewModel, ReviewRow } from "../protocol.js";
 
 export interface GatewayDraft { label: string; family: Family; baseUrl: string }
 
@@ -14,6 +15,8 @@ export interface GatewayPageData {
   families: { value: Family; label: string }[];
   /** Profiles made from this template: they keep their own copy of the address. */
   profiles: string[];
+  /** The gateway's digest of what was loaded; the save names it. */
+  revision: string;
 }
 
 /** Keys and passwords must never reach a draft: they are only typed into a masked dialog. */
@@ -44,11 +47,29 @@ const rows = (saved: GatewayDraft, draft: GatewayDraft): ReviewRow[] => [
   { label: t("presentation.backends_page.address"), current: saved.baseUrl, proposed: draft.baseUrl, changed: saved.baseUrl !== draft.baseUrl },
 ];
 
-export function createGatewayAdapter(d: BackendsFlowDeps): EditorAdapter<GatewayDraft> {
+/** What saving a moved gateway leaves behind; `undefined` when nothing needs a confirmation. */
+function consent(draft: GatewayDraft, loaded: Loaded<GatewayDraft>): { impact: string; review: ReviewModel } | undefined {
+  const data = loaded.data as GatewayPageData;
+  const next: GatewayDraft = { ...draft, label: draft.label.trim(), baseUrl: draft.baseUrl.trim() };
+  if (data.mode !== "edit" || validateBaseUrl(next.baseUrl) !== undefined || !moved(loaded.draft, next)) return undefined;
+  const review: ReviewModel = {
+    title: t("editor.gateway.review_title"),
+    note: t("editor.gateway.review_note"),
+    rows: rows(loaded.draft, next),
+    ...(data.profiles.length > 0 ? { warnings: [{ tone: "warn" as const, title: t("ui.profile_flow.profiles_keep_their_old_address", { count: data.profiles.length }), text: data.profiles.map((p) => shown(p, 48)).join(", ") }] } : {}),
+    confirmLabel: t("editor.gateway.save"),
+  };
+  return { impact: JSON.stringify(review), review };
+}
+
+export function createGatewayAdapter(d: BackendsFlowDeps & Pick<EditorAdapter, "watch">): EditorAdapter<GatewayDraft> {
   return {
     kind: "gateway",
+    consent,
+    ...(d.watch ? { watch: d.watch } : {}),
     home: { route: "backends", tab: "endpoints" },
     identity: (target) => target.id ?? "new",
+    resourceKey: (target) => (target.id === undefined ? "gateway:new" : templateKey(target.id)),
     async load(target) {
       await d.refresh();
       const state = d.state().endpoints;
@@ -56,11 +77,11 @@ export function createGatewayAdapter(d: BackendsFlowDeps): EditorAdapter<Gateway
       const saved = target.id === undefined ? undefined : customOf(d, target.id);
       if (target.id !== undefined && !saved) return { gone: t("ui.profile_flow.that_provider_no_longer_exists") };
       const draft: GatewayDraft = saved ? { label: saved.label, family: saved.family, baseUrl: saved.baseUrl } : { label: "", family: "openai-chat", baseUrl: "" };
-      const data: GatewayPageData = { mode: saved ? "edit" : "create", families: FAMILIES.map((f) => ({ value: f, label: FAMILY_LABEL(f) })), profiles: saved?.profiles ?? [] };
+      const data: GatewayPageData = { mode: saved ? "edit" : "create", families: FAMILIES.map((f) => ({ value: f, label: FAMILY_LABEL(f) })), profiles: saved?.profiles ?? [], revision: saved?.revision ?? "" };
       return {
         draft,
         data,
-        revision: saved ? JSON.stringify([saved.label, saved.family, saved.baseUrl]) : "new",
+        revision: saved ? JSON.stringify([saved.revision, saved.label, saved.family, saved.baseUrl]) : "new",
         title: saved ? shown(saved.label, 80) : t("editor.gateway.create_title"),
         crumb: t("editor.gateway.crumb"),
       };
@@ -85,21 +106,11 @@ export function createGatewayAdapter(d: BackendsFlowDeps): EditorAdapter<Gateway
     async submit({ target, draft, loaded, confirmed }) {
       const data = loaded.data as GatewayPageData;
       const next: GatewayDraft = { ...draft, label: draft.label.trim(), baseUrl: draft.baseUrl.trim() };
-      if (target.id !== undefined && !confirmed && moved(loaded.draft, next)) {
-        return {
-          type: "review",
-          review: {
-            title: t("editor.gateway.review_title"),
-            note: t("editor.gateway.review_note"),
-            rows: rows(loaded.draft, next),
-            ...(data.profiles.length > 0 ? { warnings: [{ tone: "warn" as const, title: t("ui.profile_flow.profiles_keep_their_old_address", { count: data.profiles.length }), text: data.profiles.map((p) => shown(p, 48)).join(", ") }] } : {}),
-            confirmLabel: t("editor.gateway.save"),
-          },
-        };
-      }
-      const saved = await saveTemplate(d, { id: target.id ?? "", ...next });
+      const asked = confirmed ? undefined : consent(draft, loaded);
+      if (asked) return { type: "review", review: asked.review };
+      const saved = await saveTemplate(d, { id: target.id ?? "", ...next }, target.id === undefined ? undefined : data.revision);
       if (!saved || !providersOf(d.state().endpoints ?? { templates: [] }).some((p) => p.id === saved.id)) return { type: "errors", banner: { tone: "error", title: t("ui.profile_flow.the_provider_was_not_saved") } };
-      return { type: "done", created: saved.id, focus: { route: "backends", tab: `templates:${saved.id}` } };
+      return { type: "done", created: saved.id, focus: { route: "backends", tab: `templates:${saved.id}`, id: saved.id } };
     },
   };
 }

@@ -1,13 +1,15 @@
 // Adding a server to an `mcp.json`, or changing how an existing one is reached. Saving writes that file only: it never trusts,
 // connects, runs or authorizes anything. No vscode import.
+import { realpath } from "node:fs/promises";
 import { ProtocolError } from "@codemcp/protocol";
 import { t } from "../../../i18n.js";
 import type { DiscoveryRoot } from "../../../workspace/capabilities/discovery.js";
 import { applyServerEdit, editMcpText, readMcpFile, type EditTarget, type McpFile } from "../../../workspace/capabilities/edit.js";
 import { PROJECT_LAYOUT, type ConfigScope, type GlobalDir } from "../../../workspace/capabilities/layout.js";
+import { readContained } from "../../../workspace/capabilities/read.js";
 import { isSecretEnv, secretArgs, urlHasSecret } from "../../../workspace/capabilities/secrets.js";
 import { destinations, lineDiff } from "../../capability-flows.js";
-import { isObject, SERVER_ID, type CapServer } from "../../capabilities-model.js";
+import { isObject, LOCK_PATHS, parseLocks, SERVER_ID, trustState, type CapServer, type CapSnapshot } from "../../capabilities-model.js";
 import { CREDENTIAL_REF } from "../../capability-credentials.js";
 import type { EditorAdapter, Loaded, Outcome } from "../adapter.js";
 import type { EditorTarget } from "../protocol.js";
@@ -17,15 +19,21 @@ export type McpRoot = DiscoveryRoot & { uri: string };
 
 export interface McpServerDeps {
   trusted(): boolean;
+  /** `codemcp.capabilities.enabled`; off, the file is still written but the server is not loaded. */
+  enabled(): boolean;
   roots(): McpRoot[];
   globalDir(): GlobalDir;
   isDirty(path: string): boolean;
+  /** What the gateway lists now; rejects when it cannot be asked. */
+  snapshot(): Promise<CapSnapshot>;
   /** Sends the definition files to the gateway now. */
   sync(): Promise<void>;
-  /** Shows the server just written, once the gateway knows it. */
-  select(written: { id: string; scope: ConfigScope; root: number | undefined }): Promise<void>;
+  /** Shows the server just written, once the gateway knows it, and answers the alias it is listed under. */
+  select(written: { id: string; scope: ConfigScope; root: number | undefined }): Promise<string | undefined>;
   changed(): void;
   log(line: string): void;
+  /** Calls `listener` when a definition file or the workspace folders changed. */
+  watch?(listener: () => void): { dispose(): void };
 }
 
 /** The editor target of a server's own definition; the definition must come from an `mcp.json`. */
@@ -67,8 +75,21 @@ function decode(raw: unknown): McpServerDraft | undefined {
 }
 
 export function createMcpServerAdapter(d: McpServerDeps): EditorAdapter<McpServerDraft> {
-  /** What the last shown review was of: a confirmation only counts for exactly that write. */
-  const reviewed = new WeakMap<EditorTarget, string>();
+  /** What the last shown review was of: a confirmation only counts for exactly that write, under the status it showed. */
+  const reviewed = new WeakMap<EditorTarget, { write: string; status: string }>();
+
+  /** The digest the lockfile of this scope pins for the server, read from disk: it is not sent anywhere while disabled. */
+  async function lockedDigest(target: EditTarget, id: string): Promise<string | undefined> {
+    const path = Object.keys(LOCK_PATHS).find((p) => LOCK_PATHS[p] === target.scope)!;
+    let base: string;
+    try {
+      base = await realpath(target.base);
+    } catch {
+      return undefined;
+    }
+    const read = await readContained(base, path.split("/"));
+    return read.kind === "ok" ? parseLocks([{ path, content: read.text }]).find((l) => l.id === id)?.definitionDigest : undefined;
+  }
 
   function available(): Destination[] {
     const roots = d.roots();
@@ -104,14 +125,22 @@ export function createMcpServerAdapter(d: McpServerDeps): EditorAdapter<McpServe
       return { draft, revision: "new", data: view("create", all), title: t("editor.mcp.add_title"), crumb: crumb() };
     }
     const found = all.find((x) => x.key === destinationKey(target.scope ?? "", target.root));
-    if (!found) return { gone: t("capabilities.source_unavailable") };
+    if (!found) {
+      // Without trust the project files are only out of reach for now: the draft is kept.
+      if (!d.trusted() && target.scope !== "global") throw new Error(t("capabilities.trust.untrusted_workspace"));
+      return { gone: t("capabilities.source_unavailable") };
+    }
     const file = await readMcpFile(found.target);
     const servers = serversOf(file);
-    const spec = servers && Object.hasOwn(servers, target.id) ? servers[target.id] : undefined;
-    if (!isObject(spec)) return { gone: t("capabilities.source_changed") };
+    // A file that cannot be read says nothing about the server: `gone` would drop the draft over a typo.
+    if (!servers) throw new Error(t("editor.mcp.unreadable", { file: found.file }));
+    const spec = Object.hasOwn(servers, target.id) ? servers[target.id] : undefined;
+    if (spec === undefined) return { gone: t("capabilities.source_changed") };
+    // An entry the form cannot represent still exists: `gone` would drop the draft over a half-typed edit.
+    if (!isObject(spec)) throw new Error(t("editor.mcp.unsupported"));
     const transport = spec["transport"];
     const args = spec["args"] ?? [];
-    if ((transport !== "stdio" && transport !== "streamableHttp") || !Array.isArray(args) || !args.every((a) => typeof a === "string")) return { gone: t("editor.mcp.unsupported") };
+    if ((transport !== "stdio" && transport !== "streamableHttp") || !Array.isArray(args) || !args.every((a) => typeof a === "string")) throw new Error(t("editor.mcp.unsupported"));
     const string = (v: unknown): string => (typeof v === "string" ? v : "");
     const auth = isObject(spec["auth"]) ? spec["auth"] : {};
     const type = AUTHS[transport].find((a) => a === auth["type"]) ?? "none";
@@ -125,7 +154,7 @@ export function createMcpServerAdapter(d: McpServerDeps): EditorAdapter<McpServe
       credentialRef: type === "none" ? "" : string(auth["credentialRef"]),
     });
     // What the draft cannot keep (a secret in the address or the arguments, say) is fixed in the file, not copied into a form.
-    if (!draft) return { gone: t("editor.mcp.unsupported") };
+    if (!draft) throw new Error(t("editor.mcp.unsupported"));
     return { draft, revision: file.revision ?? "", data: view("edit", [found]), title: t("editor.mcp.edit_title", { name: target.id }), crumb: crumb(found.label) };
   }
 
@@ -165,12 +194,13 @@ export function createMcpServerAdapter(d: McpServerDeps): EditorAdapter<McpServe
   return {
     kind: "mcp-server",
     home: { route: "capabilities", tab: "servers" },
+    ...(d.watch ? { watch: d.watch } : {}),
     identity: (target) => (target.id === undefined ? "new" : `${destinationKey(target.scope ?? "", target.root)}|${target.id}`),
     load,
     decode,
     describe(draft, loaded) {
       const { errors, missing } = check(draft, (loaded.data as McpServerView).mode);
-      return { primary: t("editor.mcp.review"), disabled: missing || Object.keys(errors).length > 0, errors, footnote: t("editor.mcp.footnote") };
+      return { primary: t("editor.mcp.review"), disabled: missing || Object.keys(errors).length > 0, errors, footnote: [t("editor.mcp.footnote"), d.enabled() ? "" : t("capabilities.off.saved_only")].filter(Boolean).join(" ") };
     },
     compare(current, mine) {
       const now = current.draft;
@@ -185,7 +215,12 @@ export function createMcpServerAdapter(d: McpServerDeps): EditorAdapter<McpServe
       // The destination and name of an edit come from what was opened, never from the page.
       const key = editing ? destinationKey(target.scope ?? "", target.root) : draft.destination;
       const found = available().find((x) => x.key === key);
-      if (!found) return { type: "errors", errors: { destination: t("capabilities.source_unavailable") } };
+      if (!found) {
+        // Trust withdrawn takes the project destinations away; that is not a file that disappeared.
+        return !d.trusted() && !key.startsWith("global")
+          ? refuse(t("capabilities.trust.untrusted_workspace"))
+          : { type: "errors", errors: { destination: t("capabilities.source_unavailable") } };
+      }
       const id = editing ? target.id! : draft.id;
       const file = await readMcpFile(found.target);
       if (d.isDirty(file.path)) return refuse(t("editor.mcp.dirty"), found.file);
@@ -200,16 +235,21 @@ export function createMcpServerAdapter(d: McpServerDeps): EditorAdapter<McpServe
       const edit = { kind: "upsert" as const, id, server: entry(draft, base) };
       const next = editMcpText(file.text, edit);
       if (next === file.text) return refuse(t("capabilities.nothing_to_change"));
-      const signature = JSON.stringify([key, id, file.revision, next]);
-      if (!confirmed || reviewed.get(target) !== signature) {
+      const enabled = d.enabled();
+      const locked = await lockedDigest(found.target, id);
+      // A gateway that cannot be asked does not stop a file write; what it says once it can is then asked about again.
+      const trust = await d.snapshot().then((s) => trustState(s, id), () => null);
+      const now = { write: JSON.stringify([key, id, file.revision, next]), status: JSON.stringify([enabled, locked ?? null, trust]) };
+      const seen = reviewed.get(target);
+      if (!confirmed || seen?.write !== now.write || seen.status !== now.status) {
         // A confirmation of something that no longer holds: the new review says why it is being asked again.
-        const moved = confirmed && reviewed.has(target);
-        reviewed.set(target, signature);
+        const moved = !confirmed || !seen ? "" : seen.write !== now.write ? t("capabilities.source_changed") : t("editor.mcp.status_changed");
+        reviewed.set(target, now);
         return {
           type: "review",
           review: {
             title: editing ? t("capabilities.edit.title", { name: id }) : t("capabilities.add.confirm_title", { name: id, destination: found.label }),
-            note: [moved ? t("capabilities.source_changed") : "", editing ? t("capabilities.edit.impact") : t("capabilities.add.impact")].filter(Boolean).join(" "),
+            note: [moved, editing ? t("capabilities.edit.impact") : t("capabilities.add.impact"), enabled ? "" : t("capabilities.off.saved_only"), locked === undefined ? "" : t("editor.mcp.locked")].filter(Boolean).join(" "),
             rows: [{ label: t("editor.mcp.row_file"), current: file.text === null ? t("editor.mcp.new_file") : found.file, proposed: found.file, changed: file.text === null }],
             pre: lineDiff(file.text, next),
             confirmLabel: t("capabilities.write"),
@@ -224,15 +264,16 @@ export function createMcpServerAdapter(d: McpServerDeps): EditorAdapter<McpServe
       }
       reviewed.delete(target);
       // The file is written; a gateway that cannot be told now reads it on the next sync.
+      let alias: string | undefined;
       try {
         await d.sync();
         const root = d.roots().find((r) => r.path === found.target.base)?.index;
-        await d.select({ id, scope: found.target.scope, root: found.target.scope === "global" ? undefined : root });
+        alias = await d.select({ id, scope: found.target.scope, root: found.target.scope === "global" ? undefined : root });
       } catch (e) {
         d.log(`mcp server editor: sync after write failed: ${e instanceof Error ? e.name : "error"}`);
       }
       d.changed();
-      return { type: "done", focus: { route: "capabilities", tab: "servers" } };
+      return { type: "done", focus: { route: "capabilities", tab: "servers", ...(alias !== undefined ? { id: alias } : {}) } };
     },
   };
 }

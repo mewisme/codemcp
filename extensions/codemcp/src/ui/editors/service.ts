@@ -5,6 +5,7 @@ import type { Route } from "../presentation/actions.js";
 import type { DialogSurface } from "../page-dialogs.js";
 import type { EditorAdapter } from "./adapter.js";
 import { DRAFT_TTL_MS, DraftStore, type DraftRecord } from "./drafts.js";
+import { draftLabel } from "./drafts-block.js";
 import { EditorSession, type SessionDeps } from "./session.js";
 import { isEditorKind, type EditorKind, type EditorState, type EditorTarget } from "./protocol.js";
 
@@ -14,7 +15,8 @@ export interface EditorServiceDeps {
   /** Asks in the surface the command came from. */
   ask(): DialogSurface;
   /** The Control Center shows what was just written. */
-  reveal(route: Route, tab?: string): void;
+  /** `id` is the saved object's own id, for the page to focus its row. */
+  reveal(route: Route, tab?: string, id?: string): void;
   /** Drafts appeared, changed or expired: pages listing them redraw. */
   changed(): void;
   newId(): string;
@@ -22,7 +24,21 @@ export interface EditorServiceDeps {
   now?(): number;
 }
 
-export interface DraftSummary { id: string; kind: EditorKind; title: string; open: boolean; /** Set for a closed tab. */ expiresAt?: number }
+export interface DraftSummary {
+  id: string;
+  kind: EditorKind;
+  title: string;
+  /** What the draft calls the object, to tell equal titles apart. Never a secret: drafts hold none. */
+  name?: string;
+  /** The id or scope of what is being edited. */
+  target?: string;
+  /** The page that lists this draft. */
+  route: Route;
+  tab?: string;
+  open: boolean;
+  /** Set for a closed tab. */
+  expiresAt?: number;
+}
 
 /** What a session needs from the tab that shows it. */
 export interface EditorTab { post(state: EditorState): void; dialogs: DialogSurface; close(): void }
@@ -33,11 +49,17 @@ export class EditorService {
   /** The tab each session posts to, so a closed tab cannot take down the one that replaced it. */
   private readonly tabs = new Map<string, EditorTab>();
   private readonly locks = new Set<string>();
+  /** Closed drafts of an existing object follow its data, to be dropped when it is deleted. */
+  private readonly followed = new Map<string, { dispose(): void }>();
   readonly drafts: DraftStore;
   private timer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(private readonly d: EditorServiceDeps) {
-    this.drafts = new DraftStore(d.now, () => { this.schedule(); d.changed(); });
+    this.drafts = new DraftStore(d.now, () => {
+      for (const id of this.followed.keys()) if (!this.drafts.has(id)) this.unfollow(id);
+      this.schedule();
+      d.changed();
+    });
   }
 
   register<D>(adapter: EditorAdapter<D>): void {
@@ -46,6 +68,7 @@ export class EditorService {
 
   dispose(): void {
     clearTimeout(this.timer);
+    for (const id of [...this.followed.keys()]) this.unfollow(id);
     for (const s of this.sessions.values()) s.dispose();
     this.sessions.clear();
     this.tabs.clear();
@@ -64,10 +87,14 @@ export class EditorService {
     // A create form another editor opened and nobody typed into yet is the one a repeated press asks for.
     let record = target.id !== undefined ? existing[0] : from ? existing.find((r) => r.origin === from.origin && !r.pending) : undefined;
     if (target.id === undefined && existing.length > 0 && !from) {
+      const now = this.d.now?.() ?? Date.now();
       const choice = await this.d.ask().choose<DraftRecord | "new">(t("editor.shell.resume_title"), "", [
-        ...existing.map((r) => ({ label: t("editor.shell.resume", { title: r.title }), value: r })),
+        ...existing.map((r) => {
+          const label = draftLabel(this.summary(r, adapter.home), now);
+          return { label: t("editor.shell.resume", { title: label.title }), description: label.detail, value: r };
+        }),
         { label: t("editor.shell.start_new"), value: "new" as const },
-      ]);
+      ], t("editor.shell.continue"));
       if (choice === undefined) return;
       if (choice !== "new") record = choice;
     }
@@ -89,19 +116,44 @@ export class EditorService {
     if (r) await this.d.show(r.kind, r.id);
   }
 
-  discard(id: string): void {
+  /** Asks first, in the surface the command came from: what is discarded cannot be brought back. */
+  async discard(id: string): Promise<void> {
+    const r = this.drafts.get(id);
+    if (!r) return;
+    if (r.pending && !(await this.d.ask().confirm(t("editor.shell.discard_title", { title: r.title }), t("editor.shell.discard_note"), t("editor.shell.close_discard")))) return;
     const open = this.sessions.get(id);
-    if (open) void open.handle({ type: "editor.discard" });
+    if (open) open.drop();
     else this.drafts.remove(id);
   }
 
   /** The drafts to list on one Control Center page: only those holding something not yet applied. */
   draftsFor(route: Route, tab: string | undefined): DraftSummary[] {
+    return this.allDrafts().filter((s) => s.route === route && (s.tab === undefined || s.tab === tab));
+  }
+
+  /** Every draft of this window holding something not yet applied, for one recovery list. */
+  allDrafts(): DraftSummary[] {
     return this.drafts.list().flatMap((r) => {
       const home = this.adapters.get(r.kind)?.home;
-      if (!r.pending || !home || home.route !== route || (home.tab !== undefined && home.tab !== tab)) return [];
-      return [{ id: r.id, kind: r.kind, title: r.title, open: r.closedAt === undefined, ...(r.closedAt !== undefined ? { expiresAt: r.closedAt + DRAFT_TTL_MS } : {}) }];
+      return r.pending && home ? [this.summary(r, home)] : [];
     });
+  }
+
+  private summary(r: DraftRecord, home: EditorAdapter["home"]): DraftSummary {
+    const draft = typeof r.draft === "object" && r.draft !== null ? r.draft as Record<string, unknown> : {};
+    // A new MCP server or model is named by the id typed into it.
+    const typed = [draft["name"], draft["label"], draft["id"]].find((v): v is string => typeof v === "string" && v.trim() !== "")?.trim();
+    // The title of an edit usually names what was opened; saying that name again tells no drafts apart.
+    const said = r.target.id !== undefined && typed !== undefined && (r.title.endsWith(` ${typed}`) || r.title.includes(`“${typed}”`));
+    const name = said ? undefined : typed;
+    const target = r.target.id ?? r.target.scope;
+    return {
+      id: r.id, kind: r.kind, title: r.title, route: home.route, open: r.closedAt === undefined,
+      ...(home.tab !== undefined ? { tab: home.tab } : {}),
+      ...(name !== undefined ? { name } : {}),
+      ...(target !== undefined ? { target } : {}),
+      ...(r.closedAt !== undefined ? { expiresAt: r.closedAt + DRAFT_TTL_MS } : {}),
+    };
   }
 
   /** A tab for the document `id` opened. Undefined when there is no such draft (expired, another window, a forged URI). */
@@ -116,7 +168,7 @@ export class EditorService {
       drafts: this.drafts, locks: this.locks, log: this.d.log, post: tab.post, dialogs: tab.dialogs, close: tab.close,
       done: (outcome, r) => {
         if (r.origin !== undefined && outcome.created !== undefined) this.handBack(r.origin, r.kind, outcome.created);
-        else if (outcome.focus) this.d.reveal(outcome.focus.route, outcome.focus.tab);
+        else if (outcome.focus) this.d.reveal(outcome.focus.route, outcome.focus.tab, outcome.focus.id);
         this.d.changed();
       },
       settled: () => { if (this.sessions.get(id)?.detached) this.release(id); },
@@ -131,6 +183,7 @@ export class EditorService {
       running?.dispose();
       session = new EditorSession(adapter, record, deps);
     }
+    this.unfollow(id);
     this.sessions.set(id, session);
     this.tabs.set(id, tab);
     this.drafts.setOpen(id, true);
@@ -150,6 +203,31 @@ export class EditorService {
     this.sessions.delete(id);
     this.tabs.delete(id);
     this.drafts.setOpen(id, false);
+    this.follow(id);
+  }
+
+  private follow(id: string): void {
+    const r = this.drafts.get(id);
+    const adapter = r && this.adapters.get(r.kind);
+    // A create form under a parent (a model to add to one endpoint) goes with that parent.
+    if (!r || (r.target.id === undefined && r.target.scope === undefined) || !adapter?.watch) return;
+    this.followed.set(id, adapter.watch(() => { void this.verify(id); }));
+  }
+
+  private unfollow(id: string): void {
+    this.followed.get(id)?.dispose();
+    this.followed.delete(id);
+  }
+
+  private async verify(id: string): Promise<void> {
+    const r = this.drafts.get(id);
+    if (!r || r.closedAt === undefined) return;
+    try {
+      const result = await this.adapters.get(r.kind)?.load(r.target);
+      if (result && "gone" in result && r.closedAt !== undefined) this.drafts.remove(id);
+    } catch {
+      // A failed read says nothing about the target; reopening tries again.
+    }
   }
 
   /** What an editor opened by another has created goes into that one's draft, whether its tab is open or not. */

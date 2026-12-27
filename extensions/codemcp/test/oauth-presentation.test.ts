@@ -23,6 +23,18 @@ const buttons = (bs: Block[]): Button[] => flatBlocks(bs).flatMap((b) => (b.t ==
 const page = (st = state(), tab: AuthTab = "methods") => pageOf("authentication", st, { ...freshView(), authTab: tab });
 const button = (st: ReturnType<typeof state>, label: string, tab: AuthTab = "methods"): Button | undefined => buttons(page(st, tab).blocks).find((b) => b.label === label);
 
+describe("connector clients need OAuth", () => {
+  it("states the prerequisite, links to the switches and blocks the create button only while OAuth is off", () => {
+    const off = page(state({ oauth: status({ enabled: false, state: "not_configured" }), oauthClientsError: "OAuth is not running" }), "ids").blocks;
+    const found = buttons(off);
+    expect(found.find((b) => b.action === "ui.auth.tab" && b.target === "methods" && b.primary)).toBeDefined();
+    expect(found.find((b) => b.action === "oauth.client.create")?.disabledReason).toBeTruthy();
+    expect(JSON.stringify(off)).not.toContain("OAuth is not running");
+    const on = buttons(page(state({ oauth: status() }), "ids").blocks);
+    expect(on.find((b) => b.action === "oauth.client.create")?.disabledReason).toBeUndefined();
+  });
+});
+
 describe("the OAuth badge never claims more than the gateway said", () => {
   it.each([
     [{}, "Ready", "ok"],

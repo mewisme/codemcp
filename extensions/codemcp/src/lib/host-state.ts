@@ -55,7 +55,7 @@ export function receive(data: unknown): void {
     dialog = m;
     emit();
   } else if (m.type === "dialog.invalid") {
-    if (dialog?.id === m.id && dialog.kind === "input" && typeof m.text === "string") { dialog = { ...dialog, invalid: m.text }; emit(); }
+    if (dialog?.id === m.id && (dialog.kind === "input" || dialog.kind === "fields") && typeof m.text === "string") { dialog = { ...dialog, invalid: m.text }; emit(); }
   } else if (m.type === "dialog.close") dismissDialog(m.id);
   else if (m.type === "form.result") for (const l of [...formListeners]) l(m);
   else if (m.type === "form.picked" && typeof m.value === "string" && m.value.length <= 4096) for (const l of [...pickListeners]) l(m);

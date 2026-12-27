@@ -2,7 +2,7 @@
 // command, otherwise the editor's own), an input is an input box or the page's input dialog, a choice is a Quick Pick or the page's list.
 import * as vscode from "vscode";
 import { choiceLines } from "./confirm-pick.js";
-import { currentSurface, type DialogSurface, type InputRequest } from "./page-dialogs.js";
+import { askEach, currentSurface, type DialogSurface, type FieldsRequest, type InputRequest } from "./page-dialogs.js";
 import type { Choice, FlowUi } from "./operations-flow.js";
 import { t } from "../i18n.js";
 
@@ -68,6 +68,12 @@ export async function pickItem<T extends vscode.QuickPickItem>(items: readonly T
 /** A question for text: the typed value, or `undefined` when the person cancelled. */
 export function askInput(o: InputRequest): Promise<string | undefined> {
   return (currentSurface() ?? nativeDialogs).input(o);
+}
+
+/** Several ordinary fields of one question: one dialog on the page, one input box after another in the editor. */
+export function askFields(o: FieldsRequest): Promise<string[] | undefined> {
+  const page = currentSurface();
+  return page?.fields?.(o) ?? askEach(page ?? nativeDialogs, o);
 }
 
 /** A question with several answers; `undefined` when the person cancelled or dismissed it. */

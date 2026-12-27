@@ -3,7 +3,10 @@ import {
   addAccount, addModel, editModel, removeModel, addPathDeny, checkBackend, disableBackend, discoverModels, enableBackend, manageHeaders, setAccountLimit, moveBackend, removeAccount, removeAccountKey, removePathDeny, setAccountKey,
   setBackendConcurrency, setConnectorName, setEffortCeiling, setModelCeiling, setBudget, setScopeCeiling, testEndpoint, toggleClaimGuard, type BackendsFlowDeps, type BackendsFlowUi,
 } from "../src/ui/backends-flow.js";
-import { createProfile, providersOf, removeProfile, removeTemplate, retryCleanup, saveTemplate, type ProfileDraft } from "../src/ui/profile-flow.js";
+import { askEach } from "../src/ui/page-dialogs.js";
+import { askKey, createProfile, providersOf, removeProfile, removeTemplate, retryCleanup, saveTemplate, type ProfileDraft } from "../src/ui/profile-flow.js";
+import { ProtocolError } from "@codemcp/protocol";
+import { endpointKey, withResource } from "../src/ui/resource-lock.js";
 import { parseEndpoints } from "../src/ui/backends.js";
 import { createGatewayAdapter } from "../src/ui/editors/kinds/gateway.js";
 import { createProfileAdapter, type ProfileFormDraft } from "../src/ui/editors/kinds/profile.js";
@@ -21,17 +24,20 @@ type Json = Record<string, unknown>;
 type Ask = { kind: string; title: string; detail: string };
 
 /** Test double: a scripted gateway with the endpoint contract and a scripted editor UI that record every call and question. */
+/** The fields of a page dialog are answered one by one from the same script as single questions. */
 function rig(over: { status?: Json; endpoints?: Json; attached?: boolean } = {}) {
   const calls: [string, Json][] = [];
   const said: string[] = [];
   const asked: Ask[] = [];
   const logs: string[] = [];
   const stored = new Map<string, string>();
-  const script = { confirm: true, inputs: [] as (string | undefined)[], choices: [] as ((items: { label: string; value?: unknown }[]) => unknown)[], failSecret: false, failStore: false, failStoreOf: undefined as ((key: string) => boolean) | undefined, failDelete: false, onInput: undefined as (() => void) | undefined, discoverThrows: false, discoverError: undefined as string | undefined, attached: over.attached ?? true };
+  const script = { confirm: true, inputs: [] as (string | undefined)[], choices: [] as ((items: { label: string; value?: unknown }[]) => unknown)[], failSecret: false, failStore: false, failStoreOf: undefined as ((key: string) => boolean) | undefined, failDelete: false, onInput: undefined as (() => void) | undefined, onConfirm: undefined as (() => void) | undefined, fail: undefined as ((method: string) => Error | undefined) | undefined, unread: false, discoverThrows: false, discoverError: undefined as string | undefined, attached: over.attached ?? true };
   const gw = { status: structuredClone(over.status ?? MULTI) as Json, endpoints: structuredClone(over.endpoints ?? ENDPOINTS) as { endpoints: Json[] } & Json };
   const endpoint = (id: unknown): Json | undefined => gw.endpoints.endpoints.find((e) => e["id"] === id);
   const gateway = async (m: string, p: Json): Promise<Json> => {
     calls.push([m, structuredClone(p)]);
+    const refusal = script.fail?.(m);
+    if (refusal) throw refusal;
     if (script.failSecret && (m === "managed.endpoint.setCredential" || m === "managed.endpoint.setHeader")) throw new Error(`rejected ${JSON.stringify(p)}`);
     // Like the gateway: a secret is accepted only for the protocol and address the profile has now.
     if (m === "managed.endpoint.setCredential" || m === "managed.endpoint.setHeader") {
@@ -85,17 +91,18 @@ function rig(over: { status?: Json; endpoints?: Json; attached?: boolean } = {})
   });
   const ui: BackendsFlowUi = {
     choose: async (title, _p, items) => { asked.push({ kind: "choose", title, detail: items.map((i) => i.label).join("|") }); const next = script.choices.shift(); return (next ? next(items) : undefined) as never; },
-    confirm: async (title, detail, button) => { asked.push({ kind: "confirm", title, detail: `${detail} [${button}]` }); return script.confirm; },
+    confirm: async (title, detail, button) => { asked.push({ kind: "confirm", title, detail: `${detail} [${button}]` }); script.onConfirm?.(); return script.confirm; },
     input: async (o) => { asked.push({ kind: "input", title: o.title, detail: o.prompt }); script.onInput?.(); const v = script.inputs.shift(); if (v !== undefined && o.validate(v)) return undefined; return v; },
     info: (m) => said.push(`info: ${m}`),
     warn: (m) => said.push(`warn: ${m}`),
     progress: async (_title, work) => work(),
+    fields: (o) => askEach(ui, o),
   };
   const opened: [string, unknown][] = [];
   const d: BackendsFlowDeps = {
     gateway, ui, credentials,
     openEditor: async (kind, target) => { opened.push([kind, target]); },
-    state: () => state({ managed: parseManagedStatus(gw.status), endpoints: parseEndpoints(gw.endpoints), endpointSecrets: { saved: [...credentials.saved()], issues: credentials.issues() } }),
+    state: () => state({ managed: parseManagedStatus(gw.status), endpoints: script.unread ? undefined : parseEndpoints(gw.endpoints), endpointSecrets: { saved: [...credentials.saved()], issues: credentials.issues() } }),
     refresh: async () => undefined,
   };
   const pick = (label: string) => (items: { label: string; value?: unknown }[]) => { const hit = items.find((i) => i.label.includes(label)); if (!hit) throw new Error(`no choice "${label}" in ${items.map((i) => i.label).join(", ")}`); return hit.value; };
@@ -390,7 +397,7 @@ describe("removing a profile", () => {
   it("removes the profile and every secret saved for it", async () => {
     const r = keyed();
     expect(await removeProfile(r.d, "openai")).toBe(true);
-    expect(r.calls.filter((c) => c[0] === "managed.endpoint.remove")).toEqual([["managed.endpoint.remove", { id: "openai" }]]);
+    expect(r.calls.filter((c) => c[0] === "managed.endpoint.remove")).toEqual([["managed.endpoint.remove", { id: "openai", expectedRoutingRevision: 1 }]]);
     expect(r.stored.size).toBe(0);
   });
   it("reports secrets it could not delete, keeps their names and deletes them on retry", async () => {
@@ -405,6 +412,134 @@ describe("removing a profile", () => {
     expect(r.orphans).toEqual([]);
     expect(r.stored.size).toBe(0);
     expect(r.said.at(-1)).toContain("leftover secrets are deleted");
+  });
+});
+
+describe("what another window changed between the question and the write", () => {
+  const openai = (r: ReturnType<typeof rig>) => r.gw.endpoints.endpoints.find((e) => e["id"] === "openai")!;
+  const conflict = () => new ProtocolError("Conflict", "the definition changed since it was loaded");
+
+  it("asks again, with the new effects, before removing a profile", async () => {
+    const r = rig();
+    r.stored.set(keyOfHeader("openai", "X-Org"), "org");
+    r.script.onConfirm = () => {
+      (openai(r)["accounts"] as Json[])[0]!["hasKey"] = false;
+      r.script.onConfirm = () => { r.script.confirm = false; };
+    };
+    expect(await removeProfile(r.d, "openai")).toBe(false);
+    expect(r.asked.filter((a) => a.kind === "confirm")).toHaveLength(2);
+    expect(r.methods()).not.toContain("managed.endpoint.remove");
+    expect(r.secrets()).toHaveLength(1);
+  });
+  it("asks again when the gateway refuses the removal because the routing moved", async () => {
+    const r = rig();
+    r.stored.set(keyOfHeader("openai", "X-Org"), "org");
+    r.script.fail = (m) => {
+      if (m !== "managed.endpoint.remove") return undefined;
+      r.script.confirm = false;
+      return conflict();
+    };
+    expect(await removeProfile(r.d, "openai")).toBe(false);
+    expect(r.asked.filter((a) => a.kind === "confirm")).toHaveLength(2);
+    expect(r.secrets()).toHaveLength(1);
+  });
+  it("asks again when a profile was made from the provider being removed", async () => {
+    const r = rig({ endpoints: { ...ENDPOINTS, templates: [LAB] } });
+    r.script.onConfirm = () => {
+      r.gw.endpoints["templates"] = [{ ...LAB, profiles: ["new-one"] }];
+      r.script.onConfirm = () => { r.script.confirm = false; };
+    };
+    expect(await removeTemplate(r.d, "lab")).toBe(false);
+    expect(r.asked.at(-1)!.detail).toContain("new-one");
+    expect(r.methods()).not.toContain("managed.template.remove");
+  });
+  it("does not move a profile that gained a key after the move was reviewed", async () => {
+    const r = rig();
+    const adapter = createProfileAdapter({ ...r.d, openGateway: async () => undefined });
+    const target = { id: "openai" };
+    const loaded = (await adapter.load(target)) as Loaded<ProfileFormDraft>;
+    let release!: () => void;
+    const gate = new Promise<void>((done) => { release = done; });
+    const holder = withResource(endpointKey("openai"), async () => {
+      await gate;
+      (openai(r)["accounts"] as Json[]).push({ label: "second", maxConcurrent: 1, hasKey: true, health: { state: "healthy", inFlight: 0 } });
+      r.stored.set(keyOfAccount("openai", "second"), "sk-second");
+    });
+    const saving = adapter.submit({ target, draft: { ...loaded.draft, baseUrl: "https://moved.example/v1" }, loaded, confirmed: true, dialogs: { confirm: async () => true, input: async () => undefined, choose: async () => undefined, reveal: async () => undefined } });
+    release();
+    await holder;
+    expect(await saving).toMatchObject({ type: "errors", banner: { tone: "warn" } });
+    expect(r.methods()).not.toContain("managed.endpoint.upsert");
+    expect(r.stored.get(keyOfAccount("openai", "second"))).toBe("sk-second");
+  });
+  it.each([
+    ["an account", (r: ReturnType<typeof rig>) => removeAccount(r.d, "openai:main"), keyOfAccount("openai", "main")],
+    ["a header", async (r: ReturnType<typeof rig>) => { r.script.choices.push(r.pick(t("ui.backends_flow.remove_a_header")), r.pick("x-org")); await manageHeaders(r.d, "openai"); }, keyOfHeader("openai", "x-org")],
+  ] as const)("keeps the secret of %s when its removal is refused", async (_what, remove, key) => {
+    const r = rig();
+    (openai(r)["headers"] as Json[]).splice(0, Infinity, { name: "x-org", hasSecret: true });
+    r.stored.set(key, SECRET);
+    r.script.fail = (m) => (m === "managed.endpoint.upsert" ? conflict() : undefined);
+    await remove(r);
+    expect(r.stored.get(key)).toBe(SECRET);
+    expect(r.methods().filter((m) => m.startsWith("managed.endpoint.clear"))).toEqual([]);
+  });
+  it.each([
+    ["an account", (r: ReturnType<typeof rig>) => removeAccount(r.d, "openai:main"), keyOfAccount("openai", "main")],
+    ["a header", async (r: ReturnType<typeof rig>) => { r.script.choices.push(r.pick(t("ui.backends_flow.remove_a_header")), r.pick("x-org")); await manageHeaders(r.d, "openai"); }, keyOfHeader("openai", "x-org")],
+  ] as const)("erases the secret of %s when the removal was made but its answer was lost", async (_what, remove, key) => {
+    const r = rig();
+    (openai(r)["headers"] as Json[]).splice(0, Infinity, { name: "x-org", hasSecret: true });
+    r.stored.set(key, SECRET);
+    const gateway = r.d.gateway.bind(r.d);
+    r.d.gateway = async (method, payload) => {
+      const out = await gateway(method, payload);
+      if (method === "managed.endpoint.upsert") throw new ProtocolError("DeadlineExceeded", "no answer");
+      return out;
+    };
+    await remove(r);
+    expect(r.stored.has(key)).toBe(false);
+  });
+  it("takes back a header whose value could not be saved", async () => {
+    const r = rig();
+    r.script.failSecret = true;
+    r.script.choices.push(r.pick(t("ui.backends_flow.add_a_header")));
+    r.script.inputs.push("x-team", SECRET);
+    await manageHeaders(r.d, "openai");
+    expect((openai(r)["headers"] as Json[]).map((h) => h["name"])).not.toContain("x-team");
+    expect(r.stored.has(keyOfHeader("openai", "x-team"))).toBe(false);
+    expect(r.said.at(-1)).toContain(t("ui.backends_flow.the_header_was_not_added"));
+  });
+  it("says a header stayed without a value when it cannot be taken back", async () => {
+    const r = rig();
+    r.script.failSecret = true;
+    let writes = 0;
+    r.script.fail = (m) => (m === "managed.endpoint.upsert" && ++writes > 1 ? conflict() : undefined);
+    r.script.choices.push(r.pick(t("ui.backends_flow.add_a_header")));
+    r.script.inputs.push("x-team", SECRET);
+    await manageHeaders(r.d, "openai");
+    expect((openai(r)["headers"] as Json[]).map((h) => h["name"])).toContain("x-team");
+    expect(r.said.at(-1)).toContain(t("ui.backends_flow.the_header_was_added_without_a_value"));
+  });
+  it("never adopts another window's profile after a definite refusal", async () => {
+    const r = rig({ endpoints: empty });
+    r.script.fail = (m) => {
+      if (m !== "managed.endpoint.upsert") return undefined;
+      r.gw.endpoints.endpoints.push({ ...structuredClone(ENDPOINT), id: "openai", label: "OpenAI", family: "openai-responses", baseUrl: "https://api.openai.com/v1", accounts: [{ label: "main", maxConcurrent: 4, hasKey: false, health: { state: "healthy", inFlight: 0 } }] });
+      return new ProtocolError("InvalidRequest", "a profile with this id already exists");
+    };
+    expect(await createProfile(r.d, r.draft("openai", "", SECRET))).toBeUndefined();
+    expect(r.stored.size).toBe(0);
+    expect(r.methods()).not.toContain("managed.endpoint.remove");
+  });
+  it("reports an unreadable list as such and not as a deleted endpoint", async () => {
+    const r = rig();
+    r.script.inputs.push(SECRET);
+    r.script.onInput = () => { r.script.unread = true; };
+    await askKey(r.d, "openai", "main");
+    expect(r.said.join("\n")).toContain(t("ui.backends_flow.the_gateway_has_not_reported_the_model_endpoints"));
+    expect(r.said.join("\n")).not.toContain(t("ui.backends_flow.that_endpoint_no_longer_exists"));
+    expect(r.stored.size).toBe(0);
   });
 });
 
@@ -498,7 +633,8 @@ describe("API keys live in secret storage and reach the gateway only through the
     r.stored.set(keyOfAccount("openai", "main"), SECRET);
     await removeAccount(r.d, "openai:main");
     expect(r.asked.at(-1)!.detail).toMatch(/\[Remove account\]$/);
-    expect(r.methods().filter((m) => m !== "managed.endpoint.list")).toEqual(["managed.endpoint.clearCredential", "managed.endpoint.upsert"]);
+    // The definition is written first; the gateway drops its copy of the key with it, the editor erases its own after.
+    expect(r.methods().filter((m) => m !== "managed.endpoint.list")).toEqual(["managed.endpoint.upsert"]);
     expect((r.calls.find((c) => c[0] === "managed.endpoint.upsert")![1]["endpoint"] as Json)["accounts"]).toEqual([{ label: "spare", maxConcurrent: 2 }]);
     expect(r.stored.size).toBe(0);
   });
@@ -703,8 +839,9 @@ describe("the profile editor", () => {
   });
   it("creates a custom profile without a key and asks no gateway for models", async () => {
     const r = rig({ endpoints: { ...empty, templates: [LAB] } });
-    r.script.inputs.push("");
+    r.script.choices.push(r.pick(t("editor.profile.create_without_key")));
     expect(await profileEditor(r, { scope: "lab" }).submit({})).toMatchObject({ type: "done", created: "lab" });
+    expect(r.asked.filter((a) => a.kind === "input")).toEqual([]);
     expect(writes(r.methods())).toEqual(["managed.endpoint.upsert"]);
     expect(r.stored.size).toBe(0);
   });
@@ -718,6 +855,7 @@ describe("the profile editor", () => {
   it("creates nothing when the provider's address changed while the key was typed", async () => {
     const r = rig({ endpoints: { ...empty, templates: [LAB] } });
     r.script.onInput = () => { r.gw.endpoints["templates"] = [{ ...LAB, baseUrl: "https://moved.example/v1" }]; };
+    r.script.choices.push(r.pick(t("editor.profile.create_with_key")));
     r.script.inputs.push(SECRET);
     expect((await profileEditor(r, { scope: "lab" }).submit({})).type).toBe("errors");
     expect(writes(r.methods())).toEqual([]);

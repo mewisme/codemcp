@@ -77,7 +77,7 @@ export function tab(dialogs: Partial<DialogSurface> = {}): Tab {
 
 export interface Rig {
   service: EditorService; adapter: FakeAdapter; clock: { now: number }; shown: string[]; answers: unknown[];
-  reveal: Mock; changed: Mock; choose: Mock;
+  reveal: Mock; changed: Mock; choose: Mock; confirm: Mock;
   open(target?: EditorTarget, t?: Tab): Promise<{ id: string; session: EditorSession; tab: Tab }>;
 }
 
@@ -92,9 +92,10 @@ export function rig(adapter = new FakeAdapter()): Rig {
     const pick = answers.shift();
     return (typeof pick === "function" ? (pick as (i: { value?: unknown }[]) => unknown)(items) : pick) as never;
   });
+  const confirm = vi.fn(async () => true);
   const deps: EditorServiceDeps = {
     show: async (_kind, id) => { shown.push(id); },
-    ask: () => ({ ...tab().dialogs, choose }),
+    ask: () => ({ ...tab().dialogs, choose, confirm }),
     reveal,
     changed,
     newId: () => `id${++ids}`,
@@ -111,7 +112,7 @@ export function rig(adapter = new FakeAdapter()): Rig {
     await session.handle({ type: "editor.ready" });
     return { id, session, tab: t };
   }
-  return { service, adapter, clock, shown, answers, reveal, changed, choose, open };
+  return { service, adapter, clock, shown, answers, reveal, changed, choose, confirm, open };
 }
 
 export const edit = (session: EditorSession, seq: number, name: string, note = ""): Promise<void> => session.handle({ type: "editor.draft", seq, rev: session.state().rev, draft: { name, note } });

@@ -38,7 +38,6 @@ describe("grouped settings editor", () => {
       "settings.runtimes": ["Bun", "Python", "Downloads"],
       "settings.terminal": ["Cleanup", "Display"],
       "settings.logs": ["Logging", "Retention"],
-      "settings.connections": ["OpenAI", "Local MCP"],
       "settings.camoufox": ["Sessions", "Network"],
     };
     for (const [id, labels] of Object.entries(names)) {

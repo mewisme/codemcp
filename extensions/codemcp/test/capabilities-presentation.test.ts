@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { definitionKey, parseItems, parseLocks, parseSnapshot, parseToolPage, safeTarget } from "../src/ui/capabilities-model.js";
+import { definitionKey, parseItems, parseLocks, parseSnapshot, parseToolPage, safeTarget, type CapTool } from "../src/ui/capabilities-model.js";
 import type { Block } from "../src/ui/presentation/blocks.js";
 import { freshView, pageOf, type ViewState } from "../src/ui/presentation/pages.js";
 import type { UiState } from "../src/ui/models.js";
@@ -128,6 +128,44 @@ describe("the tool search", () => {
   });
 });
 
+describe("the tools list", () => {
+  const tool = (i: number, over: Partial<CapTool> = {}): CapTool => ({ exposed: `t${i}`, original: "", alias: "", origin: "native", visible: true, description: "", category: "read", schema: "", annotations: "", ...over });
+  const rows = (s: UiState, view: ViewState) => flat(pageOf("capabilities", s, view).blocks).flatMap((b) => (b.t === "rows" ? b.items : []));
+  const tools = [...Array.from({ length: 130 }, (_, i) => tool(i)), tool(900, { origin: "custom", visible: false, hiddenBy: "profile" })];
+  const s = state({ capSnapshot: snapshot({ profile: { active: "quiet", byPrincipal: {}, principals: [], available: ["quiet"] }, definitions: [rawDefinition({ kind: "profile", name: "quiet", exposed: undefined, trust: undefined })] }), capTools: { tools, partial: false } });
+  const start: ViewState = { ...freshView(), capTab: "tools" };
+
+  it("pages past one hundred and starts a new search or filter at the first page", () => {
+    expect(rows(s, start)).toHaveLength(100);
+    const second = applyUi("capabilities-page", "tools:1", s, start)!;
+    expect(rows(s, second).map((r) => r.title)).toContain("t900");
+    expect(rows(s, second)).toHaveLength(31);
+    expect(rows(s, { ...second, capQuery: "t" })).toHaveLength(100);
+    expect(rows(s, applyUi("capabilities-filter", "origin:native", s, second)!)[0]!.title).toBe("t0");
+  });
+
+  it("filters by origin and visibility, shows both, and links a hidden tool to its profile", () => {
+    expect(rows(s, start)[0]!.status?.label).toBe("Offered");
+    const hidden = rows(s, applyUi("capabilities-filter", "visibility:hidden", s, start)!);
+    expect(hidden.map((r) => r.title)).toEqual(["t900"]);
+    expect(rows(s, applyUi("capabilities-filter", "origin:custom", s, start)!).map((r) => r.title)).toEqual(["t900"]);
+    const go = hidden[0]!.buttons![0]!;
+    expect(applyUi("capabilities-definition", go.target, s, start)).toMatchObject({ capTab: "profiles", capSelected: go.target });
+    expect(applyUi("capabilities-filter", "origin:nope", s, start)).toBeUndefined();
+    for (const [action, target] of [["ui.capabilities.filter", "origin:custom"], ["ui.capabilities.page", "tools:next"]]) expect(decodeWebviewMessage({ type: "action", action, target })).toBeDefined();
+  });
+});
+
+describe("profiles by caller", () => {
+  it("chooses per row and repeats neither the choice in the header nor the default above the list", () => {
+    const p = page(st(), { capTab: "profiles" });
+    expect(JSON.stringify(p.head ?? {})).not.toContain("selectProfile");
+    expect(flat(p.blocks).some((b) => b.t === "status")).toBe(false);
+    expect(actions(p.blocks)).not.toContain("capabilities.profile.select");
+    expect(flat(p.blocks).flatMap((b) => (b.t === "rows" ? b.items.flatMap((r) => r.buttons ?? []) : [])).some((b) => b.action === "capabilities.profile.forCaller")).toBe(true);
+  });
+});
+
 describe("what the server offers and what the lockfile says", () => {
   it("shows prompts, resources and the locked version of the selected server, with secrets masked", () => {
     const items = parseItems({
@@ -158,6 +196,39 @@ describe("the overview", () => {
   it("says that the infrastructure is off", () => {
     const s = state({ capSnapshot: snapshot(), capSecrets: { saved: [], issues: [], enabled: false } });
     for (const capTab of CAP_TABS) expect(flat(page(s, { capTab }).blocks).some((b) => b.t === "banner" && b.title === "Capabilities are off"), capTab).toBe(true);
+  });
+
+  it("leads from off to the setting and does not read an unlisted server as an empty file", () => {
+    const s = state({ capSnapshot: snapshot({ servers: [] }), capSecrets: { saved: [], issues: [], enabled: false } });
+    const blocks = flat(page(s).blocks);
+    expect(blocks.flatMap((b) => (b.t === "banner" ? b.actions ?? [] : [])).map((b) => b.action)).toEqual(["capabilities.openSetting"]);
+    expect(blocks.flatMap((b) => (b.t === "card" ? [b.text] : []))[0]).toContain("not listed while Capabilities are off");
+  });
+
+  it("reaches every item that needs attention past the first page", () => {
+    const servers = Array.from({ length: 120 }, (_, i) => rawServer({ id: `s${i}`, alias: `s${i}`, trust: "changed" }));
+    const s = st({ servers, definitions: [] });
+    let view: ViewState = { ...freshView(), capTab: "overview" };
+    const titles: string[] = [];
+    const pager = (at: ViewState, label: string): string => flat(pageOf("capabilities", s, at).blocks).flatMap((b) => (b.t === "buttons" ? b.items : [])).find((b) => b.label === label)!.target!;
+    for (;;) {
+      titles.push(...flat(pageOf("capabilities", s, view).blocks).flatMap((b) => (b.t === "rows" ? b.items.map((r) => r.title) : [])));
+      if (titles.length >= 120) break;
+      view = applyUi("capabilities-page", pager(view, "Next"), s, view)!;
+    }
+    expect(titles).toEqual(servers.map((x) => x["alias"]));
+    // A stored page past the end (the list shrank) shows the last one, and Previous leaves it at once.
+    const stale: ViewState = { ...view, capAttentionPage: 7 };
+    expect(applyUi("capabilities-page", pager(stale, "Previous"), s, stale)!.capAttentionPage).toBe(1);
+  });
+
+  it("says that the filters match nothing instead of asking to connect a server", () => {
+    const s = st();
+    s.capTools = { tools: [{ exposed: "read", original: "read", origin: "core", category: "read", visible: true, description: "" }], partial: false } as never;
+    const empty = (view: Partial<ViewState>): string[] => flat(page(s, { capTab: "tools", ...view }).blocks).flatMap((b) => (b.t === "rows" && b.items.length === 0 ? [b.empty!.title] : []));
+    expect(empty({ capQuery: "zzz" })).toEqual(["No tool matches"]);
+    s.capTools = { tools: [], partial: false };
+    expect(empty({ capQuery: "zzz" })).toEqual(["No tools"]);
   });
 
   it("offers to enable a session disabled server again, not the file's switch", () => {

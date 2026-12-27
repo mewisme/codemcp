@@ -4,14 +4,17 @@
 // explicit answer, removing anything asks first with a destructive button, and a secret is typed in a hidden field and travels
 // only through `EndpointCredentials` (never through this file's gateway calls, state, settings or messages). A text from the
 // gateway is neutralised before it is put in a message.
+import { ProtocolError } from "@codemcp/protocol";
 import { t } from "../i18n.js";
+import { endpointKey, withResource } from "./resource-lock.js";
+import type { FieldsRequest } from "./page-dialogs.js";
 import {
   BUDGET_KEYS, BUDGET_LABEL, MAX_ACCOUNT_REQUESTS, FANOUT_LABEL, FANOUT_MODES, MAX_PATH_DENY, WORKLOADS, parseDiscovered, parseEndpointTest,
   termsFor, validateConnectorName, validateAccountLabel, validateHeaderName, validatePathPattern, validateSecret, validateWholeNumber,
   EFFORT_CEILINGS, MODEL_TIERS,
-  type BackendInfo, type Budget, type BudgetKey, type Endpoint, type EndpointAccount, type EndpointModel, type EndpointsState,
+  type BackendInfo, type Budget, type BudgetKey, type Endpoint, type EndpointAccount, type EndpointModel, type EndpointsState, type Family,
 } from "./backends.js";
-import { destinationOf, keyOfAccount, type EndpointCredentials } from "./endpoint-credentials.js";
+import { destinationOf, type EndpointCredentials } from "./endpoint-credentials.js";
 import { askKey, connectAccount, keyTitle } from "./profile-flow.js";
 import { MAX_AGENTS_LIMIT } from "./managed.js";
 import type { UiState } from "./models.js";
@@ -28,6 +31,8 @@ export interface BackendsFlowUi {
   confirm(title: string, detail: string, button: string): Promise<boolean>;
   /** A text question; `password` hides what is typed. `undefined` when dismissed. */
   input(opts: { title: string; prompt: string; value?: string; password?: boolean; validate(v: string): string | undefined }): Promise<string | undefined>;
+  /** Several ordinary (never secret) fields of one question; the values in the order asked. */
+  fields(opts: FieldsRequest): Promise<string[] | undefined>;
   info(message: string): void;
   warn(message: string): void;
   progress<T>(title: string, work: () => Promise<T>): Promise<T>;
@@ -40,7 +45,7 @@ export interface BackendsFlowDeps {
   state(): UiState;
   /** Fetches the managed status and the endpoint list so a decision is made on current facts. */
   refresh(): Promise<void>;
-  credentials: Pick<EndpointCredentials, "storeKey" | "deliverKey" | "setHeaderValue" | "removeKey" | "removeHeaderValue" | "dropEndpoint" | "retryCleanup">;
+  credentials: Pick<EndpointCredentials, "storeKey" | "deliverKey" | "setHeaderValue" | "removeKey" | "dropEndpoint" | "retryCleanup">;
   /** Opens the form editor tab of a multi-field flow. */
   openEditor(kind: EditorKind, target: EditorTarget): Promise<void>;
 }
@@ -50,12 +55,13 @@ export const reasonOf = (e: unknown): string => shown(e instanceof Error ? e.mes
 const DEFAULT_CONCURRENCY = 4;
 
 /** Sends one gateway request; a refusal is shown as what the gateway said and nothing changes. Returns the answer, or `undefined` after a refusal. */
-export async function call(d: BackendsFlowDeps, method: string, payload: Record<string, unknown>, failure: string): Promise<Record<string, unknown> | undefined> {
+export async function call(d: BackendsFlowDeps, method: string, payload: Record<string, unknown>, failure: string, refused?: (e: unknown) => void): Promise<Record<string, unknown> | undefined> {
   try {
     const out = await d.gateway(method, payload);
     await d.refresh();
     return out;
   } catch (e) {
+    refused?.(e);
     d.ui.warn(t("common.failure_detail", { failure, detail: reasonOf(e) }));
     await d.refresh().catch(() => undefined);
     return undefined;
@@ -299,8 +305,15 @@ const wireModel = (m: EndpointModel): Record<string, unknown> => ({
     ...(m.effort.from === "override" ? { effortLevels: m.effort.levels } : {}),
   },
 });
+/** An endpoint definition on the wire. */
+export interface WireEndpoint {
+  id: string; label: string; family: Family; baseUrl: string; timeoutMs: number; anthropicVersion?: string;
+  headers: { name: string }[];
+  accounts: { label: string; maxConcurrent: number }[];
+  models: Record<string, unknown>[];
+}
 /** The non-secret fields of an endpoint, as `managed.endpoint.upsert` takes them. Header NAMES only; no value exists here. */
-export const wireEndpoint = (e: Endpoint) => ({
+export const wireEndpoint = (e: Endpoint): WireEndpoint => ({
   id: e.id, label: e.label, family: e.family, baseUrl: e.baseUrl, timeoutMs: e.timeoutMs,
   ...(e.anthropicVersion !== "" ? { anthropicVersion: e.anthropicVersion } : {}),
   headers: e.headers.map((h) => ({ name: h.name })),
@@ -309,8 +322,81 @@ export const wireEndpoint = (e: Endpoint) => ({
   models: e.models.filter((m) => m.source !== "discovered").map(wireModel),
 });
 
-export async function upsert(d: BackendsFlowDeps, e: Endpoint, failure: string): Promise<boolean> {
-  return (await call(d, "managed.endpoint.upsert", { endpoint: wireEndpoint(e) }, failure)) !== undefined;
+/** What writing needs; `gateway` may answer anything, the endpoint list is read again afterwards. */
+export interface EndpointWriteDeps {
+  gateway(method: string, payload: Record<string, unknown>): Promise<unknown>;
+  state(): UiState;
+  refresh(): Promise<void>;
+}
+
+/** `gone`: the endpoint was removed meanwhile (it is never made again). `conflict`: it was changed meanwhile; nothing was written. */
+export type WriteOutcome = "saved" | "gone" | "conflict";
+
+/** The endpoint as it is now, or `undefined` when it no longer exists. Throws when the list cannot be read. */
+export async function freshEndpoint(d: Pick<EndpointWriteDeps, "state" | "refresh">, id: string): Promise<Endpoint | undefined> {
+  await d.refresh();
+  const known = d.state().endpoints;
+  if (!known) throw new Error(t("ui.backends_flow.the_gateway_has_not_reported_the_model_endpoints"));
+  return known.endpoints.find((e) => e.id === id);
+}
+
+/** Writes over the definition `read`, which the gateway refuses when it is not the stored one. Call inside the endpoint's turn. */
+export async function putEndpoint(d: EndpointWriteDeps, read: Endpoint, next: WireEndpoint): Promise<WriteOutcome> {
+  try {
+    await d.gateway("managed.endpoint.upsert", { endpoint: next, create: false, expectedRevision: read.revision });
+  } catch (e) {
+    await d.refresh().catch(() => undefined);
+    if (d.state().endpoints?.endpoints.some((x) => x.id === read.id) === false) return "gone";
+    if (e instanceof ProtocolError && e.code === "Conflict") return "conflict";
+    throw e;
+  }
+  await d.refresh().catch(() => undefined);
+  return "saved";
+}
+
+/** Why a write was refused, after what did not happen. */
+export const refusedText = (outcome: Exclude<WriteOutcome, "saved">, failure: string): string =>
+  outcome === "gone" ? t("ui.backends_flow.that_endpoint_no_longer_exists") : t("common.failure_detail", { failure, detail: t("ui.backends_flow.changed_elsewhere") });
+
+/** A removal whose answer never came may still have been made: true when the endpoint no longer has what the write dropped. */
+function removalTook(d: EndpointWriteDeps, error: unknown, read: Endpoint, next: Endpoint): boolean {
+  if (error instanceof ProtocolError && error.code === "InvalidRequest") return false;
+  const now = d.state().endpoints?.endpoints.find((e) => e.id === read.id);
+  if (!now) return false;
+  const accounts = read.accounts.filter((a) => !next.accounts.some((x) => x.label === a.label));
+  const headers = read.headers.filter((h) => !next.headers.some((x) => x.name === h.name));
+  return accounts.length + headers.length > 0
+    && !accounts.some((a) => now.accounts.some((x) => x.label === a.label))
+    && !headers.some((h) => now.headers.some((x) => x.name === h.name));
+}
+
+/**
+ * One change of one endpoint: takes its turn, reads it again and applies `change` to what is stored now. `change` answers
+ * `undefined` when what it would change was changed meanwhile. `after` runs in the same turn, on the definition that was read.
+ * Says what went wrong and returns false when nothing was written.
+ */
+export function changeEndpoint(
+  d: BackendsFlowDeps, id: string, failure: string,
+  change: (fresh: Endpoint) => Endpoint | undefined | Promise<Endpoint | undefined>,
+  after?: (read: Endpoint) => Promise<void>,
+): Promise<boolean> {
+  return withResource(endpointKey(id), async () => {
+    try {
+      const fresh = await freshEndpoint(d, id);
+      const next = fresh === undefined ? undefined : await change(fresh);
+      const outcome = fresh === undefined ? "gone" : next === undefined ? "conflict" : await putEndpoint(d, fresh, wireEndpoint(next)).catch((e: unknown) => {
+        if (!removalTook(d, e, fresh, next)) throw e;
+        return "saved" as const;
+      });
+      if (outcome !== "saved") { d.ui.warn(refusedText(outcome, failure)); return false; }
+      await after?.(fresh!);
+      return true;
+    } catch (e) {
+      d.ui.warn(t("common.failure_detail", { failure, detail: reasonOf(e) }));
+      await d.refresh().catch(() => undefined);
+      return false;
+    }
+  });
 }
 
 export async function pickEndpoint(d: BackendsFlowDeps, id: string | undefined, title: string): Promise<Endpoint | undefined> {
@@ -411,7 +497,7 @@ export async function removeModel(d: BackendsFlowDeps, target: string | undefine
   if (!hit) return;
   const { endpoint: e, model: m } = hit;
   if (!(await d.ui.confirm(t("ui.backends_flow.remove_the_model_question", { model: shown(m.id, 80) }), t("ui.backends_flow.a_model_the_provider_lists_comes_back_the_next_time_you_find_models"), t("ui.backends_flow.remove_model")))) return;
-  if (await upsert(d, { ...e, models: e.models.filter((x) => x.id !== m.id) }, t("ui.backends_flow.the_model_was_not_removed"))) d.ui.info(t("ui.backends_flow.model_removed", { model: shown(m.id, 80) }));
+  if (await changeEndpoint(d, e.id, t("ui.backends_flow.the_model_was_not_removed"), (fresh) => ({ ...fresh, models: fresh.models.filter((x) => x.id !== m.id) }))) d.ui.info(t("ui.backends_flow.model_removed", { model: shown(m.id, 80) }));
 }
 
 async function addHeader(d: BackendsFlowDeps, e: Endpoint): Promise<void> {
@@ -421,9 +507,51 @@ async function addHeader(d: BackendsFlowDeps, e: Endpoint): Promise<void> {
   const name = typed.trim().toLowerCase();
   const value = await d.ui.input(secretPrompt(t("ui.backends_flow.value_of_header", { name: shown(name, 64) })));
   if (value === undefined) return;
-  if (!(await upsert(d, { ...e, headers: [...e.headers, { name, hasSecret: false }] }, t("ui.backends_flow.the_header_was_not_added")))) return;
-  try { await d.credentials.setHeaderValue(e.id, name, value, destinationOf(e)); d.ui.info(t("ui.backends_flow.the_header_was_added")); } catch (err) { d.ui.warn(reasonOf(err)); }
-  await d.refresh().catch(() => undefined);
+  const failure = t("ui.backends_flow.the_header_was_not_added");
+  await changeEndpoint(d, e.id, failure,
+    (fresh) => (fresh.headers.some((h) => h.name === name) ? undefined : { ...fresh, headers: [...fresh.headers, { name, hasSecret: false }] }),
+    async () => {
+      try {
+        // Bound to the address the value was typed for; the gateway refuses it when the profile is elsewhere by now.
+        await d.credentials.setHeaderValue(e.id, name, value, destinationOf(e));
+      } catch (err) {
+        // Takes back only the header just added.
+        if (await takeBack(d, e.id, (now) => ({ ...now, headers: now.headers.filter((h) => h.name !== name) }), t("ui.backends_flow.the_header_was_not_removed"))) {
+          await d.credentials.dropEndpoint({ id: e.id, accounts: [], headers: [{ name }] });
+          d.ui.warn(t("common.failure_detail", { failure, detail: reasonOf(err) }));
+        } else d.ui.warn(t("common.failure_detail", { failure: t("ui.backends_flow.the_header_was_added_without_a_value"), detail: reasonOf(err) }));
+        return;
+      }
+      d.ui.info(t("ui.backends_flow.the_header_was_added"));
+      await d.refresh().catch(() => undefined);
+    });
+}
+
+/** Takes back what a change just added, in the turn that added it. False (after saying why) when it is still stored. */
+async function takeBack(d: BackendsFlowDeps, id: string, without: (now: Endpoint) => Endpoint, failure: string): Promise<boolean> {
+  try {
+    const now = await freshEndpoint(d, id);
+    if (!now) return true;
+    const outcome = await putEndpoint(d, now, wireEndpoint(without(now)));
+    if (outcome !== "conflict") return true;
+    d.ui.warn(refusedText(outcome, failure));
+  } catch (e) {
+    d.ui.warn(t("common.failure_detail", { failure, detail: reasonOf(e) }));
+  }
+  return false;
+}
+
+/** Stores and sends a header value in the endpoint's turn, for a header that still exists. */
+async function storeHeader(d: BackendsFlowDeps, e: Endpoint, name: string, value: string): Promise<void> {
+  await withResource(endpointKey(e.id), async () => {
+    try {
+      const fresh = await freshEndpoint(d, e.id);
+      if (!fresh?.headers.some((h) => h.name === name)) { d.ui.warn(refusedText(fresh ? "conflict" : "gone", t("ui.backends_flow.the_header_was_not_added"))); return; }
+      await d.credentials.setHeaderValue(e.id, name, value, destinationOf(e));
+      d.ui.info(t("ui.backends_flow.the_header_value_was_saved"));
+    } catch (err) { d.ui.warn(reasonOf(err)); }
+    await d.refresh().catch(() => undefined);
+  });
 }
 
 async function pickHeader(d: BackendsFlowDeps, e: Endpoint, title: string): Promise<string | undefined> {
@@ -436,16 +564,18 @@ async function changeHeader(d: BackendsFlowDeps, e: Endpoint): Promise<void> {
   if (name === undefined) return;
   const value = await d.ui.input(secretPrompt(t("ui.backends_flow.value_of_header", { name: shown(name, 64) })));
   if (value === undefined) return;
-  try { await d.credentials.setHeaderValue(e.id, name, value, destinationOf(e)); d.ui.info(t("ui.backends_flow.the_header_value_was_saved")); } catch (err) { d.ui.warn(reasonOf(err)); }
-  await d.refresh().catch(() => undefined);
+  await storeHeader(d, e, name, value);
 }
 
 async function removeHeader(d: BackendsFlowDeps, e: Endpoint): Promise<void> {
   const name = await pickHeader(d, e, t("ui.backends_flow.remove_a_header"));
   if (name === undefined) return;
   if (!(await d.ui.confirm(t("ui.backends_flow.remove_the_header_question", { name: shown(name, 64) }), t("ui.backends_flow.its_value_is_removed_from_this_editor_and_the_gateway"), t("ui.backends_flow.remove_header")))) return;
-  try { await d.credentials.removeHeaderValue(e.id, name); } catch (err) { d.ui.warn(reasonOf(err)); return; }
-  if (await upsert(d, { ...e, headers: e.headers.filter((h) => h.name !== name) }, t("ui.backends_flow.the_header_was_not_removed"))) d.ui.info(t("ui.backends_flow.the_header_was_removed"));
+  // The secret is erased here only after the gateway took the change (and dropped its own copy): a refused write loses nothing.
+  if (await changeEndpoint(d, e.id, t("ui.backends_flow.the_header_was_not_removed"),
+    (fresh) => ({ ...fresh, headers: fresh.headers.filter((h) => h.name !== name) }),
+    () => eraseStored(d, { id: e.id, accounts: [], headers: [{ name }] }),
+  )) d.ui.info(t("ui.backends_flow.the_header_was_removed"));
 }
 
 /** Adds, changes or removes an extra header of a profile; a value is typed in a hidden field. */
@@ -467,7 +597,12 @@ export async function setAccountLimit(d: BackendsFlowDeps, target: string | unde
   const current = a.endpoint.accounts.find((x) => x.label === a.label)!.maxConcurrent;
   const raw = await d.ui.input({ title: t("ui.backends_flow.requests_at_once"), prompt: t("ui.backends_flow.how_many_requests_this_account_may_have_in_flight"), value: String(current), validate: validateWholeNumber(1, MAX_ACCOUNT_REQUESTS) });
   if (raw === undefined) return;
-  if (await upsert(d, { ...a.endpoint, accounts: a.endpoint.accounts.map((x) => (x.label === a.label ? { ...x, maxConcurrent: Number(raw.trim()) } : x)) }, t("ui.backends_flow.the_limit_was_not_changed"))) d.ui.info(t("ui.backends_flow.the_limit_was_changed"));
+  if (await changeEndpoint(d, a.endpoint.id, t("ui.backends_flow.the_limit_was_not_changed"), (fresh) => (
+    // The limit the person saw must still be the stored one.
+    fresh.accounts.some((x) => x.label === a.label && x.maxConcurrent === current)
+      ? { ...fresh, accounts: fresh.accounts.map((x) => (x.label === a.label ? { ...x, maxConcurrent: Number(raw.trim()) } : x)) }
+      : undefined
+  ))) d.ui.info(t("ui.backends_flow.the_limit_was_changed"));
 }
 
 // ------------------------------------------------------------------------------------------------ accounts
@@ -475,21 +610,34 @@ export async function setAccountLimit(d: BackendsFlowDeps, target: string | unde
 export async function addAccount(d: BackendsFlowDeps, id: string | undefined): Promise<void> {
   const e = await pickEndpoint(d, id, t("ui.backends_flow.add_an_account_to_an_endpoint"));
   if (!e) return;
-  const label = await d.ui.input({ title: t("ui.backends_flow.account_label"), prompt: t("ui.backends_flow.a_label_for_the_account_a_key_is_asked_next"), validate: (v) => validateAccountLabel(v) ?? (e.accounts.some((a) => a.label === v.trim()) ? t("ui.backends_flow.that_account_exists") : undefined) });
-  if (label === undefined) return;
-  const limit = await d.ui.input({ title: t("ui.backends_flow.requests_at_once"), prompt: t("ui.backends_flow.how_many_requests_this_account_may_have_in_flight"), value: String(DEFAULT_CONCURRENCY), validate: validateWholeNumber(1, MAX_ACCOUNT_REQUESTS) });
-  if (limit === undefined) return;
+  const answers = await d.ui.fields({
+    title: t("ui.backends_flow.add_an_account_to_an_endpoint"),
+    prompt: t("ui.backends_flow.a_label_for_the_account_a_key_is_asked_next"),
+    fields: [
+      { label: t("ui.backends_flow.account_label"), value: "", validate: (v) => validateAccountLabel(v) ?? (e.accounts.some((a) => a.label === v.trim()) ? t("ui.backends_flow.that_account_exists") : undefined) },
+      { label: t("ui.backends_flow.requests_at_once"), value: String(DEFAULT_CONCURRENCY), validate: validateWholeNumber(1, MAX_ACCOUNT_REQUESTS) },
+    ],
+  });
+  if (answers === undefined) return;
+  const [label, limit] = answers as [string, string];
   const account: EndpointAccount = { label: label.trim(), maxConcurrent: Number(limit.trim()), hasKey: false, health: { state: "healthy", untilMs: null, reason: "", inFlight: 0 }, discovery: { state: "never", fetchedAtMs: null, expiresAtMs: null, refreshing: false, errorClass: "", message: "", modelCount: null } };
   // The key is asked before anything is written, so dismissing it leaves no empty account behind.
   const key = await d.ui.input(secretPrompt(keyTitle(e.id, account.label)));
   if (key === undefined) return;
-  if (!(await upsert(d, { ...e, accounts: [...e.accounts, account] }, t("ui.backends_flow.the_account_was_not_added")))) return;
-  try { await d.credentials.storeKey(e.id, account.label, key, destinationOf(e)); } catch (err) {
-    d.ui.warn(reasonOf(err));
-    await upsert(d, e, t("ui.backends_flow.the_account_was_not_removed"));
-    return;
-  }
-  await connectAccount(d, e.id, account.label);
+  let stored = false;
+  await changeEndpoint(d, e.id, t("ui.backends_flow.the_account_was_not_added"),
+    (fresh) => (fresh.accounts.some((a) => a.label === account.label) ? undefined : { ...fresh, accounts: [...fresh.accounts, account] }),
+    async () => {
+      try {
+        await d.credentials.storeKey(e.id, account.label, key, destinationOf(e));
+        stored = true;
+      } catch (err) {
+        d.ui.warn(reasonOf(err));
+        // Takes back only the account just added.
+        await takeBack(d, e.id, (now) => ({ ...now, accounts: now.accounts.filter((a) => a.label !== account.label) }), t("ui.backends_flow.the_account_was_not_removed"));
+      }
+    });
+  if (stored) await connectAccount(d, e.id, account.label);
 }
 
 async function accountOf(d: BackendsFlowDeps, target: string | undefined, title: string): Promise<{ endpoint: Endpoint; label: string; hasKey: boolean } | undefined> {
@@ -517,19 +665,27 @@ export async function removeAccountKey(d: BackendsFlowDeps, target: string | und
   const a = await accountOf(d, target, t("ui.backends_flow.remove_the_key_of_an_account"));
   if (!a) return;
   if (!(await d.ui.confirm(t("ui.backends_flow.remove_the_key_of_account_question", { account: shown(a.label, 32) }), t("ui.backends_flow.the_key_is_removed_from_this_editor_and_the_gateway_the_account_cannot_be_used_until_you_add_a_key"), t("ui.backends_flow.remove_key")))) return;
-  try { await d.credentials.removeKey(a.endpoint.id, a.label); } catch (err) { d.ui.warn(reasonOf(err)); await d.refresh().catch(() => undefined); return; }
-  await d.refresh();
-  d.ui.info(t("ui.backends_flow.the_key_was_removed"));
+  await withResource(endpointKey(a.endpoint.id), async () => {
+    try { await d.credentials.removeKey(a.endpoint.id, a.label); } catch (err) { d.ui.warn(reasonOf(err)); await d.refresh().catch(() => undefined); return; }
+    await d.refresh();
+    d.ui.info(t("ui.backends_flow.the_key_was_removed"));
+  });
 }
 
 export async function removeAccount(d: BackendsFlowDeps, target: string | undefined): Promise<void> {
   const a = await accountOf(d, target, t("ui.backends_flow.remove_an_account"));
   if (!a) return;
   if (!(await d.ui.confirm(t("ui.backends_flow.remove_the_account_question", { account: shown(a.label, 32) }), t("ui.backends_flow.the_account_and_its_key_are_removed"), t("ui.backends_flow.remove_account")))) return;
-  if (a.hasKey || d.state().endpointSecrets?.saved.includes(keyOfAccount(a.endpoint.id, a.label)) === true) {
-    try { await d.credentials.removeKey(a.endpoint.id, a.label); } catch (err) { d.ui.warn(reasonOf(err)); return; }
-  }
-  if (await upsert(d, { ...a.endpoint, accounts: a.endpoint.accounts.filter((x) => x.label !== a.label) }, t("ui.backends_flow.the_account_was_not_removed"))) d.ui.info(t("ui.backends_flow.the_account_was_removed"));
+  if (await changeEndpoint(d, a.endpoint.id, t("ui.backends_flow.the_account_was_not_removed"),
+    (fresh) => ({ ...fresh, accounts: fresh.accounts.filter((x) => x.label !== a.label) }),
+    () => eraseStored(d, { id: a.endpoint.id, accounts: [{ label: a.label }], headers: [] }),
+  )) d.ui.info(t("ui.backends_flow.the_account_was_removed"));
+}
+
+/** Deletes this editor's copies of what a write just removed; those that cannot be deleted are kept for a retry and reported. */
+async function eraseStored(d: BackendsFlowDeps, what: Parameters<EndpointCredentials["dropEndpoint"]>[0]): Promise<void> {
+  const left = await d.credentials.dropEndpoint(what);
+  if (left > 0) d.ui.warn(t("ui.profile_flow.removed_but_secrets_remain", { count: left }));
 }
 
 // ------------------------------------------------------------------------------------------------ what applies to every kind of work
@@ -542,5 +698,6 @@ export async function setDefaultEffort(d: BackendsFlowDeps): Promise<void> {
   if (raw === undefined) return;
   const workloads: Record<string, unknown> = {};
   for (const w of WORKLOADS) workloads[w] = s.workloads[w].map((r) => ({ endpoint: r.endpoint, model: r.model, ...(r.effort !== null ? { effort: r.effort } : {}) }));
-  await call(d, "managed.routing.set", { workloads, defaultEffort: raw.trim() === "" ? null : raw.trim() }, t("ui.backends_flow.the_default_effort_was_not_changed"));
+  // The whole policy is written, so the gateway refuses it when the routing changed while the question was open.
+  await call(d, "managed.routing.set", { workloads, defaultEffort: raw.trim() === "" ? null : raw.trim(), revision: s.routing.revision }, t("ui.backends_flow.the_default_effort_was_not_changed"));
 }
