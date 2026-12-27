@@ -123,9 +123,10 @@ export function createWorkspaceRuntime(context: vscode.ExtensionContext): Worksp
     enabled: (runtime) => reading.settings[runtime].enabled,
   });
   const ownInterpreters = new InterpreterResolver();
+  // Answers for the trust the workspace has right now: before it is granted, no interpreter inside the project is started.
   const hasOwnPython = async (): Promise<boolean> =>
     reading.settings.python.interpreter !== "" ||
-    (await ownInterpreters.resolve({ env: process.env, roots: (vscode.workspace.workspaceFolders ?? []).filter((f) => f.uri.scheme === "file").map((f) => f.uri.fsPath) })).ok;
+    (await ownInterpreters.resolve({ env: process.env, roots: (vscode.workspace.workspaceFolders ?? []).filter((f) => f.uri.scheme === "file").map((f) => f.uri.fsPath), trustWorkspace: vscode.workspace.isTrusted })).ok;
   // The first application sets the Bun channel before anything is installed; later ones follow the settings live.
   let applied = reading.settings;
   void applyRuntimeSettings({ assets, eval: evalHost, hasOwnPython }, applied, undefined).then(() => {
@@ -138,6 +139,11 @@ export function createWorkspaceRuntime(context: vscode.ExtensionContext): Worksp
     reading = read();
     applied = reading.settings;
     void applyRuntimeSettings({ assets, eval: evalHost, hasOwnPython }, applied, before);
+  });
+  // The project's own environment counts from here on, so what was found without it is looked at again.
+  const trustWatch = vscode.workspace.onDidGrantWorkspaceTrust(() => {
+    evalHost.forgetProbes();
+    if (applied.python.enabled) void provisionPython(assets, hasOwnPython, provisioning.signal);
   });
   // The gateway binary doubles as the isolated shell worker; it is the one shipped for THIS host's platform.
   const workerPath = path.join(context.extensionUri.fsPath, "bin", process.platform === "win32" ? "codemcp-gateway.exe" : "codemcp-gateway");
@@ -175,6 +181,7 @@ export function createWorkspaceRuntime(context: vscode.ExtensionContext): Worksp
   });
   context.subscriptions.push(
     settingsWatch,
+    trustWatch,
     vscode.workspace.onDidChangeWorkspaceFolders(() => host.foldersChanged()),
     { dispose: () => { provisioning.abort(); assets.dispose(); setActiveAssetManager(undefined); void host.unbind(); host.dispose(); for (const h of memoryHandles.values()) h.close(); memoryHandles.clear(); for (const h of planHandles.values()) h.close(); planHandles.clear(); for (const h of engines.values()) h.close(); engines.clear(); } },
   );

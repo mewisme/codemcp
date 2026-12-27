@@ -33,7 +33,7 @@ describe("python interpreter resolver", () => {
 
   it("orders candidates: active venv, Conda, project .venv, then the system", () => {
     const env = sysEnv({ VIRTUAL_ENV: join(tmpdir(), "active-venv"), CONDA_PREFIX: join(tmpdir(), "conda") });
-    const list = candidates({ env, roots: [root], cwd: root });
+    const list = candidates({ env, roots: [root], cwd: root, trustWorkspace: true });
     expect(list.map((c) => c.source).slice(0, 3)).toEqual(["active-env", "active-env", "project"]);
     expect(list[0]?.exe).toContain("active-venv");
     expect(list[1]?.exe).toContain("conda");
@@ -41,14 +41,14 @@ describe("python interpreter resolver", () => {
   });
 
   it("prefers the project .venv over the system interpreter and starts kernels on it", async () => {
-    const backend = createPythonBackend({ runnerPath: RUNNER, env: sysEnv(), workspaceRoots: () => [root] });
+    const backend = createPythonBackend({ runnerPath: RUNNER, env: sysEnv(), workspaceRoots: () => [root], trustWorkspace: () => true });
     const r = await backend.resolve(root);
     expect(r.ok && r.interpreter.source).toBe("project");
     expect(r.ok && r.interpreter.venv).toBe(true);
     const status = await backend.probe(AB);
     expect(status).toMatchObject({ runtime: "python", state: "ready" });
     expect(status.version).toMatch(/^3\.\d+\.\d+$/);
-    const sb = sandbox({ env: sysEnv(), workspaceRoots: () => [root] });
+    const sb = sandbox({ env: sysEnv(), workspaceRoots: () => [root], trustWorkspace: () => true });
     try {
       const k = await sb.start({ cwd: root });
       const info = await run(k, "import sys\nsys.prefix", { cwd: root });
@@ -108,7 +108,7 @@ describe("python interpreter resolver", () => {
     const wheels = join(root, "wheels");
     mkdirSync(wheels, { recursive: true });
     writeWheel(wheels, "cmprojpkg", "1.0.0", "VALUE = 'project'\n");
-    const sb = sandbox({ env: sysEnv(), workspaceRoots: () => [root] });
+    const sb = sandbox({ env: sysEnv(), workspaceRoots: () => [root], trustWorkspace: () => true });
     try {
       const k = await sb.start({ cwd: root });
       const folder = wheels.replace(/\\/g, "/");
@@ -121,7 +121,7 @@ describe("python interpreter resolver", () => {
       expect(gone.result.state).toBe("completed");
       expect(() => execFileSync(venvPython, ["-c", "import cmprojpkg"], { stdio: "ignore" })).toThrow();
       // With project installs disabled by policy the same request is refused.
-      const locked = sandbox({ env: sysEnv(), workspaceRoots: () => [root], allowProjectPip: false });
+      const locked = sandbox({ env: sysEnv(), workspaceRoots: () => [root], trustWorkspace: () => true, allowProjectPip: false });
       try {
         const k2 = await locked.start({ cwd: root });
         expect((await run(k2, "%pip --env project list", { cwd: root })).result.error?.message).toMatch(/not allowed by policy/);

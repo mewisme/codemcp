@@ -21,7 +21,7 @@ export interface PythonBackendDeps {
   configured?: () => ConfiguredInterpreter | undefined;
   /** Workspace folders of the window: `%load` reads below them and `.venv` is looked up in them. */
   workspaceRoots?: () => readonly string[];
-  /** Whether a workspace-scoped interpreter setting may be honoured. Default false. */
+  /** Whether the workspace is trusted: only then may an interpreter inside it, or one its settings name, be started. Default false. */
   trustWorkspace?: () => boolean;
   /** Whether `%pip --env project` may modify the project's virtual environment. Default true (it is always explicit). */
   allowProjectPip?: boolean;

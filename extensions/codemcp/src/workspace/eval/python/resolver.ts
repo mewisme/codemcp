@@ -2,7 +2,7 @@
 // candidates are absolute executables, asked for their version with a bounded `-c` probe, and cached by file identity.
 import { execFile } from "node:child_process";
 import { accessSync, constants, existsSync, realpathSync, statSync } from "node:fs";
-import { delimiter, isAbsolute, join, relative } from "node:path";
+import { delimiter, dirname, isAbsolute, join, relative, sep } from "node:path";
 
 /** Supported CPython versions (inclusive). */
 export const MIN_PYTHON: readonly [number, number] = [3, 9];
@@ -34,7 +34,7 @@ export interface ResolveOptions {
   /** Workspace roots; `.venv` / `venv` are looked up in the root that contains `cwd`. */
   roots: readonly string[];
   cwd?: string | undefined;
-  /** Allow a workspace-scoped configured path. */
+  /** The workspace is trusted. Without it no interpreter that lies in a workspace folder is started, however it was found. */
   trustWorkspace?: boolean | undefined;
   platform?: NodeJS.Platform | undefined;
 }
@@ -50,7 +50,19 @@ const PROBE_TIMEOUT_MS = 8000;
 
 function inside(parent: string, child: string): boolean {
   const rel = relative(parent, child);
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
+/** True when `path`, as named or where it really lies, is inside one of the workspace folders. */
+function inWorkspace(roots: readonly string[], path: string): boolean {
+  const real = (p: string): string => {
+    try {
+      return realpathSync(p);
+    } catch {
+      return p;
+    }
+  };
+  return roots.some((r) => inside(r, path) || inside(real(r), real(path)));
 }
 
 /** First executable named `name` on `PATH` (Windows: `name.exe` only, never a `.cmd`/`.bat` shim that would need a shell). */
@@ -91,7 +103,7 @@ function validateExecutable(path: string, platform: NodeJS.Platform): string | u
   return undefined;
 }
 
-/** Candidates in order of preference. The first usable one wins. */
+/** Candidates in order of preference. The first usable one wins. In an untrusted workspace none of them lies in a workspace folder. */
 export function candidates(o: ResolveOptions): Candidate[] {
   const platform = o.platform ?? process.platform;
   const out: Candidate[] = [];
@@ -114,7 +126,7 @@ export function candidates(o: ResolveOptions): Candidate[] {
     const py = which("py", o.env, platform);
     if (py !== undefined) out.push({ exe: py, args: ["-3"], source: "system" });
   }
-  return out;
+  return o.trustWorkspace === true ? out : out.filter((c) => !inWorkspace(o.roots, c.exe));
 }
 
 interface Probed {
@@ -136,7 +148,8 @@ function probeEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 
 function runProbe(c: Candidate, env: NodeJS.ProcessEnv): Promise<Probed | string> {
   return new Promise((resolve) => {
-    execFile(c.exe, [...c.args, "-c", PROBE], { env: probeEnv(env), timeout: PROBE_TIMEOUT_MS, windowsHide: true, maxBuffer: 64 * 1024 }, (err, stdout) => {
+    // `-c` imports from the working directory first: never the one this host was started in, which may be the project.
+    execFile(c.exe, [...c.args, "-c", PROBE], { cwd: dirname(c.exe), env: probeEnv(env), timeout: PROBE_TIMEOUT_MS, windowsHide: true, maxBuffer: 64 * 1024 }, (err, stdout) => {
       if (err) return resolve((err as NodeJS.ErrnoException & { killed?: boolean }).killed ? "the interpreter did not answer in time" : "the interpreter could not be started");
       try {
         const [v, exe, venv, impl] = JSON.parse(stdout.trim()) as [number[], string, boolean, string];
@@ -194,6 +207,7 @@ export class InterpreterResolver {
     if (o.configured !== undefined) {
       const cfg = o.configured;
       if (cfg.scope === "workspace" && o.trustWorkspace !== true) return { ok: false, reason: "the interpreter path comes from workspace settings, which are not trusted for running programs", retryable: false };
+      if (o.trustWorkspace !== true && inWorkspace(o.roots, cfg.path)) return { ok: false, reason: "the configured Python interpreter is not usable: it lies in the workspace, which is not trusted", retryable: false };
       const bad = validateExecutable(cfg.path, platform);
       if (bad !== undefined) return { ok: false, reason: `the configured Python interpreter is not usable: ${bad}`, retryable: false };
       const c: Candidate = { exe: realpathSync(cfg.path), args: [], source: "configured" };
@@ -219,6 +233,7 @@ export class InterpreterResolver {
       return accept(c, p);
     }
     const tried = notes.length > 0 ? ` (${[...new Set(notes)].join("; ")})` : "";
-    return { ok: false, reason: `no usable Python ${SUPPORTED_RANGE} was found in the active environment, the project .venv, or on PATH${tried}`, retryable: true };
+    const where = o.trustWorkspace === true ? "in the active environment, the project .venv, or on PATH" : "in the active environment or on PATH; the workspace is not trusted, so nothing in it was tried";
+    return { ok: false, reason: `no usable Python ${SUPPORTED_RANGE} was found ${where}${tried}`, retryable: true };
   }
 }
