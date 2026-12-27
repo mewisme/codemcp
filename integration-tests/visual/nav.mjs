@@ -2,7 +2,7 @@
 import { ccPage, click, sleep, webviewRect } from "./harness.mjs";
 
 /** The navigation group of every routed page. */
-export const GROUP = { overview: "overview", operations: "work", agents: "work", managed: "work", plans: "work", "tools.activity": "work", "tools.reviews": "work", "tools.changes": "work", "tools.capabilities": "work", "tools.skills": "work", "tools.memory": "work", connections: "access", authentication: "access", permissions: "access", backends: "integrations", browser: "integrations", telegram: "integrations", runtimes: "system", diagnostics: "system", settings: "system", whatsNew: "system", about: "system" };
+export const GROUP = { overview: "overview", operations: "work", subagent: "work", plans: "work", "tools.activity": "work", "tools.reviews": "work", "tools.changes": "work", "tools.capabilities": "work", "tools.skills": "work", "tools.memory": "work", connections: "access", authentication: "access", permissions: "access", browser: "integrations", telegram: "integrations", runtimes: "system", diagnostics: "system", settings: "system", whatsNew: "system", about: "system" };
 
 /** Fonts loaded and the page's markup unchanged for a moment. */
 export async function settle(p) {
@@ -33,7 +33,7 @@ export async function press(ed, selector, { wait = 900 } = {}) {
 
 /** Sends the page to a route through "Find a page" (it works at every width, unlike the header menus). */
 export async function goto(ed, route) {
-  const tab = route.startsWith("tools.") ? "tools.activity" : route === "managed" ? "agents" : route;
+  const tab = route.startsWith("tools.") ? "tools.activity" : route;
   const p = await ccPage(ed);
   try {
     const pick = async (key) => {
@@ -53,7 +53,6 @@ export async function goto(ed, route) {
   } finally { p.close(); }
   await sleep(900);
   if (route !== "tools.activity" && route.startsWith("tools.")) await press(ed, `[data-key="tab:${route}"]`);
-  if (route === "managed") await press(ed, `[data-key="tab:managed"]`);
 }
 
 /** The section tabs the current page draws (route tabs are pages of their own). */

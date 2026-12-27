@@ -9,7 +9,7 @@ const OUT = arg("--out");
 if (!OUT) throw new Error("--out is required");
 const LOCALE = arg("--locale", "en");
 const kinds = list("--kinds", KINDS.join(","));
-const routes = list("--routes", "authentication,backends,connections,settings,capabilities");
+const routes = list("--routes", "authentication,subagent,connections,settings,capabilities");
 const themes = list("--themes", "dark,light,hc,hcLight");
 const WIDTHS = [639, 640, 859, 860, 1439, 1440, 1441];
 const log = report(OUT, `DR5 geometry · ${LOCALE}`);

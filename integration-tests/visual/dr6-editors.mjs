@@ -133,10 +133,11 @@ try {
   if (want("profile-url")) await step(ed, log, "profile URL impact", async () => {
     await makeNeeds("model");
     await closeAll(ed);
-    await center(ed, "backends");
-    await withCC(ed, (p) => p.eval(`(() => { const b = [...document.querySelectorAll('[role=tab]')].find((e) => e.textContent.trim().startsWith(${JSON.stringify(t("presentation.backends_page.model_endpoints"))})); for (const type of ['mousedown', 'mouseup', 'click']) b?.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0 })); return !!b; })()`)).catch(() => undefined);
+    await center(ed, "subagent");
+    await withCC(ed, (p) => p.eval(`(() => { const b = [...document.querySelectorAll('[role=tab]')].find((e) => e.textContent.trim().startsWith(${JSON.stringify(t("presentation.subagent_page.models_and_providers"))})); for (const type of ['mousedown', 'mouseup', 'click']) b?.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0 })); return !!b; })()`)).catch(() => undefined);
     await sleep(900);
-    await pressAction(ed, "backends.endpoint.edit");
+    await pressAction(ed, "ui.endpoints.nav", ":open:");
+    await pressAction(ed, "models.endpoint.edit");
     await sleep(2500);
     if (await surfaceDialog(ed, "cc")) await command(ed, "View: Focus Active Editor Group");
     await typeAt(ed, "form", '[data-key="profile:baseUrl"], [data-field="baseUrl"]', "https://dr6-moved.example.invalid/v1");
@@ -151,10 +152,11 @@ try {
   if (want("override")) await step(ed, log, "profile/model override", async () => {
     await makeNeeds("model");
     await closeAll(ed);
-    await center(ed, "backends");
-    await withCC(ed, (p) => p.eval(`(() => { const b = [...document.querySelectorAll('[role=tab]')].find((e) => e.textContent.trim().startsWith(${JSON.stringify(t("presentation.backends_page.model_endpoints"))})); for (const type of ['mousedown', 'mouseup', 'click']) b?.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0 })); return !!b; })()`));
+    await center(ed, "subagent");
+    await withCC(ed, (p) => p.eval(`(() => { const b = [...document.querySelectorAll('[role=tab]')].find((e) => e.textContent.trim().startsWith(${JSON.stringify(t("presentation.subagent_page.models_and_providers"))})); for (const type of ['mousedown', 'mouseup', 'click']) b?.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0 })); return !!b; })()`));
     await sleep(900);
-    await pressAction(ed, "backends.endpoint.edit");
+    await pressAction(ed, "ui.endpoints.nav", ":open:");
+    await pressAction(ed, "models.endpoint.edit");
     await sleep(2500);
     const profileTab = (await formState(ed)).heading;
     const name = await withForm(ed, (p) => p.eval("(() => { const e = [...document.querySelectorAll('.cm-editor form input')].find((x) => x.value === 'dr6needprofile'); if (!e) return false; e.dataset.dr6 = 'name'; return true; })()"));

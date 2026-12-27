@@ -9,7 +9,7 @@ import { capture, HEIGHT, MASK } from "./dr3-evidence.mjs";
 import { filesHolding } from "./dr3-files.mjs";
 import { FOCUS, POPUPS } from "./checks.mjs";
 import { typeInto as typeForm } from "./dr5-kit.mjs";
-import { arrow, assert, byText, enter, escape, exists, focus, focused, inForm, mainClass, pageDialog, pressForm, pressText, q, tab, textOf, typeInto, waitForm, waitPage, workbench } from "./dr3-kit.mjs";
+import { arrow, assert, byText, discardDraft, enter, escape, exists, focus, focused, inForm, mainClass, pageDialog, pressForm, pressText, q, tab, textOf, typeInto, waitForm, waitPage, workbench } from "./dr3-kit.mjs";
 
 /** Tabs through the shown page from its title: every stop visible, ringed once and not clipped, until the order repeats. */
 export async function tabWalk(ed, evidence, meta, steps = 70) {
@@ -165,26 +165,27 @@ export async function confirmDialog(ed, evidence, meta) {
   });
 }
 
-/** Sign-in method radios: choosing one asks first and keeps the old choice when cancelled. */
+/** Sign-in method switches: a change is a draft until Save, Cancel drops it, and Save asks before anything is applied. */
 export async function authMethods(ed, evidence, meta) {
   await step(ed, evidence, "authentication methods", async () => {
     await setWebviewSize(ed, 1440, HEIGHT);
     await goto(ed, "authentication");
     // The page remembers its last section: the sign-in methods are its first.
     await press(ed, `[data-key="${(await sectionTabs(ed))[0]}"]`);
-    const radios = `[...document.querySelectorAll('main [role="radio"]')]`;
-    const count = await inPage(ed, `${radios}.length`);
-    assert(count >= 3, `expected 3 method radios, found ${count}`);
-    const before = await inPage(ed, `${radios}.findIndex((e) => e.getAttribute('aria-checked') === 'true')`);
-    await inPage(ed, `${radios}[${before}].focus()`);
-    await arrow(ed, "Down");
-    await enter(ed);
+    const shown = () => inPage(ed, `[...document.querySelectorAll('main [role="switch"]')].map((e) => e.id + ' ' + e.getAttribute('aria-checked')).join()`);
+    const before = await shown();
+    assert(/auth-require true/.test(before) && /auth-oauth/.test(before) && /auth-bearer/.test(before), `unexpected switches: ${before}`);
+    const toggle = async () => { assert(await press(ed, "#auth-oauth"), "no OAuth switch"); return shown(); };
+    evidence.check("a switch changes only the draft", (await toggle()) !== before && (await inPage(ed, `document.querySelector('[data-key="auth:save"]')?.disabled`)) === false ? [] : ["nothing to save after the press"], meta);
+    assert(await press(ed, '[data-key="auth:cancel"]'), "no Cancel");
+    evidence.check("cancel restores the switches", (await shown()) === before ? [] : [`was ${before}, is ${await shown()}`], meta);
+    await toggle();
+    assert(await press(ed, '[data-key="auth:save"]', { wait: 1500 }), "no Save");
+    evidence.check("saving asks first", (await pageDialog(ed)) ? [] : ["no confirmation"], meta);
+    await escape(ed);
     await sleep(700);
-    if (await pageDialog(ed)) await escape(ed);
-    await sleep(500);
-    const after = await inPage(ed, `${radios}.findIndex((e) => e.getAttribute('aria-checked') === 'true')`);
-    evidence.check("cancel keeps the method", before === after ? [] : [`was ${before}, is ${after}`], meta);
-    evidence.check("no duplicate OAuth switch", (await exists(ed, 'main [data-slot="switch"]')) ? ["a switch is still on the sign-in page"] : [], meta);
+    await press(ed, '[data-key="auth:cancel"]');
+    evidence.check("a declined confirmation applies nothing", (await shown()) === before ? [] : [`was ${before}, is ${await shown()}`], meta);
   });
 }
 
@@ -311,10 +312,10 @@ export async function codeMode(ed, evidence, meta) {
 export async function routing(ed, evidence, meta) {
   await step(ed, evidence, "routing editor", async () => {
     await setWebviewSize(ed, 1440, HEIGHT);
-    await goto(ed, "backends");
+    await goto(ed, "subagent");
     assert(await section(ed, "routing"), "no routing tab");
     const openEditor = async () => {
-      assert(await press(ed, '[data-key="ui.editor.routing:coding"]'), "no Edit models button");
+      assert(await press(ed, '[data-key^="ui.editor.routing::coding:"]'), "no Edit models button");
       await waitForm(ed, ".cm-route");
     };
     const rows = () => inForm(ed, `[...document.querySelectorAll('li[data-route-row]')].map((e) => e.getAttribute('data-route-row'))`);
@@ -335,7 +336,8 @@ export async function routing(ed, evidence, meta) {
     await sleep(500);
     evidence.check("keyboard reorder", (await rows()).at(-2) === added.at(-1) ? [] : [`rows ${(await rows()).join()}`], meta);
     await evidence.shot(ed, { ...meta, surface: "routing", state: "edited", width: 1440 });
-    assert(await pressForm(ed, '[data-key="editor:discard"]'), "no Discard");
+    await discardDraft(ed);
+    await openEditor();
     evidence.check("discard restores the saved route", (await rows()).join() === before.join() ? [] : [`rows ${(await rows()).join()}`], meta);
     const one = await inForm(ed, `${adds}[0]?.getAttribute('data-key') ?? ''`);
     await pressForm(ed, `[data-key="${one}"]`);

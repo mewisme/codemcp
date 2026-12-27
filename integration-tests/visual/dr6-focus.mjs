@@ -123,7 +123,7 @@ try {
     await shot("focus-sidebar");
   });
 
-  if (want("cc")) for (const route of ["overview", "connections", "authentication", "permissions", "settings", "capabilities", "backends"]) await step(ed, log, `control center ${route}`, async () => {
+  if (want("cc")) for (const route of ["overview", "connections", "authentication", "permissions", "settings", "capabilities", "subagent"]) await step(ed, log, `control center ${route}`, async () => {
     await center(ed, route);
     await enterFrame(await webviewRect(ed));
     await walk("cc", `cc-${route}`, { max: 40, shots: 2 });

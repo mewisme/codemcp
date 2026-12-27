@@ -35,7 +35,7 @@ try {
     } catch (e) { log.fail(`editor ${kind}`, e); await log.shot(ed, `failed-${kind}`).catch(() => undefined); await key(ed, "Escape", { code: "Escape", vk: 27 }); }
     await closeAll(ed);
   }
-  for (const route of list("--routes", "authentication,backends,connections,settings,capabilities")) {
+  for (const route of list("--routes", "authentication,subagent,connections,settings,capabilities")) {
     try {
       await command(ed, "CodeMCP: Open Control Center");
       await sleep(1500);

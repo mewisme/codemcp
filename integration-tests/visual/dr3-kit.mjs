@@ -54,10 +54,26 @@ export const inForm = (ed, expr) => withForm(ed, (p) => p.eval(expr));
 export async function pressForm(ed, selector, { wait = 900 } = {}) {
   const r = await inForm(ed, `(() => { const e = document.querySelector(${q(selector)}); if (!e) return null; e.scrollIntoView({ block: 'center' }); const b = e.getBoundingClientRect(); return { x: b.x + Math.min(b.width / 2, 40), y: b.y + b.height / 2 }; })()`);
   if (!r) return false;
+  // A notification in the corner covers the buttons at the end of the form: close it first, like a person would.
+  await evaluate(ed, `document.querySelectorAll('.notification-toast .codicon-notifications-clear').forEach((e) => e.click())`);
+  await sleep(300);
   const frame = await webviewRect(ed);
   await click(ed, frame.x + r.x, frame.y + r.y);
   await sleep(wait);
   return true;
+}
+
+/** Discards the edited draft like a person: the button, then the confirmation it asks for; the editor tab closes with it. */
+export async function discardDraft(ed, ms = 10000) {
+  assert(await pressForm(ed, '[data-key="editor:discard"]'), "no Discard");
+  await waitForm(ed, '[role="alertdialog"] button, [role="dialog"] button');
+  await inForm(ed, `(() => { const b = [...document.querySelectorAll('[role="alertdialog"] button, [role="dialog"] button')].at(-1); setTimeout(() => b.click(), 30); return true; })()`);
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (await tryForm(ed, async () => true) === undefined) return;
+    await sleep(250);
+  }
+  throw new Error("the discarded tab is still open");
 }
 
 /** The open page dialog's words, or '' when none. */

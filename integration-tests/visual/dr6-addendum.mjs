@@ -57,7 +57,7 @@ async function makeNeeds(kind) {
 }
 
 async function scroll() {
-  for (const route of ["overview", "operations", "connections", "authentication", "permissions", "backends", "settings", "capabilities", "diagnostics", "agents", "browser"]) await step(ed, log, `scroll ${route}`, async () => {
+  for (const route of ["overview", "operations", "connections", "authentication", "permissions", "subagent", "settings", "capabilities", "diagnostics", "browser"]) await step(ed, log, `scroll ${route}`, async () => {
     await center(ed, route);
     await setWebviewSize(ed, 1440, 900);
     const n = await cc("document.querySelectorAll('main [role=tab], .cc-tabs [role=tab]').length");

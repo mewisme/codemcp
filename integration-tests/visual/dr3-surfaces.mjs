@@ -10,9 +10,8 @@ export const SURFACES = [
   { surface: "runtimes", route: "runtimes" },
   { surface: "permissions", route: "permissions", select: true },
   { surface: "plans", route: "plans", select: true },
-  { surface: "agents", route: "agents", select: true },
+  { surface: "subagent", route: "subagent", tabs: true },
   { surface: "activity", route: "tools.activity" },
-  { surface: "backends", route: "backends", tabs: true },
   { surface: "authentication", route: "authentication", tabs: true },
 ];
 

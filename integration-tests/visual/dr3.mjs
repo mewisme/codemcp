@@ -8,7 +8,7 @@
 import { join } from "node:path";
 import { close, launch, openActivity, root, runCommand, setFixture, setSidebarWidth, setTheme, setWebviewSize, sleep, vscodeExePath } from "./harness.mjs";
 import { rich, richKernels, richPending, rtBase } from "./fixtures.mjs";
-import { goto, inPage, press } from "./nav.mjs";
+import { goto, inPage, press, section } from "./nav.mjs";
 import { capture, createEvidence, HEIGHT, setPageWidth, SHOT_WIDTHS } from "./dr3-evidence.mjs";
 import { SURFACES, visitSurface } from "./dr3-surfaces.mjs";
 import { CONTAINMENT, SPLIT } from "./checks.mjs";
@@ -26,14 +26,15 @@ const PASSES = arg("--passes", "flows,shots,checks,focus").split(",");
 const ONLY = arg("--only") ? new RegExp(arg("--only")) : undefined;
 
 /** The surfaces shot again in the other locale and themes: the ones whose layout DR3 changes most. */
-const KEY = new Set(["overview", "backends", "authentication", "permissions", "plans"]);
+const KEY = new Set(["overview", "subagent", "authentication", "permissions", "plans"]);
 /** Widths measured only: below the 640 floor, either side of it, of the 860 split and of the 1440 maximum. */
 const BOUNDARY = [480, 639, 640, 859, 860, 1439, 1440, 1441];
 /** List/detail pages: inline details under 860px of region, side by side from there. */
-const SPLITS = ["permissions", "plans", "agents"];
+const SPLITS = ["permissions", "plans", "subagent"];
 // Real traces come from the flow's own `execute` calls, and the endpoints and tokens from the real gateway.
 const base = { ...rich, trace: undefined, runtimes: { ...rtBase, kernels: richKernels, pending: richPending } };
 delete base.trace;
+delete base.endpoints;
 
 const evidence = createEvidence(OUT);
 const provider = await startProvider();
@@ -75,7 +76,12 @@ async function splitThreshold(ed, meta) {
     try {
       await setWebviewSize(ed, 1440, HEIGHT);
       await goto(ed, route);
-      await press(ed, "main .cc-row-hit");
+      // The page remembers its last section; the split of Subagent is in its first.
+      if (route === "subagent") await section(ed, "runs");
+      // Only the narrow layout tells whether a row was opened: a wide page shows the first one by default.
+      await setPageWidth(ed, 640);
+      if (!(await inPage(ed, SPLIT)).open) await press(ed, "main .cc-row-hit");
+      await setWebviewSize(ed, 1440, HEIGHT);
       const wide = await inPage(ed, SPLIT);
       const at = { ...meta, surface: route };
       for (const target of [859, 860]) {
@@ -87,8 +93,10 @@ async function splitThreshold(ed, meta) {
       }
       await setPageWidth(ed, 640);
       await sleep(300);
-      evidence.check("inline details at 640", (await inPage(ed, SPLIT)).problems, { ...at, width: 640 });
-      await press(ed, "main .cc-row[data-selected] .cc-row-hit");
+      const now640 = await inPage(ed, SPLIT);
+      evidence.check("inline details at 640", now640.problems, { ...at, width: 640 });
+      // A split with a Back button shows the details instead of the list; the others collapse the open row.
+      await press(ed, now640.instead ? "main [data-split-back] button" : "main .cc-row[data-selected] .cc-row-hit");
       evidence.check("open row collapses", (await inPage(ed, SPLIT)).open ? ["details still open"] : [], { ...at, width: 640 });
       await press(ed, "main .cc-row-hit");
       evidence.check("row reopens", (await inPage(ed, SPLIT)).open ? [] : ["details did not open"], { ...at, width: 640 });

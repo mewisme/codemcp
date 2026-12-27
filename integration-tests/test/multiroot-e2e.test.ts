@@ -78,7 +78,7 @@ async function workspace() {
   const roots = (): WorkspaceRoot[] => hostDirs.map((d, index) => ({ name: basename(d), uri: pathToFileURL(d).toString(), scheme: "file", authority: "", index }));
   const open = new Map<string, { text: string; dirty: boolean; version: number }>();
   const host = new WorkspaceHost({
-    identity: ID, native: { state: native.state, api: native.api }, now: () => Date.now(), files: nodeFileAccess(open), editor: fakeEditor(open), memory: () => undefined, agents: { open: () => undefined, fenceAll: () => undefined }, home: undefined, shellWorker: BIN,
+    identity: ID, native: { state: native.state, api: native.api }, now: () => Date.now(), files: nodeFileAccess(open), editor: fakeEditor(open), memory: () => undefined, home: undefined, shellWorker: BIN,
     facts: { remoteName: null, platform: process.platform, arch: process.arch, isTrusted: () => true, workspaceFolderCount: () => hostDirs.length, workspaceRoots: roots },
   });
   const id = "win-mr";

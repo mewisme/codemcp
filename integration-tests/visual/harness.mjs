@@ -155,8 +155,10 @@ export async function key(ed, k, { ctrl, shift, alt, code, vk, text } = {}) {
   const modifiers = (ctrl ? mods.ctrl : 0) | (shift ? mods.shift : 0) | (alt ? mods.alt : 0);
   const base = { modifiers, key: k, code: code ?? k, windowsVirtualKeyCode: vk ?? 0 };
   // Enter and Space activate a button on the character event, so they need `text`.
-  await ed.cdp.send("Input.dispatchKeyEvent", text ? { type: "keyDown", text, ...base } : { type: "rawKeyDown", ...base });
-  await ed.cdp.send("Input.dispatchKeyEvent", { type: "keyUp", ...base });
+  // A press that closes the webview holding the focus is never acknowledged: it was delivered, so only that silence is accepted.
+  const send = (event) => ed.cdp.send("Input.dispatchKeyEvent", { ...event, ...base }, 5000).catch((e) => { if (!/timed out/.test(e.message)) throw e; });
+  await send(text ? { type: "keyDown", text } : { type: "rawKeyDown" });
+  await send({ type: "keyUp" });
 }
 export const typeText = (ed, text) => ed.cdp.send("Input.insertText", { text });
 

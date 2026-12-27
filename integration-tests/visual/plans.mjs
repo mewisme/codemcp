@@ -1,7 +1,7 @@
 // The Plans route and the plan review page in a real VS Code window with the real extension, gateway and plan store. Real plans are
 // written through the real MCP endpoint by two legacy sessions (A enters Plan Mode and writes; B only records progress), approved
 // on the real review page, and then shown in the Control Center and on the review page (with a diff against the approved revision and
-// the "Approve and end that session's Plan Mode" button). Only the awaiting-enrollment row of the sessions table is a fixture.
+// the "Approve and end that session's Plan Mode" button). Only the rows of the sessions table are a fixture.
 // usage: node integration-tests/visual/plans.mjs --out .local/ui-plans [--version 1.149.1] [--widths 1440,520]
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -99,11 +99,11 @@ try {
   await A("plan_update", { planId: id1, expectedRevision: 1, body: BODY(2) });
   await A("plan_submit", { planId: id1, expectedRevision: 2, expectedLedgerVersion: 1 });
 
-  // ---- the Control Center, real data; the sessions table also gets a waiting row by fixture
+  // ---- the Control Center, real data; the sessions table is a fixture (a stamped and an unstamped session)
   const t0 = Date.now();
   await setFixture(ed, { planSessions: [
-    { handle: "sess-a1b2c3d4e5f6a7b8", principal: "chatgpt-connector", transport: "openai-tunnel", workspace: "ws1:0123456789abcdef0123456789abcdef", state: "planning", main: true, stamped: true, enteredAtUnixMs: t0 - 900_000, lastSeenUnixMs: t0 - 20_000, idleExpiresAtUnixMs: t0 + 23 * 3_600_000 },
-    { handle: "sess-f9e8d7c6b5a49382", principal: "gemini-connector", transport: "oauth", workspace: "ws1:0123456789abcdef0123456789abcdef", state: "awaiting-enrollment", main: false, stamped: false, enteredAtUnixMs: t0 - 60_000, lastSeenUnixMs: t0 - 5_000, idleExpiresAtUnixMs: t0 + 3_000_000 },
+    { handle: "sess-a1b2c3d4e5f6a7b8", principal: "chatgpt-connector", transport: "openai-tunnel", workspace: "ws1:0123456789abcdef0123456789abcdef", state: "planning", stamped: true, enteredAtUnixMs: t0 - 900_000, lastSeenUnixMs: t0 - 20_000, idleExpiresAtUnixMs: t0 + 23 * 3_600_000 },
+    { handle: "sess-f9e8d7c6b5a49382", principal: "gemini-connector", transport: "oauth", workspace: "ws1:0123456789abcdef0123456789abcdef", state: "planning", stamped: false, enteredAtUnixMs: t0 - 60_000, lastSeenUnixMs: t0 - 5_000, idleExpiresAtUnixMs: t0 + 3_000_000 },
   ] });
   for (const theme of ["dark", "light"]) {
     await setTheme(ed, theme);

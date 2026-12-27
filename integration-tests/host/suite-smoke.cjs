@@ -14,7 +14,7 @@ exports.run = async function run() {
   await ui.activate();
   const hooks = await vscode.commands.getCommands(true);
   assert.ok(!hooks.some((c) => c.startsWith("_codemcp.")), "no test hooks exist in a Production install");
-  for (const c of ["codemcp.activateHere", "codemcp.diagnostics.copy", "codemcp.mcp.copyConnection", "codemcp.agents.monitor", "codemcp.controlCenter.open"]) assert.ok(hooks.includes(c), `command ${c}`);
+  for (const c of ["codemcp.activateHere", "codemcp.diagnostics.copy", "codemcp.mcp.copyConnection", "codemcp.subagent.show", "codemcp.controlCenter.open"]) assert.ok(hooks.includes(c), `command ${c}`);
   // The Control Center opens as ONE editor tab from the installed package (also in a remote window, where the extension runs on the remote host).
   await vscode.commands.executeCommand("codemcp.controlCenter.open", "overview");
   await vscode.commands.executeCommand("codemcp.controlCenter.open", "diagnostics");
@@ -40,9 +40,9 @@ exports.run = async function run() {
   };
   const noauth = await fetch(ep.url, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
   assert.equal(noauth.status, 401, "the endpoint refuses unauthenticated callers");
-  // The default is code mode: clients are shown search, execute and approval_wait only.
+  // The default is code mode: clients are shown search and execute only; every native tool goes through execute.
   const listTools = async () => (await call("tools/list", {})).tools.map((t) => t.name);
-  assert.deepEqual((await listTools()).sort(), ["approval_wait", "execute", "search"], "code mode is the default");
+  assert.deepEqual((await listTools()).sort(), ["execute", "search"], "code mode is the default");
   // The calls below use native tools, so the user's setting selects direct mode (the extension pushes it to the gateway).
   await vscode.workspace.getConfiguration("codemcp").update("mcp.mode", "direct", vscode.ConfigurationTarget.Global);
   let tools = await listTools();
@@ -50,7 +50,7 @@ exports.run = async function run() {
     await sleep(250);
     tools = await listTools();
   }
-  for (const t of ["read_file", "edit_file", "run_command", "agent_spawn", "browser_open", "memory_save", "learn", "skill_list"]) assert.ok(tools.includes(t), `tool ${t}`);
+  for (const t of ["read_file", "edit_file", "run_command", "subagent_start", "browser_open", "memory_save", "learn", "skill_list"]) assert.ok(tools.includes(t), `tool ${t}`);
   const inactive = await call("tools/call", { name: "workspace_info", arguments: {} }, "workspace_info");
   assert.equal(inactive.structuredContent.error.code, "NotActive", "nothing is active until the user activates a window");
 

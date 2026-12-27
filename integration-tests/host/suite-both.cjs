@@ -171,13 +171,24 @@ exports.run = async function run() {
   // The management views: real view models built from real gateway, host and coordination state.
   {
     const cmds = await vscode.commands.getCommands(true);
-    for (const c of ["codemcp.views.refresh", "codemcp.controlCenter.open", "codemcp.agent.viewResult", "codemcp.agent.cancel", "codemcp.diagnostics.copy", "codemcp.settings.open", "codemcp.browser.closeAll", "codemcp.openai.reconnect", "codemcp.cloudflare.named.enable", "codemcp.agents.monitor", "codemcp.memory.manage", "codemcp.skills.list", "codemcp.mcp.copyConnection"]) assert.ok(cmds.includes(c), "command " + c);
+    for (const c of ["codemcp.views.refresh", "codemcp.controlCenter.open", "codemcp.diagnostics.copy", "codemcp.settings.open", "codemcp.browser.closeAll", "codemcp.openai.reconnect", "codemcp.cloudflare.named.enable", "codemcp.subagent.show", "codemcp.memory.manage", "codemcp.skills.list", "codemcp.mcp.copyConnection"]) assert.ok(cmds.includes(c), "command " + c);
     await vscode.commands.executeCommand("codemcp.views.refresh");
-    const ws = await vscode.commands.executeCommand("_codemcp.viewModel", "workspace");
+    const ws = await vscode.commands.executeCommand("_codemcp.viewModel", "sidebar");
     assert.equal(ws[0].description, "Active in this window", JSON.stringify(ws[0]));
     assert.equal(ws.find((x) => x.id === "ws.gateway").description, "Ready", "the real gateway is ready: " + JSON.stringify(ws));
     for (const n of ws) assert.equal(n.command.command, "codemcp.controlCenter.open", "a status row only navigates: " + n.id);
-    assert.deepEqual((await vscode.commands.executeCommand("_codemcp.viewModel", "accounts")).slice(-1).map((x) => x.id), ["browser"], "the Accounts section ends with the browser row");
+    // Subagents are off and nothing is configured: the page loads from the real gateway, says so, and lists no run.
+    assert.equal(ws.find((x) => x.id === "ws.subagent").description, "Off", "the Subagent row: " + JSON.stringify(ws));
+    const sub = await vscode.commands.executeCommand("_codemcp.viewModel", "subagent");
+    assert.deepEqual([sub.route, sub.title, sub.head.status.label], ["subagent", "Subagent", "Off"], JSON.stringify(sub).slice(0, 600));
+    assert.deepEqual(sub.blocks[0].items.map((x) => x.target), ["runs", "models", "routing"], "the three sections");
+    const subText = JSON.stringify(sub.blocks);
+    assert.ok(subText.includes('"action":"models.endpoint.add"'), "the page offers to add a model endpoint: " + subText.slice(0, 600));
+    assert.ok(!/could not be read|unavailable/i.test(subText), "the gateway answered for every part of the page: " + subText.slice(0, 600));
+    assert.deepEqual((await vscode.commands.executeCommand("_codemcp.gatewayRequest", "subagent.runs", {})).runs, [], "no run exists");
+    // The website agents, their accounts and the old backends page are gone, without an alias.
+    assert.deepEqual(cmds.filter((c) => /^codemcp\.(agents?|accounts?|managed|backends)\./.test(c)), [], "no command of the removed agent features is registered");
+    for (const gone of ["workspace", "agents", "managed", "accounts", "backends"]) assert.deepEqual(await vscode.commands.executeCommand("_codemcp.viewModel", gone), [], "no page or view named " + gone);
     const diag = JSON.stringify(await vscode.commands.executeCommand("_codemcp.viewModel", "diagnostics"));
     assert.ok(diag.includes("127.0.0.1:"), "real bind address in diagnostics: " + diag.slice(0, 300));
     assert.ok(!/bearer|token=/i.test(diag), "diagnostics carry no token");
@@ -185,18 +196,18 @@ exports.run = async function run() {
     for (const id of ["Local MCP", "OpenAI", "Cloudflare Named", "Cloudflare Quick"]) assert.ok(conn.includes(id), id);
     assert.ok(conn.includes("Not set up"), "nothing is configured in the suite: no fake health");
     // The Control Center opens as ONE editor tab, and the page can only ask for allowlisted things.
-    await vscode.commands.executeCommand("codemcp.controlCenter.open", "backends");
+    await vscode.commands.executeCommand("codemcp.controlCenter.open", "subagent");
     await vscode.commands.executeCommand("codemcp.controlCenter.open", "diagnostics");
     const ccTabs = () => vscode.window.tabGroups.all.flatMap((g) => g.tabs).filter((tab) => tab.input instanceof vscode.TabInputWebview && /codemcp\.controlCenter$/.test(tab.input.viewType));
     for (let i = 0; i < 50 && ccTabs().length === 0; i++) await new Promise((r) => setTimeout(r, 100));
     assert.equal(ccTabs().length, 1, "opening twice reveals the same tab: " + JSON.stringify(vscode.window.tabGroups.all.flatMap((g) => g.tabs).map((tab) => [tab.label, tab.input && tab.input.viewType])));
     const st0 = await vscode.commands.executeCommand("_codemcp.presentationStats");
-    for (const bad of [{ type: "command", command: "workbench.action.reloadWindow" }, { type: "action", action: "workbench.action.reloadWindow" }, { type: "action", action: "codemcp.restartGateway" }, { type: "navigate", route: "file:///etc/passwd" }, "ready", null, { type: "action", action: "account.login", target: "../x" }]) await vscode.commands.executeCommand("_codemcp.controlCenterMessage", bad);
+    for (const bad of [{ type: "command", command: "workbench.action.reloadWindow" }, { type: "action", action: "workbench.action.reloadWindow" }, { type: "action", action: "codemcp.restartGateway" }, { type: "navigate", route: "file:///etc/passwd" }, "ready", null, { type: "action", action: "subagent.cancel", target: "../x" }]) await vscode.commands.executeCommand("_codemcp.controlCenterMessage", bad);
     const st1 = await vscode.commands.executeCommand("_codemcp.presentationStats");
     assert.equal(st1.ccDropped - st0.ccDropped, 7, "every malformed or non-allowlisted page message is dropped: " + JSON.stringify([st0, st1]));
     assert.equal((await vscode.commands.executeCommand("_codemcp.getStatus")).link.state, "attached", "nothing the page sent changed the gateway");
     await vscode.commands.executeCommand("_codemcp.controlCenterMessage", { type: "navigate", route: "tools.skills" });
-    await vscode.commands.executeCommand("_codemcp.controlCenterMessage", { type: "action", action: "account.verify", target: "no-such-account" });
+    await vscode.commands.executeCommand("_codemcp.controlCenterMessage", { type: "action", action: "subagent.cancel", target: "sub-00000000000000000000000000000000" });
     assert.equal(ccTabs().length, 1);
     await vscode.commands.executeCommand("codemcp.diagnostics.copy");
     const report = await vscode.env.clipboard.readText();
@@ -394,7 +405,7 @@ exports.run = async function run() {
     const st = await vscode.commands.executeCommand("_codemcp.getStatus");
     const me = st.coordination.windows.find((w) => w.windowId === st.windowInstanceId);
     let n = 0;
-    const CATS = { read_file: "read", list_files: "read", search_text: "read", get_diagnostics: "read", problem_trace: "read", find_symbols: "read", go_to_definition: "read", find_references: "read", ast_search: "read", ast_grammars: "read", ast_grammar_install: "network", debug_sessions: "read", debug_launch: "execute", debug_adopt: "control", debug_control: "control", debug_inspect: "read", debug_evaluate: "execute", debug_breakpoints: "read", debug_breakpoint_add: "control", debug_breakpoint_remove: "control", process_start: "execute", process_status: "read", process_output: "read", process_list: "read", process_cancel: "control", test_discover: "read", test_run: "execute", test_status: "read", test_failures: "read", test_cancel: "control", edit_lines: "write", edit_apply: "write", lsp_rename: "read", ast_rewrite: "read", find_implementations: "read", document_symbols: "read", hover: "read", code_actions: "read", git_status: "read", git_hunks: "read", git_show: "read", git_conflicts: "read", git_resolve_preview: "read", git_commit_plan: "read", git_commit_apply: "write", git_diff: "read", git_log: "read", skill_list: "read", skill_read: "read", project_context: "read", memory_search: "read", memory_list: "read", memory_save: "write", learn: "write", memory_update: "write", memory_delete: "write", agent_spawn: "control", agent_list: "read", agent_get: "read", agent_poll: "read", agent_send: "control", agent_cancel: "control", experiment_prepare: "execute", experiment_run: "execute", experiment_results: "read", experiment_compare: "read", experiment_cancel: "control", review_diff: "read", review_commit: "read", review_branch: "read", review_assist: "control", review_import: "read", review_status: "read", resource_read: "read", resource_list: "read", agent_revive: "control", agent_integrate: "read", agent_discard: "control", agent_task_get: "read", edit_file: "write", write_file: "write", delete_path: "write", rename_path: "write", run_command: "execute" };
+    const CATS = { read_file: "read", list_files: "read", search_text: "read", get_diagnostics: "read", problem_trace: "read", find_symbols: "read", go_to_definition: "read", find_references: "read", ast_search: "read", ast_grammars: "read", ast_grammar_install: "network", debug_sessions: "read", debug_launch: "execute", debug_adopt: "control", debug_control: "control", debug_inspect: "read", debug_evaluate: "execute", debug_breakpoints: "read", debug_breakpoint_add: "control", debug_breakpoint_remove: "control", process_start: "execute", process_status: "read", process_output: "read", process_list: "read", process_cancel: "control", test_discover: "read", test_run: "execute", test_status: "read", test_failures: "read", test_cancel: "control", edit_lines: "write", edit_apply: "write", lsp_rename: "read", ast_rewrite: "read", find_implementations: "read", document_symbols: "read", hover: "read", code_actions: "read", git_status: "read", git_hunks: "read", git_show: "read", git_conflicts: "read", git_resolve_preview: "read", git_commit_plan: "read", git_commit_apply: "write", git_diff: "read", git_log: "read", skill_list: "read", skill_read: "read", project_context: "read", memory_search: "read", memory_list: "read", memory_save: "write", learn: "write", memory_update: "write", memory_delete: "write", experiment_prepare: "execute", experiment_run: "execute", experiment_results: "read", experiment_compare: "read", experiment_cancel: "control", review_diff: "read", review_commit: "read", review_branch: "read", review_import: "read", review_status: "read", resource_read: "read", resource_list: "read", edit_file: "write", write_file: "write", delete_path: "write", rename_path: "write", run_command: "execute" };
     const tool = (name, args) => vscode.commands.executeCommand("_codemcp.bridgeCall", "exec", {
       requestId: "suite-" + ++n, operationId: "suite-op-" + n, callerId: "suite", windowInstanceId: st.windowInstanceId, workspaceIdentity: me.workspaceIdentity,
       activationGeneration: st.coordination.generation, tool: name, category: CATS[name], args, deadlineUnixMs: Date.now() + 60000,
@@ -726,49 +737,6 @@ exports.run = async function run() {
     assert.ok(pc.structuredContent.sources.every((x) => x.bytes <= x.budget + 400));
     await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor");
     await sc("delete_path", { path: ".github", recursive: true });
-
-    // Chat tasks: the real extension and real native engine. No program is started: a task waits for the person, who is
-    // played through the extension's user-only workspace channel.
-    {
-      const sp = await sc("agent_spawn", { backend: "chatgpt-web", prompt: "report on a.txt" });
-      assert.ok(sp._task && sp._task.taskId === sp.agentId, JSON.stringify(sp));
-      let w;
-      for (let i = 0; i < 100; i++) { w = (await sc("agent_poll", { agentIds: [sp.agentId], timeoutMs: 1000 })).agents[0]; if (w.state === "needs_user_action") break; await new Promise((r) => setTimeout(r, 50)); }
-      assert.equal(w.state, "needs_user_action", JSON.stringify(w));
-      assert.equal(w.waitingForPerson, true);
-      const shown = await vscode.commands.executeCommand("_codemcp.bridgeCall", "agents.monitor", { identity: me.workspaceIdentity, prompt: sp.agentId });
-      assert.equal(shown.prompt.prompt, "report on a.txt");
-      await vscode.commands.executeCommand("_codemcp.bridgeCall", "agents.monitor", { identity: me.workspaceIdentity, deliver: sp.agentId, text: "reply pasted by the person", chatMode: "temporary-chat-unpersonalized" });
-      // the reply is handed to the waiting turn, which then finishes on its own thread: wait for it instead of reading once
-      let done;
-      for (let i = 0; i < 100; i++) { done = await sc("agent_get", { agentId: sp.agentId }); if (done.state === "idle") break; await new Promise((r) => setTimeout(r, 50)); }
-      assert.equal(done.state, "idle", JSON.stringify(done));
-      assert.equal(done.result, "reply pasted by the person");
-      assert.equal(done.untrusted, true);
-      const blocked = await sc("agent_spawn", { backend: "chatgpt-web", prompt: "alone", automation: "unattended" });
-      assert.equal(blocked.state, "provider_blocked", JSON.stringify(blocked));
-      const long = await sc("agent_spawn", { backend: "chatgpt-web", prompt: "will be cancelled" });
-      const seen = await vscode.commands.executeCommand("_codemcp.bridgeCall", "agents.monitor", { identity: me.workspaceIdentity });
-      assert.ok(seen.agents.some((a) => a.agentId === long.agentId), "the editor user sees every task");
-      await vscode.commands.executeCommand("_codemcp.bridgeCall", "agents.monitor", { identity: me.workspaceIdentity, cancel: long.agentId });
-      let g;
-      for (let i = 0; i < 100; i++) { g = await sc("agent_get", { agentId: long.agentId }); if (g.state === "cancelled") break; await new Promise((r) => setTimeout(r, 100)); }
-      assert.equal(g.state, "cancelled", "the user can cancel any task: " + JSON.stringify(g));
-      assert.ok((await vscode.commands.getCommands(true)).includes("codemcp.agents.monitor"), "the monitor command is contributed");
-      await vscode.commands.executeCommand("codemcp.views.refresh");
-      const agentNodes = await vscode.commands.executeCommand("_codemcp.viewModel", "agents");
-      assert.ok(agentNodes.some((x) => x.ref === sp.agentId), "tasks appear in the Chat Tasks section");
-      const longRow = agentNodes.find((x) => x.ref === long.agentId);
-      assert.ok(longRow.label.length > 0 && /Cancelled|Waiting|Queued|In progress|Starting/.test(longRow.description), "a task row says its state in words: " + JSON.stringify(longRow));
-      assert.ok(agentNodes.flatMap((x) => [x.command, ...x.buttons, ...x.menu]).every((c) => /^codemcp\.(controlCenter\.open|agent\.|account\.)/.test(c.command)));
-      let bp;
-      for (let i = 0; i < 40; i++) { bp = await vscode.commands.executeCommand("_codemcp.viewModel", "accounts"); if (bp.some((x) => x.ref === "chatgpt-web" && x.description === "Not connected")) break; await new Promise((r) => setTimeout(r, 100)); }
-      assert.ok(bp.some((x) => x.id === "browser") && bp.some((x) => x.ref === "gemini-web"), "Accounts lists the sign-ins and the browser: " + JSON.stringify(bp.map((x) => x.id)));
-      assert.equal(bp.find((x) => x.ref === "chatgpt-web").description, "Not connected", "never verified is not shown as connected");
-      assert.equal(bp.find((x) => x.ref === "chatgpt-web").buttons[0].label, "Sign in", "the next step is a visible button");
-      const entries2 = await vscode.workspace.fs.readDirectory(folder);
-      assert.ok(!entries2.some(([n]) => /agent|sqlite/i.test(n)), "task state lives outside the project");
-    }
 
     // Git (the suite itself runs on the local machine, so it can only prepare a repository for local windows)
     if (!vscode.env.remoteName) {

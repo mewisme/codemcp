@@ -5,7 +5,7 @@
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { answerApproval, approvalPage, clickRow, promptSurfaces, close, evaluate, launch, mcp, openActivity, pageSession, pickText, root, runCommand, screenshot, setTheme, sleep, vscodeExePath, waitFor, resize, sidebarText, navTo, pageDialogText, answerPageDialog, answerModal, pressText, answerPick } from "./harness.mjs";
+import { answerApproval, approvalPage, promptSurfaces, close, evaluate, launch, mcp, openActivity, pageSession, pickText, root, runCommand, screenshot, setTheme, sleep, vscodeExePath, waitFor, resize, sidebarText, navTo, pageDialogText, answerPageDialog, pressText, answerPick } from "./harness.mjs";
 
 const arg = (n, d) => (process.argv.includes(n) ? process.argv[process.argv.indexOf(n) + 1] : d);
 const out = arg("--out");
@@ -181,26 +181,6 @@ try {
     await sleep(1500);
     await shot("10-released-dark-1440");
     return { released: true };
-  });
-
-  // The sign-in page is a real Camoufox window, outside VS Code and without a DevTools port: what can be asserted from here is
-  // that the browser process started and stays up, and that the window asks the person to finish.
-  await check("Sign in opens a browser that stays open and the account asks to finish signing in", async () => {
-    const browsers = () => execFileSync("tasklist", ["/fo", "csv", "/nh"]).toString().split("\n").filter((l) => /^"(camoufox|camoucat)/i.test(l)).map((l) => l.split(",")[1]);
-    const before = new Set(browsers());
-    await openActivity(ed, "CodeMCP");
-    await clickRow(ed, "ChatGPT Web"); await sleep(1500);
-    await clickRow(ed, "Sign in");
-    await answerModal(ed, "Open sign-in tab");
-    await sleep(10000);
-    const started = browsers().filter((pid) => !before.has(pid));
-    assert(started.length > 0, "a sign-in browser started");
-    await sleep(3000);
-    const alive = new Set(browsers());
-    assert(started.some((pid) => alive.has(pid)), "the browser stayed open");
-    const side = await sidebarText(ed);
-    assert(/Done signing in/.test(side), `the account asks to finish: ${side.slice(0, 300)}`);
-    return { processes: started.length };
   });
 
   // layout checks of the new pages in the other themes and a narrow editor

@@ -5,7 +5,7 @@
 import { closeAll, clickTabClose, fill, submit, tabs, typeInto } from "./dr5-kit.mjs";
 import { arg, center, close, GEOMETRY, LOCALE, measure, openWindow, pressAction, setSidebarWidth, setWebviewSize, clearWebviewSize, sleep, start, step, surfaceDialog, t, typeAt, withCC, withSurface, escape, webviewRect } from "./dr6-kit.mjs";
 
-const ROUTES = ["overview", "operations", "agents", "plans", "tools.activity", "connections", "authentication", "permissions", "backends", "browser", "telegram", "runtimes", "diagnostics", "settings", "capabilities", "about", "whatsNew"];
+const ROUTES = ["overview", "operations", "subagent", "plans", "tools.activity", "connections", "authentication", "permissions", "browser", "telegram", "runtimes", "diagnostics", "settings", "capabilities", "about", "whatsNew"];
 const only = arg("--only")?.split(",");
 const want = (n) => !only || only.includes(n);
 const log = start("pages");

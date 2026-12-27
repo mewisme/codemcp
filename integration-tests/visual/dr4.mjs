@@ -36,11 +36,11 @@ const wanted = (surface, state = "populated") => !ONLY || ONLY.test(`${surface}/
 
 /** Every Control Center route; `tabs` visits each section, `select` opens the first row's details. */
 const SURFACES = [
-  ...["overview", "operations", "agents", "managed", "tools.activity", "tools.reviews", "tools.changes", "tools.capabilities", "tools.skills", "tools.memory", "runtimes", "diagnostics", "settings", "whatsNew", "about"].map((route) => ({ surface: route, route })),
+  ...["overview", "operations", "tools.activity", "tools.reviews", "tools.changes", "tools.capabilities", "tools.skills", "tools.memory", "runtimes", "diagnostics", "settings", "whatsNew", "about"].map((route) => ({ surface: route, route })),
   // Connections draws its sections as filter buttons; its overview rows lead to them.
   { surface: "connections", route: "connections", filters: ["overview", "openai", "named", "quick", "local"] },
   { surface: "authentication", route: "authentication", tabs: true, states: ["methods", "tokens", "requests", "clients", "ids", "configuration", "diagnostics"] },
-  { surface: "backends", route: "backends", tabs: true, states: ["backends", "routing", "endpoints", "settings"] },
+  { surface: "subagent", route: "subagent", tabs: true, states: ["runs", "models", "routing"] },
   { surface: "browser", route: "browser", tabs: true, states: ["overview", "profiles", "sessions", "settings"] },
   { surface: "telegram", route: "telegram", tabs: true, states: ["overview", "pairing", "accounts", "features", "notifications", "activity"] },
   { surface: "permissions", route: "permissions", select: true },
@@ -58,10 +58,12 @@ const RUN = {
 if (!Object.values(RUN).some(Boolean)) throw new Error(`nothing to do for --only ${arg("--only")} --passes ${PASSES}`);
 const base = { ...rich, runtimes: { ...rtBase, kernels: richKernels, pending: richPending } };
 delete base.trace;
+// The endpoints are the real gateway's, made against the fixture provider.
+delete base.endpoints;
 
 const evidence = createEvidence(OUT, "DR4 evidence");
 // The fixture provider and its endpoints exist only for the pages that show them.
-const needsEndpoints = RUN.flows || SURFACES.some((s) => s.surface === "backends");
+const needsEndpoints = RUN.flows || SURFACES.some((s) => s.surface === "subagent");
 const provider = needsEndpoints ? await startProvider() : undefined;
 
 const connTab = (id) => `main [data-key="ui.connections.tab:${id}"], main [data-key^="ui.connections.tab::${id}:"]`;

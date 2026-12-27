@@ -220,7 +220,6 @@
    "transport": "openai-tunnel",
    "workspace": "ws1:0123456789abcdef0123456789abcdef",
    "state": "planning",
-   "main": true,
    "stamped": true,
    "enteredAtUnixMs": 9880000,
    "lastSeenUnixMs": 9990000,

@@ -5,8 +5,11 @@
 // usage: node integration-tests/visual/forms.mjs --out <dir> [--version 1.149.1|insiders] [--vsix <file>]
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { ccPage, close, launch, openActivity, resize, root, runCommand, screenshot, setTheme, sleep, vscodeExePath, waitFor } from "./harness.mjs";
+import { ccPage, clearWebviewSize, close, launch, navTo, openActivity, root, runCommand, screenshot, setTheme, sleep, vscodeExePath, waitFor } from "./harness.mjs";
 import { closeAll, submit, typeInto, withForm } from "./dr5-kit.mjs";
+import { press as pressAt } from "./nav.mjs";
+import { FOCUS } from "./checks.mjs";
+import { setPageWidth } from "./dr3-evidence.mjs";
 
 const arg = (n, d) => (process.argv.includes(n) ? process.argv[process.argv.indexOf(n) + 1] : d);
 const out = arg("--out");
@@ -17,22 +20,25 @@ mkdirSync(out, { recursive: true });
 const report = [];
 const assert = (c, m) => { if (!c) throw new Error(m); };
 
-const ed = await launch({ vscodeExe: vscodeExePath(version), ...(vsix ? { vsix } : { extensionDevelopmentPath: join(root, "extensions/codemcp") }), width: 1440, height: 900, theme: "dark" });
+const ed = await launch({ vscodeExe: vscodeExePath(version), ...(vsix ? { vsix } : { extensionDevelopmentPath: join(root, "extensions/codemcp") }), width: 1850, height: 1000, theme: "dark" });
 const check = async (name, fn) => {
   try { const evidence = await fn(); report.push({ name, pass: true, evidence }); process.stdout.write(`PASS ${name}\n`); }
   catch (e) { report.push({ name, pass: false, evidence: String(e.message ?? e).slice(0, 700) }); process.stdout.write(`FAIL ${name}: ${String(e.message ?? e).slice(0, 400)}\n`); await screenshot(ed, join(out, `failed-${report.length}.png`)).catch(() => undefined); }
 };
 
 const withPage = async (fn) => { const p = await ccPage(ed); try { return await fn(p); } finally { p.close(); } };
-const go = (label) => withPage(async (p) => { await p.eval(`[...document.querySelectorAll('nav [data-key^="nav:"]')].find((e) => e.textContent.includes(${JSON.stringify(label)})).click()`); await sleep(1600); });
+const go = (label) => navTo(ed, label, 1600);
 const CONNECTION_ID = { "Cloudflare Named": "named", OpenAI: "openai", "Cloudflare Quick": "quick", "Local MCP": "local" };
-/** Opens a Connections or Authentication section: its toggle when the section strip is showing, else the transport's own button on the overview. */
-const tab = (label) => withPage(async (p) => { await p.eval(`(() => { const want = ${JSON.stringify(label)}; const t = [...document.querySelectorAll('[data-key^="tab:"], main [role=radio]')].find((e) => e.textContent.startsWith(want)); if (t) { t.click(); return true; } const id = ${JSON.stringify(CONNECTION_ID)}[want]; const b = id && document.querySelector('[data-key^="ui.connections.tab::' + id + '"]'); if (!b && want === 'Overview') return true; if (!b) throw new Error('no section ' + want); b.click(); return true; })()`); await sleep(1600); });
+/** Opens a Connections section by its tab, or by the transport's own button where the overview has no tabs. */
+const tab = async (label) => {
+  await withPage((p) => p.eval(`(() => { const id = ${JSON.stringify(CONNECTION_ID[label] ?? "overview")}; const b = document.querySelector('[data-key="ui.connections.tab:' + id + '"], [data-key^="ui.connections.tab::' + id + ':"]'); if (!b) { if (id === "overview") return true; throw new Error("no section " + id); } b.setAttribute("data-qa", "section"); return true; })()`));
+  await pressAt(ed, '[data-qa="section"]', { wait: 1600 });
+};
 const category = (name) => withPage((p) => p.eval(`document.querySelector('[data-key="settings:settings.${name}"]').click()`));
 const sel = (formId, field) => `[data-key="field:${formId}:${field}"]`;
 /** The Named Tunnel is edited in its own tab, opened by the Edit button of its row. */
 const editNamed = async () => {
-  await withPage((p) => p.eval(`document.querySelector('[data-key="ui.named.edit:"]').click()`));
+  await withPage((p) => p.eval(`document.querySelector('[data-key^="ui.named.edit:"]').click()`));
   await withForm(ed, (p) => waitUntil(p, `!!document.querySelector('.cm-editor form')`, 10000, "the Named Tunnel tab"));
 };
 /** Back from the editor tabs to the Control Center. */
@@ -65,7 +71,7 @@ try {
       const got = await withPage(async (p) => {
         if (!(await p.eval(`(() => { const b = document.querySelector('[data-key="settings:settings.${name}"]'); if (!b) return false; b.click(); return true; })()`))) return undefined;
         await sleep(1500);
-        return p.eval(`(() => ({ ids: [...document.querySelectorAll('[data-field]')].map((e) => e.getAttribute('data-field')), forms: [...document.querySelectorAll('[data-form]')].map((f) => f.getAttribute('data-form')), legacy: ${name === "legacy"} ? [...document.querySelectorAll('[data-form="settings.legacy"] [data-field]')].map((e) => ({ id: e.getAttribute('data-field'), controls: e.querySelectorAll('input, select, textarea, button').length, text: e.textContent })) : [], h1: document.querySelectorAll('h1').length }))()`);
+        return p.eval(`(() => ({ ids: [...document.querySelectorAll('[data-field]')].map((e) => e.getAttribute('data-field')), forms: [...document.querySelectorAll('[data-form]')].map((f) => f.getAttribute('data-form')), legacy: ${name === "legacy"} ? [...document.querySelectorAll('[data-form="settings.legacy"] [data-field]')].map((e) => ({ id: e.getAttribute('data-field'), controls: e.querySelectorAll('input, select, textarea, [data-key]').length, text: e.textContent })) : [], h1: document.querySelectorAll('h1').length }))()`);
       });
       if (!got) continue;
       r.ids.push(...got.ids); r.forms.push(...got.forms); r.legacy.push(...got.legacy); r.h1 = got.h1;
@@ -75,16 +81,17 @@ try {
       const active = r.ids.filter((i) => !r.legacy.some((l) => l.id === i));
       const distinct = new Set(active);
       // The connections are only rows with an Edit button here; their fields are edited on their own tab or editor.
-      assert(distinct.size >= 25, `expected active fields across categories, got ${distinct.size}: ${[...distinct].join(", ")}`);
+      assert(distinct.size >= 23, `expected active fields across categories, got ${distinct.size}: ${[...distinct].join(", ")}`);
       assert(!active.some((i) => /^(openai|localHttp)\./.test(i)), `no second copy of a connection field: ${active.join(", ")}`);
       assert(r.legacy.length === 3 && r.legacy.every((l) => l.controls === 0 && /No longer used/.test(l.text)), JSON.stringify(r.legacy));
       await withPage((p) => p.eval(`document.querySelector('[data-key="settings:settings.connections"]').click()`));
-      assert(await withPage((p) => p.eval(`!!document.querySelector('[data-key="ui.named.edit:"]')`)), "the Named Tunnel row has an Edit button");
+      assert(await withPage((p) => p.eval(`!!document.querySelector('[data-key^="ui.named.edit:"]')`)), "the Named Tunnel row has an Edit button");
       return { forms: r.forms, active: distinct.size, legacy: r.legacy.map((l) => l.id) };
     })();
   });
 
   await check("typing a value and pressing Enter saves it to the real user settings, read back, with the field marked edited until then", async () => {
+    await category("general");
     await withPage(async (p) => {
       await focusAndType(p, sel("settings.general", "approvals.timeoutSeconds"), "200");
       await waitUntil(p, `document.querySelector('[data-field="approvals.timeoutSeconds"]').getAttribute('data-dirty') === 'true'`, 5000, "the field is marked edited");
@@ -92,11 +99,12 @@ try {
       const save = await p.eval(`document.querySelector('[data-key="save:settings.general"]').getAttribute('aria-disabled')`);
       assert(save === null, "Save is available once something changed");
       await press(p, "Enter", "Enter", 13, "\r");
-      await waitUntil(p, `!!document.querySelector('[data-form="settings.general"] [role=status].text-success')`, 10000, "Saved");
+      // A saved field is no longer an edit, so the Save bar leaves the heading.
+      await waitUntil(p, `document.querySelector('[data-field="approvals.timeoutSeconds"]').getAttribute('data-dirty') !== 'true' && !document.querySelector('[data-key="save:settings.general"]')`, 10000, "Saved");
     });
     await waitFor(ed, "true", 1000);
     assert(userSettings()["codemcp.approvals.timeoutSeconds"] === 200, `settings.json has 200: ${JSON.stringify(userSettings()["codemcp.approvals.timeoutSeconds"])}`);
-    return withPage((p) => p.eval(`document.querySelector('[data-form="settings.general"] [role=status]').innerText`));
+    return { saved: 200 };
   });
 
   await check("an unrelated refresh keeps what is half typed, the focus and the caret", async () => {
@@ -141,12 +149,12 @@ try {
       const mine = await p.eval(`document.querySelector('${sel("settings.general", "approvals.timeoutSeconds")}').value`);
       assert(mine === "300", `my edit is still shown (${mine})`);
       await p.eval(`document.querySelector('[data-key="save:settings.general"]').click()`);
-      await waitUntil(p, `/changed somewhere else|Nothing was saved/.test(document.querySelector('[data-form="settings.general"]').innerText)`, 8000, "the refusal");
+      await waitUntil(p, `/changed somewhere else|Nothing was saved/.test(document.querySelector('main').innerText)`, 8000, "the refusal");
       assert(userSettings()["codemcp.approvals.timeoutSeconds"] === 400, "the external value was not overwritten");
       await p.eval(`document.querySelector('[data-key="conflict-keep:settings.general:approvals.timeoutSeconds"]').click()`);
       await sleep(800);
       await p.eval(`document.querySelector('[data-key="save:settings.general"]').click()`);
-      await waitUntil(p, `!!document.querySelector('[data-form="settings.general"] [role=status].text-success')`, 8000, "Saved after keeping mine");
+      await waitUntil(p, `document.querySelector('[data-field="approvals.timeoutSeconds"]').getAttribute('data-dirty') !== 'true' && !document.querySelector('[data-key="save:settings.general"]')`, 8000, "Saved after keeping mine");
       assert(userSettings()["codemcp.approvals.timeoutSeconds"] === 300, "keeping mine saved 300");
       return { final: userSettings()["codemcp.approvals.timeoutSeconds"] };
     });
@@ -228,7 +236,7 @@ try {
   });
 
   await check("turning the Named Tunnel on without the Access fields opens its tab at what is missing and changes no auth mode", async () => {
-    await withPage((p) => p.eval(`document.querySelector('[data-key="cloudflare.named.enable:"]').click()`));
+    await withPage((p) => p.eval(`document.querySelector('[data-key^="cloudflare.named.enable:"]').click()`));
     const r = await withForm(ed, async (p) => {
       await waitUntil(p, `!!document.querySelector('[data-field="cloudflare.named.teamDomain"]')`, 10000, "the Access fields");
       return p.eval(`({ focused: document.activeElement.closest('[data-field]')?.dataset.field ?? null })`);
@@ -239,12 +247,12 @@ try {
     return r;
   });
 
-  await check("Authentication is its own page: discovery and client authorization are separate lines, with the sections as chips", async () => {
+  await check("Authentication is its own page: discovery and client authorization are separate lines, with the sections as tabs", async () => {
     await go("Authentication");
     return withPage(async (p) => {
-      const r = await p.eval(`({ title: document.querySelector('#page-title').textContent, chips: [...document.querySelectorAll('[data-key^="tab:"], main [role=radio]')].map((e) => e.textContent), text: document.querySelector('main').innerText })`);
+      const r = await p.eval(`({ title: document.querySelector('#page-title').textContent, chips: [...document.querySelectorAll('main .cc-tabs [role=tab]')].map((e) => e.textContent), text: document.querySelector('main').innerText })`);
       assert(r.title === "Authentication", r.title);
-      assert(r.chips.some((c) => c.startsWith("Overview")) && r.chips.some((c) => c.startsWith("Authorized clients")) && r.chips.some((c) => c.startsWith("Configuration")) && r.chips.some((c) => c.startsWith("Diagnostics")), JSON.stringify(r.chips));
+      assert(["Sign-in", "Requests", "Authorized clients", "Client IDs"].every((want) => r.chips.some((c) => c.startsWith(want))), JSON.stringify(r.chips));
       assert(!/fully working|authenticated successfully/i.test(r.text), "no all-green claim");
       return { chips: r.chips };
     });
@@ -299,44 +307,43 @@ try {
     return r;
   });
 
-  await check("Managed Agents has no flat settings form: every browser backend carries its own connector name on its card in Agent backends", async () => {
-    await go("Managed Agents");
-    const none = await withPage((p) => p.eval(`!document.querySelector('[data-form="managed.config"]')`));
-    assert(none, "the managed page has no managed.config form");
-    await go("Agent backends");
+  await check("Browser and Subagent show their sections and no flat settings form", async () => {
+    await navTo(ed, "browser");
+    await withPage((p) => waitUntil(p, `!!document.querySelector('main [role=tab]')`, 10000, "browser tabs"));
+    await navTo(ed, "subagent");
     return withPage(async (p) => {
-      await waitUntil(p, `document.body.innerText.includes('Connector name') || document.body.innerText.includes('No connector name is set yet')`, 15000, "a connector section on the backend cards");
-      const cards = await p.eval(`[...document.querySelectorAll('[data-slot="item-section"][aria-label="Connector"]')].length`);
-      assert(cards >= 2, `chatgpt-web and gemini-web each show a connector: ${cards}`);
-      return { cards };
+      await waitUntil(p, `!!document.querySelector('main [data-key="ui.subagent.tab:runs"]')`, 10000, "the Subagent sections");
+      const r = await p.eval(`({ tabs: [...document.querySelectorAll('main [data-key^="ui.subagent.tab:"]')].map((e) => e.dataset.key.split(':')[1]), forms: document.querySelectorAll('main [data-form]').length })`);
+      assert(r.tabs.join() === "runs,models,routing" && r.forms === 0, JSON.stringify(r));
+      return r;
     });
   });
 
-  await check("Browser and Agent backends pages carry their forms", async () => {
-    await go("Browser");
-    await withPage((p) => waitUntil(p, `!!document.querySelector('main [role=tab]')`, 10000, "browser tabs"));
-    await go("Agent backends");
-    await withPage((p) => waitUntil(p, `!!document.querySelector('[data-form="settings.providers"]')`, 10000, "account settings form"));
-    return true;
-  });
-
-  await check("keyboard: Tab reaches every control of a form in order, ending on Save and Cancel, with a visible focus ring", async () => {
+  await check("keyboard: Tab goes from the Save bar in the heading through the fields in order, with a visible focus ring", async () => {
     await go("Settings");
     return withPage(async (p) => {
-      await p.eval(`document.querySelector('${sel("settings.general", "approvals.timeoutSeconds")}').focus()`);
       await focusAndType(p, sel("settings.general", "approvals.timeoutSeconds"), "250");
-      const seen = [];
-      for (let i = 0; i < 4; i++) {
-        await press(p, "Tab", "Tab", 9);
-        // A redraw may land between the key press and the read; the ring must be there once the page has settled.
-        let at;
-        for (let k = 0; k < 4; k++) { at = await p.eval(`(() => { const e = document.activeElement; const s = getComputedStyle(e); return { key: e.getAttribute('data-key'), ring: (s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0) || s.boxShadow !== 'none' }; })()`); if (at.ring) break; await sleep(400); }
-        seen.push(at);
-      }
-      assert(seen.some((s) => s.key === "field:settings.general:ast.downloadGrammars") && seen.some((s) => s.key === "save:settings.general"), JSON.stringify(seen));
-      assert(seen.every((s) => s.ring), "every focused control shows a ring: " + JSON.stringify(seen));
+      const walk = async (steps) => {
+        const seen = [];
+        for (let i = 0; i < steps; i++) {
+          await press(p, "Tab", "Tab", 9);
+          // A redraw may land between the key press and the read; the ring must be there once the page has settled.
+          let at;
+          for (let k = 0; k < 4; k++) { at = await p.eval(FOCUS); if (at && at.problems.length === 0) break; await sleep(400); }
+          seen.push({ key: await p.eval("document.activeElement.getAttribute('data-key')"), problems: at?.problems ?? ["the focus left the page"] });
+        }
+        return seen;
+      };
+      const fields = await walk(10);
+      await p.eval(`document.querySelector('[data-key="cancel:settings.general"]').focus()`);
+      const bar = await walk(1);
+      const order = fields.map((s) => s.key).filter((k) => k?.startsWith("field:")).map((k) => k.split(":")[2]);
+      assert(order.join().startsWith("approvals.notifyWhenUnfocused,telemetry.enabled,ast.downloadGrammars"), `the order of the fields: ${JSON.stringify(fields)}`);
+      assert(bar[0].key === "save:settings.general", `Save follows Cancel: ${JSON.stringify(bar)}`);
+      const unseen = [...fields, ...bar].flatMap((s) => s.problems);
+      assert(unseen.length === 0, unseen.join("; "));
       await p.eval(`document.querySelector('[data-key="cancel:settings.general"]').click()`);
-      return seen.map((s) => s.key);
+      return { order };
     });
   });
 
@@ -345,13 +352,15 @@ try {
     for (const [route, label] of [["settings", "Settings"], ["named", "Connections"]]) {
       await go(label);
       if (route === "named") await tab("Cloudflare Named");
-      for (const width of [1440, 520]) {
-        await resize(ed, width, 900);
+      // Save is offered once something changed.
+      else await withPage((p) => focusAndType(p, sel("settings.general", "approvals.timeoutSeconds"), "250"));
+      for (const width of [1440, 640]) {
+        await setPageWidth(ed, width);
         await sleep(800);
         await check(`${theme} ${route} at ${width}px: no horizontal overflow, the main action reachable`, async () => {
           const r = await withPage((p) => p.eval(`(() => {
             const de = document.documentElement;
-            const btn = document.querySelector(${JSON.stringify(route === "named" ? '[data-key="ui.named.edit:"]' : '[data-key^="save:"]')});
+            const btn = document.querySelector(${JSON.stringify(route === "named" ? '[data-key^="ui.named.edit:"]' : '[data-key^="save:"]')});
             const br = btn ? btn.getBoundingClientRect() : null;
             return { overflow: de.scrollWidth - de.clientWidth, save: !!btn, saveInside: br ? br.right <= de.clientWidth + 1 && br.left >= 0 : false, w: de.clientWidth };
           })()`));
@@ -361,7 +370,8 @@ try {
           return r;
         });
       }
-      await resize(ed, 1440, 900);
+      await clearWebviewSize(ed);
+      if (route === "settings") await withPage((p) => p.eval(`document.querySelector('[data-key="cancel:settings.general"]').click()`));
     }
   }
   await setTheme(ed, "dark");

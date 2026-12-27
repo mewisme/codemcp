@@ -1,20 +1,75 @@
-// Shared state fixtures for the visual scripts: parts of the shown state that cannot be reached on demand (an account, a failing
+// Shared state fixtures for the visual scripts: parts of the shown state that cannot be reached on demand (a failed run, a failing
 // machine, a long call history). They are passed to harness.setFixture and go through the same rendering code as real data.
 import planData from "./plans-fixture.json" with { type: "json" };
 
 export const NOW = Date.now();
-export const agents = [
-  { agentId: "task-a1", state: "needs_user_action", provider: "chatgpt-web", promptPreview: "Summarise the open pull requests and list anything blocking the release", createdAtUnixMs: NOW - 540_000, updatedAtUnixMs: NOW - 120_000, attempt: 1 },
-  { agentId: "task-a2", state: "needs_user_action", provider: "chatgpt-web", promptPreview: "Review the retry logic in the sync client", chatMode: "temporary-chat-unpersonalized", createdAtUnixMs: NOW - 900_000, updatedAtUnixMs: NOW - 300_000, attempt: 1 },
-  { agentId: "task-a3", state: "awaiting_login", provider: "chatgpt-web", promptPreview: "Draft release notes from the changelog", createdAtUnixMs: NOW - 60_000, updatedAtUnixMs: NOW - 60_000, attempt: 1 },
-  { agentId: "task-a4", state: "completed", provider: "chatgpt-web", promptPreview: "Explain the failing integration test", chatMode: "temporary-chat-unpersonalized", resultJson: { summary: "x" }, result: "x", createdAtUnixMs: NOW - 7_200_000, updatedAtUnixMs: NOW - 3_600_000, attempt: 1 },
-  { agentId: "task-a5", state: "provider_blocked", provider: "chatgpt-web", promptPreview: "Run this unattended every night", automation: "unattended", createdAtUnixMs: NOW - 86_400_000, updatedAtUnixMs: NOW - 86_400_000, attempt: 1 },
-  { agentId: "task-a6", state: "interrupted", provider: "chatgpt-web", promptPreview: "Compare the two caching strategies", resumable: true, createdAtUnixMs: NOW - 172_800_000, updatedAtUnixMs: NOW - 172_000_000, attempt: 2 },
-];
-export const prov = (id, name, status, extra = {}) => ({ id, name, chat: id !== "gemini-web", status, lastVerifiedAt: null, privacyMode: id === "chatgpt-web" ? "temporary-chat-unpersonalized" : "none", ttlMs: 3_600_000, ...extra });
 export const tcall = (i) => { const tool = ["read_file", "search_text", "run_command", "edit_file", "git_status"][i % 5]; const status = i === 2 ? "denied" : i === 7 ? "failed" : "completed"; return { firstSeq: 100 - i, spanId: `sp-${String(i).padStart(32, "0")}`, traceId: "tr-fx", parentOperationId: null, operationId: status === "denied" ? null : `op-${i}`, tool, category: ["read", "read", "execute", "write", "read"][i % 5], principal: ["chatgpt-connector", "claude-desktop"][i % 2], clientName: null, ingress: "local-http", workspace: status === "denied" ? null : "ws-fx", generation: 1, agentId: null, attempt: null, startedMs: NOW - i * 45_000, finishedMs: NOW - i * 45_000 + 120, status, outcome: status === "completed" ? "ok" : status === "denied" ? "ApprovalDenied" : "Conflict", approval: i % 5 === 2 || i % 5 === 3 ? "once" : "none", mode: null, durationMs: 120 + i * 7, summary: tool, input: { state: "redacted", bytes: 80 }, output: { state: status === "denied" ? "not_applicable" : "captured", bytes: 900 }, delivery: "not_tracked", lastSeq: 120 - i, epoch: 1 }; };
 export const trace = { stream: "live", paused: false, newCount: 0, scope: "workspace", text: "", status: "all", rows: Array.from({ length: 14 }, (_, i) => tcall(i)), total: 14, counts: { all: 14, running: 0, failed: 1, denied: 1 }, hasMore: false, loaded: true, tab: "overview", excerpts: {}, health: { available: true, state: "ok", calls: 14, events: 42, indexBytes: 65536, payloadBytes: 40960, policy: { mode: "safe_full", debugExpiresMs: null, ttlDays: 30, maxBytes: 268435456, maxCalls: 50000, maxPayloadBytes: 262144 } } };
-export const fx = { agents, accounts: [prov("chatgpt-web", "ChatGPT Web", "connected_verified", { lastVerifiedAt: NOW - 600_000 }), prov("gemini-web", "Gemini Web", "not_connected")] };
+
+// ---- subagent runs and model endpoints: the parsed shapes of src/ui/subagent.ts and src/ui/model-api.ts ----------------------
+const BUDGET = { maxTurns: 30, maxToolCalls: 100, maxTokens: 1_000_000, maxWallSeconds: 1200 };
+export const runId = (i) => `sub-${String(i + 1).padStart(32, "0")}`;
+const RUN_ROUTE = { endpoint: "fixture-anthropic", account: "main", model: "fixture-model-a", effort: "high" };
+const mkRun = (i, state, title, extra = {}) => {
+  const createdAtMs = NOW - (i + 1) * 7 * 60_000;
+  const started = state !== "queued";
+  return {
+    runId: runId(i), title, state, principal: ["chatgpt-connector", "claude-desktop", "cursor-agent"][i % 3], workload: ["coding", "light", "reasoning", "multimodal"][i % 4], scopes: i % 3 === 1 ? ["read", "write"] : ["read"],
+    route: started ? RUN_ROUTE : null, budget: BUDGET,
+    usage: started ? { requests: 3 + i, inputTokens: 18_400 + i * 2_100, outputTokens: 2_300 + i * 90, cacheReadTokens: 9_000, cacheWriteTokens: 0, reasoningTokens: 640, toolCalls: 5 + i * 2 } : { requests: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, toolCalls: 0 },
+    progress: "", reason: "", createdAtMs, startedAtMs: started ? createdAtMs + 4_000 : null, finishedAtMs: state === "queued" || state === "running" ? null : createdAtMs + 95_000, ...extra,
+  };
+};
+/** One run in every state, an approval waiting for the second one (see richGatewayApprovals), and titles that must wrap or are missing. */
+export const richRuns = {
+  runs: [
+    mkRun(0, "running", "Review the retry logic in the sync client", { progress: "Reading retry.ts and its two callers" }),
+    mkRun(1, "running", "Cập nhật tài liệu hướng dẫn cài đặt, giữ nguyên các mục “Fixed” và “Security”"),
+    mkRun(2, "queued", "Compare the two caching strategies"),
+    mkRun(3, "completed", "List what blocks the release"),
+    mkRun(4, "failed", "Triage the flaky macOS test and propose the smallest fix, with the file and line", { reason: "provider_auth" }),
+    mkRun(5, "failed", "Summarise every module of the repository", { reason: "budget_exhausted" }),
+    mkRun(6, "cancelled", "Draft release notes", { reason: "cancelled" }),
+    mkRun(7, "interrupted", "Rename the config loader", { reason: "workspace_changed" }),
+    mkRun(8, "unknown", "Apply the formatter to the generated files", { reason: "tool_fate_unknown" }),
+    mkRun(9, "completed", ""),
+  ],
+  dropped: 0,
+};
+/** The details of one run; `text` is what a model would have reported. */
+export const runDetail = (run, text = null) => ({
+  ...run, result: text === null ? null : { text, truncated: false }, detail: run.state === "failed" ? "The provider refused the key (401)." : "",
+  events: [{ atMs: run.createdAtMs, kind: "queued", note: "" }, ...(run.startedAtMs === null ? [] : [{ atMs: run.startedAtMs, kind: "started", note: "fixture-anthropic / fixture-model-a" }, { atMs: run.startedAtMs + 20_000, kind: "tool_call", note: "read_file" }])],
+});
+/** `subagent.status` as the page gets it. */
+export const subagentStatus = (readiness, extra = {}) => ({
+  enabled: readiness !== "off" && readiness !== "fault", fault: null, readiness, running: 0, queued: 0, maxQueued: 16,
+  limits: { budget: { maxTurns: 500, maxToolCalls: 2000, maxTokens: 50_000_000, maxWallSeconds: 21_600 }, maxRunning: 4 }, ...extra,
+  config: { enabled: readiness !== "off" && readiness !== "fault", scopeCeiling: ["read"], budget: BUDGET, maxRunning: 4, pathDeny: [], ...extra.config },
+});
+export const richSubagent = subagentStatus("ready", { running: 2, queued: 1, config: { scopeCeiling: ["read", "write"], pathDeny: ["secrets/**", "**/.env*"] } });
+
+const discovery = (state, extra = {}) => ({ state, fetchedAtMs: state === "never" ? null : NOW - 40 * 60_000, expiresAtMs: null, refreshing: false, errorClass: "", message: "", modelCount: state === "never" ? null : 2, ...extra });
+const account = (label, state, extra = {}) => ({ label, maxConcurrent: 2, hasKey: true, health: { state, untilMs: null, reason: "", inFlight: 0 }, discovery: discovery("fresh"), ...extra });
+const model = (id, extra = {}) => ({ id, source: "discovered", contextWindow: 200_000, maxOutput: 64_000, capabilities: { tools: true, images: true, thinking: true }, effort: { support: "levels", levels: ["low", "medium", "high"], from: "provider" }, accounts: ["main"], ...extra });
+const endpoint = (id, label, state, extra = {}) => ({ id, revision: "r1", creationId: `c-${id}`, label, family: "anthropic", baseUrl: `https://${id}.example.invalid/v1`, anthropicVersion: "2023-06-01", template: null, state, headers: [], accounts: [], models: [], timeoutMs: 120_000, ...extra });
+const routes = (coding = []) => ({ light: [], coding, reasoning: [], multimodal: [] });
+/** `model.endpoint.list` with nothing configured. */
+export const noEndpoints = { endpoints: [], templates: [], routing: { revision: 0, maxRefs: 8, workloads: routes(), defaultEffortIncompatible: [] }, workloads: routes(), defaultEffort: null, fault: null };
+export const richEndpoints = {
+  ...noEndpoints, defaultEffort: "medium",
+  endpoints: [
+    endpoint("fixture-anthropic", "Fixture Anthropic", "ready", { headers: [{ name: "x-team", hasSecret: true }], accounts: [account("main", "healthy", { health: { state: "healthy", untilMs: null, reason: "", inFlight: 1 } }), account("spare", "cooling", { health: { state: "cooling", untilMs: NOW + 90_000, reason: "", inFlight: 0 } })], models: [model("fixture-model-a"), model("fixture-model-with-a-rather-long-identifier-2028-12", { source: "manual", contextWindow: null, maxOutput: null, capabilities: { tools: null, images: null, thinking: null }, effort: { support: "unknown", levels: [], from: null } })] }),
+    endpoint("fixture-openai", "Cổng OpenAI thử nghiệm (nội bộ)", "delivered", { family: "openai-chat", accounts: [account("main", "disabled", { health: { state: "disabled", untilMs: null, reason: "invalid key", inFlight: 0 }, discovery: discovery("failed", { errorClass: "auth", message: "invalid fixture key", modelCount: null }) })] }),
+    endpoint("fixture-nokey", "No key yet", "noKey", { family: "openai-responses", accounts: [account("main", "nokey", { hasKey: false, discovery: discovery("never") })] }),
+  ],
+  workloads: routes([{ endpoint: "fixture-anthropic", model: "fixture-model-a", effort: "high" }, { endpoint: "fixture-openai", model: "fixture-gone", effort: null }]),
+  routing: { revision: 3, maxRefs: 8, defaultEffortIncompatible: [], workloads: routes([
+    { endpoint: "fixture-anthropic", model: "fixture-model-a", effort: "high", effectiveEffort: "high", effortStatus: "ok", routeStatus: "ok" },
+    { endpoint: "fixture-openai", model: "fixture-gone", effort: null, effectiveEffort: null, effortStatus: "auto", routeStatus: "noAccess" },
+  ]) },
+};
+export const fx = { subagent: richSubagent, subagentRuns: richRuns };
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------
 // Rich fixtures: enough rows on every page for the tables to show sorting, filters, pages and row actions. Every list is built by a
@@ -30,7 +85,7 @@ const DAY = 86_400_000;
 const CALLERS = ["chatgpt-connector", "claude-desktop", "cursor-agent", "gemini-cli", "local-script", "Trợ lý mã nguồn (Claude)"];
 const TOOLS = [
   ["read_file", "read"], ["search_text", "read"], ["run_command", "execute"], ["edit_file", "write"], ["git_status", "read"], ["git_commit", "write"],
-  ["list_directory", "read"], ["run_tests", "execute"], ["browser_navigate", "network"], ["web_fetch", "network"], ["execute", "execute"], ["agent_spawn", "control"],
+  ["list_directory", "read"], ["run_tests", "execute"], ["browser_navigate", "network"], ["web_fetch", "network"], ["execute", "execute"], ["subagent_start", "control"],
 ];
 const SUMMARIES = [
   "read src/ui/presentation/pages.ts",
@@ -44,7 +99,7 @@ const SUMMARIES = [
   "navigate https://example.com/docs/getting-started",
   "fetch https://example.org/changelog.json",
   "tính tổng số dòng trong thư mục tests/",
-  "start chat task: kiểm tra lại logic thử lại trong ứng dụng đồng bộ",
+  "start subagent run: kiểm tra lại logic thử lại trong ứng dụng đồng bộ",
 ];
 const STATUSES = ["completed", "completed", "completed", "completed", "failed", "completed", "denied", "completed", "cancelled", "completed", "completed", "unknown", "running"];
 const CAPTURE_IN = ["captured", "redacted", "captured", "omitted_sensitive", "captured", "disabled_by_policy"];
@@ -61,7 +116,7 @@ export const bigCall = (i) => {
   return {
     firstSeq: 900 - i, spanId: `sp-${pad(i, 32)}`, traceId: `tr-rich-${pad(i >> 3, 4)}`, parentOperationId: i % 9 === 3 ? `op-call-${pad(i + 1)}` : null,
     operationId: status === "denied" ? null : `op-call-${pad(i)}`, tool, category, principal: at(CALLERS, i * 3 + (i >> 1)), clientName: null, ingress: at(["local-http", "openai-tunnel", "cloudflare-named", "local"], i),
-    workspace: status === "denied" ? null : "ws-main", generation: 1, agentId: i % 11 === 4 ? `magent-${pad(i % 5 + 1, 4)}` : null, attempt: i % 11 === 4 ? 1 : null,
+    workspace: status === "denied" ? null : "ws-main", generation: 1, agentId: i % 11 === 4 ? runId(i % 5) : null, attempt: i % 11 === 4 ? 1 : null,
     startedMs, finishedMs: duration === null ? null : startedMs + duration, status, outcome,
     approval: category === "execute" || category === "write" ? at(["once", "session", "none"], i) : "none", mode: null, durationMs: duration,
     summary: at(SUMMARIES, i * 5 + (i >> 2)),
@@ -101,7 +156,7 @@ export const bigTraceSelected = (() => {
 })();
 
 // ---- operations and logs ---------------------------------------------------------------------------------------------------------------------
-const OP_KINDS = ["call", "process", "test", "debug", "browser", "chat_task", "managed_agent", "eval_kernel", "eval_cell", "asset"];
+const OP_KINDS = ["call", "process", "test", "debug", "browser", "subagent", "eval_kernel", "eval_cell", "asset"];
 const OP_STATES = ["running", "completed", "completed", "failed", "pending", "completed", "cancelled", "cancel_requested", "completed", "terminating", "unknown", "reconciled", "completed", "running"];
 const OP_SUMMARY = {
   call: ["read_file src/ui/models.ts", "edit_file crates/gateway/src/hub.rs", "git_status", "search_text “AccountRow”"],
@@ -109,8 +164,7 @@ const OP_SUMMARY = {
   test: ["vitest extensions/codemcp/test/presentation-store.test.ts", "cargo test -p codemcp-oauth"],
   debug: ["Debug session: attach to the gateway (port 9229)"],
   browser: ["Camoufox: https://example.com/login"],
-  chat_task: ["Tóm tắt các pull request đang mở và liệt kê điều gì chặn bản phát hành"],
-  managed_agent: ["Review the retry logic in the sync client and propose a fix"],
+  subagent: ["Tóm tắt các pull request đang mở và liệt kê điều gì chặn bản phát hành", "Review the retry logic in the sync client and propose a fix"],
   eval_kernel: ["Python kernel ek-0123456789abcdef"],
   eval_cell: ["import pandas as pd; df.describe()"],
   asset: ["Download bun 1.4.5 (windows-x64)"],
@@ -123,7 +177,7 @@ export const opView = (i) => {
   const durationMs = terminal ? 900 + ((i * 7919) % 400_000) : (NOW - startedAt);
   const list = OP_SUMMARY[kind];
   return {
-    id: `op-${kind.replace("_", "-")}-${pad(i)}`, kind, tool: kind === "call" ? at(["read_file", "edit_file", "git_status", "search_text"], i) : kind === "process" ? "run_command" : kind === "test" ? "run_tests" : kind,
+    id: `op-${kind.replace("_", "-")}-${pad(i)}`, kind, tool: kind === "call" ? at(["read_file", "edit_file", "git_status", "search_text"], i) : kind === "process" ? "run_command" : kind === "test" ? "run_tests" : kind === "subagent" ? "subagent_start" : kind,
     summary: at(list, i), principal: at(CALLERS, i + 1), ingress: at(["http", "openai-tunnel", "cloudflare-named", "cloudflare-quick", "local"], i), workspace: "ws-main", generation: 1,
     parentId: kind === "process" && i % 2 === 0 ? `op-call-${pad(i)}` : null, startedAt, updatedAt: startedAt + durationMs, durationMs, state,
     effectful: kind === "process" || kind === "call" && i % 4 === 1, blocking: !terminal && state !== "unknown" ? kind !== "browser" : state === "unknown",
@@ -157,36 +211,12 @@ export const richLogs = {
   }),
 };
 
-// ---- chat tasks, providers, browser ----------------------------------------------------------------------------------------------------------
-const AGENT_STATES = ["needs_user_action", "awaiting_login", "working", "completed", "provider_blocked", "interrupted", "queued", "failed", "idle", "uncertain", "cancelled", "starting", "needs_user_action", "completed"];
-const AGENT_PROMPTS = [
-  "Summarise the open pull requests and list anything blocking the release",
-  "Review the retry logic in the sync client",
-  "Soạn ghi chú phát hành từ changelog, giữ nguyên các mục “Fixed” và “Security”",
-  "Explain why integration-tests/visual/capture.mjs fails on the second theme and propose the smallest fix, including which file and which line to change",
-  "Compare the two caching strategies",
-  "Run this unattended every night",
-  "Dọn các nhánh đã gộp",
-];
-export const richAgents = Array.from({ length: 16 }, (_, i) => {
-  const state = at(AGENT_STATES, i);
-  return {
-    agentId: `task-${pad(i + 1)}`, state, provider: "chatgpt-web", promptPreview: at(AGENT_PROMPTS, i * 3 + (i >> 1)),
-    ...(i % 3 !== 1 ? { chatMode: "temporary-chat-unpersonalized" } : {}), ...(state === "completed" || state === "idle" ? { resultJson: { summary: "ok" }, result: "A short reply the person pasted back." } : {}),
-    ...(state === "interrupted" || state === "failed" || state === "uncertain" ? { resumable: true } : {}), ...(state === "failed" ? { error: "The chat page did not load within 60 s." } : {}), ...(i % 5 === 4 ? { parentId: "task-001" } : {}),
-    ...(state === "provider_blocked" ? { automation: "unattended" } : {}), createdAtUnixMs: NOW - (i + 1) * 40 * MIN, updatedAtUnixMs: NOW - (i + 1) * 17 * MIN, attempt: 1 + (i % 3 === 1 ? 1 : 0),
-  };
-});
-export const richAccounts = [
-  prov("chatgpt-web", "ChatGPT Web", "connected_verified", { lastVerifiedAt: NOW - 600_000, loginTabOpen: false }),
-  prov("gemini-web", "Gemini Web", "not_connected"),
-];
 // ---- approvals, permissions ------------------------------------------------------------------------------------------------------------------
 export const richApprovals = {
   pending: [{ tool: "run_command", principal: "cursor-agent", sinceUnixMs: NOW - 95_000 }, { tool: "edit_file", principal: "chatgpt-connector", sinceUnixMs: NOW - 40_000 }, { tool: "git_commit", principal: "Trợ lý mã nguồn (Claude)", sinceUnixMs: NOW - 12_000 }],
   history: Array.from({ length: 16 }, (_, i) => ({ atUnixMs: NOW - (i + 1) * 4 * MIN, tool: at(["run_command", "edit_file", "git_commit", "web_fetch", "browser_navigate"], i * 2), category: at(["execute", "write", "write", "network", "network"], i * 2), principal: at(CALLERS, i), result: at(["allowOnce", "allowSession", "deny", "expired", "refused", "allowOnce"], i) })),
 };
-export const richGatewayApprovals = Array.from({ length: 4 }, (_, i) => ({ approvalId: `ap-${pad(i + 1)}`, tool: at(["run_command", "edit_file", "git_commit", "web_fetch"], i), principal: at(CALLERS, i), ingress: at(["local-http", "openai-tunnel"], i), createdAt: NOW - (i + 1) * 20_000, expiresAt: NOW + 4 * MIN - i * 30_000 }));
+export const richGatewayApprovals = Array.from({ length: 4 }, (_, i) => ({ approvalId: `ap-${pad(i + 1)}`, tool: at(["run_command", "edit_file", "git_commit", "web_fetch"], i), principal: at(CALLERS, i), ingress: at(["local-http", "openai-tunnel"], i), createdAt: NOW - (i + 1) * 20_000, expiresAt: NOW + 4 * MIN - i * 30_000, ...(i === 1 ? { agentId: runId(1) } : {}) }));
 
 // ---- tools and data pages --------------------------------------------------------------------------------------------------------------------
 const MEM_TEXT = [
@@ -215,13 +245,13 @@ const FILES = [["src/ui/presentation/pages.ts", "modify", 18, 4], ["crates/gatew
 export const richChanges = {
   records: 38, trackedFiles: 21, trackedLines: 4_380,
   recent: Array.from({ length: 16 }, (_, i) => ({
-    id: `ch-${pad(i + 1)}`, operationId: `op-call-${pad(i)}`, tool: at(["edit_file", "write_file", "apply_patch", "rename_file"], i), at: NOW - (i + 1) * 6 * MIN, evidence: i % 4 === 3 ? "observed" : "verified", state: i % 7 === 6 ? "partial" : "applied", caller: at(CALLERS, i), ...(i % 5 === 2 ? { agentId: "magent-0002" } : {}),
+    id: `ch-${pad(i + 1)}`, operationId: `op-call-${pad(i)}`, tool: at(["edit_file", "write_file", "apply_patch", "rename_file"], i), at: NOW - (i + 1) * 6 * MIN, evidence: i % 4 === 3 ? "observed" : "verified", state: i % 7 === 6 ? "partial" : "applied", caller: at(CALLERS, i), ...(i % 5 === 2 ? { agentId: runId(1) } : {}),
     files: Array.from({ length: 1 + (i % 4) }, (_, k) => { const [path, kind, added, removed] = at(FILES, i + k * 2); return { root: 0, path, kind, added, removed, dirty: k === 0 && i % 3 === 0 ? true : false, saved: i % 3 !== 0, verified: i % 4 !== 3, tracked: k !== 1 }; }), ...(i % 6 === 5 ? { filesOmitted: 9 } : {}),
   })),
-  drafts: Array.from({ length: 4 }, (_, i) => ({ id: `dr-${pad(i + 1)}`, caller: at(CALLERS, i), agent: i === 2 ? { agentId: "magent-0002", attempt: 1 } : null, root: 0, expiresInMs: (40 - i * 9) * MIN, files: 5 + i, selectedFiles: i === 1 ? 0 : 3 + i, own: 6 + i, other: i, review: i % 2, unattributed: i === 3 ? 4 : 0 })),
+  drafts: Array.from({ length: 4 }, (_, i) => ({ id: `dr-${pad(i + 1)}`, caller: at(CALLERS, i), agent: i === 2 ? { agentId: runId(1), attempt: 1 } : null, root: 0, expiresInMs: (40 - i * 9) * MIN, files: 5 + i, selectedFiles: i === 1 ? 0 : 3 + i, own: 6 + i, other: i, review: i % 2, unattributed: i === 3 ? 4 : 0 })),
 };
 export const richWork = {
-  reviews: Array.from({ length: 5 }, (_, i) => ({ id: `rv-${pad(i + 1)}`, description: at(["Review of the grid toolbar change", "Static checks of the Telegram i18n catalog", "Xem lại thay đổi cấu hình OAuth trước khi phát hành"], i), head: `a1b2c3d${i}`, mode: i % 2 === 0 ? "static-only" : "agents", counts: { P0: i === 2 ? 1 : 0, P1: i % 3, P2: 2 + i, P3: 5 }, reviewers: { started: i % 2 === 0 ? 0 : 3, collected: i % 2 === 0 ? 0 : 2, failed: i === 3 ? 1 : 0 } })),
+  reviews: Array.from({ length: 5 }, (_, i) => ({ id: `rv-${pad(i + 1)}`, description: at(["Review of the grid toolbar change", "Static checks of the Telegram i18n catalog", "Xem lại thay đổi cấu hình OAuth trước khi phát hành"], i), head: `a1b2c3d${i}`, counts: { P0: i === 2 ? 1 : 0, P1: i % 3, P2: 2 + i, P3: 5 } })),
   experiments: Array.from({ length: 3 }, (_, i) => ({ id: `ex-${pad(i + 1)}`, name: at(["bundle size", "cold start", "table render"], i), metric: { name: at(["bytes", "ms", "ms"], i), direction: "min" }, baseSha: `0f1e2d3c${i}`, environment: { platform: "win32-x64", cpus: 16 }, labels: [{ label: "base", state: "measured", measured: 5, expected: 5, median: 1840 + i * 10, cv: 0.02, patchFiles: 0 }, { label: "candidate", state: i === 2 ? "running" : "measured", measured: i === 2 ? 2 : 5, expected: 5, median: i === 2 ? null : 1712 + i * 10, cv: 0.03, patchFiles: 4 }] })),
 };
 export const richCapabilities = {
@@ -233,7 +263,7 @@ export const richCapabilities = {
   parseCache: { hits: 4821, misses: 190, parses: 205, incremental: 61, evictions: 12, entries: 88, retainedBytes: 7_340_032 },
 };
 
-// ---- authentication, managed agents, runtimes ------------------------------------------------------------------------------------------------
+// ---- authentication, runtimes ------------------------------------------------------------------------------------------------
 export const richGrants = {
   grants: Array.from({ length: 12 }, (_, i) => ({
     id: `grant-${pad(i + 1)}`, clientId: i % 3 === 0 ? `https://client${i}.example.com/oauth/client-metadata` : `client-${pad(i)}`, clientDisplay: at(["Claude connector", "ChatGPT connector", "Trình khách thử nghiệm", "Cursor MCP", "Local script (dev)", "An unusually long client name that keeps going to see how a long title wraps in the list"], i),
@@ -241,35 +271,6 @@ export const richGrants = {
     expiresMs: i % 5 === 0 ? null : NOW + (30 - i) * DAY, status: i % 6 === 4 ? "revoked" : i % 6 === 5 ? "expired" : "active",
   })),
   total: 12, offset: 0, dropped: 0,
-};
-export const MANAGED_STATES_USED = ["working", "queued", "completed", "failed", "blocked", "completion_pending", "idle", "backoff", "cancelled", "interrupted"];
-export const richManagedAgents = (() => {
-  const mk = (i) => {
-    const state = at(MANAGED_STATES_USED, i);
-    const createdMs = NOW - (i + 1) * 25 * MIN;
-    return {
-      id: `magent-${pad(i + 1, 4)}`, parentId: i % 4 === 2 ? "magent-0001" : null, rootId: i % 4 === 2 ? "magent-0001" : `magent-${pad(i + 1, 4)}`, depth: i % 4 === 2 ? 1 : 0, backend: "chatgpt-web", state, attempt: 1 + (i % 2), turn: 1 + (i % 5), revision: 4 + i,
-      summary: at(["Review the retry logic in the sync client and propose a minimal fix", "Cập nhật tài liệu hướng dẫn cài đặt", "Triage the flaky macOS test", "Draft release notes"], i), scopes: at([["read"], ["read", "write"], ["read", "execute"]], i),
-      progress: { hasCheckpoint: i % 2 === 0, reasoning: ["Read the sync client", "Found two retry paths"] }, lastCompletedResponseMs: i % 3 === 1 ? null : NOW - (i + 1) * 4 * MIN, statusReason: state === "failed" ? "The chat page was closed." : state === "blocked" ? "Waiting for the provider to verify the sign-in." : "",
-      claimedVia: i % 3 === 1 ? null : { atMs: createdMs + 20_000, via: at(["openai-tunnel", "http"], i) }, lastVisibleReply: i % 2 === 0 ? { text: "I found the cause in retry.ts.", atMs: NOW - i * MIN } : null,
-      journal: { facts: 3, recent: [{ kind: "fact", text: "retry.ts retries on every status", attempt: 1, atMs: createdMs + 3 * MIN }] }, events: [{ atMs: createdMs, note: "queued" }, { atMs: createdMs + 20_000, note: "connected" }],
-      result: state === "completed" ? { turn: 2, status: "completed", summary: "Fixed", resultMarkdown: "The retry loop now stops after three tries.", provenance: "child-attested", attempt: 1, atMs: NOW - 3 * MIN } : null, resultHistory: [],
-      candidates: ["chatgpt-web", "gemini-web"], policySummary: "read, write", attempts: [{ attempt: 1, backend: "chatgpt-web", state, startedMs: createdMs, route: null, usage: null }],
-      createdMs, updatedMs: NOW - (i + 1) * 3 * MIN, lastActivityMs: NOW - (i + 1) * 2 * MIN,
-    };
-  };
-  const agents = Array.from({ length: 10 }, (_, i) => mk(i));
-  return { agents, total: 10, offset: 0, dropped: 0 };
-})();
-export const richManaged = {
-  enabled: true, ready: true, lastCheckedMs: NOW - 5 * MIN,
-  config: { enabled: true, connectorName: "CodeMCP", maxAgents: 4, responseGraceMs: 120_000, noCompletionGraceMs: 600_000, routingOrder: ["chatgpt-web", "gemini-web"], routingSpillover: true, claimGuard: true, pathDeny: [], fanoutMode: "auto" },
-  backends: [
-    { id: "chatgpt-web", family: "chatgpt", kind: "web", terms: { grade: "accepted", needsAcknowledge: false }, scopeCeiling: ["read", "write", "execute", "network"], enabled: true, ready: true, readiness: [{ id: "signedIn", ok: true, key: "web.signed_in_ok", params: {}, detail: "ChatGPT Web verified" }], lastCheckedMs: NOW - 5 * MIN, capacity: 2, running: 1, queued: 0, config: { connectorName: "CodeMCP", maxAgents: 2, maxModelTier: 3, maxEffort: "high" } },
-    { id: "gemini-web", family: "gemini", kind: "web", terms: { grade: "accepted", needsAcknowledge: false }, scopeCeiling: ["read"], enabled: false, ready: false, readiness: [{ id: "signedIn", ok: false, key: "web.signed_out", params: {}, detail: "Not signed in" }], lastCheckedMs: null, capacity: 1, running: 0, queued: 0, config: { connectorName: "", maxAgents: 1, maxModelTier: null, maxEffort: "medium" } },
-  ],
-  readiness: [{ id: "enabled", ok: true, detail: "" }, { id: "browser", ok: true, detail: "Camoufox" }, { id: "signedIn", ok: true, detail: "ChatGPT Web verified 10 min ago" }, { id: "connector", ok: true, detail: "" }, { id: "storage", ok: true, detail: "" }],
-  agents: { running: 3, queued: 1, total: 10 },
 };
 export const richKernels = [
   { kernelId: "ek-0123456789abcdef", runtime: "python", state: "running", persistent: true, ageMs: 540_000, idleMs: 0, cellRunning: true, queued: 1 },
@@ -283,13 +284,13 @@ export const richPending = [{ id: "bun", summary: "Checking for a newer bun", st
 // ---- Telegram --------------------------------------------------------------------------------------------------------------------------------
 const FEATURE_DEFS = [
   ["telegram.help", "basic", "/help", "safe"], ["telegram.me", "basic", "/me", "safe"], ["telegram.ping", "basic", "/ping", "safe"], ["telegram.notify", "basic", "/notify", "safe"], ["telegram.accounts", "basic", "/accounts", "sensitive"],
-  ["monitoring.status", "monitoring", "/status", "safe"], ["monitoring.workspace", "monitoring", "/workspace", "safe"], ["monitoring.agents", "monitoring", "/agents", "safe"], ["monitoring.operations", "monitoring", "/operations", "safe"],
+  ["monitoring.status", "monitoring", "/status", "safe"], ["monitoring.workspace", "monitoring", "/workspace", "safe"], ["monitoring.agents", "monitoring", "/subagents", "safe"], ["monitoring.operations", "monitoring", "/operations", "safe"],
   ["monitoring.connections", "monitoring", "/connections", "safe"], ["monitoring.recent", "monitoring", "/recent", "sensitive"], ["monitoring.usage", "monitoring", "/usage", "safe"], ["monitoring.health", "monitoring", "/health", "safe"],
-  ["monitoring.logs", "monitoring", "/logs", "sensitive"], ["monitoring.permissions", "monitoring", "/permissions", "safe"], ["monitoring.browser", "monitoring", "/browser", "safe"], ["monitoring.providers", "monitoring", "/providers", "safe"],
-  ["approvals.list", "monitoring", "/approvals", "sensitive"], ["operations.stop", "remote", "/stop", "effectful"], ["browser.control", "remote", "/browser_control", "effectful"], ["providers.control", "remote", "/providers_control", "effectful"],
-  ["workspace.release", "remote", "/release", "effectful"], ["approvals.decide", "remote", "/decide", "effectful"], ["agents.start", "future", "/agent", "effectful"], ["tools.execute", "future", "/run", "effectful"],
+  ["monitoring.logs", "monitoring", "/logs", "sensitive"], ["monitoring.permissions", "monitoring", "/permissions", "safe"], ["monitoring.browser", "monitoring", "/browser", "safe"],
+  ["approvals.list", "monitoring", "/approvals", "sensitive"], ["operations.stop", "remote", "/stop", "effectful"], ["browser.control", "remote", "/browser_control", "effectful"], ["agents.cancel", "remote", undefined, "effectful"],
+  ["workspace.release", "remote", "/release", "effectful"], ["approvals.decide", "remote", "/decide", "effectful"], ["agents.start", "future", undefined, "effectful"], ["tools.execute", "future", "/execute", "effectful"],
 ];
-const FEATURE_REASON = { "agents.start": "Starting an agent from a chat message needs an agent adapter that CodeMCP does not have.", "tools.execute": "Remote tool execution needs a full-subject review that a chat message cannot show." };
+const FEATURE_REASON = { "agents.start": "Starting a subagent needs a review of its full task that a chat message cannot show.", "tools.execute": "Remote tool execution needs a full-subject review that a chat message cannot show." };
 export const richTelegramFeatures = {
   features: FEATURE_DEFS.map(([id, group, command, risk], i) => ({ id, group, command, risk, supported: group !== "future", ...(group === "future" ? { unsupportedReason: FEATURE_REASON[id] } : {}), enabled: group !== "future" && (risk !== "effectful" || i % 2 === 0) })),
   roles: {
@@ -335,8 +336,8 @@ export const richTelegramPending = [
 
 /** Every list above in the UiState shape: the base for the whole capture, so every table shows rows. */
 export const rich = {
-  ...fx, ...planData, plans: planData.plans.map((p, i) => ({ ...p, updatedAtUnixMs: NOW - (i + 1) * 300_000 })), agents: richAgents, accounts: richAccounts, trace: bigTrace, operations: richOperations, logs: richLogs, approvals: richApprovals, gatewayApprovals: richGatewayApprovals,
-  memory: richMemory, skills: richSkills, changes: richChanges, work: richWork, capabilities: richCapabilities, oauthGrants: richGrants, managed: richManaged, managedAgents: richManagedAgents,
+  ...fx, ...planData, plans: planData.plans.map((p, i) => ({ ...p, updatedAtUnixMs: NOW - (i + 1) * 300_000 })), subagentRun: runDetail(richRuns.runs[0]), endpoints: richEndpoints, trace: bigTrace, operations: richOperations, logs: richLogs, approvals: richApprovals, gatewayApprovals: richGatewayApprovals,
+  memory: richMemory, skills: richSkills, changes: richChanges, work: richWork, capabilities: richCapabilities, oauthGrants: richGrants,
   telegram: richTelegram, telegramPending: richTelegramPending, telegramAccounts: richTelegramAccounts, telegramFeatures: richTelegramFeatures, telegramNotifications: richTelegramNotifications, telegramActivity: richTelegramActivity,
 };
 

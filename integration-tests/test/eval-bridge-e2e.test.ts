@@ -74,7 +74,7 @@ async function window(env: NodeJS.ProcessEnv): Promise<Win> {
   });
   cleanup.push(() => evalHost.dispose());
   const host = new WorkspaceHost({
-    identity: ID, native: { state: { state: "loaded", version: ID.componentVersion } }, now: () => Date.now(), files: nodeFileAccess(open), editor: fakeEditor(open), memory: () => undefined, agents: { open: () => undefined, fenceAll: () => undefined }, home: undefined, scratch: join(storage, "scratch"), eval: evalHost,
+    identity: ID, native: { state: { state: "loaded", version: ID.componentVersion } }, now: () => Date.now(), files: nodeFileAccess(open), editor: fakeEditor(open), memory: () => undefined, home: undefined, scratch: join(storage, "scratch"), eval: evalHost,
     facts: { remoteName: null, platform: process.platform, arch: process.arch, isTrusted: () => true, workspaceFolderCount: () => 1, workspaceRoots: () => [{ name: "bridge", uri: pathToFileURL(dir).toString(), scheme: "file", authority: "", index: 0 }] },
   });
   const id = "win-bridge";

@@ -3,7 +3,7 @@
 // usage: node integration-tests/visual/capture-shadcn.mjs [--out .local/capture-shadcn] [--version 1.149.1] [--only <prefix>] [--widths 1440,640,375,260]
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fx, NOW, rich, richKernels, richPending, bigTraceSelected, rtBase, bunReady } from "./fixtures.mjs";
+import { fx, noEndpoints, NOW, rich, subagentStatus, richKernels, richPending, bigTraceSelected, rtBase, bunReady } from "./fixtures.mjs";
 import { freePort, oauthClient, oauthSeed } from "./oauth-client.mjs";
 import { close, launch, mcp, navTo, openActivity, pageSession, resize, root, runCommand, screenshot, setFixture, setTheme, setWebviewSize, clearWebviewSize, sleep, vscodeExePath, webviewRect, ccPage, waitSidebar } from "./harness.mjs";
 
@@ -61,7 +61,7 @@ async function discover(ed) {
   for (const r of routes) {
     await navTo(ed, r, 900);
     const q = await ccPage(ed);
-    const t = await q.eval(`[...document.querySelectorAll('[data-key]')].map((e) => e.dataset.key).filter((k) => /^tab:/.test(k) || /^ui\\.(telegram|connections|auth)\\.tab:[a-z]+$/.test(k))`);
+    const t = await q.eval(`[...document.querySelectorAll('[data-key]')].map((e) => e.dataset.key).filter((k) => /^tab:/.test(k) || /^ui\\.(telegram|connections|auth|subagent)\\.tab:[a-z]+$/.test(k))`);
     q.close();
     if (t.length) tabs.push({ route: r, tabs: t });
   }
@@ -85,8 +85,8 @@ async function openAll(ed) {
 }
 
 // Pages that must show a grid, a table or a list with rows once the rich fixture is loaded. Others (forms, facts, About) are exempt.
-const ROWS_ROUTES = new Set(["operations", "permissions", "agents", "managed", "backends", "connections", "diagnostics", "runtimes", "tools.activity", "tools.reviews", "tools.changes", "tools.capabilities", "tools.skills", "tools.memory"]);
-const ROWS_TABS = new Set(["telegram-accounts", "telegram-features", "telegram-notifications", "telegram-activity", "telegram-pairing", "auth-clients", "tab-tools.reviews", "tab-tools.changes", "tab-tools.capabilities", "tab-tools.skills", "tab-tools.memory", "tab-tools.activity"]);
+const ROWS_ROUTES = new Set(["operations", "permissions", "subagent", "connections", "diagnostics", "runtimes", "tools.activity", "tools.reviews", "tools.changes", "tools.capabilities", "tools.skills", "tools.memory"]);
+const ROWS_TABS = new Set(["subagent-models", "subagent-routing", "telegram-accounts", "telegram-features", "telegram-notifications", "telegram-activity", "telegram-pairing", "auth-clients", "tab-tools.reviews", "tab-tools.changes", "tab-tools.capabilities", "tab-tools.skills", "tab-tools.memory", "tab-tools.activity"]);
 async function checkRows(ed, dir, label, expected) {
   if (!want(dir)) return;
   const p = await ccPage(ed);
@@ -193,15 +193,15 @@ async function controlCenter(ed, lang) {
 
   // states of the host's snapshot
   const states = {
-    "gateway-down": { snapshot: { link: { state: "failed", reason: "the gateway process exited (code 3)" } }, accounts: null, agents: null, agentsError: "this window is not attached to the gateway yet", info: null },
-    "workspace-blocked-browser-unsupported": { snapshot: { coordination: { state: "blocked", role: "nobody", holderLabel: null, generation: 3, blockedReason: "unfinishedWrite", youId: "x", windows: [] } }, agents: [], accounts: fx.accounts, browserHub: { profiles: [], sessions: [], limits: undefined, status: undefined, camoufox: { id: "camoufox", state: "unsupported", unsupportedReason: "no Camoufox build exists for this platform" } } },
+    "gateway-down": { snapshot: { link: { state: "failed", reason: "the gateway process exited (code 3)" } }, subagent: null, subagentRuns: null, subagentError: "this window is not attached to the gateway yet", info: null },
+    "workspace-blocked-browser-unsupported": { snapshot: { coordination: { state: "blocked", role: "nobody", holderLabel: null, generation: 3, blockedReason: "unfinishedWrite", youId: "x", windows: [] } }, browserHub: { profiles: [], sessions: [], limits: undefined, status: undefined, camoufox: { id: "camoufox", state: "unsupported", unsupportedReason: "no Camoufox build exists for this platform" } } },
     "connections-authfailed": { ...fx, snapshot: { openai: { enabled: true, tunnelId: "tun_demo", hasCredential: true, state: "authFailed", rejectedStatus: 401 }, cloudflare: { namedEnabled: false, hasNamedToken: true, named: { configured: false }, quick: { configured: true, state: "running", url: "https://random-words.trycloudflare.com" } } } },
-    "no-data": { agents: [], accounts: [], memory: [] },
+    "no-data": { subagent: subagentStatus("no_endpoint"), subagentRuns: { runs: [], dropped: 0 }, endpoints: noEndpoints, memory: [] },
     "runtimes-provisioning": { ...fx, runtimes: { ...rtBase, kernels: [], assets: [{ ...bunReady, state: "downloading", active: undefined, previous: undefined, provenance: undefined, installedCount: 0, progress: { phase: "downloading", receivedBytes: 31_000_000, totalBytes: 98_000_000, bytesPerSecond: 4_200_000 }, can: { retry: "busy", reinstall: "busy", cleanup: "busy" } }], runtimes: [rtBase.runtimes[0], { runtime: "bun", state: "provisioning", reason: "the JavaScript runtime is being installed" }], pending: [{ id: "bun", summary: "Installing bun", state: "running", startedAt: NOW - 8000 }] } },
     "runtimes-offline": { ...fx, runtimes: { ...rtBase, kernels: [], assets: [{ ...bunReady, state: "failed", offline: true, active: undefined, previous: undefined, provenance: undefined, installedCount: 0, error: { code: "network", message: "GitHub could not be reached" }, can: { retry: null, reinstall: null, cleanup: null } }], runtimes: [{ runtime: "python", state: "unavailable", reason: "no Python 3.9 or newer was found", retryable: true }, { runtime: "bun", state: "unavailable", reason: "the JavaScript runtime is not installed and could not be downloaded (offline?)", retryable: true }] } },
     "runtimes-no-host": { ...fx, runtimes: null, runtimesError: null },
   };
-  const homeOf = { "runtimes-provisioning": "runtimes", "runtimes-offline": "runtimes", "runtimes-no-host": "runtimes", "connections-authfailed": "connections", "workspace-blocked-browser-unsupported": "browser" };
+  const homeOf = { "runtimes-provisioning": "runtimes", "runtimes-offline": "runtimes", "runtimes-no-host": "runtimes", "no-data": "subagent", "connections-authfailed": "connections", "workspace-blocked-browser-unsupported": "browser" };
   for (const [name, patch] of Object.entries(states)) {
     await setFixture(ed, patch);
     for (const r of [...new Set([homeOf[name] ?? "overview", "overview"])].filter((x) => routes.includes(x))) {

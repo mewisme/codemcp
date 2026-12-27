@@ -91,14 +91,15 @@ export async function measure(ed) {
 }
 
 /**
- * Sizes the webview so that the page itself is \`width\` wide: the vertical scrollbar, when there is one, comes on top. (The
- * layout contract's widths are widths of the page, not of the viewport with its scrollbar.)
+ * Sizes the webview so that the page itself is \`width\` wide: the room of the vertical scrollbar comes on top. The page
+ * reserves it even when nothing scrolls (scrollbar-gutter), which \`clientWidth\` of the root does not tell, so the body is measured.
+ * (The layout contract's widths are widths of the page, not of the viewport with its scrollbar.)
  */
 export async function setPageWidth(ed, width) {
   await setWebviewSize(ed, width, HEIGHT);
   const p = await editorPage(ed);
   let bar;
-  try { bar = await p.eval(`innerWidth - document.documentElement.clientWidth`); } finally { p.close(); }
+  try { bar = await p.eval(`innerWidth - Math.round(document.body.getBoundingClientRect().width)`); } finally { p.close(); }
   if (bar > 0) await setWebviewSize(ed, width + bar, HEIGHT);
 }
 

@@ -33,7 +33,7 @@ export const ENTRIES = {
   // A keyless profile exists only for a custom gateway: made from the form itself, which also checks the hand-back.
   profile: { cmd: "CodeMCP: Add Model Endpoint", before: customProvider },
   model: { cmd: "CodeMCP: Add Model to an Endpoint", needs: ["profile"] },
-  routing: { cc: "backends", tab: ["presentation.backends_page.routing"], press: ["presentation.backends_page.edit_models"], needs: ["model"] },
+  routing: { cc: "subagent", tab: ["presentation.subagent_page.routing_and_limits"], press: ["presentation.model_api_page.edit_models"], needs: ["model"] },
   named: { cc: "connections", tab: ["presentation.connections_page.cloudflare_named"], press: ["presentation.connections_page.edit"] },
   "oauth-client": { cmd: "CodeMCP: Create OAuth Client for a Connector" },
   // Not registered in the host yet (panels.ts): left out of KINDS until it is wired.

@@ -14,8 +14,8 @@ const WORKERS = {
   connections: ["--only", "^connections/", "--passes", "shots,checks,overlays"],
   bearer: ["--only", "^authentication/", "--passes", "shots,checks,overlays"],
   settings: ["--only", "^settings/", "--passes", "shots,checks"],
-  rows: ["--only", "^(operations|agents|managed|permissions|plans|diagnostics|runtimes|tools\\.[a-z]+)/", "--passes", "shots,checks"],
-  integrations: ["--only", "^(backends|browser|telegram)/", "--passes", "shots,checks"],
+  rows: ["--only", "^(operations|permissions|plans|diagnostics|runtimes|tools\\.[a-z]+)/", "--passes", "shots,checks"],
+  integrations: ["--only", "^(subagent|browser|telegram)/", "--passes", "shots,checks"],
   chrome: ["--only", "^(sidebar|activity-panel|status-bar)/", "--passes", "sidebar,overlays,statusbar"],
 };
 

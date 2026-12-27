@@ -5,7 +5,7 @@ import { openTrigger, setWebviewSize, sleep } from "./harness.mjs";
 import { goto, inPage, press, section } from "./nav.mjs";
 import { capture, HEIGHT } from "./dr3-evidence.mjs";
 import { dialogText, typeInto as typeForm, withForm } from "./dr5-kit.mjs";
-import { assert, enter, escape, exists, focus, inForm, mainClass, pageDialog, pressForm, pressText, q, textOf, typeInto, waitForm, waitPage } from "./dr3-kit.mjs";
+import { assert, discardDraft, enter, escape, exists, focus, inForm, mainClass, pageDialog, pressForm, pressText, q, textOf, typeInto, waitForm, waitPage } from "./dr3-kit.mjs";
 import { filesHolding } from "./dr3-files.mjs";
 import { KEYS } from "./dr3-provider.mjs";
 
@@ -13,8 +13,8 @@ const NAV = (target) => `[data-key^="ui.endpoints.nav::${target}:"]`;
 const profileRows = `[...document.querySelectorAll('[data-key^="ui.endpoints.nav::open:"]')].map((e) => e.getAttribute('data-key').split(':')[3])`;
 
 async function endpointsTab(ed) {
-  await goto(ed, "backends");
-  assert(await section(ed, "endpoints"), "no Model endpoints tab");
+  await goto(ed, "subagent");
+  assert(await section(ed, "models"), "no Models & Providers section");
 }
 
 /** Focuses a field, selects what it holds and types over it. */
@@ -37,17 +37,20 @@ async function choose(ed, selector, words) {
 async function addProfile(ed, evidence, meta, { gateway, url, family, profile, key }) {
   await endpointsTab(ed);
   assert(await press(ed, NAV("templates")), "no Manage providers action");
-  assert(await press(ed, '[data-key^="backends.template.add:"]'), "no Add gateway action");
+  assert(await press(ed, '[data-key^="models.template.add:"]'), "no Add gateway action");
   await waitForm(ed, '[data-key="gateway:label"]');
   await typeForm(ed, '[data-key="gateway:label"]', gateway);
   await typeForm(ed, '[data-key="gateway:baseUrl"]', url);
   await choose(ed, '[data-key="gateway:family"]', family);
   assert(await pressForm(ed, '[data-key="editor:submit"]', { wait: 1500 }), "no Save gateway");
-  assert(await press(ed, '[data-key^="backends.endpoint.addFrom:"]'), "no Create profile from the gateway");
+  assert(await press(ed, '[data-key^="models.endpoint.addFrom:"]'), "no Create profile from the gateway");
   await waitForm(ed, '[data-key="profile:name"]');
   await typeForm(ed, '[data-key="profile:name"]', profile);
   await evidence.shot(ed, { ...meta, surface: "endpoint-create", state: `form-${profile}`, width: 1440 });
   assert(await pressForm(ed, '[data-key="editor:submit"]'), "no Create button");
+  // A gateway of one's own may need no key, so the form asks first; the first choice is to enter one.
+  await waitForm(ed, '[role="dialog"] [role="radio"]');
+  await inForm(ed, `(() => { const d = document.querySelector('[role="dialog"]'); d.querySelector('[role="radio"]').click(); setTimeout(() => [...d.querySelectorAll("button:not([role])")].at(-1).click(), 200); return true; })()`);
   await waitForm(ed, '[role="dialog"] input[type="password"]');
   await typeForm(ed, '[role="dialog"] input', key);
   await enter(ed);
@@ -68,7 +71,7 @@ async function refusedKeyDialog(ed, evidence, meta) {
 async function openProfile(ed, label) {
   await endpointsTab(ed);
   assert(await pressText(ed, '[data-key^="ui.endpoints.nav::open:"]', new RegExp(label)), `no profile ${label} in the list`);
-  return inPage(ed, `document.querySelector('[data-key^="backends.endpoint.discover::"]')?.getAttribute('data-key').split(':')[2] ?? ''`);
+  return inPage(ed, `document.querySelector('[data-key^="models.endpoint.discover::"]')?.getAttribute('data-key').split(':')[2] ?? ''`);
 }
 
 export async function populateEndpoints(ed, evidence, meta, provider) {
@@ -79,16 +82,17 @@ export async function populateEndpoints(ed, evidence, meta, provider) {
   };
   await setWebviewSize(ed, 1440, HEIGHT);
 
-  await step("empty backends row offers a first profile", async () => {
-    await goto(ed, "backends");
-    await section(ed, "backends");
-    evidence.check("add profile from the Model API row", (await exists(ed, '[data-key^="backends.endpoint.addForBackend:"]')) ? [] : ["no create button on the unconfigured row"], meta);
+  await step("without an endpoint the page asks for one", async () => {
+    await goto(ed, "subagent");
+    await section(ed, "runs");
+    evidence.check("Runs offers to add an endpoint", (await exists(ed, '[data-key^="models.endpoint.add:"]')) ? [] : ["no Add model endpoint action"], meta);
+    evidence.check("Runs lists no run", (await exists(ed, '[data-key^="ui.subagent.run:"]')) ? ["a run is listed"] : [], meta);
   });
 
   await step("built-in preset needs a key and cancel leaves nothing", async () => {
     await endpointsTab(ed);
     const before = await inPage(ed, profileRows);
-    assert(await press(ed, '[data-key^="backends.endpoint.add:"]'), "no Add profile");
+    assert(await press(ed, '[data-key^="models.endpoint.add:"]'), "no Add profile");
     await waitForm(ed, '[data-key="profile:name"]');
     await choose(ed, '[data-key="profile:provider"]', /anthropic/i);
     await typeForm(ed, '[data-key="profile:name"]', "Never saved");
@@ -99,8 +103,7 @@ export async function populateEndpoints(ed, evidence, meta, provider) {
     await sleep(500);
     evidence.check("no profile without a key", (await inForm(ed, `!!document.querySelector('[role="dialog"] input')`)) ? [] : ["an empty key was accepted"], meta);
     await escape(ed);
-    assert(await pressForm(ed, '[data-key="editor:discard"]'), "no Discard");
-    assert(await pressForm(ed, '[data-key="editor:close"]', { wait: 1200 }), "no Close");
+    await discardDraft(ed);
     await endpointsTab(ed);
     evidence.check("cancel leaves no profile", (await inPage(ed, profileRows)).join() === before.join() ? [] : ["a profile appeared"], meta);
   });
@@ -135,7 +138,7 @@ export async function populateEndpoints(ed, evidence, meta, provider) {
   await step("delete shows the impact and cancel keeps the profile", async () => {
     await endpointsTab(ed);
     const id = await openProfile(ed, "Fixture OpenAI");
-    assert(await press(ed, `[data-key^="backends.endpoint.remove::${id}:"]`, { wait: 1500 }), "no Delete profile");
+    assert(await press(ed, `[data-key^="models.endpoint.remove::${id}:"]`, { wait: 1500 }), "no Delete profile");
     const words = await pageDialog(ed);
     evidence.check("delete states the impact", /account|key|tài khoản|khóa/i.test(words) ? [] : [words.slice(0, 200)], meta);
     await capture(ed, evidence, { ...meta, surface: "endpoint", state: "delete-confirm" }, 1440);
@@ -144,12 +147,11 @@ export async function populateEndpoints(ed, evidence, meta, provider) {
     evidence.check("cancel keeps the profile", /Fixture OpenAI/.test(await textOf(ed, "main")) ? [] : ["the profile is gone"], meta);
   });
 
-  await step("Model API row links to its profiles", async () => {
-    await goto(ed, "backends");
-    await section(ed, "backends");
-    await capture(ed, evidence, { ...meta, surface: "backends", state: "configured" }, 1440);
-    assert(await press(ed, NAV("from:model-api:list")), "no Model endpoints link on the row");
-    evidence.check("row link opens the endpoints", (await mainClass(ed)).includes("page-backends") && /Fixture Anthropic/.test(await textOf(ed, "main")) ? [] : ["not on the endpoint list"], meta);
+  await step("Models & Providers links to Routing & Limits", async () => {
+    await endpointsTab(ed);
+    await capture(ed, evidence, { ...meta, surface: "subagent", state: "models-configured" }, 1440);
+    assert(await press(ed, NAV("routing")), "no Configure routing link");
+    evidence.check("the link opens the routing section", (await mainClass(ed)).includes("page-subagent") && (await exists(ed, '[data-key^="ui.editor.routing::coding:"]')) ? [] : ["not on the routing section"], meta);
   });
 
   evidence.check("keys not in the gateway state", [KEYS.good, KEYS.other, KEYS.bad].flatMap((k) => filesHolding(join(ed.work, "state"), k).map((f) => `key in ${f.slice(ed.work.length)}`)), meta);

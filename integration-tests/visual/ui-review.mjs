@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { ccPage, clearWebviewSize, close, evaluate, key, launch, openTrigger, openActivity, pageSession, root, runCommand, screenshot, setFixture, setSidebarWidth, setTheme, setWebviewSize, sleep, vscodeExePath, webviewRect } from "./harness.mjs";
-import { bunReady, fx, NOW, rich, richKernels, richPending, rtBase } from "./fixtures.mjs";
+import { bunReady, fx, noEndpoints, NOW, rich, richKernels, richPending, rtBase, subagentStatus } from "./fixtures.mjs";
 import { CSP, GEOMETRY } from "./checks.mjs";
 import { GROUP, goto as gotoRoute, inPage as inPageOf, press as pressOn, sectionTabs as sectionTabsOf, settle } from "./nav.mjs";
 
@@ -35,7 +35,7 @@ manifest.skipped ??= [];
 const fail = (what, error) => { console.log("FAIL", what, String(error?.message ?? error)); manifest.failures.push({ what, error: String(error?.message ?? error) }); };
 const save = () => { mkdirSync(OUT, { recursive: true }); writeFileSync(manifestPath, JSON.stringify(manifest, null, 1)); };
 
-const BOARD = { overview: 1, connections: 2, agents: 3, operations: 4, runtimes: 5, backends: 6, settings: 7, permissions: 8, browser: 9, telegram: 10, diagnostics: 11, "tools.activity": 12, plans: 13, authentication: 14, approval: 15, about: 16, whatsNew: 17, viewer: 18 };
+const BOARD = { overview: 1, connections: 2, subagent: 3, operations: 4, runtimes: 5, settings: 7, permissions: 8, browser: 9, telegram: 10, diagnostics: 11, "tools.activity": 12, plans: 13, authentication: 14, approval: 15, about: 16, whatsNew: 17, viewer: 18 };
 const ROUTES = Object.keys(GROUP);
 const slug = (s) => String(s).replace(/[^A-Za-z0-9.-]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "default";
 
@@ -130,10 +130,10 @@ async function routePass(state, routes = ROUTES) {
 
 const base = { ...rich, runtimes: { ...rtBase, kernels: richKernels, pending: richPending } };
 const STATES = {
-  "gateway-down": { routes: ["overview", "diagnostics", "operations"], fixture: { snapshot: { link: { state: "failed", reason: "the gateway process exited (code 3)" } }, accounts: null, agents: null, agentsError: "this window is not attached to the gateway yet", info: null } },
-  "blocked-unsupported": { routes: ["overview", "browser"], fixture: { snapshot: { coordination: { state: "blocked", role: "nobody", holderLabel: null, generation: 3, blockedReason: "unfinishedWrite", youId: "x", windows: [] } }, agents: [], accounts: fx.accounts, browserHub: { profiles: [], sessions: [], limits: undefined, status: undefined, camoufox: { id: "camoufox", state: "unsupported", unsupportedReason: "no Camoufox build exists for this platform" } } } },
+  "gateway-down": { routes: ["overview", "diagnostics", "operations"], fixture: { snapshot: { link: { state: "failed", reason: "the gateway process exited (code 3)" } }, subagent: null, subagentRuns: null, subagentError: "this window is not attached to the gateway yet", info: null } },
+  "blocked-unsupported": { routes: ["overview", "browser"], fixture: { snapshot: { coordination: { state: "blocked", role: "nobody", holderLabel: null, generation: 3, blockedReason: "unfinishedWrite", youId: "x", windows: [] } }, browserHub: { profiles: [], sessions: [], limits: undefined, status: undefined, camoufox: { id: "camoufox", state: "unsupported", unsupportedReason: "no Camoufox build exists for this platform" } } } },
   "tunnel-authfailed": { routes: ["connections", "overview"], fixture: { ...fx, snapshot: { openai: { enabled: true, tunnelId: "tun_demo", hasCredential: true, state: "authFailed", rejectedStatus: 401 }, cloudflare: { namedEnabled: false, hasNamedToken: true, named: { configured: false }, quick: { configured: true, state: "starting" } } } } },
-  empty: { routes: ["overview", "agents", "managed", "operations", "tools.memory", "tools.skills", "plans", "browser"], fixture: { agents: [], accounts: [], memory: [], plans: [], managedAgents: { agents: [], total: 0 }, skills: { list: [], problems: [] } } },
+  empty: { routes: ["overview", "subagent", "operations", "tools.memory", "tools.skills", "plans", "browser"], fixture: { subagent: subagentStatus("no_endpoint"), subagentRuns: { runs: [], dropped: 0 }, endpoints: noEndpoints, memory: [], plans: [], skills: { list: [], problems: [] } } },
   "runtimes-downloading": { routes: ["runtimes"], fixture: { ...fx, runtimes: { ...rtBase, kernels: [], assets: [{ ...bunReady, state: "downloading", active: undefined, previous: undefined, provenance: undefined, installedCount: 0, progress: { phase: "downloading", receivedBytes: 31_000_000, totalBytes: 98_000_000, bytesPerSecond: 4_200_000 }, can: { retry: "busy", reinstall: "busy", cleanup: "busy" } }], runtimes: [rtBase.runtimes[0], { runtime: "bun", state: "provisioning", reason: "the JavaScript runtime is being installed" }], pending: [{ id: "bun", summary: "Installing bun", state: "running", startedAt: NOW - 8000 }] } } },
   "runtimes-offline": { routes: ["runtimes"], fixture: { ...fx, runtimes: { ...rtBase, kernels: [], assets: [{ ...bunReady, state: "failed", offline: true, active: undefined, previous: undefined, provenance: undefined, installedCount: 0, error: { code: "network", message: "GitHub could not be reached" }, can: { retry: null, reinstall: null, cleanup: null } }], runtimes: [{ runtime: "python", state: "unavailable", reason: "no Python 3.9 or newer was found", retryable: true }, { runtime: "bun", state: "unavailable", reason: "the JavaScript runtime is not installed and could not be downloaded (offline?)", retryable: true }] } } },
 };
@@ -232,7 +232,7 @@ async function reviewPass() {
   }
 }
 
-const NARROW = [["overview"], ["operations"], ["agents"], ["settings"], ["authentication"], ["permissions"], ["diagnostics"], ["connections"], ["runtimes", "kernels"], ["tools.activity"], ["browser", "profiles"], ["telegram", "accounts"], ["telegram", "notifications"], ["backends", "endpoints"], ["plans"]];
+const NARROW = [["overview"], ["operations"], ["subagent", "runs"], ["subagent", "models"], ["subagent", "routing"], ["settings"], ["authentication"], ["permissions"], ["diagnostics"], ["connections"], ["runtimes", "kernels"], ["tools.activity"], ["browser", "profiles"], ["telegram", "accounts"], ["telegram", "notifications"], ["plans"]];
 
 async function narrowPass(widths) {
   for (const [route, tab] of NARROW) {
@@ -298,7 +298,7 @@ async function behaviourPass() {
 async function widthPass() {
   for (const [w, h] of [[639, 700], [640, 700], [860, 700], [1440, 800], [850, 668]]) {
     await setWebviewSize(ed, w, h);
-    for (const route of ["overview", "agents", "operations", "connections", "settings", "permissions", "runtimes"]) {
+    for (const route of ["overview", "subagent", "operations", "connections", "settings", "permissions", "runtimes"]) {
       const tag = `width ${w} ${route} ${ctx.theme} ${ctx.locale}`;
       if (ONLY && !ONLY.test(tag)) continue;
       try {
@@ -330,7 +330,7 @@ async function sidebarShots(state) {
 
 /** One frame per design board, at its size and theme, for reference-versus-final pairs. */
 async function comparePass() {
-  const boards = [[1, "overview"], [2, "connections", "dark", "tunnel-authfailed"], [3, "agents"], [4, "operations"], [5, "runtimes", "dark", "runtimes-downloading"], [6, "backends", "light"], [7, "settings", "light"], [8, "permissions"], [9, "browser"], [10, "telegram"], [11, "diagnostics"], [12, "tools.activity"], [13, "plans"], [14, "authentication", "light"], [16, "about", "light"], [17, "whatsNew", "light"], [19, "overview", "dark", undefined, 640], [19, "agents", "dark", undefined, 640], [20, "find", "dark"]];
+  const boards = [[1, "overview"], [2, "connections", "dark", "tunnel-authfailed"], [3, "subagent"], [4, "operations"], [5, "runtimes", "dark", "runtimes-downloading"], [7, "settings", "light"], [8, "permissions"], [9, "browser"], [10, "telegram"], [11, "diagnostics"], [12, "tools.activity"], [13, "plans"], [14, "authentication", "light"], [16, "about", "light"], [17, "whatsNew", "light"], [19, "overview", "dark", undefined, 640], [19, "subagent", "dark", undefined, 640], [20, "find", "dark"]];
   for (const [board, route, theme = "dark", state, width = 850] of boards) {
     const tag = `compare ${board} ${route} ${width}`;
     if (ONLY && !ONLY.test(tag)) continue;
@@ -346,7 +346,7 @@ async function comparePass() {
       if (tabs.length) await press(`[data-key="${route === "plans" ? (tabs.find((t) => t.endsWith(":ledger")) ?? tabs[0]) : tabs[0]}"]`);
       if (route === "find") await press('[data-key="find:open"]');
       await setWebviewSize(ed, width, width === 850 ? 668 : 700);
-      if (board === 19 && route === "agents") await press("main .cc-row-hit");
+      if (board === 19 && route === "subagent") await press("main .cc-row-hit");
       const p = await ccPage(ed);
       let i;
       try { await p.eval(`(() => { document.scrollingElement.scrollTop = 0; document.activeElement?.blur(); return 1; })()`); await settle(p); i = await info(p); } finally { p.close(); }
@@ -360,7 +360,7 @@ async function comparePass() {
 }
 
 /** Actions that reach outside the isolated window (a browser, the network, the clipboard, an editor): never pressed. */
-const EXTERNAL = /(^|\.)(login|done|verify|openChat|copy|copyPrompt|copyUrl|copyConnection|pasteReply|viewResult|test|reconnect|enable|startQuick|switchIngress|open|openDiff|openGuide|openBotFather|refresh|discover|retry|reinstall|download|checkUpdate|install|activate|deactivate)$/i;
+const EXTERNAL = /(^|\.)(done|copy|copyUrl|copyConnection|test|reconnect|enable|startQuick|switchIngress|open|openDiff|openGuide|openBotFather|refresh|discover|retry|reinstall|download|checkUpdate|install|activate|deactivate)$/i;
 
 const OVERLAY_IN_PAGE = `[...document.querySelectorAll('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-slot="popover-content"]')].some((e) => e.getBoundingClientRect().width > 0)`;
 const OVERLAY_IN_WORKBENCH = `(() => { const d = document.querySelector('.monaco-dialog-box'); if (d) return 'native-dialog'; const q = document.querySelector('.quick-input-widget'); if (q && q.style.display !== 'none' && q.offsetParent !== null) return 'quick-pick'; return document.querySelector('.notifications-toasts .notification-toast') ? 'toast' : ''; })()`;
@@ -511,7 +511,7 @@ async function sidebarMenus() {
   } finally { p.close(); }
 }
 
-const UNANSWERED = Object.fromEntries(["info", "agents", "accounts", "trace", "browserHub", "work", "changes", "capabilities", "skills", "memory", "operations", "policy", "gatewayApprovals", "oauth", "oauthGrants", "oauthClients", "managed", "managedAgents", "endpoints", "telegram", "telegramPending", "telegramAccounts", "telegramFeatures", "telegramNotifications", "telegramActivity", "runtimes", "plans", "planDetail", "planSessions", "logs"].map((k) => [k, "__unanswered__"]));
+const UNANSWERED = Object.fromEntries(["info", "subagent", "subagentRuns", "subagentRun", "trace", "browserHub", "work", "changes", "capabilities", "skills", "memory", "operations", "policy", "gatewayApprovals", "oauth", "oauthGrants", "oauthClients", "endpoints", "telegram", "telegramPending", "telegramAccounts", "telegramFeatures", "telegramNotifications", "telegramActivity", "runtimes", "plans", "planDetail", "planSessions", "logs"].map((k) => [k, "__unanswered__"]));
 
 async function interactionPass() {
   const clean = async () => { await dismiss().catch(() => undefined); await closeHandoff({ route: "overview", tab: "main", stem: "leftover" }); await setFixture(ed, base); };
@@ -603,7 +603,7 @@ for (const locale of LOCALES) {
       for (const theme of ["hc", "hcLight"]) {
         ctx = { theme, locale };
         await setTheme(ed, theme);
-        await routePass("populated", ["overview", "agents", "operations", "connections", "permissions", "settings", "runtimes", "browser"]);
+        await routePass("populated", ["overview", "subagent", "operations", "connections", "permissions", "settings", "runtimes", "browser"]);
         await sidebarShots("populated");
       }
     }

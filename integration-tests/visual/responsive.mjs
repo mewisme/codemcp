@@ -5,7 +5,7 @@
 // violation or console error. Pictures are saved per case; the script exits non-zero on any failed assertion.
 //
 // usage: node integration-tests/visual/responsive.mjs [--out .local/ui-react-final] [--version 1.149.1]
-//          [--phase cc,interaction,decision]  [--lang en,vi]  [--quick]  [--routes overview,agents]  [--widths 260,320]
+//          [--phase cc,interaction,decision]  [--lang en,vi]  [--quick]  [--routes overview,subagent]  [--widths 260,320]
 // Zoom levels are the equivalent CSS size (zoom z shows 1440x900 / z CSS px); themes, languages and sizes are applied for real.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -22,7 +22,7 @@ const PHASES = arg("--phase", "cc,interaction,decision").split(",");
 const LANGS = arg("--lang", "en,vi").split(",");
 const QUICK = has("--quick");
 const WIDTHS = arg("--widths", "260,320,375,480,640,800,1024,1440").split(",").map(Number);
-const ROUTES = arg("--routes", "overview,operations,permissions,connections,agents,backends,settings,tools.activity,telegram,about").split(",");
+const ROUTES = arg("--routes", "overview,operations,permissions,connections,subagent,settings,tools.activity,telegram,about").split(",");
 const ZOOMS = [1.25, 1.5, 2, 4];
 const FULL = { w: 1440, h: 900 };
 mkdirSync(OUT, { recursive: true });

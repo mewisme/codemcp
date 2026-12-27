@@ -73,10 +73,12 @@ export const CONTAINMENT = `(() => {
     return e === doc ? o !== 'hidden' : /(auto|scroll)/.test(o);
   });
   const name = (e) => e.tagName.toLowerCase() + (e.className && typeof e.className === 'string' ? '.' + e.className.trim().split(/\\s+/)[0] : '');
-  const view = doc.clientWidth;
+  // The floor counts the whole view; the room a page reserves for its vertical scrollbar comes off it.
+  const view = innerWidth;
+  const floor = 640 - Math.round(innerWidth - document.body.getBoundingClientRect().width);
   if (view < 640) {
     if (scrollers.length !== 1) out.push('below 640 expected one horizontal scroller, found ' + scrollers.length + ': ' + scrollers.map(name).join(', '));
-    else if (scrollers[0].scrollWidth < 639) out.push('the content is narrower than its 640px floor: ' + scrollers[0].scrollWidth);
+    else if (scrollers[0].scrollWidth < floor - 1) out.push('the content is narrower than its ' + floor + 'px floor: ' + scrollers[0].scrollWidth);
   } else {
     if (scrollers.length) out.push('sideways scroll at ' + view + 'px: ' + scrollers.map(name).join(', '));
     const main = document.querySelector('.cc-content') ?? document.querySelector('main');
@@ -91,23 +93,31 @@ export const CONTAINMENT = `(() => {
 
 /**
  * The master/detail rule of the split: below 860px of page width the details sit directly after the selected row, inside the
- * list; from 860px both panes stand side by side with a resize handle. Returns { region, problems, open, selected }.
+ * list, or take its place under a Back button (a split that has one); from 860px both panes stand side by side with a resize
+ * handle. Returns { region, problems, open, instead, selected }; `instead` is true while the details stand in for the list.
  */
 export const SPLIT = `(() => {
   const split = document.querySelector('.cc-split');
-  if (!split) return { region: 0, open: false, problems: ['no split on this page'] };
+  if (!split) return { region: 0, open: false, instead: false, problems: ['no split on this page'] };
   // The threshold is the page width (the content column's border box), not the split's own width.
   const region = Math.round((document.querySelector('.cc-content') ?? split).getBoundingClientRect().width);
   const problems = [];
   const detail = [...split.querySelectorAll('[data-detail]')].find((e) => e.getBoundingClientRect().height > 0);
   const handle = [...split.querySelectorAll('[role="separator"]')].find((e) => e.getBoundingClientRect().width > 0);
   const selected = [...split.querySelectorAll('[data-selected]')].find((e) => e.getBoundingClientRect().height > 0);
+  const back = [...split.querySelectorAll('[data-split-back]')].find((e) => e.getBoundingClientRect().height > 0);
   if (region >= 860) {
-    if (!handle) problems.push('no resize handle at ' + region + 'px');
+    if (back) problems.push('a Back button beside the list at ' + region + 'px');
+    // The list has the whole width until something is open.
+    if (detail && !handle) problems.push('no resize handle at ' + region + 'px');
     if (detail && selected && detail.getBoundingClientRect().left < selected.getBoundingClientRect().right - 2) problems.push('details are not beside the list at ' + region + 'px');
   } else {
     if (handle) problems.push('side-by-side split at ' + region + 'px, under 860');
-    if (detail && !selected) problems.push('details shown with no selected row (the list was replaced or the details were appended after it)');
+    if (back) {
+      if (selected) problems.push('the list and the details that replace it are both shown');
+      if (!detail) problems.push('a Back button without details');
+      else if (detail.getBoundingClientRect().top < back.getBoundingClientRect().bottom - 2) problems.push('the details do not follow the Back button');
+    } else if (detail && !selected) problems.push('details shown with no selected row (the list was replaced or the details were appended after it)');
     if (detail && selected) {
       const s = selected.getBoundingClientRect(), d = detail.getBoundingClientRect();
       if (d.top < s.bottom - 2 || d.top - s.bottom > 48) problems.push('details do not follow the selected row: gap ' + Math.round(d.top - s.bottom));
@@ -115,8 +125,10 @@ export const SPLIT = `(() => {
       if (next && next.getBoundingClientRect().top < d.bottom - 2) problems.push('a later row sits above the end of the details (they overlap or are appended after the list)');
     }
   }
-  const key = selected?.querySelector('[data-key]')?.getAttribute('data-key') ?? selected?.getAttribute('data-key') ?? selected?.textContent?.trim().slice(0, 60) ?? '';
-  return { region, open: !!detail, selected: key, problems };
+  // While the details stand in for the list, its selected row is hidden but still says what is open.
+  const row = selected ?? (back ? split.querySelector('[data-selected]') : null);
+  const key = row?.querySelector('[data-key]')?.getAttribute('data-key') ?? row?.getAttribute('data-key') ?? row?.textContent?.trim().slice(0, 60) ?? '';
+  return { region, open: !!detail, instead: !!back, selected: key, problems };
 })()`;
 
 /** Every open menu, listbox, popover and dialog: inside the viewport with 8px to spare; menus 224–360px wide. */

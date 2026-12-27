@@ -1,12 +1,14 @@
 // Checks of the presentation that only a running editor can answer, with the real extension, gateway and workspace host:
 // a status click never acts, restart needs its own confirmation, idle refresh load, the page's CSP and focus behaviour, hostile
-// text, and a real chat task going through the page's buttons to the native prompts. Writes a JSON report and exits non-zero on
+// text, and the Subagent page against the real gateway with no model API (no run is started: that would need a paid provider). Writes a JSON report and exits non-zero on
 // a failed check. usage: node integration-tests/visual/verify.mjs --out <dir> [--version 1.149.1|insiders] [--vsix <file>]
 // With --vsix the extension under test is the installed package instead of this checkout, and the checks that need the development
 // build (fixtures, counters) are skipped.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { answerApproval, clickRow, click, close, endpointToken, evaluate, key, launch, mcp, openActivity, pageSession, pickOpen, root, runCommand, screenshot, setFixture, sleep, stats, vscodeExePath, waitFor, sidebarText, navTo, modalText, answerModal } from "./harness.mjs";
+import { clickRow, click, close, endpointToken, evaluate, key, launch, mcp, openActivity, pageSession, pickOpen, root, runCommand, screenshot, setFixture, sleep, stats, vscodeExePath, waitFor, navTo, modalText, answerModal } from "./harness.mjs";
+import { FOCUS } from "./checks.mjs";
+import { richRuns, runDetail } from "./fixtures.mjs";
 
 const arg = (n, d) => (process.argv.includes(n) ? process.argv[process.argv.indexOf(n) + 1] : d);
 const out = arg("--out");
@@ -29,15 +31,11 @@ try {
   await openActivity(ed, "CodeMCP");
   await runCommand(ed, "CodeMCP: Activate Here");
   await waitFor(ed, `document.body.innerText.includes('CodeMCP: active here')`, 20000, "activation");
-  const spawn = mcp(ed, "agent_spawn", { backend: "chatgpt-web", prompt: "Summarise the open pull requests in this repository." });
-  await answerApproval(ed, "allowOnce", 20000);
-  const task = (await spawn).structuredContent;
-  assert(task?.agentId, "a real chat task was created");
-  await sleep(4000);
+  await sleep(2000);
 
   await check("a click on the gateway status row only navigates (no restart, no prompt, same endpoint token)", async () => {
     const before = endpointToken(ed);
-    await clickRow(ed, "MCP Gateway");
+    await clickRow(ed, "Gateway");
     await sleep(1500);
     assert(!(await pickOpen(ed)), "no prompt appeared");
     assert(endpointToken(ed) === before, "the gateway was not restarted (its endpoint token is unchanged)");
@@ -46,21 +44,26 @@ try {
     return { page: t };
   });
 
-  await check("clicking any status row (workspace, provider, browser, task) never opens a confirmation or changes state", async () => {
+  await check("clicking any status row (workspace, subagent, browser) never opens a confirmation or changes state", async () => {
     const before = endpointToken(ed);
-    for (const label of ["demo-project", "ChatGPT Web", "Camoufox", "Summarise"]) { await clickRow(ed, label); assert(!(await pickOpen(ed)), `${label}: no prompt`); }
+    for (const label of ["demo-project", "Subagent", "Camoufox"]) { await clickRow(ed, label); assert(!(await pickOpen(ed)), `${label}: no prompt`); }
     assert(endpointToken(ed) === before, "the gateway is untouched");
     const r = await mcp(ed, "browser_list", {});
     assert(r.structuredContent.sessions.length === 0, "opening pages of the Control Center started no browser session");
     return { sessions: r.structuredContent.sessions.length };
   });
 
-  await check("a real task goes Open chat -> sign-in needed, through the sidebar row, with a clear next step", async () => {
-    await clickRow(ed, "Open chat");
-    await sleep(4000);
-    const txt = await sidebarText(ed);
-    assert(/Sign in to ChatGPT Web first/.test(txt) || /Log in/.test(txt), `the task now asks for sign-in: ${txt.slice(0, 200)}`);
-    return { sidebar: txt.split("\n").filter((l) => /Sign in|Log in|Waiting/.test(l)).slice(0, 4) };
+  await check("without a model API the gateway is not ready and the Subagent page says what is missing", async () => {
+    const capacity = (await mcp(ed, "subagent_capacity", {})).structuredContent;
+    assert(capacity?.ready === false && capacity.running === 0, JSON.stringify(capacity));
+    await runCommand(ed, "CodeMCP: Open Subagent");
+    await sleep(2500);
+    const p = await page();
+    try {
+      const r = await p.eval(`({ title: document.querySelector('#page-title').textContent, text: document.querySelector('main').innerText, add: !!document.querySelector('[data-key^="models.endpoint.add:"]'), runs: document.querySelectorAll('[data-key^="ui.subagent.run:"]').length })`);
+      assert(r.title === "Subagent" && /Subagents are off|No model endpoint/.test(r.text) && r.add && r.runs === 0, JSON.stringify(r).slice(0, 500));
+      return { reason: capacity.reason };
+    } finally { p.close(); }
   });
 
   await check("Control Center: one h1, landmarks, every control named, one current page", async () => {
@@ -82,7 +85,8 @@ try {
 
   await check("Control Center keyboard: Tab reaches the navigation and the page, Enter activates, focus lands on the new heading", async () => {
     const p = await page();
-    let order = [];
+    const order = [];
+    const unseen = [];
     try {
       await p.eval(`document.querySelector('[data-key^="chip:"]').focus()`);
       const r = await evaluate(ed, "1");
@@ -94,10 +98,11 @@ try {
         await key(ed, "Tab", { code: "Tab", vk: 9 });
         await sleep(120);
         order.push(await p.eval(`(() => { const e = document.activeElement; return e ? (e.getAttribute('data-key') || e.id || e.tagName) + '|' + (e.textContent || '').trim().slice(0, 24) : null; })()`));
+        // Null once the focus left the page. A row draws its ring on a pseudo-element, which the shared probe knows.
+        unseen.push(...((await p.eval(FOCUS))?.problems ?? []));
       }
-      const visibleRing = await p.eval(`(() => { const e = document.activeElement; const s = getComputedStyle(e); return s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0; })()`);
       assert(order.some((o) => o && /^(nav|group):/.test(o)), `Tab reaches the navigation: ${JSON.stringify(order)}`);
-      assert(visibleRing, "the focused control shows a visible focus ring");
+      assert(unseen.length === 0, `every focused control shows a visible focus ring: ${unseen.join("; ")}`);
       // The section lives in a header menu: open it with Enter, walk to the entry with the arrows and press Enter.
       await p.eval(`document.querySelector('[data-key="group:integrations"]').focus()`);
       await key(ed, "Enter", { code: "Enter", vk: 13, text: "\r" });
@@ -133,12 +138,14 @@ try {
     } finally { p.close(); }
   });
 
-  if (!vsix) await check("hostile task and provider text is shown as text and runs nothing", async () => {
+  if (!vsix) await check("hostile run and model text is shown as text and runs nothing", async () => {
     const evil = `<img src=x onerror="window.__pwned=1"><script>window.__pwned=1</script>[click](command:workbench.action.reloadWindow)`;
-    await setFixture(ed, { agents: [{ agentId: "evil-1", state: "needs_user_action", provider: "chatgpt-web", promptPreview: evil, statusMessage: evil, createdAtUnixMs: Date.now(), updatedAtUnixMs: Date.now() }] });
+    const run = { ...richRuns.runs[0], title: evil, progress: evil };
+    await setFixture(ed, { subagentRuns: { runs: [run], dropped: 0 }, subagentRun: runDetail(run, evil) });
     const p = await page();
     try {
-      await navTo(ed, "agents");
+      await navTo(ed, "subagent");
+      await p.eval(`document.querySelector('main [data-key^="ui.subagent.run:"]').click()`);
       await sleep(1500);
       const r = await p.eval(`({ pwned: window.__pwned ?? null, img: document.querySelectorAll('img').length, scripts: [...document.querySelectorAll('main script')].length, text: document.querySelector('main').innerText.includes('<img src=x') })`);
       assert(r.pwned === null && r.img === 0 && r.scripts === 0, JSON.stringify(r));
@@ -147,44 +154,43 @@ try {
     } finally { p.close(); await setFixture(ed, undefined); }
   });
 
-  await check("a task's Cancel button reaches the native confirmation and the real host (webview -> allowlist -> command -> page dialog)", async () => {
+  if (!vsix) await check("Cancel of a run goes from the page to the real gateway, which does not know the fixture's run and says so", async () => {
+    await setFixture(ed, { subagentRuns: { runs: [richRuns.runs[0]], dropped: 0 } });
     const p = await page();
     try {
-      await navTo(ed, "agents");
-      await sleep(2000);
-      // Cancel waits in the selected task's own menu (the list opens the first task); it opens on a real pointer press.
-      const at = await p.eval(`(() => { const b = document.querySelector('main .cc-status-line button[data-key^="menu:"]'); if (!b) return null; b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
-      assert(at, "no task menu");
-      for (const [type, extra] of [["mouseMoved", {}], ["mousePressed", { button: "left", clickCount: 1 }], ["mouseReleased", { button: "left", clickCount: 1 }]]) await p.cdp.send("Input.dispatchMouseEvent", { type, ...at, ...extra });
-      await sleep(600);
-      await p.eval(`[...document.querySelectorAll('[role="menuitem"]')].find((e) => /Cancel task/.test(e.textContent)).click()`);
-      // A button of the page is confirmed in the page's own dialog.
-      await sleep(1000);
-      const text = await p.eval(`document.querySelector('[role="alertdialog"], [role="dialog"]')?.innerText ?? ""`);
-      assert(/Cancel the chat task/.test(text) && /Nothing was sent by CodeMCP/.test(text), text.slice(0, 200) || "no confirmation dialog");
-      await p.eval(`[...document.querySelector('[role="alertdialog"], [role="dialog"]').querySelectorAll('button')].find((e) => e.textContent.trim() === "Cancel task").click()`);
-      let state;
-      for (let i = 0; i < 40; i++) { state = (await mcp(ed, "agent_get", { agentId: task.agentId })).structuredContent?.state; if (state === "cancelled") break; await sleep(300); }
-      assert(state === "cancelled", `the task is cancelled (state ${state})`);
-      return { state };
-    } finally { p.close(); }
+      await navTo(ed, "subagent");
+      await p.eval(`(() => { if (!document.querySelector('main .cc-row[data-selected]')) document.querySelector('main [data-key^="ui.subagent.run:"]').click(); return true; })()`);
+      await sleep(1500);
+      const said = /That run is no longer known to the gateway/;
+      assert(!said.test(await p.eval("document.body.innerText")), "the run is on the page");
+      const pressed = await p.eval(`(() => { const b = document.querySelector('main [data-key^="subagent.cancel:"]'); b?.click(); return !!b; })()`);
+      assert(pressed, "no Cancel button on a running run");
+      for (let i = 0; i < 40; i++) {
+        if (said.test(await p.eval("document.body.innerText")) || said.test(await evaluate(ed, "document.body.innerText"))) return { refused: true };
+        await sleep(250);
+      }
+      throw new Error("the gateway's answer was not shown");
+    } finally { p.close(); await setFixture(ed, undefined); }
   });
 
   if (!vsix) await check("idle refresh: 60 s with the sidebar visible causes no redraw churn and starts no browser", async () => {
+    // Only the sidebar: an open page asks for its own facts too.
+    await runCommand(ed, "View: Close All Editors");
     await sleep(2500);
     const a = stats(ed);
     assert(a, "the extension reported its counters");
     await sleep(60_000);
     const b = stats(ed);
-    const d = { fetches: b.fetches - a.fetches, changes: b.changes - a.changes, redraws: b.redraws - a.redraws, seconds: Math.round((b.at - a.at) / 1000) };
+    const d = { fetches: b.fetches - a.fetches, changes: b.changes - a.changes, redraws: b.redraws - a.redraws, seconds: Math.round((b.at - a.at) / 1000), topics: Object.fromEntries(Object.entries(b).filter(([k, v]) => k.startsWith("fetched_") && v !== (a[k] ?? 0)).map(([k, v]) => [k.slice(8), v - (a[k] ?? 0)])) };
     assert(d.redraws <= 3, `sidebar redraws while idle: ${JSON.stringify(d)}`);
-    assert(d.fetches <= 80, `fetches while idle: ${JSON.stringify(d)}`);
+    // Its eight topics at their cadences (store.ts): two every 3 s, five every 5 s and one every 15 s make 104 a minute.
+    assert(d.fetches <= 110, `fetches while idle: ${JSON.stringify(d)}`);
     const r = await mcp(ed, "browser_list", {});
     assert(r.structuredContent.sessions.length === 0, "no browser session was started");
     return d;
   });
   if (!vsix) await check("nothing is fetched while nothing shows it: Control Center closed and the sidebar on another view", async () => {
-    await runCommand(ed, "View: Close Editor");
+    await runCommand(ed, "View: Close All Editors");
     await openActivity(ed, "Explorer");
     // The property: with no view or page showing a fact, nothing watches it (and so nothing polls). Wait for the editor to say the views are hidden.
     let w;
@@ -205,7 +211,7 @@ try {
     const t0 = endpointToken(ed);
     await runCommand(ed, "CodeMCP: Restart Gateway");
     const text = await modalText(ed);
-    assert(/Restart the CodeMCP gateway/.test(text) && /token changes/.test(text) && /marked interrupted/.test(text), `the prompt says what happens: ${text.slice(0, 160)}`);
+    assert(/Restart the CodeMCP gateway/.test(text) && /token changes/.test(text) && /subagent runs are forgotten/.test(text), `the prompt says what happens: ${text.slice(0, 160)}`);
     await answerModal(ed, "Cancel");
     await sleep(2500);
     assert(endpointToken(ed) === t0, "Cancel left the gateway alone");

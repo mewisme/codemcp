@@ -7,7 +7,7 @@
 //   enable | disable           create / remove the `enabled` flag
 //   windows                    live editor windows (id, folders, CodeMCP version)
 //   status                     the selected window's descriptor, as the window itself reports it
-//   reload [--force]           reload the window (refused while execute sessions or agents run, unless --force)
+//   reload [--force]           reload the window (refused while execute sessions or subagents run, unless --force)
 //   activate [--open]          make the window's workspace the active one; --open opens a window for the folder first
 //   cycle [--skip-build]       build, stop the gateway, install the VSIX, reload, activate, verify
 //   (--folder defaults to the current directory)
@@ -136,9 +136,9 @@ async function activeWork() {
   const found = [];
   const ev = await call("execute_sessions");
   if (ev.value?.count > 0) found.push(`${ev.value.count} execute session(s)`);
-  const ag = await call("agent_list");
-  const running = (ag.value?.agents ?? []).filter((a) => !["completed", "failed", "cancelled", "interrupted", "idle"].includes(String(a.status ?? a.state ?? "")));
-  if (running.length > 0) found.push(`${running.length} agent(s)`);
+  const sub = await call("subagent_list");
+  const running = (sub.value?.runs ?? []).filter((r) => r.state === "queued" || r.state === "running");
+  if (running.length > 0) found.push(`${running.length} subagent run(s)`);
   return found;
 }
 
