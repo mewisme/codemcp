@@ -88,6 +88,18 @@ describe("catalogs", () => {
     expect(of("OAuth")).toBe("OAuth");
   });
 
+  it("keeps the glossary's technical terms in English in every Vietnamese string (docs/development/vietnamese-glossary.md)", () => {
+    const banned = /không[ -]gian[ -]làm[ -]việc|vùng làm việc|điểm cuối|hồ sơ|mã thông báo|mã truy cập|tác nhân|tác tử|trình (soạn|chỉnh sửa)|môi trường (chạy|thực thi)|chương trình thời gian chạy|kho[áa] API|khả năng|máy chủ/iu;
+    const manifest = JSON.parse(readFileSync(join(repo, "extensions", "codemcp", "package.nls.vi.json"), "utf8")) as Record<string, string>;
+    const telegram = readFileSync(join(repo, "crates", "gateway", "locales", "vi.toml"), "utf8").split("\n");
+    const strings: [string, string][] = [
+      ...Object.entries(catalogOf("vi") as Record<string, string>),
+      ...Object.entries(manifest),
+      ...telegram.map((line, i): [string, string] => [`vi.toml:${i + 1}`, line]),
+    ];
+    expect(strings.filter(([, v]) => banned.test(v.normalize("NFC"))).map(([k]) => k)).toEqual([]);
+  });
+
   it("names the Cloudflare channels the same way everywhere in Vietnamese", () => {
     const manifest = Object.values(JSON.parse(readFileSync(join(repo, "extensions", "codemcp", "package.nls.vi.json"), "utf8")) as Record<string, string>);
     const translated = /đường hầm (có tên|nhanh)|cloudflare (có tên|nhanh)/i;

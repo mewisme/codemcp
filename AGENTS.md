@@ -114,7 +114,7 @@ One row in `gateway/src/resources.rs` `FAMILIES` + one `ResourceHandler` in `wor
 - Auth model (`gateway/src/auth.rs`): *require authentication*, *OAuth*, *Bearer* are independent; no exclusive "method". Preview, then atomic apply against `revision`; fail closed; a presented credential never falls back to another scheme. A Named Tunnel takes a managed token only when it names the `named` connection. UI reads `st.authPolicy`.
 
 ## Localization
-English is source and default; `vi` ships. VS Code picks the language.
+English is source and default; `vi` ships. VS Code picks the language. Vietnamese terminology and writing rules: `docs/development/vietnamese-glossary.md`.
 - `t("area.scope.slug", { name })` from `src/i18n.ts` (host) or `src/lib/i18n.ts` (Webview, `web.*` keys only). Key must be a **string literal**; named placeholders only; plurals are `x_one`/`x_other` keys called as `t("x", { count })`. Never compare logic against English text; wording constants are functions/getters; no automatic number formatting.
 - New key: add to `l10n/en.json` and `l10n/vi.json`, then `node scripts/check-l10n.mjs --write` (sorts, regenerates `src/i18n-messages.gen.ts`). Manifest strings: `%key%` + `package.nls.json` and `package.nls.vi.json`. `vscode.l10n` is not used.
 - Telegram text: `crates/gateway/locales/{en,vi}.toml` via `l.m`/`l.f`, never literals in Rust (`telegram/i18n.rs` test).
