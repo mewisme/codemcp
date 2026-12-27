@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an unrelated product). Release tags are `vX.Y.Z-vsc`; package versions carry no suffix.
+All notable changes to CodeMCP for VS Code (the `vscode` branch; `legacy` holds an unrelated product). Release tags are `vX.Y.Z-vsc`; package versions carry no suffix.
 
 ## Unreleased
 
