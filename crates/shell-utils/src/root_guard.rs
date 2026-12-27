@@ -18,6 +18,8 @@ use std::{
 	path::{Path, PathBuf},
 };
 
+use crate::host::reported_path;
+
 /// Deepest walk below a filesystem root allowed without the opt-in: the
 /// root's entries and theirs list quickly, while each further level
 /// approaches a full disk scan.
@@ -86,7 +88,9 @@ pub(crate) fn check(
 
 /// The filesystem root `resolved` names, if it names one.
 fn filesystem_root(resolved: &Path) -> Option<PathBuf> {
-	if codemcp_shell_vfs::is_virtual_path(resolved) {
+	// An empty operand resolves to a path that cannot exist, spelled on Windows
+	// like the root of a device: the walk reports it missing.
+	if codemcp_shell_vfs::is_virtual_path(resolved) || reported_path(resolved).is_empty() {
 		return None;
 	}
 	let normalized = codemcp_shell_vfs::normalize_lexically(resolved);

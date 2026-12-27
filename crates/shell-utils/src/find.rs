@@ -4273,6 +4273,19 @@ pub mod matchers {
 	) -> Result<Box<dyn Matcher>, Box<dyn Error>> {
 		let (_, top_level_matcher) = build_matcher_tree(args, config, 0, false, now, host).await?;
 
+		// As in GNU find: -delete walks each directory's contents before the
+		// directory itself, so they would be deleted before -prune is reached.
+		if config.deletes
+			&& config.prunes
+			&& !config.explicit_depth
+			&& !(config.help_requested || config.version_requested)
+		{
+			return Err(From::from(
+				"The -delete action automatically turns on -depth, but -prune does nothing when -depth \
+				 is in effect.  If you want to carry on anyway, just explicitly use the -depth option.",
+			));
+		}
+
 		// if the matcher doesn't have any side-effects, then we default to printing
 		if !top_level_matcher.has_side_effects() {
 			let mut new_and_matcher = AndMatcherBuilder::new();
@@ -4594,6 +4607,7 @@ pub mod matchers {
 				"-delete" => {
 					// -delete implicitly requires -depth
 					config.depth_first = true;
+					config.deletes = true;
 					Some(DeleteMatcher::new().into_box())
 				},
 				"-newer" => {
@@ -4787,7 +4801,10 @@ pub mod matchers {
 					i += 1;
 					Some(PermMatcher::new(args[i])?.into_box())
 				},
-				"-prune" => Some(PruneMatcher::new().into_box()),
+				"-prune" => {
+					config.prunes = true;
+					Some(PruneMatcher::new().into_box())
+				},
 				"-quit" => Some(QuitMatcher.into_box()),
 				"-writable" => Some(AccessMatcher::Writable.into_box()),
 				"-not" | "!" => {
@@ -4865,6 +4882,7 @@ pub mod matchers {
 				"-d" | "-depth" => {
 					// TODO add warning if it appears after actual testing criterion
 					config.depth_first = true;
+					config.explicit_depth = true;
 					Some(TrueMatcher.into_box())
 				},
 				"-mount" | "-xdev" => {
@@ -5014,7 +5032,7 @@ pub mod matchers {
 			.collect();
 		// empty starting point checker
 		if string_segments.iter().any(|s| s.is_empty()) {
-			let _ = writeln!(host.stderr, "find: invalid zero-length file name");
+			host.error("invalid zero-length file name", 1);
 			// remove the empty ones so as to avoid file not found error
 			string_segments.retain(|s| !s.is_empty());
 		}
@@ -5046,6 +5064,11 @@ const ROOT_FLAGS: root_guard::Flags = root_guard::Flags { allow: "-allow-root", 
 pub struct Config {
 	same_file_system:  bool,
 	depth_first:       bool,
+	/// Whether the expression has `-depth`, `-delete` and `-prune`: the last
+	/// two together need the first (see `build_top_level_matcher`).
+	explicit_depth:    bool,
+	deletes:           bool,
+	prunes:            bool,
 	min_depth:         usize,
 	max_depth:         usize,
 	sorted_output:     bool,
@@ -5068,6 +5091,9 @@ impl Default for Config {
 		Self {
 			same_file_system:  false,
 			depth_first:       false,
+			explicit_depth:    false,
+			deletes:           false,
+			prunes:            false,
 			min_depth:         0,
 			max_depth:         usize::MAX,
 			sorted_output:     false,
@@ -5285,9 +5311,10 @@ async fn process_dir_walk_request(
 	let mut ret = 0;
 	let tree_options = find_tree_options(config);
 	match codemcp_shell_xfs::walk::Tree::new(&layer, resolved_root, &tree_options).await {
-		Err(codemcp_shell_xfs::walk::WalkError::Root { path, error }) => {
+		Err(codemcp_shell_xfs::walk::WalkError::Root { error, .. }) => {
 			ret = 1;
-			let _ = writeln!(host.stderr, "Error: {}: {error}", path.display());
+			// As typed: what an empty operand resolves to is no name to show.
+			let _ = writeln!(host.stderr, "Error: '{}': {error}", operand.display());
 		},
 		Ok(mut tree) => {
 			let mut pace = host.output_pace();
@@ -5366,6 +5393,10 @@ async fn do_find(
 ) -> Result<i32, Box<dyn Error>> {
 	let ParsedInfo { matcher, paths, mut config } = parse_args(args, deps.now(), host).await?;
 	let mut ret = run_find(&*matcher, &paths, &config, deps, host).await;
+	if ret == 0 {
+		// An empty name in the `-files0-from` list was reported while parsing.
+		ret = host.exit_code();
+	}
 	// The matchers hold the other clones of each output file; release them so
 	// closing the kept clone closes the file and reports write-back errors.
 	drop(matcher);

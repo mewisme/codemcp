@@ -8,7 +8,7 @@ use std::{
 	ffi::{OsStr, OsString},
 	io::{self, Read, Write},
 	ops::BitOr,
-	path::{Component, MAIN_SEPARATOR, Path, PathBuf, Prefix},
+	path::{Component, Path, PathBuf, Prefix, is_separator},
 };
 
 use clap::{
@@ -1246,19 +1246,6 @@ pub fn remove(host: &mut Host, files: &[&OsStr], options: &Options) -> bool {
 
 		let file = Path::new(filename);
 
-		// An empty operand can never name a real file. Guard it before
-		// `Host::resolve`, which joins "" onto the shell's working
-		// directory — without this, `rm -rf ""` resolves to the cwd and
-		// recursively deletes it. GNU rm reports ENOENT for an empty operand
-		// (and `rm -f` stays silent), so mirror that here.
-		if filename.is_empty() {
-			if !options.force {
-				show_error!(host, "{}", RmError::CannotRemoveNoSuchFile(filename.to_os_string()));
-				had_err = true;
-			}
-			continue;
-		}
-
 		// Check if the path (potentially with trailing slash) resolves to root
 		// This needs to happen before symlink_metadata to catch cases like "rootlink/"
 		// where rootlink is a symlink to root.
@@ -1683,28 +1670,30 @@ fn prompt_file_permission_readonly(host: &mut Host, path: &Path, options: &Optio
 /// referring to current or any parent directory in the file tree e.g  '/../..'
 /// , '../..'. A Windows drive-relative operand counts by its remainder: `C:`
 /// alone names that drive's current directory, so it is refused like `.`.
+///
+/// Unlike upstream, the last name is found with every separator the platform
+/// has (`/` as well as `\` on Windows, where the shell spells paths with `/`)
+/// and in the operand as typed: `Path::components` drops a trailing `.`.
 fn path_is_current_or_parent_directory(path: &Path) -> bool {
-	let mut components = path.components();
-	if let Some(Component::Prefix(prefix)) = components.next()
+	let mut name = path.as_os_str().as_encoded_bytes();
+	if let Some(Component::Prefix(prefix)) = path.components().next()
 		&& matches!(prefix.kind(), Prefix::Disk(_))
 		&& !path.has_root()
 	{
-		let rest = components.as_path();
-		return rest.is_empty() || path_is_current_or_parent_directory(rest);
+		name = &name[2..];
+		if name.is_empty() {
+			return true;
+		}
 	}
-	let path_str = os_bytes(path.as_os_str());
-	let dir_separator = MAIN_SEPARATOR as u8;
-	if let Some(path_bytes) = path_str {
-		return path_bytes == *b"."
-			|| path_bytes == ([b'.', dir_separator])
-			|| path_bytes == *b".."
-			|| path_bytes == ([b'.', b'.', dir_separator])
-			|| path_bytes.ends_with(&[dir_separator, b'.'])
-			|| path_bytes.ends_with(&[dir_separator, b'.', b'.'])
-			|| path_bytes.ends_with(&[dir_separator, b'.', dir_separator])
-			|| path_bytes.ends_with(&[dir_separator, b'.', b'.', dir_separator]);
-	}
-	false
+	let end = name.iter().rposition(|&byte| !is_separator_byte(byte)).map_or(0, |last| last + 1);
+	let start = name[..end].iter().rposition(|&byte| is_separator_byte(byte)).map_or(0, |sep| sep + 1);
+	matches!(&name[start..end], b"." | b"..")
+}
+
+/// Whether `byte` of an encoded path separates two names. Both separators are
+/// ASCII, which no other character's encoding contains.
+fn is_separator_byte(byte: u8) -> bool {
+	is_separator(char::from(byte))
 }
 
 // For directories finding if they are writable or not is a hassle. In Unix we
@@ -1770,7 +1759,6 @@ fn clean_trailing_slashes(path: &Path) -> &Path {
 		return path;
 	}
 	let path_str = os_bytes(path.as_os_str());
-	let dir_separator = MAIN_SEPARATOR as u8;
 
 	if let Some(path_bytes) = path_str {
 		let mut idx = if path_bytes.len() > 1 {
@@ -1779,12 +1767,12 @@ fn clean_trailing_slashes(path: &Path) -> &Path {
 			return path;
 		};
 		// Checks if element at the end is a '/'
-		if path_bytes[idx] == dir_separator {
+		if is_separator_byte(path_bytes[idx]) {
 			for i in (1..path_bytes.len()).rev() {
 				// Will break at the start of the continuous sequence of '/', eg: "abc//////" ,
 				// will break at "abc/", this will clean ////// to the root '/', so we have
 				// to be careful to not delete the root.
-				if path_bytes[i - 1] != dir_separator {
+				if !is_separator_byte(path_bytes[i - 1]) {
 					idx = i;
 					break;
 				}

@@ -521,6 +521,41 @@ const UNAVAILABLE_DESCRIPTOR: &str = "/dev/fd/-1";
 #[cfg(not(unix))]
 const UNAVAILABLE_DESCRIPTOR: &str = r"\\.\codemcp-closed-descriptor";
 
+/// Where [`ShellPaths::resolve`] points an empty operand. POSIX: the empty
+/// pathname names nothing, so every call on it fails with `ENOENT`. Joined onto
+/// the working directory it would name that directory instead, and
+/// `find "$UNSET" -delete` would empty it. Like [`UNAVAILABLE_DESCRIPTOR`],
+/// this is a path that cannot exist and that nothing can create.
+///
+/// On Windows it also stands for an operand that ends in a name Win32 would
+/// trim away (see [`is_trimmed_away`]).
+#[cfg(unix)]
+const EMPTY_OPERAND: &str = "/dev/fd/-1/empty-operand";
+#[cfg(not(unix))]
+const EMPTY_OPERAND: &str = r"\\.\codemcp-empty-operand";
+
+/// Whether the last name of `path` is nothing but dots and spaces (`. `,
+/// `sub/...`) without being `.` or `..`. Win32 drops the dots and spaces a path
+/// ends in, so such an operand would reach the directory before that name:
+/// `mv " " x` would move the working directory. A separator after the name, or
+/// a `\\?\` prefix, keeps it literal; there it is an ordinary name.
+#[cfg(windows)]
+fn is_trimmed_away(path: &Path) -> bool {
+	let bytes = path.as_os_str().as_encoded_bytes();
+	// A drive's `:` ends its name too: `C:.. `.
+	let start = bytes.iter().rposition(|byte| matches!(byte, b'/' | b'\\' | b':')).map_or(0, |at| at + 1);
+	let name = &bytes[start..];
+	!matches!(name, b"" | b"." | b"..")
+		&& name.iter().all(|byte| matches!(byte, b'.' | b' '))
+		&& !bytes.starts_with(br"\\?\")
+}
+
+/// `path` as a diagnostic names it, for a utility that reports the path it
+/// opened rather than its operand: an empty operand stays empty.
+pub(crate) fn reported_path(path: &Path) -> &Path {
+	if path == Path::new(EMPTY_OPERAND) { Path::new("") } else { path }
+}
+
 /// How a builtin running inside the host process sees paths.
 ///
 /// Relative paths resolve against the shell's working directory, not the
@@ -604,6 +639,8 @@ impl ShellPaths {
 	/// `/tmp`) become native paths via [`normalize_shell_path`].
 	/// A descriptor path becomes `/dev/fd/<host fd>` for the shell's
 	/// descriptor, or a path that cannot be opened when the shell has none.
+	/// An empty path names nothing and becomes a path that cannot exist; the
+	/// working directory itself is `.` or [`ShellPaths::cwd`].
 	pub fn resolve(&self, path: impl AsRef<Path>) -> PathBuf {
 		let resolved = self.absolute(path.as_ref());
 		let spelled = Self::descriptor_spelling(path.as_ref(), &resolved);
@@ -659,8 +696,15 @@ impl ShellPaths {
 	}
 
 	fn absolute(&self, path: &Path) -> PathBuf {
+		if path.as_os_str().is_empty() {
+			return PathBuf::from(EMPTY_OPERAND);
+		}
 		if codemcp_shell_vfs::is_virtual_path(path) {
 			return path.to_path_buf();
+		}
+		#[cfg(windows)]
+		if is_trimmed_away(path) && !codemcp_shell_vfs::is_virtual_path(&self.cwd) {
+			return PathBuf::from(EMPTY_OPERAND);
 		}
 		let normalized_path = normalize_shell_path(path);
 		absolute_path(&self.cwd, normalized_path.as_ref())

@@ -114,7 +114,7 @@ impl Options {
 				OsString::from(DEFAULT_TEMPLATE),
 			),
 			Some(template) => {
-				let tmpdir = if let Some(tmpdir) = tmpdir_var(host)
+				let tmpdir = if let Some(tmpdir) = tmpdir_var(host).filter(|dir| !dir.is_empty())
 					&& matches.get_flag(OPT_T)
 				{
 					Some(PathBuf::from(tmpdir))
@@ -510,7 +510,9 @@ fn exec(
 ) -> Result<PathBuf, MkTempError> {
 	// Only the filesystem-facing form is resolved. The returned path retains
 	// the spelling implied by the user's operands, which scripts consume.
-	let resolved_dir = host.resolve(dir);
+	// A template without a directory part leaves `dir` empty: the working
+	// directory.
+	let resolved_dir = host.resolve(if dir.is_empty() { Path::new(".") } else { dir });
 	let created = make_temp(host.fs(), &resolved_dir, dir, prefix, rand, suffix, make_dir)?;
 	let filename = codemcp_shell_vfs::file_name(&created).expect("temporary path has a file name");
 	Ok(display_join(dir, &filename.to_string_lossy()))

@@ -81,7 +81,8 @@ pub(crate) fn determine_backup_suffix(matches: &ArgMatches, host: &Host) -> Stri
 		.map(String::as_str)
 		.or_else(|| host.var("SIMPLE_BACKUP_SUFFIX"))
 		.unwrap_or(backup_control::DEFAULT_BACKUP_SUFFIX);
-	if suffix.contains('/') {
+	// An empty suffix would make the backup the file itself; GNU ignores it.
+	if suffix.is_empty() || suffix.contains('/') {
 		backup_control::DEFAULT_BACKUP_SUFFIX.to_string()
 	} else {
 		suffix.to_string()

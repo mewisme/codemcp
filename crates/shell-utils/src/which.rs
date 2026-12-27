@@ -70,7 +70,9 @@ fn locate(host: &Host, search_path: &str, name: &str, all: bool) -> Vec<PathBuf>
 		} else {
 			entry
 		};
-		let candidate = codemcp_shell_vfs::join_path(&host.resolve(entry), Path::new(name));
+		// Unlike an empty operand, an empty entry is the working directory.
+		let dir = if entry.as_os_str().is_empty() { host.cwd().to_path_buf() } else { host.resolve(entry) };
+		let candidate = codemcp_shell_vfs::join_path(&dir, Path::new(name));
 		let Some(path) = runnable(host.fs(), &candidate) else {
 			continue;
 		};

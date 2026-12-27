@@ -22,7 +22,7 @@ use uucore::{
 };
 
 use crate::{
-	file_backup::{backup_display, backup_path},
+	file_backup::{backup_display, backup_path, determine_backup_suffix},
 	host::{Host, Utility, format_usage, matches_parser, strip_errno},
 };
 
@@ -167,7 +167,7 @@ fn ln_main(matches: &ArgMatches, host: &mut Host) -> LnResult<()> {
 
 	let backup_mode = backup_control::determine_backup_mode(matches)
 		.map_err(|error| LnError::Message(error.to_string()))?;
-	let backup_suffix = backup_control::determine_backup_suffix(matches);
+	let backup_suffix = determine_backup_suffix(matches, host);
 
 	// When we have "-L" or "-L -P", false otherwise
 	let logical = matches.get_flag(options::LOGICAL);
@@ -444,6 +444,9 @@ fn relative_target<'a>(host: &Host, src: &'a Path, dst: &Path) -> Cow<'a, Path> 
 	let Some(dst_parent) = parent_path(dst) else {
 		return src.into();
 	};
+	// A bare link name lies in the working directory, which an empty path does
+	// not name.
+	let dst_parent = if dst_parent.is_empty() { Path::new(".") } else { dst_parent };
 	let filesystem = host.fs();
 	let options = canonical_missing();
 	if let Ok(src_abs) = filesystem.canonicalize_with(host.resolve(src), &options)
@@ -502,6 +505,20 @@ fn link(host: &mut Host, src: &Path, dst: &Path, settings: &Settings) -> LnResul
 	let filesystem = host.fs().clone();
 	let src_fs = host.resolve(src);
 	let dst_fs = host.resolve(dst);
+	// Unlike upstream, a source that cannot be linked is reported before the
+	// destination is backed up or removed for it, as GNU ln does.
+	if settings.symbolic {
+		if src.is_empty() {
+			return Err(LnError::Message(format!(
+				"failed to create symbolic link {} -> '': No such file or directory",
+				dst.quote()
+			)));
+		}
+	} else if let Err(e) =
+		if settings.logical { filesystem.metadata(&src_fs) } else { filesystem.symlink_metadata(&src_fs) }
+	{
+		return Err(LnError::Message(format!("failed to access {}: {}", src.quote(), strip_errno(&e))));
+	}
 	let target = if settings.symbolic {
 		symlink_target(&filesystem, src, &dst_fs)
 	} else {

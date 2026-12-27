@@ -11,7 +11,7 @@ use std::{
 	thread,
 };
 
-use crate::host::{ChildEnv, strip_errno};
+use crate::host::{ChildEnv, reported_path, strip_errno};
 
 /// The `--compress-program` used for external-sort temporary files, together
 /// with the shell context its children inherit.
@@ -3642,10 +3642,10 @@ pub enum SortError {
 	#[error("{}", format_disorder(.file, .line_number, .line, .silent))]
 	Disorder { file: OsString, line_number: usize, line: String, silent: bool },
 
-	#[error("open failed: {}: {}", .path.maybe_quote(), strip_errno(.error))]
+	#[error("open failed: {}: {}", reported_path(.path).maybe_quote(), strip_errno(.error))]
 	OpenFailed { path: PathBuf, error: std::io::Error },
 
-	#[error("cannot read: {}: {}", .path.maybe_quote(), strip_errno(.error))]
+	#[error("cannot read: {}: {}", reported_path(.path).maybe_quote(), strip_errno(.error))]
 	ReadFailed { path: PathBuf, error: std::io::Error },
 
 	#[error("failed to open temporary file: {}", strip_errno(.error))]
@@ -5838,7 +5838,7 @@ fn uu_sort(host: &mut Host, matches: &ArgMatches, legacy_warnings: &[LegacyKeyWa
 	let tmp_base = matches
 		.get_one::<String>(options::TMP_DIR)
 		.map(PathBuf::from)
-		.or_else(|| host.var("TMPDIR").map(PathBuf::from))
+		.or_else(|| host.var("TMPDIR").filter(|dir| !dir.is_empty()).map(PathBuf::from))
 		.unwrap_or_else(|| PathBuf::from("/tmp"));
 	let mut tmp_dir = TmpDirWrapper::new(fs.clone(), host.resolve(tmp_base));
 

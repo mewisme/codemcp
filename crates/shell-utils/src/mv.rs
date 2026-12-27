@@ -30,7 +30,7 @@ use uucore::{
 use crate::{
 	cp::{CpError, MoveCopier},
 	file_backup::{backup_display, backup_path, determine_backup_mode, determine_backup_suffix},
-	host::{Host, Utility, format_usage, matches_parser},
+	host::{Host, Utility, format_usage, matches_parser, reported_path},
 };
 
 #[derive(Debug, Error)]
@@ -452,6 +452,16 @@ fn handle_two_paths(host: &mut Host, source: &Path, target: &Path, opts: &Option
 		} else {
 			MvError::NoSuchFile(source.quote().to_string()).into()
 		});
+	}
+
+	// Nothing can be moved to a name that names nothing. Said here as GNU says
+	// it: the rename below would report whatever its copying fallback ran into.
+	if reported_path(&target_fs).is_empty() {
+		return Err(MvFailure::Message(format!(
+			"cannot move {} to {}: No such file or directory",
+			source.quote(),
+			target.quote()
+		)));
 	}
 
 	let source_is_dir = filesystem.is_dir(&source_fs) && !filesystem.is_symlink(&source_fs);
