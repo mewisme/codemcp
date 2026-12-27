@@ -1267,7 +1267,11 @@ async fn run_setup(
 ) -> Result<()> {
 	let mut outcome = core
 		.session
-		.run_with(RunOptions::new(command), null_stdio()?, cancel.clone())
+		.run_with(
+			RunOptions { setup: true, ..RunOptions::new(command) },
+			null_stdio()?,
+			cancel.clone(),
+		)
 		.await?;
 	core.track(&mut outcome);
 	Ok(())
@@ -1446,6 +1450,8 @@ impl<'a> CommandScope<'a> {
 				.as_ref()
 				.map(|trace| Arc::clone(trace) as Arc<dyn crate::bash::EventSink>),
 			reset_errexit: self.first_run.swap(false, Ordering::Relaxed),
+			ends_shell: false,
+			setup: false,
 		}
 	}
 }
@@ -2055,7 +2061,9 @@ async fn run_shell_command_streams_in_filesystem(
 	});
 	let mut command = options.command.clone();
 	ensure_trailing_newline_for_heredoc(&mut command);
-	let run = scope.run_options(command, cwd, None);
+	let mut run = scope.run_options(command, cwd, None);
+	// Only a shell of its own runs with separate streams.
+	run.ends_shell = true;
 	let mut result = session
 		.session
 		.run_in_group(run, stdio, cancel_token.clone(), scope.group.as_ref().map(|g| g.id.clone()))

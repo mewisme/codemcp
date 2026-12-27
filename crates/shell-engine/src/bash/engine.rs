@@ -39,6 +39,8 @@ pub struct EngineConfig {
 	pub platform:         Platform,
 	/// End the in-engine work of a subshell's background jobs once the
 	/// subshell exits (default `false`: they run on as orphans, as in bash).
+	/// The bodies of output process substitutions (`>(…)`) are no jobs and
+	/// run on either way.
 	/// An orphaned job is ended, with its pipeline stages and subshells, as
 	/// an untrapped `TERM` ends it as soon as any of them is in a shell loop
 	/// (even one waiting on an external), runs a native task or waits in

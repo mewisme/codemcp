@@ -491,6 +491,7 @@ fn assignment_statement(
 	vp.status = 0;
 	vp.pipestatus.clear();
 	vp.pipestatus.push(0);
+	vp.bind_last_arg(None);
 	Some(Flow::Next)
 }
 
@@ -628,6 +629,7 @@ fn plain_statement(
 		vp.status = outcome.status;
 		vp.pipestatus.clear();
 		vp.pipestatus.push(outcome.status);
+		vp.bind_last_arg(argv.last_mut());
 		return Some(Flow::Next);
 	}
 	// The stages take over from the expanded words: a builtin that needs
@@ -2323,7 +2325,7 @@ fn dispatch(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, op: Op, line: u32) 
 			s.stage = Stage::Output;
 			None
 		},
-		Target::SelfShell => match build_env(k, cx, vp) {
+		Target::SelfShell => match build_env(k, cx, vp, None) {
 			Ok(env) => super::nested::start(k, vp, cx, line, &env),
 			Err(err) => {
 				k.fail(err);
@@ -2333,7 +2335,7 @@ fn dispatch(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, op: Op, line: u32) 
 		Target::Refused { path, code } => refused(k, vp, cx, line, &path, code),
 		Target::Tool(tool) => {
 			let (env, umask) =
-				match build_env(k, cx, vp).and_then(|env| Ok((env, state::umask(cx.store, vp)?))) {
+				match build_env(k, cx, vp, None).and_then(|env| Ok((env, state::umask(cx.store, vp)?))) {
 					Ok(v) => v,
 					Err(err) => {
 						k.fail(err);
@@ -2375,7 +2377,7 @@ fn dispatch(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, op: Op, line: u32) 
 		},
 		Target::Native(native) | Target::Device(native) => {
 			let (env, umask) =
-				match build_env(k, cx, vp).and_then(|env| Ok((env, state::umask(cx.store, vp)?))) {
+				match build_env(k, cx, vp, None).and_then(|env| Ok((env, state::umask(cx.store, vp)?))) {
 					Ok(v) => v,
 					Err(err) => {
 						k.fail(err);
@@ -2446,7 +2448,7 @@ fn dispatch(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, op: Op, line: u32) 
 			let env = if exec_as.as_ref().is_some_and(|e| e.clear_env) {
 				EnvView::new(Vec::new())
 			} else {
-				match build_env(k, cx, vp) {
+				match build_env(k, cx, vp, Some(&path)) {
 					Ok(env) => env,
 					Err(err) => {
 						k.fail(err);
@@ -4808,6 +4810,28 @@ fn sigpipe_ignored(store: &mut dyn StateStore, vp: &Vproc) -> bool {
 	)
 }
 
+/// Bind bash's `$_` to the last word of the command that ends. An array
+/// operand of `declare` and its kin (`declare -a z=(1 2)`) is one word here;
+/// bash runs the command with its name and assigns the elements itself.
+fn last_arg(vp: &mut Vproc) {
+	let s = st(vp);
+	let mut word = s.argv.pop();
+	if s.compound.last().is_some_and(|&i| i as usize == s.argv.len())
+		&& let Some(word) = &mut word
+	{
+		let eq = word.iter().position(|&c| c == b'=').unwrap_or(word.len());
+		word.truncate(eq);
+		if word.last() == Some(&b'+') {
+			word.pop();
+		}
+	}
+	vp.bind_last_arg(word.as_mut());
+	// The swapped-out buffer goes back to the command's pool.
+	if let Some(word) = word {
+		st(vp).argv.push(word);
+	}
+}
+
 /// Report the command and leave the op (or transfer control).
 fn finish(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, op: Op) -> Flow {
 	let e = st(vp);
@@ -4816,6 +4840,12 @@ fn finish(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, op: Op) -> Flow {
 	vp.status = status;
 	vp.pipestatus.clear();
 	vp.pipestatus.push(status);
+	// An `exit` leaves `$_` alone (an EXIT trap reads the previous one).
+	if vp.mode.dialect() == crate::bash::ids::Dialect::Bash
+		&& !matches!(control, Some(Transfer::Exit(_) | Transfer::DiscardAll(_) | Transfer::Exec))
+	{
+		last_arg(vp);
+	}
 	if k.mask.contains(crate::bash::event::EventKind::CmdEnd) {
 		// One fresh reading for the duration and the event's stamp; the
 		// next command's `CmdStart` may share it.
@@ -4988,7 +5018,7 @@ fn run_script_file(
 	let env = if st(vp).exec_as.as_ref().is_some_and(|e| e.clear_env) {
 		EnvView::new(Vec::new())
 	} else {
-		match build_env(k, cx, vp) {
+		match build_env(k, cx, vp, Some(&path)) {
 			Ok(env) => env,
 			Err(err) => {
 				k.fail(err);
@@ -5342,8 +5372,16 @@ fn extra_fds(vp: &Vproc) -> Vec<(i32, FdRef)> {
 /// (prefix assignments are in its innermost scope), plus exported
 /// functions as `BASH_FUNC_name%%` and `BASH_FUNC_name()` spellings.
 /// Built per external (and nested shell or tool call): only the
-/// exported entries are read and copied.
-fn build_env(k: &Kernel, cx: &mut Cx<'_>, vp: &Vproc) -> Result<EnvView, StoreError> {
+/// exported entries are read and copied. `path` is the file the command
+/// runs, if it is one: bash gives every program `_`, the command's path as
+/// written (with a `/`) or as found. An in-engine utility has no file and
+/// gets the name.
+fn build_env(
+	k: &Kernel,
+	cx: &mut Cx<'_>,
+	vp: &Vproc,
+	path: Option<&BString>,
+) -> Result<EnvView, StoreError> {
 	let mut pairs: Vec<(BString, BString)> = Vec::new();
 	state::exported(&k.root, cx.store, vp, &mut pairs)?;
 	// Imported strings with non-identifier names pass through unchanged.
@@ -5390,6 +5428,13 @@ fn build_env(k: &Kernel, cx: &mut Cx<'_>, vp: &Vproc) -> Result<EnvView, StoreEr
 				pairs.push((name.clone(), v.clone()));
 			}
 		}
+	}
+	if vp.mode.dialect() == crate::bash::ids::Dialect::Bash
+		&& let Some(name) = current_argv(vp).first()
+	{
+		let command = path.filter(|_| !names_path(k, name)).unwrap_or(name);
+		pairs.retain(|(n, _)| n != b"_");
+		pairs.push((BString::from("_"), command.clone()));
 	}
 	Ok(EnvView::new(pairs))
 }

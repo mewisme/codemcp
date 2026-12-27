@@ -761,8 +761,10 @@ fn run_boundary(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>) -> bool {
 			set_root_global(k, cx.store, b"PWD", Var::scalar(cwd.clone(), Attrs::EXPORT));
 			vp.cwd = cwd;
 		}
+		// bash's `$_` is the shell's own (`Vproc::last_arg`), across runs too.
+		let bash = vp.mode.dialect() == Dialect::Bash;
 		for (name, value) in std::mem::take(&mut run.env) {
-			if is_ident(&name) {
+			if is_ident(&name) && !(bash && name == b"_") {
 				set_root_global(k, cx.store, &name, Var::scalar(value, Attrs::EXPORT));
 			}
 		}
@@ -2529,6 +2531,7 @@ pub fn start_zsh_procsub(
 ) -> BString {
 	let output = kind == ZshProcSub::Output;
 	let (r, w) = mem::pipe();
+	let input = r.probe();
 	let (r, w) = (FdRef::mem(r), FdRef::mem(w));
 	let (mine, theirs, their_fd) = if output { (w, r, 0) } else { (r, w, 1) };
 	let fd = (3..64)
@@ -2541,6 +2544,7 @@ pub fn start_zsh_procsub(
 	fds.set(their_fd, Some(theirs));
 	let line = line_of(vp, 0);
 	let mut child = vp.child_text(k, cx.store, text, line, fds);
+	child.substitution = output.then(|| Box::new(super::proc::Substitution { input, waited: false }));
 	if !job_control(k, cx, vp) {
 		ignore_async_signals(k, cx, &mut child);
 	}
@@ -2674,6 +2678,7 @@ pub fn start_procsub(
 	output: bool,
 ) -> BString {
 	let (r, w) = mem::pipe();
+	let input = r.probe();
 	let r = FdRef::mem(r);
 	let w = FdRef::mem(w);
 	let (mine, theirs, their_fd) = if output { (w, r, 0) } else { (r, w, 1) };
@@ -2693,7 +2698,8 @@ pub fn start_procsub(
 			fds.set(sibling, None);
 		}
 	}
-	let child = vp.child(k, cx.store, Arc::clone(unit), entry, fds);
+	let mut child = vp.child(k, cx.store, Arc::clone(unit), entry, fds);
+	child.substitution = output.then(|| Box::new(super::proc::Substitution { input, waited: false }));
 	let vpid = child.vpid;
 	// Not a job: its externals stay in the shell's group, without the
 	// terminal.

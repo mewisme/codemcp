@@ -1729,6 +1729,12 @@ impl Shell {
 		}
 		let mut root = Vproc::new(vpid, None, fds, cwd, None, false);
 		root.mode = init.mode;
+		if init.mode.dialect() == crate::bash::ids::Dialect::Bash {
+			// `$_` starts as the inherited one, else the shell's name.
+			let inherited = state::global(cx.store, b"_")?.and_then(Var::as_scalar);
+			let start = inherited.map_or_else(|| init.argv0.clone(), BString::from);
+			root.last_arg = Some(Box::new(Var::scalar(start, Attrs::NONE)));
+		}
 		if zsh {
 			let start = mode::ZshStart {
 				mode:        init.mode,
@@ -1789,6 +1795,89 @@ impl Shell {
 		for fd in 0..3 {
 			fds.set(fd, fresh.get(fd).cloned());
 		}
+	}
+
+	/// Close every descriptor of the root: a shell that ran its last script
+	/// exits, and the readers of the pipes it held see their end.
+	pub(crate) fn close_root_fds(&mut self) {
+		self.procs[0].fds = FdTable::default();
+	}
+
+	/// The root's `$_` in the bash dialect ([`Vproc::last_arg`]).
+	pub(crate) fn root_last_arg(&mut self) -> &mut Option<Box<Var>> {
+		&mut self.procs[0].last_arg
+	}
+
+	/// Whether an output process substitution (`>(…)`) still has something
+	/// to do: input to read, or the end of it to act on. One that waits for
+	/// input a live writer may still send does not count, nor one the host
+	/// waited for before ([`Self::release_substitutions`]), nor a detached or
+	/// observed job's.
+	pub(crate) fn substitutions_running(&self) -> bool {
+		self.procs.iter().any(|p| {
+			p.substitution
+				.as_ref()
+				.is_some_and(|s| !s.waited && !s.input.idle())
+				&& !p.lineage.detached
+				&& p.lineage.unit.is_none()
+		})
+	}
+
+	/// Stop counting the output process substitutions running now
+	/// ([`Self::substitutions_running`]): they go on, and nothing waits for
+	/// them again.
+	pub(crate) fn release_substitutions(&mut self) {
+		for s in self
+			.procs
+			.iter_mut()
+			.filter_map(|p| p.substitution.as_mut())
+			.filter(|s| !s.input.idle())
+		{
+			s.waited = true;
+		}
+	}
+
+	/// Whether an output process substitution may still write to the command
+	/// substitution whose body vproc `i` ran. bash reads `$(…)` until every
+	/// writer closed it, so `x=$(cmd > >(filter))` has the filter's output.
+	/// Other vprocs holding it are background jobs, which the engine does not
+	/// wait for ([`EngineConfig::end_orphan_jobs`]).
+	///
+	/// [`EngineConfig::end_orphan_jobs`]: crate::bash::EngineConfig::end_orphan_jobs
+	fn capture_held(&self, i: usize) -> bool {
+		if self.procs.iter().all(|p| p.substitution.is_none()) {
+			return false;
+		}
+		let (vpid, parent) = (self.procs[i].vpid, self.procs[i].parent);
+		let Some(capture) = self
+			.procs
+			.iter()
+			.filter(|p| Some(p.vpid) == parent)
+			.flat_map(|p| &p.frames)
+			.find_map(|f| match f.scratch.as_ref()?.sub.as_ref()? {
+				proc::PendingSub::Fork { vpid: body, capture } if *body == vpid => Some(capture.key()),
+				_ => None,
+			})
+		else {
+			return false;
+		};
+		let holds = |fd: &FdRef| fd.with_mem(|m| m.key().0 == capture) == Some(true);
+		self
+			.procs
+			.iter()
+			.filter(|p| p.substitution.is_some())
+			.any(|p| {
+				// The descriptors its redirections put aside count too.
+				let saved = p.frames.iter().flat_map(|f| {
+					let io = f.scratch.as_ref().and_then(|s| s.io.as_ref());
+					f.redirs
+						.iter()
+						.flatten()
+						.chain(io.into_iter().flat_map(|io| &io.saved))
+				});
+				p.fds.slots().iter().flatten().any(holds)
+					|| saved.filter_map(|s| s.prev.as_ref()).any(holds)
+			})
 	}
 
 	/// Whether root option `opt` is on between runs. A store failure reads as
@@ -1929,6 +2018,7 @@ impl Shell {
 		vp.lineage.set(route, root_run);
 		vp.source_snapshot = script.source_snapshot;
 		vp.status = status;
+		vp.last_arg.clone_from(&parent.last_arg);
 		vp.mode = mode;
 		vp.runs.push_back(run);
 		match base {
@@ -2083,7 +2173,24 @@ impl Shell {
 			let p = &self.procs[i];
 			// A subshell vproc exits once its frames and diagnostics are done.
 			if p.transient && !p.has_work() && p.out.is_empty() {
+				if self.capture_held(i) {
+					// Ended, but for the output its substitutions still owe. Its
+					// own descriptors close: one may be the pipe they read. Its
+					// jobs are orphans now, not once it is reaped: one of them
+					// may hold the pipe.
+					let vpid = self.procs[i].vpid;
+					let fds = std::mem::take(&mut self.procs[i].fds);
+					if !fds.slots().is_empty() && self.k.engine.config().end_orphan_jobs {
+						self.gone.push(vpid);
+					}
+					i += 1;
+					continue;
+				}
 				let p = self.procs.remove(i);
+				if p.substitution.is_some() {
+					// A command substitution may have waited for it alone.
+					i = 0;
+				}
 				self.k.trace_sources.remove(&p.vpid);
 				self.k.trace_unit_origins.remove(&p.vpid);
 				jobctl::forget_vproc(&mut self.k, p.vpid);
@@ -3255,6 +3362,8 @@ impl Vproc {
 			jobs: proc::JobTable::default(),
 			last_bg: proc::LastBg::default(),
 			getopts: proc::GetoptsState { optind: None, next: None, at: None },
+			last_arg: None,
+			substitution: None,
 			procsubs: Vec::new(),
 			coprocs: Vec::new(),
 			restore_opts: Vec::new(),
@@ -3357,6 +3466,7 @@ impl Vproc {
 		// still check that the child it names is this vproc's own.
 		vp.last_bg = self.last_bg;
 		vp.getopts.clone_from(&self.getopts);
+		vp.last_arg.clone_from(&self.last_arg);
 		vp.command.clone_from(&self.command);
 		vp.rlimits.clone_from(&self.rlimits);
 		vp.lineage.clone_from(&self.lineage);

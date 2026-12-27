@@ -104,6 +104,11 @@ pub struct Vproc {
 	pub spare:           Vec<Box<Scratch>>,
 	/// `getopts` progress between calls.
 	pub getopts:         GetoptsState,
+	/// bash's `$_`, the variable `_` in that dialect
+	/// ([`Self::bind_last_arg`]): `None` unset, as always in a zsh shell.
+	pub last_arg:        Option<Box<crate::bash::store::Var>>,
+	/// Set on the body of an output process substitution (`>(…)`).
+	pub substitution:    Option<Box<Substitution>>,
 	/// Open process-substitution fds: `(frame depth, fd)`, the depth being
 	/// the frame count when the op that opened it ran.
 	pub procsubs:        Vec<(u32, i32)>,
@@ -283,7 +288,38 @@ impl VprocZsh {
 	}
 }
 
+/// The body of an output process substitution (`>(…)`). It is no background
+/// job of the shell that started it: what it still has to read and write is
+/// output of that shell's commands, so it outlives the shell
+/// (the `orphans` module) and ends when its input does.
+#[derive(Default)]
+pub struct Substitution {
+	/// The pipe it was given as standard input. A restored one's is gone.
+	pub input:  crate::bash::mem::PipeProbe,
+	/// The host has waited for it once and does not again
+	/// ([`super::Shell::release_substitutions`]).
+	pub waited: bool,
+}
+
 impl Vproc {
+	/// bash `bind_lastarg`, as a simple command ends: `$_` becomes `word`,
+	/// its last word after expansion, or empty for a command without words.
+	/// `word` takes the old value's buffer in return, so nothing is
+	/// allocated or copied.
+	#[inline]
+	pub fn bind_last_arg(&mut self, word: Option<&mut BString>) {
+		use crate::bash::store::{Attrs, Var, VarValue};
+		let var = self
+			.last_arg
+			.get_or_insert_with(|| Box::new(Var::scalar(BString::default(), Attrs::NONE)));
+		var.attrs = Attrs::NONE;
+		match (&mut var.value, word) {
+			(VarValue::Str(old), Some(word)) => std::mem::swap(old, word),
+			(VarValue::Str(old), None) => old.clear(),
+			(value, word) => *value = VarValue::Str(word.map(std::mem::take).unwrap_or_default()),
+		}
+	}
+
 	/// Count `usage` (a waited-for external's, an ended child's) into
 	/// [`Self::usage`].
 	pub fn count_usage(&mut self, usage: &crate::bash::host::ProcUsage) {

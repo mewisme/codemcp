@@ -13,6 +13,13 @@
 //! &)`) gets there. A detached tree (`nohup`) is never ended, and a vproc
 //! of a detached lineage never counts.
 //!
+//! The body of an output process substitution (`cmd > >(filter >file)`,
+//! [`super::proc::Substitution`]) is no background job: it still holds
+//! output of the subshell that is gone, so it runs on until its input
+//! ends, as in bash, and is no part of the job tree it was started in. One
+//! that never ends is left to a cancel or the end of the session. An
+//! input substitution (`<(…)`) counts as a job: nobody is left to read it.
+//!
 //! The judgement is derived from the vprocs alone, so nothing of it is
 //! externalized: a restored shell finds its orphans again
 //! ([`Shell::seed_orphans`]).
@@ -70,7 +77,12 @@ impl Shell {
 			let found: Vec<Vpid> = self
 				.procs
 				.iter()
-				.filter(|p| p.parent == Some(parent) && !p.lineage.detached && p.lineage.unit.is_none())
+				.filter(|p| {
+					p.parent == Some(parent)
+						&& !p.lineage.detached
+						&& p.lineage.unit.is_none()
+						&& p.substitution.is_none()
+				})
 				.map(|p| p.vpid)
 				.filter(|v| !self.orphans.contains(v))
 				.collect();
@@ -96,7 +108,11 @@ impl Shell {
 			if self.orphans.contains(&vpid) {
 				return Some(vpid);
 			}
-			let parent = self.procs.iter().find(|p| p.vpid == vpid)?.parent?;
+			let p = self.procs.iter().find(|p| p.vpid == vpid)?;
+			if p.substitution.is_some() {
+				return None;
+			}
+			let parent = p.parent?;
 			let process = self.procs.iter().find(|p| p.vpid == parent)?;
 			if process.jobs.by_vpid(vpid).is_some() {
 				return None;
@@ -105,12 +121,31 @@ impl Shell {
 		}
 	}
 
+	/// Whether `vpid` belongs to the orphaned job tree rooted at `job`: to
+	/// the job, and not to an output process substitution it started.
+	fn in_orphan(&self, vpid: Vpid, job: Vpid) -> bool {
+		if !self.in_job(vpid, job) {
+			return false;
+		}
+		let mut at = Some(vpid);
+		while let Some(v) = at.filter(|&v| v != job) {
+			let Some(p) = self.procs.iter().find(|p| p.vpid == v) else {
+				break;
+			};
+			if p.substitution.is_some() {
+				return false;
+			}
+			at = p.parent;
+		}
+		true
+	}
+
 	/// Whether a vproc of the job tree rooted at `job` runs in-engine work.
 	fn tree_in_engine(&self, job: Vpid) -> bool {
 		self
 			.procs
 			.iter()
-			.any(|p| !p.lineage.detached && in_engine(p) && self.in_job(p.vpid, job))
+			.any(|p| !p.lineage.detached && in_engine(p) && self.in_orphan(p.vpid, job))
 	}
 
 	/// End the job tree rooted at `job` as an untrapped `TERM` does, sparing
@@ -119,7 +154,9 @@ impl Shell {
 	fn end_job(&mut self, cx: &mut Cx<'_>, job: Vpid) {
 		let status = Signal::Term.exit_status(self.k.engine.config().platform);
 		let hits: Vec<usize> = (0..self.procs.len())
-			.filter(|&i| !self.procs[i].lineage.detached && self.in_job(self.procs[i].vpid, job))
+			.filter(|&i| {
+				!self.procs[i].lineage.detached && self.in_orphan(self.procs[i].vpid, job)
+			})
 			.collect();
 		for &i in hits.iter().rev() {
 			self.kill(cx, i, Signal::Term, status);

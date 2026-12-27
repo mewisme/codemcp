@@ -55,6 +55,12 @@
 //! nothing could reach them afterwards. A job that is just an external runs
 //! on as its own process, as in bash.
 //!
+//! **Process substitutions.** What an output substitution (`>(tee log)`)
+//! still has to read and write when a command ends is output of that command:
+//! the command ends once they have finished, or after
+//! [`SUBSTITUTION_WAIT`]. Those still running then go on until the session
+//! closes. They outlive the subshell that started them, unlike its jobs.
+//!
 //! **Tools.** `timeout`, `nohup` and (with `CODEMCP_SMART_GIT`/`CODEMCP_GIT_GUARD`)
 //! `git` are host callouts: the driver hands them to its
 //! [`ToolCalls`](crate::tools::ToolCalls), routes the `Done` of their
@@ -81,7 +87,7 @@ use crate::{
 		Budget, CallId, Cx, Engine, EngineConfig, EventMask, EventSink, Fs, ImageDiff, JobToken,
 		Lineage, MemStore, PipeTap, Profile, RestoreError, RestoreOpts, RunId, Script, Shell,
 		ShellError, ShellInit, Signal, StateStore, Step, ToolCall, UnitId, VprocSel,
-		store::{BlobSlot, Key, MiscKey, OptId, Record, Table},
+		store::{Attrs, BlobSlot, Key, MiscKey, OptId, Record, Table, Var},
 	},
 	commands::SessionCommands,
 	host::{EngineHost, SpawnObserver, TERM_GRACE},
@@ -99,6 +105,11 @@ const KILL_WAIT: Duration = Duration::from_secs(5);
 /// Most default-budget steps of background work a command's end waits for
 /// ([`Driver::settle`]): about 8 ms.
 const SETTLE_STEPS: u32 = 4;
+
+/// Longest a command's end waits for its output process substitutions
+/// ([`Driver::finish_substitutions`]). bash does not wait for them at all; a
+/// caller that reads its output to the end does.
+const SUBSTITUTION_WAIT: Duration = Duration::from_secs(5);
 
 /// Longest suspension of the driver: every wake it waits for is delivered by
 /// a waker, so this only bounds the cost of a lost one.
@@ -176,6 +187,13 @@ pub struct RunOptions {
 	/// so a `set -e` holds for the rest of that command but never stops a
 	/// later one ([`RunOutcome::errexit`] says one was left on).
 	pub reset_errexit:  bool,
+	/// The shell ends with this command: it closes its descriptors, as a
+	/// process that exits does, so what reads from them
+	/// (`exec 3> >(sort >file)`) sees the end of its input.
+	pub ends_shell:     bool,
+	/// The host's own preparation of the shell, not a command of its user:
+	/// `$_` is afterwards what it was before.
+	pub setup:          bool,
 	/// Observe commands this run leaves running in the background.
 	pub observe_units:  bool,
 	/// Maximum live observed commands originating from this run.
@@ -196,6 +214,8 @@ impl RunOptions {
 			text_capture:   false,
 			events:         None,
 			reset_errexit:  false,
+			ends_shell:     false,
+			setup:          false,
 			observe_units:  false,
 			unit_limit:     None,
 		}
@@ -214,6 +234,8 @@ impl std::fmt::Debug for RunOptions {
 			.field("commands", &self.commands)
 			.field("events", &self.events.is_some())
 			.field("reset_errexit", &self.reset_errexit)
+			.field("ends_shell", &self.ends_shell)
+			.field("setup", &self.setup)
 			.field("observe_units", &self.observe_units)
 			.field("unit_limit", &self.unit_limit)
 			.finish()
@@ -1100,6 +1122,8 @@ impl Driver {
 			text_capture,
 			events,
 			reset_errexit,
+			ends_shell,
+			setup,
 			observe_units,
 			unit_limit,
 		} = options;
@@ -1122,6 +1146,14 @@ impl Driver {
 			.iter()
 			.map(|(name, _)| (name.clone(), self.store.record(Key::Var(name.as_bstr())).cloned()))
 			.collect();
+		// The environment of a shell's only command is the one it starts with.
+		if ends_shell
+			&& let Some((_, value)) = env.iter().rfind(|(name, _)| name == "_")
+			&& let Some(var) = self.shell.root_last_arg()
+		{
+			**var = Var::scalar(value.clone(), Attrs::NONE);
+		}
+		let last_arg = setup.then(|| self.shell.root_last_arg().clone());
 		// Submission only queues the script. Bind its exact identity before
 		// any scheduler turn can announce an older background tool child.
 		let run = self.shell.submit(Script {
@@ -1149,13 +1181,7 @@ impl Driver {
 		self.children.set_active(true);
 		let mut applied = 0;
 		let status = loop {
-			while let Ok(request) = self.jobs.try_recv() {
-				match request {
-					Request::Unit(unit) => self.unit_request(unit),
-					other => self.pending.push_back(other),
-				}
-			}
-			self.service_units();
+			self.take_requests();
 			let wanted = cancel.get();
 			if wanted > applied {
 				applied = wanted;
@@ -1186,6 +1212,20 @@ impl Driver {
 				Step::Idle => break 1,
 			}
 		};
+		if applied == 0 {
+			// The streams an `exec` redirected were this command's only: closing
+			// them ends the input of `exec > >(tee log)`.
+			if ends_shell {
+				self.shell.close_root_fds();
+			} else {
+				self.shell.reset_root_stdio(&mut self.host);
+			}
+			self.finish_substitutions(&cancel).await;
+			if cancel.get() > 0 {
+				applied = cancel.get();
+				self.shell.control().cancel(Signal::Term);
+			}
+		}
 		if applied > 0 {
 			// A cancel that raced the run's natural end is still pending:
 			// apply it now (it ends the background jobs this run started
@@ -1195,6 +1235,9 @@ impl Driver {
 				Step::Call { id, call } => self.on_call(id, call),
 				_ => {},
 			}
+		}
+		if let Some(last_arg) = last_arg {
+			*self.shell.root_last_arg() = last_arg;
 		}
 		let exited = self.shell.ended_by_exit(run);
 		self.settle().await;
@@ -1227,6 +1270,46 @@ impl Driver {
 			.is_err()
 		{
 			self.discard_units(origin);
+		}
+	}
+
+	/// Requests that came while a command runs: those about units are served,
+	/// the others wait for its end.
+	fn take_requests(&mut self) {
+		while let Ok(request) = self.jobs.try_recv() {
+			match request {
+				Request::Unit(unit) => self.unit_request(unit),
+				other => self.pending.push_back(other),
+			}
+		}
+		self.service_units();
+	}
+
+	/// Let the output process substitutions of the command that ended finish,
+	/// while its streams are still there to write to. Bounded, as one may
+	/// never end (`>(sleep 60)`); ends early on a cancel.
+	async fn finish_substitutions(&mut self, cancel: &CancelLevel) {
+		let deadline = Instant::now() + SUBSTITUTION_WAIT;
+		while cancel.get() == 0 && self.shell.substitutions_running() {
+			let left = deadline.saturating_duration_since(Instant::now());
+			if left.is_zero() {
+				self.shell.release_substitutions();
+				return;
+			}
+			self.take_requests();
+			self.poll_tools();
+			match self.step(Budget::default()) {
+				Step::Done { run, status } => self.on_done(run, status),
+				Step::Call { id, call } => self.on_call(id, call),
+				Step::Yield => tokio::task::yield_now().await,
+				Step::SuspendReady => {},
+				Step::Blocked | Step::Paused | Step::Idle => {
+					// The step may have ended the last one.
+					if self.shell.substitutions_running() {
+						let _ = tokio::time::timeout(left, self.wait()).await;
+					}
+				},
+			}
 		}
 	}
 

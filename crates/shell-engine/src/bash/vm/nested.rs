@@ -522,7 +522,9 @@ fn fresh_shell(
 		image.put(Key::Misc(key), Record::Misc(value));
 	}
 	image.put(Key::Misc(MiscKey::Positional), Record::Words(args.args.clone()));
-	// The environment, as `Shell::create` imports it.
+	// The environment, as `Shell::create` imports it. bash's `$_` starts as
+	// the inherited one, else the name the shell was run by.
+	let mut last_arg = args.shell_name.clone();
 	let mut foreign = Vec::new();
 	for (name, value) in env {
 		if let Some(func) = exported_function_name(name) {
@@ -537,6 +539,8 @@ fn fresh_shell(
 				}
 				image.put(Key::Func(BStr::new(func)), rec);
 			}
+		} else if name == b"_" && args.mode.dialect() == crate::bash::ids::Dialect::Bash {
+			last_arg.clone_from(value);
 		} else if is_ident(name) {
 			image.set_var(name, Some(Var::scalar(value.clone(), Attrs::EXPORT)));
 		} else {
@@ -603,6 +607,9 @@ fn fresh_shell(
 	}
 	state::sync_option_vars(&mut k.root, cx.store, &mut child)?;
 	child.mode = args.mode;
+	if args.mode.dialect() == crate::bash::ids::Dialect::Bash {
+		child.last_arg = Some(Box::new(Var::scalar(last_arg, Attrs::NONE)));
+	}
 	child.zsh = None;
 	if args.mode.dialect() == crate::bash::ids::Dialect::Zsh {
 		let start = super::mode::ZshStart {

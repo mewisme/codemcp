@@ -58,7 +58,7 @@ use crate::bash::{
 /// Version of the [`Image`] layout; part of the header and the build id.
 /// Also bumped when [`IntrinsicId`](crate::bash::ids::IntrinsicId) gains a
 /// variant: an exec target holds it by index.
-pub const FRAMES_VERSION: u32 = 32;
+pub const FRAMES_VERSION: u32 = 33;
 
 const MAGIC: [u8; 4] = *b"OBF1";
 
@@ -254,6 +254,8 @@ struct ProcImage {
 	/// has no `Run` to keep the flag on).
 	exit_trap_run: bool,
 	procsubs:      Vec<(u32, i32)>,
+	/// The body of an output process substitution.
+	substitution:  bool,
 	coprocs:       Vec<super::proc::Coproc>,
 	restore_opts:  Vec<BString>,
 	trace_base:    u32,
@@ -290,6 +292,7 @@ struct Fields {
 	/// ([`crate::bash::Image::diff`]).
 	image:      ImageDiff,
 	jobs:       super::proc::JobTable,
+	last_arg:   Option<Box<crate::bash::store::Var>>,
 	last_bg:    super::proc::LastBg,
 	getopts:    super::proc::GetoptsState,
 	rlimits:    Vec<(crate::bash::host::Rlimit, Option<u64>, Option<u64>)>,
@@ -607,6 +610,7 @@ impl Shell {
 				pipestatus: p.pipestatus.clone(),
 				image,
 				jobs: p.jobs.clone(),
+				last_arg: p.last_arg.clone(),
 				last_bg: p.last_bg,
 				getopts: p.getopts.clone(),
 				rlimits: p.rlimits.clone(),
@@ -624,6 +628,7 @@ impl Shell {
 				transient: p.transient,
 				exit_trap_run: p.exit_trap_run,
 				procsubs: p.procsubs.clone(),
+				substitution: p.substitution.is_some(),
 				coprocs: p.coprocs.clone(),
 				restore_opts: p.restore_opts.clone(),
 				trace_base: p.trace_base,
@@ -841,6 +846,7 @@ impl Shell {
 				vp.status = f.status;
 				vp.pipestatus = f.pipestatus;
 				vp.jobs = f.jobs;
+				vp.last_arg = f.last_arg;
 				vp.last_bg = f.last_bg;
 				vp.getopts = f.getopts;
 				vp.rlimits = f.rlimits;
@@ -850,6 +856,7 @@ impl Shell {
 				vp.status = loaded.status;
 				vp.pipestatus.clone_from(&loaded.pipestatus);
 				vp.jobs.clone_from(&loaded.jobs);
+				vp.last_arg.clone_from(&loaded.last_arg);
 				vp.last_bg = loaded.last_bg;
 				vp.getopts.clone_from(&loaded.getopts);
 				vp.rlimits.clone_from(&loaded.rlimits);
@@ -860,6 +867,7 @@ impl Shell {
 			vp.stopped = p.stopped;
 			vp.exit_trap_run = p.exit_trap_run;
 			vp.procsubs = p.procsubs;
+			vp.substitution = p.substitution.then(Box::default);
 			vp.coprocs = p.coprocs;
 			vp.restore_opts = p.restore_opts;
 			vp.trace_base = p.trace_base;

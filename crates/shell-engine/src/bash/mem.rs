@@ -71,6 +71,21 @@ pub struct PipeReader(Arc<Mutex<PipeState>>);
 /// Write end of a [`pipe`].
 pub struct PipeWriter(Arc<Mutex<PipeState>>);
 
+/// Looks at a [`pipe`] without being one of its ends.
+#[derive(Default)]
+pub struct PipeProbe(std::sync::Weak<Mutex<PipeState>>);
+
+impl PipeProbe {
+	/// Whether the pipe is open but idle: a writer may still write, all it
+	/// wrote was read, and a reader waits for more.
+	pub fn idle(&self) -> bool {
+		self.0.upgrade().is_some_and(|s| {
+			let s = s.lock();
+			s.writers > 0 && s.buf.is_empty() && !s.waiters.is_empty()
+		})
+	}
+}
+
 /// A new in-memory pipe of [`PIPE_CAPACITY`] bytes.
 ///
 /// Reads return EOF once every writer is gone; writes fail with
@@ -95,6 +110,11 @@ pub fn tapped_pipe(mirror: Arc<dyn PipeMirror>) -> (PipeReader, PipeWriter) {
 }
 
 impl PipeReader {
+	/// A probe of this pipe.
+	pub fn probe(&self) -> PipeProbe {
+		PipeProbe(Arc::downgrade(&self.0))
+	}
+
 	/// Push `bytes` back ahead of the buffered data (beyond the capacity if
 	/// need be) and wake the waiters
 	/// ([`FdRef::unread`](crate::bash::FdRef::unread)).

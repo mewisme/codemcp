@@ -360,6 +360,7 @@ struct Synced {
 	job_marks:  (Option<u32>, Option<u32>, u32),
 	getopts:    GetoptsState,
 	rlimits:    Vec<(Rlimit, Option<u64>, Option<u64>)>,
+	last_arg:   Option<Box<Var>>,
 }
 
 /// Root scopes the [`Root`] bitmasks track: `0..SCOPE_BITS`. Deeper ones
@@ -951,6 +952,18 @@ enum In {
 enum At {
 	Scope(In),
 	Global,
+	/// bash's `$_` ([`Vproc::last_arg`]).
+	LastArg,
+}
+
+/// Whether `name` is `_` in the bash dialect, kept in [`Vproc::last_arg`]
+/// instead of the variables: every simple command sets it, which must not
+/// cost a store write. One value serves every scope: bash binds the
+/// innermost `_`, and the end of the function or command whose scope
+/// that was in binds it again. (zsh's is `MiscKey::LastArg`.)
+#[inline]
+fn is_last_arg(vp: &Vproc, name: &[u8]) -> bool {
+	name == b"_" && vp.mode.dialect() == crate::bash::ids::Dialect::Bash
 }
 
 /// Where `name` is bound for a dynamic lookup: the innermost scope binding
@@ -962,6 +975,9 @@ fn bound_at(
 	vp: &Vproc,
 	name: &[u8],
 ) -> Result<At, StoreError> {
+	if is_last_arg(vp, name) {
+		return Ok(At::LastArg);
+	}
 	if vp.image.is_none() {
 		return Ok(root_binding(root, store, name)?.map_or(At::Global, |d| At::Scope(In::Store(d))));
 	}
@@ -1019,6 +1035,7 @@ fn var_at<'a>(
 			Some(_) => return Err(StoreError::Shape { table: Table::Local }),
 		},
 		At::Global => global_in(store, vp, name)?,
+		At::LastArg => vp.last_arg.as_deref(),
 	})
 }
 
@@ -1200,7 +1217,7 @@ pub fn lookup_declared_scoped<'a>(
 	let scope = match at {
 		At::Scope(In::Vec(i)) => Some(i),
 		At::Scope(In::Store(depth)) => Some(depth as usize),
-		At::Global => None,
+		At::Global | At::LastArg => None,
 	};
 	Ok((var_at(store, vp, name, at)?, scope))
 }
@@ -1248,7 +1265,11 @@ pub fn binding<'a>(
 	name: &[u8],
 	level: Level,
 ) -> Result<Option<&'a Var>, StoreError> {
-	let at = level_at(root, store, vp, name, level)?.map_or(At::Global, At::Scope);
+	let at = if is_last_arg(vp, name) {
+		At::LastArg
+	} else {
+		level_at(root, store, vp, name, level)?.map_or(At::Global, At::Scope)
+	};
 	var_at(store, vp, name, at)
 }
 
@@ -1605,6 +1626,15 @@ pub fn edit_seen(
 	edit: VarEdit<'_>,
 	seen: Option<Seen>,
 ) -> Result<bool, StoreError> {
+	if is_last_arg(vp, name) {
+		return Ok(match &mut vp.last_arg {
+			Some(var) => {
+				edit.apply(var);
+				true
+			},
+			None => false,
+		});
+	}
 	match level_at(root, store, vp, name, level)? {
 		Some(In::Vec(i)) => {
 			return Ok(match vp.scopes[i].vars.get_mut(name).and_then(Option::as_mut) {
@@ -1688,6 +1718,10 @@ pub fn store_var_below(
 	var: Option<Var>,
 	top: usize,
 ) {
+	if is_last_arg(vp, name) {
+		vp.last_arg = var.map(Box::new);
+		return;
+	}
 	let found = if vp.image.is_none() {
 		let top = u32::try_from(top).unwrap_or(u32::MAX);
 		match root_binding_below(root, store, name, top, true) {
@@ -1721,6 +1755,10 @@ pub fn unset_var(
 	name: &[u8],
 	keep_outer_locals: bool,
 ) {
+	if is_last_arg(vp, name) {
+		vp.last_arg = None;
+		return;
+	}
 	match unset_target(root, store, vp, name, keep_outer_locals) {
 		Ok(Some((at, true, var))) => {
 			// The local stays declared, unset, with its attributes
@@ -1780,6 +1818,10 @@ pub fn store_var(
 	var: Option<Var>,
 	level: Level,
 ) {
+	if is_last_arg(vp, name) {
+		vp.last_arg = var.map(Box::new);
+		return;
+	}
 	match level_at(root, store, vp, name, level) {
 		Ok(Some(at)) => put_scope(root, store, vp, at, name, var),
 		Ok(None) => put_outer(root, store, vp, name, var),
@@ -2395,6 +2437,9 @@ fn scan_vars(
 				shadow(name, var.as_ref());
 			}
 		}
+		if is_last_arg(vp, b"_") {
+			shadow(&BString::from("_"), vp.last_arg.as_deref());
+		}
 	}
 	Ok(all.into_iter().collect())
 }
@@ -2711,6 +2756,10 @@ pub fn scope_set(
 	name: &[u8],
 	var: Option<Var>,
 ) {
+	if is_last_arg(vp, name) {
+		vp.last_arg = var.map(Box::new);
+		return;
+	}
 	let at = scope_in(vp, i);
 	if matches!(at, In::Store(depth) if depth >= root.depth) {
 		root.materialize(store);
@@ -3092,6 +3141,11 @@ pub fn sync_root(root: &mut Root, store: &mut dyn StateStore, vp: &Vproc) {
 		let rec = (!vp.rlimits.is_empty()).then(|| Record::Words(encode_rlimits(&vp.rlimits)));
 		root.set_record(store, KeyBuf::Misc(MiscKey::Rlimits), rec);
 	}
+	// bash's `_` is an ordinary variable to whoever reads the store.
+	if vp.last_arg != root.synced.last_arg {
+		root.synced.last_arg.clone_from(&vp.last_arg);
+		root.set_var(store, b"_", vp.last_arg.as_deref().cloned());
+	}
 }
 
 /// Load the root vproc's in-place fields from the store ([`sync_root`]'s
@@ -3152,6 +3206,7 @@ pub fn load_root(
 	};
 	vp.getopts = decode_getopts(&words(store, MiscKey::Getopts)?);
 	vp.rlimits = decode_rlimits(&words(store, MiscKey::Rlimits)?);
+	vp.last_arg = global(store, b"_")?.cloned().map(Box::new);
 	root.synced = Synced {
 		status:     vp.status,
 		pipestatus: vp.pipestatus.clone(),
@@ -3160,6 +3215,7 @@ pub fn load_root(
 		job_marks:  (vp.jobs.current, vp.jobs.previous, vp.jobs.chld),
 		getopts:    vp.getopts.clone(),
 		rlimits:    vp.rlimits.clone(),
+		last_arg:   vp.last_arg.clone(),
 	};
 	Ok(())
 }
