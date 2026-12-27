@@ -4,25 +4,7 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 
 ## Unreleased
 
-### Fixed
-
-- A 640 px wide view no longer scrolls sideways because of the vertical scrollbar.
-- With Capabilities turned off, a page shows one off state instead of empty lists and repeated Add and Import buttons.
-- Drafts no longer repeat a name, show an identifier only when two look the same, and toolbar keyboard order follows what is on screen.
-- **Multi-root: a reorder or replacement of folders could move a call to another project**: calls, approvals and session grants are bound to the folders they were admitted against and fail when those change; shell and eval sessions, processes, test reports, commit plans, drafts, recorded changes and diffs keep their folder instead of its index; a commit plan or draft cannot apply to another checkout.
-- **Multi-root: nested folders** are reported consistently relative to the folder asked about, and a path policy applies through every folder containing a file.
-
-### Changed
-
-- **Forms open in their own editor tabs**: Bearer tokens, endpoint profiles, custom gateways, model details, model routing, the Cloudflare Named Tunnel, OAuth connector clients and MCP servers are each edited in a tab instead of inline forms and chains of prompts. Nothing is written until you press the tab's button or Ctrl+S (Cmd+S); Auto Save and Save All apply nothing. Risky changes show what is in use and what is proposed before a separate confirmation, secrets are asked in masked dialogs, and if the saved values changed meanwhile the tab compares them instead of overwriting.
-- **Drafts**: an unapplied form tab keeps its draft in memory for 30 minutes after it closes; the page it belongs to lists it under the selected tab, named after what you are editing, to continue or discard it, and **All drafts in this window** shows every one. Discarding a draft, or replacing your changes with the saved values, asks first. A window reload discards drafts.
-- **One place for OpenAI and Local MCP fields**: Settings shows their values and leads to Connections, where they are edited.
-- **Vietnamese** text across the extension and Telegram was rewritten for developers; terms such as workspace, endpoint, profile, token and agent stay in English.
-- **Focus ring**: every page, form, dialog and menu draws the same single ring in the CodeMCP accent; high-contrast and forced-colour themes use their own focus colour.
-- **Multi-root workspaces: writes and commands name their folder**: with several folders open, a call that writes, executes or controls a session must pass `rootId` (from `workspace_info`), or `root` with `rootTopology`; a bare index or nothing is refused. Reads without a selector still use folder 0. Code running in `execute` inherits the folder of the call.
-- **Multi-root MCP server aliases**: when folders define the same server id, every folder's copy gets a suffix derived from its path (folder 0 no longer keeps the bare id), so reordering folders does not move an alias to another project.
-- **`project_context` and skills in multi-root workspaces**: sources are labelled by folder and share the budget; a project skill name defined by several folders needs `root` or `rootId`.
-- **`get_diagnostics` with `root`** and no path returns only that folder's diagnostics.
+## 0.5.0 - 2026-12-27
 
 ### Added
 
@@ -30,7 +12,7 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 - **Per-folder path policy**: `policy.paths.roots` confines a managed agent differently in each folder.
 - **Project stores**: memory and plan tools accept `project` to use the store one folder has when opened alone.
 - **Git resources per folder**: `codemcp://git/roots/{rootId}/diff`, `/status` and `/commits/{sha}`.
-
+- **Not yet tested for multi-root**: macOS, and real Remote-SSH and WSL windows.
 - **Upstream MCP servers**: CodeMCP can connect to MCP 2026-07-28 servers defined in `mcp.json` under `.agents`, `.cm` and `~/.cm` (STDIO and Streamable HTTP, older protocol versions are refused). A server does nothing until you trust its exact definition; its tools appear as `mcp__<server>_<tool>` in direct and code mode and go through the same approval, audit and call history as built-in tools. A call whose outcome cannot be known is reported as unknown and never retried. Upstream resources and prompts, OAuth sign-in and per-spawn delegation to managed agents are included.
 - **Capabilities page**: the Control Center adds, imports, trusts, connects and signs in to MCP servers, lists their tools, picks a profile, searches the MCP Registry and applies bundles. The former Tools & data "Capabilities" page is now "Runtime features". **Capabilities: Exclude .cm from Git** keeps project-local definitions private.
 - **Capability definitions as files**: rules, prompts, custom tools, workflows and profiles under `.agents`, `.cm` and `~/.cm`; skills also load from `.cm/skills`. Skill folders linked outside the workspace are no longer followed and credential files inside a skill are never returned. See `docs/guides/capabilities.md`.
@@ -56,16 +38,25 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 
 ### Changed
 
-- The Camoufox browser is no longer pinned to 152: the newest release that is not a prerelease is installed and kept up to date, downloaded from `mewisme/camoucat-mirror`, an unmodified copy of the publisher's releases. The download is now about 1.3 GB (2.6 GB on disk).
+- **Multi-root workspaces: writes and commands name their folder**: with several folders open, a call that writes, executes or controls a session must pass `rootId` (from `workspace_info`), or `root` with `rootTopology`; a bare index or nothing is refused. Reads without a selector still use folder 0. Code running in `execute` inherits the folder of the call.
+- **Multi-root MCP server aliases**: when folders define the same server id, every folder's copy gets a suffix derived from its path (folder 0 no longer keeps the bare id), so reordering folders does not move an alias to another project.
 - **`eval` is now `execute`** (also `execute_sessions`, `execute_status`, `execute_interrupt`, `execute_reset`). The old names no longer work; the `codemcp.eval.*` settings, `codemcp://` resource addresses and stored agent tool policies are unaffected.
-- Because code mode is the default, connected MCP clients must reconnect after updating; set `codemcp.mcp.mode` to `direct` if a client needs every tool listed.
+- **Code mode is the default**: connected MCP clients must reconnect after updating; set `codemcp.mcp.mode` to `direct` if a client needs every tool listed.
+- **Authentication**: **OAuth** and **Bearer token** are now two independent switches under **Require authentication**, so both can be on at once, each on the connections that support it. Saving shows what will change, including the connected sessions that will end, and asks you to confirm. Turning authentication off is allowed only for programs on this computer, with OAuth off and no tunnel configured, and lasts until the gateway restarts.
+- **Going back to an older version**: an earlier CodeMCP treats the token file as damaged, and refuses every token, if **Bearer token** is switched off or any token has **Cloudflare Named Tunnel** access. Before downgrading, switch Bearer on and edit or delete those tokens.
+- **Forms open in their own editor tabs**: Bearer tokens, endpoint profiles, custom gateways, model details, model routing, the Cloudflare Named Tunnel, OAuth connector clients and MCP servers are each edited in a tab instead of inline forms and chains of prompts. Nothing is written until you press the tab's button or Ctrl+S (Cmd+S); Auto Save and Save All apply nothing. Risky changes show what is in use and what is proposed before a separate confirmation, secrets are asked in masked dialogs, and if the saved values changed meanwhile the tab compares them instead of overwriting.
+- **Drafts**: an unapplied form tab keeps its draft in memory for 30 minutes after it closes; the page it belongs to lists it under the selected tab, named after what you are editing, to continue or discard it, and **All drafts in this window** shows every one. Discarding a draft, or replacing your changes with the saved values, asks first. A window reload discards drafts.
+- **One place for OpenAI and Local MCP fields**: Settings shows their values and leads to Connections, where they are edited.
+- **Vietnamese** text across the extension and Telegram was rewritten for developers; terms such as workspace, endpoint, profile, token and agent stay in English.
+- **Focus ring**: every page, form, dialog and menu draws the same single ring in the CodeMCP accent; high-contrast and forced-colour themes use their own focus colour.
+- **`project_context` and skills in multi-root workspaces**: sources are labelled by folder and share the budget; a project skill name defined by several folders needs `root` or `rootId`.
+- **`get_diagnostics` with `root`** and no path returns only that folder's diagnostics.
+- The Camoufox browser is no longer pinned to 152: the newest release that is not a prerelease is installed and kept up to date, downloaded from `mewisme/camoucat-mirror`, an unmodified copy of the publisher's releases. The download is now about 1.3 GB (2.6 GB on disk).
 - The docs no longer say "no telemetry": it exists, is off by default and is described in the new guide.
 - Downloaded programs on the latest channel (Camoufox, Bun, Python) are now updated on their own, also in a window that stays open, and only the version in use is kept: an older one is deleted once nothing runs it (on macOS and Linux an older browser stays for a day).
 - CodeMCP has a new logo, the Monogram, on the Marketplace listing, the Activity Bar, editor tabs, the Control Center header and the documentation, with matching light, dark and high-contrast versions.
-- The three sidebar trees are one compact view: the workspace and its state first, chat tasks grouped by what needs you, and accounts as short rows with one next step. Secondary actions are in row menus.
+- The Workspace, Chat Tasks and Accounts sidebar trees are now one compact CodeMCP view: the workspace and its state first, chat tasks grouped by what needs you, and accounts as short rows with one next step. Each item's next step is a button and every other action is in its row menu.
 - **Control Center layout**: pages are between 640 and 1440 pixels wide and centred; a narrower editor scrolls them sideways. In lists with details (Permissions, Plans, Chat tasks, operations) the details open right under the chosen row on pages narrower than 860 pixels, and beside the list from there.
-- **Authentication**: **OAuth** and **Bearer token** are now two independent switches under **Require authentication**, so both can be on at once, each on the connections that support it. Saving shows what will change, including the connected sessions that will end, and asks you to confirm. Turning authentication off is allowed only for programs on this computer, with OAuth off and no tunnel configured, and lasts until the gateway restarts.
-- **Going back to an older version**: an earlier CodeMCP treats the token file as damaged, and refuses every token, if **Bearer token** is switched off or any token has **Cloudflare Named Tunnel** access. Before downgrading, switch Bearer on and edit or delete those tokens.
 - **One status for each connection**: Connections, Overview, Diagnostics and the Activity panel describe each connection the same way. Diagnostics counts them by state (such as "2 active · 1 off") and names optional services that are failing separately from the core ones. The Quick Tunnel is described as a temporary address, with the Named Tunnel suggested for anything lasting.
 - The status bar item shows the CodeMCP logo, followed by a spinner, warning or error sign when something needs attention.
 - Activating a window while another one holds the workspace asks first and names that window.
@@ -77,11 +68,14 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 - Commands sit where they apply: page actions beside the title, a section's actions beside its tabs (folding into a menu, then a tab picker, when space runs out), and Save and Cancel in a header that stays in sight while settings have changes. Telegram pairing shows the QR code beside the code and link; accounts and notification settings unfold one person at a time; direct on/off choices are switches.
 - Code, output, logs and diffs use one viewer with syntax colours, line numbers, a wrap toggle and Copy of the original text. An approval shows identical code once.
 - Icons are Lucide drawings built into the pages instead of the editor's icon font.
-- **One sidebar view**: the Workspace, Chat Tasks and Accounts trees are now a single CodeMCP view with the next step of each item as a button and every other action in its menu.
-- Anthropic model endpoints recognize OAuth-style tokens and put `You are Claude Code, Anthropic's official CLI for Claude.` at the start of the system prompt. Ordinary API keys are unchanged.
 
 ### Fixed
 
+- A 640 px wide view no longer scrolls sideways because of the vertical scrollbar.
+- With Capabilities turned off, a page shows one off state instead of empty lists and repeated Add and Import buttons.
+- Drafts no longer repeat a name, show an identifier only when two look the same, and toolbar keyboard order follows what is on screen.
+- **Multi-root: a reorder or replacement of folders could move a call to another project**: calls, approvals and session grants are bound to the folders they were admitted against and fail when those change; shell and eval sessions, processes, test reports, commit plans, drafts, recorded changes and diffs keep their folder instead of its index; a commit plan or draft cannot apply to another checkout.
+- **Multi-root: nested folders** are reported consistently relative to the folder asked about, and a path policy applies through every folder containing a file.
 - Installing or updating the Camoufox browser on Windows no longer fails its health check with a "Couldn't load XPCOM" dialog or leaves a browser process behind.
 - `code_actions` works on files that are not open in the editor, and `lsp_rename` and `debug_launch` say why the language server or the editor refused instead of `Internal: request failed`.
 - Telegram: old buttons no longer all stop working when many were sent, an expired menu button refreshes its screen, messages dropped by the rate limit get one reply, and approval messages left open by a gateway restart say so.
