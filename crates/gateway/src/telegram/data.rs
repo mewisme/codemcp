@@ -56,7 +56,7 @@ impl Hub {
     }
 
     /// A safe one-line summary and the start of the masked error message of a finished call, looked up by
-    /// operation id. Empty when the trace does not hold it (yet).
+    /// operation id. Empty when the trace does not hold it.
     pub(crate) async fn telegram_failure_detail(&self, operation_id: &str) -> (String, String) {
         let Some(store) = self.trace.store.clone() else {
             return (String::new(), String::new());
@@ -67,6 +67,8 @@ impl Hub {
             ..CallFilter::default()
         };
         tokio::task::spawn_blocking(move || {
+            // The audit entry that led here can be ahead of the trace writer.
+            store.flush();
             let list = store.list(&filter).ok()?;
             let call = list["calls"].as_array()?.first()?.clone();
             let summary = call["summary"].as_str().unwrap_or("").to_owned();
