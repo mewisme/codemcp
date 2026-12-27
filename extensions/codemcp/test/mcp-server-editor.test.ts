@@ -113,8 +113,10 @@ describe("mcp-server editor", () => {
     expect(service.allDrafts()).toMatchObject([{ name: "weather" }]);
     // The title of an edit already names the server.
     await service.open("mcp-server", editTarget(s.roots, 0));
-    service.drafts.list().find((r) => r.target.id === "tool")!.pending = true;
-    expect(service.allDrafts().find((d) => d.target === "tool")).toEqual(expect.not.objectContaining({ name: expect.anything() }));
+    const edited = service.drafts.list().find((r) => r.target.id === "tool")!;
+    edited.pending = true;
+    const summary = service.allDrafts().find((d) => d.id === edited.id)!;
+    expect(summary).toEqual(expect.not.objectContaining({ name: expect.anything() }));
     service.dispose();
   });
 

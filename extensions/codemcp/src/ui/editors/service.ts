@@ -5,7 +5,7 @@ import type { Route } from "../presentation/actions.js";
 import type { DialogSurface } from "../page-dialogs.js";
 import type { EditorAdapter } from "./adapter.js";
 import { DRAFT_TTL_MS, DraftStore, type DraftRecord } from "./drafts.js";
-import { draftLabel } from "./drafts-block.js";
+import { draftLabel, draftName } from "./drafts-block.js";
 import { EditorSession, type SessionDeps } from "./session.js";
 import { isEditorKind, type EditorKind, type EditorState, type EditorTarget } from "./protocol.js";
 
@@ -30,7 +30,7 @@ export interface DraftSummary {
   title: string;
   /** What the draft calls the object, to tell equal titles apart. Never a secret: drafts hold none. */
   name?: string;
-  /** The id or scope of what is being edited. */
+  /** The scope and id of what is being edited, less what the title already says. */
   target?: string;
   /** The page that lists this draft. */
   route: Route;
@@ -88,9 +88,10 @@ export class EditorService {
     let record = target.id !== undefined ? existing[0] : from ? existing.find((r) => r.origin === from.origin && !r.pending) : undefined;
     if (target.id === undefined && existing.length > 0 && !from) {
       const now = this.d.now?.() ?? Date.now();
+      const summaries = existing.map((r) => this.summary(r, adapter.home));
       const choice = await this.d.ask().choose<DraftRecord | "new">(t("editor.shell.resume_title"), "", [
-        ...existing.map((r) => {
-          const label = draftLabel(this.summary(r, adapter.home), now);
+        ...existing.map((r, i) => {
+          const label = draftLabel(summaries[i]!, now, summaries);
           return { label: t("editor.shell.resume", { title: label.title }), description: label.detail, value: r };
         }),
         { label: t("editor.shell.start_new"), value: "new" as const },
@@ -120,7 +121,13 @@ export class EditorService {
   async discard(id: string): Promise<void> {
     const r = this.drafts.get(id);
     if (!r) return;
-    if (r.pending && !(await this.d.ask().confirm(t("editor.shell.discard_title", { title: r.title }), t("editor.shell.discard_note"), t("editor.shell.close_discard")))) return;
+    const home = this.adapters.get(r.kind)?.home;
+    if (r.pending) {
+      // Named as its row names it, so the question is about the draft that was pointed at.
+      const named = home ? draftName(this.summary(r, home), this.allDrafts()) : { title: r.title, ids: [] };
+      const title = named.ids.length === 0 ? named.title : `${named.title} (${named.ids.join(" · ")})`;
+      if (!(await this.d.ask().confirm(t("editor.shell.discard_title", { title }), t("editor.shell.discard_note"), t("editor.shell.close_discard")))) return;
+    }
     const open = this.sessions.get(id);
     if (open) open.drop();
     else this.drafts.remove(id);
@@ -143,15 +150,15 @@ export class EditorService {
     const draft = typeof r.draft === "object" && r.draft !== null ? r.draft as Record<string, unknown> : {};
     // A new MCP server or model is named by the id typed into it.
     const typed = [draft["name"], draft["label"], draft["id"]].find((v): v is string => typeof v === "string" && v.trim() !== "")?.trim();
-    // The title of an edit usually names what was opened; saying that name again tells no drafts apart.
-    const said = r.target.id !== undefined && typed !== undefined && (r.title.endsWith(` ${typed}`) || r.title.includes(`“${typed}”`));
-    const name = said ? undefined : typed;
-    const target = r.target.id ?? r.target.scope;
+    // The title of an edit usually is or names what was opened; saying that again tells no drafts apart.
+    const said = (x: string): boolean => r.target.id !== undefined && (r.title === x || r.title.endsWith(` ${x}`) || r.title.includes(`“${x}”`));
+    const name = typed === undefined || said(typed) ? undefined : typed;
+    const target = [r.target.scope, r.target.id].filter((x): x is string => x !== undefined && x !== "" && !said(x)).join(" / ");
     return {
       id: r.id, kind: r.kind, title: r.title, route: home.route, open: r.closedAt === undefined,
       ...(home.tab !== undefined ? { tab: home.tab } : {}),
       ...(name !== undefined ? { name } : {}),
-      ...(target !== undefined ? { target } : {}),
+      ...(target !== "" ? { target } : {}),
       ...(r.closedAt !== undefined ? { expiresAt: r.closedAt + DRAFT_TTL_MS } : {}),
     };
   }

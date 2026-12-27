@@ -40,7 +40,8 @@ The Cloudflare Named fields are not grouped-settings cards: they are edited in a
   input has none. `test/webview-focus-contract.test.ts` guards this.
 - **Filter bar.** A toolbar row with search and filters uses `FilterBar` (`webview/control-center/filter-bar.tsx`): search
   first and taking the free space, then filters, actions at the end; set `wide` for several filters or actions, and the
-  search moves to its own row when the bar is narrow.
+  search moves to its own row below when the bar is narrow. It is moved in the DOM so Tab follows what is seen; never
+  reorder focusable content with CSS `order` or `flex-*-reverse`.
 - **Drafts placement.** The host places the draft list below the page's tab strip (top of a page without tabs), so tabs do not
   move (`placeDrafts` in `ui/editors/drafts-block.ts`); the full list of the window is paged, 15 at a time.
 
@@ -65,6 +66,11 @@ per kind). The URI is only a handle to a draft of this window and authorizes not
 - **Layout.** `theme/editor.css`: fixed header and footer, one scrolling body, the Control Center's 640 to 1440 px range.
   Field groups (`.cm-editor-group` in `.cm-editor-groups[data-columns]`) take two columns from 760 px of body width and three
   from 960 px, using the space that is there.
+- **Page floor.** 640 px is the narrowest *view* a page is laid out for, scrollbar included. The root reserves the vertical
+  scrollbar (`scrollbar-gutter: stable`), so a 640 px view has about 625 px of content width: page shells use
+  `min-width: var(--ds-page-floor)` (`theme/tokens.css`: the minimum less the scrollbar), never `var(--ds-page-min)`, and
+  nothing inside a page assumes a full 640 px. Below a 640 px view only the document scrolls sideways. Decision pages, the
+  browser viewer and the sidebar have no floor and follow their real width.
 
 Reading width (`--ds-reading-width`, 760 px) applies to prose only: `.cc-reading`, the empty state and `.cm-editor-note`.
 Forms, rows, help and labels use the available width.

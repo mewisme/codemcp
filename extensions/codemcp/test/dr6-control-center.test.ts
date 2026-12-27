@@ -155,12 +155,19 @@ describe("drafts on the page (06)", () => {
   const draft = (over: Partial<DraftSummary>): DraftSummary => ({ id: "aaaa1111", kind: "bearer", title: "Add Bearer token", open: false, expiresAt: 600_000, route: "authentication", tab: "tokens", ...over });
   const rowsOf = (blocks: Block[]) => blocks.flatMap((b) => (b.t === "rows" ? b.items : []));
 
-  it("tells two drafts of one kind apart by name, target and code", () => {
-    const rows = rowsOf(draftBlocks([draft({ name: "CI" }), draft({ id: "bbbb2222" })], [draft({}), draft({})], 0));
-    expect(rows.map((r) => r.title)).toEqual(["Add Bearer token: CI", "Add Bearer token"]);
-    expect(rows[0]!.text).toContain("#aaaa");
-    expect(rows[1]!.text).toContain("#bbbb");
-    expect(rows[0]!.text).toContain("10");
+  it("shows technical ids only on drafts that would otherwise look the same", () => {
+    const named = draft({ name: "CI", target: "tok_1" });
+    const list = (all: DraftSummary[]) => rowsOf(draftBlocks(all, all, 0)).map((r) => r.text!);
+    const [alone, other] = list([named, draft({ id: "bbbb2222" })]);
+    expect(alone).not.toMatch(/tok_1|#/);
+    expect(other).not.toContain("#");
+    // The target is enough where it differs; the code appears only when it does not.
+    const byTarget = list([draft({ target: "ep-a" }), draft({ id: "bbbb2222", target: "ep-b" })]);
+    expect(byTarget[0]).toContain("ep-a");
+    expect(byTarget.join()).not.toContain("#");
+    const byCode = list([draft({}), draft({ id: "bbbb2222" })]);
+    expect(byCode[0]).toContain("#aaaa");
+    expect(byCode[1]).toContain("#bbbb");
   });
 
   it("lists every draft of the window 15 at a time, and offers that list from a page holding none", () => {

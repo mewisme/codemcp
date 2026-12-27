@@ -102,9 +102,10 @@ export function logsBlocks(st: UiState): Block[] {
       button: openLogButton(l),
     };
   });
-  blocks.push({
+  // Off with nothing kept is the banner alone: an empty list under it would say the same thing again.
+  if (facts.enabled || rows.length > 0) blocks.push({
     t: "rows", label: t("forms.registry.execution_logs"), items: rows,
-    empty: { title: t("presentation.logs_blocks.no_logs"), text: facts.enabled ? t("presentation.logs_blocks.a_log_appears_here_when_a") : t("presentation.logs_blocks.logging_is_off_so_nothing_was") },
+    empty: { title: t("presentation.logs_blocks.no_logs"), text: t("presentation.logs_blocks.a_log_appears_here_when_a") },
   });
   if (facts.logs.some((l) => l.failed)) blocks.push({ t: "text", small: true, tone: "warn", text: t("presentation.logs_blocks.some_output_of_a_log_could") });
   if (ordered.length > shown.length) blocks.push({ t: "text", small: true, text: t("presentation.logs_blocks.showing_the_newest_of", { count: shown.length, count2: facts.logs.length }) });

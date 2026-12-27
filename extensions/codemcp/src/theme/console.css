@@ -175,12 +175,11 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .cc-card { border-co
 /* ---------- Toolbar and progress ---------- */
 .cc-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 8px; }
 .cc-toolbar-end { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-inline-start: auto; }
-/* A toolbar with a search box (filter-bar.tsx): search first and growing; too narrow, it takes a full row below. */
-.cc-filterbar { container: filterbar / inline-size; width: 100%; min-width: 0; }
+/* A toolbar with a search box (filter-bar.tsx): search first and growing; too narrow, it is moved last onto a full row. */
+.cc-filterbar { container-type: inline-size; width: 100%; min-width: 0; }
 .cc-filterbar-search { flex: 1 1 12rem; min-width: 0; }
 .cc-filterbar .cc-segments { margin: 0; }
-@container filterbar (max-width: 480px) { .cc-filterbar-search { order: 1; flex-basis: 100%; } }
-@container filterbar (max-width: 940px) { .cc-filterbar[data-room="wide"] .cc-filterbar-search { order: 1; flex-basis: 100%; } }
+.cc-filterbar[data-narrow] .cc-filterbar-search { flex-basis: 100%; }
 .cc-action-line .cc-action-group, .cc-toolbar > .cc-action-group, .cc-toolbar-end .cc-action-group { container-type: normal; width: max-content; max-width: 100%; }
 .cc-shell .cc-picker { min-height: 30px; max-width: 100%; background: var(--ds-surface-1); border-color: var(--ds-line); font-size: var(--ds-text-s); }
 .cc-progress { display: grid; gap: 6px; margin: 8px 0; }

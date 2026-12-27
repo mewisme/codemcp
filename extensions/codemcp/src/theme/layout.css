@@ -1,13 +1,14 @@
 /* Control Center page widths and the master/detail region. Loaded after console.css by the Control Center page. */
 
-/* The layout contract (webview/control-center/layout-widths.ts): a page is never narrower than 640px nor wider than 1440px
-   (centred). A narrower editor keeps the 640px layout and scrolls sideways, once: the document is the only horizontal scroll
-   container, so sticky bars keep working. Overlays and toasts keep the viewport. */
+/* The layout contract (webview/control-center/layout-widths.ts): a page is laid out for a view of 640px or more and is never
+   wider than 1440px (centred). A view of 640px keeps its vertical scrollbar without scrolling sideways; a narrower one keeps
+   the 640px layout (less that scrollbar) and scrolls sideways, once: the document is the only horizontal scroll container, so
+   sticky bars keep working. Overlays and toasts keep the viewport. */
 body:has(.cc-shell[data-layout="page"]) { overflow-x: auto; }
 /* A control the keyboard scrolls to lands clear of the sticky header, with room for its whole focus outline. */
 html:has(.cc-shell[data-layout="page"]) { scroll-padding-block: 57px 8px; }
-.cc-shell[data-layout="page"] { min-width: var(--ds-page-min); }
-.cc-shell[data-layout="page"] .cc-content { container: app / inline-size; width: 100%; min-width: var(--ds-page-min); max-width: var(--ds-page-max); margin-inline: auto; }
+.cc-shell[data-layout="page"] { min-width: var(--ds-page-floor); }
+.cc-shell[data-layout="page"] .cc-content { container: app / inline-size; width: 100%; max-width: var(--ds-page-max); margin-inline: auto; }
 /* Sparse content keeps a reading measure; data-heavy surfaces use the whole page. */
 .cc-reading { max-width: var(--ds-reading-width); }
 /* Every route has the same page width, and everything on it fills its parent. Only genuinely long prose takes the reading

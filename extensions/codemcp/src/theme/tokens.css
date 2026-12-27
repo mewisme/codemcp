@@ -7,6 +7,9 @@
 body {
   /* Page widths of the Control Center (webview/control-center/layout-widths.ts) */
   --ds-page-min: 640px;
+  /* The page floor inside the scroll container: the minimum less the vertical scrollbar (100vw counts it, 100% does not), so
+     a 640px view with a scrollbar does not scroll sideways. Use it only on a box as wide as the document. */
+  --ds-page-floor: calc(var(--ds-page-min) - (100vw - 100%));
   --ds-page-max: 1440px;
   --ds-reading-width: 760px;
 

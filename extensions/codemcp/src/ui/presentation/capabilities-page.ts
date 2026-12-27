@@ -278,8 +278,8 @@ function serverDetail(st: UiState, s: CapServer): Block[] {
 
 function serversTab(st: UiState, snapshot: CapSnapshot, v: CapView): Block[] {
   if (snapshot.servers.length === 0) {
-    // While off, nothing saved is sent to the gateway: an empty list says nothing about the files.
-    return [{ t: "card", tone: "neutral", icon: "server-environment", title: t("capabilities.servers.empty"), text: st.capSecrets?.enabled === false ? t("capabilities.off.servers_text") : t("capabilities.servers.empty_text"), buttons: [button(t("capabilities.button.add"), "add", "capabilities.server.add", undefined, { primary: true }), button(t("capabilities.button.import"), "cloud-download", "capabilities.server.import")] }];
+    // Add and Import are the page head's: the card only says what is missing.
+    return [{ t: "card", tone: "neutral", icon: "server-environment", title: t("capabilities.servers.empty"), text: t("capabilities.servers.empty_text") }];
   }
   const open = snapshot.servers.find((s) => s.alias === v.capSelected);
   const shown = open ?? snapshot.servers[0]!;
@@ -594,12 +594,27 @@ export function capabilitiesHead(tab: CapTab): PageHead | undefined {
   }
 }
 
+/** Whether a tab has something of its own to show while Capabilities are off. Built-in tools are offered either way. */
+function hasContent(st: UiState, snapshot: CapSnapshot, tab: CapTab): boolean {
+  switch (tab) {
+    case "tools": return true;
+    case "overview": return snapshot.servers.length + snapshot.definitions.length > 0;
+    case "servers": return snapshot.servers.length > 0;
+    case "definitions": return snapshot.definitions.length > 0 || (st.skills?.list.length ?? 0) > 0;
+    case "profiles": return snapshot.definitions.length > 0;
+    case "bundles": return snapshot.definitions.length > 0 || (st.capSecrets?.bundles?.length ?? 0) > 0;
+    case "diagnostics": return snapshot.diagnostics.length > 0 || (st.capSecrets?.issues.length ?? 0) > 0;
+  }
+}
+
 export function capabilitiesBlocks(st: UiState, v: CapView): Block[] {
   const snapshot = st.capSnapshot;
   const counts: Partial<Record<CapTab, number>> = snapshot ? { servers: snapshot.servers.length, diagnostics: snapshot.diagnostics.length } : {};
   const tabs: Block = { t: "filters", tabs: true, label: t("capabilities.sections"), items: CAP_TABS.map((id) => ({ label: tabLabel(id), action: "ui.capabilities.tab" as const, target: id, active: id === v.capTab, ...(counts[id] !== undefined ? { count: counts[id] } : {}) })) };
   const off: Block[] = st.capSecrets?.enabled === false ? [{ t: "banner", tone: "warn", icon: "circle-slash", title: t("capabilities.off.title"), text: t("capabilities.off.text"), actions: [button(t("capabilities.off.open_setting"), "gear", "capabilities.openSetting")] }] : [];
-  if (!snapshot) return [tabs, ...off, unavailable(t("presentation.pages.capabilities"), st.capSnapshotError)];
+  if (!snapshot) return [tabs, ...off, ...(off.length > 0 && !st.capSnapshotError ? [] : [unavailable(t("presentation.pages.capabilities"), st.capSnapshotError)])];
+  // While off nothing saved is listed: a tab with nothing to show is the one notice, not empty lists under it.
+  if (off.length > 0 && !hasContent(st, snapshot, v.capTab)) return [tabs, ...off];
   const body = ((): Block[] => {
     switch (v.capTab) {
       case "overview": return overviewTab(st, snapshot, v);

@@ -18,8 +18,15 @@ describe("the Control Center layout contract", () => {
     expect(tokens).toContain(`--ds-page-max: ${LAYOUT_MAX}px;`);
     expect(tokens).toContain(`--ds-reading-width: ${READING_WIDTH}px;`);
     const layout = css("layout.css");
-    expect(layout).toContain('.cc-shell[data-layout="page"] { min-width: var(--ds-page-min); }');
-    expect(layout).toContain("min-width: var(--ds-page-min); max-width: var(--ds-page-max); margin-inline: auto;");
+    expect(layout).toContain('.cc-shell[data-layout="page"] { min-width: var(--ds-page-floor); }');
+    expect(layout).toContain("width: 100%; max-width: var(--ds-page-max); margin-inline: auto;");
+  });
+
+  it("floors the page at the minimum less the vertical scrollbar, so a 640px view does not scroll sideways", () => {
+    expect(css("tokens.css")).toContain("--ds-page-floor: calc(var(--ds-page-min) - (100vw - 100%));");
+    expect(css("editor.css")).toContain("min-width: var(--ds-page-floor); max-width: var(--ds-page-max);");
+    const unadjusted = sheets.filter((f) => /min-(?:width|inline-size):\s*(?:var\(--ds-page-min\)|640px)/.test(css(f)));
+    expect(unadjusted).toEqual([]);
   });
 
   it("has no page-level breakpoint below the minimum width", () => {

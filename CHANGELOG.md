@@ -6,6 +6,9 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 
 ### Fixed
 
+- A 640 px wide view no longer scrolls sideways because of the vertical scrollbar.
+- With Capabilities turned off, a page shows one off state instead of empty lists and repeated Add and Import buttons.
+- Drafts no longer repeat a name, show an identifier only when two look the same, and toolbar keyboard order follows what is on screen.
 - **Multi-root: a reorder or replacement of folders could move a call to another project**: calls, approvals and session grants are bound to the folders they were admitted against and fail when those change; shell and eval sessions, processes, test reports, commit plans, drafts, recorded changes and diffs keep their folder instead of its index; a commit plan or draft cannot apply to another checkout.
 - **Multi-root: nested folders** are reported consistently relative to the folder asked about, and a path policy applies through every folder containing a file.
 

@@ -258,7 +258,6 @@ export interface Messages {
   "capabilities.off.changed": undefined;
   "capabilities.off.open_setting": undefined;
   "capabilities.off.saved_only": undefined;
-  "capabilities.off.servers_text": undefined;
   "capabilities.off.text": undefined;
   "capabilities.off.title": undefined;
   "capabilities.origin.custom": undefined;
@@ -1474,7 +1473,6 @@ export interface Messages {
   "presentation.logs_blocks.execution_logging_is_unavailable": undefined;
   "presentation.logs_blocks.finished_logs_are_removed_automatically_hours": { count: number };
   "presentation.logs_blocks.kept_until_cleared": undefined;
-  "presentation.logs_blocks.logging_is_off_so_nothing_was": undefined;
   "presentation.logs_blocks.new_runs_are_not_logged_turn": undefined;
   "presentation.logs_blocks.no_logs": undefined;
   "presentation.logs_blocks.no_workspace_is_active_in_this": undefined;

@@ -72,6 +72,8 @@ describe("execution logs on the Operations page", () => {
     expect(banner).toBeDefined();
     expect(JSON.stringify(banner)).toContain("codemcp.logs.enabled");
     expect(rows(blocks)).toHaveLength(1);
+    // With nothing kept, the banner is the whole state.
+    expect(page(facts([], { enabled: false })).some((b) => b.t === "rows")).toBe(false);
   });
 
   it("shows a loading or error line instead of an empty list while the logs are unknown", () => {

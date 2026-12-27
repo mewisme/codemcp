@@ -198,11 +198,15 @@ describe("the overview", () => {
     for (const capTab of CAP_TABS) expect(flat(page(s, { capTab }).blocks).some((b) => b.t === "banner" && b.title === "Capabilities are off"), capTab).toBe(true);
   });
 
-  it("leads from off to the setting and does not read an unlisted server as an empty file", () => {
-    const s = state({ capSnapshot: snapshot({ servers: [] }), capSecrets: { saved: [], issues: [], enabled: false } });
-    const blocks = flat(page(s).blocks);
-    expect(blocks.flatMap((b) => (b.t === "banner" ? b.actions ?? [] : [])).map((b) => b.action)).toEqual(["capabilities.openSetting"]);
-    expect(blocks.flatMap((b) => (b.t === "card" ? [b.text] : []))[0]).toContain("not listed while Capabilities are off");
+  it("is one notice where nothing is listed, without empty lists, and Add and Import only in the head", () => {
+    const s = state({ capSnapshot: snapshot({ servers: [], definitions: [], diagnostics: [] }), capSecrets: { saved: [], issues: [], enabled: false } });
+    for (const capTab of CAP_TABS.filter((tab) => tab !== "tools")) {
+      const shown = page(s, { capTab });
+      expect(shown.blocks.map((b) => b.t), capTab).toEqual(["filters", "banner"]);
+    }
+    const servers = page(s);
+    expect(flat(servers.blocks).flatMap((b) => (b.t === "banner" ? b.actions ?? [] : [])).map((b) => b.action)).toEqual(["capabilities.openSetting"]);
+    expect(servers.head?.buttons?.map((b) => b.action)).toEqual(["capabilities.server.add", "capabilities.server.import"]);
   });
 
   it("reaches every item that needs attention past the first page", () => {
