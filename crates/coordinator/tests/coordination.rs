@@ -891,3 +891,46 @@ fn a_nested_operation_names_the_operation_whose_code_made_it() {
     );
     assert_eq!(c.get_operation("eval-1").unwrap().unwrap().parent_op, None);
 }
+
+#[test]
+fn work_outlives_the_deadline_of_its_handoff_until_it_is_reconciled_or_its_window_is_gone() {
+    let running = |c: &mut Coordinator| c.running_lease().unwrap().map(|l| l.generation);
+    let overdue = |name: &str| {
+        let mut c = two_windows(name);
+        assert_eq!(c.running_lease().unwrap().map(|l| l.generation), None);
+        let g1 = grant(c.activate("A").unwrap());
+        c.begin_operation(
+            &adm("A", "ws-a", g1),
+            "op",
+            Category::Execute,
+            "run_command",
+        )
+        .unwrap();
+        c.activate("B").unwrap();
+        assert_eq!(running(&mut c), Some(g1), "a handoff that waits");
+        assert!(c.settle_transfer(true).is_err());
+        assert_eq!(c.lease().unwrap().state, State::Blocked);
+        assert_eq!(running(&mut c), Some(g1), "the deadline ends the wait only");
+        assert!(
+            c.admit(&adm("A", "ws-a", g1)).is_err(),
+            "nothing new starts"
+        );
+        c
+    };
+    let mut c = overdue("overdue-reconcile");
+    c.window_gone("B").unwrap();
+    assert!(
+        running(&mut c).is_some(),
+        "another window is not its window"
+    );
+    c.reconcile().unwrap();
+    assert_eq!(running(&mut c), None);
+
+    let mut c = overdue("overdue-window");
+    c.window_gone("A").unwrap();
+    assert_eq!(running(&mut c), None);
+
+    let mut c = overdue("overdue-host");
+    c.set_host_connected("A", false).unwrap();
+    assert_eq!(running(&mut c), None);
+}

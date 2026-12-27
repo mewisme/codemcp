@@ -70,12 +70,16 @@ struct Rig {
 }
 
 async fn rig(name: &str) -> Rig {
+    rig_with(name, Duration::from_secs(10)).await
+}
+
+async fn rig_with(name: &str, transfer_deadline: Duration) -> Rig {
     let dir = temp_state_dir(name);
     let root = temp_state_dir(&format!("{name}-root"));
     let mut config = cfg(&dir);
     config.approval_timeout = Duration::from_secs(10);
     config.approval_inline = Duration::from_secs(10);
-    config.transfer_deadline = Duration::from_secs(10);
+    config.transfer_deadline = transfer_deadline;
     let g = start(config).await.unwrap();
     let host = Arc::new(Host::default());
     let w = Client::connect(&dir, "wa", responder(host.clone())).await;
@@ -837,6 +841,30 @@ async fn an_upstream_call_answers_through_a_handoff_that_waits_for_it() {
     assert_eq!(r.g.hub.lease().unwrap().window_id.as_deref(), Some("wc"));
     assert_eq!(r.server("slow").await["health"], "stopped");
     assert!(!r.listed().await.iter().any(|t| t.starts_with("mcp__")));
+    b.close();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_upstream_call_answers_after_the_handoff_stopped_waiting_for_it() {
+    let r = rig_with("cap-overdue", Duration::from_millis(300)).await;
+    let url = listing(json!([{"name": "patient", "inputSchema": {"type": "object"}}])).await;
+    r.ready("slow", http(&url)).await;
+    let generation = r.g.hub.lease().unwrap().generation;
+    let (result, b) = tokio::join!(r.call("mcp__slow_patient", json!({})), async {
+        eventually(|| r.g.hub.open_effectful(generation) == 1, "the call").await;
+        let b = Client::connect(&r.dir, "wb", ok_responder()).await;
+        b.register("/proj/b").await;
+        assert_eq!(b.activate().await.payload["result"], "waiting");
+        eventually(
+            || r.g.hub.lease().unwrap().state == codemcp_coordinator::State::Blocked,
+            "the workspace to be blocked",
+        )
+        .await;
+        assert_eq!(r.g.hub.open_effectful(generation), 1, "it still runs");
+        b
+    });
+    assert_eq!(result["isError"], false, "{result}");
+    assert!(text_of(&result).contains("button, card"), "{result}");
     b.close();
 }
 

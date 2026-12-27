@@ -11,7 +11,7 @@ function coordination(bridgeCall: (m: string, p: Record<string, unknown>) => Pro
 }
 
 describe("the host lease while the workspace is handed to another window", () => {
-  const lease = (state: string, windowId: string | null, generation: number) => ({ lease: { state, windowId, generation, workspaceIdentity: windowId === null ? null : "ws" }, windows: [] });
+  const lease = (state: string, windowId: string | null, generation: number, blockedReason: string | null = null) => ({ lease: { state, windowId, generation, workspaceIdentity: windowId === null ? null : "ws", blockedReason }, windows: [] });
 
   async function linked() {
     const calls: { method: string; payload: Record<string, unknown> }[] = [];
@@ -53,10 +53,29 @@ describe("the host lease while the workspace is handed to another window", () =>
     expect(w.c.heldLease()).toBeUndefined(); // no window row in this snapshot
   });
 
-  it.each([["blocked", "me"], ["none", null]] as const)("is cleared when the handoff ends as %s", async (state, holder) => {
+  it("stays when the deadline blocks the workspace, until the person reconciles", async () => {
     const w = await linked();
     await w.show(lease("transferring", "me", 3));
-    await w.show(lease(state, holder, 3));
+    await w.show(lease("blocked", "me", 3, "unknownInflight"));
+    expect(w.calls).toEqual([]);
+    expect(w.c.heldLease()).toBeUndefined();
+    await w.show(lease("none", null, 3));
+    expect(w.calls.map((x) => x.method)).toEqual(["lease.clear"]);
+  });
+
+  it("is not given again to a host that lost it while the workspace is blocked", async () => {
+    const w = await linked();
+    await w.close();
+    w.calls.length = 0;
+    await w.show(lease("blocked", "me", 3, "unknownInflight"));
+    expect(w.calls).toEqual([]);
+    await expect(w.exec(3)).rejects.toMatchObject({ code: "WorkspaceChanged" });
+  });
+
+  it.each([["blocked", "me", "remoteDisconnected"], ["blocked", "me", "holderLost"], ["none", null, null]] as const)("is cleared when the handoff ends as %s %s %s", async (state, holder, reason) => {
+    const w = await linked();
+    await w.show(lease("transferring", "me", 3));
+    await w.show(lease(state, holder, 3, reason));
     expect(w.calls.map((x) => x.method)).toEqual(["lease.clear"]);
   });
 

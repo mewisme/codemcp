@@ -114,12 +114,16 @@ export class Coordination {
   }
 
   /**
-   * The lease whose work this window keeps alive. A handoff that waits (`transferring`) waits for exactly that work, so the
-   * lease ends here only when it leaves the window. The gateway admits nothing new meanwhile.
+   * The lease whose work this window keeps alive. A handoff that waits (`transferring`) waits for exactly that work, and one
+   * that reached its deadline (`blocked`, `unknownInflight`) stopped waiting without stopping it, so the lease ends here only
+   * when it leaves the window or the person reconciles. The gateway admits nothing new meanwhile.
    */
   private keptLease(): { generation: number; workspaceIdentity: string } | undefined {
     const l = this.snapshot?.lease;
-    if (!l?.workspaceIdentity || l.windowId !== this.d.windowInstanceId || (l.state !== "active" && l.state !== "transferring")) return undefined;
+    if (!l?.workspaceIdentity || l.windowId !== this.d.windowInstanceId) return undefined;
+    // A blocked lease is only kept, never given to a host that does not have it: whatever that host ran is gone.
+    const overdue = l.state === "blocked" && l.blockedReason === "unknownInflight" && this.hostLease?.generation === l.generation;
+    if (l.state !== "active" && l.state !== "transferring" && !overdue) return undefined;
     return { generation: l.generation, workspaceIdentity: l.workspaceIdentity };
   }
 

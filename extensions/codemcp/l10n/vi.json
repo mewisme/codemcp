@@ -3638,6 +3638,7 @@
   "ui.operations_flow.blocking_operations": "Các thao tác đang chặn",
   "ui.operations_flow.caller_caller_value_statelabel": "bên gọi {caller} · {value} · {stateLabel}",
   "ui.operations_flow.caller_running": "{title} · bên gọi {caller} · đang chạy {duration}",
+  "ui.operations_flow.calls_still_run_and_will_be_stopped_other": "{count} lệnh gọi vẫn đang chạy; đối chiếu sẽ dừng chúng:",
   "ui.operations_flow.cannot_be_stopped_by_codemcp": "CodeMCP không dừng được",
   "ui.operations_flow.cannot_be_stopped_by_codemcp_and": "CodeMCP không dừng được {count} thao tác; chúng tiếp tục chặn Hủy kích hoạt cho đến khi kết thúc.",
   "ui.operations_flow.codemcp_asks_it_to_end_and": "CodeMCP yêu cầu nó kết thúc rồi cho bạn biết liệu việc kết thúc có thực sự được quan sát thấy hay không.",

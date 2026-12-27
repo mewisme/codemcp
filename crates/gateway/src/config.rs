@@ -47,6 +47,9 @@ pub struct Config {
     pub tunnel_redial: crate::redial::Redial,
 }
 
+/// How long a workspace handoff waits for running effectful calls unless `CODEMCP_TRANSFER_DEADLINE_MS` says otherwise.
+pub const DEFAULT_TRANSFER_DEADLINE_MS: u64 = 120_000;
+
 fn env_ms(key: &str, default_ms: u64) -> Duration {
     let ms = std::env::var(key)
         .ok()
@@ -64,7 +67,7 @@ impl Config {
         };
         Ok(Self {
             state_dir,
-            transfer_deadline: env_ms("CODEMCP_TRANSFER_DEADLINE_MS", 10_000),
+            transfer_deadline: env_ms("CODEMCP_TRANSFER_DEADLINE_MS", DEFAULT_TRANSFER_DEADLINE_MS),
             holder_grace: env_ms("CODEMCP_HOLDER_GRACE_MS", 15_000),
             mcp_port: std::env::var("CODEMCP_MCP_PORT")
                 .ok()

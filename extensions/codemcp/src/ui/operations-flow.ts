@@ -169,19 +169,24 @@ export type ReconcileOutcome = "reconciled" | "cancelled";
 
 /** Reconciles a blocked workspace only after the person confirmed, with the unknown operations in front of them, that they checked. */
 export async function reconcileFlow(d: FlowDeps, c: FlowCoordination): Promise<ReconcileOutcome> {
-  let unknown: OperationView[] = [];
-  try {
-    const r = await d.gateway("operations.list", { state: "unknown", limit: 100 });
-    if (Array.isArray(r["items"])) unknown = r["items"] as OperationView[];
-  } catch {
-    /* the confirmation still explains what reconciling means */
-  }
-  const rows = unknown.map((o) => operationRow(o, d.now()));
+  const list = async (filter: Record<string, unknown>): Promise<OperationView[]> => {
+    try {
+      const r = await d.gateway("operations.list", { ...filter, limit: 100 });
+      return Array.isArray(r["items"]) ? r["items"] as OperationView[] : [];
+    } catch {
+      return []; // the confirmation still explains what reconciling means
+    }
+  };
+  const row = (o: OperationView): ReturnType<typeof operationRow> => operationRow(o, d.now());
+  const rows = (await list({ state: "unknown" })).map(row);
+  // A handoff that stopped waiting left its calls running; reconciling ends the lease they run under.
+  const running = (await list({ blockingOnly: true })).filter((o) => o.state !== "unknown").map(row);
   const ok = await d.ui.confirm(
     t("ui.operations_flow.reconcile_this_workspace"),
     [
       t("ui.operations_flow.only_continue_after_you_checked_for"),
-      rows.length > 0 ? t("ui.operations_flow.unknown_outcomes_will_be_marked_reconciled", { count: rows.length }) : t("ui.operations_flow.no_unknown_operation_is_listed_the"),
+      ...(running.length > 0 ? [t("ui.operations_flow.calls_still_run_and_will_be_stopped", { count: running.length }), ...running.map(line)] : []),
+      ...(rows.length > 0 ? [t("ui.operations_flow.unknown_outcomes_will_be_marked_reconciled", { count: rows.length })] : running.length > 0 ? [] : [t("ui.operations_flow.no_unknown_operation_is_listed_the")]),
       t("ui.operations_flow.make_sure_no_command_or_process"),
       ...(rows.length > 0 ? [t("ui.operations_flow.operations_with_an_unknown_outcome"), ...rows.map(line)] : []),
     ].join("\n"),

@@ -22,13 +22,16 @@ let dir: string;
 let gateway: GatewayProcess;
 let clients: IpcClient[];
 
-beforeEach(async () => {
+beforeEach(() => {
   if (!existsSync(BIN)) throw new Error("gateway binary missing: run `node scripts/build-native.mjs --debug` first");
   dir = mkdtempSync(join(tmpdir(), "codemcp-handoff-"));
   clients = [];
-  gateway = new GatewayProcess(BIN, () => undefined, { ...process.env, CODEMCP_STATE_DIR: dir, CODEMCP_LOCAL_HTTP: "1", CODEMCP_MCP_MODE: "direct", CODEMCP_TRANSFER_DEADLINE_MS: "20000" });
-  expect((await gateway.start()).state).toBe("ready");
 });
+
+async function startGateway(deadlineMs: number): Promise<void> {
+  gateway = new GatewayProcess(BIN, () => undefined, { ...process.env, CODEMCP_STATE_DIR: dir, CODEMCP_LOCAL_HTTP: "1", CODEMCP_MCP_MODE: "direct", CODEMCP_TRANSFER_DEADLINE_MS: String(deadlineMs) });
+  expect((await gateway.start()).state).toBe("ready");
+}
 
 afterEach(async () => {
   CATALOG["run_command"] = original;
@@ -76,31 +79,60 @@ async function runCommand(): Promise<{ isError?: boolean; content: { text: strin
   return body.result;
 }
 
-it("finishes with its result, and only then the workspace changes windows", async () => {
-  let finish: (() => void) | undefined;
-  let aborted = false;
+/** A command that runs in the first window when the second asks for the workspace. */
+async function handoff(deadlineMs: number) {
+  await startGateway(deadlineMs);
+  const command: { finish?: () => void; aborted: boolean } = { aborted: false };
   CATALOG["run_command"] = { ...original, run: (_a, ctx) => new Promise((done, fail) => {
-    ctx.signal.addEventListener("abort", () => { aborted = true; fail(new Error("aborted")); });
-    finish = () => done({ content: [{ type: "text", text: "build finished" }], structuredContent: {} });
+    ctx.signal.addEventListener("abort", () => { command.aborted = true; fail(new Error("aborted")); });
+    command.finish = () => done({ content: [{ type: "text", text: "build finished" }], structuredContent: {} });
   }) };
   const a = await openWindow("wa");
   const b = await openWindow("wb");
   expect((await a.activate())["result"]).toBe("completed");
   await vi.waitFor(() => { expect(a.view().role).toBe("holder"); });
   const call = runCommand();
-  const early = await Promise.race([call, vi.waitFor(() => { expect(finish).toBeDefined(); }, 10_000)]);
+  const early = await Promise.race([call, vi.waitFor(() => { expect(command.finish).toBeDefined(); }, 10_000)]);
   expect(early, "the command ended before it was told to").toBeUndefined();
-
   expect((await b.activate())["result"]).toBe("waiting");
+  return { a, b, call, command };
+}
+
+it("finishes with its result, and only then the workspace changes windows", async () => {
+  const { a, b, call, command } = await handoff(20_000);
   await vi.waitFor(() => { expect(a.view().state).toBe("transferring"); });
   await a.request("coordinator.getState", {}); // a round trip later the first window has acted on the snapshot
-  expect(aborted).toBe(false);
+  expect(command.aborted).toBe(false);
   expect(a.view().role).toBe("holder");
 
-  finish!();
+  command.finish!();
   const result = await call;
   expect(result.isError ?? false, JSON.stringify(result)).toBe(false);
   expect(result.content[0]!.text).toContain("build finished");
   await vi.waitFor(() => { expect(b.view()).toMatchObject({ state: "active", role: "holder" }); });
   await vi.waitFor(() => { expect(a.view().role).toBe("other"); });
+}, 30_000);
+
+it("goes on when the deadline blocks the workspace, and is stopped only by reconciling", async () => {
+  const first = await handoff(500);
+  await vi.waitFor(() => { expect(first.a.view().state).toBe("blocked"); }, 10_000);
+  await first.a.request("coordinator.getState", {});
+  expect(first.command.aborted).toBe(false);
+  await expect(first.b.activate()).rejects.toMatchObject({ code: "NotActive" });
+  first.command.finish!();
+  const result = await first.call;
+  expect(result.isError ?? false, JSON.stringify(result)).toBe(false);
+  expect(result.content[0]!.text).toContain("build finished");
+  expect(first.a.view().state).toBe("blocked");
+  await first.b.reconcile(true);
+  expect((await first.b.activate())["result"]).toBe("completed");
+}, 30_000);
+
+it("is stopped when the person reconciles while it still runs", async () => {
+  const { a, call, command } = await handoff(500);
+  await vi.waitFor(() => { expect(a.view().state).toBe("blocked"); }, 10_000);
+  expect(command.aborted).toBe(false);
+  await a.reconcile(true);
+  await vi.waitFor(() => { expect(command.aborted).toBe(true); });
+  expect((await call).isError).toBe(true);
 }, 30_000);

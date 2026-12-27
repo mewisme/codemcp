@@ -65,7 +65,7 @@ Gateway đọc khi khởi động. Chủ yếu phục vụ test/CI/diagnostics; 
 | `CODEMCP_APPROVAL_TIMEOUT_MS` | `120000` | Timeout approval của client không dùng được `approval_wait` (giới hạn 50–600000 ms). |
 | `CODEMCP_APPROVAL_INLINE_MS` | `20000` | Thời gian một request chờ chủ sở hữu trước khi trả `pending_approval` (cùng giới hạn). |
 | `CODEMCP_APPROVAL_TICKET_TTL_MS` | `600000` | Thời gian prompt còn mở với client dùng được `approval_wait`, và với yêu cầu chuyển kết nối (cùng giới hạn). |
-| `CODEMCP_TRANSFER_DEADLINE_MS` | `10000` | Thời gian handoff đợi effectful call hoàn thành, cùng clamp. |
+| `CODEMCP_TRANSFER_DEADLINE_MS` | `120000` | Thời gian handoff đợi effectful call hoàn thành, cùng clamp. |
 | `CODEMCP_HOLDER_GRACE_MS` | `15000` | Grace period khi holder mất kết nối trước khi nhả lease, cùng clamp. |
 | `CODEMCP_OPENAI_BASE_URL` | `https://api.openai.com` | Base URL OpenAI API; test dùng local double. |
 | `CODEMCP_BROWSER_HEADLESS` | unset | `1` hoặc `true`: máy không có màn hình (test, server); mọi cửa sổ Camoufox mở ở chế độ headless. |

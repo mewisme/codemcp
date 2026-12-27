@@ -177,6 +177,14 @@ describe("Reconcile", () => {
     expect(h.coord.reconcile).toHaveBeenCalledWith(true);
     expect(h.infos[0]).toContain("did not stop or verify anything");
   });
+  it("names a call that still runs because the handoff stopped waiting for it, and says it will be stopped", async () => {
+    const running = [operation({ id: "r1", state: "running", blocking: true, tool: "run_command", summary: "make all" })];
+    const h = harness({ yes: true, gateway: async (m, p) => (m === "operations.list" && p["blockingOnly"] === true ? { items: running } : { items: [] }) });
+    await reconcileFlow(h.d, h.coord);
+    expect(h.asked[0]!.detail).toContain("1 call is still running; reconciling stops it");
+    expect(h.asked[0]!.detail).toContain("make all");
+    expect(h.asked[0]!.detail).not.toContain("No unknown operation is listed");
+  });
   it("a refused confirmation never calls reconcile", async () => {
     const h = harness({ gateway: async () => ({ items: unknownOps }) });
     expect(await reconcileFlow(h.d, h.coord)).toBe("cancelled");

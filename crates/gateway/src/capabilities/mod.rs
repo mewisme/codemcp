@@ -679,17 +679,16 @@ impl Capabilities {
     /// keeps the activation: its connections carry the calls the handoff waits for. New calls are refused where they
     /// are bound to the lease, not here.
     fn refresh_active(hub: &Hub, inner: &mut Inner) -> bool {
-        let active =
-            hub.lease()
-                .ok()
-                .and_then(|l| match (l.state, l.window_id, l.workspace_identity) {
-                    (state, Some(window), Some(workspace)) if state.is_held() => Some(Active {
-                        window,
-                        workspace,
-                        generation: u64::try_from(l.generation).ok()?,
-                    }),
-                    _ => None,
-                });
+        let active = hub
+            .running_lease()
+            .and_then(|l| match (l.window_id, l.workspace_identity) {
+                (Some(window), Some(workspace)) => Some(Active {
+                    window,
+                    workspace,
+                    generation: u64::try_from(l.generation).ok()?,
+                }),
+                _ => None,
+            });
         if active == inner.active {
             return false;
         }

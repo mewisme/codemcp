@@ -220,7 +220,7 @@ struct Scope {
     generation: i64,
     /// New work is admitted, so the workspace host can be asked.
     active: bool,
-    /// The generation still runs, so its work can be stopped (also while a handoff waits for it).
+    /// The generation still runs, so its work can be stopped (also while a handoff waits for it, or stopped waiting).
     held: bool,
     workspace: String,
     window: Option<String>,
@@ -522,7 +522,7 @@ impl Hub {
         Ok(Scope {
             generation: lease.generation,
             active: lease.state == State::Active,
-            held: lease.state.is_held(),
+            held: self.held_generation() == Some(lease.generation),
             workspace: lease
                 .workspace_identity
                 .as_deref()

@@ -364,6 +364,8 @@ pub struct Coordinator {
     windows: BTreeMap<String, WindowEntry>,
     /// Handoffs started by this process; the number of the pending one while `transferring`.
     handoffs: u64,
+    /// The generation whose handoff reached its deadline in this process: blocked, but its work was not stopped.
+    overdue: Option<i64>,
 }
 
 const EFFECTFUL_OPEN: &str = "SELECT COUNT(*) FROM operations WHERE generation=?1 AND category<>'read' AND state IN ('dispatched','unknown')";
@@ -465,6 +467,7 @@ impl Coordinator {
             conn,
             windows: BTreeMap::new(),
             handoffs: 0,
+            overdue: None,
         };
         c.recover_operations()?;
         Ok(c)
@@ -576,6 +579,7 @@ impl Coordinator {
         if connected {
             return Ok(());
         }
+        self.end_overdue(window_id)?;
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -596,6 +600,7 @@ impl Coordinator {
     /// the lease becomes `blocked`; a handoff target that vanishes aborts the handoff.
     pub fn window_gone(&mut self, window_id: &str) -> Result<(), CoordError> {
         self.windows.remove(window_id);
+        self.end_overdue(window_id)?;
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -728,6 +733,22 @@ impl Coordinator {
         Ok((self.lease()?.state == State::Transferring).then_some(self.handoffs))
     }
 
+    /// The lease whose work stays alive: held, or blocked because its handoff reached the deadline. That deadline ends the
+    /// wait, not the work, which goes on until the person reconciles or its window or workspace host is gone.
+    pub fn running_lease(&mut self) -> Result<Option<Lease>, CoordError> {
+        let lease = self.lease()?;
+        let overdue = lease.state == State::Blocked && self.overdue == Some(lease.generation);
+        Ok((lease.state.is_held() || overdue).then_some(lease))
+    }
+
+    /// The window (or its workspace host) that ran the overdue work is gone, and the work with it.
+    fn end_overdue(&mut self, window_id: &str) -> Result<(), CoordError> {
+        if self.overdue.is_some() && self.lease()?.window_id.as_deref() == Some(window_id) {
+            self.overdue = None;
+        }
+        Ok(())
+    }
+
     /// Advances a pending handoff. `deadline_passed` turns "still waiting" into `blocked`.
     pub fn settle_transfer(&mut self, deadline_passed: bool) -> Result<Transfer, CoordError> {
         let tx = self
@@ -739,6 +760,9 @@ impl Coordinator {
         }
         let out = Self::settle(&tx, &lease, &self.windows, deadline_passed)?;
         tx.commit()?;
+        if matches!(out, Err(Denied::Blocked(_))) {
+            self.overdue = Some(lease.generation);
+        }
         Ok(out?)
     }
 

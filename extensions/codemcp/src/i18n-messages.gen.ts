@@ -3641,6 +3641,7 @@ export interface Messages {
   "ui.operations_flow.blocking_operations": undefined;
   "ui.operations_flow.caller_caller_value_statelabel": { caller: Arg; stateLabel: Arg; value: Arg };
   "ui.operations_flow.caller_running": { caller: Arg; duration: Arg; title: Arg };
+  "ui.operations_flow.calls_still_run_and_will_be_stopped": { count: number };
   "ui.operations_flow.cannot_be_stopped_by_codemcp": undefined;
   "ui.operations_flow.cannot_be_stopped_by_codemcp_and": { count: Arg };
   "ui.operations_flow.codemcp_asks_it_to_end_and": undefined;

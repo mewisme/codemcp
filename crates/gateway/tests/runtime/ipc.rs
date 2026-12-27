@@ -789,3 +789,83 @@ async fn the_holder_can_stop_the_call_a_handoff_waits_for() {
     assert_eq!(g.hub.lease().unwrap().window_id.as_deref(), Some("wb"));
     g.shutdown().await;
 }
+
+/// A call of the first window that a handoff with the default deadline waits for, and a clock the test moves.
+async fn default_handoff(
+    name: &str,
+) -> (
+    codemcp_gateway::run::Running,
+    [Client; 2],
+    Arc<tokio::sync::Notify>,
+    tokio::task::JoinHandle<Result<serde_json::Value, codemcp_protocol::ProtocolError>>,
+) {
+    let dir = temp_state_dir(name);
+    let mut c = cfg(&dir);
+    c.transfer_deadline =
+        Duration::from_millis(codemcp_gateway::config::DEFAULT_TRANSFER_DEADLINE_MS);
+    let g = start(c).await.unwrap();
+    let a = Client::connect(&dir, "wa", ok_responder()).await;
+    let b = Client::connect(&dir, "wb", ok_responder()).await;
+    a.register("/proj/a").await;
+    b.register("/proj/b").await;
+    a.activate().await;
+    let (finish, call) = open_call(&g.hub, "op-build", "t").await;
+    assert_eq!(b.activate().await.payload["result"], "waiting");
+    (g, [a, b], finish, call)
+}
+
+/// Moves the clock without letting it run on by itself while the test waits for real input and output.
+async fn pass(time: Duration) {
+    tokio::time::pause();
+    tokio::time::advance(time).await;
+    tokio::time::resume();
+}
+
+#[tokio::test]
+async fn a_call_of_almost_two_minutes_finishes_and_then_the_workspace_moves() {
+    let (g, _windows, finish, call) = default_handoff("handoff-long").await;
+    for seconds in [11, 107] {
+        pass(Duration::from_secs(seconds)).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(
+            g.hub.lease().unwrap().state,
+            codemcp_coordinator::State::Transferring
+        );
+    }
+    finish.notify_one();
+    assert_eq!(call.await.unwrap().unwrap()["done"], true);
+    let lease = g.hub.lease().unwrap();
+    assert_eq!(lease.state, codemcp_coordinator::State::Active);
+    assert_eq!(lease.window_id.as_deref(), Some("wb"));
+    g.shutdown().await;
+}
+
+#[tokio::test]
+async fn after_two_minutes_the_workspace_is_blocked_and_the_call_goes_on() {
+    let (g, [a, b], finish, call) = default_handoff("handoff-overdue").await;
+    let generation = g.hub.lease().unwrap().generation;
+    pass(Duration::from_secs(121)).await;
+    eventually(
+        || g.hub.lease().unwrap().state == codemcp_coordinator::State::Blocked,
+        "the workspace to be blocked",
+    )
+    .await;
+    // Past a round of the sweeper that ends the work of a lease that left.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(g.hub.held_generation(), Some(generation));
+    assert!(!call.is_finished());
+    assert_eq!(b.activate().await.error.unwrap().code, ErrorCode::NotActive);
+    finish.notify_one();
+    assert_eq!(call.await.unwrap().unwrap()["done"], true);
+    assert_eq!(
+        g.hub.lease().unwrap().state,
+        codemcp_coordinator::State::Blocked
+    );
+    let r = a
+        .request("coordinator.reconcile", json!({"acknowledged": true}))
+        .await;
+    assert!(r.error.is_none(), "{:?}", r.error);
+    assert_eq!(g.hub.held_generation(), None);
+    assert_eq!(b.activate().await.payload["result"], "completed");
+    g.shutdown().await;
+}

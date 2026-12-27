@@ -375,6 +375,7 @@ pub async fn open_call(
         Category::Network,
     );
     env.tool = tool.to_owned();
+    env.deadline_unix_ms += 600_000; // ends when it is told to, also under a clock a test moves
     let finish = Arc::new(tokio::sync::Notify::new());
     let (hub2, wait) = (hub.clone(), finish.clone());
     let call = tokio::spawn(async move {

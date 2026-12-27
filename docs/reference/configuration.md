@@ -72,7 +72,7 @@ Read by the gateway at start. They exist mainly for tests, CI and diagnostics; t
 | `CODEMCP_APPROVAL_TIMEOUT_MS` | `120000` | Approval timeout of a client that cannot use `approval_wait` (clamped to 50 ms – 600000 ms) |
 | `CODEMCP_APPROVAL_INLINE_MS` | `20000` | How long a request waits for the owner before it returns `pending_approval` (same limits) |
 | `CODEMCP_APPROVAL_TICKET_TTL_MS` | `600000` | How long a prompt stays open for a client that can use `approval_wait`, and a request to move a connection (same limits) |
-| `CODEMCP_TRANSFER_DEADLINE_MS` | `10000` | How long a workspace handoff waits for effectful calls to finish (same clamp) |
+| `CODEMCP_TRANSFER_DEADLINE_MS` | `120000` | How long a workspace handoff waits for effectful calls to finish (same clamp) |
 | `CODEMCP_HOLDER_GRACE_MS` | `15000` | Grace period before a disconnected holder loses the lease (same clamp) |
 | `CODEMCP_OPENAI_BASE_URL` | `https://api.openai.com` | OpenAI API base URL (tests point it at a local double) |
 | `CODEMCP_BROWSER_HEADLESS` | unset | `1` or `true`: the host has no display (tests, servers); every Camoufox window opens headless |

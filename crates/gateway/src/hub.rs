@@ -1513,13 +1513,15 @@ impl Hub {
         self.lock().coord.lease().map_err(|e| e.to_string())
     }
 
-    /// The generation whose work stays alive: held until the lease really leaves, so also while a handoff waits.
-    /// Whether NEW work may start is a different question, which only an `active` lease answers with yes.
+    /// The lease whose work stays alive: until it really leaves, so also while a handoff waits and after one reached its
+    /// deadline. Whether NEW work may start is a different question, which only an `active` lease answers with yes.
+    pub(crate) fn running_lease(&self) -> Option<Lease> {
+        self.lock().coord.running_lease().ok().flatten()
+    }
+
+    /// The generation of the lease whose work stays alive.
     pub fn held_generation(&self) -> Option<i64> {
-        self.lease()
-            .ok()
-            .filter(|l| l.state.is_held())
-            .map(|l| l.generation)
+        self.running_lease().map(|l| l.generation)
     }
 
     /// Effectful operations still open for a generation (diagnostics and tests).
