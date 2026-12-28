@@ -17,7 +17,7 @@ function rig(over: { approved?: boolean; conflict?: boolean; refusal?: string; n
       calls.push({ target: "host", method, args: p["args"] as Record<string, unknown> });
       if (over.conflict && method !== "read" && method !== "list") return Promise.reject(new ProtocolError("Conflict", over.refusal ?? "stale: head is revision 3"));
       if (method === "read") return Promise.resolve(readJson({ ledgerVersion: 7, summary: { approved } }));
-      if (method === "list") return Promise.resolve({ plans: [summary({ planId: PLAN_A, status: "in_review" }), summary({ planId: PLAN_B, title: "Archived one", archived: true })] });
+      if (method === "list") return Promise.resolve({ plans: over.noPlans ? [] : [summary({ planId: PLAN_A, status: "in_review" }), summary({ planId: PLAN_B, title: "Archived one", archived: true })] });
       if (method === "implement_prompt") return Promise.resolve({ prompt: "PROMPT" });
       return Promise.resolve({});
     },
@@ -122,6 +122,10 @@ describe("plan commands act as the user and check what they were pointed at", ()
     const archivedOnly = rig();
     await archivePlan(archivedOnly.d, undefined, true);
     expect(archivedOnly.calls.find((c) => c.method === "restore")?.args["planId"]).toBe(PLAN_B);
+    const none = rig({ noPlans: true });
+    await rejectPlan(none.d, undefined);
+    expect(none.said).toEqual(["info:No plan fits that."]);
+    expect(stored(none.calls)).toEqual([]);
   });
 
   it("the implement prompt comes only for an approved plan and is made for this workspace", async () => {
