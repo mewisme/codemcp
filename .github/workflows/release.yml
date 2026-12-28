@@ -112,6 +112,7 @@ jobs:
       # Same key as the build-test job in ci: a tag ref can only restore caches of the default branch, and the
       # cache a tag run saves is never seen again, so a release-specific key would be cold every time.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: runner.os != 'macOS'
         with:
           shared-key: build-test-manylinux2014
           cache-on-failure: true
