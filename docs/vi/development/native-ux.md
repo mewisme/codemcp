@@ -95,6 +95,16 @@ Mở từ [Runtimes & Assets](../guides/runtimes-and-assets.md) và Command Pale
 | Adopt memory | QP | Chỉ đọc database khác, thêm entry được chọn |
 | Kết quả import/adopt | Kept | Báo số lượng |
 
+## `src/ui/local-data-vscode.ts`
+
+`CodeMCP: Delete Local Data`, chỉ chạy từ Command Palette.
+
+| Tác vụ | Cách hiển thị | Hành vi |
+| --- | --- | --- |
+| Xác nhận xóa (`confirmPick`) | QP | Nêu dữ liệu cục bộ và khóa đã lưu nào bị xóa, phần nào giữ lại; Cancel là mặc định |
+| Đã xong (`showInformationMessage`, nút **Uninstall** và **Reload Window**) | Kept | Chỉ nút được bấm mới gỡ extension; nêu phần đã xóa và phần không xóa được |
+| Từ chối và lỗi | Kept | Nêu vì sao không xóa, hoặc không xóa hết |
+
 ## `src/ui/capability-vscode.ts`
 
 | Tác vụ | Cách hiển thị | Hành vi |

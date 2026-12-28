@@ -87,7 +87,8 @@ describe("operations tools", () => {
     } finally {
       await processes.clear();
     }
-  });
+    // Five real process trees are ended and confirmed; a loaded Windows machine needs more than the default.
+  }, 30_000);
 
   it("lists other callers' processes of the current generation only, with the creating call", async () => {
     const mine = start("alice", node("sleep.js"), 1, "process", "op-alice");

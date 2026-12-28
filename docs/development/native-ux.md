@@ -109,6 +109,16 @@ calls of its own, it uses the same `confirmPick` and notification helpers.
 | Adopt memories | was modal | adds entries | other database only read | QP |
 | Import / adopt result | notification | no | counts | Kept |
 
+## `src/ui/local-data-vscode.ts`
+
+`CodeMCP: Delete Local Data`, run only from the Command Palette.
+
+| Purpose | Kind | Destructive | User is told | Decision |
+| --- | --- | --- | --- | --- |
+| Confirm the deletion (`confirmPick`) | dialog | yes (deletes CodeMCP's local data and stored keys) | what is deleted and what stays; Cancel is the default | QP |
+| Finished (`showInformationMessage`, buttons **Uninstall** and **Reload Window**) | notification | only the named button uninstalls | what was deleted and what could not be | Kept |
+| Refusal and failure | notification | no | why nothing, or not everything, was deleted | Kept |
+
 ## `src/ui/capability-vscode.ts`
 
 | Purpose | Kind | Destructive | User is told | Decision |

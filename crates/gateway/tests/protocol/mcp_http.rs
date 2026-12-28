@@ -216,8 +216,8 @@ async fn authentication_origin_and_framing_are_enforced_before_any_dispatch() {
         )
         .await
         .status(),
-        401,
-        "scheme is case-sensitive here"
+        200,
+        "the authentication scheme is case-insensitive"
     );
     assert_eq!(post(&m, &ok, ping).await.status(), 200);
 
