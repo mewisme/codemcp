@@ -32,7 +32,7 @@ use crate::bash::{
 	ids::{AstNodeId, Dialect, ModeId, UnitId, Vpid},
 	ir::{self, ComsubForm, Op, Opcode, SpawnKind, Unit},
 	mem::{self, Capture},
-	pattern::PatOpts,
+	pattern::{Halt, PatOpts},
 	store::{Attrs, Key, KeyBuf, MiscKey, OptId, Record, StateStore, StoreError, TrapKey},
 	syntax::{CompleteCommand, Features, ParseError, ParseErrorKind, Parser, Pos, Resume},
 	zshopt::ZshOpt,
@@ -2130,6 +2130,7 @@ pub fn expanding<T>(
 	let mut log = std::mem::take(&mut sc.logs[slot as usize]);
 	let res = {
 		let mut ex = Expander::new(k, cx, vp, &mut log, record, line);
+		ex.stoppable = true;
 		let r = super::zsh::subst::begin_pass(&mut ex).and_then(|()| f(&mut ex));
 		let st = ex.sub_status;
 		r.map(|v| (v, st))
@@ -3985,9 +3986,19 @@ fn bash_case_hit(
 			return Err(Flow::Discard(1));
 		},
 	};
-	Ok(patterns
-		.iter()
-		.any(|p| k.engine.patterns().get(p, opts).matches(subject)))
+	let stop = super::pattern::stops(k, vp);
+	for p in &patterns {
+		match k.engine.patterns().get(p, opts).try_matches(subject, &stop) {
+			Ok(false) => {},
+			Ok(true) => return Ok(true),
+			Err(Halt::Stopped) => return Err(Flow::Block(WaitKey::Signal)),
+			Err(Halt::TooDeep) => {
+				k.diag(cx, vp, line, super::pattern::too_deep());
+				return Err(Flow::Discard(1));
+			},
+		}
+	}
+	Ok(false)
 }
 
 /// bash's `subshell_level` step for a pipeline stage or (`background`) an

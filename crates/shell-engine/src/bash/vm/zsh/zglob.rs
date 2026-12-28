@@ -33,7 +33,7 @@ use super::{
 };
 use crate::bash::{
 	diag::Diag,
-	fs::{Stat, StatKind},
+	fs::{DirEntry, Stat, StatKind},
 	pattern::zsh::{Approx, FileGlobState, Opts, PatFlags, Pattern},
 	syntax::zsh::tok::{
 		BAR, DASH, EQUALS, HAT, INANG, INBRACE, INBRACK, INPAR, OUTANG, OUTBRACE, OUTBRACK, OUTPAR,
@@ -72,8 +72,8 @@ pub struct Walk {
 	facts:        HashMap<Ask, Fact>,
 	/// Questions still to ask, the first one in flight.
 	asking:       VecDeque<Ask>,
-	/// Names read so far for an in-flight listing.
-	names:        Vec<BString>,
+	/// Entries read so far for an in-flight listing.
+	names:        Vec<DirEntry>,
 	/// The answers to the probes of the colon modifiers (`(:A)`, `(:P)`,
 	/// `(:c)`), in the order the expansion asks them.
 	probes:       Vec<Atom>,
@@ -893,7 +893,8 @@ impl Run<'_> {
 		let ask = Ask::List(Self::fspath(p));
 		match self.facts.get(&ask) {
 			Some(Fact::List(Some(l))) => Got::Ok(
-				l.iter()
+				l.names
+					.iter()
 					.filter(|n| !matches!(n.as_slice(), b"." | b".."))
 					.cloned()
 					.collect(),

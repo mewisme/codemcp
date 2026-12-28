@@ -94,6 +94,20 @@ pub fn is_utf8(k: &mut Kernel, store: &mut dyn StateStore, vp: &Vproc) -> bool {
 	charset(k, store, vp) == Charset::Utf8
 }
 
+/// Whether text is counted and cut by bytes: the locale variables name a
+/// character set other than UTF-8. bash also takes no locale at all for `C`;
+/// here text stays UTF-8 then, since on Windows the variables are normally
+/// not set and a cut inside a character would be the default.
+pub fn counts_bytes(k: &mut Kernel, store: &mut dyn StateStore, vp: &Vproc) -> bool {
+	charset(k, store, vp) != Charset::Utf8
+		&& first_set(&k.root, store, vp, CTYPE_VARS, |_| ())
+			.unwrap_or_else(|e| {
+				k.fail(e);
+				None
+			})
+			.is_some()
+}
+
 /// The character set of locale name `value` (`lang_TERRITORY.codeset@mod`).
 /// `C` and `POSIX` are bytes; a name without a codeset is UTF-8 when the
 /// whole name is one (macOS `LC_CTYPE=UTF-8`), else ISO 8859-1 (glibc's

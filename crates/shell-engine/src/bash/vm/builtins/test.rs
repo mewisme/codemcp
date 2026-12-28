@@ -9,9 +9,10 @@ use bstr::{BString, ByteSlice};
 use super::{Chunk, Ctx, Need, R, done, number};
 use crate::bash::{
 	diag::Diag,
+	event::WaitKey,
 	fs::{FileKind, Stat, StatKind},
 	ir::{CondIr, Op, Unit},
-	pattern::{PatOpts, Regex},
+	pattern::{Halt, PatOpts, Regex},
 	store::{Attrs, OptId, OptKind, VarValue},
 	syntax::MAX_NESTING,
 	vm::{
@@ -238,11 +239,16 @@ fn binary(ctx: &mut Ctx<'_, '_>, op: &[u8], l: &[u8], r: &[u8], cond: bool) -> T
 				// `[[ == ]]` always matches with extglob (bash sets
 				// `extended_glob` around the comparison).
 				let utf8 = crate::bash::vm::locale::is_utf8(ctx.k, ctx.cx.store, ctx.vp);
+				let stop = crate::bash::vm::pattern::stops(ctx.k, ctx.vp);
 				ctx.k
 					.engine
 					.patterns()
 					.get(r, PatOpts::shell(true, nocase, utf8))
-					.matches(l)
+					.try_matches(l, &stop)
+					.map_err(|halt| match halt {
+						Halt::Stopped => Fail::Need(Need::Park(WaitKey::Signal)),
+						Halt::TooDeep => Fail::Discard(crate::bash::vm::pattern::too_deep()),
+					})?
 			} else {
 				l == r
 			};

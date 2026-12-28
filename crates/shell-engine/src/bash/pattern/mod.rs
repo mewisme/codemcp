@@ -18,6 +18,8 @@
 //! Patterns made of literal text with at most a leading and a trailing `*`
 //! (`foo`, `*.c`, `x*`, `*/*`) skip the matcher: whole-string, prefix,
 //! suffix and search queries are a byte comparison or one substring scan.
+//! Most others run as a state machine ([`program`]) whose time grows with
+//! the subject's length, not its square, and whose stack does not grow.
 //!
 //! [`Regex`] is the POSIX extended regular expression engine behind
 //! `[[ string =~ regex ]]`, matching as glibc's `regcomp`/`regexec` do.
@@ -41,13 +43,18 @@
 mod class;
 mod ere;
 pub mod glob;
+mod program;
 mod strmatch;
 pub mod zsh;
 
 use core::ops::Range;
 
 pub use crate::bash::pattern::ere::{Regex, RegexError, RegexErrorKind};
-use crate::bash::pattern::strmatch::{CASEFOLD, DOTDOT, EXTMATCH, PATHNAME, PERIOD, strmatch};
+use crate::bash::pattern::{
+	program::{Program, Search},
+	strmatch::{CASEFOLD, DOTDOT, EXTMATCH, PATHNAME, PERIOD, strmatch},
+};
+pub use crate::bash::pattern::strmatch::{Halt, StopFn};
 
 /// Options that change how a pattern compiles or matches (bash's `FNM_*`
 /// flags plus the locale).
@@ -219,6 +226,14 @@ enum Units<'a> {
 	Wide { pat: &'a [u32], chars: Vec<u32>, offsets: Vec<usize> },
 }
 
+/// A subject prepared for repeated searches with one pattern
+/// ([`Pattern::subject`]).
+pub struct Subject<'a> {
+	text:  &'a [u8],
+	/// Cut only for a pattern that needs it.
+	units: Option<Units<'a>>,
+}
+
 impl Units<'_> {
 	/// Number of units.
 	const fn len(&self) -> usize {
@@ -256,24 +271,38 @@ pub struct Pattern {
 	mb:    bool,
 	flags: u32,
 	shape: Shape,
+	/// The state machine over bytes, and over characters where the pattern
+	/// has other ones.
+	bytes: Option<Program>,
+	chars: Option<Program>,
 }
 
 impl Pattern {
 	/// Compile pattern bytes (quoted characters backslash-escaped).
 	pub fn compile(src: &[u8], opts: PatOpts) -> Self {
-		let wide = if opts.utf8 {
+		let wide: Option<Box<[u32]>> = if opts.utf8 {
 			core::str::from_utf8(src)
 				.ok()
 				.map(|s| s.chars().map(u32::from).collect())
 		} else {
 			None
 		};
+		let mb = has_multibyte(src);
+		let flags = opts.flags();
+		let shape = Shape::of(src, opts);
+		let general = shape == Shape::General;
 		Self {
+			bytes: general.then(|| Program::compile(src, flags)).flatten(),
+			// An ASCII pattern has the same units either way.
+			chars: wide
+				.as_deref()
+				.filter(|_| general && mb)
+				.and_then(|wide| Program::compile(wide, flags)),
 			src: src.into(),
 			wide,
-			mb: has_multibyte(src),
-			flags: opts.flags(),
-			shape: Shape::of(src, opts),
+			mb,
+			flags,
+			shape,
 		}
 	}
 
@@ -298,16 +327,50 @@ impl Pattern {
 	}
 
 	/// Whether units `range` of `u` match the whole pattern.
-	fn run(&self, u: &Units<'_>, range: Range<usize>) -> bool {
+	fn run(&self, u: &Units<'_>, range: Range<usize>, stop: StopFn<'_>) -> Result<bool, Halt> {
 		match u {
-			Units::Bytes(b) => strmatch(&self.src, &b[range], self.flags),
-			Units::Wide { pat, chars, .. } => strmatch(pat, &chars[range], self.flags),
+			Units::Bytes(b) => strmatch(&self.src, &b[range], self.flags, stop),
+			Units::Wide { pat, chars, .. } => strmatch(pat, &chars[range], self.flags, stop),
 		}
 	}
 
-	/// Whether the whole of `s` matches.
+	/// What the pattern's program finds in `u` from unit `from` on, as
+	/// units; `None` without a program for it.
+	fn program(
+		&self,
+		u: &Units<'_>,
+		from: usize,
+		search: Search,
+		stop: StopFn<'_>,
+	) -> Result<Option<Option<(usize, usize)>>, Halt> {
+		let found = match u {
+			Units::Bytes(b) => match &self.bytes {
+				Some(program) => program.search(&self.src, b, self.flags, from, search, stop),
+				None => return Ok(None),
+			},
+			Units::Wide { pat, chars, .. } => {
+				match if self.mb { &self.chars } else { &self.bytes } {
+					Some(program) => program.search(pat, chars, self.flags, from, search, stop),
+					None => return Ok(None),
+				}
+			},
+		};
+		match found {
+			Ok(found) => Ok(Some(found)),
+			Err(Some(halt)) => Err(halt),
+			Err(None) => Ok(None),
+		}
+	}
+
+	/// Whether the whole of `s` matches. A pattern that nests too deep
+	/// matches nothing; [`Pattern::try_matches`] tells.
 	pub fn matches(&self, s: &[u8]) -> bool {
-		match &self.shape {
+		self.try_matches(s, &|| false).unwrap_or(false)
+	}
+
+	/// [`Pattern::matches`], given up when `stop` says so.
+	pub fn try_matches(&self, s: &[u8], stop: StopFn<'_>) -> Result<bool, Halt> {
+		Ok(match &self.shape {
 			Shape::Literal(l) => s == &**l,
 			Shape::Prefix(l) => s.starts_with(l),
 			Shape::Suffix(l) => s.ends_with(l),
@@ -315,15 +378,30 @@ impl Pattern {
 			Shape::Any => true,
 			Shape::General => {
 				let u = self.units(s);
-				self.run(&u, 0..u.len())
+				// Without groups bash's matcher neither recurses nor
+				// repeats itself.
+				if [&self.bytes, &self.chars]
+					.into_iter()
+					.flatten()
+					.any(|program| program.groups)
+					&& let Some(found) = self.program(&u, 0, Search::Whole, stop)?
+				{
+					return Ok(found.is_some());
+				}
+				self.run(&u, 0..u.len(), stop)?
 			},
-		}
+		})
 	}
 
 	/// `${s#pat}` / `${s##pat}`: the end of the shortest (`longest`: the
 	/// longest) prefix of `s` that matches, if any.
-	pub fn prefix(&self, s: &[u8], longest: bool) -> Option<usize> {
-		match &self.shape {
+	pub fn prefix(
+		&self,
+		s: &[u8],
+		longest: bool,
+		stop: StopFn<'_>,
+	) -> Result<Option<usize>, Halt> {
+		Ok(match &self.shape {
 			Shape::Literal(l) => s.starts_with(l).then_some(l.len()),
 			Shape::Prefix(l) => s
 				.starts_with(l)
@@ -342,21 +420,29 @@ impl Pattern {
 			Shape::Any => Some(if longest { s.len() } else { 0 }),
 			Shape::General => {
 				let u = self.units(s);
-				let hit = |&end: &usize| self.run(&u, 0..end);
+				if let Some(found) = self.program(&u, 0, Search::Prefix { longest }, stop)? {
+					return Ok(found.map(|(_, end)| u.offset(end)));
+				}
+				let hit = |end: usize| self.run(&u, 0..end, stop);
 				let end = if longest {
-					(0..=u.len()).rev().find(hit)
+					first_hit((0..=u.len()).rev(), hit)?
 				} else {
-					(0..=u.len()).find(hit)
+					first_hit(0..=u.len(), hit)?
 				};
 				end.map(|end| u.offset(end))
 			},
-		}
+		})
 	}
 
 	/// `${s%pat}` / `${s%%pat}`: the start of the shortest (`longest`: the
 	/// longest) suffix of `s` that matches, if any.
-	pub fn suffix(&self, s: &[u8], longest: bool) -> Option<usize> {
-		match &self.shape {
+	pub fn suffix(
+		&self,
+		s: &[u8],
+		longest: bool,
+		stop: StopFn<'_>,
+	) -> Result<Option<usize>, Halt> {
+		Ok(match &self.shape {
 			Shape::Literal(l) => s.ends_with(l).then(|| s.len() - l.len()),
 			Shape::Prefix(l) => {
 				if longest {
@@ -378,41 +464,75 @@ impl Pattern {
 			Shape::Any => Some(if longest { 0 } else { s.len() }),
 			Shape::General => {
 				let u = self.units(s);
+				if let Some(found) = self.program(&u, 0, Search::Suffix { longest }, stop)? {
+					return Ok(found.map(|(start, _)| u.offset(start)));
+				}
 				let n = u.len();
-				let hit = |&start: &usize| self.run(&u, start..n);
+				let hit = |start: usize| self.run(&u, start..n, stop);
 				let start = if longest {
-					(0..=n).find(hit)
+					first_hit(0..=n, hit)?
 				} else {
-					(0..=n).rev().find(hit)
+					first_hit((0..=n).rev(), hit)?
 				};
 				start.map(|start| u.offset(start))
 			},
-		}
+		})
+	}
+
+	/// `s` prepared for [`Pattern::find`], once for all of its searches.
+	pub fn subject<'a>(&'a self, s: &'a [u8]) -> Subject<'a> {
+		Subject { text: s, units: (self.shape == Shape::General).then(|| self.units(s)) }
 	}
 
 	/// `${s/pat/r}`'s search: the leftmost match starting at or after byte
 	/// `from`, and of those the longest (bash's `match_pattern` with
 	/// `MATCH_ANY`). The match may be empty.
-	pub fn find(&self, s: &[u8], from: usize) -> Option<Range<usize>> {
-		let rest = s.get(from..)?;
-		match &self.shape {
-			Shape::Literal(l) => find_sub(rest, l).map(|at| from + at..from + at + l.len()),
-			Shape::Prefix(l) => find_sub(rest, l).map(|at| from + at..s.len()),
-			Shape::Suffix(l) => rfind_sub(rest, l).map(|at| from..from + at + l.len()),
-			Shape::Contains(l) => find_sub(rest, l).map(|_| from..s.len()),
-			Shape::Any => Some(from..s.len()),
-			Shape::General => {
-				let u = self.units(s);
+	pub fn find(
+		&self,
+		s: &Subject<'_>,
+		from: usize,
+		stop: StopFn<'_>,
+	) -> Result<Option<Range<usize>>, Halt> {
+		let text = s.text;
+		let Some(rest) = text.get(from..) else {
+			return Ok(None);
+		};
+		Ok(match (&self.shape, &s.units) {
+			(Shape::Literal(l), _) => find_sub(rest, l).map(|at| from + at..from + at + l.len()),
+			(Shape::Prefix(l), _) => find_sub(rest, l).map(|at| from + at..text.len()),
+			(Shape::Suffix(l), _) => rfind_sub(rest, l).map(|at| from..from + at + l.len()),
+			(Shape::Contains(l), _) => find_sub(rest, l).map(|_| from..text.len()),
+			(Shape::Any, _) => Some(from..text.len()),
+			(Shape::General, None) => return self.find(&self.subject(text), from, stop),
+			(Shape::General, Some(u)) => {
 				let n = u.len();
-				(u.index(from)..=n).find_map(|start| {
-					(start..=n)
-						.rev()
-						.find(|&end| self.run(&u, start..end))
-						.map(|end| u.offset(start)..u.offset(end))
-				})
+				let first = u.index(from);
+				if let Some(found) = self.program(u, first, Search::Find, stop)? {
+					return Ok(found.map(|(start, end)| u.offset(start)..u.offset(end)));
+				}
+				for start in first..=n {
+					let hit = |end: usize| self.run(u, start..end, stop);
+					if let Some(end) = first_hit((start..=n).rev(), hit)? {
+						return Ok(Some(u.offset(start)..u.offset(end)));
+					}
+				}
+				None
 			},
+		})
+	}
+}
+
+/// The first of `places` that `hit` accepts.
+fn first_hit(
+	places: impl Iterator<Item = usize>,
+	hit: impl Fn(usize) -> Result<bool, Halt>,
+) -> Result<Option<usize>, Halt> {
+	for at in places {
+		if hit(at)? {
+			return Ok(Some(at));
 		}
 	}
+	Ok(None)
 }
 
 #[cfg(any())] // upstream test code: not built in CodeMCP

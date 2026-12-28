@@ -38,7 +38,7 @@ const DOCUMENT_PIPE_MAX: usize = 64 * 1024;
 
 /// Give the turn back with `key`: the engine waker fires first, so the op
 /// is runnable again at once (`Shell::runnable`).
-fn yield_turn<T>(tcx: &Context<'_>, key: T) -> T {
+pub(super) fn yield_turn<T>(tcx: &Context<'_>, key: T) -> T {
 	tcx.waker().wake_by_ref();
 	key
 }
@@ -354,7 +354,7 @@ pub fn perform(
 				.walk
 				.take()
 				.unwrap_or_else(|| Box::new(Walk::new(pattern)));
-			match walk.poll(&mut tcx, cx, sc, &vp.cwd, *opts) {
+			match walk.poll(&mut tcx, cx, sc, &vp.cwd, *opts, &|| k.ctl.cancelling()) {
 				Ok(paths) => ProbeResult::Paths(paths),
 				Err(key) => {
 					sc.io().walk = Some(walk);

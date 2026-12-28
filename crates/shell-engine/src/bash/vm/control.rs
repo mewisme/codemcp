@@ -59,6 +59,13 @@ impl Ctl {
 		self.word.load(Ordering::Relaxed)
 	}
 
+	/// Whether a cancel waits to be applied: what one long op (a pattern
+	/// match, a directory walk) looks at, as the safepoint comes only after
+	/// it.
+	pub(crate) fn cancelling(&self) -> bool {
+		self.word() & CANCEL != 0
+	}
+
 	/// Take all pending request bits.
 	pub(crate) fn take(&self) -> u32 {
 		self.word.swap(0, Ordering::Acquire)

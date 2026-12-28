@@ -96,7 +96,7 @@ use crate::bash::{
 };
 
 /// IR version; part of the frames header.
-pub const IR_VERSION: u32 = 17;
+pub const IR_VERSION: u32 = 18;
 
 /// Opcodes.
 #[derive(
@@ -255,7 +255,8 @@ pub struct Unit {
 	/// Alias substitutions applied while parsing.
 	pub aliases:             Vec<(BString, BString)>,
 	/// For a function body: the node id of the function definition in
-	/// `source` (function units share their defining unit's source and ids).
+	/// `source` (a function's unit holds its definition's source alone, with
+	/// node ids of its own).
 	pub root:                Option<u32>,
 	/// 1-based script line of the first byte of `source`.
 	pub line:                u32,

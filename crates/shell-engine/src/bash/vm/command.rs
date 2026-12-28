@@ -445,6 +445,9 @@ fn assignment_statement(
 		|| k.mask.contains(EventKind::Assign)
 		|| k.mask.contains(EventKind::CmdExpanded)
 		|| k.mask.contains(EventKind::CmdEnd)
+		// A name reference can turn out to need the staged command, which
+		// would do the assignments before it again.
+		|| (cmd.assigns.len() > 1 && state::may_be_nameref(&k.root, vp))
 	{
 		return None;
 	}
@@ -473,10 +476,17 @@ fn assignment_statement(
 		};
 		// Nothing in the value can park, so it needs no replay log.
 		let mut log = Vec::new();
-		let value =
-			Expander::new(k, cx, vp, &mut log, false, line).scalar(unit, &unit.words[w as usize]);
+		let mut ex = Expander::new(k, cx, vp, &mut log, false, line);
+		ex.stoppable = true;
+		let value = ex.scalar(unit, &unit.words[w as usize]);
 		let value = match value {
 			Ok(v) => v,
+			// A name reference whose subscript holds a command
+			// substitution (`declare -n r='a[$(cmd)]'`).
+			Err(Stop::Sub { .. }) => {
+				k.next_cmd -= 1;
+				return None;
+			},
 			Err(stop) => return Some(exec::stop_flow(k, vp, cx, line, stop)),
 		};
 		if let Err(d) = assign_now(k, vp, cx, &a.name, None, a.append, AssignValue::Scalar(value)) {
@@ -582,6 +592,7 @@ fn plain_statement(
 		// Nothing in the words can park, so they need no replay log.
 		let mut log = Vec::new();
 		let mut ex = Expander::new(k, cx, vp, &mut log, false, line);
+		ex.stoppable = true;
 		words.iter().try_for_each(|&w| {
 			let word = &unit.words[w as usize];
 			let before = argv.len();
@@ -592,8 +603,14 @@ fn plain_statement(
 			Ok(())
 		})
 	};
-	if let Err(stop) = expanded {
-		return Some(exec::stop_flow(k, vp, cx, line, stop));
+	match expanded {
+		Ok(()) => {},
+		// See `assignment_statement`.
+		Err(Stop::Sub { .. }) => {
+			k.next_cmd -= 1;
+			return None;
+		},
+		Err(stop) => return Some(exec::stop_flow(k, vp, cx, line, stop)),
 	}
 	// Fields to pathname-expand (directory walks, which may wait), a
 	// function or an external: the stages go on from the expanded words.

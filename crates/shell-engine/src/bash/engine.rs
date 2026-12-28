@@ -189,17 +189,10 @@ impl Engine {
 			let syntax = Arc::new(
 				crate::bash::trace::syntax::UnitSyntax::list(cc).with_context(mode, features.bits()),
 			);
-			Self::share_syntax(&unit, &syntax);
+			let _ = unit.trace_syntax.set(syntax);
 			(unit, None)
 		} else {
 			(unit, Some(cc.tree))
-		}
-	}
-
-	fn share_syntax(unit: &Unit, syntax: &Arc<crate::bash::trace::syntax::UnitSyntax>) {
-		let _ = unit.trace_syntax.set(Arc::clone(syntax));
-		for function in &unit.funcs {
-			Self::share_syntax(&function.body, syntax);
 		}
 	}
 

@@ -177,11 +177,10 @@ pub fn matches(ex: &mut Expander<'_, '_>, pat: &Pattern, subject: &[u8]) -> X<bo
 	let env = char_env(ex)?;
 	let mut caps = Captures::default();
 	let want = pat.npar() > 0 || pat.sets_match();
-	let ok = if want {
-		pat.try_match(&s, &env.env(), Some(&mut caps)).is_some()
-	} else {
-		pat.matches(&s, &env.env())
-	};
+	let ok = pat
+		.checked_match(&s, &env.env(), want.then_some(&mut caps))
+		.map_err(|_| Stop::Fail(crate::bash::vm::pattern::too_deep()))?
+		.is_some();
 	if ok && want {
 		set_match_vars(ex, &s, &caps)?;
 	}

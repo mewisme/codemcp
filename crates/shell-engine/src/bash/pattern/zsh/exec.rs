@@ -190,14 +190,31 @@ impl Pattern {
 		env: &CharEnv,
 		caps: Option<&mut Captures>,
 	) -> Option<usize> {
+		self.checked_match(subject, env, caps).unwrap_or(None)
+	}
+
+	/// [`Pattern::try_match`], telling a subject the matcher could not
+	/// follow from one that does not match.
+	pub fn checked_match(
+		&self,
+		subject: &[u8],
+		env: &CharEnv,
+		caps: Option<&mut Captures>,
+	) -> Result<Option<usize>, TooDeep> {
 		let sub = Subject::new(subject);
 		let map = sub.map();
 		let mut run = Run::new(&self.prog, &sub.raw, env);
-		let end = run.trial(0, sub.raw.len(), PatFlags::NONE, None, None)?;
+		let end = run.trial(0, sub.raw.len(), PatFlags::NONE, None, None);
+		if run.too_deep {
+			return Err(TooDeep);
+		}
+		let Some(end) = end else {
+			return Ok(None);
+		};
 		if let Some(caps) = caps {
 			run.record(caps, 0, end, 0, &map);
 		}
-		Some(map.at(end) - sub.base)
+		Ok(Some(map.at(end) - sub.base))
 	}
 
 	/// zsh `pattry` on one file name of a glob (`glob.c` `scanner`):
@@ -276,7 +293,20 @@ pub(super) struct Run<'a> {
 	/// last attempt, `usize::MAX` for none (zsh `P_CT_CURRENT`,
 	/// `P_CT_PTR`).
 	count:     Vec<(i64, usize)>,
+	/// Levels of [`Run::patmatch`] running.
+	depth:     u32,
+	/// A match needed more than [`MAX_DEPTH`]: nothing matches any more.
+	too_deep:  bool,
 }
+
+/// Deepest recursion of [`Run::patmatch`], which goes a few levels down for
+/// every repeat of a group: zsh ends with a stack overflow there. The
+/// threads the shell runs on have 2 MiB of stack.
+const MAX_DEPTH: u32 = 1200;
+
+/// A match given up at [`MAX_DEPTH`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TooDeep;
 
 impl<'a> Run<'a> {
 	/// A run of `prog` over the unmetafied `buf`.
@@ -300,6 +330,8 @@ impl<'a> Run<'a> {
 			exactpos: None,
 			sync: vec![Vec::new(); prog.nsync as usize],
 			count: vec![(0, usize::MAX); prog.ncount as usize],
+			depth: 0,
+			too_deep: false,
 		}
 	}
 
@@ -444,6 +476,17 @@ impl<'a> Run<'a> {
 	/// zsh `patmatch`: match the program from node `start_node` at the
 	/// input position, backtracking by recursion.
 	fn patmatch(&mut self, start_node: usize) -> bool {
+		self.too_deep |= self.depth == MAX_DEPTH;
+		if self.too_deep {
+			return false;
+		}
+		self.depth += 1;
+		let ok = self.patmatch_from(start_node);
+		self.depth -= 1;
+		ok
+	}
+
+	fn patmatch_from(&mut self, start_node: usize) -> bool {
 		let prog = self.prog;
 		let buf = self.buf;
 		let mut scan = start_node;

@@ -6,7 +6,25 @@ use bstr::BString;
 use hashbrown::HashMap;
 use parking_lot::Mutex;
 
-use crate::bash::pattern::{PatOpts, Pattern};
+use super::{Kernel, control::Ctl, proc::Vproc};
+use crate::bash::{
+	diag::Diag,
+	pattern::{PatOpts, Pattern},
+};
+
+/// Whether a match running in `vp` is to stop: a cancel of the command
+/// waits, and `vp` is not among what it spares (a detached tree, whose op
+/// would run again).
+pub fn stops(k: &Kernel, vp: &Vproc) -> impl Fn() -> bool + use<> {
+	let spared = vp.lineage.detached || vp.lineage.unit.is_some();
+	let ctl: Option<Arc<Ctl>> = (!spared).then(|| Arc::clone(&k.ctl));
+	move || ctl.as_ref().is_some_and(|ctl| ctl.cancelling())
+}
+
+/// The error for a pattern that nests more groups than the matcher follows.
+pub fn too_deep() -> Diag {
+	Diag::Usage { msg: "pattern: too many nested groups".into() }
+}
 
 /// Most distinct pattern texts kept; a miss past it empties the cache
 /// first. Each text keeps one entry per option set it was compiled with

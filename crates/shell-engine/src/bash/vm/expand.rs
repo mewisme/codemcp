@@ -29,7 +29,7 @@ use crate::bash::{
 	ir::{
 		CaseIr, ComsubForm, OpIr, ParamIr, ParamRef, Part, ReplaceIr, SubIr, Unit, Word, WordKind,
 	},
-	pattern::{PatOpts, Pattern},
+	pattern::{Halt, PatOpts, Pattern, StopFn},
 	store::{Attrs, Elem, OptId, StoreError, VarValue},
 };
 
@@ -174,6 +174,9 @@ pub struct Expander<'e, 'c> {
 	pub line:       u32,
 	/// Status of the last command substitution (`$?` of `x=$(…)`).
 	pub sub_status: Option<i32>,
+	/// A pattern match may end the expansion for a cancel ([`Stop::Wait`]):
+	/// the op parks and is not resumed.
+	pub stoppable:  bool,
 	/// The command evaluating arithmetic here (`((` for `(( ))` and the
 	/// arith-`for` header): it prefixes non-fatal arithmetic warnings.
 	pub arith_cmd:  Option<&'static str>,
@@ -266,6 +269,7 @@ impl<'e, 'c> Expander<'e, 'c> {
 			record,
 			line,
 			sub_status: None,
+			stoppable: false,
 			arith_cmd: None,
 			ifs: IfsCache::Unknown,
 			glob_opts: None,
@@ -1054,7 +1058,8 @@ impl<'e, 'c> Expander<'e, 'c> {
 	) -> X<()> {
 		match &p.op {
 			OpIr::Length => {
-				if let Some(n) = self.with_scalar(p, |s| s.chars().count())? {
+				if let Some((bytes, chars)) = self.with_scalar(p, |s| (s.len(), char_count(s)))? {
+					let n = if bytes != chars && self.by_bytes() { bytes } else { chars };
 					sink.value(n.format_into(&mut NumBuffer::new()).as_bytes(), quoted);
 					return Ok(());
 				}
@@ -1080,7 +1085,8 @@ impl<'e, 'c> Expander<'e, 'c> {
 						self.check_unset(unit, p)?;
 						0
 					},
-					Val::Str(s) => s.chars().count(),
+					Val::Str(s) if self.by_bytes() => s.len(),
+					Val::Str(s) => char_count(&s),
 					Val::List { items, .. } => items.len(),
 				};
 				sink.value(n.format_into(&mut NumBuffer::new()).as_bytes(), quoted);
@@ -1277,9 +1283,15 @@ impl<'e, 'c> Expander<'e, 'c> {
 				let out = match v {
 					Val::Unset => Val::Unset,
 					Val::Str(text) => {
-						let chars: Vec<char> = text.chars().collect();
-						if let Some((start, end)) = slice_bounds(chars.len(), off, len) {
-							Val::Str(BString::from(chars[start..end].iter().collect::<String>()))
+						let cuts = if text.is_ascii() || self.by_bytes() {
+							None
+						} else {
+							Some(char_offsets(&text))
+						};
+						let units = cuts.as_ref().map_or(text.len(), |cuts| cuts.len() - 1);
+						if let Some((start, end)) = slice_bounds(units, off, len) {
+							let at = |i: usize| cuts.as_ref().map_or(i, |cuts| cuts[i]);
+							Val::Str(BString::from(&text[at(start)..at(end)]))
 						} else {
 							if len.is_some_and(|count| count < 0) {
 								return Err(negative());
@@ -1348,7 +1360,11 @@ impl<'e, 'c> Expander<'e, 'c> {
 				{
 					let pat = self.pattern_text(unit, pat_word)?;
 					let pattern = self.compile(&pat)?;
-					if let Some(out) = self.with_scalar(p, |s| trim(s, &pattern, *suffix, *longest))? {
+					let stop = self.stop();
+					if let Some(out) =
+						self.with_scalar(p, |s| trim(s, &pattern, *suffix, *longest, &stop))?
+					{
+						let out = out.map_err(halted)?;
 						sink.value(&out, quoted);
 						return Ok(());
 					}
@@ -1359,7 +1375,8 @@ impl<'e, 'c> Expander<'e, 'c> {
 				}
 				let pat = self.pattern_text(unit, &unit.words[*pat as usize])?;
 				let pattern = self.compile(&pat)?;
-				let out = map_val(v, |s| trim(s, &pattern, *suffix, *longest));
+				let stop = self.stop();
+				let out = try_map_val(v, |s| trim(s, &pattern, *suffix, *longest, &stop)).map_err(halted)?;
 				self.push(sink, out, quoted, rhs)?;
 			},
 			OpIr::Replace { mode, pat, rep } => {
@@ -1376,9 +1393,10 @@ impl<'e, 'c> Expander<'e, 'c> {
 				let nocase =
 					state::option(&mut self.k.root, self.cx.store, self.vp, OptId::Nocasematch)?;
 				let pattern = self.compile_with(&pat, nocase)?;
-				let out = map_val(v, |s| {
-					replace(s, &pattern, pat.is_empty(), *mode, rep.as_ref().map(|r| r.as_slice()))
-				});
+				let stop = self.stop();
+				let rep = rep.as_ref().map(|r| r.as_slice());
+				let out = try_map_val(v, |s| replace(s, &pattern, pat.is_empty(), *mode, rep, &stop))
+					.map_err(halted)?;
 				self.push(sink, out, quoted, rhs)?;
 			},
 			OpIr::Case { mode, all, pat } => {
@@ -1393,7 +1411,10 @@ impl<'e, 'c> Expander<'e, 'c> {
 					},
 					None => None,
 				};
-				let out = map_val(v, |s| case_convert(s, *mode, *all, pattern.as_deref()));
+				let bytes = self.by_bytes();
+				let stop = self.stop();
+				let out = try_map_val(v, |s| case_convert(s, *mode, *all, pattern.as_deref(), bytes, &stop))
+					.map_err(halted)?;
 				self.push(sink, out, quoted, rhs)?;
 			},
 			OpIr::Transform(op) => {
@@ -1496,6 +1517,20 @@ impl<'e, 'c> Expander<'e, 'c> {
 			Some(SubIr::Expr(_)) | None => {},
 		}
 		s
+	}
+
+	/// Whether a text's units are its bytes: the locale's character set is
+	/// not UTF-8.
+	fn by_bytes(&mut self) -> bool {
+		super::locale::counts_bytes(self.k, self.cx.store, self.vp)
+	}
+
+	/// What a match of this expansion asks to know whether to stop.
+	fn stop(&self) -> impl Fn() -> bool + use<> {
+		let stops = self
+			.stoppable
+			.then(|| super::pattern::stops(self.k, self.vp));
+		move || stops.as_ref().is_some_and(|stops| stops())
 	}
 
 	fn compile(&mut self, pat: &[u8]) -> X<Arc<Pattern>> {
@@ -2664,9 +2699,13 @@ impl<'e, 'c> Expander<'e, 'c> {
 		Ok(match op {
 			b'Q' => map_val(v, quote::single),
 			b'E' => map_val(v, crate::bash::ir::ansi_c),
-			b'U' => map_val(v, |s| BString::from(s.to_uppercase())),
-			b'L' => map_val(v, |s| BString::from(s.to_lowercase())),
-			b'u' => map_val(v, |s| case_convert(s, CaseIr::Upper, false, None)),
+			b'U' | b'L' | b'u' => {
+				let mode = if op == b'L' { CaseIr::Lower } else { CaseIr::Upper };
+				let bytes = self.by_bytes();
+				let stop = self.stop();
+				try_map_val(v, |s| case_convert(s, mode, op != b'u', None, bytes, &stop))
+					.map_err(halted)?
+			},
 			// Declared-but-unset variables keep their attributes here.
 			b'a' => {
 				let attrs = match &p.param {
@@ -3151,21 +3190,72 @@ fn slice_bounds(n: usize, off: i64, len: Option<i64>) -> Option<(usize, usize)> 
 	Some((start as usize, end as usize))
 }
 
-fn map_val(v: Val, f: impl Fn(&[u8]) -> BString) -> Val {
-	match v {
-		Val::Unset => Val::Unset,
-		Val::Str(s) => Val::Str(f(&s)),
-		Val::List { items, star } => Val::List { items: items.iter().map(|s| f(s)).collect(), star },
+/// The character at the start of `s` (not empty) and its length. As in
+/// bash, a byte that starts no character counts as one by itself.
+fn first_char(s: &[u8]) -> (Option<char>, usize) {
+	match bstr::decode_utf8(s) {
+		(Some(c), len) => (Some(c), len),
+		(None, _) => (None, 1),
 	}
 }
 
-fn trim(text: &[u8], pat: &Pattern, suffix: bool, longest: bool) -> BString {
+/// The number of characters of `s`.
+fn char_count(s: &[u8]) -> usize {
+	if let Ok(text) = std::str::from_utf8(s) {
+		return text.chars().count();
+	}
+	char_offsets(s).len() - 1
+}
+
+/// The offset of every character of `s`, then its length.
+fn char_offsets(s: &[u8]) -> Vec<usize> {
+	let mut out = Vec::with_capacity(s.len() + 1);
+	let mut at = 0;
+	out.push(at);
+	while at < s.len() {
+		at += first_char(&s[at..]).1;
+		out.push(at);
+	}
+	out
+}
+
+/// How an expansion ends whose match gave up.
+fn halted(halt: Halt) -> Stop {
+	match halt {
+		Halt::Stopped => Stop::Wait(WaitKey::Signal),
+		Halt::TooDeep => Stop::Fail(super::pattern::too_deep()),
+	}
+}
+
+fn map_val(v: Val, f: impl Fn(&[u8]) -> BString) -> Val {
+	match try_map_val(v, |s| Ok::<_, std::convert::Infallible>(f(s))) {
+		Ok(v) => v,
+	}
+}
+
+fn try_map_val<E>(v: Val, f: impl Fn(&[u8]) -> Result<BString, E>) -> Result<Val, E> {
+	Ok(match v {
+		Val::Unset => Val::Unset,
+		Val::Str(s) => Val::Str(f(&s)?),
+		Val::List { items, star } => {
+			Val::List { items: items.iter().map(|s| f(s)).collect::<Result<_, _>>()?, star }
+		},
+	})
+}
+
+fn trim(
+	text: &[u8],
+	pat: &Pattern,
+	suffix: bool,
+	longest: bool,
+	stop: StopFn<'_>,
+) -> Result<BString, Halt> {
 	let kept = if suffix {
-		pat.suffix(text, longest).map(|start| &text[..start])
+		pat.suffix(text, longest, stop)?.map(|start| &text[..start])
 	} else {
-		pat.prefix(text, longest).map(|end| &text[end..])
+		pat.prefix(text, longest, stop)?.map(|end| &text[end..])
 	};
-	BString::from(kept.unwrap_or(text))
+	Ok(BString::from(kept.unwrap_or(text)))
 }
 
 /// The replacement text, as bash's `strcreplace`: `&` is the match, `\&`
@@ -3196,46 +3286,53 @@ fn replace(
 	empty: bool,
 	mode: ReplaceIr,
 	rep: Option<&[u8]>,
-) -> BString {
+	stop: StopFn<'_>,
+) -> Result<BString, Halt> {
 	let rep = rep.unwrap_or_default();
 	let len = text.len();
 	let mut out = Vec::with_capacity(len);
 	match mode {
 		ReplaceIr::Prefix => {
-			if let Some(end) = pat.prefix(text, true) {
+			if let Some(end) = pat.prefix(text, true, stop)? {
 				replacement(rep, &text[..end], &mut out);
 				out.extend_from_slice(&text[end..]);
-				return BString::from(out);
+				return Ok(BString::from(out));
 			}
-			return BString::from(text);
+			return Ok(BString::from(text));
 		},
 		ReplaceIr::Suffix => {
-			if let Some(start) = pat.suffix(text, true) {
+			if let Some(start) = pat.suffix(text, true, stop)? {
 				out.extend_from_slice(&text[..start]);
 				replacement(rep, &text[start..], &mut out);
-				return BString::from(out);
+				return Ok(BString::from(out));
 			}
-			return BString::from(text);
+			return Ok(BString::from(text));
 		},
 		ReplaceIr::First | ReplaceIr::All => {},
 	}
 	if empty {
-		return BString::from(text);
+		return Ok(BString::from(text));
 	}
+	let subject = pat.subject(text);
 	// An empty value: a pattern matching the empty string is replaced
 	// (`var=; ${var//*/x}` is `x`).
 	if len == 0 {
-		if pat.find(text, 0).is_some() {
+		if pat.find(&subject, 0, stop)?.is_some() {
 			replacement(rep, text, &mut out);
-			return BString::from(out);
+			return Ok(BString::from(out));
 		}
-		return BString::from(text);
+		return Ok(BString::from(text));
 	}
 	// bash `match_pattern` with `MATCH_ANY`: leftmost-longest matches; an
 	// empty one is skipped by one character.
 	let mut i = 0;
+	let mut searches = 0u32;
 	while i < len {
-		let Some(m) = pat.find(text, i) else {
+		searches = searches.wrapping_add(1);
+		if searches.is_multiple_of(SEARCHES_PER_CHECK) && stop() {
+			return Err(Halt::Stopped);
+		}
+		let Some(m) = pat.find(&subject, i, stop)? else {
 			break;
 		};
 		out.extend_from_slice(&text[i..m.start]);
@@ -3250,39 +3347,65 @@ fn replace(
 				i = len;
 				break;
 			}
-			let step = bstr::decode_utf8(&text[m.start..]).1.max(1);
+			let step = first_char(&text[m.start..]).1;
 			out.extend_from_slice(&text[m.start..m.start + step]);
 			i = m.start + step;
 		}
 	}
 	out.extend_from_slice(&text[i..]);
-	BString::from(out)
+	Ok(BString::from(out))
 }
 
-fn case_convert(s: &[u8], mode: CaseIr, all: bool, pat: Option<&Pattern>) -> BString {
-	let text = s.to_str_lossy();
-	let mut out = String::with_capacity(text.len());
-	for (i, c) in text.chars().enumerate() {
-		let mut tmp = [0; char::MAX_LEN_UTF8];
-		let hit =
-			(all || i == 0) && pat.is_none_or(|p| p.matches(c.encode_utf8(&mut tmp).as_bytes()));
-		if hit {
-			match mode {
-				CaseIr::Upper => out.extend(c.to_uppercase()),
-				CaseIr::Lower => out.extend(c.to_lowercase()),
-				CaseIr::Toggle => {
-					if c.is_uppercase() {
-						out.extend(c.to_lowercase());
-					} else {
-						out.extend(c.to_uppercase());
-					}
-				},
+/// Searches of one [`replace`] between two looks at whether to stop; a
+/// search looks by itself when it is long.
+const SEARCHES_PER_CHECK: u32 = 1024;
+
+/// `${x^pat}` and friends. A byte that is no character of the locale
+/// (`bytes`: any non-ASCII one) has no case and stays as it is.
+fn case_convert(
+	s: &[u8],
+	mode: CaseIr,
+	all: bool,
+	pat: Option<&Pattern>,
+	bytes: bool,
+	stop: StopFn<'_>,
+) -> Result<BString, Halt> {
+	let mut out = Vec::with_capacity(s.len());
+	let mut at = 0;
+	while at < s.len() && (all || at == 0) {
+		let (c, len) = match s[at] {
+			b if b.is_ascii() => (Some(char::from(b)), 1),
+			_ if bytes => (None, 1),
+			_ => first_char(&s[at..]),
+		};
+		let unit = &s[at..at + len];
+		at += len;
+		let hit = match pat {
+			Some(pat) => pat.try_matches(unit, stop)?,
+			None => true,
+		};
+		let Some(c) = c.filter(|_| hit) else {
+			out.extend_from_slice(unit);
+			continue;
+		};
+		let upper = match mode {
+			CaseIr::Upper => true,
+			CaseIr::Lower => false,
+			CaseIr::Toggle => !c.is_uppercase(),
+		};
+		let mut buf = [0; char::MAX_LEN_UTF8];
+		if upper {
+			for c in c.to_uppercase() {
+				out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
 			}
 		} else {
-			out.push(c);
+			for c in c.to_lowercase() {
+				out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
+			}
 		}
 	}
-	BString::from(out)
+	out.extend_from_slice(&s[at..]);
+	Ok(BString::from(out))
 }
 
 impl Sink<'_> {
@@ -4098,7 +4221,11 @@ impl arith::Env for Vars<'_, '_> {
 				return Ok(());
 			}
 		}
-		let mut var = Var::scalar("", Attrs::NONE);
+		// `((a[5]=1))` makes an array without an element 0.
+		let mut var = match index {
+			Some(_) => Var { attrs: Attrs::NONE, value: VarValue::Indexed(Default::default()) },
+			None => Var::scalar("", Attrs::NONE),
+		};
 		assign_number(&mut var, index, text);
 		state::store_var(&mut self.k.root, self.cx.store, self.vp, name, Some(var), Level::Dynamic);
 		super::builtins::emit_assignment(self.k, self.cx, self.vp, name, Level::Dynamic);

@@ -8,30 +8,33 @@
 //! file system every noted question (each may answer `Pending`, parking the
 //! op) and runs the port again. Every question is asked once per walk, and
 //! the number of runs is bounded by the directory depth the pattern
-//! reaches. Fs calls here only read, so after a restore the walk simply
-//! starts over.
+//! reaches. A listing already tells the type of its entries, so most of a
+//! `**` asks nothing per name. The walk gives the scheduler a turn every
+//! [`ASKS_PER_TURN`] answers and stops a run when the script is cancelled.
+//! Fs calls here only read, so after a restore the walk simply starts over.
 
 use std::{
 	collections::VecDeque,
+	sync::OnceLock,
 	task::{Context, Poll},
 };
 
 use bstr::{BStr, BString};
-use hashbrown::HashMap;
+use hashbrown::{HashMap, HashSet};
 
 use super::{
 	Cx,
 	exec::Flow,
-	probe::absolute,
+	probe::{absolute, yield_turn},
 	proc::{Live, Probe, ProbeResult, Scratch, Vproc},
 	state,
 };
 use crate::bash::{
 	diag::Diag,
 	event::WaitKey,
-	fs::{FsOp, FsPoll, Stat, StatKind},
+	fs::{DirEntry, FsOp, FsPoll, Stat, StatKind},
 	pattern::{
-		PatOpts, Pattern,
+		PatOpts, Pattern, StopFn,
 		glob::{SkipOpts, dirscan, glob_pattern_p, skipname},
 	},
 	store::{OptId, StateStore, StoreError},
@@ -175,10 +178,42 @@ pub(super) enum Ask {
 /// The file system's answer.
 pub(super) enum Fact {
 	/// The names, or `None` if the directory cannot be read.
-	List(Option<Vec<BString>>),
+	List(Option<Listing>),
 	/// The metadata, or `None` if the path does not resolve.
 	Stat(Option<Stat>),
 }
+
+/// The entries of a directory, `.` and `..` first.
+pub(super) struct Listing {
+	pub names: Vec<BString>,
+	/// The file type of each name, where the listing told it.
+	kinds:     Vec<Option<StatKind>>,
+	/// Indexes into `names` in name order, made for the first
+	/// [`Listing::kind`].
+	sorted:    OnceLock<Vec<u32>>,
+}
+
+impl Listing {
+	/// The file type the listing gave for `name`.
+	fn kind(&self, name: &[u8]) -> Option<StatKind> {
+		let sorted = self.sorted.get_or_init(|| {
+			let mut sorted: Vec<u32> = (0..self.names.len() as u32).collect();
+			sorted.sort_unstable_by_key(|&i| &self.names[i as usize]);
+			sorted
+		});
+		let at = sorted
+			.binary_search_by(|&i| self.names[i as usize].as_slice().cmp(name))
+			.ok()?;
+		self.kinds[sorted[at] as usize]
+	}
+}
+
+/// Answers a walk takes from the file system before the scheduler gets a
+/// turn: a local one never waits, and a cancel is seen between turns only.
+const ASKS_PER_TURN: usize = 1024;
+
+/// Names a run looks at between two checks for a cancel.
+const NAMES_PER_CHECK: usize = 4096;
 
 /// The in-flight state of a walk (transient; restarts after a restore).
 pub struct Walk {
@@ -186,8 +221,8 @@ pub struct Walk {
 	facts:   HashMap<Ask, Fact>,
 	/// Questions still to ask, the first one in flight.
 	asking:  VecDeque<Ask>,
-	/// Names read so far for an in-flight [`Ask::List`].
-	names:   Vec<BString>,
+	/// Entries read so far for an in-flight [`Ask::List`].
+	names:   Vec<DirEntry>,
 }
 
 impl Walk {
@@ -202,7 +237,8 @@ impl Walk {
 	}
 
 	/// Advance; `Ok(paths)` (in `GLOBSORT` order; empty: no match) when
-	/// done, `Err(key)` while an fs call is pending.
+	/// done, `Err(key)` while an fs call is pending, at the end of a turn or
+	/// when `stop` ended a run.
 	pub fn poll(
 		&mut self,
 		tcx: &mut Context<'_>,
@@ -210,21 +246,43 @@ impl Walk {
 		sc: &mut Scratch,
 		cwd: &[u8],
 		opts: GlobOpts,
+		stop: StopFn<'_>,
 	) -> Result<Vec<BString>, WaitKey> {
+		let mut answers = 0;
 		loop {
 			while let Some(ask) = self.asking.front() {
+				if answers == ASKS_PER_TURN {
+					return Err(yield_turn(tcx, self.key()));
+				}
+				answers += 1;
 				let fact = answer(ask, &mut self.names, tcx, cx, sc, cwd)?;
 				let ask = self.asking.pop_front().expect("asked");
 				self.facts.insert(ask, fact);
 			}
-			let mut run = Run { facts: &self.facts, missing: Vec::new(), opts };
+			let mut run = Run {
+				facts: &self.facts,
+				missing: Vec::new(),
+				noted: HashSet::new(),
+				opts,
+				stop,
+				looked: 0,
+				stopped: false,
+			};
 			let found = run.filename(&self.pattern, if opts.globstar { GLOBSTAR } else { 0 });
 			let paths = found.map(|paths| run.sort(paths));
+			if run.stopped {
+				return Err(yield_turn(tcx, self.key()));
+			}
 			if run.missing.is_empty() {
 				return Ok(paths.unwrap_or_default());
 			}
 			self.asking.extend(run.missing);
 		}
+	}
+
+	/// What a walk between two turns waits for.
+	fn key(&self) -> WaitKey {
+		WaitKey::Fs { op: FsOp::ReadDir, path: self.pattern.clone() }
 	}
 }
 
@@ -232,7 +290,7 @@ impl Walk {
 /// listing waits in `sc.live`, the names read so far in `names`).
 pub(super) fn answer(
 	ask: &Ask,
-	names: &mut Vec<BString>,
+	names: &mut Vec<DirEntry>,
 	tcx: &mut Context<'_>,
 	cx: &mut Cx<'_>,
 	sc: &mut Scratch,
@@ -266,7 +324,7 @@ pub(super) fn answer(
 			loop {
 				match &mut sc.live {
 					Live::Dir(it) => match it.poll_next(tcx) {
-						Poll::Ready(Some(Ok(e))) => names.push(e.name),
+						Poll::Ready(Some(Ok(e))) => names.push(e),
 						// A failed entry ends the listing, as `readdir` does.
 						Poll::Ready(Some(Err(_)) | None) => break,
 						Poll::Pending => return Err(pending()),
@@ -294,13 +352,19 @@ pub(super) fn answer(
 			}
 			sc.live = Live::None;
 			// `readdir` lists `.` and `..`; the `Fs` listing does not.
-			let mut list = Vec::with_capacity(names.len() + 2);
-			list.extend([BString::from("."), BString::from("..")]);
-			list.extend(
-				names
-					.drain(..)
-					.filter(|n| !matches!(n.as_slice(), b"." | b"..")),
-			);
+			let mut list = Listing {
+				names:  Vec::with_capacity(names.len() + 2),
+				kinds:  Vec::with_capacity(names.len() + 2),
+				sorted: OnceLock::new(),
+			};
+			list.names.extend([BString::from("."), BString::from("..")]);
+			list.kinds.extend([Some(StatKind::Dir); 2]);
+			for entry in names.drain(..) {
+				if !matches!(entry.name.as_slice(), b"." | b"..") {
+					list.names.push(entry.name);
+					list.kinds.push(entry.kind);
+				}
+			}
 			Ok(Fact::List(Some(list)))
 		},
 	}
@@ -328,9 +392,16 @@ enum DirTest {
 /// One run of the port over the answers known so far.
 struct Run<'a> {
 	facts:   &'a HashMap<Ask, Fact>,
-	/// Questions the run needed but had no answer for.
+	/// Questions the run needed but had no answer for, in order.
 	missing: Vec<Ask>,
+	/// The same questions, to note each once.
+	noted:   HashSet<Ask>,
 	opts:    GlobOpts,
+	stop:    StopFn<'a>,
+	/// Names looked at since the last check of `stop`.
+	looked:  usize,
+	/// `stop` ended the run: its result means nothing.
+	stopped: bool,
 }
 
 /// `glob_dir_to_array`: `dir` prefixed to every name (a directory
@@ -380,17 +451,52 @@ const fn starstar_at(d: &[u8]) -> bool {
 impl<'a> Run<'a> {
 	fn ask(&mut self, ask: Ask) -> Option<&'a Fact> {
 		let fact = self.facts.get(&ask);
-		if fact.is_none() && !self.missing.contains(&ask) {
+		if fact.is_none() && !self.noted.contains(&ask) {
+			self.noted.insert(ask.clone());
 			self.missing.push(ask);
 		}
 		fact
 	}
 
-	fn list(&mut self, dir: &[u8]) -> Option<&'a [BString]> {
+	fn list(&mut self, dir: &[u8]) -> Option<&'a Listing> {
 		match self.ask(Ask::List(dir.into())) {
-			Some(Fact::List(names)) => names.as_deref(),
+			Some(Fact::List(list)) => list.as_ref(),
 			_ => None,
 		}
+	}
+
+	/// Count a name looked at; whether the run is over.
+	fn halted(&mut self) -> bool {
+		self.looked += 1;
+		if self.looked == NAMES_PER_CHECK {
+			self.looked = 0;
+			self.stopped |= (self.stop)();
+		}
+		self.stopped
+	}
+
+	/// The type of `path` as the listing of its directory told it, when
+	/// that was read.
+	fn listed_kind(&self, path: &[u8]) -> Option<StatKind> {
+		let slash = path.iter().rposition(|&c| c == b'/');
+		let name = &path[slash.map_or(0, |i| i + 1)..];
+		if name.is_empty() {
+			return None;
+		}
+		// A directory is listed under the name the walk had for it.
+		let dirs: [&[u8]; 2] = match slash {
+			None => [b".", b"./"],
+			Some(i) => [&path[..i], &path[..=i]],
+		};
+		dirs.iter().find_map(|&dir| {
+			if dir.is_empty() {
+				return None;
+			}
+			match self.facts.get(&Ask::List(dir.into())) {
+				Some(Fact::List(Some(list))) => list.kind(name),
+				_ => None,
+			}
+		})
 	}
 
 	fn stat(&mut self, path: &[u8], follow: bool) -> Option<Stat> {
@@ -406,7 +512,12 @@ impl<'a> Run<'a> {
 
 	/// `glob_testdir`; `lstat` does not follow a final symbolic link.
 	fn testdir(&mut self, dir: &[u8], lstat: bool) -> DirTest {
-		match self.stat(dir, !lstat).map(|st| st.kind) {
+		let kind = match self.listed_kind(dir) {
+			// Where a link leads takes a `stat`.
+			Some(kind) if lstat || kind != StatKind::Symlink => Some(kind),
+			_ => self.stat(dir, !lstat).map(|st| st.kind),
+		};
+		match kind {
 			Some(StatKind::Dir) => DirTest::Dir,
 			Some(StatKind::Symlink) => DirTest::Symlink,
 			_ => DirTest::Other,
@@ -433,20 +544,27 @@ impl<'a> Run<'a> {
 				Vec::new()
 			});
 		}
-		let names = self.list(dir)?;
+		let list = self.list(dir)?;
 		let o = self.opts;
 		let pattern =
 			Pattern::compile(pat, PatOpts::shell(o.extglob, o.nocase, o.utf8).in_pathname(o.dotglob));
 		let skip = SkipOpts { dotglob: o.dotglob, skipdots: o.skipdots };
 		// bash prepends every match to its list.
 		let mut out = VecDeque::new();
-		for name in names {
+		for (name, &kind) in list.names.iter().zip(&list.kinds) {
+			if self.halted() {
+				return None;
+			}
 			if skipname(pat, name, skip) {
 				continue;
 			}
 			if flags & ALLDIRS != 0 {
 				let sub = makepath(dir, name, flags & NULLDIR != 0);
-				if self.testdir(&sub, true) == DirTest::Dir
+				let is_dir = match kind {
+					Some(kind) => kind == StatKind::Dir,
+					None => self.testdir(&sub, true) == DirTest::Dir,
+				};
+				if is_dir
 					&& let Some(below) = self.vector(pat, &sub, flags & !ADDCURDIR)
 				{
 					for path in below {
@@ -537,6 +655,9 @@ impl<'a> Run<'a> {
 		let starstar = flags & GLOBSTAR != 0 && filename == b"**";
 		let mut result = Vec::new();
 		for dname in &directories {
+			if self.halted() {
+				return None;
+			}
 			let mut dflags = flags & !(ALLDIRS | ADDCURDIR);
 			if starstar {
 				dflags |= ALLDIRS | ADDCURDIR;
@@ -899,6 +1020,91 @@ fn expand_globs_with<T>(
 		items.splice(i..=i, matched);
 	}
 	Ok(())
+}
+
+#[cfg(test)]
+mod walk_tests {
+	use std::{cell::Cell, time::Instant};
+
+	use super::*;
+
+	const NAMES: usize = 20_000;
+
+	fn listing(names: usize, kind: impl Fn(usize) -> Option<StatKind>) -> Listing {
+		let mut list = Listing { names: Vec::new(), kinds: Vec::new(), sorted: OnceLock::new() };
+		list.names.extend([BString::from("."), BString::from("..")]);
+		list.kinds.extend([Some(StatKind::Dir); 2]);
+		for i in 0..names {
+			list.names.push(BString::from(format!("n{i:05}")));
+			list.kinds.push(kind(i));
+		}
+		list
+	}
+
+	fn run<'a>(facts: &'a HashMap<Ask, Fact>, stop: StopFn<'a>) -> Run<'a> {
+		Run {
+			facts,
+			missing: Vec::new(),
+			noted: HashSet::new(),
+			opts: GlobOpts { globstar: true, skipdots: true, ..GlobOpts::default() },
+			stop,
+			looked: 0,
+			stopped: false,
+		}
+	}
+
+	#[test]
+	fn a_listing_with_types_leaves_nothing_to_ask() {
+		let list = listing(NAMES, |i| {
+			Some(match i {
+				7 => StatKind::Dir,
+				8 => StatKind::Symlink,
+				_ => StatKind::File,
+			})
+		});
+		let facts = HashMap::from([
+			(Ask::List(".".into()), Fact::List(Some(list))),
+			(Ask::List("n00007".into()), Fact::List(Some(listing(1, |_| Some(StatKind::File))))),
+		]);
+		let mut all = run(&facts, &|| false);
+		let paths = all.filename(b"**", GLOBSTAR).unwrap();
+		assert!(all.missing.is_empty(), "{:?}", all.missing);
+		assert_eq!(paths.len(), NAMES + 1);
+		// Only the link may lead to a directory.
+		let mut dirs = run(&facts, &|| false);
+		dirs.filename(b"*/", GLOBSTAR);
+		assert_eq!(dirs.missing, [Ask::Stat { path: "n00008".into(), follow: true }]);
+	}
+
+	#[test]
+	fn questions_are_noted_once_in_linear_time() {
+		let facts =
+			HashMap::from([(Ask::List(".".into()), Fact::List(Some(listing(NAMES, |_| None))))]);
+		let start = Instant::now();
+		let mut all = run(&facts, &|| false);
+		all.filename(b"**", GLOBSTAR);
+		assert_eq!(all.missing.len(), NAMES);
+		// Comparing each question with every other took over 10 s.
+		assert!(start.elapsed().as_secs() < 3, "{:?}", start.elapsed());
+	}
+
+	#[test]
+	fn a_cancel_ends_a_run() {
+		let list = listing(NAMES, |_| Some(StatKind::File));
+		let facts = HashMap::from([(Ask::List(".".into()), Fact::List(Some(list)))]);
+		let asked = Cell::new(0);
+		let stop = || {
+			asked.set(asked.get() + 1);
+			true
+		};
+		for pattern in [&b"**"[..], b"*", b"*/"] {
+			asked.set(0);
+			let mut all = run(&facts, &stop);
+			assert_eq!(all.filename(pattern, GLOBSTAR), None);
+			assert!(all.stopped);
+			assert_eq!(asked.get(), 1);
+		}
+	}
 }
 
 #[cfg(any())] // upstream test code: not built in CodeMCP

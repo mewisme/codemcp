@@ -1297,8 +1297,7 @@ pub enum VarEdit<'e> {
 		append: bool,
 	},
 	/// An arithmetic assignment (`((x=1))`, `((a[2]=3))`): as
-	/// [`VarEdit::Set`] without `append`, except that a declared-but-unset
-	/// scalar given an index keeps its empty element 0.
+	/// [`VarEdit::Set`] without `append`.
 	Number {
 		/// The element.
 		elem:  Option<Elem<'e>>,
@@ -1339,6 +1338,7 @@ impl VarEdit<'_> {
 				_ => {},
 			},
 			Self::AddAttrs(a) => var.attrs = var.attrs.with(a),
+			Self::Number { elem, value } => Self::Set { elem, value, append: false }.apply(var),
 			Self::Set { elem, value, append } => {
 				if matches!(elem, Some(Elem::Index(_)))
 					&& var.attrs.contains(Attrs::INVISIBLE)
@@ -1348,10 +1348,6 @@ impl VarEdit<'_> {
 				}
 				var.attrs = var.attrs.without(Attrs::INVISIBLE);
 				set_elem(var, elem, value, append);
-			},
-			Self::Number { elem, value } => {
-				set_elem(var, elem, value, false);
-				var.attrs = var.attrs.without(Attrs::INVISIBLE);
 			},
 			Self::Push(elems) => {
 				var.attrs = var.attrs.without(Attrs::INVISIBLE);

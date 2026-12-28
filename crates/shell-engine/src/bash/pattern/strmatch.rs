@@ -14,8 +14,9 @@
 //!
 //! Matching is backtracking, as in bash: `*` uses glibc's trick of never
 //! returning to an earlier `*`, but nested extglob operators can take time
-//! exponential in the subject. Recursion is capped at [`MAX_DEPTH`] levels;
-//! deeper attempts fail to match instead of exhausting the stack.
+//! exponential in the subject, so a match can be stopped ([`Halt`]).
+//! Recursion follows the pattern alone (its groups), never the length of
+//! the subject, and is capped at [`MAX_DEPTH`] levels.
 
 use core::cell::Cell;
 
@@ -33,8 +34,25 @@ pub const EXTMATCH: u32 = 1 << 5;
 /// `FNM_DOTDOT`: wildcards never match a leading `.` or `..` component.
 pub const DOTDOT: u32 = 1 << 7;
 
-/// Deepest recursion the matcher enters before giving up on a match.
-const MAX_DEPTH: u32 = 10_000;
+/// Deepest recursion the matcher enters before giving up on a match
+/// ([`Halt::TooDeep`]). A debug build takes under 2 KiB of stack a level and
+/// the threads the shell runs on have 2 MiB.
+const MAX_DEPTH: u32 = 256;
+
+/// Steps between two looks at whether the match is to stop.
+const STOP_STEPS: u32 = 4096;
+
+/// Why a match gave no answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Halt {
+	/// The caller asked for it to stop.
+	Stopped,
+	/// The pattern nests more groups than the matcher follows.
+	TooDeep,
+}
+
+/// Whether a running match is to stop; asked every few thousand steps.
+pub type StopFn<'a> = &'a dyn Fn() -> bool;
 
 /// A matching unit: a byte or a decoded character.
 pub trait Unit: Copy + Eq + Ord + core::fmt::Debug {
@@ -42,6 +60,8 @@ pub trait Unit: Copy + Eq + Ord + core::fmt::Debug {
 	const INVALID: Self;
 	/// The unit for ASCII byte `c`.
 	fn of(c: u8) -> Self;
+	/// The unit with numeric value `code` (one [`Unit::code`] gave).
+	fn from_code(code: u32) -> Self;
 	/// The numeric value (byte or code point).
 	fn code(self) -> u32;
 	/// bash's `FOLD`: lower-case when [`CASEFOLD`] is set.
@@ -60,6 +80,10 @@ impl Unit for u8 {
 
 	fn of(c: u8) -> Self {
 		c
+	}
+
+	fn from_code(code: u32) -> Self {
+		code as Self
 	}
 
 	fn code(self) -> u32 {
@@ -84,6 +108,10 @@ impl Unit for u32 {
 
 	fn of(c: u8) -> Self {
 		Self::from(c)
+	}
+
+	fn from_code(code: u32) -> Self {
+		code
 	}
 
 	fn code(self) -> u32 {
@@ -112,9 +140,15 @@ impl Unit for u32 {
 }
 
 /// Whether `pattern` matches the whole of `subject` under `flags`.
-pub fn strmatch<C: Unit>(pattern: &[C], subject: &[C], flags: u32) -> bool {
-	let m = Matcher { p: pattern, s: subject, depth: Cell::new(0) };
-	m.gmatch(0, subject.len(), 0, pattern.len(), None, flags)
+pub fn strmatch<C: Unit>(
+	pattern: &[C],
+	subject: &[C],
+	flags: u32,
+	stop: StopFn<'_>,
+) -> Result<bool, Halt> {
+	let m = Matcher::new(pattern, subject, stop);
+	let hit = m.gmatch(0, subject.len(), 0, pattern.len(), None, flags);
+	m.halt.get().map_or(Ok(hit), Err)
 }
 
 /// bash's `PATSCAN` over a byte pattern: the index just past the `)` that
@@ -122,7 +156,7 @@ pub fn strmatch<C: Unit>(pattern: &[C], subject: &[C], flags: u32) -> bool {
 /// top-level `|` when `bar`), never scanning past `end`; `None` if it is
 /// not closed.
 pub fn patscan(pattern: &[u8], start: usize, end: usize, bar: bool) -> Option<usize> {
-	let m = Matcher { p: pattern, s: &[], depth: Cell::new(0) };
+	let m = Matcher::new(pattern, &[], &|| false);
 	m.patscan(start, end, if bar { b'|' } else { 0 }, 0)
 }
 
@@ -133,19 +167,49 @@ struct End {
 	string:  usize,
 }
 
-struct Matcher<'a, C> {
+pub(super) struct Matcher<'a, C> {
 	p:     &'a [C],
 	s:     &'a [C],
 	depth: Cell<u32>,
+	/// Steps since the last look at `stop`.
+	steps: Cell<u32>,
+	stop:  StopFn<'a>,
+	/// Why the match gave up: every level returns at once then.
+	halt:  Cell<Option<Halt>>,
 }
 
-const fn is_ext_op(c: u8) -> bool {
+pub(super) const fn is_ext_op(c: u8) -> bool {
 	matches!(c, b'+' | b'*' | b'?' | b'@' | b'!')
 }
 
-impl<C: Unit> Matcher<'_, C> {
+impl<'a, C: Unit> Matcher<'a, C> {
+	pub(super) fn new(p: &'a [C], s: &'a [C], stop: StopFn<'a>) -> Self {
+		Self {
+			p,
+			s,
+			depth: Cell::new(0),
+			steps: Cell::new(0),
+			stop,
+			halt: Cell::new(None),
+		}
+	}
+
+	/// Count a step; whether the match has given up.
+	fn halted(&self) -> bool {
+		let steps = self.steps.get() + 1;
+		if steps < STOP_STEPS {
+			self.steps.set(steps);
+		} else {
+			self.steps.set(0);
+			if self.halt.get().is_none() && (self.stop)() {
+				self.halt.set(Some(Halt::Stopped));
+			}
+		}
+		self.halt.get().is_some()
+	}
+
 	/// Pattern unit at `i`; NUL past the end.
-	fn pc(&self, i: usize) -> C {
+	pub(super) fn pc(&self, i: usize) -> C {
 		self.p.get(i).copied().unwrap_or_else(|| C::of(0))
 	}
 
@@ -206,6 +270,9 @@ impl<C: Unit> Matcher<'_, C> {
 	) -> bool {
 		let depth = self.depth.get();
 		if depth >= MAX_DEPTH {
+			self.halt.set(Some(Halt::TooDeep));
+		}
+		if self.halted() {
 			return false;
 		}
 		self.depth.set(depth + 1);
@@ -445,10 +512,17 @@ impl<C: Unit> Matcher<'_, C> {
 	/// bash's `BRACKMATCH`: `p` is just past the `[`; the index past the
 	/// bracket expression if `test` matches it, else `None`. An unterminated
 	/// expression matches a literal `[` and resumes right after it.
-	fn brackmatch(&self, mut p: usize, orig_test: C, flags: u32) -> Option<usize> {
+	fn brackmatch(&self, p: usize, test: C, flags: u32) -> Option<usize> {
+		match self.bracket(p, test, flags) {
+			Some((hit, end)) => hit.then_some(end),
+			None => Self::is(test.fold(flags), b'[').then_some(p),
+		}
+	}
+
+	/// The bracket expression just past whose `[` is `p`: whether it matches
+	/// `orig_test`, and the index past it; `None` when it is unterminated.
+	pub(super) fn bracket(&self, mut p: usize, orig_test: C, flags: u32) -> Option<(bool, usize)> {
 		let test = orig_test.fold(flags);
-		let savep = p;
-		let unterminated = || Self::is(test, b'[').then_some(savep);
 		let stop = |c: C| Self::is(c, 0) || (Self::is(c, b'/') && flags & PATHNAME != 0);
 		let not = Self::is(self.pc(p), b'!') || Self::is(self.pc(p), b'^');
 		if not {
@@ -479,7 +553,7 @@ impl<C: Unit> Matcher<'_, C> {
 				c = self.pc(p);
 				p += 1;
 				if stop(c) {
-					return unterminated();
+					return None;
 				}
 				if Self::is(c, b']') {
 					break 'scan false;
@@ -497,7 +571,7 @@ impl<C: Unit> Matcher<'_, C> {
 			if Self::is(c, b'\\') {
 				let e = self.pc(p);
 				if stop(e) {
-					return unterminated();
+					return None;
 				}
 				cstart = e;
 				p += 1;
@@ -505,12 +579,12 @@ impl<C: Unit> Matcher<'_, C> {
 			cstart = cstart.fold(flags);
 			cend = cstart;
 			if stop(c) {
-				return unterminated();
+				return None;
 			}
 			c = self.pc(p).fold(flags);
 			p += 1;
 			if stop(c) {
-				return unterminated();
+				return None;
 			}
 			// Without a range `cend == cstart`, so the range test below is
 			// bash's `test == cstart`.
@@ -522,7 +596,7 @@ impl<C: Unit> Matcher<'_, C> {
 					p += 1;
 				}
 				if stop(cend) {
-					return unterminated();
+					return None;
 				}
 				if Self::is(cend, b'[')
 					&& Self::is(self.pc(p), b'.')
@@ -551,14 +625,14 @@ impl<C: Unit> Matcher<'_, C> {
 			}
 		};
 		if !matched {
-			return not.then_some(p);
+			return Some((not, p));
 		}
 		// Skip the rest of the matched expression.
 		p -= 1;
 		let mut c = self.pc(p);
 		loop {
 			if stop(c) {
-				return unterminated();
+				return None;
 			}
 			c = self.pc(p);
 			p += 1;
@@ -575,16 +649,16 @@ impl<C: Unit> Matcher<'_, C> {
 				break;
 			} else if Self::is(c, b'\\') {
 				if stop(self.pc(p)) {
-					return unterminated();
+					return None;
 				}
 				p += 1;
 			}
 		}
-		(!not).then_some(p)
+		Some((!not, p))
 	}
 
 	/// bash's `PATSCAN` (see [`patscan`]); `delim` is `|` or NUL.
-	fn patscan(&self, start: usize, end: usize, delim: u8, flags: u32) -> Option<usize> {
+	pub(super) fn patscan(&self, start: usize, end: usize, delim: u8, flags: u32) -> Option<usize> {
 		if start == end {
 			return None;
 		}
@@ -667,24 +741,43 @@ impl<C: Unit> Matcher<'_, C> {
 				if op == b'*' && self.gmatch(s, se, prest, pe, None, flags) {
 					return true;
 				}
-				let mut psub = p + 1;
-				loop {
-					let pnext = subs(psub);
-					for srest in s..=se {
-						if self.gmatch(s, srest, psub, pnext - 1, None, flags) {
-							let xflags = not_lead(srest);
-							if self.gmatch(srest, se, prest, pe, None, xflags)
-								|| (s != srest && self.gmatch(srest, se, p - 1, pe, None, xflags))
+				// Every place a repeat can start is tried once, from a list
+				// rather than by recursion: a repeat may be a single unit.
+				let mut seen = vec![false; se - s + 1];
+				let mut rest_failed = vec![false; se - s + 1];
+				let mut starts = vec![s];
+				while let Some(at) = starts.pop() {
+					let flags = not_lead(at);
+					let mut psub = p + 1;
+					loop {
+						let pnext = subs(psub);
+						for srest in at..=se {
+							if self.halted() {
+								return false;
+							}
+							if (rest_failed[srest - s] && (srest == at || seen[srest - s]))
+								|| !self.gmatch(at, srest, psub, pnext - 1, None, flags)
 							{
-								return true;
+								continue;
+							}
+							if !rest_failed[srest - s] {
+								if self.gmatch(srest, se, prest, pe, None, not_lead(srest)) {
+									return true;
+								}
+								rest_failed[srest - s] = true;
+							}
+							if srest != at && !seen[srest - s] {
+								seen[srest - s] = true;
+								starts.push(srest);
 							}
 						}
+						if pnext == prest {
+							break;
+						}
+						psub = pnext;
 					}
-					if pnext == prest {
-						return false;
-					}
-					psub = pnext;
 				}
+				false
 			},
 			Some(op @ (b'?' | b'@')) => {
 				if op == b'?' && self.gmatch(s, se, prest, pe, None, flags) {

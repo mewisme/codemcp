@@ -361,17 +361,31 @@ fn lone_definition(mut unit: Unit) -> Option<FuncIr> {
 	}
 }
 
-/// Lower an already-parsed function without changing its persistent identity.
+/// The node id of the definition in a unit holding nothing else: after its
+/// and-or list and pipeline.
+const LONE_DEFINITION: u32 = 2;
+
+/// Lower a deferred function body without changing its persistent identity.
+/// Only the function's own text is read: what the other functions of the
+/// command that defined it hold does not matter. Functions defined inside
+/// stay deferred.
 pub(crate) fn materialize(unit: &Unit, observed: bool) -> Option<Unit> {
 	let bytes = unit.deferred.as_ref()?;
+	let mut body = unit.clone();
+	body.deferred = None;
+	let features = syn::Features::from_bits(unit.features);
 	if bytes.is_empty() {
-		let features = syn::Features::from_bits(unit.features);
 		let mut parser = syn::Parser::new(&unit.source, features, syn::NO_ALIASES)
 			.with_pos(syn::Pos { offset: 0, line: unit.line });
 		let cc = parser.next_command()?.ok()?;
-		let compiled = lower(&cc, &unit.source, unit.mode, features).ok()?;
-		let mut body = take_body(compiled, unit.root?)?;
-		body.id = unit.id;
+		let mut lower = Lower::new(body, cc.span.lo, features, None);
+		lower.deferred = true;
+		lower.source_replay = cc.source_replay;
+		let list = cc.list().items().one()?.and_or();
+		let pipeline = list.pipelines().one()?;
+		lower.node(list.id(), NodeKind::AndOr, list.span());
+		lower.node(pipeline.id(), NodeKind::Pipeline, pipeline.span());
+		let body = lower.definition(pipeline.stages().one()?).ok()?;
 		if observed && body.trace_syntax.get().is_none() {
 			let _ = body.trace_syntax.set(std::sync::Arc::new(
 				crate::bash::trace::syntax::UnitSyntax::list(cc).with_context(unit.mode, unit.features),
@@ -380,18 +394,10 @@ pub(crate) fn materialize(unit: &Unit, observed: bool) -> Option<Unit> {
 		return Some(body);
 	}
 	let (base, tree, root): (u32, st::Tree, u32) = postcard::from_bytes(bytes).ok()?;
-	let mut body = unit.clone();
-	body.deferred = None;
-	let features = syn::Features::from_bits(body.features);
-	let unit_root = body.root?;
 	let mut lower = Lower::new(body, base, features, None);
 	lower.deferred = true;
-	lower.command(st::Command::at(&tree, root)).ok()?;
-	lower.emit(Opcode::End, 0, 0, unit_root);
-	for word in &mut lower.unit.words {
-		word.classify();
-	}
-	if observed && lower.unit.trace_syntax.get().is_none() {
+	let body = lower.definition(st::Command::at(&tree, root)).ok()?;
+	if observed && body.trace_syntax.get().is_none() {
 		let syntax = crate::bash::trace::syntax::UnitSyntax::new(
 			base,
 			crate::bash::trace::syntax::SyntaxTree::new(
@@ -402,21 +408,9 @@ pub(crate) fn materialize(unit: &Unit, observed: bool) -> Option<Unit> {
 		)
 		.with_context(unit.mode, unit.features)
 		.with_aliases(&unit.aliases);
-		let _ = lower.unit.trace_syntax.set(std::sync::Arc::new(syntax));
+		let _ = body.trace_syntax.set(std::sync::Arc::new(syntax));
 	}
-	Some(lower.unit)
-}
-
-fn take_body(unit: Unit, root: u32) -> Option<Unit> {
-	if unit.root == Some(root) {
-		return Some(unit);
-	}
-	for function in unit.funcs {
-		if let Some(body) = take_body(std::sync::Arc::unwrap_or_clone(function.body), root) {
-			return Some(body);
-		}
-	}
-	None
+	Some(body)
 }
 
 struct Lower {
@@ -442,7 +436,6 @@ struct Lower {
 /// The line starts of a unit's source (unit-relative offsets), scanned on
 /// demand: a node's line needs only the text before it, and a definition
 /// whose body is deferred records nodes at its start alone.
-#[derive(Clone)]
 struct Lines {
 	/// Offsets of the line starts found so far; the first line starts at 0.
 	starts:  Vec<u32>,
@@ -947,7 +940,7 @@ impl Lower {
 			},
 			st::CommandKind::AnonFunc(a) => {
 				self.node(cid, NodeKind::FuncDef, cspan);
-				let body = self.func_body(id, a.body())?;
+				let (body, _) = self.func_body(cmd)?;
 				self.unit.funcs.push(FuncIr {
 					name:       BString::from(ANON),
 					definition: None,
@@ -1008,75 +1001,69 @@ impl Lower {
 		Ok(())
 	}
 
-	/// Compile a function body (a compound command) defined by the command
-	/// with node `root`: a unit sharing this unit's source and node ids.
-	fn func_body(&mut self, root: u32, cmd: st::Command<'_>) -> Result<Unit, &'static str> {
-		let mut body = Unit::empty(&self.unit.source, self.unit.mode, self.unit.features);
+	/// The unit of the function `cmd` defines, and its definition: a unit of
+	/// its own, as if the definition were a top-level command. It holds the
+	/// definition's text and node ids alone, so a command defining many
+	/// functions costs no more than the functions do.
+	fn func_body(&mut self, cmd: st::Command<'_>) -> Result<(Unit, FuncDefinition), &'static str> {
+		let span = cmd.span().rebase(self.base);
+		let (line, _) = self.lines.line_col(&self.unit.source, span.lo);
+		let source = span.slice(&self.unit.source);
+		let mut body = Unit::empty(source, self.unit.mode, self.unit.features);
+		body.line = self.unit.line + line;
+		// The body of a here-document can lie past the definition's end.
+		if self.source_replay && !source.contains_str("<<") {
+			let whole = syn::Span::new(0, source.len() as u32);
+			body.root = Some(LONE_DEFINITION);
+			body.deferred = Some(BString::default());
+			body.seal();
+			return Ok((body, FuncDefinition::Source(whole)));
+		}
 		body.aliases.clone_from(&self.unit.aliases);
-		body.nodes.clone_from(&self.unit.nodes);
-		body.root = Some(root);
-		body.line = self.unit.line;
+		let (mut tree, at) = cmd.tree().subtree(cmd.node());
+		tree.assign_ids(at);
+		let base = cmd.span().lo;
+		let definition = FuncDefinition::Parsed(
+			postcard::to_stdvec(&(&tree, at))
+				.expect("validated function definition serializes")
+				.into(),
+		);
+		let cmd = st::Command::at(&tree, at);
+		body.root = Some(cmd.id().0);
 		if self.deferred {
-			body.deferred = Some(if self.source_replay {
-				BString::default()
-			} else {
-				let (tree, at) = cmd.tree().subtree(cmd.node());
-				postcard::to_stdvec(&(self.base, &tree, at))
+			body.deferred = Some(
+				postcard::to_stdvec(&(base, &tree, at))
 					.expect("parsed function body serializes")
-					.into()
-			});
-			body.seal_from(self.source_hash.clone());
-			return Ok(body);
+					.into(),
+			);
+			body.seal();
+		} else {
+			body = Self::new(body, base, self.features, None).definition(cmd)?;
+			body.seal();
 		}
-		let mut sub = Self {
-			unit:          body,
-			source_hash:   self.source_hash.clone(),
-			deferred:      false,
-			source_replay: false,
-			base:          self.base,
-			lines:         self.lines.clone(),
-			cond:          0,
-			features:      self.features,
-			text:          false,
+		Ok((body, definition))
+	}
+
+	/// The code of the function `cmd` defines, in this unit of its own.
+	fn definition(mut self, cmd: st::Command<'_>) -> Result<Unit, &'static str> {
+		let body = match cmd.kind() {
+			st::CommandKind::FuncDef(f) => f.body(),
+			st::CommandKind::AnonFunc(a) => a.body(),
+			_ => return Err("a function body without its definition"),
 		};
-		sub.command(cmd)?;
-		sub.emit(Opcode::End, 0, 0, root);
-		let mut body = sub.unit;
-		// Node records filled while lowering the body belong to both units.
-		// The body's table may have grown past this one: a unit of run-time
-		// parsed text (a here-document body) records its nodes as it meets
-		// them rather than sizing the table from a parse.
-		let nodes = &mut self.unit.nodes;
-		if body.nodes.len() > nodes.len() {
-			nodes.extend_from_slice(&body.nodes[nodes.len()..]);
+		let root = cmd.id();
+		self.node(root, NodeKind::FuncDef, cmd.span());
+		self.command(body)?;
+		self.emit(Opcode::End, 0, 0, root.0);
+		self.unit.root = Some(root.0);
+		for word in &mut self.unit.words {
+			word.classify();
 		}
-		for (i, n) in body.nodes.iter().enumerate() {
-			if n.hi > 0 {
-				nodes[i] = *n;
-			}
-		}
-		body.seal_from(self.source_hash.clone());
-		Ok(body)
+		Ok(self.unit)
 	}
 
 	fn funcdef(&mut self, cmd: st::Command<'_>, f: st::FuncDef<'_>) -> Idx {
-		let body = self.func_body(cmd.id().0, f.body())?;
-		let definition = if self.source_replay
-			&& !cmd
-				.redirs()
-				.iter()
-				.chain(f.body().redirs())
-				.any(|r| matches!(r.target(), st::RedirTarget::HereDoc(_)))
-		{
-			FuncDefinition::Source(cmd.span().rebase(self.base))
-		} else {
-			let (tree, at) = cmd.tree().subtree(cmd.node());
-			FuncDefinition::Parsed(
-				postcard::to_stdvec(&(&tree, at))
-					.expect("validated function definition serializes")
-					.into(),
-			)
-		};
+		let (body, definition) = self.func_body(cmd)?;
 		self.unit.funcs.push(FuncIr {
 			name:       func_name(f.name(), self.unit.mode),
 			definition: Some(definition),
@@ -1402,27 +1389,40 @@ impl Lower {
 					OpIr::Trim { pat, .. } => word(*pat),
 					OpIr::Replace { pat, rep, .. } => word(*pat) || rep.is_some_and(word),
 					OpIr::Case { pat, .. } => pat.is_some_and(word),
-					OpIr::None
-					| OpIr::Length
-					| OpIr::Indirect
-					| OpIr::PrefixNames { .. }
-					| OpIr::Transform(_) => false,
+					OpIr::None | OpIr::Length | OpIr::PrefixNames { .. } => false,
+					// The text naming the parameter is read when it runs: a
+					// subscript in it may hold a command substitution.
+					OpIr::Indirect => true,
+					// `${x@P}` expands the value like a prompt: it may hold a
+					// command substitution, known only when it runs.
+					OpIr::Transform(op) => *op == b'P',
 				};
 				// `$!` waits while its job decides on its pid (`Stop::Wait`).
 				let bang = p.param == ParamRef::LastBg;
-				sub || op || bang
+				sub || op || bang || p.indirect
 			},
 		}
 	}
 
-	/// `$(< file)`: flag the body's lone `Exec` ([`Op::CAT`]) when it has
-	/// no words, no assignments and one `<` on fd 0.
-	fn mark_cat(&mut self, entry: u32) {
+	/// `$(< file)`: flag the `Exec` of a body that is one simple command
+	/// ([`Op::CAT`]) when it has no words, no assignments and one `<` on
+	/// fd 0. The body's first op is flagged with it: that is where the body
+	/// is entered, and a file name holding a substitution puts the jump over
+	/// that substitution's own code there.
+	fn mark_cat(&mut self, entry: u32, body: st::List<'_>) {
+		let lone = body.items().one().is_some_and(|item| {
+			!matches!(item.sep(), syn::Sep::Amp | syn::Sep::Disown)
+				&& item.and_or().pipelines().one().is_some_and(|p| {
+					!p.bang() && p.time().is_none() && p.stages().one().is_some()
+				})
+		});
+		// The block ends in the command's `Exec` and the `SubExit`.
 		let ops = &self.unit.ops;
-		let (Some(op), Some(next)) = (ops.get(entry as usize), ops.get(entry as usize + 1)) else {
+		let Some(at) = ops.len().checked_sub(2).filter(|_| lone) else {
 			return;
 		};
-		if op.code != Opcode::Exec || next.code != Opcode::SubExit {
+		let op = &ops[at];
+		if op.code != Opcode::Exec {
 			return;
 		}
 		let cmd = &self.unit.cmds[op.a as usize];
@@ -1438,6 +1438,7 @@ impl Lower {
 			.get(cmd.words as usize)
 			.is_none_or(Vec::is_empty);
 		if lone_input && empty && cmd.assigns.is_empty() {
+			self.unit.ops[at].flags |= Op::CAT;
 			self.unit.ops[entry as usize].flags |= Op::CAT;
 		}
 	}
@@ -1508,7 +1509,7 @@ impl Lower {
 				// they run.
 				let text = (ck != syn::ComsubKind::Backtick).then(|| self.str(c.text()));
 				if kind == ComsubForm::Fork {
-					self.mark_cat(entry);
+					self.mark_cat(entry, c.body());
 				}
 				out.push(Part::Comsub { entry, kind, quoted, text });
 			},
