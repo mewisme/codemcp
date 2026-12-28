@@ -1127,10 +1127,11 @@ pub async fn exec(hub: &Hub, env: &ExecutionEnvelope) -> Result<Value, ProtocolE
             }))
         }
         "browser_list" => Ok(list_output(hub, env)),
-        "browser_close" => {
-            b.close(owner, sid).await;
-            Ok(ok("Closed.", json!({"closed": true})))
-        }
+        "browser_close" => Ok(if b.close(owner, sid).await {
+            ok("Closed.", json!({"closed": true}))
+        } else {
+            ok("No such browser session.", json!({"closed": false}))
+        }),
         "browser_new_tab" => {
             let v = b.new_tab(&t, str_arg(a, "url")).await.map_err(e)?;
             Ok(untrusted("Opened a tab.", &v))
@@ -1770,6 +1771,11 @@ pub fn review(tool: &str, args: &Value) -> Result<(), String> {
     let s = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("");
     match tool {
         "browser_evaluate" => fits("the expression", s("expression"), SCRIPT_SHOWN),
+        // The engine reads this prefix as "page's own world"; the prompt must not name another one.
+        "browser_init_script" if s("script").starts_with("mw:") => Err(
+            "a script cannot start with mw:; set mainWorld to run it in the page's own world"
+                .to_owned(),
+        ),
         "browser_init_script" => fits("the script", s("script"), SCRIPT_SHOWN),
         "browser_new_tab" if args.get("url").is_some() => fits("the URL", s("url"), 2048),
         "browser_import_local_storage" => {
@@ -1858,6 +1864,37 @@ pub fn deadline_ms(tool: &str, args: &Value) -> Option<u64> {
         "browser_upload" => Some(t("timeoutMs", 12_000, 60_000) + 20_000),
         "browser_images" => Some(75_000),
         "browser_open" => Some(90_000),
+        // One page load (at most 30 s) per origin.
+        "browser_import_local_storage" => {
+            let origins = args["origins"].as_array().map_or(0, Vec::len).clamp(1, 20);
+            Some(15_000 + 35_000 * origins as u64)
+        }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_init_script_cannot_name_its_world_in_a_prefix() {
+        let refused = review("browser_init_script", &json!({"script": "mw:window.x = 1"}));
+        assert!(refused.is_err_and(|m| m.contains("mainWorld")));
+        let plain = json!({"script": "window.x = 'mw:'"});
+        assert!(review("browser_init_script", &plain).is_ok());
+    }
+
+    #[test]
+    fn a_local_storage_import_gets_time_for_every_origin() {
+        let budget = |n: usize| {
+            let origins = vec![json!({}); n];
+            deadline_ms(
+                "browser_import_local_storage",
+                &json!({ "origins": origins }),
+            )
+        };
+        assert_eq!(budget(1), Some(50_000));
+        assert_eq!(budget(20), Some(715_000));
     }
 }
