@@ -7,11 +7,12 @@
 //! An action is one entry of [`ACTIONS`] and one arm of [`run`]. Add one only for something that wakes its waiters.
 
 use crate::hub::Hub;
-use crate::pending::Owner;
+use crate::pending::{Owner, Run};
 use codemcp_coordinator::{Lease, State};
 use codemcp_mcp::{CallCtx, EXECUTE_TOOL, McpMode};
 use codemcp_protocol::{ErrorCode, ProtocolError};
 use serde_json::{Map, Value, json};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// The tool's name.
@@ -34,9 +35,12 @@ struct Action {
 
 const APPROVAL: &str = "approval";
 const WORKSPACE: &str = "workspace";
+const CALL: &str = "call";
+/// How long the window gets to say what a running call has printed.
+const TAIL_WAIT: Duration = Duration::from_secs(2);
 
 /// What can be waited for, with the arguments each action takes besides `timeoutMs`.
-const ACTIONS: [Action; 2] = [
+const ACTIONS: [Action; 3] = [
     Action {
         name: APPROVAL,
         fields: &[Field {
@@ -51,6 +55,14 @@ const ACTIONS: [Action; 2] = [
             name: "generation",
             required: true,
             schema: || json!({"type": "integer", "minimum": 0, "description": "action `workspace`: the `generation` you know from `workspace_info`. The call returns at once when another one is active already."}),
+        }],
+    },
+    Action {
+        name: CALL,
+        fields: &[Field {
+            name: "callId",
+            required: true,
+            schema: || json!({"type": "string", "minLength": 1, "maxLength": 64, "description": "action `call`: the id a call returned with status `running`."}),
         }],
     },
 ];
@@ -135,21 +147,56 @@ pub(crate) fn approval_call(mode: McpMode, id: &str) -> Value {
     next_call(mode, &json!({"action": APPROVAL, "approvalId": id}))
 }
 
-/// Runs a `wait` call.
-pub(crate) async fn run(hub: &Hub, ctx: &CallCtx, args: &Value) -> Result<Value, ProtocolError> {
-    let (action, limit) = parse(args)?;
-    match action.name {
-        APPROVAL => {
-            // Only a client of its own waits for approvals, never a subagent run, so there is no agent to name.
-            let owner = Owner {
-                principal: ctx.caller.clone(),
-                agent: None,
-            };
-            let id = args.get("approvalId").and_then(Value::as_str);
-            hub.tickets.wait(&owner, id, limit, ctx.mode).await
-        }
-        _ => workspace(hub, ctx, args, limit).await,
+/// [`next_call`] for a ticket whose call ran long.
+pub(crate) fn running_call(mode: McpMode, id: &str) -> Value {
+    next_call(mode, &json!({"action": CALL, "callId": id}))
+}
+
+/// Adds what the running call of ticket `id` printed last to an answer about it. Without it the answer is still true.
+pub(crate) async fn add_tail(hub: &Arc<Hub>, run: Option<Run>, answer: &mut Value) {
+    let Some(run) = run else { return };
+    let tail = hub
+        .request_window(
+            &run.window,
+            "host.tail",
+            json!({"operationId": run.operation, "generation": run.generation}),
+            TAIL_WAIT,
+        )
+        .await;
+    if let Ok(v) = tail
+        && let Some(text) = v.get("tail").and_then(Value::as_str)
+        && let Some(o) = answer
+            .get_mut("structuredContent")
+            .and_then(Value::as_object_mut)
+    {
+        o.insert("outputTail".to_owned(), json!(text));
     }
+}
+
+/// Runs a `wait` call.
+pub(crate) async fn run(
+    hub: &Arc<Hub>,
+    ctx: &CallCtx,
+    args: &Value,
+) -> Result<Value, ProtocolError> {
+    let (action, limit) = parse(args)?;
+    let id = match action.name {
+        APPROVAL => args.get("approvalId"),
+        CALL => args.get("callId"),
+        _ => return workspace(hub, ctx, args, limit).await,
+    }
+    .and_then(Value::as_str);
+    // Only a client of its own waits for tickets, never a subagent run, so there is no agent to name.
+    let owner = Owner {
+        principal: ctx.caller.clone(),
+        agent: None,
+    };
+    let mut answer = hub.tickets.wait(&owner, id, limit, ctx.mode).await?;
+    if let Some(id) = id {
+        let run = hub.tickets.running(&owner, id);
+        add_tail(hub, run, &mut answer).await;
+    }
+    Ok(answer)
 }
 
 /// How a wait for the workspace ended.
@@ -271,7 +318,11 @@ mod tests {
 
     #[test]
     fn each_action_takes_its_own_arguments_and_says_what_is_wrong() {
-        assert!(refusal(json!({})).contains("`approval`, `workspace`"));
+        assert!(refusal(json!({})).contains("`approval`, `workspace`, `call`"));
+        assert_eq!(
+            refusal(json!({"action": "call"})),
+            "action `call` needs `callId`"
+        );
         assert!(refusal(json!({"action": "subagent"})).contains("unknown action `subagent`"));
         assert_eq!(
             refusal(json!({"action": "workspace"})),

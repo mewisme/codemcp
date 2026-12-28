@@ -80,6 +80,7 @@ pub fn cfg(dir: &std::path::Path) -> Config {
         local_http_enabled: true,
         approval_inline: Duration::from_millis(400),
         approval_ticket_ttl: Duration::from_secs(20),
+        run_inline: Duration::from_secs(45),
         approval_timeout: Duration::from_millis(600),
         openai_base_url: "https://api.openai.com".to_owned(),
         browser_headless: true,

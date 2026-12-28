@@ -27,6 +27,9 @@ pub struct Config {
     pub approval_inline: Duration,
     /// How long a prompt stays open for a caller that can wait for it with `wait`.
     pub approval_ticket_ttl: Duration,
+    /// How long after it arrived a request of a command or cell that still runs is answered, so that no client cuts it
+    /// off. The work goes on under its ticket.
+    pub run_inline: Duration,
     /// OpenAI API origin used by the tunnel (override only for tests).
     pub openai_base_url: String,
     /// The host has no display (`CODEMCP_BROWSER_HEADLESS`; tests and servers): Camoufox windows open headless.
@@ -74,6 +77,7 @@ impl Config {
             approval_timeout: env_ms("CODEMCP_APPROVAL_TIMEOUT_MS", 120_000),
             approval_inline: env_ms("CODEMCP_APPROVAL_INLINE_MS", 20_000),
             approval_ticket_ttl: env_ms("CODEMCP_APPROVAL_TICKET_TTL_MS", 600_000),
+            run_inline: env_ms("CODEMCP_RUN_INLINE_MS", 45_000),
             openai_base_url: std::env::var("CODEMCP_OPENAI_BASE_URL")
                 .unwrap_or_else(|_| "https://api.openai.com".to_owned()),
             browser_headless: matches!(

@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "digest": "12b697a0d6121e2af0a34283558db14f63ed4ecf65588e2f07407b2e57d09490",
+  "digest": "532d093f66a22db3e0c6dfabeeaf248651b2d7173b53480f15e9c9f29b626416",
   "tools": [
     {
       "name": "artifact_read",
@@ -579,8 +579,8 @@
     },
     {
       "name": "process_cancel",
-      "revision": "dc9c4b94668a832075c40bd35cdcfad374d58fc128eb05a068b1f101d9f2f721",
-      "bytes": 174
+      "revision": "f4c6dbf784011b619ba02b93e9cc053b3c8efb4671ec12e721e631b6745dec53",
+      "bytes": 200
     },
     {
       "name": "process_list",
@@ -654,8 +654,8 @@
     },
     {
       "name": "run_command",
-      "revision": "86737acc8ae6876af189865f7d432a8735e81042a093219f4f4217b3a6abfbea",
-      "bytes": 898
+      "revision": "783792e32c14cb0ca93f234f52de634d746c7cbda01c8ad61160798907047897",
+      "bytes": 946
     },
     {
       "name": "search",
@@ -724,8 +724,8 @@
     },
     {
       "name": "test_run",
-      "revision": "3018418caa7e8ac817b1da6888202a451aa815cdd10525cb19e2b659de7d6136",
-      "bytes": 464
+      "revision": "eff54b6c3079c0edbec2a6fbdcfeb99c4a778cdaeab5c66281c2ea1839cc0667",
+      "bytes": 495
     },
     {
       "name": "test_status",
@@ -734,8 +734,8 @@
     },
     {
       "name": "wait",
-      "revision": "66425cf1b5e9a1771e2d93b87601b075bb2ba1579926789d5b1d08e497abcd53",
-      "bytes": 735
+      "revision": "662b3c67b52089531e4faadf72237e82439b9c8ad19d4a52a74e57a0a9ef142e",
+      "bytes": 658
     },
     {
       "name": "workspace_info",
@@ -1238,8 +1238,8 @@
         "operations/lifecycle"
       ],
       "template": false,
-      "revision": "ccc33d38796836f23f1c127c3a3d32726235eeb5b9ed8b67591f52661a633fd9",
-      "bytes": 10908
+      "revision": "8911135cd19e2be290094c640d02e784425bda0977bbe08ab85d177b1b08d536",
+      "bytes": 11225
     },
     {
       "id": "processes/tests",

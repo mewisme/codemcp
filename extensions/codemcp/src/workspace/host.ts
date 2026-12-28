@@ -137,6 +137,8 @@ export class WorkspaceHost {
    * workspace must not keep running (or finish writing) after the active workspace changed.
    */
   private readonly running = new Map<string, AbortController>();
+  /** What a running call printed last, for the calls that say so (`ToolCtx.live`). */
+  private readonly tails = new Map<string, () => string>();
   /** The envelopes of those calls: a call of an eval cell is only accepted for an eval call that is running here with the same identity. */
   private readonly runningEnvs = new Map<string, ExecutionEnvelope>();
   private readonly cache = new ContextCache();
@@ -222,6 +224,8 @@ export class WorkspaceHost {
           return await this.exec(req);
         case "cancel":
           return this.reply(okResponse(req, this.id(), this.cancelCall(req.payload)));
+        case "tail":
+          return this.reply(okResponse(req, this.id(), this.tailCall(req.payload)));
         case "memory.call":
           return this.reply(okResponse(req, this.id(), this.memoryCall(req.payload)));
         case "plans.call":
@@ -568,6 +572,7 @@ export class WorkspaceHost {
       if (this.running.get(env.operationId) === ac) {
         this.running.delete(env.operationId);
         this.runningEnvs.delete(env.operationId);
+        this.tails.delete(env.operationId);
       }
     }
     // A reference read can span several awaits (Git, processes, artifacts); what it read belongs to the activation it started in.
@@ -579,7 +584,8 @@ export class WorkspaceHost {
   private toolCtx(signal: AbortSignal, env?: ExecutionEnvelope): ToolCtx {
     const roots = this.deps.facts.workspaceRoots();
     const editor = env === undefined ? this.deps.editor : journalled(this.deps.editor, this.deps.files, roots, this.changes, env, () => this.leaseIs(env));
-    const ctx: ToolCtx = { artifacts: this.artifacts, execLog: this.execLog, problems: this.problems, changes: this.changes, drafts: this.drafts, files: this.deps.files, editor, roots, signal, memory: (id) => this.deps.memory(id), plans: (id) => this.deps.plans?.(id), context: env?.contextFilter ? new ContextCache() : this.cache, home: this.deps.home, capabilities: narrowed(this.capabilities, env?.contextFilter), capabilitiesEnabled: this.deps.capabilitiesEnabled?.(), regex: this.deps.native.api ? (p, ci) => new this.deps.native.api!.RegexSearch(p, ci) : undefined, ast: astOf(this.deps.native.api, this.parseCache()), edit: editOf(this.deps.native.api), minimize: minimizeOf(this.deps.native.api), proposals: this.proposals, processes: this.processes, shellWorker: this.deps.shellWorker, shellSessions: this.shellSessions, commitPlans: this.commitPlans, reviews: this.reviews, experiments: this.experiments, isolation: isolationOf(this.deps.native.api), scratch: this.deps.scratch, vcs: vcsOf(this.deps.native.api), grammarFetch: this.deps.grammarFetch, debug: this.debug, eval: this.deps.eval, assets: this.deps.assets, leaseIs: (e) => this.leaseIs(e), workspaceInfo: (e) => this.workspaceInfo(e), hostStatus: () => ({ trusted: this.deps.facts.isTrusted(), remoteName: this.deps.facts.remoteName, rows: hostCapabilities({ native: this.deps.native, trusted: this.deps.facts.isTrusted(), remoteName: this.deps.facts.remoteName, artifactsEnabled: this.deps.scratch !== undefined }) }) };
+    const live = env === undefined ? undefined : (tail: () => string): void => void this.tails.set(env.operationId, tail);
+    const ctx: ToolCtx = { live, artifacts: this.artifacts, execLog: this.execLog, problems: this.problems, changes: this.changes, drafts: this.drafts, files: this.deps.files, editor, roots, signal, memory: (id) => this.deps.memory(id), plans: (id) => this.deps.plans?.(id), context: env?.contextFilter ? new ContextCache() : this.cache, home: this.deps.home, capabilities: narrowed(this.capabilities, env?.contextFilter), capabilitiesEnabled: this.deps.capabilitiesEnabled?.(), regex: this.deps.native.api ? (p, ci) => new this.deps.native.api!.RegexSearch(p, ci) : undefined, ast: astOf(this.deps.native.api, this.parseCache()), edit: editOf(this.deps.native.api), minimize: minimizeOf(this.deps.native.api), proposals: this.proposals, processes: this.processes, shellWorker: this.deps.shellWorker, shellSessions: this.shellSessions, commitPlans: this.commitPlans, reviews: this.reviews, experiments: this.experiments, isolation: isolationOf(this.deps.native.api), scratch: this.deps.scratch, vcs: vcsOf(this.deps.native.api), grammarFetch: this.deps.grammarFetch, debug: this.debug, eval: this.deps.eval, assets: this.deps.assets, leaseIs: (e) => this.leaseIs(e), workspaceInfo: (e) => this.workspaceInfo(e), hostStatus: () => ({ trusted: this.deps.facts.isTrusted(), remoteName: this.deps.facts.remoteName, rows: hostCapabilities({ native: this.deps.native, trusted: this.deps.facts.isTrusted(), remoteName: this.deps.facts.remoteName, artifactsEnabled: this.deps.scratch !== undefined }) }) };
     return env === undefined ? ctx : confineToolCtx(ctx, env, this.deps.native.api?.PathPolicy, this.deps.facts.platform);
   }
 
@@ -697,6 +703,15 @@ export class WorkspaceHost {
     if (ac === undefined || this.lease?.generation !== g || ac.signal.aborted) return { cancelRequested: false };
     ac.abort();
     return { cancelRequested: true };
+  }
+
+  /** The last of what a running call printed. Like `cancelCall`, it says nothing about an unknown or finished call. */
+  private tailCall(p: Record<string, unknown>): Record<string, unknown> {
+    const id = p["operationId"];
+    const g = p["generation"];
+    if (typeof id !== "string" || typeof g !== "number") throw new ProtocolError("InvalidRequest", "invalid tail request");
+    const text = this.lease?.generation === g ? this.tails.get(id)?.() : undefined;
+    return text === undefined || text === "" ? {} : { tail: text };
   }
 
   /**

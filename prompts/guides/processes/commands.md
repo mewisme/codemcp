@@ -36,7 +36,7 @@ Both execution tools run the command text with the bundled bash engine, on Windo
 
 Returns the real exit code (`exitCode`, or `signal` when it was killed), `timedOut`, `durationMs`, the masked output and `truncated`.
 
-- `timeoutMs` defaults to 120000 (1000-600000). The call deadline is the timeout plus a margin, so a command that needs longer than 10 minutes belongs in `process_start`.
+- `timeoutMs` (1000-600000) is how long the command may run; a command that needs longer than 10 minutes belongs in `process_start`. A direct call still running after 45 seconds is answered with `status: running`, a `callId` and `outputTail`, and goes on: follow it with `wait` (`action: call`), stop it with `process_cancel` (`callId`), do not repeat it. Such a call defaults to 600000; one that stays in its request (a subagent's, a cell's, a client without `wait`) defaults to 120000.
 - On timeout or cancellation the whole process tree is killed and verified. A timed-out result's `termination.outcome` says `gone`, `survivors` (with their number in `survivors`) or `unknown`; only `gone` means nothing is left running. After the other two a server or build may still hold its port or files: check before you start it again. `termination` is absent when nothing had to be killed.
 - Output over 256 KiB keeps the first 224 KiB and the last 32 KiB with an omission marker. The complete masked output is stored as an artifact and the text ends with the `artifactId`; read it with `artifact_read`.
 - A non-zero exit code is a normal result, not a tool error. Read the output for the reason.

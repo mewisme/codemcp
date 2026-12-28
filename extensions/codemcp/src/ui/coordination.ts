@@ -190,6 +190,7 @@ export class Coordination {
     clearTimeout(this.detachedHold);
     client.handle("host.exec", (p) => this.execute(p));
     client.handle("host.cancel", (p) => this.d.bridgeCall("cancel", { operationId: p["operationId"], generation: p["generation"] }, 5000));
+    client.handle("host.tail", (p) => this.d.bridgeCall("tail", { operationId: p["operationId"], generation: p["generation"] }, 2000));
     client.handle("ui.approve", (p) => this.d.approve(p));
     const withdraw = this.d.withdraw;
     if (withdraw) client.handle("ui.approve.withdraw", (p) => Promise.resolve({ withdrawn: typeof p["approvalId"] === "string" && withdraw(p["approvalId"]) }));

@@ -595,6 +595,7 @@ impl HubBackend {
         // How a retry words its purpose does not make it another call.
         let mut same = args.clone();
         let _ = take_meta(&mut same, "intent");
+        let long = detaches_when_long(&tool.name, &args);
         let key = Key {
             route: tool
                 .is_dynamic()
@@ -630,14 +631,22 @@ impl HubBackend {
             task: task.abort_handle(),
             open: true,
         };
+        // Some(true): answered because it runs long; Some(false): because a person takes long.
         let overdue = tokio::select! {
-            _ = &mut task => false,
-            () = ticket.overdue(self.hub.cfg.approval_inline) => true,
+            _ = &mut task => None,
+            () = ticket.overdue(self.hub.cfg.approval_inline) => Some(false),
+            () = ticket.ran_over(self.hub.cfg.run_inline), if long => Some(true),
         };
-        if overdue {
+        if let Some(ran_long) = overdue {
             if tickets.detach(&ticket, false) {
                 request.open = false;
-                return Ok(ticket.pending_answer(ctx.mode));
+                if !ran_long {
+                    return Ok(ticket.pending_answer(ctx.mode));
+                }
+                ticket.mark_long();
+                let mut answer = ticket.running_answer(ctx.mode);
+                crate::wait::add_tail(&self.hub, ticket.running(), &mut answer).await;
+                return Ok(answer);
             }
             let _ = task.await;
         }
@@ -870,6 +879,20 @@ impl HubBackend {
                     )),
                 };
             }
+            // Stopping a call of one's own that runs on is the gateway's own too: the ticket stops it, whatever the
+            // workspace does meanwhile.
+            if tool.name == "process_cancel"
+                && let Some(id) = args.get("callId").and_then(Value::as_str)
+            {
+                if args.get("processId").is_some() {
+                    return Err(ProtocolError::new(
+                        ErrorCode::InvalidRequest,
+                        "give `processId` or `callId`, not both",
+                    ));
+                }
+                let owner = self.ticket_owner(ctx)?;
+                return self.hub.tickets.stop(&owner, id, ctx.mode).await;
+            }
             // The tool catalogue is the gateway's own data: it needs no workspace and goes through no host.
             if tool.name == "resource_read"
                 && let Some(local) = crate::resources::read_local(
@@ -880,6 +903,14 @@ impl HubBackend {
                 )
             {
                 return local;
+            }
+            // A call that is answered while it runs may live longer than one the client has to sit through.
+            if ticket.is_some()
+                && parent.is_none()
+                && detaches_when_long(&tool.name, &args)
+                && let Some(o) = args.as_object_mut()
+            {
+                o.entry("timeoutMs").or_insert(json!(LONG_TIMEOUT_MS));
             }
             let mut env = self.bind(ctx, tool, args)?;
             env.context_filter = context;
@@ -1090,7 +1121,7 @@ impl HubBackend {
             // coordinator nor skip the audit record.
             record.done = true;
             if let (Some(t), None) = (ticket, parent) {
-                t.dispatched();
+                t.dispatched(&env);
             }
             if let Some((t, id)) = &span {
                 t.mark(
@@ -1375,6 +1406,7 @@ fn workspace_moved() -> ProtocolError {
 /// Whether nothing of a call's content may be stored.
 pub(crate) fn withholds(tool: &str, args: &Value) -> bool {
     (tool == WAIT_TOOL && crate::wait::withholds(args))
+        || (tool == "process_cancel" && args.get("callId").is_some())
         || codemcp_trace::redact::touches_sensitive_path(args)
         || crate::browser_tools::carries_secrets(tool)
 }
@@ -1731,6 +1763,14 @@ fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0))
+}
+
+/// The `timeoutMs` of a command that names none, when its caller can leave it running.
+const LONG_TIMEOUT_MS: u64 = 600_000;
+
+/// Whether a direct call of this tool that still runs after [`crate::Config::run_inline`] is answered and goes on.
+fn detaches_when_long(tool: &str, _args: &Value) -> bool {
+    matches!(tool, "run_command" | "test_run")
 }
 
 /// Time budget of a call: the command timeout (plus slack) for `run_command` and `test_run`, a fixed budget otherwise.

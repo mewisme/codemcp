@@ -9,6 +9,7 @@ use crate::support::{
 };
 use codemcp_gateway::run::{Running, StartOptions};
 use serde_json::{Value, json};
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -22,6 +23,11 @@ struct Person {
     prompts: Mutex<Vec<Value>>,
     ran: Mutex<Vec<String>>,
     withdrawn: Mutex<usize>,
+    /// Commands starting with `slow` run until this is set, or until they are cancelled.
+    released: AtomicBool,
+    cancelled: Mutex<Vec<String>>,
+    /// The arguments and operation id of each command.
+    commands: Mutex<Vec<(Value, String)>>,
 }
 
 impl Person {
@@ -87,10 +93,40 @@ impl Person {
             Some("host.exec") => {
                 let tool = e.payload["tool"].as_str().unwrap_or("").to_owned();
                 me.ran.lock().unwrap().push(tool.clone());
+                let op = e.payload["operationId"].as_str().unwrap_or("").to_owned();
+                if tool == "run_command" {
+                    me.commands
+                        .lock()
+                        .unwrap()
+                        .push((e.payload["args"].clone(), op.clone()));
+                }
+                if e.payload["args"]["command"]
+                    .as_str()
+                    .is_some_and(|c| c.starts_with("slow"))
+                {
+                    let until = Instant::now() + Duration::from_secs(20);
+                    while !me.released.load(SeqCst) && Instant::now() < until {
+                        if me.cancelled.lock().unwrap().contains(&op) {
+                            return Some(Err((
+                                codemcp_protocol::ErrorCode::Cancelled,
+                                "the command was cancelled".into(),
+                            )));
+                        }
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                }
                 Some(Ok(
                     json!({"content": [{"type": "text", "text": format!("ran {tool}")}], "structuredContent": {"path": e.payload["args"]["path"]}}),
                 ))
             }
+            Some("host.cancel") => {
+                me.cancelled
+                    .lock()
+                    .unwrap()
+                    .push(e.payload["operationId"].as_str().unwrap_or("").to_owned());
+                Some(Ok(json!({"cancelRequested": true})))
+            }
+            Some("host.tail") => Some(Ok(json!({"tail": "half way"}))),
             _ => Some(Ok(json!({}))),
         })
     }
@@ -114,6 +150,7 @@ async fn rig(name: &str, ticket_ttl: Duration) -> Rig {
     let dir = temp_state_dir(name);
     let mut c = cfg(&dir);
     c.approval_inline = Duration::from_millis(400);
+    c.run_inline = Duration::from_millis(900);
     c.approval_ticket_ttl = ticket_ttl;
     c.approval_timeout = Duration::from_secs(2);
     let running = start_with(c, StartOptions::default()).await.unwrap();
@@ -380,6 +417,210 @@ async fn cancelling_the_request_withdraws_the_prompt() {
     h.person.decide("allowOnce");
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(h.person.runs("write_file"), 0);
+    h.end().await;
+}
+
+fn command(c: &str) -> Value {
+    json!({"command": c})
+}
+
+async fn follow(m: &Mcp, id: &Value, ms: u64) -> Value {
+    m.call(
+        "wait",
+        json!({"action": "call", "callId": id, "timeoutMs": ms}),
+    )
+    .await
+}
+
+/// Starts a command that runs longer than a request is held and returns its call id.
+async fn long_call(m: &Mcp, line: &str) -> Value {
+    let r = m.call("run_command", command(line)).await;
+    assert!(!is_error(&r), "{}", text(&r));
+    let s = structured(&r);
+    assert_eq!(s["status"], "running", "{r}");
+    assert_eq!(s["next"]["arguments"]["action"], "call", "{r}");
+    assert_eq!(s["outputTail"], "half way", "{r}");
+    assert!(s["endsBy"].is_u64() && s["elapsedMs"].is_u64(), "{r}");
+    s["callId"].clone()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_that_runs_long_goes_on_and_runs_once() {
+    let h = Rig::new("long-run").await;
+    let m = h.listed().await;
+    h.person.decide("allowOnce");
+    // A short command is answered as before, and may live longer than the request is held.
+    let r = m.call("run_command", command("echo hi")).await;
+    assert_eq!(text(&r), "ran run_command");
+    assert_eq!(h.person.commands.lock().unwrap()[0].0["timeoutMs"], 600_000);
+
+    let id = long_call(&m, "slow build").await;
+    let r = follow(&m, &id, 50).await;
+    assert_eq!(structured(&r)["status"], "running", "{r}");
+    assert_eq!(structured(&r)["outputTail"], "half way", "{r}");
+    // A client that repeats the call finds the one that runs.
+    let again = m.call("run_command", command("slow build")).await;
+    assert_eq!(structured(&again)["callId"], id, "{again}");
+
+    h.person.released.store(true, SeqCst);
+    let r = follow(&m, &id, 5_000).await;
+    assert_eq!(structured(&r)["status"], "done", "{r}");
+    assert_eq!(structured(&r)["callId"], id);
+    assert_eq!(r["result"]["content"][1]["text"], "ran run_command", "{r}");
+    assert_eq!(h.person.runs("run_command"), 2);
+    // A named time limit is kept.
+    m.call(
+        "run_command",
+        json!({"command": "echo two", "timeoutMs": 5_000}),
+    )
+    .await;
+    assert_eq!(
+        h.person.commands.lock().unwrap().last().unwrap().0["timeoutMs"],
+        5_000
+    );
+    assert!(h.person.cancelled.lock().unwrap().is_empty());
+    h.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_running_call_is_stopped_by_its_owner_only() {
+    let h = Rig::new("long-stop").await;
+    let m = h.listed().await;
+    h.person.decide("allowOnce");
+    let id = long_call(&m, "slow one").await;
+    let app = axum_ingress(&h, "someone-else").await;
+    for r in [
+        follow(&app, &id, 10).await,
+        app.call("process_cancel", json!({"callId": id})).await,
+    ] {
+        assert!(
+            is_error(&r) && text(&r).contains("unknown approval or call"),
+            "{r}"
+        );
+    }
+    assert!(h.person.cancelled.lock().unwrap().is_empty());
+    let r = m.call("process_cancel", json!({"callId": id})).await;
+    assert_eq!(structured(&r)["status"], "cancelled", "{r}");
+
+    // The owner's Stop button stops it too.
+    let id = long_call(&m, "slow two").await;
+    let op = h.person.commands.lock().unwrap().last().unwrap().1.clone();
+    let stopped = h.win.request("operations.stop", json!({"id": op})).await;
+    assert!(stopped.error.is_none(), "{stopped:?}");
+    let r = follow(&m, &id, 5_000).await;
+    assert_eq!(structured(&r)["status"], "cancelled", "{r}");
+    h.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_answer_and_a_dropped_connection_do_not_lose_a_long_command() {
+    let h = Rig::new("long-drop").await;
+    let m = h.listed().await;
+    // Approved just before the request would be handed over for waiting on a person: still answered in time.
+    let person = Arc::clone(&h.person);
+    let approve = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        person.decide("allowOnce");
+    });
+    let started = Instant::now();
+    let id = long_call(&m, "slow approved").await;
+    assert!(started.elapsed() < Duration::from_secs(5));
+    approve.await.unwrap();
+    // A client that gives up before the answer finds the call again.
+    let cut = tokio::time::timeout(
+        Duration::from_millis(300),
+        m.call("run_command", command("slow cut")),
+    )
+    .await;
+    assert!(cut.is_err(), "the client gave up first");
+    let r = m.call("run_command", command("slow cut")).await;
+    let second = structured(&r)["approvalId"]
+        .as_str()
+        .or(structured(&r)["callId"].as_str())
+        .map(str::to_owned);
+    assert!(second.is_some(), "{r}");
+    assert_eq!(h.person.runs("run_command"), 2);
+    h.person.released.store(true, SeqCst);
+    let r = follow(&m, &id, 5_000).await;
+    assert_eq!(structured(&r)["status"], "done", "{r}");
+    let r = follow(&m, &json!(second.unwrap()), 5_000).await;
+    assert_eq!(structured(&r)["status"], "done", "{r}");
+    assert!(h.person.cancelled.lock().unwrap().is_empty());
+    h.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancelled_request_stops_a_long_command() {
+    let h = Rig::new("long-cancel").await;
+    h.mcp().request("tools/list", json!({})).await;
+    let m = Arc::new(h.mcp().init().await);
+    h.person.decide("allowOnce");
+    let caller = Arc::clone(&m);
+    let call = tokio::spawn(async move { caller.call("run_command", command("slow")).await });
+    eventually(|| h.person.runs("run_command") == 1, "the command").await;
+    // The first call of a client has request id 2.
+    assert!(
+        m.notify("notifications/cancelled", json!({"requestId": 2}))
+            .await
+    );
+    let r = call.await.unwrap();
+    assert!(is_error(&r) && text(&r).contains("Cancelled"), "{r}");
+    assert!(!h.person.cancelled.lock().unwrap().is_empty());
+    h.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn commands_beyond_the_open_limit_or_without_wait_stay_in_their_request() {
+    let h = Rig::new("long-limit").await;
+    h.person.decide("allowOnce");
+    // A client that does not know `wait` keeps its call, with the time limit it always had.
+    let old = axum_ingress(&h, "without-wait").await;
+    let inline = tokio::spawn(async move { old.call("run_command", command("slow old")).await });
+    let m = Arc::new(h.listed().await);
+    for i in 0..8 {
+        long_call(&m, &format!("slow {i}")).await;
+    }
+    let ninth = {
+        let m = Arc::clone(&m);
+        tokio::spawn(async move { m.call("run_command", command("slow 9")).await })
+    };
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    assert!(!ninth.is_finished() && !inline.is_finished());
+    assert!(h.person.cancelled.lock().unwrap().is_empty());
+    assert!(
+        h.person
+            .commands
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(a, _)| a["command"] == "slow old" && a.get("timeoutMs").is_none())
+    );
+    h.person.released.store(true, SeqCst);
+    assert_eq!(text(&ninth.await.unwrap()), "ran run_command");
+    assert_eq!(text(&inline.await.unwrap()), "ran run_command");
+    h.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_handoff_waits_for_a_long_command_and_then_blocks_without_stopping_it() {
+    let h = Rig::new("long-handoff").await;
+    let m = h.listed().await;
+    h.person.decide("allowOnce");
+    let id = long_call(&m, "slow handoff").await;
+    let other = Client::connect(&h.dir, "wb", Arc::new(Person::default()).responder()).await;
+    other.register("/proj/b").await;
+    assert_eq!(other.activate().await.payload["result"], "waiting");
+    // The handoff deadline of the fixture passes: the lease is blocked, the command goes on.
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    let state = h.win.request("coordinator.getState", json!({})).await;
+    assert_eq!(state.payload["lease"]["state"], "blocked", "{state:?}");
+    assert!(h.person.cancelled.lock().unwrap().is_empty());
+    let r = follow(&m, &id, 10).await;
+    assert_eq!(structured(&r)["status"], "running", "{r}");
+    h.person.released.store(true, SeqCst);
+    let r = follow(&m, &id, 5_000).await;
+    assert_eq!(structured(&r)["status"], "done", "{r}");
+    other.close();
     h.end().await;
 }
 

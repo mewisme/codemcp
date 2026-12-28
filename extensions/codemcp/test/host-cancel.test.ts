@@ -15,6 +15,7 @@ const release = new Map<string, () => void>();
 CATALOG["cancel_probe"] = {
   category: "read",
   run: (_a, _c, env) => new Promise((resolve, reject) => {
+    _c.live?.(() => `output of ${env.operationId}`);
     release.set(env.operationId, () => resolve({ content: [{ type: "text", text: "done" }], structuredContent: {} }));
     _c.signal.addEventListener("abort", () => reject(new ProtocolError("Cancelled", "cancelled")), { once: true });
   }),
@@ -33,6 +34,20 @@ beforeEach(async () => {
   host = new WorkspaceHost({ identity: ID, native: { state: { state: "unavailable", reason: "r" } }, facts: FACTS, files: nodeFileAccess(), editor: fakeEditor(new Map()), memory: () => undefined, home: undefined, now: () => Date.now() });
   await call("hello", {});
   await call("lease.set", { generation: 1, workspaceIdentity: "ws" });
+});
+
+describe("host.tail", () => {
+  it("shows what a running call printed, and nothing for another generation or a finished call", async () => {
+    const tail = async (operationId: string, generation: number) => (await call("tail", { operationId, generation })).payload;
+    const a = exec("op-a");
+    await settle();
+    expect(await tail("op-a", 1)).toEqual({ tail: "output of op-a" });
+    expect(await tail("op-a", 2)).toEqual({});
+    expect(await tail("nope", 1)).toEqual({});
+    release.get("op-a")!();
+    await a;
+    expect(await tail("op-a", 1)).toEqual({});
+  });
 });
 
 describe("host.cancel", () => {

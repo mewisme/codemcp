@@ -1,4 +1,8 @@
-//! Calls that wait for a person.
+//! Calls that wait for a person, and commands that run longer than a client waits.
+//!
+//! A command or cell that still runs when its request has been open for [`crate::Config::run_inline`] is answered the same
+//! way as one that waits for a person: it keeps running under its ticket, which `wait` (action `call`) follows and
+//! `process_cancel` stops. It stays one operation of the gateway: journal, audit and the calls of its code are unchanged.
 //!
 //! MCP clients give up on a tool call after a time of their own (often a minute), which is shorter than a person needs
 //! to answer a prompt. So a call that waits for a decision is not tied to the request that made it: after a short wait
@@ -12,9 +16,9 @@
 //! * Tickets live in memory only. After a restart an id is unknown and its caller is told to check the effect.
 
 use crate::hub::now_ms;
-use crate::wait::approval_call;
+use crate::wait::{approval_call, running_call};
 use codemcp_mcp::{McpMode, is_dynamic_name};
-use codemcp_protocol::{ErrorCode, ProtocolError};
+use codemcp_protocol::{ErrorCode, ExecutionEnvelope, ProtocolError};
 use codemcp_upstream::CancellationToken;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -27,6 +31,8 @@ use tokio::sync::watch;
 const MAX_OPEN: usize = 8;
 /// How long a finished ticket can still be collected.
 const RETAIN: Duration = Duration::from_secs(600);
+/// How long a stop waits for the call to end before it answers that it is still running.
+const STOP_WAIT: Duration = Duration::from_secs(10);
 /// Bytes of finished results kept over all tickets; the oldest go first.
 const MAX_RESULT_BYTES: usize = 16 * 1024 * 1024;
 
@@ -48,6 +54,16 @@ pub(crate) struct Key {
     pub generation: i64,
 }
 
+/// Where a dispatched call runs.
+#[derive(Debug, Clone)]
+pub(crate) struct Run {
+    pub window: String,
+    pub generation: u64,
+    pub operation: String,
+    /// The deadline of the operation, ms since the epoch.
+    ends_by: u64,
+}
+
 /// What the person decides.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {
@@ -66,8 +82,10 @@ struct St {
     waited: Duration,
     /// The caller was given the id, or its request is gone: only `wait` can deliver the result now.
     detached: bool,
-    /// The call left the gateway.
-    dispatched: bool,
+    /// The call left the gateway, to here.
+    run: Option<Run>,
+    /// Its request was answered because it ran long, not because of a person: `wait` follows it with action `call`.
+    long: bool,
     expired: bool,
     collected: bool,
     outcome: Option<Result<Value, ProtocolError>>,
@@ -86,6 +104,7 @@ pub(crate) struct Ticket {
     session: Option<String>,
     request_id: String,
     expires_ms: AtomicU64,
+    created: Instant,
     st: Mutex<St>,
     changed: watch::Sender<()>,
     /// Stops the call; the stop tokens of all it does descend from it.
@@ -133,14 +152,45 @@ impl Ticket {
     }
 
     /// The call left the gateway.
-    pub fn dispatched(&self) {
-        self.st().dispatched = true;
+    pub fn dispatched(&self, env: &ExecutionEnvelope) {
+        self.st().run = Some(Run {
+            window: env.window_instance_id.clone(),
+            generation: env.activation_generation,
+            operation: env.operation_id.clone(),
+            ends_by: env.deadline_unix_ms,
+        });
+        self.changed.send_replace(());
+    }
+
+    /// Where the call runs, while it does.
+    pub fn running(&self) -> Option<Run> {
+        let s = self.st();
+        s.outcome.is_none().then(|| s.run.clone()).flatten()
+    }
+
+    /// Resolves once the call runs and its request is `after` old.
+    pub async fn ran_over(&self, after: Duration) {
+        tokio::time::sleep(after.saturating_sub(self.created.elapsed())).await;
+        let mut rx = self.changed.subscribe();
+        loop {
+            rx.borrow_and_update();
+            if self.st().run.is_some() {
+                return;
+            }
+            // The sender lives in `self`, so this cannot fail.
+            let _ = rx.changed().await;
+        }
+    }
+
+    /// The request is answered because the call ran long.
+    pub fn mark_long(&self) {
+        self.st().long = true;
     }
 
     /// Whether the call goes on without its request: it was put in front of a person, or it runs.
     pub fn outlives_request(&self) -> bool {
         let s = self.st();
-        s.dispatched || s.waiting > 0 || s.waited > Duration::ZERO
+        s.run.is_some() || s.waiting > 0 || s.waited > Duration::ZERO
     }
 
     /// Takes the outcome of a call that ended inside its request.
@@ -220,23 +270,55 @@ impl Ticket {
     }
 
     fn view(&self) -> Value {
-        json!({
-            "approvalId": self.id,
-            "kind": match self.kind { Kind::Tool => "tool", Kind::Rebind => "workspace" },
-            "tool": self.tool,
-            "status": self.state(),
-            "expiresAt": self.expires_ms.load(Ordering::Relaxed),
-        })
+        let status = self.state();
+        let s = self.st();
+        if !s.long {
+            return json!({
+                "approvalId": self.id,
+                "kind": match self.kind { Kind::Tool => "tool", Kind::Rebind => "workspace" },
+                "tool": self.tool,
+                "status": status,
+                "expiresAt": self.expires_ms.load(Ordering::Relaxed),
+            });
+        }
+        let mut v = json!({"callId": self.id, "tool": self.tool, "status": status});
+        if let (None, Some(run)) = (&s.outcome, &s.run) {
+            v["elapsedMs"] =
+                json!(u64::try_from(self.created.elapsed().as_millis()).unwrap_or(u64::MAX));
+            v["endsBy"] = json!(run.ends_by);
+        }
+        v
+    }
+
+    /// The `wait` call that follows this ticket.
+    fn next(&self, mode: McpMode) -> Value {
+        if self.st().long {
+            running_call(mode, &self.id)
+        } else {
+            approval_call(mode, &self.id)
+        }
+    }
+
+    /// The answer to a request whose call ran long: it was not stopped, and this is how to get its result.
+    pub fn running_answer(&self, mode: McpMode) -> Value {
+        let next = self.next(mode);
+        let text = format!(
+            "`{tool}` is still running; it was not stopped. Next: {call}, and again while its status is \"running\". Do not repeat the original call. To stop it: `process_cancel` with its `callId`.",
+            tool = self.tool,
+            call = spelled(&next),
+        );
+        let mut v = self.view();
+        if v["status"] == "pending" {
+            v["status"] = json!("pending_approval");
+        }
+        v["next"] = next;
+        json!({"content": [{"type": "text", "text": text}], "structuredContent": v})
     }
 
     /// The answer to the request that made the call: it is not finished, and this is how to get its result.
     pub fn pending_answer(&self, mode: McpMode) -> Value {
-        let next = approval_call(mode, &self.id);
-        let call = format!(
-            "call {} with {}",
-            next["tool"].as_str().unwrap_or_default(),
-            next["arguments"]
-        );
+        let next = self.next(mode);
+        let call = spelled(&next);
         let state = self.state();
         let text = match self.kind {
             // Only a repeated call gets here: it finds the first one, which waits for nobody (any more).
@@ -268,6 +350,7 @@ impl Ticket {
     fn answer(&self, mode: McpMode) -> Value {
         let mut view = self.view();
         let status = view["status"].as_str().unwrap_or_default().to_owned();
+        let next = self.next(mode);
         let tool = &self.tool;
         let mut s = self.st();
         s.collected = s.outcome.is_some();
@@ -275,7 +358,7 @@ impl Ticket {
         let mut failed = false;
         let content = match &s.outcome {
             None => {
-                view["next"] = approval_call(mode, &self.id);
+                view["next"] = next;
                 vec![line(if status == "pending" {
                     "Still waiting for the owner. Make this same call again.".to_owned()
                 } else {
@@ -324,6 +407,15 @@ impl Ticket {
     }
 }
 
+/// A `next` call, in words.
+fn spelled(next: &Value) -> String {
+    format!(
+        "call {} with {}",
+        next["tool"].as_str().unwrap_or_default(),
+        next["arguments"]
+    )
+}
+
 /// A new ticket's call.
 pub(crate) struct NewTicket<'a> {
     pub owner: Owner,
@@ -367,6 +459,7 @@ impl Tickets {
             session: n.session,
             request_id: n.request_id,
             expires_ms: AtomicU64::new(n.expires_ms),
+            created: Instant::now(),
             st: Mutex::new(St::default()),
             changed: watch::Sender::new(()),
             cancel: CancellationToken::new(),
@@ -489,6 +582,39 @@ impl Tickets {
         }
     }
 
+    /// The ticket `id` of `owner` that runs on without its request.
+    fn find(&self, owner: &Owner, id: &str) -> Result<Arc<Ticket>, ProtocolError> {
+        self.map()
+            .get(id)
+            .filter(|t| t.owner == *owner && t.st().detached)
+            .cloned()
+            .ok_or_else(|| {
+                ProtocolError::new(
+                    ErrorCode::InvalidRequest,
+                    "unknown approval or call: it was collected long ago, the gateway restarted, or it is not yours. Check whether the action took effect before repeating it",
+                )
+            })
+    }
+
+    /// Where the call of ticket `id` of `owner` runs, while it does.
+    pub fn running(&self, owner: &Owner, id: &str) -> Option<Run> {
+        self.find(owner, id).ok()?.running()
+    }
+
+    /// Stops the call of ticket `id` and waits a moment for its end.
+    pub async fn stop(
+        &self,
+        owner: &Owner,
+        id: &str,
+        mode: McpMode,
+    ) -> Result<Value, ProtocolError> {
+        self.prune();
+        let ticket = self.find(owner, id)?;
+        ticket.cancel.cancel();
+        ticket.settled(STOP_WAIT).await;
+        Ok(ticket.answer(mode))
+    }
+
     /// Waits for ticket `id`, at most `limit`; without an id lists the caller's.
     pub async fn wait(
         &self,
@@ -515,7 +641,10 @@ impl Tickets {
                     .map(|v| {
                         format!(
                             "{} {}: {}",
-                            v["approvalId"].as_str().unwrap_or_default(),
+                            v["approvalId"]
+                                .as_str()
+                                .or(v["callId"].as_str())
+                                .unwrap_or_default(),
                             v["tool"].as_str().unwrap_or_default(),
                             v["status"].as_str().unwrap_or_default()
                         )
@@ -528,17 +657,7 @@ impl Tickets {
                 "structuredContent": {"approvals": views},
             }));
         };
-        let ticket = self
-            .map()
-            .get(id)
-            .filter(|t| t.owner == *owner && t.st().detached)
-            .cloned()
-            .ok_or_else(|| {
-                ProtocolError::new(
-                    ErrorCode::InvalidRequest,
-                    "unknown approval: it was collected long ago, the gateway restarted, or it is not yours. Check whether the action took effect before repeating it",
-                )
-            })?;
+        let ticket = self.find(owner, id)?;
         ticket.settled(limit).await;
         Ok(ticket.answer(mode))
     }

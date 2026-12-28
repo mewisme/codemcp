@@ -8,7 +8,7 @@ import { page, resourceList, resourceRead, moreFooter } from "./resources.js";
 import { astGrammarInstall, astGrammars, type GrammarFetch } from "./grammars.js";
 import { astSearch, notAllSearched, outlineOf, type AstApi } from "./ast.js";
 import { debugAdopt, debugBreakpointAdd, debugBreakpointRemove, debugBreakpoints, debugControl, debugEvaluate, debugInspect, debugLaunch, debugSessions, type DebugRegistry } from "./debug.js";
-import { shellBackendOf, processCancel, processList, processOutput, processStart, processStatus, testCancel, testDiscover, testFailures, testRun, testStatus } from "./exec-tools.js";
+import { TAIL_CHARS, lastOutput, shellBackendOf, processCancel, processList, processOutput, processStart, processStatus, testCancel, testDiscover, testFailures, testRun, testStatus } from "./exec-tools.js";
 import { operationsEnd, operationsSnapshot, operationsStop } from "./operations.js";
 import type { ProcessSupervisor } from "./processes.js";
 import { CHANGED_ON_SAVE, astRewrite, editApply, editLines, lspRename, resultRevision, snapshot, type EditApi, type ProposalStore } from "./edit.js";
@@ -82,6 +82,8 @@ export interface ToolCtx {
   reviews: ReviewStore;
   /** Absolute path of the gateway binary that serves `--shell-worker`; undefined disables the embedded shell. */
   shellWorker?: string | undefined;
+  /** Says where the last output of this call is read while it runs; the gateway asks when it answers before the end. */
+  live?: ((tail: () => string) => void) | undefined;
   /** Persistent embedded shell sessions of this host; undefined disables `session`. */
   shellSessions?: ShellSessionStore | undefined;
   /** Complete outputs of long runs, kept privately for paged reads; undefined when the host has no private storage. */
@@ -439,9 +441,11 @@ async function runCommandTool(a: Args, c: ToolCtx, env: ExecutionEnvelope): Prom
       : runCommand(o);
   let killed: Termination | undefined;
   const spill = c.artifacts?.writer(env, "command", mode === "raw" ? undefined : MIN_OPTIMIZE_BYTES);
+  let recent = "";
+  c.live?.(() => lastOutput(recent));
   const remaining = Math.max(1000, env.deadlineUnixMs - Date.now() - 2000);
   try {
-    const r = await run({ command, cwd, backend, fallback, ...(c.shellWorker ? { workerBinary: c.shellWorker } : {}), timeoutMs: Math.min(num(a, "timeoutMs", 120_000), remaining), signal: c.signal, onTermination: (t) => { killed = t; }, onData: (chunk, stream) => { log.write(stream, chunk); spill?.write(chunk); sink.write(chunk); } });
+    const r = await run({ command, cwd, backend, fallback, ...(c.shellWorker ? { workerBinary: c.shellWorker } : {}), timeoutMs: Math.min(num(a, "timeoutMs", 120_000), remaining), signal: c.signal, onTermination: (t) => { killed = t; }, onData: (chunk, stream) => { log.write(stream, chunk); spill?.write(chunk); sink.write(chunk); recent += chunk; if (recent.length > 2 * TAIL_CHARS) recent = lastOutput(recent); } });
     log.end(r.timedOut ? "timed out" : r.exitCode === null ? `terminated by ${r.signal ?? "signal"}` : `exit code ${r.exitCode}`);
     await spill?.end();
     const artifact = spill?.describe();

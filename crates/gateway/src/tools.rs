@@ -498,7 +498,7 @@ fn catalogue() -> Vec<ToolDef> {
             name: "process_cancel".into(),
             title: "Cancel process".into(),
             description: doc("process_cancel").into(),
-            input_schema: json!({"type": "object", "properties": {"processId": {"type": "string", "minLength": 1, "maxLength": 128}}, "required": ["processId"], "additionalProperties": false}),
+            input_schema: json!({"type": "object", "properties": {"processId": {"type": "string", "minLength": 1, "maxLength": 128, "description": "A process of `process_start`."}, "callId": {"type": "string", "minLength": 1, "maxLength": 64, "description": "Instead of `processId`: a call of yours that returned status `running`."}}, "required": [], "additionalProperties": false}),
             category: Category::Control,
         },
         ToolDef {

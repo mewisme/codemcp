@@ -29,6 +29,14 @@ export function shellBackendOf(a: Args, workerAvailable: boolean): { backend: "n
   return workerAvailable ? { backend: "embedded", fallback: false } : { backend: "native", fallback: true };
 }
 
+/** How much of the last output a call that is still running shows. */
+export const TAIL_CHARS = 4000;
+
+/** The end of `output`, never cut inside a character. */
+export function lastOutput(output: string): string {
+  return output.length <= TAIL_CHARS ? output : output.slice(charBoundary(output, output.length - TAIL_CHARS));
+}
+
 const DEFAULT_TIMEOUT_MS = 120_000;
 const MAX_WAIT_MS = 10 * 60_000;
 
@@ -236,6 +244,7 @@ export async function testRun(a: Args, c: ToolCtx, env: ExecutionEnvelope): Prom
   if (typeof a["maxOutputTokens"] === "number") meta["maxOutputTokens"] = a["maxOutputTokens"];
   const r = await start(a, c, env, "test", meta);
   if (a["wait"] === false) return result({ runId: r.id, state: "running" }, `Started test run ${r.id}. Poll test_status.`);
+  c.live?.(() => lastOutput(r.output));
   const budget = Math.min(MAX_WAIT_MS, Math.max(1000, env.deadlineUnixMs - Date.now() - 3000));
   await supervisor(c).finished(env, r.id, budget);
   return describeRun(c, env, r);
