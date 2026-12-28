@@ -49,7 +49,7 @@ Kernel Python/Bun duy trì trạng thái phía sau `execute` được mô tả t
 | Thành phần | Yêu cầu |
 | --- | --- |
 | Editor | Visual Studio Code **1.82.0 trở lên**, Stable hoặc Insiders |
-| Gói nền tảng | `win32-x64`, `linux-x64`, `darwin-arm64` (Apple Silicon). Các target khác chưa được build |
+| Gói nền tảng | `win32-x64`, `linux-x64`, `linux-arm64`, `darwin-arm64` (Apple Silicon) và `darwin-x64` (Intel). Các target khác chưa được build |
 | Máy remote | Cài gói dành cho **nền tảng remote**. Remote - WSL có kiểm thử; SSH và Dev Container cùng cơ chế nhưng chưa được kiểm thử đầy đủ ([tương thích](development/compatibility.md)) |
 | Build từ source | Node 22+, pnpm, Rust 1.101.0, CMake ([build và test](development/building-and-testing.md)) |
 
@@ -107,7 +107,7 @@ Mọi cuộc gọi đều đi qua gateway để kiểm tra rate limit, ràng bu�
 
 - Lượt chạy subagent nằm trong bộ nhớ: gateway khởi động lại thì quên chúng cùng kết quả ([Subagent](guides/subagent.md)).
 - Gateway và workspace active có phạm vi **mỗi host**: cửa sổ local và cửa sổ WSL có thể thuộc hai host khác nhau.
-- Các gói VSIX chưa được ký mã. macOS (Apple Silicon) chỉ được kiểm thử trên runner CI; Remote - SSH và Dev Container chưa được kiểm thử.
+- Các gói VSIX chưa được ký mã. macOS và Linux arm64 chỉ được kiểm thử trên runner CI; Remote - SSH và Dev Container chưa được kiểm thử.
 - OpenAI Tunnel đã được kiểm thử với control-plane giả lập; Named Tunnel với Cloudflare Edge giả lập ([khả năng tương thích](development/compatibility.md)).
 
 ## Đóng góp, bảo mật và giấy phép

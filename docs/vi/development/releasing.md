@@ -27,11 +27,11 @@ Tag là version thêm tiền tố `v`. Tag đuôi `-legacy` thuộc sản phẩm
 - Không có run `ci` green ở đúng commit (hoặc ancestor green gần nhất chỉ khác file CI bỏ qua như `CHANGELOG.md`, community files, issue templates, `CODEOWNERS`);
 - Các blocker còn lại chưa được owner sign-off. **CI green không tự miễn trừ blocker.**
 
-Workflow build và smoke-test `win32-x64`, `linux-x64`, `darwin-arm64` trên OS runner riêng. Lint/typecheck/test suites không chạy lặp lại trong release vì preflight yêu cầu CI green trước. Sau đó tổng hợp artifact, kiểm tra VSIX/release set, tạo `SHA256SUMS.txt`, `SBOM.cdx.json`, `release-manifest.json`, `RELEASE_NOTES.md`.
+Workflow build và smoke-test `win32-x64`, `linux-x64`, `linux-arm64`, `darwin-arm64`, `darwin-x64` trên OS runner riêng. Lint/typecheck/test suites không chạy lặp lại trong release vì preflight yêu cầu CI green trước. Sau đó tổng hợp artifact, kiểm tra VSIX/release set, tạo `SHA256SUMS.txt`, `SBOM.cdx.json`, `release-manifest.json`, `RELEASE_NOTES.md`.
 
 **GitHub Environment `marketplace-production` phải được bảo vệ** bằng reviewer và environment variable `CODEMCP_RELEASE_ENABLED=true`; thiếu điều kiện sẽ không publish.
 
-Hai job `publish-microsoft` và `publish-open-vsx` gửi **cùng các file VSIX đã xác minh**, mỗi registry một job; mỗi job cần một lần phê duyệt của environment. Chỉ khi **cả hai** thành công mới tạo GitHub Release chứa VSIX `win32-x64`, `linux-x64`, `darwin-arm64`, checksum, SBOM và manifest. Nếu một registry thất bại, workflow fail và không giả vờ tạo release hoàn tất. Publish đa registry không phải giao dịch nguyên tử, nên có thể chỉ thành công một nơi; khi đó [chạy lại job bị lỗi](#phục-hồi-khi-release-lỗi).
+Hai job `publish-microsoft` và `publish-open-vsx` gửi **cùng các file VSIX đã xác minh**, mỗi registry một job; mỗi job cần một lần phê duyệt của environment. Chỉ khi **cả hai** thành công mới tạo GitHub Release chứa VSIX của cả năm target, checksum, SBOM và manifest. Nếu một registry thất bại, workflow fail và không giả vờ tạo release hoàn tất. Publish đa registry không phải giao dịch nguyên tử, nên có thể chỉ thành công một nơi; khi đó [chạy lại job bị lỗi](#phục-hồi-khi-release-lỗi).
 
 ## Publish: cả hai store dùng OIDC
 
@@ -77,7 +77,7 @@ pnpm verify:vsix
 node scripts/verify-release-set.mjs dist-vsix win32-x64
 ```
 
-`verify-release-set` không kèm target đòi đủ VSIX `win32-x64`, `linux-x64` và `darwin-arm64`. Ví dụ Windows-only chỉ để kiểm tra local, không tương đương approval publish. Test Linux và macOS chỉ chạy trên GitHub CI; không dựa vào WSL local. Cần đảm bảo changelog hiện tại đã được đánh dấu release trước khi tag.
+`verify-release-set` không kèm target đòi đủ VSIX của cả năm target. Ví dụ Windows-only chỉ để kiểm tra local, không tương đương approval publish. Test Linux và macOS chỉ chạy trên GitHub CI; không dựa vào WSL local. Cần đảm bảo changelog hiện tại đã được đánh dấu release trước khi tag.
 
 `release.yml` chỉ trigger bởi tag. Validate bằng lệnh local và branch CI.
 

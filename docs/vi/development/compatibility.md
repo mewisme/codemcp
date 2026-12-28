@@ -14,8 +14,8 @@ CodeMCP hỗ trợ **Microsoft Visual Studio Code** Stable/Insiders; chưa kiể
 | Remote - WSL (Debian Linux x64) Stable/Insiders | `integration-tests/run-remote.mjs`; cài gói Linux phía remote, gateway và native module hoạt động. Chưa test browser qua remote host |
 | Linux x64 editor local | Rust/TS suites; Linux CI chạy host suite bằng virtual display |
 | Remote - SSH, Dev Containers, Codespaces | Chưa test; WSL chỉ xác minh tách UI/workspace, không chứng minh SSH network |
-| macOS arm64 | Có gói; CI chạy test Rust, TypeScript, host suite và smoke cài sạch trên runner macOS arm64. Chưa thử trên máy desktop thật |
-| macOS x64, Windows arm64, Linux arm64 | Không build gói |
+| macOS arm64 và x64, Linux arm64 | Có gói; CI chạy test Rust, TypeScript, host suite và smoke cài sạch trên runner của từng loại. Chưa thử trên máy desktop thật |
+| Windows arm64, Alpine (musl), ARM 32-bit | Không build gói |
 | VS Code < 1.82 | Không hỗ trợ; `engines.vscode` chặn cài |
 
 ## Gói phát hành
@@ -24,12 +24,12 @@ CodeMCP hỗ trợ **Microsoft Visual Studio Code** Stable/Insiders; chưa kiể
 | --- | --- |
 | `codemcp-<version>-win32-x64.vsix` | `verify-vsix` (single extension, integrity, thông báo giấy phép, yêu cầu hệ thống, không developer paths/credentials), smoke cài sạch không Rust trên PATH, host suites |
 | `codemcp-<version>-linux-x64.vsix` | `verify-vsix`; cài lên VS Code Server trong WSL |
-| `codemcp-<version>-darwin-arm64.vsix` | `verify-vsix`; smoke và host test trên runner macOS arm64 |
+| `codemcp-<version>-linux-arm64.vsix`, `-darwin-arm64.vsix`, `-darwin-x64.vsix` | `verify-vsix`; smoke và host test trên runner của nền tảng đó |
 
 Binary cần gì từ máy (`verify-vsix` kiểm tra trên chính binary):
 
 - **Windows x64:** không cần gì ngoài Windows. C runtime được link tĩnh nên không cần Visual C++ Redistributable.
-- **Linux x64:** glibc 2.17 trở lên. Không hỗ trợ bản phân phối dùng musl như Alpine.
+- **Linux x64 và arm64:** glibc 2.17 trở lên. Không hỗ trợ bản phân phối dùng musl như Alpine.
 
 VSIX chưa được ký mã; kiểm tra toàn vẹn qua `SHA256SUMS.txt` và CycloneDX SBOM đặt bên cạnh ([phát hành](releasing.md)). Trang cài đặt công khai: [VS Marketplace](https://marketplace.visualstudio.com/items?itemName=mewisme.codemcp), [Open VSX](https://open-vsx.org/extension/mewisme/codemcp).
 

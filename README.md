@@ -50,7 +50,7 @@ Persistent Python and Bun kernels behind `execute` are described in [Execute](do
 | | |
 | --- | --- |
 | Editor | Visual Studio Code **1.82.0 or newer** (Stable or Insiders) |
-| Platform packages | `win32-x64`, `linux-x64` and `darwin-arm64` (Apple silicon). Other targets are not built |
+| Platform packages | `win32-x64`, `linux-x64`, `linux-arm64`, `darwin-arm64` (Apple silicon) and `darwin-x64` (Intel). Other targets are not built |
 | Remote hosts | The package for the remote platform is installed on the remote host. Remote - WSL is tested; SSH and Dev Containers use the same mechanism but are not tested ([compatibility](docs/development/compatibility.md)) |
 | Building from source | Node 22+, pnpm, Rust 1.101.0 and CMake ([building and testing](docs/development/building-and-testing.md)) |
 
@@ -112,7 +112,7 @@ The documentation index is [English](docs/README.md) · [Tiếng Việt](docs/vi
 
 - Subagent runs are kept in memory: a gateway restart forgets them and their results ([Subagent](docs/guides/subagent.md)).
 - The gateway and the single active workspace are per host machine: a local window and a WSL window each have their own.
-- Packages are unsigned. macOS (Apple silicon) is tested only on a CI runner; Remote - SSH and Dev Containers were not tested.
+- Packages are unsigned. macOS and Linux arm64 are tested only on CI runners; Remote - SSH and Dev Containers were not tested.
 - The OpenAI tunnel was verified against a local control-plane double, and a Named Tunnel against a mock Cloudflare Edge
   ([compatibility](docs/development/compatibility.md)).
 

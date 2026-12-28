@@ -20,8 +20,8 @@ their own.
 | Remote - WSL (Debian, linux-x64 workspace host), Stable and Insiders | `integration-tests/run-remote.mjs`: the Linux package installed on the remote side; one extension, gateway and native module answer. Browser tools through a remote host are not tested |
 | Linux x64 as a local editor | Rust and TypeScript suites pass; the CI Linux job runs the host suites under a virtual display |
 | Remote - SSH, Dev Containers, Codespaces | not tested (the Remote - WSL runs show the UI and workspace split, not SSH network behavior) |
-| macOS arm64 | the package is built; CI runs the Rust, TypeScript and host suites and a clean-install smoke on a macOS arm64 runner. Not tried on a real desktop |
-| macOS x64, Windows arm64, Linux arm64 | no package is built |
+| macOS arm64 and x64, Linux arm64 | the packages are built; CI runs the Rust, TypeScript and host suites and a clean-install smoke on a runner of each. Not tried on a real desktop |
+| Windows arm64, Alpine (musl), 32-bit ARM | no package is built |
 | VS Code older than 1.82 | not supported; `engines.vscode` prevents installation |
 
 ## Packages
@@ -30,12 +30,12 @@ their own.
 | --- | --- |
 | `codemcp-<version>-win32-x64.vsix` | `verify-vsix` (single extension, integrity record, licence notices, system requirements, no developer paths or credentials, no excluded backend), clean-install smoke without a Rust toolchain on `PATH`, host suites |
 | `codemcp-<version>-linux-x64.vsix` | `verify-vsix`; installed into the VS Code server in WSL |
-| `codemcp-<version>-darwin-arm64.vsix` | `verify-vsix`; clean-install smoke and host tests on a macOS arm64 runner |
+| `codemcp-<version>-linux-arm64.vsix`, `-darwin-arm64.vsix`, `-darwin-x64.vsix` | `verify-vsix`; clean-install smoke and host tests on a runner of that platform |
 
 What the binaries need from the machine (checked by `verify-vsix` on the binaries themselves):
 
 - **Windows x64:** nothing beyond Windows. The C runtime is linked in, so the Visual C++ Redistributable is not required.
-- **Linux x64:** glibc 2.17 or newer. musl distributions such as Alpine are not supported.
+- **Linux x64 and arm64:** glibc 2.17 or newer. musl distributions such as Alpine are not supported.
 
 Packages are unsigned. Integrity is by SHA-256 (`SHA256SUMS.txt`) and the CycloneDX SBOM next to them ([releasing](releasing.md)).
 

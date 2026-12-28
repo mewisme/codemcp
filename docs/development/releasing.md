@@ -19,9 +19,9 @@ The tag is the version with a `v` prefix. Tags ending in `-legacy` belong to the
 
 `.github/workflows/release.yml` handles both marketplaces and GitHub Releases. It runs **only** on a pushed `vX.Y.Z` tag. It rejects a tag if its commit is not reachable from the default branch, if project versions disagree, if the release notes are still marked unreleased, or if the exact commit has no successful `ci` push run (or a nearest green ancestor differing only in paths that `ci` ignores: `CHANGELOG.md`, community files, `.github` issue templates and `CODEOWNERS`). Existing release blockers must be signed off by the owner; passing CI alone does not waive them.
 
-The workflow builds and smoke-tests the supported `win32-x64`, `linux-x64` and `darwin-arm64` packages in separate OS runners (lint, typecheck and the test suites are not repeated: preflight requires them green in `ci` at the tagged commit), aggregates the artifacts, reruns VSIX and release-set verification, then generates `SHA256SUMS.txt`, `SBOM.cdx.json`, `release-manifest.json` and `RELEASE_NOTES.md`. A protected `marketplace-production` GitHub Environment gates publication. The environment MUST have a reviewer and an explicit environment variable `CODEMCP_RELEASE_ENABLED=true`; otherwise publication aborts.
+The workflow builds and smoke-tests the supported `win32-x64`, `linux-x64`, `linux-arm64`, `darwin-arm64` and `darwin-x64` packages in separate OS runners (lint, typecheck and the test suites are not repeated: preflight requires them green in `ci` at the tagged commit), aggregates the artifacts, reruns VSIX and release-set verification, then generates `SHA256SUMS.txt`, `SBOM.cdx.json`, `release-manifest.json` and `RELEASE_NOTES.md`. A protected `marketplace-production` GitHub Environment gates publication. The environment MUST have a reviewer and an explicit environment variable `CODEMCP_RELEASE_ENABLED=true`; otherwise publication aborts.
 
-Two jobs, `publish-microsoft` and `publish-open-vsx`, upload the SAME verified VSIX files, one job per registry; each needs the approval of the environment. If both succeed, the GitHub Release contains the `win32-x64`, `linux-x64` and `darwin-arm64` VSIX files, checksums, SBOM and release manifest. If either marketplace fails, the workflow fails and does NOT publish a successful GitHub Release. Because publication spans independent registries, partial success is possible; [run the failed job again](#failure-recovery).
+Two jobs, `publish-microsoft` and `publish-open-vsx`, upload the SAME verified VSIX files, one job per registry; each needs the approval of the environment. If both succeed, the GitHub Release contains the VSIX files of all five targets, checksums, SBOM and release manifest. If either marketplace fails, the workflow fails and does NOT publish a successful GitHub Release. Because publication spans independent registries, partial success is possible; [run the failed job again](#failure-recovery).
 
 ## Publishing: both stores use OIDC
 
@@ -70,7 +70,7 @@ pnpm verify:vsix
 node scripts/verify-release-set.mjs dist-vsix win32-x64
 ```
 
-`verify-release-set` without targets requires the `win32-x64`, `linux-x64` and `darwin-arm64` VSIX files. The Windows-only invocation above is for local validation, not a publish approval. Linux and macOS tests run in GitHub CI only; do not rely on local WSL.
+`verify-release-set` without targets requires the VSIX files of all five targets. The Windows-only invocation above is for local validation, not a publish approval. Linux and macOS tests run in GitHub CI only; do not rely on local WSL.
 
 `release.yml` is tag-triggered only. Dry validation is through local commands and the existing branch CI.
 

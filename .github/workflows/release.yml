@@ -86,8 +86,12 @@ jobs:
             target: win32-x64
           - os: ubuntu-latest
             target: linux-x64
+          - os: ubuntu-24.04-arm
+            target: linux-arm64
           - os: macos-latest
             target: darwin-arm64
+          - os: macos-15-intel
+            target: darwin-x64
     permissions:
       contents: read
     steps:
@@ -173,7 +177,9 @@ jobs:
           mkdir -p dist-vsix
           gh run download "$GITHUB_RUN_ID" -n release-vsix-win32-x64 -D dist-vsix
           gh run download "$GITHUB_RUN_ID" -n release-vsix-linux-x64 -D dist-vsix
+          gh run download "$GITHUB_RUN_ID" -n release-vsix-linux-arm64 -D dist-vsix
           gh run download "$GITHUB_RUN_ID" -n release-vsix-darwin-arm64 -D dist-vsix
+          gh run download "$GITHUB_RUN_ID" -n release-vsix-darwin-x64 -D dist-vsix
       - run: pnpm run verify:vsix
       - run: node scripts/verify-release-set.mjs
       - name: Aggregate checksums, SBOM, manifest and release notes

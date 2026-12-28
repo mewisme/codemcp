@@ -157,7 +157,7 @@ Các cấu hình khác ở Control Center và VS Code Settings → CodeMCP.
 ## Yêu cầu
 
 - VS Code 1.82+ (Stable/Insiders).
-- Gói `win32-x64`, `linux-x64`, `darwin-arm64`. Remote window cần gói cho nền tảng remote; WSL có kiểm thử.
+- Gói `win32-x64`, `linux-x64`, `linux-arm64`, `darwin-arm64` (Apple Silicon), `darwin-x64` (Intel). Remote window cần gói cho nền tảng remote; WSL có kiểm thử.
 - Python và Bun tùy chọn cho `execute` (Bun, và Python khi máy chưa có, được tải vào extension storage).
 - Hỗ trợ giao diện English/Tiếng Việt; setting `codemcp.language` có thể ghi đè ngôn ngữ editor.
 

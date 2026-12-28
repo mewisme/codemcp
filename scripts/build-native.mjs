@@ -33,10 +33,14 @@ const cargo = ["build", "--locked", ...(debug ? [] : ["--release"]), ...staticCr
 
 // PyPA's manylinux2014: glibc 2.17 with GCC 10. Pinned by digest; after changing it, change the cache key of the release build in
 // .github/workflows too, or objects compiled in the old image are linked into the new build.
-const LINUX_IMAGE = "quay.io/pypa/manylinux2014_x86_64@sha256:f81113e126974508e12937930bb5a5bcee46584068c63bad39b0c2f55b9ed302"; // 2026.12.26-1
+const LINUX_IMAGES = {
+  x64: "quay.io/pypa/manylinux2014_x86_64@sha256:f81113e126974508e12937930bb5a5bcee46584068c63bad39b0c2f55b9ed302", // 2026.12.26-1
+  arm64: "quay.io/pypa/manylinux2014_aarch64@sha256:e4d7d26b1d37a6b0d7a81375578c40f30caeed714f4c4e4ef0d2bce2468dc8db", // 2026.12.26-1
+};
 /** Runs cargo in the image with this machine's toolchain, registry, sources and target directory at their own paths. */
 function runInContainer(args) {
-  if (process.arch !== "x64") throw new Error(`no build image is chosen for linux-${process.arch}`);
+  const image = LINUX_IMAGES[process.arch];
+  if (!image) throw new Error(`no build image is chosen for linux-${process.arch}`);
   const sysroot = realpathSync(execFileSync("rustc", ["--print", "sysroot"], { cwd: root, encoding: "utf8" }).trim());
   // Docker would create a missing directory itself, as root.
   const directory = (p) => { mkdirSync(p, { recursive: true }); return realpathSync(p); };
@@ -45,7 +49,7 @@ function runInContainer(args) {
   const mounts = [root, meta.target_directory, cargoHome, `${sysroot}:${sysroot}:ro`].flatMap((m) => ["-v", m.includes(":") ? m : `${m}:${m}`]);
   // By name, so that no value is written to the command line.
   const names = Object.keys(env).filter((k) => /^(CARGO_|CODEMCP_)/.test(k) && k !== "CARGO_HOME" || k === "CFLAGS" || k === "CXXFLAGS");
-  run("docker", ["run", "--rm", "--user", `${process.getuid()}:${process.getgid()}`, ...mounts, ...names.flatMap((k) => ["-e", k]), "-e", "HOME=/tmp", "-e", `CARGO_HOME=${cargoHome}`, "-w", root, LINUX_IMAGE, "bash", "-c", 'PATH="$0/bin:$PATH" exec cargo "$@"', sysroot, ...args], { env });
+  run("docker", ["run", "--rm", "--user", `${process.getuid()}:${process.getgid()}`, ...mounts, ...names.flatMap((k) => ["-e", k]), "-e", "HOME=/tmp", "-e", `CARGO_HOME=${cargoHome}`, "-w", root, image, "bash", "-c", 'PATH="$0/bin:$PATH" exec cargo "$@"', sysroot, ...args], { env });
 }
 if (container) runInContainer(cargo);
 else run("cargo", cargo, { env });
