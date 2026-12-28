@@ -47,10 +47,11 @@ Plan mode (`plan_mode_enter`) giới hạn đúng một session MCP chính: ch�
 | --- | --- | --- |
 | Arbitrary code | `execute` thuộc `execute`, chạy với quyền user, không sandbox. Prompt hiển thị **toàn code**, nếu không hiển thị đủ → refuse. Filter env chỉ giảm lộ bí mật vô ý | [Eval](../reference/eval.md), gateway/eval tests |
 | Kernel của caller khác | Kernel bind workspace identity/activation/principal/root/runtime/session; session lạ như missing, kill tree khi activation kết thúc | `eval-manager.test.ts` |
-| Bun supply chain | Bun là chương trình duy nhất CodeMCP tự tải: release chính thức `oven-sh/bun` từ GitHub HTTPS, file/format/smoke check từ code, SHA-256 GitHub khớp **trước** atomic install; không digest → không cài. Đây không phải chữ ký publisher. Private storage, không đóng VSIX/project, extraction giới hạn và từ chối symlink/path escape, lỗi giữ bản cũ | `assets-*.test.ts` |
-| Tắt tự tải | `codemcp.assets.autoDownload` tắt auto download; `codemcp.eval.bun.enabled` tắt kernel/download, channel `installed` không truy cập mạng | `assets-config.test.ts`, `runtimes.test.ts` |
+| Chương trình tải về | CodeMCP tải ba chương trình, chạy nền sau khi khởi động trừ khi bạn tắt, mỗi chương trình từ release của một repository GitHub cố định trong code: **Bun** từ `oven-sh/bun`; trình duyệt **Camoufox** từ `mewisme/camoucat-mirror`, bản sao các file release của nhà phát hành `daijro/camoucat`; và **Python** từ `astral-sh/python-build-standalone`, chỉ khi máy không có Python dùng được và bạn không cấu hình interpreter. Cả ba được kiểm tra như nhau: chỉ HTTPS tới host của GitHub; tên file được chấp nhận, bố cục archive và lần chạy thử đều do code quy định, không lấy từ mạng; chỉ cài khi SHA-256 do GitHub công bố khớp với hash của dữ liệu tải về (không có digest → không cài). Điều này chứng minh dữ liệu đúng là bản GitHub cung cấp, **không phải** chữ ký của nhà phát hành. Lưu ở private storage, không nằm trong VSIX hay project; giải nén có giới hạn, từ chối thoát đường dẫn và link (trừ symbolic link của archive Python trỏ vào chính bên trong nó); kiểm tra lỗi thì giữ bản cũ | `assets-*.test.ts` |
+| Grammar tải về | `ast_grammar_install` (category `network`) tải một grammar WebAssembly từ release của `stencil-hq/wasm-grammars` khi client gọi; kích thước và SHA-256 được ghim trong extension. Tắt bằng `codemcp.ast.downloadGrammars` | `grammars.test.ts` |
+| Tắt tự tải | `codemcp.assets.autoDownload` (mặc định bật) tắt việc tự tải và tự cập nhật cả ba chương trình; **Retry** và **Reinstall** vẫn tải vì chính bạn yêu cầu. `codemcp.eval.bun.enabled` và `codemcp.eval.python.enabled` tắt kernel và việc tải của runtime đó; channel `installed` của Bun không bao giờ truy cập mạng | `assets-config.test.ts`, `runtimes.test.ts` |
 | UI runtime | Chỉ hiển thị thông tin owner-safe (không code/session name/path/token); thao tác có ID phải được host validate lại; action xóa dữ liệu hỏi trước | `runtimes-presentation.test.ts` |
-| Python | Không tự cài, chỉ dùng interpreter vượt version probe; workspace setting chỉ tin khi trusted | `eval-python-*.test.ts` |
+| Python | Tùy chọn; ưu tiên Python của máy và không bao giờ thay đổi nó, chỉ dùng interpreter vượt version probe; workspace setting chỉ tin khi trusted | `eval-python-*.test.ts` |
 | Project packages | Package install từ cell thực thi install script bằng quyền user, mặc định trong kernel folder; project env chỉ khi được yêu cầu | [Python](../reference/eval-python.md), [Bun](../reference/eval-bun.md) |
 | Remote host | Binary tải/chạy trên host sở hữu workspace, đúng OS/arch | `assets-manager.test.ts` |
 
@@ -60,10 +61,10 @@ Plan mode (`plan_mode_enter`) giới hạn đúng một session MCP chính: ch�
 | --- | --- | --- |
 | Kênh điều khiển browser | Camoufox được điều khiển qua automation pipe do gateway sở hữu: không có cổng debug (public hay loopback) để chương trình khác kết nối | `crates/camoufox`, `crates/browser/tests/camoufox_session.rs` |
 | Hijack session | Session gắn principal và workspace generation; caller khác thấy missing; handoff fence mọi effect mới, close session cancel queued operation | `real_browser.rs`, `browser_http.rs` |
-| Web page độc hại | Snapshot/screenshot untrusted; action effectful cần approval, allowed origin chặn redirect, không type/read password field | `real_browser.rs` |
+| Web page độc hại | Snapshot/screenshot untrusted; action làm thay đổi trạng thái tuân theo permission mode (mode mặc định sẽ hỏi), allowed origin chặn redirect, không type/read password field | `real_browser.rs` |
 | Cookie/credential/profile | Không đọc/log/trả cookie/storage/token hoặc copy giữa profile; CodeMCP không đăng nhập trang web nào, và không tool nào mở được profile đã đăng nhập mà bản trước có thể để lại trên đĩa ([lưu trữ](../reference/storage.md#profile-trình-duyệt-đã-đăng-nhập-của-các-bản-trước)) | `real_browser.rs` |
 | Đích đến (SEC-01) | Browser không bao giờ tới địa chỉ private, loopback, link-local, metadata hay nội bộ trừ khi owner bật `allowPrivateNetwork`; gateway resolve và kiểm tên, và với Camoufox mọi kết nối đi qua proxy lọc chỉ kết nối tới địa chỉ đã kiểm (gồm redirect, sub-resource, pop-up, rebinding) | `crates/browser/tests/camoufox_net_policy.rs`, `crates/browser/src/proxy.rs`, `crates/gateway/tests/browsing/browser_security.rs` |
-| Tool browser đặc quyền và trace (SEC-02, SEC-03) | Evaluate, init script, import/export cookie và storage, upload, HAR, emulate đều hỏi mỗi lần và không bao giờ có session grant; approval gắn với đúng lời gọi; không tham số hay kết quả browser nào (text trang, text đã gõ, cookie, token) được lưu trong trace; gõ và nhấn phím vào ô password bị từ chối | `crates/gateway/tests/browsing/browser_security.rs` |
+| Tool browser đặc quyền và trace (SEC-02, SEC-03) | Evaluate, init script, import/export cookie và storage, upload, export HAR và emulate không bao giờ có session grant, nên [permission mode](../guides/permissions-and-operations.md#các-permission-mode) nào hỏi thì hỏi ở mỗi lời gọi. Mode quyết định có hỏi hay không: script và việc chuyển cookie/storage thuộc `execute`, **chạy không hỏi** ở Auto Execute, Trusted Workspace và Full Control; export HAR (`write`) chạy không hỏi ở Trusted Workspace và Full Control; upload (`network`) và emulate (`control`) chỉ ở Full Control; Read Only từ chối tất cả. Approval gắn với đúng lời gọi; không tham số hay kết quả browser nào (text trang, text đã gõ, cookie, token) được lưu trong trace; gõ và nhấn phím vào ô password bị từ chối | `crates/gateway/tests/policy/governance.rs` (`privileged_browser_tools_ask_only_in_the_modes_that_ask_and_then_every_time`), `crates/gateway/tests/browsing/browser_security.rs` |
 | Đích private/loopback | Browser ra mạng qua proxy lọc của gateway: đích private, loopback, link-local bị từ chối trừ khi owner bật `codemcp.browser.allowPrivateNetwork` | `crates/browser/src/proxy.rs`, `crates/browser/tests/camoufox_net_policy.rs` |
 | Git và edit | Commit chính xác nội dung đã duyệt; path canonical và recheck lúc apply, save được xác minh từng file | `gitops.test.ts`, `catalog.test.ts` |
 
@@ -117,7 +118,7 @@ Control Center webview là **renderer untrusted**. Ngoài message allow-list `re
 
 Gateway lưu **bền vững, riêng tư** mọi tool call: input **trước** gate, result chính xác đã trả, approval/outcome. Chỉ kết nối window đã xác thực truy cập; **không** có MCP tool/resource/prompt/alias để caller, tunnel, subagent hay cell `execute` đọc, export, clear hoặc cấu hình, kể cả Full Control.
 
-Mask/filter chạy **trước** enqueue/write: key/pattern secret, JWT/token/private key và hình ảnh được che/bỏ; call tới credential file giữ lại toàn payload; search index **không chứa text payload**. Bộ lọc là heuristic nên UI giải thích giới hạn. Unix quyền 0700/0600; Windows dựa vào ACL thư mục state user (không xác minh riêng). Không chống tamper từ process cùng user. Không upload/sync. Xem [Activity](../guides/activity-and-call-history.md).
+Mask/filter chạy **trước** enqueue/write: key/pattern secret, JWT/token/private key và hình ảnh được che/bỏ; call tới credential file giữ lại toàn payload; search index **không chứa text payload**. Bộ lọc là heuristic nên UI giải thích giới hạn. Unix quyền 0700/0600; Windows dựa vào ACL thư mục state user (không xác minh riêng). Không chống tamper từ process cùng user. Dữ liệu nằm trên host chạy workspace, tức máy remote nếu là cửa sổ remote. Không upload/sync. Xem [Activity](../guides/activity-and-call-history.md).
 
 ## Threat model chi tiết
 
@@ -174,13 +175,13 @@ bảng rủi ro nằm ở [Hạ tầng capability](../development/capability-inf
 
 | Rủi ro | Vì sao còn | Hướng giảm thiểu |
 | --- | --- | --- |
-| Lọc mạng riêng | Proxy chỉ áp dụng cho Camoufox; backend Integrated và installed đã deprecated chỉ kiểm khi điều hướng và ở địa chỉ cuối; session khởi động khi `allowPrivateNetwork` bật vẫn không lọc cho tới khi đóng; một phán quyết được dùng lại 5 giây | Giữ `allowPrivateNetwork` tắt; đóng session sau khi tắt |
+| Lọc mạng riêng | Session khởi động khi `allowPrivateNetwork` bật vẫn không lọc cho tới khi đóng; một phán quyết được dùng lại 5 giây | Giữ `allowPrivateNetwork` tắt; đóng session sau khi tắt |
 | Thư mục profile browser | Thư mục profile Camoufox giữ cookie của các trang đã đăng nhập trong đó, kể cả profile mà bản trước có thể để lại; chỉ được bảo vệ bằng quyền file của hệ điều hành | Không chạy phần mềm local không đáng tin cùng OS account |
 | Process cùng user | Process user đã chạy có thể đọc IPC token file thuộc cùng user, dù không takeover window đã connect | Chỉ duyệt command đã hiểu |
 | Instruction/skill độc hại | `AGENTS.md` và skill body do workspace cung cấp, được gửi tới client như dữ liệu | Không tin instruction từ repo lạ |
 | Extension impersonation | Không còn bridge command; envelope vẫn có pairing proof để hạn chế | Không cần thao tác thêm |
 | Listener hardening | Loopback/OAuth listener chưa có connection cap/header timeout; named pipe name đoán được nhưng endpoint file chỉ ghi sau bind | Giữ Local HTTP tắt khi không cần |
-| Eval/supply chain | Eval chạy code full quyền; Bun hash dựa trên GitHub digest, không có publisher signature | Chỉ duyệt code rõ nguồn; dùng channel `installed/pinned` hoặc tắt Bun |
+| Eval/supply chain | Eval chạy code full quyền; Bun, Camoufox và Python tải về được xác minh bằng digest của GitHub, không có chữ ký nhà phát hành; Camoufox lấy từ bản mirror release của nhà phát hành | Chỉ duyệt code rõ nguồn; nếu không chấp nhận rủi ro chuỗi cung ứng, hãy tắt `codemcp.assets.autoDownload`, dùng channel `installed`/`pinned` của Bun hoặc tắt runtime |
 | Tool schema host | Workspace host không validate lại tool args theo JSON Schema; gateway làm | Không yêu cầu riêng |
 | Symlink TOCTOU | Editor API đọc URI nên link đổi giữa canonical check và read vẫn là race | Tránh process untrusted có quyền thay link trong workspace |
 
@@ -189,8 +190,8 @@ bảng rủi ro nằm ở [Hạ tầng capability](../development/capability-inf
 - `cargo deny check` pass với một ngoại lệ **dev-dependency** RUSTSEC-2023-0071 (`rsa` 0.9, Marvin timing side-channel) dùng tạo key tạm cho tests; verifier shipping dùng patched `rsa` 0.10 qua `jsonwebtoken` và chỉ verify public signature.
 - `pnpm audit --prod` sạch; `pnpm audit` báo hai advisory mức moderate của `minimatch` trong `@vscode/vsce` (tool packaging, không ship).
 - Các trang Webview bundle package npm bên thứ ba (React, Radix UI, Recharts và các package khác); script của extension host và Bun eval worker không bundle package nào. SBOM `dist-vsix/SBOM.cdx.json` liệt kê mọi package npm mà bundler đã đọc và mọi Rust crate trong binary được ship, kèm version và giấy phép. Nội dung giấy phép nằm trong `THIRD_PARTY_LICENSES.txt` bên trong VSIX.
-- Bun là chương trình duy nhất tự tải: `oven-sh/bun` GitHub release, SHA-256 theo GitHub được so byte stream; private storage, không trong VSIX, có setting tắt (`codemcp.assets.autoDownload`, `codemcp.eval.bun.enabled`).
-- Browser do người dùng cài, không bundle/download. Cloudflare connector nhúng, không tải/spawn `cloudflared`. VSIX có SHA-256 checksum, **chưa ký mã**.
+- CodeMCP tải ba chương trình, chỉ trên host chạy chúng và không bao giờ nằm trong VSIX: Bun (`oven-sh/bun`), trình duyệt Camoufox (`mewisme/camoucat-mirror`) và, trên máy không có Python dùng được, Python (`astral-sh/python-build-standalone`). Mỗi archive được so với SHA-256 do GitHub công bố ([chi tiết](#eval-và-runtime-tải-về)). `codemcp.assets.autoDownload` tắt việc tự tải.
+- Cloudflare connector nhúng, không tải/spawn `cloudflared`. VSIX có SHA-256 checksum, **chưa ký mã**.
 
 ## Secrets và dữ liệu riêng tư
 

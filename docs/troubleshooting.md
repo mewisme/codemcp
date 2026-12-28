@@ -13,7 +13,7 @@
 | The local endpoint does not answer | Local MCP HTTP is off by default. Enable `codemcp.localHttp.enabled` and copy a fresh connection; the token changes every time it is turned on ([local HTTP](connections/local-http.md)) |
 | A tunnel stays `retrying` | The Cloudflare connector uses QUIC (UDP). With UDP blocked it never becomes `ready` and there is no HTTP/2 fallback ([Cloudflare](connections/cloudflare.md)) |
 | OAuth consent says "Authorization failed" or the client reports it was not connected | Consent is shown in the window that holds the active workspace. With no active workspace the gateway denies at once; activate a workspace first ([OAuth](connections/oauth.md)) |
-| Browser tools report Unavailable | Camoufox is not installed yet, is still downloading, or is not available for this platform. Open Runtimes & Assets (or Control Center → Browser) to install or repair it; no other browser is used ([browser](guides/browser.md)) |
+| Browser tools report Unavailable | Camoufox is not installed yet, is still downloading, or is not available for this platform. Open Runtimes & Assets (or Control Center → Browser) to install or reinstall it; no other browser is used ([browser](guides/browser.md)) |
 | Memory or structural search is unavailable | The native module did not load on that host. File, search, edit, Git and command tools keep working. See Diagnostics in the Control Center |
 | A subagent does not start | Subagents are off by default and need a model endpoint with a key. The Subagent page says what is missing ([Subagent](guides/subagent.md#when-subagents-are-not-available)) |
 | A subagent run or its result is gone | Runs are kept in memory and are forgotten when the gateway restarts |

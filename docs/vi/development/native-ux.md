@@ -70,7 +70,7 @@ Mở từ [Runtimes & Assets](../guides/runtimes-and-assets.md) và Command Pale
 
 | Tác vụ | Cách hiển thị | Hành vi |
 | --- | --- | --- |
-| Reinstall Bun, Roll back, Clean up | QP | Nêu version được tải/kiểm tra, version được giữ, version xóa; Cancel mặc định |
+| Reinstall, Clean up | QP | Nêu version được tải/kiểm tra, version được giữ, version xóa; Cancel mặc định |
 | Stop hoặc Reset eval kernel | QP | Cảnh báo cell bị gián đoạn, biến mất, process kết thúc; **không undo file** |
 | Retry, Cancel download | Kept | Chỉ ảnh hưởng download, không làm thay đổi bản đã cài |
 | Thành công/từ chối | Kept | Chỉ báo `stopped` khi host xác nhận thật |

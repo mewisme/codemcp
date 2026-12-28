@@ -16,7 +16,7 @@ still load; those values are ignored. Nothing is migrated, copied or deleted, in
 
 The **Browser** page of the Control Center (Integrations, Browser) is the hub of the Camoufox browser. It has four tabs:
 
-- **Overview**: whether Camoufox can run now (installed with its version, being installed, failed, offline, or not available on this platform; it never says ready unless the Asset Manager did), a link to **Runtimes & Assets** for install, repair and rollback, and counts of profiles, sessions, tabs and live views.
+- **Overview**: whether Camoufox can run now (installed with its version, being installed, failed, offline, or not available on this platform; it never says ready unless the Asset Manager did), a link to **Runtimes & Assets** to install it, reinstall it or clean up old versions, and counts of profiles, sessions, tabs and live views.
 - **Profiles**: create, delete, change the mode of and share *tool* profiles. A browser tool can open a profile only after you give its caller access. Taking access away closes that caller's sessions on the profile, and deleting a profile deletes its cookies and sign-ins; each asks first. A **Sign-in profile of an earlier version** is listed apart when one is left on this computer: it can only be deleted, which removes the ChatGPT and Gemini sign-ins saved in it from the disk. Tools can never open it.
 - **Sessions**: every open session with its owner, kind of profile (private or saved), mode, tabs, live views and whether you control it. **Open the viewer**, close a session or one tab, or restart a session in the other mode. A running browser cannot change its mode, so a restart closes the profile's sessions: the pages, forms and unsaved state in them are lost and the agent has to open the browser again. A private session has no profile to restart on; close it instead.
 - **Settings**: the mode private sessions start in (`codemcp.browser.privateMode`, headless by default) and the gateway's fixed limits.
@@ -41,8 +41,10 @@ destinations are refused, enforced by a filtering proxy). Commands: *CodeMCP: Te
   attached to or adopted. A private session uses a throw-away profile (deleted on close).
 - **Where it runs.** The gateway drives Camoufox itself over its automation pipe (journal, fencing, approvals); there is no network
   debugging port. Private and loopback destinations are refused unless the owner allows them.
-- **Approvals.** `browser_open`/`browser_navigate` (network) and `browser_click`/`browser_type` (control) need user
-  approval and name the URL/element; reading a snapshot or screenshot and closing a session do not.
+- **Approvals.** `browser_open`/`browser_navigate` (network) and `browser_click`/`browser_type` (control) follow the
+  [permission mode](permissions-and-operations.md#permission-modes): the default asks, and the prompt names the URL/element. Page scripts
+  (`browser_evaluate`) are `execute`, so Auto Execute and Trusted Workspace run them without asking. Reading a snapshot or screenshot and
+  closing a session never ask.
 - **URL policy.** Only `http` and `https` URLs without embedded credentials. `file:`, `chrome:`, `devtools:`,
   `javascript:`, `data:` and `view-source:` are refused before any browser is touched.
 - **Login.** A person signs in by hand. Typing into a password field is refused and password values are never read.

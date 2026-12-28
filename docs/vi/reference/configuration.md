@@ -28,12 +28,12 @@ Cấu hình CodeMCP ngay trong VS Code: **Control Center → Settings** sửa m�
 | `codemcp.cloudflare.named.scopes` | string[] | `["read"]` | machine | Những nhóm tool được công bố qua Named Tunnel. |
 | `codemcp.cloudflare.named.allowedOrigins` | string[] | `[]` | machine | Các browser origin được phép truy cập ngoài hostname tunnel. |
 | `codemcp.browser.privateMode` | `headless` \| `headed` | `headless` | machine | Chế độ mà phiên Camoufox riêng tư bắt đầu khi công cụ không yêu cầu chế độ nào. Phiên đang mở giữ nguyên chế độ. |
-| `codemcp.assets.autoDownload` | boolean | `true` | machine | Tự tải Bun từ release `oven-sh/bun` chính thức vào private storage, xác minh SHA-256 GitHub. Tắt thì không tự tải, bản đã cài vẫn chạy. |
+| `codemcp.assets.autoDownload` | boolean | `true` | machine | Tự tải và cập nhật các chương trình CodeMCP cần vào private storage, chạy nền sau khi khởi động: Bun (từ `oven-sh/bun`), trình duyệt Camoufox (từ `mewisme/camoucat-mirror`) và, khi máy không có Python dùng được, Python (từ `astral-sh/python-build-standalone`). Mỗi archive được so với SHA-256 do GitHub công bố ([bảo mật](../concepts/security.md#eval-và-runtime-tải-về)). Tắt thì không tự tải hay tự cập nhật; bản đã cài vẫn chạy, **Retry** và **Reinstall** vẫn tải. |
 | `codemcp.assets.updateCheckIntervalHours` | integer 1–720 | `24` | machine | Số giờ tin kết quả truy vấn latest release trước khi hỏi lại GitHub (latest channel). |
 | `codemcp.eval.bun.enabled` | boolean | `true` | machine | Cho phép JS/TS eval; tắt dừng Bun kernel và Bun download. |
 | `codemcp.eval.bun.releaseChannel` | `latest` \| `pinned` \| `installed` | `latest` | machine | `latest` theo bản chính thức mới nhất; `pinned` đúng version cấu hình; `installed` không tải. |
 | `codemcp.eval.bun.version` | string | `""` | machine | Version Bun được pin, ví dụ `1.2.3`, `v1.2.3`, `bun-v1.2.3`. |
-| `codemcp.eval.python.enabled` | boolean | `true` | machine | Cho phép Python eval; tắt sẽ dừng Python kernel. Máy không có Python dùng được thì CodeMCP tải một bản. |
+| `codemcp.eval.python.enabled` | boolean | `true` | machine | Cho phép Python eval; tắt sẽ dừng Python kernel và việc tải Python. Máy không có Python dùng được thì CodeMCP tải một bản. |
 | `codemcp.eval.python.interpreter` | string | `""` | machine | Full path interpreter Python; trống thì tự tìm, có giá trị thì chỉ dùng candidate đó. |
 | `codemcp.ast.downloadGrammars` | boolean | `true` | machine | Cho phép `ast_grammar_install` tải grammar WebAssembly đã pin khi được phê duyệt. |
 | `codemcp.problems.hover` | boolean | `true` | machine | Thêm liên kết "Sao chép prompt cho CodeMCP" vào hover của lỗi và cảnh báo. |

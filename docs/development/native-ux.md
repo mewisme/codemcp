@@ -86,7 +86,7 @@ calls of its own, it uses the same `confirmPick` and notification helpers.
 
 | Purpose | Kind | Destructive | User is told | Decision |
 | --- | --- | --- | --- | --- |
-| Reinstall Bun, Roll back, Clean up (`confirmPick`) | dialog | replaces the active version, switches it, deletes older versions | what is downloaded and checked, what is kept; Cancel is the default | QP |
+| Reinstall, Clean up (`confirmPick`) | dialog | replaces the active version, deletes older versions | what is downloaded and checked, what is kept; Cancel is the default | QP |
 | Stop or Reset an eval kernel (`confirmPick`) | dialog | yes (running cell interrupted, variables lost, processes ended) | what is lost and that no file is undone | QP |
 | Retry, Cancel download | none | no (starts or stops a download; what is installed is untouched) | outcome in a notification | Kept |
 | Outcome and refusal (`info` / `warn`) | notification | no | what the host did or why it refused; a stop is called confirmed only when the host confirmed it | Kept |
