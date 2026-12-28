@@ -49,11 +49,11 @@ mode every tool below is public. Either way the approval, category and scope rul
 | `test_status`, `test_failures` | read | no | run state with counts and result source; failed cases with messages, or the output tail when no report exists |
 | `test_cancel` | control | no | same cancellation states as `process_cancel` |
 | `debug_sessions`, `debug_breakpoints` | read | no | the editor's public Debug API: sessions with origin (codemcp or user), whether this client may drive them and the adapter capabilities reported at `initialize`; source breakpoints in the roots |
-| `debug_launch` | execute | yes, every time | starts a session from a launch.json name or an inline configuration; the configuration is shown in full |
+| `debug_launch` | execute | yes, every time | starts a session from a launch.json name or an inline configuration; the configuration is shown in full; only sessions of this launch become the client's, also when a `preLaunchTask` outlasts the call |
 | `debug_adopt` | control | yes, every time | lets this client drive a session the user started; one caller, one activation; sessions of the user are otherwise refused |
 | `debug_control`, `debug_inspect` | control, read | control: yes (grantable per session) | continue, pause, step, terminate; threads, stack, scopes, variables (masked and bounded); adapters that refuse a request are reported as unsupported |
 | `debug_evaluate` | execute | yes, every time | evaluates inside the debuggee and can change its state |
-| `debug_breakpoint_add`, `debug_breakpoint_remove` | control | yes | removal only touches breakpoints this client added; credential files cannot hold breakpoints |
+| `debug_breakpoint_add`, `debug_breakpoint_remove` | control | yes, every time with a `condition` or `logMessage` | the prompt shows the condition and log message, which the debuggee evaluates; removal only touches breakpoints this client added; credential files cannot hold breakpoints |
 | `skill_list`, `skill_read` | read | no | see [intelligence.md](../guides/memory-and-skills.md): precedence, progressive disclosure |
 | `project_context` | read | no | attributed, budgeted, secret-masked sections from editor sources and memory rules (user-verified `instruction` and `preference` entries) |
 | `memory_search`, `memory_list` | read | no | private per-workspace memory with provenance |

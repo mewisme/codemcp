@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "digest": "4b0fe7b0967b6232a0cfd11b4e7fd7b0fb2d073622cd1d536aab98a061ea34cb",
+  "digest": "f041d48cb58e5a21658165e6548f5345a58b8db9fce6a5590c726c97ffda598c",
   "tools": [
     {
       "name": "artifact_read",
@@ -927,8 +927,8 @@
         "processes/commands"
       ],
       "template": false,
-      "revision": "5948fa4f9d2f487168e55887799e97b38a05ac92163775c3d07798424e608bb1",
-      "bytes": 5014
+      "revision": "35103beb64e343fcd769c6caa7f29eb3fdf9041c6c24c066d096bd2b64e9596a",
+      "bytes": 5566
     },
     {
       "id": "execute/bun",
@@ -1180,8 +1180,8 @@
         "debug/overview"
       ],
       "template": false,
-      "revision": "db279d8adc43db1e0a21ab2194ddd86a381eaac375cb47050bae2dc1660fc5ed",
-      "bytes": 9020
+      "revision": "9959633ff27a0c4ded1e3aaaef865b10c1ebb880888dea0c83bd17859d598eb5",
+      "bytes": 9052
     },
     {
       "id": "plans/workflow",

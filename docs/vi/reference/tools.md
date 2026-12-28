@@ -47,11 +47,11 @@ trên danh mục này) và `execute` (chạy code, hoặc gọi một công cụ
 | `test_status`, `test_failures` | read | no | Trạng thái test, số lượng, nguồn result; case failed hoặc output tail nếu không có report. |
 | `test_cancel` | control | no | Cancel với cùng trạng thái như `process_cancel`. |
 | `debug_sessions`, `debug_breakpoints` | read | no | VS Code public Debug API: danh sách session kèm origin, quyền điều khiển của caller, adapter capabilities; breakpoints trong roots. |
-| `debug_launch` | execute | yes, every time | Start debug session theo tên `launch.json` hoặc inline config; luôn approval và hiển thị full config. |
+| `debug_launch` | execute | yes, every time | Start debug session theo tên `launch.json` hoặc inline config; luôn approval và hiển thị full config; chỉ session do chính lần launch này tạo ra mới thuộc về caller, kể cả khi `preLaunchTask` chạy lâu hơn call. |
 | `debug_adopt` | control | yes, every time | Cho phép caller điều khiển một debug session do user start; gắn một caller/activation; nếu chưa adopt thì từ chối. |
 | `debug_control`, `debug_inspect` | control, read | control: yes (grantable per session) | Continue/pause/step/terminate; kiểm tra thread/stack/scope/variable có masking và limit; adapter từ chối → unsupported. |
 | `debug_evaluate` | execute | yes, every time | Evaluate expression trong debuggee, **có thể làm đổi trạng thái chương trình**. |
-| `debug_breakpoint_add`, `debug_breakpoint_remove` | control | yes | Chỉ remove breakpoint caller này tạo; không đặt breakpoint vào credential file. |
+| `debug_breakpoint_add`, `debug_breakpoint_remove` | control | yes, every time khi có `condition` hoặc `logMessage` | Approval prompt hiển thị condition và log message vì debuggee sẽ evaluate chúng. Chỉ remove breakpoint caller này tạo; không đặt breakpoint vào credential file. |
 | `skill_list`, `skill_read` | read | no | Skill precedence và progressive disclosure theo [Skills](../guides/memory-and-skills.md). |
 | `project_context` | read | no | Ghép context có provenance, budget và masking từ nguồn editor và rule trong memory (entry `instruction`/`preference` đã được user xác minh). |
 | `memory_search`, `memory_list` | read | no | Memory riêng theo workspace với provenance. |
