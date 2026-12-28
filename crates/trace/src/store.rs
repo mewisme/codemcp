@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{
     Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError, sync_channel,
 };
@@ -19,6 +19,19 @@ pub const SCHEMA_VERSION: u32 = 1;
 const QUEUE: usize = 4096;
 const BATCH: usize = 128;
 const SWEEP_EVERY: u64 = 500;
+/// Most payload text waiting for the writer. Past it a call keeps its record and loses that payload.
+const QUEUE_BYTES: usize = 32 * 1024 * 1024;
+/// The files of the store: what is set aside when it is damaged.
+const DB_FILES: [&str; 6] = [
+    "trace.db",
+    "trace.db-wal",
+    "trace.db-shm",
+    "trace-payload.db",
+    "trace-payload.db-wal",
+    "trace-payload.db-shm",
+];
+/// Left by a failed integrity check: the next start sets the database aside.
+const DAMAGED_MARKER: &str = "damaged";
 /// Encoded size of the calls in one export page: with its envelope it stays well below a protocol frame (1 MiB).
 const EXPORT_PAGE_BYTES: usize = 512 * 1024;
 const STATES_OPEN: &str = "'received','awaiting_approval','dispatched','running'";
@@ -272,6 +285,8 @@ pub struct FinishInfo {
 pub struct CallFilter {
     /// Substring of tool, principal, operation id, agent or summary.
     pub text: Option<String>,
+    /// Callers that also match `text`: those whose display name, which the store does not keep, contains it.
+    pub text_principals: Vec<String>,
     /// `running` (any open state), `failed`, `denied` or an exact status.
     pub status: Option<String>,
     /// Category.
@@ -364,6 +379,11 @@ struct Shared {
     /// Ends of calls the writer never stored, kept beside the queue so that those calls do not stay open.
     lost_ends: Mutex<Vec<LostEnd>>,
     queued: AtomicUsize,
+    /// Payload text held by messages the writer has not finished with.
+    queued_bytes: AtomicUsize,
+    dir: PathBuf,
+    /// The integrity check found damage.
+    damaged: AtomicBool,
     last_error: Mutex<Option<String>>,
     reader: Mutex<Connection>,
     listener: Mutex<Option<Listener>>,
@@ -436,7 +456,35 @@ impl From<LostEnd> for Msg {
     }
 }
 
+impl Msg {
+    fn payload_bytes(&self) -> usize {
+        let len = |p: &Option<Payload>| p.as_ref().map_or(0, |p| p.text.len());
+        match self {
+            Self::Begin(b) => len(&b.input),
+            Self::Finish(f) => len(&f.output) + len(&f.error),
+            _ => 0,
+        }
+    }
+}
+
 impl Shared {
+    /// Takes `payload` into the queue's byte budget, or drops it and says so in the state.
+    fn admit_payload(
+        &self,
+        state: CaptureState,
+        payload: Option<Payload>,
+    ) -> (CaptureState, Option<Payload>) {
+        let Some(p) = payload else {
+            return (state, None);
+        };
+        let n = p.text.len();
+        if self.queued_bytes.fetch_add(n, Ordering::Relaxed) + n > QUEUE_BYTES {
+            self.queued_bytes.fetch_sub(n, Ordering::Relaxed);
+            return (CaptureState::DroppedBackpressure, None);
+        }
+        (state, Some(p))
+    }
+
     fn lose_ends(&self, ends: impl IntoIterator<Item = LostEnd>) {
         let mut lost = lock(&self.lost_ends);
         let room = MAX_LOST_ENDS.saturating_sub(lost.len());
@@ -545,43 +593,133 @@ fn connect(dir: &Path) -> Result<Connection, TraceError> {
     Ok(c)
 }
 
-fn open_writer(dir: &Path) -> Result<(Connection, bool), TraceError> {
-    let attempt = || -> Result<Connection, TraceError> {
-        let c = connect(dir)?;
-        let ok: String = c.query_row("PRAGMA quick_check", [], |r| r.get(0))?;
-        let ok_p: String = c.query_row("PRAGMA p.quick_check", [], |r| r.get(0))?;
-        if ok != "ok" || ok_p != "ok" {
-            return Err(TraceError::Sqlite("corrupt".into()));
+/// The file itself is bad. Every other failure (locked, full disk, I/O) leaves the history where it is.
+fn is_damage(e: &TraceError) -> bool {
+    matches!(e, TraceError::Sqlite(code) if code == "DatabaseCorrupt" || code == "NotADatabase")
+}
+
+/// Sets the database files aside (never deletes them). `false` when one could not be renamed.
+fn quarantine(dir: &Path) -> bool {
+    let stamp = now_ms();
+    let mut all = true;
+    for name in DB_FILES {
+        let from = dir.join(name);
+        if from.exists() {
+            all &= std::fs::rename(&from, dir.join(format!("{name}.corrupt-{stamp}"))).is_ok();
         }
-        c.execute_batch(SCHEMA)?;
-        // A store created before `resource_id` existed gets the column once (additive; nothing is rewritten).
-        let has: bool = c
-            .prepare("SELECT 1 FROM pragma_table_info('calls') WHERE name='resource_id'")?
-            .exists([])?;
-        if !has {
-            c.execute_batch("ALTER TABLE calls ADD COLUMN resource_id TEXT;")?;
-        }
-        Ok(c)
+    }
+    if all {
+        let _ = std::fs::remove_file(dir.join(DAMAGED_MARKER));
+    }
+    all
+}
+
+/// Deletes set-aside copies, all of them or those stamped before `before`. Returns how many went and how many could not.
+fn remove_set_aside(dir: &Path, before: Option<u64>) -> (u64, u64) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return (0, 1);
     };
-    match attempt() {
-        Ok(c) => Ok((c, false)),
-        Err(TraceError::Sqlite(_)) => {
-            // Quarantine, never delete: the damaged files stay for the owner.
-            let stamp = now_ms();
-            for name in [
-                "trace.db",
-                "trace.db-wal",
-                "trace.db-shm",
-                "trace-payload.db",
-                "trace-payload.db-wal",
-                "trace-payload.db-shm",
-            ] {
-                let from = dir.join(name);
-                if from.exists() {
-                    let _ = std::fs::rename(&from, dir.join(format!("{name}.corrupt-{stamp}")));
-                }
+    let (mut removed, mut kept) = (0, 0);
+    for entry in entries {
+        let Ok(entry) = entry else {
+            kept += 1;
+            continue;
+        };
+        let name = entry.file_name();
+        let Some(stamp) = name
+            .to_str()
+            .and_then(|n| n.split_once(".corrupt-"))
+            .filter(|(base, _)| DB_FILES.contains(base))
+            .and_then(|(_, stamp)| stamp.parse::<u64>().ok())
+        else {
+            continue;
+        };
+        if before.is_some_and(|b| stamp >= b) {
+            continue;
+        }
+        if std::fs::remove_file(entry.path()).is_ok() {
+            removed += 1;
+        } else {
+            kept += 1;
+        }
+    }
+    (removed, kept)
+}
+
+/// Reads every page, so it runs beside the store and not before it: a large history must not delay the start.
+fn check_integrity(dir: &Path, shared: &Shared) {
+    let check = || -> Result<bool, TraceError> {
+        let c = connect(dir)?;
+        c.execute_batch("PRAGMA query_only=ON;")?;
+        for sql in ["PRAGMA quick_check", "PRAGMA p.quick_check"] {
+            if c.query_row(sql, [], |r| r.get::<_, String>(0))? != "ok" {
+                return Ok(false);
             }
-            attempt().map(|c| (c, true))
+        }
+        Ok(true)
+    };
+    if match check() {
+        Ok(ok) => !ok,
+        Err(e) => is_damage(&e),
+    } {
+        shared.damaged.store(true, Ordering::Release);
+        if std::fs::write(dir.join(DAMAGED_MARKER), []).is_err() {
+            *lock(&shared.last_error) = Some("cannot mark the damaged database".into());
+        }
+    }
+}
+
+/// Opens the schema and closes what the last process left open.
+fn prepare(dir: &Path) -> Result<Connection, TraceError> {
+    let c = connect(dir)?;
+    c.execute_batch(SCHEMA)?;
+    // A store created before `resource_id` existed gets the column once (additive; nothing is rewritten).
+    let has: bool = c
+        .prepare("SELECT 1 FROM pragma_table_info('calls') WHERE name='resource_id'")?
+        .exists([])?;
+    if !has {
+        c.execute_batch("ALTER TABLE calls ADD COLUMN resource_id TEXT;")?;
+    }
+    if let Some(v) = meta_get(&c, "schema_version").and_then(|s| s.parse::<u32>().ok())
+        && v > SCHEMA_VERSION
+    {
+        return Err(TraceError::Unavailable(
+            "the trace store was written by a newer version".into(),
+        ));
+    }
+    let epoch = meta_get(&c, "epoch")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(1u64);
+    // A call that was open when the process ended has no known outcome.
+    let open: Vec<String> = {
+        let mut st = c.prepare(&format!(
+            "SELECT span_id FROM calls WHERE status IN ({STATES_OPEN})"
+        ))?;
+        st.query_map([], |r| r.get::<_, String>(0))?
+            .collect::<Result<_, _>>()?
+    };
+    for span in open {
+        let seq = insert_event(
+            &c,
+            epoch,
+            &span,
+            "call.recovered",
+            now_ms(),
+            Some("unknown"),
+            &json!({"reason": "gateway restarted while the call was open"}),
+        )?;
+        c.execute("UPDATE calls SET status='unknown', outcome='interrupted', last_seq=?1, finished_ms=?2 WHERE span_id=?3", params![seq, now_ms() as i64, span])?;
+    }
+    Ok(c)
+}
+
+fn open_writer(dir: &Path) -> Result<(Connection, bool), TraceError> {
+    let marked = dir.join(DAMAGED_MARKER).exists() && quarantine(dir);
+    match prepare(dir) {
+        Ok(c) => Ok((c, marked)),
+        Err(e) if is_damage(&e) => {
+            quarantine(dir);
+            prepare(dir).map(|c| (c, true))
         }
         Err(e) => Err(e),
     }
@@ -660,13 +798,6 @@ impl TraceStore {
         let (conn, recovered) = open_writer(&cfg.dir)?;
         harden(&cfg.dir.join("trace.db"));
         harden(&cfg.dir.join("trace-payload.db"));
-        if let Some(v) = meta_get(&conn, "schema_version").and_then(|s| s.parse::<u32>().ok())
-            && v > SCHEMA_VERSION
-        {
-            return Err(TraceError::Unavailable(
-                "the trace store was written by a newer version".into(),
-            ));
-        }
         meta_set(&conn, "schema_version", &SCHEMA_VERSION.to_string())?;
         let store_id = match meta_get(&conn, "store_id") {
             Some(s) => s,
@@ -683,28 +814,6 @@ impl TraceStore {
         let policy: Policy = meta_get(&conn, "policy")
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
-        // A call that was open when the process ended has no known outcome.
-        {
-            let open: Vec<String> = {
-                let mut st = conn.prepare(&format!(
-                    "SELECT span_id FROM calls WHERE status IN ({STATES_OPEN})"
-                ))?;
-                st.query_map([], |r| r.get::<_, String>(0))?
-                    .collect::<Result<_, _>>()?
-            };
-            for span in open {
-                let seq = insert_event(
-                    &conn,
-                    epoch,
-                    &span,
-                    "call.recovered",
-                    now_ms(),
-                    Some("unknown"),
-                    &json!({"reason": "gateway restarted while the call was open"}),
-                )?;
-                conn.execute("UPDATE calls SET status='unknown', outcome='interrupted', last_seq=?1, finished_ms=?2 WHERE span_id=?3", params![seq, now_ms() as i64, span])?;
-            }
-        }
         let head = seq_head(&conn);
         let reader = connect(&cfg.dir)?;
         reader.execute_batch("PRAGMA query_only=ON;")?;
@@ -715,6 +824,9 @@ impl TraceStore {
             dropped: AtomicU64::new(0),
             lost_ends: Mutex::default(),
             queued: AtomicUsize::new(0),
+            queued_bytes: AtomicUsize::new(0),
+            dir: cfg.dir.clone(),
+            damaged: AtomicBool::new(false),
             last_error: Mutex::new(None),
             reader: Mutex::new(reader),
             listener: Mutex::new(None),
@@ -727,6 +839,11 @@ impl TraceStore {
             .name("codemcp-trace-writer".into())
             .spawn(move || writer_loop(conn, &rx, &w))
             .map_err(|_| TraceError::Unavailable("cannot start the trace writer".into()))?;
+        let (check_dir, checked) = (cfg.dir.clone(), Arc::clone(&shared));
+        std::thread::Builder::new()
+            .name("codemcp-trace-check".into())
+            .spawn(move || check_integrity(&check_dir, &checked))
+            .map_err(|_| TraceError::Unavailable("cannot start the integrity check".into()))?;
         Ok(Arc::new(TraceStore { tx, shared }))
     }
 
@@ -739,6 +856,9 @@ impl TraceStore {
         self.shared.queued.fetch_add(1, Ordering::Relaxed);
         if let Err(TrySendError::Full(m) | TrySendError::Disconnected(m)) = self.tx.try_send(m) {
             self.shared.queued.fetch_sub(1, Ordering::Relaxed);
+            self.shared
+                .queued_bytes
+                .fetch_sub(m.payload_bytes(), Ordering::Relaxed);
             self.shared.dropped.fetch_add(1, Ordering::Relaxed);
             if let Msg::Finish(f) = m {
                 self.shared.lose_ends([LostEnd {
@@ -776,6 +896,7 @@ impl TraceStore {
         let at = now_ms();
         let (mode, cap) = self.policy().effective(at);
         let (input_state, input) = project(args, cap, info.sensitive, mode);
+        let (input_state, input) = self.shared.admit_payload(input_state, input);
         let m = BeginMsg {
             at,
             trace_id: info.trace_id.clone().unwrap_or_else(|| rand_id("tr-")),
@@ -808,16 +929,15 @@ impl TraceStore {
                 (s, p, None)
             }
             Err((code, message)) => {
-                let (s, p) = project(
-                    &json!({"code": code, "message": message}),
-                    cap.max(4096),
-                    false,
-                    if mode == PolicyMode::MetadataOnly {
-                        PolicyMode::SafeFull
-                    } else {
-                        mode
-                    },
-                );
+                // A message can quote content (a page's exception, a file name): a call whose content is not
+                // kept records the code alone.
+                let withheld = info.sensitive || mode == PolicyMode::MetadataOnly;
+                let error = if withheld {
+                    json!({"code": code})
+                } else {
+                    json!({"code": code, "message": message})
+                };
+                let (s, p) = project(&error, cap.max(4096), false, PolicyMode::SafeFull);
                 (
                     if s == CaptureState::Captured {
                         CaptureState::NotApplicable
@@ -829,6 +949,8 @@ impl TraceStore {
                 )
             }
         };
+        let (output_state, output) = self.shared.admit_payload(output_state, output);
+        let (output_state, error) = self.shared.admit_payload(output_state, error);
         self.send(Msg::Finish(Box::new(FinishMsg {
             at,
             span_id: span.to_owned(),
@@ -892,17 +1014,20 @@ impl TraceStore {
 
     /// Writer health.
     pub fn health(&self) -> Value {
+        let last_error = if self.shared.damaged.load(Ordering::Acquire) {
+            Some("the history database is damaged; it is set aside at the next start".to_owned())
+        } else {
+            lock(&self.shared.last_error).clone()
+        };
         let h = Health {
-            state: if lock(&self.shared.last_error).is_some()
-                || self.shared.dropped.load(Ordering::Relaxed) > 0
-            {
+            state: if last_error.is_some() || self.shared.dropped.load(Ordering::Relaxed) > 0 {
                 "degraded"
             } else {
                 "ok"
             },
             queue_depth: self.shared.queued.load(Ordering::Relaxed),
             dropped: self.shared.dropped.load(Ordering::Relaxed),
-            last_error: lock(&self.shared.last_error).clone(),
+            last_error,
         };
         let r = lock(&self.shared.reader);
         let pages = |db: &str| -> u64 { used_bytes(&r, db) };
@@ -1293,7 +1418,14 @@ fn where_clause(f: &CallFilter, cursor: bool) -> (String, Vec<rusqlite::types::V
         );
         a.push(V::Text(like));
         let n = a.len();
-        c.push(format!("(tool LIKE ?{n} ESCAPE '\\' OR principal LIKE ?{n} ESCAPE '\\' OR operation_id LIKE ?{n} ESCAPE '\\' OR agent_id LIKE ?{n} ESCAPE '\\' OR summary LIKE ?{n} ESCAPE '\\')"));
+        let mut any = format!(
+            "tool LIKE ?{n} ESCAPE '\\' OR principal LIKE ?{n} ESCAPE '\\' OR operation_id LIKE ?{n} ESCAPE '\\' OR agent_id LIKE ?{n} ESCAPE '\\' OR summary LIKE ?{n} ESCAPE '\\'"
+        );
+        for principal in &f.text_principals {
+            a.push(V::Text(principal.clone()));
+            any.push_str(&format!(" OR principal=?{}", a.len()));
+        }
+        c.push(format!("({any})"));
     }
     if let Some(s) = f.since_ms {
         a.push(V::Integer(i64::try_from(s).unwrap_or(i64::MAX)));
@@ -1385,6 +1517,7 @@ fn insert_payload(
 
 fn writer_loop(conn: Connection, rx: &Receiver<Msg>, sh: &Arc<Shared>) {
     let mut since_sweep = 0u64;
+    let mut bytes_since_sweep = 0u64;
     let mut reported_drops = 0u64;
     // Retention does not wait for traffic: once at start and then at least hourly while the gateway is idle.
     let _ = sweep(&conn, sh);
@@ -1418,6 +1551,7 @@ fn writer_loop(conn: Connection, rx: &Receiver<Msg>, sh: &Arc<Shared>) {
         }
         sh.queued.fetch_sub(batch.len(), Ordering::Relaxed);
         let n = batch.len() as u64;
+        let bytes: usize = batch.iter().map(Msg::payload_bytes).sum();
         if emptied {
             batch.extend(lost.drain(..).map(Msg::from));
         } else {
@@ -1436,8 +1570,11 @@ fn writer_loop(conn: Connection, rx: &Receiver<Msg>, sh: &Arc<Shared>) {
             })
             .collect();
         let mut flushes = Vec::new();
-        let mut replies: Vec<(Reply, Result<Value, TraceError>)> = Vec::new();
+        // The flag: clearing everything also removes the set-aside copies, once the clear is committed.
+        let mut replies: Vec<(Reply, Result<Value, TraceError>, bool)> = Vec::new();
         let mut pushed: Pushed = Vec::new();
+        // Counted as reported only when the gap event is committed.
+        let mut reporting = reported_drops;
         let outcome = (|| -> Result<(), TraceError> {
             conn.execute_batch("BEGIN IMMEDIATE")?;
             let drops = sh.dropped.load(Ordering::Relaxed);
@@ -1458,14 +1595,15 @@ fn writer_loop(conn: Connection, rx: &Receiver<Msg>, sh: &Arc<Shared>) {
                     now_ms() as i64,
                     None,
                 ));
-                reported_drops = drops;
+                reporting = drops;
             }
             for m in batch.drain(..) {
                 match m {
                     Msg::Flush(t) => flushes.push(t),
                     Msg::Admin(op, t) => {
+                        let all = matches!(*op, AdminOp::Clear(ClearScope::All));
                         let r = apply_admin(&conn, sh, *op, &mut pushed);
-                        replies.push((t, r));
+                        replies.push((t, r, all));
                     }
                     other => apply(&conn, sh, other, &mut pushed)?,
                 }
@@ -1475,6 +1613,14 @@ fn writer_loop(conn: Connection, rx: &Receiver<Msg>, sh: &Arc<Shared>) {
         })();
         match outcome {
             Ok(()) => {
+                reported_drops = reporting;
+                for (_, r, all) in &mut replies {
+                    if *all && let Ok(v) = r {
+                        let (removed, kept) = remove_set_aside(&sh.dir, None);
+                        v["removedCopies"] = json!(removed);
+                        v["keptCopies"] = json!(kept);
+                    }
+                }
                 // Keep the last storage error visible after a later successful flush:
                 // the dropped records cannot be recovered retroactively.
                 if sh.dropped.load(Ordering::Relaxed) == 0 {
@@ -1485,8 +1631,15 @@ fn writer_loop(conn: Connection, rx: &Receiver<Msg>, sh: &Arc<Shared>) {
                         .fetch_max(u64::try_from(*seq).unwrap_or(0), Ordering::AcqRel);
                 }
                 since_sweep += n;
-                if since_sweep >= SWEEP_EVERY {
+                bytes_since_sweep += bytes as u64;
+                let max_bytes = sh
+                    .policy
+                    .read()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .max_bytes;
+                if since_sweep >= SWEEP_EVERY || bytes_since_sweep >= max_bytes / 8 {
                     since_sweep = 0;
+                    bytes_since_sweep = 0;
                     let _ = sweep(&conn, sh);
                 }
                 dispatch(&conn, sh, &pushed);
@@ -1496,12 +1649,13 @@ fn writer_loop(conn: Connection, rx: &Receiver<Msg>, sh: &Arc<Shared>) {
                 sh.lose_ends(ends);
                 sh.dropped.fetch_add(n, Ordering::Relaxed);
                 *lock(&sh.last_error) = Some(e.to_string());
-                for (_, r) in &mut replies {
+                for (_, r, _) in &mut replies {
                     *r = Err(TraceError::Unavailable("the batch failed".into()));
                 }
             }
         }
-        for (t, r) in replies {
+        sh.queued_bytes.fetch_sub(bytes, Ordering::Relaxed);
+        for (t, r, _) in replies {
             let _ = t.send(r);
         }
         for t in flushes {
@@ -1800,5 +1954,9 @@ fn sweep(c: &Connection, sh: &Shared) -> Result<Value, TraceError> {
         delete_spans(c, &spans)?;
     }
     let _ = c.execute_batch("PRAGMA wal_checkpoint(PASSIVE)");
-    Ok(json!({"removedCalls": removed, "orphanPayloads": orphans}))
+    // Set-aside copies keep the same content, so they live no longer than it would have.
+    let (copies, kept_copies) = remove_set_aside(&sh.dir, Some(cutoff));
+    Ok(
+        json!({"removedCalls": removed, "orphanPayloads": orphans, "removedCopies": copies, "keptCopies": kept_copies}),
+    )
 }

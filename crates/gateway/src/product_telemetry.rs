@@ -171,7 +171,7 @@ impl ProductTelemetry {
     pub fn with(events: Option<&str>, reports: Option<&str>, sender: Post) -> Self {
         Self {
             events: Telemetry::new(crate::VERSION, events, sender),
-            reports_url: reports.map(|u| u.trim_end_matches('/').to_owned()),
+            reports_url: codemcp_telemetry::service_address(reports),
             pending: Mutex::new(None),
         }
     }
@@ -180,7 +180,7 @@ impl ProductTelemetry {
     pub(crate) fn availability(&self) -> Value {
         json!({
             "enabled": self.events.settings().enabled,
-            "eventsAvailable": codemcp_telemetry::EVENTS_URL.is_some(),
+            "eventsAvailable": self.events.has_address(),
             "reportsAvailable": self.reports_url.is_some(),
         })
     }
@@ -451,6 +451,14 @@ mod tests {
 
     fn quiet() -> ProductTelemetry {
         ProductTelemetry::with(None, None, Arc::new(|_| Box::pin(async {})))
+    }
+
+    #[test]
+    fn a_build_with_empty_addresses_offers_neither_events_nor_reports() {
+        let t = ProductTelemetry::with(Some(""), Some(""), Arc::new(|_| Box::pin(async {})));
+        let a = t.availability();
+        assert_eq!(a["eventsAvailable"], false);
+        assert_eq!(a["reportsAvailable"], false);
     }
 
     #[test]

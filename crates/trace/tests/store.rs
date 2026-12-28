@@ -466,6 +466,239 @@ fn corrupt_database_is_quarantined_not_deleted() {
     assert!(s.get(&x).unwrap().is_some());
 }
 
+fn set_aside(dir: &std::path::Path) -> Vec<String> {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.contains(".corrupt-"))
+        .collect()
+}
+
+/// Waits until the first store's writer and checker have closed their files.
+fn closed_files() {
+    std::thread::sleep(std::time::Duration::from_millis(500));
+}
+
+#[test]
+fn a_database_that_is_only_locked_is_not_set_aside() {
+    let d = tempfile::tempdir().unwrap();
+    open(d.path()).flush();
+    closed_files();
+    let holder = rusqlite::Connection::open(d.path().join("trace.db")).unwrap();
+    holder
+        .execute_batch("PRAGMA locking_mode=EXCLUSIVE; CREATE TABLE held(x);")
+        .unwrap();
+    assert!(
+        TraceStore::open(&Config {
+            dir: d.path().to_path_buf()
+        })
+        .is_err()
+    );
+    assert!(set_aside(d.path()).is_empty());
+}
+
+#[test]
+fn damage_found_beside_the_store_is_reported_and_set_aside_at_the_next_start() {
+    let d = tempfile::tempdir().unwrap();
+    {
+        let s = open(d.path());
+        for _ in 0..40 {
+            s.begin(info("a"), &json!({"text": "x ".repeat(2000)}));
+        }
+        s.flush();
+    }
+    closed_files();
+    // Break one page of the payload file: nothing the start reads.
+    let path = d.path().join("trace-payload.db");
+    let mut bytes = std::fs::read(&path).unwrap();
+    let page = usize::from(u16::from_be_bytes([bytes[16], bytes[17]]));
+    let at = bytes.len() - page;
+    bytes[at..].fill(0xAB);
+    std::fs::write(&path, bytes).unwrap();
+    {
+        let s = open(d.path());
+        assert_eq!(s.health()["recoveredFromCorruption"], false);
+        for _ in 0..200 {
+            if s.health()["state"] == "degraded" && d.path().join("damaged").exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(s.health()["state"], "degraded");
+        assert!(d.path().join("damaged").exists());
+    }
+    closed_files();
+    let s = open(d.path());
+    assert_eq!(s.health()["recoveredFromCorruption"], true);
+    assert_eq!(s.health()["state"], "ok");
+    assert!(!set_aside(d.path()).is_empty());
+    assert!(!d.path().join("damaged").exists());
+}
+
+#[test]
+fn set_aside_copies_go_with_a_clear_of_everything_and_with_their_age() {
+    let d = tempfile::tempdir().unwrap();
+    let s = open(d.path());
+    s.flush(); // the sweep at start is over
+    let old = d.path().join("trace-payload.db.corrupt-1000");
+    let new = d.path().join(format!(
+        "trace.db.corrupt-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis()
+    ));
+    let other = d.path().join("notes.corrupt-1000");
+    for f in [&old, &new, &other] {
+        std::fs::write(f, b"x").unwrap();
+    }
+    assert_eq!(s.sweep().unwrap()["removedCopies"], 1);
+    assert!(!old.exists() && new.exists(), "only the expired copy goes");
+    s.clear(ClearScope::Workspace("ws".into())).unwrap();
+    assert!(new.exists(), "a workspace's history is not all of it");
+    let r = s.clear(ClearScope::All).unwrap();
+    assert_eq!(
+        (r["removedCopies"].clone(), r["keptCopies"].clone()),
+        (json!(1), json!(0))
+    );
+    assert!(!new.exists() && other.exists());
+}
+
+#[test]
+fn an_error_of_a_call_without_content_keeps_the_code_only() {
+    let d = tempfile::tempdir().unwrap();
+    let s = open(d.path());
+    let mut i = info("browser");
+    i.sensitive = true;
+    let withheld = s.begin(i, &json!({}));
+    let mut f = fin("failed");
+    f.sensitive = true;
+    s.finish(&withheld, f, Err(("ScriptError", "page says hunter2")));
+    s.set_policy(&json!({"mode": "metadata_only"})).unwrap();
+    let bare = s.begin(info("read_file"), &json!({}));
+    s.finish(
+        &bare,
+        fin("failed"),
+        Err(("NotFound", "no file salaries.csv")),
+    );
+    s.flush();
+    for (span, code) in [(&withheld, "ScriptError"), (&bare, "NotFound")] {
+        let text = payload(&s, span, "error");
+        assert_eq!(
+            serde_json::from_str::<Value>(&text).unwrap(),
+            json!({"code": code})
+        );
+    }
+}
+
+#[test]
+fn lost_events_are_counted_in_full_when_batches_failed_to_commit() {
+    let d = tempfile::tempdir().unwrap();
+    let s = open(d.path());
+    s.flush();
+    let other = rusqlite::Connection::open(d.path().join("trace.db")).unwrap();
+    other
+        .execute_batch(
+            "CREATE TRIGGER fail_calls BEFORE INSERT ON calls BEGIN SELECT RAISE(ABORT, 'full'); END;",
+        )
+        .unwrap();
+    for _ in 0..2 {
+        s.begin(info("a"), &json!({}));
+        s.flush();
+    }
+    other.execute_batch("DROP TRIGGER fail_calls;").unwrap();
+    s.begin(info("b"), &json!({}));
+    s.flush();
+    let reported: u64 = other
+        .prepare("SELECT detail FROM events WHERE type='capture.gap'")
+        .unwrap()
+        .query_map([], |r| r.get::<_, String>(0))
+        .unwrap()
+        .map(|d| {
+            serde_json::from_str::<Value>(&d.unwrap()).unwrap()["dropped"]
+                .as_u64()
+                .unwrap()
+        })
+        .sum();
+    assert_eq!(json!(reported), s.health()["dropped"]);
+}
+
+#[test]
+fn waiting_payloads_are_bounded_in_bytes_and_the_calls_are_kept() {
+    let d = tempfile::tempdir().unwrap();
+    let s = open(d.path());
+    s.set_policy(&json!({"maxPayloadBytes": 1024 * 1024}))
+        .unwrap();
+    let busy = Arc::new(Mutex::new(()));
+    let gate = Arc::clone(&busy);
+    // The listener runs on the writer: while it is held, nothing leaves the queue.
+    s.set_listener(Arc::new(move |_| drop(gate.lock())));
+    let held = busy.lock().unwrap();
+    s.begin(info("first"), &json!({}));
+    let big = json!("x ".repeat(512 * 1024));
+    let spans: Vec<String> = (0..40).map(|_| s.begin(info("big"), &big)).collect();
+    drop(held);
+    s.flush();
+    let states: Vec<String> = spans
+        .iter()
+        .map(|span| {
+            s.get(span).unwrap().expect("the call is kept")["call"]["input"]["state"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    let dropped = states
+        .iter()
+        .filter(|s| *s == "dropped_backpressure")
+        .count();
+    assert!((1..40).contains(&dropped), "{states:?}");
+    // The budget comes back once the writer is through.
+    let next = s.begin(info("after"), &big);
+    s.flush();
+    assert_ne!(
+        s.get(&next).unwrap().unwrap()["call"]["input"]["state"],
+        "dropped_backpressure"
+    );
+}
+
+#[test]
+fn large_payloads_are_swept_to_the_quota_before_many_calls_arrive() {
+    let d = tempfile::tempdir().unwrap();
+    let s = open(d.path());
+    s.set_policy(&json!({"maxBytes": 8 * 1024 * 1024, "maxPayloadBytes": 1024 * 1024}))
+        .unwrap();
+    let big = json!("x ".repeat(512 * 1024));
+    for _ in 0..12 {
+        let span = s.begin(info("big"), &big);
+        s.finish(&span, fin("completed"), Ok(&json!({"content": []})));
+        s.flush();
+    }
+    let h = s.health();
+    let used = h["indexBytes"].as_u64().unwrap() + h["payloadBytes"].as_u64().unwrap();
+    assert!(used <= 8 * 1024 * 1024, "{used}");
+}
+
+#[test]
+fn a_search_also_matches_the_callers_it_is_given() {
+    let d = tempfile::tempdir().unwrap();
+    let s = open(d.path());
+    let mut i = info("read_file");
+    i.principal = "oauth:abc".into();
+    s.begin(i, &json!({}));
+    s.begin(info("read_file"), &json!({}));
+    s.flush();
+    let f = CallFilter {
+        text: Some("Claude".into()),
+        text_principals: vec!["oauth:abc".into()],
+        status: Some("running".into()),
+        ..filter()
+    };
+    let page = s.list(&f).unwrap();
+    assert_eq!(page["total"], 1);
+    assert_eq!(page["calls"][0]["principal"], "oauth:abc");
+}
+
 #[cfg(unix)]
 #[test]
 fn symlinked_directory_is_refused() {
@@ -680,11 +913,6 @@ fn byte_quota_evicts_oldest_finished_calls_first() {
         spans.push(span);
     }
     s.flush();
-    let before = s.health();
-    assert!(
-        before["payloadBytes"].as_u64().unwrap() > 8 * 1024 * 1024,
-        "the fixture must exceed the quota"
-    );
     s.sweep().unwrap();
     let h = s.health();
     let used = h["indexBytes"].as_u64().unwrap() + h["payloadBytes"].as_u64().unwrap();

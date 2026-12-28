@@ -79,6 +79,7 @@ fn num(p: &Value, k: &str) -> Result<Option<u64>, ProtocolError> {
 fn filter(p: &Value, workspace: Option<String>) -> Result<CallFilter, ProtocolError> {
     Ok(CallFilter {
         text: text(p, "text")?,
+        text_principals: Vec::new(),
         status: text(p, "status")?,
         category: text(p, "category")?,
         tool: text(p, "tool")?,
@@ -201,13 +202,28 @@ impl Hub {
     /// The stored call keeps only the opaque principal; the name is looked up now, so a renamed or deleted grant
     /// shows what the grant list shows today.
     fn name_clients(&self, v: &mut Value) {
+        let names = self.display_names();
+        if !names.is_empty() {
+            annotate_client_names(v, &names);
+        }
+    }
+
+    /// Display names by principal.
+    fn display_names(&self) -> HashMap<String, String> {
         let mut names = self.tokens.names();
         if let Some(oauth) = self.oauth_manager() {
             names.extend(oauth.client_names());
         }
-        if !names.is_empty() {
-            annotate_client_names(v, &names);
+        names
+    }
+
+    /// The filter of a list or export request, with the callers whose name matches its search text.
+    fn call_filter(&self, window: &str, p: &Value) -> Result<CallFilter, ProtocolError> {
+        let mut f = filter(p, self.scope_of(window, p)?)?;
+        if let Some(text) = f.text.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+            f.text_principals = principals_named(&self.display_names(), text);
         }
+        Ok(f)
     }
 
     /// Handles one `trace.*` request from `window`.
@@ -237,7 +253,7 @@ impl Hub {
                 Ok(h)
             }
             "trace.list" => {
-                let f = filter(p, self.scope_of(window, p)?)?;
+                let f = self.call_filter(window, p)?;
                 let s = Arc::clone(&store);
                 let mut out = blocking(move || s.list(&f))
                     .await?
@@ -348,7 +364,7 @@ impl Hub {
                     .map_err(|e| store_err(&e))
             }
             "trace.export" => {
-                let f = filter(p, self.scope_of(window, p)?)?;
+                let f = self.call_filter(window, p)?;
                 let payloads = p.get("payloads").and_then(Value::as_bool).unwrap_or(false);
                 let from = match p.get("exportCursor").filter(|c| !c.is_null()) {
                     Some(c) => Some(
@@ -578,6 +594,16 @@ pub fn family(tool: &str) -> Option<Family> {
 }
 
 /// Adds `clientName` to every object in `v` whose `principal` is a key of `names`.
+/// The principals whose display name contains `text`, ignoring case.
+fn principals_named(names: &HashMap<String, String>, text: &str) -> Vec<String> {
+    let text = text.to_lowercase();
+    names
+        .iter()
+        .filter(|(_, name)| name.to_lowercase().contains(&text))
+        .map(|(principal, _)| principal.clone())
+        .collect()
+}
+
 fn annotate_client_names(v: &mut Value, names: &HashMap<String, String>) {
     match v {
         Value::Object(o) => {
@@ -605,6 +631,16 @@ fn annotate_client_names(v: &mut Value, names: &HashMap<String, String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_search_finds_the_callers_whose_name_contains_the_text() {
+        let names = HashMap::from([
+            ("oauth:abc".to_owned(), "Claude Desktop".to_owned()),
+            ("token:def".to_owned(), "CI runner".to_owned()),
+        ]);
+        assert_eq!(principals_named(&names, "claude"), ["oauth:abc"]);
+        assert!(principals_named(&names, "gemini").is_empty());
+    }
 
     #[test]
     fn names_only_the_calls_of_a_known_oauth_client() {

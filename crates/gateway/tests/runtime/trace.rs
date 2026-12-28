@@ -6,6 +6,7 @@
 use crate::common::*;
 use serde_json::{Value, json};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Duration;
 
 const META: fn() -> Value = || json!({"io.modelcontextprotocol/protocolVersion": "2026-07-28"});
@@ -581,13 +582,20 @@ async fn a_window_sees_its_own_workspace_and_unbound_rejections_but_not_another_
 async fn a_started_process_is_linked_to_its_call_and_the_call_ending_does_not_end_it() {
     let dir = temp_state_dir("trace-resource");
     let g = start(cfg(&dir)).await.unwrap();
-    let host: Responder = Arc::new(|e| match e.method.as_deref() {
+    let cancels = Arc::new(AtomicUsize::new(0));
+    let seen = cancels.clone();
+    let host: Responder = Arc::new(move |e| match e.method.as_deref() {
         Some("ui.approve") => Some(Ok(
             json!({"approvalId": e.payload["approvalId"], "fingerprint": e.payload["fingerprint"], "decision": "allowOnce"}),
         )),
-        _ => Some(Ok(
-            json!({"content": [{"type": "text", "text": "started"}], "structuredContent": {"processId": "proc-1", "state": "running"}}),
-        )),
+        method => {
+            if method == Some("host.cancel") {
+                seen.fetch_add(1, Relaxed);
+            }
+            Some(Ok(
+                json!({"content": [{"type": "text", "text": "started"}], "structuredContent": {"processId": "proc-1", "state": "running"}}),
+            ))
+        }
     });
     let w = Client::connect(&dir, "wa", host).await;
     w.register("/proj/a").await;
@@ -606,5 +614,9 @@ async fn a_started_process_is_linked_to_its_call_and_the_call_ending_does_not_en
     .expect("process_start trace did not complete");
     let c = &l["calls"][0];
     assert_eq!(c["resourceId"], "proc-1");
+    // The finished call asks the host to stop nothing: a stop would be a cancel or a second exec (`process_stop`).
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(cancels.load(Relaxed), 0, "the host was asked to cancel");
+    assert_eq!(w.exec_seen.load(Relaxed), 1, "only process_start ran");
     g.shutdown().await;
 }
