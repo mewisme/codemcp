@@ -35,13 +35,19 @@ fn folder_name(path: &str) -> String {
         .collect()
 }
 
-/// Adds `rootId` and `rootTopology` to the schema of a tool that takes `root`.
-pub(crate) fn add_selectors(schema: &mut Value) {
+/// Adds `rootId` and `rootTopology` to the schema of a tool that takes `root`, and says for a tool with effects what
+/// [`resolve`] demands of it.
+pub(crate) fn add_selectors(schema: &mut Value, category: Category) {
     let Some(props) = schema.get_mut("properties").and_then(Value::as_object_mut) else {
         return;
     };
-    if !props.contains_key("root") {
+    let Some(root) = props.get_mut("root") else {
         return;
+    };
+    if category.is_effectful() {
+        root["description"] = json!(
+            "Index of the workspace root. With several folders open, rootId is required, or this with rootTopology."
+        );
     }
     props.insert("rootId".into(), json!({"type": "string", "pattern": "^r1:[0-9a-f]{32}$", "description": "Stable id of the workspace root, from workspace_info. Preferred over root."}));
     props.insert("rootTopology".into(), json!({"type": "string", "pattern": "^t1:[0-9a-f]{32}$", "description": "rootTopology from workspace_info; the call is refused when the workspace folders changed since."}));

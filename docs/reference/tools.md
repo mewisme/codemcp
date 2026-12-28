@@ -57,7 +57,7 @@ mode every tool below is public. Either way the approval, category and scope rul
 | `skill_list`, `skill_read` | read | no | see [intelligence.md](../guides/memory-and-skills.md): precedence, progressive disclosure |
 | `project_context` | read | no | attributed, budgeted, secret-masked sections from editor sources and memory rules (user-verified `instruction` and `preference` entries) |
 | `memory_search`, `memory_list` | read | no | private per-workspace memory with provenance |
-| `memory_save`, `memory_update`, `memory_delete` | write | yes | MCP-written memory is an unverified assistant claim |
+| `memory_save`, `memory_update`, `memory_delete` | write | yes | MCP-written memory is an unverified assistant claim. A session grant covers one scope and kind (`memory_save`) or one memory (`memory_update`); every `memory_delete` asks |
 | `learn` | write | yes | saves a lesson as an `instruction` note (an unverified assistant claim); `project_context` lists it under the `memory` source as a hint, and only a note the user verified in Manage Memory is listed as a rule |
 | `run_command` | execute | yes | visible `CodeMCP:` terminal; real exit code; timeout/cancel kill the process tree |
 | `execute` | execute | yes | **arbitrary code, not a sandbox**: runs a Python (`py`) or Bun (`js`, `ts`) cell in a retained kernel started in a workspace root with an allow-list environment; the prompt shows the runtime and the complete code (a cell that cannot be shown completely is refused); globals persist per caller, root, runtime and `sessionId`; code in a cell can call other tools only through the capability bridge, where each call is a child of the `execute` operation that is approved separately (the `execute` approval never covers it) and `execute` itself cannot be called from a cell; see [Eval](eval.md#calling-codemcp-tools-from-a-cell) |
@@ -67,7 +67,7 @@ mode every tool below is public. Either way the approval, category and scope rul
 | `plan_create`, `plan_update`, `plan_patch`, `plan_ledger_update`, `plan_comment`, `plan_withdraw`, `plan_archive`, `plan_restore` | write | no | edit the private plan store only (never the project); every change is a new immutable revision or ledger version, with `expectedRevision` / `expectedLedgerVersion` compare-and-swap |
 | `plan_submit` | control | no | marks the latest revision and ledger for review after lint finds no errors; it approves nothing: a person approves in the Control Center (Plans) |
 | `plan_progress`, `plan_complete` | write | no | record progress on an approved plan; refused while the session is in plan mode; completion is an attestation |
-| `plan_delete` | write | yes | deletes a never-approved plan |
+| `plan_delete` | write | yes, every time | deletes a never-approved plan |
 | `plan_mode_enter` | control | no | limits this one session to reads, work plan tools and read-only subagents; see [Plan mode](#plan-mode) |
 
 Deferred (not in the catalogue): skill installer. The browser tools are described in [Browser tools](#browser-tools) and the subagent tools in [Subagent tools](#subagent-tools).
@@ -79,7 +79,9 @@ and start [subagents](#subagent-tools) with the `read` scope only (`scopes` omit
 executes or uses the network, and `plan_progress` / `plan_complete`, is refused. The other `subagent_*` tools work as usual. Other sessions and subagent runs of the same principal and
 workspace keep their rights, nothing running is waited for or stopped, and the workspace permission mode is unchanged. Only the owner
 ends plan mode (Control Center, Plans); it also ends when the session has been idle too long (24 hours for a conversation-stamped
-remote session, 1 hour for an `Mcp-Session-Id` session; the first result afterwards carries `planMode: "expired"`). A client that
+remote session, 1 hour for an `Mcp-Session-Id` session; the first result afterwards carries `planMode: "expired"`). Plan mode belongs to
+the workspace it was entered in: after a switch to another workspace, or when folders are added or removed, the same session is not restricted there. Its
+first result there carries `planMode: "otherWorkspace"`; call `plan_mode_enter` again to go on planning. A client that
 does not identify its conversation gets `UnsupportedCapability`.
 
 A work plan is workspace-owned: Markdown revisions and ledger versions are immutable, a person approves one exact revision in the
@@ -195,7 +197,7 @@ nothing, whereas the managed process gives the true exit status, captured output
 platform. The environment is an allow-list (credentials such as `*_KEY`/`*_TOKEN` are not inherited) and output is masked for
 known token shapes and for the values of secret-looking variables of the editor process. Output keeps the first 224 KiB and last
 32 KiB. `shell` (`auto` default, `embedded`, `native`) selects the engine; `auto` and `embedded` run the bundled bash engine in an isolated worker process (`docs/development/shell-engine.md`), `native` the platform shell, which `auto` uses only on a host without the engine; the rule is shown in the approval prompt and is part of the approved arguments. `outputMode` (`auto`, `raw`, `optimized`) and `maxOutputTokens` condense only the returned text of simple, recognised commands, never the run, the exit status or the terminal; the condensed text of a failed run keeps the lines that state the error, up to a limit; piped, compound, structured, binary and truncated output is returned unchanged and the result's `output` object records what was applied. After a remote disconnect the outcome of a running command is unknown and recorded as interrupted, never as success or
-replayed. On Windows the whole tree is killed with `taskkill /T /F` and then verified (the tree is listed before the kill and every member, matched by pid and creation time, must be gone; survivors are killed again, never anything that is not a descendant, and a root that has already ended is never killed by its pid, which another process may have by then); on Unix the process group is sent `SIGKILL` and probed until it no longer exists. The result says `termination.outcome`: `gone`, `survivors` or `unknown` (also when something still holds the command's output open), and a cancellation is `confirmed` only for `gone`. With `shell: native`, cmd.exe would run only the first line of a command, so a command with several lines is refused there. With `session`, exported variables and the working directory stay for the next call: `cwd` moves the session, and without it the approval says that the command runs in the session's current directory.
+replayed. On Windows the tree is listed first and its members, matched by pid and creation time, are ended parents first, then verified (`taskkill /T /F` is only the fallback when the processes cannot be listed; survivors are killed again, never anything that is not a descendant, and a root that has already ended is never killed by its pid, which another process may have by then); on Unix the process group is sent `SIGKILL` and probed until it no longer exists. The result says `termination.outcome`: `gone`, `survivors` or `unknown` (also when something still holds the command's output open), and a cancellation is `confirmed` only for `gone`. With `shell: native`, cmd.exe would run only the first line of a command, so a command with several lines is refused there. With `session`, exported variables and the working directory stay for the next call: `cwd` moves the session, and without it the approval says that the command runs in the session's current directory.
 
 ## Known limits
 

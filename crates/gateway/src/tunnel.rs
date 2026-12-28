@@ -200,6 +200,7 @@ impl TunnelManager {
             "nextRetryMs": next_retry_ms,
             "restarts": active.restarts,
             "inFlight": s.in_flight,
+            "queued": s.queued,
             "completed": s.completed,
             "expired": s.expired,
             "duplicates": s.duplicates,

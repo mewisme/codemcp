@@ -325,7 +325,8 @@ impl Mcp {
         if let Some(s) = session {
             r = r.header("mcp-session-id", s);
         }
-        if let Some(n) = body["params"]["name"].as_str() {
+        let params = &body["params"];
+        if let Some(n) = params["name"].as_str().or_else(|| params["uri"].as_str()) {
             r = r.header("mcp-name", n);
         }
         r.body(body.to_string()).send().await.unwrap()

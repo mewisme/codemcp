@@ -170,16 +170,11 @@ pub(super) async fn browser(ctx: &Ctx<'_>) -> View {
     let l = ctx.l;
     let s = ctx.hub.telegram_browser().await;
     let mut html = format!("<b>🌐 {}</b>\n", l.m("screen.browser"));
-    html.push_str(&format!(
-        "{}: <b>{}</b>\n",
-        l.m("screen.chosen_backend"),
-        esc(s["backend"].as_str().unwrap_or("?"), 20)
-    ));
     for a in s["adapters"].as_array().into_iter().flatten() {
         html.push_str(&format!(
             "• {}: {}\n",
-            esc(a["adapter"].as_str().unwrap_or("?"), 20),
-            adapter_word(l, a["state"].as_str().unwrap_or("?"))
+            esc(a["adapter"].as_str().unwrap_or("Camoufox"), 20),
+            adapter_word(l, a["state"].as_str().unwrap_or("unavailable"))
         ));
     }
     let sessions = s["sessions"].as_array().cloned().unwrap_or_default();
@@ -194,9 +189,8 @@ pub(super) async fn browser(ctx: &Ctx<'_>) -> View {
             .map(|t| ago(l, ctx.now - t))
             .unwrap_or_default();
         html.push_str(&format!(
-            "• {} · {} · {used}\n",
-            esc(x["adapter"].as_str().unwrap_or("?"), 16),
-            esc(x["status"].as_str().unwrap_or("?"), 20)
+            "• {} · {used}\n",
+            super::word(l, x["status"].as_str().unwrap_or("unknown"))
         ));
     }
     if sessions.len() > LIST_MAX {

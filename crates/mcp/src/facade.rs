@@ -17,6 +17,8 @@ const MAX_LIMIT: usize = 20;
 const MAX_QUERY_BYTES: usize = 256;
 const SUMMARY_CHARS: usize = 200;
 const SIGNATURE_PARAMS: usize = 8;
+/// Room for the input schemas of one ranked answer. The one tool of an exact name always brings its own.
+const SCHEMA_BUDGET: usize = 64 * 1024;
 
 /// The input schema of `search`.
 pub fn search_schema() -> Value {
@@ -158,15 +160,25 @@ const SYNONYMS: [&[&str]; 9] = [
     &["definition", "declaration", "symbol"],
 ];
 
+/// The common part of a word's forms: the plural ending goes first, then `ing` or a final `e`, so that `file` and
+/// `files` meet. At least three letters stay.
 fn stem(w: &str) -> &str {
-    for suffix in ["ing", "es", "s"] {
-        if let Some(s) = w.strip_suffix(suffix)
-            && s.len() >= 3
-        {
-            return s;
-        }
-    }
-    w
+    let cut = |w: &str, n: usize| w.len().checked_sub(n).filter(|left| *left >= 3);
+    let plural = if ["sses", "xes", "ches", "shes"]
+        .iter()
+        .any(|e| w.ends_with(e))
+    {
+        2
+    } else {
+        usize::from(w.ends_with('s') && !w.ends_with("ss"))
+    };
+    let w = cut(w, plural).map_or(w, |n| &w[..n]);
+    let ending = if w.ends_with("ing") {
+        3
+    } else {
+        usize::from(w.ends_with('e'))
+    };
+    cut(w, ending).map_or(w, |n| &w[..n])
 }
 
 fn words(text: &str) -> impl Iterator<Item = String> + '_ {
@@ -353,6 +365,8 @@ pub fn search<'a>(
         }
     };
     let mut text = String::new();
+    let mut room = SCHEMA_BUDGET;
+    let mut left_out = 0;
     let results: Vec<Value> = hits
         .iter()
         .map(|t| {
@@ -371,8 +385,14 @@ pub fn search<'a>(
                 let _ = writeln!(text, "\n{}\n", t.description);
             }
             if exact.is_some() || q.schema {
-                r["inputSchema"] = t.input_schema.clone();
-                let _ = writeln!(text, "inputSchema: {}", t.input_schema);
+                let schema = t.input_schema.to_string();
+                if exact.is_some() || schema.len() <= room {
+                    room = room.saturating_sub(schema.len());
+                    r["inputSchema"] = t.input_schema.clone();
+                    let _ = writeln!(text, "inputSchema: {schema}");
+                } else {
+                    left_out += 1;
+                }
             }
             r
         })
@@ -385,6 +405,12 @@ pub fn search<'a>(
             let _ = write!(text, "Invoke with {}.", how(t));
             if total > hits.len() {
                 let _ = write!(text, " {} more matched.", total - hits.len());
+            }
+            if left_out > 0 {
+                let _ = write!(
+                    text,
+                    " {left_out} input schemas were left out for size; search for the exact tool name to get one."
+                );
             }
         }
     }

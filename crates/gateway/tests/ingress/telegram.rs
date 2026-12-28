@@ -286,12 +286,7 @@ impl Rig {
         self.w1.close();
         self.w2.close();
         drop(self.fake);
-        let dir = self.dir;
-        let gw = self.gw;
-        tokio::spawn(async move {
-            gw.shutdown().await;
-            let _ = std::fs::remove_dir_all(dir);
-        });
+        tokio::spawn(self.gw.shutdown());
     }
 }
 
@@ -591,7 +586,8 @@ async fn commands_follow_the_registry_and_policy_changes_apply_at_once() {
     r.fake.push_private_message(111, "/approvals");
     r.says(111, "Nothing is waiting for a decision").await;
 
-    // Disable takes effect on the very next message; revoke removes the pairing.
+    // Disable takes effect on the very next message, a pairing code included; revoke removes the pairing.
+    let code = r.new_code().await;
     ok(
         &r.w1,
         "telegram.accounts.disable",
@@ -600,6 +596,8 @@ async fn commands_follow_the_registry_and_policy_changes_apply_at_once() {
     .await;
     let before = r.texts_to(111).await.len();
     r.fake.push_private_message(111, "/status");
+    r.fake.push_private_message(111, &format!("/start {code}"));
+    r.fake.push_private_message(111, "/code not!a!code");
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(r.texts_to(111).await.len(), before);
     ok(
@@ -620,6 +618,284 @@ async fn commands_follow_the_registry_and_policy_changes_apply_at_once() {
     })
     .await;
     r.stop();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_account_update_changes_nothing() {
+    let r = rig("tg-update").await;
+    r.pair(111).await;
+    for overrides in [json!({"no.such": true}), json!({"approvals.list": "yes"})] {
+        assert_eq!(
+            err(
+                &r.w1,
+                "telegram.accounts.update",
+                json!({"userId": "111", "role": "operator", "overrides": overrides}),
+            )
+            .await,
+            ErrorCode::InvalidRequest
+        );
+    }
+    let list = ok(&r.w1, "telegram.accounts.list", json!({})).await;
+    assert_eq!(list["accounts"][0]["role"], "viewer");
+    r.stop();
+}
+
+/// Forwards to the fake Bot API at `target`. The answer to the first request that contains `needle` is lost: the
+/// connection breaks instead.
+async fn losing_proxy(target: &str, needle: &'static str) -> String {
+    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let target = target.trim_start_matches("http://").to_owned();
+    let armed = std::sync::Arc::new(AtomicBool::new(true));
+    tokio::spawn(async move {
+        while let Ok((client, _)) = listener.accept().await {
+            let Ok(server) = TcpStream::connect(&target).await else {
+                return;
+            };
+            let armed = std::sync::Arc::clone(&armed);
+            tokio::spawn(async move {
+                let (mut from_client, mut to_client) = client.into_split();
+                let (mut from_server, mut to_server) = server.into_split();
+                let (mut up, mut down) = (vec![0u8; 16_384], vec![0u8; 16_384]);
+                let mut lose = false;
+                loop {
+                    tokio::select! {
+                        n = from_client.read(&mut up) => {
+                            let Ok(n @ 1..) = n else { return };
+                            if String::from_utf8_lossy(&up[..n]).contains(needle)
+                                && armed.swap(false, SeqCst)
+                            {
+                                lose = true;
+                            }
+                            if to_server.write_all(&up[..n]).await.is_err() {
+                                return;
+                            }
+                        }
+                        n = from_server.read(&mut down) => {
+                            let Ok(n @ 1..) = n else { return };
+                            if lose || to_client.write_all(&down[..n]).await.is_err() {
+                                return;
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    });
+    base
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_notice_whose_answer_was_lost_is_unknown_and_not_sent_twice() {
+    let dir = temp_state_dir("tg-lost-answer");
+    let fake = FakeTelegram::start(TOKEN, BOT_ID, "codemcp_test_bot").await;
+    let base = losing_proxy(&fake.base_url(), "asked to pair").await;
+    let gw = start_with(
+        cfg(&dir),
+        StartOptions {
+            telegram: seams(&base),
+            ..StartOptions::default()
+        },
+    )
+    .await
+    .unwrap();
+    let w1 = Client::connect(&dir, "w1", ok_responder()).await;
+    let w2 = Client::connect(&dir, "w2", ok_responder()).await;
+    ok(&w1, "telegram.setCredential", json!({"token": TOKEN})).await;
+    ok(&w1, "telegram.configure", json!({"enabled": true})).await;
+    let r = Rig {
+        dir,
+        fake,
+        gw,
+        w1,
+        w2,
+    };
+    r.connected().await;
+    r.pair(111).await;
+    let code = r.new_code().await;
+    r.fake.push_private_message(222, &format!("/start {code}"));
+    until("the unknown outcome", || async {
+        ok(&r.w1, "telegram.status", json!({})).await["queue"]["unknown"] == 1
+    })
+    .await;
+    let status = ok(&r.w1, "telegram.status", json!({})).await;
+    assert_eq!(status["queue"]["depth"], 0, "{status}");
+    let notices = r
+        .texts_to(111)
+        .await
+        .iter()
+        .filter(|t| t.contains("asked to pair"))
+        .count();
+    assert_eq!(notices, 1);
+    r.stop();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_storage_that_cannot_be_opened_is_reported_with_its_reason() {
+    type Prepare = fn(&Path);
+    let cases: [(&str, Prepare); 3] = [
+        ("corrupt", |db| {
+            std::fs::write(db, "this is not a database\n".repeat(200)).unwrap();
+        }),
+        ("newer_version", |db| {
+            drop(codemcp_telegram::store::Store::open(db).unwrap());
+            rusqlite::Connection::open(db)
+                .unwrap()
+                .pragma_update(None, "user_version", 99)
+                .unwrap();
+        }),
+        ("unsafe_path", |db| std::fs::create_dir(db).unwrap()),
+    ];
+    for (reason, prepare) in cases {
+        let dir = temp_state_dir("tg-storage");
+        prepare(&dir.join("telegram.db"));
+        let fake = FakeTelegram::start(TOKEN, BOT_ID, "codemcp_test_bot").await;
+        let gw = boot(&dir, &fake).await;
+        let w = Client::connect(&dir, "w1", ok_responder()).await;
+        assert_eq!(
+            err(&w, "telegram.setCredential", json!({"token": TOKEN})).await,
+            ErrorCode::UnsupportedCapability
+        );
+        let status = ok(&w, "telegram.status", json!({})).await;
+        assert_eq!(status["state"], "unavailable");
+        assert_eq!(status["storage"], "unavailable");
+        assert_eq!(status["storageReason"], reason);
+        w.close();
+        gw.shutdown().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_storage_that_was_locked_at_the_start_opens_again_by_itself() {
+    let dir = temp_state_dir("tg-storage-locked");
+    let lock = rusqlite::Connection::open(dir.join("telegram.db")).unwrap();
+    lock.execute_batch("BEGIN EXCLUSIVE").unwrap();
+    let fake = FakeTelegram::start(TOKEN, BOT_ID, "codemcp_test_bot").await;
+    let gw = boot(&dir, &fake).await;
+    let w = Client::connect(&dir, "w1", ok_responder()).await;
+    let status = ok(&w, "telegram.status", json!({})).await;
+    assert_eq!(status["storage"], "unavailable");
+    assert_eq!(status["storageReason"], "database");
+    // The editor sends the token once. Each try to open the file waits some seconds for the lock.
+    let sent = w
+        .request_within(
+            "telegram.setCredential",
+            json!({"token": TOKEN}),
+            Duration::from_secs(60),
+        )
+        .await;
+    assert_eq!(sent.error.unwrap().code, ErrorCode::UnsupportedCapability);
+    lock.execute_batch("ROLLBACK").unwrap();
+    drop(lock);
+    until("the storage to open", || async {
+        ok(&w, "telegram.status", json!({})).await["storage"] == "ok"
+    })
+    .await;
+    let status = ok(&w, "telegram.configure", json!({"enabled": true})).await;
+    assert!(status["storageReason"].is_null(), "{status}");
+    until("connected", || async {
+        ok(&w, "telegram.status", json!({})).await["state"] == "connected"
+    })
+    .await;
+    w.close();
+    gw.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rejected_token_is_still_rejected_after_switching_off_and_on() {
+    let r = rig("tg-rejected").await;
+    // The old token means nothing to the server from now on.
+    r.fake.become_bot(
+        "654321:TEST_other_token_value",
+        654_321,
+        "codemcp_other_bot",
+    );
+    until("the rejection", || async {
+        ok(&r.w1, "telegram.status", json!({})).await["state"] == "auth_failed"
+    })
+    .await;
+    let off = ok(&r.w1, "telegram.configure", json!({"enabled": false})).await;
+    assert_eq!(off["state"], "disabled");
+    let on = ok(&r.w1, "telegram.configure", json!({"enabled": true})).await;
+    assert_eq!(on["state"], "auth_failed");
+    assert_eq!(on["polling"]["lastErrorCode"], "unauthorized");
+    r.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_the_old_token_was_answered_late_does_not_touch_the_new_one() {
+    for method in ["getMe", "getWebhookInfo"] {
+        let dir = temp_state_dir("tg-late");
+        let fake = FakeTelegram::start(TOKEN, BOT_ID, "codemcp_test_bot").await;
+        let gw = boot(&dir, &fake).await;
+        let w1 = Client::connect(&dir, "w1", ok_responder()).await;
+        let w2 = Client::connect(&dir, "w2", ok_responder()).await;
+        ok(&w1, "telegram.setCredential", json!({"token": TOKEN})).await;
+        fake.hold_next(method);
+        let token = "654321:TEST_other_token_value";
+        let replace = async {
+            until("the check of the old token", || async { fake.is_holding() }).await;
+            fake.become_bot(token, 654_321, "codemcp_other_bot");
+            let release = async {
+                // One when the old token was set, one when the bot was switched on, one for the new token.
+                until("the check of the new token", || async {
+                    fake.call_count("getMe") >= 3
+                })
+                .await;
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                fake.release_held();
+            };
+            tokio::join!(
+                w2.request("telegram.setCredential", json!({"token": token})),
+                release
+            )
+            .0
+        };
+        let (on, replaced) = tokio::join!(
+            w1.request("telegram.configure", json!({"enabled": true})),
+            replace
+        );
+        assert!(on.error.is_none() && replaced.error.is_none(), "{method}");
+        until("the new bot", || async {
+            let s = ok(&w1, "telegram.status", json!({})).await;
+            s["state"] == "connected" && s["bot"]["id"] == "654321"
+        })
+        .await;
+        // It stays that way: nothing of the old token is still running.
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        let s = ok(&w1, "telegram.status", json!({})).await;
+        assert_eq!(s["state"], "connected", "{method}: {s}");
+        assert_eq!(s["bot"]["id"], "654321", "{method}");
+        w1.close();
+        w2.close();
+        gw.shutdown().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failure_that_lasts_is_not_announced_again_at_every_attempt() {
+    let dir = temp_state_dir("tg-steady");
+    let fake = FakeTelegram::start(TOKEN, BOT_ID, "codemcp_test_bot").await;
+    fake.set_webhook("https://example.invalid/hook");
+    let gw = boot(&dir, &fake).await;
+    let w = Client::connect(&dir, "w1", ok_responder()).await;
+    ok(&w, "telegram.setCredential", json!({"token": TOKEN})).await;
+    ok(&w, "telegram.configure", json!({"enabled": true})).await;
+    let before = ok(&w, "telegram.status", json!({})).await;
+    assert_eq!(before["state"], "conflict");
+    let attempts = fake.call_count("getWebhookInfo");
+    until("two more attempts", || async {
+        fake.call_count("getWebhookInfo") >= attempts + 2
+    })
+    .await;
+    let after = ok(&w, "telegram.status", json!({})).await;
+    assert_eq!(after["state"], "conflict");
+    assert_eq!(after["revision"], before["revision"]);
+    w.close();
+    gw.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -756,7 +1032,6 @@ async fn restart_never_resurrects_a_code_and_needs_the_token_again() {
     }
     w.close();
     gw.shutdown().await;
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -820,7 +1095,6 @@ async fn bad_token_webhook_and_secrecy() {
     assert_eq!(st["state"], "needs_token");
     w.close();
     gw.shutdown().await;
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -831,17 +1105,19 @@ async fn admin_methods_are_not_tools_resources_or_prompts() {
     for t in gw.mcp.registry().tools() {
         assert!(!t.name.to_lowercase().contains("telegram"), "{}", t.name);
     }
+    let registry = gw.mcp.registry();
+    for p in registry.prompts() {
+        assert!(!p.name.contains("telegram"), "{}", p.name);
+    }
+    for uri in registry
+        .resources()
+        .iter()
+        .map(|r| r.uri)
+        .chain(registry.resource_templates().map(|t| t.uri_template))
+    {
+        assert!(!uri.contains("telegram"), "{uri}");
+    }
     let w = Client::connect(&dir, "w1", ok_responder()).await;
-    // The eval bridge dispatches tools only; an administrative method name is not one.
-    let r = w
-        .request(
-            "eval.toolCall",
-            json!({"tool": "telegram.status", "args": {}}),
-        )
-        .await;
-    assert!(r.error.is_some());
-    let r = w.request("eval.toolList", json!({})).await;
-    assert!(!r.payload.to_string().contains("telegram"));
     // An unauthenticated connection cannot reach them either.
     let (tx, mut rx, _tasks) = Client::raw(&dir).await;
     tx.send(
@@ -857,7 +1133,6 @@ async fn admin_methods_are_not_tools_resources_or_prompts() {
     assert!(reply.is_none_or(|e| e.error.is_some()));
     w.close();
     gw.shutdown().await;
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1155,6 +1430,14 @@ async fn every_screen_renders_valid_html_within_telegrams_limits() {
             "{code} fell back to plain text"
         );
         assert!(m.text.chars().count() <= 4096, "{code} is too long");
+        // A value nobody has is left out, not shown as a question mark.
+        assert!(
+            !m.text
+                .split(['<', '>', '\n', ':', '·', '•'])
+                .any(|part| part.trim() == "?"),
+            "{code}: {}",
+            m.text
+        );
         assert!(!m.text.is_empty());
         for b in buttons(&m) {
             let text = b["text"].as_str().unwrap();
@@ -1322,8 +1605,19 @@ async fn each_chat_gets_a_command_list_in_the_bots_language_that_follows_permiss
 
 #[tokio::test(flavor = "multi_thread")]
 async fn pausing_silences_ordinary_notices_but_never_security_notices() {
-    let r = rig("tg-pause").await;
+    let failing: Responder = std::sync::Arc::new(|e| match e.method.as_deref() {
+        Some("host.exec") => Some(Err((ErrorCode::Internal, "broken".into()))),
+        _ => Some(Ok(json!({}))),
+    });
+    let r = rig_with("tg-pause", failing, None).await;
+    r.w1.register("/proj/a").await;
+    r.w1.activate().await;
     r.pair(111).await;
+    // Let the watcher take its first sample before anything fails.
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let m = mcp(&r.dir);
+    mcp_call(&m, "read_file", json!({"path": "a.txt"})).await;
+    r.says(111, "read_file failed").await;
     r.fake.push_private_message(111, "/notify");
     let page = r
         .screen(111, "the notification page", |m| {
@@ -1346,8 +1640,9 @@ async fn pausing_silences_ordinary_notices_but_never_security_notices() {
         }
         before = now;
     }
-    // An editor window appearing is an ordinary notice: it is held back while paused...
-    let w3 = Client::connect(&r.dir, "w3", ok_responder()).await;
+    // Another failed call is an ordinary notice as before: it is held back while paused...
+    let failed = mcp_call(&m, "list_files", json!({})).await;
+    assert_eq!(failed["isError"], true, "{failed}");
     tokio::time::sleep(Duration::from_millis(1500)).await;
     assert_eq!(
         r.texts_to(111).await.len(),
@@ -1377,7 +1672,6 @@ async fn pausing_silences_ordinary_notices_but_never_security_notices() {
             .text
             .contains("On.")
     );
-    w3.close();
     r.stop();
 }
 
@@ -1922,6 +2216,49 @@ async fn releasing_the_workspace_needs_its_capability_and_a_second_tap() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_release_confirmed_after_the_workspace_changed_is_refused() {
+    let r = rig("tg-release-late").await;
+    r.w1.register("/proj/a").await;
+    r.w1.activate().await;
+    r.w2.register("/proj/b").await;
+    r.pair(111).await;
+    allow(&r, &["workspace.release"]).await;
+    r.fake.push_private_message(111, "/workspace");
+    let ws = r
+        .screen(111, "the release buttons", |m| {
+            button(m, "Release…").is_some()
+        })
+        .await;
+    let name = ws
+        .text
+        .split("<blockquote><b>")
+        .nth(1)
+        .and_then(|t| t.split("</b>").next())
+        .unwrap()
+        .to_owned();
+    let cb = r.press(111, ws.message_id, &button(&ws, "Release…").unwrap());
+    r.answered(&cb).await;
+    let asked = r.message(111, ws.message_id).unwrap();
+    assert!(asked.text.contains(&name), "{name}: {}", asked.text);
+    // The workspace moves to the other window between the two taps.
+    let moved = r.w2.activate().await;
+    assert!(moved.error.is_none(), "{:?}", moved.error);
+    let holder = || r.gw.hub.lease().unwrap().window_id;
+    until("the other workspace", || async {
+        holder().as_deref() == Some("w2")
+    })
+    .await;
+    let yes = button(&asked, "Yes, do it").unwrap();
+    r.answered(&r.press(111, asked.message_id, &yes)).await;
+    r.screen(111, "the refusal", |m| {
+        m.message_id == asked.message_id && m.text.contains("changed meanwhile")
+    })
+    .await;
+    assert_eq!(holder().as_deref(), Some("w2"));
+    r.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn switching_the_workspace_waits_for_open_work_and_tells_a_local_client_once() {
     let (r, _) = approver_rig("tg-switch").await;
     r.w2.register("/proj/b").await;
@@ -1997,7 +2334,7 @@ async fn switching_the_workspace_waits_for_open_work_and_tells_a_local_client_on
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_failed_tool_call_is_reported_with_what_failed_and_why() {
+async fn a_failed_tool_call_is_explained_only_to_an_account_that_reads_the_call_history() {
     let responder: Responder = std::sync::Arc::new(|e| match e.method.as_deref() {
         Some("host.exec") => Some(Err((
             ErrorCode::Internal,
@@ -2009,25 +2346,29 @@ async fn a_failed_tool_call_is_reported_with_what_failed_and_why() {
     r.w1.register("/proj/a").await;
     r.w1.activate().await;
     r.pair(111).await;
+    r.pair(222).await;
+    allow(&r, &["monitoring.logs"]).await;
     // Let the watcher take its first sample before the failure happens.
     tokio::time::sleep(Duration::from_millis(400)).await;
     let m = mcp(&r.dir);
     let result = mcp_call(&m, "read_file", json!({"path": "a.txt"})).await;
     assert_eq!(result["isError"], true, "{result}");
-    until("the failure notice", || async {
-        r.texts_to(111)
+    let notice = async |chat: i64| {
+        r.says(chat, "read_file failed").await;
+        r.texts_to(chat)
             .await
-            .iter()
-            .any(|t| t.contains("read_file failed"))
-    })
-    .await;
-    let notice = r
-        .texts_to(111)
-        .await
-        .into_iter()
-        .find(|t| t.contains("read_file failed"))
-        .unwrap();
-    assert!(notice.contains("disk exploded"), "{notice}");
+            .into_iter()
+            .find(|t| t.contains("read_file failed"))
+            .unwrap()
+    };
+    let owner = notice(111).await;
+    assert!(owner.contains("disk exploded"), "{owner}");
+    let viewer = notice(222).await;
+    assert!(viewer.contains("(Internal)"), "{viewer}");
+    assert!(
+        !viewer.contains("disk") && !viewer.contains("a.txt"),
+        "{viewer}"
+    );
     r.stop();
 }
 
@@ -2184,7 +2525,6 @@ async fn dropped_messages_are_answered_once_per_window() {
     );
     w.close();
     gw.shutdown().await;
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -2292,7 +2632,7 @@ async fn a_restart_takes_down_the_buttons_of_a_request_it_never_decided() {
     })
     .await;
     let Rig {
-        mut dir,
+        dir,
         fake,
         gw,
         w1,
@@ -2308,7 +2648,7 @@ async fn a_restart_takes_down_the_buttons_of_a_request_it_never_decided() {
             std::fs::copy(dir.join(name), killed.join(name)).unwrap();
         }
     }
-    let old = std::mem::replace(&mut dir, killed);
+    let dir = killed;
     let db = dir.join("telegram.db");
     let open = || {
         codemcp_telegram::store::Store::open(&db)
@@ -2344,6 +2684,4 @@ async fn a_restart_takes_down_the_buttons_of_a_request_it_never_decided() {
     w2.close();
     w.close();
     gw.shutdown().await;
-    let _ = std::fs::remove_dir_all(dir);
-    let _ = std::fs::remove_dir_all(old);
 }

@@ -2,7 +2,7 @@
 //! implements the tools listed here and every call is validated against these schemas before it is dispatched.
 
 use crate::governance::shown;
-use codemcp_mcp::{PromptArgDef, PromptDef, ResourceDef, ToolDef};
+use codemcp_mcp::{Hints, PromptArgDef, PromptDef, ResourceDef, ToolDef};
 use codemcp_protocol::Category;
 use serde_json::json;
 
@@ -22,6 +22,31 @@ pub fn search_description() -> &'static str {
     doc("search")
 }
 
+/// Largest page a read tool returns: with its envelope it stays below [`codemcp_mcp::MAX_RESULT_BYTES`].
+const MAX_READ: usize = 512 * 1024;
+/// Longest text one argument takes: escaped as JSON it stays below [`codemcp_mcp::MAX_REQUEST_BYTES`] with its envelope.
+const MAX_TEXT: usize = 700 * 1024;
+
+/// The tools whose category, which decides permissions, does not describe what a client may expect of a call.
+pub fn adjust_hints(name: &str, hints: &mut Hints) {
+    match name {
+        // They keep a review or a draft that later calls and the owner see.
+        "review_diff" | "review_commit" | "review_branch" | "review_import" | "git_draft" => {
+            hints.read_only = false;
+            hints.idempotent = false;
+        }
+        // They end running work or drop what it held.
+        "process_cancel" | "test_cancel" | "execute_reset" | "experiment_cancel" => {
+            hints.destructive = true;
+        }
+        // It works through a model API.
+        "subagent_start" => hints.open_world = true,
+        // Pages belong to other people.
+        n if n.starts_with("browser_") => hints.open_world = true,
+        _ => {}
+    }
+}
+
 /// Optional call metadata every effectful tool accepts. The gateway lifts both out of the arguments into the execution
 /// envelope, so tool implementations never see them.
 pub const CALL_META_KEYS: [&str; 2] = ["idempotencyKey", "intent"];
@@ -31,7 +56,7 @@ pub const CALL_META_KEYS: [&str; 2] = ["idempotencyKey", "intent"];
 pub fn tools() -> Vec<ToolDef> {
     let mut all = catalogue();
     for t in &mut all {
-        crate::roots::add_selectors(&mut t.input_schema);
+        crate::roots::add_selectors(&mut t.input_schema, t.category);
         if crate::roots::is_store_tool(&t.name) {
             crate::roots::add_project(&mut t.input_schema);
         }
@@ -88,7 +113,7 @@ fn catalogue() -> Vec<ToolDef> {
                     "path": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "File path relative to a workspace root."},
                     "root": {"type": "integer", "minimum": 0, "maximum": 63, "description": "Index of the workspace root (multi-root workspaces). Defaults to 0."},
                     "offset": {"type": "integer", "minimum": 0, "description": "Byte offset to start reading at."},
-                    "maxBytes": {"type": "integer", "minimum": 1, "maximum": 1_048_576, "description": "Maximum bytes to return."},
+                    "maxBytes": {"type": "integer", "minimum": 1, "maximum": MAX_READ, "description": "Maximum bytes to return."},
                     "startLine": {"type": "integer", "minimum": 1, "maximum": 10000000, "description": "1-based first line of a line-range read (use instead of offset). Whole lines are returned within maxBytes; nextStartLine continues."},
                     "endLine": {"type": "integer", "minimum": 1, "maximum": 10000000, "description": "1-based last line, inclusive. Defaults to 2000 lines after startLine."},
                     "anchors": {"type": "boolean", "description": "Prefix every returned line with its anchor (LINE#HASH|text) for edit_lines. Needs a line range or no offset."}, "outline": {"type": "boolean", "description": "Also return the file's symbol outline from the language server when one answers."}
@@ -207,7 +232,7 @@ fn catalogue() -> Vec<ToolDef> {
             name: "git_diff".into(),
             title: "Git diff".into(),
             description: doc("git_diff").into(),
-            input_schema: json!({"type": "object", "properties": {"root": {"type": "integer", "minimum": 0, "maximum": 63, "description": "Index of the workspace root (multi-root workspaces). Defaults to 0."}, "staged": {"type": "boolean"}, "paths": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "Pathspec relative to the root."}, "maxItems": 50}, "maxBytes": {"type": "integer", "minimum": 1024, "maximum": 1048576}}, "required": [], "additionalProperties": false}),
+            input_schema: json!({"type": "object", "properties": {"root": {"type": "integer", "minimum": 0, "maximum": 63, "description": "Index of the workspace root (multi-root workspaces). Defaults to 0."}, "staged": {"type": "boolean"}, "paths": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "Pathspec relative to the root."}, "maxItems": 50}, "maxBytes": {"type": "integer", "minimum": 1024, "maximum": MAX_READ}}, "required": [], "additionalProperties": false}),
             category: Category::Read,
         },
         ToolDef {
@@ -228,7 +253,7 @@ fn catalogue() -> Vec<ToolDef> {
             name: "git_show".into(),
             title: "Git show".into(),
             description: doc("git_show").into(),
-            input_schema: json!({"type": "object", "properties": {"rev": {"type": "string", "minLength": 1, "maxLength": 100}, "maxBytes": {"type": "integer", "minimum": 1000, "maximum": 1000000}, "root": {"type": "integer", "minimum": 0, "maximum": 63, "description": "Index of the workspace root (multi-root workspaces). Defaults to 0."}}, "required": [], "additionalProperties": false}),
+            input_schema: json!({"type": "object", "properties": {"rev": {"type": "string", "minLength": 1, "maxLength": 100}, "maxBytes": {"type": "integer", "minimum": 1000, "maximum": MAX_READ}, "root": {"type": "integer", "minimum": 0, "maximum": 63, "description": "Index of the workspace root (multi-root workspaces). Defaults to 0."}}, "required": [], "additionalProperties": false}),
             category: Category::Read,
         },
         ToolDef {
@@ -319,7 +344,7 @@ fn catalogue() -> Vec<ToolDef> {
             name: "write_file".into(),
             title: "Write file".into(),
             description: doc("write_file").into(),
-            input_schema: json!({"type": "object", "properties": {"path": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "File path relative to a workspace root."}, "root": {"type": "integer", "minimum": 0, "maximum": 63, "description": "Index of the workspace root (multi-root workspaces). Defaults to 0."}, "content": {"type": "string", "maxLength": 1048576}, "overwrite": {"type": "boolean", "description": "Replace an existing file. Defaults to false."}, "expectedVersion": {"type": "integer", "minimum": 0, "description": "When overwriting an open document, refuse if its version differs."}}, "required": ["path", "content"], "additionalProperties": false}),
+            input_schema: json!({"type": "object", "properties": {"path": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "File path relative to a workspace root."}, "root": {"type": "integer", "minimum": 0, "maximum": 63, "description": "Index of the workspace root (multi-root workspaces). Defaults to 0."}, "content": {"type": "string", "maxLength": MAX_TEXT}, "overwrite": {"type": "boolean", "description": "Replace an existing file. Defaults to false."}, "expectedVersion": {"type": "integer", "minimum": 0, "description": "When overwriting an open document, refuse if its version differs."}}, "required": ["path", "content"], "additionalProperties": false}),
             category: Category::Write,
         },
         ToolDef {
@@ -415,7 +440,7 @@ fn catalogue() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "debug_evaluate".into(),
-            title: "Executeuate in debuggee".into(),
+            title: "Evaluate in debuggee".into(),
             description: doc("debug_evaluate").into(),
             input_schema: json!({"type": "object", "properties": {"sessionId": {"type": "string", "minLength": 1, "maxLength": 256}, "expression": {"type": "string", "minLength": 1, "maxLength": shown::EXPRESSION}, "frameId": {"type": "integer", "minimum": 0}, "context": {"enum": ["repl", "watch", "hover"]}}, "required": ["sessionId", "expression"], "additionalProperties": false}),
             category: Category::Execute,
@@ -550,7 +575,7 @@ fn catalogue() -> Vec<ToolDef> {
             name: "learn".into(),
             title: "Learn".into(),
             description: doc("learn").into(),
-            input_schema: json!({"type": "object", "properties": {"memory": {"type": "string", "minLength": 1, "maxLength": 6000, "description": "The durable, self-contained lesson to remember (what, when, why)."}, "context": {"type": "string", "minLength": 1, "maxLength": 1500, "description": "Optional context the lesson came from."}, "scope": {"type": "string", "enum": ["workspace", "user"], "description": "workspace (default) applies to this project; user applies to every project of this editor profile."}, "tags": {"type": "array", "maxItems": 15, "items": {"type": "string", "minLength": 1, "maxLength": 40}}}, "required": ["memory"], "additionalProperties": false}),
+            input_schema: json!({"type": "object", "properties": {"memory": {"type": "string", "minLength": 1, "maxLength": 6000, "description": "The durable, self-contained lesson to remember (what, when, why)."}, "context": {"type": "string", "minLength": 1, "maxLength": 1500, "description": "Optional context the lesson came from."}, "scope": {"type": "string", "enum": ["workspace", "user"], "description": "workspace (default): about this project; user: about the person. Both stay in this workspace's memory."}, "tags": {"type": "array", "maxItems": 15, "items": {"type": "string", "minLength": 1, "maxLength": 40}}}, "required": ["memory"], "additionalProperties": false}),
             category: Category::Write,
         },
         ToolDef {
@@ -578,7 +603,7 @@ fn catalogue() -> Vec<ToolDef> {
             name: "subagent_start".into(),
             title: "Start a subagent".into(),
             description: doc("subagent_start").into(),
-            input_schema: json!({"type": "object", "properties": {"task": {"type": "string", "minLength": 1, "maxLength": shown::TASK, "description": "The task, complete in itself: the subagent sees nothing of your conversation. Name the files, the goal and what the result must contain. It is sent to the owner's model provider and shown to the owner in full, so it must fit 4000 characters. No secrets."}, "title": {"type": "string", "minLength": 1, "maxLength": 80, "description": "A short name shown to the owner in lists."}, "workload": {"type": "string", "enum": ["light", "coding", "reasoning", "multimodal"], "description": "Kind of work, for the owner's model routing. Default coding."}, "model": {"type": "string", "minLength": 1, "maxLength": 192, "description": "A model from `subagent_capacity`, as `endpoint/model`. Omit it to use the owner's routing."}, "effort": {"type": "string", "minLength": 1, "maxLength": 32, "description": "Reasoning effort, as the provider names it."}, "scopes": {"type": "array", "minItems": 1, "maxItems": 4, "items": {"type": "string", "enum": ["read", "write", "execute", "network"]}, "description": "The tool categories the subagent may use: at most your own and what the owner allows; control is never delegated. Default: read only."}, "policy": {"type": "object", "additionalProperties": false, "description": "Restrictions beyond the scopes, enforced by CodeMCP on every call it makes: tools.allow lists the only tools it may call, tools.deny lists tools it never may; paths.read and paths.write are gitignore-style globs relative to the workspace root (for example src/**/*.ts) that the files it reads and writes must match, paths.deny always wins. With paths set, tools that run commands or reach files by other means are refused. Shown in full in the approval.", "properties": {"tools": {"type": "object", "additionalProperties": false, "properties": {"allow": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 64}}, "deny": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 64}}}}, "paths": {"type": "object", "additionalProperties": false, "properties": {"read": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 256}}, "write": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 256}}, "deny": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 256}}, "roots": {"type": "object", "maxProperties": 64, "additionalProperties": {"type": "object", "additionalProperties": false, "properties": {"read": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 256}}, "write": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 256}}, "deny": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 256}}}}}}}}}, "capabilities": {"type": "array", "maxItems": 16, "items": {"type": "string", "minLength": 1, "maxLength": 40}, "description": "MCP server ids of this workspace whose tools the subagent may also use, within its scopes. Default: none."}, "agent": {"type": "string", "minLength": 1, "maxLength": 48, "description": "Name of an agent definition of the workspace: its instructions go before the task, its scopes cap yours and its profile narrows the subagent. Grants nothing."}, "budget": {"type": "object", "additionalProperties": false, "description": "Ceilings of this run. The owner's defaults apply to what you leave out.", "properties": {"maxTurns": {"type": "integer", "minimum": 1, "maximum": 200}, "maxToolCalls": {"type": "integer", "minimum": 1, "maximum": 1000}, "maxTokens": {"type": "integer", "minimum": 1000, "maximum": 20000000}, "maxWallSeconds": {"type": "integer", "minimum": 10, "maximum": 14400}}}, "idempotencyKey": {"type": "string", "minLength": 1, "maxLength": 128, "description": "Retrying with the same key and task returns the same run instead of starting another."}}, "required": ["task"], "additionalProperties": false}),
+            input_schema: json!({"type": "object", "properties": {"task": {"type": "string", "minLength": 1, "maxLength": shown::TASK, "description": "The task, complete in itself: the subagent sees nothing of your conversation. Name the files, the goal and what the result must contain. It is sent to the owner's model provider and shown to the owner in full, so it must fit 4000 characters. No secrets."}, "title": {"type": "string", "minLength": 1, "maxLength": 80, "description": "A short name shown to the owner in lists."}, "workload": {"type": "string", "enum": ["light", "coding", "reasoning", "multimodal"], "description": "Kind of work, for the owner's model routing. Default coding. No subagent sees images."}, "model": {"type": "string", "minLength": 1, "maxLength": 192, "description": "A model from `subagent_capacity`, as `endpoint/model`. Omit it to use the owner's routing."}, "effort": {"type": "string", "minLength": 1, "maxLength": 32, "description": "Reasoning effort, as the provider names it."}, "scopes": {"type": "array", "minItems": 1, "maxItems": 4, "items": {"type": "string", "enum": ["read", "write", "execute", "network"]}, "description": "The tool categories the subagent may use: at most your own and what the owner allows; control is never delegated. Default: read only."}, "policy": {"type": "object", "additionalProperties": false, "description": "Restrictions beyond the scopes, enforced by CodeMCP on every call it makes: tools.allow lists the only tools it may call, tools.deny lists tools it never may; paths.read and paths.write are gitignore-style globs relative to the workspace root (for example src/**/*.ts) that the files it reads and writes must match, paths.deny always wins. With paths set, tools that run commands or reach files by other means are refused. Shown in full in the approval.", "properties": {"tools": {"type": "object", "additionalProperties": false, "properties": {"allow": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 64}}, "deny": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 64}}}}, "paths": {"type": "object", "additionalProperties": false, "properties": {"read": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 256}}, "write": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 256}}, "deny": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 256}}, "roots": {"type": "object", "maxProperties": 64, "additionalProperties": {"type": "object", "additionalProperties": false, "properties": {"read": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 256}}, "write": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 256}}, "deny": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 256}}}}}}}}}, "capabilities": {"type": "array", "maxItems": 16, "items": {"type": "string", "minLength": 1, "maxLength": 40}, "description": "MCP server ids of this workspace whose tools the subagent may also use, within its scopes. Default: none."}, "agent": {"type": "string", "minLength": 1, "maxLength": 48, "description": "Name of an agent definition of the workspace: its instructions go before the task, its scopes cap yours and its profile narrows the subagent. Grants nothing."}, "budget": {"type": "object", "additionalProperties": false, "description": "Ceilings of this run. The owner's defaults apply to what you leave out.", "properties": {"maxTurns": {"type": "integer", "minimum": 1, "maximum": 200}, "maxToolCalls": {"type": "integer", "minimum": 1, "maximum": 1000}, "maxTokens": {"type": "integer", "minimum": 1000, "maximum": 20000000}, "maxWallSeconds": {"type": "integer", "minimum": 10, "maximum": 14400}}}, "idempotencyKey": {"type": "string", "minLength": 1, "maxLength": 128, "description": "Retrying with the same key and task returns the same run instead of starting another."}}, "required": ["task"], "additionalProperties": false}),
             category: Category::Control,
         },
         ToolDef {
@@ -662,7 +687,7 @@ fn catalogue() -> Vec<ToolDef> {
             name: "review_import".into(),
             title: "Import review findings".into(),
             description: doc("review_import").into(),
-            input_schema: json!({"type": "object", "properties": {"reviewId": {"type": "string", "minLength": 1, "maxLength": 100}, "sarif": {"type": "string", "minLength": 2, "maxLength": 1000000}}, "required": ["reviewId", "sarif"], "additionalProperties": false}),
+            input_schema: json!({"type": "object", "properties": {"reviewId": {"type": "string", "minLength": 1, "maxLength": 100}, "sarif": {"type": "string", "minLength": 2, "maxLength": MAX_TEXT}}, "required": ["reviewId", "sarif"], "additionalProperties": false}),
             category: Category::Read,
         },
         ToolDef {

@@ -3,6 +3,7 @@
 //! it was captured (`codemcp_trace::redact`); none of them returns an address, a token or an unmasked payload.
 
 use crate::hub::Hub;
+use crate::operations::Refusal;
 use codemcp_trace::CallFilter;
 use serde_json::Value;
 
@@ -100,15 +101,17 @@ impl Hub {
     }
 
     /// Opens and closes one throw-away Camoufox session.
-    pub(crate) async fn telegram_browser_test(&self) -> Result<String, String> {
-        let r = self.browser_test().await.map_err(|e| e.message)?;
+    pub(crate) async fn telegram_browser_test(&self) -> Result<String, Refusal> {
+        let r = self.browser_test().await?;
         if r["ok"] == true {
             Ok("camoufox".to_owned())
         } else {
-            Err(r["message"]
-                .as_str()
-                .unwrap_or("the browser did not answer")
-                .to_owned())
+            Err(Refusal::Other(
+                r["message"]
+                    .as_str()
+                    .unwrap_or("the browser did not answer")
+                    .to_owned(),
+            ))
         }
     }
 

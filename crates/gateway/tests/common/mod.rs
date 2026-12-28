@@ -10,15 +10,51 @@ use codemcp_protocol::{
 };
 use interprocess::local_socket::tokio::{Stream, prelude::*};
 use serde_json::{Value, json};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Once};
 use std::time::Duration;
 use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::sync::{mpsc, oneshot};
 
 static N: AtomicU64 = AtomicU64::new(0);
+
+/// The state folders made on this test's thread. They are removed when the thread ends, which is after the test body
+/// has dropped its runtime and with it the gateway. A test that panics forgets them, so they stay to be looked at.
+struct StateDirs(RefCell<Vec<PathBuf>>);
+
+impl Drop for StateDirs {
+    fn drop(&mut self) {
+        for dir in self.0.get_mut().drain(..) {
+            // Windows refuses to remove a file until whoever still has it open lets go.
+            for _ in 0..10 {
+                match std::fs::remove_dir_all(&dir) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                    _ => break,
+                }
+            }
+        }
+    }
+}
+
+thread_local! {
+    static STATE_DIRS: StateDirs = const { StateDirs(RefCell::new(Vec::new())) };
+}
+
+fn keep_state_dirs_of_failed_tests() {
+    static HOOK: Once = Once::new();
+    HOOK.call_once(|| {
+        let report = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            let _ = STATE_DIRS.try_with(|d| d.0.try_borrow_mut().map(|mut d| d.clear()));
+            report(info);
+        }));
+    });
+}
 
 pub fn temp_state_dir(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!(
@@ -28,6 +64,8 @@ pub fn temp_state_dir(name: &str) -> PathBuf {
     ));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
+    keep_state_dirs_of_failed_tests();
+    STATE_DIRS.with(|dirs| dirs.0.borrow_mut().push(d.clone()));
     d
 }
 
@@ -61,7 +99,7 @@ pub async fn start_with(cfg: Config, options: StartOptions) -> Result<Running, S
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     loop {
         match codemcp_gateway::run::start_with(cfg.clone(), options.clone()).await {
-            Err(StartError::Io(e))
+            Err(StartError::Bind(e))
                 if e.kind() == std::io::ErrorKind::PermissionDenied
                     && tokio::time::Instant::now() < deadline =>
             {

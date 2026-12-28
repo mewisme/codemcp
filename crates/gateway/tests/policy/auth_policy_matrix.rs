@@ -1388,3 +1388,29 @@ async fn oauth_quick_tunnel_challenges_and_refuses_every_bearer_token() {
     eventually(|| e.edge.unregistered(), "oauth quick tunnel stops").await;
     e.end().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_bearer_scheme_is_case_insensitive_on_every_route() {
+    let e = Env::named_oauth("mx-scheme-case").await;
+    let lower = |t: &str| [("authorization", format!("bearer {t}"))];
+    let (local, system) = e.local();
+    assert_eq!(local.init_with(&lower(&system)).await.status, 200, "local");
+    let (named, _) = e.token("named", &["named"], &["read"]).await;
+    assert_eq!(
+        e.named().init_with(&lower(&named)).await.status,
+        200,
+        "named"
+    );
+    e.ok(
+        "tunnel.cloudflare.quick.start",
+        json!({"acknowledge": true}),
+    )
+    .await;
+    let (remote, _) = e.token("remote", &["remote"], &["read"]).await;
+    assert_eq!(
+        e.quick().init_with(&lower(&remote)).await.status,
+        200,
+        "quick"
+    );
+    e.end().await;
+}

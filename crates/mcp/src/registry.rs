@@ -502,8 +502,8 @@ impl Registry {
         }
     }
 
-    /// Validates arguments; returns a short message listing the first problems. An argument over its size limit is named
-    /// by its place and never repeated.
+    /// Validates arguments; returns a short message listing the first problems. Each names the place of the argument and
+    /// never repeats its value.
     pub fn validate(&self, name: &str, args: &Value) -> Result<(), String> {
         let c = self.entry(name).ok_or_else(|| "unknown tool".to_owned())?;
         let errors: Vec<String> = c
@@ -513,10 +513,14 @@ impl Registry {
             .map(|e| explain(&e))
             .collect();
         if errors.is_empty() {
-            Ok(())
-        } else {
-            Err(errors.join("; "))
+            return Ok(());
         }
+        let mut message = errors.join("; ");
+        if message.len() > MAX_REFUSAL_BYTES {
+            message.truncate(message.floor_char_boundary(MAX_REFUSAL_BYTES));
+            message.push('…');
+        }
+        Err(message)
     }
 
     /// Resource definitions.
@@ -535,6 +539,27 @@ impl Registry {
     }
 }
 
+/// Longest message about refused arguments; the names of unknown properties are the caller's own text.
+const MAX_REFUSAL_BYTES: usize = 600;
+
+/// The alternative of a `oneOf` that was meant: the only one whose tag and type fit.
+fn meant<'a, 'e>(
+    e: &ValidationError<'_>,
+    context: &'a [Vec<ValidationError<'e>>],
+) -> Option<&'a ValidationError<'e>> {
+    let mut fitting = context.iter().filter(|branch| {
+        branch.iter().all(|b| match b.kind() {
+            ValidationErrorKind::Constant { .. } | ValidationErrorKind::Enum { .. } => false,
+            ValidationErrorKind::Type { .. } => b.instance_path() != e.instance_path(),
+            _ => true,
+        })
+    });
+    match (fitting.next(), fitting.next()) {
+        (Some(branch), None) => branch.first(),
+        _ => None,
+    }
+}
+
 /// What is wrong with one argument.
 fn explain(e: &ValidationError<'_>) -> String {
     let at = e.instance_path();
@@ -543,16 +568,10 @@ fn explain(e: &ValidationError<'_>) -> String {
             format!("{at} is longer than {limit} characters")
         }
         ValidationErrorKind::MaxItems { limit } => format!("{at} has more than {limit} items"),
-        // The alternative that fits but for its sizes is the one that was meant.
-        ValidationErrorKind::OneOfNotValid { context } => context
-            .iter()
-            .find(|branch| {
-                branch
-                    .iter()
-                    .all(|e| matches!(e.kind(), ValidationErrorKind::MaxLength { .. }))
-            })
-            .and_then(|branch| branch.first())
-            .map_or_else(|| e.to_string(), explain),
-        _ => e.to_string(),
+        ValidationErrorKind::OneOfNotValid { context } if let Some(b) = meant(e, context) => {
+            explain(b)
+        }
+        _ if at.is_empty() => e.masked().to_string(),
+        _ => format!("{at}: {}", e.masked()),
     }
 }

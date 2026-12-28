@@ -143,6 +143,9 @@ fn mcp_call(host: &str, bearer: Option<&str>, method: &str, params: Value) -> Mo
     let mut r = MockRequest::post_json(host, "/mcp", &body)
         .header("mcp-method", method)
         .header("mcp-protocol-version", "2026-07-28");
+    if let Some(name) = params["name"].as_str() {
+        r = r.header("mcp-name", name);
+    }
     if let Some(b) = bearer {
         r = r.header("Authorization", &format!("Bearer {b}"));
     }
@@ -1101,4 +1104,36 @@ async fn turning_oauth_on_at_another_address_asks_only_when_clients_would_lose_a
         e.edge.shutdown();
     }
     api_task.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_preview_follows_the_stored_preference_for_a_quick_tunnel() {
+    let e = boot_auto("oauth-preview-quick", None, true).await;
+    for (method, payload) in [
+        (
+            "tunnel.cloudflare.configure",
+            json!({"token": token(), "hostname": HOST, "authMode": "oauth"}),
+        ),
+        (
+            "oauth.configure",
+            json!({"enabled": false, "ingress": "quick"}),
+        ),
+    ] {
+        let r = e.w.request(method, payload).await;
+        assert!(r.error.is_none(), "{method}: {r:?}");
+    }
+    let r =
+        e.w.request(
+            "auth.preview",
+            json!({"requireAuth": true, "oauth": true, "bearer": true}),
+        )
+        .await;
+    assert!(r.error.is_none(), "{r:?}");
+    let warnings = r.payload["warnings"].as_array().unwrap();
+    assert!(
+        warnings.iter().any(|w| w["key"] == "starts_quick_tunnel"),
+        "{warnings:?}"
+    );
+    e.g.shutdown().await;
+    e.edge.shutdown();
 }

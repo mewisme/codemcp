@@ -317,17 +317,27 @@ async fn the_key_is_memory_only_and_rejected_credentials_stop_the_tunnel() {
         "no immediate retry loop after 401: the first redial is a whole step away"
     );
 
-    // nothing on disk contains the key
-    for entry in std::fs::read_dir(&dir).unwrap().flatten() {
-        if entry.path().is_file() {
-            let bytes = std::fs::read(entry.path()).unwrap_or_default();
+    // nothing on disk contains the key, in any folder of the state directory
+    let mut folders = vec![dir.clone()];
+    let mut files = 0;
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            // A file the gateway holds exclusively cannot be read on Windows.
+            let bytes = std::fs::read(&path).unwrap_or_default();
+            files += 1;
             assert!(
                 !bytes.windows(KEY.len()).any(|w| w == KEY.as_bytes()),
                 "{} contains the key",
-                entry.path().display()
+                path.display()
             );
         }
     }
+    assert!(files > 0, "the state directory was scanned");
     assert_eq!(
         a.request("tunnel.openai.clear", json!({})).await.payload,
         json!({"configured": false})

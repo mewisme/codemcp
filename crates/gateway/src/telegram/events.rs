@@ -6,7 +6,7 @@ use super::ui::{L, run_name, run_state};
 use super::{TelegramManager, now_ms, registry};
 use codemcp_telegram::api::ApiError;
 use codemcp_telegram::format;
-use codemcp_telegram::store::{AccountStatus, NotifyLevel, NotifyMode, Store};
+use codemcp_telegram::store::{Account, AccountStatus, NotifyLevel, NotifyMode, Store};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
@@ -139,6 +139,15 @@ impl Text {
         }
     }
 
+    /// The shortest wording, whatever level an account chose.
+    fn brief(&self) -> Self {
+        Self {
+            minimal: self.minimal.clone(),
+            standard: self.minimal.clone(),
+            detailed: self.minimal.clone(),
+        }
+    }
+
     fn at(&self, l: NotifyLevel) -> &str {
         match l {
             NotifyLevel::Minimal => &self.minimal,
@@ -163,6 +172,26 @@ impl Msg {
             vi: Text::keyed(true, key, args),
         }
     }
+}
+
+/// The notification of a failed call: with what ran and why it failed, and without either.
+fn failure_msgs(f: &Failure) -> (Msg, Msg) {
+    let full = Msg::keyed(
+        "notice.operation_failed",
+        &[
+            ("tool", &clip(&f.tool, 40)),
+            ("code", &clip(&f.code, 32)),
+            ("category", &clip(&f.category, 16)),
+            ("ms", &f.ms.to_string()),
+            ("summary", &clip(&f.summary, 120)),
+            ("reason", &clip(&f.reason, 200)),
+        ],
+    );
+    let brief = Msg {
+        en: full.en.brief(),
+        vi: full.vi.brief(),
+    };
+    (full, brief)
 }
 
 fn approval_msg(tool: &str, via: &str) -> Msg {
@@ -222,16 +251,35 @@ impl TelegramManager {
 
     /// The plain notice of a waiting approval, for one account whose decision message could not be sent.
     pub(super) fn approval_notice(self: &Arc<Self>, user_id: i64, tool: &str, via: &str) {
-        self.emit_to("approval.pending", &approval_msg(tool, via), &|u| {
-            u == user_id
+        self.emit_to("approval.pending", &approval_msg(tool, via), &|a| {
+            a.user_id == user_id
         });
     }
 
-    /// Like [`Self::emit`], only for the accounts (by user id) that `to` accepts.
-    fn emit_to(self: &Arc<Self>, event_id: &str, msg: &Msg, to: &dyn Fn(i64) -> bool) {
+    /// Reports failed calls. What ran and why it failed is part of the call history, so only an account that may read
+    /// that gets it; the others learn that a call failed, of which tool and with which code.
+    fn emit_failures(self: &Arc<Self>, failures: &[Failure]) {
+        if failures.is_empty() {
+            return;
+        }
+        let global = self.store.get().and_then(|s| s.features().ok());
+        let history = registry::capability("monitoring.logs");
+        let reads = |a: &Account| match (history, &global) {
+            (Some(c), Some(global)) => registry::effective(c, global, a),
+            _ => false,
+        };
+        for f in failures {
+            let (full, brief) = failure_msgs(f);
+            self.emit_to("operation.failed", &full, &|a| reads(a));
+            self.emit_to("operation.failed", &brief, &|a| !reads(a));
+        }
+    }
+
+    /// Like [`Self::emit`], only for the accounts that `to` accepts.
+    fn emit_to(self: &Arc<Self>, event_id: &str, msg: &Msg, to: &dyn Fn(&Account) -> bool) {
         let vi = codemcp_telegram::format::is_vi(self.lang(None).as_deref());
         let text = if vi { &msg.vi } else { &msg.en };
-        let Some(store) = self.store.clone() else {
+        let Some(store) = self.store.get().cloned() else {
             return;
         };
         let Some(bot_id) = self.lock().bot.as_ref().map(|b| b.id) else {
@@ -252,7 +300,7 @@ impl TelegramManager {
         let now = now_ms();
         for a in accounts
             .iter()
-            .filter(|a| a.status == AccountStatus::Paired && to(a.user_id))
+            .filter(|a| a.status == AccountStatus::Paired && to(a))
         {
             let prefs = store
                 .prefs(bot_id, a.user_id)
@@ -328,16 +376,29 @@ impl TelegramManager {
             let Some(hub) = self.hub.upgrade() else {
                 return;
             };
-            let last_seq = self.lock().watch.audit_seq;
-            let probe = hub.telegram_probe(last_seq).await;
-            self.observe(probe);
+            if let Some(since) = self.sampling() {
+                let probe = hub.telegram_probe(since).await;
+                self.observe(probe);
+            }
             self.housekeeping();
         }
+    }
+
+    /// Whether to look at the gateway now, and the last audit entry seen (none on the first look). Without a verified,
+    /// running bot nobody can be told anything; what happens meanwhile is not reported later.
+    fn sampling(&self) -> Option<Option<u64>> {
+        let mut g = self.lock();
+        if g.client.is_none() {
+            g.watch.primed = false;
+            return None;
+        }
+        Some(g.watch.primed.then_some(g.watch.audit_seq))
     }
 
     fn observe(self: &Arc<Self>, p: Probe) {
         let mut out: Vec<(&'static str, Msg)> = Vec::new();
         let mut approval_out: Vec<(Msg, HashSet<i64>)> = Vec::new();
+        let mut failed: &[Failure] = &[];
         {
             let mut g = self.lock();
             // Accounts that get the decision prompt of an approval do not also get the plain notice; whoever
@@ -390,23 +451,7 @@ impl TelegramManager {
             }
             w.approvals = now_ids;
             if !first {
-                for f in &p.failures {
-                    let (tool, code, category, ms) = (&f.tool, &f.code, &f.category, &f.ms);
-                    out.push((
-                        "operation.failed",
-                        Msg::keyed(
-                            "notice.operation_failed",
-                            &[
-                                ("tool", &clip(tool, 40)),
-                                ("code", &clip(code, 32)),
-                                ("category", &clip(category, 16)),
-                                ("ms", &ms.to_string()),
-                                ("summary", &clip(&f.summary, 120)),
-                                ("reason", &clip(&f.reason, 200)),
-                            ],
-                        ),
-                    ));
-                }
+                failed = &p.failures;
             }
             w.audit_seq = w.audit_seq.max(p.audit_seq);
             for r in &p.runs {
@@ -420,13 +465,16 @@ impl TelegramManager {
         for (id, t) in out {
             self.emit(id, &t);
         }
+        self.emit_failures(failed);
         for (t, skip) in approval_out {
-            self.emit_to("approval.pending", &t, &|u| !skip.contains(&u));
+            self.emit_to("approval.pending", &t, &|a| !skip.contains(&a.user_id));
         }
     }
 
     fn housekeeping(&self) {
-        let Some(store) = &self.store else { return };
+        let Some(store) = self.store.get() else {
+            return;
+        };
         let Some(bot_id) = self.lock().bot.as_ref().map(|b| b.id) else {
             return;
         };
@@ -454,7 +502,7 @@ impl TelegramManager {
         let mut last_to: HashMap<i64, tokio::time::Instant> = HashMap::new();
         loop {
             tokio::time::sleep(Duration::from_millis(300)).await;
-            let Some(store) = self.store.clone() else {
+            let Some(store) = self.store.get().cloned() else {
                 continue;
             };
             if self.lock().client.is_none() {
@@ -532,9 +580,12 @@ impl TelegramManager {
                     "the user blocked the bot or closed the chat",
                 );
             }
+            // The request may have been delivered: never re-sent automatically.
             Err(ApiError::Timeout) => {
-                // The request may have been delivered: never re-sent automatically.
                 let _ = store.mark_unknown(row.id, "timeout");
+            }
+            Err(ApiError::Interrupted) => {
+                let _ = store.mark_unknown(row.id, "interrupted");
             }
             Err(ApiError::Server(_) | ApiError::Network) if row.attempts < MAX_ATTEMPTS => {
                 let backoff = 2_000i64 << row.attempts.clamp(0, 6);
@@ -564,7 +615,7 @@ mod tests {
     fn digest_of(n: usize) -> String {
         let dir = std::env::temp_dir().join(format!("codemcp-tg-digest-{}", random_token(8)));
         let m = TelegramManager::open(std::sync::Weak::new(), &dir, TelegramSeams::default());
-        let store = m.store.clone().unwrap();
+        let store = m.store.get().cloned().unwrap();
         let now = now_ms();
         let session = store.create_session(1, now, 60_000).unwrap();
         let who = Identity {
@@ -633,6 +684,28 @@ mod tests {
             html.contains("27 updates") && html.contains("…and 7 more"),
             "{html}"
         );
+    }
+
+    #[test]
+    fn the_gateway_is_not_sampled_without_a_running_bot() {
+        let dir = std::env::temp_dir().join(format!("codemcp-tg-sample-{}", random_token(8)));
+        let m = TelegramManager::open(std::sync::Weak::new(), &dir, TelegramSeams::default());
+        assert_eq!(m.sampling(), None);
+        m.lock().client = Some(m.client_for("1:abc").unwrap());
+        // The first look takes no note of what failed before.
+        assert_eq!(m.sampling(), Some(None));
+        {
+            let mut g = m.lock();
+            g.watch.primed = true;
+            g.watch.audit_seq = 7;
+        }
+        assert_eq!(m.sampling(), Some(Some(7)));
+        m.lock().client = None;
+        assert_eq!(m.sampling(), None);
+        m.lock().client = Some(m.client_for("1:abc").unwrap());
+        assert_eq!(m.sampling(), Some(None));
+        drop(m);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

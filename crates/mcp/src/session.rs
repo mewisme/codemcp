@@ -6,10 +6,13 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const MAX_SESSIONS: usize = 256;
+/// Sessions of one principal; beyond it a new one replaces another of the same principal.
+const MAX_PER_OWNER: usize = 64;
 const TTL: Duration = Duration::from_secs(60 * 60);
+/// How long a new session may take to send `notifications/initialized` before it counts as abandoned.
+const HANDSHAKE: Duration = Duration::from_secs(10);
 
 struct Entry {
-    created: Instant,
     last_seen: Instant,
     initialized: bool,
     /// The mode in force at `initialize`: the instructions the client holds describe it, so the session keeps it.
@@ -46,24 +49,29 @@ impl SessionStore {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// Creates a session for `owner` pinned to `mode`. Evicts the oldest when full.
+    /// Creates a session for `owner` pinned to `mode`. When the table or the owner's share is full, an abandoned handshake
+    /// makes room, else the session unused for longest.
     pub fn create(&self, owner: &str, mode: McpMode) -> String {
         let mut g = self.lock();
         let now = Instant::now();
         g.retain(|_, e| now.duration_since(e.last_seen) < TTL);
-        if g.len() >= MAX_SESSIONS
-            && let Some(oldest) = g
+        let own = g.values().filter(|e| e.owner == owner).count() >= MAX_PER_OWNER;
+        if (own || g.len() >= MAX_SESSIONS)
+            && let Some(out) = g
                 .iter()
-                .min_by_key(|(_, e)| e.created)
+                .filter(|(_, e)| !own || e.owner == owner)
+                .min_by_key(|(_, e)| {
+                    let live = e.initialized || now.duration_since(e.last_seen) < HANDSHAKE;
+                    (live, e.last_seen)
+                })
                 .map(|(k, _)| k.clone())
         {
-            g.remove(&oldest);
+            g.remove(&out);
         }
         let id = new_id();
         g.insert(
             id.clone(),
             Entry {
-                created: now,
                 last_seen: now,
                 initialized: false,
                 mode,

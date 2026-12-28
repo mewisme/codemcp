@@ -473,6 +473,20 @@ async fn profiles_flow(exe: String) {
         listed["structuredContent"]["profiles"][0]["profileId"],
         pid.as_str()
     );
+    // A headed override of this headless profile is refused until the profile allows it.
+    let headed = tool(
+        &m,
+        "browser_open",
+        json!({"url": format!("{base}/"), "profileId": pid, "headless": false}),
+    )
+    .await;
+    assert_eq!(headed["isError"], true, "{headed}");
+    assert!(
+        headed
+            .to_string()
+            .contains("does not allow a per-session headless or headed override"),
+        "{headed}"
+    );
     let o = tool(
         &m,
         "browser_open",
@@ -494,7 +508,6 @@ async fn profiles_flow(exe: String) {
     .await;
     assert_eq!(again["isError"], true);
     assert_eq!(code(&again), "RateLimited", "{again}");
-    // A headless override is refused until the profile allows it.
     let sessions = w.request("browser.sessions", json!({})).await.payload;
     assert_eq!(sessions["sessions"][0]["profileId"], pid.as_str());
     assert_eq!(sessions["sessions"][0]["tabIds"], json!(["t1"]));

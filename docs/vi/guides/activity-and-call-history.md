@@ -12,9 +12,9 @@ Gateway ghi mọi tool call từ Local HTTP, OpenAI Tunnel, Cloudflare Tunnel, n
 
 | Mục | Dữ liệu hiển thị |
 | --- | --- |
-| Request | Tool/category/caller/ingress/thời gian, tóm tắt an toàn và **input gốc** đã che credential, được chụp **trước** permission check nên cả lời gọi bị từ chối vẫn có trace |
+| Request | Tool/category/caller/ingress/thời gian, tóm tắt an toàn và **input gốc** đã che credential, được chụp **trước** permission check nên cả lời gọi bị từ chối vẫn có trace; `search` không chạy gì và không để lại bản ghi |
 | Policy | Permission mode và bước approval: đang đợi, cho phép một lần, cho phép phiên, cho phép theo mode, deny |
-| Result | Result chính xác gateway trả về lớp MCP (content/structured content) hoặc error, chụp khi trả về; **không đọc lại file** để tái tạo |
+| Result | Result chính xác gateway trả về lớp MCP (content/structured content) hoặc error, chụp khi trả về; **không đọc lại file** để tái tạo. Với call nhắc đến file credential, và ở chế độ *chỉ metadata*, chỉ mã lỗi được giữ |
 | Outcome | `completed`, `failed`, `refused`, `cancelled`, `unknown`; duration |
 | Liên kết | Nested `execute` calls gắn call cha; thay đổi do editor và execution log liên kết operation ID; start process/test/debug/browser không có nghĩa resource đó đã kết thúc (xem Operations) |
 | Timeline | Nhận request, bind workspace, xin approval, dispatch, hoàn tất; trạng thái phục hồi sau restart là unknown |
@@ -40,7 +40,7 @@ Input/output có **capture state** riêng: *Captured*, *Captured, secrets masked
 | **Metadata only** | Caller, tool, outcome, thời gian; không lưu input/output |
 | **Debug capture (30 minutes)** | Payload tới **4 MiB**, tự quay lại safe trace sau 30 phút ngay cả khi không có cửa sổ; vẫn không lưu credential |
 
-Retention: call đã hoàn tất mặc định **30 ngày** (chọn 7/30/90/365), tối đa **50.000 call** và **256 MiB** (có thể chỉnh 64 MiB–4 GiB). Xóa call hoàn tất cũ nhất trước, không xóa call đang chạy. Quét khi startup, mỗi giờ và khi store tăng. Setting mới chỉ áp dụng cuộc gọi **mới**.
+Retention: call đã hoàn tất mặc định **30 ngày** (chọn 7/30/90/365), tối đa **50.000 call** và **256 MiB** (có thể chỉnh 64 MiB–4 GiB). Xóa call hoàn tất cũ nhất trước, không xóa call đang chạy. Quét khi startup, mỗi giờ và khi store tăng. Khi payload đến nhanh hơn tốc độ ghi, các payload mới nhất được đánh dấu mất vì bộ ghi bận, còn bản ghi call vẫn giữ. Setting mới chỉ áp dụng cuộc gọi **mới**.
 
 ## Cập nhật trực tiếp
 
@@ -55,11 +55,11 @@ Chọn call để xem **Overview, Input, Output, Changes, Timeline, Artifacts**.
 Một lần chạy `execute` của Code Mode mở ở phần **Source**: code đã được đưa vào (JavaScript, TypeScript hoặc Python) kèm runtime và session, sau đó là kết quả; input, output và lỗi vẫn xem được dạng JSON. Trong bản xem trước, phần giữa của chuỗi literal dài hơn 100 ký tự được gập lại (**Show strings** / **Fold strings**), giữ cả hai đầu và toàn bộ code xung quanh; output dài được thu gọn cho đến khi bạn chọn **Show all**. **Open code**, **Open input JSON**, **Open output JSON** mở tài liệu editor chỉ đọc, đúng kiểu, và Copy lấy toàn bộ text đã lưu chứ không lấy bản đã gập. Đây là bản đã lưu: secret vẫn bị che, và khi input đã lưu không đầy đủ hoặc không được ghi thì không hiện source chứ không dựng lại. Lời gọi `execute` với `action: "call"` hiện như tool được gọi. Trang approval luôn hiện code nguyên văn, không gập.
 
 - **Export…:** ghi JSON vào file do bạn chọn qua Save Dialog; chọn chỉ metadata hoặc kèm payload đã lưu (che secret lần nữa lúc xuất). File chứa mọi call khớp phạm vi, trạng thái và tìm kiếm đang hiển thị. Manifest ở cuối file gồm số call và các thao tác xử lý; file chỉ được ghi khi toàn bộ quá trình export thành công. **Không upload**.
-- **Clear history…:** xóa các call hoàn tất của workspace này hoặc tất cả workspace sau confirmation. Giữ call đang chạy, **không stop work**. Xóa hết tạo store `epoch` mới; cursor cũ nhận gap, không thấy dữ liệu của epoch khác. Kết quả trả về muộn của call đã xóa bị bỏ, không khôi phục. Dòng đã xóa được overwrite tại chỗ; file JSON export và backup ngoài store **không bị xóa**.
+- **Clear history…:** xóa các call hoàn tất của workspace này hoặc tất cả workspace sau confirmation. Giữ call đang chạy, **không stop work**. Xóa mọi workspace cũng xóa các database đã bị cách ly vì hỏng. Xóa hết tạo store `epoch` mới; cursor cũ nhận gap, không thấy dữ liệu của epoch khác. Kết quả trả về muộn của call đã xóa bị bỏ, không khôi phục. Dòng đã xóa được overwrite tại chỗ; file JSON export và backup ngoài store **không bị xóa**.
 
 ## Lưu trữ, restart, lỗi
 
-Hai file SQLite tại `<state-dir>/trace/`: `trace.db` (call/event/policy) và `trace-payload.db` (payload đã che). Sequence number bền vững, không dùng lại. Call còn mở khi gateway dừng sẽ hiện **Outcome unknown** sau restart, không tự coi thành công. Database lỗi được cách ly thành `*.corrupt-<time>` và tạo mới.
+Hai file SQLite tại `<state-dir>/trace/`: `trace.db` (call/event/policy) và `trace-payload.db` (payload đã che). Sequence number bền vững, không dùng lại. Call còn mở khi gateway dừng sẽ hiện **Outcome unknown** sau restart, không tự coi thành công. Database lỗi được cách ly thành `*.corrupt-<time>` và tạo mới. Bản cách ly không sống lâu hơn lịch sử: nó bị xóa khi quá thời hạn lưu, hoặc khi bạn xóa mọi workspace. Bước kiểm tra toàn vẹn đầy đủ chạy sau khi khởi động, nên hỏng hóc nó tìm thấy được báo là ghi suy giảm và database bị cách ly ở lần khởi động sau. Database không mở được vì lý do khác (bị khóa, đầy đĩa, lỗi I/O) được để nguyên.
 
 Nếu queue đầy hoặc ghi thất bại, **không làm chậm hoặc fail tool call**; Activity hiện **Recording is degraded** và số event mất. Khi lưu trữ hồi phục, ghi gap event. Nếu không mở store được, UI báo không ghi history.
 

@@ -5,6 +5,7 @@
 use super::ui::screens::Ctx;
 use super::ui::{L, Screen, View, esc};
 use super::{Act, Control, TelegramManager, now_ms};
+use crate::operations::Refusal;
 use codemcp_telegram::api::InlineButton;
 use std::sync::Arc;
 
@@ -24,18 +25,65 @@ fn name_of(op: &Control) -> &'static str {
     }
 }
 
+/// Why something was refused, in the language of the bot.
+pub(super) fn refusal_text(l: L, r: &Refusal) -> String {
+    let key = match r {
+        Refusal::NoWorkspace => "refusal.no_workspace",
+        Refusal::WorkspaceChanged => "refusal.workspace_changed",
+        Refusal::HostSilent => "refusal.host_silent",
+        Refusal::Running { count, names } => {
+            let count = count.to_string();
+            // The names go in last, so that a marker inside one stays text.
+            return if names.is_empty() {
+                l.f("refusal.running", &[("count", &count)])
+            } else {
+                l.f(
+                    "refusal.running_names",
+                    &[("count", &count), ("names", names)],
+                )
+            };
+        }
+        Refusal::Blocked => "refusal.blocked",
+        Refusal::Transferring => "refusal.transferring",
+        Refusal::AlreadyActive => "refusal.already_active",
+        Refusal::WindowGone => "refusal.window_gone",
+        Refusal::WindowNotReady => "refusal.window_not_ready",
+        Refusal::ApprovalWaiting => "refusal.approval_waiting",
+        Refusal::HandoverIncomplete => "refusal.handover_incomplete",
+        Refusal::RunGone => "screen.that_run_no_longer_exists",
+        Refusal::Other(m) => return m.clone(),
+    };
+    l.m(key).to_owned()
+}
+
 fn confirm_view(ctx: &Ctx<'_>, op: &Control) -> View {
     let l = ctx.l;
     let (title, body) = match op {
-        Control::Release { stop: false } => (
-            l.m("control.release_the_workspace").to_owned(),
-            l.m("control.codemcp_stops_serving_the_active_workspace")
-                .to_owned(),
-        ),
-        Control::Release { stop: true } => (
-            l.m("control.stop_the_work_and_release").to_owned(),
-            l.m("control.work_that_can_be_stopped_is").to_owned(),
-        ),
+        Control::Release {
+            stop,
+            generation,
+            name,
+        } => {
+            let (title, effect) = if *stop {
+                (
+                    l.m("control.stop_the_work_and_release"),
+                    l.m("control.work_that_can_be_stopped_is"),
+                )
+            } else {
+                (
+                    l.m("control.release_the_workspace"),
+                    l.m("control.codemcp_stops_serving_the_active_workspace"),
+                )
+            };
+            (
+                title.to_owned(),
+                format!(
+                    "📁 <b>{}</b> ({} {generation})\n\n{effect}",
+                    esc(name, 60),
+                    l.m("screen.activation")
+                ),
+            )
+        }
         Control::Activate { name, .. } => {
             (l.f("control.switch_to", &[("name", &esc(name, 60))]), {
                 let mut body = l.m("control.switch_effect").to_owned();
@@ -68,13 +116,13 @@ fn confirm_view(ctx: &Ctx<'_>, op: &Control) -> View {
     v
 }
 
-fn done_view(l: L, op: &Control, result: &Result<String, String>) -> View {
+fn done_view(l: L, op: &Control, result: &Result<String, Refusal>) -> View {
     let html = match result {
         Ok(detail) => format!("<b>✅ {}</b>\n{}", l.m("control.done"), esc(detail, 160)),
-        Err(m) => format!(
+        Err(r) => format!(
             "<b>⚠️ {}</b>\n{}",
             l.m("control.could_not_do_it"),
-            esc(m, 200)
+            esc(&refusal_text(l, r), 200)
         ),
     };
     let mut v = View::new(html);
@@ -120,9 +168,11 @@ impl TelegramManager {
         }
         let (me, hub, user) = (Arc::clone(self), Arc::clone(ctx.hub), account.user_id);
         self.start_control(l, user, callback_id, async move {
-            let result: Result<String, String> = match &op {
-                Control::Release { stop } => hub
-                    .telegram_release(*stop)
+            let result: Result<String, Refusal> = match &op {
+                Control::Release {
+                    stop, generation, ..
+                } => hub
+                    .telegram_release(*stop, *generation)
                     .await
                     .map(|()| l.m("control.the_workspace_was_released").to_owned()),
                 Control::Activate { window, .. } => hub

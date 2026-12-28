@@ -399,6 +399,7 @@ async fn a_used_idempotency_key_is_refused_before_prompting_and_intent_reaches_t
     // The same key again is a conflict: no second effect (the earlier outcome is not known to be repeatable).
     let again = call(&m, "edit_file", args.clone()).await;
     assert_eq!(code(&again), "Conflict", "{again}");
+    assert_eq!(count.load(Relaxed), 1, "nobody was asked about it");
     assert_eq!(
         w.exec_seen.load(Relaxed),
         execs,
@@ -711,7 +712,7 @@ async fn an_untrusted_workspace_refuses_in_every_mode_and_reads_are_not_special(
     for mode in ["ask", "trusted_workspace", "full_control"] {
         set_mode(&w, mode).await;
         tokio::time::sleep(Duration::from_millis(520)).await;
-        for (tool, args) in [sample("write"), sample("execute")] {
+        for (tool, args) in [sample("read"), sample("write"), sample("execute")] {
             let res = call(&m, tool, args).await;
             assert_eq!(code(&res), "UntrustedWorkspace", "{mode}/{tool}: {res}");
         }

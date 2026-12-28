@@ -82,7 +82,7 @@ If an effectful call (a command, a write, a commit, a subagent start, a debug la
 
 1. Check the effects with read-only tools (`git_status`, `read_file`, `process_list`, `debug_sessions`, `subagent_list`, status tools).
 2. If it is a resource you can name, ask its status tool.
-3. Only repeat an action when the check shows it did not happen and the user still wants it. Use `idempotencyKey` on effectful calls you might need to retry: a key an earlier call already used (in any state) is refused with `Conflict` instead of running again.
+3. Only repeat an action when the check shows it did not happen and the user still wants it. Use `idempotencyKey` on effectful calls you might need to retry: a key an earlier call already used (in any state, for at least 24 hours) is refused with `Conflict` instead of running again.
 4. Say plainly that the outcome was unknown, and what you verified.
 
 An unknown operation also keeps the workspace from being released until the user reconciles it, so report it.

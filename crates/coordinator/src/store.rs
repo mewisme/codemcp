@@ -5,7 +5,11 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 4;
+/// How long a finished row with an idempotency key is kept, so that the key stays refused however busy the journal is.
+const KEY_RETAIN_MS: i64 = 24 * 60 * 60 * 1000;
+/// The bound on those rows, counted back from the newest one.
+const KEY_RETAIN_ROWS: i64 = 20_000;
 
 /// Most operation rows kept. Older finished rows are dropped; open and unknown rows are never dropped.
 const RETAIN_ROWS: i64 = 2000;
@@ -78,6 +82,9 @@ pub struct OpMeta<'a> {
     pub caller: &'a str,
     /// Caller-chosen key; an effectful operation with a used key is refused.
     pub idempotency_key: Option<&'a str>,
+    /// The work happens outside the workspace (a browser, an upstream server, a subagent): if the gateway stops while
+    /// it runs, its outcome is unknown without blocking the workspace.
+    pub external: bool,
     /// What the caller intends.
     pub intent: Option<&'a str>,
     /// Logical agent.
@@ -261,6 +268,9 @@ pub enum CoordError {
     /// Storage failure (message is sanitized of paths).
     #[error("storage error: {0}")]
     Storage(String),
+    /// The database was written by a newer version, which this one must not touch.
+    #[error("schema {0} is newer than supported")]
+    SchemaNewer(i64),
 }
 
 impl From<rusqlite::Error> for CoordError {
@@ -284,7 +294,7 @@ pub struct WindowInfo {
     pub label: String,
     /// Editor product, informational.
     pub editor: String,
-    /// Remote kind/name (`wsl+Debian`) or `local`.
+    /// Where the window runs, as people are shown it (`wsl+Debian`, `local`); not part of the identity.
     pub environment: String,
     /// Workspace identity, if a folder is open.
     pub workspace_identity: Option<String>,
@@ -394,9 +404,7 @@ impl Coordinator {
         conn.pragma_update(None, "foreign_keys", "ON")?;
         let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         if version > SCHEMA_VERSION {
-            return Err(CoordError::Storage(format!(
-                "schema {version} is newer than supported {SCHEMA_VERSION}"
-            )));
+            return Err(CoordError::SchemaNewer(version));
         }
         if version < 1 {
             conn.execute_batch(
@@ -432,10 +440,6 @@ impl Coordinator {
                  PRAGMA user_version = 1;
                  COMMIT;",
             )?;
-            conn.execute(
-                "INSERT OR IGNORE INTO lease(id,state,generation) VALUES(1,'none',?1)",
-                params![seed],
-            )?;
         }
         if version < 2 {
             // Rows that predate these columns keep NULLs (shown without a start time).
@@ -459,9 +463,23 @@ impl Coordinator {
                  COMMIT;",
             )?;
         }
+        if version < 4 {
+            conn.execute_batch(
+                "BEGIN IMMEDIATE;
+                 ALTER TABLE operations ADD COLUMN external INTEGER NOT NULL DEFAULT 0;
+                 PRAGMA user_version = 4;
+                 COMMIT;",
+            )?;
+        }
         conn.execute_batch(
             "CREATE UNIQUE INDEX IF NOT EXISTS operations_idempotency
              ON operations(caller, idempotency_key) WHERE idempotency_key IS NOT NULL;",
+        )?;
+        // On every open: a crash between the first two commits of a new database left it without its lease.
+        conn.execute(
+            "INSERT OR IGNORE INTO lease(id,state,generation)
+             SELECT 1,'none',MAX(?1,(SELECT COALESCE(MAX(generation),0) FROM grants))",
+            params![seed],
         )?;
         let mut c = Self {
             conn,
@@ -473,14 +491,19 @@ impl Coordinator {
         Ok(c)
     }
 
-    /// After a restart nothing is known about operations that were in flight: effectful ones become `unknown`
-    /// (never replayed, they keep blocking handoff), reads are cancelled.
+    /// After a restart nothing is known about operations that were in flight: reads are cancelled, work outside the
+    /// workspace becomes `uncertain`, and the other effectful ones become `unknown` (never replayed, they keep blocking
+    /// handoff).
     fn recover_operations(&mut self) -> Result<(), CoordError> {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute(
             "UPDATE operations SET state='cancelled' WHERE state='dispatched' AND category='read'",
+            [],
+        )?;
+        tx.execute(
+            "UPDATE operations SET state='uncertain' WHERE state='dispatched' AND external=1",
             [],
         )?;
         tx.execute(
@@ -923,24 +946,11 @@ impl Coordinator {
         let lease = Self::read_lease(&tx)?;
         Self::check(&lease, a, &self.windows)?;
         if let Some(key) = meta.idempotency_key {
-            let prior: Option<String> = tx
-                .query_row(
-                    "SELECT state FROM operations WHERE caller=?1 AND idempotency_key=?2",
-                    params![meta.caller, key],
-                    |r| r.get(0),
-                )
-                .map(Some)
-                .or_else(|e| match e {
-                    rusqlite::Error::QueryReturnedNoRows => Ok(None),
-                    e => Err(e),
-                })?;
-            if let Some(state) = prior {
-                return Err(Denied::Replayed(state).into());
-            }
+            Self::refuse_used_key(&tx, meta.caller, key)?;
         }
         let inserted = tx.execute(
-            "INSERT OR IGNORE INTO operations(op_id,generation,category,tool,state,caller,idempotency_key,intent,agent_id,attempt,source_revision,execution_workspace,ingress,started_ms,updated_ms,summary,parent_op)
-             VALUES(?1,?2,?3,?4,'dispatched',?5,?6,?7,?8,?9,?10,?11,?12,?13,?13,?14,?15)",
+            "INSERT OR IGNORE INTO operations(op_id,generation,category,tool,state,caller,idempotency_key,intent,agent_id,attempt,source_revision,execution_workspace,ingress,started_ms,updated_ms,summary,parent_op,external)
+             VALUES(?1,?2,?3,?4,'dispatched',?5,?6,?7,?8,?9,?10,?11,?12,?13,?13,?14,?15,?16)",
             params![
                 op_id,
                 a.generation,
@@ -956,7 +966,8 @@ impl Coordinator {
                 meta.ingress,
                 now_ms(),
                 meta.summary,
-                meta.parent_operation
+                meta.parent_operation,
+                meta.external
             ],
         )?;
         if inserted == 0 {
@@ -965,6 +976,24 @@ impl Coordinator {
         Self::prune(&tx)?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// Refuses `key` when an earlier operation of `caller` used it, as [`Self::begin_operation_as`] does. For asking
+    /// before anything else is done for a call.
+    pub fn check_idempotency_key(&self, caller: &str, key: &str) -> Result<(), CoordError> {
+        Self::refuse_used_key(&self.conn, caller, key)
+    }
+
+    fn refuse_used_key(conn: &Connection, caller: &str, key: &str) -> Result<(), CoordError> {
+        match conn.query_row(
+            "SELECT state FROM operations WHERE caller=?1 AND idempotency_key=?2",
+            params![caller, key],
+            |r| r.get(0),
+        ) {
+            Ok(state) => Err(Denied::Replayed(state).into()),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(()),
+            Err(e) => Err(e.into()),
+        }
     }
 
     /// Records how an operation ended. Unknown ids are ignored (the operation may predate a database reset).
@@ -1051,11 +1080,15 @@ impl Coordinator {
         })
     }
 
-    /// Drops the oldest finished rows beyond the retention limit. Open and unknown rows are never dropped.
+    /// Drops the oldest finished rows beyond the retention limit. Open and unknown rows are never dropped; a row with
+    /// an idempotency key is kept for [`KEY_RETAIN_MS`], within [`KEY_RETAIN_ROWS`].
     fn prune(tx: &Transaction) -> Result<(), CoordError> {
         tx.execute(
-            "DELETE FROM operations WHERE state NOT IN ('dispatched','unknown') AND rowid <= (SELECT COALESCE(MAX(rowid),0) FROM operations) - ?1",
-            params![RETAIN_ROWS],
+            "DELETE FROM operations WHERE state NOT IN ('dispatched','unknown')
+             AND rowid <= (SELECT COALESCE(MAX(rowid),0) FROM operations) - ?1
+             AND (idempotency_key IS NULL OR COALESCE(started_ms,0) < ?2
+                  OR rowid <= (SELECT COALESCE(MAX(rowid),0) FROM operations) - ?3)",
+            params![RETAIN_ROWS, now_ms() - KEY_RETAIN_MS, KEY_RETAIN_ROWS],
         )?;
         Ok(())
     }

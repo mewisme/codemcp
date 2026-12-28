@@ -169,7 +169,7 @@ impl TelegramManager {
             act,
         } = job;
         let (bot, account) = (&bot, &account);
-        let Some(store) = self.store.as_ref() else {
+        let Some(store) = self.store.get() else {
             return;
         };
         let chat = inbound.identity.chat_id;
@@ -234,7 +234,7 @@ impl TelegramManager {
 
     /// The first message after pairing: a welcome and the home screen.
     pub(super) async fn send_welcome(self: &Arc<Self>, account: &Account) {
-        let Some(store) = self.store.clone() else {
+        let Some(store) = self.store.get().cloned() else {
             return;
         };
         let (Some(hub), Some(bot)) = (self.hub.upgrade(), self.lock().bot.clone()) else {
@@ -540,8 +540,7 @@ impl TelegramManager {
                     let state = screens::state_word(l, state);
                     l.f("chat.stop_state", &[("state", state.as_str())])
                 }
-                Err(m) if m.is_empty() => l.m("screen.that_run_no_longer_exists").to_owned(),
-                Err(m) => m.clone(),
+                Err(r) => super::control::refusal_text(l, r),
             };
             let view = screens::stopped_view(l, ok, &detail);
             let _ = me.show_view(chat, message_id, &view).await;
@@ -550,7 +549,7 @@ impl TelegramManager {
 
     /// Notes in the activity list how an action asked for in a chat ended.
     pub(super) fn record_command(&self, user: i64, ok: bool, what: &str) {
-        if let Some(store) = &self.store {
+        if let Some(store) = self.store.get() {
             let _ = store.record_activity(
                 now_ms(),
                 "command",

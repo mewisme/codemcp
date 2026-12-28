@@ -4,9 +4,11 @@ use crate::mode::{McpMode, ModeCell};
 use crate::registry::{PromptDef, Registry, ToolDef};
 use crate::session::{SessionError, SessionStore};
 use crate::{LEGACY_VERSIONS, MAX_REQUEST_BYTES, META_SERVER_INFO, META_VERSION, MODERN_VERSION};
+use base64::Engine as _;
 use codemcp_protocol::{Category, ErrorCode};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 use std::fmt::Write;
 use std::sync::OnceLock;
 
@@ -138,9 +140,8 @@ pub trait Backend: Send + Sync {
     ) -> Result<(), ToolFailure> {
         Ok(())
     }
-    /// The caller was just sent the tool list of `mode`, identified by `fingerprint`
-    /// ([`McpServer::catalog_fingerprint`]).
-    fn tools_listed(&self, _ctx: &CallCtx, _fingerprint: &str, _mode: McpMode) {}
+    /// The caller was just sent the tool list identified by `fingerprint` ([`McpServer::catalog_fingerprint`]).
+    fn tools_listed(&self, _ctx: &CallCtx, _fingerprint: &str) {}
     /// `caller` asked for what it caches of this server: `method` is `initialize`, `server/discover` or `tools/list`,
     /// `refused` the JSON-RPC error code it was answered with instead.
     fn catalog_requested(&self, _caller: &str, _method: &str, _refused: Option<i64>) {}
@@ -244,7 +245,8 @@ pub struct Ingress<'a> {
     pub session: Option<&'a str>,
     /// Mirrored headers.
     pub headers: HeaderView<'a>,
-    /// Reject modern requests that omit `Mcp-Method` (true for HTTP, which must follow the spec strictly).
+    /// Reject modern requests that omit `Mcp-Method` or a defined `Mcp-Name`, and legacy ones that name an unsupported
+    /// `MCP-Protocol-Version` (true for HTTP, which must follow the spec strictly).
     pub require_mirrored_headers: bool,
     /// Tool categories this credential may use; `None` means every category. Out-of-scope tools are neither listed
     /// nor callable, and resources need the `read` scope.
@@ -282,8 +284,79 @@ fn ok(id: Value, result: Value) -> Reply {
     }
 }
 
+/// The refusal of a protocol revision this server does not speak.
+fn unsupported_version(id: Value, version: &str) -> Reply {
+    err(
+        400,
+        id,
+        -32022,
+        "Unsupported protocol version",
+        Some(json!({"supported": supported_versions(), "requested": version})),
+    )
+}
+
+/// The value of a mirrored header, which carries text a header cannot hold as `=?base64?...?=`. `None` when that is
+/// malformed.
+fn header_text(h: &str) -> Option<Cow<'_, str>> {
+    let Some(encoded) = h
+        .strip_prefix("=?base64?")
+        .and_then(|r| r.strip_suffix("?="))
+    else {
+        return Some(Cow::Borrowed(h));
+    };
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .ok()?;
+    String::from_utf8(bytes).ok().map(Cow::Owned)
+}
+
+/// The tool result as it is sent: one over the size limit is replaced by a failure.
+fn bounded(result: Value) -> Value {
+    if serde_json::to_vec(&result).map_or(usize::MAX, |v| v.len()) > MAX_RESULT_BYTES {
+        failure_result(&ToolFailure {
+            code: "PayloadTooLarge".into(),
+            message: "tool result exceeds the size limit".into(),
+        })
+    } else {
+        result
+    }
+}
+
+/// What a client is told about a tool's behaviour (the MCP tool annotations). They are advice for the client: what a
+/// call may do is decided by its category alone.
+#[derive(Debug, Clone, Copy)]
+pub struct Hints {
+    /// Changes nothing, not even something CodeMCP stores.
+    pub read_only: bool,
+    /// May remove or overwrite something.
+    pub destructive: bool,
+    /// Calling it again with the same arguments changes nothing more.
+    pub idempotent: bool,
+    /// May reach things outside the workspace.
+    pub open_world: bool,
+}
+
+impl Hints {
+    fn of(c: Category) -> Self {
+        Self {
+            read_only: c == Category::Read,
+            destructive: matches!(c, Category::Write | Category::Execute),
+            idempotent: c == Category::Read,
+            // A program that is run may use the network.
+            open_world: matches!(c, Category::Network | Category::Execute),
+        }
+    }
+}
+
+/// Corrects the hints of the named native tool where its category does not describe its behaviour.
+pub type AdjustHints = fn(name: &str, hints: &mut Hints);
+
 /// One entry of `tools/list`.
-fn advertised(t: &ToolDef) -> Value {
+fn advertised(t: &ToolDef, adjust: AdjustHints) -> Value {
+    let mut hints = Hints::of(t.category);
+    if !t.is_dynamic() {
+        adjust(&t.name, &mut hints);
+    }
     json!({
         "name": t.name,
         "title": t.title,
@@ -291,10 +364,10 @@ fn advertised(t: &ToolDef) -> Value {
         "inputSchema": t.input_schema,
         "annotations": {
             "title": t.title,
-            "readOnlyHint": t.category == Category::Read,
-            "destructiveHint": matches!(t.category, Category::Write | Category::Execute),
-            "idempotentHint": t.category == Category::Read,
-            "openWorldHint": matches!(t.category, Category::Network),
+            "readOnlyHint": hints.read_only,
+            "destructiveHint": hints.destructive,
+            "idempotentHint": hints.idempotent,
+            "openWorldHint": hints.open_world,
         },
     })
 }
@@ -322,6 +395,7 @@ pub struct McpServer {
     name: String,
     version: String,
     instructions: String,
+    hints: AdjustHints,
     code: Option<CodeFacade>,
     /// Catalog fingerprints of direct and code mode, computed on first use. They cover native tools only, which never
     /// change while the server runs.
@@ -367,9 +441,17 @@ impl McpServer {
             name: name.to_owned(),
             version: version.to_owned(),
             instructions: instructions.to_owned(),
+            hints: |_, _| {},
             code: None,
             fingerprints: Default::default(),
         }
+    }
+
+    /// Sets what corrects the hints that follow from a tool's category.
+    #[must_use]
+    pub fn with_hints(mut self, adjust: AdjustHints) -> Self {
+        self.hints = adjust;
+        self
     }
 
     /// Adds the public `search` and `execute` tools and the mode switch. The registry must hold the runtime tool
@@ -445,7 +527,9 @@ impl McpServer {
         shown: impl Fn(&ToolDef) -> bool,
     ) -> Vec<Value> {
         match (&self.code, mode) {
-            (Some(c), McpMode::Code) => c.tools.tools().map(advertised).collect(),
+            (Some(c), McpMode::Code) => {
+                c.tools.tools().map(|t| advertised(t, self.hints)).collect()
+            }
             (code, _) => native
                 .filter(|t| shown(t))
                 .map(|t| {
@@ -453,7 +537,7 @@ impl McpServer {
                         .as_ref()
                         .filter(|_| t.name == EXECUTE_TOOL)
                         .and_then(|c| c.tools.tool(EXECUTE_TOOL));
-                    advertised(public.unwrap_or(t))
+                    advertised(public.unwrap_or(t), self.hints)
                 })
                 .collect(),
         }
@@ -796,6 +880,12 @@ impl McpServer {
     }
 
     fn legacy_session(&self, ing: &Ingress<'_>, id: &Value) -> Result<McpMode, Reply> {
+        if let Some(v) = ing.headers.protocol_version
+            && ing.require_mirrored_headers
+            && !supported_versions().contains(&v)
+        {
+            return Err(unsupported_version(id.clone(), v));
+        }
         let Some(s) = ing.session else {
             return Err(err(
                 400,
@@ -833,20 +923,14 @@ impl McpServer {
         version: &str,
     ) -> Option<Reply> {
         if version != MODERN_VERSION {
-            return Some(err(
-                400,
-                id.clone(),
-                -32022,
-                "Unsupported protocol version",
-                Some(json!({"supported": supported_versions(), "requested": version})),
-            ));
+            return Some(unsupported_version(id.clone(), version));
         }
         let mismatch = |what: &str| {
             err(
                 400,
                 id.clone(),
                 -32020,
-                &format!("{what} header does not match the request body"),
+                &format!("{what} header is missing or does not match the request body"),
                 None,
             )
         };
@@ -860,28 +944,19 @@ impl McpServer {
             None if ing.require_mirrored_headers => return Some(mismatch("Mcp-Method")),
             _ => {}
         }
-        if let Some(h) = ing.headers.name
-            && matches!(
-                method,
-                "tools/call"
-                    | "prompts/get"
-                    | "resources/read"
-                    | "tasks/get"
-                    | "tasks/update"
-                    | "tasks/cancel"
-            )
-            && !h.starts_with("=?base64?")
-        {
-            let expected = params
-                .get("name")
-                .or_else(|| params.get("uri"))
-                .or_else(|| params.get("taskId"))
-                .and_then(Value::as_str);
-            if expected != Some(h) {
-                return Some(mismatch("Mcp-Name"));
-            }
-        }
-        None
+        let (key, required) = match method {
+            "tools/call" | "prompts/get" => ("name", true),
+            "resources/read" => ("uri", true),
+            "tasks/get" | "tasks/update" | "tasks/cancel" => ("taskId", false),
+            _ => return None,
+        };
+        let expected = params.get(key).and_then(Value::as_str);
+        let matches = match ing.headers.name {
+            Some(h) => header_text(h).is_some_and(|h| expected == Some(&*h)),
+            // A body without a name gets the error that says so.
+            None => !(required && ing.require_mirrored_headers && expected.is_some()),
+        };
+        (!matches).then(|| mismatch("Mcp-Name"))
     }
 
     fn discover(&self, id: Value, mode: McpMode) -> Reply {
@@ -925,7 +1000,7 @@ impl McpServer {
             self.advertised_tools(mode, registry.tools(), shown)
         };
         self.backend
-            .tools_listed(ctx, self.catalog_fingerprint(mode), mode);
+            .tools_listed(ctx, self.catalog_fingerprint(mode));
         ok(id, cacheable(json!({"tools": tools}), era))
     }
 
@@ -1056,7 +1131,9 @@ impl McpServer {
         ok(
             id,
             with_type(
-                json!({"content": [{"type": "text", "text": text}], "structuredContent": structured, "isError": false}),
+                bounded(
+                    json!({"content": [{"type": "text", "text": text}], "structuredContent": structured, "isError": false}),
+                ),
                 era,
             ),
         )
@@ -1157,16 +1234,7 @@ impl McpServer {
             t.insert("resultType".into(), json!("task"));
             return ok(id, Value::Object(t));
         }
-        let result =
-            if serde_json::to_vec(&result).map_or(usize::MAX, |v| v.len()) > MAX_RESULT_BYTES {
-                failure_result(&ToolFailure {
-                    code: "PayloadTooLarge".into(),
-                    message: "tool result exceeds the size limit".into(),
-                })
-            } else {
-                result
-            };
-        ok(id, with_type(result, era))
+        ok(id, with_type(bounded(result), era))
     }
 
     async fn tasks_method(&self, ctx: &CallCtx, id: Value, method: &str, params: &Value) -> Reply {

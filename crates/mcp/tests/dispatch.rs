@@ -297,6 +297,176 @@ async fn mirrored_headers_must_match_the_body() {
 }
 
 #[tokio::test]
+async fn http_requires_the_name_header_and_reads_its_encoded_form() {
+    let (s, _) = server();
+    let call = |name: &str| {
+        modern(
+            "tools/call",
+            json!({"name": name, "arguments": {"text": "x"}}),
+        )
+    };
+    let with = |method: &'static str, name: Option<&'static str>, strict: bool| Ingress {
+        headers: HeaderView {
+            protocol_version: Some(MODERN_VERSION),
+            method: Some(method),
+            name,
+        },
+        require_mirrored_headers: strict,
+        ..ing(None)
+    };
+    for (name, accepted) in [
+        (Some("echo"), true),
+        (Some("=?base64?ZWNobw==?="), true),  // echo
+        (Some("=?base64?ZmFpbA==?="), false), // fail
+        (Some("=?base64?%%%?="), false),
+        (Some("=?base64?/w==?="), false), // not UTF-8
+        (None, false),
+    ] {
+        let r = s
+            .handle(&with("tools/call", name, true), &call("echo"))
+            .await;
+        assert_eq!(r.status, if accepted { 200 } else { 400 }, "{name:?}");
+        if !accepted {
+            assert_eq!(error_code(&r), -32020, "{name:?}");
+        }
+    }
+    let read = modern("resources/read", json!({"uri": "codemcp://x"}));
+    let r = s.handle(&with("resources/read", None, true), &read).await;
+    assert_eq!(error_code(&r), -32020);
+    // Methods without a name, and a body that lacks it, are not refused for the header.
+    let list = modern("tools/list", json!({}));
+    let r = s.handle(&with("tools/list", None, true), &list).await;
+    assert_eq!(r.status, 200);
+    let nameless = modern("tools/call", json!({}));
+    let r = s.handle(&with("tools/call", None, true), &nameless).await;
+    assert_eq!(error_code(&r), -32602);
+    // A tunnel that forwards no headers is not HTTP.
+    let r = s
+        .handle(&with("tools/call", None, false), &call("echo"))
+        .await;
+    assert_eq!(r.status, 200);
+}
+
+#[tokio::test]
+async fn a_legacy_request_with_an_unsupported_version_header_is_refused() {
+    let (s, _) = server();
+    let (sid, _) = legacy_session(&s, "2025-06-18").await;
+    for (version, status) in [
+        (None, 200),
+        (Some("2025-06-18"), 200),
+        (Some("2024-11-05"), 200),
+        (Some("2019-01-01"), 400),
+        (Some("nonsense"), 400),
+    ] {
+        let i = Ingress {
+            headers: HeaderView {
+                protocol_version: version,
+                ..Default::default()
+            },
+            require_mirrored_headers: true,
+            ..ing(Some(&sid))
+        };
+        let r = s.handle(&i, &legacy("tools/list", json!({}))).await;
+        assert_eq!(r.status, status, "{version:?}");
+    }
+}
+
+#[test]
+fn a_session_in_use_outlives_a_flood_of_another_principal() {
+    let s = SessionStore::default();
+    let mine = s.create("alice", McpMode::Direct);
+    s.mark_initialized(&mine, "alice").unwrap();
+    let mut last = String::new();
+    for _ in 0..256 {
+        last = s.create("bob", McpMode::Direct);
+        s.mark_initialized(&last, "bob").unwrap();
+    }
+    assert!(s.touch(&mine, "alice").is_ok());
+    assert!(s.touch(&last, "bob").is_ok());
+
+    // Many principals together still cannot grow the table.
+    for n in 0..300 {
+        s.create(&format!("p{n}"), McpMode::Direct);
+    }
+    assert_eq!(s.len(), 256);
+}
+
+#[test]
+fn a_full_share_drops_the_session_unused_for_longest_and_no_handshake_under_way() {
+    let s = SessionStore::default();
+    let mut ids = Vec::new();
+    for _ in 0..64 {
+        let id = s.create("alice", McpMode::Direct);
+        s.mark_initialized(&id, "alice").unwrap();
+        ids.push(id);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(s.touch(&ids[0], "alice").is_ok(), "the oldest is in use");
+    let (one, two) = (
+        s.create("alice", McpMode::Direct),
+        s.create("alice", McpMode::Direct),
+    );
+    assert!(s.mark_initialized(&one, "alice").is_ok());
+    assert!(s.mark_initialized(&two, "alice").is_ok());
+    assert!(s.touch(&ids[0], "alice").is_ok());
+    assert!(s.touch(&ids[1], "alice").is_err() && s.touch(&ids[2], "alice").is_err());
+    assert!(s.touch(&ids[3], "alice").is_ok());
+}
+
+#[tokio::test]
+async fn a_refused_argument_is_named_and_not_repeated() {
+    let (s, _) = server();
+    let long = "z".repeat(60_000);
+    for bad in [json!({"a": &long}), json!([&long])] {
+        let body = modern(
+            "tools/call",
+            json!({"name": "echo", "arguments": {"text": bad}}),
+        );
+        let r = s.handle(&ing(None), &body).await;
+        let m = r.body.unwrap()["error"]["message"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(m.contains("/text") && m.contains("string"), "{m}");
+        assert!(m.len() < 200 && !m.contains("zzz"), "{m}");
+    }
+
+    let edit = |op: Value, key: &str| json!({"type": "object", "properties": {"op": op, key: {"type": "string", "pattern": "^[0-9]+$"}}, "required": ["op", key], "additionalProperties": false});
+    let pick = ToolDef {
+        name: "pick".into(),
+        title: "Pick".into(),
+        description: "d".into(),
+        input_schema: json!({"type": "object", "properties": {"edits": {"type": "array", "items": {"oneOf": [edit(json!({"const": "replace"}), "start"), edit(json!({"enum": ["before", "after"]}), "at")]}}}}),
+        category: Category::Read,
+    };
+    let reg = Registry::new(vec![pick], vec![]).unwrap();
+    let refused = |edit: Value| {
+        let m = reg.validate("pick", &json!({"edits": [edit]})).unwrap_err();
+        assert!(m.len() < 700 && !m.contains("zzz"), "{m}");
+        m
+    };
+    // The alternative whose tag fits is the one that is explained.
+    let m = refused(json!({"op": "replace", "start": &long}));
+    assert!(m.starts_with("/edits/0/start"), "{m}");
+    let m = refused(json!({"op": "after", "at": 5}));
+    assert!(m.starts_with("/edits/0/at"), "{m}");
+    let m = refused(json!({"op": &long, "start": "1"}));
+    assert!(m.starts_with("/edits/0"), "{m}");
+    // What is missing or unknown is still named, within the limit.
+    let m = refused(json!({"op": "replace"}));
+    assert!(m.contains("start"), "{m}");
+    let names: serde_json::Map<String, Value> = (0..500)
+        .map(|n| (format!("unknown{n}"), json!(1)))
+        .chain([
+            ("op".to_owned(), json!("replace")),
+            ("start".to_owned(), json!("1")),
+        ])
+        .collect();
+    let m = refused(Value::Object(names));
+    assert!(m.contains("unknown0"), "{m}");
+}
+
+#[tokio::test]
 async fn legacy_handshake_negotiates_the_requested_revision_and_requires_a_session() {
     let (s, _) = server();
     for v in ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"] {

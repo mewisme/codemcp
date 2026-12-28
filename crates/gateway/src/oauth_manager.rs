@@ -257,6 +257,8 @@ impl Live {
 struct Mstate {
     cfg: Persisted,
     live: Option<Live>,
+    /// The grants opened from the database alone while no origin runs.
+    kept: Option<Arc<OAuthServer>>,
     starting: bool,
     error: Option<(String, String)>,
     self_test: Option<(i64, bool)>,
@@ -310,6 +312,31 @@ fn free_port() -> std::io::Result<u16> {
     Ok(std::net::TcpListener::bind(("127.0.0.1", 0))?
         .local_addr()?
         .port())
+}
+
+const PORT_TAKEN: &str =
+    "the origin port is not available; choose another port and update the tunnel's service URL";
+
+/// Runs `start` on the port of `cfg`. A port that was only `chosen` now, by probing, can have been taken since:
+/// then another one is picked. A port the owner already has is never replaced here.
+async fn on_chosen_port<T, F: Future<Output = Result<T, Failure>>>(
+    cfg: &mut Persisted,
+    chosen: bool,
+    mut pick: impl FnMut() -> std::io::Result<u16>,
+    mut start: impl FnMut(Persisted) -> F,
+) -> Result<T, Failure> {
+    let mut result = start(cfg.clone()).await;
+    for _ in 0..2 {
+        if !chosen || !matches!(&result, Err((_, m)) if m == PORT_TAKEN) {
+            break;
+        }
+        let Ok(port) = pick() else {
+            break;
+        };
+        cfg.port = port;
+        result = start(cfg.clone()).await;
+    }
+    result
 }
 
 fn all_grants(server: &OAuthServer) -> Vec<GrantView> {
@@ -688,6 +715,16 @@ impl OAuthManager {
     }
 
     /// True when the public address is chosen by CodeMCP (the Named Tunnel, else a Quick Tunnel) rather than typed in.
+    /// The Named Tunnel hostname the origin would be published on if it started now, without starting anything.
+    pub(crate) async fn planned_named_host(&self) -> Option<String> {
+        let mut cfg = self.st().cfg.clone();
+        // A preference only chooses between the automatic addresses.
+        if !Self::automatic(&cfg) {
+            cfg.prefer = None;
+        }
+        self.named_host(&cfg).await
+    }
+
     fn automatic(cfg: &Persisted) -> bool {
         cfg.public_url.is_none() && !cfg.dev_loopback
     }
@@ -954,6 +991,8 @@ impl OAuthManager {
         icfg.validate().map_err(|e| start_failed(e.to_string()))?;
         std::fs::create_dir_all(&self.dir)
             .map_err(|_| start_failed("the OAuth state directory could not be created"))?;
+        // A damaged database is set aside below, which an open handle would prevent.
+        self.st().kept = None;
         let (store, storage_reset) = open_store(&self.dir).map_err(start_failed)?;
         let clock = Arc::new(SystemClock);
         let resolver = Arc::new(HttpClientResolver::new(&icfg, clock.clone()));
@@ -999,9 +1038,7 @@ impl OAuthManager {
             },
         )
         .await
-        .map_err(|_| {
-            start_failed("the origin port is not available; choose another port and update the tunnel's service URL")
-        })?;
+        .map_err(|_| start_failed(PORT_TAKEN))?;
         let sweeper = {
             let s = Arc::clone(&server);
             tokio::spawn(async move {
@@ -1094,14 +1131,17 @@ impl OAuthManager {
             Some(i @ ("named" | "quick")) => new.prefer = Some(i.to_owned()),
             Some(_) => return Err(bad("ingress must be auto, named or quick")),
         }
+        let mut chosen = false;
         if enabled {
             if new.port == 0 {
-                new.port = new
+                let url_port = new
                     .public_url
                     .as_deref()
                     .filter(|u| u.starts_with("http://"))
                     .and_then(|u| Url::parse(u).ok())
-                    .and_then(|u| u.port())
+                    .and_then(|u| u.port());
+                chosen = url_port.is_none();
+                new.port = url_port
                     .map_or_else(free_port, Ok)
                     .map_err(|_| ProtocolError::new(ErrorCode::Internal, "no free port"))?;
             }
@@ -1162,7 +1202,11 @@ impl OAuthManager {
         } else {
             AddressChange::Ask
         };
-        let started = self.start_planned(&new, change).await;
+        let this = self;
+        let started = on_chosen_port(&mut new, chosen, free_port, |cfg| async move {
+            this.start_planned(&cfg, change).await
+        })
+        .await;
         let failure = match started {
             Ok(mut live) => match self.persist(&new) {
                 Ok(()) => {
@@ -1224,14 +1268,15 @@ impl OAuthManager {
 
     /// `oauth.status`: never contains a secret.
     pub fn status(&self) -> Value {
+        let keeper = self.keeper().ok();
         let st = self.st();
         let cfg = &st.cfg;
         let derived = resolve(cfg).ok();
         let urls = st.live.as_ref().map(|l| &l.urls).or(derived.as_ref());
-        let (pending, active, total) = st.live.as_ref().map_or((0, 0, 0), |l| {
-            let g = all_grants(&l.server);
+        let pending = st.live.as_ref().map_or(0, |l| l.server.pending().len());
+        let (active, total) = keeper.map_or((0, 0), |s| {
+            let g = all_grants(&s);
             (
-                l.server.pending().len(),
                 g.iter().filter(|g| g.status == GrantStatus::Active).count(),
                 g.len(),
             )
@@ -1330,9 +1375,42 @@ impl OAuthManager {
             })
     }
 
+    /// The server that holds the grants: the running one, else one opened on the database alone, so that access can
+    /// be seen and taken away while OAuth is off or cannot start.
+    fn keeper(&self) -> Result<Arc<OAuthServer>, ProtocolError> {
+        if let Ok(server) = self.server() {
+            return Ok(server);
+        }
+        let mut st = self.st();
+        if st.kept.is_none() {
+            st.kept = self.open_kept();
+        }
+        st.kept.clone().ok_or_else(|| {
+            ProtocolError::new(ErrorCode::UnsupportedCapability, "OAuth is not running")
+        })
+    }
+
+    /// `None` without a readable database that ever issued anything. It is bound to the issuer it already has, so
+    /// opening it changes nothing.
+    fn open_kept(&self) -> Option<Arc<OAuthServer>> {
+        let path = self.dir.join("oauth.db");
+        if !path.exists() {
+            return None;
+        }
+        let store = Store::open(&path).ok()?;
+        let issuer = store.issued_for(now_ms()).ok()??.issuer;
+        let mut icfg = IssuerConfig::new(&issuer, format!("{issuer}/mcp"));
+        icfg.allow_loopback_http = issuer.starts_with("http://");
+        let clock = Arc::new(SystemClock);
+        let resolver = Arc::new(HttpClientResolver::new(&icfg, clock.clone()));
+        OAuthServer::new(icfg, store, clock, resolver)
+            .ok()
+            .map(Arc::new)
+    }
+
     /// `oauth.grants`.
     pub fn grants(&self, p: &Value) -> Result<Value, ProtocolError> {
-        let server = self.server()?;
+        let server = self.keeper()?;
         let n = |k: &str| {
             p.get(k)
                 .and_then(Value::as_u64)
@@ -1364,7 +1442,7 @@ impl OAuthManager {
 
     /// `oauth.revoke`.
     pub fn revoke(&self, p: &Value) -> Result<Value, ProtocolError> {
-        let server = self.server()?;
+        let server = self.keeper()?;
         let id = p
             .get("grantId")
             .and_then(Value::as_str)
@@ -1400,13 +1478,13 @@ impl OAuthManager {
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty() && s.len() <= 128)
             .ok_or_else(|| bad("grantId is required"))?;
-        let deleted = self.server()?.delete_revoked_grant(id);
+        let deleted = self.keeper()?.delete_revoked_grant(id);
         Ok(json!({"deleted": deleted}))
     }
 
     /// `oauth.clients`: owner-created clients (never their secrets).
     pub fn clients(&self) -> Result<Value, ProtocolError> {
-        let server = self.server()?;
+        let server = self.keeper()?;
         Ok(json!({"clients": server.list_static_clients()}))
     }
 
@@ -1435,7 +1513,7 @@ impl OAuthManager {
 
     /// `oauth.clientDelete`: removes the client and revokes every grant it holds.
     pub fn client_delete(&self, p: &Value) -> Result<Value, ProtocolError> {
-        let server = self.server()?;
+        let server = self.keeper()?;
         let id = p
             .get("clientId")
             .and_then(Value::as_str)
@@ -1472,7 +1550,7 @@ impl OAuthManager {
 
     /// `oauth.revokeAll`.
     pub fn revoke_all(&self) -> Result<Value, ProtocolError> {
-        let server = self.server()?;
+        let server = self.keeper()?;
         let revoked = server.revoke_all();
         self.bindings.clear();
         if let Some(hub) = self.hub.upgrade() {
@@ -1788,4 +1866,34 @@ async fn consent(hub: &Weak<Hub>, server: &OAuthServer, p: &PendingConsent) -> b
             },
         )
         .is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_port_taken_since_it_was_picked_is_replaced_but_the_owners_port_is_not() {
+        let taken = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("a port");
+        let port = taken.local_addr().expect("an address").port();
+        let start = |cfg: Persisted| async move {
+            std::net::TcpListener::bind(("127.0.0.1", cfg.port))
+                .map(|_| cfg.port)
+                .map_err(|_| start_failed(PORT_TAKEN))
+        };
+        let mut cfg = Persisted {
+            port,
+            ..Persisted::default()
+        };
+        assert!(
+            on_chosen_port(&mut cfg, false, free_port, start)
+                .await
+                .is_err()
+        );
+        assert_eq!(cfg.port, port);
+        let got = on_chosen_port(&mut cfg, true, free_port, start)
+            .await
+            .expect("another port");
+        assert!(got != port && got == cfg.port);
+    }
 }

@@ -115,9 +115,9 @@ Sự kiện đến từ trạng thái của chính gateway: có phê duyệt đa
 
 Khi gửi **gom nhóm**, các sự kiện trong một phút đến trong một tin nhắn: mỗi sự kiện một dòng, tối đa 20 dòng, rồi số sự kiện còn lại. Thông báo bảo mật không bao giờ bị gom nhóm.
 
-Lệnh gọi công cụ thất bại luôn nêu tên công cụ và mã lỗi. Ở mức **Standard** và **Detailed**, thông báo còn có một dòng an toàn về việc đã chạy (tên chương trình với lệnh, không bao giờ có tham số) và phần đầu thông báo lỗi, đã được che khi ghi. Tài khoản mới bắt đầu ở mức **Standard**.
+Lệnh gọi công cụ thất bại luôn nêu tên công cụ và mã lỗi. Việc đã chạy và lý do lỗi thuộc về lịch sử lệnh gọi: chỉ tài khoản có quyền *Lịch sử lệnh gọi* mới nhận thêm, ở mức **Standard** và **Detailed**, một dòng an toàn về việc đã chạy (tên chương trình với lệnh, không bao giờ có tham số) và phần đầu thông báo lỗi, đã được che khi ghi. Tài khoản mới bắt đầu ở mức **Standard**.
 
-Trạng thái gửi là trung thực: **queued** (đã xếp hàng), **accepted by Telegram** (API chấp nhận), **failed** (ví dụ người dùng đã chặn bot) hoặc **unknown** (yêu cầu hết thời gian; không bao giờ tự gửi lại). CodeMCP không thể biết một người đã đọc tin hay chưa.
+Trạng thái gửi là trung thực: **queued** (đã xếp hàng), **accepted by Telegram** (API chấp nhận), **failed** (ví dụ người dùng đã chặn bot) hoặc **unknown** (yêu cầu hết thời gian hoặc kết nối bị ngắt trước khi Telegram trả lời; không bao giờ tự gửi lại). CodeMCP không thể biết một người đã đọc tin hay chưa.
 
 ## Activity
 
@@ -135,6 +135,7 @@ Trạng thái gửi là trung thực: **queued** (đã xếp hàng), **accepted 
 
 | Triệu chứng | Nguyên nhân có thể | Cách xử lý |
 | --- | --- | --- |
+| `Unavailable`, không dùng được kho lưu trữ riêng | `telegram.db` trong [thư mục state](../reference/storage.md) đang bị khóa, bị hỏng, là một liên kết, hoặc do CodeMCP mới hơn ghi; trang cho biết trường hợp nào | Tệp bị khóa được tự thử lại. Nếu do phiên bản mới hơn, hãy cập nhật CodeMCP. Nếu tệp hỏng, hãy thoát VS Code, chuyển `telegram.db`, `telegram.db-wal` và `telegram.db-shm` sang chỗ khác rồi ghép đôi lại các tài khoản |
 | Trạng thái vẫn `Needs token` sau khi khởi động lại | Token nằm trong SecretStorage và được gửi lại khi VS Code liên kết với gateway | Tải lại cửa sổ; nếu vẫn vậy, đặt lại token |
 | `Conflict: webhook active` | Công cụ khác đã đặt webhook cho bot này | Dùng **Remove webhook**, hoặc dùng bot khác |
 | `Conflict` không có webhook | Chương trình khác đang polling cùng bot | Dừng nó; mỗi bot chỉ có một poller |

@@ -573,6 +573,10 @@ async fn unknown_finished_foreign_and_recursive_requests_are_refused_without_pro
         "Cancelled"
     );
 
+    // An administrative method of the owner is not a tool a running cell can name.
+    let res = tool_call(&r, &op, "admin1", "telegram.status", json!({})).await;
+    assert_eq!(res.error.expect("refused").message, "unknown tool");
+
     // The tool list is the advertised catalogue minus what a bridge refuses.
     let list =
         r.w.request("eval.toolList", json!({"parentOperationId": op}))
@@ -585,6 +589,10 @@ async fn unknown_finished_foreign_and_recursive_requests_are_refused_without_pro
         .collect();
     assert!(names.contains(&"read_file") && names.contains(&"write_file"));
     assert!(!names.iter().any(|n| n.starts_with("execute")));
+    assert!(
+        !names.iter().any(|n| n.starts_with("telegram")),
+        "{names:?}"
+    );
     assert!(list.payload["tools"][0]["inputSchema"].is_object());
 
     // After the eval call ended, its id is a dead parent.

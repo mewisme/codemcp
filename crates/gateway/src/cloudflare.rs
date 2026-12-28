@@ -78,6 +78,13 @@ pub struct CloudflareManager {
     quick_settled: AtomicBool,
     /// The Quick Tunnel that publishes the OAuth origin when no Named Tunnel is set up (started on demand).
     oauth_quick: Mutex<Option<Slot>>,
+    /// One start at a time per Quick Tunnel; held instead of the slot, which status and stop need.
+    quick_start: Mutex<()>,
+    oauth_quick_start: Mutex<()>,
+    /// Stops so far, per tunnel: a start that sees a new one keeps nothing.
+    named_stops: AtomicU64,
+    quick_stops: AtomicU64,
+    oauth_quick_stops: AtomicU64,
 }
 
 fn bad(m: &str) -> ProtocolError {
@@ -179,6 +186,13 @@ fn tunnel_config(base: TunnelConfig, seams: &CloudflareSeams) -> TunnelConfig {
     c.edge.clone_from(&seams.edge);
     c.quick_service.clone_from(&seams.quick_service);
     c
+}
+
+fn stopped_while_starting() -> ProtocolError {
+    ProtocolError::new(
+        ErrorCode::Cancelled,
+        "the tunnel was stopped while it was starting",
+    )
 }
 
 fn start_error(e: &codemcp_cf_tunnel::TunnelError) -> ProtocolError {
@@ -308,7 +322,18 @@ impl CloudflareManager {
             quick: Mutex::new(None),
             quick_settled: AtomicBool::new(false),
             oauth_quick: Mutex::new(None),
+            quick_start: Mutex::new(()),
+            oauth_quick_start: Mutex::new(()),
+            named_stops: AtomicU64::new(0),
+            quick_stops: AtomicU64::new(0),
+            oauth_quick_stops: AtomicU64::new(0),
         }
+    }
+
+    /// How often the Named Tunnel was stopped. A start reads this before it waits for anything, so a stop that
+    /// arrives in between wins.
+    pub(crate) fn named_stops(&self) -> u64 {
+        self.named_stops.load(Ordering::SeqCst)
     }
 
     /// The owner stopped a tunnel, or another one took its place: nothing its callers hold outlives it.
@@ -343,8 +368,13 @@ impl CloudflareManager {
     /// public host; OAuth keeps its own consent, tokens and scopes). The two never fall back to each other.
     ///
     /// With `onlyIfChanged` a tunnel that already runs exactly this configuration is kept: every window pushes its
-    /// settings when it attaches, and the first push is enough.
-    pub async fn configure_named(&self, p: &Value) -> Result<Value, ProtocolError> {
+    /// settings when it attaches, and the first push is enough. `stops_seen` is [`Self::named_stops`] as the request
+    /// arrived: a stop since then cancels it.
+    pub(crate) async fn configure_named(
+        &self,
+        p: &Value,
+        stops_seen: u64,
+    ) -> Result<Value, ProtocolError> {
         let token = text(p, "token", 16 * 1024).ok_or_else(|| bad("tunnel token is required"))?;
         let info = parse_token(token).map_err(|e| bad(&e.to_string()))?;
         let hostname = text(p, "hostname", 253)
@@ -450,7 +480,13 @@ impl CloudflareManager {
         let new = start_and_wait(config, handler, self.ready_wait(DEFAULT_READY_WAIT)).await?;
         let generation = self.next_generation.fetch_add(1, Ordering::Relaxed);
         let (digest, tunnel) = (detail["configDigest"].clone(), new.tunnel_id());
-        let old = self.named.lock().await.replace(Slot {
+        let mut slot = self.named.lock().await;
+        if self.named_stops() != stops_seen {
+            drop(slot);
+            new.shutdown().await;
+            return Err(stopped_while_starting());
+        }
+        let old = slot.replace(Slot {
             handle: new,
             detail,
             redo: Some(Redo {
@@ -461,6 +497,7 @@ impl CloudflareManager {
                 retry_at: None,
             }),
         });
+        drop(slot);
         if let Some(old) = old {
             // The same tunnel with the same rules is a reconnect; its callers keep what they hold.
             let same = old.detail["configDigest"] == digest && old.handle.tunnel_id() == tunnel;
@@ -519,15 +556,17 @@ impl CloudflareManager {
         );
         let handler: Arc<dyn TunnelHttpHandler> = Arc::new(HostRoutes::any(r));
         let config = tunnel_config(TunnelConfig::quick(), &self.seams);
-        // One Quick Tunnel at a time: the previous one ends before a new URL is requested.
-        let mut slot = self.quick.lock().await;
+        // One Quick Tunnel at a time: the previous one ends before a new URL is requested. The slot itself is only
+        // held to swap the handle, so status and stop answer while a start is slow.
+        let stops = self.quick_stops.load(Ordering::SeqCst);
+        let _start = self.quick_start.lock().await;
         if flag(p, "resume") && self.quick_settled.load(Ordering::Relaxed) {
-            drop(slot);
             let mut s = self.status().await;
             s["resumed"] = json!(false);
             return Ok(s);
         }
-        if let Some(old) = slot.take() {
+        let old = self.quick.lock().await.take();
+        if let Some(old) = old {
             old.handle.shutdown().await;
             self.ended(Ingress::Quick);
         }
@@ -547,6 +586,12 @@ impl CloudflareManager {
                 handle.shutdown().await;
                 return Err(ProtocolError::new(ErrorCode::InvalidRequest, reason));
             }
+        }
+        let mut slot = self.quick.lock().await;
+        if self.quick_stops.load(Ordering::SeqCst) != stops {
+            drop(slot);
+            handle.shutdown().await;
+            return Err(stopped_while_starting());
         }
         *slot = Some(Slot {
             handle,
@@ -593,14 +638,19 @@ impl CloudflareManager {
     /// The URL of the Quick Tunnel that publishes the OAuth origin, started when it is not running. The route
     /// answers OAuth only, on the assigned name; nothing else is served through it.
     pub async fn ensure_oauth_quick(&self) -> Result<String, ProtocolError> {
-        let mut slot = self.oauth_quick.lock().await;
-        if let Some(s) = slot.as_ref()
-            && let Some(q) = s.handle.quick()
-            && !ended(s.handle.status().state)
+        let stops = self.oauth_quick_stops.load(Ordering::SeqCst);
+        let _start = self.oauth_quick_start.lock().await;
         {
-            return Ok(q.url.clone());
+            let slot = self.oauth_quick.lock().await;
+            if let Some(s) = slot.as_ref()
+                && let Some(q) = s.handle.quick()
+                && !ended(s.handle.status().state)
+            {
+                return Ok(q.url.clone());
+            }
         }
-        if let Some(old) = slot.take() {
+        let old = self.oauth_quick.lock().await.take();
+        if let Some(old) = old {
             old.handle.shutdown().await;
         }
         let handler: Arc<dyn TunnelHttpHandler> = Arc::new(HostRoutes::oauth_any(self.hub.clone()));
@@ -610,6 +660,12 @@ impl CloudflareManager {
             .quick()
             .map(|q| q.url.clone())
             .ok_or_else(|| bad("the Quick Tunnel was not assigned an address"))?;
+        let mut slot = self.oauth_quick.lock().await;
+        if self.oauth_quick_stops.load(Ordering::SeqCst) != stops {
+            drop(slot);
+            handle.shutdown().await;
+            return Err(stopped_while_starting());
+        }
         *slot = Some(Slot {
             handle,
             detail: json!({"oauth": true, "development": true}),
@@ -620,6 +676,7 @@ impl CloudflareManager {
 
     /// Stops the OAuth Quick Tunnel, if any.
     pub async fn stop_oauth_quick(&self) {
+        self.oauth_quick_stops.fetch_add(1, Ordering::SeqCst);
         let old = self.oauth_quick.lock().await.take();
         if let Some(old) = old {
             old.handle.shutdown().await;
@@ -628,11 +685,15 @@ impl CloudflareManager {
 
     /// Stops one tunnel (`named` or `quick`).
     pub async fn stop(&self, which: &str) -> Result<Value, ProtocolError> {
+        // Counted before the lock: a start that is under way, or a resume that comes later, must not undo this stop.
         let (slot, ingress) = match which {
-            "named" => (&*self.named, Ingress::Named),
+            "named" => {
+                self.named_stops.fetch_add(1, Ordering::SeqCst);
+                (&*self.named, Ingress::Named)
+            }
             "quick" => {
-                // Before the lock: a resume that is waiting for it, or comes later, must not undo this stop.
                 self.quick_settled.store(true, Ordering::Relaxed);
+                self.quick_stops.fetch_add(1, Ordering::SeqCst);
                 (&self.quick, Ingress::Quick)
             }
             _ => return Err(bad("mode must be named or quick")),
@@ -643,6 +704,13 @@ impl CloudflareManager {
             self.ended(ingress);
         }
         Ok(self.status().await)
+    }
+
+    /// Whether a Named Tunnel and the owner's Quick Tunnel are set up, connected or not. One that is being changed right
+    /// now counts as set up.
+    pub(crate) fn present(&self) -> (bool, bool) {
+        let set = |s: &Mutex<Option<Slot>>| s.try_lock().map_or(true, |g| g.is_some());
+        (set(&self.named), set(&self.quick))
     }
 
     /// Sanitized status of both tunnels.
@@ -683,6 +751,13 @@ impl CloudflareManager {
 
     /// Stops everything (gateway shutdown).
     pub async fn shutdown(&self) {
+        for stops in [
+            &self.named_stops,
+            &self.quick_stops,
+            &self.oauth_quick_stops,
+        ] {
+            stops.fetch_add(1, Ordering::SeqCst);
+        }
         for s in [&*self.named, &self.quick, &self.oauth_quick] {
             let old = s.lock().await.take();
             if let Some(old) = old {

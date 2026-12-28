@@ -7,7 +7,8 @@
 //!
 //! Invariants (enforced in `BEGIN IMMEDIATE` transactions, verified by `audit`):
 //! 1. at most one active lease at any instant;
-//! 2. generations are strictly monotonic and never reused (also across database loss: see [`Coordinator::open`]);
+//! 2. generations are strictly monotonic and never reused (also across database loss: the caller seeds a new
+//!    database with [`Coordinator::open_fresh`]);
 //! 3. `blocked` is never released implicitly: only [`Coordinator::reconcile`] leaves it;
 //! 4. ordering and fencing never depend on the wall clock.
 

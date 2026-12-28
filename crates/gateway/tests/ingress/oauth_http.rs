@@ -265,6 +265,9 @@ impl Env {
             .header("content-type", "application/json")
             .header("mcp-method", method)
             .header("mcp-protocol-version", "2026-07-28");
+        if let Some(name) = params["name"].as_str() {
+            r = r.header("mcp-name", name);
+        }
         if let Some(t) = token {
             r = r.header("authorization", format!("Bearer {t}"));
         }
@@ -3013,5 +3016,42 @@ async fn an_approval_for_the_code_of_a_cell_ends_with_the_grant_of_the_cell() {
     let refused = r.error.expect("the write is refused");
     assert!(refused.message.contains("revoked"), "{refused:?}");
     assert_eq!(late.written.load(Ordering::SeqCst), 0);
+    e.g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn every_scope_is_offered_when_none_is_named() {
+    let dir = temp_state_dir("oauth-default-scopes");
+    let configure = json!({"enabled": true, "devLoopback": true});
+    let e = boot_with(cfg(&dir), Script::new(Act::Deny), Some(configure), true).await;
+    assert_eq!(
+        e.status().await["scopesOffered"],
+        json!(["read", "write", "execute", "network", "control"])
+    );
+    e.g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn grants_are_listed_and_revoked_while_oauth_is_off() {
+    let e = env("oauth-off-grants", &["read"], Act::Approve(vec!["read"])).await;
+    let t = connect_client(&e, "Claude", "read").await;
+    let off =
+        e.w.request("oauth.configure", json!({"enabled": false}))
+            .await;
+    assert!(off.error.is_none(), "{off:?}");
+    assert_eq!(e.status().await["grants"], json!({"active": 1, "total": 1}));
+    let listed = e.w.request("oauth.grants", json!({})).await;
+    assert!(listed.error.is_none(), "{listed:?}");
+    let id = listed.payload["grants"][0]["id"].clone();
+    let revoked = e.w.request("oauth.revoke", json!({"grantId": id})).await;
+    assert_eq!(revoked.payload["revoked"], true, "{revoked:?}");
+    let on = e.w.request("oauth.configure", dev(&["read"])).await;
+    assert!(on.error.is_none(), "{on:?}");
+    assert_eq!(
+        e.call(&t.access, "workspace_info", json!({}))
+            .await
+            .status(),
+        401
+    );
     e.g.shutdown().await;
 }

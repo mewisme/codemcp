@@ -63,6 +63,46 @@ struct Key {
     session: String,
 }
 
+impl Key {
+    /// The same client session, in whatever workspace.
+    fn same_session(&self, other: &Self) -> bool {
+        self.session == other.session
+            && self.principal == other.principal
+            && self.transport == other.transport
+    }
+}
+
+/// What the next successful result of a session has to say about its plan mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Notice {
+    /// Plan mode of the session ran out.
+    Expired,
+    /// The session is in plan mode for another workspace, so nothing restricts it in this one.
+    OtherWorkspace,
+}
+
+impl Notice {
+    /// The `planMode` value of the result.
+    pub fn state(self) -> &'static str {
+        match self {
+            Self::Expired => "expired",
+            Self::OtherWorkspace => "otherWorkspace",
+        }
+    }
+
+    /// The `planModeNotice` text of the result.
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::Expired => {
+                "Plan mode for this session ended (idle too long or ended by the owner); the usual permissions apply again."
+            }
+            Self::OtherWorkspace => {
+                "This session is in plan mode for another workspace (the active workspace or its folders changed); the usual permissions apply here. To go on planning here, call plan_mode_enter."
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Entry {
     /// The session is restricted.
@@ -81,15 +121,17 @@ struct File {
 #[derive(Default)]
 struct Inner {
     entries: HashMap<Key, Entry>,
-    /// Sessions whose plan mode ran out and whose next successful result must say so.
-    notices: HashSet<Key>,
+    /// What the next successful result of these sessions must say.
+    notices: HashMap<Key, Notice>,
+    /// Sessions already told that they plan in another workspace; told again after they planned in between.
+    told: HashSet<Key>,
     persisted_ms: u64,
 }
 
 /// What the gate decided for one call.
 #[derive(Debug, Clone, Default)]
 pub struct Admit {
-    /// The caller's session key, when it has one (used to deliver the expiry notice).
+    /// The caller's session key, when it has one (used to deliver a notice).
     key: Option<Key>,
 }
 
@@ -235,13 +277,14 @@ impl PlanSessions {
                     g.entries.remove(k);
                     if was_planning {
                         if g.notices.len() < 64 {
-                            g.notices.insert(k.clone());
+                            g.notices.insert(k.clone(), Notice::Expired);
                         }
                         self.persist(g);
                     }
                 }
                 Some((p, stamped, false)) => {
                     planning = p;
+                    g.told.retain(|o| !o.same_session(k));
                     if let Some(e) = g.entries.get_mut(k) {
                         e.last_seen_ms = now;
                     }
@@ -249,7 +292,17 @@ impl PlanSessions {
                         self.persist(g);
                     }
                 }
-                None => {}
+                None => {
+                    // Plan mode is kept per workspace: say so once instead of ending the restriction in silence.
+                    let elsewhere = g.entries.iter().any(|(o, e)| {
+                        e.planning
+                            && o.same_session(k)
+                            && now.saturating_sub(e.last_seen_ms) <= ttl(e)
+                    });
+                    if elsewhere && g.told.len() < MAX_ENTRIES && g.told.insert(k.clone()) {
+                        g.notices.insert(k.clone(), Notice::OtherWorkspace);
+                    }
+                }
             }
         }
         if tool == "plan_mode_enter" {
@@ -323,10 +376,9 @@ impl PlanSessions {
         }))
     }
 
-    /// The expiry notice a session still owes, delivered once with its next successful result.
-    pub fn take_notice(&self, admit: &Admit) -> bool {
-        let Some(k) = &admit.key else { return false };
-        self.lock().notices.remove(k)
+    /// The notice a session still has to get, delivered once with its next successful result.
+    pub fn take_notice(&self, admit: &Admit) -> Option<Notice> {
+        self.lock().notices.remove(admit.key.as_ref()?)
     }
 
     /// Sessions for the Control Center: masked handle, principal, ingress, workspace, state and idle expiry.
@@ -372,7 +424,10 @@ impl PlanSessions {
             .collect();
         for k in &found {
             g.entries.remove(k);
-            g.notices.remove(k);
+            // Its own notice, and what the session was still to be told elsewhere about this one.
+            g.notices
+                .retain(|o, n| o != k && !(*n == Notice::OtherWorkspace && o.same_session(k)));
+            g.told.retain(|o| !o.same_session(k));
         }
         self.persist(&mut g);
         !found.is_empty()
@@ -461,9 +516,35 @@ mod tests {
             }
         }
         let admit = call(&s, &a, "write_file", Category::Write).unwrap();
-        assert!(s.take_notice(&admit));
-        assert!(!s.take_notice(&admit));
+        assert_eq!(s.take_notice(&admit), Some(Notice::Expired));
+        assert_eq!(s.take_notice(&admit), None);
         assert!(call(&s, &a, "write_file", Category::Write).is_ok());
+    }
+
+    #[test]
+    fn a_planner_is_told_once_that_another_workspace_is_not_restricted() {
+        let s = PlanSessions::memory();
+        let (a, b) = (ctx("p", Some("openai:a")), ctx("p", Some("openai:b")));
+        enter(&s, &a);
+        let there = |c: &CallCtx| {
+            let admit = s
+                .admit(c, "ws1:other", "write_file", Category::Write, &json!({}))
+                .unwrap();
+            s.take_notice(&admit)
+        };
+        assert_eq!(there(&b), None, "another session never planned");
+        assert_eq!(there(&a), Some(Notice::OtherWorkspace));
+        assert_eq!(there(&a), None, "once");
+        // Back in the first workspace it is restricted again; leaving it again is told again.
+        assert!(call(&s, &a, "write_file", Category::Write).is_err());
+        assert_eq!(there(&a), Some(Notice::OtherWorkspace));
+        // Ended by the owner: nothing left to tell anywhere.
+        let handle = s.list()["sessions"][0]["handle"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(s.end(&handle));
+        assert_eq!(there(&a), None);
     }
 
     #[test]

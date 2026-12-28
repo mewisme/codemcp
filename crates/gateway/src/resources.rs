@@ -281,7 +281,7 @@ pub const FAMILIES: &[Family] = &[
         "memory.item",
         "codemcp://memory/{id}",
         "Memory",
-        "One memory of the caller.",
+        "One memory of the workspace.",
         "application/json"
     ),
     family!(

@@ -324,13 +324,13 @@ async fn home(ctx: &Ctx<'_>) -> View {
 
 async fn status(ctx: &Ctx<'_>) -> View {
     let l = ctx.l;
-    let tg = ctx.mgr.lock().state.replace('_', " ");
+    let state = ctx.mgr.lock().state;
     let mut html = format!("<b>📊 {}</b>\n", l.m("screen.codemcp_status"));
     html.push_str(&format!(
         "<blockquote>{} v{} · Telegram {} @{}</blockquote>\n⏱ {}: {}\n",
         l.m("screen.gateway"),
         esc(crate::VERSION, 16),
-        esc(&tg, 24),
+        word(l, state),
         esc(&ctx.bot.username, 40),
         l.m("screen.up"),
         span(l, ctx.now - ctx.mgr.started_ms),
@@ -392,11 +392,12 @@ async fn status(ctx: &Ctx<'_>) -> View {
 async fn workspace(ctx: &Ctx<'_>) -> View {
     let l = ctx.l;
     let mut html = format!("<b>📁 {}</b>\n", l.m("screen.active_workspace"));
-    match ctx.hub.telegram_workspace() {
+    let active = ctx.hub.telegram_workspace();
+    match &active {
         Some((name, generation)) => {
             html.push_str(&format!(
                 "<blockquote><b>{}</b></blockquote>\n{}: {generation}\n🖥 {}: {}\n",
-                esc(&name, 80),
+                esc(name, 80),
                 l.m("screen.activation_2"),
                 l.m("screen.editor_windows"),
                 ctx.hub.telegram_window_count()
@@ -459,19 +460,23 @@ async fn workspace(ctx: &Ctx<'_>) -> View {
         v.rows
             .push(vec![btn(l.m("screen.operations"), Screen::Operations.go())]);
     }
-    if ctx.can("workspace.release") && ctx.hub.telegram_workspace().is_some() {
+    // The buttons mean the workspace this screen shows, whichever is active when they are pressed.
+    if ctx.can("workspace.release")
+        && let Some((name, generation)) = active
+    {
         let mut row = Vec::new();
-        if let Some(tok) = ctx.button_data(
-            &Screen::Workspace,
-            Act::ControlSelect(Control::Release { stop: false }),
-        ) {
-            row.push(btn(l.m("screen.release"), tok).styled("danger"));
-        }
-        if let Some(tok) = ctx.button_data(
-            &Screen::Workspace,
-            Act::ControlSelect(Control::Release { stop: true }),
-        ) {
-            row.push(btn(l.m("screen.stop_work_and_release"), tok).styled("danger"));
+        for (stop, label) in [
+            (false, "screen.release"),
+            (true, "screen.stop_work_and_release"),
+        ] {
+            let release = Control::Release {
+                stop,
+                generation,
+                name: name.clone(),
+            };
+            if let Some(tok) = ctx.button_data(&Screen::Workspace, Act::ControlSelect(release)) {
+                row.push(btn(l.m(label), tok).styled("danger"));
+            }
         }
         v.rows.push(row);
     }
@@ -992,13 +997,40 @@ fn word(l: L, state: &str) -> String {
         "connecting" => l.m("screen.connecting").into(),
         "reconnecting" => l.m("screen.reconnecting").into(),
         "stopped" => l.m("screen.stopped").into(),
-        "authFailed" => l.m("screen.authentication_failed").into(),
+        "retrying" => l.m("screen.reconnecting").into(),
+        "waiting_for_remote_config" => l.m("screen.waiting_for_configuration").into(),
+        "authFailed" | "auth_failed" => l.m("screen.authentication_failed").into(),
+        "conflict" => l.m("screen.conflict").into(),
+        "needs_token" => l.m("screen.needs_token").into(),
+        "disabled" => l.m("screen.off").into(),
+        "unavailable" => l.m("screen.unavailable").into(),
+        "failed" => l.m("screen.failed").into(),
+        "stopping" => l.m("screen.being_stopped").into(),
+        "closing" => l.m("screen.closing").into(),
+        "unknown" => l.m("screen.unknown").into(),
         "not_configured" => l.m("screen.not_configured").into(),
         "starting" => l.m("screen.starting").into(),
         "ready" => l.m("screen.ready").into(),
         "error" => l.m("screen.error").into(),
         "awaiting_approval" => l.m("screen.awaiting_approval").into(),
         "unreachable" => l.m("screen.unreachable").into(),
+        other => esc(&other.replace('_', " "), 24),
+    }
+}
+
+/// The last error of the bot's connection in words.
+fn bot_error(l: L, code: &str) -> String {
+    match code {
+        "unauthorized" => l.m("bot_error.unauthorized").into(),
+        "forbidden" => l.m("bot_error.forbidden").into(),
+        "conflict" => l.m("bot_error.conflict").into(),
+        "webhook_active" => l.m("bot_error.webhook_active").into(),
+        "rate_limited" => l.m("bot_error.rate_limited").into(),
+        "network" => l.m("bot_error.network").into(),
+        "server" => l.m("bot_error.server").into(),
+        "bad_request" | "invalid_config" => l.m("bot_error.bad_request").into(),
+        "storage" => l.m("bot_error.storage").into(),
+        "handler_retry" => l.m("bot_error.handler_retry").into(),
         other => esc(&other.replace('_', " "), 24),
     }
 }
@@ -1083,14 +1115,14 @@ fn health(ctx: &Ctx<'_>) -> View {
     html.push_str(&format!(
         "🤖 {}: <b>{}</b> @{}\n",
         l.m("screen.bot"),
-        esc(&state.replace('_', " "), 24),
+        word(l, state),
         esc(&ctx.bot.username, 40)
     ));
     if let Some(e) = last_err {
         html.push_str(&format!(
             "⚠️ {}: {}\n",
             l.m("screen.last_error"),
-            esc(e, 24)
+            bot_error(l, e)
         ));
     }
     if let Some(t) = last_ok {
@@ -1514,6 +1546,62 @@ mod tests {
             !html.contains("SECRET") && !html.contains("Ended"),
             "{html}"
         );
+    }
+
+    /// What `word` and `bot_error` do with a code nobody gave words.
+    fn is_raw(shown: &str, code: &str) -> bool {
+        shown == code.replace('_', " ")
+    }
+
+    #[test]
+    fn every_state_and_error_is_shown_in_the_language_of_the_bot() {
+        let l = L { vi: true };
+        for state in [
+            // The bot.
+            "disabled",
+            "needs_token",
+            "starting",
+            "connected",
+            "reconnecting",
+            "auth_failed",
+            "conflict",
+            "unavailable",
+            // The OpenAI tunnel.
+            "connecting",
+            "authFailed",
+            "stopped",
+            // The Cloudflare tunnels.
+            "waiting_for_remote_config",
+            "ready",
+            "retrying",
+            "failed",
+            "stopping",
+            // OAuth.
+            "not_configured",
+            "error",
+            "awaiting_approval",
+            "unreachable",
+            // A browser session.
+            "closing",
+            "unknown",
+        ] {
+            assert!(!is_raw(&word(l, state), state), "{state}");
+        }
+        for code in [
+            "unauthorized",
+            "forbidden",
+            "conflict",
+            "webhook_active",
+            "rate_limited",
+            "network",
+            "server",
+            "bad_request",
+            "invalid_config",
+            "storage",
+            "handler_retry",
+        ] {
+            assert!(!is_raw(&bot_error(l, code), code), "{code}");
+        }
     }
 
     #[test]

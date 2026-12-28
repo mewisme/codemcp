@@ -56,7 +56,8 @@ credential and role may discover.
 The text answer has one line per match (`name({required, optional?}) [category] summary`) and says how to invoke it.
 `structuredContent` is `{results, total}`; each result has `name`, `title`, `category`, `summary` and `signature`, plus
 `inputSchema` with `detail: "schema"`. A `query` that is exactly a tool name returns that one tool with its `description` and
-`inputSchema`. `total` counts all matches, not only those returned.
+`inputSchema`. `total` counts all matches, not only those returned. The schemas of one ranked answer share 64 KiB: a result beyond
+that comes without `inputSchema`, the text says how many, and a search for the exact name returns it.
 
 ```json
 { "query": "find text in files", "limit": 3 }

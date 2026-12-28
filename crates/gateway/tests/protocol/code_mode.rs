@@ -117,6 +117,10 @@ async fn search_is_ranked_bounded_and_returns_schemas_only_when_asked() {
             .contains(&"problem_trace".to_owned())
     );
     assert!(found(&m, "zzqqxx").await.is_empty());
+    // One file or many: the default answer names the tool that lists them.
+    let r = m.call("search", json!({"query": "find file"})).await;
+    let results = structured(&r)["results"].as_array().unwrap();
+    assert!(results.iter().any(|t| t["name"] == "list_files"), "{r}");
 
     let r = m.call("search", json!({"query": "file"})).await;
     let results = structured(&r)["results"].as_array().unwrap();
@@ -143,10 +147,60 @@ async fn search_is_ranked_bounded_and_returns_schemas_only_when_asked() {
             .iter()
             .all(|t| t["category"] == "write" && t["inputSchema"].is_object())
     );
+    // The documented keys and no others.
+    for t in results {
+        let mut keys: Vec<&str> = t.as_object().unwrap().keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        let documented = [
+            "category",
+            "inputSchema",
+            "name",
+            "signature",
+            "summary",
+            "title",
+        ];
+        assert_eq!(keys, documented);
+    }
     assert!(
         h.log.exec.lock().unwrap().is_empty(),
         "discovery runs nothing"
     );
+    h.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn hints_describe_what_a_tool_does_where_its_category_does_not() {
+    let h = harness("tool-hints").await;
+    set_mode(&h, "direct").await;
+    let list = h.local_mcp().request("tools/list", json!({})).await;
+    let hint = |tool: &str, hint: &str| {
+        let all = list["result"]["tools"].as_array().unwrap();
+        let t = all.iter().find(|t| t["name"] == tool);
+        t.unwrap_or_else(|| panic!("{tool} is listed"))["annotations"][hint]
+            .as_bool()
+            .unwrap()
+    };
+    for (tool, name, value) in [
+        ("execute", "openWorldHint", true),
+        ("run_command", "openWorldHint", true),
+        ("process_start", "openWorldHint", true),
+        ("test_run", "openWorldHint", true),
+        ("subagent_start", "openWorldHint", true),
+        ("browser_click", "openWorldHint", true),
+        ("read_file", "openWorldHint", false),
+        ("write_file", "openWorldHint", false),
+        ("review_diff", "readOnlyHint", false),
+        ("review_import", "readOnlyHint", false),
+        ("review_import", "idempotentHint", false),
+        ("git_draft", "readOnlyHint", false),
+        ("review_status", "readOnlyHint", true),
+        ("read_file", "readOnlyHint", true),
+        ("process_cancel", "destructiveHint", true),
+        ("execute_reset", "destructiveHint", true),
+        ("debug_adopt", "destructiveHint", false),
+    ] {
+        assert_eq!(hint(tool, name), value, "{tool} {name}");
+    }
     h.shutdown().await;
 }
 

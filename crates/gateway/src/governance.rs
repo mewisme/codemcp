@@ -135,7 +135,7 @@ fn suspicious(c: char) -> bool {
         || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
 }
 
-fn escape_display(s: &str) -> String {
+pub(crate) fn escape_display(s: &str) -> String {
     s.chars()
         .map(|c| {
             if suspicious(c) {
@@ -191,10 +191,29 @@ fn code_bearing_path(path: &str) -> bool {
         "pyproject.toml",
         "dockerfile",
     ];
-    segs.iter()
-        .take(segs.len().saturating_sub(1))
-        .any(|d| DIRS.contains(d))
-        || segs.last().is_some_and(|f| FILES.contains(f))
+    // The last segment counts as a folder too: the call may move or delete the whole folder.
+    segs.iter().any(|d| DIRS.contains(d)) || segs.last().is_some_and(|f| FILES.contains(f))
+}
+
+/// Whether a file tool touches a [`code_bearing_path`] with any of its paths. One rule for all of them, so a client gets
+/// no weaker prompt by choosing another tool.
+fn touches_code_location(tool: &str, args: &Value) -> bool {
+    matches!(
+        tool,
+        "write_file" | "edit_file" | "edit_lines" | "delete_path" | "rename_path"
+    ) && ["path", "from", "to"].iter().any(|k| {
+        args.get(*k)
+            .and_then(Value::as_str)
+            .is_some_and(code_bearing_path)
+    })
+}
+
+/// Where a memory goes; the store's default when the call names no scope.
+fn memory_scope(args: &Value) -> &str {
+    args.get("scope")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("workspace")
 }
 
 /// Says where the task of a `subagent_start` goes, for the owner who decides about it.
@@ -521,7 +540,13 @@ pub fn approval_preview(tool: &str, args: &Value) -> Option<Value> {
             meta.insert("shell".to_owned(), json!(shell_label(args)));
             ("command", s("command")?.to_owned())
         }
-        "experiment_prepare" => ("command", s("command")?.to_owned()),
+        // It runs in a copy of the folder, so there is no directory of the workspace to name.
+        "experiment_prepare" => {
+            meta.insert("isolated".to_owned(), json!(true));
+            meta.insert("root".to_owned(), json!(root));
+            meta.insert("shell".to_owned(), json!(shell_label(args)));
+            ("command", s("command")?.to_owned())
+        }
         "write_file" => {
             meta.insert("path".to_owned(), json!(s("path")?));
             meta.insert("root".to_owned(), json!(root));
@@ -569,7 +594,6 @@ pub fn approval_preview(tool: &str, args: &Value) -> Option<Value> {
 
 /// What a session grant for this call would cover, in words for the prompt; `None` = only "allow once" is offered.
 pub fn grant_label(tool: &str, args: &Value) -> Option<&'static str> {
-    let path = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("");
     match tool {
         // A grant is bound to a name; a dynamic tool's definition can change under it, so each call is asked about.
         t if codemcp_mcp::is_dynamic_name(t) => None,
@@ -595,20 +619,23 @@ pub fn grant_label(tool: &str, args: &Value) -> Option<&'static str> {
         "debug_breakpoint_add" | "debug_breakpoint_remove" => {
             Some("Allow breakpoint changes for the session")
         }
-        "write_file" | "edit_file" | "edit_lines" | "delete_path"
-            if code_bearing_path(path("path")) =>
-        {
-            None
-        }
+        t if touches_code_location(t, args) => None,
         "delete_path" if args.get("recursive").and_then(Value::as_bool) == Some(true) => {
             Some("Allow deleting this path and everything in it for the session")
         }
         "write_file" | "edit_file" | "edit_lines" | "delete_path" => {
             Some("Allow changes to this path for the session")
         }
-        "rename_path" if code_bearing_path(path("from")) || code_bearing_path(path("to")) => None,
         "rename_path" => Some("Allow this rename for the session"),
         "subagent_start" | "experiment_prepare" | "experiment_run" => None,
+        // Each names one stored thing that is gone afterwards: a grant could only cover others.
+        "memory_delete" | "plan_delete" => None,
+        "memory_save" | "learn" => Some(match memory_scope(args) {
+            "user" => "Allow such notes for every project for the session",
+            "session" => "Allow such notes for this conversation for the session",
+            _ => "Allow such notes for this workspace for the session",
+        }),
+        "memory_update" => Some("Allow changes to this memory for the session"),
         // A persisted profile, a mode override or main-world access is never covered by a grant for a plain site visit.
         "browser_open"
             if ["profileId", "headless", "mainWorld"]
@@ -640,6 +667,10 @@ fn grant_scope(tool: &str, args: &Value) -> String {
             g("recursive").as_bool() == Some(true)
         ])),
         "rename_path" => args_digest(&json!([g("from"), g("to"), g("root")])),
+        // A note for one workspace is a smaller decision than one that every project reads.
+        "memory_save" => args_digest(&json!([memory_scope(args), g("session"), g("kind")])),
+        "learn" => args_digest(&json!([memory_scope(args)])),
+        "memory_update" => args_digest(&json!([g("id")])),
         "browser_click" => args_digest(&json!([g("sessionId")])),
         "browser_open" | "browser_navigate" | "browser_new_tab" => {
             let url = args
@@ -679,10 +710,16 @@ fn grant_scope(tool: &str, args: &Value) -> String {
 /// Human-readable facts shown in the approval prompt, built from the validated arguments (never from free text the
 /// caller controls beyond the arguments themselves).
 pub fn summary(tool: &str, args: &Value, subagents: &dyn SubagentReview) -> Vec<String> {
-    summary_raw(tool, args, subagents)
-        .iter()
-        .map(|l| escape_display(l))
-        .collect()
+    let mut lines = summary_raw(tool, args, subagents);
+    if touches_code_location(tool, args) {
+        // Right below the path and the folder, above the edits or the content.
+        let at = lines
+            .iter()
+            .position(|l| l.starts_with("Workspace root index"))
+            .map_or(lines.len(), |i| i + 1);
+        lines.insert(at, "WARNING: this location can make code run later (git hooks, editor tasks, build scripts, CI).".to_owned());
+    }
+    lines.iter().map(|l| escape_display(l)).collect()
 }
 
 /// The engine a command runs on, as the approval prompt names it. `auto` is resolved here, before approval, so the
@@ -714,6 +751,17 @@ fn session_line(args: &Value) -> Option<String> {
     } else {
         format!("Session: {name} (state persists between calls)")
     })
+}
+
+/// The tags of a memory, only for a call that names some.
+fn tags_line(args: &Value) -> Option<String> {
+    let tags: Vec<&str> = args
+        .get("tags")?
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    (!tags.is_empty()).then(|| format!("Tags: {}", tags.join(", ")))
 }
 
 fn summary_raw(tool: &str, args: &Value, subagents: &dyn SubagentReview) -> Vec<String> {
@@ -786,9 +834,6 @@ fn summary_raw(tool: &str, args: &Value, subagents: &dyn SubagentReview) -> Vec<
                 format!("Workspace root index: {root}"),
                 format!("{} anchored edit(s)", edits.len()),
             ];
-            if code_bearing_path(s("path")) {
-                v.push("WARNING: this location can make code run later (git hooks, editor tasks, build scripts, CI).".to_owned());
-            }
             let line_of = |a: Option<&Value>| {
                 a.and_then(Value::as_str)
                     .and_then(|a| a.split('#').next())
@@ -872,8 +917,7 @@ fn summary_raw(tool: &str, args: &Value, subagents: &dyn SubagentReview) -> Vec<
             "The files and changes are in the proposal; review them in the CodeMCP view before allowing.".to_owned(),
             "The proposal is refused if any file changed since it was previewed.".to_owned(),
         ],
-        "write_file" => {
-            let mut v = vec![
+        "write_file" => vec![
                 format!("File: {}", s("path")),
                 format!("Workspace root index: {root}"),
                 format!(
@@ -887,12 +931,7 @@ fn summary_raw(tool: &str, args: &Value, subagents: &dyn SubagentReview) -> Vec<
                     short_hash(s("content"))
                 ),
                 format!("Content: {}", head_tail(s("content"), 400)),
-            ];
-            if code_bearing_path(s("path")) {
-                v.push("WARNING: this location can make code run later (git hooks, editor tasks, build scripts, CI).".to_owned());
-            }
-            v
-        }
+            ],
         "delete_path" => vec![
             format!("Delete: {}", s("path")),
             format!("Workspace root index: {root}"),
@@ -901,30 +940,32 @@ fn summary_raw(tool: &str, args: &Value, subagents: &dyn SubagentReview) -> Vec<
                 args.get("recursive").and_then(Value::as_bool) == Some(true)
             ),
         ],
-        "learn" => vec![
-            format!("Learn: {}", head_tail(s("memory"), 700)),
-            format!(
-                "Scope: {}",
-                if s("scope").is_empty() {
-                    "workspace"
-                } else {
-                    s("scope")
+        "learn" => {
+            let mut v = vec![
+                format!("Learn: {}", head_tail(s("memory"), 700)),
+                format!("Scope: {}", memory_scope(args)),
+            ];
+            if !s("context").is_empty() {
+                v.push(format!("Context: {}", head_tail(s("context"), 750)));
+            }
+            v.extend(tags_line(args));
+            v.push("Stored privately by the extension as an unverified assistant note; it becomes a project rule only if you verify it in Manage Memory".to_owned());
+            v
+        }
+        "memory_save" => {
+            let mut v = vec![
+                format!("Remember: {}", head_tail(s("text"), 700)),
+                format!("Scope: {}", memory_scope(args)),
+            ];
+            for (label, key) in [("Kind", "kind"), ("Session", "session")] {
+                if !s(key).is_empty() {
+                    v.push(format!("{label}: {}", s(key)));
                 }
-            ),
-            "Stored privately by the extension as an unverified assistant note; it becomes a project rule only if you verify it in Manage Memory".to_owned(),
-        ],
-        "memory_save" => vec![
-            format!("Remember: {}", head_tail(s("text"), 700)),
-            format!(
-                "Scope: {}",
-                if s("scope").is_empty() {
-                    "workspace"
-                } else {
-                    s("scope")
-                }
-            ),
-            "Stored privately by the extension, marked as an unverified assistant claim".to_owned(),
-        ],
+            }
+            v.extend(tags_line(args));
+            v.push("Stored privately by the extension, marked as an unverified assistant claim".to_owned());
+            v
+        }
         "memory_update" => vec![
             format!("Change memory {}", s("id")),
             format!(
@@ -1010,6 +1051,7 @@ fn summary_raw(tool: &str, args: &Value, subagents: &dyn SubagentReview) -> Vec<
         }
         "experiment_prepare" => vec![
             format!("Prepare experiment {}: run `{}` repeatedly and read the metric {}", s("name"), s("command"), args.get("metric").map(|m| m["name"].to_string()).unwrap_or_default()),
+            format!("Shell: {}", shell_label(args)),
             format!("It will run in an isolated copy of the workspace; permitted patch paths: {}", args.get("permittedPaths").map(Value::to_string).unwrap_or_else(|| "any non-credential path".to_owned())),
             "Preparing creates the copy only; every measured run is asked about separately.".to_owned(),
         ],
@@ -1482,6 +1524,69 @@ mod tests {
     }
 
     #[test]
+    fn an_experiment_is_shown_with_its_shell_its_folder_and_its_isolated_copy() {
+        let args =
+            json!({"name": "n", "command": "cargo bench", "metric": {"name": "ms"}, "root": 1});
+        let lines = summary("experiment_prepare", &args).join("\n");
+        assert!(lines.contains("Shell: embedded bash engine"), "{lines}");
+        let p = approval_preview("experiment_prepare", &args).unwrap();
+        assert!(
+            p["shell"]
+                .as_str()
+                .unwrap()
+                .starts_with("embedded bash engine"),
+            "the editor reads this prefix: {p}"
+        );
+        assert_eq!(
+            (p["root"].as_u64(), p["isolated"].as_bool()),
+            (Some(1), Some(true))
+        );
+        assert!(p.get("cwd").is_none(), "{p}");
+    }
+
+    #[test]
+    fn every_file_tool_warns_about_locations_that_run_code() {
+        let calls = |path: &str| {
+            [
+                ("write_file", json!({"path": path, "content": "x"})),
+                (
+                    "edit_file",
+                    json!({"path": path, "edits": [{"oldText": "a", "newText": "b"}]}),
+                ),
+                (
+                    "edit_lines",
+                    json!({"path": path, "edits": [{"op": "insertAfter", "at": "1#0000", "lines": ["x"]}]}),
+                ),
+                ("delete_path", json!({"path": path, "recursive": true})),
+                ("rename_path", json!({"from": "a", "to": path})),
+                ("rename_path", json!({"from": path, "to": "a"})),
+            ]
+        };
+        let warns = |tool: &str, args: &Value| {
+            summary(tool, args)
+                .iter()
+                .filter(|l| l.starts_with("WARNING: this location"))
+                .count()
+        };
+        for path in [
+            ".git/hooks/pre-commit",
+            ".vscode/tasks.json",
+            "pkg/package.json",
+            ".husky",
+            "sub\\.vscode",
+        ] {
+            for (tool, args) in calls(path) {
+                assert_eq!(warns(tool, &args), 1, "{tool} {args}");
+                assert!(grant_label(tool, &args).is_none(), "{tool} {args}");
+            }
+        }
+        for (tool, args) in calls("src/main.rs") {
+            assert_eq!(warns(tool, &args), 0, "{tool} {args}");
+            assert!(grant_label(tool, &args).is_some(), "{tool} {args}");
+        }
+    }
+
+    #[test]
     fn answers_must_echo_the_exact_prompt() {
         let ok = json!({"approvalId": "a1", "fingerprint": "ff", "decision": "allowOnce"});
         assert_eq!(parse_answer(&ok, "a1", "ff").unwrap(), Decision::AllowOnce);
@@ -1524,6 +1629,63 @@ mod tests {
         assert!(!g.covers(&save(Some("r1:a"))));
         g.grant(&save(Some("r1:a")));
         assert!(!g.covers(&save(Some("r1:b"))));
+    }
+
+    #[test]
+    fn a_memory_grant_covers_only_the_scope_and_kind_that_were_shown() {
+        for (tool, text) in [("memory_save", "text"), ("learn", "memory")] {
+            let g = Grants::default();
+            let note = |scope: Option<&str>, words: &str| {
+                let mut args = json!({});
+                args[text] = json!(words);
+                if let Some(s) = scope {
+                    args["scope"] = json!(s);
+                }
+                env(tool, Category::Write, args, 1)
+            };
+            g.grant(&note(None, "one"));
+            assert!(
+                g.covers(&note(Some("workspace"), "two")),
+                "{tool}: the same scope, named or not"
+            );
+            assert!(
+                !g.covers(&note(Some("user"), "one")),
+                "{tool}: every project"
+            );
+        }
+        let g = Grants::default();
+        let kind = |k: &str| {
+            env(
+                "memory_save",
+                Category::Write,
+                json!({"text": "x", "kind": k}),
+                1,
+            )
+        };
+        g.grant(&kind("fact"));
+        assert!(g.covers(&kind("fact")));
+        assert!(!g.covers(&kind("instruction")));
+        let update = |id: &str| {
+            env(
+                "memory_update",
+                Category::Write,
+                json!({"id": id, "text": "x"}),
+                1,
+            )
+        };
+        g.grant(&update("m1"));
+        assert!(g.covers(&update("m1")) && !g.covers(&update("m2")));
+        for tool in ["memory_delete", "plan_delete"] {
+            assert!(grant_label(tool, &json!({})).is_none(), "{tool}");
+        }
+        let shown = summary(
+            "memory_save",
+            &json!({"text": "x", "kind": "instruction", "tags": ["a", "b"]}),
+        );
+        assert!(shown.contains(&"Kind: instruction".to_owned()), "{shown:?}");
+        assert!(shown.contains(&"Tags: a, b".to_owned()), "{shown:?}");
+        let shown = summary("learn", &json!({"memory": "x", "context": "why"}));
+        assert!(shown.contains(&"Context: why".to_owned()), "{shown:?}");
     }
 
     #[test]

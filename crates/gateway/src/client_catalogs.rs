@@ -7,7 +7,7 @@
 use crate::endpoint::write_json_private;
 use crate::hub::{Hub, now_ms};
 use crate::tunnel::OPENAI_PRINCIPAL;
-use codemcp_mcp::{McpMode, McpServer};
+use codemcp_mcp::McpServer;
 use codemcp_protocol::{ErrorCode, ProtocolError};
 use codemcp_trace::CallFilter;
 use serde::{Deserialize, Serialize};
@@ -22,10 +22,6 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 struct Record {
     /// Fingerprint of the last list the client fetched; `None` when it never fetched one.
     fingerprint: Option<String>,
-    /// Mode of that list.
-    mode: Option<String>,
-    /// When it was fetched.
-    listed_ms: u64,
     /// The current fingerprint the owner acknowledged; a different one is reported again.
     dismissed: Option<String>,
 }
@@ -66,6 +62,9 @@ pub(crate) const UNAUTHENTICATED: &str = "oauth-unauthenticated";
 pub(crate) struct ClientCatalogs {
     path: PathBuf,
     records: Mutex<BTreeMap<String, Record>>,
+    /// Held while the file is written, and taken before `records`, so a slow disk holds up no call and an older state
+    /// never replaces a newer one.
+    saving: Mutex<()>,
     contacts: Mutex<BTreeMap<String, Contact>>,
 }
 
@@ -79,6 +78,7 @@ impl ClientCatalogs {
         Self {
             path,
             records: Mutex::new(records),
+            saving: Mutex::default(),
             contacts: Mutex::default(),
         }
     }
@@ -114,19 +114,24 @@ impl ClientCatalogs {
         self.records.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn save(&self, records: &BTreeMap<String, Record>) {
+    /// Writes the records as they are now. The caller must not hold `records`.
+    fn save(&self) {
+        let _turn = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
+        let records = self.records().clone();
         // Best effort: the records in memory stay in force, and a lost file only repeats or misses a warning.
-        let _ = write_json_private(&self.path, records);
+        let _ = write_json_private(&self.path, &records);
     }
 
     /// The client just fetched the list with this fingerprint.
-    pub(crate) fn listed(&self, principal: &str, fingerprint: &str, mode: McpMode) {
-        let mut records = self.records();
-        let r = records.entry(principal.to_owned()).or_default();
-        r.fingerprint = Some(fingerprint.to_owned());
-        r.mode = Some(mode.as_str().to_owned());
-        r.listed_ms = now_ms();
-        self.save(&records);
+    pub(crate) fn listed(&self, principal: &str, fingerprint: &str) {
+        if self.holds(principal, [fingerprint; 2]) {
+            return;
+        }
+        self.records()
+            .entry(principal.to_owned())
+            .or_default()
+            .fingerprint = Some(fingerprint.to_owned());
+        self.save();
     }
 
     /// Whether the last list this client fetched is one of `current`.
@@ -143,9 +148,11 @@ impl ClientCatalogs {
     }
 
     fn dismiss(&self, principal: &str, fingerprint: &str) {
-        let mut records = self.records();
-        records.entry(principal.to_owned()).or_default().dismissed = Some(fingerprint.to_owned());
-        self.save(&records);
+        self.records()
+            .entry(principal.to_owned())
+            .or_default()
+            .dismissed = Some(fingerprint.to_owned());
+        self.save();
     }
 
     /// Drops every principal starting with `prefix`.
@@ -154,11 +161,16 @@ impl ClientCatalogs {
         let mut records = self.records();
         let before = records.len();
         records.retain(|p, _| !p.starts_with(prefix));
-        if records.len() != before {
-            self.save(&records);
+        let changed = records.len() != before;
+        drop(records);
+        if changed {
+            self.save();
         }
     }
 }
+
+/// Principals authenticated by Cloudflare Access on the Named Tunnel.
+const ACCESS_PREFIX: &str = "access:";
 
 fn label(principal: &str) -> &str {
     match principal {
@@ -168,7 +180,8 @@ fn label(principal: &str) -> &str {
         crate::http::LOCAL_NONE_PRINCIPAL => "Local client without a token",
         p if p.starts_with("oauth:") => "OAuth client",
         p if p.starts_with(crate::tokens::PRINCIPAL_PREFIX) => "Bearer token client",
-        p if p.starts_with("cloudflare") => "Cloudflare client",
+        crate::tokens::QUICK_PRINCIPAL => "Cloudflare Quick Tunnel",
+        p if p.starts_with(ACCESS_PREFIX) => "Cloudflare Access client",
         p => p,
     }
 }
@@ -230,6 +243,9 @@ impl Hub {
         let tunnel = self
             .tunnel_manager()
             .is_some_and(|t| t.status()["configured"] == json!(true));
+        let (named, quick) = self
+            .cloudflare_manager()
+            .map_or((false, false), |c| c.present());
         let grants: BTreeMap<String, (String, bool)> = self
             .oauth_manager()
             .map(|o| o.grant_clients())
@@ -251,9 +267,16 @@ impl Hub {
             .into_iter()
             .filter_map(|principal| {
                 let grant = grants.get(principal);
-                if (principal == OPENAI_PRINCIPAL && !tunnel)
-                    || grant.is_some_and(|(_, live)| !live)
-                {
+                // A client whose connection is gone has nothing to refresh. While OAuth is not running there are no
+                // grants.
+                let connected = match principal {
+                    OPENAI_PRINCIPAL => tunnel,
+                    crate::tokens::QUICK_PRINCIPAL => quick,
+                    p if p.starts_with(ACCESS_PREFIX) => named,
+                    p if p.starts_with("oauth:") => grant.is_some_and(|(_, live)| *live),
+                    _ => true,
+                };
+                if !connected {
                     return None;
                 }
                 let record = records.get(principal);

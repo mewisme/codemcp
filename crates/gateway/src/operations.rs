@@ -16,7 +16,7 @@ use codemcp_coordinator::{OpFilter, OpRow, State};
 use codemcp_protocol::{Category, ErrorCode, ProtocolError};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::Notify;
@@ -31,6 +31,43 @@ pub(crate) const MOVE_CONNECTION: &str = "move_connection";
 const CONFIRM_WAIT: Duration = Duration::from_secs(10);
 const PAGE_DEFAULT: usize = 50;
 const PAGE_MAX: usize = 200;
+
+/// Why something the owner asked for from outside the editor was refused. The bot says it in its own language.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Refusal {
+    /// No workspace is active.
+    NoWorkspace,
+    /// Another activation is in force than the one the person was looking at.
+    WorkspaceChanged,
+    /// The workspace host did not say whether work is running.
+    HostSilent,
+    /// Work is running; `names` holds up to three one-line summaries.
+    Running { count: usize, names: String },
+    /// The active workspace is blocked until it is reconciled.
+    Blocked,
+    /// The workspace is being handed to another window.
+    Transferring,
+    /// The chosen workspace is the active one.
+    AlreadyActive,
+    /// The chosen window was closed.
+    WindowGone,
+    /// The chosen window has no folder or no workspace host.
+    WindowNotReady,
+    /// A call waits for an approval.
+    ApprovalWaiting,
+    /// The handover did not complete.
+    HandoverIncomplete,
+    /// The subagent run is no longer kept.
+    RunGone,
+    /// Any other failure, in the words of the part that failed.
+    Other(String),
+}
+
+impl From<ProtocolError> for Refusal {
+    fn from(e: ProtocolError) -> Self {
+        Self::Other(e.message)
+    }
+}
 
 /// A pending approval prompt (metadata only: no arguments, no paths).
 #[derive(Debug, Clone)]
@@ -54,6 +91,8 @@ pub struct PendingApproval {
 pub struct Operations {
     /// Number of deactivation attempts that currently hold the fence. Quiescing lasts until the last one ends.
     quiescing: AtomicUsize,
+    /// The gateway is ending: nothing that changes something starts any more.
+    closing: AtomicBool,
     cancels: Mutex<HashMap<String, Arc<Notify>>>,
     notes: Mutex<HashMap<String, (String, String)>>,
     approvals: Mutex<BTreeMap<String, PendingApproval>>,
@@ -83,6 +122,27 @@ impl Operations {
     pub fn quiesce(&self) -> QuiesceGuard<'_> {
         self.quiescing.fetch_add(1, Ordering::SeqCst);
         QuiesceGuard(self)
+    }
+
+    /// The gateway is ending. Never taken back.
+    pub(crate) fn close(&self) {
+        self.closing.store(true, Ordering::SeqCst);
+    }
+
+    /// Why no new effectful call is admitted now, if none is.
+    pub(crate) fn refusal(&self) -> Option<ProtocolError> {
+        if self.closing.load(Ordering::SeqCst) {
+            return Some(ProtocolError::new(
+                ErrorCode::TransportUnavailable,
+                "the CodeMCP gateway is ending; nothing ran, try again in a moment",
+            ));
+        }
+        self.quiescing().then(|| {
+            ProtocolError::new(
+                ErrorCode::NotActive,
+                "the workspace is being released; no new work is accepted",
+            )
+        })
     }
 
     /// Registers the stop signal of a call that runs inside the gateway.
@@ -905,13 +965,11 @@ impl Hub {
     }
 
     /// Refuses, naming it, when anything of the active workspace still runs or its host cannot say.
-    pub(crate) async fn refuse_running_work(self: &Arc<Self>) -> Result<(), String> {
-        let s = self.scope().map_err(|e| e.message)?;
-        let (blockers, known) = self.blocker_views(&s).await.map_err(|e| e.message)?;
+    pub(crate) async fn refuse_running_work(self: &Arc<Self>) -> Result<(), Refusal> {
+        let s = self.scope()?;
+        let (blockers, known) = self.blocker_views(&s).await?;
         if !known {
-            return Err(
-                "the workspace host did not answer, so running work could not be checked".into(),
-            );
+            return Err(Refusal::HostSilent);
         }
         if blockers.is_empty() {
             return Ok(());
@@ -921,11 +979,10 @@ impl Hub {
             .take(3)
             .map(|v| v["summary"].as_str().unwrap_or("work"))
             .collect();
-        Err(format!(
-            "{} still running: {}",
-            blockers.len(),
-            names.join(", ")
-        ))
+        Err(Refusal::Running {
+            count: blockers.len(),
+            names: names.join(", "),
+        })
     }
 
     /// `coordinator.deactivate`: the workspace is quiesced (no new effectful call is admitted) for the whole attempt;
@@ -1003,39 +1060,48 @@ impl Hub {
 
     /// Stops one operation through the gateway's own operation authority (the holder window's scope). Returns the
     /// state the operation reached.
-    pub(crate) async fn telegram_stop(self: &Arc<Self>, id: &str) -> Result<String, String> {
+    pub(crate) async fn telegram_stop(self: &Arc<Self>, id: &str) -> Result<String, Refusal> {
         let holder = self
             .scope()
             .ok()
             .filter(|s| s.held)
             .and_then(|s| s.window)
-            .ok_or_else(|| "no workspace is active".to_owned())?;
-        let r = self
-            .operations_stop(&holder, &json!({"id": id}))
-            .await
-            .map_err(|e| e.message)?;
+            .ok_or(Refusal::NoWorkspace)?;
+        let r = self.operations_stop(&holder, &json!({"id": id})).await?;
         Ok(r["state"].as_str().unwrap_or("stopping").to_owned())
     }
 
-    /// Releases the active workspace through the holder window's own authority. With `stop_eligible`, work that can be
-    /// stopped is stopped first; without it, running work refuses the release.
+    /// Releases the workspace of activation `generation` through the holder window's own authority; refused when
+    /// another activation is in force by now. With `stop_eligible`, work that can be stopped is stopped first; without
+    /// it, running work refuses the release.
     pub(crate) async fn telegram_release(
         self: &Arc<Self>,
         stop_eligible: bool,
-    ) -> Result<(), String> {
-        let (holder, generation) = self
+        generation: i64,
+    ) -> Result<(), Refusal> {
+        let (holder, now) = self
             .scope()
             .ok()
             .filter(|s| s.active)
             .and_then(|s| s.window.map(|w| (w, s.generation)))
-            .ok_or_else(|| "no workspace is active".to_owned())?;
-        self.deactivate_checked(
-            &holder,
-            &json!({"stopEligible": stop_eligible, "generation": generation}),
-        )
-        .await
-        .map(drop)
-        .map_err(|e| e.message)
+            .ok_or(Refusal::NoWorkspace)?;
+        if now != generation {
+            return Err(Refusal::WorkspaceChanged);
+        }
+        let released = self
+            .deactivate_checked(
+                &holder,
+                &json!({"stopEligible": stop_eligible, "generation": generation}),
+            )
+            .await;
+        match released {
+            Ok(_) => Ok(()),
+            // Says what is still running, when that is the reason.
+            Err(e) => {
+                self.refuse_running_work().await?;
+                Err(e.into())
+            }
+        }
     }
 
     /// Short, path-free name of the active workspace and its activation number.
@@ -1097,6 +1163,17 @@ mod tests {
             assert!(o.quiescing());
         }
         assert!(!o.quiescing());
+    }
+
+    #[test]
+    fn an_ending_gateway_refuses_with_a_code_that_says_try_again_and_never_takes_it_back() {
+        let o = Operations::default();
+        assert!(o.refusal().is_none());
+        let releasing = o.quiesce();
+        assert_eq!(o.refusal().unwrap().code, ErrorCode::NotActive);
+        o.close();
+        drop(releasing);
+        assert_eq!(o.refusal().unwrap().code, ErrorCode::TransportUnavailable);
     }
 
     #[test]

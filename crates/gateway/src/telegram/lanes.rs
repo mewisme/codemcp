@@ -79,7 +79,7 @@ impl TelegramManager {
         self.lock().bot.as_ref().is_some_and(|b| b.id == bot_id)
             && self
                 .store
-                .as_ref()
+                .get()
                 .and_then(|s| s.settings().ok())
                 .is_some_and(|s| s.enabled)
     }

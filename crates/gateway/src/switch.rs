@@ -13,6 +13,7 @@
 
 use crate::endpoint::write_json_private;
 use crate::hub::{Hub, now_ms, perr};
+use crate::operations::Refusal;
 use codemcp_coordinator::{Coordinator, State, Transfer};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -246,23 +247,20 @@ impl Hub {
 
     /// Makes the workspace of the window `target` the active one. Refused, with the reason, while anything of the
     /// present workspace is running, waits for an approval or cannot be checked. Returns the name of the workspace.
-    pub(crate) async fn switch_workspace(self: &Arc<Self>, target: &str) -> Result<String, String> {
+    pub(crate) async fn switch_workspace(
+        self: &Arc<Self>,
+        target: &str,
+    ) -> Result<String, Refusal> {
         // No new effectful call is admitted from here on, whatever the way out.
         let _quiet = self.ops.quiesce();
         let before = self
             .lease()
-            .map_err(|_| "coordination storage error".to_owned())?;
+            .map_err(|_| Refusal::Other("coordination storage error".to_owned()))?;
         match before.state {
-            State::Blocked => {
-                return Err(
-                    "the active workspace is blocked; reconcile it in VS Code first".into(),
-                );
-            }
-            State::Transferring => {
-                return Err("the workspace is already being handed to another window".into());
-            }
+            State::Blocked => return Err(Refusal::Blocked),
+            State::Transferring => return Err(Refusal::Transferring),
             State::Active if before.window_id.as_deref() == Some(target) => {
-                return Err("this workspace is already active".into());
+                return Err(Refusal::AlreadyActive);
             }
             State::Active => self.refuse_running_work().await?,
             State::None => {}
@@ -271,12 +269,8 @@ impl Hub {
             .open_windows()
             .into_iter()
             .find(|w| w.id == target)
-            .ok_or("the window is not open any more")
-            .and_then(|w| {
-                w.ready
-                    .then_some(w.label)
-                    .ok_or("the window has no folder, or its workspace host is not running")
-            })?;
+            .ok_or(Refusal::WindowGone)
+            .and_then(|w| w.ready.then_some(w.label).ok_or(Refusal::WindowNotReady))?;
         self.activate_and_notify(target, &before)?;
         self.broadcast();
         Ok(label)
@@ -287,38 +281,38 @@ impl Hub {
         self: &Arc<Self>,
         target: &str,
         before: &codemcp_coordinator::Lease,
-    ) -> Result<(), String> {
+    ) -> Result<(), Refusal> {
         let _gate = self
             .switches
             .gate
             .write()
             .unwrap_or_else(PoisonError::into_inner);
         if self.ops.prompts() > 0 || self.tickets.open_calls() > 0 {
-            return Err("a call is waiting for an approval; decide it first".into());
+            return Err(Refusal::ApprovalWaiting);
         }
         let generation = {
             let mut g = self.lock();
-            let now = g.coord.lease().map_err(|e| perr(e).message)?;
+            let now = g.coord.lease().map_err(perr)?;
             if now.generation != before.generation || now.state != before.state {
-                return Err("the active workspace changed meanwhile; look again".into());
+                return Err(Refusal::WorkspaceChanged);
             }
-            let open = g
-                .coord
-                .open_effectful(now.generation)
-                .map_err(|e| perr(e).message)?;
+            let open = g.coord.open_effectful(now.generation).map_err(perr)?;
             if open > 0 {
-                return Err(format!("{open} operation(s) are still running"));
+                return Err(Refusal::Running {
+                    count: open,
+                    names: String::new(),
+                });
             }
             match g.coord.activate(target) {
                 Ok(Transfer::Completed { generation }) => generation,
                 other => {
                     drop(g);
                     return Err(match other {
-                        Err(e) => perr(e).message,
+                        Err(e) => perr(e).into(),
                         Ok(_) => {
                             // Unreachable with nothing running; a handoff that waits still gets its deadline.
                             self.schedule_deadline();
-                            "the handover did not complete; check VS Code".into()
+                            Refusal::HandoverIncomplete
                         }
                     });
                 }

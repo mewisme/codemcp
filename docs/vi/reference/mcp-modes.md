@@ -52,7 +52,8 @@ caller được phép khám phá.
 Phần text có một dòng cho mỗi kết quả (`name({bắt buộc, tuỳ chọn?}) [category] tóm tắt`) và cách gọi. `structuredContent` là
 `{results, total}`; mỗi kết quả có `name`, `title`, `category`, `summary`, `signature`, thêm `inputSchema` khi
 `detail: "schema"`. `query` đúng bằng tên công cụ trả về đúng công cụ đó kèm `description` và `inputSchema`. `total` đếm mọi kết
-quả khớp, không chỉ số được trả về.
+quả khớp, không chỉ số được trả về. Các schema trong một câu trả lời xếp hạng dùng chung 64 KiB: kết quả vượt mức đó không có
+`inputSchema`, phần text nói rõ bao nhiêu, và tìm đúng tên công cụ thì nhận được schema.
 
 ```json
 { "query": "find text in files", "limit": 3 }

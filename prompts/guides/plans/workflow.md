@@ -33,7 +33,7 @@ A work plan is a Markdown document plus a structured ledger, owned by the active
 
 ## Plan mode
 
-`plan_mode_enter` limits THIS session: you may read, edit work plans and start read-only subagents. Writes, deletes, commands, network access, `plan_progress` and `plan_complete` are refused. Other agents keep their permissions; nothing running is stopped. Only the owner ends plan mode (Control Center, Plans), or it ends after a long idle time; the first result after that says `planMode: "expired"`. A client that does not identify its conversation gets `UnsupportedCapability`: write the plan without plan mode, the plan tools still work. Plan mode is a cooperative guard, not a security boundary: the workspace permission mode is the boundary.
+`plan_mode_enter` limits THIS session: you may read, edit work plans and start read-only subagents. Writes, deletes, commands, network access, `plan_progress` and `plan_complete` are refused. Other agents keep their permissions; nothing running is stopped. It holds for the workspace it was entered in: when a result carries `planMode: "otherWorkspace"`, call `plan_mode_enter` again to go on planning there. Only the owner ends plan mode (Control Center, Plans), or it ends after a long idle time; the first result after that says `planMode: "expired"`. A client that does not identify its conversation gets `UnsupportedCapability`: write the plan without plan mode, the plan tools still work. Plan mode is a cooperative guard, not a security boundary: the workspace permission mode is the boundary.
 
 ## Flow
 

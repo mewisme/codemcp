@@ -20,7 +20,7 @@
 use super::ui::screens::Ctx;
 use super::ui::{L, View, esc, id_fits};
 use super::{TelegramManager, now_ms, registry};
-use crate::governance::Decision;
+use crate::governance::{Decision, escape_display};
 use codemcp_telegram::api::{ApiError, Client, InlineButton};
 use codemcp_telegram::format;
 use codemcp_telegram::store::{Account, AccountStatus, DecisionMessage, NotifyMode};
@@ -32,6 +32,8 @@ use tokio::sync::oneshot;
 const CHUNK: usize = 3400;
 /// How many messages of preview text one request may take.
 const MAX_CHUNKS: usize = 6;
+/// Bytes the first message may take.
+const HEAD_MAX: usize = 3600;
 /// The stored kind of an approval's decision message. A second kind of decision gets its own name and uses the
 /// same remember, forget and restart handling.
 const KIND_APPROVAL: &str = "approval";
@@ -176,6 +178,36 @@ fn pieces(text: &str) -> Vec<String> {
     out
 }
 
+/// Replaces the part of a summary line that repeats the previewed text (`shown`, written as the summary writes it) by a
+/// pointer to the preview. Only an exact repetition goes; whatever else the line says stays.
+fn without_repeat(l: L, line: &str, shown: &str) -> String {
+    /// Characters that find the repetition, and bytes that make it worth leaving out.
+    const LEAD: usize = 64;
+    const MIN: usize = 200;
+    let lead = shown
+        .char_indices()
+        .nth(LEAD)
+        .map_or(shown, |(i, _)| &shown[..i]);
+    let Some(at) = line.find(lead).filter(|_| shown.len() >= MIN) else {
+        return line.to_owned();
+    };
+    let same: usize = line[at..]
+        .chars()
+        .zip(shown.chars())
+        .take_while(|(a, b)| a == b)
+        .map(|(c, _)| c.len_utf8())
+        .sum();
+    if same < MIN {
+        return line.to_owned();
+    }
+    format!(
+        "{}⟦{}⟧{}",
+        &line[..at],
+        l.m("prompt.shown_in_full_below"),
+        &line[at + same..]
+    )
+}
+
 fn rebind_plan(l: L, r: &RebindNotice) -> Plan {
     let mut head = format!("<b>🛡 {}</b>\n", l.m("prompt.move_connection"));
     for (label, value) in [
@@ -227,16 +259,40 @@ fn plan(l: L, n: &ApprovalNotice, workspace: Option<&str>) -> Plan {
         ));
     }
     let mut complete = !n.has_subject;
-    let body = n
-        .summary
-        .iter()
-        .map(|line| format::html_escape(&visible(line)))
-        .collect::<Vec<_>>()
-        .join("\n");
-    if !body.is_empty() {
-        head.push_str(&format!("<pre>{body}</pre>"));
+    // The previewed text, when all of it is here, and its pieces.
+    let text = n
+        .preview
+        .as_ref()
+        .filter(|p| p["complete"] == true)
+        .and_then(|p| p["text"].as_str());
+    let parts = text.map(pieces).unwrap_or_default();
+    let with_summary = |lines: &[String]| {
+        let body = lines
+            .iter()
+            .map(|line| format::html_escape(&visible(line)))
+            .collect::<Vec<_>>()
+            .join("\n");
+        if body.is_empty() {
+            head.clone()
+        } else {
+            format!("{head}<pre>{body}</pre>")
+        }
+    };
+    let mut full = with_summary(&n.summary);
+    if full.len() > HEAD_MAX
+        && let Some(text) = text
+        && parts.len() <= MAX_CHUNKS
+    {
+        let shown = escape_display(text);
+        let lines: Vec<String> = n
+            .summary
+            .iter()
+            .map(|line| without_repeat(l, line, &shown))
+            .collect();
+        full = with_summary(&lines);
     }
-    if head.len() > 3600 {
+    let mut head = full;
+    if head.len() > HEAD_MAX {
         complete = false;
         head = format!(
             "<b>🛡 {}</b>\n<b>{}</b>\n{}",
@@ -270,9 +326,8 @@ fn plan(l: L, n: &ApprovalNotice, workspace: Option<&str>) -> Plan {
         let bytes = p["bytes"].as_u64().unwrap_or(0);
         let sha = p["sha256"].as_str().unwrap_or("");
         digest = Some(format!("{bytes} B · sha256 {}", &sha[..sha.len().min(16)]));
-        match p["text"].as_str().filter(|_| p["complete"] == true) {
-            Some(text) => {
-                let parts = pieces(text);
+        match text {
+            Some(_) => {
                 if parts.len() > MAX_CHUNKS {
                     complete = false;
                 }
@@ -375,7 +430,7 @@ fn settled_view(l: L, tool: &str, line: &str) -> View {
 impl TelegramManager {
     /// Accounts that may decide approvals and want to hear about them now.
     fn approval_recipients(&self) -> Vec<Account> {
-        let Some(store) = &self.store else {
+        let Some(store) = self.store.get() else {
             return Vec::new();
         };
         let Some(bot_id) = self.lock().bot.as_ref().map(|b| b.id) else {
@@ -550,7 +605,7 @@ impl TelegramManager {
             .send_part(n, chat_id, || decision_view(l, n, p, shown, now_ms()))
             .await?;
         // Stored before the message id is published, so whoever settles the request forgets it afterwards.
-        if let Some(store) = &self.store {
+        if let Some(store) = self.store.get() {
             let _ = store.remember_decision(bot_id, chat_id, message_id, KIND_APPROVAL);
         }
         let late = {
@@ -585,7 +640,7 @@ impl TelegramManager {
     }
 
     fn forget_decision(&self, bot_id: i64, chat_id: i64, message_id: i64) {
-        if let Some(store) = &self.store {
+        if let Some(store) = self.store.get() {
             let _ = store.forget_decision(bot_id, chat_id, message_id);
         }
     }
@@ -604,7 +659,7 @@ impl TelegramManager {
                 // These are private chats: the chat id is the user id.
                 let language = self
                     .store
-                    .as_ref()
+                    .get()
                     .and_then(|s| s.account(bot_id, d.chat_id).ok().flatten())
                     .and_then(|a| a.language_code);
                 let l = L {
@@ -865,6 +920,63 @@ mod tests {
         );
         assert!(plan.complete);
         assert!(plan.chunks[0].contains("ls -l"));
+    }
+
+    struct NoReview;
+
+    impl crate::governance::SubagentReview for NoReview {
+        fn review_lines(&self, _args: &Value) -> Option<Vec<String>> {
+            None
+        }
+    }
+
+    /// The plan of a real call, from the summary and the preview the gateway makes of it.
+    fn plan_of(tool: &str, args: &Value) -> Plan {
+        let n = notice(
+            crate::governance::summary(tool, args, &NoReview),
+            crate::governance::approval_preview(tool, args),
+            false,
+        );
+        plan(L { vi: false }, &n, Some("repo"))
+    }
+
+    #[test]
+    fn code_that_fits_the_chat_can_be_allowed_whatever_its_length() {
+        for code in [
+            "x".repeat(100),
+            "x".repeat(3700),
+            "x".repeat(5000),
+            "print(\"é\")\r\n".repeat(300),
+            "ế<&\">".repeat(800),
+            "ế<&\">".repeat(900),
+        ] {
+            let plan = plan_of("execute", &json!({"language": "py", "code": code}));
+            assert!(plan.complete, "{} characters", code.chars().count());
+            assert!(plan.head.len() <= HEAD_MAX);
+            assert!(plan.head.contains("ARBITRARY CODE") && plan.head.contains("sha256"));
+        }
+        let command = "echo \"é\" && ".repeat(120);
+        let args = json!({"command": command, "cwd": "sub/dir"});
+        let plan = plan_of("run_command", &args);
+        assert!(plan.complete);
+        assert!(plan.head.contains("sub/dir"));
+    }
+
+    #[test]
+    fn a_long_line_that_is_not_the_previewed_text_is_never_left_out() {
+        let shown = "a".repeat(300);
+        let l = L { vi: false };
+        let other = format!("Directory: {}", "b".repeat(4000));
+        assert_eq!(without_repeat(l, &other, &shown), other);
+        let line = format!("Command: {shown} && rm -rf /");
+        assert_eq!(
+            without_repeat(l, &line, &shown),
+            "Command: ⟦shown in full below⟧ && rm -rf /"
+        );
+        let p =
+            json!({"kind": "command", "bytes": 300, "sha256": "", "complete": true, "text": shown});
+        let n = notice(vec![format!("Command: {shown}"), other], Some(p), false);
+        assert!(!plan(l, &n, None).complete);
     }
 
     #[test]

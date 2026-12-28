@@ -162,7 +162,8 @@ pub(crate) fn json_error(status: StatusCode, code: i64, message: &str) -> Respon
         .into_response()
 }
 
-/// Host and Origin must be loopback names on our port; anything else is a DNS-rebinding attempt.
+/// `Host` must be a loopback name on our port and `Origin`, when sent, a loopback name on any port; anything else
+/// is a DNS-rebinding attempt.
 fn guard_origin(headers: &HeaderMap, port: u16) -> Result<(), Response> {
     let forbidden = || json_error(StatusCode::FORBIDDEN, -32600, "forbidden origin");
     let host = headers
@@ -219,7 +220,8 @@ pub(crate) fn credential(headers: &HeaderMap) -> Credential<'_> {
         return Credential::Invalid;
     };
     let (scheme, token) = value.split_once(' ').unwrap_or((value, ""));
-    if scheme != "Bearer" {
+    // The scheme name is case-insensitive (RFC 9110 §11.1).
+    if !scheme.eq_ignore_ascii_case("bearer") {
         return Credential::Missing;
     }
     let token = token.trim();

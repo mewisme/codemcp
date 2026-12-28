@@ -72,7 +72,7 @@ impl Hub {
 }
 
 pub(super) fn status_value(m: &TelegramManager) -> Value {
-    let (settings, counts, accounts, pending, storage) = match &m.store {
+    let (settings, counts, accounts, pending, storage) = match m.store.get() {
         Some(s) => {
             let settings = s.settings().ok();
             let bot_id = settings
@@ -128,6 +128,7 @@ pub(super) fn status_value(m: &TelegramManager) -> Value {
         "counts": {"accounts": accounts, "pending": pending},
         "queue": {"depth": q.queued + q.sending, "sent": q.sent, "failed": q.failed, "unknown": q.unknown},
         "storage": storage,
+        "storageReason": (storage != "ok").then(|| g.storage_reason.unwrap_or("database")),
         "webhookActive": g.webhook_active,
         "reviewWindow": review,
     })
@@ -139,7 +140,7 @@ fn request_view(r: &PairingRequest) -> Value {
 
 impl TelegramManager {
     fn store(&self) -> Result<&Arc<Store>, ProtocolError> {
-        self.store.as_ref().ok_or_else(|| {
+        self.store.get().ok_or_else(|| {
             ProtocolError::new(
                 ErrorCode::UnsupportedCapability,
                 "Telegram storage is unavailable",
@@ -195,7 +196,6 @@ impl TelegramManager {
             "telegram.notifications.get" => self.notifications_get(),
             "telegram.notifications.set" => self.notifications_set(p),
             "telegram.activity.list" => self.activity_list(p),
-            "telegram.commands.sync" => Ok(self.commands_sync().await),
             _ => Err(ProtocolError::new(
                 ErrorCode::UnknownMethod,
                 "unknown method",
@@ -206,13 +206,21 @@ impl TelegramManager {
     // ------------------------------------------------------------ credential and lifecycle
 
     async fn set_credential(self: &Arc<Self>, p: &Value) -> Result<Value, ProtocolError> {
-        self.store()?;
         let token = p
             .get("token")
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|t| !t.is_empty() && t.len() <= 256)
             .ok_or_else(|| bad("token is required"))?;
+        if self.store.get().is_none() {
+            // The editor keeps the token as well and sends it once per link. A storage that opens again by itself finds
+            // it here.
+            if self.client_for(token).is_ok() {
+                self.replace_token(Some(token.to_owned()));
+            }
+            self.reconcile().await;
+            self.store()?;
+        }
         // Every window sends the stored token when it links. The one already in use replaces nothing: that would
         // interrupt the bot and drop the pairing code on screen. `restart` is the person's own Reconnect.
         let restart = flag(p, "restart")?.unwrap_or(false);
@@ -234,39 +242,24 @@ impl TelegramManager {
             self.reconcile().await;
             return Ok(status_value(self));
         }
+        self.replace_token(Some(token.to_owned()));
         self.poller_stop().await;
-        {
-            let mut g = self.lock();
-            g.token = Some(token.to_owned());
-            g.client = None;
-            g.bot = None;
-            g.live = None;
-            g.auth_failed = false;
-            g.webhook_active = false;
-            g.last_error = None;
-        }
         self.reconcile().await;
         self.changed();
         Ok(status_value(self))
     }
 
     async fn clear_credential(self: &Arc<Self>) -> Result<Value, ProtocolError> {
+        self.replace_token(None);
         self.poller_stop().await;
         {
             let mut g = self.lock();
-            g.token = None;
-            g.client = None;
-            g.bot = None;
-            g.live = None;
-            g.auth_failed = false;
-            g.webhook_active = false;
-            g.last_error = None;
             g.reviews.clear();
             g.callbacks.clear();
             g.surface.clear();
             g.profile_sig = None;
         }
-        if let Some(s) = &self.store
+        if let Some(s) = self.store.get()
             && let Ok(Some(sess)) = s.active_session(now_ms())
         {
             let _ = s.cancel_session(sess.session_id, now_ms());
@@ -376,7 +369,7 @@ impl TelegramManager {
             .delete_webhook()
             .await
             .map_err(|e| ProtocolError::new(ErrorCode::TransportUnavailable, e.safe_code()))?;
-        if let Some(s) = &self.store {
+        if let Some(s) = self.store.get() {
             let _ = s.record_activity(
                 now_ms(),
                 "bot",
@@ -667,28 +660,35 @@ impl TelegramManager {
             .account(bot, uid)
             .map_err(|_| internal())?
             .ok_or_else(|| conflict("no such account"))?;
-        if let Some(r) = p.get("role").filter(|v| !v.is_null()) {
-            let role: Role = serde_json::from_value(r.clone()).map_err(|_| bad("unknown role"))?;
+        // Validate everything before changing anything.
+        let role = p
+            .get("role")
+            .filter(|v| !v.is_null())
+            .map(|r| serde_json::from_value::<Role>(r.clone()).map_err(|_| bad("unknown role")))
+            .transpose()?;
+        let overrides = p
+            .get("overrides")
+            .filter(|v| !v.is_null())
+            .map(|o| {
+                o.as_object()
+                    .ok_or_else(|| bad("overrides must be an object"))
+            })
+            .transpose()?;
+        for (k, v) in overrides.into_iter().flatten() {
+            if registry::capability(k).is_none() {
+                return Err(bad("unknown capability"));
+            }
+            if !v.is_null() && !v.is_boolean() {
+                return Err(bad("an override is true, false or null"));
+            }
+        }
+        if let Some(role) = role {
             account = store.set_role(bot, uid, role).map_err(|_| internal())?;
         }
-        if let Some(o) = p.get("overrides").filter(|v| !v.is_null()) {
-            let map = o
-                .as_object()
-                .ok_or_else(|| bad("overrides must be an object"))?;
-            // Validate everything before changing anything.
-            for (k, v) in map {
-                if registry::capability(k).is_none() {
-                    return Err(bad("unknown capability"));
-                }
-                if !v.is_null() && !v.is_boolean() {
-                    return Err(bad("an override is true, false or null"));
-                }
-            }
-            for (k, v) in map {
-                account = store
-                    .set_override(bot, uid, k, v.as_bool())
-                    .map_err(|_| internal())?;
-            }
+        for (k, v) in overrides.into_iter().flatten() {
+            account = store
+                .set_override(bot, uid, k, v.as_bool())
+                .map_err(|_| internal())?;
         }
         let _ = store.record_activity(
             now_ms(),

@@ -259,6 +259,41 @@ async fn code_mode_search_keeps_a_dynamic_tools_own_parameters() {
     );
 }
 
+#[tokio::test]
+async fn a_ranked_search_carries_schemas_only_within_a_budget() {
+    let s = McpServer::new(native(), Arc::new(Echo::default()), "t", "1", "i")
+        .with_code_mode(CodeMode {
+            mode: McpMode::Code,
+            instructions: "c".into(),
+            search_description: "s",
+            prompt_note: "n",
+        })
+        .unwrap();
+    let big = json!({"type": "object", "properties": {"x": {"type": "string", "description": "x".repeat(60 * 1024)}}});
+    s.registry_handle().publish(
+        (0..20)
+            .map(|i| def(&format!("mcp__a_big{i}"), Category::Network, big.clone()))
+            .collect(),
+    );
+    let ask = |query: &str| {
+        let args = json!({"query": query, "detail": "schema", "limit": 20});
+        let s = &s;
+        async move { call(s, "search", args).await["result"].take() }
+    };
+    let r = ask("big").await;
+    assert_eq!(r["isError"], false, "{r}");
+    assert!(r.to_string().len() < 200 * 1024, "{}", r.to_string().len());
+    let results = r["structuredContent"]["results"].as_array().unwrap();
+    assert_eq!(results.len(), 20);
+    let with = results.iter().filter(|t| t.get("inputSchema").is_some());
+    assert_eq!(with.count(), 1);
+    let text = r["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("19 input schemas were left out"));
+
+    let r = ask("mcp__a_big7").await;
+    assert_eq!(r["structuredContent"]["results"][0]["inputSchema"], big);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_call_validates_and_runs_one_definition_while_the_catalogue_is_swapped() {
     let echo = Arc::new(Echo::default());

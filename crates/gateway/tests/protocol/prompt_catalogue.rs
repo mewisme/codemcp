@@ -4,6 +4,7 @@
 
 use codemcp_gateway::tools::{prompts, resources, tools};
 use codemcp_prompts as p;
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 fn tool_names() -> BTreeSet<String> {
@@ -70,6 +71,66 @@ fn every_tool_has_exactly_one_description_and_advertises_it() {
             "{}",
             t.name
         );
+    }
+}
+
+/// Every schema inside `schema` with the name of the property it describes.
+fn each_property(schema: &Value, name: &str, visit: &mut impl FnMut(&str, &Value)) {
+    visit(name, schema);
+    match schema {
+        Value::Object(o) => {
+            for (k, v) in o {
+                each_property(v, k, visit);
+            }
+        }
+        Value::Array(a) => a.iter().for_each(|v| each_property(v, name, visit)),
+        _ => {}
+    }
+}
+
+#[test]
+fn published_maxima_fit_through_the_transport() {
+    for t in tools() {
+        each_property(&t.input_schema, "", &mut |name, s| {
+            if let Some(max) = s["maximum"].as_u64().filter(|_| name == "maxBytes") {
+                assert!(
+                    max * 10 <= codemcp_mcp::MAX_RESULT_BYTES as u64 * 7,
+                    "{} {name}: {max}",
+                    t.name
+                );
+            }
+            if let Some(max) = s["maxLength"].as_u64() {
+                assert!(
+                    max * 10 <= codemcp_mcp::MAX_REQUEST_BYTES as u64 * 7,
+                    "{} {name}: {max}",
+                    t.name
+                );
+            }
+        });
+    }
+}
+
+#[test]
+fn a_tool_with_effects_never_promises_a_default_folder() {
+    let mut seen = 0;
+    for t in tools().iter().filter(|t| t.category.is_effectful()) {
+        if let Some(root) = t.input_schema["properties"].get("root") {
+            seen += 1;
+            let d = root["description"].as_str().unwrap_or_default();
+            assert!(
+                d.contains("rootId is required") && !d.contains("Defaults to 0"),
+                "{}: {d}",
+                t.name
+            );
+        }
+    }
+    assert!(seen > 5, "{seen}");
+}
+
+#[test]
+fn titles_are_not_damaged_by_a_rename() {
+    for t in tools() {
+        assert!(!t.title.contains("Executeu"), "{}: {}", t.name, t.title);
     }
 }
 

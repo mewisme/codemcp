@@ -12,7 +12,8 @@ use interprocess::local_socket::tokio::{Listener, Stream, prelude::*};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncWriteExt, BufReader};
-use tokio::sync::{Semaphore, mpsc};
+use tokio::sync::{Notify, Semaphore, mpsc};
+use tokio::task::{JoinHandle, JoinSet};
 
 /// Unauthenticated connections must complete `auth` within this time.
 const AUTH_TIMEOUT: Duration = Duration::from_secs(5);
@@ -22,6 +23,8 @@ const MAX_CONNECTIONS: usize = 64;
 const MAX_INFLIGHT: usize = 32;
 /// Outbound queue length; a consumer that falls this far behind is disconnected.
 const OUTBOUND_QUEUE: usize = 256;
+/// Pause after a failed accept: without a free descriptor or pipe instance the next one fails at once too.
+const ACCEPT_PAUSE: Duration = Duration::from_millis(50);
 
 /// Creates the listener: user-only named pipe (remote clients rejected) or `0600` Unix socket in a `0700` dir.
 pub fn bind(cfg: &Config) -> std::io::Result<(Listener, String)> {
@@ -50,23 +53,52 @@ pub fn bind(cfg: &Config) -> std::io::Result<(Listener, String)> {
     }
 }
 
-/// Accepts connections until the task is aborted.
-pub async fn accept_loop(hub: Arc<Hub>, listener: Listener) {
-    let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+/// The next connection, however many attempts fail before it.
+async fn next_stream<S, F>(mut accept: impl FnMut() -> F) -> S
+where
+    F: Future<Output = std::io::Result<S>>,
+{
     loop {
-        let Ok(stream) = listener.accept().await else {
-            continue;
+        if let Ok(stream) = accept().await {
+            return stream;
+        }
+        tokio::time::sleep(ACCEPT_PAUSE).await;
+    }
+}
+
+/// Ends [`accept_loop`] in two steps, because a call that still runs needs the connection of its window.
+#[derive(Default)]
+pub struct Closing {
+    /// No new connection is taken.
+    pub accepting: Notify,
+    /// The open ones end too.
+    pub serving: Notify,
+}
+
+/// Accepts connections until it is told to end. Once it has returned, no connection changes the state any more: that
+/// may belong to the next gateway then.
+pub async fn accept_loop(hub: Arc<Hub>, listener: Listener, closing: Arc<Closing>) {
+    let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+    let mut open = JoinSet::new();
+    loop {
+        let stream = tokio::select! {
+            stream = next_stream(|| listener.accept()) => stream,
+            () = closing.accepting.notified() => break,
         };
+        while open.try_join_next().is_some() {} // forget those that ended
         let Ok(permit) = Arc::clone(&slots).try_acquire_owned() else {
             drop(stream); // over the connection cap
             continue;
         };
         let hub = Arc::clone(&hub);
-        tokio::spawn(async move {
+        open.spawn(async move {
             serve_conn(hub, stream).await;
             drop(permit);
         });
     }
+    drop(listener);
+    closing.serving.notified().await;
+    open.shutdown().await;
 }
 
 #[cfg(unix)]
@@ -87,9 +119,31 @@ fn peer_is_owner(_stream: &Stream, _state_dir: &std::path::Path) -> bool {
     true // enforced by the pipe's DACL (current user only) and PIPE_REJECT_REMOTE_CLIENTS
 }
 
-fn reply(tx: &mpsc::Sender<String>, env: &Envelope) {
-    if let Ok(line) = env.encode_response() {
-        let _ = tx.try_send(line);
+/// The task that writes to a peer. It holds half of the socket, so it ends with its connection however that ends.
+struct Writer(JoinHandle<()>);
+
+impl Drop for Writer {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// The outgoing side of one connection.
+#[derive(Clone)]
+struct Outbound {
+    tx: mpsc::Sender<String>,
+    /// Told when an answer did not fit in the queue.
+    stuck: Arc<Notify>,
+}
+
+impl Outbound {
+    /// A caller must not wait for an answer that was dropped: when the peer is this far behind, its connection ends.
+    fn reply(&self, env: &Envelope) {
+        if let Ok(line) = env.encode_response()
+            && let Err(mpsc::error::TrySendError::Full(_)) = self.tx.try_send(line)
+        {
+            self.stuck.notify_one();
+        }
     }
 }
 
@@ -108,7 +162,11 @@ async fn serve_conn(hub: Arc<Hub>, stream: Stream) {
     let (recv, mut send) = tokio::io::split(stream);
     let mut reader = BufReader::new(recv);
     let (tx, mut rx) = mpsc::channel::<String>(OUTBOUND_QUEUE);
-    let writer = tokio::spawn(async move {
+    let out = Outbound {
+        tx,
+        stuck: Arc::default(),
+    };
+    let writer = Writer(tokio::spawn(async move {
         while let Some(line) = rx.recv().await {
             if send.write_all(line.as_bytes()).await.is_err()
                 || send.write_all(b"\n").await.is_err()
@@ -116,19 +174,20 @@ async fn serve_conn(hub: Arc<Hub>, stream: Stream) {
                 break;
             }
         }
-    });
+    }));
 
     // --- authentication: first frame must be a valid `auth` request carrying the per-run token
     let first = match tokio::time::timeout(AUTH_TIMEOUT, read_bounded_line(&mut reader)).await {
         Ok(Ok(Some(Ok(bytes)))) => bytes,
-        _ => return finish(writer, tx).await,
+        _ => return finish(writer, out).await,
     };
     let Ok(auth) = parse_envelope(&first) else {
-        reply(
-            &tx,
-            &reject(None, ErrorCode::InvalidRequest, "authentication required"),
-        );
-        return finish(writer, tx).await;
+        out.reply(&reject(
+            None,
+            ErrorCode::InvalidRequest,
+            "authentication required",
+        ));
+        return finish(writer, out).await;
     };
     let token_ok = auth
         .payload
@@ -136,26 +195,20 @@ async fn serve_conn(hub: Arc<Hub>, stream: Stream) {
         .and_then(|t| t.as_str())
         .is_some_and(|t| tokens_equal(t, &hub.token));
     if auth.kind != Kind::Request || auth.method.as_deref() != Some("auth") || !token_ok {
-        reply(
-            &tx,
-            &reject(
-                Some(&auth),
-                ErrorCode::InvalidRequest,
-                "authentication failed",
-            ),
-        );
-        return finish(writer, tx).await;
+        out.reply(&reject(
+            Some(&auth),
+            ErrorCode::InvalidRequest,
+            "authentication failed",
+        ));
+        return finish(writer, out).await;
     }
     let Some(window) = auth.window_instance_id.clone() else {
-        reply(
-            &tx,
-            &reject(
-                Some(&auth),
-                ErrorCode::InvalidRequest,
-                "windowInstanceId required",
-            ),
-        );
-        return finish(writer, tx).await;
+        out.reply(&reject(
+            Some(&auth),
+            ErrorCode::InvalidRequest,
+            "windowInstanceId required",
+        ));
+        return finish(writer, out).await;
     };
     let their_version = auth
         .payload
@@ -167,18 +220,15 @@ async fn serve_conn(hub: Arc<Hub>, stream: Stream) {
         .get("protocolVersion")
         .and_then(serde_json::Value::as_u64);
     if their_version != crate::VERSION || their_protocol != Some(u64::from(PROTOCOL_VERSION)) {
-        reply(
-            &tx,
-            &reject(
-                Some(&auth),
-                ErrorCode::ProtocolMismatch,
-                &format!(
-                    "gateway {} (protocol {PROTOCOL_VERSION}) does not match client {their_version}",
-                    crate::VERSION
-                ),
+        out.reply(&reject(
+            Some(&auth),
+            ErrorCode::ProtocolMismatch,
+            &format!(
+                "gateway {} (protocol {PROTOCOL_VERSION}) does not match client {their_version}",
+                crate::VERSION
             ),
-        );
-        return finish(writer, tx).await;
+        ));
+        return finish(writer, out).await;
     }
     // The installation and profile the window belongs to: the one gateway serves several, with settings of their own.
     let editor = auth
@@ -187,24 +237,22 @@ async fn serve_conn(hub: Arc<Hub>, stream: Stream) {
         .and_then(|v| v.as_str())
         .filter(|e| !e.is_empty() && e.len() <= 128)
         .map(str::to_owned);
-    let Some((conn_id, mut dropped)) = hub.attach(&window, editor, tx.clone()) else {
-        reply(
-            &tx,
-            &reject(
-                Some(&auth),
-                ErrorCode::InvalidRequest,
-                "this window is already connected",
-            ),
-        );
-        return finish(writer, tx).await;
+    let Some((conn_id, mut dropped)) = hub.attach(&window, editor, out.tx.clone()) else {
+        out.reply(&reject(
+            Some(&auth),
+            ErrorCode::InvalidRequest,
+            "this window is already connected",
+        ));
+        return finish(writer, out).await;
     };
-    reply(&tx, &Envelope::ok_response(&auth, "g0", hub.auth_payload()));
+    out.reply(&Envelope::ok_response(&auth, "g0", hub.auth_payload()));
 
     // --- request loop
     let inflight = Arc::new(Semaphore::new(MAX_INFLIGHT));
     loop {
         let line = tokio::select! {
             _ = &mut dropped => break,
+            () = out.stuck.notified() => break,
             line = read_bounded_line(&mut reader) => match line {
                 Ok(Some(l)) => l,
                 _ => break,
@@ -212,20 +260,17 @@ async fn serve_conn(hub: Arc<Hub>, stream: Stream) {
         };
         let env = match line {
             Err(()) => {
-                reply(
-                    &tx,
-                    &reject(
-                        None,
-                        ErrorCode::PayloadTooLarge,
-                        "frame exceeds the size limit",
-                    ),
-                );
+                out.reply(&reject(
+                    None,
+                    ErrorCode::PayloadTooLarge,
+                    "frame exceeds the size limit",
+                ));
                 continue;
             }
             Ok(bytes) => match parse_envelope(&bytes) {
                 Ok(e) => e,
                 Err(e) => {
-                    reply(&tx, &Envelope::error_response(None, "g0", e));
+                    out.reply(&Envelope::error_response(None, "g0", e));
                     continue;
                 }
             },
@@ -240,29 +285,28 @@ async fn serve_conn(hub: Arc<Hub>, stream: Stream) {
                     .as_deref()
                     .is_some_and(|w| w != window)
                 {
-                    reply(
-                        &tx,
-                        &reject(
-                            Some(&env),
-                            ErrorCode::InvalidRequest,
-                            "window id does not match this connection",
-                        ),
-                    );
+                    out.reply(&reject(
+                        Some(&env),
+                        ErrorCode::InvalidRequest,
+                        "window id does not match this connection",
+                    ));
                     continue;
                 }
                 let Ok(permit) = Arc::clone(&inflight).try_acquire_owned() else {
-                    reply(
-                        &tx,
-                        &reject(
-                            Some(&env),
-                            ErrorCode::InvalidRequest,
-                            "too many concurrent requests",
-                        ),
-                    );
+                    out.reply(&reject(
+                        Some(&env),
+                        ErrorCode::InvalidRequest,
+                        "too many concurrent requests",
+                    ));
                     continue;
                 };
-                let (hub, tx, window) = (Arc::clone(&hub), tx.clone(), window.clone());
-                tokio::spawn(async move {
+                // These two answer without waiting, and apply in the order they were sent and before the connection ends.
+                let ordered = matches!(
+                    env.method.as_deref(),
+                    Some("workspace.update" | "workspace.hostState")
+                );
+                let (hub, out, window) = (Arc::clone(&hub), out.clone(), window.clone());
+                let answer = async move {
                     let resp = if env.deadline_unix_ms.is_some_and(|d| {
                         d < std::time::SystemTime::now()
                             .duration_since(std::time::UNIX_EPOCH)
@@ -276,22 +320,43 @@ async fn serve_conn(hub: Arc<Hub>, stream: Stream) {
                     } else {
                         hub.handle(&window, &env).await
                     };
-                    reply(&tx, &resp);
+                    out.reply(&resp);
                     drop(permit);
-                });
+                };
+                if ordered {
+                    answer.await;
+                } else {
+                    tokio::spawn(answer);
+                }
             }
         }
     }
     hub.detach(&window, conn_id);
-    finish(writer, tx).await;
+    finish(writer, out).await;
 }
 
-async fn finish(mut writer: tokio::task::JoinHandle<()>, tx: mpsc::Sender<String>) {
-    drop(tx);
-    if tokio::time::timeout(Duration::from_secs(2), &mut writer)
-        .await
-        .is_err()
-    {
-        writer.abort(); // a peer that does not read would keep its half of the socket open for good
+/// Lets the peer have what is queued. One that does not read would keep its half of the socket open for good.
+async fn finish(mut writer: Writer, out: Outbound) {
+    drop(out);
+    let _ = tokio::time::timeout(Duration::from_secs(2), &mut writer.0).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn an_accept_that_keeps_failing_is_not_retried_without_a_pause() {
+        let tries = std::cell::Cell::new(0);
+        let never = next_stream(|| {
+            tries.set(tries.get() + 1);
+            std::future::ready(Err::<(), _>(std::io::Error::other("no descriptor")))
+        });
+        assert!(
+            tokio::time::timeout(Duration::from_secs(1), never)
+                .await
+                .is_err()
+        );
+        assert!((2..=21).contains(&tries.get()), "{} tries", tries.get());
     }
 }

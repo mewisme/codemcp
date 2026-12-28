@@ -165,6 +165,9 @@ async fn rpc(
     let mut r = MockRequest::post_json(host, "/mcp", &body)
         .header("mcp-method", method)
         .header("mcp-protocol-version", "2026-07-28");
+    if let Some(name) = params["name"].as_str() {
+        r = r.header("mcp-name", name);
+    }
     for (k, v) in headers {
         r = r.header(k, v);
     }
@@ -344,9 +347,7 @@ async fn stopping_a_named_tunnel_or_changing_its_rules_ends_session_approvals() 
     let configure = |over: Value| w.request("tunnel.cloudflare.configure", named_params(over));
     let write = || async {
         let args = json!({"name": "write_file", "arguments": {"path": "a.txt", "content": "x"}});
-        let mut h = headers.to_vec();
-        h.push(("mcp-name", "write_file".to_owned()));
-        let r = rpc(&edge, HOST, &h, "tools/call", args).await;
+        let r = rpc(&edge, HOST, &headers, "tools/call", args).await;
         assert_eq!(r.status(), 200);
         assert_eq!(g.hub.grants.len(), 1);
     };
@@ -585,6 +586,15 @@ async fn quick_tunnel_needs_the_bearer_token_and_its_assigned_host() {
         ok.json().await.unwrap()["result"]["structuredContent"]["caller"],
         "quick-tunnel"
     );
+    // Its client is reported for a changed tool list while the tunnel is up.
+    let mode = |m: &str| w.request("mcp.configure", json!({"mode": m}));
+    mode("direct").await;
+    let listed = rpc(&edge, host, &bearer(&token), "tools/list", json!({})).await;
+    assert_eq!(listed.status(), 200);
+    let clients = mode("code").await.payload["clients"].clone();
+    assert_eq!(clients[0]["label"], "Cloudflare Quick Tunnel", "{clients}");
+    let clients = mode("direct").await.payload["clients"].clone();
+    assert_eq!(clients, json!([]));
     // Read only by construction.
     let denied: Value = rpc(
         &edge,
@@ -771,6 +781,15 @@ async fn a_failed_replacement_keeps_the_running_tunnel_and_a_good_one_replaces_i
         .await;
     assert!(r.error.is_none(), "{r:?}");
     assert!(edge.wait_registrations(2, LIVE).await);
+    // The first connector is retired, and the new one serves.
+    eventually(|| edge.unregistered(), "the first connector to unregister").await;
+    // Like the real Edge, the mock sends the replacement its configuration; it has none until then.
+    assert_eq!(edge.push_config(1, ANY_HOST).await.unwrap(), (1, None));
+    wait_named_ready(&w).await;
+    assert_eq!(
+        rpc(&edge, HOST, &auth, "tools/call", call).await.status(),
+        200
+    );
     g.shutdown().await;
     edge.shutdown();
 }
@@ -1175,5 +1194,121 @@ async fn a_quick_tunnel_is_resumed_once_and_never_after_the_owner_stopped_it() {
     assert_eq!(own.payload["quick"]["configured"], true, "{own:?}");
     g.shutdown().await;
     api_task.abort();
+    edge.shutdown();
+}
+
+/// A Quick Tunnel API that answers only once `release` is notified, after telling `asked` that it was called.
+async fn held_quick_api(
+    asked: Arc<tokio::sync::Notify>,
+    release: Arc<tokio::sync::Notify>,
+) -> (String, tokio::task::JoinHandle<()>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    let secret = base64::engine::general_purpose::STANDARD.encode(CONNECTOR_SECRET);
+    let body = format!(
+        r#"{{"success":true,"result":{{"id":"{TUNNEL_ID}","hostname":"held-fake-tunnel.trycloudflare.com","account_tag":"acct","secret":"{secret}"}},"errors":[]}}"#
+    );
+    let t = tokio::spawn(async move {
+        while let Ok((mut s, _)) = l.accept().await {
+            let mut buf = [0u8; 2048];
+            let _ = s.read(&mut buf).await;
+            asked.notify_one();
+            release.notified().await;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = s.write_all(resp.as_bytes()).await;
+        }
+    });
+    (url, t)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn status_and_stop_answer_during_a_slow_quick_start_and_the_stop_wins() {
+    let dir = temp_state_dir("cf-quick-slow");
+    let mut o = edge_options();
+    o.remotely_managed = false;
+    let edge = MockEdge::start(o).await;
+    let (asked, release) = (
+        Arc::new(tokio::sync::Notify::new()),
+        Arc::new(tokio::sync::Notify::new()),
+    );
+    let (api, api_task) = held_quick_api(asked.clone(), release.clone()).await;
+    let g = start_gateway(&dir, &edge, Some(api)).await;
+    let w = Client::connect(&dir, "wa", echo()).await;
+    w.register("/p").await;
+    let start = w.request(
+        "tunnel.cloudflare.quick.start",
+        json!({"acknowledge": true}),
+    );
+    let during = async {
+        asked.notified().await;
+        let prompt = Duration::from_secs(2);
+        tokio::time::timeout(prompt, w.request("tunnel.cloudflare.status", json!({})))
+            .await
+            .expect("status waits for the start");
+        tokio::time::timeout(
+            prompt,
+            w.request("tunnel.cloudflare.stop", json!({"mode": "quick"})),
+        )
+        .await
+        .expect("stop waits for the start");
+        release.notify_one();
+    };
+    let (started, ()) = tokio::join!(start, during);
+    assert_eq!(
+        started.error.expect("cancelled").code,
+        codemcp_protocol::ErrorCode::Cancelled
+    );
+    let s = w
+        .request("tunnel.cloudflare.status", json!({}))
+        .await
+        .payload;
+    assert_eq!(s["quick"], json!({"configured": false}), "{s}");
+    g.shutdown().await;
+    api_task.abort();
+    edge.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_during_a_named_configure_wins() {
+    let dir = temp_state_dir("cf-named-stop-race");
+    let edge = MockEdge::start(edge_options()).await;
+    // Nothing answers on this UDP port, so the configure waits out its whole ready wait.
+    let silent = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let mut ov = edge.edge_override();
+    ov.addrs = vec![silent.local_addr().unwrap()];
+    let o = StartOptions {
+        cloudflare: CloudflareSeams {
+            edge: Some(ov),
+            quick_service: None,
+            jwks: Some(Arc::new(|| Box::new(Static(keys().jwk.clone())))),
+            ready_wait: Some(Duration::from_secs(3)),
+        },
+        ..StartOptions::default()
+    };
+    let g = start_with(cfg(&dir), o).await.unwrap();
+    let w = Client::connect(&dir, "wa", echo()).await;
+    w.register("/p").await;
+    w.activate().await;
+    let configure = w.request("tunnel.cloudflare.configure", named_params(json!({})));
+    let stop = async {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        w.request("tunnel.cloudflare.stop", json!({"mode": "named"}))
+            .await
+    };
+    let (configured, _) = tokio::join!(configure, stop);
+    assert_eq!(
+        configured.error.expect("cancelled").code,
+        codemcp_protocol::ErrorCode::Cancelled
+    );
+    let s = w
+        .request("tunnel.cloudflare.status", json!({}))
+        .await
+        .payload;
+    assert_eq!(s["named"], json!({"configured": false}), "{s}");
+    g.shutdown().await;
     edge.shutdown();
 }

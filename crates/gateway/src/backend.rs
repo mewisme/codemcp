@@ -10,7 +10,7 @@ use crate::governance::{
 };
 use crate::hub::Hub;
 use crate::nested::{LiveEval, is_bridge_refused, parent_gone};
-use crate::pending::{Key, Kind, NewTicket, Owner, Ticket};
+use crate::pending::{Key, Kind, NewTicket, Owner, Ticket, tool_failed};
 use crate::tools::WORKSPACE_RESOURCE;
 use crate::wait::WAIT_TOOL;
 use codemcp_coordinator::State;
@@ -31,6 +31,8 @@ const CALL_DEADLINE_MS: u64 = 30_000;
 /// Backend over the hub.
 pub struct HubBackend {
     pub(crate) hub: Arc<Hub>,
+    /// What tells the ids of this run from those of an earlier one that had the same process id.
+    run: String,
     seq: AtomicU64,
     limiter: RateLimiter,
     /// The server's catalogue: what a call of an eval cell is looked up in and validated against.
@@ -42,6 +44,7 @@ impl HubBackend {
     pub fn new(hub: Arc<Hub>, registry: RegistryHandle) -> Self {
         Self {
             hub,
+            run: format!("{}-{:x}", std::process::id(), now_ms()),
             seq: AtomicU64::new(0),
             limiter: RateLimiter::default(),
             registry,
@@ -51,7 +54,7 @@ impl HubBackend {
     fn next(&self, prefix: &str) -> String {
         format!(
             "{prefix}-{}-{}",
-            std::process::id(),
+            self.run,
             self.seq.fetch_add(1, Ordering::Relaxed) + 1
         )
     }
@@ -602,7 +605,7 @@ impl HubBackend {
             workspace: lease.as_ref().and_then(|l| l.workspace_identity.clone()),
             generation: lease.map_or(0, |l| l.generation),
         };
-        if let Some(t) = tickets.same_call(&owner, &tool.name, &key) {
+        if let Some(t) = tickets.same_call(&owner, &tool.name, &key, ctx.session.as_deref()) {
             return Ok(t.pending_answer(ctx.mode));
         }
         let ticket = tickets.create(NewTicket {
@@ -646,6 +649,57 @@ impl HubBackend {
                 "the call ended unexpectedly",
             ))
         })
+    }
+
+    /// History and audit of a call refused before it reached [`Self::run_with`]; nothing of its arguments is kept. It
+    /// takes a turn of the rate limiter first, so that a flood of refusals is answered `RateLimited` and not recorded.
+    fn record_refusal(
+        &self,
+        ctx: &CallCtx,
+        tool: &ToolDef,
+        parent: Option<&str>,
+        refusal: &ProtocolError,
+    ) -> Result<(), ProtocolError> {
+        self.limiter.check(&ctx.caller, tool.category)?;
+        let telemetry_name: &str = if tool.is_dynamic() { "mcp" } else { &tool.name };
+        let span: Span = self.hub.trace.store.as_ref().map(|t| {
+            let id = t.begin(
+                codemcp_trace::BeginInfo {
+                    tool: tool.name.to_string(),
+                    category: tool.category.as_str().to_owned(),
+                    principal: ctx.caller.clone(),
+                    ingress: ctx.transport.clone(),
+                    parent_operation_id: parent.map(str::to_owned),
+                    summary: tool.name.to_string(),
+                    trace_id: parent.map(|p| format!("tr-{p}")),
+                    ..codemcp_trace::BeginInfo::default()
+                },
+                &json!({}),
+            );
+            (Arc::clone(t), id)
+        });
+        Record {
+            hub: &self.hub,
+            tool,
+            telemetry_name,
+            principal: &ctx.caller,
+            started: Instant::now(),
+            span,
+            sensitive: false,
+            args_fingerprint: String::new(),
+            parent: parent.map(str::to_owned),
+            approval: "none",
+            operation: String::new(),
+            generation: 0,
+            mode: "",
+            agent: None,
+            done: false,
+        }
+        .finish(&Err(ProtocolError::new(
+            refusal.code,
+            refusal.message.clone(),
+        )));
+        Ok(())
     }
 
     /// The one pipeline every tool call goes through. `parent` is the running `execute` whose code makes the call (the
@@ -739,13 +793,10 @@ impl HubBackend {
             self.hub.authorize(ctx, tool.category)?;
             self.limiter.check(&ctx.caller, tool.category)?;
             if tool.category.is_effectful()
-                && self.hub.ops.quiescing()
                 && !crate::governance::is_own_stop(&tool.name)
+                && let Some(e) = self.hub.ops.refusal()
             {
-                return Err(ProtocolError::new(
-                    ErrorCode::NotActive,
-                    "the workspace is being released; no new work is accepted",
-                ));
+                return Err(e);
             }
             // What is chosen by name below applies to native tools only. A dynamic tool is bound to the route it was
             // published with and goes through every gate here like any other call; without one it is refused.
@@ -832,6 +883,10 @@ impl HubBackend {
             }
             let mut env = self.bind(ctx, tool, args)?;
             env.context_filter = context;
+            // A used key can never run: refused before anybody is asked about it.
+            if let Some(key) = &env.idempotency_key {
+                self.hub.check_idempotency_key(&env.caller_id, key)?;
+            }
             if let Some(r) = &upstream {
                 if !r.bound_to(&env.workspace_identity, env.activation_generation) {
                     return Err(ProtocolError::new(
@@ -929,11 +984,6 @@ impl HubBackend {
                     },
                 );
             }
-            self.hub.ops.annotate(
-                &env.operation_id,
-                &ctx.transport,
-                &crate::operations::safe_summary(&tool.name, &env.args),
-            );
             if matches!(upstream.as_deref(), Some(Route::Composite(_))) {
                 // A composite does nothing itself: every call it makes is asked about on its own. Only a mode that
                 // refuses its most restricted target refuses it as a whole.
@@ -1012,15 +1062,12 @@ impl HubBackend {
                 ));
             }
             // The wait for approval is an await: a deactivation may have started meanwhile, and a call approved before
-            // it must not slip in after its fence went up.
+            // it must not slip in after its fence went up. Nor may one that waited into the end of the gateway.
             if tool.category.is_effectful()
-                && self.hub.ops.quiescing()
                 && !crate::governance::is_own_stop(&tool.name)
+                && let Some(e) = self.hub.ops.refusal()
             {
-                return Err(ProtocolError::new(
-                    ErrorCode::NotActive,
-                    "the workspace is being released; no new work is accepted",
-                ));
+                return Err(e);
             }
             // The same for the credential and the connection of the caller, and for what the call belongs to.
             self.hub
@@ -1107,8 +1154,17 @@ impl HubBackend {
                 fp.clone(),
             );
             let (running, bound_to) = (Arc::clone(&self.hub), env.clone());
+            let effectful = tool.category.is_effectful();
+            // Read by the journal at admission; noted only now, so that a refused call leaves nothing behind.
+            self.hub.ops.annotate(
+                &env.operation_id,
+                &ctx.transport,
+                &crate::operations::safe_summary(&tool.name, &env.args),
+            );
             let task = tokio::spawn(async move {
                 let (live, _open_call) = (live, open_call);
+                // Whether an effectful call reached the window: a later "workspace changed" does not mean nothing ran.
+                let mut reached = false;
                 let work = async { if let Some(route) = upstream {
                     let refused = Arc::clone(&hub);
                     hub.execute_upstream(env, move |env, cancel| async move {
@@ -1165,7 +1221,9 @@ impl HubBackend {
                     }
                     r
                 } else {
-                    hub.execute(env).await
+                    let (sent, r) = hub.execute_sent(env).await;
+                    reached = sent && effectful;
+                    r
                 } };
                 let r = running.until_ended(&bound_to, &stop, work).await;
                 // The runs the code of an `execute` call started end with it.
@@ -1173,8 +1231,13 @@ impl HubBackend {
                     hub.subagents.cancel_runs(&ctx_task, &g.end());
                 }
                 let sensitive = sensitive || withheld.load(Ordering::Relaxed);
-                trace_finish(&span_task, &name, started, sensitive, &r);
-                hub.telemetry.operation(&reported, category, r.as_ref().map(|_| ()).map_err(|e| e.code), started.elapsed());
+                trace_finish(&span_task, &name, started, sensitive, reached, &r);
+                hub.telemetry.operation(&reported, category, operation_result(&name, &r), started.elapsed());
+                let outcome = match &r {
+                    Ok(v) if tool_failed(&name, v) => TOOL_ERROR.to_owned(),
+                    Ok(_) => "ok".to_owned(),
+                    Err(e) => e.code.to_string(),
+                };
                 hub.audit.record(AuditEvent {
                     seq: 0,
                     at_unix_ms: now_ms(),
@@ -1185,10 +1248,7 @@ impl HubBackend {
                     generation,
                     approval,
                     mode: policy_mode,
-                    outcome: match &r {
-                        Ok(_) => "ok".to_owned(),
-                        Err(e) => e.code.to_string(),
-                    },
+                    outcome,
                     duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
                     args_fingerprint: fp,
                     agent_id: agent_audit.as_ref().map(|a| a.0.clone()),
@@ -1220,16 +1280,13 @@ impl HubBackend {
         }
         if !tool.is_dynamic()
             && let (Ok(v), Some(g)) = (&mut result, &plan_gate)
-            && self.hub.plan_sessions.take_notice(g)
+            && let Some(notice) = self.hub.plan_sessions.take_notice(g)
             && let Some(sc) = v
                 .get_mut("structuredContent")
                 .and_then(Value::as_object_mut)
         {
-            sc.insert("planMode".to_owned(), json!("expired"));
-            sc.insert(
-                "planModeNotice".to_owned(),
-                json!("Plan mode for this session ended (idle too long or ended by the owner); the usual permissions apply again."),
-            );
+            sc.insert("planMode".to_owned(), json!(notice.state()));
+            sc.insert("planModeNotice".to_owned(), json!(notice.text()));
         }
         record.finish(&result);
         result
@@ -1267,12 +1324,13 @@ impl Record<'_> {
             &self.tool.name,
             self.started,
             self.sensitive,
+            false,
             result,
         );
         self.hub.telemetry.operation(
             self.telemetry_name,
             self.tool.category.as_str(),
-            result.as_ref().map(|_| ()).map_err(|e| e.code),
+            operation_result(&self.tool.name, result),
             self.started.elapsed(),
         );
         self.hub.audit.record(AuditEvent {
@@ -1286,6 +1344,7 @@ impl Record<'_> {
             approval: self.approval,
             mode: self.mode,
             outcome: match result {
+                Ok(v) if tool_failed(&self.tool.name, v) => TOOL_ERROR.to_owned(),
                 Ok(_) => "ok".to_owned(),
                 Err(e) => e.code.to_string(),
             },
@@ -1346,19 +1405,34 @@ fn started_resource(tool: &str, result: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// The outcome of a call that returned a result in which a dynamic tool reports its own failure.
+const TOOL_ERROR: &str = "ToolError";
+
+/// How telemetry counts a call.
+fn operation_result(tool: &str, r: &Result<Value, ProtocolError>) -> Result<(), ErrorCode> {
+    match r {
+        Ok(v) if tool_failed(tool, v) => Err(ErrorCode::Internal),
+        Ok(_) => Ok(()),
+        Err(e) => Err(e.code),
+    }
+}
+
 /// Closes the trace of a call with the result exactly as the gateway returns it to the MCP layer.
 fn trace_finish(
     span: &Span,
     tool: &str,
     started: Instant,
     sensitive: bool,
+    reached: bool,
     r: &Result<Value, ProtocolError>,
 ) {
     let Some((t, id)) = span else { return };
     let (status, outcome) = match r {
+        Ok(v) if tool_failed(tool, v) => ("failed", TOOL_ERROR.to_owned()),
         Ok(_) => ("completed", "ok".to_owned()),
         Err(e) => (
             match e.code {
+                ErrorCode::WorkspaceChanged if reached => "unknown",
                 ErrorCode::ApprovalDenied
                 | ErrorCode::RateLimited
                 | ErrorCode::UntrustedWorkspace
@@ -1514,13 +1588,15 @@ impl HubBackend {
         let registry = self.registry.load();
         let tool = registry.tool(name).ok_or_else(|| bad("unknown tool"))?;
         if !parent.ctx.allows(tool.category) {
-            return Err(ProtocolError::new(
+            let refusal = ProtocolError::new(
                 ErrorCode::ApprovalDenied,
                 format!(
                     "this credential may not use {} tools",
                     tool.category.as_str()
                 ),
-            ));
+            );
+            self.record_refusal(&parent.ctx, tool, Some(&parent.operation_id), &refusal)?;
+            return Err(refusal);
         }
         // A call of a cell means the folder its `execute` runs in, unless it names another one.
         if !tool.is_dynamic()
@@ -1535,9 +1611,11 @@ impl HubBackend {
                 o.insert("rootId".to_owned(), json!(root_id));
             }
         }
-        registry
-            .validate(name, &args)
-            .map_err(|m| bad(&format!("invalid arguments: {m}")))?;
+        if let Err(m) = registry.validate(name, &args) {
+            let refusal = bad("invalid arguments");
+            self.record_refusal(&parent.ctx, tool, Some(&parent.operation_id), &refusal)?;
+            return Err(bad(&format!("invalid arguments: {m}")));
+        }
         let child = parent.child(request_id)?;
         if name == "subagent_start" {
             // A cell starts a bounded number of agents, a bounded number of them at a time; the scopes and the opt-in are
@@ -1786,14 +1864,32 @@ impl Backend for HubBackend {
             .map_err(failure)
     }
 
+    fn refused_call(
+        &self,
+        ctx: &CallCtx,
+        tool: &ToolDef,
+        code: ErrorCode,
+    ) -> Result<(), ToolFailure> {
+        let why = if code == ErrorCode::ApprovalDenied {
+            format!(
+                "this credential may not use {} tools",
+                tool.category.as_str()
+            )
+        } else {
+            "invalid arguments".to_owned()
+        };
+        self.record_refusal(ctx, tool, None, &ProtocolError::new(code, why))
+            .map_err(failure)
+    }
+
     fn request_cancelled(&self, caller: &str, session: &str, request_id: &str) {
         // The ticket first: it also makes a repeated call a new one.
         self.hub.tickets.cancel_request(caller, session, request_id);
         self.hub.calls.cancel_request(caller, session, request_id);
     }
 
-    fn tools_listed(&self, ctx: &CallCtx, fingerprint: &str, mode: codemcp_mcp::McpMode) {
-        self.hub.catalogs.listed(&ctx.caller, fingerprint, mode);
+    fn tools_listed(&self, ctx: &CallCtx, fingerprint: &str) {
+        self.hub.catalogs.listed(&ctx.caller, fingerprint);
     }
 
     fn catalog_requested(&self, caller: &str, method: &str, refused: Option<i64>) {

@@ -481,11 +481,18 @@ async fn a_clean_close_by_an_idle_holder_frees_the_slot() {
     g.shutdown().await;
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_window_that_stops_reading_is_disconnected_and_its_lease_is_released() {
+type Raw = interprocess::local_socket::tokio::Stream;
+
+/// The window `wa`, active, that reads nothing unless the caller does.
+async fn silent_holder(
+    g: &codemcp_gateway::run::Running,
+    dir: &std::path::Path,
+) -> (
+    tokio::io::BufReader<tokio::io::ReadHalf<Raw>>,
+    tokio::io::WriteHalf<Raw>,
+) {
     use tokio::io::AsyncWriteExt;
-    let (g, dir) = gateway("slow-reader").await;
-    let ep = endpoint(&dir);
+    let ep = endpoint(dir);
     let (r, mut w) = tokio::io::split(connect_raw(&ep.endpoint).await);
     let mut r = tokio::io::BufReader::new(r);
     for (method, payload) in [
@@ -518,6 +525,126 @@ async fn a_window_that_stops_reading_is_disconnected_and_its_lease_is_released()
         g.hub.lease().unwrap().state,
         codemcp_coordinator::State::Active
     );
+    (r, w)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_window_that_reads_no_answers_is_disconnected_instead_of_missing_some() {
+    use tokio::io::AsyncWriteExt;
+    let (g, dir) = gateway("full-queue").await;
+    let (mut r, mut w) = silent_holder(&g, &dir).await;
+    let asking = tokio::spawn(async move {
+        for i in 0..20_000 {
+            let id = format!("q{i}");
+            let mut e = codemcp_protocol::Envelope::request(&id, "coordinator.getState", json!({}));
+            e.window_instance_id = Some("wa".into());
+            let line = format!("{}\n", e.encode().unwrap());
+            if w.write_all(line.as_bytes()).await.is_err() {
+                break;
+            }
+        }
+        std::future::pending::<()>().await; // keeps its half open
+    });
+    eventually(
+        || g.hub.lease().unwrap().state == codemcp_coordinator::State::None,
+        "the window to be disconnected",
+    )
+    .await;
+    // Reading on until the end also lets the pipe close: Windows closes the unread ones of a process one after another,
+    // so this one would hold up those of the other tests.
+    let end = tokio::time::timeout(Duration::from_secs(10), async {
+        while let Ok(Some(_)) = codemcp_gateway::frames::read_bounded_line(&mut r).await {}
+    });
+    assert!(end.await.is_ok(), "the socket was left open");
+    asking.abort();
+    g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn folder_changes_apply_in_the_order_they_were_sent() {
+    let (g, dir) = gateway("folder-order").await;
+    let seen = Client::connect(&dir, "seen", ok_responder()).await;
+    let c = Client::connect(&dir, "wa", ok_responder()).await;
+    let update = |label: String| {
+        let folder = json!({"scheme": "file", "authority": "", "path": format!("/proj/{label}")});
+        let payload =
+            json!({"label": label, "environment": "local", "editor": "test", "folders": [folder]});
+        c.request("workspace.update", payload)
+    };
+    for i in 0..100 {
+        let (a, b) = tokio::join!(update(format!("old{i}")), update(format!("new{i}")));
+        assert!(a.error.is_none() && b.error.is_none());
+        let state = seen.request("coordinator.getState", json!({})).await;
+        let label = &state.payload["windows"][0]["label"];
+        assert_eq!(label, &json!(format!("new{i}")));
+    }
+    c.close();
+    g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_folder_change_just_before_the_end_of_the_connection_leaves_no_window_behind() {
+    use tokio::io::AsyncWriteExt;
+    let (g, dir) = gateway("folder-close").await;
+    let ep = endpoint(&dir);
+    for i in 0..30 {
+        let window = format!("w{i}");
+        let mut s = connect_raw(&ep.endpoint).await;
+        for (method, payload) in [
+            (
+                "auth",
+                json!({"token": ep.token, "componentVersion": ep.version, "protocolVersion": 1, "editor": "test"}),
+            ),
+            (
+                "workspace.update",
+                json!({"label": window, "environment": "local", "editor": "test", "folders": []}),
+            ),
+        ] {
+            let mut e = codemcp_protocol::Envelope::request(method, method, payload);
+            e.window_instance_id = Some(window.clone());
+            s.write_all(format!("{}\n", e.encode().unwrap()).as_bytes())
+                .await
+                .unwrap();
+        }
+        s.flush().await.unwrap();
+        drop(s);
+    }
+    // An id can connect again only when its connection has ended.
+    let mut again = Vec::new();
+    for i in 0..30 {
+        let window = format!("w{i}");
+        for _ in 0..400 {
+            if let Ok(c) = Client::connect_with(&dir, &window, ok_responder(), None, None).await {
+                again.push(c);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert_eq!(again.len(), i + 1, "{window} is still connected");
+    }
+    let state = again[0].request("coordinator.getState", json!({})).await;
+    assert_eq!(state.payload["windows"], json!([]));
+    g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_shown_environment_does_not_change_the_workspace_identity() {
+    let (g, dir) = gateway("environment").await;
+    let c = Client::connect(&dir, "wa", ok_responder()).await;
+    let plain = c.register("/proj/a").await["workspaceIdentity"].clone();
+    let named = json!({"label": "wa", "environment": "local", "environmentName": "wsl", "editor": "test", "folders": [{"scheme": "file", "authority": "", "path": "/proj/a"}]});
+    let named = c.request("workspace.update", named).await;
+    assert_eq!(named.payload["workspaceIdentity"], plain);
+    let state = c.request("coordinator.getState", json!({})).await;
+    assert_eq!(state.payload["windows"][0]["environment"], "wsl");
+    c.close();
+    g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_window_that_stops_reading_is_disconnected_and_its_lease_is_released() {
+    let (g, dir) = gateway("slow-reader").await;
+    let (mut r, _w) = silent_holder(&g, &dir).await;
     // From here on the window reads nothing, while events keep coming.
     for _ in 0..400 {
         if g.hub.lease().unwrap().state == codemcp_coordinator::State::None {
@@ -737,6 +864,12 @@ async fn an_abandoned_local_operation_is_settled_and_does_not_block_the_workspac
     assert_eq!(r.unwrap_err().code, ErrorCode::DeadlineExceeded);
     // the journal entry was finished: an effect in a browser is not an unknown write to the project
     assert_eq!(g.hub.open_effectful(g1 as i64), 0);
+    // ...but nobody knows what it did before it was abandoned
+    let shown = a
+        .request("operations.get", json!({"id": "op-local-hang"}))
+        .await;
+    assert_eq!(shown.payload["operation"]["state"], "unknown", "{shown:?}");
+    assert_eq!(shown.payload["operation"]["blocking"], false);
     assert_eq!(b.activate().await.payload["result"], "completed");
     g.shutdown().await;
 }
@@ -818,7 +951,13 @@ async fn a_handoff_that_waited_when_the_gateway_ended_is_still_bounded_by_the_de
     }
     let second = start(config).await.unwrap();
     let a = Client::connect(&dir, "wa", ok_responder()).await;
-    assert_eq!(a.register("/proj/a").await["resumedHolder"], true);
+    let back = a.register("/proj/a").await;
+    assert_eq!(
+        back["resumedHolder"],
+        true,
+        "{:?}",
+        second.hub.lease().unwrap()
+    );
     eventually(
         || second.hub.lease().unwrap().state == codemcp_coordinator::State::Blocked,
         "the handoff to end at its deadline",

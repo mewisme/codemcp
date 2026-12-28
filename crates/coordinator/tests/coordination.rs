@@ -404,7 +404,27 @@ fn newer_schema_is_refused() {
         .unwrap()
         .pragma_update(None, "user_version", 99)
         .unwrap();
-    assert!(matches!(Coordinator::open(&db), Err(CoordError::Storage(m)) if m.contains("newer")));
+    assert!(matches!(
+        Coordinator::open(&db),
+        Err(CoordError::SchemaNewer(99))
+    ));
+}
+
+#[test]
+fn a_database_that_lost_its_lease_row_works_again_and_reuses_no_generation() {
+    let db = tmp("no-lease").join("c.db");
+    let g = {
+        let mut c = Coordinator::open(&db).unwrap();
+        c.register_window(win("A", Some("w"))).unwrap();
+        grant(c.activate("A").unwrap())
+    };
+    rusqlite::Connection::open(&db)
+        .unwrap()
+        .execute("DELETE FROM lease", [])
+        .unwrap();
+    let mut c = Coordinator::open(&db).unwrap();
+    c.register_window(win("B", Some("w"))).unwrap();
+    assert!(grant(c.activate("B").unwrap()) > g);
 }
 
 #[test]
@@ -983,4 +1003,58 @@ fn a_percent_sign_is_part_of_the_folder_name() {
     }
     // Identities name stores on disk, so the one of an ordinary path must not move.
     assert_eq!(id("/home/u/Proj"), "ws1:342f95cc16aa1fadb0a8d553e7f32c8d");
+}
+
+#[test]
+fn an_idempotency_key_stays_refused_however_many_calls_follow() {
+    let mut c = two_windows("idem-busy");
+    let g = grant(c.activate("A").unwrap());
+    let a = adm("A", "ws-a", g);
+    c.begin_operation_as(
+        &a,
+        "o1",
+        Category::Write,
+        "write_file",
+        &meta("alice", "k1"),
+    )
+    .unwrap();
+    c.finish_operation("o1", Outcome::Completed).unwrap();
+    for i in 0..2100 {
+        let id = format!("later-{i}");
+        c.begin_operation(&a, &id, Category::Read, "read_file")
+            .unwrap();
+        c.finish_operation(&id, Outcome::Completed).unwrap();
+    }
+    assert_eq!(
+        denied(c.begin_operation_as(
+            &a,
+            "o2",
+            Category::Write,
+            "write_file",
+            &meta("alice", "k1")
+        )),
+        Denied::Replayed("completed".into())
+    );
+}
+
+#[test]
+fn work_outside_the_workspace_does_not_block_it_after_a_restart() {
+    let db = tmp("external-restart").join("c.db");
+    {
+        let mut c = Coordinator::open(&db).unwrap();
+        c.register_window(win("A", Some("ws-a"))).unwrap();
+        let g = grant(c.activate("A").unwrap());
+        let a = adm("A", "ws-a", g);
+        let outside = OpMeta {
+            external: true,
+            ..OpMeta::default()
+        };
+        c.begin_operation_as(&a, "out", Category::Execute, "browser_act", &outside)
+            .unwrap();
+        c.begin_operation(&a, "in", Category::Write, "write_file")
+            .unwrap();
+    }
+    let mut c = Coordinator::open(&db).unwrap();
+    assert_eq!(c.get_operation("out").unwrap().unwrap().state, "uncertain");
+    assert_eq!(c.get_operation("in").unwrap().unwrap().state, "unknown");
 }

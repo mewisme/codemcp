@@ -101,14 +101,14 @@ async fn without_a_record_only_a_used_remote_connection_is_reported() {
 async fn a_mode_switch_makes_a_listed_client_stale_until_it_lists_again() {
     let h = start(temp_state_dir("catalog-switch")).await;
     set_mode(&h, "direct").await;
-    let modern = h.ingress_as("oauth:abc", "oauth").await;
+    let modern = h.ingress_as("remote:abc", "oauth").await;
     let legacy = h.local_mcp().init().await;
     modern.request("tools/list", json!({})).await;
     legacy.request("tools/list", json!({})).await;
     assert!(stale(&h).await.is_empty());
 
     set_mode(&h, "code").await;
-    assert_eq!(stale_principals(&h).await, ["local-token", "oauth:abc"]);
+    assert_eq!(stale_principals(&h).await, ["local-token", "remote:abc"]);
     // The legacy session keeps the direct list it started with, so listing on it changes nothing.
     legacy.request("tools/list", json!({})).await;
     modern.request("tools/list", json!({})).await;
@@ -127,7 +127,7 @@ async fn a_dismissed_client_is_reported_again_for_a_newer_catalog() {
     let dir = temp_state_dir("catalog-dismiss");
     std::fs::write(
         state_file(&dir),
-        json!({"oauth:abc": {"fingerprint": "old", "mode": "direct", "listedMs": 1}}).to_string(),
+        json!({"remote:abc": {"fingerprint": "old", "mode": "direct", "listedMs": 1}}).to_string(),
     )
     .unwrap();
     let h = start(dir).await;
@@ -136,7 +136,7 @@ async fn a_dismissed_client_is_reported_again_for_a_newer_catalog() {
     let status = h
         .ipc(
             "mcp.client.dismiss",
-            json!({"principal": "oauth:abc", "fingerprint": first["fingerprint"]}),
+            json!({"principal": "remote:abc", "fingerprint": first["fingerprint"]}),
         )
         .await;
     assert_eq!(status["clients"], json!([]));
@@ -152,17 +152,67 @@ async fn a_dismissed_client_is_reported_again_for_a_newer_catalog() {
 async fn a_revoked_principal_is_dropped() {
     let h = start(temp_state_dir("catalog-revoke")).await;
     set_mode(&h, "direct").await;
-    h.ingress_as("oauth:abc", "oauth")
+    h.ingress_as("remote:abc", "oauth")
         .await
         .request("tools/list", json!({}))
         .await;
     set_mode(&h, "code").await;
-    assert_eq!(stale_principals(&h).await, ["oauth:abc"]);
+    assert_eq!(stale_principals(&h).await, ["remote:abc"]);
 
-    h.running.hub.on_principal_revoked("oauth:abc");
+    h.running.hub.on_principal_revoked("remote:abc");
     assert!(stale(&h).await.is_empty());
     let saved = std::fs::read_to_string(state_file(&h.dir)).unwrap();
-    assert!(!saved.contains("oauth:abc"), "{saved}");
+    assert!(!saved.contains("remote:abc"), "{saved}");
+    h.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_whose_connection_is_gone_is_not_reported() {
+    let h = start(temp_state_dir("catalog-gone")).await;
+    set_mode(&h, "direct").await;
+    // No Cloudflare tunnel is set up and OAuth does not run.
+    let gone = [
+        (
+            "access:alice",
+            "cloudflare-named",
+            "Cloudflare Access client",
+        ),
+        (
+            "quick-tunnel",
+            "cloudflare-quick",
+            "Cloudflare Quick Tunnel",
+        ),
+        ("oauth:abc", "oauth", "OAuth client"),
+    ];
+    for (principal, transport, label) in gone {
+        h.ingress_as(principal, transport)
+            .await
+            .request("tools/list", json!({}))
+            .await;
+        assert_eq!(contact(&h, principal).await["label"], label);
+    }
+    set_mode(&h, "code").await;
+    assert!(stale(&h).await.is_empty());
+    h.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn listing_again_does_not_write_the_file() {
+    let h = start(temp_state_dir("catalog-rewrite")).await;
+    set_mode(&h, "direct").await;
+    let m = h.local_mcp();
+    m.request("tools/list", json!({})).await;
+    // Whatever is written now would replace this.
+    std::fs::write(state_file(&h.dir), "untouched").unwrap();
+    m.request("tools/list", json!({})).await;
+    assert_eq!(
+        std::fs::read_to_string(state_file(&h.dir)).unwrap(),
+        "untouched"
+    );
+    set_mode(&h, "code").await;
+    m.request("tools/list", json!({})).await;
+    let saved: Value = serde_json::from_slice(&std::fs::read(state_file(&h.dir)).unwrap()).unwrap();
+    assert!(saved["local-token"]["fingerprint"].is_string(), "{saved}");
     h.shutdown().await;
 }
 
@@ -205,21 +255,21 @@ async fn the_status_tells_a_client_that_only_connected_from_one_that_fetched_the
     let dir = temp_state_dir("catalog-contact");
     std::fs::write(
         state_file(&dir),
-        json!({"oauth:abc": {"fingerprint": "old", "mode": "code", "listedMs": 1}}).to_string(),
+        json!({"remote:abc": {"fingerprint": "old", "mode": "code", "listedMs": 1}}).to_string(),
     )
     .unwrap();
     let h = start(dir).await;
     assert_eq!(
-        contact(&h, "oauth:abc").await,
+        contact(&h, "remote:abc").await,
         Value::Null,
         "not heard of yet"
     );
 
     // What a connector sends whose session ended with the previous gateway.
-    let mut gone = h.ingress_as("oauth:abc", "oauth").await;
+    let mut gone = h.ingress_as("remote:abc", "oauth").await;
     gone.session = Some("gone".into());
     gone.request("tools/list", json!({})).await;
-    let c = contact(&h, "oauth:abc").await;
+    let c = contact(&h, "remote:abc").await;
     assert_eq!(
         (&c["refused"]["method"], &c["refused"]["code"]),
         (&json!("tools/list"), &json!(-32001)),
@@ -228,19 +278,19 @@ async fn the_status_tells_a_client_that_only_connected_from_one_that_fetched_the
     assert_eq!(c["listMs"], Value::Null);
 
     // Connecting again and reading the instructions fetches no tools, so the client is still reported.
-    let modern = h.ingress_as("oauth:abc", "oauth").await;
+    let modern = h.ingress_as("remote:abc", "oauth").await;
     modern.request("server/discover", json!({})).await;
-    let fresh = h.ingress_as("oauth:abc", "oauth").await.init().await;
-    let c = contact(&h, "oauth:abc").await;
+    let fresh = h.ingress_as("remote:abc", "oauth").await.init().await;
+    let c = contact(&h, "remote:abc").await;
     assert!(
         c["discoverMs"].is_u64() && c["initializeMs"].is_u64(),
         "{c}"
     );
     assert_eq!(c["listMs"], Value::Null);
-    assert_eq!(stale_principals(&h).await, ["oauth:abc"]);
+    assert_eq!(stale_principals(&h).await, ["remote:abc"]);
 
     fresh.request("tools/list", json!({})).await;
-    assert!(contact(&h, "oauth:abc").await["listMs"].is_u64());
+    assert!(contact(&h, "remote:abc").await["listMs"].is_u64());
     assert!(stale(&h).await.is_empty());
     h.shutdown().await;
 }

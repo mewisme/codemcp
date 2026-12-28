@@ -420,6 +420,38 @@ async fn nothing_new_is_admitted_while_the_workspace_is_being_emptied() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ending_the_gateway_refuses_new_work_first_and_waits_only_briefly_for_the_rest() {
+    let (g, dir, _w, _h) = rig("ops-ending", vec![]).await;
+    let m = mcp(&dir);
+    let (_finish, open) = open_call(&g.hub, "op-open", "browser_open").await;
+    let begun = std::time::Instant::now();
+    let ending = tokio::spawn(g.shutdown_within(codemcp_gateway::run::PARENT_GONE));
+    eventually(
+        || !dir.join("endpoint.json").exists(),
+        "the endpoint file to go",
+    )
+    .await;
+    let r = call(&m, "write_file", json!({"path": "a.txt", "content": "x"})).await;
+    assert_eq!(code(&r), "TransportUnavailable", "{r}");
+    ending.await.unwrap();
+    assert!(
+        begun.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        begun.elapsed()
+    );
+    open.abort();
+    let db = rusqlite::Connection::open(dir.join("coordinator.db")).unwrap();
+    let written: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM operations WHERE tool='write_file'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(written, 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn lists_are_paged_filtered_and_carry_no_arguments() {
     let many: Vec<Value> = (0..7)
         .map(|i| process(&format!("proc-{i}"), "alice", "op-p"))

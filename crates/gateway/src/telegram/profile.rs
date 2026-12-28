@@ -25,29 +25,28 @@ impl TelegramManager {
             self.surface_dirty.notified().await;
             // Several changes arrive together (a pairing approval touches the account, the policy and the state).
             tokio::time::sleep(Duration::from_millis(300)).await;
-            self.sync_surface(false).await;
+            self.sync_surface().await;
         }
     }
 
-    /// Brings Telegram in line with the current accounts, permissions and language. `force` repeats work that
-    /// was already done. Returns whether every call succeeded.
-    pub(crate) async fn sync_surface(&self, force: bool) -> bool {
-        let Some(store) = self.store.clone() else {
-            return false;
+    /// Brings Telegram in line with the current accounts, permissions and language. What was already pushed is not
+    /// sent again; what failed is tried at the next change.
+    async fn sync_surface(&self) {
+        let Some(store) = self.store.get().cloned() else {
+            return;
         };
         let (client, bot_id) = {
             let g = self.lock();
             (g.client.clone(), g.bot.as_ref().map(|b| b.id))
         };
         let (Some(client), Some(bot_id)) = (client, bot_id) else {
-            return false;
+            return;
         };
         let vi = format::is_vi(self.lang(None).as_deref());
-        let mut ok = true;
 
         // Profile texts and the commands of people who are not paired.
         let profile_sig = signature(&(bot_id, vi));
-        if force || self.lock().profile_sig != Some(profile_sig) {
+        if self.lock().profile_sig != Some(profile_sig) {
             let default_commands = vec![
                 BotCommand {
                     command: "start".to_owned(),
@@ -71,14 +70,12 @@ impl TelegramManager {
             ];
             if results.iter().all(Result::is_ok) {
                 self.lock().profile_sig = Some(profile_sig);
-            } else {
-                ok = false;
             }
         }
 
         // One list per paired chat, limited to what that account may use.
         let (Ok(accounts), Ok(global)) = (store.accounts(bot_id), store.features()) else {
-            return false;
+            return;
         };
         let mut live_chats = Vec::new();
         for a in &accounts {
@@ -103,7 +100,7 @@ impl TelegramManager {
                     .as_ref()
                     .map(|d| d.iter().map(|c| c.command.clone()).collect::<Vec<_>>()),
             ));
-            if !force && self.lock().surface.get(&a.chat_id) == Some(&sig) {
+            if self.lock().surface.get(&a.chat_id) == Some(&sig) {
                 continue;
             }
             let res = match &desired {
@@ -122,11 +119,8 @@ impl TelegramManager {
                         .await
                 }
             };
-            match res {
-                Ok(()) => {
-                    self.lock().surface.insert(a.chat_id, sig);
-                }
-                Err(_) => ok = false,
+            if res.is_ok() {
+                self.lock().surface.insert(a.chat_id, sig);
             }
         }
 
@@ -144,15 +138,7 @@ impl TelegramManager {
                 .await;
             if res.is_ok() {
                 self.lock().surface.remove(&chat);
-            } else {
-                ok = false;
             }
         }
-        ok
-    }
-
-    /// `telegram.commands.sync`: repeats the whole push on request.
-    pub(crate) async fn commands_sync(&self) -> serde_json::Value {
-        serde_json::json!({"ok": self.sync_surface(true).await})
     }
 }

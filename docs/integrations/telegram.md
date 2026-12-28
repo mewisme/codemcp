@@ -115,9 +115,9 @@ Events come from the gateway's own state: an approval is waiting, a tool call fa
 
 With **batched** delivery the events of a minute arrive as one message: one line per event, at most 20 lines, then how many more there were. Security notices are never batched.
 
-A failed tool call names the tool and its error code at every level. At **Standard** and **Detailed** it also gives one safe line about what ran (the program name for a command, never its arguments) and the start of the error message, masked when it was recorded. New accounts start at **Standard**.
+A failed tool call names the tool and its error code at every level. What ran and why it failed belong to the call history: only an account that has *Call history* also gets, at **Standard** and **Detailed**, one safe line about what ran (the program name for a command, never its arguments) and the start of the error message, masked when it was recorded. New accounts start at **Standard**.
 
-Delivery status is honest: **queued**, **accepted by Telegram** (the API accepted it), **failed** (for example the user blocked the bot), or **unknown** (the request timed out; it is never re-sent automatically). CodeMCP cannot know that a person read a message.
+Delivery status is honest: **queued**, **accepted by Telegram** (the API accepted it), **failed** (for example the user blocked the bot), or **unknown** (the request timed out or the connection broke before Telegram answered; it is never re-sent automatically). CodeMCP cannot know that a person read a message.
 
 ## Activity
 
@@ -135,6 +135,7 @@ Delivery status is honest: **queued**, **accepted by Telegram** (the API accepte
 
 | Symptom | Likely cause | What to do |
 | --- | --- | --- |
+| `Unavailable`, private storage cannot be used | `telegram.db` in the [state directory](../reference/storage.md) is locked, damaged, a link, or written by a newer CodeMCP; the page says which | A locked file is tried again by itself. For a newer version, update CodeMCP. For a damaged file, quit VS Code, move `telegram.db`, `telegram.db-wal` and `telegram.db-shm` elsewhere, and pair your accounts again |
 | Status stays `Needs token` after a restart | The token lives in SecretStorage and is sent again when VS Code links to the gateway | Reload the window; if it persists, set the token again |
 | `Conflict: webhook active` | Another tool set a webhook on this bot | Use **Remove webhook**, or use a different bot |
 | `Conflict` without a webhook | Another program is polling the same bot | Stop it; only one poller per bot is possible |

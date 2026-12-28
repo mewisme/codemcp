@@ -298,8 +298,11 @@ impl Hub {
         let (now, next) = self.requested(p)?;
         let f = self.auth_facts().await;
         let mut warnings = Vec::new();
-        let named_oauth = f.named.as_ref().is_some_and(|(_, m)| m == "oauth");
-        if next.oauth && !now.oauth && f.oauth_automatic && !named_oauth {
+        let named_host = match self.oauth_manager() {
+            Some(o) => o.planned_named_host().await,
+            None => None,
+        };
+        if next.oauth && !now.oauth && f.oauth_automatic && named_host.is_none() {
             warnings.push(issue("starts_quick_tunnel", json!({})));
         }
         let lost = self.grants_lost(now, next).await;
@@ -311,8 +314,8 @@ impl Hub {
         predicted.oauth_enabled = next.oauth;
         if next.oauth && !now.oauth {
             // The origin will run where the plan puts it: on the Named Tunnel in OAuth mode, else on its own address.
-            if let Some((host, _)) = predicted.named.as_ref().filter(|_| named_oauth) {
-                predicted.oauth_host = Some(host.clone());
+            if let Some(host) = named_host {
+                predicted.oauth_host = Some(host);
                 predicted.oauth_ingress = Some("named".to_owned());
             } else {
                 predicted.oauth_host = Some(String::new());

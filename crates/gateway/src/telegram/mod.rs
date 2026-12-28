@@ -23,6 +23,7 @@ mod ui;
 pub(crate) use approvals::{ApprovalNotice, RebindNotice};
 
 use crate::hub::Hub;
+use crate::operations::Refusal;
 use codemcp_telegram::api::{ApiError, Client, ParseMode};
 use codemcp_telegram::format;
 use codemcp_telegram::ingress::{Command, Identity as TgIdentity, Inbound};
@@ -30,12 +31,14 @@ use codemcp_telegram::poller::{
     Cursor, CursorError, Handler, HandlerOutcome, Poller, PollerConfig, PollerHandle, PollerState,
     Position,
 };
-use codemcp_telegram::store::{AccountStatus, DecisionMessage, Identity, Store, SubmitOutcome};
+use codemcp_telegram::store::{
+    AccountStatus, DecisionMessage, Identity, Store, StoreError, SubmitOutcome,
+};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::Duration;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
@@ -124,8 +127,13 @@ pub(crate) enum Target {
 /// A change the bot can make beyond stopping work, each behind its own capability and a confirmation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Control {
-    /// Release the active workspace; with `stop`, stop the work that can be stopped first.
-    Release { stop: bool },
+    /// Release the workspace that was active, as activation `generation`, when the button was made; with `stop`, stop
+    /// the work that can be stopped first.
+    Release {
+        stop: bool,
+        generation: i64,
+        name: String,
+    },
     /// Make the workspace of another open window the active one.
     Activate { window: String, name: String },
     /// Probe the chosen browser backend.
@@ -181,6 +189,10 @@ pub(crate) struct Inner {
     /// The bot's configured message language (`en`/`vi`), mirrored from the store.
     pub language: Option<String>,
     pub token: Option<String>,
+    /// Raised whenever the token is replaced or removed. What was asked with an earlier one no longer counts.
+    epoch: u64,
+    /// Why the private storage is not open.
+    pub storage_reason: Option<&'static str>,
     pub client: Option<Client>,
     pub bot: Option<Bot>,
     pub state: &'static str,
@@ -218,13 +230,14 @@ pub(crate) struct Inner {
 /// The Telegram integration of one gateway.
 pub struct TelegramManager {
     pub(crate) hub: Weak<Hub>,
-    pub(crate) store: Option<Arc<Store>>,
+    /// Set once the private storage could be opened.
+    pub(crate) store: OnceLock<Arc<Store>>,
+    db: PathBuf,
     pub(crate) seams: TelegramSeams,
     /// When the manager (so the gateway) started, in Unix milliseconds.
     pub(crate) started_ms: i64,
     pub(crate) inner: Mutex<Inner>,
     poller: PollerHandle,
-    wake: Notify,
     /// Wakes the task that pushes command lists and profile texts to Telegram.
     pub(crate) surface_dirty: Notify,
     reconcile_lock: tokio::sync::Mutex<()>,
@@ -274,35 +287,76 @@ fn to_store_identity(i: &TgIdentity) -> Identity {
     }
 }
 
+/// The code the status gives for a private storage that could not be opened.
+fn storage_reason(e: &StoreError) -> &'static str {
+    match e {
+        StoreError::Corrupt | StoreError::Invalid => "corrupt",
+        StoreError::UnsupportedVersion(_) => "newer_version",
+        StoreError::UnsafePath(_) => "unsafe_path",
+        StoreError::Io(_) => "io",
+        _ => "database",
+    }
+}
+
 impl TelegramManager {
     /// Opens the store (a failure leaves the integration unavailable, never the gateway).
     pub fn open(hub: Weak<Hub>, state_dir: &Path, seams: TelegramSeams) -> Arc<Self> {
-        let store = Store::open(&state_dir.join("telegram.db"))
-            .ok()
-            .map(Arc::new);
-        let mut first = Inner {
-            state: "disabled",
-            ..Inner::default()
-        };
-        if let Some(s) = &store {
-            let _ = s.recover_outbox();
-            first.language = s.settings().ok().and_then(|x| x.language);
-            // Read before anything can be sent, so it holds only what an earlier run left open.
-            first.leftovers = s.open_decisions().unwrap_or_default();
-        }
-        Arc::new(Self {
+        let db = state_dir.join("telegram.db");
+        let opened = Store::open(&db);
+        let me = Arc::new(Self {
             hub,
-            store,
+            store: OnceLock::new(),
+            db,
             seams,
             started_ms: now_ms(),
-            inner: Mutex::new(first),
+            inner: Mutex::new(Inner {
+                state: "disabled",
+                ..Inner::default()
+            }),
             poller: PollerHandle::new(),
-            wake: Notify::new(),
             surface_dirty: Notify::new(),
             reconcile_lock: tokio::sync::Mutex::new(()),
             rev: AtomicU64::new(1),
             tasks: Mutex::new(Vec::new()),
-        })
+        });
+        me.adopt_store(opened);
+        me
+    }
+
+    /// Takes the opened storage into use, or notes why there is none. Returns whether either is new.
+    fn adopt_store(&self, opened: Result<Store, StoreError>) -> bool {
+        let store = match opened {
+            Ok(s) => s,
+            Err(e) => {
+                let reason = storage_reason(&e);
+                return self.lock().storage_reason.replace(reason) != Some(reason);
+            }
+        };
+        let _ = store.recover_outbox();
+        {
+            let mut g = self.lock();
+            g.storage_reason = None;
+            g.language = store.settings().ok().and_then(|x| x.language);
+            // Read before anything can be sent, so it holds only what an earlier run left open.
+            g.leftovers = store.open_decisions().unwrap_or_default();
+        }
+        self.store.set(Arc::new(store)).is_ok()
+    }
+
+    /// Tries again to open a storage that was busy or could not be read. A damaged, newer or unsafe one stays closed:
+    /// only a person can change that. The caller holds `reconcile_lock`.
+    async fn reopen_store(&self) {
+        if !matches!(self.lock().storage_reason, Some("io" | "database")) {
+            return;
+        }
+        let db = self.db.clone();
+        // It may wait seconds for another program to let go of the file.
+        let Ok(opened) = tokio::task::spawn_blocking(move || Store::open(&db)).await else {
+            return;
+        };
+        if self.adopt_store(opened) {
+            self.changed();
+        }
     }
 
     /// The language of the bot's own messages: the one configured in VS Code, else (never set) the language
@@ -334,12 +388,12 @@ impl TelegramManager {
         let tick = Duration::from_millis(self.seams.supervise_ms.unwrap_or(10_000));
         let me = Arc::clone(self);
         t.push(tokio::spawn(async move {
+            // Failed attempts in a row; each one doubles the wait, up to eight ticks.
+            let mut failures = 0u32;
             loop {
                 me.reconcile().await;
-                tokio::select! {
-                    () = me.wake.notified() => {}
-                    () = tokio::time::sleep(tick) => {}
-                }
+                failures = if me.attempt_failed() { failures + 1 } else { 0 };
+                tokio::time::sleep(tick * (1 << failures.saturating_sub(1).min(3))).await;
             }
         }));
         let me = Arc::clone(self);
@@ -374,7 +428,7 @@ impl TelegramManager {
         };
         let pending = self
             .store
-            .as_ref()
+            .get()
             .and_then(|s| s.pending_requests(now_ms()).ok())
             .map_or(0, |p| p.len());
         let review = hub.telegram_review_window();
@@ -393,8 +447,54 @@ impl TelegramManager {
         }
     }
 
-    fn set_state(&self, state: &'static str, err: Option<&'static str>) {
+    /// Whether the token is still the one of `epoch`.
+    fn current(&self, epoch: u64) -> bool {
+        self.lock().epoch == epoch
+    }
+
+    /// Replaces or removes the token and forgets everything learned with the one before. The poller of the old token
+    /// is stopped by the caller afterwards: nothing starts it again for an earlier epoch.
+    fn replace_token(&self, token: Option<String>) {
         let mut g = self.lock();
+        g.epoch += 1;
+        g.token = token;
+        g.client = None;
+        g.bot = None;
+        g.live = None;
+        g.auth_failed = false;
+        g.webhook_active = false;
+        g.last_error = None;
+    }
+
+    /// Notes that Telegram rejected the token of `epoch`. False when that is not the token any more.
+    fn token_rejected(&self, epoch: u64) -> bool {
+        {
+            let mut g = self.lock();
+            if g.epoch != epoch {
+                return false;
+            }
+            g.auth_failed = true;
+        }
+        self.set_state(epoch, "auth_failed", Some("unauthorized"));
+        true
+    }
+
+    /// Whether the last attempt to bring the bot up failed, so that only another attempt can change that.
+    fn attempt_failed(&self) -> bool {
+        self.store.get().is_none()
+            || (!self.poller.is_running()
+                && matches!(
+                    self.lock().state,
+                    "conflict" | "reconnecting" | "unavailable"
+                ))
+    }
+
+    /// Publishes a state found with the token of `epoch`; one of an earlier token is dropped.
+    fn set_state(&self, epoch: u64, state: &'static str, err: Option<&'static str>) {
+        let mut g = self.lock();
+        if g.epoch != epoch {
+            return;
+        }
         let changed = g.state != state || g.last_error != err;
         g.state = state;
         g.last_error = err;
@@ -410,15 +510,24 @@ impl TelegramManager {
     /// Brings the runtime in line with the persisted switches and the credential in memory.
     pub(crate) async fn reconcile(self: &Arc<Self>) {
         let _serial = self.reconcile_lock.lock().await;
-        let Some(store) = self.store.clone() else {
+        if self.store.get().is_none() {
+            self.reopen_store().await;
+        }
+        let Some(store) = self.store.get().cloned() else {
             return;
         };
         let Ok(settings) = store.settings() else {
             return;
         };
-        let (token, auth_failed) = {
+        let (token, client, auth_failed, epoch, first_try) = {
             let g = self.lock();
-            (g.token.clone(), g.auth_failed)
+            (
+                g.token.clone(),
+                g.client.clone(),
+                g.auth_failed,
+                g.epoch,
+                g.last_error.is_none(),
+            )
         };
         let Some(token) = token.filter(|_| settings.enabled) else {
             self.poller.stop().await;
@@ -431,38 +540,39 @@ impl TelegramManager {
                 "disabled"
             };
             drop(g);
-            self.set_state(state, None);
+            self.set_state(epoch, state, None);
             return;
         };
         if auth_failed {
+            // Switching the bot off and on does not make the token good again.
+            self.set_state(epoch, "auth_failed", Some("unauthorized"));
             return;
         }
         if self.poller.is_running() {
             return;
         }
-        let client = {
-            let existing = self.lock().client.clone();
-            match existing {
-                Some(c) => c,
-                None => match self.client_for(&token) {
-                    Ok(c) => c,
-                    Err(_) => {
-                        self.set_state("unavailable", Some("server"));
-                        return;
-                    }
-                },
-            }
+        let client = match client {
+            Some(c) => c,
+            None => match self.client_for(&token) {
+                Ok(c) => c,
+                Err(_) => {
+                    self.set_state(epoch, "unavailable", Some("server"));
+                    return;
+                }
+            },
         };
-        self.set_state("starting", None);
+        // A failure stays on screen until an attempt ends differently.
+        if first_try {
+            self.set_state(epoch, "starting", None);
+        }
         let me = match client.get_me().await {
             Ok(u) => u,
             Err(ApiError::Unauthorized) => {
-                self.lock().auth_failed = true;
-                self.set_state("auth_failed", Some("unauthorized"));
+                self.token_rejected(epoch);
                 return;
             }
             Err(e) => {
-                self.set_state("reconnecting", Some(e.safe_code()));
+                self.set_state(epoch, "reconnecting", Some(e.safe_code()));
                 return;
             }
         };
@@ -479,7 +589,10 @@ impl TelegramManager {
             name,
         };
         if bot.username.is_empty() {
-            self.set_state("unavailable", Some("bad_request"));
+            self.set_state(epoch, "unavailable", Some("bad_request"));
+            return;
+        }
+        if !self.current(epoch) {
             return;
         }
         self.adopt_bot(&store, &bot);
@@ -488,15 +601,19 @@ impl TelegramManager {
             let (me, client, bot_id) = (Arc::clone(self), client.clone(), bot.id);
             tokio::spawn(async move { me.close_leftovers(client, bot_id, leftovers).await });
         }
-        match client.get_webhook_info().await {
+        let webhook = client.get_webhook_info().await;
+        if !self.current(epoch) {
+            return;
+        }
+        match webhook {
             Ok(w) if w.is_active() => {
                 self.lock().webhook_active = true;
-                self.set_state("conflict", Some("webhook_active"));
+                self.set_state(epoch, "conflict", Some("webhook_active"));
                 return;
             }
             Ok(_) => self.lock().webhook_active = false,
             Err(e) => {
-                self.set_state("reconnecting", Some(e.safe_code()));
+                self.set_state(epoch, "reconnecting", Some(e.safe_code()));
                 return;
             }
         }
@@ -514,14 +631,19 @@ impl TelegramManager {
             bot_id: bot.id,
         });
         let handler = Arc::new(Ingest(Arc::clone(self)));
-        {
+        let started = {
+            // Under one lock: whoever replaces the token afterwards finds this poller running and stops it.
             let mut g = self.lock();
+            if g.epoch != epoch {
+                return;
+            }
             g.client = Some(client.clone());
             g.bot = Some(bot);
-        }
-        if let Ok(rx) = self.poller.start(Poller::new(cfg), client, cursor, handler) {
+            self.poller.start(Poller::new(cfg), client, cursor, handler)
+        };
+        if let Ok(rx) = started {
             let me = Arc::clone(self);
-            tokio::spawn(async move { me.follow_poller(rx).await });
+            tokio::spawn(async move { me.follow_poller(epoch, rx).await });
         }
         self.changed();
     }
@@ -544,28 +666,33 @@ impl TelegramManager {
         let _ = store.set_bot_identity(bot.id, &bot.username, now);
     }
 
-    async fn follow_poller(self: Arc<Self>, mut rx: tokio::sync::watch::Receiver<PollerState>) {
-        loop {
+    async fn follow_poller(
+        self: Arc<Self>,
+        epoch: u64,
+        mut rx: tokio::sync::watch::Receiver<PollerState>,
+    ) {
+        while self.current(epoch) {
             let s = *rx.borrow_and_update();
             match s {
                 // `getMe` and `getWebhookInfo` already succeeded before the poller was started, so the bot is verified;
                 // a failing poll moves the state to `reconnecting`, never the other way round without a success.
-                PollerState::Starting => self.set_state("connected", None),
+                PollerState::Starting => self.set_state(epoch, "connected", None),
                 PollerState::Connected { last_ok_ms } => {
                     {
                         let mut g = self.lock();
                         g.last_success_ms = i64::try_from(last_ok_ms).ok();
                     }
-                    self.set_state("connected", None);
+                    self.set_state(epoch, "connected", None);
                 }
                 PollerState::Reconnecting { code, retry_at_ms } => {
                     self.lock().retry_at_ms = i64::try_from(retry_at_ms).ok();
-                    self.set_state("reconnecting", Some(code));
+                    self.set_state(epoch, "reconnecting", Some(code));
                 }
                 PollerState::AuthFailed => {
-                    self.lock().auth_failed = true;
-                    self.set_state("auth_failed", Some("unauthorized"));
-                    if let Some(st) = &self.store {
+                    if !self.token_rejected(epoch) {
+                        break;
+                    }
+                    if let Some(st) = self.store.get() {
                         let _ = st.record_activity(
                             now_ms(),
                             "bot",
@@ -579,6 +706,7 @@ impl TelegramManager {
                 PollerState::Conflict { webhook } => {
                     self.lock().webhook_active = webhook;
                     self.set_state(
+                        epoch,
                         "conflict",
                         Some(if webhook {
                             "webhook_active"
@@ -791,7 +919,7 @@ impl TelegramManager {
 
     /// Handles one update. It never waits: the next update may be the approval someone is about to miss.
     fn on_inbound(self: &Arc<Self>, inbound: Inbound) -> HandlerOutcome {
-        let Some(store) = self.store.clone() else {
+        let Some(store) = self.store.get().cloned() else {
             return HandlerOutcome::Retry;
         };
         let Some(bot) = self.lock().bot.clone() else {
@@ -832,6 +960,13 @@ impl TelegramManager {
             Ok(a) => a,
             Err(_) => return HandlerOutcome::Retry,
         };
+        // An account that was switched off gets no answer to anything, a pairing code included.
+        if account
+            .as_ref()
+            .is_some_and(|a| a.status != AccountStatus::Paired)
+        {
+            return HandlerOutcome::Done;
+        }
         match &inbound.command {
             Command::Start { code: Some(c), .. } | Command::Code { code: Some(c), .. } => {
                 if account.is_some() {
@@ -861,9 +996,6 @@ impl TelegramManager {
             }
             return HandlerOutcome::Done;
         };
-        if account.status != AccountStatus::Paired {
-            return HandlerOutcome::Done;
-        }
         let _ = store.touch_last_seen(bot.id, id.user_id, now_ms());
         self.dispatch(&store, bot, account, inbound);
         HandlerOutcome::Done
@@ -951,10 +1083,9 @@ impl Hub {
         self.subagents.views()
     }
 
-    /// Cancels one subagent run for the owner and returns the state it reached. An unknown run is an error without a
-    /// message.
-    pub(crate) fn telegram_run_cancel(&self, id: &str) -> Result<String, String> {
-        let v = self.subagents.cancel_run(id).ok_or_else(String::new)?;
+    /// Cancels one subagent run for the owner and returns the state it reached.
+    pub(crate) fn telegram_run_cancel(&self, id: &str) -> Result<String, Refusal> {
+        let v = self.subagents.cancel_run(id).ok_or(Refusal::RunGone)?;
         Ok(match v["state"].as_str() {
             // It was asked to stop and ends when the step in flight does.
             None | Some("running") => "cancelling".to_owned(),
@@ -962,14 +1093,16 @@ impl Hub {
         })
     }
 
-    /// One sample of the gateway for the notification watcher.
-    pub(crate) async fn telegram_probe(self: &Arc<Self>, last_seq: u64) -> events::Probe {
+    /// One sample of the gateway for the notification watcher: what failed since the audit entry `since`, or nothing
+    /// of the past when there was no sample before (`None`).
+    pub(crate) async fn telegram_probe(self: &Arc<Self>, since: Option<u64>) -> events::Probe {
         let lease = self.lease().ok();
         let active = lease
             .as_ref()
             .is_some_and(|l| l.state == codemcp_coordinator::State::Active);
         let workspace = self.telegram_workspace().map(|(w, _)| w).filter(|_| active);
         let audit = self.audit.list(200);
+        let last_seq = since.unwrap_or(0);
         let mut audit_seq = last_seq;
         let mut failures = Vec::new();
         for e in audit["events"].as_array().into_iter().flatten().rev() {
@@ -978,6 +1111,9 @@ impl Hub {
                 continue;
             }
             audit_seq = audit_seq.max(seq);
+            if since.is_none() {
+                continue;
+            }
             let outcome = e["outcome"].as_str().unwrap_or("ok");
             if outcome != "ok" && !matches!(outcome, "ApprovalDenied" | "Cancelled") {
                 failures.push(events::Failure {

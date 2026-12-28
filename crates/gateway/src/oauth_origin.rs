@@ -293,6 +293,14 @@ fn with_challenge(mut r: Response, value: &str) -> Response {
 }
 
 fn unauthorized(st: &State_, e: &VerifyError) -> Response {
+    // Not a verdict on the token: a challenge would make the client discard a good grant.
+    if *e == VerifyError::Unavailable {
+        return json_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            -32603,
+            "the token store is unavailable",
+        );
+    }
     let error = match e {
         VerifyError::Missing => None,
         _ => Some("invalid_token"),

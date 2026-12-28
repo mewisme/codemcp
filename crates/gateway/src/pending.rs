@@ -93,7 +93,7 @@ pub(crate) struct Ticket {
 }
 
 /// Whether the finished call of a tool reports its own failure. In what a native tool returns the flag means nothing.
-fn tool_failed(tool: &str, result: &Value) -> bool {
+pub(crate) fn tool_failed(tool: &str, result: &Value) -> bool {
     is_dynamic_name(tool) && result.get("isError") == Some(&Value::Bool(true))
 }
 
@@ -395,8 +395,17 @@ impl Tickets {
         true
     }
 
-    /// The ticket the same call already has: still open, or finished and not collected.
-    pub fn same_call(&self, owner: &Owner, tool: &str, key: &Key) -> Option<Arc<Ticket>> {
+    /// The ticket the same call already has: still open, or finished and not collected. An open one is shared by all
+    /// sessions of the owner; a finished result goes only to the session that made the call, when both are known.
+    pub fn same_call(
+        &self,
+        owner: &Owner,
+        tool: &str,
+        key: &Key,
+        session: Option<&str>,
+    ) -> Option<Arc<Ticket>> {
+        // Or a result nobody may collect any more would be offered.
+        self.prune();
         self.map()
             .values()
             .find(|t| {
@@ -406,7 +415,11 @@ impl Tickets {
                     && !t.cancel.is_cancelled()
                     && {
                         let s = t.st();
-                        s.detached && !s.collected
+                        s.detached
+                            && !s.collected
+                            && (s.outcome.is_none()
+                                || session.is_none()
+                                || t.session.as_deref().is_none_or(|own| session == Some(own)))
                     }
                     && t.key.as_ref() == Some(key)
             })
@@ -594,7 +607,10 @@ mod tests {
     fn a_repeated_call_finds_its_ticket_until_the_result_is_collected() {
         let all = Tickets::default();
         let t = ticket(&all, "a");
-        let find = |p: &str| all.same_call(&owner(p), "run_command", &key()).is_some();
+        let find = |p: &str| {
+            all.same_call(&owner(p), "run_command", &key(), Some("s"))
+                .is_some()
+        };
         assert!(!find("a"), "a call still inside its request is not shared");
         assert!(all.detach(&t, false));
         assert!(find("a") && !find("b"));
@@ -605,6 +621,37 @@ mod tests {
             1
         );
         assert!(!find("a"), "a later identical call is a new call");
+    }
+
+    #[test]
+    fn a_finished_result_goes_only_to_the_session_that_made_the_call() {
+        let all = Tickets::default();
+        let t = ticket(&all, "a");
+        all.detach(&t, false);
+        let find = |session: Option<&str>| {
+            all.same_call(&owner("a"), "run_command", &key(), session)
+                .is_some()
+        };
+        assert!(find(Some("other")), "an open ticket is shared");
+        t.finish(Ok(json!({"content": []})));
+        assert!(!find(Some("other")));
+        assert!(find(Some("s")) && find(None));
+    }
+
+    #[test]
+    fn a_result_past_its_keeping_time_is_not_offered() {
+        let all = Tickets::default();
+        let t = ticket(&all, "a");
+        all.detach(&t, false);
+        t.finish(Ok(json!({"content": []})));
+        let Some(long_ago) = Instant::now().checked_sub(RETAIN + Duration::from_secs(1)) else {
+            return; // the machine started a moment ago
+        };
+        t.st().finished = Some(long_ago);
+        assert!(
+            all.same_call(&owner("a"), "run_command", &key(), Some("s"))
+                .is_none()
+        );
     }
 
     #[test]
@@ -634,13 +681,15 @@ mod tests {
         all.cancel_request("a", "other", "7");
         assert!(!t.cancel.is_cancelled());
         assert!(
-            all.same_call(&owner("a"), "run_command", &key()).is_some(),
+            all.same_call(&owner("a"), "run_command", &key(), None)
+                .is_some(),
             "a repeated call finds the running one"
         );
         all.cancel_request("a", "s", "7");
         assert!(t.cancel.is_cancelled());
         assert!(
-            all.same_call(&owner("a"), "run_command", &key()).is_none(),
+            all.same_call(&owner("a"), "run_command", &key(), None)
+                .is_none(),
             "what the client cancelled is not what it asks for now"
         );
     }

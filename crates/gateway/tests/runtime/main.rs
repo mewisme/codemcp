@@ -5,6 +5,7 @@ mod common;
 #[path = "../support/mod.rs"]
 mod support;
 
+mod calls;
 mod detach;
 mod info;
 mod ipc;

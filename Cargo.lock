@@ -808,6 +808,7 @@ dependencies = [
 name = "codemcp-mcp"
 version = "0.5.0"
 dependencies = [
+ "base64 0.23.1",
  "codemcp-protocol",
  "getrandom 0.4.4",
  "jsonschema",

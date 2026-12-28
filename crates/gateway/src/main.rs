@@ -2,12 +2,22 @@
 
 use codemcp_gateway::{
     config::Config,
-    run::{StartError, start},
+    run::{PARENT_GONE, StartError, start},
     serve,
 };
 use codemcp_protocol::Envelope;
 use serde_json::json;
 use std::io::{BufReader, stdin, stdout};
+
+/// Says on both channels that the gateway cannot start, and ends the process.
+fn start_failed(code: &str) -> ! {
+    // The extension reads the code; stderr is for a person who runs the program.
+    if let Ok(line) = Envelope::event("g0", "start_failed", json!({"code": code})).encode() {
+        println!("{line}");
+    }
+    eprintln!("gateway failed to start: {code}");
+    std::process::exit(1);
+}
 
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("--version") {
@@ -34,15 +44,13 @@ fn main() {
         return;
     }
     let Ok(cfg) = cfg else {
-        eprintln!("no per-user state directory available");
-        std::process::exit(1);
+        start_failed("state_dir");
     };
     let Ok(rt) = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
     else {
-        eprintln!("cannot start the async runtime");
-        std::process::exit(1);
+        start_failed("other");
     };
     match rt.block_on(start(cfg)) {
         Err(StartError::Busy) => {
@@ -52,10 +60,7 @@ fn main() {
             }
             std::process::exit(3);
         }
-        Err(_) => {
-            eprintln!("gateway failed to start");
-            std::process::exit(1);
-        }
+        Err(e) => start_failed(e.code()),
         Ok(running) => {
             let extra = json!({ "endpoint": running.endpoint });
             // On its own thread: reading stdin blocks, and a window may ask the process to end meanwhile.
@@ -68,12 +73,20 @@ fn main() {
                 ));
             });
             let failed = rt.block_on(async {
-                let failed = tokio::select! {
-                    r = served => !matches!(r, Ok(Ok(_))),
-                    () = running.hub.end_requested() => false,
+                let served = tokio::select! {
+                    r = served => Some(r),
+                    () = running.hub.end_requested() => None,
                 };
-                running.shutdown().await;
-                failed
+                match served {
+                    Some(r) => {
+                        running.shutdown_within(PARENT_GONE).await;
+                        !matches!(r, Ok(Ok(_)))
+                    }
+                    None => {
+                        running.shutdown().await;
+                        false
+                    }
+                }
             });
             std::process::exit(i32::from(failed));
         }

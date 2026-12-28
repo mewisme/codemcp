@@ -99,6 +99,55 @@ async fn owner_lifecycle_dual_start_and_crash_recovery() {
     assert!(!dir.join("endpoint.json").exists());
 }
 
+/// Runs a gateway until a window has activated its workspace, and says as which generation.
+async fn generation_of_one_run(dir: &std::path::Path) -> u64 {
+    let (mut gateway, mut out) = spawn(dir);
+    assert_eq!(first_event(&mut out).method.as_deref(), Some("ready"));
+    let window = Client::connect(dir, "w1", ok_responder()).await;
+    window.register("/proj/x").await;
+    let generation = window.activate().await.payload["generation"].as_u64();
+    window.close();
+    drop(gateway.stdin.take());
+    wait_exit(&mut gateway, Duration::from_secs(5)).expect("the gateway ends with its parent");
+    generation.expect("an active workspace")
+}
+
+// The real process: a gateway inside this one keeps its database open for good, and Windows then refuses to delete it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_deleted_database_does_not_bring_generations_back() {
+    let dir = temp_state_dir("db-lost");
+    let first = generation_of_one_run(&dir).await;
+    std::fs::remove_file(dir.join("coordinator.db")).unwrap();
+    for ext in ["-wal", "-shm"] {
+        let _ = std::fs::remove_file(dir.join(format!("coordinator.db{ext}")));
+    }
+    let second = generation_of_one_run(&dir).await;
+    assert!(second > first, "{second} came after {first}");
+}
+
+fn refused_start(dir: &std::path::Path) -> String {
+    let (mut child, mut out) = spawn(dir);
+    let e = first_event(&mut out);
+    assert_eq!(e.method.as_deref(), Some("start_failed"));
+    assert_eq!(
+        wait_exit(&mut child, Duration::from_secs(5)).and_then(|s| s.code()),
+        Some(1)
+    );
+    e.payload["code"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn a_gateway_that_cannot_start_says_why() {
+    let dir = temp_state_dir("start-schema");
+    let db = rusqlite::Connection::open(dir.join("coordinator.db")).unwrap();
+    db.pragma_update(None, "user_version", 99).unwrap();
+    drop(db);
+    assert_eq!(refused_start(&dir), "schema_newer");
+    let file = temp_state_dir("start-dir").join("a-file");
+    std::fs::write(&file, b"x").unwrap();
+    assert_eq!(refused_start(&file), "state_dir");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn control_channel_answers_ping_and_status() {
     use std::io::Write;
@@ -129,7 +178,7 @@ fn tcp_listeners(pid: &str) -> Vec<String> {
             .unwrap();
         let text = String::from_utf8_lossy(&net.stdout).into_owned();
         text.lines()
-            .filter(|l| l.contains("LISTENING") && l.trim_end().ends_with(pid))
+            .filter(|l| l.contains("LISTENING") && l.split_whitespace().last() == Some(pid))
             .filter_map(|l| l.split_whitespace().nth(1).map(str::to_owned))
             .collect()
     }

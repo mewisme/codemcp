@@ -159,6 +159,8 @@ pub struct Hub {
     seq: AtomicU64,
     /// Notified when a window asked this process to end.
     end: tokio::sync::Notify,
+    /// Held while a change of the browser settings reads them and writes them back.
+    browser_settings: Mutex<()>,
     tunnels: std::sync::OnceLock<Arc<crate::tunnel::TunnelManager>>,
     cloudflare: std::sync::OnceLock<Arc<crate::cloudflare::CloudflareManager>>,
     local_http: std::sync::OnceLock<Arc<crate::local_http::LocalHttpService>>,
@@ -180,7 +182,7 @@ pub struct Hub {
 pub(crate) fn perr(e: CoordError) -> ProtocolError {
     match e {
         CoordError::Denied(d) => ProtocolError::new(d.code(), d.to_string()),
-        CoordError::Storage(_) => {
+        CoordError::Storage(_) | CoordError::SchemaNewer(_) => {
             ProtocolError::new(ErrorCode::Internal, "coordination storage error")
         }
     }
@@ -273,6 +275,7 @@ impl Hub {
             local_none: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             auth_gate: tokio::sync::Mutex::new(()),
             auth_revision: std::sync::atomic::AtomicU64::new(1),
+            browser_settings: Mutex::new(()),
         });
         hub.install_trace_listener();
         hub
@@ -454,6 +457,9 @@ impl Hub {
                 r
             }
             "workspace.hostState" => self.host_state(window, &req.payload),
+            // `coordinator.getState`, `operations.get`, `operations.stopEligible`, `audit.list` and
+            // `model.endpoint.clearHeader` have no sender in the extension: the gateway and host tests observe state
+            // through them.
             "coordinator.getState" => Ok(self.snapshot_json()),
             "coordinator.activate" => self.activate(window),
             "coordinator.deactivate" => self.deactivate_checked(window, &req.payload).await,
@@ -621,6 +627,11 @@ impl Hub {
         {
             return Err(bad(&format!("unknown browser setting `{k}`")));
         }
+        // Two windows may send theirs at once: a change made between the read and the write below would be undone.
+        let _changing = self
+            .browser_settings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let cur = self.browser.settings();
         let camoufox_executable = match p.get("camoufoxExecutable") {
             None => cur.camoufox_executable.clone(),
@@ -805,6 +816,8 @@ impl Hub {
     }
 
     async fn cloudflare_call(&self, method: &str, p: &Value) -> Result<Value, ProtocolError> {
+        // Read before the gate: a stop sent while this waits for it must still win.
+        let stops = self.cloudflare.get().map_or(0, |c| c.named_stops());
         let _gate = if matches!(
             method,
             "tunnel.cloudflare.configure" | "tunnel.cloudflare.quick.start"
@@ -818,7 +831,7 @@ impl Hub {
         let cf = self.cloudflare()?;
         match method {
             "tunnel.cloudflare.configure" => {
-                let r = cf.configure_named(p).await;
+                let r = cf.configure_named(p, stops).await;
                 // OAuth follows the Named Tunnel: it moves onto (or off) it as soon as it is set up or changed.
                 if let Some(o) = self.oauth_manager() {
                     o.refresh_ingress().await;
@@ -911,6 +924,10 @@ impl Hub {
         };
         let label = s("label").ok_or_else(|| bad("label required"))?;
         let environment = s("environment").ok_or_else(|| bad("environment required"))?;
+        // What people are shown; the identity is made of `environment` alone.
+        let shown = s("environmentName")
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| environment.clone());
         let editor = s("editor").unwrap_or_default();
         let folders: Vec<FolderUri> =
             serde_json::from_value(p.get("folders").cloned().unwrap_or(json!([])))
@@ -936,7 +953,7 @@ impl Hub {
             window_id: window.to_owned(),
             label,
             editor,
-            environment,
+            environment: shown,
             workspace_identity: identity.clone(),
         };
         let reg = self.lock().coord.register_window(info).map_err(perr)?;
@@ -1162,16 +1179,30 @@ impl Hub {
         payload: Value,
         timeout: Duration,
     ) -> Result<Value, ProtocolError> {
+        self.ask_window(window, method, payload, timeout).await.1
+    }
+
+    /// [`Self::request_window`], saying also whether the request was queued for the window at all.
+    async fn ask_window(
+        self: &Arc<Self>,
+        window: &str,
+        method: &str,
+        payload: Value,
+        timeout: Duration,
+    ) -> (bool, Result<Value, ProtocolError>) {
         let id = self.next_id("h");
         let (tx, rx) = oneshot::channel();
         {
             let mut g = self.lock();
-            let conn_tx = g.conns.get(window).map(|c| c.tx.clone()).ok_or_else(|| {
-                ProtocolError::new(ErrorCode::RemoteDisconnected, "window is not connected")
-            })?;
-            let line = Envelope::request(&id, method, payload)
-                .encode()
-                .map_err(|e| ProtocolError::new(e.code, "request too large"))?;
+            let Some(conn_tx) = g.conns.get(window).map(|c| c.tx.clone()) else {
+                let e =
+                    ProtocolError::new(ErrorCode::RemoteDisconnected, "window is not connected");
+                return (false, Err(e));
+            };
+            let line = match Envelope::request(&id, method, payload).encode() {
+                Ok(line) => line,
+                Err(e) => return (false, Err(ProtocolError::new(e.code, "request too large"))),
+            };
             g.pending.insert(
                 id.clone(),
                 Pending {
@@ -1181,13 +1212,14 @@ impl Hub {
             );
             if conn_tx.try_send(line).is_err() {
                 g.drop_conn(window);
-                return Err(ProtocolError::new(
+                let e = ProtocolError::new(
                     ErrorCode::TransportUnavailable,
                     "window connection is saturated",
-                ));
+                );
+                return (false, Err(e));
             }
         }
-        match tokio::time::timeout(timeout, rx).await {
+        let answer = match tokio::time::timeout(timeout, rx).await {
             Ok(Ok(r)) => r,
             Ok(Err(_)) => Err(ProtocolError::new(
                 ErrorCode::TransportUnavailable,
@@ -1200,7 +1232,8 @@ impl Hub {
                     "window did not answer in time",
                 ))
             }
-        }
+        };
+        (true, answer)
     }
 
     /// Routes a response from `window` to the request waiting for it. A window can only answer its own requests.
@@ -1227,23 +1260,76 @@ impl Hub {
     /// workspace identity, generation), recorded as an operation, dispatched, and its outcome recorded. A stale
     /// call fails; it is never re-routed to whatever workspace is active now.
     pub async fn execute(self: &Arc<Self>, env: ExecutionEnvelope) -> Result<Value, ProtocolError> {
-        let remaining = self.admit(&env)?;
-        let payload = serde_json::to_value(&env)
-            .map_err(|_| ProtocolError::new(ErrorCode::Internal, "encode"));
-        let result = match payload {
-            Ok(payload) => {
-                self.request_window(
-                    &env.window_instance_id,
-                    "host.exec",
-                    payload,
-                    Duration::from_millis(remaining),
-                )
-                .await
-            }
-            Err(e) => Err(e),
+        self.execute_sent(env).await.1
+    }
+
+    /// [`Self::execute`], saying also whether the request was sent to the window: only then can it have had effects.
+    pub(crate) async fn execute_sent(
+        self: &Arc<Self>,
+        env: ExecutionEnvelope,
+    ) -> (bool, Result<Value, ProtocolError>) {
+        let remaining = match self.admit(&env, false) {
+            Ok(r) => r,
+            Err(e) => return (false, Err(e)),
         };
-        self.settle(&env, &result, false);
-        result
+        let hub = Arc::clone(self);
+        // A task of its own: a caller that goes away leaves no operation open in the journal.
+        tokio::spawn(async move {
+            let (sent, mut result) = match serde_json::to_value(&env) {
+                Ok(payload) => {
+                    hub.ask_window(
+                        &env.window_instance_id,
+                        "host.exec",
+                        payload,
+                        Duration::from_millis(remaining),
+                    )
+                    .await
+                }
+                Err(_) => (
+                    false,
+                    Err(ProtocolError::new(ErrorCode::Internal, "encode")),
+                ),
+            };
+            if !sent
+                && let Err(e) = &mut result
+                && matches!(
+                    e.code,
+                    ErrorCode::RemoteDisconnected | ErrorCode::TransportUnavailable
+                )
+            {
+                *e = ProtocolError::new(
+                    ErrorCode::NotActive,
+                    "the workspace window cannot be reached; nothing ran",
+                );
+            }
+            let effectful = env.category.is_effectful();
+            let outcome = match &result {
+                Ok(_) => Outcome::Completed,
+                Err(e) => match e.code {
+                    ErrorCode::Cancelled => Outcome::Cancelled,
+                    ErrorCode::TransportUnavailable
+                    | ErrorCode::DeadlineExceeded
+                    | ErrorCode::RemoteDisconnected
+                        if effectful =>
+                    {
+                        Outcome::Unknown
+                    }
+                    ErrorCode::TransportUnavailable
+                    | ErrorCode::DeadlineExceeded
+                    | ErrorCode::RemoteDisconnected => Outcome::Cancelled,
+                    // The host gave up on a request it already had (a handoff): what ran before that is not known.
+                    ErrorCode::WorkspaceChanged if sent && effectful => Outcome::Uncertain,
+                    _ => Outcome::Failed,
+                },
+            };
+            hub.settle(&env.operation_id, outcome);
+            (sent, result)
+        })
+        .await
+        .unwrap_or_else(|_| {
+            let e = ProtocolError::new(ErrorCode::Internal, "the call ended unexpectedly");
+            (true, Err(e))
+        })
     }
 
     /// Runs an operation that executes in the gateway itself (browser tools) under the SAME admission as a workspace
@@ -1259,24 +1345,31 @@ impl Hub {
         F: FnOnce(ExecutionEnvelope) -> Fut,
         Fut: std::future::Future<Output = Result<Value, ProtocolError>>,
     {
-        let remaining = self.admit(&env)?;
+        let remaining = self.admit(&env, true)?;
         let keep = env.clone();
         let stop = self.ops.register_cancel(&keep.operation_id);
-        let result = tokio::select! {
+        // Whether the work was dropped before it said how it ended.
+        let (abandoned, result) = tokio::select! {
             r = tokio::time::timeout(Duration::from_millis(remaining), run(env)) => match r {
-                Ok(r) => r,
-                Err(_) => Err(ProtocolError::new(
+                Ok(r) => (false, r),
+                Err(_) => (true, Err(ProtocolError::new(
                     ErrorCode::DeadlineExceeded,
                     "the operation did not finish in time and was abandoned",
-                )),
+                ))),
             },
-            () = stop.notified() => Err(ProtocolError::new(
+            () = stop.notified() => (true, Err(ProtocolError::new(
                 ErrorCode::Cancelled,
                 "the call was stopped",
-            )),
+            ))),
         };
         self.ops.unregister_cancel(&keep.operation_id);
-        self.settle(&keep, &result, true);
+        let outcome = match &result {
+            Ok(_) => Outcome::Completed,
+            Err(_) if abandoned && keep.category.is_effectful() => Outcome::Uncertain,
+            Err(e) if e.code == ErrorCode::Cancelled => Outcome::Cancelled,
+            Err(_) => Outcome::Failed,
+        };
+        self.settle(&keep.operation_id, outcome);
         result
     }
 
@@ -1292,7 +1385,7 @@ impl Hub {
         F: FnOnce(ExecutionEnvelope, codemcp_upstream::CancellationToken) -> Fut,
         Fut: Future<Output = Result<Value, crate::capabilities::Failure>>,
     {
-        let remaining = self.admit(&env)?;
+        let remaining = self.admit(&env, true)?;
         let (operation, effectful) = (env.operation_id.clone(), env.category.is_effectful());
         let stop = self.ops.register_cancel(&operation);
         let cancel = codemcp_upstream::CancellationToken::new();
@@ -1317,14 +1410,27 @@ impl Hub {
             Err(f) if f.error.code == ErrorCode::Cancelled => Outcome::Cancelled,
             Err(_) => Outcome::Failed,
         };
-        let _ = self.lock().coord.finish_operation(&operation, outcome);
-        self.maybe_settle();
-        self.broadcast();
+        self.settle(&operation, outcome);
         result.map_err(|f| f.error)
     }
 
-    /// Journals the start of an operation against the current lease (refused when the lease moved).
-    fn admit(&self, env: &ExecutionEnvelope) -> Result<u64, ProtocolError> {
+    /// Refuses an idempotency key the journal already has. The admission checks it again in its own transaction.
+    pub(crate) fn check_idempotency_key(
+        &self,
+        caller: &str,
+        key: &str,
+    ) -> Result<(), ProtocolError> {
+        self.lock()
+            .coord
+            .check_idempotency_key(caller, key)
+            .map_err(perr)
+    }
+
+    /// Journals the start of an operation against the current lease (refused when the lease moved). `external` work
+    /// happens outside the workspace.
+    fn admit(&self, env: &ExecutionEnvelope, external: bool) -> Result<u64, ProtocolError> {
+        // Taken first, so that a refused call leaves no note behind.
+        let note = self.ops.take_note(&env.operation_id);
         let remaining = env.deadline_unix_ms.saturating_sub(now_ms());
         if remaining == 0 {
             return Err(ProtocolError::new(
@@ -1340,7 +1446,6 @@ impl Hub {
             workspace_identity: &env.workspace_identity,
             generation,
         };
-        let note = self.ops.take_note(&env.operation_id);
         self.lock()
             .coord
             .begin_operation_as(
@@ -1351,6 +1456,7 @@ impl Hub {
                 &OpMeta {
                     caller: &env.caller_id,
                     idempotency_key: env.idempotency_key.as_deref(),
+                    external,
                     intent: env.intent.as_deref(),
                     agent_id: env.agent_id.as_deref(),
                     attempt: env.attempt_generation,
@@ -1365,32 +1471,9 @@ impl Hub {
         Ok(remaining)
     }
 
-    /// Finishes the journal entry of an admitted operation. `local` operations never block the workspace.
-    fn settle(&self, env: &ExecutionEnvelope, result: &Result<Value, ProtocolError>, local: bool) {
-        let outcome = match result {
-            Ok(_) => Outcome::Completed,
-            Err(e) if e.code == ErrorCode::Cancelled => Outcome::Cancelled,
-            Err(e)
-                if !local
-                    && matches!(
-                        e.code,
-                        ErrorCode::TransportUnavailable
-                            | ErrorCode::DeadlineExceeded
-                            | ErrorCode::RemoteDisconnected
-                    ) =>
-            {
-                if env.category.is_effectful() {
-                    Outcome::Unknown
-                } else {
-                    Outcome::Cancelled
-                }
-            }
-            Err(_) => Outcome::Failed,
-        };
-        let _ = self
-            .lock()
-            .coord
-            .finish_operation(&env.operation_id, outcome);
+    /// Finishes the journal entry of an admitted operation.
+    fn settle(&self, operation: &str, outcome: Outcome) {
+        let _ = self.lock().coord.finish_operation(operation, outcome);
         self.maybe_settle();
         self.broadcast();
     }

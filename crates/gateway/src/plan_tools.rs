@@ -50,16 +50,16 @@ fn ledger_schema() -> Value {
             "constraints": {"type": "object", "properties": {"fixed": strings(100, 1000), "userSet": strings(100, 1000)}, "additionalProperties": false},
             "lockedDecisions": {"type": "array", "maxItems": 200, "items": {"type": "object", "properties": {
                 "id": item_id(), "decision": text(2000), "why": text(2000), "rejectedAlternatives": strings(20, 1000),
-                "source": {"type": "string", "enum": ["user", "agent-reported", "docs"], "description": "Only the person marks a decision as user in the Control Center; whatever an agent submits is stored as agent-reported."}
+                "source": {"type": "string", "enum": ["user", "agent-reported", "docs"], "description": "Default agent-reported. user marks a decision the person locked in the Control Center: send it back unchanged; a new one is refused."}
             }, "required": ["id", "decision"], "additionalProperties": false}},
             "openItems": {"type": "array", "maxItems": 200, "items": {"type": "object", "properties": {
                 "id": item_id(), "text": text(2000), "blocking": {"type": "boolean"}, "recommendedDefault": text(1000)
             }, "required": ["id", "text"], "additionalProperties": false}},
-            "assumptions": {"type": "array", "maxItems": 200, "items": {"type": "object", "properties": {"text": text(2000), "tag": tag()}, "required": ["text"], "additionalProperties": false}},
+            "assumptions": {"type": "array", "maxItems": 200, "items": {"type": "object", "properties": {"text": text(2000), "tag": tag()}, "required": ["text", "tag"], "additionalProperties": false}},
             "risks": {"type": "array", "maxItems": 200, "items": {"type": "object", "properties": {"risk": text(2000), "mitigation": text(2000)}, "required": ["risk"], "additionalProperties": false}},
             "sources": {"type": "array", "maxItems": 200, "items": {"type": "object", "properties": {
                 "url": text(2000), "readOn": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}, "supports": text(2000), "tag": tag()
-            }, "required": ["url"], "additionalProperties": false}},
+            }, "required": ["url", "tag"], "additionalProperties": false}},
             "steps": {"type": "array", "maxItems": 100, "items": {"type": "object", "properties": {
                 "id": item_id(), "title": text(300), "description": text(4000),
                 "dependsOn": {"type": "array", "maxItems": 50, "items": item_id()},
@@ -227,6 +227,18 @@ pub fn defs() -> Vec<ToolDef> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_ledger_schema_requires_the_tag_the_store_requires() {
+        let ledger = ledger_schema();
+        for list in ["assumptions", "sources"] {
+            let required = &ledger["properties"][list]["items"]["required"];
+            assert!(
+                required.as_array().unwrap().contains(&json!("tag")),
+                "{list}: {required}"
+            );
+        }
+    }
 
     #[test]
     fn every_plan_tool_is_defined_once_and_only_delete_asks() {
