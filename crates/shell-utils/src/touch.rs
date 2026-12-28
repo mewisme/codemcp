@@ -14,7 +14,7 @@ use clap::{
 	Arg, ArgAction, ArgGroup, ArgMatches, Command,
 	builder::{PossibleValue, ValueParser},
 };
-use jiff::{Timestamp, ToSpan, Zoned, civil::Time, fmt::strtime, tz::TimeZone};
+use jiff::{Timestamp, ToSpan, Zoned, fmt::strtime, tz::TimeZone};
 #[cfg(unix)]
 use libc::O_NONBLOCK;
 use codemcp_shell_vfs::BlockingFs;
@@ -127,22 +127,10 @@ mod options {
 static ARG_FILES: &str = "files";
 
 mod format {
-	pub(crate) const POSIX_LOCALE: &str = "%a %b %e %H:%M:%S %Y";
-	pub(crate) const ISO_8601: &str = "%Y-%m-%d";
 	// "%Y%m%d%H%M.%S" 15 chars
 	pub(crate) const YYYYMMDDHHMM_DOT_SS: &str = "%Y%m%d%H%M.%S";
-	// "%Y-%m-%d %H:%M:%S.%SS" 12 chars
-	pub(crate) const YYYYMMDDHHMMSS: &str = "%Y-%m-%d %H:%M:%S.%f";
-	// "%Y-%m-%d %H:%M:%S" 12 chars
-	pub(crate) const YYYYMMDDHHMMS: &str = "%Y-%m-%d %H:%M:%S";
-	// "%Y-%m-%d %H:%M" 12 chars
-	// Used for example in tests/touch/no-rights.sh
-	pub(crate) const YYYY_MM_DD_HH_MM: &str = "%Y-%m-%d %H:%M";
 	// "%Y%m%d%H%M" 12 chars
 	pub(crate) const YYYYMMDDHHMM: &str = "%Y%m%d%H%M";
-	// "%Y-%m-%d %H:%M +offset"
-	// Used for example in tests/touch/relative.sh
-	pub(crate) const YYYYMMDDHHMM_OFFSET: &str = "%Y-%m-%d %H:%M %z";
 }
 
 /// `secs` whole seconds from the Unix epoch.
@@ -464,9 +452,8 @@ fn touch(
 		let adjust = |time: Option<SystemTime>| {
 			time.map(|time| {
 				parse_date(
-					time_to_zoned(time, time_zone).ok_or(TouchError::InvalidFiletime(time))?,
+					&time_to_zoned(time, time_zone).ok_or(TouchError::InvalidFiletime(time))?,
 					date,
-					time_zone,
 				)
 			})
 			.transpose()
@@ -710,74 +697,12 @@ fn stat(
 	Ok((atime, mtime))
 }
 
-fn parse_date(ref_zoned: Zoned, s: &str, time_zone: &TimeZone) -> Result<SystemTime, TouchError> {
-	// This isn't actually compatible with GNU touch, but there doesn't seem to
-	// be any simple specification for what format this parameter allows and I'm
-	// not about to implement GNU parse_datetime.
-	// http://git.savannah.gnu.org/gitweb/?p=gnulib.git;a=blob_plain;f=lib/parse-datetime.y
-
-	// TODO: match on char count?
-
-	// "The preferred date and time representation for the current locale."
-	// "(In the POSIX locale this is equivalent to %a %b %e %H:%M:%S %Y.)"
-	// time 0.1.43 parsed this as 'a b e T Y'
-	// which is equivalent to the POSIX locale: %a %b %e %H:%M:%S %Y
-	// Tue Dec  3 ...
-	// ("%c", POSIX_LOCALE_FORMAT),
-	//
-	if let Ok(parsed) = strtime::parse(format::POSIX_LOCALE, s)
-		.and_then(|tm| tm.to_datetime())
-		.and_then(|dt| TimeZone::UTC.to_zoned(dt))
-	{
-		return Ok(SystemTime::from(parsed.timestamp()));
-	}
-
-	// Also support other formats found in the GNU tests like
-	// in tests/misc/stat-nanoseconds.sh
-	// or tests/touch/no-rights.sh
-	for fmt in [
-		format::YYYYMMDDHHMMS,
-		format::YYYYMMDDHHMMSS,
-		format::YYYY_MM_DD_HH_MM,
-		format::YYYYMMDDHHMM_OFFSET,
-	] {
-		if let Ok(parsed) = strtime::parse(fmt, s)
-			.and_then(|tm| tm.to_datetime())
-			.and_then(|dt| TimeZone::UTC.to_zoned(dt))
-		{
-			return Ok(SystemTime::from(parsed.timestamp()));
-		}
-	}
-
-	// "Equivalent to %Y-%m-%d (the ISO 8601 date format). (C99)"
-	// ("%F", ISO_8601_FORMAT),
-	if let Ok(time) = strtime::parse(format::ISO_8601, s)
-		.and_then(|tm| tm.to_date())
-		.and_then(|date| {
-			time_zone
-				.to_ambiguous_zoned(date.to_datetime(Time::midnight()))
-				.unambiguous()
-		})
-		.map(|zdt| SystemTime::from(zdt.timestamp()))
-	{
-		return Ok(time);
-	}
-
-	// "@%s" is "The number of seconds since the Epoch, 1970-01-01 00:00:00 +0000
-	// (UTC). (TZ) (Calculated from mktime(tm).)"
-	if s.bytes().next() == Some(b'@')
-		&& let Ok(ts) = &s[1..].parse::<i64>()
-	{
-		return Ok(unix_time(*ts));
-	}
-
-	if let Ok(parsed) = parse_datetime::parse_datetime_at_date(ref_zoned, s)
-		&& let Some(zoned) = parsed.into_zoned()
-	{
-		return Ok(SystemTime::from(zoned.timestamp()));
-	}
-
-	Err(TouchError::InvalidDateFormat(s.to_owned()))
+/// Reads `s` as `date -d` does, in the time zone of `ref_zoned` unless it
+/// names another; a relative date counts from `ref_zoned`.
+fn parse_date(ref_zoned: &Zoned, s: &str) -> Result<SystemTime, TouchError> {
+	crate::date_parser::parse_date(s, ref_zoned)
+		.map(|(zoned, _)| SystemTime::from(zoned.timestamp()))
+		.map_err(|_| TouchError::InvalidDateFormat(s.to_owned()))
 }
 
 /// Prepends 19 or 20 to the year if it is a 2 digit year
