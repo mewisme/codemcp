@@ -95,7 +95,6 @@ export interface WorkspaceEndpoint {
  * is in the same extension host, so the typed envelope goes to it directly: there is no command to discover or impersonate.
  */
 export async function activateUi(context: vscode.ExtensionContext, workspace: WorkspaceEndpoint, hadStorage: boolean): Promise<void> {
-  applyLanguage();
   const channel = vscode.window.createOutputChannel("CodeMCP", { log: true });
   const log = (line: string): void => channel.info(sanitizeDiagnostic(line));
   const windowInstanceId = randomUUID();
