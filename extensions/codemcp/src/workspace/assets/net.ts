@@ -21,7 +21,7 @@ export interface HttpResponse {
 export type Transport = (req: HttpRequest) => Promise<HttpResponse>;
 
 /**
- * Node's `https` client, redirects NOT followed. It is used instead of `fetch` because the large release archives (0.3 to 0.7 GB) come
+ * Node's `https` client, redirects NOT followed. It is used instead of `fetch` because the large release archives (about 1.3 GB) come
  * through it several times faster (measured 28 MB/s against 6 MB/s for the same 120 MB on the same connection), and because it is the
  * layer the editor's proxy support patches. The caller has already validated the URL (https, allowed host, no credentials).
  */

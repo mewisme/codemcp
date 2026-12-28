@@ -13,7 +13,7 @@ host is not connected the page says so instead of showing the last thing it knew
 | --- | --- |
 | Summary and **What is unavailable, and why** | Which runtimes are ready, and one line for everything that is not: platform not supported, runtime missing or turned off, workspace not trusted, no active workspace. Also the host's platform and, in a remote window, the remote kind (WSL, SSH, container) |
 | JavaScript and TypeScript (Bun) | Status, release channel, the installed release tag and version, size, when it was installed and last checked, the download's phase, bytes and speed while it runs, and the verification (below). Warnings for offline, GitHub's rate limit (with when to retry), a failed install (with its code) and an unsupported platform |
-| Browser (Camoufox) | The Camoufox program the browser tools run on: status, the installed release, its real installed size, the build for this machine, and measured download and unpacking progress. Before it is installed, how large it is. Warnings for offline, GitHub's rate limit, a failed install and a platform it has no build for |
+| Browser (Camoufox) | The Camoufox program the browser tools run on: status, the installed release, its real installed size, the build for this machine, and measured download and unpacking progress. Before it is installed, how large it is. Warnings for offline, GitHub's rate limit, a failed install or update and a platform it has no build for |
 | Python | Version and where it was found (your setting, the active environment, the project's virtual environment, the system Python or the one CodeMCP downloaded), never a path. When none is usable: why. The Python that CodeMCP downloads has its own section with the same facts and buttons as Bun |
 | Syntax grammars | How many are built in, downloaded and verified, not installed or damaged, and whether downloads are allowed |
 | Active eval kernels | One row per live kernel of the active workspace: runtime, whether a cell is running or it is idle, how long it exists. No code, no session name, no path, no owner |
@@ -50,11 +50,16 @@ An installed program on the latest channel (Camoufox, Bun on `latest`, the downl
 while a window stays open: once the update check interval has passed, the new version is downloaded, verified and tested, then becomes
 the active one. Nothing is updated while `codemcp.assets.autoDownload` is off or its runtime is turned off, and a pinned Bun stays
 pinned. Only the active version is kept. A superseded one is deleted once no kernel uses it and, on Windows, once it is no longer
-running; on macOS and Linux an older Camoufox stays for 24 hours after the new one was installed. There is no roll back.
+running; on macOS and Linux an older Camoufox stays for 24 hours after the new one was installed. What an interrupted install left
+behind is deleted as well. There is no roll back, and an update never replaces a version with an older one.
 
 An update never holds up a cell: a kernel starts on the installed version while the new one downloads, in this window or another. When
 GitHub cannot name a release (no network, a rate limit, a proxy or sign-in page, a release it withdrew), the installed version keeps
-running, the page shows the reason, and CodeMCP asks again later. Looking at this page never downloads anything.
+running, the page shows the reason, and CodeMCP asks again later. An update that fails or is cancelled leaves the installed version
+*Ready*; the page says why, and **Retry** tries again. Looking at this page never downloads anything.
+
+Before a download CodeMCP checks that the archive and the unpacked program fit on the disk. When they do not, or the system refuses to
+write a file, the message says so.
 
 An interrupted download (a lost connection, a sleeping computer, a closed window) is kept and the next attempt continues from there;
 a part nobody continues is deleted after 7 days, and **Cancel download** deletes it at once. **Reinstall** first checks that the

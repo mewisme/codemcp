@@ -187,6 +187,15 @@ describe("installing the latest release", () => {
     expect(env.gh.count("/download/")).toBe(0);
   });
 
+  it("refuses before downloading when the archive and what it unpacks to cannot both fit on the disk", async () => {
+    const zip = archive();
+    env.gh.add(release(TAG, 1, zip));
+    const on = (free: number) => env.make({ definitions: [CAMOUFOX], host: () => WIN, smokeTests: { camoufox: fixtureSmoke }, freeBytes: async () => free });
+    await expect(on(zip.length * 2.8).ensure("camoufox")).rejects.toMatchObject({ code: "storage", message: expect.stringContaining("free disk space") });
+    expect(env.gh.count("/download/")).toBe(0);
+    await expect(on(zip.length * 3).ensure("camoufox")).resolves.toMatchObject({ tag: TAG });
+  });
+
   it("a program that fails its health check is never published", async () => {
     env.gh.add(release(TAG, 1, archive([], Buffer.from("not the browser"))));
     await expect(make().ensure("camoufox")).rejects.toMatchObject({ code: "smoke_failed" });
@@ -437,7 +446,7 @@ describe("updating, offline and the download policy", () => {
     env.gh.behavior.intercept = () => { throw new Error("offline"); };
     m.configure("camoufox", { channel: "pinned", releaseTag: NEXT });
     await expect(m.ensure("camoufox")).rejects.toMatchObject({ code: "network" });
-    expect(await m.status("camoufox")).toMatchObject({ state: "failed", offline: true, active: { tag: TAG } });
+    expect(await m.status("camoufox")).toMatchObject({ state: "ready", offline: true, error: { code: "network" }, active: { tag: TAG } });
     expect((await m.ensure("camoufox", { channel: "installed" })).path).toBe(first.path);
   });
 
@@ -471,10 +480,8 @@ describe("updating, offline and the download policy", () => {
 
 describe("the health check", () => {
   it("accepts only an answer that names the release version as a whole word", () => {
-    expect(namesVersion(`Camoufox Camoufox ${VERSION}\r\n`, VERSION)).toBe(true);
-    expect(namesVersion("Camoufox Camoufox 152.0.4-beta.3", VERSION)).toBe(false);
-    expect(namesVersion("Camoufox Camoufox 152.0.4-beta.300", VERSION)).toBe(false);
-    expect(namesVersion("Mozilla Firefox 152.0.4", VERSION)).toBe(false);
+    expect(namesVersion(`Camoucat Camoucat ${VERSION}\r\n`, VERSION)).toBe(true);
+    for (const other of [VERSION.slice(0, -1), `${VERSION}0`, `1${VERSION}`, VERSION.split("-")[0]!]) expect(namesVersion(`Camoucat Camoucat ${other}\r\n`, VERSION), other).toBe(false);
     expect(namesVersion("", VERSION)).toBe(false);
   });
 });

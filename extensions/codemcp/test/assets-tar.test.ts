@@ -1,6 +1,6 @@
 // The `.tar.gz` extractor (hostile archives included), the Python asset through the real Asset Manager against a scripted GitHub,
 // and when the Python backend falls back to that download.
-import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { gzipSync } from "node:zlib";
@@ -69,6 +69,12 @@ describe("extracting a gzipped tar", () => {
     expect(readFileSync(join(dir, "out", "bin", "python3")).equals(GOOD_BINARY)).toBe(true);
     expect(r.totalBytes).toBe(GOOD_BINARY.length + 2);
     if (process.platform !== "win32") expect(lstatSync(join(dir, "out", "bin", "python3")).mode & 0o777).toBe(0o700);
+  });
+
+  it("blames the disk, not the archive, when a file cannot be written", async () => {
+    mkdirSync(join(dir, "out"));
+    writeFileSync(join(dir, "out", "a"), "in the way");
+    await expect(extract(tarGz([file("python/a")]))).rejects.toMatchObject({ code: "storage", message: expect.stringContaining("free space") });
   });
 
   const hostile: [string, TarEntry[]][] = [
@@ -154,6 +160,19 @@ describe("the Python asset", () => {
     expect((await m.status("python")).installedVersions.map((v) => v.version)).toEqual(["3.14.12"]);
     expect(existsSync(first.path)).toBe(false);
     expect(readdirSync(dirname(dirname(dirname(dirname(first.path))))).includes("3.14.11")).toBe(false);
+    env.cleanup();
+  });
+
+  it("stays when the latest release moves back to one with an older CPython, or an older build of the same one", async () => {
+    const { env, m } = pythonEnv();
+    env.gh.add(pythonRelease(["3.14.11"]));
+    const first = await m.ensure("python");
+    for (const [i, version] of ["3.14.10", "3.14.11"].entries()) {
+      env.gh.add(pythonRelease([version], `2026111${i}`, 5 + i));
+      expect((await m.ensure("python", { userInitiated: true, force: true })).path, version).toBe(first.path);
+    }
+    expect((await m.status("python")).installedVersions.map((v) => [v.version, v.tag])).toEqual([["3.14.11", TAG]]);
+    expect(existsSync(first.path)).toBe(true);
     env.cleanup();
   });
 

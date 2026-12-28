@@ -6,7 +6,6 @@ import { GOOD_BINARY, makeRelease, type FixtureRelease } from "./support/assets-
 
 const ROOTS = ["bun-linux-x64", "bun-linux-x64-baseline"];
 const rel = (version: string, id: number): FixtureRelease => makeRelease(version, id, ROOTS, Buffer.concat([GOOD_BINARY, Buffer.from(version)]));
-const DAY = 24 * 60 * 60 * 1000;
 
 let env: Env;
 beforeEach(() => { env = setupEnv(); });
@@ -21,10 +20,22 @@ describe("configure", () => {
     expect(h.tag).toBe("bun-v1.0.0");
     // going back to latest installs the newest and drops the pinned one
     env.mgr.configure("bun", { channel: "latest" });
-    env.clock.t += 2 * DAY;
     const latest = await env.mgr.ensure("bun");
     expect(latest.tag).toBe("bun-v2.0.0");
     expect((await env.mgr.status("bun")).installedVersions.map((v) => v.tag)).toEqual(["bun-v2.0.0"]);
+  });
+
+  it("asks for the newest again after a pin although latest was checked moments before, and only once", async () => {
+    env.gh.add(rel("1.0.0", 1), false).add(rel("2.0.0", 2));
+    await env.mgr.ensure("bun");
+    env.mgr.configure("bun", { channel: "pinned", releaseTag: "bun-v1.0.0" });
+    expect((await env.mgr.ensure("bun")).tag).toBe("bun-v1.0.0");
+    env.mgr.configure("bun", { channel: "latest" });
+    expect((await env.mgr.ensure("bun")).tag).toBe("bun-v2.0.0");
+    const seen: string[] = [];
+    env.mgr.onDidChange((e) => seen.push(e.status.state));
+    await env.mgr.ensure("bun");
+    expect(seen).toEqual([]); // inside the check interval again: nothing is resolved
   });
 
   it("refuses a pinned channel without a real release tag, an unknown channel and a tiny interval, and changes nothing", async () => {

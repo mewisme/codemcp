@@ -19,7 +19,7 @@ export function eligibilityOf(s: AssetStatus, turnedOff: boolean): AssetFact["ca
   const base: RefusalReason | null = s.state === "unsupported" ? "unsupported" : BUSY.has(s.state) ? "busy" : null;
   const net: RefusalReason | null = turnedOff ? "turnedOff" : s.state === "unsupported" ? "unsupported" : s.channel === "installed" ? "installedChannel" : base;
   return {
-    retry: net ?? (s.state === "ready" && s.offline !== true ? "alreadyReady" : null),
+    retry: net ?? (s.state === "ready" && s.offline !== true && s.error === undefined ? "alreadyReady" : null),
     reinstall: net,
     cleanup: base,
   };

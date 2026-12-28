@@ -45,6 +45,8 @@ export interface AssetDefinition {
   lifecycle: "background" | "on-demand";
   maxArchiveBytes: number;
   maxExtractedBytes: number;
+  /** At least how many times its archive's size the unpacked program takes, for the free-space check before a download; default 1. */
+  unpackRatio?: number;
   /** Largest single file in the archive; defaults to `maxExtractedBytes`. */
   maxEntryBytes?: number;
   maxEntries: number;

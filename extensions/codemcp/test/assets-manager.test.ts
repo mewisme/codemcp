@@ -1,5 +1,6 @@
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BUN, createAssetManager, type AssetStatus } from "../src/workspace/assets/index.js";
@@ -394,11 +395,17 @@ describe("targets", () => {
     expect(h.provenance.assetName).toBe("bun-linux-x64-baseline.zip");
     expect(h.path.replace(/\\/g, "/")).toContain("/linux-x64-baseline/");
     expect(existsSync(join(bunDir(), "1.4.5", "linux-x64"))).toBe(false);
-    env.smokeCalls.length = 0;
+    const downloads = (): [number, number] => [env.gh.count("/download/bun-v1.4.5/bun-linux-x64.zip"), env.gh.count("/download/bun-v1.4.5/bun-linux-x64-baseline.zip")];
+    expect(downloads()).toEqual([1, 1]);
+    // the same release at the next check: neither build is fetched again
+    env.clock.t += 2 * DAY;
+    expect((await env.mgr.ensure("bun")).path).toBe(h.path);
+    expect(downloads()).toEqual([1, 1]);
+    // a newer release, also after a restart: only the build that works here
     env.gh.add(rel("1.5.0", 2));
     env.clock.t += 2 * DAY;
-    await env.mgr.ensure("bun");
-    expect(env.smokeCalls.map((p) => p.replace(/\\/g, "/")).some((p) => p.includes("/linux-x64/"))).toBe(false);
+    expect((await env.make().ensure("bun")).path.replace(/\\/g, "/")).toContain("/1.5.0/linux-x64-baseline/");
+    expect(env.gh.count("/download/bun-v1.5.0/bun-linux-x64.zip")).toBe(0);
   });
 
   it("publishes nothing and keeps the active version when every build fails its smoke test", async () => {
@@ -407,13 +414,71 @@ describe("targets", () => {
     env.gh.add(makeRelease("1.5.0", 2, ROOTS, Buffer.from("BROKEN")));
     env.clock.t += 2 * DAY;
     await expect(env.mgr.ensure("bun")).rejects.toMatchObject({ code: "smoke_failed" });
-    expect((await env.mgr.status("bun")).active?.version).toBe("1.4.5");
+    const failed = { state: "ready", error: { code: "smoke_failed" }, active: { version: "1.4.5" } };
+    expect(await env.mgr.status("bun")).toMatchObject(failed);
+    expect((await env.mgr.ensure("bun")).version).toBe("1.4.5");
+    expect(await env.mgr.status("bun")).toMatchObject(failed);
     expect(existsSync(join(bunDir(), "1.5.0"))).toBe(false);
     expect((await env.mgr.ensure("bun", { channel: "installed" })).version).toBe("1.4.5");
   });
 });
 
 describe("single flight, cancellation, recovery", () => {
+  it("is ready once another window installed what failed here, but not when the program is damaged", async () => {
+    env.gh.add(rel("1.4.5", 1));
+    env.gh.behavior = { failAfterBytes: 100 };
+    await expect(env.mgr.ensure("bun")).rejects.toMatchObject({ code: "network" });
+    expect(await env.mgr.status("bun")).toMatchObject({ state: "failed", error: { code: "network" } });
+    env.gh.behavior = {};
+    const h = await env.make().ensure("bun");
+    const now = await env.mgr.status("bun");
+    expect(now.state).toBe("ready");
+    expect(now.error).toBeUndefined();
+
+    rmSync(h.path);
+    env.gh.behavior = { failAfterBytes: 100 };
+    await expect(env.mgr.ensure("bun")).rejects.toMatchObject({ code: "network" });
+    expect((await env.mgr.status("bun")).state).toBe("failed");
+  });
+
+  it("a call that comes while a cancelled install is still ending gets its own install, unless it is aborted or the manager is gone", async () => {
+    env.gh.add(rel("1.4.5", 1));
+    const g = gate();
+    let reached = false;
+    env.gh.behavior = { chunkSize: 64, beforeChunk: async (i) => { if (i === 1) { reached = true; await g.p; } } };
+    const first = new AbortController();
+    const cut = env.mgr.ensure("bun", { signal: first.signal }).catch((e: unknown) => e);
+    await untilTrue(() => reached);
+    first.abort();
+    expect(await cut).toMatchObject({ code: "cancelled" });
+    expect(env.mgr.operations()[0]?.state).toBe("terminating");
+    const again = env.mgr.ensure("bun");
+    const second = new AbortController();
+    const impatient = env.mgr.ensure("bun", { signal: second.signal }).catch((e: unknown) => e);
+    second.abort();
+    expect(await impatient).toMatchObject({ code: "cancelled" });
+    env.gh.behavior = {};
+    g.open();
+    await expect(again).resolves.toMatchObject({ version: "1.4.5" });
+  });
+
+  it("starts nothing for a waiting call once the manager is disposed", async () => {
+    env.gh.add(rel("1.4.5", 1));
+    const g = gate();
+    let reached = false;
+    env.gh.behavior = { chunkSize: 64, beforeChunk: async (i) => { if (i === 1) { reached = true; await g.p; } } };
+    const cut = env.mgr.ensure("bun").catch((e: unknown) => e);
+    await untilTrue(() => reached);
+    env.mgr.cancel("bun");
+    const waiting = env.mgr.ensure("bun").catch((e: unknown) => e);
+    env.mgr.dispose();
+    const hits = env.gh.hits.length;
+    g.open();
+    expect(await cut).toMatchObject({ code: "cancelled" });
+    expect(await waiting).toMatchObject({ code: "cancelled" });
+    expect(env.gh.hits.length).toBe(hits);
+  });
+
   it("shares one download and one smoke test between concurrent callers", async () => {
     env.gh.add(rel("1.4.5", 1));
     env.gh.behavior.chunkSize = 64;
@@ -531,7 +596,7 @@ describe("single flight, cancellation, recovery", () => {
     expect(env.mgr.cancel("bun")).toBe(true);
     await expect(settled).resolves.toBe("cancelled");
     const st = await env.mgr.status("bun");
-    expect(st).toMatchObject({ state: "cancelled", active: { version: "1.4.5" } });
+    expect(st).toMatchObject({ state: "ready", error: { code: "cancelled" }, active: { version: "1.4.5" } });
     expect(readdirSync(join(bunDir(), ".staging"))).toEqual([]);
     expect(readdirSync(join(bunDir(), ".downloads"))).toEqual([]);
     expect(existsSync(join(bunDir(), "1.5.0"))).toBe(false);
@@ -625,6 +690,27 @@ describe("leases, cleanup, repair and storage", () => {
     expect(after.removed.some((r) => r.startsWith("1.0.0"))).toBe(true);
     expect(existsSync(old.path)).toBe(false);
     expect(await versions()).toEqual(["1.3.0"]);
+  });
+
+  it("deletes versions and state files no record names, but not a leased version or the newest damaged state", async () => {
+    await releaseVersions(["1.0.0"]);
+    const h = await env.mgr.ensure("bun");
+    const orphan = (version: string): string => {
+      const at = join(bunDir(), version, "linux-x64", "a".repeat(64));
+      mkdirSync(at, { recursive: true });
+      writeFileSync(join(at, "bun"), "12345");
+      return at;
+    };
+    const cut = orphan("1.1.0");
+    const leased = orphan("1.2.0");
+    mkdirSync(join(bunDir(), ".leases"), { recursive: true });
+    writeFileSync(join(bunDir(), ".leases", "held.json"), JSON.stringify({ pid: process.pid, host: hostname(), dir: `1.2.0/linux-x64/${"a".repeat(64)}` }));
+    for (const n of ["state.json.0123456789ab.tmp", "state.json.corrupt-1700000000001", "state.json.corrupt-1700000000003", "state.json.corrupt-1700000000002"]) writeFileSync(join(bunDir(), n), "x");
+    expect(await env.mgr.cleanup("bun")).toMatchObject({ removed: ["1.1.0 linux-x64"], freedBytes: 5, warnings: [] });
+    expect(existsSync(cut)).toBe(false);
+    expect(existsSync(leased)).toBe(true);
+    expect(existsSync(h.path)).toBe(true);
+    expect(readdirSync(bunDir()).filter((n) => !n.startsWith(".")).sort()).toEqual(["1.0.0", "1.2.0", "state.json", "state.json.corrupt-1700000000003"]);
   });
 
   it("gives up a lease nobody renews although its pid is alive or its host unknown, but not right after a sleep", async () => {

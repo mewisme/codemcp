@@ -411,7 +411,7 @@ describe("the Camoufox row", () => {
 
   it("not installed: says how large it is before anything is downloaded", () => {
     const bs = withCam(cam({ state: "missing", active: undefined, provenance: undefined, installedCount: 0, can: { retry: null, reinstall: null, cleanup: null } }));
-    expect(banners(bs).find((b) => b.title === "A large download")?.text).toMatch(/0\.3 to 0\.7 GB.*1\.3 GB.*never inside a project/);
+    expect(banners(bs).find((b) => b.title === "A large download")?.text).toMatch(/1\.3 GB.*2\.6 GB.*never inside a project/);
     expect(facts_(bs, CAM)).toMatchObject({ Status: "Not installed", "Installed version": "None" });
     expect(button(bs, "Retry")).toBeDefined();
   });
@@ -440,6 +440,13 @@ describe("the Camoufox row", () => {
   it("a failed install says why and keeps the integrity code visible", () => {
     const bs = withCam(cam({ state: "failed", error: { code: "digest_mismatch", message: "the downloaded file does not match the SHA-256 GitHub published for it" } }));
     expect(banners(bs).find((b) => b.title === "The install failed")?.text).toContain("digest_mismatch");
+  });
+
+  it("a failed update of a working install warns with the reason and does not call the install failed", () => {
+    const bs = withCam(cam({ state: "ready", error: { code: "smoke_failed", message: "the installed program failed its health check" }, can: { retry: null, reinstall: null, cleanup: null } }));
+    expect(banners(bs).find((b) => b.title === "The update did not finish")).toMatchObject({ tone: "warn", text: "The installed version keeps working. the installed program failed its health check (code: smoke_failed)" });
+    expect(banners(bs).some((b) => b.title === "The install failed")).toBe(false);
+    expect(facts_(bs, CAM)).toMatchObject({ Status: "Ready" });
   });
 
   it("the download and the unpacking each show measured progress, in the row and in the running list", () => {

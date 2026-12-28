@@ -4,7 +4,7 @@ import * as path from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createInflateRaw } from "node:zlib";
-import { AssetError, cancelled } from "./errors.js";
+import { AssetError, cancelled, storageError } from "./errors.js";
 
 export interface ExtractLimits {
   maxEntries: number;
@@ -284,7 +284,7 @@ export async function extractZip(archive: string, dest: string, opts: ExtractOpt
         await rm(target, { force: true }).catch(() => undefined);
         if (opts.signal?.aborted) throw cancelled();
         if (err instanceof AssetError) throw err;
-        throw unsafe("an entry could not be inflated");
+        throw storageError(err) ?? unsafe("an entry could not be inflated");
       }
       totalBytes += count;
       await chmod(target, opts.executables.has(e.rel) || (opts.keepExecutableBit === true && (e.mode & 0o100) !== 0) ? 0o700 : 0o600);

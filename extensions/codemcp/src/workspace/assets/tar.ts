@@ -7,7 +7,7 @@ import { chmod, mkdir, open, stat, symlink } from "node:fs/promises";
 import * as path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { createGunzip } from "node:zlib";
-import { AssetError, cancelled } from "./errors.js";
+import { AssetError, cancelled, storageError } from "./errors.js";
 import { segmentsOf, unsafe, type ExtractOptions, type ExtractResult } from "./zip.js";
 
 export interface TarOptions extends ExtractOptions {
@@ -270,7 +270,7 @@ export async function extractTarGz(archive: string, dest: string, opts: TarOptio
     if (opts.signal?.aborted) throw cancelled();
     if (e instanceof AssetError) throw e;
     if (String((e as NodeJS.ErrnoException).code).startsWith("Z_")) throw unsafe("the archive could not be inflated");
-    throw e;
+    throw storageError(e) ?? e;
   }
   return { files: written, totalBytes };
 }

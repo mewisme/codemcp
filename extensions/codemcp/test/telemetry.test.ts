@@ -53,6 +53,10 @@ describe("telemetry window logic", () => {
     expect(assetEvent("camoufox", { state: "verifying" })).toBeUndefined();
     expect(assetEvent("camoufox", { state: "failed", error: { code: "network" } })).toMatchObject({ success: false, code: "unavailable" });
     expect(assetEvent("camoufox", { state: "failed", error: { code: "digest_mismatch" } })?.code).toBe("internal");
+    // a failed or cancelled update leaves the installed version ready
+    expect(assetEvent("camoufox", { state: "ready", error: { code: "smoke_failed" } })).toMatchObject({ success: false, code: "internal" });
+    expect(assetEvent("camoufox", { state: "ready", error: { code: "cancelled" } })).toBeUndefined();
+    expect(assetEvent("camoufox", { state: "ready", offline: true, error: { code: "network" } })).toMatchObject({ success: true });
     expect(assetEvent("Bad Id", { state: "ready" })).toBeUndefined();
   });
 

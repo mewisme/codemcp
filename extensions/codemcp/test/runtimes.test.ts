@@ -140,6 +140,11 @@ function rig(opts: { asset?: AssetStatus; settings?: Partial<RuntimeSettings>; b
 const signal = new AbortController().signal;
 
 describe("the host's Runtimes facts", () => {
+  it("offers Retry after a failed update although the installed version is ready", async () => {
+    const { r } = rig({ asset: status({ active, installedVersions: [active], error: { code: "smoke_failed", message: "the installed program failed its health check" } }) });
+    expect((await r.facts(signal)).assets[0]).toMatchObject({ state: "ready", error: { code: "smoke_failed" }, can: { retry: null } });
+  });
+
   it("reports Bun as the Asset Manager records it, Python without a path, kernels without code or owners", async () => {
     const { r } = rig({ asset: status({ active, installedVersions: [active], provenance: { level: "github-digest", signed: false, source: "github.com/oven-sh/bun", releaseId: 1, tag: "bun-v1.4.5", assetName: "bun-windows-x64.zip", archiveSha256: "cd".repeat(32), stale: false }, lastCheckedAt: 5 }), ops: [{ id: "bun" }] });
     const f = await r.facts(signal);

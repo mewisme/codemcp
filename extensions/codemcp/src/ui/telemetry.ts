@@ -96,10 +96,13 @@ function assetCode(code: string | undefined): string {
 }
 
 /** The browser program (Camoufox) finished installing, or could not: only where an install ended counts, not progress. */
-export function assetEvent(id: string, status: { state: string; progress?: unknown; error?: { code: string } }): WindowEvent | undefined {
+export function assetEvent(id: string, status: { state: string; progress?: unknown; offline?: boolean; error?: { code: string } }): WindowEvent | undefined {
   if (status.progress !== undefined || !/^[a-z0-9._-]{1,64}$/.test(id)) return undefined;
-  if (status.state === "ready") return { name: "integration.bootstrap.completed", feature: id, success: true };
-  if (status.state === "failed") return { name: "integration.bootstrap.completed", feature: id, success: false, code: assetCode(status.error?.code) };
+  // `ready` with an error is an update that did not work out beside a working version; offline it was only a check for one.
+  const updateFailed = status.state === "ready" && status.offline !== true && status.error !== undefined;
+  if (updateFailed && status.error?.code === "cancelled") return undefined;
+  if (status.state === "ready" && !updateFailed) return { name: "integration.bootstrap.completed", feature: id, success: true };
+  if (status.state === "failed" || updateFailed) return { name: "integration.bootstrap.completed", feature: id, success: false, code: assetCode(status.error?.code) };
   return undefined;
 }
 

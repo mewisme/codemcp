@@ -1962,6 +1962,7 @@ export interface Messages {
   "presentation.runtimes_page.the_install_failed": undefined;
   "presentation.runtimes_page.the_installed_version_keeps_working": undefined;
   "presentation.runtimes_page.the_installed_version_keeps_working_codemcp": undefined;
+  "presentation.runtimes_page.the_installed_version_keeps_working_value_code_code": { code: Arg; value: Arg };
   "presentation.runtimes_page.the_interpreter_you_chose_in_settings": undefined;
   "presentation.runtimes_page.the_list_below_says_why": undefined;
   "presentation.runtimes_page.the_list_below_says_why_and": undefined;
@@ -1971,6 +1972,7 @@ export interface Messages {
   "presentation.runtimes_page.the_release_could_not_be_looked": { value: Arg };
   "presentation.runtimes_page.the_runtimes_could_not_be_read": undefined;
   "presentation.runtimes_page.the_system_python": undefined;
+  "presentation.runtimes_page.the_update_did_not_finish": undefined;
   "presentation.runtimes_page.the_workspace_host_is_not_connected": undefined;
   "presentation.runtimes_page.this_platform_is_not_supported": undefined;
   "presentation.runtimes_page.this_workspace_is_not_trusted_so": undefined;

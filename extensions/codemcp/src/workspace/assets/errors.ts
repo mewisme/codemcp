@@ -55,6 +55,14 @@ export function cancelled(): AssetError {
   return new AssetError("cancelled", "the operation was cancelled");
 }
 
+/** What a refused file operation (`ENOSPC`, `EPERM`, ...) says about the disk, or undefined when `e` is something else (zlib and Node use other code shapes). */
+export function storageError(e: unknown): AssetError | undefined {
+  const code: unknown = (e as { code?: unknown } | null | undefined)?.code;
+  if (typeof code !== "string" || !/^E[A-Z0-9]+$/.test(code)) return undefined;
+  if (code === "ENOSPC" || code === "EDQUOT") return new AssetError("storage", "the disk has no free space left; free some and try again", { cause: e });
+  return new AssetError("storage", `a file could not be written or read (${code}); check that the disk has free space and that no security program blocks it, then try again`, { cause: e });
+}
+
 export function throwIfAborted(signal: AbortSignal | undefined): void {
   if (signal?.aborted) throw cancelled();
 }

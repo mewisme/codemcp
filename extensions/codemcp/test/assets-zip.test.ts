@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -29,6 +29,12 @@ describe("safe zip extraction", () => {
       expect(statSync(join(dir, "out", "bin", "tool")).mode & 0o777).toBe(0o700);
       expect(statSync(join(dir, "out", "readme.txt")).mode & 0o777).toBe(0o600);
     }
+  });
+
+  it("blames the disk, not the archive, when a file cannot be written", async () => {
+    mkdirSync(join(dir, "out", "bin"), { recursive: true });
+    writeFileSync(join(dir, "out", "bin", "tool"), "in the way"); // the exclusive create fails, as a full or blocked disk would
+    await expect(run([file("r/bin/tool", "program")])).rejects.toMatchObject({ code: "storage", message: expect.stringContaining("free space") });
   });
 
   it("refuses traversal, absolute, drive, backslash and non-normalised names before writing anything", async () => {

@@ -10,7 +10,7 @@ Trang **Control Center → System → Runtimes & assets** hoặc dòng *Runtimes
 | --- | --- |
 | Summary và **What is unavailable, and why** | Runtime ready/chưa ready, platform unsupported, missing/disabled runtime, untrusted workspace, không active workspace; platform và loại remote (WSL/SSH/container) |
 | JavaScript/TypeScript (Bun) | State, release channel, tag/version đang cài, dung lượng, thời gian cài/check, giai đoạn tải, byte/speed và trạng thái xác minh. Cảnh báo offline, GitHub rate limit (khi nào retry), install failed, unsupported platform |
-| Browser (Camoufox) | Chương trình Camoufox mà các browser tool chạy trên đó: trạng thái, release đang cài, dung lượng thật sau khi cài, bản dựng cho máy này, tiến độ tải và giải nén đo được. Trước khi cài, nêu dung lượng cần tải. Cảnh báo offline, GitHub rate limit, cài lỗi và nền tảng không có bản dựng |
+| Browser (Camoufox) | Chương trình Camoufox mà các browser tool chạy trên đó: trạng thái, release đang cài, dung lượng thật sau khi cài, bản dựng cho máy này, tiến độ tải và giải nén đo được. Trước khi cài, nêu dung lượng cần tải. Cảnh báo offline, GitHub rate limit, cài hoặc cập nhật lỗi và nền tảng không có bản dựng |
 | Python | Version và nguồn tìm thấy (setting, environment active, project venv, system hoặc bản CodeMCP tải về), **không lộ path**; nêu lý do nếu không có. Bản Python do CodeMCP tải có khu vực riêng với thông tin và nút như Bun |
 | Syntax grammars | Số grammar builtin, downloaded/verified, chưa cài/hỏng, có cho phép tải không |
 | Active eval kernels | Mỗi kernel của active workspace có runtime, running/idle và tuổi; không lộ code, session name, path hoặc owner |
@@ -35,9 +35,11 @@ Download đang chạy là **operation** (loại `Program download`) trên Operat
 
 ## Cập nhật và phiên bản cũ
 
-Chương trình đã cài trên kênh mới nhất (Camoufox, Bun ở `latest`, Python tải về) được tự cập nhật, cả khi khởi động lẫn khi cửa sổ mở lâu: hết khoảng kiểm tra cập nhật thì bản mới được tải, xác minh, chạy thử rồi thành bản đang dùng. Không cập nhật khi `codemcp.assets.autoDownload` tắt hoặc runtime đó bị tắt; Bun đã pin vẫn giữ pin. Chỉ giữ bản đang dùng: bản cũ bị xóa khi không còn kernel nào dùng và (trên Windows) không còn đang chạy; trên macOS/Linux, Camoufox cũ được giữ 24 giờ sau khi cài bản mới. Không còn roll back.
+Chương trình đã cài trên kênh mới nhất (Camoufox, Bun ở `latest`, Python tải về) được tự cập nhật, cả khi khởi động lẫn khi cửa sổ mở lâu: hết khoảng kiểm tra cập nhật thì bản mới được tải, xác minh, chạy thử rồi thành bản đang dùng. Không cập nhật khi `codemcp.assets.autoDownload` tắt hoặc runtime đó bị tắt; Bun đã pin vẫn giữ pin. Chỉ giữ bản đang dùng: bản cũ bị xóa khi không còn kernel nào dùng và (trên Windows) không còn đang chạy; trên macOS/Linux, Camoufox cũ được giữ 24 giờ sau khi cài bản mới. Phần còn sót của lần cài bị gián đoạn cũng bị xóa. Không còn roll back, và cập nhật không bao giờ thay một bản bằng bản cũ hơn.
 
-Cập nhật không làm cell phải chờ: kernel khởi động bằng bản đã cài trong khi bản mới đang tải, dù tải ở cửa sổ này hay cửa sổ khác. Khi GitHub không cho biết được release nào (mất mạng, rate limit, trang của proxy hay trang đăng nhập, release bị rút lại), bản đã cài vẫn chạy, trang nêu lý do và CodeMCP sẽ hỏi lại sau. Chỉ xem trang này thì không tải gì.
+Cập nhật không làm cell phải chờ: kernel khởi động bằng bản đã cài trong khi bản mới đang tải, dù tải ở cửa sổ này hay cửa sổ khác. Khi GitHub không cho biết được release nào (mất mạng, rate limit, trang của proxy hay trang đăng nhập, release bị rút lại), bản đã cài vẫn chạy, trang nêu lý do và CodeMCP sẽ hỏi lại sau. Cập nhật bị lỗi hoặc bị hủy thì bản đã cài vẫn ở trạng thái sẵn sàng; trang nêu lý do và **Retry** thử lại. Chỉ xem trang này thì không tải gì.
+
+Trước khi tải, CodeMCP kiểm tra đĩa có đủ chỗ cho gói nén và chương trình sau khi giải nén không. Nếu không đủ, hoặc hệ thống từ chối ghi file, thông báo sẽ nói rõ điều đó.
 
 Bản tải bị ngắt (mất kết nối, máy ngủ, đóng cửa sổ) được giữ lại và lần sau tải tiếp từ chỗ đó; phần không ai tải tiếp bị xóa sau 7 ngày, còn **Cancel download** xóa ngay. **Reinstall** kiểm tra trước xem chương trình có đang chạy không: nếu có kernel đang dùng, hoặc trên Windows còn cửa sổ Camoufox đang mở, nó dừng trước khi tải và cho biết cần đóng gì.
 

@@ -33,6 +33,7 @@ export const CAMOUFOX: AssetDefinition = {
   lifecycle: "background",
   maxArchiveBytes: 2048 * MiB,
   maxExtractedBytes: 4096 * MiB,
+  unpackRatio: 1.9,
   maxEntryBytes: 512 * MiB,
   maxEntries: 8192,
   maxDepth: 12,

@@ -126,6 +126,7 @@ function assetBlocks(f: RuntimesFacts, a: AssetFact, now: number): Block[] {
   else {
     const notice = networkNotice(a, now, copy);
     if (notice) blocks.push(notice);
+    else if (a.state === "ready" && a.error !== undefined) blocks.push({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.runtimes_page.the_update_did_not_finish"), text: t("presentation.runtimes_page.the_installed_version_keeps_working_value_code_code", { value: plain(a.error.message, 240), code: plain(a.error.code, 40) }) });
     else if (a.state === "failed" && a.error !== undefined) blocks.push({ t: "banner", tone: "error", icon: "error", title: t("presentation.runtimes_page.the_install_failed"), text: t("presentation.runtimes_page.value_code_code", { value: plain(a.error.message, 240), code: plain(a.error.code, 40) }) });
   }
   const facts: { k: string; v: string }[] = [
