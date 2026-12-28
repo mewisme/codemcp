@@ -21,7 +21,8 @@ export function Root() {
   return (
     <>
       <Composition id="film" component={Film} durationInFrames={TOTAL} defaultProps={{ soundtrack: true }} {...size} />
-      <Still id="cover" component={Cover} width={WIDTH} height={HEIGHT} />
+      <Still id="cover" component={Cover} defaultProps={{ play: false }} width={WIDTH} height={HEIGHT} />
+      <Still id="cover-play" component={Cover} defaultProps={{ play: true }} width={WIDTH} height={HEIGHT} />
       <Folder name="scenes">
         {SCENES.map((s) => (
           <Composition key={s.id} id={`scene-${s.id}`} component={SoloScene} durationInFrames={s.duration} defaultProps={{ id: s.id }} {...size} />
