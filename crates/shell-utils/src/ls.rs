@@ -4124,21 +4124,10 @@ fn has_acl(item: &PathData) -> bool {
 		.is_ok_and(|names| !names.is_empty())
 }
 
+/// Whether the name starts with a dot. Unlike upstream, Windows' hidden
+/// attribute does not count: as with GNU ls there, such a file is listed.
 fn is_hidden(file_path: &DirEntry) -> bool {
-	#[cfg(windows)]
-	{
-		// `FILE_ATTRIBUTE_HIDDEN`; entries without Windows attributes (virtual
-		// providers) follow the dotfile convention.
-		match file_path.metadata().map(|metadata| metadata.file_attributes()) {
-			Ok(Some(attributes)) => attributes & 0x2 != 0,
-			Ok(None) => file_path.file_name().as_encoded_bytes().starts_with(b"."),
-			Err(_) => false,
-		}
-	}
-	#[cfg(not(windows))]
-	{
-		file_path.file_name().as_encoded_bytes().starts_with(b".")
-	}
+	file_path.file_name().as_encoded_bytes().starts_with(b".")
 }
 
 fn update_dired_for_item(
