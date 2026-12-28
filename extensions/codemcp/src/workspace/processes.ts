@@ -15,6 +15,8 @@ export type ProcessState = "running" | "exited" | "timed_out" | "cancelled" | "u
 export interface ProcessRecord {
   id: string;
   caller: string;
+  /** The subagent run that started it, when one did. */
+  agentId: string | undefined;
   generation: number;
   /** The call (operationId) that created this process. */
   parentId: string;
@@ -102,6 +104,7 @@ export class ProcessSupervisor {
     const record: ProcessRecord = {
       id: `proc-${this.now().toString(36)}-${(++this.seq).toString(36)}`,
       caller: env.callerId,
+      agentId: env.agentId,
       parentId: env.operationId,
       generation: env.activationGeneration,
       kind: o.kind,

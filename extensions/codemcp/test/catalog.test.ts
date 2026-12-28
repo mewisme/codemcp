@@ -726,7 +726,7 @@ describe("catalogue parity", () => {
     const planDefs = [...planRs.matchAll(/def\(\s*"(plan_[a-z_]+)",\s*"[^"]*",\s*Category::(\w+),/g)].map((m) => [m[1]!, m[2]!.toLowerCase()] as const);
     const advertised = [...rs.matchAll(/^\s+name: "([a-z_]+)"\.into\(\),/gm)].map((m) => m[1]!).concat(planDefs.map(([n]) => n)).filter((n) => !gatewayLocal(n));
     // the trusted UI's own operations; they are not advertised tools
-    const internal = ["operations_snapshot", "operations_stop"];
+    const internal = ["operations_snapshot", "operations_stop", "operations_end"];
     const implemented = ["workspace_info", ...Object.keys(CATALOG).filter((n) => !internal.includes(n))];
     expect(implemented.sort()).toEqual(advertised.sort());
     const categories = [...rs.matchAll(/name: "([a-z_]+)"\.into\(\),[\s\S]*?category: Category::(\w+),/g)].map((m) => [m[1]!, m[2]!.toLowerCase()] as const).concat(planDefs);

@@ -141,6 +141,33 @@ export async function operationsSnapshot(_a: Args, c: ToolCtx, env: ExecutionEnv
   return done({ resources });
 }
 
+/**
+ * `operations_end`: ends everything a caller has running because its access, or its subagent run, ended. The caller is named
+ * exactly (`caller`) or by the start of its id (`callerPrefix`), a run by `agentId`. With `keepProcesses` the processes and test
+ * runs go on: they are the caller's, who can list and stop them, while nobody can reach the shells and kernels of an ended run.
+ * Internal and idempotent. What cannot be proven gone stays listed by `operations_snapshot`.
+ */
+export async function operationsEnd(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
+  guard(env);
+  const { caller, callerPrefix, agentId } = a;
+  const named = (v: unknown): v is string => typeof v === "string" && v.length > 0;
+  if (named(caller) === named(callerPrefix) || (agentId !== undefined && !named(agentId))) throw new ProtocolError("InvalidRequest", "exactly one of caller and callerPrefix is required");
+  const g = env.activationGeneration;
+  const owns = (principal: string, run: string | undefined): boolean => (named(caller) ? principal === caller : principal.startsWith(callerPrefix as string)) && (agentId === undefined || run === agentId);
+  const work: Promise<unknown>[] = [];
+  if (a["keepProcesses"] !== true) {
+    for (const r of c.processes.listAll(g)) if (r.state === "running" && owns(r.caller, r.agentId)) work.push(c.processes.stopAny(g, r.id));
+  }
+  // A subagent run has no debug sessions of its own.
+  if (agentId === undefined) {
+    for (const s of c.debug.listAllOwned(g)) if (s.origin === "codemcp" && owns(s.caller, undefined)) work.push(c.debug.stopOwned(g, s.session.id));
+  }
+  if (c.shellSessions) work.push(c.shellSessions.closeWhere((k) => k.generation === g && owns(k.caller, k.agentId)));
+  if (c.eval) work.push(c.eval.stopWhere((o) => o.generation === g && owns(o.principal, o.agentId)));
+  const results = await Promise.allSettled(work);
+  return done({ failed: results.filter((r) => r.status === "rejected").length });
+}
+
 /** `operations_stop`: stops one resource, ignoring caller ownership because the trusted UI asks. Internal and idempotent. */
 export async function operationsStop(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
   guard(env);

@@ -78,6 +78,23 @@ describe.skipIf(!existsSync(bin))("persistent embedded shell sessions", () => {
     }
   }, 60_000);
 
+  it("ends the sessions of one owner with the cell they run, and no other", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "cm-sess-"));
+    const store = new ShellSessionStore();
+    try {
+      await store.run(key(), cell("kept=yes", dir));
+      await store.run(key({ agentId: "run-1" }), cell("true", dir));
+      const running = expect(store.run(key({ agentId: "run-1" }), cell("sleep 30", dir))).rejects.toMatchObject({ code: "Internal" });
+      await store.closeWhere((k) => k.agentId === "run-1");
+      await running;
+      expect(store.size).toBe(1);
+      expect((await store.run(key(), cell("echo $kept", dir))).output).toContain("yes");
+    } finally {
+      await store.closeAll();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
   it("limits the sessions of one caller, and of a subagent run of it on its own", async () => {
     const dir = mkdtempSync(join(tmpdir(), "cm-sess-"));
     const store = new ShellSessionStore();

@@ -58,7 +58,6 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 
 class Session {
   readonly child: ChildProcess;
-  readonly owner: string;
   private readonly nonce = newNonce();
   private seq = 0;
   private cell: Cell | undefined;
@@ -78,8 +77,7 @@ class Session {
     return this.closed !== undefined;
   }
 
-  constructor(workerBinary: string, cwd: string, env: NodeJS.ProcessEnv, owner: string, private readonly onIdle: () => void) {
-    this.owner = owner;
+  constructor(workerBinary: string, cwd: string, env: NodeJS.ProcessEnv, readonly key: SessionKey, private readonly onIdle: () => void) {
     const spawnedAt = Date.now();
     this.child = spawn(workerBinary, ["--shell-worker"], { cwd, env: safeEnv(env), stdio: ["pipe", "pipe", "pipe"], windowsHide: true, detached: process.platform !== "win32" });
     this.root = trackRoot(this.child, spawnedAt);
@@ -309,9 +307,9 @@ export class ShellSessionStore {
       if (!s) {
         const owner = ownerOf(key);
         let n = 0;
-        for (const other of this.sessions.values()) if (other.owner === owner && !other.dead) n++;
+        for (const other of this.sessions.values()) if (ownerOf(other.key) === owner && !other.dead) n++;
         if (n >= MAX_PER_OWNER) throw new ProtocolError("RateLimited", `at most ${MAX_PER_OWNER} shell sessions per caller; reset one with resetSession`);
-        const created: Session = new Session(o.workerBinary, o.cwd, env, owner, () => void this.evict(k, created));
+        const created: Session = new Session(o.workerBinary, o.cwd, env, key, () => void this.evict(k, created));
         this.sessions.set(k, created);
         s = created;
       }
@@ -327,6 +325,11 @@ export class ShellSessionStore {
       await s.die(new ProtocolError("Internal", "the embedded shell session ended"), "close");
       if (this.sessions.get(k) === s) this.sessions.delete(k);
     });
+  }
+
+  /** Ends the sessions of one owner (its access or its subagent run ended), with what they still run. */
+  async closeWhere(which: (k: SessionKey) => boolean): Promise<void> {
+    await Promise.all([...this.sessions].filter(([, s]) => which(s.key)).map(([k, s]) => this.evict(k, s)));
   }
 
   /** The live sessions. */

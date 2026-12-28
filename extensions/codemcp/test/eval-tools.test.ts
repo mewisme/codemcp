@@ -195,4 +195,15 @@ describe("operations tools", () => {
     await expect(CATALOG["operations_stop"]!.run({ kind: "eval_kernel", id: "ek-unknown" }, ctx(), opsEnv("operations_stop", {}))).rejects.toMatchObject({ code: "InvalidRequest" });
     await expect(CATALOG["operations_stop"]!.run({ kind: "eval_cell", id: cellRes.id }, ctx({ eval: undefined }), opsEnv("operations_stop", {}))).rejects.toMatchObject({ code: "InvalidRequest" });
   });
+
+  it("the kernels and cells of a caller whose access ended are stopped, another caller's keep their state", async () => {
+    await call("execute", { language: "py", code: cell({ out: "1" }), sessionId: "s" }, { callerId: "alice" });
+    const running = call("execute", { language: "py", code: cell({ hang: true }), sessionId: "s" }, { callerId: "bob" });
+    await until(cellRunning);
+    const ended = await CATALOG["operations_end"]!.run({ caller: "bob" }, ctx(), opsEnv("operations_end", {}));
+    expect(ended.structuredContent).toEqual({ failed: 0 });
+    expect(((await running).structuredContent as { state: string }).state).not.toBe("completed");
+    expect(manager.sessions(env("execute", {}, { callerId: "bob" }))).toEqual([]);
+    expect(manager.sessions(env("execute", {}, { callerId: "alice" }))).toHaveLength(1);
+  });
 });

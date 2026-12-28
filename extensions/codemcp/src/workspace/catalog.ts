@@ -9,7 +9,7 @@ import { astGrammarInstall, astGrammars, type GrammarFetch } from "./grammars.js
 import { astSearch, notAllSearched, outlineOf, type AstApi } from "./ast.js";
 import { debugAdopt, debugBreakpointAdd, debugBreakpointRemove, debugBreakpoints, debugControl, debugEvaluate, debugInspect, debugLaunch, debugSessions, type DebugRegistry } from "./debug.js";
 import { shellBackendOf, processCancel, processList, processOutput, processStart, processStatus, testCancel, testDiscover, testFailures, testRun, testStatus } from "./exec-tools.js";
-import { operationsSnapshot, operationsStop } from "./operations.js";
+import { operationsEnd, operationsSnapshot, operationsStop } from "./operations.js";
 import type { ProcessSupervisor } from "./processes.js";
 import { CHANGED_ON_SAVE, astRewrite, editApply, editLines, lspRename, resultRevision, snapshot, type EditApi, type ProposalStore } from "./edit.js";
 import { ALL_SOURCES, buildContext, type ContextCache, type SourceId } from "./context.js";
@@ -660,7 +660,7 @@ function readOnlyRunner(c: ToolCtx, env: ExecutionEnvelope): (tool: string, args
  *   project_context: manifests, directory tree, Git status and the active editor, gathered without a per-path filter.
  *   resource_read: delegates to tools of every class and to stores the policy does not know.
  *   problem_trace: a stored problem can name files outside an agent's scope.
- *   operations_snapshot, operations_stop: internal view of every long-lived resource (command lines, working directories).
+ *   operations_snapshot, operations_stop, operations_end: internal view of every long-lived resource (command lines, working directories).
  */
 
 /** Every tool the workspace host implements; must match the gateway's catalogue exactly (checked by a test). */
@@ -743,6 +743,8 @@ export const CATALOG: Record<string, CatalogEntry> = {
   // Internal: the trusted local UI's view of all long-lived resources (callerId "ui-operations" only). Not advertised.
   operations_snapshot: { category: "read", pathClass: "unconfinable", run: operationsSnapshot },
   operations_stop: { category: "control", pathClass: "unconfinable", run: operationsStop },
+  // Journalled as a read: it must not hold a handoff or block the workspace when the window closes meanwhile (see calls.rs).
+  operations_end: { category: "read", pathClass: "unconfinable", run: operationsEnd },
   memory_search: { category: "read", pathClass: "pure", run: memoryCall("search", ["query", "scope", "limit", "session"], memList) },
   memory_list: { category: "read", pathClass: "pure", run: memoryCall("list", ["scope", "limit", "beforeSeq", "session"], memList) },
   learn: { category: "write", pathClass: "pure", run: learn },

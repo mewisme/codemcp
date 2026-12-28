@@ -902,6 +902,13 @@ export class EvalManager {
     return list.length;
   }
 
+  /** Ends the background jobs and kernels of one owner (its access or its subagent run ended). */
+  async stopWhere(which: (o: Owner) => boolean): Promise<void> {
+    for (const job of this.jobs.values()) if (job.settledAt === undefined && which(job.owner)) job.link.abort();
+    const kernels = this.registry.all().filter((k) => k.state !== "disposing" && which(k.owner));
+    await Promise.all(kernels.map((k) => this.disposeKernel(k, false, "killed")));
+  }
+
   /** Forget what was probed about the runtimes (a setting changed what they would answer). */
   forgetProbes(): void {
     this.probes.clear();

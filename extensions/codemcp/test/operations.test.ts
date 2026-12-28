@@ -67,6 +67,28 @@ describe("operations tools", () => {
     await expect(run("operations_stop", { kind: "process", id: "x" }, "alice")).rejects.toMatchObject({ code: "InvalidRequest" });
   });
 
+  it("ends what one caller or one subagent run has running, and nothing else", async () => {
+    const own = (caller: string, agentId?: string, generation = 1) =>
+      processes.start({ ...env("process_start", {}, caller, generation), ...(agentId !== undefined ? { agentId } : {}) }, { kind: "process", command: node("sleep.js"), cwd: base, timeoutMs: 120_000, terminal: undefined });
+    const [direct, run1, run2, other, stale] = [own("oauth:a"), own("oauth:a", "sub-1"), own("oauth:a", "sub-2"), own("token:b"), own("oauth:a", undefined, 2)];
+    const running = (): string[] => [direct, run1, run2, other, stale].filter((r) => r.state === "running").map((r) => r.id);
+    const end = async (args: Record<string, unknown>) => (await run("operations_end", args)).structuredContent;
+    try {
+      // The processes of a run that completed are its caller's to keep.
+      expect(await end({ caller: "oauth:a", agentId: "sub-1", keepProcesses: true })).toEqual({ failed: 0 });
+      expect(running()).toHaveLength(5);
+      expect(await end({ caller: "oauth:a", agentId: "sub-1", keepProcesses: false })).toEqual({ failed: 0 });
+      expect(running()).toEqual([direct.id, run2.id, other.id, stale.id]);
+      expect(run1.state).toBe("cancelled");
+      expect(await end({ callerPrefix: "oauth:" })).toEqual({ failed: 0 });
+      expect(running(), "another client's and another activation's go on").toEqual([other.id, stale.id]);
+      for (const bad of [{}, { caller: "a", callerPrefix: "a" }, { caller: "" }, { caller: "a", agentId: 1 }]) await expect(run("operations_end", bad), JSON.stringify(bad)).rejects.toMatchObject({ code: "InvalidRequest" });
+      await expect(run("operations_end", { caller: "oauth:a" }, "oauth:a")).rejects.toMatchObject({ code: "InvalidRequest" });
+    } finally {
+      await processes.clear();
+    }
+  });
+
   it("lists other callers' processes of the current generation only, with the creating call", async () => {
     const mine = start("alice", node("sleep.js"), 1, "process", "op-alice");
     const test = start("bob", node("sleep.js"), 1, "test", "op-bob");
