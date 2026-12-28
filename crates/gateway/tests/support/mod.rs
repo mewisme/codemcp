@@ -51,6 +51,10 @@ impl Log {
     pub fn release(&self) {
         self.held.lock().unwrap().clear();
     }
+    /// Ends one [`Log::hold`] and leaves the others.
+    pub fn release_one(&self, tool: &str) {
+        self.held.lock().unwrap().retain(|t| t != tool);
+    }
     fn is_held(&self, tool: &str) -> bool {
         self.held.lock().unwrap().iter().any(|t| t == tool)
     }
@@ -94,6 +98,12 @@ pub fn window(allow: Arc<AtomicBool>) -> (Responder, Arc<Log>) {
                     codemcp_protocol::ErrorCode::TransportUnavailable,
                     "the workspace host does not answer".to_owned(),
                 )));
+            }
+            // `hold("run <tool>")` keeps the call running until it is released.
+            let running = format!("run {tool}");
+            let given_up = std::time::Instant::now() + Duration::from_secs(30);
+            while l.is_held(&running) && std::time::Instant::now() < given_up {
+                std::thread::sleep(Duration::from_millis(5));
             }
             let args = &e.payload["args"];
             let structured = match tool.as_str() {

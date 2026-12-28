@@ -183,3 +183,48 @@ describe("a real MCP client reads real files through the whole chain", () => {
     expect(evil.status).toBe(403);
   }, 60_000);
 });
+
+describe("a command that runs longer than its request is held", () => {
+  const alive = (pid: number): boolean => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  it("shows its output with secrets masked, goes on, and is killed with its tree when its own timeout ends it", async () => {
+    const { env, state } = setup();
+    env["CODEMCP_RUN_INLINE_MS"] = "2500";
+    // Prints something shaped like a token, starts a child and outlives its timeout together with it.
+    const tree = [
+      "const { spawn } = require('node:child_process');",
+      "const { writeFileSync } = require('node:fs');",
+      "const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });",
+      "writeFileSync('pids.json', JSON.stringify([process.pid, child.pid]));",
+      "console.log('token ' + 'ghp_' + 'a'.repeat(36));",
+      "setInterval(() => {}, 1000);",
+    ].join("\n");
+    const a = await window("alpha", env, { "tree.js": tree });
+    await a.co.activate();
+    await until(() => a.co.view().role === "holder", "alpha active");
+    await a.co.request("policy.set", { mode: "full_control", confirmed: true });
+    const ep = mcpEndpoint(state);
+    const call = async (name: string, args: Record<string, unknown>) => (await rpc(ep, "tools/call", { name, arguments: args })).body!["result"];
+    await rpc(ep, "tools/list", {});
+
+    const early = await call("run_command", { command: "node tree.js", timeoutMs: 9000 });
+    expect(early.structuredContent, JSON.stringify(early)).toMatchObject({ status: "running", tool: "run_command" });
+    expect(early.structuredContent.outputTail).toContain("token ***");
+    expect(JSON.stringify(early)).not.toContain("ghp_aaaa");
+    const pids = JSON.parse(readFileSync(join(a.dir, "pids.json"), "utf8")) as number[];
+    expect(pids.map(alive)).toEqual([true, true]);
+
+    let done = early;
+    while (done.structuredContent.status === "running") done = await call("wait", { action: "call", callId: early.structuredContent.callId, timeoutMs: 5000 });
+    expect(done.structuredContent, JSON.stringify(done)).toMatchObject({ status: "done", result: { timedOut: true } });
+    expect(JSON.stringify(done)).not.toContain("ghp_aaaa");
+    await until(() => !pids.some(alive), "the whole process tree to be gone");
+  }, 90_000);
+});

@@ -8,6 +8,7 @@ use crate::support::{
     tool_turn,
 };
 use codemcp_gateway::run::{Running, StartOptions};
+use codemcp_protocol::Envelope;
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Condvar, Mutex};
@@ -25,6 +26,8 @@ struct Person {
     withdrawn: Mutex<usize>,
     /// Commands starting with `slow` run until this is set, or until they are cancelled.
     released: AtomicBool,
+    /// The same for commands starting with `inner`.
+    inner_released: AtomicBool,
     cancelled: Mutex<Vec<String>>,
     /// The arguments and operation id of each command.
     commands: Mutex<Vec<(Value, String)>>,
@@ -104,10 +107,18 @@ impl Person {
                 if args["command"]
                     .as_str()
                     .or(args["code"].as_str())
-                    .is_some_and(|c| c.starts_with("slow"))
+                    .is_some_and(|c| c.starts_with("slow") || c.starts_with("inner"))
                 {
+                    let inner = args["command"]
+                        .as_str()
+                        .is_some_and(|c| c.starts_with("inner"));
+                    let released = if inner {
+                        &me.inner_released
+                    } else {
+                        &me.released
+                    };
                     let until = Instant::now() + Duration::from_secs(20);
-                    while !me.released.load(SeqCst) && Instant::now() < until {
+                    while !released.load(SeqCst) && Instant::now() < until {
                         if me.cancelled.lock().unwrap().contains(&op) {
                             return Some(Err((
                                 codemcp_protocol::ErrorCode::Cancelled,
@@ -436,7 +447,12 @@ async fn follow(m: &Mcp, id: &Value, ms: u64) -> Value {
 
 /// Starts a command that runs longer than a request is held and returns its call id.
 async fn long_call(m: &Mcp, line: &str) -> Value {
-    let r = m.call("run_command", command(line)).await;
+    long_call_of(m, "run_command", command(line)).await
+}
+
+/// [`long_call`] of any tool that is answered early.
+async fn long_call_of(m: &Mcp, tool: &str, args: Value) -> Value {
+    let r = m.call(tool, args).await;
     assert!(!is_error(&r), "{}", text(&r));
     let s = structured(&r);
     assert_eq!(s["status"], "running", "{r}");
@@ -885,5 +901,141 @@ async fn a_run_waits_inside_its_call_and_never_gets_or_sees_a_ticket() {
     );
     wait(&m, &own, 5_000).await;
     assert_eq!(h.person.runs("write_file"), 2);
+    h.end().await;
+}
+
+/// A client with a managed token of its own, and the id of the token.
+async fn with_token(h: &Rig) -> (Mcp, Value) {
+    let made = h
+        .win
+        .request(
+            "tokens.create",
+            json!({"name": "ci", "scopes": ["read", "execute"], "connections": ["local"]}),
+        )
+        .await;
+    assert!(made.error.is_none(), "{made:?}");
+    let v: Value =
+        serde_json::from_slice(&std::fs::read(h.dir.join("mcp-endpoint.json")).unwrap()).unwrap();
+    let secret = made.payload["secret"].as_str().unwrap().to_owned();
+    let m = Mcp::new(v["url"].as_str().unwrap(), Some(secret));
+    m.request("tools/list", json!({})).await;
+    (m, made.payload["token"]["id"].clone())
+}
+
+/// A call of the cell that runs as `parent`.
+async fn from_cell(h: &Rig, parent: &str, request: &str, tool: &str, args: Value) -> Envelope {
+    h.win
+        .request(
+            "eval.toolCall",
+            json!({"parentOperationId": parent, "requestId": request, "tool": tool, "args": args}),
+        )
+        .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn revoking_the_token_stops_a_call_that_runs_on_and_its_tools() {
+    let h = Rig::new("long-revoke").await;
+    let (m, token) = with_token(&h).await;
+    h.person.decide("allowOnce");
+    let id = long_call_of(&m, "execute", cell("slow cell")).await;
+    let op = h.person.commands.lock().unwrap()[0].1.clone();
+    let before = from_cell(&h, &op, "n1", "read_file", json!({"path": "a"})).await;
+    assert!(before.error.is_none(), "{before:?}");
+
+    let revoked = h.win.request("tokens.revoke", json!({"id": token})).await;
+    assert!(revoked.error.is_none(), "{revoked:?}");
+    eventually(
+        || h.person.cancelled.lock().unwrap().contains(&op),
+        "the cell is told to stop",
+    )
+    .await;
+    let after = from_cell(&h, &op, "n2", "read_file", json!({"path": "a"})).await;
+    assert!(after.error.is_some(), "{after:?}");
+    assert_eq!(h.person.runs("read_file"), 1);
+    // Whoever connects next finds nothing of it.
+    let other = h.listed().await;
+    let r = follow(&other, &id, 10).await;
+    assert!(
+        is_error(&r) && text(&r).contains("unknown approval or call"),
+        "{r}"
+    );
+    h.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_cell_that_runs_on_cannot_call_tools_once_another_window_wants_the_workspace() {
+    let h = Rig::new("long-changed").await;
+    let m = h.listed().await;
+    h.person.decide("allowOnce");
+    let id = long_call_of(&m, "execute", cell("slow cell")).await;
+    let op = h.person.commands.lock().unwrap()[0].1.clone();
+    let other = Client::connect(&h.dir, "wb", Arc::new(Person::default()).responder()).await;
+    other.register("/proj/b").await;
+    assert_eq!(other.activate().await.payload["result"], "waiting");
+
+    // The handoff refuses while it waits for the cell; once it gave up and blocked, the cell's workspace counts as gone.
+    for (request, pause, code) in [
+        ("n1", 0, codemcp_protocol::ErrorCode::NotActive),
+        ("n2", 1_500, codemcp_protocol::ErrorCode::WorkspaceChanged),
+    ] {
+        tokio::time::sleep(Duration::from_millis(pause)).await;
+        let r = from_cell(&h, &op, request, "read_file", json!({"path": "a"})).await;
+        let e = r.error.unwrap_or_else(|| panic!("{request} ran"));
+        assert_eq!(e.code, code, "{e:?}");
+    }
+    assert_eq!(h.person.runs("read_file"), 0);
+    assert!(h.person.cancelled.lock().unwrap().is_empty());
+    h.person.released.store(true, SeqCst);
+    let r = follow(&m, &id, 5_000).await;
+    assert_eq!(structured(&r)["status"], "done", "{r}");
+    other.close();
+    h.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_command_of_a_cell_is_never_answered_before_it_ends() {
+    let h = Rig::new("long-nested").await;
+    let m = h.listed().await;
+    h.person.decide("allowOnce");
+    let id = long_call_of(&m, "execute", cell("slow cell")).await;
+    let op = h.person.commands.lock().unwrap()[0].1.clone();
+    let release = async {
+        tokio::time::sleep(Duration::from_millis(1_800)).await;
+        let held = Instant::now();
+        h.person.inner_released.store(true, SeqCst);
+        held
+    };
+    let nested = async {
+        let r = from_cell(&h, &op, "n1", "run_command", command("inner build")).await;
+        (r, Instant::now())
+    };
+    let ((r, answered), released) = tokio::join!(nested, release);
+    assert!(answered >= released, "answered while the command still ran");
+    assert!(r.error.is_none(), "{r:?}");
+    assert_eq!(r.payload["content"][0]["text"], "ran run_command", "{r:?}");
+    assert!(h.person.commands.lock().unwrap()[1].0["timeoutMs"].is_null());
+    h.person.released.store(true, SeqCst);
+    let r = follow(&m, &id, 5_000).await;
+    assert_eq!(structured(&r)["status"], "done", "{r}");
+    h.end().await;
+}
+
+/// A client may give up on a request just as its early answer leaves: its cancellation still stops the call, as it
+/// does for a prompt that was answered with `pending_approval`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancellation_that_arrives_after_the_early_answer_still_stops_the_command() {
+    let h = Rig::new("long-late-cancel").await;
+    h.mcp().request("tools/list", json!({})).await;
+    let m = h.mcp().init().await;
+    h.person.decide("allowOnce");
+    let id = long_call(&m, "slow late").await;
+    // The first call of a client has request id 2.
+    assert!(
+        m.notify("notifications/cancelled", json!({"requestId": 2}))
+            .await
+    );
+    let r = follow(&m, &id, 5_000).await;
+    assert_eq!(structured(&r)["status"], "cancelled", "{r}");
+    assert_eq!(h.person.cancelled.lock().unwrap().len(), 1);
     h.end().await;
 }

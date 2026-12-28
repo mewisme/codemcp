@@ -1,7 +1,7 @@
 //! Subagent runs end to end. The provider is the labelled local double of `support`; nothing leaves the machine.
 #![allow(missing_docs, clippy::await_holding_lock)]
 
-use crate::common::{Client, eventually, ok_responder, open_call};
+use crate::common::{Client, eventually, ok_responder, open_call, temp_state_dir};
 use crate::endpoints::walk;
 use crate::support::*;
 use codemcp_protocol::Category;
@@ -707,4 +707,92 @@ async fn no_secret_reaches_a_view_the_trace_or_the_disk_and_a_restart_forgets_th
     let gone = h.win.request("subagent.run", json!({"runId": id})).await;
     assert!(gone.error.is_some(), "a run is not revived by a restart");
     h.shutdown().await;
+}
+
+/// A gateway that answers a call still running after 900 ms, with subagents on.
+async fn short_inline(name: &'static str, api: &Double, ceiling: &[&str]) -> (Harness, Mcp) {
+    let h = harness_with(temp_state_dir(name), |c| {
+        c.run_inline = Duration::from_millis(900);
+    })
+    .await;
+    enable_subagents(&h, &[("alpha", api, KEY_A)], ceiling).await;
+    let mcp = h.local_mcp().init().await;
+    // A client that fetched the tool list knows `wait`, so its long calls can be answered early.
+    mcp.request("tools/list", json!({})).await;
+    (h, mcp)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_run_of_a_cell_answered_early_lives_until_the_cell_ends() {
+    let api = Double::start(vec![
+        tool_turn("c1", "read_file", &json!({"path": "a.txt"}), None),
+        result_turn("read"),
+    ])
+    .await;
+    let (h, mcp) = short_inline("s-cell-early", &api, &["read", "execute"]).await;
+    h.log.hold("run execute");
+    h.log.hold("run read_file");
+    let r = mcp
+        .call("execute", json!({"language": "py", "code": "pass"}))
+        .await;
+    assert_eq!(structured(&r)["status"], "running", "{r}");
+    let call = structured(&r)["callId"].clone();
+    let op = h.log.exec.lock().unwrap()[0]["operationId"].clone();
+    let started = h
+        .win
+        .request(
+            "eval.toolCall",
+            json!({"parentOperationId": op, "requestId": "s1", "tool": "subagent_start", "args": {"task": "Read a.txt."}}),
+        )
+        .await;
+    assert!(started.error.is_none(), "{started:?}");
+    let id = started.payload["structuredContent"]["runId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    eventually(|| h.log.count("read_file") == 1, "the run at work").await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let v = mcp.call("subagent_get", json!({"runId": id})).await;
+    assert_eq!(structured(&v)["state"], "running", "{v}");
+
+    // The cell ends; the run it started ends with it.
+    h.log.release_one("run execute");
+    assert_eq!(h.wait_end(&id).await["state"], "cancelled");
+    let done = mcp
+        .call("wait", json!({"action": "call", "callId": call}))
+        .await;
+    assert_eq!(structured(&done)["status"], "done", "{done}");
+    h.log.release();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_command_of_a_run_is_never_answered_before_it_ends() {
+    let api = Double::start(vec![
+        tool_turn("c1", "run_command", &json!({"command": "build"}), None),
+        result_turn("built"),
+    ])
+    .await;
+    let (h, mcp) = short_inline("s-no-early", &api, &["execute"]).await;
+    h.log.hold("run run_command");
+    let id = started(&mcp, json!({"scopes": ["execute"]})).await;
+    eventually(|| h.log.count("run_command") == 1, "the command").await;
+    tokio::time::sleep(Duration::from_millis(1_800)).await;
+    // What the run's model was asked; the other requests are the endpoint's model list.
+    let turns = || -> Vec<String> {
+        let seen = api.seen.lock().unwrap();
+        seen.iter()
+            .filter(|s| s.path.ends_with("/chat/completions"))
+            .map(|s| s.body["messages"].to_string())
+            .collect()
+    };
+    assert_eq!(turns().len(), 1, "the model has no result yet");
+    let exec = h.log.exec.lock().unwrap().last().unwrap().clone();
+    assert!(exec["args"]["timeoutMs"].is_null(), "{exec}");
+    h.log.release();
+    assert_eq!(h.wait_end(&id).await["state"], "completed");
+    let told = turns()[1].clone();
+    assert!(
+        told.contains("ran run_command") && !told.contains("callId"),
+        "{told}"
+    );
 }
