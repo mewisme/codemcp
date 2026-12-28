@@ -62,7 +62,7 @@ Nguyên tắc kiểm thử:
 - Local HTTP mặc định tắt. Test cần `mcp-endpoint.json` thì đặt `Config::local_http_enabled` hoặc `CODEMCP_LOCAL_HTTP=1`.
 - Double phải được ghi nhãn: Cloudflare `mock-edge`, `fake-editor`, backend scripted. Mock chỉ chứng minh tính nhất quán, **không phải** tương thích với dịch vụ thật; production code không giả lập thành công.
 - Eval chạy kernel thật: Python trên máy; Bun từ `CODEMCP_TEST_BUN` hoặc `PATH` cho test (sản phẩm dùng Asset Manager, không tìm Bun từ `PATH`). Thiếu runtime → skip, trừ khi `CODEMCP_REQUIRE_RUNTIMES=1` (CI sẽ fail).
-- Test network/live opt-in: `CODEMCP_NET_TESTS=1`, `CODEMCP_BENCH=1`, `CODEMCP_LIVE_QUICK_TUNNEL=1`. Browser test skip nếu không có Camoufox (`CODEMCP_CAMOUFOX_EXE`); symlink/file-mode test skip ở nền tảng không tạo được.
+- Test network/live opt-in: `CODEMCP_NET_TESTS=1`, `CODEMCP_BENCH=1`, `CODEMCP_LIVE_QUICK_TUNNEL=1`. Browser test skip nếu không có Camoufox (`CODEMCP_CAMOUFOX_EXE`). `CODEMCP_NET_TESTS=1 pnpm exec vitest run extensions/codemcp/test/assets-camoufox-live.test.ts` cài Camoufox và chạy mọi test trình duyệt bằng Rust trên đó (cũng là job CI advisory `live browser`); symlink/file-mode test skip ở nền tảng không tạo được.
 - Chạy nhiều lần test nhạy cảm timing và assert thuộc tính thực thay vì thứ tự start đồng thời.
 
 ## Vòng dev trên VS Code Stable thật (agent tự reload)
