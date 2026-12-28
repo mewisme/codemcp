@@ -2,6 +2,7 @@
 //! or its definition appears; only discovery is retried (bounded, with jitter). Calls are never retried, and a server
 //! that stopped or that the owner disconnected is not started again by itself.
 
+use super::route::{Doubt, Upstream};
 use super::{Capabilities, Health, Identity, Inner, Launch, clip, find, invalid, launch};
 use crate::hub::{Hub, now_ms};
 use codemcp_capability_config::ServerState;
@@ -30,6 +31,9 @@ const RELIST_INTERVAL: Duration = Duration::from_secs(1);
 /// Shortest wait before a tool list is listed again because its `ttlMs` ran out, whatever shorter one a server names.
 const MIN_TTL_RELIST: Duration = Duration::from_secs(60);
 
+/// How often a server that is reachable no more is listed again.
+const FAILING_RELIST: Duration = Duration::from_secs(60);
+
 /// Everything a server lists.
 #[derive(Default, PartialEq)]
 pub(super) struct Listing {
@@ -52,6 +56,7 @@ pub(super) struct Server {
     pub(super) secrets: Arc<[String]>,
     pub(super) timeout_ms: u64,
     pub(super) conn: Option<Arc<Connection>>,
+    pub(super) session: Option<OAuthSession>,
     pub(super) listing: Listing,
     pub(super) slots: Arc<Semaphore>,
     /// Turns true once the first attempt ended.
@@ -77,7 +82,23 @@ struct Attempt {
     limits: Limits,
 }
 
+/// Discovery has no effect, so it is repeated once when a stored token was refused and can be renewed.
 async fn open(a: &Attempt) -> Opened {
+    let opened = open_once(a).await;
+    if let (
+        Err(UpstreamError::AuthRequired {
+            forbidden: false, ..
+        }),
+        Some(session),
+    ) = (&opened, &a.session)
+        && session.recovers().await
+    {
+        return open_once(a).await;
+    }
+    opened
+}
+
+async fn open_once(a: &Attempt) -> Opened {
     let conn = match &a.session {
         Some(s) => {
             Connection::connect_with_tokens(a.spec.clone(), a.limits, Arc::new(s.clone())).await?
@@ -161,6 +182,17 @@ async fn drive(
     }
 }
 
+/// What listing a watched connection again showed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Watched {
+    /// The connection ended or is no longer the server's.
+    Over,
+    /// The server answered.
+    Settled,
+    /// It did not; it may again later.
+    Failing,
+}
+
 /// When the tool list is stale by the server's own `ttlMs`. A zero or missing hint schedules nothing: such a list is
 /// refreshed by an announced change or by the owner. The cache scope needs no handling, as a list is never shared
 /// beyond the connection that made it.
@@ -177,8 +209,13 @@ async fn watch_changes(
     generation: u64,
 ) {
     let mut next = Instant::now();
+    let mut failing = false;
     loop {
-        let stale = stale_after(&conn);
+        let stale = if failing {
+            Some(FAILING_RELIST)
+        } else {
+            stale_after(&conn)
+        };
         let expired = async {
             match stale {
                 Some(ttl) => tokio::time::sleep(ttl).await,
@@ -193,12 +230,13 @@ async fn watch_changes(
         changes.borrow_and_update();
         next = Instant::now() + RELIST_INTERVAL;
         let Some(hub) = hub.upgrade() else { break };
-        if !hub
+        match hub
             .capabilities
             .changed(&hub, &alias, generation, &conn)
             .await
         {
-            break;
+            Watched::Over => break,
+            watched => failing = watched == Watched::Failing,
         }
     }
     conn.close().await;
@@ -279,7 +317,7 @@ impl Capabilities {
         }
         let attempt = Attempt {
             spec: launch.spec,
-            session,
+            session: session.clone(),
             limits,
         };
         tasks.push(
@@ -306,6 +344,7 @@ impl Capabilities {
                 secrets: launch.secrets,
                 timeout_ms: launch.timeout_ms,
                 conn: None,
+                session,
                 listing: Listing::default(),
                 slots: Arc::new(Semaphore::new(MAX_CALLS_PER_SERVER)),
                 settled: ready.clone(),
@@ -432,6 +471,7 @@ impl Capabilities {
                 s.reason = Some(clip(&e.to_string(), 300));
                 if let UpstreamError::AuthRequired {
                     www_authenticate: Some(challenge),
+                    ..
                 } = e
                 {
                     inner_ref
@@ -446,15 +486,14 @@ impl Capabilities {
         step
     }
 
-    /// Applies what a watched connection reports: changed lists, or the end of the connection. Returns whether to keep
-    /// watching.
+    /// Applies what a watched connection reports: changed lists, or the end of the connection.
     pub(super) async fn changed(
         &self,
         hub: &Hub,
         alias: &str,
         generation: u64,
         conn: &Connection,
-    ) -> bool {
+    ) -> Watched {
         let listed = if conn.is_alive() {
             Some(list(conn).await)
         } else {
@@ -466,25 +505,32 @@ impl Capabilities {
             .get_mut(alias)
             .filter(|s| s.generation == generation)
         else {
-            return false;
+            return Watched::Over;
         };
         s.checked_ms = now_ms();
         let before = (s.health, s.reason.clone());
         let mut relisted = false;
-        let alive = match listed {
+        let watched = match listed {
             Some(Ok(listing)) => {
                 relisted = listing != s.listing;
-                (s.health, s.reason, s.listing) = (Health::Ready, None, listing);
-                true
+                (s.health, s.reason) = if conn.misses_changes() {
+                    let reason = "the server's change notifications stopped; its lists may be out of date until they are back or you refresh them";
+                    (Health::Degraded, Some(reason.into()))
+                } else {
+                    (Health::Ready, None)
+                };
+                s.listing = listing;
+                Watched::Settled
             }
             Some(Err(e)) if conn.is_alive() => {
-                s.health = if matches!(e, UpstreamError::AuthRequired { .. }) {
-                    Health::AuthRequired
-                } else {
-                    Health::Degraded
-                };
                 s.reason = Some(clip(&e.to_string(), 300));
-                true
+                if matches!(e, UpstreamError::AuthRequired { .. }) {
+                    s.health = Health::AuthRequired;
+                    Watched::Settled
+                } else {
+                    s.health = Health::Degraded;
+                    Watched::Failing
+                }
             }
             _ => {
                 s.health = Health::Failed;
@@ -492,7 +538,7 @@ impl Capabilities {
                 // Never restarted by itself: the owner connects it again.
                 s.conn = None;
                 s.listing = Listing::default();
-                false
+                Watched::Over
             }
         };
         // Nothing is published or broadcast for a list that says what it said before.
@@ -500,11 +546,27 @@ impl Capabilities {
             self.republish(&mut inner);
             self.announce(hub, inner);
         }
-        alive
+        watched
+    }
+
+    /// Looks at the server again when a call says that it cannot be reached or that its token was refused. The call is not
+    /// repeated; listing renews the token, or finds the server where it is now.
+    pub(crate) async fn call_failed(&self, hub: &Hub, server: &Upstream, doubt: Doubt) {
+        let recovers = match (doubt, &server.session) {
+            (Doubt::None, _) => return,
+            (Doubt::Unreached, _) => true,
+            (Doubt::Refused, Some(session)) => session.recovers().await,
+            (Doubt::Refused, None) | (Doubt::Forbidden, _) => false,
+        };
+        if recovers {
+            server.conn.recheck();
+        } else {
+            self.auth_required(hub, &server.alias, server.generation);
+        }
     }
 
     /// A call was refused for its credentials.
-    pub(crate) fn auth_required(&self, hub: &Hub, alias: &str, generation: u64) {
+    fn auth_required(&self, hub: &Hub, alias: &str, generation: u64) {
         let mut inner = self.lock();
         let Some(s) = inner
             .servers

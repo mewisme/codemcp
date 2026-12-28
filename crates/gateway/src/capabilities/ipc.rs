@@ -1,5 +1,6 @@
 //! The `capabilities.*` window methods. Editor only; none of them is an MCP tool.
 
+use super::connect::Watched;
 use super::context::shown;
 use super::route::{Route, Target};
 use super::trust::{self, Seen};
@@ -15,6 +16,7 @@ use codemcp_capability_config::{
 };
 use codemcp_mcp::ToolDef;
 use codemcp_protocol::{ErrorCode, ProtocolError};
+use codemcp_upstream::oauth::Tokens;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -198,6 +200,12 @@ fn definitions(snap: &WindowSnapshot) -> impl Iterator<Item = Entry<'_>> {
     .chain(entries("profile", None, &r.profiles, f, |v| &v.description))
     .chain(entries("bundle", None, &r.bundles, f, |v| &v.description))
     .chain(entries("plugin", None, &r.plugins, f, |v| &v.description))
+}
+
+/// Tokens are the same whatever the order of their fields: the window stores them as its own JSON.
+fn same_secret(kind: &str, a: &str, b: &str) -> bool {
+    let tokens = |s: &str| serde_json::from_str::<Tokens>(s).ok();
+    a == b || (kind == "oauth" && tokens(a).is_some_and(|t| Some(t) == tokens(b)))
 }
 
 /// The definition of a tool or workflow exactly as it was digested: what the owner reads before trusting it.
@@ -651,8 +659,11 @@ impl Capabilities {
                 .get(alias)
                 .and_then(|s| Some((s.generation, Arc::clone(s.conn.as_ref()?))))
         };
-        if let Some((generation, conn)) = running {
-            self.changed(hub, alias, generation, &conn).await;
+        if let Some((generation, conn)) = running
+            && self.changed(hub, alias, generation, &conn).await == Watched::Failing
+        {
+            // Its watcher keeps trying from here on.
+            conn.recheck();
         }
         Ok(())
     }
@@ -749,11 +760,9 @@ impl Capabilities {
             ));
         }
         let key = (window.to_owned(), alias.to_owned(), reference.to_owned());
-        if inner
-            .credentials
-            .get(&key)
-            .is_some_and(|c| c.origin == origin && c.kind == kind && c.secret == secret)
-        {
+        if inner.credentials.get(&key).is_some_and(|c| {
+            c.origin == origin && c.kind == kind && same_secret(kind, &c.secret, secret)
+        }) {
             return Ok(json!({}));
         }
         let id = inner.next();

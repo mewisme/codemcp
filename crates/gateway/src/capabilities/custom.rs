@@ -4,6 +4,7 @@
 //! definition; every call it makes goes through [`HubBackend::run_with`](crate::backend::HubBackend), so scopes, plan
 //! mode, the permission mode, approvals, the journal and the trace decide each step as they would a direct call.
 
+use super::route::Doubt;
 use super::{Active, Failure, Route, Trust, TrustStore, WindowSnapshot, clip};
 use crate::backend::HubBackend;
 use crate::hub::{Hub, now_ms};
@@ -473,7 +474,7 @@ pub(super) fn interrupted(env: &ExecutionEnvelope, unknown: bool, detail: &str) 
     Failure {
         error: ProtocolError::new(code, format!("the run {what}{warning}{detail}")),
         unknown,
-        auth: false,
+        doubt: Doubt::None,
     }
 }
 
@@ -487,7 +488,7 @@ async fn custom(
         render_arguments(&tool.arguments, args, &BTreeMap::new()).map_err(|e| Failure {
             error: ProtocolError::new(ErrorCode::InvalidRequest, e.to_string()),
             unknown: false,
-            auth: false,
+            doubt: Doubt::None,
         })?;
     let called = call_target(run, "call", &tool.tool, Value::Object(rendered), cancel).await;
     match called.result {
@@ -496,7 +497,7 @@ async fn custom(
         Err(error) => Err(Failure {
             error,
             unknown: called.unknown,
-            auth: false,
+            doubt: Doubt::None,
         }),
     }
 }

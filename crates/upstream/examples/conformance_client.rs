@@ -148,9 +148,9 @@ async fn run(url: String, scenario: &str, context: &Value) -> Result<(), Failure
             Err(error) => Err(error),
         };
         match outcome {
-            Err(UpstreamError::AuthRequired { www_authenticate })
-                if authorizations < AUTHORIZATIONS =>
-            {
+            Err(UpstreamError::AuthRequired {
+                www_authenticate, ..
+            }) if authorizations < AUTHORIZATIONS => {
                 authorizations += 1;
                 // Step-up keeps what was granted and adds what the challenge asks for.
                 if let Some(tokens) = &held {

@@ -1,6 +1,7 @@
 //! The connection: Discover-only lifecycle, bounded and cancellable requests, pagination and subscriptions.
 
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -38,8 +39,13 @@ use crate::{
 const CANCEL_GRACE: Duration = Duration::from_secs(1);
 /// How long a server gets to exit after its input closed.
 const EXIT_GRACE: Duration = Duration::from_secs(2);
-/// Times an abruptly ended subscription is opened again. Calls are never retried.
-const RELISTEN_ATTEMPTS: u32 = 3;
+/// Wait before an ended subscription is opened again. It doubles up to the maximum, and starts over once a subscription
+/// held for a while: a server that ends every one at once is not asked in a tight loop. Calls are never retried.
+const RELISTEN_MIN: Duration = Duration::from_millis(200);
+const RELISTEN_MAX: Duration = Duration::from_secs(60);
+const RELISTEN_HELD: Duration = Duration::from_secs(10);
+/// Failed attempts in a row after which the connection says that it misses changes. It goes on trying.
+const RELISTEN_QUIET: u32 = 5;
 
 type Changes = Arc<watch::Sender<u64>>;
 
@@ -125,6 +131,8 @@ pub struct Connection {
     limits: Limits,
     permits: Semaphore,
     changes: Changes,
+    /// The subscription ended and cannot be opened again for now.
+    deaf: Arc<AtomicBool>,
     closed: CancellationToken,
     redactor: Arc<Redactor>,
     hints: Mutex<[Option<CacheHint>; 4]>,
@@ -141,14 +149,14 @@ impl std::fmt::Debug for Connection {
 impl Connection {
     /// Starts or reaches the server and performs `server/discover`. Nothing else is attempted if that fails.
     pub async fn connect(spec: TransportSpec, limits: Limits) -> Result<Self, UpstreamError> {
-        Self::connect_with_dns(spec, limits, &SystemDns).await
+        Self::connect_with_dns(spec, limits, Arc::new(SystemDns)).await
     }
 
     /// [`Connection::connect`] with an injected DNS resolver for the HTTP address checks.
     pub async fn connect_with_dns(
         spec: TransportSpec,
         limits: Limits,
-        dns: &dyn Resolve,
+        dns: Arc<dyn Resolve>,
     ) -> Result<Self, UpstreamError> {
         Self::open(spec, limits, dns, None).await
     }
@@ -176,13 +184,13 @@ impl Connection {
                 "an Authorization header conflicts with tokens".into(),
             ));
         }
-        Self::open(spec, limits, &SystemDns, Some(tokens)).await
+        Self::open(spec, limits, Arc::new(SystemDns), Some(tokens)).await
     }
 
     async fn open(
         spec: TransportSpec,
         limits: Limits,
-        dns: &dyn Resolve,
+        dns: Arc<dyn Resolve>,
         tokens: Option<Arc<dyn TokenSource>>,
     ) -> Result<Self, UpstreamError> {
         let (changes, _) = watch::channel(0);
@@ -232,7 +240,7 @@ impl Connection {
             } => {
                 let redactor = Arc::new(Redactor::new(&headers));
                 let stderr = stdio::Stderr::default();
-                let (client, config) = tokio::time::timeout_at(
+                let (endpoint, config) = tokio::time::timeout_at(
                     deadline,
                     http::endpoint(
                         &url,
@@ -245,7 +253,7 @@ impl Connection {
                 )
                 .await
                 .map_err(|_| UpstreamError::Timeout { sent: false })??;
-                let client = http::Client::new(client, tokens, redactor.clone());
+                let client = http::Client::new(endpoint, tokens, redactor.clone());
                 let transport = StreamableHttpClientTransport::with_client(client, config);
                 let service = tokio::time::timeout_at(
                     deadline,
@@ -276,6 +284,7 @@ impl Connection {
             limits,
             permits: Semaphore::new(limits.max_concurrent_calls.max(1)),
             changes,
+            deaf: Arc::default(),
             closed: CancellationToken::new(),
             redactor,
             hints: Mutex::new([None; 4]),
@@ -329,11 +338,16 @@ impl Connection {
             // A server that cannot be subscribed to is still usable; its lists are just not pushed.
             return;
         };
-        let (peer, changes, closed) =
-            (self.peer.clone(), self.changes.clone(), self.closed.clone());
+        let (peer, changes, closed, deaf) = (
+            self.peer.clone(),
+            self.changes.clone(),
+            self.closed.clone(),
+            self.deaf.clone(),
+        );
         let ack_timeout = self.limits.connect_timeout;
         tokio::spawn(async move {
-            let mut attempts = 0;
+            let mut delay = RELISTEN_MIN;
+            let mut opened = Instant::now();
             loop {
                 let next = tokio::select! {
                     _ = closed.cancelled() => return,
@@ -343,25 +357,35 @@ impl Connection {
                     bump(&changes);
                     continue;
                 }
-                // The stream ended. Open a new one a bounded number of times; a change may have been missed.
-                loop {
-                    attempts += 1;
-                    if attempts > RELISTEN_ATTEMPTS || peer.is_transport_closed() {
+                // The stream ended. Open a new one; a change may have been missed.
+                if opened.elapsed() >= RELISTEN_HELD {
+                    delay = RELISTEN_MIN;
+                }
+                let mut failures = 0;
+                subscription = loop {
+                    if peer.is_transport_closed() {
                         bump(&changes);
                         return;
                     }
                     tokio::select! {
                         _ = closed.cancelled() => return,
-                        _ = tokio::time::sleep(Duration::from_millis(200) * attempts) => {}
+                        _ = tokio::time::sleep(delay) => {}
                     }
+                    delay = (delay * 2).min(RELISTEN_MAX);
                     if let Ok(Ok(again)) =
                         tokio::time::timeout(ack_timeout, peer.listen(filter.clone())).await
                     {
-                        subscription = again;
-                        bump(&changes);
-                        break;
+                        break again;
                     }
-                }
+                    failures += 1;
+                    if failures == RELISTEN_QUIET {
+                        deaf.store(true, Ordering::Relaxed);
+                        bump(&changes);
+                    }
+                };
+                opened = Instant::now();
+                deaf.store(false, Ordering::Relaxed);
+                bump(&changes);
             }
         });
     }
@@ -379,6 +403,16 @@ impl Connection {
     /// A counter that moves when a list changed or the server process died.
     pub fn changes(&self) -> watch::Receiver<u64> {
         self.changes.subscribe()
+    }
+
+    /// Moves [`Connection::changes`], so that whoever watches it looks at the server again.
+    pub fn recheck(&self) {
+        bump(&self.changes);
+    }
+
+    /// The server announces list changes, but its subscription ended and cannot be opened again for now.
+    pub fn misses_changes(&self) -> bool {
+        self.deaf.load(Ordering::Relaxed)
     }
 
     /// Recent standard error of a STDIO server, bounded and with configured values removed.

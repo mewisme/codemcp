@@ -5,7 +5,7 @@
 //! legacy or repeated request was sent.
 //!
 //! Tools of the modern server: `echo`, `sse` (answer over SSE), `fail` (`isError`), `media`, `env`, `slow` (never
-//! answers), `big {bytes}`, `mutate` (adds a tool and announces it), `crash`, `drop` (cuts the stream), `badtype`,
+//! answers), `pause` (answers after a second and a half), `big {bytes}`, `mutate` (adds a tool and announces it), `crash`, `drop` (cuts the stream), `badtype`,
 //! `inputreq`, `error` (JSON-RPC error echoing `message`).
 
 mod oauth;
@@ -13,8 +13,9 @@ mod oauth;
 pub use oauth::{Callback, FakeAuth, Quirk};
 
 use std::io::Write as _;
+use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::{Value, json};
@@ -81,10 +82,14 @@ impl Scenario {
     }
 }
 
+const PAUSE: std::time::Duration = std::time::Duration::from_millis(1500);
+
 enum Action {
     /// Nothing to send.
     None,
     Reply(Value),
+    /// Reply after [`PAUSE`].
+    ReplyLate(Value),
     /// Reply on an SSE stream over HTTP.
     ReplySse(Value),
     Listen {
@@ -100,6 +105,9 @@ struct Server {
     scenario: Scenario,
     added: AtomicUsize,
     changed: broadcast::Sender<()>,
+    /// Ends the open subscriptions.
+    ended: broadcast::Sender<()>,
+    refusing: AtomicBool,
 }
 
 impl Server {
@@ -108,6 +116,8 @@ impl Server {
             scenario,
             added: AtomicUsize::new(0),
             changed: broadcast::channel(16).0,
+            ended: broadcast::channel(16).0,
+            refusing: AtomicBool::new(false),
         })
     }
 
@@ -184,6 +194,9 @@ impl Server {
                 json!({"resultType":"complete","messages":[{"role":"user","content":{
                 "type":"text","text":format!("hi {}", params["arguments"]["who"].as_str().unwrap_or(""))}}]}),
             ),
+            "subscriptions/listen" if self.refusing.load(Ordering::SeqCst) => {
+                err(-32603, "no subscriptions now", Value::Null)
+            }
             "subscriptions/listen" => Action::Listen {
                 id: id.clone(),
                 filter: params["notifications"].clone(),
@@ -214,8 +227,8 @@ impl Server {
             }
             _ => {
                 let mut tools: Vec<Value> = [
-                    "echo", "sse", "fail", "media", "env", "slow", "big", "mutate", "crash",
-                    "drop", "badtype", "inputreq", "error",
+                    "echo", "sse", "fail", "media", "env", "slow", "pause", "big", "mutate",
+                    "crash", "drop", "badtype", "inputreq", "error",
                 ]
                 .into_iter()
                 .map(|n| tool(n.into()))
@@ -253,6 +266,7 @@ impl Server {
                     "env":env,"args":std::env::args().skip(1).collect::<Vec<_>>()}})))
             }
             "slow" => Action::Hang,
+            "pause" => Action::ReplyLate(text("rested".into())),
             "big" => Action::Reply(text(
                 "x".repeat(args["bytes"].as_u64().unwrap_or(0) as usize),
             )),
@@ -368,6 +382,13 @@ pub async fn run_stdio(args: &[String]) {
             Action::Reply(reply) | Action::ReplySse(reply) => {
                 let _ = out.send(reply);
             }
+            Action::ReplyLate(reply) => {
+                let out = out.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(PAUSE).await;
+                    let _ = out.send(reply);
+                });
+            }
             Action::Listen { id, filter } => {
                 let mut changed = server.changed.subscribe();
                 let out = out.clone();
@@ -427,6 +448,7 @@ pub struct FakeHttp {
     pub url: String,
     auth: Option<Arc<FakeAuth>>,
     log: Arc<Mutex<Log>>,
+    server: Arc<Server>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -439,25 +461,34 @@ impl Drop for FakeHttp {
 impl FakeHttp {
     /// Starts serving.
     pub async fn start(scenario: Scenario) -> std::io::Result<Self> {
-        Self::bind(scenario, None).await
+        Self::start_on(scenario, ([127, 0, 0, 1], 0).into()).await
+    }
+
+    /// [`FakeHttp::start`] on an address of the caller's.
+    pub async fn start_on(scenario: Scenario, address: SocketAddr) -> std::io::Result<Self> {
+        Self::bind(scenario, None, address).await
     }
 
     /// Starts a modern server that requires a token from its own mock authorization server.
     pub async fn start_protected(quirk: Quirk) -> std::io::Result<Self> {
-        Self::bind(Scenario::Modern, Some(quirk)).await
+        Self::bind(Scenario::Modern, Some(quirk), ([127, 0, 0, 1], 0).into()).await
     }
 
-    async fn bind(scenario: Scenario, quirk: Option<Quirk>) -> std::io::Result<Self> {
-        let listener = TcpListener::bind("127.0.0.1:0").await?;
+    async fn bind(
+        scenario: Scenario,
+        quirk: Option<Quirk>,
+        address: SocketAddr,
+    ) -> std::io::Result<Self> {
+        let listener = TcpListener::bind(address).await?;
         let base = format!("http://{}", listener.local_addr()?);
         let url = format!("{base}/mcp");
         let auth = quirk.map(|quirk| Arc::new(FakeAuth::new(base, quirk)));
         let log = Arc::new(Mutex::new(Log::default()));
         let server = Server::new(scenario);
-        let (shared, protection) = (log.clone(), auth.clone());
+        let (shared, protection, serving) = (log.clone(), auth.clone(), server.clone());
         let task = tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
-                let served = serve(stream, server.clone(), protection.clone(), shared.clone());
+                let served = serve(stream, serving.clone(), protection.clone(), shared.clone());
                 tokio::spawn(served);
             }
         });
@@ -465,8 +496,25 @@ impl FakeHttp {
             url,
             auth,
             log,
+            server,
             task,
         })
+    }
+
+    /// Cuts the open subscriptions, as a proxy does with idle streams.
+    pub fn end_subscriptions(&self) {
+        let _ = self.server.ended.send(());
+    }
+
+    /// Whether new subscriptions are refused from now on.
+    pub fn refuse_subscriptions(&self, refuse: bool) {
+        self.server.refusing.store(refuse, Ordering::SeqCst);
+    }
+
+    /// Adds a tool and announces it.
+    pub fn add_tool(&self) {
+        self.server.added.fetch_add(1, Ordering::SeqCst);
+        let _ = self.server.changed.send(());
     }
 
     /// The authorization server of a protected fake.
@@ -611,6 +659,11 @@ async fn serve(
             let json = "content-type: application/json\r\n";
             respond(&mut stream, status, json, &reply.to_string()).await;
         }
+        Action::ReplyLate(reply) => {
+            tokio::time::sleep(PAUSE).await;
+            let json = "content-type: application/json\r\n";
+            respond(&mut stream, "200 OK", json, &reply.to_string()).await;
+        }
         Action::ReplySse(reply) => {
             if open_stream(&mut stream).await.is_ok() {
                 let _ = event(&mut stream, &reply).await;
@@ -618,6 +671,7 @@ async fn serve(
         }
         Action::Listen { id, filter } => {
             let mut changed = server.changed.subscribe();
+            let mut ended = server.ended.subscribe();
             if open_stream(&mut stream).await.is_err()
                 || event(&mut stream, &acknowledged(&id, &filter))
                     .await
@@ -632,6 +686,7 @@ async fn serve(
                             break;
                         }
                     }
+                    _ = ended.recv() => return,
                     _ = stream.read(&mut probe) => break,
                 }
             }

@@ -196,6 +196,7 @@ impl SecureHttp {
             AuthError::AuthorizationRequired | AuthError::TokenRefreshRejected(_) => {
                 UpstreamError::AuthRequired {
                     www_authenticate: None,
+                    forbidden: false,
                 }
             }
             AuthError::HttpError(_)
@@ -536,6 +537,7 @@ async fn rediscover(tokens: &Tokens, config: &OAuthConfig) -> Result<Discovery, 
     if discovery.issuer != tokens.issuer {
         return Err(UpstreamError::AuthRequired {
             www_authenticate: None,
+            forbidden: false,
         });
     }
     Ok(discovery)
@@ -546,6 +548,7 @@ pub async fn refresh(tokens: &Tokens, config: &OAuthConfig) -> Result<Tokens, Up
     let Some(refresh_token) = &tokens.refresh_token else {
         return Err(UpstreamError::AuthRequired {
             www_authenticate: None,
+            forbidden: false,
         });
     };
     step(async {
@@ -680,6 +683,8 @@ struct Shared {
     /// Held across a refresh, which makes refreshes single-flight.
     held: tokio::sync::Mutex<Held>,
     rejected: Mutex<Option<Secretish>>,
+    /// The token replaced a rejected one and no call was accepted with it yet.
+    unproven: AtomicBool,
     updates: watch::Sender<Tokens>,
 }
 
@@ -705,6 +710,7 @@ impl OAuthSession {
         if tokens.server_url != server_url {
             return Err(UpstreamError::AuthRequired {
                 www_authenticate: None,
+                forbidden: false,
             });
         }
         Ok(Self(Arc::new(Shared {
@@ -716,12 +722,27 @@ impl OAuthSession {
                 dead: false,
             }),
             rejected: Mutex::new(None),
+            unproven: AtomicBool::new(false),
         })))
     }
 
     /// Signals renewed tokens, which the host must store (refresh tokens rotate).
     pub fn updates(&self) -> watch::Receiver<Tokens> {
         self.0.updates.subscribe()
+    }
+
+    /// After a 401: whether another request may be accepted, because the refused token is or can be replaced without the
+    /// user. A token that was refused right after it replaced a refused one is not renewed again.
+    pub async fn recovers(&self) -> bool {
+        let held = self.0.held.lock().await;
+        !held.dead
+            && held.tokens.can_refresh()
+            && !(self.0.unproven.load(Ordering::Relaxed) && self.0.is_rejected(&held.tokens))
+    }
+
+    /// A call was accepted: the token in use works.
+    pub fn proved(&self) {
+        self.0.unproven.store(false, Ordering::Relaxed);
     }
 
     /// Stops supplying tokens at once, then revokes them at the server. `false`: it offers no revocation.
@@ -733,20 +754,24 @@ impl OAuthSession {
 }
 
 impl Shared {
+    fn is_rejected(&self, tokens: &Tokens) -> bool {
+        self.rejected
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .is_some_and(|t| t.expose() == tokens.access_token)
+    }
+
     async fn current(&self) -> Result<Secretish, UpstreamError> {
         let required = || UpstreamError::AuthRequired {
             www_authenticate: None,
+            forbidden: false,
         };
         let mut held = self.held.lock().await;
         if held.dead {
             return Err(required());
         }
-        let rejected = self
-            .rejected
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_ref()
-            .is_some_and(|t| t.expose() == held.tokens.access_token);
+        let rejected = self.is_rejected(&held.tokens);
         let expired = held
             .tokens
             .expires_at
@@ -760,6 +785,7 @@ impl Shared {
             } else {
                 match refresh(&held.tokens, &self.config).await {
                     Ok(tokens) => {
+                        self.unproven.store(rejected, Ordering::Relaxed);
                         held.tokens = tokens.clone();
                         self.updates.send_replace(tokens);
                     }

@@ -40,6 +40,10 @@ CodeMCP chỉ nói MCP `2026-07-28`; máy chủ cũ hơn bị báo là không t�
    khi máy chủ hỗ trợ và xoá token.
 4. **Kết nối**. Công cụ hiện với ứng dụng MCP là `mcp__<server>_<tool>` và cần phê duyệt, trừ khi bạn ở Full Control.
 
+Máy chủ đã kết nối nhưng không còn liên lạc được, hoặc đã ngừng gửi thông báo thay đổi, được hiện là suy giảm kèm lý do.
+CodeMCP tiếp tục thử, kể cả ở địa chỉ mới của máy chủ, và hiện lại là sẵn sàng khi máy chủ trả lời. Lệnh gọi đã lỗi không
+bao giờ được lặp lại. Phiên đăng nhập hết hạn được tự làm mới; bạn chỉ phải cấp quyền lại khi không làm mới được.
+
 Bí mật và token nằm trong kho bí mật của trình soạn thảo, gắn với đúng máy chủ đã nhập cho nó, và chỉ gửi tới gateway của
 bạn (giữ trong bộ nhớ). Chi tiết máy chủ hiện prompt, tài nguyên, mục trong lockfile và định danh để chép.
 
@@ -56,7 +60,8 @@ bạn (giữ trong bộ nhớ). Chi tiết máy chủ hiện prompt, tài nguyê
 | Gói | `bundles/<tên>.json` | tệp định nghĩa và máy chủ để xem trước rồi ghi vào một phạm vi |
 
 Công cụ và quy trình của dự án chỉ chạy sau khi bạn tin cậy. Chọn hồ sơ đang dùng bằng **Chọn hồ sơ**, hoặc đặt
-`defaultProfile` trong `settings` của `capabilities.json`. Lựa chọn được nhớ theo từng workspace. Danh sách `include` không có
+`defaultProfile` trong `settings` của `capabilities.json`. Lựa chọn được nhớ theo từng workspace; khi dự án đổi định nghĩa mà
+tên đã chọn chỉ tới, [chỉ còn các công cụ cố định](../reference/capability-config.md#profile) cho tới khi bạn chọn lại. Danh sách `include` không có
 `execute` sẽ chặn cả việc chạy code, còn `capabilities.json` không đọc được thì chỉ còn các công cụ cố định (`search`, `execute`, `wait` và `workspace_info`). Nội dung rule là dữ liệu từ tệp: không đổi được chính sách công cụ
 hay quyền. Skill theo [Memory và skill](memory-and-skills.md); `.cm/skills` và `~/.cm/skills` cũng được đọc.
 

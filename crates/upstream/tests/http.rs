@@ -2,9 +2,11 @@
 
 mod common;
 
-use std::sync::Arc;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use codemcp_oauth::{BoxFuture, Resolve};
 use codemcp_upstream::testing::{FakeHttp, Scenario};
 use codemcp_upstream::{
     CancellationToken, Connection, Limits, Secretish, TransportSpec, UpstreamError,
@@ -87,7 +89,7 @@ async fn refused_servers_get_exactly_one_request() {
             .unwrap_err();
         match scenario {
             Scenario::Unauthorized => assert!(
-                matches!(&error, UpstreamError::AuthRequired { www_authenticate: Some(c) } if c.contains("resource_metadata")),
+                matches!(&error, UpstreamError::AuthRequired { www_authenticate: Some(c), forbidden: false } if c.contains("resource_metadata")),
                 "{error:?}"
             ),
             Scenario::Redirect => {
@@ -236,6 +238,109 @@ async fn a_request_that_never_connected_is_not_an_unknown_outcome() {
         .await
         .unwrap_err();
     assert!(matches!(error, UpstreamError::Unavailable(_)), "{error:?}");
+}
+
+fn listens(server: &FakeHttp) -> usize {
+    let methods = server.methods();
+    methods
+        .iter()
+        .filter(|m| *m == "subscriptions/listen")
+        .count()
+}
+
+async fn within(seconds: u64, what: &str, check: impl Fn() -> bool) {
+    for _ in 0..seconds * 50 {
+        if check() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("timed out waiting for {what}");
+}
+
+#[tokio::test]
+async fn list_changes_arrive_however_often_the_stream_was_cut() {
+    let server = start(Scenario::Modern).await;
+    let connection = Connection::connect(spec(&server.url), limits())
+        .await
+        .unwrap();
+    for cut in 1..=5 {
+        within(1, "a subscription", || listens(&server) == cut).await;
+        // The fake subscribes to its own signal right after it recorded the request.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        server.end_subscriptions();
+        within(20, "a new subscription", || listens(&server) == cut + 1).await;
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let mut changes = connection.changes();
+    changes.borrow_and_update();
+    server.add_tool();
+    tokio::time::timeout(Duration::from_secs(5), changes.changed())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!connection.misses_changes());
+}
+
+#[tokio::test]
+async fn a_lost_subscription_is_told_and_opened_again_when_the_server_allows_it() {
+    let server = start(Scenario::Modern).await;
+    let connection = Connection::connect(spec(&server.url), limits())
+        .await
+        .unwrap();
+    server.refuse_subscriptions(true);
+    server.end_subscriptions();
+    within(20, "the loss", || connection.misses_changes()).await;
+    assert!(connection.is_alive());
+    server.refuse_subscriptions(false);
+    within(30, "the subscription", || !connection.misses_changes()).await;
+}
+
+/// `localhost`, wherever the test says it is.
+struct Moving(Mutex<IpAddr>);
+
+impl Resolve for Moving {
+    fn lookup<'a>(
+        &'a self,
+        _host: &'a str,
+        _port: u16,
+    ) -> BoxFuture<'a, std::io::Result<Vec<IpAddr>>> {
+        Box::pin(async move { Ok(vec![*self.0.lock().unwrap()]) })
+    }
+}
+
+#[tokio::test]
+async fn a_server_that_moved_is_found_after_one_failed_request() {
+    let first = start(Scenario::Modern).await;
+    let port = url::Url::parse(&first.url).unwrap().port().unwrap();
+    let dns = Arc::new(Moving(Mutex::new(Ipv4Addr::LOCALHOST.into())));
+    let localhost = spec(&format!("http://localhost:{port}/mcp"));
+    let connection = Connection::connect_with_dns(localhost, limits(), dns.clone())
+        .await
+        .unwrap();
+    let echo = || connection.call_tool("echo", Default::default(), CancellationToken::new());
+    echo().await.unwrap();
+
+    drop(first);
+    let second = FakeHttp::start_on(Scenario::Modern, (Ipv6Addr::LOCALHOST, port).into())
+        .await
+        .unwrap();
+    *dns.0.lock().unwrap() = Ipv6Addr::LOCALHOST.into();
+    let error = echo().await.unwrap_err();
+    assert!(matches!(error, UpstreamError::Unavailable(_)), "{error:?}");
+    echo().await.unwrap();
+    let calls = second.methods();
+    assert_eq!(calls.iter().filter(|m| *m == "tools/call").count(), 1);
+
+    // The new address is held to the same policy as the first one.
+    drop(second);
+    *dns.0.lock().unwrap() = Ipv4Addr::new(169, 254, 169, 254).into();
+    echo().await.unwrap_err();
+    let error = echo().await.unwrap_err();
+    assert!(
+        error.to_string().contains("address not allowed"),
+        "{error:?}"
+    );
 }
 
 #[tokio::test]

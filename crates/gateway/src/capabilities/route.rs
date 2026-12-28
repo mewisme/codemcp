@@ -7,6 +7,7 @@
 use codemcp_capability_config::sha256_digest;
 use codemcp_mcp::ToolDef;
 use codemcp_protocol::{Category, ErrorCode, ProtocolError};
+use codemcp_upstream::oauth::OAuthSession;
 use codemcp_upstream::{CallResult, CancellationToken, Connection, UpstreamError};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -60,6 +61,8 @@ pub(crate) struct Upstream {
     pub(crate) lease_generation: u64,
     pub(crate) timeout_ms: u64,
     pub(crate) conn: Arc<Connection>,
+    /// The tokens of an OAuth server.
+    pub(crate) session: Option<OAuthSession>,
     pub(crate) slots: Arc<Semaphore>,
     /// Secret values the server holds; never passed back to a caller.
     pub(crate) secrets: Arc<[String]>,
@@ -69,8 +72,20 @@ pub(crate) struct Upstream {
 pub(crate) struct Failure {
     pub(crate) error: ProtocolError,
     pub(crate) unknown: bool,
-    /// The server refused the credentials.
-    pub(crate) auth: bool,
+    /// What the failure says about the server, for [`Capabilities::call_failed`](super::Capabilities::call_failed).
+    pub(crate) doubt: Doubt,
+}
+
+/// What a failed call says about its server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Doubt {
+    None,
+    /// It could not be reached.
+    Unreached,
+    /// It refused the credentials, which a renewed token may answer.
+    Refused,
+    /// It refused what the credentials allow.
+    Forbidden,
 }
 
 pub(crate) fn schema_digest(schema: &Value) -> String {
@@ -256,7 +271,7 @@ fn read_payload(out: Value, secrets: &[String]) -> Result<Value, Failure> {
                 "the server's answer is too large to return",
             ),
             unknown: false,
-            auth: false,
+            doubt: Doubt::None,
         });
     }
     Ok(out)
@@ -284,7 +299,12 @@ fn failure(e: UpstreamError) -> Failure {
     Failure {
         error: ProtocolError::new(code, message),
         unknown,
-        auth: matches!(e, UpstreamError::AuthRequired { .. }),
+        doubt: match e {
+            UpstreamError::Unavailable(_) => Doubt::Unreached,
+            UpstreamError::AuthRequired { forbidden, .. } if forbidden => Doubt::Forbidden,
+            UpstreamError::AuthRequired { .. } => Doubt::Refused,
+            _ => Doubt::None,
+        },
     }
 }
 
@@ -299,7 +319,7 @@ impl Upstream {
         let not_sent = |code, message: &str| Failure {
             error: ProtocolError::new(code, message),
             unknown: false,
-            auth: false,
+            doubt: Doubt::None,
         };
         let _slot = self.slots.try_acquire().map_err(|_| {
             not_sent(
@@ -320,7 +340,7 @@ impl Upstream {
             f
         };
         let cancelled = || not_sent(ErrorCode::Cancelled, "the read was abandoned");
-        match self.target {
+        let answered = match self.target {
             Target::Tool => self
                 .conn
                 .call_tool(&self.original, args, cancel)
@@ -348,6 +368,10 @@ impl Upstream {
                 };
                 read_payload(json!({"contents": contents}), &self.secrets)
             }
+        };
+        if let (Ok(_), Some(session)) = (&answered, &self.session) {
+            session.proved();
         }
+        answered
     }
 }

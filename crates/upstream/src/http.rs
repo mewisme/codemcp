@@ -2,7 +2,8 @@
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use codemcp_oauth::{Resolve, is_loopback_host, is_public_ip};
 use futures::stream::BoxStream;
@@ -67,7 +68,7 @@ impl Policy {
     }
 }
 
-/// Validates the endpoint and resolves its host once; the returned addresses are the only ones ever connected to.
+/// Validates the endpoint and resolves its host once; a client is only ever connected to the returned addresses.
 pub(crate) async fn pin(
     url: &str,
     allow_loopback_http: bool,
@@ -134,22 +135,78 @@ pub(crate) fn builder(
         .resolve_to_addrs(host.trim_matches(['[', ']']), addrs))
 }
 
+/// An endpoint and the client pinned to the addresses its host had.
+pub(crate) struct Endpoint {
+    url: String,
+    allow_loopback_http: bool,
+    allow_private_network: bool,
+    dns: Arc<dyn Resolve>,
+    connect_timeout: Duration,
+    /// The client, and whether its addresses could not be reached.
+    pinned: Mutex<(reqwest::Client, bool)>,
+}
+
+impl Endpoint {
+    /// The client to send with. After a failed connection the host is resolved, and its addresses checked, again:
+    /// a hosted server may have moved.
+    async fn client(&self) -> Result<reqwest::Client, UpstreamError> {
+        {
+            let pinned = self.pinned.lock().unwrap_or_else(PoisonError::into_inner);
+            if !pinned.1 {
+                return Ok(pinned.0.clone());
+            }
+        }
+        let pin = pin(
+            &self.url,
+            self.allow_loopback_http,
+            self.allow_private_network,
+            self.dns.as_ref(),
+        );
+        let (url, addrs) = tokio::time::timeout(self.connect_timeout, pin)
+            .await
+            .map_err(|_| UpstreamError::Unavailable("dns lookup timed out".into()))??;
+        let client = connecting(&url, &addrs, self.connect_timeout)?;
+        *self.pinned.lock().unwrap_or_else(PoisonError::into_inner) = (client.clone(), false);
+        Ok(client)
+    }
+
+    fn unreachable(&self) {
+        self.pinned.lock().unwrap_or_else(PoisonError::into_inner).1 = true;
+    }
+}
+
+fn connecting(
+    url: &Url,
+    addrs: &[SocketAddr],
+    timeout: Duration,
+) -> Result<reqwest::Client, UpstreamError> {
+    builder(url, addrs)?
+        .connect_timeout(timeout)
+        .build()
+        .map_err(|_| UpstreamError::Unavailable("http client setup failed".into()))
+}
+
+/// Nothing was sent.
+fn unsent(error: &UpstreamError) -> StreamableHttpError<reqwest::Error> {
+    StreamableHttpError::Auth(AuthError::InternalError(error.to_string()))
+}
+
 /// The HTTP client of a transport: the pinned client, plus a bearer token asked for before every request.
 #[derive(Clone)]
 pub(crate) struct Client {
-    inner: reqwest::Client,
+    endpoint: Arc<Endpoint>,
     tokens: Option<Arc<dyn TokenSource>>,
     redactor: Arc<Redactor>,
 }
 
 impl Client {
     pub(crate) fn new(
-        inner: reqwest::Client,
+        endpoint: Endpoint,
         tokens: Option<Arc<dyn TokenSource>>,
         redactor: Arc<Redactor>,
     ) -> Self {
         Self {
-            inner,
+            endpoint: Arc::new(endpoint),
             tokens,
             redactor,
         }
@@ -167,18 +224,23 @@ impl Client {
             Err(UpstreamError::AuthRequired { .. }) => {
                 Err(StreamableHttpError::Auth(AuthError::AuthorizationRequired))
             }
-            Err(error) => Err(StreamableHttpError::Auth(AuthError::InternalError(
-                error.to_string(),
-            ))),
+            Err(error) => Err(unsent(&error)),
         }
     }
 
-    /// Tells the source about a refused token. The request is not sent again.
+    async fn client(&self) -> Result<reqwest::Client, StreamableHttpError<reqwest::Error>> {
+        self.endpoint.client().await.map_err(|e| unsent(&e))
+    }
+
+    /// Notes a refused token or an unreachable address for the next request. This one is not sent again.
     fn observe<T>(
         &self,
         token: Option<&Secretish>,
         result: Result<T, StreamableHttpError<reqwest::Error>>,
     ) -> Result<T, StreamableHttpError<reqwest::Error>> {
+        if matches!(&result, Err(StreamableHttpError::Client(e)) if e.is_connect()) {
+            self.endpoint.unreachable();
+        }
         let refused = match &result {
             Err(StreamableHttpError::AuthRequired(_)) => true,
             Err(StreamableHttpError::UnexpectedServerResponse(m)) => m.starts_with("HTTP 401"),
@@ -228,7 +290,8 @@ impl StreamableHttpClient for Client {
     ) -> Result<StreamableHttpPostResponse, StreamableHttpError<Self::Error>> {
         let token = self.token().await?;
         let result = self
-            .inner
+            .client()
+            .await?
             .post_message_with_response_limits(
                 uri,
                 message,
@@ -249,7 +312,8 @@ impl StreamableHttpClient for Client {
         custom_headers: HashMap<HeaderName, HeaderValue>,
     ) -> Result<(), StreamableHttpError<Self::Error>> {
         let token = self.token().await?;
-        self.inner
+        self.client()
+            .await?
             .delete_session(uri, session_id, expose(token.as_ref()), custom_headers)
             .await
     }
@@ -263,7 +327,8 @@ impl StreamableHttpClient for Client {
         custom_headers: HashMap<HeaderName, HeaderValue>,
     ) -> Result<BoxStream<'static, Result<Sse, SseError>>, StreamableHttpError<Self::Error>> {
         let token = self.token().await?;
-        self.inner
+        self.client()
+            .await?
             .get_stream(
                 uri,
                 session_id,
@@ -275,15 +340,15 @@ impl StreamableHttpClient for Client {
     }
 }
 
-/// The pinned client and hardened transport configuration for one endpoint.
+/// The endpoint with its pinned client, and the hardened transport configuration.
 pub(crate) async fn endpoint(
     url: &str,
     headers: &[(String, Secretish)],
     allow_loopback_http: bool,
     allow_private_network: bool,
-    dns: &dyn Resolve,
+    dns: Arc<dyn Resolve>,
     limits: &Limits,
-) -> Result<(reqwest::Client, StreamableHttpClientTransportConfig), UpstreamError> {
+) -> Result<(Endpoint, StreamableHttpClientTransportConfig), UpstreamError> {
     let mut custom = HashMap::with_capacity(headers.len());
     for (name, value) in headers {
         let name =
@@ -298,11 +363,14 @@ pub(crate) async fn endpoint(
             return Err(blocked("duplicate header"));
         }
     }
-    let (url, addrs) = pin(url, allow_loopback_http, allow_private_network, dns).await?;
-    let client = builder(&url, &addrs)?
-        .connect_timeout(limits.connect_timeout)
-        .build()
-        .map_err(|_| UpstreamError::Unavailable("http client setup failed".into()))?;
+    let (url, addrs) = pin(
+        url,
+        allow_loopback_http,
+        allow_private_network,
+        dns.as_ref(),
+    )
+    .await?;
+    let client = connecting(&url, &addrs, limits.connect_timeout)?;
 
     let mut config = StreamableHttpClientTransportConfig::with_uri(url.as_str());
     // The SDK default resumes broken streams with a legacy `GET` + `Last-Event-ID`; a zero-retry policy never does.
@@ -314,7 +382,15 @@ pub(crate) async fn endpoint(
     config.max_json_response_size = limits.max_response_bytes;
     config.max_sse_event_size = limits.max_response_bytes;
     config.max_error_response_size = 4 * 1024;
-    Ok((client, config))
+    let endpoint = Endpoint {
+        url: url.into(),
+        allow_loopback_http,
+        allow_private_network,
+        dns,
+        connect_timeout: limits.connect_timeout,
+        pinned: Mutex::new((client, false)),
+    };
+    Ok((endpoint, config))
 }
 
 #[cfg(test)]

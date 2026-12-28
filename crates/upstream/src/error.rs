@@ -28,6 +28,8 @@ pub enum UpstreamError {
     AuthRequired {
         /// The `WWW-Authenticate` challenge.
         www_authenticate: Option<String>,
+        /// The credentials are valid but not enough (403): a renewed token would be refused as well.
+        forbidden: bool,
     },
     /// The request was not delivered.
     #[error("upstream unavailable: {0}")]
@@ -164,10 +166,10 @@ impl Redactor {
         let mut source = Some(root);
         while let Some(current) = source {
             if let Some(e) = current.downcast_ref::<AuthRequiredError>() {
-                return auth(&e.www_authenticate_header);
+                return auth(&e.www_authenticate_header, false);
             }
             if let Some(e) = current.downcast_ref::<InsufficientScopeError>() {
-                return auth(&e.www_authenticate_header);
+                return auth(&e.www_authenticate_header, true);
             }
             if let Some(e) = current.downcast_ref::<reqwest::Error>()
                 && e.is_connect()
@@ -183,16 +185,17 @@ impl Redactor {
                     StreamableHttpError::Auth(AuthError::AuthorizationRequired) => {
                         return UpstreamError::AuthRequired {
                             www_authenticate: None,
+                            forbidden: false,
                         };
                     }
                     StreamableHttpError::Auth(AuthError::InternalError(m)) => {
                         return UpstreamError::Unavailable(self.message(m));
                     }
                     StreamableHttpError::AuthRequired(e) => {
-                        return auth(&e.www_authenticate_header);
+                        return auth(&e.www_authenticate_header, false);
                     }
                     StreamableHttpError::InsufficientScope(e) => {
-                        return auth(&e.www_authenticate_header);
+                        return auth(&e.www_authenticate_header, true);
                     }
                     StreamableHttpError::ResponseBodyTooLarge { .. } => {
                         return UpstreamError::TooLarge;
@@ -204,6 +207,7 @@ impl Redactor {
                         if text.starts_with("HTTP 401") || text.starts_with("HTTP 403") {
                             return UpstreamError::AuthRequired {
                                 www_authenticate: None,
+                                forbidden: text.starts_with("HTTP 403"),
                             };
                         }
                     }
@@ -222,9 +226,10 @@ impl Redactor {
     }
 }
 
-fn auth(challenge: &str) -> UpstreamError {
+fn auth(challenge: &str, forbidden: bool) -> UpstreamError {
     UpstreamError::AuthRequired {
         www_authenticate: Some(challenge.chars().take(MAX_MESSAGE).collect()),
+        forbidden,
     }
 }
 

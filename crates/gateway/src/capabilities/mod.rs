@@ -796,6 +796,7 @@ impl Capabilities {
                             slots: Arc::clone(&s.slots),
                             secrets: Arc::clone(&s.secrets),
                         })),
+                            session: s.session.clone(),
                     );
                 }
             }

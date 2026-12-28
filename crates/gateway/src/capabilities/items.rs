@@ -239,6 +239,7 @@ pub(super) fn publish(
                     lease_generation: active.generation,
                     timeout_ms: s.timeout_ms,
                     conn: Arc::clone(conn),
+                    session: s.session.clone(),
                     slots: Arc::clone(&s.slots),
                     secrets: Arc::clone(&s.secrets),
                 })),

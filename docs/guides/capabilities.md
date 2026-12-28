@@ -41,6 +41,10 @@ CodeMCP speaks MCP `2026-07-28` only; an older server is reported as incompatibl
    **Sign out** revokes the authorization where the server supports it and removes the tokens.
 4. **Connect**. Its tools appear to MCP clients as `mcp__<server>_<tool>` and ask for approval unless you run in Full Control.
 
+A connected server that can no longer be reached, or whose change notifications stopped, is shown as degraded with the
+reason. CodeMCP keeps trying, also at a new address of the server, and shows it as ready again when it answers. A call that
+failed is never repeated. An expired sign-in is renewed by itself; you are asked to authorize again only when it cannot be.
+
 Secrets and tokens are kept in the editor's secret storage, bound to the server they were given for, and sent only to your
 own gateway, which holds them in memory. The server details show prompts, resources, the lockfile entry and an identifier
 to copy.
@@ -58,7 +62,8 @@ to copy.
 | Bundle | `bundles/<name>.json` | definition files and servers to preview and write into a scope |
 
 Tools and workflows from a project run only after you trust them. Choose the active profile with **Select profile**, or name
-a `defaultProfile` under `settings` in `capabilities.json`. A choice is remembered per workspace. An `include` list without
+a `defaultProfile` under `settings` in `capabilities.json`. A choice is remembered per workspace; when a project changes what
+the chosen name stands for, [only the fixed tools are kept](../reference/capability-config.md#profiles) until you choose again. An `include` list without
 `execute` also stops code runs, and a `capabilities.json` that cannot be read leaves only the fixed tools (`search`, `execute`, `wait` and `workspace_info`). Rule texts are data from files: they cannot change tool policy
 or permissions. Skills follow [Skills, context and memory](memory-and-skills.md); `.cm/skills` and `~/.cm/skills` are read too.
 

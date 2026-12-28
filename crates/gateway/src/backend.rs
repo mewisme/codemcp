@@ -1059,12 +1059,11 @@ impl HubBackend {
                         match (&*route, composite) {
                             (Route::Upstream(u), _) => {
                                 let r = u.call(env.args, env.category, cancel).await;
-                                if r.as_ref().is_err_and(|f| f.auth) {
-                                    refused.capabilities.auth_required(
-                                        &refused,
-                                        &u.alias,
-                                        u.generation,
-                                    );
+                                if let Err(failure) = &r {
+                                    refused
+                                        .capabilities
+                                        .call_failed(&refused, u, failure.doubt)
+                                        .await;
                                 }
                                 r
                             }

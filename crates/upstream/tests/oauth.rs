@@ -74,7 +74,10 @@ async fn authorization_binds_resource_pkce_and_client_and_the_token_is_used() {
     let error = Connection::connect(spec(&server.url), limits())
         .await
         .unwrap_err();
-    let UpstreamError::AuthRequired { www_authenticate } = error else {
+    let UpstreamError::AuthRequired {
+        www_authenticate, ..
+    } = error
+    else {
         panic!("{error:?}");
     };
     let mut config = config();
@@ -240,6 +243,33 @@ async fn a_revoked_token_fails_the_call_once_and_the_next_one_refreshes_first() 
     assert_eq!(count(&server, "tools/call"), 3);
     echo(&connection).await.unwrap_err();
     assert_eq!(grants(&server, "refresh_token"), 2);
+}
+
+#[tokio::test]
+async fn a_refused_token_recovers_once_until_a_call_proves_the_new_one() {
+    let server = start(Quirk::None).await;
+    let session = OAuthSession::new(authorize(&server).await, &server.url, config()).unwrap();
+    let connection = connect(&server, &session).await.unwrap();
+    let refuse = async || {
+        server.auth().unwrap().revoke_access();
+        echo(&connection).await.unwrap_err();
+    };
+    refuse().await;
+    assert!(session.recovers().await);
+    // The listing renews the token, which the server then refuses too.
+    connection.list_tools().await.unwrap();
+    refuse().await;
+    assert!(!session.recovers().await);
+
+    connection.list_tools().await.unwrap();
+    echo(&connection).await.unwrap();
+    session.proved();
+    refuse().await;
+    assert!(session.recovers().await);
+
+    server.auth().unwrap().revoke_all();
+    echo(&connection).await.unwrap_err();
+    assert!(!session.recovers().await);
 }
 
 #[tokio::test]

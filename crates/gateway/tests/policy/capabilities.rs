@@ -1991,6 +1991,164 @@ async fn an_authorization_serves_neither_another_workspace_nor_an_excluding_prof
     assert_eq!(server.requests().len(), sent);
 }
 
+/// Signs in to the global OAuth server `cloud`. Returns its fake and the tokens the window got.
+async fn signed_in(r: &Rig) -> (FakeHttp, Value) {
+    let server = FakeHttp::start_protected(codemcp_upstream::testing::Quirk::None)
+        .await
+        .unwrap();
+    let mut definition = http(&server.url);
+    definition["auth"] = json!({"type": "oauth", "credentialRef": "me"});
+    r.sync(vec![servers(json!({"cloud": definition}))]).await;
+    r.trust("cloud").await;
+    let begun = ok(&r.w, "capabilities.oauth.begin", json!({"alias": "cloud"})).await;
+    let callback = server
+        .auth()
+        .unwrap()
+        .authorize(begun["url"].as_str().unwrap())
+        .unwrap();
+    let done = ok(
+        &r.w,
+        "capabilities.oauth.complete",
+        json!({"state": callback.state, "code": callback.code, "iss": callback.iss}),
+    )
+    .await;
+    assert_eq!(r.connect("cloud").await["health"], "ready");
+    (server, done["tokens"].clone())
+}
+
+fn discoveries(server: &FakeHttp) -> usize {
+    let methods = server.methods();
+    methods.iter().filter(|m| *m == "server/discover").count()
+}
+
+fn token_events(r: &Rig) -> Vec<Value> {
+    let events = r.w.events.lock().unwrap();
+    events
+        .iter()
+        .filter(|e| e.method.as_deref() == Some("capabilities.tokens"))
+        .map(|e| e.payload["tokens"].clone())
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn tokens_the_window_sends_back_keep_the_connection_and_its_calls() {
+    let r = rig("cap-oauth-echo").await;
+    let (server, first) = signed_in(&r).await;
+    let echo = async |tokens: &Value| {
+        let origin = server.url.trim_end_matches("/mcp");
+        ok(
+            &r.w,
+            "capabilities.credential.set",
+            json!({"alias": "cloud", "credentialRef": "me", "origin": origin, "kind": "oauth",
+                "secret": tokens.to_string()}),
+        )
+        .await;
+    };
+    let opened = discoveries(&server);
+    echo(&first).await;
+
+    // A renewed token arrives as an event, and the window answers with what it stored.
+    server.auth().unwrap().revoke_access();
+    r.call("mcp__cloud_echo", json!({})).await;
+    eventually(|| token_events(&r).len() == 2, "the renewed tokens").await;
+    let renewed = token_events(&r).pop().unwrap();
+    assert_ne!(renewed["accessToken"], first["accessToken"]);
+    let (answer, ()) = tokio::join!(r.call("mcp__cloud_pause", json!({})), async {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        echo(&renewed).await;
+    });
+    assert_eq!(text_of(&answer), "rested", "{answer}");
+    assert_eq!(discoveries(&server), opened);
+
+    // Other tokens are another credential: the connection is opened again with them.
+    let mut other = renewed.clone();
+    other["scopes"] = json!(["mcp"]);
+    echo(&other).await;
+    eventually(|| discoveries(&server) > opened, "a new connection").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_refused_token_fails_one_call_and_is_renewed_without_the_owner() {
+    let r = rig("cap-oauth-renew").await;
+    let (server, _) = signed_in(&r).await;
+    server.auth().unwrap().revoke_access();
+    let refused = r.call("mcp__cloud_echo", json!({})).await;
+    assert_eq!(refused["isError"], true, "{refused}");
+    assert!(r.listed().await.iter().any(|t| t == "mcp__cloud_echo"));
+    assert_eq!(r.server("cloud").await["health"], "ready");
+    let answer = r.call("mcp__cloud_echo", json!({})).await;
+    assert_eq!(answer["isError"], false, "{answer}");
+
+    // Tokens that were refused while nothing was connected.
+    ok(&r.w, "capabilities.disconnect", json!({"alias": "cloud"})).await;
+    server.auth().unwrap().revoke_access();
+    assert_eq!(r.connect("cloud").await["health"], "ready");
+
+    // Nothing is left to renew with: the owner is asked.
+    server.auth().unwrap().revoke_all();
+    r.call("mcp__cloud_echo", json!({})).await;
+    for _ in 0..100 {
+        if r.server("cloud").await["health"] == "authRequired" {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("{}", r.server("cloud").await);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_server_that_cannot_be_reached_is_not_shown_as_ready() {
+    let r = rig("cap-unreached").await;
+    let fake = FakeHttp::start(Scenario::Modern).await.unwrap();
+    r.ready("fake", http(&fake.url)).await;
+    let port = fake.url.rsplit(':').next().unwrap();
+    let port: u16 = port.trim_end_matches("/mcp").parse().unwrap();
+    drop(fake);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let failed = r.call("mcp__fake_echo", json!({})).await;
+    assert_eq!(failed["isError"], true, "{failed}");
+    let until = async |health: &str| {
+        for _ in 0..400 {
+            if r.server("fake").await["health"] == health {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("not {health}: {}", r.server("fake").await);
+    };
+    until("degraded").await;
+
+    let _back = FakeHttp::start_on(Scenario::Modern, ([127, 0, 0, 1], port).into())
+        .await
+        .unwrap();
+    let answer = r.call("mcp__fake_echo", json!({})).await;
+    assert_eq!(answer["isError"], false, "{answer}");
+    ok(&r.w, "capabilities.refresh", json!({"alias": "fake"})).await;
+    until("ready").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_server_whose_notifications_stopped_is_degraded_until_they_are_back() {
+    let r = rig("cap-deaf").await;
+    let fake = FakeHttp::start(Scenario::Modern).await.unwrap();
+    r.ready("fake", http(&fake.url)).await;
+    fake.refuse_subscriptions(true);
+    fake.end_subscriptions();
+    for wanted in ["degraded", "ready"] {
+        let mut health = Value::Null;
+        for _ in 0..600 {
+            health = r.server("fake").await["health"].clone();
+            if health == wanted {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(health, wanted);
+        assert!(r.listed().await.iter().any(|t| t == "mcp__fake_echo"));
+        fake.refuse_subscriptions(false);
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_callers_own_profile_narrows_its_skills_rules_and_context() {
     let r = rig("cap-caller").await;
