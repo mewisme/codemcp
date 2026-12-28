@@ -29,6 +29,14 @@ describe("maskSecrets", () => {
     expect(out).toContain("Bearer ***");
   });
 
+  it.each(["github_pat_11ABCDEFG0abcdefghijkl_MNOPQRSTUVWXYZ", "glpat-abcDEF123456_-xyzXY", "AIzaSyA-1234567890abcdefghijklmnopqrstu", "ASIAABCDEFGHIJKLMNOP"])("masks %s in text and split anywhere in a stream", (token) => {
+    expect(maskSecrets(`token is ${token}, see`, [])).toBe("token is ***, see");
+    for (let i = 1; i < token.length; i++) {
+      const m = new StreamMasker([]);
+      expect(m.push(`x ${token.slice(0, i)}`) + m.push(`${token.slice(i)} y\n`) + m.flush()).toBe("x *** y\n");
+    }
+  });
+
   it("masks a private key that is the value of a secret-looking name", () => {
     expect(maskSecrets("secret: -----BEGIN PRIVATE KEY-----\nMIIEow\n-----END PRIVATE KEY-----\nnext", [])).toBe("secret: ***\nnext");
   });

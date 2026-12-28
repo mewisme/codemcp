@@ -24,7 +24,10 @@ const TOKEN_PATTERNS: RegExp[] = [
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*$/g,
   /\bsk-[A-Za-z0-9_-]{16,}/g, // OpenAI-style keys
   /\bgh[pousr]_[A-Za-z0-9]{20,}/g, // GitHub tokens
-  /\bAKIA[0-9A-Z]{16}\b/g, // AWS access key ids
+  /\bgithub_pat_[A-Za-z0-9_]{20,}/g, // GitHub fine-grained tokens
+  /\bglpat-[A-Za-z0-9_-]{14,}/g, // GitLab personal access tokens
+  /\bAIza[A-Za-z0-9_-]{30,}/g, // Google API keys
+  /\bA[KS]IA[0-9A-Z]{16}\b/g, // AWS access key ids, long-lived and temporary
   /\bxox[abprs]-[A-Za-z0-9-]{10,}/g, // Slack
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, // JWTs
   /(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}/gi,
