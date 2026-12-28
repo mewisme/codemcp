@@ -738,12 +738,6 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `legacy` holds 
 - A window that does not read its answers is disconnected instead of waiting for answers that were dropped.
 - A database damaged by a crash during the very first start repairs itself.
 
-### Security
-
-#### Git and reviews
-
-- Read-only Git tools no longer run programs named by a submodule's filter settings, a signature program (`log.showSignature`) or the remote of a partial clone.
-
 #### Control Center and pages
 
 - A Subagent setting changed in another window, or a run that started meanwhile, no longer lets an earlier choice overwrite the settings or raise the permission ceiling. Nothing is saved and CodeMCP asks again.
@@ -754,6 +748,12 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `legacy` holds 
 - The sidebar keeps the workspace name and gives the reason when the gateway is unavailable. A database written by a newer CodeMCP stops the retries and asks you to update; the data is kept.
 - Manage Memory no longer verifies, overwrites or deletes a memory that changed while its dialog was open, and Delete Local Data checks again for other windows after you confirm.
 - Capabilities shows definition warnings under "Needs attention" and a failed reload instead of older data alone.
+
+### Security
+
+#### Git and reviews
+
+- Read-only Git tools no longer run programs named by a submodule's filter settings, a signature program (`log.showSignature`) or the remote of a partial clone.
 
 ## 0.5.0 - 2026-12-27
 
