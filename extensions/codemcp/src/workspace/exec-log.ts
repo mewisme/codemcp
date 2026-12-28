@@ -273,7 +273,10 @@ export interface LogEntry {
   epoch: number;
   /** Bytes accepted and not yet on disk. */
   pending: number;
+  /** The note about output the disk could not take follows the last stored text already. */
   gapNoted: boolean;
+  /** A size limit was reached: nothing more is stored (until a clear), so that the note about it stays the end of the output. */
+  full: boolean;
   /** Writes accepted while an earlier write of the same epoch is still waiting go to disk together (one open per burst, not per chunk). */
   batch: { epoch: number; texts: string[]; bytes: number } | undefined;
 }
@@ -548,6 +551,7 @@ export class ExecLogStore {
       epoch: 0,
       pending: 0,
       gapNoted: false,
+      full: false,
       batch: undefined,
     };
     this.entries.set(id, entry);
@@ -560,12 +564,12 @@ export class ExecLogStore {
   append(entry: LogEntry, text: string, force = false): void {
     if (entry.removed) return;
     const n = Buffer.byteLength(text);
-    if (!force && (entry.info.bytes + n > this.maxLogBytes || this.total + n > this.maxTotal)) {
+    if (!force && (entry.full || entry.info.bytes + n > this.maxLogBytes || this.total + n > this.maxTotal)) {
       entry.info.droppedBytes += n;
-      if (!entry.info.capped) {
-        entry.info.capped = true;
-        const note = "# log limit reached: the rest of the output was not stored\n";
-        this.write(entry, note);
+      entry.info.capped = true;
+      if (!entry.full) {
+        entry.full = true;
+        this.write(entry, "# log limit reached: the rest of the output was not stored\n");
       }
       return;
     }
@@ -578,6 +582,7 @@ export class ExecLogStore {
       }
       return;
     }
+    entry.gapNoted = false;
     this.write(entry, text);
   }
 
@@ -726,6 +731,7 @@ export class ExecLogStore {
         e.info.capped = false;
         e.info.droppedBytes = 0;
         e.gapNoted = false;
+        e.full = false;
         const head = `# CodeMCP ${e.info.source} log, cleared ${new Date(this.now()).toISOString()} while the run continued\n# ${e.info.title}\n`;
         e.info.bytes = Buffer.byteLength(head);
         this.total += e.info.bytes;

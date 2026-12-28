@@ -118,6 +118,36 @@ describe("execution log", () => {
     expect(r.text).not.toContain("line number 49");
   });
 
+  it("stores nothing after the note of the limit, although a later chunk would fit", async () => {
+    const s = trackedStore(root(), { maxLogBytes: 400 });
+    const h = s.open(o());
+    h.write("out", "before\n");
+    h.write("out", `${"x".repeat(1000)}\n`);
+    h.write("out", "small\n");
+    const r = (await readLog(s, h.id))!;
+    expect(r.text).toContain("out | before");
+    expect(r.text.trimEnd().endsWith("the rest of the output was not stored")).toBe(true);
+    expect(r.info.droppedBytes).toBeGreaterThan(1000);
+    await s.clear();
+    h.write("out", "after the clear\n");
+    h.end("exit code 0");
+    expect((await readLog(s, h.id))!.text).toContain("out | after the clear");
+  });
+
+  it("notes every stretch of output the disk could not take in time", async () => {
+    const s = trackedStore(root(), { maxPendingBytes: 500 });
+    const h = s.open(o());
+    for (const part of ["first", "second", "third"]) {
+      await s.settled();
+      h.write("out", `${part}\n`);
+      h.write("out", `${"x".repeat(1000)}\n`);
+    }
+    h.end("exit code 0");
+    const { text } = (await readLog(s, h.id))!;
+    expect(body(text)).toHaveLength(3);
+    expect(text.match(/could not keep up/g)).toHaveLength(3);
+  });
+
   it("removes the oldest ended logs over the count and the byte budget but never a running one", async () => {
     let t = 1000;
     const s = trackedStore(root(), { now: () => t, maxLogs: 3, ttlMs: () => 1e9 });
