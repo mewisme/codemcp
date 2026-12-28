@@ -442,7 +442,7 @@ impl NativeSpawner {
 	/// asks for it in case its own process is ended before [`Self::settle`].
 	#[cfg_attr(
 		not(windows),
-		expect(clippy::missing_const_for_fn, clippy::unused_self, reason = "Windows only")
+		expect(clippy::missing_const_for_fn, reason = "Windows only")
 	)]
 	pub fn end_with_process(&self) {
 		#[cfg(windows)]
