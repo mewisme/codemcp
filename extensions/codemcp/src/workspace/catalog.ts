@@ -441,7 +441,7 @@ async function runCommandTool(a: Args, c: ToolCtx, env: ExecutionEnvelope): Prom
   const spill = c.artifacts?.writer(env, "command", mode === "raw" ? undefined : MIN_OPTIMIZE_BYTES);
   const remaining = Math.max(1000, env.deadlineUnixMs - Date.now() - 2000);
   try {
-    const r = await run({ command, cwd, backend, fallback, ...(c.shellWorker ? { workerBinary: c.shellWorker } : {}), timeoutMs: Math.min(num(a, "timeoutMs", 120_000), remaining), signal: c.signal, onTermination: (t) => { killed = t; }, onData: (chunk, stream) => { log.write(stream, chunk); spill?.write(chunk); sink.write(chunk.replace(/\r?\n/g, "\r\n")); } });
+    const r = await run({ command, cwd, backend, fallback, ...(c.shellWorker ? { workerBinary: c.shellWorker } : {}), timeoutMs: Math.min(num(a, "timeoutMs", 120_000), remaining), signal: c.signal, onTermination: (t) => { killed = t; }, onData: (chunk, stream) => { log.write(stream, chunk); spill?.write(chunk); sink.write(chunk); } });
     log.end(r.timedOut ? "timed out" : r.exitCode === null ? `terminated by ${r.signal ?? "signal"}` : `exit code ${r.exitCode}`);
     await spill?.end();
     const artifact = spill?.describe();
