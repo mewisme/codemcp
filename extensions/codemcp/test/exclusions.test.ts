@@ -47,7 +47,9 @@ describe("excluded designs stay excluded", () => {
   });
 
   it("targets Microsoft Visual Studio Code only: no code, test or script names another editor or reads the editor's brand", () => {
-    expect(grep(/windsurf|vscodium|codium\b|code[ -]oss|cursor-server|Cursor\.exe|programs[\\/]cursor|["'`]cursor\.[a-z]+\.|open-?vsx|\bovsx\b/i)).toEqual([]);
+    expect(grep(/windsurf|vscodium|codium\b|code[ -]oss|cursor-server|Cursor\.exe|programs[\\/]cursor|["'`]cursor\.[a-z]+\./i)).toEqual([]);
+    // The release publishes to Open VSX with a locked program: only the root manifest and the test of that rule name it.
+    expect(grep(/open-?vsx|\bovsx\b/i).filter((p) => !["package.json", "integration-tests/test/packaging.test.ts"].includes(p))).toEqual([]);
     // The application name may be shown as a fact (Diagnostics, the window list); nothing may branch on it.
     expect(grep(/appName\s*(===|!==|==|!=)|appName\s*\.\s*(includes|match|startsWith|endsWith|toLowerCase|test)|\.test\(\s*[\w.]*appName/)).toEqual([]);
   });
