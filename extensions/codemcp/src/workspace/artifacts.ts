@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync, statSync, utimesSync } from "node:fs";
 import { open, rm, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { ProtocolError, type ExecutionEnvelope } from "@codemcp/protocol";
@@ -262,7 +262,6 @@ export class ArtifactStore {
   readonly maxArtifactBytes: number;
   private readonly maxTotalBytes: number;
   readonly inlineBytes: number;
-  private ready = false;
   private readonly dir: string | undefined;
   private readonly root: string | undefined;
   private timer: NodeJS.Timeout | undefined;
@@ -280,7 +279,7 @@ export class ArtifactStore {
     this.dir = root === undefined ? undefined : join(root, `host-${randomBytes(8).toString("hex")}`);
     this.root = root;
     if (root !== undefined) {
-      sweep(root, this.now());
+      sweep(root, this.now(), this.dir);
       const every = o.sweepMs ?? DEFAULTS.sweepMs;
       if (every > 0) {
         this.timer = setInterval(() => this.sweepNow(), every);
@@ -289,12 +288,11 @@ export class ArtifactStore {
     }
   }
 
+  /** Makes sure the directory exists, for every new file: it may have been removed from outside since the last one. */
   private prepare(): boolean {
     if (this.dir === undefined) return false;
-    if (this.ready) return true;
     try {
       mkdirSync(this.dir, { recursive: true, mode: 0o700 });
-      this.ready = true;
     } catch {
       return false;
     }
@@ -424,7 +422,13 @@ export class ArtifactStore {
       this.remove(v.id);
     }
     for (const file of [...this.pendingDelete.keys()]) this.discard(file);
-    if (this.root !== undefined) sweep(this.root, this.now());
+    if (this.root === undefined || this.dir === undefined) return;
+    try {
+      // Other windows sweep the same root and tell a directory in use from one a crash left behind by its age.
+      const s = this.now() / 1000;
+      utimesSync(this.dir, s, s);
+    } catch { /* nothing stored yet */ }
+    sweep(this.root, this.now(), this.dir);
   }
 
   /** Deletes a file with a few quick retries; a failure is remembered and retried by later sweeps, a bounded number of times. */
@@ -459,11 +463,12 @@ export class ArtifactStore {
   }
 }
 
-function sweep(root: string, now: number): void {
+/** Removes the directories of hosts that ended without cleaning up; `own` is the caller's and always stays. */
+function sweep(root: string, now: number, own: string | undefined): void {
   try {
     for (const name of readdirSync(root)) {
-      if (!name.startsWith("host-")) continue;
       const p = join(root, name);
+      if (!name.startsWith("host-") || p === own) continue;
       if (now - statSync(p).mtimeMs > STALE_DIR_MS) rmSync(p, { recursive: true, force: true });
     }
   } catch { /* nothing to sweep */ }
