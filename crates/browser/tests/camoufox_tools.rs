@@ -79,7 +79,7 @@ async fn site() -> u16 {
                 } else if path.starts_with("/opener") {
                     (
                         "text/html",
-                        b"<title>opener</title><a href=\"/two\" target=_blank>blank</a><button onclick=\"window.open('/closer')\">popup</button><button onclick=\"for(let i=0;i<12;i++)window.open('/two')\">many</button>".to_vec(),
+                        b"<title>opener</title><a href=\"/two\" target=_blank>blank</a><button onclick=\"window.open('/closer')\">popup</button>".to_vec(),
                     )
                 } else if path.starts_with("/closer") {
                     (
@@ -811,10 +811,13 @@ async fn pages_the_site_opens_are_tabs_of_the_session() {
     );
     assert_eq!(ids(&e.m.list_tabs(&t).await.unwrap()), ["t1"]);
 
-    // More pages than a session may have tabs: the rest is closed and counted.
-    let many = click(None, "many").await;
-    assert_eq!(many.opened_tabs.len(), codemcp_browser::MAX_TABS - 1);
-    assert_eq!(many.refused_tabs, 3);
+    // More pages than a session may have tabs: the one too many is closed and counted.
+    for _ in 1..codemcp_browser::MAX_TABS {
+        let one = click(None, "blank").await;
+        assert_eq!((one.opened_tabs.len(), one.refused_tabs), (1, 0));
+    }
+    let extra = click(None, "blank").await;
+    assert_eq!((extra.opened_tabs.len(), extra.refused_tabs), (0, 1));
     assert_eq!(e.m.summaries()[0].tab_ids.len(), codemcp_browser::MAX_TABS);
     assert!(e.m.new_tab(&t, None).await.is_err(), "the session is full");
 

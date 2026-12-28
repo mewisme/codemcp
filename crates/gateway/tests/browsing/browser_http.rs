@@ -209,7 +209,7 @@ async fn a_denied_open_starts_nothing_and_a_new_activation_closes_sessions() {
     let opened = tool(&m, "browser_open", json!({})).await;
     let sid = opened["structuredContent"]["sessionId"]
         .as_str()
-        .unwrap()
+        .unwrap_or_else(|| panic!("{opened}"))
         .to_owned();
     a.activate().await; // generation changes: b's session must die and never be usable by anyone
     let gone = tool(&m, "browser_snapshot", json!({"sessionId": sid})).await;
