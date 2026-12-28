@@ -14,7 +14,32 @@ const ASSET_ORIGIN = "https://github.com/stencil-hq/wasm-grammars/releases/downl
 const REDIRECT_HOSTS: readonly string[] = GITHUB_DOWNLOAD_HOSTS;
 const MAX_REDIRECTS = 3;
 const FETCH_TIMEOUT_MS = 90_000;
-const inFlight = new Map<string, Promise<GrammarState>>();
+/** One download shared by every call that waits for its language; it is stopped when the last of them leaves. */
+interface Download {
+  done: Promise<GrammarState>;
+  stop: AbortController;
+  waiting: number;
+}
+const inFlight = new Map<string, Download>();
+
+/** Waits for a shared download until it ends or this caller is cancelled. */
+async function waitFor(d: Download, signal: AbortSignal): Promise<GrammarState> {
+  const left = new AbortController();
+  d.waiting++;
+  try {
+    return await Promise.race([
+      d.done,
+      new Promise<never>((_, reject) => {
+        const cancel = (): void => reject(new ProtocolError("Cancelled", "cancelled"));
+        if (signal.aborted) cancel();
+        else signal.addEventListener("abort", cancel, { once: true, signal: left.signal });
+      }),
+    ]);
+  } finally {
+    left.abort();
+    if (--d.waiting === 0) d.stop.abort();
+  }
+}
 
 const result = (structured: Record<string, unknown>, summary: string): ToolResult => ({ content: [{ type: "text", text: summary }], structuredContent: structured });
 
@@ -82,14 +107,23 @@ export async function astGrammarInstall(a: Record<string, unknown>, c: ToolCtx):
   if (g.kind === "native") throw new ProtocolError("InvalidRequest", `${language} is linked into CodeMCP and needs no installation`);
   if (g.state === "installed") return result({ ...g, alreadyInstalled: true }, `${language} is already installed and verified.`);
   if (!g.file || g.size === undefined) throw new ProtocolError("Internal", "the grammar manifest is incomplete");
-  let pending = inFlight.get(language);
-  if (!pending) {
+  let download = inFlight.get(language);
+  // One that nobody waits for any more is being stopped: it is not joined.
+  if (!download || download.stop.signal.aborted) {
     const url = `${ASSET_ORIGIN}${report.release}/${g.file}.zst`;
-    const signal = anySignal([c.signal, AbortSignal.timeout(FETCH_TIMEOUT_MS)]);
+    const stop = new AbortController();
+    const signal = anySignal([stop.signal, AbortSignal.timeout(FETCH_TIMEOUT_MS)]);
     // a compressed module is never larger than the module plus zstd framing
-    pending = fetcher(url, g.size + 1_048_576, signal).then((bytes) => c.ast!.installGrammar(language, bytes)).finally(() => inFlight.delete(language));
-    inFlight.set(language, pending);
+    const done = fetcher(url, g.size + 1_048_576, signal)
+      .then((bytes) => {
+        if (stop.signal.aborted) throw new ProtocolError("Cancelled", "cancelled");
+        return c.ast!.installGrammar(language, bytes);
+      })
+      .finally(() => { if (inFlight.get(language) === own) inFlight.delete(language); });
+    const own: Download = { done, stop, waiting: 0 };
+    download = own;
+    inFlight.set(language, own);
   }
-  const done = await pending;
+  const done = await waitFor(download, c.signal);
   return result({ ...done, alreadyInstalled: false, source: `stencil-hq/wasm-grammars ${report.release}` }, `Installed the ${language} grammar (${g.size} bytes, SHA-256 verified).`);
 }

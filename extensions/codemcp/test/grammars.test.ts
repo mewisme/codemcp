@@ -17,7 +17,7 @@ import { CommitPlanStore } from "../src/workspace/gitops.js";
 import { ReviewStore } from "../src/workspace/review.js";
 import { ExperimentStore } from "../src/workspace/experiment.js";
 import { nodeFileAccess } from "../src/workspace/files-node.js";
-import { nodeGrammarFetch } from "../src/workspace/grammars.js";
+import { nodeGrammarFetch, type GrammarFetch } from "../src/workspace/grammars.js";
 import { loadNative, type NativeApi } from "../src/workspace/native.js";
 import { ProcessSupervisor } from "../src/workspace/processes.js";
 import { fakeEditor, uriOf } from "./support/fake-editor.js";
@@ -86,6 +86,50 @@ describe("ast_search over files the engine refuses", () => {
     await expect(search({ path: "ok/b.rb" })).rejects.toMatchObject({ code: "InvalidRequest", message: "the source could not be parsed" });
     await expect(search({ glob: "ok/*", language: "ruby", pattern: "fn (" })).rejects.toMatchObject({ code: "InvalidRequest", message: "the pattern is not valid ruby code" });
     await expect(search({ glob: "crash/*" })).rejects.toMatchObject({ code: "Internal" });
+  });
+});
+
+describe("ast_grammar_install shared by several callers", () => {
+  const module = {
+    astSearch: () => "",
+    astGrammarStatus: () => JSON.stringify({ release: "r1", grammars: ["zig", "ada"].map((language) => ({ language, kind: "wasm", state: "notInstalled", file: `${language}.wasm`, size: 10 })) }),
+    astGrammarInstall: (language: string) => JSON.stringify({ language, kind: "wasm", state: "installed" }),
+  } as unknown as NativeApi;
+  const setup = (language: string) => {
+    const fetches: { signal: AbortSignal; finish: () => void }[] = [];
+    const grammarFetch = (): GrammarFetch => (_url, _max, signal) =>
+      new Promise((resolve, reject) => {
+        fetches.push({ signal, finish: () => resolve(new Uint8Array(1)) });
+        signal.addEventListener("abort", () => reject(new Error("stopped")), { once: true });
+      });
+    const install = (signal: AbortSignal) => CATALOG["ast_grammar_install"]!.run({ language }, { ...ctxOf(astOf(module), [], new Map()), grammarFetch, signal }, env("ast_grammar_install"));
+    return { fetches, install };
+  };
+
+  it("goes on for the others when one is cancelled, and lets that one go at once", async () => {
+    const { fetches, install } = setup("zig");
+    const first = new AbortController();
+    const a = install(first.signal);
+    const b = install(new AbortController().signal);
+    first.abort();
+    await expect(a).rejects.toMatchObject({ code: "Cancelled" });
+    expect(fetches).toHaveLength(1);
+    expect(fetches[0]!.signal.aborted).toBe(false);
+    fetches[0]!.finish();
+    expect((await b).structuredContent).toMatchObject({ language: "zig", state: "installed" });
+  });
+
+  it("stops the download when the last one is cancelled, and a later call starts its own", async () => {
+    const { fetches, install } = setup("ada");
+    const both = [new AbortController(), new AbortController()];
+    const calls = both.map((c) => install(c.signal));
+    for (const c of both) c.abort();
+    for (const c of calls) await expect(c).rejects.toMatchObject({ code: "Cancelled" });
+    expect(fetches[0]!.signal.aborted).toBe(true);
+    const later = install(new AbortController().signal);
+    expect(fetches).toHaveLength(2);
+    fetches[1]!.finish();
+    expect((await later).structuredContent).toMatchObject({ state: "installed" });
   });
 });
 
