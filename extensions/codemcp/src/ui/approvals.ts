@@ -212,7 +212,7 @@ export class Approvals {
     const l = this.d.lease();
     if (!l || l.generation !== req.generation || l.workspaceIdentity !== req.workspaceIdentity) throw new ProtocolError("WorkspaceChanged", "the request belongs to a workspace that is no longer active in this window");
     if (this.d.now() >= req.expiresAtUnixMs) throw new ProtocolError("DeadlineExceeded", "the approval request expired");
-    signal.throwIfAborted();
+    if (signal.aborted) throw signal.reason as Error;
   }
 
   private async ask(req: ApprovalRequest, signal: AbortSignal): Promise<Record<string, unknown>> {
