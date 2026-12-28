@@ -15,7 +15,7 @@ guides:
 
 `git_conflicts` (read-only) lists files that have unmerged index entries during a merge, rebase or cherry-pick, up to 50 files. Per file:
 
-- `kind`: `both modified`, `both added`, `deleted by us` or `deleted by them`, and `stages` showing which of base, ours, theirs exist.
+- `kind`: `both modified`, `both added`, `deleted by us`, `deleted by them`, `added by us` or `added by them` (only that side has the name, usually because both sides renamed the file differently) or `both deleted`, and `stages` showing which of base, ours, theirs exist.
 - `regions`: up to 100, numbered from 1, each with the `ours` and `theirs` texts, the `base` text when the markers are diff3 style, and the marker line numbers (`startLine`, `endLine`).
 - `note`: for example credential files (contents never shown), a file without markers (binary or already edited) or an unreadable file.
 
@@ -30,7 +30,7 @@ Rules and limits:
 - One region per call; other regions and files are untouched. Region numbers shift after each applied resolution, so re-run `git_conflicts` (or resolve from the last region backwards).
 - `base` fails when the region has no base text.
 - A region index out of range fails with `InvalidRequest` stating how many regions exist.
-- Credential files are refused. Deleted-by-one-side conflicts have no markers; decide those with the person.
+- Credential files are refused. Conflicts of which one side (or both) lacks the file have no markers; decide those with the person. When both sides renamed a file, the old name is `both deleted` and each new name is `added by` its side.
 - For anything custom (a merge of both sides with changes), edit the file with `edit_file` or `edit_lines` instead and check with `git_diff`.
 
 ## What it does not do

@@ -41,14 +41,14 @@ Only `own` hunks are preselected, and only in files that are saved in the editor
 
 ## Actions of `git_draft`
 
-- `create` (default): build a draft for `root`, optionally limited to `paths`. Fails with `Conflict` while a merge, rebase or cherry-pick is in progress. Returns `draftId`, files, hunks (id, header, added/removed counts, attribution, selected) and the expiry. At most 300 files are listed.
+- `create` (default): build a draft for `root`, optionally limited to `paths`. Fails with `Conflict` while a merge, rebase or cherry-pick is in progress. Returns `draftId`, files, hunks (id, header, added/removed counts, attribution, selected) and the expiry. At most 300 files are in a draft; `filesOmitted` counts the changed files left out: name `paths` to draft those.
 - `show`: current state plus a stale reason when one applies.
 - `select`: `include` replaces the preselection with exact files or hunk ids (`{path, hunks?}`); `exclude` removes entries from the result. Taking `review` or `unattributed` content requires `acceptUnverified: true`, which puts the responsibility on you and the person; `other` is refused whatever you set. A refusal lists items with codes `unknown-path`, `unknown-hunk`, `blocked`, `whole-file`, `foreign`, `unverified` and leaves the draft unchanged.
 - `discard`: forget the draft.
 
 ## Staleness
 
-A draft lives 15 minutes, belongs to one caller, attempt and activation (at most 10 exist), and is re-checked every time it is shown, selected or planned. It is refused when HEAD, the branch or the index changed, when a merge/rebase started, when any file of the draft differs from when it was made, or when a selected file has unsaved editor changes ("save it and make a new draft"). Make a new draft; a stale one is never re-baselined.
+A draft lives 15 minutes, belongs to one caller, attempt and activation (at most 10 exist), and is re-checked every time it is shown, selected or planned. It is refused when HEAD, the branch or the index changed, when a merge/rebase started, when any file of the draft that is not blocked differs from when it was made, or when a selected file has unsaved editor changes ("save it and make a new draft"). Make a new draft; a stale one is never re-baselined.
 
 ## Next step
 

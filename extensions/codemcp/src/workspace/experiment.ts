@@ -1,17 +1,21 @@
 import { createHash } from "node:crypto";
+import { readdir, readFile, rm, stat } from "node:fs/promises";
 import { cpus, loadavg, platform, arch, totalmem } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { ProtocolError, type ExecutionEnvelope } from "@codemcp/protocol";
+import { defaultLockDeps } from "./assets/lock.js";
 import type { ToolCtx } from "./catalog.js";
 import { rootFsPath } from "./cwd.js";
 import { readDiff } from "./diff-lines.js";
 import type { ToolResult } from "./files.js";
 import { isSensitivePath, splitRelative } from "./fsguard.js";
+import { refuseFilterDrivers } from "./git.js";
 import type { NativeApi } from "./native.js";
 import { requireRootIndex } from "./roots.js";
+import { shellBackendOf } from "./exec-tools.js";
 import { NO_LOG } from "./exec-log.js";
 import { displayCommand, secretValues } from "./redact.js";
-import { writeLogInput } from "./runner.js";
+import { assertOneLineForCmd, nativeShell, writeLogInput } from "./runner.js";
 import type { ProcessRecord } from "./processes.js";
 
 type Args = Record<string, unknown>;
@@ -107,6 +111,8 @@ export interface Experiment {
   permittedPaths: string[];
   copy: IsolatedCopy;
   scratch: string;
+  /** The engine every sample runs on, chosen as `run_command` does. */
+  shell: { backend: "native" | "embedded"; fallback: boolean };
   fingerprint: Record<string, unknown>;
   labels: Map<string, Label>;
   cancelRequested: boolean;
@@ -123,6 +129,8 @@ const MAX_PATCH = 200_000;
 
 export class ExperimentStore {
   private readonly items = new Map<string, Experiment>();
+  /** Discarded experiments whose copy could not be removed yet (a program still used it); tried again later. */
+  private readonly stuck = new Set<Experiment>();
   constructor(private readonly now: () => number = Date.now, private readonly isolation: () => IsolationApi | undefined = () => undefined) {}
 
   create(env: ExecutionEnvelope, e: Omit<Experiment, "caller" | "generation" | "labels" | "cancelRequested" | "preparing" | "createdAt">): Experiment {
@@ -130,6 +138,7 @@ export class ExperimentStore {
     if (this.items.size >= MAX_EXPERIMENTS) throw new ProtocolError("RateLimited", `at most ${MAX_EXPERIMENTS} experiments exist at once; discard one with experiment_cancel (discard: true)`);
     const full: Experiment = { ...e, caller: env.callerId, generation: env.activationGeneration, labels: new Map(), cancelRequested: false, createdAt: this.now() };
     this.items.set(full.id, full);
+    for (const old of this.stuck) void this.remove(old);
     return full;
   }
 
@@ -146,20 +155,48 @@ export class ExperimentStore {
     return [...this.items.values()];
   }
 
-  /** Forgets the experiment at once and removes its copy; settles when the copy is gone or could not be removed. */
-  async remove(e: Experiment): Promise<void> {
+  /** Forgets the experiment at once and removes its copy: whether the copy is gone. One that is still in use is tried again later. */
+  async remove(e: Experiment): Promise<boolean> {
     this.items.delete(e.id);
     e.cancelRequested = true;
     e.preparing?.stop.abort();
     await e.preparing?.done;
     try {
       await this.isolation()?.remove(e.rootPath, e.copy.path, e.scratch);
-    } catch { /* the copy is under private storage; a failed removal leaves it for the user to delete */ }
+      this.stuck.delete(e);
+      return true;
+    } catch {
+      this.stuck.add(e);
+      return false;
+    }
+  }
+
+  /**
+   * Removes the copies under `scratch` of windows that ended without doing it (a crash, a kill). A copy is a whole checkout
+   * with the uncommitted and untracked files. Its name says which process made it; those of a running one are left alone,
+   * and so are recent ones of older versions, whose names do not say it.
+   */
+  async sweep(scratch: string): Promise<void> {
+    const dir = join(scratch, "worktrees");
+    const { isAlive } = defaultLockDeps();
+    for (const name of await readdir(dir).catch((): string[] => [])) {
+      const owner = COPY_NAME.exec(name);
+      if (owner === null) continue;
+      const path = join(dir, name);
+      const used = owner[1] !== undefined ? isAlive(Number(owner[1])) : await stat(path).then((s) => this.now() - s.mtimeMs < 2 * TTL_MS, () => true);
+      if (used) continue;
+      try {
+        // `<repository>/.git/worktrees/<name>`: Git forgets the copy only when told in its repository
+        const link = /^gitdir: (.+)$/m.exec(await readFile(join(path, ".git"), "utf8"))?.[1];
+        if (link !== undefined) await this.isolation()?.remove(dirname(dirname(resolve(path, link))), path, scratch);
+      } catch { /* the repository is gone or was moved: the files are removed below */ }
+      await rm(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => undefined);
+    }
   }
 
   /** The workspace changed: stop runners at once and, when `released` settles (their processes are gone), remove every copy. */
   async clear(released: Promise<unknown> = Promise.resolve()): Promise<void> {
-    const all = [...this.items.values()];
+    const all = [...this.items.values(), ...this.stuck];
     this.items.clear();
     for (const e of all) {
       e.cancelRequested = true;
@@ -175,6 +212,8 @@ export class ExperimentStore {
   }
 }
 
+/** `exp-<pid of the extension host>-<random>`; the pid is absent in names of older versions. */
+const COPY_NAME = /^exp-(?:(\d+)-)?[0-9a-f]{10}$/;
 const NAME = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,59}$/;
 const METRIC = /^[A-Za-z][A-Za-z0-9_.-]{0,39}$/;
 const LABEL = /^[a-z0-9][a-z0-9-]{0,29}$/;
@@ -205,12 +244,16 @@ export async function experimentPrepare(a: Args, c: ToolCtx, env: ExecutionEnvel
   const root = int(a, "root", 0, 0, 63);
   const rootPath = rootFsPath(c.roots, root);
   const scratch = join(c.scratch, "experiments");
-  const id = `exp-${createHash("sha1").update(`${env.operationId}${Date.now()}${Math.random()}`).digest("hex").slice(0, 10)}`;
+  const id = `exp-${process.pid}-${createHash("sha1").update(`${env.operationId}${Date.now()}${Math.random()}`).digest("hex").slice(0, 10)}`;
+  const shell = shellBackendOf({}, c.shellWorker !== undefined);
+  const native = shell.backend === "native" ? nativeShell(shell.fallback) : undefined;
+  if (native !== undefined) assertOneLineForCmd(command, native);
+  await refuseFilterDrivers(rootPath, c.signal);
   const copy = await iso.create(rootPath, scratch, id, c.signal);
   let e: Experiment;
   try {
     if (c.signal.aborted) throw cancelled(); // the workspace may be gone: nothing would remove this copy later
-    e = c.experiments.create(env, { id, rootUri: c.roots[root]!.uri, rootPath, name, command, metric: { name: m["name"], direction: m["direction"] }, runs: int(a, "runs", 5, 3, 20), warmup: int(a, "warmup", 0, 0, 3), timeoutMs: int(a, "timeoutMs", 120_000, 1000, 600_000), permittedPaths, copy, scratch, fingerprint: fingerprint() });
+    e = c.experiments.create(env, { id, rootUri: c.roots[root]!.uri, rootPath, name, command, metric: { name: m["name"], direction: m["direction"] }, runs: int(a, "runs", 5, 3, 20), warmup: int(a, "warmup", 0, 0, 3), timeoutMs: int(a, "timeoutMs", 120_000, 1000, 600_000), permittedPaths, copy, scratch, shell, fingerprint: { ...fingerprint(), shell: native?.name ?? "embedded bash engine" } });
   } catch (err) {
     await iso.remove(rootPath, copy.path, scratch).catch(() => undefined);
     throw err;
@@ -249,7 +292,7 @@ async function runSamples(e: Experiment, label: Label, c: ToolCtx, env: Executio
       writeLogInput(log, e.command, secretValues(process.env));
       let rec: ProcessRecord;
       try {
-        rec = c.processes.start(env, { kind: "process", command: e.command, cwd: e.copy.path, timeoutMs: e.timeoutMs, terminal: undefined, log, meta: { experiment: e.id, label: label.name } });
+        rec = c.processes.start(env, { kind: "process", command: e.command, cwd: e.copy.path, timeoutMs: e.timeoutMs, terminal: undefined, log, ...e.shell, workerBinary: c.shellWorker, meta: { experiment: e.id, label: label.name } });
       } catch (err) {
         log.end(err instanceof ProtocolError ? err.code : "failed"); // nothing started, so the supervisor will never end this log
         throw err;
@@ -303,6 +346,8 @@ export async function experimentRun(a: Args, c: ToolCtx, env: ExecutionEnvelope)
   c.signal.addEventListener("abort", abort, { once: true });
   if (c.signal.aborted) abort();
   const prepared = (async () => {
+    // Again each time: the copy shares the settings of the repository, and what ran in it can have changed them.
+    await refuseFilterDrivers(e.copy.path, stop.signal);
     // The copy is always restored to the baseline first, so a label never inherits another label's changes or build output.
     await iso.reset(e.copy.path, e.scratch, e.copy.baselineTree, stop.signal);
     if (patch === undefined) return;
@@ -410,8 +455,8 @@ export async function experimentCancel(a: Args, c: ToolCtx, env: ExecutionEnvelo
       // give the runner a moment to notice; its process is already stopped
       await new Promise<void>((r) => setTimeout(r, 200));
     }
-    await c.experiments.remove(e);
-    return result({ experimentId: e.id, discarded: true }, `Experiment ${e.id} was cancelled and discarded.`);
+    const removed = await c.experiments.remove(e);
+    return result({ experimentId: e.id, discarded: true, copyRemoved: removed }, `Experiment ${e.id} was cancelled and discarded.${removed ? "" : " Its isolated copy is still in use by a program; CodeMCP removes it later."}`);
   }
   return result({ experimentId: e.id, cancelRequested: true, discarded: false }, `Experiment ${e.id}: cancellation requested; recorded results are kept.`);
 }

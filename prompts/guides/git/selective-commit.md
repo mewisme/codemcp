@@ -18,7 +18,7 @@ CodeMCP commits in two steps. `git_commit_plan` validates and stages nothing. `g
 
 ## 1. Choose what to commit
 
-- `git_hunks` lists changed files with hunk ids (stable under edits elsewhere; equal changes in one file are numbered, so read the ids again after a commit), untracked files, the paths the user already staged (`userStaged`), the snapshot (HEAD, branch, index digest, merge/rebase in progress), a `sensitive` flag per file, in `unsaved` the files whose editor text is not on disk and therefore not in the diff, and `selectable` (false for a file whose name the tools cannot take, for example a reserved device name; the person commits it). `against` can be `head` (default), `index` or `staged`.
+- `git_hunks` lists changed files with hunk ids (stable under edits elsewhere; equal changes in one file are numbered, so read the ids again after a commit), untracked files (the first 500; `untrackedTotal` counts all), the paths the user already staged (`userStaged`), the snapshot (HEAD, branch, index digest, merge/rebase in progress), a `sensitive` flag per file, in `unsaved` the files whose editor text is not on disk and therefore not in the diff, and `selectable` (false for a file whose name the tools cannot take, for example a reserved device name; the person commits it). `against` can be `head` (default), `index` or `staged`.
 - Or use `git_draft` to take only the changes you verifiably made (`codemcp://help/git/draft`).
 - A file may be taken whole (`{path}`) or by hunk ids (`{path, hunks}`). Untracked and binary files can only be taken whole. Renames show as delete plus add; commit both paths together.
 
@@ -43,11 +43,11 @@ What apply does, for each group in plan order:
 3. Runs `git commit` with the user's own hooks; `--no-verify` is never used.
 4. Verifies that the new commit's parent and tree are exactly what was staged (a hook that rewrites files fails this check), then refreshes the user's index for the committed paths the user had not staged and for files taken whole with `includeStaged`.
 
-The user's own staged changes never enter a commit and stay staged, except for files planned with `includeStaged`. The result lists commits (hash, group, paths, subject), `head`, `branch`, `userStagedPreserved`, `userIndexRefreshed` (with `userIndexNote` when it could not be refreshed) and what remains uncommitted. If a step fails, the error lists the commits that already exist; nothing is amended, reset or retried. Inspect with `git_log` and `git_status`. Nothing is ever pushed.
+The user's own staged changes never enter a commit and stay staged, except for files planned with `includeStaged`. The result lists commits (hash, group, paths, subject), `head`, `branch`, `userStagedPreserved`, `userIndexRefreshed` (with `userIndexNote` when it could not be refreshed) and what remains uncommitted. If a step fails, the error lists the commits that already exist; nothing is amended, reset or retried. That holds for a cancelled call too: a commit that was already created when a slow post-commit hook was stopped is in that list. Inspect with `git_log` and `git_status`. Nothing is ever pushed.
 
 ## Repository limits
 
-`git_status`, `git_diff`, `git_hunks` and the other read tools refuse a repository that defines Git clean/smudge/process filter drivers (other than git-lfs), because Git would run those programs; inspect such a repository yourself. They run no other program the repository names either: changes inside a submodule are not looked at (only a moved submodule commit shows), signatures are not checked, and content a partial clone lacks is not fetched (the call fails; the person fetches it). A diff over 2 MB must be narrowed with `paths`.
+`git_status`, `git_diff`, `git_hunks` and the other read tools refuse a repository that defines Git clean/smudge/process filter drivers (other than git-lfs), because Git would run those programs; inspect such a repository yourself. Experiments refuse it too. They run no other program the repository names either: changes inside a submodule are not looked at (only a moved submodule commit shows), signatures are not checked, and content a partial clone lacks is not fetched (the call fails; the person fetches it). A diff over 2 MB must be narrowed with `paths`.
 
 When the workspace folder lies inside a larger repository, the tools show and commit only changes of that folder, with paths relative to it. Commit messages are still checked against the paths from the top of the repository.
 

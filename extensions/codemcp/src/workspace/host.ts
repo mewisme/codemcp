@@ -160,6 +160,7 @@ export class WorkspaceHost {
     this.cache.attach(deps.editor);
     this.artifacts = new ArtifactStore(deps.scratch === undefined ? undefined : join(deps.scratch, "artifacts"));
     // Logs outlive an activation (they are the history of what ran) but not this host; the person clears them or they expire.
+    if (deps.scratch !== undefined) void this.experiments.sweep(join(deps.scratch, "experiments"));
     this.execLog = new ExecLogStore(deps.scratch === undefined ? undefined : join(deps.scratch, "exec-logs"), { now: deps.now, enabled: () => deps.logSettings?.().enabled ?? true, logInput: () => deps.logSettings?.().logInput ?? false, ttlMs: () => deps.logSettings?.().retentionMs ?? 24 * 60 * 60_000, autoCleanup: () => deps.logSettings?.().autoCleanup ?? true });
     this.debug = new DebugRegistry(deps.editor.debug);
   }

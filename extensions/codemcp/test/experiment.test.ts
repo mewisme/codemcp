@@ -1,7 +1,7 @@
 // Experiments on a real git repository: the real isolated copy (native), real processes and real statistics.
 import { ChangeJournal } from "../src/workspace/changes.js";
 import { GitDraftStore } from "../src/workspace/drafts.js";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -13,7 +13,7 @@ import { CATALOG, type ToolCtx } from "../src/workspace/catalog.js";
 import { ContextCache } from "../src/workspace/context.js";
 import { DebugRegistry } from "../src/workspace/debug.js";
 import { ProposalStore } from "../src/workspace/edit.js";
-import { compareStats, ExperimentStore, isolationOf, stats } from "../src/workspace/experiment.js";
+import { compareStats, ExperimentStore, isolationOf, stats, type Experiment } from "../src/workspace/experiment.js";
 import { nodeFileAccess } from "../src/workspace/files-node.js";
 import { CommitPlanStore } from "../src/workspace/gitops.js";
 import { loadNative } from "../src/workspace/native.js";
@@ -33,12 +33,15 @@ const editor = fakeEditor(open);
 const iso = isolationOf(native);
 const store = new ExperimentStore(Date.now, () => iso);
 const processes = new ProcessSupervisor();
-const ctx = (signal = new AbortController().signal): ToolCtx => ({ files: nodeFileAccess(open), editor, roots, signal, memory: () => undefined, context: new ContextCache(), proposals: new ProposalStore(), changes: new ChangeJournal(), drafts: new GitDraftStore(), commitPlans: new CommitPlanStore(), reviews: new ReviewStore(), experiments: store, processes, debug: new DebugRegistry(editor.debug), home: undefined, isolation: iso, scratch: join(base, "scratch") });
+const worker = join(here, "..", "bin", process.platform === "win32" ? "codemcp-gateway.exe" : "codemcp-gateway");
+const shellWorker = existsSync(worker) ? worker : undefined;
+const ctx = (signal = new AbortController().signal): ToolCtx => ({ files: nodeFileAccess(open), editor, roots, signal, memory: () => undefined, context: new ContextCache(), proposals: new ProposalStore(), changes: new ChangeJournal(), drafts: new GitDraftStore(), commitPlans: new CommitPlanStore(), reviews: new ReviewStore(), experiments: store, processes, debug: new DebugRegistry(editor.debug), home: undefined, isolation: iso, scratch: join(base, "scratch"), shellWorker });
 const env = (tool: string, who = "alice"): ExecutionEnvelope => ({ requestId: "r", operationId: `o-${Math.random()}`, callerId: who, windowInstanceId: "w", workspaceIdentity: "ws1:AAA", activationGeneration: 1, tool, category: CATALOG[tool]!.category, args: {}, deadlineUnixMs: Date.now() + 60_000 });
 const run = (tool: string, args: Record<string, unknown> = {}, who?: string) => CATALOG[tool]!.run(args, ctx(), env(tool, who));
 const sc = (r: Awaited<ReturnType<typeof run>>) => r.structuredContent;
 const g = (...a: string[]): string => execFileSync("git", a, { cwd: repo, encoding: "utf8" });
-const NODE = `"${process.execPath}"`;
+/** Node as a command of the shell that runs it: bash, or PowerShell on a Windows host without the bundled engine. */
+const NODE = `${shellWorker === undefined && process.platform === "win32" ? "& " : ""}"${process.execPath}"`;
 
 /** Prints cost.txt plus a deterministic wobble taken from the run counter, so samples differ a little. */
 const HARNESS = `const fs = require("fs");
@@ -178,7 +181,7 @@ describe("experiments", () => {
     expect((r["labels"] as { reason: string; samples: unknown[] }[])[0]).toMatchObject({ reason: expect.stringContaining("no METRIC cost"), samples: [expect.objectContaining({ ok: false })] });
     const id2 = await prepare({ command: `${NODE} -e "console.log('METRIC cost=1'); process.exit(3)"`, runs: 3 });
     await run("experiment_run", { experimentId: id2, label: "crash" });
-    expect(((await wait(id2, "crash", "failed"))["labels"] as { reason: string }[])[0]!.reason).toContain("exit code 3");
+    expect(((await wait(id2, "crash", "failed"))["labels"] as { reason: string }[])[0]!.reason).toMatch(shellWorker === undefined && process.platform === "win32" ? /exit code 1/ : /exit code 3/);
     await expect(run("experiment_compare", { experimentId: id2, baseline: "crash", candidate: "crash" })).rejects.toMatchObject({ code: "Conflict" });
     await expect(run("experiment_compare", { experimentId: id2, baseline: "missing", candidate: "crash" })).rejects.toMatchObject({ code: "InvalidRequest" });
   }, 90_000);
@@ -229,16 +232,7 @@ describe("experiments", () => {
   }, 90_000);
 
   it("prepares the copy off this thread, one call at a time, and stops when the call is cancelled", async () => {
-    writeFileSync(join(repo, ".gitattributes"), "cost.txt filter=slow\n");
-    g("add", ".");
-    g("commit", "-q", "-m", "attributes");
-    g("config", "filter.slow.clean", "cat");
-    g("config", "filter.slow.smudge", "sleep 1; cat");
-    let ticks = 0;
-    const timer = setInterval(() => ticks++, 20);
-    const id = await prepare({ runs: 3 }).finally(() => clearInterval(timer));
-    expect(ticks).toBeGreaterThan(15);
-
+    const id = await prepare({ runs: 3 });
     const both = await Promise.allSettled([run("experiment_run", { experimentId: id, label: "one" }), run("experiment_run", { experimentId: id, label: "two" })]);
     expect(both.map((x) => x.status)).toEqual(["fulfilled", "rejected"]);
     expect((both[1] as PromiseRejectedResult).reason).toMatchObject({ code: "Conflict" });
@@ -248,14 +242,88 @@ describe("experiments", () => {
     await run("experiment_run", { experimentId: id, label: "again" });
     await wait(id, "again");
 
+    // The tools refuse a repository with a filter program, but it is what makes Git slow on demand.
+    writeFileSync(join(repo, ".gitattributes"), "cost.txt filter=slow\n");
+    g("add", ".");
+    g("commit", "-q", "-m", "attributes");
+    g("config", "filter.slow.clean", "cat");
+    g("config", "filter.slow.smudge", "sleep 1; cat");
+    const scratch = join(base, "scratch", "experiments");
+    let ticks = 0;
+    const timer = setInterval(() => ticks++, 20);
+    const copy = await iso!.create(repo, scratch, "slow", new AbortController().signal).finally(() => clearInterval(timer));
+    expect(ticks).toBeGreaterThan(15);
+    await iso!.remove(repo, copy.path, scratch);
+
     g("config", "filter.slow.smudge", "sleep 20; cat");
     const before = g("worktree", "list");
     const stop = new AbortController();
     const started = Date.now();
-    const call = CATALOG["experiment_prepare"]!.run({ name: "x", command: "echo", metric: { name: "m", direction: "min" } }, ctx(stop.signal), env("experiment_prepare"));
+    const call = iso!.create(repo, scratch, "stopped", stop.signal);
     setTimeout(() => stop.abort(), 1500);
     await expect(call).rejects.toMatchObject({ code: "Cancelled" });
     expect(Date.now() - started).toBeLessThan(15_000);
     expect(g("worktree", "list")).toBe(before);
   }, 120_000);
+
+  it("refuses a repository with a filter program, also one set after the copy was made, and never runs it", async () => {
+    const id = await prepare({ runs: 3 });
+    const ran = join(base, "filter-ran");
+    writeFileSync(join(repo, ".gitattributes"), "cost.txt filter=evil\n");
+    g("config", "filter.evil.smudge", `echo x > '${ran.replace(/\\/g, "/")}'; cat`);
+    for (const call of [() => prepare(), () => run("experiment_run", { experimentId: id, label: "base" }), () => run("experiment_run", { experimentId: id, label: "cand", patch: patchCost(1) })]) {
+      await expect(call()).rejects.toMatchObject({ code: "InvalidRequest", message: expect.stringContaining("filter drivers") });
+    }
+    expect(existsSync(ran)).toBe(false);
+  }, 60_000);
+
+  it("runs on the engine run_command uses and names it", async () => {
+    const started: Record<string, unknown>[] = [];
+    const fake = { start: (_e: unknown, o: Record<string, unknown>) => { started.push(o); throw new Error("not run"); } } as unknown as ProcessSupervisor;
+    for (const [bin, want] of [["worker", { backend: "embedded", fallback: false, workerBinary: "worker" }], [undefined, { backend: "native", fallback: true }]] as const) {
+      const c = { ...ctx(), shellWorker: bin, processes: fake };
+      const id = sc(await CATALOG["experiment_prepare"]!.run({ name: "cost", command: "FOO=1 x", metric: { name: "cost", direction: "min" } }, c, env("experiment_prepare")))["experimentId"];
+      const r = await CATALOG["experiment_run"]!.run({ experimentId: id, label: "base" }, c, env("experiment_run"));
+      expect(r.structuredContent["state"]).toBe("running");
+      expect(started.pop()).toMatchObject(want);
+      const shell = (sc(await run("experiment_results", { experimentId: id }))["environment"] as { shell: string }).shell;
+      if (bin !== undefined) expect(shell).toBe("embedded bash engine");
+      else expect(shell).not.toContain("embedded");
+    }
+  }, 60_000);
+
+  it("removes the copy when the workspace changes while a command still runs in it", async () => {
+    const id = await prepare({ command: `${NODE} -e "setTimeout(()=>{}, 60000)"`, timeoutMs: 60_000, runs: 3 });
+    const copy = store.get(env("experiment_results"), id).copy.path;
+    await run("experiment_run", { experimentId: id, label: "long" });
+    await new Promise((x) => setTimeout(x, 1000));
+    await store.clear(processes.clear());
+    expect(existsSync(copy)).toBe(false);
+    expect(g("worktree", "list")).not.toContain(id);
+  }, 60_000);
+
+  it("removes at start what ended windows left behind, and nothing of a running one", async () => {
+    const scratch = join(base, "scratch", "experiments");
+    const dead = spawnSync(process.execPath, ["-e", ""]).pid;
+    const make = (id: string) => iso!.create(repo, scratch, id, new AbortController().signal);
+    const [gone, orphan, live, recent] = [await make(`exp-${dead}-0123456789`), await make(`exp-${dead}-9876543210`), await make(`exp-${process.pid}-0123456789`), await make("exp-0123456789")];
+    rmSync(join(orphan.path, ".git")); // not even its repository is known any more
+    await store.sweep(scratch);
+    expect([gone, orphan, live, recent].map((c) => existsSync(c.path))).toEqual([false, false, true, true]);
+    expect(g("worktree", "list")).not.toContain(`exp-${dead}-0123456789`);
+    for (const c of [live, recent]) await iso!.remove(repo, c.path, scratch);
+  }, 60_000);
+
+  it("tries again to remove a copy that was still in use", async () => {
+    let busy = true;
+    const removed: string[] = [];
+    const flaky = new ExperimentStore(Date.now, () => ({ remove: (_r: string, p: string) => (busy ? Promise.reject(new Error("in use")) : Promise.resolve(void removed.push(p))) }) as unknown as typeof iso);
+    const add = (id: string): Experiment => flaky.create(env("experiment_prepare"), { id, rootPath: repo, copy: { path: id }, scratch: "s" } as unknown as Parameters<ExperimentStore["create"]>[1]);
+    expect(await flaky.remove(add("one"))).toBe(false);
+    expect(flaky.list()).toEqual([]);
+    busy = false;
+    add("two");
+    await flaky.clear();
+    expect([...new Set(removed)].sort()).toEqual(["one", "two"]);
+  });
 });
