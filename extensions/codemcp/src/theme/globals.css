@@ -140,6 +140,8 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) { --accent: transpar
   .cm-tok-call { color: var(--vscode-debugTokenExpression-name, var(--vscode-terminal-ansiBlue)); }
   body:is(.vscode-high-contrast, .vscode-high-contrast-light) .cm-code { border-color: var(--vscode-contrastBorder, var(--border)); }
   @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; } }
+  /* The editor's own setting, which VS Code writes on the body. */
+  body.vscode-reduce-motion, body.vscode-reduce-motion *, body.vscode-reduce-motion ::before, body.vscode-reduce-motion ::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
 }
 /* VS Code's webview default stylesheet rings a, input, select and textarea in the browser's blue on :focus. It is unlayered,
    so it beats the layered rules above; rolling it back leaves the one token ring (and `outline-none`) in charge. */

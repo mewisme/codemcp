@@ -7,6 +7,7 @@ import { useIsoLayoutEffect } from "@/lib/headless";
 import { useMergedRefs } from "@/lib/headless";
 import { Command as CommandPrimitive } from "cmdk";
 import { cn } from "cn";
+import { t } from "@/lib/i18n";
 import { Slot } from "radix-ui";
 import * as React from "react";
 
@@ -156,7 +157,7 @@ function createFacetedStore(state: FacetedState) {
       getLabels(store.state.items).get(selectedValue) ?? selectedValue;
     store.set(
       "announcement",
-      `${itemLabel} ${isRemoving ? "not selected" : "selected"}`,
+      isRemoving ? t("web.data_table.faceted_filter.option_not_selected", { label: itemLabel }) : t("web.data_table.faceted_filter.option_selected", { label: itemLabel }),
     );
   }
 

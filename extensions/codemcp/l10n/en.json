@@ -4044,6 +4044,8 @@
   "web.data_table.faceted_filter.clear_filter": "Clear filter",
   "web.data_table.faceted_filter.filter_filter": "Filter {filter}",
   "web.data_table.faceted_filter.no_match": "No match",
+  "web.data_table.faceted_filter.option_not_selected": "{label} not selected",
+  "web.data_table.faceted_filter.option_selected": "{label} selected",
   "web.data_table.faceted_filter.selected": "{count} selected",
   "web.data_table.pagination.go_to_first_page": "Go to first page",
   "web.data_table.pagination.go_to_last_page": "Go to last page",

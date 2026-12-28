@@ -1,4 +1,4 @@
-/* The sidebar view. Colours and sizes come from tokens.css only; the surface is the editor's own side bar (or panel).
+/* The sidebar view. Sizes and states come from tokens.css; the surface and the text on it are the editor's own side bar.
    Structure is type, alignment and one hairline between sections. Secondary controls appear on hover and keyboard focus,
    and are always shown where there is no hover. */
 
@@ -9,9 +9,29 @@ body {
   padding: 0;
   overflow-x: hidden;
   background: var(--vscode-sideBar-background, var(--ds-bg));
+  /* The palette's state colours, named so that #app can mix them below. */
+  --sb-success: var(--ds-success);
+  --sb-warning: var(--ds-warning);
+  --sb-danger: var(--ds-danger);
 }
 
-#app { container-type: inline-size; }
+#app { container-type: inline-size; color: var(--ds-text); }
+
+/* The surface is the theme's side bar, so what is drawn on it follows the theme's side bar text: a light theme may have a dark side
+   bar. Only #app: menus float over it on the palette's own surface. High contrast keeps the theme colours of tokens.css. */
+body:is(.vscode-light, .vscode-dark) #app {
+  --sb-ink: var(--vscode-sideBar-foreground, var(--vscode-foreground));
+  --ds-text: var(--sb-ink);
+  --ds-text-2: color-mix(in srgb, var(--sb-ink) 94%, transparent);
+  --ds-text-3: color-mix(in srgb, var(--sb-ink) 88%, transparent);
+  --ds-line: color-mix(in srgb, var(--sb-ink) 12%, transparent);
+  --ds-line-strong: color-mix(in srgb, var(--sb-ink) 22%, transparent);
+  --ds-hover: color-mix(in srgb, var(--sb-ink) 7%, transparent);
+  --ds-active: color-mix(in srgb, var(--sb-ink) 12%, transparent);
+  --ds-success: color-mix(in srgb, var(--sb-success) 40%, var(--sb-ink));
+  --ds-warning: color-mix(in srgb, var(--sb-warning) 40%, var(--sb-ink));
+  --ds-danger: color-mix(in srgb, var(--sb-danger) 40%, var(--sb-ink));
+}
 
 .sb { display: flex; flex-direction: column; padding: 0 6px 16px; }
 .sb h1, .sb h2, .sb h3, .sb p, .sb ul { margin: 0; }
@@ -108,5 +128,3 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .sb-row:hover { outl
 body:is(.vscode-high-contrast, .vscode-high-contrast-light) .sb-skeleton i { border: 1px solid var(--ds-line); }
 
 @media (prefers-reduced-motion: reduce) { .sb-row, .sb-skeleton i { transition: none; animation: none; } }
-body.vscode-reduce-motion .sb-row { transition: none; }
-body.vscode-reduce-motion .sb-skeleton i { animation: none; }

@@ -3983,6 +3983,8 @@
   "web.data_table.faceted_filter.clear_filter": "Xóa bộ lọc",
   "web.data_table.faceted_filter.filter_filter": "Lọc theo {filter}",
   "web.data_table.faceted_filter.no_match": "Không có kết quả khớp",
+  "web.data_table.faceted_filter.option_not_selected": "Đã bỏ chọn {label}",
+  "web.data_table.faceted_filter.option_selected": "Đã chọn {label}",
   "web.data_table.faceted_filter.selected": "Đã chọn {count}",
   "web.data_table.pagination.go_to_first_page": "Đến trang đầu",
   "web.data_table.pagination.go_to_last_page": "Đến trang cuối",

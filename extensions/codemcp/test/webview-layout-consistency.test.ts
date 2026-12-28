@@ -9,30 +9,6 @@ const source = (path: string): string => readFileSync(join(root, "src", path), "
 const css = source("theme/console.css").replace(/\r\n/g, "\n");
 
 describe("shared Webview layout across every host route", () => {
-  it("renders each host route through the same shell and page heading", () => {
-    const pages = source("ui/presentation/pages.ts");
-    const app = source("webview/control-center/App.tsx");
-    for (const route of [
-      "overview", "operations", "permissions", "connections", "authentication",
-      "settings", "runtimes", "subagent", "browser",
-      "telegram", "diagnostics", "about", "tools.activity", "tools.reviews",
-      "tools.changes", "tools.capabilities", "tools.skills", "tools.memory", "plans",
-    ]) {
-      expect(pages, route).toContain(`case "${route}":`);
-    }
-    expect(app).toContain('className="cc-page-heading"');
-    expect(app).toContain("<Blocks blocks={page.blocks} />");
-  });
-
-  it("keeps the selected run in view instead of focusing the page heading", () => {
-    const press = source("components/app/press.ts");
-    const app = source("webview/control-center/App.tsx");
-    expect(press).toContain('b.action === "ui.subagent.run" ? undefined');
-    expect(app).toContain('const el = req === "detail" ? target : title.current');
-    expect(app).toContain('el.focus({ preventScroll: req === "detail" })');
-  });
-
-
   it("leaves the active tab underline on the shared separator", () => {
     const blocks = source("webview/control-center/blocks.tsx");
     expect(blocks).not.toContain("after:bottom-0");
@@ -75,14 +51,6 @@ describe("shared Webview layout across every host route", () => {
     expect(blocks).toContain("cc-static-table");
   });
 
-  it("does not show sticky Save/Cancel when no settings field has changed", () => {
-    const forms = source("webview/control-center/forms/form-block.tsx");
-    expect(forms).toContain("editable && (dirty || d.pending)");
-    expect(forms).toContain("createPortal(actions, slot)");
-    expect(forms).toContain("cc-form-actions");
-    expect(forms).not.toContain("      {editable ? (");
-  });
-
   it("aligns switches independently from flexible input fields", () => {
     const fields = source("webview/control-center/forms/fields.tsx");
     expect(fields).toContain('data-kind={f.kind}');
@@ -100,16 +68,6 @@ describe("shared Webview layout across every host route", () => {
     expect(group).toContain('data-slot="button-group"');
     expect(action).toContain("actionClusters(items)");
     expect(css).toContain(".cc-button-group");
-  });
-
-  it("does not move secret, permission, or approval decisions into presentation", () => {
-    const blocks = source("webview/control-center/blocks.tsx");
-    const forms = source("webview/control-center/forms/form-block.tsx");
-    const approval = source("webview/approval/DecisionPage.tsx");
-    expect(blocks).not.toContain("dangerouslySetInnerHTML");
-    expect(forms).toContain("submitForm(");
-    expect(approval).toContain("c.decide(");
-    expect(approval).toContain('data-choice="deny"');
   });
 });
 describe("the authentication editor", () => {

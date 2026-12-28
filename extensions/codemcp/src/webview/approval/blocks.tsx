@@ -74,7 +74,7 @@ export function Markdown({ s }: { s: Of<"markdown"> }) {
     <section className="flex min-w-0 flex-col gap-2" aria-label={s.heading}>
       <h2 className="cc-decision-label">{s.heading}</h2>
       {cut && <Notice role="note">{t("web.plan_review.the_preview_stops_after_the_first_lines_the_source_below_is_complete", { value: MAX_PREVIEW_LINES })}</Notice>}
-      <div tabIndex={0} aria-label={s.heading} className="max-h-[min(58vh,680px)] min-w-0 overflow-auto rounded-md border p-3 leading-normal [overflow-wrap:anywhere]">
+      <div role="region" tabIndex={0} aria-label={s.heading} className="max-h-[min(58vh,680px)] min-w-0 overflow-auto rounded-md border p-3 leading-normal [overflow-wrap:anywhere]">
         {blocks.map((b, i) => <MdNode key={i} b={b} />)}
       </div>
     </section>

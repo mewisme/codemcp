@@ -3986,6 +3986,8 @@ export interface Messages {
   "web.data_table.faceted_filter.clear_filter": undefined;
   "web.data_table.faceted_filter.filter_filter": { filter: Arg };
   "web.data_table.faceted_filter.no_match": undefined;
+  "web.data_table.faceted_filter.option_not_selected": { label: Arg };
+  "web.data_table.faceted_filter.option_selected": { label: Arg };
   "web.data_table.faceted_filter.selected": { count: Arg };
   "web.data_table.pagination.go_to_first_page": undefined;
   "web.data_table.pagination.go_to_last_page": undefined;

@@ -14,11 +14,16 @@ Vendored items are listed individually; other items are grouped by reason.
 - `src/theme/tokens.css`: every colour, radius, control height, type size, motion time and the float shadow, as `--ds-*`
   on `body`, one set per theme kind. High contrast maps them all to the editor theme. No other stylesheet names a colour.
 - `src/theme/globals.css`: maps the shadcn variables onto those tokens. `console.css`: Control Center, decision pages and
-  viewer. `sidebar.css`: the sidebar view.
+  viewer. `sidebar.css`: the sidebar view, whose surface and text both follow the editor's side bar (a light theme may have a
+  dark one). `test/webview-contrast.test.ts` measures text against its surface.
+- Less motion: `globals.css` stops animations when the system asks for it and when the editor does (`workbench.reduceMotion`).
 - Structure comes from type, spacing and hairlines. Cards are only for settings groups; only floating layers cast a shadow.
 - The solid accent is for what commits something (form save, dialog, decision, activate). A next step inside a page is a
   soft tint (`console.css`, "Button weight"); in the sidebar it is a text action on the row's second line.
 - Screens are checked in a real window with `integration-tests/visual/*.mjs`, in light, dark and high contrast.
+- What a page does when it is used (buttons, typing, focus, dialogs) is tested in a DOM: `test/*-dom.test.ts` start with
+  `// @vitest-environment happy-dom` and draw through `test/support/dom.ts`. Nothing is laid out there: sizes and widths stay
+  with the visual checks.
 
 ### Brand mark
 
@@ -104,7 +109,7 @@ sorting/filtering behavior and styling.
 | @evilcharts | 302 | 0 | 11 | 282 | 9 |
 | @shadcn | 219 | 35 | 1 | 182 | 1 |
 
-Morphicons (not a registry): npm package `morphicons` 2.0.2, MIT, https://github.com/guillermolg00/morphicons (`npm view morphicons license` = MIT, zero runtime dependencies, no network, sets SVG attributes only). **Used**: `components/app/morph-chevron.tsx`, the disclosure chevron of every `disclosure` block (Control Center pages with folded sections); `reducedMotion="user"` swaps without animating when the OS asks for less motion.
+Morphicons (not a registry): npm package `morphicons` 2.0.2, MIT, https://github.com/guillermolg00/morphicons (`npm view morphicons license` = MIT, zero runtime dependencies, no network, sets SVG attributes only). **Used**: `components/app/morph-chevron.tsx`, the disclosure chevron of every `disclosure` block (Control Center pages with folded sections); it swaps without animating when the system or the editor (`workbench.reduceMotion`) asks for less motion.
 
 ## @shadcn
 
